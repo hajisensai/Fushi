@@ -16,6 +16,8 @@ import 'dart:io' show Directory;
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -597,7 +599,11 @@ Future<Map<String, Object?>> _mineEntry(
   final ({String gameId, String? title})? game =
       overlayMinedSentenceGameOrigin();
   final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(sentenceAudio, fields: fields);
+      await prepareOverlaySentenceAudio(
+        sentenceAudio,
+        fields: fields,
+        audioFormat: model.prefsRepo.miningAudioFormat,
+      );
   final MineOutcome outcome;
   try {
     outcome = await repo.mineEntry(
@@ -1130,7 +1136,11 @@ Future<Map<String, Object?>> _updateEntry(
   await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
   final BaseAnkiRepository repo = model.miningAnkiRepository;
   final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(sentenceAudio, fields: fields);
+      await prepareOverlaySentenceAudio(
+        sentenceAudio,
+        fields: fields,
+        audioFormat: model.prefsRepo.miningAudioFormat,
+      );
   final MineOutcome outcome;
   try {
     outcome = await repo.updateMinedNote(
@@ -1186,6 +1196,7 @@ Future<void> _resolveBridgeValue(
 /// design-cross-app-audio-trim-ui）。
 Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
   Future<CrossAppAudioSnapshot?>? snapshot, {
+  required SentenceAudioFormat audioFormat,
   Map<String, String> fields = const <String, String>{},
 }) async {
   if (snapshot == null) return null;
@@ -1195,6 +1206,7 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
     return await CrossAppAudioCapture.instance.prepareSentenceAudio(
       taken,
       overrides: MiningRequestOverrides.readFrom(fields),
+      audioFormat: audioFormat,
     );
   } on Exception catch (error, stack) {
     // 句子音频是附加项：取不到要留痕，但不能让整张卡制不出来。

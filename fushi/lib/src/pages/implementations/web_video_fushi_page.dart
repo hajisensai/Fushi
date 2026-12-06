@@ -1765,6 +1765,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
             MiningMediaCompression.resolve(
               imageTier: _appModel.prefsRepo.miningImageQuality,
               audioTier: _appModel.prefsRepo.miningAudioQuality,
+              audioFormat: _appModel.prefsRepo.miningAudioFormat,
               format: _appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         // 图片模式按目标模板生效（模板不原样渲染图片字段时片段改动图），录之前定下：
@@ -1782,7 +1783,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
             pcm: slice.pcm,
             format: slice.format,
             tempDir: tempDir,
-            outputExtension: immersionMiningAudioExtension(),
+            outputExtension: compression.audioFormat.extension,
             audioChannels: compression.audioChannels,
             audioBitrate: compression.audioBitrate,
           ),
@@ -1923,7 +1924,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           providedCoverName: media.coverName,
           providedAudioBytes: media.audio,
           providedAudioName:
-              'web_video_audio.${immersionMiningAudioExtension()}',
+              'web_video_audio.${compression.audioFormat.extension}',
           // 录不到音（无 loopback / 站点静音）也出截图卡：用户排队等的是这张卡，
           // 缺音频只记一条诊断日志（行落卡后直接出表，见 [WebMineQueueStore.markDone]），
           // 不整行报废。
@@ -1994,7 +1995,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         : imageMode;
     final Uint8List? clip = await composeWebMineClip(
       capture: cap,
-      audioExtension: immersionMiningAudioExtension(),
+      audioExtension: compression.audioFormat.extension,
       tempDir: tempDir,
     );
     if (clip == null) {

@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
@@ -220,6 +222,7 @@ void main() {
           compression: MiningMediaCompression.resolve(
             imageTier: 1,
             audioTier: 0,
+            audioFormat: SentenceAudioFormat.aac,
           ),
           tempDir: tempRoot.path,
           format: MiningAnimatedFormat.avif,

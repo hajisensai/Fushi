@@ -523,6 +523,12 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
           subtitle: t.mining_audio_quality_hint,
         ),
         SettingsBodySearchEntry(
+          id: 'card_creation.anki.mining_audio_format',
+          hasRevealTarget: true,
+          title: t.mining_audio_format,
+          subtitle: t.mining_audio_format_hint,
+        ),
+        SettingsBodySearchEntry(
           id: 'card_creation.anki.mining_audio_head_pad',
           hasRevealTarget: true,
           title: t.mining_audio_head_pad,

@@ -51,8 +51,6 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart'
     show kMangaPanelModelManifest;
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
 import 'package:path/path.dart' as p;
 
 /// 漫画页交给 [MangaLookupMiningController] 的最小视图：当前正文、页源与卡图来源、
@@ -430,6 +428,7 @@ final class MangaLookupMiningController {
       final MiningMediaCompression compression = MiningMediaCompression.resolve(
         imageTier: _prefs.miningImageQuality,
         audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
       );
       final bool followVolume = _prefs.miningAudioFollowPlaybackVolume;
       final double? gainDb = audiobookMiningClipGainDb(
@@ -447,7 +446,7 @@ final class MangaLookupMiningController {
         endMs: clip.range.endMs,
         outputPath: p.join(
           dir.path,
-          'sentence.${immersionMiningAudioExtension()}',
+          'sentence.${compression.audioFormat.extension}',
         ),
         audioChannels: compression.audioChannels,
         audioBitrate: compression.audioBitrate,
@@ -570,6 +569,7 @@ final class MangaLookupMiningController {
       final MiningMediaCompression compression = MiningMediaCompression.resolve(
         imageTier: _prefs.miningImageQuality,
         audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
       );
       final MangaPageCropResult? cropped = await cropMangaPageAsync(
         bytes,

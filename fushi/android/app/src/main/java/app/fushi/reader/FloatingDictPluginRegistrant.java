@@ -54,6 +54,15 @@ final class FloatingDictPluginRegistrant {
         } catch (Exception e) {
             Log.e(TAG, "Error registering plugin shared_preferences_android", e);
         }
+        // 句子音频选了 MP3（拍板 KVaud-OVEf）：Android 的 MediaCodec 没有 MP3 编码器，
+        // 应用外查词（:popup）制卡的句子音频改走 ffmpeg-kit 编码。插件挂上时不加载原生库，
+        // 第一次真正调用（探编码器表 / 编码）才加载，选 AAC 的用户不付这份开销。
+        try {
+            flutterEngine.getPlugins().add(
+                new com.arthenica.ffmpegkit.flutter.FFmpegKitFlutterPlugin());
+        } catch (Exception e) {
+            Log.e(TAG, "Error registering plugin ffmpeg_kit_next_flutter", e);
+        }
         try {
             flutterEngine.getPlugins().add(new com.tekartik.sqflite.SqflitePlugin());
         } catch (Exception e) {

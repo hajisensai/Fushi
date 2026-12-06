@@ -4,6 +4,8 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
@@ -138,7 +140,7 @@ void main() {
         expect(repo.coverLengthAtImport, greaterThan(100));
         expect(
           repo.minedContext!.sentenceAudioPath,
-          endsWith('immersion_audio.${immersionMiningAudioExtension()}'),
+          endsWith('immersion_audio.${SentenceAudioFormat.aac.extension}'),
         );
         expect(repo.audioLengthAtImport, greaterThan(100));
       },
@@ -166,7 +168,7 @@ void main() {
         // MP4/M4A ('ftyp' box at offset 4); desktop/Android produce raw ADTS AAC
         // (the old desktop ffmpeg-min had no ipod muxer; the container choice is kept as the existing contract), whose first frame starts
         // with the 12-bit 0xFFF sync word.
-        if (immersionMiningAudioExtension() == 'm4a') {
+        if (SentenceAudioFormat.aac.extension == 'm4a') {
           expect(String.fromCharCodes(cap.audioBytes!.skip(4).take(4)), 'ftyp');
         } else {
           expect(

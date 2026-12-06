@@ -37,8 +37,6 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show FushiRubySpan, TokenizationService;
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue, AudioPlaybackRange;
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart'
     show detectSubtitleContentLanguage, SubtitleContentLanguage;
@@ -1356,6 +1354,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             MiningMediaCompression.resolve(
               imageTier: appModel.prefsRepo.miningImageQuality,
               audioTier: appModel.prefsRepo.miningAudioQuality,
+              audioFormat: appModel.prefsRepo.miningAudioFormat,
               format: appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         tempDir = await createScratchTemp('fushi_music_mine_audio_');
@@ -1390,7 +1389,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           endMs: clip.endMs,
           outputPath: p.join(
             tempDir.path,
-            'sentence.${immersionMiningAudioExtension()}',
+            'sentence.${compression.audioFormat.extension}',
           ),
           audioChannels: compression.audioChannels,
           audioBitrate: compression.audioBitrate,

@@ -36,6 +36,8 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart'
         MiningClipFormat,
         MiningStillFormat,
         VideoMiningImageMode;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show kMiningPadMaxMs;
 import 'package:fushi/src/platform/host_platform.dart';
@@ -625,6 +627,28 @@ CtlBodyPage _mediaPage() {
             .toDouble(),
         onChanged: (SettingsContext c, double v) =>
             c.appModel.prefsRepo.setMiningAudioQuality(v.round()),
+      ),
+      // 拍板 KVaud-OVEf：句子音频格式。本进程 ffmpeg 探明没有 LAME 时整行置灰、显示生效的
+      // AAC（[miningAudioFormatSelectable]）。
+      SettingsSegmentedItem<SentenceAudioFormat>(
+        id: _id('mining_audio_format'),
+        title: t.mining_audio_format,
+        subtitle: t.mining_audio_format_hint,
+        subtitleBuilder: (SettingsContext _) => miningAudioFormatSubtitle(),
+        defaultValue: SentenceAudioFormat.aac,
+        options: <SettingsSegmentOption<SentenceAudioFormat>>[
+          for (final SentenceAudioFormat format in SentenceAudioFormat.values)
+            SettingsSegmentOption<SentenceAudioFormat>(
+              value: format,
+              label: miningAudioFormatLabel(format),
+            ),
+        ],
+        enabled: (SettingsContext _) => miningAudioFormatSelectable(),
+        selected: (SettingsContext c) => miningAudioFormatSelectable()
+            ? c.appModel.prefsRepo.miningAudioFormatChoice
+            : c.appModel.prefsRepo.miningAudioFormat,
+        onChanged: (SettingsContext c, SentenceAudioFormat v) =>
+            c.appModel.prefsRepo.setMiningAudioFormat(v),
       ),
       _padSlider(
         id: 'mining_audio_head_pad',

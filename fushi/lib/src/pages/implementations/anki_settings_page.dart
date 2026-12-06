@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
@@ -1174,6 +1175,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           child: _buildMiningAudioQualityRow(),
         ),
         SettingsSearchTarget(
+          id: 'card_creation.anki.mining_audio_format',
+          child: _buildMiningAudioFormatRow(),
+        ),
+        SettingsSearchTarget(
           id: 'card_creation.anki.mining_audio_head_pad',
           child: _buildMiningAudioPadRow(
             title: t.mining_audio_head_pad,
@@ -1349,6 +1354,42 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       readout: labels[tier],
       onChanged: (double value) {
         appModel.prefsRepo.setMiningAudioQuality(value.round());
+        setState(() {});
+      },
+    );
+  }
+
+  /// 句子音频格式分段条（拍板 KVaud-OVEf：AAC 默认 / MP3）。本进程 ffmpeg 探明没有 LAME
+  /// 时整行置灰、显示生效的 AAC 并说明原因；还没探明时先探（结果到了刷新这一行）。
+  Widget _buildMiningAudioFormatRow() {
+    final SentenceAudioEncoderSupport support =
+        SentenceAudioEncoderSupport.instance;
+    if (support.available == null) {
+      unawaited(
+        support.ensureProbed().then((_) {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
+    final bool selectable = miningAudioFormatSelectable();
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    return AdaptiveSettingsSegmentedRow<SentenceAudioFormat>(
+      title: t.mining_audio_format,
+      subtitle: miningAudioFormatSubtitle(),
+      icon: FushiIcons.audio,
+      segments: <ButtonSegment<SentenceAudioFormat>>[
+        for (final SentenceAudioFormat format in SentenceAudioFormat.values)
+          ButtonSegment<SentenceAudioFormat>(
+            value: format,
+            enabled: selectable,
+            label: Text(miningAudioFormatLabel(format)),
+          ),
+      ],
+      selected: selectable
+          ? prefs.miningAudioFormatChoice
+          : prefs.miningAudioFormat,
+      onChanged: (SentenceAudioFormat format) {
+        prefs.setMiningAudioFormat(format);
         setState(() {});
       },
     );

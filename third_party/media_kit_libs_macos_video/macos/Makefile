@@ -7,7 +7,7 @@ all: Frameworks/*.xcframework Frameworks/.symlinks Frameworks/.unified-ffmpeg
 # fushi.app/Contents layout (Frameworks/ + MacOS/) built and verified by
 # .github/workflows/ffmpeg-unified-mobile.yml (tool/ffmpeg-unified/mobile/build_macos.sh).
 UNIFIED_FFMPEG_ARCHIVE=$(abspath ../native/ffmpeg-unified-macos.tar.gz)
-UNIFIED_FFMPEG_SHA256SUM=31eab2c3b9900e54cebd0e67c365801c11348929aa3d512e2d705172885d5c68
+UNIFIED_FFMPEG_SHA256SUM=fdb6cd169c0049663ca4a210625a1060132616dfc05407dd31d6dbc63bc872aa
 
 Frameworks/.unified-ffmpeg: $(UNIFIED_FFMPEG_ARCHIVE)
 	shasum -a 256 -c <<< '${UNIFIED_FFMPEG_SHA256SUM}  $(UNIFIED_FFMPEG_ARCHIVE)'

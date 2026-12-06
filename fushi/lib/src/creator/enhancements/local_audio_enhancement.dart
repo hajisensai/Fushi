@@ -251,6 +251,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
     return synthesizeMiningTtsFallback(
       text: word,
       choice: choice,
+      audioFormat: appModel.prefsRepo.miningAudioFormat,
       // 系统语音念哪种语言（BUG-3669，判据见 [resolveSystemTtsLanguageTag]）：
       // 知道这条词条出自哪本词典时用它声明的词头语言，否则看文字与已装词典。
       // 文字判据看词头 + 读音：日语汉字词的词头只有汉字（中日共用、不算证据），
