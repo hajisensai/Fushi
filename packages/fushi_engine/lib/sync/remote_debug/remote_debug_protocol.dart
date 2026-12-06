@@ -15,6 +15,8 @@ library;
 
 import 'dart:math';
 
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
+
 /// 互联端点的路由根。
 const String kRemoteDebugRoot = '/api/debug';
 
@@ -107,6 +109,7 @@ final class RemoteDebugLogRecord {
   };
 
   /// 坏形状回 null（对端的数据不可信，一条坏记录不拖垮整页）。
+  @remoteJsonParser
   static RemoteDebugLogRecord? fromJson(Object? json) {
     if (json is! Map) return null;
     final Object? seq = json['seq'];
@@ -173,6 +176,7 @@ final class RemoteDebugLogPage {
     ],
   };
 
+  @remoteJsonParser
   static RemoteDebugLogPage? fromJson(Object? json) {
     if (json is! Map) return null;
     final Object? epoch = json['epoch'];

@@ -24,7 +24,8 @@ final class _Channel implements RemoteDebugPushChannel {
   @override
   Future<void> push(RemoteDebugPushBatch batch, {required bool reload}) async {
     final Object? f = failWith;
-    if (f != null) throw f;
+    if (f is Exception) throw f;
+    if (f is Error) throw f;
     batches.add(batch);
     reloads.add(reload);
   }

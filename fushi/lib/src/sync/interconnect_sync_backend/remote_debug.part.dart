@@ -10,7 +10,7 @@ part of '../interconnect_sync_backend.dart';
 /// 调用方据此显示「主机没开远程调试」或停止推送。其余错误按同步层的统一口径抛。
 mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
   /// 所连 host 的只读状态。
-  Future<Map<String, Object?>> getRemoteDebugHostStatus({
+  Future<Map<String, String?>> getRemoteDebugHostStatus({
     required SyncRepository repo,
   }) async {
     await _reloadSessionFrom(repo);
@@ -22,8 +22,12 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
       res,
       'GET ${InterconnectRemoteDebugOps.status.pattern}',
     );
+    // 状态是诊断用的开放键值：值一律按文本收（嵌套值摊平成文本；对端数据不可信）。
     return res.decodeObject(
-      (Map<String, dynamic> json) => Map<String, Object?>.from(json),
+      (Map<String, dynamic> json) => <String, String?>{
+        for (final MapEntry<String, dynamic> e in json.entries)
+          e.key: e.value == null ? null : '${e.value}',
+      },
     );
   }
 
