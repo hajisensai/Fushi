@@ -2550,6 +2550,8 @@
   "delete_prompt_title": "Auf anderem Gerät gelöscht",
   "delete_scope_no_channel": "Keine Synchronisierung konfiguriert – diese Löschung betrifft nur dieses Gerät",
   "delete_scope_sync_everywhere": "Von allen Geräten löschen",
+  "delete_scope_sync_everywhere_confirm": "This also deletes it on all your other synced devices and cannot be undone. Delete everywhere?",
+  "delete_scope_sync_everywhere_confirm_action": "Delete everywhere",
   "delete_scope_sync_everywhere_desc": "Wenn aktiviert, bestätigen andere Geräte die Löschung bei der nächsten Synchronisierung; sonst behalten sie ihre Kopie",
   "delete_statistics": "Auch Statistiken löschen",
   "delete_statistics_book_desc": "Lesezeit, gelesene Zeichen sowie Nachschlage-/Mining-Zahlen für dieses Buch werden auf allen Geräten aus den Statistiken entfernt",

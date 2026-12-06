@@ -2550,6 +2550,8 @@
   "delete_prompt_title": "다른 기기에서 삭제됨",
   "delete_scope_no_channel": "동기화가 설정되지 않았습니다 - 이 삭제는 이 기기에만 적용됩니다",
   "delete_scope_sync_everywhere": "모든 기기에서 삭제",
+  "delete_scope_sync_everywhere_confirm": "This also deletes it on all your other synced devices and cannot be undone. Delete everywhere?",
+  "delete_scope_sync_everywhere_confirm_action": "Delete everywhere",
   "delete_scope_sync_everywhere_desc": "체크하면 다음 동기화 때 다른 기기에서 삭제를 확인합니다. 체크하지 않으면 다른 기기에는 사본이 유지됩니다",
   "delete_statistics": "통계도 함께 삭제",
   "delete_statistics_book_desc": "이 책의 읽기 시간, 읽은 글자 수, 검색/마이닝 횟수가 모든 기기의 통계에서 삭제됩니다",
