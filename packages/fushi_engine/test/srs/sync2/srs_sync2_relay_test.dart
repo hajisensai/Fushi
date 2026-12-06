@@ -25,7 +25,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: id,
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
     );
   }
 
@@ -66,8 +66,7 @@ void main() {
     // 的段（`gen4/cmd/sync_relay.rs` `relayable`，Rust 侧同一拓扑的用例 `a_device_on_two_locations_relays_between_them`
     // 也是先确认）。用户在 B 上确认 C 之后，下一轮起 B 把 C 的段转发到互联。
     final String cId =
-        (await c.sync2Command(<String, Object?>{
-              'op': 'identity',
+        (await c.sync2Command(SrsKernelOp.identity, <String, Object?>{
               'now': 0,
             })).map['device']!
             as String;
@@ -92,8 +91,7 @@ void main() {
     );
     // A 从没连过网盘：它在网盘上只有转发件（作者签名原样），没有自己写的段。
     final String aId =
-        (await a.sync2Command(<String, Object?>{
-              'op': 'identity',
+        (await a.sync2Command(SrsKernelOp.identity, <String, Object?>{
               'now': 0,
             })).map['device']!
             as String;

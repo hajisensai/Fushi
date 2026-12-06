@@ -193,11 +193,13 @@ void main() {
     addTearDown(sub.cancel);
 
     // 补盐（G9-4 `collection_salts_add`）是可能改绑定的命令：真有新盐时提交后回包带 `bindingChanged`。
-    final Map<String, Object?> added = (await a.sync2Command(<String, Object?>{
-      'op': 'collection_salts_add',
-      'salts': <String>['01928c3e-0000-7000-8000-0000000000ff'],
-      'now': now,
-    })).map;
+    final Map<String, Object?> added = (await a.sync2Command(
+      SrsKernelOp.collectionSaltsAdd,
+      <String, Object?>{
+        'salts': <String>['01928c3e-0000-7000-8000-0000000000ff'],
+        'now': now,
+      },
+    )).map;
     expect(added['outcome'], 'saltsAdded');
     await Future<void>.delayed(Duration.zero);
     expect(a.debugBindingChanges, 2, reason: 'open + salts');
@@ -211,11 +213,13 @@ void main() {
     );
 
     // 同一批盐再补一次：`same`，不报。
-    final Map<String, Object?> same = (await a.sync2Command(<String, Object?>{
-      'op': 'collection_salts_add',
-      'salts': <String>['01928c3e-0000-7000-8000-0000000000ff'],
-      'now': now,
-    })).map;
+    final Map<String, Object?> same = (await a.sync2Command(
+      SrsKernelOp.collectionSaltsAdd,
+      <String, Object?>{
+        'salts': <String>['01928c3e-0000-7000-8000-0000000000ff'],
+        'now': now,
+      },
+    )).map;
     expect(same['outcome'], 'same');
     await Future<void>.delayed(Duration.zero);
     expect(a.debugBindingChanges, 2);

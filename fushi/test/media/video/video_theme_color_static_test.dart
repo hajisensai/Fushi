@@ -38,11 +38,23 @@ void main() {
         'Color _videoChromeButtonForeground(',
       );
       // Apple 恒白；M3E 走胶囊前景工厂（随 app 日间 / 深色模式，BUG：播放器不吃
-      // 日间 / 深色模式）。都不能退回裸 cs.primary / cs.onSurface。
-      expect(helper, contains('videoChromeNeutralForeground'));
-      expect(helper, contains('videoM3eChromeForegroundOf(context)'));
-      expect(helper, isNot(contains('cs.primary')));
-      expect(helper, isNot(contains('cs.onSurface')));
+      // 日间 / 深色模式）。都不能退回裸 cs.primary / cs.onSurface。两套取值在
+      // chrome 契约（[_VideoChromeSkin.buttonForeground]）里各写一次。
+      expect(helper, contains('_chromeSkin.buttonForeground(context)'));
+      final String impls = <String>[
+        for (final String cls in <String>[
+          'final class _VideoM3eChromeSkin',
+          'final class _VideoAppleChromeSkin',
+        ])
+          methodBody(
+            page.substring(page.indexOf(cls)),
+            'Color buttonForeground(BuildContext context)',
+          ),
+      ].join('\n');
+      expect(impls, contains('videoChromeNeutralForeground'));
+      expect(impls, contains('videoM3eChromeForegroundOf(context)'));
+      expect(impls, isNot(contains('cs.primary')));
+      expect(impls, isNot(contains('cs.onSurface')));
     });
 
     test('控制条按钮不再用 cs.primary / onSurface / 硬编码白色', () {

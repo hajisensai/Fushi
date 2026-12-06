@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
@@ -19,6 +19,8 @@ import 'package:fushi/src/pages/implementations/srs/srs_template_editor_page.dar
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show kFushiHeaderOverflowMenuKey;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -29,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 const String _kGlossary =
     '<div class="yomitan-glossary"><ol><li data-dictionary="大辞林">'
@@ -81,6 +84,7 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryDictionaries(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -96,9 +100,6 @@ Future<void> _pump(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -190,12 +191,12 @@ void main() {
       bool fushiCard = false,
       bool answer = false,
     }) async {
+      final AppModel hostApp = AppModel(testPlatformServices());
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
-            appProvider.overrideWith(
-              (Ref ref) => AppModel(testPlatformServices()),
-            ),
+            appProvider.overrideWith((Ref ref) => hostApp),
             srsCardFaceBuilderProvider.overrideWithValue((
               BuildContext context,
               SrsCardFace face,
@@ -303,13 +304,42 @@ void main() {
         apple: apple,
       );
       expect(_key('srs-note-preview'), findsNothing);
-      await tester.tap(_key('srs_note_preview').first);
+      if (apple) {
+        // Apple iOS 窄顶栏只放得下一颗动作 + 「⋯」：保存是编辑器主操作、恒外露
+        // （alwaysVisible），预览 / 历史 / 删除收进「⋯」，从菜单打开预览。
+        expect(_key('srs_note_save'), findsOneWidget);
+        expect(_key('srs_note_preview'), findsNothing);
+        await tester.tap(find.byKey(kFushiHeaderOverflowMenuKey).first);
+        await _settle(tester);
+        await tester.tap(find.text(t.srs_note_types_preview).last);
+      } else {
+        await tester.tap(_key('srs_note_preview').first);
+      }
       await _settle(tester);
       expect(_key('srs-note-preview-sheet'), findsOneWidget);
       expect(_inPreview(find.textContaining('食べる')), findsWidgets);
       await _unmount(tester);
     });
   }
+
+  // PR #4956 审查：「确认删除」改走只动「已删除 + 待裁决」笔记的裁决后，顶栏「删除」不能跟着变成空操作。
+  testWidgets('顶栏删除：没删的笔记确认后真的删掉', (WidgetTester tester) async {
+    final SrsDbStore store = await _open(tester);
+    final String note = await _note(tester, store, <String, String>{
+      'Term': '食べる',
+    });
+    await _pump(tester, store, note, size: const Size(1280, 1600));
+    if (_key('srs_note_delete').evaluate().isEmpty) {
+      await tester.tap(find.byKey(kFushiHeaderOverflowMenuKey));
+      await _settle(tester, rounds: 4);
+    }
+    await tester.tap(_key('srs_note_delete'));
+    await _settle(tester, rounds: 4);
+    await tester.tap(find.text(t.srs_note_delete).last);
+    await _settle(tester);
+    expect((await _db(tester, () => store.note(note)))!.deletedAt, isNotNull);
+    await _unmount(tester);
+  });
 
   testWidgets('字段名翻译 + ⓘ 展开说明与制卡来源', (WidgetTester tester) async {
     final SrsDbStore store = await _open(tester);

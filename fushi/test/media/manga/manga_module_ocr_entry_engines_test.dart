@@ -10,7 +10,7 @@
 /// 「平台不支持」形态，而不是在描述某个真实平台。）
 ///
 /// 修复方式不是补一个参数，而是把整套引擎依赖收成 [MangaOcrWizardEngines]（向导
-/// 的必填参数，漏传编译不过）并只在 [MangaOcrWizardEngines.resolve] 装配一次，
+/// 的必填参数，漏传编译不过）并只在 [resolveMangaOcrWizardEngines] 装配一次，
 /// 两个入口共用。本测试同时钉死：
 /// - ① 阅读器入口在有可用 host 时「配对主机」选项**出现**；
 /// - ② 无 host 时仍出现但不可用（保留持久化选择且不可触发）；
@@ -130,7 +130,7 @@ void main() {
             bookKey: 'manga1',
             title: '巻一',
             epubPath: p.join(imageDir.path, 'manga.json'),
-            extractDir: imageDir.path,
+            extractDir: rootRegistry.toStored(imageDir.path),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1700000000000,
@@ -252,7 +252,10 @@ void main() {
     expect(engines.remoteRunner, same(remote));
     expect(engines.lensRunner, isNotNull, reason: 'Lens 是移动端唯一本地可用引擎');
     expect(engines.service, same(service));
-    expect(engines.initialEnginePreference, appModel.mangaOcrEnginePreference);
+    expect(
+      engines.initialEnginePreference,
+      appModel.prefsRepo.mangaOcrEnginePreference,
+    );
   });
 
   testWidgets('④a externalRunner 的 desktop 三元是有意差异：非桌面无外部 CLI', (

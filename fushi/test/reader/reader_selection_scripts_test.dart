@@ -1,8 +1,8 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
@@ -193,7 +193,9 @@ void main() {
     test('selectFromPosition fires the onTextSelected handler (caret lookup '
         'reuses the same dictionary pipeline)', () {
       // Single onTextSelected emitter lives in selectFromPosition.
-      final int emitters = "callHandler('onTextSelected'".allMatches(js).length;
+      final int emitters = "fushiBridge.emit('onTextSelected'"
+          .allMatches(js)
+          .length;
       expect(emitters, 1);
     });
 
@@ -203,11 +205,11 @@ void main() {
     });
 
     test('calls Flutter InAppWebView handler for text selection', () {
-      expect(js, contains("callHandler('onTextSelected'"));
+      expect(js, contains("fushiBridge.emit('onTextSelected'"));
     });
 
     test('calls Flutter InAppWebView handler for empty tap', () {
-      expect(js, matches(RegExp(r"callHandler\(\s*'onTapEmpty'")));
+      expect(js, matches(RegExp(r"fushiBridge\.emit\(\s*'onTapEmpty'")));
     });
 
     // TODO-851：selectText 签名带第 4 参 fromHover。
@@ -221,14 +223,14 @@ void main() {
     test('onTapEmpty only fires on the non-hover (tap) path', () {
       // 全脚本仅一处 onTapEmpty 调用（selectText 空白分支）。
       final int emitters = RegExp(
-        r"callHandler\(\s*'onTapEmpty'",
+        r"fushiBridge\.emit\(\s*'onTapEmpty'",
       ).allMatches(js).length;
       expect(emitters, 1);
       // 该调用紧跟在 `if (!fromHover) {` 守卫之后。
       final RegExp guard = RegExp(
         r'if\s*\(\s*!fromHover\s*\)\s*\{\s*'
         // 允许带实参（点击坐标 + 视口尺寸，供点击翻页区域分发）。
-        r"window\.flutter_inappwebview\.callHandler\(\s*'onTapEmpty'[^;]*\);",
+        r"window\.fushiBridge\.emit\(\s*'onTapEmpty'[^;]*\);",
       );
       expect(
         guard.hasMatch(js),
@@ -282,13 +284,24 @@ void main() {
         reason: 'getCaretRange must adopt the nearest-char candidate on miss',
       );
 
-      // ② walker 仍 REJECT furigana（rt/rp），振假名永不被兜底命中；TODO-956 起
-      // 同样 REJECT 纯空白 / 纯换行文本节点，避免句子游走把块间空白当内容。
-      expect(js, contains("el.closest('rt, rp')"));
+      // ② walker 仍 REJECT 非正文（ruby 注释 rt / rp / rtc 与 script / style），振假名、
+      // 样式源码永不被兜底命中；TODO-956 起同样 REJECT 纯空白 / 纯换行文本节点，避免句子
+      // 游走把块间空白当内容。
+      expect(js, contains("rubyAnnotationSelector: 'rt, rp, rtc',"));
       expect(
         js,
-        contains('if (self.isFurigana(n)) return NodeFilter.FILTER_REJECT;'),
-        reason: 'walker must keep rejecting furigana (rt/rp) nodes',
+        contains(
+          "nonBodyTextSelector: 'rt, rp, rtc, script, style, noscript, template, title, noembed, noframes, datalist',",
+        ),
+      );
+      expect(
+        js,
+        contains('el.closest(window.fushiSelection.nonBodyTextSelector)'),
+      );
+      expect(
+        js,
+        contains('if (self.isNonBodyText(n)) return NodeFilter.FILTER_REJECT;'),
+        reason: 'walker must keep rejecting non-body text nodes',
       );
       expect(
         js,

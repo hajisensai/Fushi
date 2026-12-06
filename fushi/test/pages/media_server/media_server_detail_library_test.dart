@@ -129,7 +129,10 @@ void main() {
       'ep2',
     });
     expect(
-      rows.every((VideoBookRow r) => isMediaServerVideoPath(r.videoPath)),
+      rows.every(
+        (VideoBookRow r) =>
+            isMediaServerVideoPath(rootRegistry.resolveNullable(r.videoPath)),
+      ),
       isTrue,
     );
     expect(addButton(), findsNothing);

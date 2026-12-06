@@ -11,15 +11,13 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/pages/implementations/gal_lookup_calibration_canvas.dart';
 import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_apple_surface.dart';
-import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 bool _sameSourceViewport(WindowCaptureMetadata? a, WindowCaptureMetadata? b) {
@@ -905,20 +903,21 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
 
   @override
   Widget build(BuildContext context) {
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）；M3E 仍是全屏对话框。状态与保存出口（_finish）只有一份。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
-    final Widget captureButton = FushiIconButtonControl(
-      onPressed: _busy ? null : _capture,
-      icon: const FushiIcon(Icons.add_photo_alternate_outlined),
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 仍是全屏对话框。两种呈现的排法整块不同（页头放切换与动作 / 动作在底部），
+    // 由 FushiDialogSurfaceSwitch 选一套；状态与保存出口（_finish）只有一份。
+    // 页头动作用 [FushiIconButton]：放不下时才收得进「⋯」（BUG-5471）。
+    final Widget captureButton = FushiIconButton(
+      enabled: !_busy,
+      onTap: _busy ? null : _capture,
+      icon: Icons.add_photo_alternate_outlined,
       tooltip: _captureTooltip,
     );
-    final Widget removeButton = FushiIconButtonControl(
+    final Widget removeButton = FushiIconButton(
       key: const ValueKey<String>('calibration-remove-sample'),
-      onPressed: _busy || _sample == null ? null : _removeSample,
-      icon: const FushiIcon(Icons.delete_outline),
+      enabled: !(_busy || _sample == null),
+      onTap: _busy || _sample == null ? null : _removeSample,
+      icon: Icons.delete_outline,
       tooltip: t.game_lookup_samples_remove,
     );
     final Widget applyButton = FushiFilledButton.icon(
@@ -933,9 +932,8 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
       icon: const FushiIcon(Icons.sports_esports_outlined),
       label: Text(t.game_lookup_samples_apply),
     );
-    final Widget surface;
-    if (appleForm == null) {
-      surface = FushiDialog.fullscreen(
+    final Widget surface = FushiDialogSurfaceSwitch(
+      dialog: (BuildContext context) => FushiDialog.fullscreen(
         child: Scaffold(
           appBar: FushiAppBar(
             automaticallyImplyLeading: false,
@@ -959,22 +957,22 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
             ],
           ),
         ),
-      );
-    } else {
-      surface = FushiAppleSurfaceFrame(
+      ),
+      appleSurface: (BuildContext context) => FushiAppleSurfaceFrame(
         title: _title,
         scrollable: false,
         bodyPadding: EdgeInsets.zero,
-        // 整页返回 = 关闭（PopScope 把它接到 _finish），sheet 才放「关闭」。
+        // 整页返回 = 关闭（PopScope 把它接到 _finish），「关闭」由外壳只排在 sheet。
         actions: <Widget>[
           captureButton,
           removeButton,
-          if (appleForm == FushiAppleSurfaceForm.sheet)
-            FushiTextButton(
+          FushiSurfaceDismissAction(
+            child: FushiTextButton(
               key: const ValueKey<String>('calibration-close'),
               onPressed: _busy ? null : () => _finish(),
               child: Text(t.dialog_close),
             ),
+          ),
           applyButton,
         ],
         body: Column(
@@ -997,8 +995,8 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
     return PopScope(
       canPop: !_busy && !_dirty,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -1149,23 +1147,12 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
     );
   }
 
-  Widget _secondaryText(String value) => Text(
-    value,
-    style: isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).subtitleStyle(context)
-        : Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-  );
+  Widget _secondaryText(String value) =>
+      Text(value, style: GalWorkbenchSkin.of(context).secondaryStyle);
 
   /// 步骤 / 「高级」的小节标题：M3E titleSmall emphasized，Apple 行标题字号 semibold。
-  TextStyle _sectionTitleStyle() => isGlassDesign(context)
-      ? appleTextStyle(
-          context,
-          size: FushiAppleMetrics.of(context).titleSize,
-          weight: FontWeight.w600,
-        )
-      : context.fushiType.titleSmallEmphasized;
+  TextStyle _sectionTitleStyle() =>
+      GalWorkbenchSkin.of(context).sectionTitleStyle;
 
   bool get _canSwitchSlot =>
       widget.slot != null &&
@@ -1303,7 +1290,7 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           key: const ValueKey<String>('calibration-special-character-width'),
           contentPadding: EdgeInsets.zero,
           title: Text(t.game_lookup_samples_special_chars_title),
@@ -1654,7 +1641,7 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
               setState(() => _showAdvanced = value),
           children: [
             if (_samples.length > 1)
-              FushiSwitchListTile.adaptive(
+              FushiSwitchListTile(
                 key: const ValueKey<String>('calibration-fit-all'),
                 contentPadding: EdgeInsets.zero,
                 title: Text(t.game_lookup_samples_fit_all),

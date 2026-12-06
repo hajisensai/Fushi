@@ -9,6 +9,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, VariableDeclaration, VariableDeclarationList;
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-1650 守卫：制卡图片/GIF 清晰度 + 音频质量两滑块（替代旧「压缩」开关）。
@@ -20,6 +24,27 @@ import '../helpers/source_guard.dart';
 /// 3. 三条媒体链路调用点（video / reader 句子音频 / texthooker）都读 miningImageQuality
 ///    /miningAudioQuality 经 resolve 选档并把档喂进底层；
 /// 4. Anki 设置页有这两个滑块行，wire 到 AppModel.miningImageQuality / miningAudioQuality。
+
+/// [src] 里由 [pref] 初始化的 `final <type> x = …;` 局部变量名（按语法树取初值：注释掉的
+/// 诱饵声明不算，初值里的分号也不会把它截断）。
+/// [src] 里全部命名实参 `label:` 的值（按语法树取：注释掉的实参不算，复审 #4785 实测
+/// 正则扫原文时 `// stillFormat: x,` 照样命中，漏传不红）。
+List<String> _namedArgs(String src, String label) => <String>[
+  for (final Expression e in namedArgumentNodes(DartSource(src).unit, label))
+    e.toSource(),
+];
+
+Set<String> _localsDerivedFrom(String src, String type, String pref) =>
+    <String>{
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(src).unit,
+      ))
+        if (v.parent case final VariableDeclarationList list
+            when list.isFinal &&
+                list.type?.toSource() == type &&
+                (v.initializer?.toSource().contains(pref) ?? false))
+          v.name.lexeme,
+    };
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -141,8 +166,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.miningImageQuality') &&
-            src.contains('audioTier: appModel.miningAudioQuality'),
+            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
+            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
         isTrue,
         reason: '视频 mining 必须据两档 resolve 选档',
       );
@@ -211,8 +236,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.miningImageQuality') &&
-            src.contains('audioTier: appModel.miningAudioQuality'),
+            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
+            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
         isTrue,
         reason: '阅读器句子音频必须据两档 resolve 选档',
       );
@@ -240,8 +265,8 @@ void main() {
         isTrue,
         reason: '音频滑块标题用 i18n key mining_audio_quality',
       );
-      expect(src.contains('appModel.setMiningImageQuality'), isTrue);
-      expect(src.contains('appModel.setMiningAudioQuality'), isTrue);
+      expect(src.contains('appModel.prefsRepo.setMiningImageQuality'), isTrue);
+      expect(src.contains('appModel.prefsRepo.setMiningAudioQuality'), isTrue);
     });
 
     // BUG-1039：两个滑块的满档过去都叫「原片 / Native」，但都名不副实——图片满档对 GIF
@@ -294,7 +319,7 @@ void main() {
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningAnimatedFormat',
-          'appModel',
+          'appModel.prefsRepo',
         ),
         // gal 入口读的是「全局 + 本游戏覆盖」解析后的设置（反馈 3dRZdakRdJ）：
         // owner 是解析结果局部变量，其来源由下面的 gal 解析守卫锁住。
@@ -314,17 +339,12 @@ void main() {
         // 允许把偏好先落成局部变量再传（视频入口要传两处，本来就该只读一次）。
         // 允许集 = 偏好本身 + 所有**由该偏好初始化**的 MiningAnimatedFormat 局部变量；
         // 换成字面量、换成另一个域的偏好、换成无关局部变量都不在集里 → 红。
-        final Set<String> allowed = <String>{pref};
-        for (final RegExpMatch m in RegExp(
-          r'final MiningAnimatedFormat (\w+)\s*=\s*([^;]*);',
-          multiLine: true,
-        ).allMatches(src)) {
-          if (m.group(2)!.contains(pref)) allowed.add(m.group(1)!);
-        }
+        final Set<String> allowed = <String>{
+          pref,
+          ..._localsDerivedFrom(src, 'MiningAnimatedFormat', pref),
+        };
         for (final String param in <String>['format', 'animatedFormat']) {
-          final Iterable<String> actual = RegExp(
-            '\\b$param:\\s*([\\w.]+)',
-          ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+          final List<String> actual = _namedArgs(src, param);
           expect(
             actual.isNotEmpty && actual.every(allowed.contains),
             isTrue,
@@ -343,7 +363,7 @@ void main() {
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningStillFormat',
-          'appModel',
+          'appModel.prefsRepo',
         ),
         'lib/src/pages/implementations/texthooker_page.dart': (
           'stillFormat',
@@ -358,16 +378,11 @@ void main() {
         final (String getter, String owner) = wiring;
         final String src = File(path).readAsStringSync();
         final String pref = '$owner.$getter';
-        final Set<String> allowed = <String>{pref};
-        for (final RegExpMatch m in RegExp(
-          r'final MiningStillFormat (\w+)\s*=\s*([^;]*);',
-          multiLine: true,
-        ).allMatches(src)) {
-          if (m.group(2)!.contains(pref)) allowed.add(m.group(1)!);
-        }
-        final Iterable<String> actual = RegExp(
-          r'\bstillFormat:\s*([\w.]+)',
-        ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+        final Set<String> allowed = <String>{
+          pref,
+          ..._localsDerivedFrom(src, 'MiningStillFormat', pref),
+        };
+        final List<String> actual = _namedArgs(src, 'stillFormat');
         expect(
           actual.isNotEmpty && actual.every(allowed.contains),
           isTrue,
@@ -410,9 +425,7 @@ void main() {
           'stillFormat',
           'clipFormat',
         ]) {
-          final Iterable<String> actual = RegExp(
-            '\\b$axis:\\s*([\\w.]+)',
-          ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+          final List<String> actual = _namedArgs(src, axis);
           expect(
             actual.isNotEmpty &&
                 actual.every((String v) => v == 'mining.$axis'),

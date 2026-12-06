@@ -1,6 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/fushi_m3e_misc_themes.dart';
+import 'package:fushi/src/utils/adaptive/fushi_m3e_misc_themes.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:material_ui/material_ui.dart';

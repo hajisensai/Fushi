@@ -747,12 +747,14 @@ void FloatingLyricWindow::SetVoiceState(bool replaying, bool recapturing,
 
 void FloatingLyricWindow::FlashNotice(const std::wstring& text,
                                       uint32_t bg_color, uint32_t text_color,
-                                      int enter_ms, int hold_ms, int exit_ms) {
+                                      int enter_ms, int hold_ms, int exit_ms,
+                                      int64_t notice_id) {
   if (text.empty() || hwnd_ == nullptr || !visible_) {
     return;
   }
   const ULONGLONG now = GetTickCount64();
   notice_text_ = text;
+  notice_id_ = notice_id;
   notice_bg_color_ = bg_color;
   notice_text_color_ = text_color;
   notice_enter_ms_ = std::max(0, enter_ms);
@@ -811,6 +813,7 @@ void FloatingLyricWindow::ScheduleNoticeTick(ULONGLONG now) {
 void FloatingLyricWindow::ClearNotice() {
   const bool had_notice = !notice_text_.empty();
   notice_text_.clear();
+  notice_id_ = 0;
   notice_rect_valid_ = false;
   if (hwnd_ != nullptr) {
     KillTimer(hwnd_, kNoticeTimerId);
@@ -1715,11 +1718,17 @@ LRESULT FloatingLyricWindow::HandleMessage(HWND hwnd, UINT message,
       const float x = static_cast<float>(GET_X_LPARAM(lparam));
       const float y = static_cast<float>(GET_Y_LPARAM(lparam));
 
-      // 0. 提示胶囊盖在最上层：点它只是把它收起，不查词、不拖窗、不触发按钮。
+      // 0. 提示胶囊盖在最上层：点它收起，不查词、不拖窗、不触发按钮；带 id 的
+      //    （失败胶囊的「点按重试」）同一下回报 Dart 一次。
       if (notice_rect_valid_ && x >= notice_rect_.left &&
           x <= notice_rect_.right && y >= notice_rect_.top &&
           y <= notice_rect_.bottom) {
+        const int64_t tapped = notice_id_;
+        notice_id_ = 0;
         DismissNotice();
+        if (tapped != 0 && on_notice_tap_) {
+          on_notice_tap_(tapped);
+        }
         return 0;
       }
 

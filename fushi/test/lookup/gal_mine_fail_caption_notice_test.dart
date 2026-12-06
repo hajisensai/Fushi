@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
@@ -98,6 +98,22 @@ void main() {
       }
     });
 
+    test('retryable is carried so the caption can offer the retry', () {
+      final QueuedMineTicket ticket = begin(originOnScreen: () => false);
+      final QueuedMineSettlement? plain = OverlayQueuedMines.unseenFailure(
+        ticket,
+        failedReply,
+      );
+      expect(plain!.retryable, isFalse);
+      final QueuedMineSettlement? retryable = OverlayQueuedMines.unseenFailure(
+        ticket,
+        failedReply,
+        retryable: true,
+      );
+      expect(retryable!.retryable, isTrue);
+      expect(retryable.token, ticket.token);
+    });
+
     test('the user muted failure notices → nothing flashes either', () {
       MineNotices.filter = (MineToastStatus status) =>
           status != MineToastStatus.failed;
@@ -131,6 +147,28 @@ void main() {
       expect(
         colors.text,
         0xFF000000 | (theme.colorScheme.onErrorContainer.toARGB32() & 0xFFFFFF),
+      );
+    });
+
+    test('confirm tone → inverseSurface / onInverseSurface (both systems)', () {
+      final ThemeData theme = ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4)),
+      );
+      final GalHookNoticeColors colors = galHookNoticeColors(
+        theme,
+        tone: GalHookNoticeTone.confirm,
+      );
+      expect(
+        colors.background,
+        0xFF000000 | (theme.colorScheme.inverseSurface.toARGB32() & 0xFFFFFF),
+      );
+      expect(
+        colors.text,
+        0xFF000000 | (theme.colorScheme.onInverseSurface.toARGB32() & 0xFFFFFF),
+      );
+      expect(
+        galHookNoticeColors(null, tone: GalHookNoticeTone.confirm).background,
+        isNot(galHookNoticeColors(null).background),
       );
     });
 
@@ -185,8 +223,58 @@ void main() {
         'enterMs': 325,
         'holdMs': 8000,
         'exitMs': 165,
+        'id': 0,
       });
     });
+
+    test(
+      'onTap: native reports the id once; a newer notice voids it',
+      () async {
+        int taps = 0;
+        int lastId() =>
+            (calls.last.arguments as Map<Object?, Object?>)['id']! as int;
+        await GalHookTextOverlayChannel.flashNotice(
+          text: 'a',
+          backgroundColor: 0,
+          textColor: 0,
+          enterMs: 0,
+          holdMs: 0,
+          exitMs: 0,
+          onTap: () => taps++,
+        );
+        final int id = lastId();
+        expect(id, greaterThan(0));
+        expect(GalHookTextOverlayChannel.debugPendingNoticeTapId, id);
+        GalHookTextOverlayChannel.debugNoticeTapped(id + 1);
+        expect(taps, 0, reason: 'a stale / foreign id is ignored');
+        GalHookTextOverlayChannel.debugNoticeTapped(id);
+        GalHookTextOverlayChannel.debugNoticeTapped(id);
+        expect(taps, 1, reason: 'one-shot');
+
+        await GalHookTextOverlayChannel.flashNotice(
+          text: 'b',
+          backgroundColor: 0,
+          textColor: 0,
+          enterMs: 0,
+          holdMs: 0,
+          exitMs: 0,
+          onTap: () => taps += 10,
+        );
+        final int older = lastId();
+        await GalHookTextOverlayChannel.flashNotice(
+          text: 'c',
+          backgroundColor: 0,
+          textColor: 0,
+          enterMs: 0,
+          holdMs: 0,
+          exitMs: 0,
+        );
+        expect(lastId(), 0);
+        GalHookTextOverlayChannel.debugNoticeTapped(older);
+        expect(taps, 1, reason: 'the replaced notice no longer retries');
+        expect(GalHookTextOverlayChannel.debugPendingNoticeTapId, isNull);
+      },
+    );
 
     test('empty text / unsupported platform send nothing', () async {
       await GalHookTextOverlayChannel.flashNotice(
@@ -226,13 +314,23 @@ void main() {
       expect(src, contains('GalHookTextOverlayChannel.flashNotice('));
       // 时长取动效 token，不另立常量。
       expect(src, contains('FushiMotion.medium.inMilliseconds'));
-      expect(src, contains('FushiNoticeDwell.mineFailed.inMilliseconds'));
+      expect(src, contains('hold: FushiNoticeDwell.mineFailed'));
+      // 胶囊上的重试与卡上的 + / toast 共用同一个一次性入口，不直接调 rewrite。
+      expect(src, contains('retryable: rewrite != null'));
+      expect(src, contains('OverlayQueuedMines.retry(token)'));
+      // 胶囊上点的重试，结局（成功也算）报回胶囊。
+      expect(src, contains('_captionRetryTokens.remove(queued.token)'));
     });
 
     test('native routes flashNotice to the caption window', () {
+      final String runner = read('windows/runner/flutter_window.cpp');
+      expect(runner, contains('gal_hook_text_window_->FlashNotice('));
+      // 点了带 id 的胶囊回报 Dart（失败胶囊的「点按重试」）。
+      expect(runner, contains('SetNoticeTapCallback('));
+      expect(runner, contains('"noticeTapped"'));
       expect(
-        read('windows/runner/flutter_window.cpp'),
-        contains('gal_hook_text_window_->FlashNotice('),
+        read('lib/src/platform/gal_hook_text_overlay_channel.dart'),
+        contains("case 'noticeTapped':"),
       );
       final String window = read('windows/runner/floating_lyric_window.cpp');
       // 隐藏时清掉：浮窗重新显示时不冒出一条过期的失败。
@@ -242,8 +340,8 @@ void main() {
         ).hasMatch(window),
         isTrue,
       );
-      // 点胶囊只收起它，排在按钮 / 查词 / 拖窗之前。
-      final int dismiss = window.indexOf('DismissNotice();\n        return 0;');
+      // 点胶囊收起它（带 id 时回报一次），排在按钮 / 查词 / 拖窗之前。
+      final int dismiss = window.indexOf('on_notice_tap_(tapped);');
       final int controls = window.indexOf(
         'const std::string action = ControlActionAt(x, y);',
       );

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
 /// Tracking plugin credentials (`<support>/tracking_plugins/.credentials/`,
@@ -10,15 +11,22 @@ void main() {
   String read(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('the plugin root is still <database dir>/tracking_plugins', () {
+    // The root comes from the registry: the tracking_plugins area under the
+    // support root (`files/` on Android).
     expect(
-      read('lib/src/models/app_model.dart'),
-      contains("path.join(databaseDirectory.path, 'tracking_plugins')"),
+      read('lib/src/models/app_model.dart').replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        'AppStorageArea.trackingPlugins.pathUnder(databaseDirectory.path,)',
+      ),
     );
+    expect(AppStorageArea.trackingPlugins.root, StorageRootId.support);
+    expect(AppStorageArea.trackingPlugins.relativePath, 'tracking_plugins');
   });
 
   test('both Android backup rule files exclude the credential vault', () {
-    const List<String> rules = <String>[
-      '<exclude domain="file" path="tracking_plugins/.credentials/" />',
+    final List<String> rules = <String>[
+      '<exclude domain="file" '
+          'path="${AppStorageArea.trackingPlugins.relativePath}/.credentials/" />',
       '<exclude domain="sharedpref" path="FlutterSecureStorage.xml" />',
       '<exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />',
     ];

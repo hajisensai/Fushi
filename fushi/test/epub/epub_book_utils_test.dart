@@ -209,7 +209,7 @@ void main() {
             final String payloadBody = reader.substring(payloadIdx, endIdx);
 
             expect(
-              payloadBody.contains('_book?.mediaType('),
+              payloadBody.contains('_session.book?.mediaType('),
               isTrue,
               reason:
                   '拦截器不再读 EPUB 声明的 media-type，退回「按扩展名猜」——'

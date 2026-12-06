@@ -23,9 +23,9 @@ import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/leaderboard/install_identity.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 读系统机器标识；取不到返回 null。
 typedef InstallMachineIdReader = Future<String?> Function();

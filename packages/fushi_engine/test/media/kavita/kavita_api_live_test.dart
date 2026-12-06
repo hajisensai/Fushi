@@ -2,10 +2,11 @@
 //
 // Skipped unless KAVITA_URL and KAVITA_KEY are set. It never writes progress,
 // never marks anything read, and never prints the key or any authenticated URL.
+import 'dart:io';
+
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:test/test.dart';
-import 'dart:io';
 
 void main() {
   final String? url = Platform.environment['KAVITA_URL'];

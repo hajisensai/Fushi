@@ -198,9 +198,16 @@ class FloatingLyricWindow {
   // 后台写卡失败）。|enter_ms| 淡入上移、停 |hold_ms|、|exit_ms| 淡出；0 = 瞬间到位
   // （Dart 已按动效 token 与「减弱动态」算好）。点胶囊即提前淡出。窗口没显示时直接
   // 丢弃——这一刻看不见的提示，过后再冒出来只会误导。新的一条顶掉旧的一条。
+  // |notice_id| 非 0 时点胶囊还会经 SetNoticeTapCallback 回报这个 id 一次（失败
+  // 胶囊上的「点按重试」）；0 = 点了只收起。
   void FlashNotice(const std::wstring& text, uint32_t bg_color,
                    uint32_t text_color, int enter_ms, int hold_ms,
-                   int exit_ms);
+                   int exit_ms, int64_t notice_id);
+  // 用户点了带 id 的提示胶囊（见 FlashNotice）。
+  using NoticeTapCallback = std::function<void(int64_t notice_id)>;
+  void SetNoticeTapCallback(NoticeTapCallback callback) {
+    on_notice_tap_ = std::move(callback);
+  }
   void SetClickLookupEnabled(bool enabled);
   // 查词触发方式（Dart 偏好 `gal_hook_lookup_trigger`）：
   // 0 = 左键单击（默认，历史行为）/ 1 = 鼠标中键 / 2 = 鼠标侧键（XButton1/2）。
@@ -534,6 +541,8 @@ class FloatingLyricWindow {
   std::wstring notice_text_;
   uint32_t notice_bg_color_ = 0;
   uint32_t notice_text_color_ = 0;
+  // 点胶囊要回报的 id（0 = 不回报）；回报一次即清零。
+  int64_t notice_id_ = 0;
   ULONGLONG notice_start_ms_ = 0;
   ULONGLONG notice_exit_at_ms_ = 0;
   int notice_enter_ms_ = 0;
@@ -676,6 +685,7 @@ class FloatingLyricWindow {
   LookupCallback on_lookup_;
   ContextLookupCallback on_context_lookup_;
   ControlCallback on_control_;
+  NoticeTapCallback on_notice_tap_;
   LockCallback on_lock_;
   PassThroughCallback on_pass_through_;
   BoundsCallback on_bounds_;

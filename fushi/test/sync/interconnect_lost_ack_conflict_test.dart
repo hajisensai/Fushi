@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +11,10 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 /// BUG-3528：互联推送「写入已落地、确认丢失」被误判成冲突。
 ///
@@ -58,7 +62,7 @@ class _LostAckBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video[id] ?? (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -66,7 +70,7 @@ class _LostAckBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     if (dropWrite) throw TimeoutException('interconnect request timed out');
     video[id] = (positionMs: positionMs, updatedAtMs: updatedAtMs);
@@ -80,7 +84,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: 'shino2',
       title: 'shino2',
       epubPath: '/tmp/shino2/original.epub',
-      extractDir: '/tmp/shino2',
+      extractDir: rootRegistry.toStored('/tmp/shino2'),
       chapterCount: 1,
       chaptersJson: '["c"]',
       importedAt: 0,
@@ -115,7 +119,7 @@ void main() {
       // 两端此前在第 30 页达成一致。
       await _setLocal(db, book, 30, 1000);
       backend.books['shino2'] = _page(30, 1000);
-      await sync.recordBaseline(book, _page(30, 1000));
+      await sync.recordBaseline(book, BookProgressBaseline.of(_page(30, 1000)));
     });
 
     tearDown(() => db.close());
@@ -127,8 +131,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -137,22 +141,23 @@ void main() {
 
       // 16:34 读到 131 页。
       await _setLocal(db, book, 131, 3000);
-      final RemoteBookProgress local = await sync.localProgress(book);
-      final RemoteBookProgress remote = await sync.remoteProgress(book);
+      final RemoteBookProgress local = await sync.localValue(book);
+      final RemoteBookProgress remote = await sync.remoteValue(book);
 
       // 只看已确认基线（修复前的判据）就是截图里的幻象冲突。
       expect(
-        resolveBookProgressThreeWay(
+        decideRegisterThreeWay(
+          kBookProgressRegister,
           local: local,
           remote: remote,
           base: await sync.baseline(book),
         ),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
 
       expect(
         await sync.decide(book, local: local, remote: remote),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
       expect((await sync.baseline(book))!.sectionIndex, 87);
     });
@@ -163,8 +168,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -175,10 +180,10 @@ void main() {
       expect(
         await sync.decide(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
     });
 
@@ -186,8 +191,8 @@ void main() {
       await _setLocal(db, book, 87, 2000);
       await sync.pushLocal(
         book,
-        local: await sync.localProgress(book),
-        remote: await sync.remoteProgress(book),
+        local: await sync.localValue(book),
+        remote: await sync.remoteValue(book),
       );
       expect(
         await db.getSyncBaseline(
@@ -220,8 +225,8 @@ void main() {
     tearDown(() => db.close());
 
     Future<void> setLocal(int positionMs, int at) async {
-      await db.setPrefTyped<int>(videoRemotePositionPrefKey('v'), positionMs);
-      await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('v'), at);
+      await setTestVideoPositionMs(db, 'v', positionMs);
+      await setTestVideoPositionAt(db, 'v', at);
     }
 
     test('sweep 推送确认丢失 → 下一轮推送而不是冲突', () async {
@@ -230,8 +235,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -241,10 +246,10 @@ void main() {
       expect(
         await sync.decide(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
       expect(await sync.baseline('v'), 600);
     });
@@ -261,10 +266,10 @@ void main() {
       expect(
         await sync.decide(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
     });
   });

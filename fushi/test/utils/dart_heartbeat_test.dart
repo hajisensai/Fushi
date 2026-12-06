@@ -77,10 +77,10 @@ void main() {
     ).readAsStringSync();
     final String main = File('lib/main.dart').readAsStringSync();
 
-    expect(dart, contains("invokeMethod<void>('dartHeartbeat')"));
+    expect(dart, contains('invoke<void>(FushiWindowMethods.dartHeartbeat)'));
     expect(
       window,
-      contains('call.method_name() == "dartHeartbeat"'),
+      contains('void FlutterWindow::WindowDartHeartbeat('),
       reason: 'runner 必须处理 Dart 的 dartHeartbeat，否则永远不会布防',
     );
     expect(window, contains('::fushi::NoteDartHeartbeat();'));

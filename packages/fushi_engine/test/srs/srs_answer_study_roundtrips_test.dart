@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsReviewLog;
 import 'package:test/test.dart';
 
 import 'apkg/apkg_test_support.dart';
@@ -125,6 +126,56 @@ void main() {
       lessThanOrEqualTo(small.statements),
       reason: 'small=$small large=$large [${counter.summary()}]',
     );
+  });
+
+  test('翻面前用时随日志落库、读回（内核原样保留 qdur）；超过总用时的按总用时记', () async {
+    final (SrsDbStore store, SrsReadCounter _) = await _open();
+    await _import(store, 3);
+    final String deck = await _biggestRoot(store);
+    final String first = (await store.studyState(deck))!.next!;
+    final SrsAnswerOutcome a = await store.answerAndStudy(
+      first,
+      3,
+      durationMs: 5200,
+      questionMs: 3100,
+      studyDeckId: deck,
+    );
+    expect(a.log.durationMs, 5200);
+    expect(a.log.questionMs, 3100);
+    final String second = a.study!.next!;
+    final SrsAnswerOutcome b = await store.answerAndStudy(
+      second,
+      3,
+      durationMs: 2000,
+      questionMs: 9000,
+    );
+    expect(b.log.questionMs, 2000);
+    final String third = (await store.studyState(deck))!.next!;
+    final SrsAnswerOutcome c = await store.answerAndStudy(
+      third,
+      3,
+      durationMs: 1000,
+    );
+    expect(c.log.questionMs, isNull);
+
+    final Map<String, List<SrsReviewLog>> logs = await store.logsOfCards(
+      <String>[first, second, third],
+    );
+    SrsReviewLog read(String card, String id) =>
+        logs[card]!.singleWhere((SrsReviewLog l) => l.id == id);
+    expect(read(first, a.log.id).questionMs, 3100);
+    expect(read(first, a.log.id).durationMs, 5200);
+    expect(read(first, a.log.id).extra, isNot(contains('qdur')));
+    expect(read(second, b.log.id).questionMs, 2000);
+    expect(read(third, c.log.id).questionMs, isNull);
+  });
+
+  test('srsQuestionMsWithin：null 照旧、负数按 0、不超过总用时', () {
+    expect(srsQuestionMsWithin(null, 5000), isNull);
+    expect(srsQuestionMsWithin(-3, 5000), 0);
+    expect(srsQuestionMsWithin(7000, 5000), 5000);
+    expect(srsQuestionMsWithin(7000, -1), 0);
+    expect(srsQuestionMsWithin(1200, 5000), 1200);
   });
 
   final String? bench = Platform.environment['FUSHI_SRS_ANSWER_BENCH'];

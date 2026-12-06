@@ -1,12 +1,6 @@
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        kLiveLibraryDeletionTombstonesCapability,
-        kLiveLibraryLocalAudioContentIdCapability,
-        kLiveLibraryVideoDeletionCapability;
-import 'package:fushi_engine/sync/online_library_sync.dart'
-    show kLiveLibraryOnlineItemsCapability;
-import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show kLiveLibraryPdfBooksCapability;
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 互联同步里因为**对端（host）版本 / 能力不够**而没同步、或降级同步的维度（拍板
 /// other-sync-peer-version-errors）。
@@ -23,42 +17,46 @@ enum SyncPeerGapDimension {
   tags(
     label: 'tags live sync',
     consequence: 'tags were not synced',
-    capabilityKey: 'tags',
+    capability: HostCapability.tags,
   ),
   mediaLinks(
     label: 'media links live sync',
     consequence: 'work links (the media graph) were not synced',
-    capabilityKey: 'mediaLinks',
+    capability: HostCapability.mediaLinks,
   ),
   onlineLibrary(
     label: 'online library live sync',
     consequence:
         'library entries added from online sources (manga, novels, videos, '
         'music) were not synced',
-    capabilityKey: kLiveLibraryOnlineItemsCapability,
+    capability: HostCapability.onlineItems,
   ),
   videoMetadata(
     label: 'video metadata live sync',
     consequence: 'scraped video metadata was not synced',
-    capabilityKey: 'videoMetadata',
+    capability: HostCapability.videoMetadata,
+  ),
+  aggregate(
+    label: 'aggregate live sync',
+    consequence: 'statistics and favorites were not synced',
   ),
   serviceConfig(
     label: 'service config live sync',
     consequence: "the host's shared service settings were not synced",
-    capabilityKey: 'serviceConfig',
+    capability: HostCapability.serviceConfig,
   ),
   deletionTombstones(
     label: 'deletion tombstones live sync',
     consequence:
         'items deleted on the host were not offered for deletion on this '
         'device',
-    capabilityKey: kLiveLibraryDeletionTombstonesCapability,
+    capability: HostCapability.deletionTombstones,
   ),
   videoDeletion(
     label: 'deletion push video',
     consequence:
         'videos deleted here "from all devices" were not deleted on the host',
-    capabilityKey: kLiveLibraryVideoDeletionCapability,
+    capability: HostCapability.videoDeletion,
     reportWhenDeclaredOff: true,
   ),
   videoSubtitles(
@@ -68,7 +66,7 @@ enum SyncPeerGapDimension {
   pdfBooks(
     label: 'live push books',
     consequence: 'PDF books were not pushed and stay on this device only',
-    capabilityKey: kLiveLibraryPdfBooksCapability,
+    capability: HostCapability.pdfBooks,
     reportWhenDeclaredOff: true,
   ),
   localAudioIdentity(
@@ -76,14 +74,14 @@ enum SyncPeerGapDimension {
     consequence:
         'local audio libraries were matched by display name only (a renamed '
         'copy of the same library may transfer again)',
-    capabilityKey: kLiveLibraryLocalAudioContentIdCapability,
+    capability: HostCapability.localAudioContentId,
     degraded: true,
   );
 
   const SyncPeerGapDimension({
     required this.label,
     required this.consequence,
-    this.capabilityKey,
+    this.capability,
     this.reportWhenDeclaredOff = false,
     this.degraded = false,
   });
@@ -98,9 +96,9 @@ enum SyncPeerGapDimension {
   /// 这一维度没同步 / 降级成了什么。
   final String consequence;
 
-  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的键；null = 没有
+  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的那一位；null = 没有
   /// 对应能力位（只能靠端点 404 判断，404 即版本过旧）。
-  final String? capabilityKey;
+  final HostCapability? capability;
 
   /// host 认识这一位但声明不支持（`declaredOff`）时是否也记一条。默认不记：那是
   /// host 实现主动不提供、用户升级也解决不了的；只有「用户的操作因此落空」的维度
@@ -116,6 +114,19 @@ class SyncPeerGap {
   final SyncPeerGapDimension dimension;
   final bool outdated;
 
+  /// [message] 的逆：报告行恰好是某个「维度 × 过旧 / 不支持」生成的原句时还原，否则
+  /// null。只做精确等值比对——同步任务面板只拿得到错误行文字，据此换成本地化说明
+  /// （`sync_peer_gap_ui.dart`），日志里的原句不变。
+  static SyncPeerGap? fromMessage(String message) {
+    for (final SyncPeerGapDimension d in SyncPeerGapDimension.values) {
+      for (final bool outdated in const <bool>[true, false]) {
+        final SyncPeerGap gap = SyncPeerGap(dimension: d, outdated: outdated);
+        if (gap.message == message) return gap;
+      }
+    }
+    return null;
+  }
+
   /// 写进 [SyncRunReport.errors] 的那一行（同步任务面板逐行展示、错误日志留痕）。
   String get message => outdated
       ? '${dimension.label}: the peer runs an older Fushi version, so '
@@ -123,4 +134,15 @@ class SyncPeerGap {
             'interconnect host).'
       : '${dimension.label}: the peer does not support this, so '
             '${dimension.consequence}.';
+}
+
+/// 清单类种类在互联上走不通（老 host 没有端点）时记的维度。对 sealed 的 [ManifestKind]
+/// 穷举：新增一个清单类种类不在这里写上就编不过。
+extension ManifestKindPeerGap on ManifestKind<CanonicalJsonManifest> {
+  SyncPeerGapDimension get peerGap => switch (this) {
+    CollectionsManifestKind() => SyncPeerGapDimension.collections,
+    TagsManifestKind() => SyncPeerGapDimension.tags,
+    MediaLinksManifestKind() => SyncPeerGapDimension.mediaLinks,
+    OnlineLibraryManifestKind() => SyncPeerGapDimension.onlineLibrary,
+  };
 }

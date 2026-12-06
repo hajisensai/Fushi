@@ -5,11 +5,13 @@
 // - SrsLoadErrorView 把代际状态转给这一页，把「profile 未绑定」「功能未接线」写成明确的「暂不可用」。
 // 迁移执行端是假的（与控制器测试同一个），不碰原生库。
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_generation_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_gen4_report_actions.dart';
@@ -24,6 +26,7 @@ import 'package:fushi_engine/srs/srs_storage.dart'
     show SrsLegacyMainDatabasePending;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'srs_gen4_migration_controller_test.dart' show FakeGen4Backend;
 
@@ -55,9 +58,6 @@ Future<void> pumpView(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -188,12 +188,6 @@ void main() {
               t.srs_gen4_legacy_unmigrated,
               true,
             ),
-            (
-              const SrsLegacyMainDatabasePending(),
-              true,
-              t.srs_gen4_legacy_main_db,
-              true,
-            ),
           ];
       for (final (Object error, bool main, String text, bool retry) in cases) {
         int retried = 0;
@@ -219,6 +213,60 @@ void main() {
       }
     });
 
+    // design-srs-proto1-main-db-import：协议 1 的数据还在主库里不再是死路——同一块迁移面板，「开始升级」先导入（导入中
+    // 只说「导入旧复习数据」、不给取消）、再迁移。
+    testWidgets('protocol 1 data in the main database: start imports first, '
+        'then migrates ($design)', (WidgetTester tester) async {
+      final FakeGen4Backend b = FakeGen4Backend();
+      final Completer<bool> importDone = Completer<bool>();
+      final List<String> order = <String>[];
+      int committed = 0;
+      final SrsGen4MigrationController c = SrsGen4MigrationController(
+        directory: 'dir',
+        onCommitted: () async => committed++,
+        importLegacyMain: () {
+          order.add('import');
+          return importDone.future;
+        },
+        backend: b,
+        pollInterval: const Duration(milliseconds: 50),
+        nowMs: () => 1,
+      );
+      addTearDown(c.dispose);
+      await pumpView(
+        tester,
+        apple: apple,
+        controller: c,
+        child: const SrsLoadErrorView(
+          error: SrsLegacyMainDatabasePending(),
+          onRetry: null,
+        ),
+      );
+      expect(find.text(t.srs_gen4_legacy_main_db_import), findsOneWidget);
+      expect(find.text(t.srs_gen4_needs_migration), findsNothing);
+      expect(find.byKey(SrsGenerationView.retryKey), findsNothing);
+
+      await tester.tap(find.byKey(SrsGenerationView.startKey));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(order, <String>['import']);
+      expect(b.runs, isEmpty, reason: 'migration waits for the import');
+      expect(find.text(t.srs_gen4_step_import), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsNothing);
+      expect(c.canCancel, isFalse);
+
+      importDone.complete(true);
+      await tester.pump();
+      b.running = (step: SrsGen4MigrationStep.translate, done: 2, total: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(b.runs, hasLength(1));
+      expect(find.text('5/10  ${t.srs_gen4_step_translate}'), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsOneWidget);
+      b.finish(<String, Object?>{'verdict': 'committed'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(committed, 1);
+    });
+
     testWidgets(
       'migration: start, progress, cancel window, outcomes ($design)',
       (WidgetTester tester) async {
@@ -226,7 +274,6 @@ void main() {
         int committed = 0;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async => committed++,
           backend: b,
           pollInterval: const Duration(milliseconds: 50),
@@ -313,7 +360,6 @@ void main() {
         final FakeReportActions actions = FakeReportActions(desktop: apple);
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -353,7 +399,6 @@ void main() {
       // 原因读不出来（坏数据）也不空着：说笼统的「出错停止了」，没有报告可给。
       final SrsGen4MigrationController unknown = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: FakeGen4Backend(),
         nowMs: () => 1,
@@ -380,7 +425,6 @@ void main() {
       final FakeReportActions actions = FakeReportActions(desktop: apple);
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -453,6 +497,54 @@ void main() {
       expect(find.byKey(SrsGenerationView.reportSendKey), findsNothing);
     });
 
+    // 反馈 QW3kL_jEQF：出错（不是对拍不过）时内核也写报告；出错页同样给「发给开发者」与「分享 / 保存」，发的就是这份。
+    testWidgets('a kernel error offers the error report it left ($design)', (
+      WidgetTester tester,
+    ) async {
+      final Directory dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('gen4-view-err'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final String path = p.join(dir.path, SrsGen4Migration.reportFileName);
+      File(path).writeAsStringSync(
+        jsonEncode(<String, Object?>{'verdict': 'error', 'startedAtMs': 1}),
+      );
+      final FakeGen4Backend b = FakeGen4Backend();
+      final FakeReportActions actions = FakeReportActions(desktop: apple);
+      final SrsGen4MigrationController c = SrsGen4MigrationController(
+        directory: dir.path,
+        onCommitted: () async {},
+        backend: b,
+        nowMs: () => 1,
+      );
+      addTearDown(c.dispose);
+      await pumpView(
+        tester,
+        apple: apple,
+        controller: c,
+        reportActions: actions,
+        child: const SrsLoadErrorView(error: needs, onRetry: null),
+      );
+      expect(find.byKey(SrsGenerationView.reportSendKey), findsNothing);
+      await tester.runAsync(() async {
+        // 在真实 zone 里另起 Completer：测试体（FakeAsync zone）里建的 future 完成时把续体排进假时钟的微任务队列，
+        // runAsync 等真实事件时没人冲刷它，start() 永远等不到这次报错（实测整条用例卡到 10 分钟超时）。
+        b.pending = Completer<SrsGen4MigrationOutcome>();
+        final Future<void> done = c.start();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        b.pending.completeError(const SrsCoreException(-1, 'disk full'));
+        await done;
+      });
+      await tester.pump();
+      expect(find.text(t.srs_gen4_failed), findsOneWidget);
+      await tester.tap(find.byKey(SrsGenerationView.reportSendKey));
+      await tester.pump();
+      expect(actions.sent, <String>[path]);
+      await tester.tap(find.byKey(SrsGenerationView.reportExportKey));
+      await tester.pump();
+      expect(actions.exported, <String>[path]);
+    });
+
     testWidgets('blocked outcomes say why, by code ($design)', (
       WidgetTester tester,
     ) async {
@@ -479,17 +571,10 @@ void main() {
               false,
               true,
             ),
-            // 补完之后仍不过 / 缺缓存配置：原文给出来，可以重新升级（补完每次重做能补的）。
+            // 补完之后仍不过：原文给出来，可以重新升级（补完每次重做能补的）。
             (
               'precondition',
               'p1: legacy rows are not migrated into the op log yet',
-              t.srs_gen4_blocked_unfinished,
-              true,
-              true,
-            ),
-            (
-              'missingCacheConfig',
-              'no cache configuration was given for profile(s) p9',
               t.srs_gen4_blocked_unfinished,
               true,
               true,
@@ -513,7 +598,6 @@ void main() {
         final FakeGen4Backend b = FakeGen4Backend();
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -568,7 +652,6 @@ void main() {
       bool open = true;
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         databaseOpen: () => open,
@@ -605,7 +688,6 @@ void main() {
         bool open = false;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           databaseOpen: () => open,

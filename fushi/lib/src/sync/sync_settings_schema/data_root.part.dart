@@ -146,21 +146,14 @@ Future<DataRootMigrationPlan> planDataRootMigration({
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
 
-  // TODO-1226：判定旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）。
-  // 不看 data_root pref（pref 存了失效路径时 AppPaths 仍回退默认根，此时按 pref 判
-  // 会把共享 Documents 误当专属根整树搬走）——直接与平台 Documents 实路径比对。
-  // 探测失败按共享处理：宁可少搬（白名单），绝不整搬/整删共享目录。
+  // TODO-1226：旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）：共享
+  // 根只按白名单搬自有顶层项。判据只有一份（[AppPaths.documentsRootIsSharedPlatformDocuments]），
+  // 开库根表给 documents 根登记作用域用的也是它——「哪些文件随根走」在库与磁盘上必须一致。
   //
   // BUG-1115：这个判定必须在**校验之前**拿到——共享根下的非白名单子目录
   // （`Documents\Fushi`）是合法目标，校验要据此放行。
-  bool sharedDocumentsRoot;
-  try {
-    final Directory platformDocuments =
-        await getApplicationDocumentsDirectory();
-    sharedDocumentsRoot = p.equals(oldDocs, platformDocuments.path);
-  } catch (_) {
-    sharedDocumentsRoot = true;
-  }
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   // BUG-1188：把用户挑的目录解析成迁移目标。挑中默认位置（`<Documents>\Fushi` 或
   // `<Documents>\Fushi\data`；存量安装容器为 `Hibiki`）时归一化成「与全新安装同形」：
   // documents 根落 `<Documents>\Fushi\data`、DB 留在平台固定落点。旧实现无条件按
@@ -169,7 +162,8 @@ Future<DataRootMigrationPlan> planDataRootMigration({
   final DataRootMigrationTarget target;
   try {
     final Directory defaultDocs = await AppPaths.defaultLocationDocumentsRoot();
-    final Directory platformSupport = await getApplicationSupportDirectory();
+    final Directory platformSupport =
+        await AppPaths.platformSupportRootDirectory();
     target = resolveDataRootMigrationTarget(
       pickedRoot: picked,
       defaultDocumentsRoot: defaultDocs.path,
@@ -276,6 +270,16 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
       // 跨盘复制进度回灌到遮罩进度条（同盘 rename 不触发，遮罩显示不确定进度）。
       onProgress: (int copied, int total) =>
           appModel.updateDataRootMigrationProgress(copied, total),
+      // 成功时的取证摘要（怎么搬的、复制了多少）：用户报「迁移后书库空了」时靠它分清
+      // 「没复制到」和「复制完之后被别的东西删了」。迁移完马上重启，只记内存诊断日志
+      // 会随进程一起丢，所以记进跨运行保留的数据位置取证环（BUG-5490）并等它落盘。
+      onDiagnostic: (String summary) async {
+        ErrorLogService.instance.logDataLocation(
+          'DataRootMigration.last',
+          summary,
+        );
+        await ErrorLogService.instance.flush();
+      },
       // TODO-1182：引擎据此二次拒绝安装目录/exe 目录，回滚也绝不删含运行 exe 的根。
       resolvedExecutablePath: Platform.resolvedExecutable,
       // TODO-1226：默认根 = 共享用户 Documents → 只搬 Fushi 自有顶层项白名单，
@@ -296,7 +300,8 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
     ErrorLogService.instance.logFatal('DataRootMigration.migrate', e, stack);
     _recoverAfterFailedMigration(
       appModel,
-      t.data_storage_migrate_failed(message: e.message),
+      dataRootMigrationFailureMessage(e),
+      hint: dataRootMigrationFailureHint(e, target),
     );
     return DataRootMigrationRunOutcome.failed;
   } catch (e, stack) {
@@ -304,6 +309,7 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
     _recoverAfterFailedMigration(
       appModel,
       t.data_storage_migrate_failed(message: e.toString()),
+      hint: dataRootMigrationFailureHint(e, target),
     );
     return DataRootMigrationRunOutcome.failed;
   }
@@ -329,6 +335,30 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
       : DataRootMigrationRunOutcome.restarting;
 }
 
+/// 迁移失败时给用户看的一句话。目标不区分大小写、源里有只差大小写的两个文件时讲清是
+/// 哪两个，用户才知道该改什么；其余失败沿用引擎的原因。
+String dataRootMigrationFailureMessage(DataRootMigrationException e) {
+  if (e is DataRootNameCollisionException) {
+    return t.data_storage_migrate_name_collision(
+      file: e.relativePath,
+      other: e.collidesWith,
+    );
+  }
+  return t.data_storage_migrate_failed(message: e.message);
+}
+
+/// 失败遮罩原因下面那行灰字建议。「换一个空文件夹、别选安装目录、别让文件被占用」只对
+/// 用户自己挑了目标文件夹的迁移有意义：Android 内部 / 外部互迁的目标是固定的，用户没
+/// 文件夹可换；撞名的原因文案已经说清该改哪两个文件，再配这句只会把人往错的方向带。
+String? dataRootMigrationFailureHint(
+  Object error,
+  DataRootMigrationTarget target,
+) {
+  if (error is DataRootNameCollisionException) return null;
+  if (target.androidDocumentsLocation != null) return null;
+  return t.data_storage_migrate_failed_suggestions;
+}
+
 /// Android：书库根在内部 / 外部之间迁移的计划（数据库不动）。
 ///
 /// [toExternal] 为真 = 迁到 `Android/data/<包名>/files/data`，否则迁回内部
@@ -347,18 +377,15 @@ Future<DataRootMigrationPlan> planAndroidDocumentsMigration({
 }) async {
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
+  // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，只能按白名单
+  // 搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。判据与开库根表的作用域同一份。
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   final Directory newDocs;
-  final bool sharedDocumentsRoot;
   try {
     newDocs = toExternal
         ? await AppPaths.androidExternalDocumentsRoot()
         : await AppPaths.androidInternalDocumentsRoot();
-    // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，
-    // 只能按白名单搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。
-    sharedDocumentsRoot = p.equals(
-      oldDocs,
-      (await getApplicationDocumentsDirectory()).path,
-    );
   } catch (e, stack) {
     ErrorLogService.instance.logFatal(
       'DataRootMigration.androidResolveTarget',
@@ -385,7 +412,7 @@ Future<DataRootMigrationPlan> planAndroidDocumentsMigration({
     if (blocker != null) {
       final bool conflict =
           blocker.kind == AndroidMigrationTargetBlockKind.contentConflict;
-      ErrorLogService.instance.logDiagnostic(
+      ErrorLogService.instance.logDataLocation(
         'DataRootMigration.androidClearStaleTarget',
         conflict
             ? '拒绝清空目标 ${newDocs.path}：${blocker.file} 与当前书库根 $oldDocs '
@@ -461,8 +488,12 @@ Future<void> startAndroidDocumentsMigration({
 /// 换成迁移遮罩，设置页 State 已 unmount，snackbar 从不触发。closeResources 已在搬移前
 /// 关 DB，本进程无法原地恢复 → 保持遮罩激活（撤了会落到裸 loading），由用户在失败视图点
 /// 「重启」回到未改变的旧根重新初始化（数据已由引擎完整回滚保留、pref 未写）。
-void _recoverAfterFailedMigration(AppModel appModel, String failureMessage) {
-  appModel.failDataRootMigration(failureMessage);
+void _recoverAfterFailedMigration(
+  AppModel appModel,
+  String failureMessage, {
+  required String? hint,
+}) {
+  appModel.failDataRootMigration(failureMessage, hint: hint);
 }
 
 /// 设置行：显示当前数据根 + 更改位置按钮。仅桌面构造（section 已门控）。
@@ -494,17 +525,16 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     }
   }
 
-  /// Android：内部 / 外部切换。目标固定，不弹目录选择器；确认框照样列出解析后的落点。
+  /// Android：只剩「外部 → 移回内部」一个方向（BUG-5492：外部 `Android/data` 书库能被
+  /// 文件管理器 / 电脑 / 清理工具整树删掉，不再提供移出去）。目标固定，不弹目录选择器；
+  /// 确认框照样列出解析后的落点。
   Future<void> _changeAndroidLocation() async {
     final bool? external = _androidExternal;
-    if (_migrating || external == null) return;
+    if (_migrating || external != true) return;
     final AppModel appModel = widget.settingsContext.appModel;
-    final bool toExternal = !external;
     final Directory target;
     try {
-      target = toExternal
-          ? await AppPaths.androidExternalDocumentsRoot()
-          : await AppPaths.androidInternalDocumentsRoot();
+      target = await AppPaths.androidInternalDocumentsRoot();
     } catch (e) {
       if (mounted) {
         _showSnackBar(
@@ -519,9 +549,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       DataRootMigrationTarget.androidDocuments(
         documentsRoot: target.path,
         supportRoot: appModel.databaseDirectory.path,
-        location: toExternal
-            ? AppPaths.androidDocumentsLocationExternal
-            : AppPaths.androidDocumentsLocationInternal,
+        location: AppPaths.androidDocumentsLocationInternal,
       ),
     );
     if (!confirmed || !mounted) return;
@@ -529,7 +557,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       await startAndroidDocumentsMigration(
         context: context,
         appModel: appModel,
-        toExternal: toExternal,
+        toExternal: false,
         onStarted: () {
           if (mounted) setState(() => _migrating = true);
         },
@@ -780,14 +808,16 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     // 1) 停音频句柄（just_audio / AudiobookPlayerController；桌面经 just_audio_media_kit
     //    → libmpv 打开数据根内的音频文件，未停会锁住 rename/删源）。
     try {
-      await appModel.audiobookSession.stop().timeout(_closeResourceTimeout);
+      await appModel.audiobookHost.audiobookSession.stop().timeout(
+        _closeResourceTimeout,
+      );
     } catch (e) {
       debugPrint(
         'DataRoot migrate: audiobookSession.stop failed/timeout (best-effort): $e',
       );
     }
     try {
-      final Future<void>? stopFuture = appModel.audioHandler?.stop();
+      final Future<void>? stopFuture = appModel.audioCtrl.audioHandler?.stop();
       if (stopFuture != null) await stopFuture.timeout(_closeResourceTimeout);
     } catch (e) {
       debugPrint(
@@ -799,7 +829,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     //    关 session，迁移器随后在新根上改写 resume 里的 save_path；本进程不再懒建。
     //    **不**做 best-effort：停不下引擎就不该搬文件（抛出 → 迁移在搬任何东西前
     //    失败，旧根原样）。
-    await appModel.releaseEmbeddedTorrentForDataRootMove();
+    await appModel.downloadCenter.releaseEmbeddedTorrentForDataRootMove();
     // 1.5) TODO-1212：释放页面级媒体播放器的文件句柄（视频主播放器 / 离屏缩略图
     //    取帧 Player）。有声书会话上面 stop() 已直接 await disposeAndRelease 释放；
     //    这些视频侧 leaf 播放器是页面级、没有进程级持有者，迁移路径够不到——经
@@ -823,11 +853,9 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     } catch (e) {
       debugPrint('DataRoot migrate: imageCache clear failed (best-effort): $e');
     }
-    // 3) 释放词典 FFI 原生句柄（静态单例；打开数据根内的词典索引/资源文件）。
-    //    destroy 只是退役：被后台 isolate 借着的句柄（扩展分词）要等借用归还才真正
-    //    关掉文件，搬文件前等它。
-    FushiDicts.disposeInstance();
-    await FushiDicts.whenBackgroundBorrowsSettled();
+    // 3) 销毁词典引擎（它映射着数据根内的词典索引/资源文件）。完成时句柄已销毁、
+    //    借出去的后台作业（语料入库）已归还，文件可以搬了。
+    await FushiDicts.disposeInstance();
     // 4) WAL checkpoint(TRUNCATE) 落盘 + 关 DB（释放文件锁）。
     try {
       await appModel.database
@@ -1011,13 +1039,14 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
         : t.data_storage_android_internal_hint;
   }
 
-  /// 按钮文案：桌面「更改位置」；Android 按当前位置给出要去的那一档。
-  String get _changeButtonLabel {
-    if (!Platform.isAndroid) return t.data_storage_change_button;
-    return _androidExternal == true
-        ? t.data_storage_android_move_internal
-        : t.data_storage_android_move_external;
-  }
+  /// 按钮文案：桌面「更改位置」；Android 只有「移回内部存储」。
+  String get _changeButtonLabel => Platform.isAndroid
+      ? t.data_storage_android_move_internal
+      : t.data_storage_change_button;
+
+  /// 有没有可做的位置变更：桌面总有；Android 只在书库还在外部时能移回内部。
+  bool get _canChangeLocation =>
+      !Platform.isAndroid || _androidExternal == true;
 
   @override
   Widget build(BuildContext context) {
@@ -1029,8 +1058,11 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       icon: FushiIcons.folder,
       controlBelow: true,
       // 行 onTap 注册焦点目标（方向导航可达）；trailing 按钮是视觉入口。
-      onTap: _changeLocation,
-      trailing: _migrating
+      // Android 书库已在内部时没有可迁的方向：不给按钮也不注册点击。
+      onTap: _canChangeLocation ? _changeLocation : null,
+      trailing: !_canChangeLocation
+          ? null
+          : _migrating
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -12,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
+import '../../support/app_host_test_assembly.dart';
 
 class _DownloadHost implements HostDownloadHost {
   @override
@@ -58,7 +60,7 @@ void main() {
     await prefs.setDownloadExecutionHostUrl(moved);
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
         FushiClientUrl(url: moved, hostId: 'B'),
         FushiClientUrl(
           url: 'https://10.0.0.9:38765',
@@ -66,7 +68,7 @@ void main() {
           learned: true,
         ),
         FushiClientUrl(url: 'https://a.example', hostId: 'A'),
-      ],
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -77,7 +79,9 @@ void main() {
     await prefs.setDownloadExecutionHostUrl(moved);
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[FushiClientUrl(url: moved, hostId: 'B')],
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+        FushiClientUrl(url: moved, hostId: 'B'),
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -88,7 +92,9 @@ void main() {
     await prefs.setDownloadExecutionHostUrl('https://a.example');
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[FushiClientUrl(url: moved, hostId: 'B')],
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+        FushiClientUrl(url: moved, hostId: 'B'),
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -117,13 +123,15 @@ void main() {
       });
       tmp = Directory.systemTemp.createTempSync('fushi-dl-exec-');
       repo = SyncRepository(db);
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: 'host-token',
         downloads: _DownloadHost(),
         deviceName: 'PC',
-      )..hostId = 'H-exec';
+
+        hostId: 'H-exec',
+      );
       await server.start();
       addTearDown(server.stop);
       addTearDown(() {

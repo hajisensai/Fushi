@@ -96,6 +96,16 @@ class FushiTypography {
   TextStyle get labelLargeEmphasized => _emphasized(textTheme.labelLarge, 12);
   TextStyle get labelMediumEmphasized => _emphasized(textTheme.labelMedium, 13);
   TextStyle get labelSmallEmphasized => _emphasized(textTheme.labelSmall, 14);
+
+  /// 卡片 / 宫格里的条目名（媒体库卡片的库名）：Apple titleMedium emphasized，
+  /// M3E titleSmall emphasized。
+  TextStyle get cardLabel =>
+      apple ? titleMediumEmphasized : titleSmallEmphasized;
+
+  /// 行内摘要的强调字重（版本区画质摘要这类「比正文重一档」的短语）：Apple semibold
+  /// （列表行标题口径），M3E medium。
+  FontWeight get inlineEmphasisWeight =>
+      apple ? FontWeight.w600 : FontWeight.w500;
 }
 
 /// `context.fushiType` 简写。

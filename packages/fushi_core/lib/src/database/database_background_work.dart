@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 import '../utils/fushi_debug_print.dart';
 
@@ -37,7 +38,10 @@ final class DatabaseWorkToken {
 
   /// 当前 Zone 里的工作令牌；不在任何后台工作里时为 null。
   static DatabaseWorkToken? get current =>
-      Zone.current[_databaseWorkZoneKey] as DatabaseWorkToken?;
+      switch (Zone.current[_databaseWorkZoneKey]) {
+        final DatabaseWorkToken token => token,
+        _ => null,
+      };
 
   /// 开这份工作的库是否已开始关闭。
   bool get isCancelled => _owner.isClosing;
@@ -208,7 +212,7 @@ final class DatabaseBackgroundWork {
   void _throwIfCalledFromOwnWork(String operation) {
     final DatabaseWorkToken? caller = DatabaseWorkToken.current;
     if (caller != null && identical(caller._owner, this)) {
-      throw StateError(
+      throw InvariantError(
         '$operation() called from inside background work "${caller.label}" '
         'of the same database: it would wait for itself forever',
       );
@@ -390,8 +394,28 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
   @override
   Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
     _check();
-    return super.ensureOpen(executor, user);
+    if (identical(executor, _openedRoot)) return Future<bool>.value(true);
+    return super.ensureOpen(executor, user).then((bool opened) {
+      if (_openedRoot == null && executor is! TransactionExecutor) {
+        _openedRoot = executor;
+      }
+      return opened;
+    });
   }
+
+  /// 已经开好的根执行器（见 [ensureOpen]）。
+  ///
+  /// 开库只交给 drift 一次（以及开库失败后的重试）：根执行器开好之后，再来的 ensureOpen
+  /// 直接答「开着」，不再进 drift 的开库锁（BUG-5853）。drift 的 `DelegatedDatabase` 让
+  /// **每条查询**的 ensureOpen 都在开库锁（`_openingLock`）里等一次 `delegate.isOpen`，而
+  /// `close()` 拿的是同一把锁：哪条查询的这一步续体排在不再运行的 Zone 里（widget 测试里
+  /// 已结束的 FakeAsync），锁就永远不放，之后的查询与关库都永远等不到。开好之后这一步只是
+  /// 重复确认——库开着与否由本库自己的生命周期决定（[DatabaseBackgroundWork.seal] 之后一切
+  /// SQL 在 [_check] 处就被拦下），不必再借 drift 的锁问一遍，查询之间也就不再经开库锁互相
+  /// 牵连。根执行器总是最先开（drift 的事务 / 独占都先 `doWhenOpened` 开根），记下的头一个
+  /// 开好的非事务执行器就是它；事务执行器的 ensureOpen 是开事务、独占执行器的是拿独占，
+  /// 都不是这个对象，照常交给 drift。
+  QueryExecutor? _openedRoot;
 
   @override
   QueryExecutor beginExclusive(QueryExecutor parent) {

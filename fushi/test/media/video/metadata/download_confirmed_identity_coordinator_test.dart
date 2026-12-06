@@ -89,7 +89,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('book-$index'),
           title: const Value<String>(localTitle),
-          videoPath: Value<String>(file.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -100,7 +100,9 @@ void main() {
           backendFileIndex: Value<int?>(index),
           originalRelativePath: p.basename(file.path),
           currentRelativePath: p.basename(file.path),
-          finalAbsolutePath: Value<String?>(file.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(file.path),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,

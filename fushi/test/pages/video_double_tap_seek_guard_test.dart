@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫 (TODO-172/BUG-230 + TODO-173/BUG-231)。
@@ -80,14 +82,13 @@ void main() {
 
   group('TODO-172/BUG-230: 竖滑灵敏度降下来', () {
     test('常量 _videoVerticalGestureSensitivity 存在且 > media_kit 默认 100', () {
-      final RegExp re = RegExp(
-        r'static const double _videoVerticalGestureSensitivity\s*=\s*([\d.]+)',
-      );
-      final Match? m = re.firstMatch(pageSrc);
-      expect(m, isNotNull, reason: '缺常量 _videoVerticalGestureSensitivity');
-      final double value = double.parse(m!.group(1)!);
+      // 初值按语法树取（注释掉的同名诱饵不算；找不到 / 多处直接 fail）。
       expect(
-        value,
+        numericValue(
+          DartSource.file(
+            'lib/src/pages/implementations/video_fushi_page.dart',
+          ).initializer('_videoVerticalGestureSensitivity'),
+        ),
         greaterThan(100.0),
         reason: 'verticalGestureSensitivity 必须 > 默认 100 才更不敏感（值越大越钝）',
       );

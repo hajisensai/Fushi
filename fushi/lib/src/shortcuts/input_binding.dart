@@ -356,7 +356,7 @@ class InputBinding {
   static int get physicalToLogicalLength => _physicalToLogical.length;
 
   /// 把「快捷键录入」与运行时解析拿到的按键归一化成应当比对 / 持久化的逻辑键。
-  /// 捕获侧与运行时（`FushiShortcutRegistry.resolveKeyboard`）共用这一条契约。
+  /// 捕获侧与运行时（`FushiShortcutRegistry.resolve`）共用这一条契约。
   ///
   /// （BUG-1422 曾假设 Windows IME 把字母的逻辑键改写成 Web 专有的 `process` 键
   /// 并在此按物理键还原；该值只存在于 Flutter Web，原生端不可达，见
@@ -369,7 +369,7 @@ class InputBinding {
   /// `equal`）。这些表外键录进去只能存成 `#<keyId>`，WebView 键盘桥按 DOM `code`
   /// 拼的 token 永远对不上，跨设备同步也换了一个键。表内键（字母、数字、
   /// AZERTY 的 A/Q 等）原样返回，所以布局的字母语义不受影响；只有表外字符被收拢
-  /// 回它所在的物理键。运行时（[FushiShortcutRegistry.resolveKeyboard]、
+  /// 回它所在的物理键。运行时（[FushiShortcutRegistry.resolve]、
   /// [toActivator]）先按原始逻辑键精确匹配、再按本函数结果匹配，存量的 `#<keyId>`
   /// 绑定照旧生效。
   static LogicalKeyboardKey normalizeCapturedKey({
@@ -486,7 +486,7 @@ class InputBinding {
   /// 而 [SingleActivator] 的 `triggers` 只有 `slash`（[CallbackShortcuts] 先按
   /// triggers 过滤，`accepts` 都轮不到），
   /// `SingleActivator(slash, shift: true)` 永远不认。精确匹配不中时再按
-  /// [normalizeCapturedKey] 的结果比一次，与录入、[FushiShortcutRegistry.resolveKeyboard]
+  /// [normalizeCapturedKey] 的结果比一次，与录入、[FushiShortcutRegistry.resolve]
   /// 同一条契约。
   InputBindingActivator toActivator({bool includeRepeats = true}) =>
       InputBindingActivator(this, includeRepeats: includeRepeats);
@@ -793,6 +793,17 @@ int? domMouseButtonFromPointerButtons(int buttons) {
   if (buttons & kForwardMouseButton != 0) return 4;
   return null; // primary (kPrimaryMouseButton) or unknown → not bindable
 }
+
+/// [domMouseButtonFromPointerButtons] 的逆映射：DOM `MouseEvent.button` 号对应的
+/// Flutter `buttons` 位，用来判断「这颗键松开了没有」（鼠标按住连发靠它停）。
+/// 左键与未知号返回 null，与折叠规则同一个可绑定值域。
+int? pointerButtonBitForDomMouseButton(int domButton) => switch (domButton) {
+  1 => kMiddleMouseButton,
+  2 => kSecondaryMouseButton,
+  3 => kBackMouseButton,
+  4 => kForwardMouseButton,
+  _ => null,
+};
 
 /// 滚轮方向。滚轮是**离散事件**（没有按下/抬起），故它自成一个绑定通道，而不是
 /// 塞进 [MouseBinding] 的按钮编号：按钮绑定按 `MouseEvent.button` 分发（中键/右键/

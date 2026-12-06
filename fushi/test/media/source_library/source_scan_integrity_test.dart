@@ -14,8 +14,10 @@
 // 「SourceLibraryScanner.scan manga source」组里（要用那里的压缩包夹具）。
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +32,8 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/video_progress_seed.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -78,17 +82,12 @@ File _video(String path, {int bytes = 4, int fill = 7}) => File(path)
   ..writeAsBytesSync(List<int>.filled(bytes, fill));
 
 Future<void> _setProgress(FushiDatabase db, String bookUid, int ms) =>
-    (db.update(db.videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-      VideoBooksCompanion(
-        lastPositionMs: Value<int>(ms),
-        lastPlayedAt: const Value<int?>(99),
-      ),
-    );
+    seedVideoProgress(db, bookUid, positionMs: ms, playedAt: 99);
 
 Future<void> _recordSpec(FushiDatabase db, String path, int bytes) =>
     db.upsertVideoFileSpec(
       VideoFileSpecsCompanion.insert(
-        filePath: path,
+        filePath: rootRegistry.toStored(path),
         fileSizeBytes: bytes,
         fileModifiedAt: 1,
         probedAt: 1,
@@ -192,8 +191,7 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('scan_integrity_');
   });
   tearDown(() {
-    debugResetSourceScanTempSession();
-    debugSourceScanTempRoot = null;
+    debugScratchRootOverride = null;
     try {
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     } on FileSystemException {
@@ -225,8 +223,199 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/ep10'], reason: '只剩一行');
-      expect(rows['video/ep10']!.videoPath, newFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/ep10']!.videoPath),
+        newFile,
+      );
       expect(rows['video/ep10']!.lastPositionMs, 107774);
+    });
+
+    // BUG-5530：用户把 D:\video 里的剧挪进 NAS，再重扫 NAS 源。改指要把归属源改成
+    // 新源（否则移除旧源会连带删掉新源下的集），按路径关联的列一次事务全迁过去。
+    test('旧行属于源 A、文件挪进源 B 的根：重扫 B 后归属 B，封面 / 播放列表 / 覆盖层键跟着迁', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final String rootA = p.join(tmp.path, 'video');
+      final String oldDir = p.join(rootA, 'Show', 'Season 01');
+      final String oldFile = p.join(oldDir, 'ep10.mkv');
+      _video(oldFile);
+      final SourceLibraryRow sourceA = await _source(db, rootA);
+      await _scan(db, sourceA);
+      await _setProgress(db, 'video/ep10', 4321);
+      expect((await _rowsByUid(db))['video/ep10']!.sourceId, sourceA.id);
+
+      // 刮削写在视频旁的封面、用户另选的字幕（改名前叫 old_name.srt）与它上面的手改。
+      final String oldCover = p.join(oldDir, 'ep10-poster.jpg');
+      final String oldSub = p.join(oldDir, 'old_name.srt');
+      File(oldCover).writeAsBytesSync(<int>[1, 2, 3]);
+      File(oldSub).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nx\n');
+      await (db.update(
+        db.videoBooks,
+      )..where((t) => t.bookUid.equals('video/ep10'))).write(
+        VideoBooksCompanion(
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(oldCover),
+          ),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(oldSub),
+          ),
+        ),
+      );
+      await db.upsertVideoSubtitleTextOverride(
+        VideoSubtitleTextOverridesCompanion.insert(
+          videoKey: 'video/ep10',
+          sourceKey: 'file:old_name.srt',
+          startMs: 1000,
+          originalText: 'x',
+          editedText: 'y',
+          updatedAt: 1,
+        ),
+      );
+      // 另一行播放列表也收着这一集：各集 path 跟着换，各集进度原样。
+      final String otherEp = p.join(tmp.path, 'elsewhere', 'ep09.mkv');
+      _video(otherEp, fill: 9);
+      // 库里的原文带 v182 遗留的逐集 positionMs：换路径时条目别的字段原样。
+      final List<StoredPlaylistEntry> playlist = StoredPlaylistConverter.decode(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'title': 'ep09',
+            'path': rootRegistry.toStored(otherEp).encode(),
+            'positionMs': 1,
+          },
+          <String, Object?>{
+            'title': 'ep10',
+            'path': rootRegistry.toStored(oldFile).encode(),
+            'positionMs': 2,
+          },
+        ]),
+      );
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'playlist/mix',
+              title: 'mix',
+              videoPath: rootRegistry.toStored(otherEp),
+              playlistJson: Value<List<StoredPlaylistEntry>?>(playlist),
+            ),
+          );
+
+      // 整个目录挪进源 B 的根；字幕在新位置按视频名改叫 ep10.srt。
+      final String rootB = p.join(tmp.path, 'nas');
+      final String newDir = p.join(rootB, 'Show', 'Season 01');
+      Directory(rootB).createSync();
+      Directory(p.join(rootA, 'Show')).renameSync(p.join(rootB, 'Show'));
+      File(
+        p.join(newDir, 'old_name.srt'),
+      ).renameSync(p.join(newDir, 'ep10.srt'));
+      final String newFile = p.join(newDir, 'ep10.mkv');
+      final SourceLibraryRow sourceB = await _source(db, rootB);
+
+      final SourceScanSummary summary = await _scan(db, sourceB);
+
+      expect(summary.error, isNull);
+      final Map<String, VideoBookRow> rows = await _rowsByUid(db);
+      final VideoBookRow row = rows['video/ep10']!;
+      expect(rows.keys.toSet(), <String>{'video/ep10', 'playlist/mix'});
+      expect(rootRegistry.resolveNullable(row.videoPath), newFile);
+      expect(row.sourceId, sourceB.id, reason: '归属跟着文件走到源 B');
+      expect(row.lastPositionMs, 4321);
+      expect(
+        rootRegistry.resolveNullable(row.coverPath),
+        p.join(newDir, 'ep10-poster.jpg'),
+      );
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.join(newDir, 'ep10.srt'),
+      );
+      final List<StoredPlaylistEntry> entries =
+          rows['playlist/mix']!.playlistJson!;
+      expect(rootRegistry.tryResolveElement(entries[1].path), newFile);
+      expect(
+        StoredPlaylistConverter.encode(entries),
+        endsWith('"positionMs":2}]'),
+      );
+      expect(rootRegistry.tryResolveElement(entries[0].path), otherEp);
+      expect(
+        await db.getVideoSubtitleTextOverrides(
+          videoKey: 'video/ep10',
+          sourceKey: 'file:ep10.srt',
+        ),
+        hasLength(1),
+        reason: '字幕改名后手改的字幕跟着新源键',
+      );
+      expect(
+        await db.getVideoSubtitleTextOverrides(
+          videoKey: 'video/ep10',
+          sourceKey: 'file:old_name.srt',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('修复前已改指的行：路径在源 B 根下、归属 A 的根不含它，重扫 B 改归 B；重叠来源不动', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final String rootA = p.join(tmp.path, 'video');
+      final String rootB = p.join(tmp.path, 'nas');
+      final String misowned = p.join(rootB, 'Show', 'ep01.mkv');
+      final String nested = p.join(rootB, 'Inner', 'ep02.mkv');
+      _video(misowned);
+      _video(nested, fill: 8);
+      final SourceLibraryRow sourceA = await _source(db, rootA);
+      final SourceLibraryRow sourceInner = await _source(
+        db,
+        p.join(rootB, 'Inner'),
+      );
+      Future<void> add(String uid, String path, int owner) => db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: uid,
+              title: uid,
+              videoPath: rootRegistry.toStored(path),
+              sourceId: Value<int?>(owner),
+            ),
+          );
+      await add('video/ep01', misowned, sourceA.id);
+      await add('video/ep02', nested, sourceInner.id);
+      final SourceLibraryRow sourceB = await _source(db, rootB);
+
+      final SourceScanSummary summary = await _scan(db, sourceB);
+
+      expect(summary.error, isNull);
+      final Map<String, VideoBookRow> rows = await _rowsByUid(db);
+      expect(rows.keys.toSet(), <String>{'video/ep01', 'video/ep02'});
+      expect(rows['video/ep01']!.sourceId, sourceB.id);
+      expect(
+        rows['video/ep02']!.sourceId,
+        sourceInner.id,
+        reason: '归属源的根也含这个路径（重叠来源），不抢',
+      );
+    });
+
+    test('旁挂文件：只认与旧视频同目录、旧的已不在、新目录有同名的', () async {
+      final String oldDir = p.join(tmp.path, 'old');
+      final String newDir = p.join(tmp.path, 'new');
+      Directory(oldDir).createSync();
+      Directory(newDir).createSync();
+      File(p.join(newDir, 'moved.jpg')).writeAsBytesSync(<int>[1]);
+      File(p.join(newDir, 'still.jpg')).writeAsBytesSync(<int>[1]);
+      File(p.join(oldDir, 'still.jpg')).writeAsBytesSync(<int>[1]);
+      final Map<String, String> moves = await movedVideoCompanionFiles(
+        oldVideoPath: p.join(oldDir, 'ep.mkv'),
+        newVideoPath: p.join(newDir, 'ep.mkv'),
+        candidates: <String?>[
+          null,
+          p.join(oldDir, 'moved.jpg'),
+          p.join(oldDir, 'still.jpg'),
+          p.join(oldDir, 'gone.jpg'),
+          p.join(tmp.path, 'cache', 'moved.jpg'),
+        ],
+      );
+      expect(moves, <String, String>{
+        p.join(oldDir, 'moved.jpg'): p.join(newDir, 'moved.jpg'),
+      });
     });
 
     test('删掉 A 剧的 01.mkv 再放进 B 剧的 01.mkv：新建一行，A 行原样不动', () async {
@@ -246,9 +435,16 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 5000);
-      expect(rows['video/01 (2)']!.videoPath, bFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01 (2)']!.videoPath),
+        bFile,
+      );
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
     });
 
@@ -268,7 +464,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        oldFile,
+      );
     });
 
     test('规格缓存里记过旧文件大小：大小相等即搬家，目录名对不上也认', () async {
@@ -287,7 +486,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01']);
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 777);
     });
 
@@ -309,7 +511,7 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile);
+      expect(rootRegistry.resolveNullable(rows['video/01']!.videoPath), aFile);
       expect(rows['video/01']!.lastPositionMs, 4242);
       expect(
         rows['video/01 (2)']!.lastPositionMs,
@@ -337,9 +539,16 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 6100);
-      expect(rows['video/01 (2)']!.videoPath, bFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01 (2)']!.videoPath),
+        bFile,
+      );
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
     });
 
@@ -371,7 +580,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/NCOP', 'video/NCOP (2)'});
-      expect(rows['video/NCOP']!.videoPath, aFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/NCOP']!.videoPath),
+        aFile,
+      );
       expect(rows['video/NCOP']!.lastPositionMs, 1234);
     });
 
@@ -395,7 +607,8 @@ void main() {
       expect(rows.keys.toSet(), <String>{'video/ep', 'video/ep (2)'});
       final String staleUid = rows.entries
           .firstWhere(
-            (MapEntry<String, VideoBookRow> e) => e.value.videoPath == oldFile,
+            (MapEntry<String, VideoBookRow> e) =>
+                rootRegistry.localPathOrEmpty(e.value.videoPath) == oldFile,
           )
           .key;
       await _setProgress(db, staleUid, 9000);
@@ -405,7 +618,10 @@ void main() {
 
       rows = await _rowsByUid(db);
       expect(rows, hasLength(1));
-      expect(rows.values.single.videoPath, newFile);
+      expect(
+        rootRegistry.resolveNullable(rows.values.single.videoPath),
+        newFile,
+      );
       expect(rows.values.single.lastPositionMs, 9000);
     });
 
@@ -473,7 +689,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01'], reason: '不再另建 X (2)');
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 31337);
       expect(
         (await db.allVideoContentFingerprints())['video/01']?.fingerprint,
@@ -513,7 +732,11 @@ void main() {
 
       Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile, reason: '旧行没被改指');
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        oldFile,
+        reason: '旧行没被改指',
+      );
       expect(rows['video/01']!.lastPositionMs, 777);
 
       // 已经有 `X (2)` 时重扫：同样不能把旧行并进去再删掉。
@@ -654,7 +877,9 @@ void main() {
                   ..where(($VideoBooksTable t) => t.bookUid.equals('video/01')))
                 .write(
                   VideoBooksCompanion(
-                    videoPath: Value<String>(p.join(tmp.path, 'C', '01.mkv')),
+                    videoPath: Value<StoredPath?>(
+                      rootRegistry.toStored(p.join(tmp.path, 'C', '01.mkv')),
+                    ),
                   ),
                 );
           } else {
@@ -707,7 +932,11 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 2024);
     });
 
@@ -726,7 +955,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        oldFile,
+      );
     });
 
     test('手动导入的行没有指纹：书架补算后搬家同样认得出', () async {
@@ -735,11 +967,11 @@ void main() {
       final String oldFile = p.join(tmp.path, 'manual', 'Inbox', '01.mkv');
       _video(oldFile, fill: 5);
       final VideoBookRepository repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value<String>('video/01'),
           title: const Value<String>('01'),
-          videoPath: Value<String>(oldFile),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(oldFile)),
         ),
       );
       await _setProgress(db, 'video/01', 4500);
@@ -759,7 +991,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01']);
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.resolveNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 4500);
     });
 
@@ -966,7 +1201,7 @@ void main() {
     setUp(() {
       books = Directory(p.join(tmp.path, 'bookroot'))..createSync();
       EpubStorage.debugBaseDirectoryOverride = books.path;
-      debugSourceScanTempRoot = Directory(p.join(tmp.path, 'scan_tmp'));
+      debugScratchRootOverride = Directory(p.join(tmp.path, 'scan_tmp'));
     });
     tearDown(() {
       EpubStorage.debugBaseDirectoryOverride = null;
@@ -1013,7 +1248,7 @@ void main() {
     setUp(() {
       EpubStorage.debugBaseDirectoryOverride = p.join(tmp.path, 'bookroot');
       Directory(p.join(tmp.path, 'bookroot')).createSync();
-      debugSourceScanTempRoot = Directory(p.join(tmp.path, 'scan_tmp'));
+      debugScratchRootOverride = Directory(p.join(tmp.path, 'scan_tmp'));
     });
     tearDown(() {
       EpubStorage.debugBaseDirectoryOverride = null;
@@ -1168,7 +1403,7 @@ void main() {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'video',
+        kind: SourceLibraryKind.video,
         path: p.join(tmp.path, 'once'),
         // 查询在扫描开始前就排进了库的执行队列，读到的是扫描期间的那一行。
         onScanning: (int id) {
@@ -1185,56 +1420,6 @@ void main() {
       expect(await sweepStaleOneShotSources(db), 0);
       expect((await _rowsByUid(db)).keys, <String>['video/01']);
     });
-
-    test('临时目录清扫：死会话的目录被回收，本进程自己的会话不动', () async {
-      final Directory root = Directory(p.join(tmp.path, 'scan_tmp'));
-      debugSourceScanTempRoot = root;
-      final Directory mine = createSourceScanTempDir('m1c_scan_books_');
-      File(p.join(mine.path, 'book.epub')).writeAsBytesSync(<int>[1]);
-
-      // 死会话：锁文件在、没人持锁，目录里留着半本书。
-      File(p.join(root.path, 's4242_1.lock')).writeAsBytesSync(<int>[]);
-      final Directory dead = Directory(
-        p.join(root.path, 's4242_1', 'm1c_scan_manga_x'),
-      )..createSync(recursive: true);
-      File(p.join(dead.path, 'p001.jpg')).writeAsBytesSync(<int>[1, 2]);
-      // 清到一半的残留：有目录没锁文件。
-      final Directory orphan = Directory(p.join(root.path, 's7_7'))
-        ..createSync();
-
-      final int reclaimed = await sweepDeadSourceScanSessions();
-
-      expect(reclaimed, 2);
-      expect(dead.parent.existsSync(), isFalse);
-      expect(File(p.join(root.path, 's4242_1.lock')).existsSync(), isFalse);
-      expect(orphan.existsSync(), isFalse);
-      expect(
-        File(p.join(mine.path, 'book.epub')).existsSync(),
-        isTrue,
-        reason: '本进程正在用的临时目录不能被自己的清扫删掉',
-      );
-    });
-
-    test(
-      '临时目录清扫：另一个句柄持着锁的会话（活着的另一个实例）原样留着',
-      () async {
-        final Directory root = Directory(p.join(tmp.path, 'scan_tmp'))
-          ..createSync();
-        debugSourceScanTempRoot = root;
-        final RandomAccessFile holder = File(
-          p.join(root.path, 's9_9.lock'),
-        ).openSync(mode: FileMode.write)..lockSync(FileLock.exclusive);
-        addTearDown(holder.closeSync);
-        final Directory theirs = Directory(p.join(root.path, 's9_9', 'x'))
-          ..createSync(recursive: true);
-
-        expect(await sweepDeadSourceScanSessions(), 0);
-        expect(theirs.existsSync(), isTrue);
-      },
-      // POSIX 的文件锁按进程算，同一进程里第二个句柄照样拿得到，测不出「别的进程
-      // 持锁」；Windows 的锁按句柄算，同进程就能验。
-      skip: Platform.isWindows ? false : 'POSIX 文件锁是进程级的，同进程无法模拟',
-    );
   });
 }
 

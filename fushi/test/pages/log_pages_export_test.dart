@@ -26,7 +26,7 @@ void main() {
   testWidgets('DebugLogPage shows save-as action iff on desktop', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(wrap(const DebugLogPage()));
+    await tester.pumpWidget(wrap(DebugLogPage(sendWithFeedback: (_) async {})));
     await tester.pumpAndSettle();
 
     expect(
@@ -40,7 +40,7 @@ void main() {
   testWidgets('ErrorLogPage shows save-as action iff on desktop', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(wrap(const ErrorLogPage()));
+    await tester.pumpWidget(wrap(ErrorLogPage(sendWithFeedback: (_) async {})));
     await tester.pumpAndSettle();
 
     expect(
@@ -49,4 +49,34 @@ void main() {
     );
     expect(find.byIcon(_kShareIcon), findsOneWidget);
   });
+
+  // 日志交给开发者只走应用内反馈：两页的「附带日志提交反馈」按钮调的是注入的回调
+  // （设置页注入 openFeedbackWithLogs），不再有独立上传端。
+  for (final (String name, Widget Function(Future<void> Function(BuildContext)))
+      page
+      in <(String, Widget Function(Future<void> Function(BuildContext)))>[
+        ('DebugLogPage', (f) => DebugLogPage(sendWithFeedback: f)),
+        ('ErrorLogPage', (f) => ErrorLogPage(sendWithFeedback: f)),
+      ]) {
+    testWidgets(
+      '${page.$1} send-with-feedback button calls the injected opener',
+      (WidgetTester tester) async {
+        int calls = 0;
+        await tester.pumpWidget(
+          wrap(
+            page.$2((BuildContext _) async {
+              calls++;
+            }),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder button = find.byIcon(FushiIcons.forum);
+        expect(button, findsOneWidget);
+        expect(find.byIcon(FushiIcons.cloudUpload), findsNothing);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(calls, 1);
+      },
+    );
+  }
 }

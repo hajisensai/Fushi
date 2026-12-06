@@ -37,7 +37,7 @@ Future<void> _insertBook(
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: path ?? '/videos/$uid.mkv',
+        videoPath: rootRegistry.toStored(path ?? '/videos/$uid.mkv'),
         sourceId: Value(sourceId),
       ),
     );

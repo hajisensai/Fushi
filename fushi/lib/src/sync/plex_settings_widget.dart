@@ -388,6 +388,55 @@ Map<String, Object?> plexServerCliRecord(PlexServerConfig c) =>
       'connections': c.connections,
     };
 
+/// Plex 配置页「用 Plex 账号登录」（plex.tv PIN 授权）在控制通道上的入口，挂在
+/// `services.media_server.plex` 行之下（`ops/settings_flow_ops.dart`）。CLI 侧：`fushi_cli mediaserver
+/// plex-login` → 打印授权链接与 PIN → `fushi_cli task get <id> --wait 60` 等结果。
+List<SettingsItem> plexAccountSignInFlowOps() => <SettingsItem>[
+  SettingsActionItem(
+    id: 'services.media_server.plex.sign_in',
+    title: t.plex_account_sign_in,
+    subtitle: t.plex_pin_waiting,
+    onTap: (SettingsContext _) async {},
+    cli: SettingsCliAction(
+      params: const <SettingsCliParam>[
+        SettingsCliParam(
+          'open',
+          help: 'true = 在本机默认浏览器里打开授权页（同设置页）；缺省只返回链接',
+          required: false,
+        ),
+        SettingsCliParam(
+          'timeout',
+          help: '最多等多少秒（60…1800，缺省 600，同设置页）',
+          required: false,
+        ),
+      ],
+      run: (SettingsContext c, Map<String, String> args) async {
+        final SettingsCliTask task = await startPlexAccountSignInForCli(
+          c,
+          openBrowser: _parseCliBool(args['open']),
+          timeout: Duration(seconds: _parseCliTimeout(args['timeout'])),
+        );
+        return task.toJson();
+      },
+    ),
+  ),
+];
+
+bool _parseCliBool(String? raw) => switch (raw?.trim().toLowerCase()) {
+  null || '' || 'false' || '0' || 'no' || 'off' => false,
+  'true' || '1' || 'yes' || 'on' => true,
+  _ => throw ArgumentError('open 取 true / false'),
+};
+
+int _parseCliTimeout(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return 600;
+  final int? seconds = int.tryParse(raw.trim());
+  if (seconds == null || seconds < 60 || seconds > 1800) {
+    throw ArgumentError('timeout 取 60…1800 秒');
+  }
+  return seconds;
+}
+
 /// CLI 的 `config items services.media_server.plex ls|add|set|rm`。
 ///
 /// add 只支持手填 token 方式（`url` + `token`，token 走 secret）；plex.tv 账号的

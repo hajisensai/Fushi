@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 本集字幕面板的两组可靠性契约：
 /// - BUG-4799：搜索有代次——后提交的一轮赢，迟到的旧一轮不覆盖结果、不提前收转圈；
@@ -449,12 +450,13 @@ void main() {
 
       /// 落盘是真实文件 I/O：交替「假时钟 pump」与「真事件循环」推进到 [done]。
       Future<void> driveIo(WidgetTester tester, bool Function() done) async {
-        for (int i = 0; i < 400 && !done(); i++) {
-          await tester.pump(const Duration(milliseconds: 20));
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 5)),
-          );
-        }
+        await pumpRealUntil(
+          tester,
+          done,
+          what: 'done()',
+          realStep: const Duration(milliseconds: 5),
+          pumpStep: const Duration(milliseconds: 20),
+        );
         await tester.pump();
       }
 

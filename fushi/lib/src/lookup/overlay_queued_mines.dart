@@ -27,8 +27,7 @@ import 'package:fushi/src/anki/mine_failure_notice.dart'
     show MineOriginOnScreen;
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show QueuedOverwriteReply, QueuedOverwriteSettled;
+import 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
 /// 一次后台写卡的结局（推给 popup.js 的 `outcome` 字段同名）。
@@ -259,11 +258,14 @@ abstract final class OverlayQueuedMines {
   /// 是一次要让用户知道的**失败**（不是成功 / 重复 / 进离线待发队列），用户没关「制卡
   /// 失败」提示，而发起它的那张查词卡已经不在屏上（关了卡 / 换了词，[settle] 那一推
   /// 没人看得见）——返回这条失败，调用方改报到还在屏上的表面；其余情况返回 null。
-  /// 主窗 toast 照旧（它不依赖这张卡，副屏上看得见）。
+  /// 主窗 toast 照旧（它不依赖这张卡，副屏上看得见）。[retryable] 与 [settle] 的
+  /// `rewrite != null` 同一判据：为真时返回的失败带 `retryable`，调用方可以把那个
+  /// 表面做成重试入口（仍须经 [retry] 取一次性入口，不直接重写）。
   static QueuedMineSettlement? unseenFailure(
     QueuedMineTicket ticket,
-    Map<String, Object?> reply,
-  ) {
+    Map<String, Object?> reply, {
+    bool retryable = false,
+  }) {
     final MineOriginOnScreen? originOnScreen = ticket.originOnScreen;
     if (originOnScreen == null) return null;
     final QueuedMineSettlement? settlement =
@@ -272,6 +274,7 @@ abstract final class OverlayQueuedMines {
           expression: ticket.expression,
           reading: ticket.reading,
           token: ticket.token,
+          retryable: retryable,
         );
     if (settlement == null || settlement.outcome != QueuedMineOutcome.failed) {
       return null;

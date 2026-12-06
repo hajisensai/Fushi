@@ -684,7 +684,7 @@ bool scrollToMangaChapterAnchor(
     FushiFocusScroll.ensureVisible(
       target,
       alignment: 0.3,
-      duration: duration,
+      duration: fushiMotionDuration(target, duration),
       curve: FushiMotion.standard,
     ),
   );

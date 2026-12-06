@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/platform/floating_overlay_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 int? _finiteWireInt(Object? value) {
   if (value is! num || !value.isFinite) return null;
@@ -1363,6 +1363,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     _onAttachedCalibrationCommitted = null;
     _onAttachedCalibrationCancelled = null;
     _onGalLookupAdmission = null;
+    _noticeTap = null;
     _instance.channel.setMethodCallHandler(null);
   }
 
@@ -1422,6 +1423,9 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       // 复位）。合成一条就会让「窗口被外部销毁」被当成用户不想要它。
       case 'overlayDestroyed':
         await _onOverlayDestroyed?.call();
+        break;
+      case 'noticeTapped':
+        _dispatchNoticeTap(args['id']);
         break;
       case 'lockChanged':
         await _onLockChanged?.call(args['locked'] == true);
@@ -1694,9 +1698,10 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
   /// 主窗 toast 看不见、发起制卡的查词卡又已关掉，台词浮窗是屏上唯一还在的 Fushi 表面。
   ///
   /// native 在正文窗底部画一枚胶囊：[enterMs] 淡入并上移、停 [holdMs]、[exitMs] 淡出
-  /// （时长由 Dart 按动效 token 与「减弱动态」算好，0 = 瞬间到位）；点它即收起。浮窗
-  /// 没显示时 native 不存这条（这一刻看不见的提示，过后再冒出来只会误导）。新的一条
-  /// 直接顶掉还在显示的旧一条。颜色是 ARGB。
+  /// （时长由 Dart 按动效 token 与「减弱动态」算好，0 = 瞬间到位）；点它即收起，给了
+  /// [onTap] 时同一下还会回调它（一次性：native 只回报一次，新的一条顶掉旧的一条后
+  /// 旧回调作废）。浮窗没显示时 native 不存这条（这一刻看不见的提示，过后再冒出来只会
+  /// 误导）。颜色是 ARGB。
   static Future<void> flashNotice({
     required String text,
     required int backgroundColor,
@@ -1704,8 +1709,11 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     required int enterMs,
     required int holdMs,
     required int exitMs,
+    VoidCallback? onTap,
   }) async {
     if (!_instance.isSupported || text.isEmpty) return;
+    final int id = ++_noticeSeq;
+    _noticeTap = onTap == null ? null : (id: id, onTap: onTap);
     await _instance.channel.invokeMethod<void>('flashNotice', <String, Object?>{
       'text': text,
       'bgColor': backgroundColor,
@@ -1713,8 +1721,30 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       'enterMs': enterMs,
       'holdMs': holdMs,
       'exitMs': exitMs,
+      // 0 = 点了只收起，native 不回报。
+      'id': onTap == null ? 0 : id,
     });
   }
+
+  /// 最近一条 [flashNotice] 的序号与点按回调（只留一条：native 也只显示一条）。
+  static int _noticeSeq = 0;
+  static ({int id, VoidCallback onTap})? _noticeTap;
+
+  /// native 回报胶囊被点（`noticeTapped {id}`）：只认当前那一条，取走即作废。
+  static void _dispatchNoticeTap(Object? rawId) {
+    final ({int id, VoidCallback onTap})? pending = _noticeTap;
+    if (pending == null || _finiteWireInt(rawId) != pending.id) return;
+    _noticeTap = null;
+    pending.onTap();
+  }
+
+  /// 测试用：模拟 native 回报胶囊被点。
+  @visibleForTesting
+  static void debugNoticeTapped(int id) => _dispatchNoticeTap(id);
+
+  /// 测试用：最近一条带回调的提示的序号（没有 = null）。
+  @visibleForTesting
+  static int? get debugPendingNoticeTapId => _noticeTap?.id;
 
   /// 「悬停即查词」live 下发（设置项 `hover_auto_lookup`）：开着浮窗时改设置立刻生效，
   /// 不必等下一局游戏。关掉时浮窗退回「按住 Shift 悬停才查词」。

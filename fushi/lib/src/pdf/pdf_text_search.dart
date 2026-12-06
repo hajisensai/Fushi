@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:pdfrx/pdfrx.dart';
 
-import 'package:fushi/src/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdf_text_sections.dart';
 
 /// PDF 阅读器全文搜索（拍板台 KN4kdP4JB8：只搜文本层，结果列表跳页 + 页上高亮，
 /// 无文本层明确提示，OCR 搜索不做）。
