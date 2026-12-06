@@ -17,6 +17,42 @@ Gamepads gamepads;
 // notify 后立刻返回，正常是毫秒级；这个值只是「绝不卡住退出」的兜底。
 static constexpr DWORD kExitReaperJoinTimeoutMs = 1000;
 
+// XInput source cadence (OnotMzNmJ-). A connected slot is read every
+// kXInputPollIntervalMs (same cadence as the GameInput polling threads). An
+// EMPTY slot is only re-probed every kXInputProbeIntervalMs: XInputGetState on
+// a slot with nothing in it is the documented slow path, and presence is all
+// it can tell us there — a controller that appears is picked up within a
+// second, without any connect callback that could be lost.
+static constexpr DWORD kXInputPollIntervalMs = 8;
+static constexpr ULONGLONG kXInputProbeIntervalMs = 1000;
+// Gamepads::xinput_stop values.
+static constexpr int kXInputRun = 0;
+static constexpr int kXInputStopRelease = 1;
+static constexpr int kXInputStopExit = 2;
+
+// Resolved once by Gamepads::xinput_start() (only the XInput thread calls
+// them). XInput is loaded dynamically rather than linked so a missing DLL can
+// never take the process down; xinput1_4.dll is in-box on every supported
+// Windows, xinput9_1_0.dll is the fallback.
+typedef DWORD(WINAPI* XInputGetStateFn)(DWORD user_index, XINPUT_STATE* state);
+// xinput1_4.dll ordinal 108 ("XInputGetCapabilitiesEx"), undocumented but
+// stable since Windows 8 and what SDL uses to learn a slot's USB vendor /
+// product id. Needed to tell which GameInput entry is the same controller.
+struct XInputCapabilitiesEx {
+  XINPUT_CAPABILITIES capabilities;
+  WORD vendor_id;
+  WORD product_id;
+  WORD product_version;
+  WORD reserved0;
+  DWORD reserved1;
+};
+typedef DWORD(WINAPI* XInputGetCapabilitiesExFn)(DWORD must_be_one,
+                                                 DWORD user_index,
+                                                 DWORD flags,
+                                                 XInputCapabilitiesEx* caps);
+static XInputGetStateFn g_xinput_get_state = nullptr;
+static XInputGetCapabilitiesExFn g_xinput_get_capabilities_ex = nullptr;
+
 static IGameInput* g_gameInput = nullptr;
 static IGameInputDevice* g_gamepad = nullptr;
 
@@ -119,6 +155,12 @@ bool are_states_different(const GameInputGamepadState& a,
 }
 
 void Gamepads::init() {
+  // OnotMzNmJ-: XInput first and unconditionally — it needs neither
+  // GameInput.dll nor the GameInput service (see the XInput section in
+  // gamepad.h), so Xbox-compatible controllers work even when the probe below
+  // finds no GameInput at all.
+  xinput_start();
+
   // GameInput.dll is delay-loaded (see CMakeLists.txt /DELAYLOAD): it is not
   // installed on every Windows machine (no Gaming Services / older Windows 10
   // without the GameInput redistributable), and a static import would kill the
@@ -128,7 +170,8 @@ void Gamepads::init() {
   // module handle is intentionally kept for the process lifetime so the
   // delay-load helper's own LoadLibrary always succeeds after this probe.
   if (::LoadLibraryW(L"GameInput.dll") == nullptr) {
-    std::cerr << "GameInput.dll not available; gamepad support disabled"
+    std::cerr << "GameInput.dll not available; GameInput gamepad support disabled "
+                 "(XInput controllers still work)"
               << std::endl;
     // game_input_available stays false: the plugin reports this over the
     // gameInputAvailable channel method so Dart can hint the user (TODO-1223).
@@ -235,6 +278,11 @@ void Gamepads::drain_retired() {
 }
 
 void Gamepads::stop() {
+  // XInput thread first: it releases whatever its slots hold, and once it is
+  // gone no GameInput entry is covered any more — irrelevant here, since every
+  // GameInput thread is retired below anyway.
+  xinput_shutdown();
+
   // Unregister FIRST so no new connect/disconnect callbacks (and thus no new
   // polling threads) can race with teardown. UnregisterCallback waits for any
   // in-flight callback to finish (5s timeout).
@@ -281,9 +329,40 @@ void Gamepads::stop() {
   }
 }
 
-std::list<GamepadData*> Gamepads::get_gamepads() {
-  std::lock_guard<std::mutex> lock(gamepads_mutex);
-  return this->gamepads;
+std::vector<GamepadSnapshot> Gamepads::get_gamepads() {
+  std::vector<GamepadSnapshot> listed;
+  {
+    std::lock_guard<std::mutex> lock(xinput_mutex);
+    for (const auto& slot : xinput_slots) {
+      if (slot.connected) {
+        listed.push_back({slot.data.id, slot.data.name, slot.data.vendor_id,
+                          slot.data.product_id});
+      }
+    }
+  }
+  // Copy the GameInput entries' identity under gamepads_mutex (the reaper may
+  // free an entry the moment the lock is released), then drop the ones XInput
+  // covers outside it, so the two locks are never nested. A covered entry is
+  // the same controller as one of the slots above: list it once.
+  struct GameInputIdentity {
+    GamepadSnapshot snapshot;
+    int family;
+  };
+  std::vector<GameInputIdentity> game_input_pads;
+  {
+    std::lock_guard<std::mutex> lock(gamepads_mutex);
+    for (auto gp : this->gamepads) {
+      game_input_pads.push_back(
+          {{gp->id, gp->name, gp->vendor_id, gp->product_id}, gp->family});
+    }
+  }
+  for (const auto& pad : game_input_pads) {
+    if (!xinput_covers(pad.snapshot.vendor_id, pad.snapshot.product_id,
+                       pad.family)) {
+      listed.push_back(pad.snapshot);
+    }
+  }
+  return listed;
 }
 
 // BUG-2167：只在进程退出时执行，见 gamepad.h 的声明注释。目标只有一个 ——
@@ -302,24 +381,37 @@ std::list<GamepadData*> Gamepads::get_gamepads() {
 // reaper 不同：它只等在 reaper_cv 上，被唤醒后立刻从 reap_loop 返回（毫秒级），
 // 收尾过程不碰 GameInput。所以这里给它一个**有界**的等待：等到了就 join（干净
 // 收尾），等不到就 detach —— 析构函数因此既不会 terminate，也不会卡死。
+//
+// XInput 线程（OnotMzNmJ-）同理：它也是本对象的 std::thread 成员，只要 init()
+// 跑过就一定 joinable（它不依赖 GameInput.dll）。给它置 kXInputStopExit ——
+// 这一档让它**不补发松开、不碰 event_emitter / std::cout** 直接返回（理由同上：
+// CRT 已在拆解），它每 8ms 看一次停止位，同样是毫秒级。
 Gamepads::~Gamepads() {
-  if (!reaper_thread.joinable()) {
-    return;
-  }
-  {
-    std::lock_guard<std::mutex> lock(reaper_mutex);
-    reaper_stop = true;
-  }
-  reaper_cv.notify_all();
+  // std::thread 没有带超时的 join；用底层句柄等，等到了再 join（此时立即返回），
+  // 等不到就 detach —— 绝不把 joinable 的线程留给 std::thread 的析构函数。
+  const auto join_bounded = [](std::thread& thread) {
+    const HANDLE handle = static_cast<HANDLE>(thread.native_handle());
+    if (handle != nullptr &&
+        ::WaitForSingleObject(handle, kExitReaperJoinTimeoutMs) ==
+            WAIT_OBJECT_0) {
+      thread.join();
+    } else {
+      thread.detach();
+    }
+  };
 
-  // std::thread 没有带超时的 join；用底层句柄等，等到了再 join（此时立即返回）。
-  const HANDLE handle = static_cast<HANDLE>(reaper_thread.native_handle());
-  if (handle != nullptr &&
-      ::WaitForSingleObject(handle, kExitReaperJoinTimeoutMs) ==
-          WAIT_OBJECT_0) {
-    reaper_thread.join();
-  } else {
-    reaper_thread.detach();
+  if (xinput_thread.joinable()) {
+    xinput_stop.store(kXInputStopExit);
+    join_bounded(xinput_thread);
+  }
+
+  if (reaper_thread.joinable()) {
+    {
+      std::lock_guard<std::mutex> lock(reaper_mutex);
+      reaper_stop = true;
+    }
+    reaper_cv.notify_all();
+    join_bounded(reaper_thread);
   }
 }
 
@@ -337,6 +429,7 @@ void Gamepads::on_gamepad_connected(IGameInputDevice* device) {
   gp->num_buttons = info->controllerButtonCount;
   gp->vendor_id = static_cast<int>(info->vendorId);
   gp->product_id = static_cast<int>(info->productId);
+  gp->family = static_cast<int>(info->deviceFamily);
   // Keep the device alive for the polling thread's whole lifetime, so a
   // disconnect/teardown cannot release it while GetCurrentReading runs.
   device->AddRef();
@@ -454,6 +547,18 @@ void Gamepads::read_gamepad(GamepadData* gamepad, IGameInputDevice* device) {
       continue;
     }
 
+    // OnotMzNmJ-: XInput reads this controller (see the XInput section in
+    // gamepad.h) — it is the only source for it. Release what this thread
+    // reported and stop asking GameInput for readings, which is also what
+    // keeps a wedged GameInput service from mattering for an Xbox-compatible
+    // pad. Resumes on its own once the XInput slot disappears.
+    if (xinput_covers(gamepad->vendor_id, gamepad->product_id,
+                      gamepad->family)) {
+      neutralize_inputs(gamepad, previous_state);
+      Sleep(64);
+      continue;
+    }
+
     IGameInputReading* reading = nullptr;
     GameInputGamepadState state;
     g_gameInput->GetCurrentReading(GameInputKindGamepad, device, &reading);
@@ -481,4 +586,209 @@ void Gamepads::read_gamepad(GamepadData* gamepad, IGameInputDevice* device) {
   std::cout << "Gamepad thread exit " << gamepad->id << std::endl;
   // NOTE: the thread no longer frees `gamepad` — the owner joins this thread
   // and frees it in join_and_destroy(), so there is exactly one owner.
+}
+
+// ---- XInput source (OnotMzNmJ-) -------------------------------------------
+// Why it exists and how it shares controllers with GameInput: see the XInput
+// section in gamepad.h.
+
+// XINPUT_GAMEPAD -> the GameInputGamepadState shape diff_states() and
+// neutralize_inputs() already speak, so both sources emit the exact same
+// keys / ranges (sticks -1..1 with +Y up, triggers 0..1) to the Dart mapping.
+static GameInputGamepadState xinput_to_gameinput(const XINPUT_GAMEPAD& pad) {
+  static constexpr struct {
+    WORD xinput;
+    GameInputGamepadButtons game_input;
+  } kButtons[] = {
+      {XINPUT_GAMEPAD_START, GameInputGamepadMenu},
+      {XINPUT_GAMEPAD_BACK, GameInputGamepadView},
+      {XINPUT_GAMEPAD_A, GameInputGamepadA},
+      {XINPUT_GAMEPAD_B, GameInputGamepadB},
+      {XINPUT_GAMEPAD_X, GameInputGamepadX},
+      {XINPUT_GAMEPAD_Y, GameInputGamepadY},
+      {XINPUT_GAMEPAD_DPAD_UP, GameInputGamepadDPadUp},
+      {XINPUT_GAMEPAD_DPAD_DOWN, GameInputGamepadDPadDown},
+      {XINPUT_GAMEPAD_DPAD_LEFT, GameInputGamepadDPadLeft},
+      {XINPUT_GAMEPAD_DPAD_RIGHT, GameInputGamepadDPadRight},
+      {XINPUT_GAMEPAD_LEFT_SHOULDER, GameInputGamepadLeftShoulder},
+      {XINPUT_GAMEPAD_RIGHT_SHOULDER, GameInputGamepadRightShoulder},
+      {XINPUT_GAMEPAD_LEFT_THUMB, GameInputGamepadLeftThumbstick},
+      {XINPUT_GAMEPAD_RIGHT_THUMB, GameInputGamepadRightThumbstick},
+  };
+  const auto stick = [](SHORT value) -> float {
+    // -32768..32767 -> -1..1 (the one extra negative step clamps to -1).
+    return (std::max)(-1.0f, static_cast<float>(value) / 32767.0f);
+  };
+  GameInputGamepadState state = {GameInputGamepadNone, 0.0f, 0.0f, 0.0f,
+                                 0.0f, 0.0f, 0.0f};
+  uint32_t buttons = GameInputGamepadNone;
+  for (const auto& mapping : kButtons) {
+    if (pad.wButtons & mapping.xinput) {
+      buttons |= mapping.game_input;
+    }
+  }
+  state.buttons = static_cast<GameInputGamepadButtons>(buttons);
+  state.leftTrigger = static_cast<float>(pad.bLeftTrigger) / 255.0f;
+  state.rightTrigger = static_cast<float>(pad.bRightTrigger) / 255.0f;
+  state.leftThumbstickX = stick(pad.sThumbLX);
+  state.leftThumbstickY = stick(pad.sThumbLY);
+  state.rightThumbstickX = stick(pad.sThumbRX);
+  state.rightThumbstickY = stick(pad.sThumbRY);
+  return state;
+}
+
+void Gamepads::xinput_start() {
+  if (xinput_thread.joinable()) {
+    return;
+  }
+  // Module handles are kept for the process lifetime (the thread may be
+  // detached at exit, see ~Gamepads, and must never call into an unloaded DLL).
+  HMODULE module = ::LoadLibraryW(L"xinput1_4.dll");
+  if (module == nullptr) {
+    module = ::LoadLibraryW(L"xinput9_1_0.dll");
+  }
+  if (module == nullptr) {
+    std::cerr << "XInput not available; Xbox-compatible controllers are read "
+                 "through GameInput only"
+              << std::endl;
+    return;
+  }
+  g_xinput_get_state = reinterpret_cast<XInputGetStateFn>(
+      ::GetProcAddress(module, "XInputGetState"));
+  g_xinput_get_capabilities_ex = reinterpret_cast<XInputGetCapabilitiesExFn>(
+      ::GetProcAddress(module, MAKEINTRESOURCEA(108)));
+  if (g_xinput_get_state == nullptr) {
+    std::cerr << "XInputGetState missing; XInput source disabled" << std::endl;
+    return;
+  }
+  xinput_stop.store(kXInputRun);
+  xinput_thread = std::thread([this]() { xinput_loop(); });
+}
+
+void Gamepads::xinput_shutdown() {
+  if (!xinput_thread.joinable()) {
+    return;
+  }
+  xinput_stop.store(kXInputStopRelease);
+  xinput_thread.join();
+}
+
+void Gamepads::xinput_on_connected(DWORD slot_index) {
+  XInputSlot& slot = xinput_slots[slot_index];
+  int vendor_id = 0;
+  int product_id = 0;
+  if (g_xinput_get_capabilities_ex != nullptr) {
+    XInputCapabilitiesEx caps = {};
+    if (g_xinput_get_capabilities_ex(1, slot_index, 0, &caps) ==
+        ERROR_SUCCESS) {
+      vendor_id = caps.vendor_id;
+      product_id = caps.product_id;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(xinput_mutex);
+    slot.data.id = "xinput-" + std::to_string(slot_index);
+    slot.data.name = "XInput Controller " + std::to_string(slot_index + 1);
+    slot.data.vendor_id = vendor_id;
+    slot.data.product_id = product_id;
+    slot.connected = true;
+  }
+  slot.has_packet = false;
+  slot.state = {GameInputGamepadNone, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  std::cout << "Gamepad connected: " << slot.data.id << " : "
+            << slot.data.name << std::endl;
+}
+
+void Gamepads::xinput_on_disconnected(DWORD slot_index) {
+  XInputSlot& slot = xinput_slots[slot_index];
+  // The pad is gone mid-whatever: its last frame never had a release in it.
+  // Same contract as the GameInput source (BUG-1541): every press reported to
+  // Dart gets its release.
+  neutralize_inputs(&slot.data, slot.state);
+  {
+    std::lock_guard<std::mutex> lock(xinput_mutex);
+    slot.connected = false;
+  }
+  slot.has_packet = false;
+  std::cout << "Gamepad disconnected: " << slot.data.id << std::endl;
+}
+
+bool Gamepads::xinput_covers(int vendor_id, int product_id, int family) {
+  std::lock_guard<std::mutex> lock(xinput_mutex);
+  bool any_connected = false;
+  for (const auto& slot : xinput_slots) {
+    if (!slot.connected) {
+      continue;
+    }
+    any_connected = true;
+    // Identity unknown (no XInputGetCapabilitiesEx on this system): we cannot
+    // tell which GameInput entry this slot is, so XInput wins outright rather
+    // than risk one controller feeding Dart twice.
+    if (slot.data.vendor_id == 0 && slot.data.product_id == 0) {
+      return true;
+    }
+    if (slot.data.vendor_id == vendor_id &&
+        slot.data.product_id == product_id) {
+      return true;
+    }
+  }
+  // Xbox One (GIP) and Xbox 360 (XUSB) family devices are XInput devices by
+  // construction; their USB ids can differ between the two APIs (e.g. a 360
+  // wireless receiver), so the family alone decides once XInput sees a pad.
+  return any_connected && (family == GameInputFamilyXboxOne ||
+                           family == GameInputFamilyXbox360);
+}
+
+void Gamepads::xinput_loop() {
+  for (;;) {
+    const int stop = xinput_stop.load();
+    if (stop == kXInputStopExit) {
+      // Process exit (~Gamepads): the CRT is tearing down, emit nothing.
+      return;
+    }
+    if (stop == kXInputStopRelease) {
+      for (DWORD i = 0; i < kXInputSlotCount; ++i) {
+        if (xinput_slots[i].connected) {
+          xinput_on_disconnected(i);
+        }
+      }
+      return;
+    }
+
+    const ULONGLONG now = ::GetTickCount64();
+    for (DWORD i = 0; i < kXInputSlotCount; ++i) {
+      XInputSlot& slot = xinput_slots[i];
+      if (!slot.connected && now < slot.next_probe_ms) {
+        continue;
+      }
+      XINPUT_STATE raw = {};
+      if (g_xinput_get_state(i, &raw) != ERROR_SUCCESS) {
+        // ERROR_DEVICE_NOT_CONNECTED: presence IS this return code, so a pad
+        // that powers off is noticed on the very next poll.
+        if (slot.connected) {
+          xinput_on_disconnected(i);
+        }
+        slot.next_probe_ms = now + kXInputProbeIntervalMs;
+        continue;
+      }
+      if (!slot.connected) {
+        xinput_on_connected(i);
+      }
+      if (slot.has_packet && raw.dwPacketNumber == slot.last_packet) {
+        continue;  // nothing changed since the last read
+      }
+      slot.has_packet = true;
+      slot.last_packet = raw.dwPacketNumber;
+      const GameInputGamepadState current = xinput_to_gameinput(raw.Gamepad);
+      if (are_states_different(slot.state, current)) {
+        for (const auto& event : diff_states(slot.state, current)) {
+          if (event_emitter.has_value()) {
+            (*event_emitter)(&slot.data, event);
+          }
+        }
+        slot.state = current;
+      }
+    }
+    ::Sleep(kXInputPollIntervalMs);
+  }
 }

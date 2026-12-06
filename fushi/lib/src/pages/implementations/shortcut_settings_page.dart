@@ -488,7 +488,7 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-      child: FushiInlineNotice(message: t.shortcut_gamepad_unavailable_hint),
+      child: FushiInlineNotice(message: t.shortcut_gamepad_gameinput_missing_hint),
     );
   }
 
