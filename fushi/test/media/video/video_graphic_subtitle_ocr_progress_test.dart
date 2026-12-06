@@ -16,6 +16,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';

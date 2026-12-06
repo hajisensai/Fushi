@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
@@ -10,6 +11,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_controller.dart
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetCancelled;
 
 import 'advanced_mining_test_host.dart';
 
@@ -201,16 +204,73 @@ void main() {
       final AdvancedMiningController c = await loaded(
         AdvancedMiningController(host.mangaPage(modelAvailable: false)),
       );
-      final Future<bool> done = c.downloadPanelModel();
+      final Future<PanelModelDownloadOutcome> done = c.downloadPanelModel();
       await pumpEventQueue();
       host.downloadController!.add(4000000);
       await pumpEventQueue();
       expect(c.downloadedBytes, 4000000);
       await host.downloadController!.close();
-      expect(await done, isTrue);
+      expect(await done, PanelModelDownloadOutcome.installed);
       expect(c.panelModelAvailable, isTrue);
       expect(host.suggestionLoads.length, 2);
       expect(c.cropChoice, MangaCropChoice.panel);
+    });
+
+    test('下载模型：别处取消了这次安装 → 算取消，不算失败', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.mangaPage(modelAvailable: false)),
+      );
+      final Future<PanelModelDownloadOutcome> done = c.downloadPanelModel();
+      await pumpEventQueue();
+      host.downloadController!.addError(
+        const ModelAssetCancelled('manga-panel'),
+      );
+      expect(await done, PanelModelDownloadOutcome.cancelled);
+      expect(c.downloadedBytes, isNull);
+      expect(c.panelModelAvailable, isFalse);
+    });
+
+    test('下载模型：真失败 → failed', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.mangaPage(modelAvailable: false)),
+      );
+      final Future<PanelModelDownloadOutcome> done = c.downloadPanelModel();
+      await pumpEventQueue();
+      host.downloadController!.addError(const SocketException('offline'));
+      expect(await done, PanelModelDownloadOutcome.failed);
+      expect(c.panelModelAvailable, isFalse);
+    });
+
+    test('下载模型：已在下载时再点 → notStarted，不当失败，原下载照常', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.mangaPage(modelAvailable: false)),
+      );
+      final Future<PanelModelDownloadOutcome> first = c.downloadPanelModel();
+      await pumpEventQueue();
+      expect(
+        await c.downloadPanelModel(),
+        PanelModelDownloadOutcome.notStarted,
+      );
+      expect(c.downloadingPanelModel, isTrue);
+      await host.downloadController!.close();
+      expect(await first, PanelModelDownloadOutcome.installed);
+    });
+
+    test('下载模型：这一页没有下载入口 → notStarted', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(
+          host.capabilities(
+            deck: host.deck(),
+            sentence: host.sentence(),
+            manga: host.manga(modelAvailable: false, downloadable: false),
+          ),
+        ),
+      );
+      expect(
+        await c.downloadPanelModel(),
+        PanelModelDownloadOutcome.notStarted,
+      );
+      expect(c.downloadedBytes, isNull);
     });
   });
 

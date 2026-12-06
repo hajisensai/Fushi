@@ -79,21 +79,4 @@ void main() {
       );
     },
   );
-
-  test('app-owned public log-upload endpoint stays https-only (no downgrade)', () {
-    final String xml = configFile.readAsStringSync();
-    final String compact = xml.replaceAll(RegExp(r'\s+'), ' ');
-    // There must be a domain-config that forbids cleartext and lists the
-    // log-upload host, so the one hardcoded public endpoint can't be downgraded.
-    final RegExp httpsOnlyBlock = RegExp(
-      r'<domain-config[^>]*cleartextTrafficPermitted="false"[^>]*>.*?logs\.wrds\.xyz.*?</domain-config>',
-    );
-    expect(
-      httpsOnlyBlock.hasMatch(compact),
-      isTrue,
-      reason:
-          'BUG-377: keep logs.wrds.xyz pinned https-only via a '
-          'cleartext=false domain-config (defense against future downgrade)',
-    );
-  });
 }

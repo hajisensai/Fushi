@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/assets/licenses/native/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
 // 原生依赖（Rust crate + 手写清单里的 C/C++ 库）许可汇编生成器。
 //
 // App 的「开源许可」页走 Flutter `LicenseRegistry`：pub 包自动收录，原生库没有自动机制。
@@ -5,7 +8,7 @@
 // `injectAssetLicenses()`（`lib/src/models/asset_licenses.dart`）按生成的 `index.json` 注册。
 //
 // 用法（在 `fushi/` 下，需要 cargo 与网络——cargo metadata 要拉 crate 源码）：
-//   dart run tool/native_licenses.dart
+//   dart tool/native_licenses.dart
 //
 // 输入：
 //   * `native/*/Cargo.lock`（自动发现：新加一个 Rust 原生模块，重跑即覆盖，无需改本工具）；
@@ -37,6 +40,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'test_flow/step_processes.dart';
+
 /// 生成产物所在目录（相对 `fushi/`）。
 const String kNativeLicenseAssetDir = 'assets/licenses/native';
 
@@ -49,7 +54,7 @@ const String kNativeLicenseManifestPath =
 
 /// 守卫与报错里提示的重跑命令。
 const String kNativeLicenseRegenerateCommand =
-    'cd fushi && dart run tool/native_licenses.dart';
+    'cd fushi && dart tool/native_licenses.dart';
 
 /// 文件内容指纹：统一换行后取 sha256（Windows 检出可能是 CRLF，CI 是 LF）。
 String nativeLicenseFingerprint(String content) =>
@@ -505,13 +510,17 @@ Future<void> _runPrepare(
   if (Directory('${crateDir.path}/$marker').existsSync()) return;
   final List<String> cmd = (prepare['command'] as List<dynamic>).cast<String>();
   stdout.writeln('[prepare] ${crateDir.path}: ${cmd.join(' ')}');
-  final Process p = await Process.start(
-    cmd.first,
-    cmd.sublist(1),
-    workingDirectory: crateDir.path,
-    mode: ProcessStartMode.inheritStdio,
-  );
-  if (await p.exitCode != 0) {
+  // Tied to all it starts (test_flow/step_processes.dart).
+  final int code = await inStepProcesses((StepProcesses steps) async {
+    final Process p = await steps.start(
+      cmd.first,
+      cmd.sublist(1),
+      workingDirectory: crateDir.path,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return p.exitCode;
+  });
+  if (code != 0) {
     throw ProcessException(cmd.first, cmd.sublist(1), 'prepare 失败');
   }
 }

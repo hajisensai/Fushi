@@ -21,8 +21,9 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
-import 'support/srs_test_storage.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+
+import 'support/srs_test_storage.dart';
 import 'support/srs_raw_sql.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000be';
@@ -47,6 +48,7 @@ void main() {
         core: plainDb.core,
         profileUid: kProfile,
         deviceId: 'plain',
+        engine: FfiFsrsEngine.create(),
       );
       final Directory styleDir = Directory(p.join(tmp.path, 'media'));
       final SrsDbStore dedup = await SrsDbStore.open(
@@ -54,6 +56,7 @@ void main() {
         profileUid: kProfile,
         deviceId: 'dedup',
         styles: SrsStyleStore(styleDir),
+        engine: FfiFsrsEngine.create(),
       );
       String fid(String k) => srsFushiCardFieldId(kProfile, k);
       final List<(String, String)> ids = <(String, String)>[];

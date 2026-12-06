@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:just_audio/just_audio.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -252,8 +253,9 @@ class DesktopAudioPlayback {
     _warmUpQueued = true;
     _activation.run<void>(() async {
       try {
-        final Directory dir = await getTemporaryDirectory();
-        final File silent = File('${dir.path}/fushi_audio_warmup.wav');
+        final File silent = File(
+          appScratchPath(AppStorageArea.audioWarmupTemp),
+        );
         if (!silent.existsSync()) {
           silent.parent.createSync(recursive: true);
           silent.writeAsBytesSync(_silentWavBytes());

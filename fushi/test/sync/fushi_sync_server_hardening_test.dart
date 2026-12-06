@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'fushi_sync_server_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-908 LAN 同步服务器健壮性守卫。
 ///
@@ -26,6 +27,15 @@ class _FloodLookupService implements FushiRemoteLookupService {
   }) async => RemoteAudioLookup(bytes: _bytes, contentType: 'audio/mpeg');
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -63,7 +73,7 @@ void main() {
 
     setUp(() async {
       tempDir = Directory.systemTemp.createTempSync('hbk_audio_cap');
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

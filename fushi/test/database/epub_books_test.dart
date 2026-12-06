@@ -14,7 +14,7 @@ EpubBooksCompanion _book({String title = 'Test Book'}) {
     bookKey: title,
     title: title,
     epubPath: '/tmp/$title.epub',
-    extractDir: '/tmp/$title',
+    extractDir: rootRegistry.toStored('/tmp/$title'),
     chapterCount: 3,
     chaptersJson: '["ch1","ch2","ch3"]',
     importedAt: DateTime.now().millisecondsSinceEpoch,

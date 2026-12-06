@@ -5,8 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/reader/font_download_service.dart'
     show kFontFileExtensions;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 /// 本机一款系统字体族。

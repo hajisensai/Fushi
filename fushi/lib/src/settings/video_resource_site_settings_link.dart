@@ -22,9 +22,8 @@ Future<void> openVideoResourceSiteSettings(BuildContext context) async {
   SettingsDestination Function()? child;
   for (final SettingsSection section in services.sections) {
     for (final SettingsItem item in section.items) {
-      if (item is SettingsNavigationItem &&
-          item.id == kVideoResourceSiteSettingsItemId) {
-        child = item.child;
+      if (item.id == kVideoResourceSiteSettingsItemId) {
+        child = item.subPage;
       }
     }
   }

@@ -341,13 +341,17 @@ void main() {
   group('BUG-4837 并发导入同名书', () {
     Future<void> expectIntactBook(EpubBookRow row, String body) async {
       expect(
-        Directory(row.extractDir).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
         reason: '${row.bookKey} 的行指向的目录必须还在',
       );
       expect(
         File(
-          p.join(row.extractDir, 'OEBPS', 'chapter.xhtml'),
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'OEBPS',
+            'chapter.xhtml',
+          ),
         ).readAsStringSync(),
         contains(body),
         reason: '${row.bookKey} 的目录里必须是它自己那一份内容',
@@ -370,7 +374,12 @@ void main() {
       final List<EpubBookRow> rows = await db.getAllEpubBooks();
       expect(rows, hasLength(2));
       expect(
-        rows.map((EpubBookRow r) => p.canonicalize(r.extractDir)).toSet(),
+        rows
+            .map(
+              (EpubBookRow r) =>
+                  p.canonicalize(rootRegistry.localPathOrEmpty(r.extractDir)),
+            )
+            .toSet(),
         hasLength(2),
       );
       for (final EpubBookRow row in rows) {
@@ -499,7 +508,9 @@ void main() {
                       bookKey: bookKey,
                       title: storedTitle,
                       epubPath: 'x.epub',
-                      extractDir: p.join(booksRoot, bookKey),
+                      extractDir: rootRegistry.toStored(
+                        p.join(booksRoot, bookKey),
+                      ),
                       chapterCount: 1,
                       chaptersJson: '[]',
                       importedAt: 1,

@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -145,11 +144,6 @@ Finder? _primaryNavigationRoot() {
 
   final Finder navigationBar = find.byType(NavigationBar);
   if (navigationBar.evaluate().isNotEmpty) return navigationBar;
-
-  // iOS draws a CupertinoTabBar (see adaptive_navigation.dart); without this
-  // branch isHomeReady() never fires on iOS and every waitForHome() test hangs.
-  final Finder cupertinoTabBar = find.byType(CupertinoTabBar);
-  if (cupertinoTabBar.evaluate().isNotEmpty) return cupertinoTabBar;
 
   return null;
 }

@@ -4,6 +4,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_platform.dart';
 
 import 'package:fushi/src/anki/ankimobile_repository.dart';
+import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_client_repository.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
@@ -97,6 +98,15 @@ class PlatformServices {
   /// （Windows / Linux 宿主上判据为 false，同一用例不红）。
   final bool hasSystemMediaSession;
 
+  /// 本平台的 Apple Music（MusicKit）桥工厂；没有能整曲播放的 MusicKit 播放器回 null。默认取
+  /// 真实平台（[createAppleMusicBridge]）。
+  ///
+  /// 收在这里同 [hasSystemMediaSession]：原生桥一建好就订阅 `apple_music/events` 事件通道，
+  /// 此前账号直接调按 `Platform` 选桥的顶层函数，widget 测试没有缝，macOS 14+ 宿主上一起
+  /// 播放器就真去订阅原生通道，测试绑定里没有插件实现 → 未捕获的 MissingPluginException
+  /// （Windows / Linux 宿主选的是网页桥 / null，同一用例不红）。
+  final AppleMusicBridge? Function() appleMusicBridgeFactory;
+
   PlatformServices({
     required this.directory,
     required this.lifecycle,
@@ -112,6 +122,7 @@ class PlatformServices {
     bool? isIOS,
     bool? isAndroid,
     bool? hasSystemMediaSession,
+    AppleMusicBridge? Function()? appleMusicBridgeFactory,
     AnkiSyncSession? Function()? ankiSyncSession,
   }) : _ankiSyncSession = ankiSyncSession ?? (() => sharedAnkiSyncSession),
        isWindows = isWindows ?? hostPlatform.isWindows,
@@ -121,6 +132,8 @@ class PlatformServices {
        hasSystemMediaSession =
            hasSystemMediaSession ??
            (hostPlatform.isMobile || hostPlatform.isMacOS),
+       appleMusicBridgeFactory =
+           appleMusicBridgeFactory ?? createAppleMusicBridge,
        _createDefaultAnkiRepository = createAnkiRepository,
        _createMobileAnkiConnectRepository = createMobileAnkiConnectRepository,
        _isMobile = isMobile,

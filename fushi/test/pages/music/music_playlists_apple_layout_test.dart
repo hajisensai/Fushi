@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../helpers/test_platform_services.dart';
 
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-playlists-apple-no-plugins',
   ),
@@ -62,7 +63,7 @@ Future<void> _pumpLibrary(
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 't1',
-            path: '/m/t1.flac',
+            path: rootRegistry.toStored('/m/t1.flac'),
             title: 'Song t1',
             fileMtimeAt: 1,
             fileSize: 1,
@@ -83,7 +84,7 @@ Future<void> _pumpLibrary(
   final AppModel app = AppModel(testPlatformServices())
     ..wireDatabaseForTesting(db)
     ..wirePreferencesForTesting(prefs)
-    ..wireMusicPluginManagerForTesting(_noPlugins());
+    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(

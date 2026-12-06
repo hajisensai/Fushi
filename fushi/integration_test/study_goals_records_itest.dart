@@ -57,7 +57,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-zh',
       title: '中文剧 测试',
-      videoPath: 'C:/fixtures/zh.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/zh.mp4'),
       language: const Value<String>('zh'),
     ),
   );
@@ -65,7 +65,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-ja',
       title: 'アニメ テスト',
-      videoPath: 'C:/fixtures/ja.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/ja.mp4'),
       language: const Value<String>('ja'),
     ),
   );
@@ -287,10 +287,12 @@ void main() {
       final NavigatorState nav = appModel.navigatorKey.currentState!;
 
       await _seedFacts(appModel);
-      await appModel.setStudyGoals(_seedGoals());
-      await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
-      await appModel.setHomeWidgetLayout(_layout());
-      await appModel.setShellContentLayout(ShellContentLayout.grid);
+      await appModel.prefsRepo.setStudyGoals(_seedGoals());
+      await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+      await appModel.prefsRepo.setHomeWidgetLayout(_layout());
+      await appModel.themeNotifier.setShellContentLayout(
+        ShellContentLayout.grid,
+      );
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
       HomePage.debugSelectTab?.call(HomeTab.home);
@@ -343,7 +345,9 @@ void main() {
 
       // 2. 色块外观。
       await _step('home-poster', () async {
-        await appModel.setShellContentLayout(ShellContentLayout.collage);
+        await appModel.themeNotifier.setShellContentLayout(
+          ShellContentLayout.collage,
+        );
         await _settle(tester, 20);
         await _shot(tester, '03-home-poster');
         dumpToday('poster');
@@ -351,7 +355,9 @@ void main() {
         await _shot(tester, '03b-home-poster-page2');
         dumpToday('poster page2');
         await swipeTo(0);
-        await appModel.setShellContentLayout(ShellContentLayout.grid);
+        await appModel.themeNotifier.setShellContentLayout(
+          ShellContentLayout.grid,
+        );
         await _settle(tester, 20);
       });
 
@@ -362,12 +368,12 @@ void main() {
           HomeWidgetSize(2, 1),
           HomeWidgetSize(2, 2),
         ]) {
-          await appModel.setHomeWidgetLayout(_layout(today: size));
+          await appModel.prefsRepo.setHomeWidgetLayout(_layout(today: size));
           await _settle(tester, 20);
           await _shot(tester, '04-today-${size.cols}x${size.rows}');
           dumpToday('size ${size.cols}x${size.rows}');
         }
-        await appModel.setHomeWidgetLayout(_layout());
+        await appModel.prefsRepo.setHomeWidgetLayout(_layout());
         await _settle(tester, 20);
       });
 
@@ -462,7 +468,7 @@ void main() {
         await _settle(tester, 4);
         await tapKey('study-goal-save');
         await _shot(tester, '08-settings-after-edit');
-        _log('after edit goals: ${appModel.studyGoals}');
+        _log('after edit goals: ${appModel.prefsRepo.studyGoals}');
       });
 
       // 7. 删除日语每月目标（看有没有撤销）。
@@ -471,7 +477,7 @@ void main() {
         await tapKey('study-goal-delete');
         await _settle(tester, 4);
         await _shot(tester, '09-settings-after-delete');
-        _log('after delete goals: ${appModel.studyGoals}');
+        _log('after delete goals: ${appModel.prefsRepo.studyGoals}');
         _log(
           'undo snackbar: '
           '${find.byKey(const ValueKey<String>('study-goal-undo-delete')).evaluate().length}',
@@ -484,7 +490,7 @@ void main() {
           (tester.widget(undo) as dynamic).onPressed();
           await _settle(tester, 12);
           await _shot(tester, '09b-settings-after-undo');
-          _log('after undo goals: ${appModel.studyGoals}');
+          _log('after undo goals: ${appModel.prefsRepo.studyGoals}');
           // 再删一次，后面的步骤沿用「没有日语月目标」。
           await tapKey('study-goal-row-g-ja-monthly');
           await tapKey('study-goal-delete');
@@ -513,8 +519,10 @@ void main() {
 
       // 9. 换主目标 / 滑动范围后回首页。
       await _step('main-goal-scope', () async {
-        await appModel.setHomeTodayMainGoal('g-zh-watch');
-        await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.daily);
+        await appModel.prefsRepo.setHomeTodayMainGoal('g-zh-watch');
+        await appModel.prefsRepo.setHomeTodaySwipeGoals(
+          StudyGoalSwipeScope.daily,
+        );
         await _settle(tester, 20);
         await _shot(tester, '11-home-main-goal-zh-watch');
         dumpToday('main-goal');
@@ -549,7 +557,7 @@ void main() {
 
       // 11. 没有目标的语言（韩语）= 空态。
       await _step('empty-state', () async {
-        await appModel.setHomeWidgetLayout(
+        await appModel.prefsRepo.setHomeWidgetLayout(
           _layout(
             extra: const <HomeWidgetItem>[
               HomeWidgetItem(

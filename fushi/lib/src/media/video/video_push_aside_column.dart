@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 视频页 push-aside 布局：`Row[画面格, 侧栏列]`，侧栏列宽在 0 ↔ [width] 之间动画伸缩。
 ///
@@ -48,7 +49,8 @@ class VideoPushAsideRow extends StatefulWidget {
   /// 打开后的列宽（含安全区）。面板内容始终按这个宽度排版。
   final double width;
 
-  /// 伸缩时长；为 [Duration.zero] 时（墨水屏 / 减弱动态效果）直接跳到终态。
+  /// 伸缩时长（本控件内经 fushiMotionDuration 门控：墨水屏 / 减弱动态效果下归零、
+  /// 直接跳到终态）。
   final Duration duration;
 
   final Curve curve;
@@ -85,9 +87,10 @@ class _FrozenContent {
 
 class _VideoPushAsideRowState extends State<VideoPushAsideRow>
     with SingleTickerProviderStateMixin {
+  /// 时长在 [didChangeDependencies] / [didUpdateWidget] 里经 fushiMotionDuration
+  /// 门控后写入（构造时读不到依赖）；开关动画只在 didUpdateWidget 里起播。
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: widget.duration,
     value: widget.open ? 1 : 0,
   )..addStatusListener(_onStatus);
 
@@ -120,9 +123,15 @@ class _VideoPushAsideRowState extends State<VideoPushAsideRow>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _controller.duration = fushiMotionDuration(context, widget.duration);
+  }
+
+  @override
   void didUpdateWidget(VideoPushAsideRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _controller.duration = widget.duration;
+    _controller.duration = fushiMotionDuration(context, widget.duration);
     if (oldWidget.curve != widget.curve) {
       _curved.dispose();
       _curved = CurvedAnimation(parent: _controller, curve: widget.curve);

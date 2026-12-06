@@ -1470,19 +1470,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// 协议 1 主库搬迁（`SrsCore::legacy_*`）只编进测试构建。它们是 `pub mod store` 上的 `pub fn`，rustc 从不报死代码，
-    /// 去掉门也不会有任何告警，只能按源码钉住：每个方法（连同文档注释）前面一行是 `#[cfg(test)]`。
+    /// 协议 1 主库搬迁（`SrsCore::legacy_*`）里只有新代导入命令（`store/gen4/proto1.rs`）用的几个编进生产构建；按编码页
+    /// 写、查标记、「没有要搬的」标记只编进测试构建。它们是 `pub mod store` 上的 `pub fn`，rustc 从不报死代码，去掉门也
+    /// 不会有任何告警，只能按源码钉住：这几个方法（连同文档注释）前面一行是 `#[cfg(test)]`。
     #[test]
-    fn protocol_1_migration_methods_are_test_only() {
+    fn protocol_1_migration_test_only_methods_stay_gated() {
         let src = include_str!("../mod.rs").replace("\r\n", "\n");
-        for name in [
-            "legacy_imported",
-            "legacy_begin",
-            "legacy_page",
-            "legacy_commit",
-            "legacy_abort",
-            "legacy_mark_none",
-        ] {
+        for name in ["legacy_imported", "legacy_page", "legacy_mark_none"] {
             let at = src.find(&format!("\n    pub fn {name}(")).expect(name);
             let gate = src[..at]
                 .lines()

@@ -13,6 +13,7 @@ import 'package:fushi/src/dictionary/dict_resource_materializer.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory root;
@@ -121,11 +122,10 @@ void main() {
     expectPartition(r, dirs);
 
     // worker 继续跑：预算后 4 × 150ms 内全部回报都会经 onLateReport 到达。
-    final Stopwatch sw = Stopwatch()..start();
-    while (late.length < dirs.length &&
-        sw.elapsed < const Duration(seconds: 10)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+    await untilReal(
+      () => late.length >= dirs.length,
+      what: '预算耗尽后 worker 继续物化剩余目录并逐个回报',
+    );
     expect(late, dirs, reason: '预算耗尽后 worker 应继续物化剩余目录并逐个回报');
   });
 
@@ -213,7 +213,7 @@ void main() {
       );
       await t.resolve(<String>['/d/a', '/d/slow']);
       expect(t.isReady('/d/a'), isTrue);
-      expect(t.isLoadable('/d/slow'), isFalse, reason: '探过且未证明可读的不进引擎');
+      expect(t.isReady('/d/slow'), isFalse, reason: '探过且未证明可读的不进引擎');
 
       lateSinks.single('/d/slow', null);
       expect(t.isReady('/d/slow'), isTrue);
@@ -253,19 +253,18 @@ void main() {
       await t.resolve(<String>['/d/a']);
       lateSinks.single('/d/a', 'boom');
       expect(reloads, 0);
-      expect(t.isLoadable('/d/a'), isFalse);
+      expect(t.isReady('/d/a'), isFalse);
     });
 
-    test('失败的目录下一轮会重探；没探过的目录放行给同步路径', () async {
+    test('失败的目录下一轮会重探', () async {
       final DictResourceAvailability t = makeTracker();
       answer = (List<String> dirs) => DictResourceMaterializeResult(
         ready: const <String>[],
         pending: const <String>[],
         failed: <String, String>{for (final String d in dirs) d: 'io'},
       );
-      expect(t.isLoadable('/d/new'), isTrue, reason: '没探过（刚导入）的目录放行');
       await t.resolve(<String>['/d/x']);
-      expect(t.isLoadable('/d/x'), isFalse);
+      expect(t.isReady('/d/x'), isFalse);
       await t.resolve(<String>['/d/x']);
       expect(calls, <List<String>>[
         <String>['/d/x'],
@@ -310,22 +309,24 @@ void main() {
   });
 
   test('生产接线守卫：异步重建经 _dictResources 探测、先探后排期再装载', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final String src = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     final String body = maskCommentsAndStrings(
       methodBody(
         src,
-        'Future<bool> _scheduleDictPathsAsync([bool onlyIfChanged = false]) async {',
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {',
       ),
     );
     final int resolve = body.indexOf('await _dictResources.resolve(');
-    final int migrate = body.indexOf('_migrateDictionaryTypes();');
-    final int schedule = body.indexOf('FushiDicts.scheduleTyped(');
+    final int migrate = body.indexOf('unawaited(_migrateDictionaryTypes());');
+    final int schedule = body.indexOf('FushiDicts.schedule(');
     expect(resolve, greaterThanOrEqualTo(0), reason: '装载前必须先做触读物化探测（BUG-2504）');
-    expect(schedule, greaterThan(resolve), reason: '物化探测必须在 scheduleTyped 之前');
+    expect(schedule, greaterThan(resolve), reason: '物化探测必须在排期之前');
     expect(
       migrate,
       greaterThan(resolve),
-      reason: '类型自愈是主 isolate 同步读，必须在物化探测之后（BUG-4510）',
+      reason: '类型自愈只探已证明物化的目录，必须在物化探测之后（BUG-4510）',
     );
     expect(
       body,
@@ -339,46 +340,66 @@ void main() {
     );
 
     final String rebuild = maskCommentsAndStrings(
-      methodBody(src, 'Future<void> _rebuildDictPathsCacheAsync() async {'),
+      methodBody(src, 'Future<void> reloadEngine() async {'),
     );
-    final int sched = rebuild.indexOf('await _scheduleDictPathsAsync();');
+    final int sched = rebuild.indexOf('await scheduleEngine();');
     final int load = rebuild.indexOf('FushiDicts.loadPendingAsync(');
     expect(sched, greaterThanOrEqualTo(0));
     expect(load, greaterThan(sched));
 
     // 启动看门狗只罩「数据根 IO」那一段，不罩逐本让出的装载（BUG-4510）。
-    final String code = maskComments(src);
+    final String code = maskComments(
+      File('lib/src/models/app_model.dart').readAsStringSync(),
+    );
     expect(
       code,
-      contains("_guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync())"),
+      contains(
+        "_guardInitIo('rebuild-dict-paths', dictionaryLookup.scheduleEngine())",
+      ),
     );
-    expect(code, isNot(contains('_rebuildDictPathsCacheAsync());')));
+    expect(code, isNot(contains('dictionaryLookup.reloadEngine());')));
 
     final String migrateBody = maskCommentsAndStrings(
-      methodBody(src, 'void _migrateDictionaryTypes() {'),
+      methodBody(src, 'Future<void> _migrateDictionaryTypes() async {'),
     );
     expect(
       migrateBody,
       contains('_dictResources.isReady('),
-      reason: '类型自愈只能同步读已证明物化的目录',
+      reason: '类型自愈只探已证明物化的目录',
     );
   });
 
-  test('生产接线守卫：同步 _rebuildDictPathsCache 同样只排期已物化的目录', () {
-    // 同步路径挂在每一次词典元数据写入上（隐藏 / 折叠 / 语言开关）。它若仍只看
-    // existsSync 就把全部目录排期，启动期被跳过的 dataless 词典会在用户改任一开关
-    // 后被重新排进引擎，首次查词在主 isolate 同步读它——原症状换个入口复现。
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+  test('生产接线守卫：元数据写入的重排只登记请求，盘点与排期只有异步那一条', () {
+    // 元数据写入（隐藏 / 语言开关 / 导入每本）触发的重排此前自己同步盘点一遍
+    // （逐本 existsSync + statSync，再凭「没探过就放行」把目录排进引擎）。现在它只
+    // 登记请求，盘点一律走 scheduleEngine——物化探测的结论因此对每一次
+    // 排期都生效，UI isolate 上也不再有同步的磁盘盘点（架构重构 J3）。
+    final String src = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     final String body = maskCommentsAndStrings(
-      methodBody(src, 'void _rebuildDictPathsCache() {'),
+      methodBody(src, 'void requestEngineReschedule() {'),
     );
-    expect(body, contains('FushiDicts.scheduleTyped('));
+    expect(body, contains('scheduleEngine()'));
     expect(
-      body,
-      contains(
-        'exists: Directory(p).existsSync() && _dictResources.isLoadable(p)',
+      RegExp(r'Sync\(|FushiDicts\.|dictPathEntryOf\(').hasMatch(body),
+      isFalse,
+      reason: '这里不得同步碰磁盘，也不得自己派生 / 排期装载集合',
+    );
+    final String masked = maskCommentsAndStrings(src);
+    expect(
+      'FushiDicts.schedule('.allMatches(masked).length,
+      1,
+      reason: 'app 里派生并排期装载 spec 的地方只有一处',
+    );
+    expect(
+      maskCommentsAndStrings(
+        methodBody(
+          src,
+          'Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {',
+        ),
       ),
-      reason: '同步路径的 exists 判据必须与物化探测的结论相与',
+      contains('FushiDicts.schedule('),
     );
   });
 }

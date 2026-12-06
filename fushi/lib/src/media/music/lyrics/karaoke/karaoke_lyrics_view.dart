@@ -687,7 +687,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     return AnimatedOpacity(
       key: ValueKey<int>(i),
       opacity: fadeOpacity,
-      duration: fade,
+      duration: fushiMotionDuration(context, fade),
       child: row,
     );
   }

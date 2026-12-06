@@ -22,8 +22,6 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
@@ -32,6 +30,7 @@ import 'package:fushi/src/mining/galgame_window_gif.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 卡片与被点字形之间的间距（primaryLayer px），与控制器退化分支同值。

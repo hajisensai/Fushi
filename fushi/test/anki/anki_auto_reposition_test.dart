@@ -9,6 +9,7 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 // 「制卡后自动重排」调度器的行为守卫。用**真** runner + 假仓库跑，所以
 // plan/apply/pruneSnapshots 三段真实代码都在测试路径上（只有 AnkiConnect 的
@@ -124,6 +125,12 @@ AnkiCardInfo _card(int id, int due, String expression) => AnkiCardInfo(
 );
 
 /// 假词频表：`common` 排名 1、`rare` 排名 9999。
+Future<List<List<FushiTermResult>>> _lookupBatch(
+  List<String> expressions,
+) async => <List<FushiTermResult>>[
+  for (final String e in expressions) _lookup(e),
+];
+
 List<FushiTermResult> _lookup(String expression) {
   final int rank = expression == 'common' ? 1 : 9999;
   return <FushiTermResult>[
@@ -180,8 +187,10 @@ void main() {
       runner: AnkiDeckRepositionRunner(
         repo,
         lookup: noFrequencies
-            ? (String e) => const <FushiTermResult>[]
-            : _lookup,
+            ? (List<String> es) async => <List<FushiTermResult>>[
+                for (final String _ in es) const <FushiTermResult>[],
+              ]
+            : _lookupBatch,
         snapshotDirectory: () async => tempDir,
       ),
       loadSettings: repo.loadSettings,
@@ -345,7 +354,11 @@ void main() {
       // （它是具体类），改用真调度器 + 记 pending 的间接观测反而更脆。
       // 这里用 onRunForTesting 之外的最短路径：跑完 flushNow 后看写回次数。
       final AutoRepositionAnkiRepository decorated =
-          AutoRepositionAnkiRepository(inner: r.repo, scheduler: r.scheduler);
+          AutoRepositionAnkiRepository(
+            license: MiningChainLicense.forTesting,
+            inner: r.repo,
+            scheduler: r.scheduler,
+          );
       return (repo: r.repo, scheduler: r.scheduler, decorated: decorated);
     }
 
@@ -429,7 +442,7 @@ void main() {
     final r = build();
     final AnkiDeckRepositionRunner runner = AnkiDeckRepositionRunner(
       r.repo,
-      lookup: _lookup,
+      lookup: _lookupBatch,
       snapshotDirectory: () async => tempDir,
     );
 
@@ -471,7 +484,7 @@ void main() {
     final r = build();
     final AnkiDeckRepositionRunner runner = AnkiDeckRepositionRunner(
       r.repo,
-      lookup: _lookup,
+      lookup: _lookupBatch,
       snapshotDirectory: () async => tempDir,
     );
     File snap(String name) =>

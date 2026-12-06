@@ -11,7 +11,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -25,6 +24,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 词典查词结果的可视化样式面板：选部位 → 调属性。
 ///
@@ -313,7 +314,7 @@ class DictStyleVisualEditor extends StatelessWidget {
   }) {
     return Column(
       children: <Widget>[
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(value == null ? label : '$label · ${format(value)}'),
           value: value != null,
@@ -534,34 +535,37 @@ class _ColorChoice extends StatelessWidget {
               : (selected
                     ? FushiIcon(FushiIcons.check, size: 16, color: glyphColor)
                     : null));
-    if (isGlassDesign(context)) {
-      return _buildApple(context, spring: spring, swatch: swatch, glyph: glyph);
-    }
-    return FushiTooltip(
-      message: tooltip,
-      child: FushiPressScale(
-        child: InkWell(
-          onTap: onTap,
-          customBorder: RoundedRectangleBorder(borderRadius: radius),
-          child: AnimatedContainer(
-            duration: spring.duration,
-            curve: spring.curve,
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: swatch ?? tokens.surfaces.card,
-              borderRadius: radius,
-              border: Border.all(
-                color: selected
-                    ? tokens.surfaces.primary
-                    : tokens.surfaces.outline,
-                width: selected ? 3 : 1,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, spring: spring, swatch: swatch, glyph: glyph),
+      material: (BuildContext context) {
+        return FushiTooltip(
+          message: tooltip,
+          child: FushiPressScale(
+            child: InkWell(
+              onTap: onTap,
+              customBorder: RoundedRectangleBorder(borderRadius: radius),
+              child: AnimatedContainer(
+                duration: spring.duration,
+                curve: spring.curve,
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: swatch ?? tokens.surfaces.card,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: selected
+                        ? tokens.surfaces.primary
+                        : tokens.surfaces.outline,
+                    width: selected ? 3 : 1,
+                  ),
+                ),
+                child: glyph,
               ),
             ),
-            child: glyph,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -586,7 +590,7 @@ class _ColorChoice extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: AnimatedContainer(
-              duration: spring.duration,
+              duration: fushiMotionDuration(context, spring.duration),
               curve: spring.curve,
               width: 32,
               height: 32,
@@ -630,14 +634,9 @@ class _ScopeIgnoredNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? fushiNeutralBlockColor(context)
-        : colors.secondaryContainer;
-    final Color foreground = glass
-        ? tokens.surfaces.onVariant
-        : colors.onSecondaryContainer;
+    final _NoticeColors notice = _NoticeColors.of(context);
+    final Color background = notice.background;
+    final Color foreground = notice.foreground;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -664,4 +663,30 @@ class _ScopeIgnoredNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 「只按全局生效」提示块的色（样式契约）：M3E secondaryContainer 色调块；Apple
+/// 中性灰块 + 次要前景。
+@immutable
+class _NoticeColors implements FushiSkinStyle {
+  const _NoticeColors({required this.background, required this.foreground});
+
+  factory _NoticeColors.of(BuildContext context) =>
+      fushiStyleBySkin<_NoticeColors>(
+        context,
+        material: () {
+          final ColorScheme colors = Theme.of(context).colorScheme;
+          return _NoticeColors(
+            background: colors.secondaryContainer,
+            foreground: colors.onSecondaryContainer,
+          );
+        },
+        apple: () => _NoticeColors(
+          background: fushiNeutralBlockColor(context),
+          foreground: FushiDesignTokens.of(context).surfaces.onVariant,
+        ),
+      );
+
+  final Color background;
+  final Color foreground;
 }

@@ -14,7 +14,7 @@
 /// [TitleMatchCandidate.kindMatches]. That is a hard gate, never a fallback.
 library;
 
-import 'package:fushi_core/fushi_core.dart' show katakanaToHiragana;
+import 'package:fushi_compute/fushi_compute.dart' show katakanaToHiragana;
 import 'package:fushi_engine/media/collections/book_series_key.dart';
 import 'package:fushi_engine/media/tracking/local_title_clean.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';

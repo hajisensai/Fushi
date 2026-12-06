@@ -1,13 +1,13 @@
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Anki 媒体文件名（`<prefix><sha256>.<ext>`，同名即同内容）与上传编码。
 ///
 /// 纯 Dart（无 Flutter）：app 的各后端与无头服务端的落地后端共用同一套命名，
 /// 同一份字节在哪边写进库都是同一个文件名。SHA-256 走 Rust 内核（native/fushi_compute，
-/// 硬依赖，库不可用抛 [FushiComputeUnavailableError]），本包不再自带 Dart 实现。
+/// 硬依赖，库不可用抛 [NativeLibraryUnavailableError]），本包不再自带 Dart 实现。
 String fushiAnkiMediaFilenameForBytes({
   required String prefix,
   required List<int> bytes,
@@ -51,7 +51,7 @@ fushiAnkiMediaEncodeForUploadAsync({
   if (bytes.length < _isolateMediaThresholdBytes) {
     return Future<({String filename, String base64Data})>.value(encode());
   }
-  return Isolate.run(encode);
+  return runIsolateWithRoots(encode);
 }
 
 /// AnkiDroid 路径：媒体由 platform channel 按文件路径落库（不走 base64），只需 sha256
@@ -71,7 +71,7 @@ Future<String> fushiAnkiMediaFilenameForBytesAsync({
   if (bytes.length < _isolateMediaThresholdBytes) {
     return Future<String>.value(compute());
   }
-  return Isolate.run(compute);
+  return runIsolateWithRoots(compute);
 }
 
 /// [base64Encode] 的按需后台变体（BUG-933）：大媒体卸到 isolate，小媒体同步。用于
@@ -80,7 +80,7 @@ Future<String> fushiAnkiBase64EncodeAsync(List<int> bytes) {
   if (bytes.length < _isolateMediaThresholdBytes) {
     return Future<String>.value(base64Encode(bytes));
   }
-  return Isolate.run(() => base64Encode(bytes));
+  return runIsolateWithRoots(() => base64Encode(bytes));
 }
 
 String _safeMediaPrefix(String prefix) {

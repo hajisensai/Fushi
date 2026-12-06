@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
@@ -23,53 +26,97 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/pump_real_until.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
-  _RemotePageAppModel() : super(testPlatformServices());
+  _RemotePageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _RemotePageAppModelTheme
+        ? theme
+        : (_RemotePageAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   int localSearches = 0;
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     localSearches++;
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RemotePageAppModelPrefs
+            ? prefsRepo
+            : _RemotePageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RemotePageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RemotePageAppModelPrefs extends PreferencesRepository {
+  _RemotePageAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_RemotePageAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RemotePageAppModelTheme extends ThemeNotifier {
+  _RemotePageAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {
+  // 「制卡后行为」读阅读器来源偏好：每条用例接一份内存库。
+  declareMemoryMediaSourceDb();
   // V-B4：明文地址拿凭据前要当场 ping 核对 hostId；这些用例的对端是 MockClient，
   // 把身份核对视为通过。
   setUp(() {
@@ -99,6 +146,9 @@ void main() {
     await repository.setFushiClientUrls(<FushiClientUrl>[peer]);
     host = _PhoneHost();
     appModel = _RemotePageAppModel();
+    // 初始化完成后的宿主：查词弹框读主题 / 书库根目录 / 已装载的词典仓库。
+    wireMemoryHost(appModel, await openMemoryHost());
+    await ensureMemoryDictionaries(appModel);
   });
   tearDown(() async => database.close());
 
@@ -117,6 +167,7 @@ void main() {
             home: VideoRemotePage(
               repository: repository,
               peer: peer,
+              hostKey: peer.hostId ?? '',
               httpClient: host.client,
             ),
           ),
@@ -548,8 +599,61 @@ void main() {
     );
     state.closeLookup();
     await _wait(tester, () => host.ended.isNotEmpty);
+    // 普通关栈不带 resume：电脑照常续播它造成的暂停。
+    expect(host.endResume, <Object?>[null]);
     await close(tester);
   });
+
+  testWidgets(
+    'after mining with "close, keep paused" the lookup ends with resume: false',
+    (WidgetTester tester) async {
+      // 制卡后「关闭弹窗、不续播」：closePopupAfterAcceptedMine 先调宿主的
+      // dropLookupPauseMark 再关栈（onPop(0) = _popAt(0)）。手机这边的「暂停标记」
+      // 在电脑上，所以关栈发的 lookupEnd 要告诉电脑别续播。
+      await open(tester);
+      final VideoRemotePageState state = page(tester);
+      unawaited(state.openLookup(state.rows.first, 0));
+      await _wait(tester, () => state.lookupOpen);
+      // ignore: invalid_use_of_protected_member
+      state.dropLookupPauseMark();
+      state.closeLookup();
+      await _wait(tester, () => host.ended.isNotEmpty);
+      expect(host.ended, <String>['lookup-1']);
+      expect(host.endResume, <Object?>[false]);
+
+      // 标记只作用于那一次查词：下一次查词照常续播。
+      unawaited(state.openLookup(state.rows.first, 0));
+      await _wait(tester, () => state.lookupOpen);
+      state.closeLookup();
+      await _wait(tester, () => host.ended.length == 2);
+      expect(host.endResume, <Object?>[false, null]);
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'after-mining behaviour follows the video row, not the lookup row',
+    (WidgetTester tester) async {
+      // 遥控页控制的是电脑上的视频：「制卡后行为」与停靠都听视频那一行。两行设成
+      // 不同的值，读到的必须是视频那行（此前宿主没声明模块，落到查词那行）。
+      await tester.runAsync(() async {
+        await ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.video,
+          AfterMiningPopupAction.close,
+        );
+        await ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.lookup,
+          AfterMiningPopupAction.keepOpen,
+        );
+      });
+      await open(tester);
+      final VideoRemotePageState state = page(tester);
+      expect(state.lookupHostModule, ModuleId.video);
+      // ignore: invalid_use_of_protected_member
+      expect(state.afterMiningPopupAction, AfterMiningPopupAction.close);
+      await close(tester);
+    },
+  );
 
   testWidgets(
     'adjust-context dialog hooks drive the computer draft of the lookup',
@@ -734,12 +838,14 @@ Future<void> _flush(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 100));
 }
 
-Future<void> _wait(WidgetTester tester, bool Function() ready) async {
-  for (int i = 0; i < 80 && !ready(); i++) {
-    await _flush(tester);
-  }
-  expect(ready(), isTrue);
-}
+/// 等手机端 / 宿主状态到位：只看 [ready]，真实时钟上不按轮数封顶（满载时伪红）。
+Future<void> _wait(WidgetTester tester, bool Function() ready) => pumpRealUntil(
+  tester,
+  ready,
+  what: '手机端 / 宿主状态到位（见调用处的条件）',
+  realStep: const Duration(milliseconds: 5),
+  pumpStep: const Duration(milliseconds: 100),
+);
 
 final class _PhoneHost {
   final List<String> operations = <String>[];
@@ -747,6 +853,9 @@ final class _PhoneHost {
   final List<Map<String, dynamic>> commands = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> mines = <Map<String, dynamic>>[];
   final List<String> ended = <String>[];
+
+  /// `lookupEnd` 请求体里的 `resume`（没带 = null）。
+  final List<Object?> endResume = <Object?>[];
   final List<Map<String, dynamic>> contexts = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> libraryQueries = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> openedVideos = <Map<String, dynamic>>[];
@@ -911,6 +1020,7 @@ final class _PhoneHost {
         });
       case 'lookupEnd':
         ended.add(body['contextId'].toString());
+        endResume.add(body['resume']);
         return _response(<String, dynamic>{'ok': true});
       case 'lookupContext':
         if (contextError != null) {

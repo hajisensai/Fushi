@@ -215,7 +215,7 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
   /// 用户自己放的，优先级最高。返回是否写了。
   Future<bool> setMusicAlbumScrapedCover({
     required String albumUid,
-    required String coverPath,
+    required StoredPath coverPath,
     required int updatedAt,
   }) async {
     final int n =
@@ -225,7 +225,7 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
             ))
             .write(
               MusicAlbumsCompanion(
-                coverPath: Value<String?>(coverPath),
+                coverPath: Value<StoredPath?>(coverPath),
                 updatedAt: Value<int>(updatedAt),
               ),
             );

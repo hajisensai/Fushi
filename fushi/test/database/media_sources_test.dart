@@ -133,7 +133,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: '/tmp/$bookKey.epub',
-        extractDir: '/tmp/$bookKey',
+        extractDir: rootRegistry.toStored('/tmp/$bookKey'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -149,7 +149,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: '/tmp/$bookUid.mp4',
+        videoPath: rootRegistry.toStored('/tmp/$bookUid.mp4'),
         sourceId: Value(sourceId),
       ),
     );
@@ -162,7 +162,7 @@ void main() {
       await insertEpub(db, 'B2', sourceId: id);
       await insertEpub(db, 'B3', sourceId: id);
 
-      expect(await db.countMediaBySourceId(id, 'book'), 3);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 3);
     });
 
     test('isolates by source_id (other source not counted)', () async {
@@ -179,8 +179,8 @@ void main() {
       await insertEpub(db, 'Other', sourceId: other);
       await insertEpub(db, 'Manual');
 
-      expect(await db.countMediaBySourceId(id, 'book'), 3);
-      expect(await db.countMediaBySourceId(other, 'book'), 1);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 3);
+      expect(await db.countMediaBySourceId(other, SourceLibraryKind.book), 1);
     });
 
     test('counts video_books for video kind', () async {
@@ -190,7 +190,7 @@ void main() {
       await insertVideo(db, 'video/v1', sourceId: id);
       await insertVideo(db, 'video/v2', sourceId: id);
 
-      expect(await db.countMediaBySourceId(id, 'video'), 2);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.video), 2);
     });
 
     test(
@@ -207,7 +207,7 @@ void main() {
               MusicTracksCompanion.insert(
                 trackUid: uid,
                 sourceId: Value(sourceId),
-                path: '/srv/media/$uid.flac',
+                path: rootRegistry.toStored('/srv/media/$uid.flac'),
                 title: uid,
                 fileMtimeAt: 1,
                 fileSize: 1,
@@ -220,22 +220,26 @@ void main() {
         await track('t3', id, deletedAt: 5);
         await track('t4', other);
 
-        expect(await db.countMediaBySourceId(id, 'music'), 2);
-        expect(await db.countMediaBySourceId(other, 'music'), 1);
+        expect(await db.countMediaBySourceId(id, SourceLibraryKind.music), 2);
+        expect(
+          await db.countMediaBySourceId(other, SourceLibraryKind.music),
+          1,
+        );
       },
     );
 
     test('returns 0 for a source with no media', () async {
       final db = await _openDb();
       final id = await db.insertMediaSource(_source());
-      expect(await db.countMediaBySourceId(id, 'book'), 0);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 0);
     });
 
-    test('unknown mediaKind returns 0', () async {
+    // 第 3 批 E3 起游戏来源的成员也落 source_entries，这里按它的 primary 行计数（不再抛
+    // ArgumentError 让调用方去扫描索引偏好里数）；有成员时的计数见 game_source_scanner_test。
+    test('game sources count primary source_entries (none → 0)', () async {
       final db = await _openDb();
       final id = await db.insertMediaSource(_source());
-      await insertEpub(db, 'B1', sourceId: id);
-      expect(await db.countMediaBySourceId(id, 'audio'), 0);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.game), 0);
     });
   });
 }

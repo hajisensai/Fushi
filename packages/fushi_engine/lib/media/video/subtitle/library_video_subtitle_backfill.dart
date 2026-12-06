@@ -22,8 +22,8 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart'
+    show SubtitleTrackEmbedded;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:path/path.dart' as p;
@@ -80,7 +80,10 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
       installedPath != null &&
       target.isDiscMember &&
       !subtitleSourceBlocksBackfill(book.subtitleSource)) {
-    await database.updateVideoBookSubtitleSource(book.bookUid, installedPath);
+    await database.updateVideoBookSubtitleSource(
+      book.bookUid,
+      StoredSubtitleSource.file(rootRegistry.toStored(installedPath)),
+    );
   }
   return VideoSubtitleBackfillReport(
     outcome: result.outcome.name,
@@ -109,7 +112,7 @@ libraryVideoSubtitleTarget(
   String? Function(String seriesKey)? seriesLanguage,
   bool embeddedSelectionBlocks = true,
 }) async {
-  if (book.videoPath.trim().isEmpty) {
+  if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isEmpty) {
     return (target: null, reason: 'video has no local file');
   }
   // 作品行要么挂在这一集上（单文件作品 / 按集刮的成员），要么挂在它的合集上。
@@ -160,12 +163,14 @@ libraryVideoSubtitleTarget(
   // 盘内顺序给的覆盖，只在绑定表里。多集作品里两样都认不出集号就不配，配上去只能
   // 是碰运气。
   final bool single = own != null || memberCount <= 1;
-  final bool disc = isDiscMemberPath(book.videoPath);
+  final bool disc = isDiscMemberPath(
+    rootRegistry.localPathOrEmpty(book.videoPath),
+  );
   final ({int season, int episode, int? runtimeMinutes})? bound =
       await libraryVideoEpisodeBinding(database, book.bookUid);
   final VideoNameInfo? parsed = disc
       ? null
-      : parseVideoFilename(p.basename(book.videoPath));
+      : parseVideoFilename(p.basename(storedPathNamingText(book.videoPath)));
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';
@@ -197,14 +202,14 @@ libraryVideoSubtitleTarget(
   return (
     target: SubtitleBackfillTarget(
       bookUid: book.bookUid,
-      videoPath: book.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
       hasExistingSubtitle: subtitleSourceBlocksBackfill(
         book.subtitleSource,
         embeddedSelectionBlocks: embeddedSelectionBlocks,
       ),
       media: await withDownloadConfirmedIdentity(
         confirmedIdentities,
-        videoPath: book.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
         media: scraped,
       ),
       // 分集自己的时长比作品级 runtime 准（作品级常是「每集约 24 分钟」的均值，
@@ -276,19 +281,18 @@ Future<VideoMediaReference> withDownloadConfirmedIdentity(
       : mergeDownloadConfirmedIdentity(media, confirmed);
 }
 
-/// 库里存的主字幕源是否算「已有字幕」、挡住补字幕。null / 空不挡；`off:`（用户
-/// 显式关闭）与外挂文件路径挡；内嵌轨选择按 [embeddedSelectionBlocks]。
+/// 库里存的主字幕源是否算「已有字幕」、挡住补字幕。null 不挡；`off:`（用户显式关闭）与
+/// 外挂文件挡（本机解析不了的文件同样挡：那是用户的选择，不替它换）；内嵌轨选择按
+/// [embeddedSelectionBlocks]。
 bool subtitleSourceBlocksBackfill(
-  String? subtitleSource, {
+  StoredSubtitleSource? subtitleSource, {
   bool embeddedSelectionBlocks = true,
-}) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (source.isEmpty) return false;
-  if (SubtitleSource.isEmbeddedPersisted(source)) {
-    return embeddedSelectionBlocks;
-  }
-  return true;
-}
+}) => switch (subtitleSource) {
+  null => false,
+  StoredSubtitleNonPath(ref: SubtitleTrackEmbedded()) =>
+    embeddedSelectionBlocks,
+  StoredSubtitleNonPath() || StoredSubtitleFile() => true,
+};
 
 /// 作品的 provider 身份行 → `externalIds`（provider 归一成小写）。同一 provider
 /// 有多行（大小写不同的旧行）时**保留首选**：主身份（`isPrimary`）在前，其余按

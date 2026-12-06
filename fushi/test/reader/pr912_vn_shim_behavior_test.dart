@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
-
-import '../helpers/source_guard.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// PR#912 / BUG-1742·1743 收口：VN host-compat shim 的**行为级**覆盖。
 ///
@@ -17,7 +17,7 @@ import '../helpers/node_runtime.dart';
 ///
 /// 这里走仓库已有的 `Process.run(node, ...)` 范式（先例：
 /// `test/anki/exported_glossary_anchor_deeplink_test.dart`），把
-/// [ReaderVisualNovelScripts.vnShellScript] 生成的 **shim IIFE 原文**丢进 node 真跑，
+/// `assets/reader_engine/mode_vn.js` 生成的 **shim IIFE 原文**丢进 node 真跑，
 /// 用替身补齐 VN 对象的协作者，断言：
 /// ① `scrollToSearchMatch` 交给屏索引的是 countChars 坐标（不是原始下标）；
 /// ② 命中后真的建了 `fushi-search` 高亮，且 Range 落在正确的屏内文本节点/偏移上；
@@ -25,7 +25,7 @@ import '../helpers/node_runtime.dart';
 /// ④ `restoreToCharOffset` 走共享 helper，且**保留**了 restore 独有的进度兜底。
 void main() {
   test('VN shim 行为级：搜索坐标换算 / 搜索高亮 / cue await ready / restore 兜底', () async {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final Map<String, String> payload = <String, String>{'shell': shell};
     // 跑手与本文件同名同目录（范式同 test/anki/exported_glossary_anchor_deeplink_test）。
     final File runner = File('test/reader/pr912_vn_shim_behavior_test.js');
@@ -52,9 +52,7 @@ void main() {
   test('两段式屏查找只剩共享 helper 一份（restoreToCharOffset 不再内联重写）', () {
     // 生成物是 JS，先用共享的词法掩码把注释换成等长空白：注释里出现同一串字面量
     // 不算数（也不会把这条守卫在「实现完全正确」时误判成红）。
-    final String shell = maskJsComments(
-      ReaderVisualNovelScripts.vnShellScript(),
-    );
+    final String shell = maskJsComments(readerEngineModeJs(ReaderViewMode.vn));
     // 这是那套「章内字符偏移 → 屏」两段式查找第一段的形状（形参名 target 把它与
     // 有声书 cue 那条同形但不同语义的查找 `…(this.screens[i], start)` 分开）。
     // 它曾同时活在 screenIndexForCharOffset 与 restoreToCharOffset 里，且已经分叉

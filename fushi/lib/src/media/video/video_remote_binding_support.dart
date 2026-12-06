@@ -267,7 +267,7 @@ Future<List<AudioCue>> loadVideoRemoteSubtitleFile(
       content: text,
       bookUid: bookUid,
     );
-  } on Object {
+  } on Exception {
     return const <AudioCue>[];
   }
 }

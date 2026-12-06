@@ -54,7 +54,7 @@ void main() {
     );
     final SyncRepository repo = SyncRepository(db);
     await repo.setFushiClientUrls(<FushiClientUrl>[url]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return url;
   }
 

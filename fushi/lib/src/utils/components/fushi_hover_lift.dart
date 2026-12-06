@@ -389,8 +389,7 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final bool hostHovering = FushiHoverLiftHost.hoveringOf(context);
     final ValueListenable<Offset?>? hostPointer = FushiHoverLiftHost.pointerOf(
       context,

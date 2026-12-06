@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 「记住上次关闭时的窗口大小/位置」曾被用户报成"没有这个功能"。几何本身一直是记的
 /// （x/y/宽/高 四个键），真正丢的是**最大化状态**：`saveCurrentBoundsNow` 遇到最大化
 /// 直接 return，于是习惯最大化使用的用户每次冷启动都退回默认居中尺寸。
@@ -180,16 +182,26 @@ void main() {
 
       // 同文件里 VideoDownloadLeaseGuard 也有 stop()，锚点必须先框到目标类，
       // 否则守卫会去检查一个跟退出路径无关的方法体（断言恒假 / 恒真都不对）。
-      final int classAt = source.indexOf(
-        'class VideoDownloadPipelineService {',
+      // 类按声明认（`class 名字` 后面可带 extends / implements / with），类体与
+      // stop 的方法体都按花括号配对取，不按固定字数截窗口。
+      final RegExpMatch? classDecl = RegExp(
+        r'\bclass\s+VideoDownloadPipelineService\b',
+      ).firstMatch(maskComments(source));
+      expect(
+        classDecl,
+        isNotNull,
+        reason: '找不到 VideoDownloadPipelineService 的类声明',
       );
-      expect(classAt, isNonNegative);
-      final int stopAt = source.indexOf(
-        'Future<void> stop({Duration? drainTimeout}) async {',
-        classAt,
+      final String classBody = balancedBlockFrom(
+        source,
+        classDecl!.start,
+        what: 'VideoDownloadPipelineService 类体',
       );
-      expect(stopAt, isNonNegative, reason: '上界必须是**可选参数**，不能是 stop() 的全局语义');
-      final String body = source.substring(stopAt, stopAt + 600);
+      // 上界必须是**可选参数**，不能是 stop() 的全局语义。
+      final String body = methodBody(
+        classBody,
+        'Future<void> stop({Duration? drainTimeout})',
+      );
 
       expect(body, contains('while (_running)'));
       expect(
