@@ -113,6 +113,9 @@ Future<bool> _headlessChrome(Map<String, String> env, Duration limit) async {
     try {
       final Process p = await Process.start(c, <String>[
         '--headless=new',
+        // 提权（管理员）shell 下 Windows Chrome 会降权自重启、原进程立即 exit 0
+        // 且不出 DOM，探测会把可用的 Chrome 误判成不可用（BUG-5609）。
+        '--do-not-de-elevate',
         '--disable-gpu',
         '--no-sandbox',
         '--user-data-dir=${profile.path}',

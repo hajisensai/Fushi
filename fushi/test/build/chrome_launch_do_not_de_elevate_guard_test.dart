@@ -7,8 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// 「DevTools listening」那行永远等不到（CDP 驱动报 `chrome exited before DevTools
 /// was ready (code 0 …)`），`--dump-dom` / `--screenshot` 拿到空输出；重启出来的
 /// 浏览器还会成为孤儿进程。Chrome 给自己的重启加的就是 `--do-not-de-elevate`，
-/// 所以每一处测试 / 工具里拉起真 Chrome 的参数表都必须带它（非 Windows / 未提权时
-/// 是 no-op）。这里按类守住：仓库里凡写了 headless 启动参数的文件，同一文件里
+/// 所以每一处测试 / 工具（含调度器的 Chrome 可用性探测）里拉起真 Chrome 的参数表
+/// 都必须带它（非 Windows / 未提权时是 no-op）。这里按类守住：凡提到 Chrome 且写了
+/// headless 启动参数的文件，同一文件里
 /// `--do-not-de-elevate` 参数字面量的个数不少于 headless 参数字面量的个数。
 void main() {
   // 拼出来，避免本文件自己被扫到。
@@ -22,6 +23,7 @@ void main() {
     r'de-elevate['
     "'\"]",
   );
+  final RegExp chromeMention = RegExp('chrom', caseSensitive: false);
   const Set<String> extensions = <String>{'.dart', '.mjs', '.js', '.cjs'};
 
   Iterable<File> sources(String root) sync* {
@@ -38,7 +40,7 @@ void main() {
   }
 
   test('every real-Chrome launch passes --do-not-de-elevate (BUG-5609)', () {
-    final List<String> roots = <String>['test', '../tool', '../tools'];
+    final List<String> roots = <String>['test', 'tool', '../tool', '../tools'];
     final List<String> offenders = <String>[];
     int launchFiles = 0;
     for (final String root in roots) {
@@ -49,6 +51,9 @@ void main() {
         } on FileSystemException {
           continue; // 非 UTF-8 的素材文件不可能是启动代码。
         }
+        // `--headless` 不是 Chrome 专有（如 `conhost.exe --headless`）：只看
+        // 同时提到 Chrome 的文件，真 Chrome 启动点都要解析 Chrome 路径。
+        if (!chromeMention.hasMatch(text)) continue;
         final int launches = headlessArg.allMatches(text).length;
         if (launches == 0) continue;
         launchFiles++;
