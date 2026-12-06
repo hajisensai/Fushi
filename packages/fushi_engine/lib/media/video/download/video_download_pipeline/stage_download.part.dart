@@ -164,14 +164,11 @@ final class _DownloadStage extends _VideoDownloadStage {
       final VideoDownloadJobRow current =
           await _pipeline.database.getVideoDownloadJob(job.jobId) ??
           (throw const VideoDownloadLeaseLost());
+      // 提前入库标记由整理那一步在种子挪进来源时写下（入库失败也已记着）。
       await _pipeline
           ._stagesFor(current)
           .importWhileDownloading(current, binding, hash, files);
       _pipeline._ensureLeaseHeld();
-      await _pipeline.database.markVideoDownloadJobImportedEarly(
-        jobId: job.jobId,
-        at: _pipeline._now().millisecondsSinceEpoch,
-      );
       request.complete(VideoDownloadEarlyImport.imported);
     } on VideoDownloadLeaseLost {
       rethrow;

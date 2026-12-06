@@ -2571,7 +2571,8 @@ mixin _FushiDbVideoDomain
     return changed == 1;
   }
 
-  /// 记下任务在下载途中已提前整理并入库（v185 `imported_early_at`，边下边播）。只在还没
+  /// 记下任务在下载途中已提前整理进受管来源（v185 `imported_early_at`，边下边播；种子
+  /// 挪进来源那一步之后立刻写，不等入库成败——入库失败的由下完后的整理认领再入）。只在还没
   /// 记过时写（第一次提前入库的时刻不被后来的重放覆盖），任务的阶段 / 生命周期不动——
   /// 它仍在 `download` 阶段被跟踪进度。返回这次是否写下了标记（任务不存在或已记过为 false）。
   Future<bool> markVideoDownloadJobImportedEarly({
