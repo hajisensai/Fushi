@@ -89,7 +89,7 @@ final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
 /// 上一项的固定窗口长度 / 人声检测最长上限（毫秒）。存用户拖到的值，读出时由
 /// `normalizeUntimedSentenceAudioWindowMs` 规整进 2–15 秒、按秒取整。
 const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
-  'mining_untimed_audio_window_ms',
+  'mining_untimed_audio_span_ms',
   defaultValue: kUntimedSentenceAudioWindowDefaultMs,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
