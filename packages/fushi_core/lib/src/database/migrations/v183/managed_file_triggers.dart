@@ -50,6 +50,13 @@ const String kAudiobookPersistArea = 'audiobooks';
 /// 副本（不是用户原件），归属主视频行（v185，拍板台 `design-b3-d3-playlist-ledger`）。
 const String kPickedVideoCopiesArea = 'imported_videos';
 
+/// iOS「文件」App 收件箱的视频批次落点（`StorageArea.id`，冻结的落库值）：
+/// `<documents>/inbox_imports/video/<批次>/`。用户把文件交给 Fushi 后收件箱随之清空，
+/// 收进来的视频与选择器副本同属 app 自有副本，视频行 `video_path` / `playlist_json`
+/// 成员落在这里的同样归属主视频行、只由账本回收（拍板台 `design-b3-d3-playlist-ledger`）。
+/// 区域只在 app 登记（服务端没有收件箱）。
+const String kInboxImportsArea = 'inbox_imports';
+
 /// 有声书 / 字幕书持久目录在 `audiobooks` 区域下的目录名：书键（`audiobooks.book_key` /
 /// `srt_books.uid`）的 FNV-1a 32 位（UTF-8）十六进制。导入落盘（fushi_audio
 /// `AudiobookStorage.persistDirPathUnder`）与账本登记（[ManagedDerivedDir]）共用这一个

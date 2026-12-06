@@ -482,7 +482,6 @@ import 'package:fushi/src/media/video/video_chapter_markers.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
 import 'package:fushi/src/media/video/theme_song/video_theme_song_tracker.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show adoptPickedVideoCopy, isLocalVideoFilePath;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
@@ -7945,7 +7944,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       pickedPath: picked.path,
       isRealPath: picked.isRealPath,
       bookUid: row.bookUid,
-      copiesRoot: await enginePaths.pickedVideoCopiesDirectory(),
     );
     if (!mounted) return;
     // 持久化新路径（BUG-5530）：按路径关联的列（videoPath、playlistJson 各集 path、

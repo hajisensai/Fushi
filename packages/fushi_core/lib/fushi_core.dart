@@ -32,6 +32,7 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         ManagedFileOwnerKind,
         audiobookPersistDirName,
         kAudiobookPersistArea,
+        kInboxImportsArea,
         kManagedFileReleaseTriggerName,
         kPickedVideoCopiesArea,
         managedFileBytesTriggerNames;

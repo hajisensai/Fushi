@@ -26,8 +26,9 @@
 ///   字幕带不走（读不到 / 解析失败）时：落在 app 的 `video_subtitles/`（导入副本，删行会
 ///   被回收，BUG-4175）的那一行**不删**、下次启动再试；在别处的照常迁移（删行不碰那个
 ///   文件），只记一条错误。副字幕不搬。
-/// - 原始音频文件转交给音乐曲目：删行时进删除护栏（[VideoBookRepository.deleteVideoBooksAndReclaimAssets]
-///   的 `keepLocalFiles`），iOS 选择器副本也不回收，否则曲目指向的文件会被删掉。
+/// - 原始音频文件转交给音乐曲目：删行不删原件（不勾「同时删除本地文件」）；它若是 app 自有
+///   副本（选择器副本 / iOS 收件箱批次），删行把它释放给受管文件账本，回收器删前的权威核对
+///   查全部路径列（含 `music_tracks.path`），曲目还指着就不删。
 /// - 学习统计（`study_segments`，按 bookUid 键控）**不删、不改键**：删视频行不碰这张
 ///   事实表，历史时长照旧计在当时的视频面上；改键会让已同步到别的设备的段对不上。
 /// - 标签、书架条目、视频合集成员随视频行一起删（音乐库没有对应物）；被删空的音频专辑
@@ -313,11 +314,6 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       <String>[for (final VideoBookRow r in done) r.bookUid],
       scope: DeleteScope.keepLocalOnly,
       compactDatabase: false,
-      keepLocalFiles: <String>[
-        for (final VideoBookRow r in done)
-          if (!isLegacyRemoteAudioOnlyVideoBook(r))
-            rootRegistry.localPathOrEmpty(r.videoPath),
-      ],
     );
   }
   return VideoAudioMigrationReport(

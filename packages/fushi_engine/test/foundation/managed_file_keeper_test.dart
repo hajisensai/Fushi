@@ -1,6 +1,7 @@
 // 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
 // 锁内权威核对、同名覆盖作废待删、目录墓碑（删到一半失败后接着删）、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
 // 墓碑扫描）。真实临时目录 + 内存库。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -16,6 +17,8 @@ final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
   ManagedArea('video_covers', StorageRootId.support, 'video_covers'),
   ManagedArea('audiobooks', StorageRootId.documents, 'audiobooks'),
   ManagedArea('epub_books', StorageRootId.documents, 'fushi_books'),
+  ManagedArea(kPickedVideoCopiesArea, StorageRootId.support, 'imported_videos'),
+  ManagedArea(kInboxImportsArea, StorageRootId.documents, 'inbox_imports'),
 ]);
 
 void main() {
@@ -165,6 +168,68 @@ void main() {
     expect(a.existsSync(), isTrue);
     expect(await state('video_covers/a.jpg'), 'live');
     expect(report.reclaim.reclaimed, 0);
+  });
+
+  // 拍板台 design-b3-d3-playlist-ledger：选择器副本与 iOS 收件箱批次只由账本回收，
+  // 删视频行的仓库路径不再自己删副本（VideoBookRepository 只删用户勾选的原件）。
+  test('视频副本：video_path / playlist_json 成员里的选择器副本与收件箱批次由回收器删；原件不碰', () async {
+    final File picked = await write(support, 'imported_videos/v1/0/a.mp4');
+    final File inbox = await write(documents, 'inbox_imports/video/b1/b.mp4');
+    final File ep1 = await write(support, 'imported_videos/p/0/ep1.mp4');
+    final File ep2 = await write(documents, 'inbox_imports/video/b2/ep2.mp4');
+    final File own = await write(tmp.path, 'user/own.mp4');
+    Future<void> row(
+      String uid,
+      String path, {
+      String? list,
+    }) => db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path, playlist_json) '
+      'VALUES (?, ?, ?, ?)',
+      <Object?>[uid, uid, path, list],
+    );
+    await row('v1', rootRegistry.toStored(picked.path).encode());
+    await row('v2', rootRegistry.toStored(inbox.path).encode());
+    await row(
+      'video/playlist/p',
+      '',
+      list: jsonEncode(<Map<String, String>>[
+        for (final File f in <File>[ep1, ep2, own])
+          <String, String>{'path': rootRegistry.toStored(f.path).encode()},
+      ]),
+    );
+    await keeper.runPass();
+    expect(await state('imported_videos/v1/0/a.mp4'), 'live');
+    expect(await state('inbox_imports/video/b1/b.mp4'), 'live');
+    expect(await state('imported_videos/p/0/ep1.mp4'), 'live');
+    expect(await state('inbox_imports/video/b2/ep2.mp4'), 'live');
+
+    await db.customStatement('DELETE FROM video_books');
+    await keeper.runPass();
+    expect(picked.existsSync(), isFalse);
+    expect(inbox.existsSync(), isFalse);
+    expect(ep1.existsSync(), isFalse);
+    expect(ep2.existsSync(), isFalse);
+    expect(own.existsSync(), isTrue, reason: '用户原件不在受管区，账本从不登记');
+    expect(await rows(), isEmpty);
+  });
+
+  test('视频副本转交给音乐曲目（纯音频搬进音乐库，BUG-4175）：删视频行后曲目还指着就不删', () async {
+    final File audio = await write(documents, 'inbox_imports/video/b1/d.flac');
+    final String stored = rootRegistry.toStored(audio.path).encode();
+    await db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+      <Object?>['v1', 'v1', stored],
+    );
+    await keeper.runPass();
+    await db.customStatement(
+      'INSERT INTO music_tracks (track_uid, source_id, path, title, '
+      "file_mtime_at, file_size, added_at) VALUES ('t', 4, ?, 'T', 1, 1, 1)",
+      <Object?>[stored],
+    );
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    await keeper.runPass();
+    await keeper.reconcile();
+    expect(audio.existsSync(), isTrue);
   });
 
   test('同名覆盖：释放之后又被写过的文件作废待删、不删；再跑回收 / 对账也不删', () async {

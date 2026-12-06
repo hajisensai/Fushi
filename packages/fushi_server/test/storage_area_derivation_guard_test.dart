@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ManagedArea, ManagedAreaTable, managedLedgerAreaIds;
+    show ManagedArea, ManagedAreaTable, kInboxImportsArea, managedLedgerAreaIds;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:test/test.dart';
@@ -76,8 +76,9 @@ void main() {
     final Set<String> declared = managedLedgerAreaIds();
     expect(declared, isNotEmpty);
     // 服务端不跑 galgame：游戏封面区只在 app 登记，服务端库里即使有同步来的游戏行，
-    // 它们的封面也不在服务端的受管区里（账本不登记、不回收）。只许减。
-    const Set<String> appOnly = <String>{'game_covers'};
+    // 它们的封面也不在服务端的受管区里（账本不登记、不回收）。iOS 收件箱只在 app 上有，
+    // 服务端没有那个落点，库里不会有指着它的视频行。只许减。
+    const Set<String> appOnly = <String>{'game_covers', kInboxImportsArea};
     for (final String id in declared.difference(appOnly)) {
       final ManagedArea? area = table.byId[id];
       expect(area, isNotNull, reason: '$id 不在受管根上：账本永远登记不到它');
