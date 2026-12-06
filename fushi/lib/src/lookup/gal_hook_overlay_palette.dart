@@ -237,6 +237,54 @@ GalHookCaptionColors galHookResolveCaptionColors(
   );
 }
 
+/// 台词浮窗上闪的提示胶囊的底色 / 字色（ARGB，native D2D 绘制）。
+typedef GalHookNoticeColors = ({int background, int text});
+
+/// 提示胶囊的语气：失败（错误色）/ 确认（中性的反色浮层，同 M3 snackbar）。
+enum GalHookNoticeTone { error, confirm }
+
+/// 提示胶囊的配色（拍板台 pr4413-mine-fail-closed-card）。胶囊叠在游戏画面上，底色
+/// 一律不透明。
+///
+/// - [GalHookNoticeTone.error]：MD3 = `errorContainer` 底 + `onErrorContainer` 字；
+///   Apple = 系统 destructive 红底 + 白字；拿不到主题时回落 M3 基线 error 红。
+/// - [GalHookNoticeTone.confirm]：两套设计系统都取 `inverseSurface` /
+///   `onInverseSurface`（MD3 snackbar；Apple 主题的 scheme 同样给出反色浮层）；
+///   拿不到主题时回落 M3 基线 inverseSurface。
+/// - 墨水屏：两种语气都是黑底白字。
+GalHookNoticeColors galHookNoticeColors(
+  ThemeData? theme, {
+  GalHookNoticeTone tone = GalHookNoticeTone.error,
+}) {
+  final bool error = tone == GalHookNoticeTone.error;
+  if (theme == null) {
+    return error
+        ? (background: 0xFFB3261E, text: 0xFFFFFFFF)
+        : (background: 0xFF322F35, text: 0xFFF5EFF7);
+  }
+  if (theme.extension<FushiEinkTheme>()?.einkMode ?? false) {
+    return (background: 0xFF000000, text: 0xFFFFFFFF);
+  }
+  final ColorScheme scheme = theme.colorScheme;
+  if (!error) {
+    return (
+      background: _argbWithAlpha(scheme.inverseSurface, 0xFF),
+      text: _argbWithAlpha(scheme.onInverseSurface, 0xFF),
+    );
+  }
+  final FushiAppleColors? apple = theme.extension<FushiAppleColors>();
+  if (apple != null) {
+    return (
+      background: _argbWithAlpha(apple.destructive, 0xFF),
+      text: 0xFFFFFFFF,
+    );
+  }
+  return (
+    background: _argbWithAlpha(scheme.errorContainer, 0xFF),
+    text: _argbWithAlpha(scheme.onErrorContainer, 0xFF),
+  );
+}
+
 /// 下发给 native `show` / `updateStyle` 的工具条主题字段（历史三色另走具名参数）。
 Map<String, Object?> galHookToolbarThemeArgs(GalHookToolbarPalette palette) =>
     <String, Object?>{
