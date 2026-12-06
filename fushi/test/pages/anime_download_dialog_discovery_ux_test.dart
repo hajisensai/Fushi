@@ -11,7 +11,12 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        FushiDatabase,
+        MediaSourceRow,
+        VideoDownloadSubtitlePin,
+        VideoSubtitlePinProvider;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
@@ -842,6 +847,11 @@ void main() {
     expect(request.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort);
     expect(request.targetSourceId, _kVideoSource.id);
     expect(request.backendTarget, same(_kTarget));
+    expect(
+      request.subtitlePin,
+      isNull,
+      reason: '没动过字幕区就不钉条目：管线照全局字幕语言自动匹配（可回退别的来源）',
+    );
     // ③ 用户得知道字幕还在后头，不能以为字幕功能没了。
     expect(
       find.descendant(
@@ -851,6 +861,71 @@ void main() {
       findsOneWidget,
       reason: '推送成功必须说清字幕的时序',
     );
+  });
+
+  // 拍板台 design-b3-n1-jimaku-pin（选 a）：手选的 Jimaku 条目 / 语言作为任务的持久
+  // 意图交给下载管线，不再只是预览。
+  testWidgets('手选字幕条目后推送：条目 + 语言作为钉选随任务入队', (WidgetTester tester) async {
+    final _FakeAppModel appModel = _FakeAppModel((http.Request req) async {
+      final String url = req.url.toString();
+      if (url.contains('/entries/search')) {
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<Map<String, Object>>[
+              <String, Object>{'id': 11, 'name': 'Auto First Entry'},
+              <String, Object>{'id': 22, 'name': 'User Picked Entry'},
+            ]),
+          ),
+          200,
+        );
+      }
+      if (url.contains('/files')) {
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<Map<String, Object>>[
+              <String, Object>{
+                'name': 'Test Anime - 01.ja.srt',
+                'url': 'https://jimaku.cc/f/1.srt',
+              },
+            ]),
+          ),
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+    await pumpDialog(tester, appModel, torrent: _kTorrent);
+    await tester.tap(find.byTooltip(t.anime_download_search).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('User Picked Entry'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Preview only'),
+      findsNothing,
+      reason: '条目 / 语言选择真的生效了，不再标「仅供预览」',
+    );
+    final String? language = tester
+        .widget<JimakuLanguagePicker>(find.byType(JimakuLanguagePicker))
+        .selectedLanguage;
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text(t.anime_download_push));
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return find.byType(SnackBar).evaluate().isNotEmpty;
+        },
+        what: 'push result SnackBar shown',
+        interval: const Duration(milliseconds: 10),
+      );
+    });
+    await tester.pump(const Duration(seconds: 1));
+
+    final VideoDownloadSubtitlePin? pin =
+        appModel.pipeline.enqueued.single.subtitlePin;
+    expect(pin?.provider, VideoSubtitlePinProvider.jimaku);
+    expect(pin?.entryId, '22');
+    expect(pin?.language, language);
   });
 
   group('下载并订阅：按钮可用性与实际建订阅同一判据', () {

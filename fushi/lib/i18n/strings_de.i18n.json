@@ -522,7 +522,6 @@
   "anime_download_generic_download": "Herunterladen",
   "anime_download_generic_hint": "Magnet-Link",
   "anime_download_include_subs": "Untertitel einschließen",
-  "anime_download_jimaku_preview_hint": "Preview only: after download, subtitles are matched from the pack's actual files using your subtitle language settings. The entry and language picked here are not used.",
   "anime_download_kind_video": "Video",
   "anime_download_magnet_invalid": "Ungültiger Magnet-Link",
   "anime_download_no_results": "Keine Ergebnisse",

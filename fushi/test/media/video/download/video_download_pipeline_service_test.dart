@@ -1292,6 +1292,7 @@ void main() {
       VideoDownloadSubtitleLanguageResolver? resolver,
       bool Function(VideoDownloadJobRow row)? until,
       List<String> preferredSubtitleLanguages = const <String>['ja'],
+      VideoDownloadSubtitlePin? pin,
     }) async {
       final _PipelineEnvironment environment =
           await _PipelineEnvironment.create(
@@ -1307,6 +1308,13 @@ void main() {
         stage: VideoDownloadJobStage.subtitle,
       );
       await _seedOrganizedEpisode(environment, jobId);
+      if (pin != null) {
+        await environment.database.setVideoDownloadJobSubtitlePin(
+          jobId: jobId,
+          pin: pin,
+          nowAt: 1,
+        );
+      }
       environment.service.wake();
       // bestEffort：候选校验不过也只是记「暂无字幕」，任务照样走到 completed。
       await _waitForJob(
@@ -1373,6 +1381,64 @@ void main() {
         resolver: (_) => null,
       );
       expect(subtitleProvider.lastRequest!.languages, <String>['ja']);
+    });
+
+    // 拍板台 design-b3-n1-jimaku-pin：选种对话框手选的条目 / 语言随任务落库，字幕阶段
+    // 只在这个条目里找。钉了语言就只要这个语言（用户明说的下载意图，压过全局与按作品
+    // 语言）；没钉语言只钉条目，语言照全局走。
+    test(
+      'a pinned job searches only the pinned entry with the pinned language',
+      () async {
+        final _FakeSubtitleProvider subtitleProvider = _FakeSubtitleProvider(
+          bytes: Uint8List.fromList(<int>[49, 10, 50, 10]),
+          id: 'jimaku',
+        );
+        await runSubtitleStage(
+          subtitleProvider: subtitleProvider,
+          resolver: (_) => 'en',
+          pin: VideoDownloadSubtitlePin(
+            provider: VideoSubtitlePinProvider.jimaku,
+            entryId: '4242',
+            language: 'zh',
+          ),
+        );
+        expect(
+          subtitleProvider.lastRequest!.pinnedEntry,
+          const VideoSubtitlePinnedEntry(
+            provider: VideoSubtitlePinProvider.jimaku,
+            entryId: '4242',
+          ),
+        );
+        expect(subtitleProvider.lastRequest!.languages, <String>['zh']);
+      },
+    );
+
+    test('a pin without a language keeps the global languages', () async {
+      final _FakeSubtitleProvider subtitleProvider = _FakeSubtitleProvider(
+        bytes: Uint8List.fromList(<int>[49, 10, 50, 10]),
+        id: 'jimaku',
+      );
+      await runSubtitleStage(
+        subtitleProvider: subtitleProvider,
+        resolver: (_) => null,
+        pin: VideoDownloadSubtitlePin(
+          provider: VideoSubtitlePinProvider.jimaku,
+          entryId: '4242',
+        ),
+      );
+      expect(subtitleProvider.lastRequest!.pinnedEntry?.entryId, '4242');
+      expect(subtitleProvider.lastRequest!.languages, <String>['ja']);
+    });
+
+    test('an unpinned job sends no pinned entry', () async {
+      final _FakeSubtitleProvider subtitleProvider = _FakeSubtitleProvider(
+        bytes: Uint8List.fromList(<int>[49, 10, 50, 10]),
+      );
+      await runSubtitleStage(
+        subtitleProvider: subtitleProvider,
+        resolver: (_) => null,
+      );
+      expect(subtitleProvider.lastRequest!.pinnedEntry, isNull);
     });
 
     test('a throwing resolver surfaces as a stage error instead of silently '
@@ -6830,7 +6896,11 @@ class _FakeSubtitleProvider implements VideoSubtitleProvider {
   @override
   bool get allowsFreeProbeDownload => false;
 
-  _FakeSubtitleProvider({required this.bytes, this.downloadFileName});
+  _FakeSubtitleProvider({
+    required this.bytes,
+    this.downloadFileName,
+    this.id = 'opensubtitles',
+  });
 
   final Uint8List bytes;
 
@@ -6843,8 +6913,9 @@ class _FakeSubtitleProvider implements VideoSubtitleProvider {
   /// 最近一次搜索请求（断言语言硬过滤用）。
   VideoSubtitleSearchRequest? lastRequest;
 
+  /// 来源 id（钉选条目只交给同 id 的来源，见 [VideoSubtitleRegistry]）。
   @override
-  String get id => 'opensubtitles';
+  final String id;
 
   @override
   int get priority => 0;

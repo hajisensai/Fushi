@@ -799,8 +799,15 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       await _pipeline._advance(job, VideoDownloadJobStage.import);
       return;
     }
+    // 用户在选种对话框里手选的条目钉选（v185，拍板台 design-b3-n1-jimaku-pin）：只在
+    // 这个条目里按包内真实文件名对位（请求带 `pinnedEntry`，registry 只问被钉的来源、
+    // 来源按条目 id 直取）。钉了语言就只要这个语言——那是用户在对话框里明说的下载
+    // 意图，不是工作台的筛选记忆；没钉语言照下面的全局 / 按作品语言走。
+    final VideoDownloadSubtitlePin? pin = job.subtitlePin;
+    final String? pinnedLanguage = pin?.language;
     // 按作品的字幕语言一次性解析：整条任务的所有分集共用同一个答案。
-    final String? perWorkLanguage = await _resolvePerWorkSubtitleLanguage(job);
+    final String? perWorkLanguage =
+        pinnedLanguage ?? await _resolvePerWorkSubtitleLanguage(job);
     _pipeline._ensureLeaseHeld();
     // 按作品的语言只提名次、不收窄搜索面：它来自字幕工作台的筛选记忆
     // （`jimaku_pref_langs`，选择即写），那是「列出来给我看」的 UI 筛选器，不是
@@ -809,7 +816,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // needsAttention，而用户从没表达过这个意思，也没有任何入口能撤销（选「全部」
     // 刻意不写、偏好层没有 remove）。排序首选由下面的 `explicitLanguage` 负责。
     final List<String> searchLanguages;
-    if (preferredSubtitleLanguages.isEmpty) {
+    if (pinnedLanguage != null) {
+      searchLanguages = <String>[pinnedLanguage];
+    } else if (preferredSubtitleLanguages.isEmpty) {
       // 全局「不限」：保持不限。
       searchLanguages = const <String>[];
     } else if (perWorkLanguage == null) {
@@ -890,30 +899,30 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         final File video = File(
           rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
         );
+        final VideoSubtitleSearchRequest request = VideoSubtitleSearchRequest(
+          media: _pipeline
+              ._mediaReference(job)
+              .copyWithEpisode(season: file.season, episode: file.episode),
+          season: file.season,
+          episode: file.episode,
+          languages: searchLanguages,
+          pinnedEntry: pin == null ? null : VideoSubtitlePinnedEntry.of(pin),
+          fingerprint: LocalVideoFingerprint(
+            fileSize: await video.length(),
+            fileName: p.basename(video.path),
+            openSubtitlesMovieHash: await computeOpenSubtitlesMovieHash(
+              video.path,
+            ),
+          ),
+        );
         final ProviderBatchResult<VideoSubtitleCandidate> result =
-            await subtitleRegistry.search(
-              VideoSubtitleSearchRequest(
-                media: _pipeline
-                    ._mediaReference(job)
-                    .copyWithEpisode(
-                      season: file.season,
-                      episode: file.episode,
-                    ),
-                season: file.season,
-                episode: file.episode,
-                languages: searchLanguages,
-                fingerprint: LocalVideoFingerprint(
-                  fileSize: await video.length(),
-                  fileName: p.basename(video.path),
-                  openSubtitlesMovieHash: await computeOpenSubtitlesMovieHash(
-                    video.path,
-                  ),
-                ),
-              ),
-            );
+            await subtitleRegistry.search(request);
         _pipeline._ensureLeaseHeld();
         if (result.items.isEmpty) {
-          final String message = subtitleRegistry.describeEmptySearch(result);
+          final String message = subtitleRegistry.describeEmptySearch(
+            result,
+            request: request,
+          );
           await _recordUnavailableSubtitle(job, file, subtitleId, message);
           if (policy == VideoDownloadSubtitlePolicy.required) {
             throw VideoDownloadPipelineActionRequired(message);

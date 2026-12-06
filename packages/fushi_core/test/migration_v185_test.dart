@@ -174,6 +174,29 @@ void main() {
       "\"future\",\"entryId\":\"1\",\"language\":\"ja\"}' WHERE job_id = 'j1'",
     );
     expect((await db.getVideoDownloadJob('j1'))!.subtitlePin, isNull);
+    // 只钉条目（对话框里选「全部」语言）：语言缺省，读回仍是同一条钉选。
+    final VideoDownloadSubtitlePin entryOnly = VideoDownloadSubtitlePin(
+      provider: VideoSubtitlePinProvider.jimaku,
+      entryId: '4242',
+      language: ' ',
+    );
+    expect(entryOnly.language, isNull);
+    expect(entryOnly.toJson().containsKey('language'), isFalse);
+    await db.setVideoDownloadJobSubtitlePin(
+      jobId: 'j1',
+      pin: entryOnly,
+      nowAt: 8,
+    );
+    expect((await db.getVideoDownloadJob('j1'))!.subtitlePin, entryOnly);
+    expect(
+      VideoDownloadSubtitlePin.tryFromJson(<String, Object?>{
+        'provider': 'jimaku',
+        'entryId': '1',
+        'language': 3,
+      }),
+      isNull,
+      reason: '语言不是字符串 = 坏值',
+    );
 
     await db.recordMusicPlaylistFileImport(
       playlistUid: 'pl-file-abc',
