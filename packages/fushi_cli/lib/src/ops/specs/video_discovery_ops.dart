@@ -1,8 +1,7 @@
 /// 视频发现「搜作品 → 搜资源（种子）→ 入队下载」的操作声明（拍板台 q0otHl9KCO：CLI / 控制通道
 /// 补番）。实现在 app `fushi/lib/src/ops/ctl_video_discovery_routes.dart`（`bind`），CLI 命令在
-/// `commands/video_commands.dart`（`video discover / resources / get`）与
-/// `commands/anime_commands.dart`（`anime search / torrents / get`，动画口径的同一组操作），
-/// 都引用这里的同一个对象。
+/// `commands/video_discovery_commands.dart`（`video discover / resources / get` 与动画口径
+/// 的 `anime search / torrents / get`，同一组操作），都引用这里的同一个对象。
 ///
 /// 这是视频发现页、资源搜索页与「下载动画」对话框共用的那条确定性路径：入队一律交给下载
 /// 管线（`enqueueLocalVideoDownload`），任务出现在下载中心，撤销 = 取消这个任务

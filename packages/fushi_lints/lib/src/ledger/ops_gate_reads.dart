@@ -120,10 +120,11 @@ abstract final class OpsGateReads {
       '`settings modules` 回显模块在本平台有没有（4）；快捷键默认值按平台（3）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_video_routes.dart',
+      'fushi/lib/src/ops/ctl_video_discovery_routes.dart',
       store,
       1,
-      '视频设置回显：外部发现源可不可用',
+      '视频发现服务装配（与发现页同一份 `VideoDiscoveryService.production`）：'
+          '外部发现源可不可用；拒绝调用的合规门在路由上另行声明',
     ),
     Allowance(
       'fushi/lib/src/ops/settings_flow_ops_dialogs.dart',
