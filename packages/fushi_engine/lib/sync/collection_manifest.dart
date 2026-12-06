@@ -141,6 +141,7 @@ class CollectionManifestEntry {
     this.organizeKey,
     this.organizeAliases = const <String>[],
     this.organizeMerged = false,
+    this.autoPruned = false,
     this.createdEmptyAt,
   });
 
@@ -194,6 +195,13 @@ class CollectionManifestEntry {
   /// 以「用户删的」为准（取与）。活条目恒 false。
   final bool organizeMerged;
 
+  /// 死条目：这次删除是存量清理删的「没人动过的媒体服务器剧名合集」（schema v186，
+  /// BUG-5601），不是用户删的。wire 可选字段 `autoPruned`，只在 true 时写出；旧清单缺
+  /// 字段按 false，不升清单 [CollectionManifest.version]。视频库的剧名临时分组不被它
+  /// 挡下；合并时它输给成员带 pinned 的活合集。双死按 [deletedAt] 取新的那条的标记，
+  /// 平手取或（旧客户端转发会丢字段，但 deletedAt 原样镜像）。活条目恒 false。
+  final bool autoPruned;
+
   /// 「用户建的空合集」标记（BUG-5715，wire 只增字段）：活条目、没有成员、[origin] 是
   /// `user`，且这个合集在某一端**真有一行**（本机清单里 = 合集行的 `created_at`）。
   /// 整理器 / 目录合集（ai / rule / folder）的空行不是谁的意图，永不带标记。null = 没这层意思——
@@ -232,6 +240,7 @@ class CollectionManifestEntry {
     organizeKey: organizeKey,
     organizeAliases: organizeAliases,
     organizeMerged: organizeMerged,
+    autoPruned: autoPruned,
     createdEmptyAt: identical(createdEmptyAt, _keep)
         ? this.createdEmptyAt
         : createdEmptyAt as int?,
@@ -302,6 +311,8 @@ class CollectionManifestEntry {
             ])
           : const <String>[],
       organizeMerged: json['organizeMerged'] == true,
+      // v186 additive 字段：旧清单缺它即 false。
+      autoPruned: json['autoPruned'] == true,
       // BUG-5715 additive 字段：缺 / 非法（非整数、负数）一律 null——当成没有这层意思。
       createdEmptyAt: switch (json['createdEmptyAt']) {
         final int at when at >= 0 => at,
@@ -369,6 +380,7 @@ class CollectionManifestEntry {
             if (a.isNotEmpty) a,
         }.toList()..sort()),
       if (organizeMerged) 'organizeMerged': true,
+      if (autoPruned) 'autoPruned': true,
       // BUG-5715：缺省不写 key，非空合集的 JSON 与加字段前逐字节相同。
       if (createdEmptyAt != null) 'createdEmptyAt': createdEmptyAt,
     };

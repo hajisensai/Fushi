@@ -159,7 +159,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
       if (reconcile != null) {
         await reconcile();
       } else {
-        await _db.reconcileEpubCollectionMemberKeys();
+        await _db.prepareCollectionsForManifest();
       }
       // BUG-1579：host 收 POST 走**自己那本账**（[SyncChannelScope.host]）。它与
       // 本机作为 client 跑的云/互联通道是三条独立的因果轴：共用一个键时，client

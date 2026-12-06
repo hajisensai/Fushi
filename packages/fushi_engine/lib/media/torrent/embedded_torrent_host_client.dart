@@ -478,11 +478,14 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   }
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) {
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) {
     final List<String> urls = trackerUrls.toList(growable: false);
-    return _onView<bool>(
+    return _onView<TorrentTrackerAddResult>(
       'addTrackers',
-      false,
+      TorrentTrackerAddResult.failed,
       (int v) => _addTrackers(v, torrentId, urls),
     );
   }
@@ -782,7 +785,7 @@ EmbeddedTorrentCommand<String?> _addTorrentMetainfoPaused(
           savePath: savePath,
         );
 
-EmbeddedTorrentCommand<bool> _addTrackers(
+EmbeddedTorrentCommand<TorrentTrackerAddResult> _addTrackers(
   int viewId,
   String torrentId,
   List<String> urls,

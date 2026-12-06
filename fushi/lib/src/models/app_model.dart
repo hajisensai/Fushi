@@ -40,6 +40,8 @@ import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_maintenance_service.dart';
+import 'package:fushi_engine/media/collections/remote_series_overlay.dart'
+    show VirtualCollectionRegistry;
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
@@ -134,6 +136,7 @@ import 'package:fushi/src/pages/implementations/profile_management_page.dart';
 import 'package:fushi/src/pages/implementations/text_segmentation_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_page_transitions_themes.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart'
     show
@@ -208,7 +211,7 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
@@ -791,7 +794,7 @@ class HomeDictionaryTabRequest {
 ///
 /// [TexthookerService] 是没有 ref 的进程级单例；偏好随 Profile 走，切 Profile 时
 /// [AppModel.refreshPrefCache] 只重载 [prefs] 的缓存，现读的读取器自动跟上，推进去
-/// 的副本却会停在旧值（BUG-5609）。
+/// 的副本却会停在旧值（BUG-5891）。
 void bindTexthookerPreferenceReaders(
   TexthookerService service,
   PreferencesRepository prefs,
@@ -1084,6 +1087,9 @@ class AppModel
       onError: ErrorLogService.instance.log,
     );
     _session = session;
+    // 虚拟合集（BUG-5601）的写入口物化经现取的本代库落地；换代时登记里「虚拟 id → 上一代
+    // 真合集 id」的物化记录随之作废（[VirtualCollectionRegistry.attachDatabase]）。
+    VirtualCollectionRegistry.instance.attachDatabase(() => _database);
     // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
     // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
     // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
@@ -2920,6 +2926,31 @@ class AppModel
     }
   }
 
+  /// 开库后跑一次媒体服务器剧名合集的认领 + 清理（BUG-5601，
+  /// [FushiDatabase.healRemoteSeriesCollections]），挂在本代库的后台工作上：换库 / 关库
+  /// 会取消并等它退出。
+  Future<void> _healRemoteSeriesCollections() async {
+    final FushiDatabase db = _database;
+    try {
+      final int pruned = await db.runBackgroundWork<int>(
+        'collections.healRemoteSeries',
+        (DatabaseWorkToken _) => db.healRemoteSeriesCollections(),
+      );
+      if (pruned > 0) {
+        debugPrint(
+          '[Fushi] pruned $pruned unused media-server series collections',
+        );
+      }
+    } catch (e, stack) {
+      // 换库 / 关库取消的由 ErrorLogService 记进诊断段，不算错误；下次同步 / 开库再跑。
+      ErrorLogService.instance.log(
+        'AppModel.healRemoteSeriesCollections',
+        e,
+        stack,
+      );
+    }
+  }
+
   Future<void> _migrateAudioOnlyVideosToMusic() async {
     try {
       final VideoAudioMigrationReport report =
@@ -4171,7 +4202,7 @@ class AppModel
     }
     // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
     // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
-    // 旧 Profile 的值上（BUG-5609）。
+    // 旧 Profile 的值上（BUG-5891）。
     bindTexthookerPreferenceReaders(TexthookerService.instance, loadedPrefs);
     // 代理是**进程级**网络出口配置，却只存在偏好里；同步层的单例（GoogleDriveAuth 等）
     // 拿不到 AppModel，以前就只能各自裸连——BUG-1348 的谷歌云盘登录超时正是如此。四个
@@ -4455,6 +4486,9 @@ class AppModel
     // 遗留）。Android 就地重建拷贝回退期间被杀时，这一步把 bak 还原成完整的书。
     // 每进程只跑一次、失败只记日志；导入入口等的是同一个 Future。
     unawaited(EpubImporter.ensureImportResidueSwept(_database));
+    // 媒体服务器剧名合集的存量清理（BUG-5601）：没配同步的设备也清一次。认领 + 清理，
+    // 按数据幂等，稳态两次只读探测；失败只记日志，下次同步 / 启动再来。
+    unawaited(_healRemoteSeriesCollections());
     // 启动关键路径上的查询都发完了：这时才读查词历史整表（见
     // DictionaryRepository.loadFromDb 的 deferHistory）。
     dictRepo.startDeferredHistoryLoad();
@@ -5738,34 +5772,18 @@ class AppModel
 
     final ctx = _ctx;
     if (ctx == null || !ctx.mounted) return;
-    final Future<dynamic> routeDone;
-    if (pushReplacement) {
-      routeDone = Navigator.pushReplacement(
-        ctx,
-        adaptivePageRoute(
-          context: ctx,
-          builder: (context) =>
-              launchPageBuilder?.call() ??
-              mediaSource.buildLaunchPage(
-                item: item,
-                initialBookmarkJump: initialBookmarkJump,
-              ),
-        ),
-      );
-    } else {
-      routeDone = Navigator.push(
-        ctx,
-        adaptivePageRoute(
-          context: ctx,
-          builder: (context) =>
-              launchPageBuilder?.call() ??
-              mediaSource.buildLaunchPage(
-                item: item,
-                initialBookmarkJump: initialBookmarkJump,
-              ),
-        ),
-      );
-    }
+    Widget buildPage(BuildContext context) =>
+        launchPageBuilder?.call() ??
+        mediaSource.buildLaunchPage(
+          item: item,
+          initialBookmarkJump: initialBookmarkJump,
+        );
+    final Route<dynamic> route = mediaSource.launchesWithMaterialTransition
+        ? FushiMaterialTransitionPageRoute<dynamic>(builder: buildPage)
+        : adaptivePageRoute<dynamic>(context: ctx, builder: buildPage);
+    final Future<dynamic> routeDone = pushReplacement
+        ? Navigator.pushReplacement(ctx, route)
+        : Navigator.push(ctx, route);
     if (waitUntilClosed) {
       await routeDone;
     } else {

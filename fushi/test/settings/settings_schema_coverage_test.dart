@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -1286,6 +1287,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 一行都不进内存环、不建文件；开着时落盘并受 msg-level 过滤）直接咬住。
   'system/Video & lookup diagnostics log':
       'test/diagnostics/video_diag_log_test.dart',
+  // 卡顿黑匣子 / 深度归因：与上面的调试日志同族，落裸 SharedPreferences（不进 prefsRepo，
+  // harness 的 DB 往返探针看不到写入）；生效点是 JankBlackBox 此后记不记 / 记不记起点调用点，
+  // 由 jank_black_box_test 的开关用例直接咬住。
+  'system/Stutter black box': 'test/diagnostics/jank_black_box_test.dart',
+  'system/Deep attribution': 'test/diagnostics/jank_black_box_test.dart',
   // BUG-1980 代理模式三态（自动/直连/手动）：写 prefsRepo（changed=true），生效点是
   // app_proxy.dart 的出口裁决与 HttpClient.findProxy / authenticateProxy 装配——
   // harness 里没有真实公网出站可探。三态语义（direct 忽略 env 与已填地址、manual
@@ -1525,9 +1531,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'downloads/Download engine':
       'test/pages/torrent_settings_android_backend_gating_test.dart + test/media/torrent/anime_download_config_backend_test.dart',
   // 「自动为新任务添加订阅 tracker」：生效点是 addTorrent 之后**多打一次**
-  // `/api/v2/torrents/addTrackers`（qB 后端）／把 tracker 追加进 magnet（内置引擎），
+  // `/api/v2/torrents/properties` + `addTrackers`（qB 后端，先确认非私有种子）／原生
+  // ht_add_trackers（内置引擎，私有种子拒绝），
   // 都在 widget 树之外。torrent_backend_test 咬住的是真行为而不只是编解码：开关为真时
-  // 断言请求序列是 add → addTrackers 且 urls 正是订阅拉回来的那两条。
+  // 断言请求序列是 add → properties → addTrackers 且 urls 正是订阅拉回来的那两条。
   'downloads/Automatically add subscription trackers to new downloads':
       'test/torrent/torrent_backend_test.dart',
   // 「限速也作用于局域网」：生效点在 native（ht_apply_limits_ex 把上限写进
@@ -2457,6 +2464,11 @@ void main() {
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
       unawaited(appModel.browserExtensionHost.stopFushiApiServer());
+      // 卡顿黑匣子 / 深度归因开关切到 ON 时，单例 JankBlackBox 持着 StatusMonitor 的 1 秒
+      // 周期 Timer（全局还原只写回 pref，不放手）。两个 set 的同步段就关掉开关、取消
+      // Timer，同样只触发、不 await（后面的 prefs 写入是真异步）。
+      unawaited(JankBlackBox.instance.setDeepAttribution(false));
+      unawaited(JankBlackBox.instance.setEnabled(false));
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

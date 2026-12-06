@@ -22,6 +22,8 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart'
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/icon_seed_color.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show kFushiDefaultThemeSeedArgb;
 import 'package:material_color_utilities/material_color_utilities.dart';
 
 import 'package:fushi/src/utils/adaptive/design_system_preference.dart';
@@ -554,7 +556,7 @@ typedef LegacyThemePreset = ({
 /// Default seed for a brand-new / unconfigured custom theme. Matches the legacy
 /// `custom_theme_seed` default (the Fushi brand teal); used by migration to
 /// decide whether a legacy custom theme was ever actually configured.
-const int kCustomThemeDefaultSeed = 0xFF1F4959;
+const int kCustomThemeDefaultSeed = kFushiDefaultThemeSeedArgb;
 
 /// 品牌默认种子色（默认预设 / 自定义主题默认值 / 兜底主题共用）。
 const Color kFushiDefaultSeed = Color(kCustomThemeDefaultSeed);

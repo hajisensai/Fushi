@@ -55,6 +55,7 @@ import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart'
     show classifyLocalVideoExtra;
+import 'package:fushi_engine/media/collections/remote_series_overlay.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi/src/media/drag_drop/card_drop_registry.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
@@ -78,6 +79,7 @@ import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
+import 'package:fushi/src/media/video/remote_series_catalog.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart';
@@ -1038,20 +1040,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _seriesFilter = videoSeriesFilterFromName(
       appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
     );
-    // 书库行：库连接级读缓存，任意写入方落库后按 uid 增量到达（BUG-793 / BUG-3610）。
-    // 缺封面补抽、内容指纹补算是入库后增强队列的 worker（app 装配处起），
-    // 不挂在本页。
-    _librarySub = VideoLibraryProjection.of(
-      appModelNoUpdate.database,
-    ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError);
-    _remoteFuture = _loadRemoteVideos();
-    // 首帧就预取分组/排序映射（合集折叠首绘就要 _collectionsById，不能等刷新）。
-    _loadLibraryMaps();
-    // 条目自动刮削：进页面补刮还没有资料的本地视频（取代旧页头「批量匹配海报」按钮）。
-    unawaited(_maybeAutoScrape());
-    // 在线补刮 + 待确认提醒（BUG-2199/BUG-2201）。视频 tab 访问过才挂载
-    // （HomePage `_visitedKeepAliveTabs`），所以这里就是「首次进入视频页」。
-    unawaited(_refreshPendingScrape());
     widget.importDropPort?.attach(_importSurfaceDrop);
     // BUG-4303：本机远端断点（sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 →
     // 远端卡的「看到 X」跟着重算。
@@ -1086,7 +1074,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // AppModel 通知，本页不会因它重建 → 门控翻转后既不重取也不重渲染。显式订阅。
     // 用 appModelNoUpdate：initState 里读 appModel 会走 ref.watch，触发
     // 「initState 完成前依赖 InheritedWidget」断言。
-    // （门控基线已由上面的 _loadRemoteVideos() 首帧取数写入 _remoteGateAtLastLoad。）
+    // （门控基线由 initState 末尾 _startBackgroundWork 里的 _loadRemoteVideos()
+    // 首帧取数写入 _remoteGateAtLastLoad；监听不会同步触发，先挂后取不丢变化。）
     appModelNoUpdate.prefsRepo.addListener(_onPrefsChangedForRemoteGate);
     // 页头遥控按钮：进页面、回前台、配对清单 / 互联开关变化时重探，build 不探。
     SyncRepository.fushiClientUrlsRevision.addListener(
@@ -1098,7 +1087,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _videoRemoteLifecycle = AppLifecycleListener(
       onResume: _onVideoRemoteConfigChanged,
     );
-    unawaited(_refreshVideoRemoteTargets());
     // 别处（「同一作品」等）要打开某个视频合集 = 请本页用唯一出口打开
     // （[requestVideoCollectionOpen]）。tab 懒构建时请求先于本页存在，补查一次。
     videoCollectionOpenRequest.addListener(_onVideoCollectionOpenRequested);
@@ -1111,6 +1099,34 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       HomeVideoPage.debugRefreshVideos = _refresh;
       return true;
     }());
+    // 必须放在最后（BUG-5602）。
+    _startBackgroundWork();
+  }
+
+  /// 首帧的取数与后台任务，只在 [initState] 的同步装配**全部完成后**才起。
+  ///
+  /// 生命周期语义：initState 半途抛错时 Flutter 把元素停用
+  /// （`_deactivateFailedChildSilently`）却永远不调 [dispose]，`mounted` 也一直是
+  /// true——之前起的异步任务因此既不会被 [dispose] 停掉，`mounted` 闸门也挡不住，
+  /// 跑完后在停用的元素上 `ref.read` 即断言「deactivated widget's ancestor」
+  /// （BUG-5602）。initState 走到这里 = 装配成功、本 State 保证有配对的 dispose，
+  /// 这些任务的「随页面 dispose 停」才成立。
+  void _startBackgroundWork() {
+    // 书库行：库连接级读缓存，任意写入方落库后按 uid 增量到达（BUG-793 / BUG-3610）。
+    // 缺封面补抽、内容指纹补算是入库后增强队列的 worker（app 装配处起），
+    // 不挂在本页。
+    _librarySub = VideoLibraryProjection.of(
+      appModelNoUpdate.database,
+    ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError);
+    _remoteFuture = _loadRemoteVideos();
+    // 首帧就预取分组/排序映射（合集折叠首绘就要 _collectionsById，不能等刷新）。
+    _loadLibraryMaps();
+    // 条目自动刮削：进页面补刮还没有资料的本地视频（取代旧页头「批量匹配海报」按钮）。
+    unawaited(_maybeAutoScrape());
+    // 在线补刮 + 待确认提醒（BUG-2199/BUG-2201）。视频 tab 访问过才挂载
+    // （HomePage `_visitedKeepAliveTabs`），所以这里就是「首次进入视频页」。
+    unawaited(_refreshPendingScrape());
+    unawaited(_refreshVideoRemoteTargets());
   }
 
   /// 接「打开视频合集」请求（[requestVideoCollectionOpen]），用与视频库合集卡同一个
@@ -1861,8 +1877,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final ShelfSortMode sortMode = ShelfSortMode.fromName(
       appModel.prefsRepo.videoSortModeName,
     );
-    final Map<String, int> manualRanks = decodeShelfManualOrder(
-      appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
+    final Map<String, int> manualRanks = _rehomeMaterializedSeriesRanks(
+      decodeShelfManualOrder(
+        appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
+      ),
     );
     // 刮削展示日志游标先于全表查询取：下面读到的快照至少包含它之前的全部刮削
     // 写入，之后的由落地前的补齐覆盖（[_catchUpScrapeMaps]）。
@@ -1932,6 +1950,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       _memberSortIndex = memberSortIndex;
       _collectionsById = <int, MediaCollectionRow>{
         for (final MediaCollectionRow c in collections) c.id: c,
+        // 媒体服务器剧名临时分组（负 id，BUG-5601）：与真合集同一张字典折叠。
+        ...membership.virtualCollections,
       };
       _primaryCollectionByEntry = primaryMap;
       _videoSourcesById = <int, MediaSourceRow>{
@@ -2216,6 +2236,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // [RemoteVideoSource]，所以下面「列清单 → 去重 → 出占位卡」这条主干只写一遍，
     // 不按后端类型分叉，也不再三选一。
     final List<RemoteVideoSource> sources = await _resolveRemoteVideoSources();
+    // 媒体服务器删掉 / 换掉了：它的剧名临时分组跟着撤（BUG-5601）。
+    if (RemoteSeriesCatalog.instance.retainOnly(<String>{
+          for (final RemoteVideoSource s in sources)
+            if (s is DerivedSeriesGroupingSource) s.remoteLibrarySourceId,
+        }) &&
+        mounted) {
+      unawaited(_loadLibraryMaps());
+    }
     if (sources.isEmpty) return null;
     // 来源先于清单落定：首轮整库枚举（媒体服务器大库要几十秒）期间点开合集，详情页
     // 也拿得到远端上下文、按 id 查成员（[_collectionRemoteContext]），不必等清单。
@@ -2344,7 +2372,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 时一次只读查询、零写入，有变化的条目同一个事务落库），没有任何归属变化
       // 时映射表也不重载。
       final String sourceId = source.remoteLibrarySourceId;
-      if (!identical(videos, _adoptedRemoteVideos[sourceId])) {
+      if (source is DerivedSeriesGroupingSource) {
+        // BUG-5601：媒体服务器的剧名归属是客户端现算的派生分组，不收养进库（从前整台
+        // 服务器按剧名收养成几千个真合集、经同步扩散到所有设备）。只把清单交给
+        // [RemoteSeriesCatalog]，库页的归属加载在后台叠加出临时分组；清单对象没换
+        // （TTL 内的同一份）就不重算。
+        if (RemoteSeriesCatalog.instance.update(sourceId, videos) && mounted) {
+          await _loadLibraryMaps();
+        }
+      } else if (!identical(videos, _adoptedRemoteVideos[sourceId])) {
         final int adopted = await RemoteCollectionAdoptionService(
           appModelNoUpdate.database,
         ).adoptVideos(videos);
@@ -5759,9 +5795,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 旧封面流水线只组装 sidecar / 本地封面能力，不装配在线 metadata client。
+  ///
+  /// 读挂载时缓存的 [appModelNoUpdate]（与 `ref.read(appProvider)` 同一实例，
+  /// provider 不会重建）：本方法作为 [VideoScrapeAutoService] 的工厂被后台任务
+  /// 在异步缝隙里调用，不能去元素树上找 ProviderScope（BUG-5602）。
   Future<CoverScraperService> _scraperService() => createVideoScraperService(
     repository: widget.repo,
-    artifactDatabase: ref.read(appProvider).database,
+    artifactDatabase: appModelNoUpdate.database,
   );
 
   /// 本地封面补齐：进视频页 + 每次库变化（新视频入库）后跑一遍，仅识别 sidecar
@@ -5776,8 +5816,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           repository: widget.repo,
           serviceFactory: _scraperService,
           // 每轮进场读一次总闸：设置里关掉后下一轮立刻停，无需重建服务。
-          isEnabled: () =>
-              ref.read(preferencesRepositoryProvider).videoAutoScrape,
+          // 读挂载时缓存的 AppModel 而不是 ref：服务比任何一帧都活得长，闭包
+          // 不能依赖元素仍挂在树上（BUG-5602）。
+          isEnabled: () => appModelNoUpdate.prefsRepo.videoAutoScrape,
         );
     if (service.isRunning) return;
     final List<VideoBookRow> books = await VideoLibraryProjection.of(
@@ -8823,8 +8864,63 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       recentScore: recent,
       title: _workTitle(collection),
       importedAt: imported,
-      tieKey: 'c${collection.id}',
+      tieKey: _collectionUnitKey(collection),
     );
+  }
+
+  /// 媒体服务器剧名临时分组在手动序里的键（自然键，BUG-5601）。
+  static String _seriesUnitKey(String collectionType, String name) =>
+      's:$collectionType:$name';
+
+  /// 本会话物化过的剧：手动序里它按自然键记的名次换到真合集的 `c<id>` 名下，并写回
+  /// 偏好（BUG-5601）。只靠 [_collectionUnitKey] 拿真合集的**当前**名去查 `s:` 键，
+  /// 经改名物化（改名本身就是物化入口）后名字对不上，拖出来的位置就丢了。真合集已有
+  /// 自己的名次时以它为准，`s:` 键直接撤掉。
+  Map<String, int> _rehomeMaterializedSeriesRanks(Map<String, int> ranks) {
+    if (ranks.isEmpty) return ranks;
+    final Map<String, String> rehome = <String, String>{
+      for (final ({String name, String collectionType, int realId}) s
+          in VirtualCollectionRegistry.instance.materializedSeries)
+        _seriesUnitKey(s.collectionType, s.name): 'c${s.realId}',
+    };
+    if (rehome.isEmpty) return ranks;
+    bool changed = false;
+    final List<String> order = <String>[];
+    for (final String key in ranks.keys) {
+      final String? target = rehome[key];
+      if (target == null) {
+        order.add(key);
+        continue;
+      }
+      changed = true;
+      if (!ranks.containsKey(target)) order.add(target);
+    }
+    if (!changed) return ranks;
+    final String encoded = encodeShelfManualOrder(order);
+    unawaited(
+      appModelNoUpdate.prefsRepo.setLibraryManualOrder(
+        _manualOrderLibrary,
+        encoded,
+      ),
+    );
+    return decodeShelfManualOrder(encoded);
+  }
+
+  /// 合集单元在手动序里的键。真合集 `c<id>`；媒体服务器剧名临时分组（虚拟行，负 id，
+  /// BUG-5601）的 id 只在本次会话里稳定，改按自然键记 `s:<类型>:<名>`——物化后的真合集
+  /// 没有自己的名次时沿用它，拖过的位置不因物化丢失。
+  String _collectionUnitKey(MediaCollectionRow collection) {
+    final String seriesKey = _seriesUnitKey(
+      collection.collectionType,
+      collection.name,
+    );
+    if (isVirtualCollection(collection)) return seriesKey;
+    final String idKey = 'c${collection.id}';
+    if (!_manualRanks.containsKey(idKey) &&
+        _manualRanks.containsKey(seriesKey)) {
+      return seriesKey;
+    }
+    return idKey;
   }
 
   /// 合集封面卡（用户拍板 2026-07-22 恢复封面形态：「文字合集替换成一个封面」）。

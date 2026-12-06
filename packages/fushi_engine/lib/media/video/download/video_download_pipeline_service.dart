@@ -175,20 +175,114 @@ bool videoDownloadJobCanRelocate(VideoDownloadJobRow job) =>
     (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty &&
     job.organization.landsInVideoLibrary;
 
-/// 这条任务能不能「边下边播」（下载途中提前入库，拍板台
-/// `design-b3-n1-play-while-dl`，见 [VideoDownloadPipelineService.importWhileDownloading]）：
+/// 边下边播在一条任务行上的状态（[videoDownloadJobEarlyImport] 的结论）。
+enum VideoDownloadEarlyImportStatus {
+  /// 没有这条路，或已过了下载途中（旧计划 / 按域入库 / 已完成 / 已进整理之后）。
+  none,
+
+  /// 文件还没挪进受管来源：可以发起边下边播。
+  available,
+
+  /// 文件已挪进受管来源（`imported_early_at` 已写），但库里没有这个任务的条目
+  /// （入库失败，或落位后入库前进程退出）：只能说「已放进视频来源」，不能说已入库。
+  placedNotAdmitted,
+
+  /// 文件已在来源里，库里也有这个任务的条目：已入库，可边下边播。
+  admitted,
+}
+
+/// 边下边播在一条任务行上的显示与可用性——**唯一判据**，下载页的状态行、入口按钮与
+/// 管线的请求校验都只问这一处（拍板台 `design-b3-n1-play-while-dl`，见
+/// [VideoDownloadPipelineService.importWhileDownloading]）。
+///
+/// `imported_early_at` 只表示「文件已挪进受管视频来源」，不表示入过库，所以「已入库」
+/// 要看库里是否真有条目：[admitted] 由 [videoDownloadJobHasLibraryEntries] 给出，
+/// 只在标记已写时才被参考。
+///
+/// 可发起（`canRequest`）：
 /// - 受管视频：提前整理要改名进受管来源、按季集入库；旧计划 / 按域入库 / 仅下载的
 ///   任务没有这条路；
 /// - 正在下载（active + `download` 阶段）、有后端任务 id：整理是引擎侧改名 + 挪位置；
-/// - 还没提前入库过：入过一次之后文件已在来源里，下完由整理阶段认领。
-///
-/// 面板入口、操作目录、管线本身只认这一处。
-bool videoDownloadJobCanImportWhileDownloading(VideoDownloadJobRow job) =>
-    job.organization is LibraryVideoOrganization &&
-    job.lifecycle == VideoDownloadJobLifecycle.active &&
-    job.stage == VideoDownloadJobStage.download &&
-    job.importedEarlyAt == null &&
-    (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty;
+/// - 库里还没条目：没落位的走完整提前整理；已落位没入库的走认领分支重放入库（同路径
+///   复用，幂等），让「入库失败」不必等下完。
+({VideoDownloadEarlyImportStatus status, bool canRequest})
+videoDownloadJobEarlyImport(VideoDownloadJobRow job, {required bool admitted}) {
+  final bool requestable =
+      job.organization is LibraryVideoOrganization &&
+      job.lifecycle == VideoDownloadJobLifecycle.active &&
+      job.stage == VideoDownloadJobStage.download &&
+      (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty;
+  if (job.importedEarlyAt == null) {
+    return (
+      status: requestable
+          ? VideoDownloadEarlyImportStatus.available
+          : VideoDownloadEarlyImportStatus.none,
+      canRequest: requestable,
+    );
+  }
+  if (job.lifecycle == VideoDownloadJobLifecycle.completed ||
+      job.stage != VideoDownloadJobStage.download) {
+    return (status: VideoDownloadEarlyImportStatus.none, canRequest: false);
+  }
+  return admitted
+      ? (status: VideoDownloadEarlyImportStatus.admitted, canRequest: false)
+      : (
+          status: VideoDownloadEarlyImportStatus.placedNotAdmitted,
+          canRequest: requestable,
+        );
+}
+
+/// 库里是不是真有 [job] 这条任务入过的条目：任务里已落位的视频文件（`kind: 'video'`
+/// 且有最终路径）至少有一个，在视频表里有同路径（按 [normalizeVideoPath] 归一）的行。
+/// 散装剧集的每一集、电影都是 `video_books` 里的一行，所以不依赖任务合集 id。
+Future<bool> videoDownloadJobHasLibraryEntries(
+  FushiDatabase database,
+  VideoDownloadJobRow job,
+) async {
+  final Map<String, StoredPath> spellings = <String, StoredPath>{};
+  final Set<String> keys = <String>{};
+  for (final VideoDownloadJobFileRow row
+      in await database.getVideoDownloadJobFiles(job.jobId)) {
+    if (row.kind != 'video' || row.finalAbsolutePath == null) continue;
+    final String path = rootRegistry.localPathOrEmpty(row.finalAbsolutePath!);
+    if (path.isEmpty) continue;
+    final String key = normalizeVideoPath(path);
+    keys.add(key);
+    // 与入库判重同一口径：根下的路径规范成唯一形态，根外的绝对路径三种写法都查。
+    for (final StoredPath stored in <StoredPath>{
+      rootRegistry.toStored(path),
+      rootRegistry.toStored(key),
+      if (RegExp(r'^[A-Za-z]:/').hasMatch(key))
+        rootRegistry.toStored(key.replaceAll('/', r'\')),
+    }) {
+      spellings[stored.encode()] = stored;
+    }
+  }
+  if (spellings.isEmpty) return false;
+  for (final VideoBookRow row in await database.videoBooksAtStoredPaths(
+    spellings.values.toSet(),
+  )) {
+    if (keys.contains(
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+    )) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [videoDownloadJobEarlyImport] 加上读库：标记没写时不查库。下载页、管线与操作目录
+/// 取一条任务的状态都走这个。
+Future<({VideoDownloadEarlyImportStatus status, bool canRequest})>
+videoDownloadJobEarlyImportOf(
+  FushiDatabase database,
+  VideoDownloadJobRow job,
+) async => videoDownloadJobEarlyImport(
+  job,
+  admitted:
+      job.importedEarlyAt != null &&
+      await videoDownloadJobHasLibraryEntries(database, job),
+);
 
 /// [VideoDownloadPipelineService.importWhileDownloading] 的结局。
 enum VideoDownloadEarlyImport {
@@ -2328,7 +2422,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 租约里处理（与观察 / 整理不会并发）。任务继续停在 `download` 阶段被跟踪进度，
   /// 下完后整理阶段认领已落位的文件、照常补字幕与刮削。同一任务并发的请求合并成一个。
   ///
-  /// 可用判据 [videoDownloadJobCanImportWhileDownloading]，不满足、元数据还没解析出
+  /// 可用判据 [videoDownloadJobEarlyImport]，不满足、元数据还没解析出
   /// 文件、或整理 / 入库失败时抛（[VideoDownloadPipelineActionRequired] 等）；失败不
   /// 影响任务本身继续下载。
   Future<VideoDownloadEarlyImport> importWhileDownloading(String jobId) async {
@@ -2340,7 +2434,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final Completer<VideoDownloadEarlyImport>? pending =
         _earlyImportRequests[jobId];
     if (pending != null) return pending.future;
-    _requireCanImportWhileDownloading(
+    await _requireCanImportWhileDownloading(
       await database.getVideoDownloadJob(jobId),
     );
     final Completer<VideoDownloadEarlyImport> request =
@@ -2354,7 +2448,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     );
     // 登记之后再核一次：读与登记之间任务若被暂停 / 删除，那边的结算可能早于登记。
     try {
-      _requireCanImportWhileDownloading(
+      await _requireCanImportWhileDownloading(
         await database.getVideoDownloadJob(jobId),
       );
     } on VideoDownloadPipelineActionRequired catch (error) {
@@ -2364,16 +2458,18 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return request.future;
   }
 
-  static void _requireCanImportWhileDownloading(VideoDownloadJobRow? job) {
+  Future<void> _requireCanImportWhileDownloading(
+    VideoDownloadJobRow? job,
+  ) async {
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
         'The selected download job no longer exists',
       );
     }
-    if (!videoDownloadJobCanImportWhileDownloading(job)) {
+    if (!(await videoDownloadJobEarlyImportOf(database, job)).canRequest) {
       throw const VideoDownloadPipelineActionRequired(
-        'Only video library tasks that are still downloading and have not '
-        'been imported yet can be played while downloading',
+        'Only video library tasks that are still downloading and are not '
+        'in the library yet can be played while downloading',
       );
     }
   }
