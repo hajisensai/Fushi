@@ -146,8 +146,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
     final int seq = ++_loadSeq;
     if (!_loading) setState(() => _loading = true);
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsCardDetail? detail = await store.cardDetail(widget.cardId);
       final SrsRenderedCard? rendered = await store.renderCard(widget.cardId);
       if (!mounted || seq != _loadSeq) return;
@@ -157,7 +156,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
         _error = null;
         _loading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowsePreview.load', e, stack);
       if (!mounted || seq != _loadSeq) return;
       setState(() {

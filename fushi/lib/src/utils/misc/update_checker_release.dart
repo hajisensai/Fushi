@@ -24,13 +24,6 @@ const List<String> kGitHubRepoFallbacks = <String>[
   kLegacyGitHubRepo,
 ];
 
-final RegExp _kBetaReleaseTagPattern = RegExp(r'^v\d+(?:\.\d+)*-beta\.\d+$');
-final RegExp _kDebugReleaseTagPattern = RegExp(
-  r'^v\d+(?:\.\d+)*-debug\.\d+\+[0-9A-Fa-f]{7,40}$',
-);
-final RegExp _kBetaVersionPattern = RegExp(r'^\d+(?:\.\d+)*-beta\.\d+$');
-final RegExp _kDebugVersionPattern = RegExp(r'^\d+(?:\.\d+)*-debug\.\d+$');
-
 @visibleForTesting
 class UpdateReleaseSelection {
   const UpdateReleaseSelection({
@@ -157,7 +150,7 @@ class UpdateChecker {
     void Function(String version, String? releaseUrl)? onUpdateAvailable,
     // TODO-1024 / BUG-479：缓存优先 + 后台静默刷新。`cacheWriter` 在一次成功网络检查
     // 拿到最新 tag 后把结果写回缓存（供下次「检查更新」乐观即时反馈）。乐观读由调用方
-    // 直接读 `appModel.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
+    // 直接读 `appModel.prefsRepo.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
     UpdateCheckCacheWriter? cacheWriter,
     // TODO-898 必修2：仅测试注入 fake「拉 release」函数指针，生产恒 null。
     @visibleForTesting
@@ -217,7 +210,7 @@ class UpdateChecker {
     String? activeAssetFileName,
   }) async {
     try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
       if (!updatesDir.existsSync()) return;
       final DateTime cutoff = DateTime.now().subtract(const Duration(days: 7));
 
@@ -256,7 +249,7 @@ class UpdateChecker {
         // TODO-1149 根因修复：目录条目的 `entity.uri.pathSegments.last` 恒为空串（Dart
         // 给目录 URI 补尾斜杠），此前使 `.staging` 根永不匹配 `.endsWith('.staging')`、
         // GC 形同虚设。改用按 `.path` 取叶子名，目录/文件一致可靠。
-        final String name = _leafName(entity.path);
+        final String name = updatePathLeafName(entity.path);
         if (entity is Directory) {
           // TODO-1149：目录也带**真实 mtime** 进 GC 决策——`.staging` 下载暂存根按自身
           // mtime 与安装包同策由 selectStaleUpdateArtifacts 一并回收（活跃下载 root mtime
@@ -482,10 +475,7 @@ class UpdateChecker {
       final bool autoInstallBackoff =
           canInstall &&
           autoInstall &&
-          ((Platform.isWindows &&
-                  await _shouldBackOffWindowsAutoInstall(version)) ||
-              (Platform.isMacOS &&
-                  await _shouldBackOffMacAutoInstall(version)));
+          await _shouldBackOffAutoInstall(updater, version);
       if (!context.mounted) return;
       if (_notifyIfUpdateFlowActive(context, version)) return;
       if (canInstall && autoInstall && !autoInstallBackoff) {
@@ -538,19 +528,18 @@ class UpdateChecker {
     _activeCheckCancellation?.cancel();
   }
 
-  /// TODO-1197/1198：Windows 自动安装跨重启失败退避判据。读 handoff 标记判断
-  /// [candidateVersion] 这个确切版本上一轮是否已装失败（标记仍在 = 没落地）；是则
-  /// 返 true，调用方退回手动确认对话框，打断自动安装死循环。读标记出错 → 返 false
-  /// （fail-open，绝不因读不到标记而永久不更新）。仅 Windows 有意义（只有 Windows 走
-  /// handoff 标记），调用点已用 `Platform.isWindows` 门控。
-  static Future<bool> _shouldBackOffWindowsAutoInstall(
+  /// TODO-1197/1198：自动安装跨重启失败退避判据。问 [updater]：[candidateVersion] 这个
+  /// 确切版本上一轮的交接是否没落地（标记仍在）；是则调用方退回手动确认对话框，打断
+  /// 自动安装死循环。读标记出错 → false（fail-open，绝不因读不到标记而永久不更新）。
+  static Future<bool> _shouldBackOffAutoInstall(
+    PlatformUpdater updater,
     String candidateVersion,
   ) async {
     try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      return await WindowsUpdateHandoff.shouldBackOffAutoInstall(
-        markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
-        candidateVersion: candidateVersion,
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
+      return await updater.shouldBackOffAutoInstall(
+        version: candidateVersion,
+        updatesDir: updatesDir,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log(
@@ -566,7 +555,7 @@ class UpdateChecker {
   /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 各 gh 代理前缀」候选列表
   /// （[updateCheckUrls]），交给可注入核心 [fetchFirstSuccessfulBody] 逐个尝试：任一
   /// 返回 HTTP 200 即整体成功，单点不可达/超时自动回退下一个，全失败才返回 null。
-  /// 每个候选带 [_kPerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
+  /// 每个候选带 [kUpdatePerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
   static Future<String?> _httpGetString(
     HttpClient client,
     String url, {
@@ -615,7 +604,7 @@ class UpdateChecker {
   }
 
   /// 单个候选 URL 的一次抓取：HTTP 200 返回响应体，否则返回 null（让回退继续）。
-  /// 带 [_kPerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
+  /// 带 [kUpdatePerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
   static Future<String?> _fetchOne(
     HttpClient client,
     String url,
@@ -634,11 +623,11 @@ class UpdateChecker {
       return null;
     }
 
-    return attempt().timeout(_kPerAttemptTimeout);
+    return attempt().timeout(kUpdatePerAttemptTimeout);
   }
 
   /// BUG-846 嵌套合集拉取：越激进的通道合集越大，beta/debug 用户要能收到更新的正式版/
-  /// 更高基版本，永不掉队。按 [_channelsAdmittedBy] 把本通道接纳的每个轨道各拉一次
+  /// 更高基版本，永不掉队。按 [channelsAdmittedBy] 把本通道接纳的每个轨道各拉一次
   /// （stable→[stable]；beta→[stable,beta]；debug→[stable,beta,debug]）并合并——上层
   /// [selectUpdateReleaseForCurrentPlatform] 会按「最新优先」排序后择一，对多轨并集透明。
   static Future<List<Map<String, dynamic>>> _fetchReleasesForChannel(
@@ -646,7 +635,7 @@ class UpdateChecker {
     UpdateChannel channel,
   ) async {
     final List<Map<String, dynamic>> merged = <Map<String, dynamic>>[];
-    for (final UpdateChannel track in _channelsAdmittedBy(channel)) {
+    for (final UpdateChannel track in channelsAdmittedBy(channel)) {
       merged.addAll(await _fetchReleasesForExactChannel(client, track));
     }
     return merged;
@@ -808,7 +797,7 @@ class UpdateChecker {
 
   /// 单个候选 URL 的「读 302 → 解析 tag」一次尝试：关闭重定向跟随，3xx 且
   /// `Location` 头能解析出合法 tag 才返回该 tag（非 null = 成功），否则返 null（让回退
-  /// 继续）。带 [_kPerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
+  /// 继续）。带 [kUpdatePerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
   static Future<String?> _fetchRedirectTagOne(
     HttpClient client,
     String url,
@@ -829,7 +818,7 @@ class UpdateChecker {
       return null;
     }
 
-    return attempt().timeout(_kPerAttemptTimeout);
+    return attempt().timeout(kUpdatePerAttemptTimeout);
   }
 
   static Future<void> _showUpdateDialog(
@@ -1216,15 +1205,15 @@ class UpdateChecker {
     void Function(UpdateDownloadDiagnostics value)? onDiagnostics,
     void Function(String? notice)? onSourceNotice,
   }) async {
-    final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+    final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
     // 一个 asset 的实际下载（多镜像回退 + 分片 + 续传 + 校验全在引擎里）。抽成闭包，
     // 以便 TODO-1123 的「下载 404 → 重取 manifest 换新 URL 单次重试」复用同一套
     // 进度/诊断/取消接线，而不复制下载参数。
     Future<File> downloadAsset(UpdateAsset target) {
-      // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住就不竞速，
-      // 见 orderedCandidatesAfterRace）+ 所选来源是否根本不适用于本资产。
+      // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住的来源在分片
+      // 计划里是最优偏好档，见 _updateSourcePreference）+ 所选来源是否根本不适用于本资产。
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(target.url);
-      final String? notice = _downloadSourceUnavailableNotice(plan);
+      final String? notice = updateDownloadSourceUnavailableNotice(plan);
       onSourceNotice?.call(notice);
       if (notice != null) {
         ErrorLogService.instance.logDiagnostic(
@@ -1239,7 +1228,7 @@ class UpdateChecker {
         candidateUrls: plan.candidates,
         pinnedCandidateUrl: plan.pinnedUrl,
         openUrl: (Uri uri, Map<String, String> headers) =>
-            _openHttpDownload(client, uri, headers, version),
+            openUpdateHttpDownload(client, uri, headers, version),
         onProgress: onProgress,
         onDiagnostics: (UpdateDownloadDiagnostics value) =>
             onDiagnostics?.call(value),
@@ -1287,7 +1276,7 @@ class UpdateChecker {
     // best-effort：GC 全程 try/catch 吞异常，失败绝不影响安装流程。
     await _cleanupOldApks(
       version,
-      activeAssetFileName: _leafName(outFile.path),
+      activeAssetFileName: updatePathLeafName(outFile.path),
     );
     return outFile;
   }
@@ -1370,257 +1359,44 @@ class UpdateChecker {
     }
   }
 
-  static Future<void> reconcilePendingWindowsInstallerHandoff(
+  /// 启动时对账上一轮应用内安装的跨进程交接（Windows launcher / macOS 换包脚本）：先
+  /// 兜底回收过期旧包，再交给本平台安装器的 [PlatformUpdater.reconcileHandoff] 对账并
+  /// 回收本平台残留，门面只把与平台无关的结果渲染成对话框。没有交接的平台什么都不做。
+  static Future<void> reconcilePendingInstallerHandoff(
     BuildContext context,
     String currentVersion,
   ) async {
-    if (!Platform.isWindows) return;
+    final PlatformUpdater updater = updaterForCurrentPlatform();
+    if (!updater.hasInstallerHandoff) return;
     if (!canShowDialogFromContext(context)) {
       const String message =
           'dialog navigator unavailable before handoff marker reconcile';
-      ErrorLogService.instance.log('UpdateChecker.windowsHandoff', message);
-      debugPrint('[Fushi] windows update handoff reconcile deferred: $message');
+      ErrorLogService.instance.log('UpdateChecker.installerHandoff', message);
+      debugPrint('[Fushi] update handoff reconcile deferred: $message');
       return;
     }
     try {
       // BUG-533 根因修复：完整安装包的兜底 GC（`_cleanupOldApks` 的过期完整包回收，
       // TODO-1010）此前**只**在「检查更新」路径触发；用户关闭自动检查 / neverRemind
       // 短路时它永不跑，于是每升级一版残留的旧安装包（几百 MB）在 updates 目录里无限
-      // 堆积（用户报告「安装包没有自动清除」）。handoff 成功即删（下方 TODO-1089）只
-      // 负责**当次**那个包、且是一次性尝试（AV/句柄占用删失败即无重试锚点）。把兜底 GC
-      // 挂到每次 Windows 启动的 reconcile 入口——不依赖任何用户动作，确定性回收历史堆积，
-      // 也补回 handoff 一次性删除失败的漏网包。GC 自带 handoff 待装包保护，不误删待重启
-      // 安装的包。
+      // 堆积。把兜底 GC 挂到每次启动的交接对账入口——不依赖任何用户动作，确定性回收
+      // 历史堆积，也补回交接成功后一次性删除失败的漏网包。GC 自带交接待装包保护。
       await _cleanupOldApks(currentVersion);
 
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      final WindowsUpdateHandoffResult? result =
-          await WindowsUpdateHandoff.reconcile(
-            markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
-            currentVersion: currentVersion,
-          );
-      if (result == null) return;
-
-      // TODO-1089 根因修复：握手确认已成功安装到目标版本时，被这次更新安装的 setup.exe
-      // 生命周期就此终结——立刻回收它，而不是等 `_cleanupOldApks` 的 7 天 GC 兜底（那个
-      // GC 只在下次更新检查触发时才跑，关闭自动检查 / neverRemind 短路时永不跑，导致升级
-      // 后 updates 目录里几百 MB 安装包一直残留，BUG-517）。纯函数守卫：仅安装成功分支、
-      // 路径非空、且必须是 updates 根目录下的直属文件才删，绝不越界删任意路径。
-      final String? installerToDelete = installerToDeleteAfterSuccessfulHandoff(
-        installed: result.status == WindowsUpdateHandoffStatus.installed,
-        installerPath: result.record.installerPath,
-        updatesDirPath: updatesDir.path,
-      );
-      if (installerToDelete != null) {
-        try {
-          final File installer = File(installerToDelete);
-          if (await installer.exists()) await installer.delete();
-        } catch (e, stack) {
-          // best-effort：删失败（AV/索引器占用等）不影响成功提示；下次 7 天 GC 兜底。
-          ErrorLogService.instance.log(
-            'UpdateChecker.windowsHandoff.deleteInstaller',
-            e,
-            stack,
-          );
-          debugPrint('[Fushi] delete installed update installer failed: $e');
-        }
-      }
-
-      // TODO-1149 根因修复：安装成功时被这次更新用的下载 `.staging` 暂存根也生命周期终结
-      // （promote 只删了内层 {id} 子目录，留下空根）——与安装包一起立刻回收，不留空根等
-      // 7 天 GC 兜底（消除 updates 目录里空 `.staging` 根无限堆积）。纯函数守卫同安装包：
-      // 仅安装成功、路径为 updates 根直属文件、按命名规则重建的 `.staging` 目录才删，绝不
-      // 越界删任意路径。
-      final String? stagingDirToDelete =
-          stagingDirToDeleteAfterSuccessfulHandoff(
-            installed: result.status == WindowsUpdateHandoffStatus.installed,
-            installerPath: result.record.installerPath,
-            updatesDirPath: updatesDir.path,
-          );
-      if (stagingDirToDelete != null) {
-        try {
-          final Directory stagingDir = Directory(stagingDirToDelete);
-          if (await stagingDir.exists()) {
-            await stagingDir.delete(recursive: true);
-          }
-        } catch (e, stack) {
-          // best-effort：删失败（AV/句柄占用等）不影响成功提示；下次 GC 按 mtime 兜底。
-          ErrorLogService.instance.log(
-            'UpdateChecker.windowsHandoff.deleteStaging',
-            e,
-            stack,
-          );
-          debugPrint('[Fushi] delete installed update staging dir failed: $e');
-        }
-      }
-
-      ErrorLogService.instance.log(
-        'UpdateChecker.windowsHandoff',
-        'status=${result.status.name}, target=${result.record.targetVersion}, '
-            'current=$currentVersion, installer=${result.record.installerPath}, '
-            'launcherPid=${result.record.launcherPid ?? 'unknown'}, '
-            'pid=${result.record.installerPid ?? 'unknown'}, '
-            'log=${result.record.innoLogPath}, '
-            'logExists=${result.record.innoLogExists}, '
-            'failureType=${result.record.installerFailureType ?? 'unknown'}',
-      );
-      if (!context.mounted) return;
-      await showAppDialog<void>(
-        context: context,
-        barrierDismissible:
-            result.status == WindowsUpdateHandoffStatus.installed,
-        builder: (_) => WindowsUpdateHandoffResultDialog(result: result),
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('UpdateChecker.windowsHandoff', e, stack);
-      debugPrint('[Fushi] windows update handoff reconcile failed: $e');
-    }
-  }
-
-  /// macOS 自动安装跨重启失败退避（对齐 Windows）：读握手标记判断 [candidateVersion]
-  /// 这个确切版本上一轮替换是否没落地（标记仍在 = 失败，reconcile 成功会删标记）；是
-  /// 则返 true，调用方退回手动确认对话框，打断「装不成→重启→又自动装」死循环。读标记
-  /// 出错 → false（fail-open）。仅 macOS 有意义（调用点已 `Platform.isMacOS` 门控）。
-  static Future<bool> _shouldBackOffMacAutoInstall(
-    String candidateVersion,
-  ) async {
-    try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      return await MacUpdateHandoff.shouldBackOffAutoInstall(
-        markerFile: MacUpdateHandoff.markerFile(updatesDir),
-        candidateVersion: candidateVersion,
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'UpdateChecker.macAutoInstallBackoff',
-        e,
-        stack,
-      );
-      debugPrint('[Fushi] mac auto-install backoff check failed: $e');
-      return false;
-    }
-  }
-
-  /// macOS 更新握手对账（Phase 3）：启动时读握手标记，据「当前版本是否已到目标」+
-  /// 脚本写的 result 判定替换结果并提示，然后清理本轮 scratch。成功 → 删标记；未完成
-  /// → 保留标记供退避、弹「更新未完成」并给「前往下载」入口。与 Windows 的
-  /// [reconcilePendingWindowsInstallerHandoff] 平级，在 main.dart 启动流程并列调用。
-  static Future<void> reconcilePendingMacInstallerHandoff(
-    BuildContext context,
-    String currentVersion,
-  ) async {
-    if (!Platform.isMacOS) return;
-    if (!canShowDialogFromContext(context)) {
-      const String message =
-          'dialog navigator unavailable before mac handoff reconcile';
-      ErrorLogService.instance.log('UpdateChecker.macHandoff', message);
-      debugPrint('[Fushi] mac update handoff reconcile deferred: $message');
-      return;
-    }
-    try {
-      // 与 Windows 同：把兜底 GC 挂到启动 reconcile，不依赖用户动作确定性回收旧包。
-      await _cleanupOldApks(currentVersion);
-
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      final MacUpdateHandoffResult? result = await MacUpdateHandoff.reconcile(
-        markerFile: MacUpdateHandoff.markerFile(updatesDir),
-        resultFile: MacUpdateHandoff.resultFile(updatesDir),
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
+      final UpdateHandoffOutcome? outcome = await updater.reconcileHandoff(
         currentVersion: currentVersion,
+        updatesDir: updatesDir,
       );
-      if (result == null) return;
-
-      final bool installed = result.status == MacUpdateHandoffStatus.installed;
-      // 清理本轮替换 scratch（脚本/日志/暂存/备份）；标记本身仅在成功时已被 reconcile
-      // 删除，未完成时保留供退避，故清理排除标记与 result 文件。
-      await _cleanupMacUpdateScratch(updatesDir);
-
-      ErrorLogService.instance.log(
-        'UpdateChecker.macHandoff',
-        'status=${result.status.name}, target=${result.record.targetVersion}, '
-            'current=$currentVersion, '
-            'message=${result.message ?? ''}',
-      );
-
-      if (!context.mounted) return;
+      if (outcome == null || !context.mounted) return;
       await showAppDialog<void>(
         context: context,
-        barrierDismissible: installed,
-        builder: (BuildContext ctx) {
-          if (installed) {
-            return FushiAlertDialog(
-              title: Text(t.update_install_success_title),
-              content: Text(
-                t.update_install_success_message(
-                  version: result.record.targetVersion,
-                ),
-              ),
-              actions: <Widget>[
-                FushiTextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text(t.update_hide),
-                ),
-              ],
-            );
-          }
-          final String detail = (result.message ?? '').trim();
-          return FushiAlertDialog(
-            title: Text(t.update_install_incomplete_title),
-            content: Text(
-              detail.isEmpty
-                  ? t.update_mac_install_incomplete_message
-                  : '${t.update_mac_install_incomplete_message}\n\n$detail',
-            ),
-            actions: <Widget>[
-              FushiTextButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  launchUrl(
-                    Uri.parse(
-                      'https://github.com/$kGitHubRepo/releases/latest',
-                    ),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-                child: Text(t.update_download),
-              ),
-              FushiTextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(t.update_hide),
-              ),
-            ],
-          );
-        },
+        barrierDismissible: outcome.installed,
+        builder: (_) => UpdateHandoffResultDialog(outcome: outcome),
       );
     } catch (e, stack) {
-      ErrorLogService.instance.log('UpdateChecker.macHandoff', e, stack);
-      debugPrint('[Fushi] mac update handoff reconcile failed: $e');
-    }
-  }
-
-  /// best-effort 清理 macOS 替换 scratch（`mac-update-*.sh` / `.log` / `.backup` /
-  /// `.extracted` 等），排除握手标记与 result 文件（未完成时它们需保留供退避）。避免这些
-  /// 非临时后缀的普通文件被 [selectStaleUpdateArtifacts] 当「安装包」占用 keep-newest 名额。
-  static Future<void> _cleanupMacUpdateScratch(Directory updatesDir) async {
-    try {
-      if (!updatesDir.existsSync()) return;
-      const String keepMarker = MacUpdateHandoff.markerFileName;
-      const String keepResult = MacUpdateHandoff.resultFileName;
-      for (final FileSystemEntity entity in updatesDir.listSync()) {
-        final String name = _leafName(entity.path);
-        if (!name.startsWith('mac-update-')) continue;
-        if (name == keepMarker || name == keepResult) continue;
-        try {
-          if (entity is Directory) {
-            entity.deleteSync(recursive: true);
-          } else {
-            entity.deleteSync();
-          }
-        } catch (e) {
-          debugPrint('[UpdateChecker] mac scratch cleanup delete failed: $e');
-        }
-      }
-    } catch (e) {
-      debugPrint('[UpdateChecker] mac scratch cleanup scan failed: $e');
+      ErrorLogService.instance.log('UpdateChecker.installerHandoff', e, stack);
+      debugPrint('[Fushi] update handoff reconcile failed: $e');
     }
   }
 
@@ -1716,6 +1492,40 @@ Map<String, dynamic> buildStableReleaseFromTag(
     'assets': assets,
   };
 }
+
+/// **纯函数**：镜像清单 [tag] 这一版的包实际挂在哪个 GitHub release 上（BUG-5579）。
+///
+/// 清单顶层 `tag` 是**版本印记**（`v3.4.0-debug.32865+8e2fbbf`），不一定是 release 的
+/// git tag：调试版全挂在滚动 release `fushi-debug-rolling` 上，按版本印记拼出的
+/// `releases/tag/<印记>` 是 404（iOS 侧载 / 不能自装的平台「打开发布页」就落在这里）。
+/// 包的 `browser_download_url`（`…/releases/download/<release tag>/<name>`）才是包的
+/// 真实所在，发布页 tag 从它取：优先与顶层 [tag] 同版的包，没有再看任意一个包；
+/// 一个都解析不出（非 GitHub 下载地址）才退回 [tag] 本身。
+@visibleForTesting
+String manifestReleasePageTag(String tag, List<Map<String, dynamic>> assets) {
+  String? releaseTagOf(Map<String, dynamic> asset) {
+    final Object? url = asset['browser_download_url'];
+    if (url is! String) return null;
+    final RegExpMatch? match = _kReleaseDownloadTagPattern.firstMatch(url);
+    final String? releaseTag = match?.group(1);
+    return releaseTag == null || releaseTag.isEmpty ? null : releaseTag;
+  }
+
+  for (final Map<String, dynamic> asset in assets) {
+    if (asset['tag'] != tag) continue;
+    final String? releaseTag = releaseTagOf(asset);
+    if (releaseTag != null) return releaseTag;
+  }
+  for (final Map<String, dynamic> asset in assets) {
+    final String? releaseTag = releaseTagOf(asset);
+    if (releaseTag != null) return releaseTag;
+  }
+  return tag;
+}
+
+final RegExp _kReleaseDownloadTagPattern = RegExp(
+  r'/releases/download/([^/?#]+)/',
+);
 
 /// stable release 网页基址（`tag/<tag>` 拼其后，作为 fallback「打开发布页」目标）。
 const String _kStableReleasesHtmlUrl =
@@ -1894,7 +1704,9 @@ Map<String, dynamic>? buildReleaseFromManifest(
     'prerelease': prerelease,
     'draft': false,
     'body': body0,
-    'html_url': '${stableReleasesHtmlUrlForRepo(repo)}/tag/$tag',
+    'html_url':
+        '${stableReleasesHtmlUrlForRepo(repo)}/tag/'
+        '${manifestReleasePageTag(tag, assets)}',
     if (topReleaseSeq is int) 'releaseSequence': topReleaseSeq,
     'assets': assets,
   };
@@ -1938,7 +1750,7 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
           final String vb =
               normalizeReleaseVersionTag(b['tag_name'] as String? ?? '') ?? '';
           // 降序：新的在前。seq 从各自 release map 顶层取（正式版 302 回退无 → null）。
-          final int recency = _compareReleaseRecency(
+          final int recency = compareReleaseRecency(
             vb,
             va,
             seqA: b['releaseSequence'] as int?,
@@ -1949,7 +1761,10 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
           // 同版本下被悄悄换到另一条发布通道。稳定排序保原序时合集里排在前面的 stable
           // 会胜出，把 debug 通道用户换进正式版（2026-10-18 用户实测 3.0.0 vs
           // 3.0.0-debug.19763）。复习（`ModuleId.srs`）现在各轨道都有、不按轨道屏蔽。
-          return _trackRank(vb, channel).compareTo(_trackRank(va, channel));
+          return releaseTrackRank(
+            vb,
+            channel,
+          ).compareTo(releaseTrackRank(va, channel));
         });
 
   UpdateReleaseSelection? fallback;
@@ -2024,4 +1839,72 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
     if (!updater.supportsInAppInstall) fallback ??= selection;
   }
   return fallback;
+}
+
+/// 「更新日志」页数据源（TODO-1310，应用内查看历史发布说明）：拉取本仓库全部
+/// GitHub releases（含各版本 `tag_name` / `published_at` / Markdown `body` /
+/// `prerelease` 标记 / `html_url`），复用与「检查更新」完全相同的私有 HTTP 管线
+/// （[UpdateChecker._httpGetStringFromGitHubRepos]）——自动继承多镜像回退、系统/自定义
+/// 代理注入（[applyAppProxy]）、每候选整体超时、`kGitHubRepoFallbacks` 旧库回退。
+/// `draft` 草稿被过滤（未发布，用户不该看到）。
+///
+/// ⚠️ `api.github.com/.../releases` 列表 API 经任何公共 gh 代理都会 403（BUG-292），
+/// 且无 302 网页等价物，故纯 GFW 无代理环境会拿到空列表；网络/解析异常同样收敛为
+/// 空列表（记诊断日志、不抛）。返回空列表对 UI 一律等价于「无数据」，调用方给
+/// 「拉取失败/请检查网络或代理」空态并提供「打开发布页」逃生口即可。
+Future<List<Map<String, dynamic>>> fetchAllGitHubReleases({
+  String customProxy = '',
+  int perPage = 30,
+}) async {
+  final HttpClient client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 10);
+  try {
+    await applyAppProxy(client, userProxy: customProxy);
+    final String? body = await UpdateChecker._httpGetStringFromGitHubRepos(
+      client,
+      (String repo) =>
+          'https://api.github.com/repos/$repo/releases?per_page=$perPage',
+      headers: const <String, String>{'Accept': 'application/vnd.github+json'},
+    );
+    if (body == null) return const <Map<String, dynamic>>[];
+    return parseGitHubReleasesResponse(body);
+  } catch (e, stack) {
+    ErrorLogService.instance.log('fetchAllGitHubReleases', e, stack);
+    return const <Map<String, dynamic>>[];
+  } finally {
+    client.close();
+  }
+}
+
+/// 拉调试版流水线数据（[kDebugPulseUrl]）的原始响应体。复用检查更新的私有 HTTP
+/// 管线：直连 + 镜像并发竞速、系统 / 自定义代理、每候选超时。全失败返回 null（调用方
+/// 显示「拉取失败」），异常收敛为 null 并记日志。
+Future<String?> fetchDebugPulseBody({String customProxy = ''}) async {
+  final HttpClient client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 10);
+  try {
+    await applyAppProxy(client, userProxy: customProxy);
+    return await UpdateChecker._httpGetString(client, kDebugPulseUrl);
+  } catch (e, stack) {
+    ErrorLogService.instance.log('fetchDebugPulseBody', e, stack);
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
+/// 解析 GitHub `releases` 列表 API 响应体（[fetchAllGitHubReleases] 的纯解析核心，
+/// 抽出便于单测）：期望顶层是 release 对象数组，逐元素保留 `Map`，只留
+/// [isAppVersionRelease]（与检查更新同一判据：tag 是版本号、非草稿）——同仓库里只挂资产的
+/// `vendored-binaries` / `flutter-engine-*` / 模型等 release 不是 app 版本，不进更新日志；
+/// 顶层非数组（如错误对象 `{"message":...}`）返回空列表。**不吞 JSON 语法
+/// 错误**——`jsonDecode` 抛出交由调用方的 try 收敛为空列表并记日志。
+@visibleForTesting
+List<Map<String, dynamic>> parseGitHubReleasesResponse(String body) {
+  final dynamic decoded = jsonDecode(body);
+  if (decoded is! List) return const <Map<String, dynamic>>[];
+  return decoded
+      .whereType<Map<String, dynamic>>()
+      .where(isAppVersionRelease)
+      .toList(growable: false);
 }

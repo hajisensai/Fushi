@@ -6,27 +6,26 @@ import 'package:fushi_anki/fushi_anki.dart';
 /// Lapis / Fushi 卡片 / Senren 预设的 MiscInfo（来源）早就是「标题回跳链接 + 片段
 /// 时间窗」，但任意笔记类型的按名默认映射只认 `Source` 且只给 `{source-link}`、完全
 /// 不认 `MiscInfo`——那些笔记类型的视频卡拿不到时间点。这里钉住：所有来源字段默认值
-/// 都引用同一个 [FushiCardFields.sourceDefaultMapping]，且视频卡渲染出标题 + 时间。
+/// 都引用同一个 [kFushiSourceDefaultMapping]，且视频卡渲染出标题 + 时间。
 void main() {
   test('共用值本身：标题回跳链接 + 片段时间窗', () {
-    expect(
-      FushiCardFields.sourceDefaultMapping,
-      '{source-link} {clip-timestamp}',
-    );
+    expect(kFushiSourceDefaultMapping, '{source-link} {clip-timestamp}');
   });
 
   test('内置预设的来源字段都是同一份共用值', () {
     expect(
       LapisNoteType.defaultFieldMappings['MiscInfo'],
-      FushiCardFields.sourceDefaultMapping,
+      kFushiSourceDefaultMapping,
     );
     expect(
-      FushiCardNoteType.defaultFieldMappings[FushiCardFields.source],
-      FushiCardFields.sourceDefaultMapping,
+      FushiCardNoteType.defaultFieldMappings[FushiFieldRole
+          .source
+          .fushiCardName],
+      kFushiSourceDefaultMapping,
     );
     expect(
       SenrenPreset.defaultFieldMappings['miscInfo'],
-      FushiCardFields.sourceDefaultMapping,
+      kFushiSourceDefaultMapping,
     );
   });
 
@@ -39,7 +38,7 @@ void main() {
       );
       expect(
         noteTypeDefaultMappings(custom)['MiscInfo'],
-        FushiCardFields.sourceDefaultMapping,
+        kFushiSourceDefaultMapping,
       );
     });
 
@@ -61,7 +60,7 @@ void main() {
         );
         expect(
           noteTypeDefaultMappings(t)[field],
-          FushiCardFields.sourceDefaultMapping,
+          kFushiSourceDefaultMapping,
           reason: field,
         );
       }
@@ -74,7 +73,7 @@ void main() {
         fields: <String>['Word', 'Meaning', 'Source', 'MiscInfo'],
       );
       final Map<String, String> m = noteTypeDefaultMappings(both);
-      expect(m['Source'], FushiCardFields.sourceDefaultMapping);
+      expect(m['Source'], kFushiSourceDefaultMapping);
       expect(m.containsKey('MiscInfo'), isFalse);
     });
   });
@@ -83,10 +82,7 @@ void main() {
     final String upgraded = BaseAnkiRepository.upgradeMiscInfoMapping(
       '{"fieldMappings":{"MiscInfo":"{document-title}"}}',
     )!;
-    expect(
-      upgraded,
-      contains('"MiscInfo":"${FushiCardFields.sourceDefaultMapping}"'),
-    );
+    expect(upgraded, contains('"MiscInfo":"${kFushiSourceDefaultMapping}"'));
   });
 
   test('视频卡按共用值渲染出标题与片段时间点', () {
@@ -98,7 +94,7 @@ void main() {
     );
     expect(
       AnkiHandlebarRenderer.render(
-        FushiCardFields.sourceDefaultMapping,
+        kFushiSourceDefaultMapping,
         const AnkiMiningPayload(expression: 'word'),
         video,
       ),

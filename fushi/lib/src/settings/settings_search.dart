@@ -31,7 +31,7 @@ class SettingsSearchEntry {
     this.sectionTitle,
     this.isBodyEntry = false,
     this.hasRevealTarget = true,
-    this.subPagePath = const <SettingsNavigationItem>[],
+    this.subPagePath = const <SettingsItem>[],
     String? resolvedTitle,
     String? resolvedSubtitle,
     this.optionLabels = const <String>[],
@@ -73,7 +73,7 @@ class SettingsSearchEntry {
 
   /// 从顶层分类走到 [item] 所在页要依次推入的子页（[SettingsNavigationItem.child]
   /// 链）；空 = 行就在顶层分类里。
-  final List<SettingsNavigationItem> subPagePath;
+  final List<SettingsItem> subPagePath;
 
   /// 由自绘正文元数据合成。是否可精确定位由 hasRevealTarget 单独声明。
   final bool isBodyEntry;
@@ -82,20 +82,6 @@ class SettingsSearchEntry {
   /// 打分与结果展示用的标题（custom 项取 searchTitle，见
   /// [settingsItemSearchTitle]）。
   String get title => _resolvedTitle ?? settingsItemSearchTitle(item);
-}
-
-/// 搜索结果副标题的「分类 › 分区」面包屑（框架级去重）。
-///
-/// 当分区标题为空、或与所属 destination 标题相同（如「系统」destination 里一个
-/// 同名「系统」section），只显示 destination 标题，消灭「系统 › 系统」这一整类
-/// 语义重复——而不是逐个改命名。分区名有独立含义时才拼成「分类 › 分区」。
-String settingsSearchBreadcrumb(SettingsSearchEntry entry) {
-  final String destination = entry.destination.title;
-  final String? section = entry.sectionTitle;
-  if (section == null || section.isEmpty || section == destination) {
-    return destination;
-  }
-  return '$destination › $section';
 }
 
 /// 结果已按分类分组展示时的「位置」行：只剩分区 / 子页链（不重复分类名）；
@@ -173,7 +159,7 @@ List<SettingsSearchEntry> flattenVisibleSettings(
       root: destination,
       page: destination,
       context: context,
-      subPagePath: const <SettingsNavigationItem>[],
+      subPagePath: const <SettingsItem>[],
       pageTitle: null,
     );
   }
@@ -191,7 +177,7 @@ void _flattenPageInto(
   required SettingsDestination root,
   required SettingsDestination page,
   required SettingsContext context,
-  required List<SettingsNavigationItem> subPagePath,
+  required List<SettingsItem> subPagePath,
   required String? pageTitle,
 }) {
   // Body forms use the same recursive navigation path as schema controls.
@@ -230,12 +216,12 @@ void _flattenPageInto(
           ),
         );
       }
-      if (item is! SettingsNavigationItem) continue;
-      final SettingsDestination Function()? childBuilder = item.child;
+      final SettingsDestination Function()? childBuilder = item.subPage;
       if (childBuilder == null) continue;
       // 深度上限：`child` 是闭包，每次调用返回**新实例**，所以基于 identical 的
       // 环检测无效。A 的子页是 B、B 的子页又是 A 这种写法会让索引器在用户往搜索框
-      // 敲第一个字符时直接栈溢出（`_buildSearchResults` 每次击键都重新展平）。
+      // 敲第一个字符时直接栈溢出（设置主页的 `_buildKitSearchResults` 每次击键
+      // 都重新展平）。
       // 三层已经远超现有形态（分类 › 子页 › 子页）。
       if (subPagePath.length >= _kSubPageMaxDepth) {
         assert(
@@ -252,7 +238,7 @@ void _flattenPageInto(
         root: root,
         page: child,
         context: context,
-        subPagePath: <SettingsNavigationItem>[...subPagePath, item],
+        subPagePath: <SettingsItem>[...subPagePath, item],
         pageTitle: _joinBreadcrumb(pageTitle, child.title),
       );
     }

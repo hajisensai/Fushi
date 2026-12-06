@@ -23,8 +23,9 @@ void main() {
   const String popupCssPath = 'assets/popup/popup.css';
   const String popupJsPath = 'assets/popup/popup.js';
   const String contentCssPath = 'assets/browser_extension/vendor/content.css';
+  // 设计系统 class 由设计系统层生成（O2：功能层的注入模板只拼接结果）。
   const String injectionPath =
-      'lib/src/pages/implementations/popup_settings_injection.dart';
+      'lib/src/utils/adaptive/popup_document_skin.dart';
 
   /// 取出选择器恰为 [selector] 的那条规则体（不含花括号）。
   String ruleBody(String css, String selector) {
@@ -148,7 +149,7 @@ void main() {
     expect(active, contains('color: var(--background-color)'));
   });
 
-  test('扩展 content.css：带 MD3 样式、丢弃 Apple 段', () {
+  test('扩展 content.css：带 MD3 样式、Apple 段重根到弹窗容器', () {
     final String content = maskCssComments(
       File(contentCssPath).readAsStringSync(),
     );
@@ -156,7 +157,14 @@ void main() {
       ruleBody(content, '.ctx-adjust-button'),
       contains('border-radius: 16px'),
     );
-    expect(content, isNot(contains('.fushi-apple')));
+    // 扩展 Cupertino 风格（用户 2026-11-26）：Apple 段重根到 #entries-container，不留 app 内宿主选择器。
+    expect(
+      content,
+      contains(
+        ':where(#entries-container).fushi-glass-host.fushi-apple .ctx-adjust-button',
+      ),
+    );
+    expect(content, isNot(contains('html.fushi-glass-host.fushi-apple')));
     expect(
       content,
       contains(':where(#entries-container).eink .ctx-adjust-button'),

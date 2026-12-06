@@ -22,9 +22,9 @@ Future<bool> confirmInterconnectAddressReassign(
 
 /// 归属确认框里旧设备的称呼：本行或同组的展示名，都没有就退回那条地址。
 String interconnectAddressOwnerLabel(
-  Iterable<FushiClientUrl> rows,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl owner,
-) => interconnectPeerRowName(rows, owner) ?? owner.url;
+) => interconnectPeerRowName(book, owner) ?? owner.url;
 
 /// 本机能否用相机扫配对二维码。桌面通常是出示二维码的一方，Mac 用「粘贴配对链接」。
 bool get interconnectPairQrScanSupported =>
@@ -36,9 +36,7 @@ bool get interconnectPairNfcWriteSupported => !kIsWeb && Platform.isAndroid;
 
 /// 与 `ChannelNames.NFC_TAG_WRITER`（`NfcTagWriterChannelHandler.java`）同名，
 /// 方法名 / 参数名是跨语言契约。
-const MethodChannel _interconnectNfcChannel = MethodChannel(
-  'app.fushi.reader/nfc_tag_writer',
-);
+const MethodChannel _interconnectNfcChannel = FushiChannels.nfcTagWriter;
 
 /// 按链接配对的完整交互：确认身份（链接可能来自任何网页，**必须**用户确认）→
 /// 配对 → 提示结果。返回是否配对成功。
@@ -70,12 +68,13 @@ Future<bool> runInterconnectLinkPairingFlow(
     pinProvider: () async =>
         context.mounted ? promptInterconnectPairPin(context) : null,
     confirmAddressReassign: (FushiClientUrl owner) async {
-      final List<FushiClientUrl> rows = await repo.getFushiClientUrls();
+      final HostIdentityBook<FushiClientUrl> book = await repo
+          .getHostIdentityBook();
       if (!context.mounted) return false;
       return confirmInterconnectAddressReassign(
         context,
         address: owner.url,
-        ownerLabel: interconnectAddressOwnerLabel(rows, owner),
+        ownerLabel: interconnectAddressOwnerLabel(book, owner),
       );
     },
   );
@@ -85,7 +84,7 @@ Future<bool> runInterconnectLinkPairingFlow(
   )) {
     await reconcileDownloadExecutionHostAfterReassign(
       appModel.prefsRepo,
-      await repo.getFushiClientUrls(),
+      await repo.getHostIdentityBook(),
       url: baseUrl,
       previousHostId: previousHostId,
     );
@@ -156,7 +155,7 @@ Future<void> showInterconnectPairQrDialog(
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(
-                        isGlassDesign(ctx) ? 16 : FushiM3eShape.card,
+                        fushiInsetCardRadius(ctx),
                       ),
                     ),
                     padding: const EdgeInsets.all(12),
@@ -294,22 +293,19 @@ class _InterconnectPairScanPageState extends State<_InterconnectPairScanPage> {
 /// 从本机候选列表为一台 host 组装**不带票据**的链接（写 NFC 贴纸用）：贴纸是长期
 /// 物，只存地址与指纹；碰贴纸配对仍需 host 审批（非 LAN 还要 PIN）。
 FushiPairLink? interconnectStickerLinkFor(
-  List<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl host,
 ) {
-  final String? hostId = host.hostId;
-  if (hostId == null) return null;
-  final List<FushiClientUrl> group = interconnectPeerAddressesOf(
-    urls,
-    host.url,
-  );
+  final HostIdentity? identity = book.identityOf(host);
+  if (identity is! HostIdIdentity) return null;
+  final List<FushiClientUrl> group = book.membersOf(identity);
   String? fingerprint;
   for (final FushiClientUrl u in group) {
     final String? fp = u.fingerprintSha256;
     if (fp != null && fp.isNotEmpty) fingerprint = fp;
   }
   return FushiPairLink(
-    hostId: hostId,
+    hostId: identity.hostId,
     deviceName: host.deviceName,
     fingerprint: fingerprint,
     addresses: <InterconnectHostAddress>[

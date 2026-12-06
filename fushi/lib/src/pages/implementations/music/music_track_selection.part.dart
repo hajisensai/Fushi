@@ -152,10 +152,13 @@ Future<void> musicQueueEntries(
   Iterable<MusicLibraryEntry> entries,
   Map<String, MusicAlbumRow> albums, {
   required bool next,
+  MusicTrackPathOf? trackPathOf,
 }) async {
   final List<MusicPlayItem> items = <MusicPlayItem>[
     for (final MusicLibraryEntry e in entries)
-      if (e.playItem(albums) case final MusicPlayItem item) item,
+      if (e.playItem(albums, trackPathOf: trackPathOf)
+          case final MusicPlayItem item)
+        item,
   ];
   if (items.isEmpty) return;
   if (next) {
@@ -288,20 +291,21 @@ class MusicTrackSelectionBarHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget surface = isGlassDesign(context)
-        ? bar
-        : Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Material(
-              color: Theme.of(context).colorScheme.surfaceContainer,
-              elevation: 3,
-              shape: const RoundedRectangleBorder(
-                borderRadius: FushiM3eShape.containerLargeRadius,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: bar,
-            ),
-          );
+    final Widget surface = FushiSkinSwitch(
+      apple: (BuildContext context) => bar,
+      material: (BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          elevation: 3,
+          shape: const RoundedRectangleBorder(
+            borderRadius: FushiM3eShape.containerLargeRadius,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: bar,
+        ),
+      ),
+    );
     return SafeArea(
       top: false,
       child: Align(
@@ -407,7 +411,7 @@ class MusicHiddenTracksPage extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  rows[i].path,
+                  rootRegistry.localPathOrEmpty(rows[i].path),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

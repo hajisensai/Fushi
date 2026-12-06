@@ -76,7 +76,7 @@ Future<void> _openPluginMv(
   String? coverUrl,
 }) {
   final MusicPluginSource src = ref
-      .read(appProvider)
+      .read(musicHostProvider)
       .musicPluginManager
       .source(manifest.id);
   return openMusicOnlineMvPage(
@@ -334,7 +334,7 @@ class _MusicPluginCollectionPageState
     super.initState();
     if (widget.playlist == null) return;
     final MusicPluginFavorites? favorites = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicSession
         .favorites;
     if (favorites == null) return;
@@ -374,7 +374,7 @@ class _MusicPluginCollectionPageState
 
   Future<_Collection> _load() async {
     final MusicPluginSource src = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .source(widget.manifest.id);
     final MusicPluginAlbum? album = widget.album;
@@ -692,7 +692,7 @@ class _MusicPluginCollectionPageState
           if (c == null) return const FushiLoadingView();
           final String title = c.album?.title ?? c.playlist!.title;
           final String? cover = _collectionCover(c);
-          void play({int start = 0, bool shuffle = false}) => _playTracks(
+          void play({int? start, bool shuffle = false}) => _playTracks(
             ref,
             widget.manifest.id,
             c.tracks,
@@ -843,7 +843,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   final _PagedFeed<MusicPluginMv> _mvs = _PagedFeed<MusicPluginMv>();
 
   MusicPluginSource get _src =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   bool _can(MusicPluginCapability c) => widget.manifest.can(c);
 

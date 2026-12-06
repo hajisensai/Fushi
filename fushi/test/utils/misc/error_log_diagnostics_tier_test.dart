@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// TODO-1083：报错日志分级契约。两类噪声——更新检查多镜像 failover 的瞬时网络失败、
@@ -82,20 +83,12 @@ void main() {
 
   group('TODO-1083 source guards (noise routed to logDiagnostic, not log)', () {
     test('WGC 折入错误日志走 logDiagnostic', () {
-      final String src = _read(<String>[
-        'lib/src/utils/misc/wgc_capture_log.dart',
-        'fushi/lib/src/utils/misc/wgc_capture_log.dart',
-      ], 'wgc_capture_log.dart');
       expect(
-        RegExp(r"logDiagnostic\(\s*'WGC\.captureLog'").hasMatch(src),
-        isTrue,
+        wgcCaptureChannel.severity,
+        DiagSeverity.diagnostic,
         reason: 'WGC 取证必须走 logDiagnostic（诊断段），不刷进用户可见报错日志',
       );
-      expect(
-        RegExp(r"instance\.log\(\s*'WGC\.captureLog'").hasMatch(src),
-        isFalse,
-        reason: 'WGC 取证不得再走 log()（会计入用户可见错误）',
-      );
+      expect(kNativeEvidenceChannels, contains(wgcCaptureChannel));
     });
 
     test('UpdateChecker 预期网络失败三分支走 logDiagnostic', () {

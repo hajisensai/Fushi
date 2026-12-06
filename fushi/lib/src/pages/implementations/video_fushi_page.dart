@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:convert' show jsonEncode, utf8;
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show discAngleBaseMemberPath;
@@ -18,6 +23,9 @@ import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_focus_host.dart';
@@ -30,10 +38,6 @@ import 'package:fushi/src/media/video/video_specs_display.dart'
     show formatBitrate;
 import 'package:fushi/src/media/video/bluray_java_runtime.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
-import 'dart:convert' show jsonEncode, utf8;
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:file_picker/file_picker.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
@@ -45,18 +49,17 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:window_manager/window_manager.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -68,8 +71,8 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show videoMiningClipGainDb;
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
-import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show padSentenceRange;
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
@@ -80,7 +83,6 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart'
     show RemoteAnimeEpisode;
 import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart'
     show fushiWebBrowserRoute;
-
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/pages/implementations/video_loading_overlay.dart';
@@ -101,7 +103,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart'
     show MihonRuntimeException;
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/manga/ocr/ocr_llm_default_consent.dart';
@@ -131,6 +133,8 @@ import 'package:fushi/src/media/video/danmaku_manual_match_panel.dart';
 import 'package:fushi/src/media/source_library/source_stream_headers.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart'
+    show SeekRequest, SeekSettlement;
 import 'package:fushi/src/media/video/source_review_remote_report_gate.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
@@ -239,7 +243,6 @@ import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart'
 import 'package:fushi/src/media/video/subtitle_embedded_fonts.dart';
 import 'package:fushi/src/media/video/subtitle_retiming_service.dart';
 import 'package:fushi/src/media/video/video_display_claim.dart';
-import 'package:fushi/src/media/video/remote_session_reload.dart';
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart'
     show AsyncFileExistenceCache;
@@ -268,9 +271,11 @@ import 'package:fushi/src/media/video/video_initial_fullscreen_gate.dart';
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_top_bar_slots.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/separated_audio_load_guard.dart';
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show
         WebVideoPlaybackState,
@@ -289,6 +294,7 @@ import 'package:fushi/src/media/video/underlay_composition.dart'
         underlayCompositionSupported;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
+import 'package:fushi/src/media/video/web_video_resume.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart'
     show WebVideoHosting, WebVideoLookupRequest;
 import 'package:fushi/src/media/video/web_video_hosting_default.dart';
@@ -342,7 +348,6 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         pickBestYoutubeCaptionTrack,
         // BUG-1289：字幕轨选择器的显示标签合成（可读语言名 + ASR/翻译标注）。
         youtubeCaptionTrackLabel,
-        YoutubeVideoVariant,
         YoutubeVariantSet,
         isYoutubeUrl,
         youtubeVideoIdOrNull,
@@ -365,7 +370,11 @@ import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
+import 'package:fushi_engine/media/video/video_path_migration.dart'
+    show MovedMediaFiles;
 import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/media/video/video_chrome_hit_test.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
@@ -374,6 +383,7 @@ import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_bar.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_plan.dart';
+import 'package:fushi/src/media/video/video_apple_seek_glyph.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_control_item_presentation.dart';
@@ -400,6 +410,8 @@ import 'package:fushi/src/media/video/video_danmaku_overlay.dart';
 import 'package:fushi/src/media/video/video_backing_render_size.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -413,6 +425,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
         GraphicSubtitleTrackExtractOutcome;
 import 'package:fushi/src/media/video/video_background_media_session.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_screenshot_compose.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_screenshot_filename.dart';
@@ -432,7 +445,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         GamepadButtonReleaseIntent,
         GamepadLongPressIntent,
         focusedEditableText,
-        tryDictionaryPopupGamepadButton;
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show
         GamepadButton,
@@ -440,13 +453,17 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
         activeModifierKeys,
         domMouseButtonFromPointerButtons;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
-    show dispatchClaimedMouseAction, resolveMouseBindingAction;
+    show
+        dispatchClaimedMouseAction,
+        mouseBindingRepeatsWhileHeld,
+        resolveMouseBindingAction;
 import 'package:fushi/src/shortcuts/reader_caret_router.dart'
     show CaretAction, ReaderCaretRouter;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost, WindowFullscreenHostPageRoute;
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show ShortcutActionLabel;
 import 'package:fushi/src/media/video/video_foreground_layers.dart'
@@ -465,7 +482,6 @@ import 'package:fushi/src/media/video/video_chapter_markers.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
 import 'package:fushi/src/media/video/theme_song/video_theme_song_tracker.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show adoptPickedVideoCopy, isLocalVideoFilePath;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
@@ -482,7 +498,6 @@ import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/subtitle/remote_online_subtitle_search.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
@@ -527,8 +542,6 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
-import 'package:fushi/src/media/video/video_speed_pref.dart';
-import 'package:fushi/src/media/video/video_volume_pref.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
@@ -540,7 +553,6 @@ import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi/src/profile/work_profile_anki_settings_store.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -564,6 +576,7 @@ import 'package:fushi/src/stats/study_cover_tracker.dart'
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/sync/interconnect_adaptive_quality.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart'
@@ -587,8 +600,9 @@ import 'package:fushi_engine/mining/sentence_audio_source.dart';
 import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show einkSafeDuration, isEinkTheme;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinStyle, fushiStyleBySkin;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -624,7 +638,7 @@ import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
@@ -637,9 +651,11 @@ part 'video_fushi/episode.part.dart';
 part 'video_fushi/flicker_notice.part.dart';
 part 'video_fushi/remote_disc_buffering.part.dart';
 part 'video_fushi/subtitle.part.dart';
+part 'video_fushi/subtitle_route.part.dart';
 part 'video_fushi/controls_popover.part.dart';
 part 'video_fushi/volume_osd.part.dart';
 part 'video_fushi/apple_chrome.part.dart';
+part 'video_fushi/chrome_skin.part.dart';
 part 'video_fushi/chapter.part.dart';
 part 'video_fushi/audio_track.part.dart';
 part 'video_fushi/quality.part.dart';
@@ -659,6 +675,7 @@ part 'video_fushi/remote_control.part.dart';
 part 'video_fushi/advanced_mining.part.dart';
 part 'video_fushi/sentence_audio_source.part.dart';
 part 'video_fushi/web_source.part.dart';
+part 'video_fushi/playback_driver.part.dart';
 part 'video_fushi/jump_history.part.dart';
 part 'video_fushi/theme_song.part.dart';
 part 'video_fushi/subtitle_text_edit.part.dart';
@@ -670,7 +687,10 @@ part 'video_fushi/live_chat.part.dart';
 
 /// 一次「当前主字幕是不是对齐产物」检查：起跑时的代次 + 结果（见
 /// `_startPrimarySubtitleAlignmentCheck`）。
-typedef _SubtitleAlignmentCheck = ({int generation, Future<bool> aligned});
+typedef _SubtitleAlignmentCheck = ({
+  VideoEpisodeTask task,
+  Future<bool> aligned,
+});
 
 /// 视频页：media_kit 播放器 + 可点击字幕 overlay（点词查词 + 制卡）。
 ///
@@ -982,9 +1002,15 @@ class _PlaylistEpisodeRef {
     this.sectionKey,
     this.positionMs = 0,
     this.episodeNumber,
+    this.siteUrl,
   });
   final String? bookUid;
   final String title;
+
+  /// 站点自己的剧集（Netflix metadata）里这一集的 watch 地址：网页档原地换集时同一个
+  /// WebView 导航过去（[_WebVideoPlaybackController._siteUrlOf]；每集一本书的列表直接用
+  /// [path]）。其余列表为 null。
+  final String? siteUrl;
 
   /// 生效分栏键：本地集是文件名派生叠上手动分栏 / 手动季集指定（见
   /// `loadCollectionSections`）；互联远端合集成员是 host 下发的生效分栏
@@ -1265,25 +1291,6 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     ),
   );
 
-  /// 查词浮层关闭后是否应恢复播放：仅当浮层栈**已全部关闭**（[stackEmpty]）且本次确实
-  /// 是因查词而由我们暂停了正在播放的视频（[pausedForLookup]）。两条件缺一不可——关掉
-  /// 递归查词的子层但父层仍在（栈非空）不恢复；查词前本就暂停的视频（未置位）也不恢复。
-  /// [caretHoldsPause]（videoEnterCaret）：字级选词光标仍激活时**不**恢复——用户关掉
-  /// 浮层后往往还要移动光标继续查下一个词，恢复播放会让 cue 换掉、光标失锚；暂停由
-  /// 光标会话接管，退出光标时按同一 [pausedForLookup] 标记恢复（单一恢复真相源）。
-  /// 纯函数：与 [_VideoFushiPageState._popNestedPopupAt] 共用，供单测直接验证（BUG-072）。
-  @visibleForTesting
-  ///
-  /// [companionHoldsPause]：双屏副屏的查词页上为本页打开的查词还开着——暂停归它，
-  /// 关它时再恢复（副屏与页内浮层共用同一个 [pausedForLookup] 标记）。
-  static bool shouldResumeAfterLookupDismiss({
-    required bool stackEmpty,
-    required bool pausedForLookup,
-    bool caretHoldsPause = false,
-    bool companionHoldsPause = false,
-  }) =>
-      stackEmpty && pausedForLookup && !caretHoldsPause && !companionHoldsPause;
-
   /// BUG-2544：真进后台（`paused`）时是否由本页把播放暂停下来。
   ///
   /// [isPlaying] 是**暂停前那一刻**的播放态——它同时也是「回来要不要续播」的全部依据：
@@ -1313,20 +1320,6 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required bool backgroundPlayEnabled,
     required bool isMobile,
   }) => backgroundPlayEnabled && isMobile;
-
-  /// BUG-2544：回前台（`resumed`）时是否把播放续上。
-  ///
-  /// [pausedForBackground]：本次确实是**我们**因进后台而暂停了正在播的视频
-  /// （[shouldPauseForBackground] 成立时置位）。
-  /// [pausedForLookup]：查词/选词光标那条暂停仍持有——此时不恢复。两条暂停源各自
-  /// 记账、各自恢复（[shouldResumeAfterLookupDismiss] 是那条的恢复判据），谁也不替
-  /// 谁放行：查词浮层还开着就把视频播起来，cue 会换掉、查词锚点当场失锚。
-  /// 纯函数，供单测直接验证。
-  @visibleForTesting
-  static bool shouldResumeAfterBackground({
-    required bool pausedForBackground,
-    required bool pausedForLookup,
-  }) => pausedForBackground && !pausedForLookup;
 
   /// 点查词浮层外的 dismiss barrier 命中了字幕字符时，是否应「换词」（对该字符重新查词、
   /// 替换可见浮层）而非「逐层关顶层」（TODO-758 / BUG-410，纯函数供单测）。
@@ -1378,8 +1371,8 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// - [pointerOverPopup]：指针在浮层上 = 用户正在读词条 / 递归查词，绝不关。
   /// - [overSubtitle]：指针仍在字幕字符（或字幕列表行）上 = 还在查词区里挪，那是换词不是
   ///   离开。
-  /// - [caretHoldsPause]：字级选词光标会话激活时暂停由它接管（与
-  ///   [shouldResumeAfterLookupDismiss] 同一条让位），鼠标放哪儿都不该替它决定续播。
+  /// - [caretHoldsPause]：字级选词光标会话激活时暂停由它持有
+  ///   （[PlaybackHoldReason.caret]），鼠标放哪儿都不该替它决定续播。
   /// - [pointerOverFloatingBall]：指针停在应用内悬浮球上（[appFloatingBallPointerInside]）
   ///   = 要操作应用（反馈 / 截图……），不是离开去看视频（反馈 5yWS2o6U6q）。
   /// - [hiddenByDialog]：制卡 / 选句上下文 / 打开卡片这类对话框期间，浮层被**停靠到
@@ -1455,11 +1448,20 @@ class _VideoOsdMessage {
     this.progress,
     this.prominent = false,
     this.severity = ToastSeverity.neutral,
+    this.backgroundColor,
+    this.textColor,
   });
 
   final String message;
   final IconData? icon;
   final double? progress;
+
+  /// 调用点自带的配色（全局短提示交给本页时带来的，如标签 chip 透传自身颜色）：
+  /// 照它画、不配语义图标，与底部 toast 同一约定。
+  final Color? backgroundColor;
+  final Color? textColor;
+
+  bool get hasCustomColors => backgroundColor != null || textColor != null;
 
   /// 语义配色。左上角 OSD 此前**没有任何颜色参数**（70 处调用全恒灰），成功与失败
   /// 长得一模一样——包括视频页制卡：`describeMineOutcome` 早就算出了状态，却只被
@@ -1508,6 +1510,11 @@ abstract class VideoFushiTestHooks {
     required int positionMs,
     required int durationMs,
   });
+
+  /// 断流后的线路故障转移还在问（[debugHandlePlaybackEnded] 起的那一问没回来）。回来后
+  /// 「这一程是否已被取代 / 换线路成没成」的判定与清这个标记在同一个同步段里，所以它
+  /// 落下就说明这一问已经处理完——测试据此等，而不是转固定轮数猜。
+  bool get debugStreamRouteFailoverInFlight;
   bool get debugVideoFocusAttached;
   bool get debugVideoSurfaceHoldsFocus;
   VideoDiscNavigationState? get debugDiscNavigationState;
@@ -1594,6 +1601,7 @@ abstract class VideoFushiTestHooks {
   void debugOpenDanmakuMatch();
 
   /// 开始真实播放（驱动 libmpv），让位置自然前进。
+  @startsPlayback
   Future<void> debugPlay();
 
   /// 暂停 / 绝对 seek（BUG-2108 首次覆盖计时 E2E：拖回重听不计时）。
@@ -1698,8 +1706,18 @@ class _VideoControlPopoverPlacement {
   final Offset gapDirection;
 }
 
+/// 视频控制条显隐淡入淡出（[_VideoFushiPageState._videoControlsTransitionDuration]）
+/// 的桌面档：与 media_kit `controlsTransitionDuration` 的桌面默认 150ms 对齐。
+const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);
+
+/// 同上的移动档：media_kit 移动端默认 300ms。
+const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);
+
 class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        MineNoticeHostState<VideoFushiPage>
     implements VideoFushiTestHooks, DictionaryCaretHost {
   // 控制条尺寸基线（界面缩放 ×1.0 时的值）。视频页整页被
   // [FushiAppUiScaleNeutralizer] 中和回 scale=1.0（保证 WebView 查词坐标一致），
@@ -1711,41 +1729,30 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   static const double _videoPlayPauseIconSizeBase = 36;
   static const double _videoControlTitleFontSizeBase = 16;
 
-  /// 按钮条触摸高度，随界面大小缩放（TODO-067）。
+  /// 按钮条触摸高度，随界面大小缩放（TODO-067）。基线按设计系统取
+  /// （[_VideoChromeSkin.buttonBarHeightBase]）。
   double get _videoButtonBarHeight =>
-      (_appleChrome
-          ? _videoButtonBarHeightBase
-          : _videoM3eButtonBarHeightBase) *
-      _videoUiScale;
+      _chromeSkin.buttonBarHeightBase * _videoUiScale;
 
   /// M3E 底栏 / 顶栏胶囊高（2026-10-06 遮挡最小化重做）：40 按钮 + 上下各 4 = 48。
   static const double _videoM3eButtonBarHeightBase = 48;
 
   /// 顶/底栏控制图标尺寸，随界面大小缩放（TODO-067）。与查词弹窗 ×appUiScale 同口径。
-  /// Apple 设计系统下取 SF Symbols 在 AVKit 控件条里的字形尺寸（24，玻璃胶囊里
-  /// 32 的 Material 字形显得笨重）；按钮命中区仍是 IconButton 的 字形 + 16。
+  /// 基线按设计系统取（[_VideoChromeSkin.controlIconSizeBase]）。
   double get _videoControlIconSize =>
-      _videoControlIconSizeBase *
-      _videoUiScale *
-      (_appleChrome
-          ? _videoAppleControlIconSizeBase / _videoControlIconSizeBase
-          : 1.0);
+      _chromeSkin.controlIconSizeBase * _videoUiScale;
 
-  /// 中央播放/暂停键尺寸，随界面大小缩放（TODO-067）。Apple 下主播放键比其余
-  /// 按钮大一档（32 vs 24），与 AVKit 底栏同一层级关系。
+  /// 中央播放/暂停键尺寸，随界面大小缩放（TODO-067）。基线按设计系统取
+  /// （[_VideoChromeSkin.playPauseIconSizeBase]）。
   double get _videoPlayPauseIconSize =>
-      _videoPlayPauseIconSizeBase *
-      _videoUiScale *
-      (_appleChrome
-          ? _videoApplePlayPauseIconSizeBase / _videoPlayPauseIconSizeBase
-          : 1.0);
+      _chromeSkin.playPauseIconSizeBase * _videoUiScale;
 
   static const double _videoAppleControlIconSizeBase = 24;
   static const double _videoApplePlayPauseIconSizeBase = 32;
 
-  /// Apple（iOS / macOS 26）设计系统下的播放器 chrome（[videoAppleChrome]，墨水屏
-  /// 恒 false）。只换几何参数与叶子，控制条结构不随它增删。
-  bool get _appleChrome => videoAppleChrome(context);
+  /// 播放器 chrome 的设计系统契约（[_VideoChromeSkin]：M3E 浮动工具栏 / Apple
+  /// 方案 C）。两套之间的取值与控件差异都在契约里，页面不按设计系统分支。
+  _VideoChromeSkin get _chromeSkin => _VideoChromeSkin.of(context);
 
   /// Apple：底栏玻璃胶囊把按钮行与进度条整体抬离播放区底边的量（胶囊离底
   /// [kVideoAppleChromeEdgeInset]，按钮行下沿再高出胶囊下沿
@@ -1762,9 +1769,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 抬升口径——不另开第二套几何。
   double get _floatingChromeBottomLift {
     if (!_controlsDensity.showBottomButtonBar) return 0;
-    final double target = _appleChrome
-        ? kVideoAppleChromeEdgeInset + kVideoAppleCapsuleBottomPadding
-        : _videoM3eFloatingEdgeInset;
+    final double target = _chromeSkin.floatingBottomInset;
     return _isDesktopVideoControls
         ? target
         : math.max(0, target - _videoBottomChromeBaseline);
@@ -1789,10 +1794,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ? _floatingChromeBottomLift + _videoM3eDesktopTrackRaise
       : 0;
 
-  /// M3E 桌面细轨中线高出按钮行上沿的量（Apple / 墨水屏外的 M3E 才有）。
-  double get _videoM3eDesktopTrackRaise => _m3eChrome && _isDesktopVideoControls
-      ? 10 * _videoUiScale * _controlsDensityScale
-      : 0;
+  /// M3E 桌面细轨中线高出按钮行上沿的量（[_VideoChromeSkin.desktopTrackRaise]；
+  /// Apple 为 0）。
+  double get _videoM3eDesktopTrackRaise => _chromeSkin.desktopTrackRaise(this);
 
   /// 进度条几何推导里移动端的离底基线（[_videoBottomChromeBaseline] + 抬升）。
   double get _videoGeometryBottomBaseline =>
@@ -1808,17 +1812,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// Apple 触屏（方案 C）：进度条一行两端是时间，轨道再让出时间标签的宽
   /// （[_VideoAppleChrome._appleTouchTimeLabelReserve]）。Apple 桌面进度条在底部条
   /// 行内，不读本值。
-  double get _videoSeekBarSideInset => _appleChrome
-      ? _videoAppleButtonBarSideInset +
-            (_isDesktopVideoControls ? 0 : _appleTouchTimeLabelReserve)
-      : _videoM3eFloatingSideInset + _videoM3eSeekLaneOverhang;
+  double get _videoSeekBarSideInset => _chromeSkin.seekBarSideInset(this);
 
   /// M3E 进度条轨道相对底栏胶囊外缘的内缩量（随界面缩放）。
   double get _videoM3eSeekLaneOverhang =>
       8 * _videoUiScale * _controlsDensityScale;
-
-  /// M3E 底栏按钮行左右内缩：胶囊外缘贴 [_videoM3eFloatingSideInset]。
-  double get _videoM3eBottomBarSideInset => _videoM3eFloatingSideInset;
 
   /// M3E 桌面进度条轨道中线离进度条热区容器底缘的距离：容器被下压 overlap 骑在
   /// 按钮行上沿，轨道再抬 10 × 缩放，细轨落在底栏小胶囊上方、手柄不压胶囊。
@@ -1846,39 +1844,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 轨道在容器里的中线。章节刻度、缩略图预览、自动连播卡、M3E 暗角、Apple 玻璃
   /// 胶囊全部从这里取，与真实画出来的轨道同一个几何来源。
   ///
-  /// - M3E（非 Apple）：轨道由宿主 [VideoM3eSeekTrack] 画，中线走它自己用的
-  ///   [videoM3eSeekTrackCenterFromBottom]（移动端底对齐 = 底缘之上 10×缩放，桌面抬到
-  ///   底栏小胶囊上方）。
-  /// - Apple：fork 原生轨道——移动端贴容器底缘（中线 = 轨道半高），桌面在容器竖直正中。
-  double get _videoSeekBarTrackCenter {
-    final double d = _controlsDensityScale;
-    final bool desktop = _isDesktopVideoControls;
-    // Apple 桌面（方案 C）：进度条在底部单行条里，轨道中线 = 按钮行竖直正中。
-    if (_appleInlineSeekLane) {
-      return _floatingChromeBottomLift + _videoButtonBarHeight * d / 2;
-    }
-    final double inContainer;
-    if (_appleChrome) {
-      inContainer = desktop
-          ? _videoDesktopSeekBarContainerHeight * d / 2
-          : _videoSeekBarTrackHeight * d / 2;
-    } else {
-      inContainer = videoM3eSeekTrackCenterFromBottom(
-        containerHeight: _activeSeekBarContainerHeight * d,
-        scale: _videoUiScale * d,
-        alignment: Alignment.bottomCenter,
-        trackBottomInset: desktop ? _videoM3eDesktopTrackBottomInset : null,
-      );
-    }
-    return _videoSeekBarContainerBottom + inContainer;
-  }
+  /// 两套设计系统的轨道画法不同，中线由契约给（[_VideoChromeSkin.seekTrackCenter]）。
+  double get _videoSeekBarTrackCenter => _chromeSkin.seekTrackCenter(this);
 
   /// M3E 控件显示时的底部暗角高度（[VideoM3eBottomScrim]，只为压住高亮画面让白字
   /// 不发虚）：到进度条轨道上方 16 × 缩放为止，不超过进度条热区上缘——字幕避让
   /// （[_subtitleControlsBottomReserve]）按热区上缘 + 呼吸间距算，暗角因此恒在避让
-  /// 线以下、绝不压字幕。Apple / mini 档返回 0（不画）。
-  double _m3eBottomScrimHeight() {
-    if (_appleChrome || !_controlsDensity.showBottomButtonBar) return 0;
+  /// 线以下、绝不压字幕。Apple 不画（[_VideoChromeSkin.bottomScrimHeight]）。
+  double _m3eBottomScrimHeight() => _chromeSkin.bottomScrimHeight(this);
+
+  /// M3E 暗角高度本体（[_m3eBottomScrimHeight]）；mini 档返回 0（不画）。
+  double _bottomScrimHeightOverTrack() {
+    if (!_controlsDensity.showBottomButtonBar) return 0;
     final double d = _controlsDensityScale;
     final double s = _videoUiScale * d;
     final double barHeight = _videoButtonBarHeight * d;
@@ -1892,7 +1869,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// Apple：底栏按钮行左右内缩（胶囊外边距 + 8）。
-  double get _videoAppleButtonBarSideInset => kVideoAppleChromeEdgeInset + 8;
+  static const double _videoAppleButtonBarSideInset =
+      kVideoAppleChromeEdgeInset + 8;
 
   /// 移动控制条底部留白基线（BUG-184）：进度条 / 底部按钮条不贴屏幕物理底边。
   ///
@@ -1982,14 +1960,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 进度条拖动滑块尺寸，随界面大小缩放（TODO-157）。Apple 下没有滑块（iOS 26
   /// 的 scrubber 靠按住时加粗轨道反馈，见 [_videoAppleSeekBarActiveHeightBase]）。
   double get _videoSeekBarThumbSize =>
-      _appleChrome ? 0 : _videoSeekBarThumbSizeBase * _videoUiScale;
+      _chromeSkin.seekBarThumbSizeBase * _videoUiScale;
 
   /// 进度条轨道高度，随界面大小缩放（TODO-157）。Apple 下是 iOS 26 的 4pt 细轨。
   double get _videoSeekBarTrackHeight =>
-      (_appleChrome
-          ? _videoAppleSeekBarTrackHeightBase
-          : _videoSeekBarTrackHeightBase) *
-      _videoUiScale;
+      _chromeSkin.seekBarTrackHeightBase * _videoUiScale;
 
   static const double _videoAppleSeekBarTrackHeightBase = 4;
 
@@ -2061,6 +2036,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   double? _enterBrightness;
 
   int get _asbSeekMs => _asbConfig.seekSeconds * 1000;
+  int get _asbLongSeekMs => _asbConfig.longSeekSeconds * 1000;
   double get _speedStep => _asbConfig.speedStep;
 
   ColorScheme _videoChromeColorScheme(BuildContext context) =>
@@ -2081,26 +2057,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// Apple 设计系统下恒白（AVKit：按钮字形、已播放进度、时间都是白色 label，强调色
   /// 不上播放器 chrome——玻璃 + 白字才是 iOS 26 的播放控件）。
-  Color _videoChromeAccent(ColorScheme cs) =>
-      _appleChrome ? videoChromeNeutralForeground : videoChromeAccentColor(cs);
+  Color _videoChromeAccent(ColorScheme cs) => _chromeSkin.chromeAccent(cs);
 
-  /// chrome 按钮字形 / 标注的前景（底栏 ±10s、逐帧、media_kit 自带按钮——都在悬浮
+  /// chrome 按钮字形 / 标注的前景（底栏 ±Ns、逐帧、media_kit 自带按钮——都在悬浮
   /// 胶囊里）：与 [VideoM3eIconButton] 同一前景。M3E 走胶囊前景
   /// （[videoM3eChromeForegroundOf]：深色近白、日间近黑、墨水屏白，跟随 app 的
   /// 日间 / 深色模式，2026-10-14）；Apple 恒白（玻璃 + 白字）。强调色只留给播放键、
   /// 进度已播段 / 手柄与开关的「开」态（2026-10-06，shishamo「悬浮色彩有点怪」）。
   /// 直接压在画面上、没有胶囊垫底的裸图标不走这里（见 layout.part 的侧浮单钮）。
-  Color _videoChromeButtonForeground(ColorScheme cs) => _appleChrome
-      ? videoChromeNeutralForeground
-      : videoM3eChromeForegroundOf(context);
+  Color _videoChromeButtonForeground(ColorScheme cs) =>
+      _chromeSkin.buttonForeground(context);
 
   /// 音量 / 倍速浮层的配色：M3E（非墨水屏）取无色相中性方案
   /// （[videoM3eNeutralChromeScheme]，与悬浮胶囊同一表面）；Apple / 墨水屏仍跟主题。
-  ColorScheme _videoPopoverColorScheme(BuildContext context) {
-    final ColorScheme cs = _videoChromeColorScheme(context);
-    if (_appleChrome || isEinkTheme(context)) return cs;
-    return videoM3eNeutralChromeScheme(cs);
-  }
+  ColorScheme _videoPopoverColorScheme(BuildContext context) =>
+      _chromeSkin.popoverColorScheme(context, _videoChromeColorScheme(context));
 
   /// 顶栏标题字号，随界面大小缩放（TODO-067），与图标按钮同口径。
   double get _videoControlTitleFontSize =>
@@ -2110,18 +2081,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// Apple：iOS 26 播放器标题是 15pt semibold 白字（headline 档），比 MD3 的 16
   /// 常规字重更紧凑、更有层级。
-  TextStyle _videoControlTitleStyle() => _appleChrome
-      ? TextStyle(
-          color: _videoChromeNeutralFg,
-          fontSize: 15 * _videoUiScale,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
-        )
-      : TextStyle(
-          // M3E：标题在顶栏胶囊里，前景跟胶囊走（日间近黑、深色近白）。
-          color: videoM3eChromeForegroundOf(context),
-          fontSize: _videoControlTitleFontSize,
-        );
+  TextStyle _videoControlTitleStyle() => _chromeSkin.titleStyle(this);
 
   Color _subtitleShadowColor(ColorScheme cs) => cs.shadow;
   // TODO-1059 方案A：字幕盒默认底色不再跟随主题 `surface`（浅色主题下近白 → 字幕
@@ -2130,7 +2090,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   // 喂进 [VideoSubtitleStyle.resolveBackgroundColor]；显式选过的颜色仍逐字尊重。
   Color _subtitleBackgroundColor(ColorScheme cs) =>
       kDefaultSubtitleBackgroundColor;
-  double get _videoUiScale => appModel.appUiScale;
+  double get _videoUiScale => appModel.themeNotifier.appUiScale;
 
   /// OSD（音量 / 亮度 / 通知卡、横滑跳转提示、制卡队列角标、小窗圆钮）的底色。
   ///
@@ -2138,14 +2098,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// ——此前取 inverseSurface，日间模式下是深色、深色模式下反而是浅色，和旁边的
   /// 胶囊 / 面板正好反着来（2026-10-14 用户：播放器不吃日间 / 深色模式）。
   /// Apple / 墨水屏保持 inverseSurface 自配对。
-  Color _osdSurfaceColor(ColorScheme cs) => _m3eChrome && !isEinkTheme(context)
-      ? videoM3eFloatingColor(cs)
-      : cs.inverseSurface.withValues(alpha: 0.82);
+  Color _osdSurfaceColor(ColorScheme cs) => _chromeSkin.osdSurface(context, cs);
 
   /// OSD 前景，与 [_osdSurfaceColor] 同一判据自配对。
-  Color _osdTextColor(ColorScheme cs) => _m3eChrome && !isEinkTheme(context)
-      ? videoM3eForeground(cs)
-      : cs.onInverseSurface;
+  Color _osdTextColor(ColorScheme cs) => _chromeSkin.osdForeground(context, cs);
 
   @override
   int? get debugPositionMs => _controller?.positionMs;
@@ -2161,24 +2117,23 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   bool get debugIsWebBackend => _controller?.isWebBackend ?? false;
 
   @override
-  bool get debugWebHasVideo => _webPlayerMode;
+  bool get debugWebHasVideo => _driver.debugSitePlayerMode;
 
   @override
-  int get debugWebVideoHeight => _webSession?.lastState?.videoHeight ?? 0;
+  int get debugWebVideoHeight => _driver.debugVideoHeight;
 
   @override
-  Future<String?> debugWebEvalJs(String js) async =>
-      _webSession?.evaluateRaw(js);
+  Future<String?> debugWebEvalJs(String js) => _driver.debugEvalJs(js);
 
   @override
   Future<void> debugSelectRemoteEmbeddedSubtitle(int streamIndex) async {
     final VideoPlayerController? controller = _controller;
-    final RemoteVideoEmbeddedSubtitleTrack? track =
-        _remoteEmbeddedTrackByStreamIndex(streamIndex);
-    if (controller == null || track == null) {
-      throw StateError('no controller / no remote embedded track $streamIndex');
-    }
-    await _applyRemoteEmbeddedSubtitle(controller, track);
+    if (controller == null) throw StateError('no controller');
+    await _driver.subtitleRoute.debugApplyRemoteEmbeddedTrack(
+      controller,
+      streamIndex,
+      secondary: false,
+    );
   }
 
   @override
@@ -2208,13 +2163,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   Future<void> debugLoadRemoteEpisode(int index) =>
-      _loadRemoteEpisode(index, startIntent: EpisodeStartIntent.listSelect);
+      _driver.debugOpenEpisode(index);
 
   @override
   void debugHandlePlaybackEnded({
     required int positionMs,
     required int durationMs,
   }) => _handlePlaybackEnded(positionMs: positionMs, durationMs: durationMs);
+
+  @override
+  bool get debugStreamRouteFailoverInFlight => _streamRouteFailoverInFlight;
 
   @override
   VideoDiscNavigationState? get debugDiscNavigationState =>
@@ -2314,12 +2272,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     int streamIndex,
   ) async {
     final VideoPlayerController? controller = _controller;
-    final RemoteVideoEmbeddedSubtitleTrack? track =
-        _remoteEmbeddedTrackByStreamIndex(streamIndex);
-    if (controller == null || track == null) {
-      throw StateError('no controller / no remote embedded track $streamIndex');
-    }
-    await _applyRemoteEmbeddedSecondarySubtitle(controller, track);
+    if (controller == null) throw StateError('no controller');
+    await _driver.subtitleRoute.debugApplyRemoteEmbeddedTrack(
+      controller,
+      streamIndex,
+      secondary: true,
+    );
   }
 
   @override
@@ -2344,7 +2302,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   List<int> get debugRemoteEmbeddedStreamIndices => <int>[
     for (final RemoteVideoEmbeddedSubtitleTrack t
-        in _remoteEmbeddedSubtitleTracks)
+        in _episode.remoteEmbeddedSubtitleTracks)
       t.streamIndex,
   ];
 
@@ -2554,12 +2512,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 缓存而非每帧重算：overlay ticker 每帧 rebuild，过滤上千条会拖慢。规则或原始集
   /// 变化时经 [_applyDanmakuItems] / [_setVideoDanmakuBlockRules] 重算一次。
   List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
-  int _danmakuLoadSeq = 0;
 
   /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
-  late VideoDanmakuStyle _danmakuStyle = appModel.videoDanmakuStyle;
+  late VideoDanmakuStyle _danmakuStyle = appModel.prefsRepo.videoDanmakuStyle;
   late VideoDanmakuBlockRules _danmakuBlockRules = parseVideoDanmakuBlockRules(
-    appModel.videoDanmakuBlockRulesText,
+    appModel.prefsRepo.videoDanmakuBlockRulesText,
   );
 
   /// 库内 part 文件（extension）改状态的入口：扩展不被视作 State 子类实例成员，
@@ -2588,7 +2545,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ValueNotifier<bool>? _videoTimeShowsRemainingNotifier;
   ValueNotifier<bool> get _videoTimeShowsRemaining =>
       _videoTimeShowsRemainingNotifier ??= ValueNotifier<bool>(
-        _appModel.videoTimeDisplayRemaining,
+        _appModel.prefsRepo.videoTimeDisplayRemaining,
       );
 
   /// 切换底栏时间显示（已播 ⇄ 剩余）并记住。
@@ -2596,7 +2553,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _pokeControlsVisible();
     final bool next = !_videoTimeShowsRemaining.value;
     _videoTimeShowsRemaining.value = next;
-    unawaited(_appModel.setVideoTimeDisplayRemaining(next));
+    unawaited(_appModel.prefsRepo.setVideoTimeDisplayRemaining(next));
   }
 
   /// 字幕跳转列表面板的可见性（TODO-069；asbplayer 式 transcript 面板）。
@@ -2641,9 +2598,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// [_liveChat] 绑定的播放器（位置推送源）；换了播放器就重建会话。
   VideoPlayerController? _liveChatController;
-
-  /// 聊天回放探测代号：换源时作废还没回来的旧探测。
-  int _liveChatProbeSeq = 0;
 
   /// 聊天栏字符命中句柄（查词浮层 barrier 用，同 [_subtitleListHitTester]）。
   final VideoLiveChatHitTester _liveChatHitTester = VideoLiveChatHitTester();
@@ -2718,11 +2672,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_refreshDecodeAfterResumeIfNeeded]。
   bool _enteredRealBackground = false;
 
-  /// BUG-2544：进后台时**我们**把正在播的视频暂停了（[_pauseForBackground]），回前台
-  /// 据它续播（[_resumeAfterBackgroundIfNeeded]）。与 [_enteredRealBackground] 是两件
-  /// 事：那个只问「进没进过后台」（进后台时本就暂停的视频也置位，用于重建解码链），
-  /// 这个只问「是不是我们停的、该不该由我们续上」。
-  bool _pausedForBackground = false;
+  /// 本页全部「临时按住播放」的记账（查词浮层 / 副屏查词 / 选词光标 / 进后台 /
+  /// 编辑字幕对话框）。谁按着、放手后续不续播只在 [PlaybackHoldSet] 里判一次；
+  /// 页面不再各记一个「是不是我停的」布尔量。
+  late final _VideoPlaybackHoldTarget _playbackHoldTarget =
+      _VideoPlaybackHoldTarget(this);
+  late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
+    _playbackHoldTarget,
+  );
 
   /// 拍板台 42UUu_kcwD-media：此刻正「后台继续放声音」（进后台时开关开着、正在播，
   /// 视频轨已挂起）。期间视频挂在系统媒体会话上（锁屏 / 通知 / 耳机键 / Android 前台
@@ -2746,7 +2703,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （用户报「字幕轨每次都要加载、明明没可加载的地方；之前有的字幕还会消失要等」）。
   /// null=尚未为当前视频枚举 / 已失效（换视频）→ 下次打开重新枚举。BUG-1329：导入或
   /// 下载新字幕档**不**作废这个 key（那会换来一整趟无谓的容器重探 + 长时间加载条），
-  /// 新档由 `_registerImportedSubtitleSource` 记进 `_importedSubtitleSources`，渲染时
+  /// 新档由 `_registerImportedSubtitleSource` 记进 `_episode.importedSubtitleSources`，渲染时
   /// 与本枚举结果合并（BUG-1861，不再写进本缓存）。
   String? _subtitleMenuSourcesPath;
 
@@ -2758,8 +2715,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 枚举的既成事实，不能被枚举缓存的有效性 gate 掉（那正是用户报的「字幕应用上了但
   /// 列表里没有」）。远端模式同样维护它——远端主 / 副字幕轨行都只覆盖 host sidecar /
   /// YouTube 轨 / host 内封轨，本机下载或导入的档案此前在远端根本没有对应行（两栏都
-  /// 没有）。换视频源时清空。
-  List<SubtitleSource> _importedSubtitleSources = const <SubtitleSource>[];
+  /// 没有）。是本集状态：在 [VideoEpisodeState.importedSubtitleSources]。
 
   /// 当前视频是否有内封章节（TODO-424）：控制条章节入口按钮的显隐门控。章节列表是
   /// [VideoPlayerController.refreshChapters] open 后**异步**填充的，故缓存这个布尔并由
@@ -2794,6 +2750,27 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_showMineOsd] 写入。
   final MineNoticeController _mineNotices = MineNoticeController();
 
+  /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
+  /// 接管、落左上角 OSD（BUG-931）。前台判据（本页是当前最顶层路由；查词弹窗在本页自己的
+  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里。
+  @override
+  void showHostedMineNotice(MineNotice notice) => _showMineOsd(
+    notice.message,
+    notice.status,
+    term: notice.term,
+    reading: notice.reading,
+    detail: notice.detail,
+    fallbackAction: notice.action,
+  );
+
+  @override
+  void showHostedNotice(HostedNotice notice) => _showOsd(
+    notice.message,
+    severity: notice.severity,
+    backgroundColor: notice.backgroundColor,
+    textColor: notice.textColor,
+  );
+
   /// 「识别一次当前画面」请求序号（反馈 X3ozgOAx8v）：[_ocrCurrentFrame] 每次 +1，
   /// 暂停 OCR 覆盖层看到变化就手动识别当前暂停帧（见
   /// [VideoGraphicSubtitleOcrOverlay.manualRequestSerial]）。
@@ -2810,6 +2787,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 本次会话的显式方向（控件栏转屏按钮按过之后）；null = 跟「记住的作品方向」/ 设置。
   VideoOrientationLock? _orientationOverride;
+
+  /// 「记住每部作品的方向」记下的方向（视频就绪时由 [_VideoPortrait.
+  /// _refreshRememberedOrientation] 从逐条播放设置表读出）。
+  VideoOrientationLock? _rememberedOrientationLock;
 
   /// 当前视频宽高比（尺寸出来前 null）：竖版视频判据与「按视频比例」进入方向用。
   double? _videoAspectRatio;
@@ -2837,137 +2818,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 在途的后台制卡任务。离开页面时先等它们暂存完，再统一写入。
   final List<Future<void>> _backgroundMineJobs = <Future<void>>[];
-
-  // ── 网页站点后端（Netflix / YouTube 页……；方法见 web_source.part.dart）──
-
-  /// 网页档会话：非 null = 本页的片源是站点视频（[VideoPlayerController.isWebBackend]）。
-  /// 站点画面由 WebView2 画——「画质优先」是垫在 Flutter 下面的子窗口，「制卡优先」是 Flutter
-  /// 树里的可捕获纹理（[_webHosting]）；控件 / 字幕 / 查词两档都是本页的同一套。
-  WebVideoSession? _webSession;
-
-  /// 网页档的 media_kit 播放器后端（页面快照 → player.state）。
-  WebVideoPlatformPlayer? _webPlatform;
-
-  /// 本页持有一份底层合成（[acquireUnderlayComposition]），dispose 归还。
-  bool _webUnderlayHeld = false;
-
-  /// 持有底层合成期间让路由层页底（[FushiPageBackdrop]）整个让开的那条路由，dispose 恢复。
-  Route<Object?>? _webTransparentRoute;
-
-  /// 播放器档（[_webPlayerModeFor]）：否则露出站点页面（观看页还没有视频 / 站点弹层打断）
-  /// ——WebView 收输入、整页原样，播放器控件不挂，只留顶部一条细返回条。
-  bool _webPlayerMode = false;
-
-  /// 网页档实际用的播放档位（[_openWebSource] 定）：「画质优先」= 窗口宿主档 + 底层合成
-  /// （WebView2 子窗口垫在 Flutter 下面，硬件 DRM）；「制卡优先」= 可捕获档（离屏纹理画在 Flutter
-  /// 树里，软件 DRM ≤1080p，帧可截 → 超分 / 截图 / OCR）。两档同一套播放器外观与控件。
-  WebVideoHosting _webHosting = WebVideoHosting.windowed;
-
-  /// 这台机器能不能用「画质优先」（引擎支持底层合成）；不能时档位切换只剩「制卡优先」。
-  bool _webQualityFirstAvailable = false;
-
-  /// 实测探针（[_observeWebHosting]）：按本页实际档位下结论（[_openWebSource] 建）。
-  WebVideoHostingProbe? _webHostingProbe;
-
-  /// 「制卡优先」档的超分档位（与 mpv 页同一套 Anime4K 文件，经 fork 的 libplacebo 通道跑在
-  /// 页面帧上，偏好 [kWebVideoShaderTierPrefKey]）。
-  VideoShaderTier _webShaderTier = VideoShaderTier.off;
-
-  /// 「制卡优先」档：用户自己开播时检查过一次可捕获档会话有没有停在静音重放留下的 -100 dB。
-  bool _webDuckResidueChecked = false;
-
-  /// 正在因离开观看页 / 「在浏览器中打开」关掉本页（[_exitWebToBrowser] 只跑一次）。
-  bool _webExitingToBrowser = false;
-
-  /// 站点正在放广告（glue 在跳 / 快进）：播放器档盖黑屏，快照不进播放器状态。
-  bool _webAdShowing = false;
-
-  /// 网页档里播起的那一集落成的书（站点入口打开 / 站内换了集）；null = 仍是打开时那本。
-  String? _webEpisodeBookUid;
-
-  /// [_activeBookUid] 此刻代表的那一集的规范地址（[webVideoEpisodeUrl]）；站点入口还没播
-  /// 起任何一集时为 null。正在落库的那一集记在 [_webBindingEpisodeUrl]。
-  String? _webBoundEpisodeUrl;
-  String? _webBindingEpisodeUrl;
-
-  /// 这一集的书名 / 封面已补全（或补全失败不再重试）的那一集；补全进行中不重入。
-  String? _webEpisodeMetaDoneUrl;
-  bool _webEpisodeMetaBusy = false;
-
-  /// 站点当前视频身份、它名下的字幕轨与当前选择（与内置网页播放器同一份
-  /// [WebVideoTrackSelection]）。
-  final WebVideoTrackSelection _webTrackSel = WebVideoTrackSelection();
-
-  /// 这一集生成的字幕（完整管线产物，登记在这一集的书 `subtitleSource` 上，重进时读回）：
-  /// 作为一条可选轨并进 [_webTrackSel.tracks]（key 见 [webVideoGeneratedTrackKey]），站点换了视频
-  /// key 而仍是这一集时按新 key 重挂。
-  ({String bookUid, String path, List<AudioCue> cues})? _webGeneratedSubtitle;
-
-  /// 已读过生成字幕登记的那一集的书：每集只读一次（换集后重读）。
-  String? _webGeneratedCheckedBookUid;
-
-  /// 站点播放器自己的字幕轨清单（Netflix）与它当前开着的轨；用户 / 默认选轨请求的那条在采到
-  /// 整轨前记在 [WebVideoTrackSelection.pendingKey]（`videoKey|lang`），采到即选中；每集只替用户
-  /// 自动开一次。
-  List<WebVideoSiteTrack> _webSiteTracks = const <WebVideoSiteTrack>[];
-  String _webSiteTrackCurrent = '';
-  String? _webSiteTrackAutoVideoKey;
-
-  /// 待采整轨的确定失败判据（P2-1）：请求那一刻 live 轨已有的 cue 数。站点已切到所请求的轨、
-  /// live 轨在那之后又长出新 cue（= 播放器已在显示这条轨的文字，文件早已下完），整轨却没截到
-  /// → 截获失败，面板显示失败而不是永远「加载中」。bridge 的抓取失败回执同样落到这里。
-  int _webPendingLiveCueCount = 0;
-  final Set<String> _webFailedTrackKeys = <String>{};
-
-  /// 用户亲手选过字幕轨 / 音轨（面板点选）：此后不再按语言偏好替用户改（P1-5）。站点会把用户的
-  /// 选择带到下一集，所以整个页面会话有效。
-  bool _webSubtitleUserChosen = false;
-  bool _webAudioUserChosen = false;
-
-  /// 待恢复的重放前状态（[VideoFushiPage.webReturnState]）；逐拍对齐，见 `_applyWebPendingRestore`。
-  WebMineRestoreTracker? _webPendingRestore;
-  String? _webAudioAutoVideoKey;
-
-  /// 当前选中的是站点的图片字幕：Fushi 叠层画不了，站点自己的字幕层要显示出来。
-  bool _webSiteImageTrackShown = false;
-
-  /// 已经为哪一个打断 / 错误状态（`videoKey#blocker`）提示过：同一次打断只提示一次。
-  String _webBlockerNotified = '';
-
-  /// Netflix metadata（剧集 / 片头片尾标记）：按播放 id 缓存（同一部剧各集共用一份）；在途请求
-  /// 记 id 防重。
-  final Map<String, NetflixTitleMetadata> _webNetflixMeta =
-      <String, NetflixTitleMetadata>{};
-  final Set<String> _webNetflixMetaRequested = <String>{};
-
-  /// 已向站点要过、还没回执的 Netflix metadata id（回执只认这里面的）。
-  final Set<String> _webNetflixMetaInFlight = <String>{};
-
-  /// 要失败过的 Netflix metadata id → 失败时页面上的 videoKey。同一个视频文档里不再要（页面
-  /// 条件没变，再要还是失败）；换了视频文档（重新加载 / 换集）再要一次。旧实现失败一次本页
-  /// 永久放弃，选集 / 封面就一直没有（BUG-3801）。
-  final Map<String, String> _webNetflixMetaFailedAt = <String, String>{};
-
-  /// 剧集面板（[_episodes]）里每一集对应的站点播放地址。
-  List<String> _webEpisodeUrls = const <String>[];
-
-  /// 网页档的全屏 = 窗口全屏（不推全屏路由：WebView2 子窗口不会跟着进新路由）。
-  bool _webWindowFullscreen = false;
-  bool _webWindowFullscreenTransitioning = false;
-
-  /// 网页档制卡只入队（硬件 DRM 画面截不到、没有本地媒体源），由内置档逐句重放落卡。
-  late final WebMineQueueStore _webMineQueue = WebMineQueueStore(
-    appModel.database,
-  );
-
-  /// 网页档的空闲自动制卡：用户暂停后离开电脑，换到内置档静音重放队列，跑完换回本页
-  /// （`web_mine_idle.dart`；仅 Windows）。
-  WebMineIdleScheduler? _webMineIdle;
-
-  /// 站点 WebView 的稳定身份：视频区 Stack 里有无 `<video>` 两种布局之间不重建它。
-  final GlobalKey _webSurfaceKey = GlobalKey(debugLabel: 'video-web-surface');
-
-  bool get _webMode => _webSession != null;
 
   /// 本页所在的 [ProviderContainer]，在 [didChangeDependencies]（element 仍 active）
   /// 时抓住。**不能**在 [dispose] 里或跨 async gap 之后 `ref.read`：那时 element 已经
@@ -3272,7 +3122,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [VideoStudyAccrualArbiter] 报到（与浏览器扩展视频同时播放时只一边入账时长）。
   late final StudyClockRunGate _studyClockGate = StudyClockRunGate.forClock(
     _activeWatchClock,
-    idleTimeout: () => appModel.readingIdleTimeout,
+    idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -3317,7 +3167,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 原盘菜单当前标题是被扫描切成集的播放列表时，各集的库行与区间（见
   /// [_discMenuEpisodeProgress]）；其余标题为 null。
   BlurayMenuTitleBinding? _discMenuEpisodes;
-  int _discBindingGeneration = 0;
   int? _discNativeGeneration;
   bool _discMenuWasActive = false;
 
@@ -3356,7 +3205,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<SubtitleTrack>? _discLastSubtitleTracks;
   int _discSubtitleTracksRevision = 0;
   String get _activeBookUid =>
-      _discBookUid ?? _webEpisodeBookUid ?? widget.bookUid;
+      _discBookUid ?? _driver.episodeBookUid ?? widget.bookUid;
   bool get _discLearningBlocked =>
       _controller?.isBlurayNavigationSession == true &&
       (_controller!.discMenuActive || !_controller!.discTitleReady);
@@ -3427,6 +3276,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     _providerContainer = ProviderScope.containerOf(context, listen: false);
     _playbackRouteMark.attach(ModalRoute.of(context));
     _companionHook.attach(ModalRoute.of(context));
@@ -3467,14 +3317,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _ensureWatchTracker(controller, _title ?? '');
     // BUG-3490：远端回看的起播上报被闸门压住了；「从这里继续观看」才是这次正常观看的
     // 起点，在此补发起播（之后的暂停 / 心跳 / 停止才有会话可挂）。
-    final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
-    final RemoteVideoInfo? remoteInfo = _effectiveRemoteInfo;
-    if (remoteClient != null && remoteInfo != null) {
-      _startRemotePlaybackSession(
-        remoteClient,
-        remoteInfo,
-        controller.positionMs ?? 0,
-      );
+    final RemotePlaybackInstance? playback =
+        _episodeSlot.current.remotePlayback;
+    if (playback != null) {
+      _startRemotePlaybackSession(playback, controller.positionMs ?? 0);
     }
     unawaited(controller.play());
     unawaited(controller.flushPosition());
@@ -3633,10 +3479,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
-  }) => _webMode
-      // 网页档没有可抽帧 / 裁音的本地媒体（dump-cache），高级制卡分区一个都给不出。
-      ? Future<AdvancedMiningSections>.value(AdvancedMiningSections.none)
-      : _buildAdvancedMiningSectionsImpl();
+  }) => _driver.advancedMiningSections();
 
   /// TODO-382「+句」可撤销（视频车道）：弹窗点「清空已加句子」清掉本会话累积的全部草稿
   /// 句，回传清空后的句数（恒 0）。不动字幕列表「选入词卡」的 cue 选择集（两套独立机制）。
@@ -3655,16 +3498,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         current: _lastLookupSentence,
         currentOffset: null,
       );
-
-  /// 「本次查词浮层是我们因查词而主动暂停了正在播放的视频」标记。
-  ///
-  /// 查词暂停 / 关浮层恢复与阅读器 [ReaderFushiPage] 同源：浮层打开时若视频在播放则
-  /// 暂停（让用户读词），浮层栈**全部关闭**后再自动恢复播放。video 页用
-  /// [DictionaryPageMixin]（没有 reader 的 `onAllPopupsDismissed` 钩子），故用本标记 +
-  /// 在 [_popNestedPopupAt] 这唯一的关栈汇聚点恢复，覆盖遮罩点击 / 返回键 / 浮层
-  /// 滑动·Esc 全部关闭路径。仅当查词前视频确在播放才置位，避免把查词前本就暂停的
-  /// 视频自动播起来；递归查词（已暂停，`isPlaying==false`）不会覆写它（BUG-072）。
-  bool _pausedForLookup = false;
 
   /// 本次查词会话是否由**悬停**发起（字幕盒 `onCharHover` / 浮层 barrier 的 hover 换词，
   /// 两条都汇聚到 [_handleSubtitleHoverLookup]）。只有它为真，指针离开字幕与浮层后才
@@ -3778,7 +3611,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 手机遥控「在线搜索字幕」的执行体（候选按 id 记在里面，随本页释放）。
   late final RemoteOnlineSubtitleSearch _remoteOnlineSubtitles =
       RemoteOnlineSubtitleSearch(
-        registry: appModel.subtitleSearchRegistry,
+        registry: appModel.downloadCenter.subtitleSearchRegistry,
         preferredLanguageFor: AppSubtitleWorkbenchHost(
           appModel,
         ).preferredLanguageFor,
@@ -3834,7 +3667,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_episodes] 的每一集都是一本独立的流媒体书（合集里的流媒体书 / 从 YouTube 播放列表
   /// 打开，拍板台 zGXhhMAglH）：换集 = 换到那一本的播放页（与本地合集同一条换页路径，
   /// 见 [_VideoEpisode._switchEpisode]），不是在本页向同一个远端换流。本页只播它自己那本书，
-  /// [_currentEpisode] 只是它在列表里的位置，远端键不随它变（[_remotePositionKeyForIndex]）。
+  /// [_currentEpisode] 只是它在列表里的位置，远端键不随它变（[RemoteVideoPlaybackBackend.episodeIdentity]）。
   bool _streamBookEpisodes = false;
 
   /// 正在播的这一集在**它所属的书 / 流**里的集下标：单视频 / 本地合集 / 远端合集 / host
@@ -3947,11 +3780,51 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   double? _pendingSpeedPersist;
   Timer? _speedPersistDebounce;
 
-  /// 换集加载代际计数：每次 [_loadRemoteEpisode] 自增并捕获本次序号；其慢路径（ffmpeg
-  /// 枚举字幕源 + 解析 cue）跑完后若序号已被后续切集取代，则放弃应用，避免「播放中
-  /// 途快速切集时旧的慢加载落地后覆盖新集字幕/视频」（用户报：切到第4集字幕/音画
-  /// 对不上，疑似中途切换；本机不可复现，加此守卫兜底竞态）。
-  int _episodeLoadSeq = 0;
+  /// 当前一程起播（[VideoEpisodeSession]）：每个起播入口（[_init]、远端换集
+  /// [_openRemoteEpisode]、网页换集、重新关联文件）开一程新的，同一集重载
+  /// （[_reloadRemoteEpisode]）续一程；旧一程的慢路径跑完后问自己还是不是当前一程
+  /// （`isCurrent`），不是就放弃应用。本集的可变状态挂在会话上，新一集即全新状态，
+  /// 不逐字段复位。换集时旧一程按它自己的身份收尾（释放流 → 落断点 → 上报停止），
+  /// 收尾 future 登记进 [_remoteTeardown]、不等它。
+  late final VideoEpisodeSlot _episodeSlot = VideoEpisodeSlot(
+    teardown: _PageRemotePlaybackTeardown(this),
+    onClosing: (Future<void> closing) => persistInBackground(
+      persist: () => _remoteTeardown.track(() => closing),
+      onPersistError: (Object error, StackTrace stack) => ErrorLogService
+          .instance
+          .log('VideoFushiPage.closeEpisode', error, stack),
+    ),
+  );
+
+  /// 当前一程的本集状态。**只给同步路径用**（build / 菜单 / 同步回调）：异步路径在
+  /// 入口捕获那一程，await 之后经 `session.state` 读写（`fushi_episode_session_threading`
+  /// 会红）。
+  VideoEpisodeState get _episode => _episodeSlot.current.state;
+
+  /// 当前一程播的是哪一集（同步路径用，同 [_episode]）。
+  EpisodeIdentity get _episodeIdentity => _episodeSlot.current.identity;
+
+  /// 此刻这一集的断点 / 字幕偏好键（同步路径用）。远端 = 当前一程的身份
+  /// （[RemoteVideoPlaybackBackend.episodeIdentity] 定的那一份）；书架书（本地 / 网页档，每集一页或站内换书）
+  /// = 本书 + 正在播的集下标。
+  EpisodeProgressKey get _currentProgressKey =>
+      _progressKeyOf(_episodeSlot.current);
+
+  /// [session] 这一程的断点 / 字幕偏好键：同 [_currentProgressKey]，但钉在这一程上，
+  /// 异步路径 await 之后写偏好用它，不会写到期间换上来的那一集名下。
+  EpisodeProgressKey _progressKeyOf(VideoEpisodeSession session) =>
+      _backend.progressKeyOf(
+        session.identity,
+        bookKey: EpisodeProgressKey(_activeBookUid, _playingEpisodeIndex),
+      );
+
+  /// 此刻这一集向 host 按集请求时的集序号（同步路径用；远端当前一程的身份）。
+  HostEpisodeIndex get _currentHostEpisodeIndex =>
+      _hostEpisodeIndexOf(_episodeSlot.current);
+
+  /// [session] 这一程向 host 按集请求时的集序号（异步路径用）。
+  HostEpisodeIndex _hostEpisodeIndexOf(VideoEpisodeSession session) =>
+      session.identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
 
   /// 本页对内封文本字幕整轨抽取的取消信号，按视频路径分（BUG-4838）：当前集与预热中的
   /// 下一集各一份。换了视频源时撤掉除新当前集以外的全部，退页时全撤；撤掉只是本页不再
@@ -3964,12 +3837,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 作品图谱 L2：本集识别出的 OP / ED（见 `video_fushi/theme_song.part.dart`）。
   late final VideoThemeSongTracker _themeSongTracker = VideoThemeSongTracker(
-    autoSkip: () => appModel.videoThemeSongAutoSkip,
+    autoSkip: () => appModel.prefsRepo.videoThemeSongAutoSkip,
     onAutoSkip: (int targetMs) => unawaited(_controller?.seekMs(targetMs)),
   );
-
-  /// 换源代际：慢的读缓存 / 识别落地时若已换集就丢弃。
-  int _themeSongLoadSeq = 0;
 
   /// 主题曲段首 / 段尾，画进进度条章节刻度层（与容器章节合并）。
   final ValueNotifier<List<VideoChapter>> _themeSongChapters =
@@ -3981,43 +3851,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   final SubtitleEmbeddedFontLoader _embeddedFontLoader =
       SubtitleEmbeddedFontLoader();
 
-  /// 远端模式（[_isRemote]）下**后端下发**并下载到本地临时文件的那条默认外挂字幕
+  /// 远端模式（[VideoPlaybackBackend.remote]）下**后端下发**并下载到本地临时文件的那条默认外挂字幕
   /// 路径；无后端默认字幕时为 null。远端没有本地视频文件，字幕菜单不能走
   /// [_currentVideoPath] 的同目录枚举（恒 null → 早返回 → 点了没反应，#2），故单独
-  /// 记下这条字幕。
-  ///
-  /// Xt3RCTPKhX：**只放后端默认字幕**。本机落盘的档案（在线下载 / 手动导入）一律在
-  /// [_importedSubtitleSources]（按集持久化、重进重建），重放上次选择时也不再写进
-  /// 这里——否则它会被画成不可删的「服务端字幕」行。三处渲染（主 / 副字幕菜单、
-  /// 手机遥控字幕列表）统一经 [remoteSubtitleFileEntries] 拼行。每集起播先清空。
-  String? _remoteSubtitlePath;
-  List<RemoteVideoEmbeddedSubtitleTrack> _remoteEmbeddedSubtitleTracks =
-      const <RemoteVideoEmbeddedSubtitleTrack>[];
-
-  /// 当前远端集互联 host 上的**全部**外挂字幕（[RemoteVideoStreamUrls.sidecarSubtitles]，
-  /// 反馈 -CaVsioFhG）。此前协议只给默认那一条，host 下了日 / 中 / 英多条，菜单里
-  /// 只出现一行。老 host / 非互联来源为空。每集起播先清空、取流后按本集重填。
-  List<RemoteVideoSidecarSubtitle> _remoteSidecarSubtitles =
-      const <RemoteVideoSidecarSubtitle>[];
-
-  /// 本集已下载到临时目录的 host 外挂字幕（文件名 → 本地路径）：同一集里再选
-  /// 同一条不重复下载；与默认字幕同一缓存口径——按集作用域，换集清空。
-  final Map<String, String> _remoteSidecarSubtitlePaths = <String, String>{};
-
-  /// BUG-2590：当前远端集的流是否原样送出源容器（来自 [RemoteVideoStreamUrls]）。
-  /// 服务器抽不出内嵌文本轨时，决定能否把轨交给 libmpv 自绘（转码 HLS 不带轨）。
-  bool _remoteStreamIsOriginalContainer = false;
-
-  /// 服务器元数据说当前远端流是 DV P5 类（BUG-2691），开片时交给控制器。
-  bool _remoteSourceRequiresDolbyVisionReshape = false;
-
-  /// TODO-1307 字幕后置：用户在「字幕后置异步解析」间隙是否已显式关闭字幕
-  /// （[_clearRemoteSubtitle]）。为真时 [_resolveDeferredYoutubeCaptions] 只回填 cue 供菜单
-  /// 重选、不自动抢占应用（尊重用户选择）。每次 [_loadRemoteEpisode] 起播时重置为 false。
-  bool _remoteSubtitleUserDismissed = false;
+  // 后端默认字幕路径（只放后端默认字幕，Xt3RCTPKhX：本机落盘的档案一律在
+  // [_episode.importedSubtitleSources]）、host 外挂字幕清单与已下载缓存、「用户已关字幕」标记、
+  // YouTube 画质档、远端内嵌轨清单、流是否原样送出源容器 / DV P5 标记、HLS 画质档、
+  // 外挂音轨、分离音轨回退流：都是本集状态，在 [VideoEpisodeState]（[_episode]）。
 
   /// 当前选中的字幕源持久化值（外挂路径 / `embedded:<n>` / `off:`=用户显式关闭哨兵
-  /// （[SubtitleSource.offSentinel]，TODO-818） / null=无偏好或远端清字幕）；用于字幕
+  /// （[SubtitleTrackOff]，TODO-818） / null=无偏好或远端清字幕）；用于字幕
   /// 源菜单高亮当前项。
   ///
   /// 每次改写都顺带重算「当前档是不是对齐产物 → 调轴归零」
@@ -4033,9 +3876,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   String? _currentSubtitleSourceValue;
 
-  /// [_reloadSubtitleTextOverrides] 的并发序号：只认最后一次读取。
-  int _subtitleTextOverrideSeq = 0;
-
   /// 当前选中的副字幕源持久化值（TODO-857 / TODO-1312 视频双字幕）：与
   /// [_currentSubtitleSource] 同款四态编码（外挂路径 / `embedded:<n>` / `off:` /
   /// null）。TODO-1312 起副字幕改走 Flutter overlay 副层 cue 流（[VideoPlayerController.
@@ -4048,20 +3888,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String? _currentAudioTrackId;
 
   /// HLS 画质（TODO-1158）：当前视频若是 HLS master playlist（m3u8 直链，含多档码率
-  /// variant），[_hlsMasterUri] 记 master URL、[_hlsVariants] 是解析出的档位（高到低
-  /// 排序）、[_selectedHlsVariantIndex] 是当前选中档（-1=自动/master ABR）。非 HLS /
+  /// variant），[_episode.hlsMasterUri] 记 master URL、[_episode.hlsVariants] 是解析出的档位（高到低
+  /// 排序）、[_episode.selectedHlsVariantIndex] 是当前选中档（-1=自动/master ABR）。非 HLS /
   /// media playlist 时三者为空态（无画质菜单）。切档走 [_switchHlsVariant]（换 variant
-  /// URL 重载，保持播放位置）。[_hlsDetectSeq] 是异步探测去重位（换片时旧探测结果丢弃）。
-  String? _hlsMasterUri;
-  List<HlsVariant> _hlsVariants = const <HlsVariant>[];
-  int _selectedHlsVariantIndex = -1;
+  /// URL 重载，保持播放位置）。[VideoEpisodeTaskKind.hlsDetect] 是异步探测去重位（换片时旧探测结果丢弃）。
+  /// 三者在 [VideoEpisodeState]（`hlsMasterUri` / `hlsVariants` / `selectedHlsVariantIndex`）。
 
   /// 当前这条流随载入外挂的可选音轨（在线源 `Video.audioTracks`，EXlaIL2eKQ）。与
-  /// [_hlsMasterUri] 同一生命周期：每次常规载入（`detectHls: true`，新视频 / 换集）按
+  /// [_episode.hlsMasterUri] 同一生命周期：每次常规载入（`detectHls: true`，新视频 / 换集）按
   /// 本次参数重记，画质切档等「同一条流换 URL 重载」的 [_applyLoad] 从这里取回并原样
   /// 传下去——控制器每次 load 都会清空上一片的外挂轨，不传就丢（纯视频流切档后无声）。
-  List<RemoteVideoExternalAudioTrack> _streamExternalAudioTracks =
-      const <RemoteVideoExternalAudioTrack>[];
+  /// 在 [VideoEpisodeState.streamExternalAudioTracks]。
 
   /// 互联「自动」画质档的自适应：每秒喂一拍播放器状态，卡了就降档、一直富余就升档。
   /// 判据全在 [AdaptiveQualityController]（纯逻辑、可单测），这里只负责采样与执行。
@@ -4069,46 +3906,47 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       AdaptiveQualityController();
   Timer? _adaptiveQualityTimer;
 
-  /// 上一拍看到的 [VideoPlayerController.seekGeneration]；变了 = 这期间用户 seek 过，
-  /// 随后的缓冲按 seek 代价处理，不算网况（BUG-2731）。
-  int _adaptiveSeenSeekGeneration = 0;
+  /// 已为它记过 seek 代价的那次 seek（[_noteAdaptiveSeek]，按身份去重）。
+  SeekRequest? _adaptiveNotedSeek;
+
+  /// 自适应期间订阅的 seek 收场（两拍之间发出又收场的 seek 也要记）。
+  StreamSubscription<SeekSettlement>? _adaptiveSeekSettledSub;
+
+  /// 停掉自适应采样：计时器与 seek 收场订阅同生同灭（订阅在 `_restartAdaptiveQuality`
+  /// 里建，退订与字段声明放在同一处）。
+  void _stopAdaptiveQuality() {
+    _adaptiveQualityTimer?.cancel();
+    _adaptiveQualityTimer = null;
+    unawaited(_adaptiveSeekSettledSub?.cancel());
+    _adaptiveSeekSettledSub = null;
+    _adaptiveNotedSeek = null;
+  }
 
   /// 自适应正在换档（重取流是异步的，期间不再喂采样，免得一次卡顿被连算两次）。
   bool _adaptiveQualitySwitching = false;
-  int _hlsDetectSeq = 0;
 
   /// YouTube 画质档（用户报「YouTube 没法调画质」）：与 HLS 画质并行的一套状态，**懒解析**
-  /// ——用户点开画质菜单时才经 [UrlStreamVideoClient.youtubeQualityVariants] 填 [_youtubeVariants]
+  /// ——用户点开画质菜单时才经 [UrlStreamVideoClient.youtubeQualityVariants] 填 [_episode.youtubeVariants]
   /// （起播那次 getManifest 已算好就直接用，没有才现取一次）
-  /// （各档 video-only 流，高→低）。[_selectedYoutubeVariantIndex] 当前选中档（-1=自动=解析器
-  /// 默认最佳）；[_youtubeVariantsAudioUrl] 分离音轨（切档保持同一音频）；[_youtubeVariantsLoading]
+  /// （各档 video-only 流，高→低）。[_episode.selectedYoutubeVariantIndex] 当前选中档（-1=自动=解析器
+  /// 默认最佳）；[_episode.youtubeVariantsAudioUrl] 分离音轨（切档保持同一音频）；[_episode.youtubeVariantsLoading]
   /// 解析中（画质侧栏显 spinner）。切档走 [_switchYoutubeVariant]（换 video-only URL + 同音轨重载，
   /// 保持播放位置 + 现有字幕 cue）。非 YouTube 时恒空。
-  List<YoutubeVideoVariant> _youtubeVariants = const <YoutubeVideoVariant>[];
-  int _selectedYoutubeVariantIndex = -1;
-
-  /// 「自动」档对应的 [_youtubeVariants] 下标（= 解析器默认最佳挑选，avc1≤1080p）。用户选
-  /// 「自动」时切到这条 URL；-1=尚未解析。
-  int _youtubeVariantsDefaultIndex = -1;
-  String? _youtubeVariantsAudioUrl;
-  bool _youtubeVariantsLoading = false;
-
-  /// 本集是否已解析过画质档（含「解析成功但无分离流→空档」）。用作「已解析空档」哨兵，
-  /// 避免 muxed-only 视频每次点开画质菜单都重复 getManifest。每集起播复位。
-  bool _youtubeVariantsResolved = false;
-
+  /// 这些都在 [VideoEpisodeState]（[_episode]）：`youtubeVariantsDefaultIndex` 是「自动」
+  /// 档的下标（解析器默认最佳挑选，avc1≤1080p），`youtubeVariantsResolved` 是「已解析
+  /// 空档」哨兵（muxed-only 视频不必每次点开画质菜单都重复 getManifest）。
   /// 本集分离音轨打不开时的回退流（自带音轨的 muxed 流，见
-  /// [separatedAudioFallbackStreamUrl]）；null = 无可回退，只能提示无声。每集起播重算。
-  String? _separatedAudioFallbackUrl;
+  /// [separatedAudioFallbackStreamUrl]）；null = 无可回退，只能提示无声。每集起播重算，
+  /// 在 [VideoEpisodeState.separatedAudioFallbackUrl]。
 
   /// 会挂分离音轨的载入（远端起播 / YouTube 切档 / 音轨回退）的在途记账、被拒回退与
   /// 「本集分离音轨已被拒」。在途期间音轨失败只由控制器记账
   /// （[VideoPlayerController.externalAudioTrackFailed]），等这程载入收尾后再处理——避免在
   /// `_applyLoad` 半途再起一程 `_applyLoad`（首开时 `_controller` 尚未落定，会新建出第二个
-  /// 控制器）。在途按令牌归属最新那程、回退按 [_episodeLoadSeq] 作废，见
+  /// 控制器）。在途按令牌归属最新那程、回退按 [_episodeSlot] 作废，见
   /// [SeparatedAudioLoadGuard]。
   late final SeparatedAudioLoadGuard _separatedAudio = SeparatedAudioLoadGuard(
-    currentEpisodeSeq: () => _episodeLoadSeq,
+    currentEpisodeSeq: () => _episodeSlot.current,
     isAlive: () => mounted,
   );
 
@@ -4119,7 +3957,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   int? _clipExportStartAudioStreamIndex;
   // 标记起点时快照的真实音轨条数，作 ffmpeg `-map 0:a:N` 的下标上界（BUG-345）。
   int? _clipExportStartAudioStreamCount;
-  int _clipExportGeneration = 0;
 
   /// 音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留；换集复用同一值。
   ///
@@ -4134,9 +3971,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 对齐产物生效期间暂存的持久化调轴（系列级 / 本集）。
   int _delayBeforeAlignedSubtitleMs = 0;
-
-  /// 「是不是对齐产物」异步检查的代次：只认最后一次，旧的回来直接丢。
-  int _subtitleAlignmentCheckGeneration = 0;
 
   /// 本次载入读字幕解析 cue 时顺手算好的「是不是对齐产物」（video-20）：载入链上的
   /// 对齐检查遇到同一路径就直接用它，不再把刚读过的字幕整份重读一遍算哈希。只在
@@ -4171,6 +4005,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 状态机 [resolveHoldSpeedTransition]，松开沿来自 Android 原生 KeyUpEvent 或桌面
   /// 轮询的 [GamepadButtonReleaseIntent]。
   GamepadButton? _holdSpeedGamepadButton;
+
+  /// 快进键「短按快进、长按临时倍速」（[VideoAsbplayerConfig.holdSeekForwardSpeed]）
+  /// 正按住的那个键（非空 = 按下沿已接管、还没松开）。重复 / 松开只认此键。
+  LogicalKeyboardKey? _seekHoldKey;
+
+  /// 按住达到 [kVideoSeekForwardHoldThreshold] 的计时器；到点仍按着就进入临时倍速。
+  Timer? _seekHoldTimer;
+
+  /// 这次快进键按住是否真的接管了临时倍速。只有它接管的才由它松开恢复——键盘 E /
+  /// 手柄 / 手势已占着临时倍速时，[_engageHoldSpeed] 不接管，松开也不越权恢复。
+  bool _seekHoldEngaged = false;
 
   /// TODO-1154：长按倍速指示徽章的跟随锚点（局部坐标，即 GestureDetector/Stack 同一坐标系
   /// 的 `details.localPosition`）+ 当前速度。非空时在指针上方渲染「Nx」徽章跟手移动
@@ -4214,7 +4059,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           _mangaOcrModelDownloads,
         ]),
         () =>
-            '${appModel.mangaOcrLocalModel}|'
+            '${appModel.prefsRepo.mangaOcrLocalModel}|'
             '${_mangaOcrModelDownloads.isActive(_smartSubtitleMaskOcrModel)}',
       );
 
@@ -4321,7 +4166,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 语义）→ false；远端多集是 host 单 id → 需按 episodeIndex 区分 → true（统一合集 Phase 3）。
   /// 每集一本书的列表（[_streamBookEpisodes]）同本地：书已唯一定位集。
   bool get _favoriteIsPlaylist =>
-      _isRemote && !_streamBookEpisodes && _episodes.length > 1;
+      _driver.episodesShareOneEntry && _episodes.length > 1;
 
   /// 收藏/制卡的集下标锚点：[_favoriteIsPlaylist] 时为当前集，否则 null（单视频语义）。
   int? get _favoriteSectionIndex =>
@@ -4336,16 +4181,59 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   AppModel get appModel => _appModel;
 
-  /// TODO-1157：书架里「粘贴 URL 导入」的流媒体书（[isStreamVideoBook]）在 [_init] 里
-  /// 按 videoPath/streamSpecJson 重建的播放客户端 + info。非流媒体书 / LAN 远端书恒 null。
-  /// 让流媒体书像本地视频一样从书架点开，却复用与「导入即播」完全一致的远端播放路径
-  /// （prefs 断点、无本地文件），行为与旧临时流播放一致（Never break userspace）。
-  RemoteVideoInfo? _resolvedStreamInfo;
+  /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
+  /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
+  /// 同一刻换（[_installDriver]），不会错配。
+  VideoPlaybackBackend get _backend => _driver.backend;
 
-  /// 本页现建的流客户端（粘贴 URL / 来源库网络视频 / 媒体服务器入库条目 / 在线视频源
-  /// 入库集）。**归本页所有**：换上新的（重试）或退页时经 [_releaseOwnedStreamClient]
-  /// 等收尾用完再关；[VideoFushiPage.remoteClient] 归调用方，从不经过这里。
-  RemoteVideoClient? _resolvedStreamClient;
+  /// 本页按来源分的呈现、路由与决策（[_VideoPlaybackDriver]，H7）：首开时按路由参数定下
+  /// （[_launchDriver]）；书架流媒体书 / 媒体服务器入库条目 / 在线源入库集在 [_init] 解析
+  /// 出客户端、网页档接上站点会话时经 [_installDriver] 换一次。
+  late _VideoPlaybackDriver _driver = _launchDriver();
+
+  /// 路由参数直接给出的来源：流式原盘、调用方交进来的远端条目，其余先是本机库书。
+  _VideoPlaybackDriver _launchDriver() {
+    final RemoteDiscMenuSource? disc = widget.remoteDisc;
+    if (disc != null) {
+      return _RemoteDiscPlayerDriver(
+        this,
+        RemoteDiscVideoPlaybackBackend(disc),
+      );
+    }
+    final RemoteVideoInfo? info = widget.remoteInfo;
+    final RemoteVideoClient? client = widget.remoteClient;
+    if (info != null && client != null) {
+      return _RemoteStreamPlayerDriver(
+        this,
+        RemoteVideoPlaybackBackend(
+          launchInfo: info,
+          client: client,
+          ownsClient: widget.ownsRemoteClient,
+          handedOver: true,
+          members: widget.remoteCollectionMembers,
+        ),
+      );
+    }
+    return _LocalPlayerDriver(this);
+  }
+
+  /// 正在打开、还没接上会话的网页档控制器：接上前页面退出也由 dispose 收尾（底层合成、
+  /// 透明路由）。接上即转成 [_driver]。
+  _VideoPlaybackDriver? _pendingDriver;
+
+  /// 换上解析出来的来源（首开 / 重试 / 网页档接上会话）。被取代的后端随即收尾——重试前
+  /// 那一程现建的流客户端（连同它的 SSH / http 连接）此前直接被覆盖，再没人关
+  /// （BUG-5012）；被取代的 driver 一并收尾。
+  void _installDriver(_VideoPlaybackDriver next) {
+    final _VideoPlaybackDriver previous = _driver;
+    _driver = next;
+    if (identical(_pendingDriver, next)) _pendingDriver = null;
+    if (identical(previous, next)) return;
+    if (!identical(previous.backend, next.backend)) {
+      previous.backend.release(_remoteTeardown);
+    }
+    previous.dispose();
+  }
 
   /// 用到远端客户端的退出收尾（断点落库、停止上报）在途登记，见 [RemoteClientTeardown]。
   final RemoteClientTeardown _remoteTeardown = RemoteClientTeardown();
@@ -4353,87 +4241,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 手机跳收藏打开的本页没能起播：错误码 `favorite_source_unavailable` 不变（旧版
   /// 手机只认它），[failure] 作 `errorReason` 细分。
   void _reportRemoteFavoriteUnavailable(FavoriteVideoOriginFailure failure) {
-    appModel.videoRemoteHost.reportError(
+    appModel.syncHost.videoRemoteHost.reportError(
       videoRemoteFavoriteSourceUnavailable,
       reason: failure.wireReason,
     );
   }
 
-  /// 在线视频源（Aniyomi）入库集重开时，同一作品合集里的在线行（连播成员）与起播
-  /// 下标（见 `buildAnimeSourceLaunch`）。其它流媒体书恒 null。
-  List<RemoteVideoInfo>? _resolvedStreamMembers;
-  int? _resolvedStreamStartIndex;
-
-  /// 换上本页新建的流客户端（首开 / 重试）。重试前那一程建的旧客户端随即收尾关闭——
-  /// 此前直接覆盖，旧的那只（连同它的 SSH / http 连接）就再没人关（BUG-5012）。
-  void _adoptOwnedStreamClient(RemoteVideoClient client) {
-    final RemoteVideoClient? previous = _resolvedStreamClient;
-    _resolvedStreamClient = client;
-    if (previous != null && !identical(previous, client)) {
-      _releaseOwnedStreamClient(previous);
-    }
-  }
-
-  /// 等此刻在途的退出收尾都结束后关掉本页自建的 [client]。
-  void _releaseOwnedStreamClient(RemoteVideoClient client) {
-    unawaited(
-      _remoteTeardown
-          .closeAfterInFlight(() => closeOwnedRemoteVideoClient(client))
-          .catchError((Object error, StackTrace stack) {
-            ErrorLogService.instance.log(
-              'VideoFushi.closeStreamClient',
-              error,
-              stack,
-            );
-          }),
-    );
-  }
-
-  /// 客户端互联视频合集播放：有序远端合集成员（来自 widget.remoteCollectionMembers）。
-  /// `length > 1` = 合集连播模式；单视频 / host-playlist 恒空。
-  List<RemoteVideoInfo> _remoteMembers = const <RemoteVideoInfo>[];
-
-  /// 合集连播模式下的「当前成员」（可变）：换成员时更新，使 [_effectiveRemoteInfo] /
-  /// 断点键 / 字幕键 / host 上报天然跟到新成员 id。非合集模式为 null（回落 widget.remoteInfo）。
-  RemoteVideoInfo? _activeRemoteMember;
-
-  /// 是否处于客户端合集连播模式（成员是各自独立 video id）。
-  bool get _isRemoteCollection => _remoteMembers.length > 1;
-
-  /// 远端播放代际：每次远端换集递增，用来抑制同一播放实例的重复 Stopped 请求，
-  /// 同时允许用户再次打开同一集时重新上报。
-  int _remotePlaybackGeneration = 0;
-  final Set<int> _remotePlaybackStopGenerations = <int>{};
-
-  /// 已释放服务端资源的远端播放 generation（[_releaseRemotePlayback]，BUG-4461）。
-  final Set<int> _remotePlaybackReleaseGenerations = <int>{};
-
-  /// 有效远端 info/client：合集连播优先返回当前成员 [_activeRemoteMember]（换成员即跟随）；
-  /// 否则 LAN 远端书用构造器传入的 widget.remote*，书架流媒体书用 [_init] 重建的
-  /// _resolvedStream*。二者互斥、至多一个非空。
-  RemoteVideoInfo? get _effectiveRemoteInfo =>
-      _activeRemoteMember ?? widget.remoteInfo ?? _resolvedStreamInfo;
-  RemoteVideoClient? get _effectiveRemoteClient =>
-      widget.remoteClient ?? _resolvedStreamClient;
-
-  bool get _isRemote => _effectiveRemoteInfo != null;
-
-  /// 远端断点 / 字幕 prefs 键 `(uid, episodeIndex)`。**合集连播模式**：每个成员是独立视频
-  /// id，键 = `(成员 id, 0)`，天然按成员隔离，且与 host 按成员带回的 positionMs 对齐；
-  /// **host-playlist / 单视频模式**：`(_activeBookUid, index)`（旧行为，index==0 时兼容旧单
-  /// 视频 prefs）。[index] 是目标集下标（读某集断点时传目标；写当前集传 [_currentEpisode]）。
-  ///
-  /// **每集一本流媒体书的列表**（[_streamBookEpisodes]）：本页只播它自己那本书（换集是
-  /// 换页），[_currentEpisode] 只是它在选集列表里的位置——键恒为 `(_activeBookUid, 0)`，
-  /// 与这本书单独打开时逐字相同，断点 / 字幕 / 调轴不因列表到没到、排第几而换键。
-  (String uid, int episodeIndex) _remotePositionKeyForIndex(int index) {
-    if (_streamBookEpisodes) return (_activeBookUid, 0);
-    if (_isRemoteCollection) {
-      final int i = index.clamp(0, _remoteMembers.length - 1);
-      return (_remoteMembers[i].id, 0);
-    }
-    return (_activeBookUid, index);
-  }
+  /// 本页非远端的一程（本地 / 网页档）的身份：偏好键是本书 + 集下标，不向 host 按集取流。
+  EpisodeIdentity _localEpisodeIdentity(String bookUid) => EpisodeIdentity(
+    listIndex: _currentEpisode,
+    progressKey: EpisodeProgressKey(bookUid, _playingEpisodeIndex),
+  );
 
   /// [_loadSingle] 读库解析出的本视频字幕目标语言标签（见 [_subtitleLanguageTag]）；
   /// null = 这次打开不经 [_loadSingle]（远端 / 串流）。
@@ -4449,7 +4267,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String get _subtitleLanguageTag =>
       _resolvedSubtitleLanguageTag ??
       resolveSubtitleLanguageTarget(
-        explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+        explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
         videoContentLanguage: _bookRow?.language,
         globalDefaultContentLanguage: appModel.defaultContentLanguage,
       )?.tag ??
@@ -4489,7 +4307,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 桌面控制通道遥控（`fushi_cli play`）：按路由压栈顺序登记，最上层的视频页优先。
     videoPlaybackRemotes.register(_playbackRemote);
     _attachControllerLookup();
-    // 不在 initState 读 appModel.lowMemoryMode（它读 prefsRepo，未初始化会抛；
+    // 不在 initState 读 appModel.prefsRepo.lowMemoryMode（它读 prefsRepo，未初始化会抛；
     // 错误态 smoke 用未初始化 AppModel）。先建空 controller，真实 lowMemory 留到
     // _seedWarmPopup（成功路径、必已初始化）再设——与 base_source_page 同范式。
     _popup = DictionaryPopupController(
@@ -4537,9 +4355,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // ——锁生命周期绑定可见性，关闭路径无需逐个复位。
     WidgetsBinding.instance.addObserver(this);
     // 拍板台 P9AS-fvjJh：播放中在快捷设置里开关「竖屏时显示字幕列表」立即换版式。
-    _portraitSubtitleListPref = appModel.videoPortraitSubtitleList;
+    _portraitSubtitleListPref = appModel.prefsRepo.videoPortraitSubtitleList;
     appModel.prefsRepo.addListener(_onPortraitPrefsChanged);
-    _liveChatShowAuthorPref = appModel.videoLiveChatShowAuthor;
+    _liveChatShowAuthorPref = appModel.prefsRepo.videoLiveChatShowAuthor;
     appModel.prefsRepo.addListener(_onLiveChatPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
@@ -4682,17 +4500,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     // 拍板台 42UUu_kcwD：开着「后台继续播放声音」时不暂停，只挂起视频轨（`vid=no`，
     // 理由见 [VideoPlayerController.suspendVideoForBackground]），回前台在
-    // `resumed` 分支还原。不置 [_pausedForBackground]：没停过，回来也就不必续播。
+    // `resumed` 分支还原。不按住播放：没停过，回来也就不必续播。
     if (VideoFushiPage.shouldKeepAudioInBackground(
-      backgroundPlayEnabled: appModel.videoBackgroundPlay,
+      backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
       isMobile: isMobilePlatform,
     )) {
       unawaited(controller.suspendVideoForBackground());
       _enterBackgroundAudio(controller);
       return;
     }
-    _pausedForBackground = true;
-    unawaited(controller.pause());
+    _playbackHolds.acquire(PlaybackHoldReason.background);
   }
 
   /// 拍板台 42UUu_kcwD-media：进入「后台继续放声音」。
@@ -4720,7 +4537,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             return audio.audioHandler;
           },
           controls: VideoMediaSessionControls.of(audio),
-          fullNotification: () => appModel.showMediaNotification,
+          fullNotification: () => appModel.prefsRepo.showMediaNotification,
+          holds: _playbackHolds,
         );
     unawaited(
       session.engage(
@@ -4772,7 +4590,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 常落在网络盘（BUG-3756），冷目录一次同步 stat 就是数秒的 UI 冻结。缓存未命中先不
   /// 带封面，交给 [_probeBackgroundMediaCover] 异步探测，探完再把卡片重推一次。
   Uri? _backgroundMediaCoverUri() {
-    final String? path = _bookRow?.coverPath;
+    final String? path = rootRegistry.tryResolveNullable(_bookRow?.coverPath);
     if (path == null || path.isEmpty) return null;
     final ({String path, Uri? uri})? cached = _backgroundMediaCover;
     if (cached != null && cached.path == path) return cached.uri;
@@ -4796,19 +4614,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// BUG-2544：回前台（`resumed`）时把上面停下的播放续上。
   ///
-  /// 标记**无条件**先清（与 [_refreshDecodeAfterResumeIfNeeded] 同一纪律）：判据不成立
-  /// 只是这一轮不续播，不能让它攒到下一次 resume——那会变成「某次切窗后视频莫名自己
-  /// 播起来」。查词浮层仍持有暂停时交给那条路径恢复（[shouldResumeAfterBackground]）。
+  /// 后台这一份持有**无条件**放手（与 [_refreshDecodeAfterResumeIfNeeded] 同一纪律）：
+  /// 这一轮不续播也不能让它攒到下一次 resume——那会变成「某次切窗后视频莫名自己
+  /// 播起来」。查词浮层 / 选词光标仍按着时不续播，由它们放手时续
+  /// （[PlaybackHoldSet.release]）。
   void _resumeAfterBackgroundIfNeeded() {
-    final bool pausedForBackground = _pausedForBackground;
-    _pausedForBackground = false;
-    if (!VideoFushiPage.shouldResumeAfterBackground(
-      pausedForBackground: pausedForBackground,
-      pausedForLookup: _pausedForLookup,
-    )) {
-      return;
-    }
-    unawaited(_controller?.resumePlayback());
+    _playbackHolds.release(PlaybackHoldReason.background);
   }
 
   /// 进程退出统一 flush（TODO-086/BUG-191）。把当前播放位置写穿（[flushPosition]
@@ -4850,7 +4661,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 全局样式解码过一次（_subtitleStyle），会话就绪后按生效值重取。
     if (!mounted) return;
     setState(() {
-      _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
+      _subtitleStyle = VideoSubtitleStyle.decode(
+        appModel.prefsRepo.videoSubtitleStyle,
+      );
     });
   }
 
@@ -5069,9 +4882,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// future，页面既不进失败态也没有重试入口，只剩永久转圈（BUG-4980）。统一收口成失败态
   /// + 原因，并撤掉首开时登记、还没交给 [_controller] 的在途控制器（否则它一直活到退页）。
   Future<void> _init() async {
+    // 本页的一程起播从这里开始（首开与失败后的重试都经这里）：上一程还在途的任务
+    // 全部作废，本集状态换新。这一程沿调用链一路传到 [_applyLoad]，中途每个 await 之后
+    // 问它自己还是不是当前（重试 / 重新关联文件晚到的上一次起播不会冒充新一程）。远端
+    // 起播在 [_openRemoteEpisode] 里每集再开一程。上一程（重试前失败的那一程）没有
+    // 要落的断点，只释放它的流。
+    final VideoEpisodeSession session = _episodeSlot.open(
+      _localEpisodeIdentity(_activeBookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
     try {
-      await _initVideo();
-    } catch (error, stack) {
+      await _initVideo(session);
+    } on Exception catch (error, stack) {
       debugPrint('[VideoFushiPage] init failed: $error\n$stack');
       ErrorLogService.instance.log('VideoFushi.init', error, stack);
       final VideoPlayerController? pending = _pendingController;
@@ -5099,24 +4921,28 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  Future<void> _initVideo() async {
+  Future<void> _initVideo(VideoEpisodeSession session) async {
     // TODO-1063: 视频毕业为常驻媒体类型后，配置方案的「媒体类型绑定」也支持
     // 绑定 profile 到 'video'。打开视频即解析并应用绑定的 profile（与阅读器
     // /有声书同构），使看视频时的查词浮层 / 制卡按绑定 profile 生效。与视频
     // 加载并行、失败非致命（unawaited + 内部 try/catch）。
     unawaited(_resolveAndApplyVideoProfile());
-    if (widget.remoteDisc != null) {
-      await _initRemoteDisc();
-      return;
-    }
-    if (_isRemote) {
-      await _initRemote();
-      return;
+    switch (_backend) {
+      case RemoteDiscVideoPlaybackBackend(:final RemoteDiscMenuSource disc):
+        await _initRemoteDisc(session, disc);
+        return;
+      case RemoteVideoPlaybackBackend remote:
+        if (!session.isCurrent) return;
+        await _initRemote(remote);
+        return;
+      case LocalVideoPlaybackBackend() || WebVideoPlaybackBackend():
+        break;
     }
     final WebVideoSite? site = widget.webSite;
     final VideoBookRow? row = site != null
         ? webVideoSiteRow(site)
         : await widget.repo.getByBookUid(_activeBookUid);
+    if (!session.isCurrent) return;
     if (row == null) {
       if (mounted) {
         setState(() {
@@ -5139,13 +4965,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 播放器，会记进站点观看记录）在回看中不进，见下方分流。
       // 在线视频源（Aniyomi）入库集：按行里的规格重建扩展 client（起播时向扩展
       // 取流），合集里同一作品的在线行作连播成员。
-      if (isAnimeSourceVideoPath(row.videoPath)) {
+      if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
+        final RemoteVideoPlaybackBackend remote;
         try {
           // 合规门 + 运行时平台门（iOS 不带在线源宿主、没有 Mihon 宿主的平台）：
           // 取 animeMihonManager 之前先问门——门外取用会在不该有宿主的平台上起宿主
           // （或直接抛 UnsupportedError）。不可用走下面「扩展不可用」的失败提示。
-          if (!isVideoOnlineSourcesAvailable) {
+          if (!OnlineSourceKind.anime.isAvailable) {
             throw const AnimeSourceLaunchUnavailable(
               'online video sources are unavailable on this platform',
             );
@@ -5160,10 +4989,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             row: row,
             database: appModel.database,
             repository: widget.repo,
-            manager: appModel.animeMihonManager,
+            manager: appModel.onlineSourcesHost.animeMihonManager,
             playlistCollectionId: widget.playlistCollectionId,
             subtitleLanguageResolver: () => resolveSubtitleDownloadLanguage(
-              explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+              explicitSubtitlePreference:
+                  appModel.prefsRepo.jimakuDefaultLanguage,
               globalDefaultContentLanguage: appModel.defaultContentLanguage,
             ),
           );
@@ -5171,10 +5001,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             launch.client.dispose();
             return;
           }
-          _adoptOwnedStreamClient(launch.client);
-          _resolvedStreamInfo = launch.info;
-          _resolvedStreamMembers = launch.members;
-          _resolvedStreamStartIndex = launch.startIndex;
+          remote = RemoteVideoPlaybackBackend(
+            launchInfo: launch.info,
+            client: launch.client,
+            ownsClient: true,
+            handedOver: false,
+            members: launch.members,
+            launchStartIndex: launch.startIndex,
+          );
+          _installDriver(_RemoteStreamPlayerDriver(this, remote));
         } catch (e) {
           debugPrint('[VideoFushiPage] anime-source launch failed: $e');
           if (mounted) {
@@ -5187,16 +5022,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           }
           return;
         }
-        await _initRemote();
+        if (!session.isCurrent) return;
+        await _initRemote(remote);
         return;
       }
       // 媒体服务器入库条目：按行里的服务器身份找设置里同一台服务器现建客户端
       // （流地址带令牌、换线路就变，不落库），合集里同一部剧的入库行作连播成员。
-      if (isMediaServerVideoPath(row.videoPath)) {
+      if (isMediaServerVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
         // 当前线路不通时由客户端的请求漏斗自动换线路（MediaServerRouteFailover），
         // 这里不用管。
         final SyncRepository syncRepo = SyncRepository(appModel.database);
+        final RemoteVideoPlaybackBackend remote;
         try {
           final ({
             RemoteVideoClient client,
@@ -5216,10 +5055,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             closeOwnedRemoteVideoClient(launch.client);
             return;
           }
-          _adoptOwnedStreamClient(launch.client);
-          _resolvedStreamInfo = launch.info;
-          _resolvedStreamMembers = launch.members;
-          _resolvedStreamStartIndex = launch.startIndex;
+          remote = RemoteVideoPlaybackBackend(
+            launchInfo: launch.info,
+            client: launch.client,
+            ownsClient: true,
+            handedOver: false,
+            members: launch.members,
+            launchStartIndex: launch.startIndex,
+          );
+          _installDriver(_RemoteStreamPlayerDriver(this, remote));
         } catch (e) {
           debugPrint('[VideoFushiPage] media-server launch failed: $e');
           if (mounted) {
@@ -5232,20 +5076,29 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           }
           return;
         }
-        await _initRemote();
+        if (!session.isCurrent) return;
+        await _initRemote(remote);
         return;
       }
       // 有列表上下文的流媒体书（合集里的流媒体书 / 从 YouTube 播放列表打开）：选集面板
       // 列出整份列表，每集一本书、换集换页（拍板台 zGXhhMAglH）。网页档 / 内置网页播放器 /
       // 内核播放三条路都用这同一份列表，所以在分流之前建。
       await _loadStreamBookEpisodes();
-      if (!mounted) return;
+      if (!mounted || !session.isCurrent) return;
       // 网页视频站（Netflix / YouTube 页 / TVer……）在 Windows 上由站点自己的播放器播：
       // 引擎能做底层合成时**就在本页**播（站点画面垫在原生控件下面，控件 / 字幕 / 查词
       // 与本地视频同一套），否则交给内置网页播放器页。在这里分流而非各 push 点：书架 /
       // 首页 / 合集 / 作品页 / app 外打开 8 处入口全部自动覆盖。见 web_source.part.dart。
-      if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath)) {
-        await _openWebSource(row);
+      if (!_sourceReviewActive &&
+          shouldOpenInWebVideoPlayer(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          )) {
+        if (!session.isCurrent) return;
+        final _WebVideoPlaybackController web = _WebVideoPlaybackController(
+          this,
+        );
+        _pendingDriver = web;
+        await web.open(row);
         return;
       }
       // TODO-1307：把「正在连接视频流…」阶段反馈提前到 buildStreamVideoLaunch（YouTube 快
@@ -5254,13 +5107,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 来源直链解析器（AList 登录态 / SFTP 的 SSH 连接）交给客户端后由客户端关；
       // 交出去之前失败、或客户端没收下它，都在这里关（BUG-5012）。
       StreamUrlResolver? sourceUrlResolver;
+      final RemoteVideoPlaybackBackend remote;
       try {
         // `.strm` 流指针：videoPath 是 `.strm` 自身（本地或来源根内的网络条目），
         // 起播时现读出它指向的流地址，之后整条链路按**目标地址**走——认证头
         // 只用于读 `.strm` 本身（它在来源根内），目标多为第三方主机，下面按目标
         // 地址重新解析、自然拿不到来源凭据。
         VideoBookRow launchRow = row;
-        if (isStrmPath(row.videoPath)) {
+        if (isStrmPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
           final StreamUrlResolver? strmResolver =
               await resolveSourceStreamUrlResolver(
                 db: appModel.database,
@@ -5268,15 +5122,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               );
           try {
             final String strmTarget = await resolveStrmStreamTarget(
-              row.videoPath,
+              rootRegistry.localPathOrEmpty(row.videoPath),
               strmHttpHeaders: await resolveSourceStreamHeaders(
                 db: appModel.database,
                 sourceId: row.sourceId,
-                targetUrl: row.videoPath,
+                targetUrl: rootRegistry.localPathOrEmpty(row.videoPath),
               ),
               urlResolver: strmResolver,
             );
-            launchRow = row.copyWith(videoPath: strmTarget);
+            launchRow = row.copyWith(
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(strmTarget)),
+            );
           } finally {
             strmResolver?.close();
           }
@@ -5290,7 +5146,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             await resolveSourceStreamHeaders(
               db: appModel.database,
               sourceId: row.sourceId,
-              targetUrl: launchRow.videoPath,
+              targetUrl: rootRegistry.localPathOrEmpty(launchRow.videoPath),
             );
         // AList / OpenList 来源：条目地址不能直接播，起播前经 fs/get 换临期签名
         // 直链；非该来源解析为 null，零分支。
@@ -5313,9 +5169,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           launch.client.close();
           return;
         }
-        _resolvedStreamInfo = launch.info;
-        _adoptOwnedStreamClient(launch.client);
-      } catch (e, stack) {
+        remote = RemoteVideoPlaybackBackend(
+          launchInfo: launch.info,
+          client: launch.client,
+          ownsClient: true,
+          handedOver: false,
+        );
+        _installDriver(_RemoteStreamPlayerDriver(this, remote));
+      } on Exception catch (e, stack) {
         sourceUrlResolver?.close();
         debugPrint('[VideoFushiPage] stream book launch build failed: $e');
         // 失败原因必须进错误日志：页面上只有一句归类后的文案，YouTube 兜底链逐 client
@@ -5329,34 +5190,33 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
         return;
       }
-      await _initRemote();
+      if (!session.isCurrent) return;
+      await _initRemote(remote);
       return;
     }
 
     // 记录持久化的字幕源（菜单高亮当前项用）+ 音轨偏好（换集复用）+ 音画延迟
     // （跨重启保留）+ 播放倍速（per-book 偏好，速度记忆）。
-    _currentSubtitleSource = row.subtitleSource;
-    _currentSecondarySubtitleSource = row.secondarySubtitleSource;
-    _currentAudioTrackId = row.audioTrackId;
+    // 播放器的选择状态是本机文本形态；本机解析不了的字幕文件 = 没有可加载的字幕。
+    _currentSubtitleSource = localSubtitleSourceText(row.subtitleSource);
+    // 副字幕源 / 音轨 / 两条调轴是逐条播放设置（`video_playback_settings`，v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    if (!mounted) return;
+    _currentSecondarySubtitleSource = localSubtitleSourceText(
+      playbackRow?.secondarySubtitle,
+    );
+    _currentAudioTrackId = playbackRow?.audioTrackId;
     // 下面按持久化值重设 _delayMs：先作废「对齐产物 → 调轴归零」的旧结论与在途检查，
     // 由 _applyLoad 按本次实际选中的字幕档重算（否则在途检查可能在系列级调轴赋值
     // 之前回来，把系列值当成生效值留下）。
     _primarySubtitleAligned = false;
-    _subtitleAlignmentCheckGeneration++;
-    _delayMs = row.delayMs;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);
+    _delayMs = playbackRow?.delayMs ?? 0;
     // TODO-2837：副字幕独立调轴（null = 跟随主字幕）。
-    _secondaryDelayMs = row.secondaryDelayMs;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _lockWindowAspectRatio = appModel.videoLockWindowAspectRatio;
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
+    await _restorePagePlaybackPreferences();
 
     // 统一合集 Phase 3：本集若作为某 playlist 合集的一集打开（widget.playlistCollectionId
     // 非空），从合集成员建兄弟集列表（剧集面板 / 上下集 / 连播上下文）。每集是独立
@@ -5367,6 +5227,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 不再在首帧前逐集各查两次。
       final CollectionPlaybackSnapshot snapshot = await widget.repo
           .collectionPlaybackSnapshot(collectionId);
+      if (!session.isCurrent) return;
       final MediaCollectionRow? col = snapshot.collection;
       // 同系列音轨/调轴记忆（schema v52）：系列（合集）级偏好优先，回退本集 per-book
       // 值（兼容统一合集迁移前已存的各集值，Never break userspace）。合集内任一集
@@ -5374,13 +5235,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 统一合集迁移前「多集共享一行 → 整片一个音轨/一个调轴」的行为。
       _currentAudioTrackId = effectiveSeriesAudioTrackId(
         col?.audioTrackId,
-        row.audioTrackId,
+        playbackRow?.audioTrackId,
       );
-      _delayMs = effectiveSeriesDelayMs(col?.subtitleDelayMs, row.delayMs);
+      _delayMs = effectiveSeriesDelayMs(
+        col?.subtitleDelayMs,
+        playbackRow?.delayMs ?? 0,
+      );
       // TODO-2837：副轨调轴同款系列级优先（两层都 null = 跟随主字幕）。
       _secondaryDelayMs = effectiveSeriesSecondaryDelayMs(
         col?.secondarySubtitleDelayMs,
-        row.secondaryDelayMs,
+        playbackRow?.secondaryDelayMs,
       );
       // v68 Jellyfin 对齐：剧集面板要 ①集级刮削集名 ②合集横图回退链 ③看完/在看
       // 角标。作品名作集名判据（集名缺失时集级刮削会把作品名回填进 title，那不是
@@ -5409,16 +5273,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // widget.initialCueStartMs 与该行 lastPositionMs 续播）。
     if (widget.openBlurayMenu) {
       final _DiscMenuRuntimeCheck? runtime = await _ensureDiscMenuRuntime(
-        row.videoPath,
+        rootRegistry.localPathOrEmpty(row.videoPath),
       );
-      if (runtime == null || !mounted) return;
+      if (runtime == null || !mounted || !session.isCurrent) return;
       _currentSubtitleSource = null;
       _currentSecondarySubtitleSource = null;
       _currentAudioTrackId = null;
       _delayMs = 0;
       _secondaryDelayMs = null;
       await _applyLoad(
-        videoPath: row.videoPath,
+        session: session,
+        videoPath: rootRegistry.tryResolveNullable(row.videoPath),
         cues: const <AudioCue>[],
         title: row.title,
         initialPositionMs: 0,
@@ -5427,20 +5292,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
       return;
     }
-    await _loadSingle(row);
+    await _loadSingle(row, session);
   }
 
   /// 流式原盘会话：没有本机库行，用一条只作身份的伪行走原盘会话的同一条加载路径
   /// （BD-J 运行时检查、开盘、会话外壳），设备串交给 libmpv。
-  Future<void> _initRemoteDisc() async {
-    final RemoteDiscMenuSource source = widget.remoteDisc!;
+  Future<void> _initRemoteDisc(
+    VideoEpisodeSession session,
+    RemoteDiscMenuSource source,
+  ) async {
     _bookRow = VideoBookRow(
       bookUid: widget.bookUid,
       title: source.title,
-      videoPath: source.representativeMemberPath,
+      videoPath: rootRegistry.toStored(source.representativeMemberPath),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
     );
     String? verifiedJavaHome;
     if (!source.isDvd) {
@@ -5449,7 +5315,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         info = await source.readMenuInfo();
       } catch (error, stack) {
         ErrorLogService.instance.log('VideoDiscMenu.remoteIndex', error, stack);
-        if (mounted) {
+        if (mounted && session.isCurrent) {
           setState(() {
             _failed = true;
             _failReason = t.video_disc_navigation_failed;
@@ -5463,33 +5329,31 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (runtime == null) return;
       verifiedJavaHome = runtime.javaHome;
     }
-    if (!mounted) return;
+    if (!mounted || !session.isCurrent) return;
     _currentSubtitleSource = null;
     _currentSecondarySubtitleSource = null;
     _currentAudioTrackId = null;
     _delayMs = 0;
     _secondaryDelayMs = null;
+    await _restorePagePlaybackPreferences();
+    if (!mounted || !session.isCurrent) return;
     await _applyLoad(
+      session: session,
       videoPath: null,
       mediaUri: source.nativeDevice,
       cues: const <AudioCue>[],
       title: source.title,
       initialPositionMs: 0,
       startIntent: EpisodeStartIntent.initialOpen,
-      remoteDisc: source,
       verifiedBlurayJavaHome: verifiedJavaHome,
     );
   }
 
-  Future<void> _initRemote() async {
-    // 客户端合集连播：有序成员列表（>1 才成合集）。起播成员 = 首页点的那个（widget.remoteInfo，
-    // 其下标 = initialEpisodeIndex）。
-    _remoteMembers =
-        widget.remoteCollectionMembers ??
-        _resolvedStreamMembers ??
-        const <RemoteVideoInfo>[];
-    _activeRemoteMember = null;
-    final RemoteVideoInfo info = _effectiveRemoteInfo!;
+  Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {
+    // 客户端合集连播：有序成员列表（>1 才成合集）在后端上。起播成员 = 首页点的那个
+    // （widget.remoteInfo，其下标 = initialEpisodeIndex）。
+    remote.resetActiveMember();
+    final RemoteVideoInfo info = remote.info;
     // BUG-3332：远端 / 在线视频的作品名（合集名）进同一个槽位，制卡的作品名标签与
     // 「系列名 - 剧集名」documentTitle 才有作品名；此前远端恒 null，扩展在线看的卡只剩
     // 「Episode 2」这种几乎无用的标签。流媒体书合集没有远端作品名，用合集名。
@@ -5499,7 +5363,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 远端音轨恢复（BUG-1636 → 播放偏好同步泛化批）：本地带戳选择与 host 下发值
     // 逐字段 LWW；都无 = null 跟随 libmpv 默认轨。_applyLoad 里 _restoreAudioTrack
     // 会按它选轨。
-    _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(
+    _currentAudioTrackId = await _resolveRemoteInitialAudioTrackId(
       info,
       _activeBookUid,
     );
@@ -5507,42 +5371,31 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 通道已就绪——_applyLoad 里 controller.setDelayMs(_delayMs) 会应用它。
     // 互联远端调轴不持久化 bug：host 值与本地 prefs 经 LWW 取严格较新者——本机调过
     // 的轴退出重进不再被 host 的 0 覆盖。
-    _delayMs = _resolveRemoteInitialDelayMs(info, _activeBookUid);
+    _delayMs = await _resolveRemoteInitialDelayMs(info, _activeBookUid);
     // TODO-2837 远端副字幕支持：先置中性值，真实来源/调轴在 [_loadRemoteEpisode]
     // 按 (uid, ep) 从本地 prefs 恢复（副字幕轨是本机自选的，host 不参与同步）。
     _secondaryDelayMs = null;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    // BUG-2691：画面 fit 与 HDR 输出是全局设置，本地路径（上面 `_init` 本体）读了，
-    // 远端路径此前漏读——Emby / Jellyfin / 互联播放恒按默认 auto / contain，用户设的
-    // 「关闭」「始终」对远端片源全不生效。
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+    await _restorePagePlaybackPreferences();
 
     // 客户端合集连播（Phase 3 合集 = N 个独立 VideoBooks 行）：host 不把兄弟集填进
     // RemoteVideoInfo.episodes（那是旧单行 playlistJson 模型），故由 client 用合集成员列表
     // 建 _episodes，绕开 info.isPlaylist 门控。换集换的是成员 id（见 _loadRemoteEpisode）。
-    if (_isRemoteCollection) {
+    if (remote.isCollection) {
+      final List<RemoteVideoInfo> members = remote.members;
       // 媒体库在线合集（在线视频源剧集）：来源链接的 uid 就是该集的行，起播成员已由
-      // 它定位（_resolvedStreamStartIndex）；链接里的 episodeIndex 恒 0，不能盖掉
+      // 它定位（remote.launchStartIndex）；链接里的 episodeIndex 恒 0，不能盖掉
       // （BUG-3490）。
       final int startIndex =
-          ((_resolvedStreamStartIndex == null
+          ((remote.launchStartIndex == null
                       ? widget.sourceReview?.episodeIndex
                       : null) ??
                   _remoteLastAttemptedEpisode ??
                   widget.initialEpisodeIndex ??
-                  _resolvedStreamStartIndex ??
+                  remote.launchStartIndex ??
                   0)
-              .clamp(0, _remoteMembers.length - 1);
+              .clamp(0, members.length - 1);
       _episodes = <_PlaylistEpisodeRef>[
-        for (final RemoteVideoInfo m in _remoteMembers)
+        for (final RemoteVideoInfo m in members)
           // 远端合集成员自带封面（host 下发 coverUrl + 稳定 id 作缓存键）——
           // 此前这里只取 title，剧集列表因此对远端也恒无图。
           _PlaylistEpisodeRef(
@@ -5560,21 +5413,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             sectionKey: m.collectionGroupKey,
           ),
       ];
-      _activeRemoteMember = _remoteMembers[startIndex];
-      _delayMs = _resolveRemoteInitialDelayMs(
-        _remoteMembers[startIndex],
-        _remoteMembers[startIndex].id,
+      remote.activateMember(startIndex);
+      _delayMs = await _resolveRemoteInitialDelayMs(
+        members[startIndex],
+        members[startIndex].id,
       );
-      _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(
-        _remoteMembers[startIndex],
-        _remoteMembers[startIndex].id,
+      _currentAudioTrackId = await _resolveRemoteInitialAudioTrackId(
+        members[startIndex],
+        members[startIndex].id,
       );
-      await _loadRemoteEpisode(
+      await _openRemoteEpisode(
+        remote,
         startIndex,
         startIntent: widget.sourceReview == null
             ? EpisodeStartIntent.initialOpen
             : EpisodeStartIntent.explicitCue,
-        // 开播位置交给 [_loadRemoteEpisode] 定（互联走三方判定，否则 LWW）；只有卡片
+        // 首开 / 重试：上一程（起播入口那一程，或失败的那一程）没有要落的断点。
+        exit: const VideoEpisodeExit.discard(),
+        // 开播位置交给 [_loadRemoteStream] 定（互联走三方判定，否则 LWW）；只有卡片
         // 回看带显式起点。这里预先算会在三方判定之外多读一次 host（离线时多等一轮超时）。
         initialPositionMsOverride: widget.sourceReview?.startMs,
       );
@@ -5587,7 +5443,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final int startIndex = info.isPlaylist
         ? (widget.sourceReview?.episodeIndex ??
                   widget.initialEpisodeIndex ??
-                  info.currentEpisode)
+                  info.currentEpisode.value)
               .clamp(0, info.episodes.length - 1)
         : 0;
     if (info.isPlaylist) {
@@ -5596,67 +5452,110 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           _PlaylistEpisodeRef(title: ep.title),
       ];
     }
-    await _loadRemoteEpisode(
+    await _openRemoteEpisode(
+      remote,
       startIndex,
       startIntent: widget.sourceReview == null
           ? EpisodeStartIntent.initialOpen
           : EpisodeStartIntent.explicitCue,
-      // 起播集恢复其按集断点：由 [_loadRemoteEpisode] 定（同上，只有卡片回看带显式起点）。
+      exit: const VideoEpisodeExit.discard(),
+      // 起播集恢复其按集断点：由 [_loadRemoteStream] 定（同上，只有卡片回看带显式起点）。
       initialPositionMsOverride: widget.sourceReview?.startMs,
     );
   }
 
-  /// 载入远端第 [index] 集（TODO-885）：向 host 按 episodeIndex 换流式 url + 字幕，
-  /// 复用 [_applyLoad]。单视频 [index]==0。慢路径（下字幕）期间若已切走则放弃应用。
-  Future<void> _loadRemoteEpisode(
+  /// 远端换集 / 起播（TODO-885）：开播选集列表第 [index] 集的新一程。旧一程按 [exit]
+  /// 用它自己的身份收尾（[VideoEpisodeSlot.open]：释放流 → 落断点 → 上报停止），再向
+  /// 来源取流起播（[_loadRemoteStream]）。同一集重载走 [_reloadRemoteEpisode]，不经这里。
+  Future<void> _openRemoteEpisode(
+    RemoteVideoPlaybackBackend remote,
     int index, {
+    required EpisodeStartIntent startIntent,
+    required VideoEpisodeExit exit,
+    int? initialPositionMsOverride,
+  }) async {
+    final EpisodeIdentity identity = remote.episodeIdentity(
+      index,
+      bookUid: _activeBookUid,
+      streamBookEpisodes: _streamBookEpisodes,
+    );
+    final RemoteVideoInfo info = remote.infoFor(identity);
+    // 合集连播模式：换集换的是**兄弟成员 id**（各自独立单视频，host 集序号恒 0），并把
+    // 当前成员指针切到目标成员，使后端的当前条目 / 断点键 / 字幕键 / host 上报跟随。
+    // host-playlist / 单视频模式：同一 info.id 换 host 集序号（旧行为，零变化）。
+    remote.activateMember(identity.listIndex);
+    _remoteLastAttemptedEpisode = index;
+    final VideoEpisodeSession session = _episodeSlot.open(identity, exit: exit);
+    // 逐条播放设置在表里（`video_playback_settings`，读是异步的）：先开这一程再读，读回
+    // 来时这一程已被更晚的换集取代就整份丢弃——快速连切时较早那集的设置晚回来，不会盖到
+    // 当前集上。
+    // 合集连播：调轴 / 音轨按成员 id 与 host 下发值逐字段 LWW；host-playlist / 单视频
+    // 换集复用同一值。
+    final int? delayMs = remote.isCollection
+        ? await _resolveRemoteInitialDelayMs(info, info.id)
+        : null;
+    final String? audioTrackId = remote.isCollection
+        ? await _resolveRemoteInitialAudioTrackId(info, info.id)
+        : null;
+    // TODO-2837 远端副字幕（播放偏好同步泛化批）：来源与独立调轴按 uid 做本地带戳
+    // 值 vs host 下发值的逐字段 LWW。_applyLoad 内 setSecondaryDelayMs 应用调轴、
+    // _restoreSecondarySubtitle 远端分支重放来源。同一集重载不重算（用户这一集里改过
+    // 的副字幕照旧）。
+    final String secUid = identity.progressKey.uid;
+    final String? secondarySource = await _resolveRemoteInitialSecondarySource(
+      info,
+      secUid,
+    );
+    final int? secondaryDelayMs = await _resolveRemoteInitialSecondaryDelayMs(
+      info,
+      secUid,
+    );
+    if (!mounted || !session.isCurrent) return;
+    if (remote.isCollection) {
+      _delayMs = delayMs!;
+      _currentAudioTrackId = audioTrackId;
+    }
+    _currentSecondarySubtitleSource = secondarySource;
+    _secondaryDelayMs = secondaryDelayMs;
+    await _loadRemoteStream(
+      remote,
+      session,
+      startIntent: startIntent,
+      initialPositionMsOverride: initialPositionMsOverride,
+    );
+  }
+
+  /// 在 [seq] 这一程里向来源取流、下字幕、起播（换集与同一集重载共用），复用
+  /// [_applyLoad]。慢路径（下字幕）期间这一程被取代就放弃应用。这一程的本集状态只经
+  /// `seq.state` 读写。
+  Future<void> _loadRemoteStream(
+    RemoteVideoPlaybackBackend remote,
+    VideoEpisodeSession seq, {
     required EpisodeStartIntent startIntent,
     int? initialPositionMsOverride,
   }) async {
-    ++_remotePlaybackGeneration;
-    // 合集连播模式：换集换的是**兄弟成员 id**（各自独立单视频，episodeIndex 恒 0），并把
-    // 当前成员指针切到目标成员，使 _effectiveRemoteInfo / 断点键 / 字幕键 / host 上报跟随。
-    // host-playlist / 单视频模式：同一 info.id 换 episodeIndex（旧行为，零变化）。
-    final RemoteVideoInfo info;
-    final int streamEpisodeIndex;
-    if (_isRemoteCollection) {
-      info = _remoteMembers[index.clamp(0, _remoteMembers.length - 1)];
-      streamEpisodeIndex = 0;
-      _activeRemoteMember = info;
-      _delayMs = _resolveRemoteInitialDelayMs(info, info.id);
-      _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(info, info.id);
-    } else {
-      info = _effectiveRemoteInfo!;
-      streamEpisodeIndex = index;
-    }
-    // TODO-2837 远端副字幕（播放偏好同步泛化批）：来源与独立调轴按 uid 做本地带戳
-    // 值 vs host 下发值的逐字段 LWW。_applyLoad 内 setSecondaryDelayMs 应用调轴、
-    // _restoreSecondarySubtitle 远端分支重放来源。
-    final RemoteVideoInfo secInfo = _isRemoteCollection
-        ? info
-        : _effectiveRemoteInfo!;
-    final (String secUid, _) = _remotePositionKeyForIndex(index);
-    _currentSecondarySubtitleSource = _resolveRemoteInitialSecondarySource(
-      secInfo,
-      secUid,
-    );
-    _secondaryDelayMs = _resolveRemoteInitialSecondaryDelayMs(secInfo, secUid);
-    final RemoteVideoClient client = _effectiveRemoteClient!;
+    final EpisodeIdentity identity = seq.identity;
+    final int index = identity.listIndex;
+    final HostEpisodeIndex streamEpisodeIndex =
+        identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
+    final RemoteVideoInfo info = remote.infoFor(identity);
+    final RemoteVideoClient client = remote.client;
     // 远端画质档（媒体服务器 / 互联）：起播协商前把用户偏好写进 client（client 本身
     // 不读偏好）。两边的偏好键分开，见 [_readQualityPresetIndex]。
     final Object qualityClient = client;
     if (qualityClient is RemoteVideoQualityLimit) {
       qualityClient.qualityPresetIndex = _readQualityPresetIndex(qualityClient);
     }
-    // 新一次起播：暂停上报的基线随会话重置（起播上报本身带 IsPaused=false）。
-    _lastReportedRemotePlaying = null;
+    // 这一程向来源开的那条流：停止上报 / 释放 / 暂停上报的基线都挂在它上面。
+    final RemotePlaybackInstance playback = seq.beginRemotePlayback(
+      info: info,
+      client: client,
+    );
     // BUG-3490：卡片片段回看直接串流，不再要求先下载。协商流地址本身（互联
     // `/streamurl`、Jellyfin / Emby `PlaybackInfo`、Plex part URL）不改服务器进度；
     // 会改进度的起播 / 心跳 / 暂停 / 停止上报全部经 [_remoteReportGate]，回看中一律
     // 不发。身份由 host 的 bookUid 担保（见 card_source_router 的远端分支）。
-    final int seq = ++_episodeLoadSeq;
-    _cancelGraphicSubtitleOcr(); // 换集：旧集的整轨转文字作废，见 [_applyLoad]。
-    _remoteLastAttemptedEpisode = index;
+    _cancelGraphicSubtitleOcr(); // 换集 / 重载：旧流的整轨转文字作废，见 [_applyLoad]。
     // 换集（页上已有在播的 controller）才亮换集 OSD；首开走页级加载态。
     final bool switching = _controller != null;
     if (switching) _remoteSwitchPhase.value = _VideoLoadPhase.connecting;
@@ -5664,9 +5563,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 换集 / 换档的调用方都是 fire-and-forget，漏在 try 外就成了未处理异常、页面卡在
     // 换集 OSD 上（BUG-4997）。失败态只归最新那一程，见 catch。
     try {
-      // TODO-1307：新一集起播重置「用户已关字幕」标记（字幕后置自动应用的门控，见
-      // [_resolveDeferredYoutubeCaptions]）。
-      _remoteSubtitleUserDismissed = false;
+      // 新一程的本集状态是全新的（[VideoEpisodeSlot.open]）：「用户已关字幕」标记
+      // （TODO-1307）、后端默认字幕 / host 外挂字幕、YouTube 画质档都从初值起。
       // BUG-1861：导入 / 下载的字幕档按集作用域——上一集下的档案不该挂在新集的列表里。
       // Xt3RCTPKhX：远端没有本地视频文件可枚举，所以本机档按集持久化
       // （[PreferencesRepository.remoteSubtitleFiles]），换集 / 重进时从那里**重建**本集的
@@ -5674,22 +5572,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 再下一次就落成带 (x) 序号的副本）。后端默认字幕也按集重新下发，先清掉上一集的。
       // 本地换源在 [_applyLoad] 的 `clipExportSourceChanged` 分支清（远端
       // `_currentVideoPath` 恒 null，走不到那里）。
-      _remoteSubtitlePath = null;
-      _remoteSidecarSubtitles = const <RemoteVideoSidecarSubtitle>[];
-      _remoteSidecarSubtitlePaths.clear();
       // 先查完再按集序号落：重建要逐个 `File.exists`，快速连切时较早那集的查询可能晚于
       // 后一集回来——直接 `= await` 会让作废的那一程把它那集的档覆盖到当前集列表上。
-      final List<SubtitleSource> restoredLocalSubtitles =
-          await _restoreRemoteLocalSubtitleFiles(index);
-      if (seq != _episodeLoadSeq || !mounted) return;
-      _importedSubtitleSources = restoredLocalSubtitles;
-      // YouTube 画质档是 per-video 懒解析：新一集起播先复位（下次点开画质菜单再懒解析）。
-      _youtubeVariants = const <YoutubeVideoVariant>[];
-      _selectedYoutubeVariantIndex = -1;
-      _youtubeVariantsDefaultIndex = -1;
-      _youtubeVariantsAudioUrl = null;
-      _youtubeVariantsLoading = false;
-      _youtubeVariantsResolved = false;
+      final List<SubtitleSource> restoredLocalSubtitles = await _subtitleStore
+          .restoreLocalFiles(identity.progressKey);
+      if (!seq.isCurrent || !mounted) return;
+      seq.state.importedSubtitleSources = restoredLocalSubtitles;
       // TODO-1213：先置「正在连接视频流…」（远端流须先向 host / 源建流，有网络往返）。
       _setLoadingPhase(_VideoLoadPhase.connecting);
       // BUG-4436：互联 host 的当前集 / 单视频 / 合集成员（sweep 同步的那个键）每一集载入
@@ -5713,35 +5601,43 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final Future<RemoteVideoStreamUrls> urlsFuture = client
           .remoteVideoStreamUrls(info.id, episodeIndex: streamEpisodeIndex);
       unawaited(urlsFuture.then<void>((_) {}, onError: (Object _) {}));
-      final (String startUid, int startEp) = _remotePositionKeyForIndex(index);
-      final int initialPositionMs =
-          client is InterconnectSyncBackend &&
-              remoteEpisodeStartUsesThreeWay(
-                episodeIndex: startEp,
-                intent: startIntent,
-                sourceReviewActive: _sourceReviewActive,
-              )
-          ? await _remoteSessionFor(client).startPositionFor(
-              startUid,
+      final EpisodeProgressKey startKey = identity.progressKey;
+      final InterconnectSyncBackend? startHost =
+          remoteEpisodeStartUsesThreeWay(
+            episodeIndex: startKey.episodeIndex,
+            intent: startIntent,
+            sourceReviewActive: _sourceReviewActive,
+          )
+          ? interconnectHostOf(client)
+          : null;
+      final int initialPositionMs = startHost != null
+          ? await _remoteSessionFor(startHost).startPositionFor(
+              startKey.uid,
               fallback: () async =>
                   initialPositionMsOverride ??
                   await _resolveRemoteInitialPositionMs(
+                    client,
                     info,
-                    index,
+                    identity,
                     askHost: false,
                   ),
             )
           : initialPositionMsOverride ??
-                await _resolveRemoteInitialPositionMs(info, index);
-      if (seq != _episodeLoadSeq || !mounted) return;
+                await _resolveRemoteInitialPositionMs(client, info, identity);
+      if (!seq.isCurrent || !mounted) return;
       final RemoteVideoStreamUrls urls = await urlsFuture;
-      _remoteEmbeddedSubtitleTracks = urls.embeddedSubtitleTracks;
+      // 等取流期间这一程被换集 / 重载取代：结果不写进任何一程（晚到的流票由来源收到即
+      // 释放，BUG-4461）。
+      if (!seq.isCurrent || !mounted) return;
+      seq.state.remoteEmbeddedSubtitleTracks = urls.embeddedSubtitleTracks;
       // host 不支持按名下载时列表留空：列了也选不了。
-      _remoteSidecarSubtitles = client is RemoteVideoSidecarSubtitleFetch
+      seq.state.remoteSidecarSubtitles =
+          client is RemoteVideoSidecarSubtitleFetch
           ? urls.sidecarSubtitles
           : const <RemoteVideoSidecarSubtitle>[];
-      _remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer;
-      _remoteSourceRequiresDolbyVisionReshape =
+      seq.state.remoteStreamIsOriginalContainer =
+          urls.streamIsOriginalContainer;
+      seq.state.remoteSourceRequiresDolbyVisionReshape =
           urls.sourceRequiresDolbyVisionReshape;
       String? externalSub;
       List<AudioCue> cues = const <AudioCue>[];
@@ -5750,10 +5646,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // （见 PreferencesRepository.remoteSubtitleSources），这里在落回 host 默认字幕之前重放。
       // 合集连播下按成员 id 记忆字幕选择（键 = (成员 id, 0)）；单视频/host-playlist 沿用
       // (_activeBookUid, index)。
-      final (String subUid, int subEp) = _remotePositionKeyForIndex(index);
-      final String? persistedSub = appModel.remoteSubtitleSource(
-        subUid,
-        episodeIndex: subEp,
+      final String? persistedSub = appModel.prefsRepo.remoteSubtitleSource(
+        identity.progressKey.uid,
+        episodeIndex: identity.progressKey.episodeIndex,
       );
       // 反馈 wCQIR4Pvz9：这一集没有持久化选择时，按「app 主字幕语言偏好 > 服务器默认
       // 标记（Jellyfin / Emby `IsDefault`）」挑一条轨起播；都不命中才落回下方后端默认
@@ -5764,9 +5659,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final RemoteVideoEmbeddedSubtitleTrack? startupTrack =
           persistedSub == null
           ? pickRemoteStartupSubtitleTrack(
-              _remoteEmbeddedSubtitleTracks,
+              seq.state.remoteEmbeddedSubtitleTracks,
               preferences: parseSubtitleLanguagePreferences(
-                appModel.videoSubtitlePreferredLanguages,
+                appModel.prefsRepo.videoSubtitlePreferredLanguages,
               ),
               languageTag: _subtitleLanguageTag,
             )
@@ -5775,7 +5670,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           persistedSub ??
           (startupTrack == null
               ? null
-              : '${SubtitleSource.embeddedPrefix}${startupTrack.streamIndex}');
+              : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted);
+      final SubtitleTrackRef? startupRef = SubtitleTrackRef.parse(startupSub);
       bool subtitleResolved = false;
       // 内嵌轨重放成功时的持久化编码（`embedded:<n>`）——_applyLoad 会把
       // _currentSubtitleSource 设成外挂文件路径（下载的临时抽取产物），须在其后
@@ -5785,73 +5681,69 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 序号交给 libmpv（mpv 轨表要等 load 后才有，故记下来在 _applyLoad 之后做）。
       RemoteVideoEmbeddedSubtitleTrack? playerRenderedTrack;
       if (startupSub != null) {
-        if (SubtitleSource.isOff(startupSub)) {
+        if (startupRef is SubtitleTrackOff) {
           // 上次显式关闭 → 保持关闭，不加载 host 默认字幕（尊重用户选择）。
           _currentSubtitleSource = null;
           subtitleResolved = true;
-        } else if (SubtitleSource.isHostSidecarPersisted(startupSub)) {
+        } else if (startupRef is SubtitleTrackHostSidecar) {
           // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
           // 重新下载。host 这一集已没有它 / 下载或解析失败 → 落回下方后端默认分支。
           final RemoteVideoSidecarSubtitle? sidecar =
-              remoteHostSidecarForSource(startupSub, _remoteSidecarSubtitles);
+              remoteHostSidecarForSource(
+                startupSub,
+                seq.state.remoteSidecarSubtitles,
+              );
           if (sidecar != null) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
-              final File subtitle = await _downloadRemoteHostSidecarSubtitle(
-                client,
-                info,
-                sidecar,
-                index: index,
-                streamEpisodeIndex: streamEpisodeIndex,
-              );
+              final File subtitle = await remote.subtitleSources
+                  .downloadHostSidecar(sidecar, session: seq);
               cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
               if (cues.isNotEmpty) {
                 externalSub = subtitle.path;
                 restoredPrimarySource = startupSub;
                 subtitleResolved = true;
               }
-            } catch (e) {
+            } on Exception catch (e) {
               debugPrint(
                 '[VideoFushiPage] host sidecar subtitle replay failed: $e',
               );
             }
-            if (seq != _episodeLoadSeq || !mounted) return;
+            if (!seq.isCurrent || !mounted) return;
           }
-        } else if (isExternalSubtitleFilePathForMenu(startupSub) &&
-            await _isRemoteLocalSubtitleFile(startupSub)) {
+        } else if (startupRef is SubtitleTrackFile &&
+            await _isRemoteLocalSubtitleFile(seq, startupSub)) {
           // 本机已下载 / 导入的字幕档（Jimaku / 手动导入落 video_subtitles/）→ 重放成
           // 「本机字幕」行的选中态（Xt3RCTPKhX：不再挂到后端默认字幕槽上）。旧版本只记了
           // 选择、没记档案列表：在这里补登记，让它有自己可删的行。上次选的若是后端默认
           // 字幕的临时档（不在本机字幕目录、也不在本集列表里），不走这里——落回下方
           // 后端默认分支重新下发，它仍是那条「服务端字幕」行。
           final bool exists =
-              subtitleFormatForPath(startupSub) != null &&
+              startupRef.hasParseableExtension &&
               await File(startupSub).exists();
           if (exists) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             cues = await _loadExternalSubtitleCues(startupSub, info.id);
           }
-          if (seq != _episodeLoadSeq || !mounted) return;
+          if (!seq.isCurrent || !mounted) return;
           if (cues.isNotEmpty) {
             externalSub = startupSub;
             subtitleResolved = true;
-            if (!_importedSubtitleSources.any(
+            if (!seq.state.importedSubtitleSources.any(
               (SubtitleSource s) =>
                   sameExternalSubtitlePathForMenu(s, startupSub),
             )) {
-              _importedSubtitleSources = <SubtitleSource>[
+              seq.state.importedSubtitleSources = <SubtitleSource>[
                 SubtitleSource.external(
                   externalPath: startupSub,
                   label: p.basename(startupSub),
                 ),
-                ..._importedSubtitleSources,
+                ...seq.state.importedSubtitleSources,
               ];
-              unawaited(
-                _persistRemoteLocalSubtitleFile(
-                  startupSub,
-                  add: true,
-                  episode: index,
-                ),
+              _rememberLocalSubtitleFile(
+                identity.progressKey,
+                startupSub,
+                add: true,
               );
             }
           } else {
@@ -5866,17 +5758,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               severity: ToastSeverity.warning,
             );
           }
-        } else if (startupSub.startsWith(SubtitleSource.embeddedPrefix)) {
+        } else if (startupRef is SubtitleTrackEmbedded) {
           // 远端内嵌轨选择重放（互联完整支持批次）：此前 `embedded:<n>` 不重放、
           // 重进落回 host 默认字幕（选内嵌轨的用户每次进影片都要重选一遍）。向
           // host 重新抽取该轨（与 [_applyRemoteEmbeddedSubtitle] 同端点）；抽取
           // 失败（轨已变 / 旧 host）静默落回 host 默认分支，不阻断起播。
-          final int? streamIndex = int.tryParse(
-            startupSub.substring(SubtitleSource.embeddedPrefix.length),
-          );
-          final RemoteVideoEmbeddedSubtitleTrack? track = streamIndex == null
-              ? null
-              : _remoteEmbeddedTrackByStreamIndex(streamIndex);
+          final int streamIndex = startupRef.streamIndex;
+          final RemoteVideoEmbeddedSubtitleTrack? track =
+              _remoteEmbeddedTrackByStreamIndex(seq, streamIndex);
           if (track != null && !track.isText) {
             // 上次选的是图形轨：没有文字可下，起播后照旧交给 libmpv 自绘（时间表随选轨
             // 走边播边记 + 整轨来源）。流不是原始容器（转码 HLS 不带轨）就落回默认分支。
@@ -5884,31 +5773,22 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               playerRenderedTrack = track;
               subtitleResolved = true;
             }
-          } else if (streamIndex != null) {
+          } else {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
-              final Directory temp = await getTemporaryDirectory();
-              final File subtitle = File(
-                p.join(
-                  temp.path,
-                  // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
-                  // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
-                  _remoteSubtitleTempFileName(
-                    '${info.id}_emb$streamIndex',
-                    track?.fileName ?? 'embedded_$streamIndex.srt',
-                  ),
-                ),
-              );
-              await client.getRemoteVideoSubtitle(
-                info.id,
-                subtitle,
-                embeddedStreamIndex: streamIndex,
-                episodeIndex: streamEpisodeIndex,
-              );
+              // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
+              // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
+              final File subtitle = await remote.subtitleSources
+                  .extractEmbeddedTrack(
+                    identity,
+                    streamIndex: streamIndex,
+                    tag: '_emb$streamIndex',
+                    fileName: track?.fileName,
+                  );
               cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
               if (cues.isNotEmpty) {
                 // 内嵌轨的临时抽取档由它自己的 `embedded:<n>` 行承载，不占后端默认
-                // 字幕槽（此前写进 [_remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
+                // 字幕槽（此前写进 [_episode.remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
                 externalSub = subtitle.path;
                 restoredPrimarySource = startupSub;
                 subtitleResolved = true;
@@ -5922,7 +5802,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 playerRenderedTrack = track.copyWith(url: subtitle.path);
                 subtitleResolved = true;
               }
-            } catch (e) {
+            } on Exception catch (e) {
               debugPrint(
                 '[VideoFushiPage] embedded subtitle replay failed: $e',
               );
@@ -5958,7 +5838,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       } else if (hasPreresolvedCues) {
         cues = client.preresolvedCues;
         // TODO-1302：登记 YouTube 字幕轨。预解析 cue 直接注入 overlay，但既不是 host
-        // 外挂字幕（不写 _remoteSubtitlePath）也不是内嵌轨枚举（_remoteEmbeddedSubtitleTracks
+        // 外挂字幕（不写 _episode.remoteSubtitlePath）也不是内嵌轨枚举（_episode.remoteEmbeddedSubtitleTracks
         // 空），故远端字幕菜单原来渲染不出它、_currentSubtitleSource 留 null 让「关闭」被
         // 误显选中、用户选不回来。用非空合成源哨兵 [_kYoutubeCaptionsSource] 标识它，让菜单
         // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。_applyLoad 内 externalSubtitlePath
@@ -5976,35 +5856,36 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 保持空、字幕菜单如实显示无字幕，视频照常起播；加载阶段由 _applyLoad
         // 接着推进（buffering → 首帧）。
         try {
-          final File subtitle = await _downloadRemoteBackendDefaultSubtitle(
-            client,
-            info,
-            index: index,
-            streamEpisodeIndex: streamEpisodeIndex,
-            fileName: urls.subtitleFileName,
-            onProgress: (double progress) {
-              // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
-              if (!mounted) return;
-              setState(() => _subtitleProgress = progress);
-            },
-          );
+          final File subtitle = await remote.subtitleSources
+              .downloadDefaultSubtitle(
+                identity,
+                fileName: urls.subtitleFileName,
+                onProgress: (double progress) {
+                  // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
+                  if (!mounted) return;
+                  setState(() => _subtitleProgress = progress);
+                },
+              );
           cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
           externalSub = subtitle.path;
-          _remoteSubtitlePath = subtitle.path;
-        } catch (e) {
+          seq.state.remoteSubtitlePath = subtitle.path;
+        } on Exception catch (e) {
           debugPrint(
             '[VideoFushiPage] remote default subtitle download failed '
             '(video continues without subtitles): $e',
           );
         }
       }
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       // 每集一本书的列表：[_currentEpisode] 是本书在选集列表里的位置，由列表维护（列表
       // 可能在取流途中才到），取流的集下标恒 0，不能拿它覆盖。
       if (!_streamBookEpisodes) _currentEpisode = index;
-      _separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);
+      seq.state.separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(
+        urls,
+      );
       await _separatedAudio.runLoad<void>(
         () => _applyLoad(
+          session: seq,
           videoPath: null,
           mediaUri: urls.streamUrl,
           cues: cues,
@@ -6023,17 +5904,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           remoteDiscTitle: urls.discTitle,
         ),
       );
-      if (seq == _episodeLoadSeq && mounted && !_failed) {
-        _startRemotePlaybackSession(client, info, initialPositionMs);
+      if (seq.isCurrent && mounted && !_failed) {
+        _startRemotePlaybackSession(playback, initialPositionMs);
         // 互联「自动」画质档：新的一条流，重新开始观察网况（换集与换档都经这里）。
         _restartAdaptiveQuality();
         if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.listOnly) {
           unawaited(
             _listRemoteBackendDefaultSubtitle(
-              client,
-              info,
-              index: index,
-              streamEpisodeIndex: streamEpisodeIndex,
+              remote.subtitleSources,
               fileName: urls.subtitleFileName,
               seq: seq,
             ),
@@ -6042,7 +5920,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 以下都是「本程这一集」的收尾写入：载入途中用户又换了集（seq 前进），新的一程
       // 已接管字幕选择态与制卡源，作废的这一程不得再写（BUG-4997）。
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (restoredPrimarySource != null) {
         // 内嵌轨重放：把选择态改回 `embedded:<n>` 编码（见 restoredPrimarySource doc）。
         setState(() => _currentSubtitleSource = restoredPrimarySource);
@@ -6050,7 +5928,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final VideoPlayerController? loadedController = _controller;
       if (playerRenderedTrack != null &&
           loadedController != null &&
-          seq == _episodeLoadSeq &&
+          seq.isCurrent &&
           mounted &&
           !_failed) {
         // BUG-2590：mpv 轨表 load 后才有，此时再把上次选的轨交给 libmpv 解码回流（BUG-2648）；
@@ -6067,6 +5945,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   remember: persistedSub != null,
                 )
               : _showRemoteGraphicTrackViaPlayer(
+                  remote.subtitleSources,
                   loadedController,
                   playerRenderedTrack,
                   source: _remoteEmbeddedSubtitleSource(playerRenderedTrack),
@@ -6096,17 +5975,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         unawaited(_resolveDeferredYoutubeCaptionTracks(client, seq));
       }
       // 起播途中分离音轨已被拒（控制器记了账、当时有载入在途没处理）：现在收尾处理。
-      if (seq == _episodeLoadSeq && mounted && !_failed) {
+      if (seq.isCurrent && mounted && !_failed) {
         unawaited(_recoverFromExternalAudioFailure());
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint(
         '[VideoFushiPage] remote episode $index load failed: $e\n$stack',
       );
       ErrorLogService.instance.log('VideoFushi.remoteEpisode', e, stack);
       // 已作废的一程（用户在它取流 / 载入途中又换了集）失败与页面无关：新的一程正在载入
       // 或已经在播，把页面置成失败态会盖住它（BUG-4997）。
-      if (mounted && seq == _episodeLoadSeq) {
+      if (mounted && seq.isCurrent) {
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -6117,17 +5996,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 合集换集取流失败：当前成员指针已在上面切到目标集，而 [_currentEpisode] 没推进、
       // 播放器里仍是旧集——把指针拨回旧集，退出时的断点落库 / 观看统计才不会把旧集的
       // 位置记到目标集名下。重试要去的集由 [_remoteLastAttemptedEpisode] 记着。
-      if (_isRemoteCollection &&
-          seq == _episodeLoadSeq &&
-          _currentEpisode >= 0) {
-        _activeRemoteMember =
-            _remoteMembers[_currentEpisode.clamp(0, _remoteMembers.length - 1)];
+      if (seq.isCurrent && _currentEpisode >= 0) {
+        remote.activateMember(_currentEpisode);
       }
     } finally {
       // 只清自己这一程的 OSD：更新的一程（seq 更大）已接管它。dispose() 不 bump
       // seq 而 _remoteSwitchPhase 已 dispose，换集在途（桥超时可达 45 s）退出页面
       // 后取流回来不能再写它，否则 debug 断言 used after being disposed。
-      if (mounted && switching && seq == _episodeLoadSeq) {
+      if (mounted && switching && seq.isCurrent) {
         _remoteSwitchPhase.value = null;
       }
     }
@@ -6140,10 +6016,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [pickBestYoutubeCaptionTrack]，懒下载其 cue）以保留「字幕默认显示」。
   ///
   /// 用户在解析间隙已关字幕 / 选别的（[_currentSubtitleSource]!=null 或
-  /// [_remoteSubtitleUserDismissed]）时只填列表、不抢占。best-effort：无字幕轨静默返回，视频照播。
+  /// [_episode.remoteSubtitleUserDismissed]）时只填列表、不抢占。best-effort：无字幕轨静默返回，视频照播。
   Future<void> _resolveDeferredYoutubeCaptionTracks(
     UrlStreamVideoClient client,
-    int seq,
+    VideoEpisodeSession seq,
   ) async {
     final String? captionsUrl = client.youtubeCaptionsUrl;
     if (captionsUrl == null) return;
@@ -6154,7 +6030,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       preferLang: _subtitleLanguageTag,
       autoTranslateTo: nativeLang,
     );
-    if (!mounted || seq != _episodeLoadSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     if (tracks.isEmpty) return;
     // 列表先立即可见（字幕轨选择器渲染这些轨；不依赖 cue 下载成败）。
     client.setYoutubeCaptionTracks(tracks);
@@ -6162,7 +6038,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
     final bool userChoseSubtitle =
-        _currentSubtitleSource != null || _remoteSubtitleUserDismissed;
+        _currentSubtitleSource != null || seq.state.remoteSubtitleUserDismissed;
     // 用户已选别的字幕 / 关字幕：只填列表（可再选），不覆盖选择。
     if (userChoseSubtitle) return;
     // 默认自动应用最佳轨（等价「字幕默认可见」）：懒下载其 cue → overlay。
@@ -6174,89 +6050,76 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     await _applyYoutubeCaptionTrack(controller, best, loadSeq: seq);
   }
 
-  /// 播放倍速偏好的写入 key（速度记忆，跨重启保留）：作为播放列表合集某一集打开时
-  /// 写**系列级**键、全系列共享，单视频写本条目键（[videoSpeedWriteKey]，video-s2-2）。
-  String get _speedPrefKey => videoSpeedWriteKey(
-    bookUid: _activeBookUid,
-    collectionId: widget.playlistCollectionId,
-  );
+  /// 起播前读一次页面级播放偏好：按条目 / 系列记的倍速与音量（逐条播放设置表），以及
+  /// 字幕样式、asbplayer 配置、控件布局、自定义动作、窗口跟随视频比例、画面 fit、HDR 输出
+  /// 这些全局设置。
+  ///
+  /// 本地（[_initVideo]）、远端（[_initRemote]）、远端光盘（[_initRemoteDisc]）、网页
+  /// （[_initWebSource]）四个起播入口都只调这一处，不各抄一份：此前各入口各抄一段、
+  /// 各漏一块——远端漏读 fit / HDR（BUG-2691）、远端与网页漏读窗口比例锁、远端光盘
+  /// 整段没读（音量 / 倍速恒为 100 / 1.0，BUG-5755）。
+  Future<void> _restorePagePlaybackPreferences() async {
+    _playbackSpeed = await _readPersistedSpeed();
+    _playbackVolume = await _readPersistedVolume();
+    _subtitleStyle = VideoSubtitleStyle.decode(
+      appModel.prefsRepo.videoSubtitleStyle,
+    );
+    _asbConfig = VideoAsbplayerConfig.decode(
+      appModel.prefsRepo.videoAsbplayerConfig,
+    );
+    _controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout;
+    _immersiveControlLayoutJson.value =
+        appModel.prefsRepo.videoImmersiveControlLayoutJson;
+    _customActionBindingsNotifier.value =
+        appModel.prefsRepo.videoCustomActionBindings;
+    _lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio;
+    _videoFitMode = appModel.prefsRepo.videoFitMode;
+    _videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode;
+  }
 
-  /// 播放音量偏好的写入 key（音量记忆）：作为播放列表合集某一集打开时写**系列级**
-  /// 键、全系列共享，单视频写本条目键（[videoVolumeWriteKey]，cehHSgF04K）。
-  String get _volumePrefKey => videoVolumeWriteKey(
-    bookUid: _activeBookUid,
-    collectionId: widget.playlistCollectionId,
-  );
-
-  /// 读持久化倍速（无则 1.0）：系列键优先、回退本条目键（[videoSpeedReadKeys]）。
-  double _readPersistedSpeed() {
-    Object? raw;
-    for (final String key in videoSpeedReadKeys(
-      bookUid: _activeBookUid,
-      collectionId: widget.playlistCollectionId,
-    )) {
-      raw = appModel.prefsRepo.getPref(key);
-      if (raw != null) break;
-    }
-    final double v = raw is num
-        ? raw.toDouble()
-        : double.tryParse(raw?.toString() ?? '') ?? 1.0;
+  /// 读持久化倍速（无则 1.0）：作为播放列表合集某一集打开时系列值优先、回退本条目值
+  /// （[VideoPlaybackSettingsStore.speed]，video-s2-2）。
+  Future<double> _readPersistedSpeed() async {
+    final double v =
+        await _playbackSettings.speed(
+          videoUid: _activeBookUid,
+          collectionId: widget.playlistCollectionId,
+        ) ??
+        1.0;
     return v.clamp(0.25, 4.0).toDouble();
   }
 
-  /// 读持久化音量（无则 100）：系列键优先、回退本条目键（[videoVolumeReadKeys]）。
-  double _readPersistedVolume() {
-    Object? raw;
-    for (final String key in videoVolumeReadKeys(
-      bookUid: _activeBookUid,
-      collectionId: widget.playlistCollectionId,
-    )) {
-      raw = appModel.prefsRepo.getPref(key);
-      if (raw != null) break;
-    }
-    final double v = raw is num
-        ? raw.toDouble()
-        : double.tryParse(raw?.toString() ?? '') ?? 100.0;
+  /// 读持久化音量（无则 100）：系列值优先、回退本条目值
+  /// （[VideoPlaybackSettingsStore.volume]，cehHSgF04K）。
+  Future<double> _readPersistedVolume() async {
+    final double v =
+        await _playbackSettings.volume(
+          videoUid: _activeBookUid,
+          collectionId: widget.playlistCollectionId,
+        ) ??
+        100.0;
     // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
     final double max = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).volumeMax.toDouble();
     return v.clamp(0.0, max).toDouble();
-  }
-
-  /// 读本地持久化的远端视频 [uid] 字幕调轴（prefs，无记录返回 0）。与断点同款
-  /// per-uid prefs 范式（互联远端调轴不持久化 bug：远端无 VideoBooks 行，
-  /// `updateDelayMs` 是静默 0 行 UPDATE，调轴必须落 prefs 才能跨重启保留）。
-  int _readPersistedRemoteDelayMs(String uid) {
-    final Object? raw = appModel.prefsRepo.getPref(
-      videoRemoteDelayPrefKey(uid),
-      defaultValue: 0,
-    );
-    return raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '') ?? 0;
-  }
-
-  /// 读 [_readPersistedRemoteDelayMs] 对应的本地「最后更新时间」（无则 0）。LWW 用。
-  int _readPersistedRemoteDelayAtMs(String uid) {
-    final Object? raw = appModel.prefsRepo.getPref(
-      videoRemoteDelayAtPrefKey(uid),
-      defaultValue: 0,
-    );
-    final int v = raw is num
-        ? raw.toInt()
-        : int.tryParse(raw?.toString() ?? '') ?? 0;
-    return v < 0 ? 0 : v;
   }
 
   /// 远端视频起播字幕调轴：host 下发值（[info].delayMs@delayUpdatedAtMs）与本地
   /// prefs 经 [resolveDelayLww]「严格较新者胜」。平局（两侧都无戳 = 本机从未调过、
   /// host 也无带戳记录）跟随 host（保留 BUG-996 行为）；本机调过而 host 无新主张
   /// 时本机值胜——这正是「退出重进归 0」的修复点。
-  int _resolveRemoteInitialDelayMs(RemoteVideoInfo info, String uid) {
+  Future<int> _resolveRemoteInitialDelayMs(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
     final ({int delayMs, int updatedAtMs}) winner = resolveDelayLww(
       aDelayMs: info.delayMs,
       aUpdatedAtMs: info.delayUpdatedAtMs,
-      bDelayMs: _readPersistedRemoteDelayMs(uid),
-      bUpdatedAtMs: _readPersistedRemoteDelayAtMs(uid),
+      bDelayMs: local?.delayMs ?? 0,
+      bUpdatedAtMs: local?.delayAt ?? 0,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     return winner.delayMs.clamp(
       -kVideoSubtitleDelayLimitMs,
@@ -6264,60 +6127,96 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  // ── 远端播放偏好统一键对读写（播放偏好同步泛化批）───────────────────────────
-  // 每偏好 = (值键, at 键) 一对；字符串值空串 = null（「显式清除」有 at 无值，与
-  // 「从未设过」at==0 区分）。与 host 侧 getVideoPlayback 同一键、同一语义。
+  // ── 远端播放偏好（播放偏好同步泛化批）：逐条播放设置表的带戳字段 ───────────
+  // 值 null 且戳 > 0 = 「显式清除」，与「从未设过」（戳 0）区分。与 host 侧
+  // getVideoPlayback 同一张表、同一语义。
 
-  /// 读远端播放偏好的字符串值键（缺失/空串 → null）。
-  String? _readRemoteStringPref(String key) {
-    final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: '');
-    final String s = raw?.toString() ?? '';
-    return s.isEmpty ? null : s;
-  }
+  /// 逐条视频播放设置的读写口。
+  VideoPlaybackSettingsStore get _playbackSettings =>
+      VideoPlaybackSettingsStore(appModel.database);
 
-  /// 读远端播放偏好的 at 键（缺失 → 0）。
-  int _readRemoteAtPref(String key) {
-    final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: 0);
-    final int v = raw is num
-        ? raw.toInt()
-        : int.tryParse(raw?.toString() ?? '') ?? 0;
-    return v < 0 ? 0 : v;
-  }
+  /// 字幕选择的存取策略（H7 第二步，BUG-5839）：落点由后端给出——本机库书写库行，
+  /// 远端写偏好并把副字幕上报 host，流式原盘会话只在内存。页面不再按后端挑落点。每次
+  /// 取都按此刻的后端与「单视频 / 合集里的一集」定下来，回看期间暂存的写入用的是选择
+  /// 那一刻的策略。
+  VideoSubtitleStore get _subtitleStore => _backend.subtitleStore(
+    VideoSubtitleStoreDeps(
+      library: widget.repo,
+      playbackSettings: _playbackSettings,
+      prefs: appModel.prefsRepo,
+      singleVideo: _episodes.isEmpty,
+    ),
+  );
 
-  /// 写远端播放偏好键对（值 null → 空串哨兵 = 显式清除；at = now）。返回盖下的 at。
-  Future<int> _stampRemoteStringPref(
-    String valueKey,
-    String atKey,
-    String? value,
-  ) async {
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await appModel.prefsRepo.setPref(valueKey, value ?? '');
-    await appModel.prefsRepo.setPref(atKey, nowMs);
-    return nowMs;
-  }
-
-  /// 记住用户为远端集选的主字幕（`off:` 哨兵 = 显式关闭）。卡片片段回看中暂存，
-  /// 继续观看时补存（BUG-3490）。
-  void _rememberRemoteSubtitleSource(
-    String uid,
-    int episodeIndex,
-    String? source,
-  ) {
-    unawaited(
-      _saveReviewableChoice(
-        _ReviewChoiceKind.primarySubtitle,
-        () => appModel.setRemoteSubtitleSource(uid, episodeIndex, source),
+  /// 记下 [key] 那一集的主字幕选择（[SubtitleTrackOff] = 显式关闭；参数见
+  /// [VideoSubtitleStore.savePrimary]）。卡片片段回看中暂存，继续观看时补存（BUG-3490）；
+  /// 策略在调用这一刻取定。
+  Future<void> _savePrimarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref, {
+    List<AudioCue> cues = const <AudioCue>[],
+    bool replaceStoredCues = false,
+  }) async {
+    final VideoSubtitleStore store = _subtitleStore;
+    await _saveReviewableChoice(
+      _ReviewChoiceKind.primarySubtitle,
+      () => store.savePrimary(
+        key,
+        ref,
+        cues: cues,
+        replaceStoredCues: replaceStoredCues,
       ),
     );
+  }
+
+  /// [_savePrimarySubtitle] 的不等版（选择已应用，落库在后台）。
+  void _rememberPrimarySubtitle(EpisodeProgressKey key, SubtitleTrackRef? ref) {
+    unawaited(_savePrimarySubtitle(key, ref));
+  }
+
+  /// 记下 [key] 那一集的副字幕选择（`null` = 显式清除）。卡片片段回看中暂存，继续观看
+  /// 时补存（BUG-3490）；策略在调用这一刻取定。
+  Future<void> _saveSecondarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref,
+  ) async {
+    final VideoSubtitleStore store = _subtitleStore;
+    await _saveReviewableChoice(
+      _ReviewChoiceKind.secondarySubtitle,
+      () => store.saveSecondary(key, ref),
+    );
+  }
+
+  /// 本机字幕档 [path] 登记进（[add]）/ 移出 [key] 那一集的清单（落点见
+  /// [VideoSubtitleStore.rememberLocalFile]），不等结果。策略在调用这一刻取定。
+  ///
+  /// 取策略要读偏好仓（[VideoSubtitleStoreDeps.prefs]），所以放在异步体里：失败落在这个
+  /// Future 上、不从调用方同步抛出——调用方可能正处在自己的 `try` 里（图形字幕 OCR 收尾
+  /// 登记产物），不能被它当成本流程的失败接住吞掉。上面两个存取入口同样是 `async`。
+  void _rememberLocalSubtitleFile(
+    EpisodeProgressKey key,
+    String path, {
+    required bool add,
+  }) {
+    unawaited(() async {
+      await _subtitleStore.rememberLocalFile(key, path, add: add);
+    }());
+  }
+
+  /// [_saveSecondarySubtitle] 的不等版。
+  void _rememberSecondarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref,
+  ) {
+    unawaited(_saveSecondarySubtitle(key, ref));
   }
 
   /// best-effort 上报播放偏好带戳字段到 host（能力探测 + 吞错；调整哪个字段就
   /// 只带哪个字段，host 逐字段 LWW 合并）。旧 host 无端点 / 离线只记日志。
   void _pushRemotePlayback(String uid, VideoPlaybackSyncState state) {
-    // 经 Object? 中转促成类型提升：RemoteVideoPlaybackSync 是能力接口，不是
-    // RemoteVideoClient 的子类型，直接 is 判断不会提升接收者。
-    final Object? client = _effectiveRemoteClient;
-    if (client is! RemoteVideoPlaybackSync) return;
+    final RemoteVideoPlaybackSync? client = _backend
+        .capability<RemoteVideoPlaybackSync>();
+    if (client == null) return;
     unawaited(() async {
       try {
         await client.putRemoteVideoPlayback(uid, state);
@@ -6327,33 +6226,125 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }());
   }
 
+  /// 播放选择落点的键（[_PlaybackChoiceKey]），在切换那一刻按 [key] 那一集捕获。
+  _PlaybackChoiceKey _playbackChoiceKey(EpisodeProgressKey key) => (
+    progressUid: key.uid,
+    bookUid: _activeBookUid,
+    collectionId: widget.playlistCollectionId,
+  );
+
+  // ── 播放选择（音轨 / 调轴）的两种落点，由 [_VideoPlaybackDriver] 选 ──
+  //
+  // 远端流：client 没有 VideoBooks 行（旧路径按远端 uid UPDATE 是静默 0 行，选择落在
+  // 空气里、重进又被 host 清单值盖掉），按稳定远端 uid（合集连播 = 当前成员 id，与断点键
+  // [RemoteVideoPlaybackBackend.episodeIdentity] 同构）落带戳键对 + best-effort 上报 host
+  // （逐字段 LWW，host 本机与其它设备跟随；失败只记日志，本地已写不阻塞播放）。
+  // 其余（本机库书 / 原盘会话 / 网页档）：合集写系列级（repo 把值 + now 镜像进全体成员的
+  // 逐条设置带戳字段），单视频把值与戳同行写进逐条播放设置——本机播放与互联 LWW 读同一份。
+
+  Future<void> _saveRemoteAudioTrack(String trackId, String uid) async {
+    final int nowMs = await _playbackSettings.stampAudioTrack(uid, trackId);
+    _pushRemotePlayback(
+      uid,
+      VideoPlaybackSyncState(audioTrackId: trackId, audioTrackAt: nowMs),
+    );
+  }
+
+  Future<void> _saveLibraryAudioTrack(
+    String trackId,
+    _PlaybackChoiceKey key,
+  ) async {
+    final int? collectionId = key.collectionId;
+    if (collectionId != null) {
+      await widget.repo.updateCollectionAudioTrackId(collectionId, trackId);
+    } else {
+      await _playbackSettings.stampAudioTrack(key.bookUid, trackId);
+    }
+  }
+
+  Future<void> _saveRemotePrimaryDelay(int delayMs, String uid) async {
+    final int nowMs = await _playbackSettings.stampDelay(uid, delayMs);
+    _pushRemotePlayback(
+      uid,
+      VideoPlaybackSyncState(delayMs: delayMs, delayAt: nowMs),
+    );
+  }
+
+  Future<void> _saveLibraryPrimaryDelay(
+    int delayMs,
+    _PlaybackChoiceKey key,
+  ) async {
+    final int? collectionId = key.collectionId;
+    if (collectionId != null) {
+      await widget.repo.updateCollectionSubtitleDelayMs(collectionId, delayMs);
+    } else {
+      await _playbackSettings.stampDelay(key.bookUid, delayMs);
+    }
+  }
+
+  /// 副字幕调轴入同步通道（TODO-2837）：null（回跟随）也是一次带戳写，清除同样跨设备
+  /// 收敛。
+  Future<void> _saveRemoteSecondaryDelay(int? delayMs, String uid) async {
+    final int nowMs = await _playbackSettings.stampSecondaryDelay(uid, delayMs);
+    _pushRemotePlayback(
+      uid,
+      VideoPlaybackSyncState(
+        secondaryDelayMs: delayMs,
+        secondaryDelayAt: nowMs,
+      ),
+    );
+  }
+
+  /// 合集内系列级写入同时把值 + now 盖进全体成员的逐条设置（含本集）；重置为跟随时
+  /// 同样清掉本集的逐条值（消除回退复活特例）。
+  Future<void> _saveLibrarySecondaryDelay(
+    int? delayMs,
+    _PlaybackChoiceKey key,
+  ) async {
+    final int? collectionId = key.collectionId;
+    if (collectionId != null) {
+      await widget.repo.updateCollectionSecondarySubtitleDelayMs(
+        collectionId,
+        delayMs,
+      );
+    } else {
+      await _playbackSettings.stampSecondaryDelay(key.bookUid, delayMs);
+    }
+  }
+
   /// 远端起播音轨：本地带戳选择严格新于 host → 本地；否则跟随 host 下发
   /// （系列级 ?? row 基底或对端带戳值）。平局（双 0）= 都没选过 → host 基底。
-  String? _resolveRemoteInitialAudioTrackId(RemoteVideoInfo info, String uid) =>
-      _readRemoteAtPref(videoRemoteAudioTrackAtPrefKey(uid)) >
-          info.audioTrackUpdatedAtMs
-      ? _readRemoteStringPref(videoRemoteAudioTrackPrefKey(uid))
-      : info.audioTrackId;
+  Future<String?> _resolveRemoteInitialAudioTrackId(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
+    return (local?.audioTrackAt ?? 0) > info.audioTrackUpdatedAtMs
+        ? local!.audioTrackId
+        : info.audioTrackId;
+  }
 
   /// 远端起播副字幕来源（TODO-2837 副字幕入同步通道）。值可能是对端设备的本地
   /// 文件路径——恢复侧文件不存在自然跳过，无特例分支。
-  String? _resolveRemoteInitialSecondarySource(
+  Future<String?> _resolveRemoteInitialSecondarySource(
     RemoteVideoInfo info,
     String uid,
-  ) =>
-      _readRemoteAtPref(videoRemoteSecondarySubtitleAtPrefKey(uid)) >
-          info.secondarySubtitleUpdatedAtMs
-      ? _readRemoteStringPref(videoRemoteSecondarySubtitlePrefKey(uid))
-      : info.secondarySubtitleSource;
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
+    return (local?.secondarySubtitleAt ?? 0) > info.secondarySubtitleUpdatedAtMs
+        ? localSubtitleSourceText(local!.secondarySubtitle)
+        : info.secondarySubtitleSource;
+  }
 
   /// 远端起播副字幕独立调轴（null = 跟随主字幕；「显式清除」也带戳同步）。
-  int? _resolveRemoteInitialSecondaryDelayMs(RemoteVideoInfo info, String uid) {
+  Future<int?> _resolveRemoteInitialSecondaryDelayMs(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
     final int? winner =
-        _readRemoteAtPref(videoRemoteSecondaryDelayAtPrefKey(uid)) >
-            info.secondaryDelayUpdatedAtMs
-        ? int.tryParse(
-            _readRemoteStringPref(videoRemoteSecondaryDelayPrefKey(uid)) ?? '',
-          )
+        (local?.secondaryDelayAt ?? 0) > info.secondaryDelayUpdatedAtMs
+        ? local!.secondaryDelayMs
         : info.secondaryDelayMs;
     return winner?.clamp(
       -kVideoSubtitleDelayLimitMs,
@@ -6363,27 +6354,27 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频开播位置（TODO-653/885）：在 host 真相（[info] 随清单带回的整书 positionMs，
   /// 仅对起播集 [episodeIndex]==currentEpisode 有意义）与本地按集断点之间「取较新时间
-  /// 戳」（[resolvePositionLww]）。host 进度新于本地时跨设备恢复；本地新于 host 时
+  /// 戳」（[VideoProgressStore.resumePoint]）。host 进度新于本地时跨设备恢复；本地新于 host 时
   /// 不被旧 host 回退。非起播集清单不带进度，只比本地按集断点与互联 host 按集断点。
   /// BUG-4304：本机断点读库（不读 prefsRepo 内存缓存——互联 sweep / 冲突弹窗只写库）、
   /// 互联 host 再读一次此刻断点，见 [resolveRemoteVideoResumeMs]。首开与换集 / 连播
   /// （[_loadRemoteEpisode] 无 override）都走这里。[askHost] 为 false 时不再问互联
   /// host（三方判定读 host 已失败、只要离线回退值时）。
   Future<int> _resolveRemoteInitialPositionMs(
+    RemoteVideoClient client,
     RemoteVideoInfo info,
-    int episodeIndex, {
+    EpisodeIdentity identity, {
     bool askHost = true,
   }) {
     // host 的 info.positionMs 是整书/当前集进度，只对 host 的 currentEpisode 那集叠加；
     // 其它集 host 没带进度 → 退本地按集 prefs。
     final bool hostProgressApplies =
-        !info.isPlaylist || episodeIndex == info.currentEpisode;
-    final (String uid, int ep) = _remotePositionKeyForIndex(episodeIndex);
+        !info.isPlaylist || identity.hostEpisodeIndex == info.currentEpisode;
     return resolveRemoteVideoResumeMs(
       db: appModel.database,
-      client: _effectiveRemoteClient!,
-      uid: uid,
-      episodeIndex: ep,
+      client: client,
+      uid: identity.progressKey.uid,
+      episodeIndex: identity.hostEpisodeIndex ?? HostEpisodeIndex.single,
       askHost: askHost,
       listed: hostProgressApplies
           ? (positionMs: info.positionMs, updatedAtMs: info.positionUpdatedAtMs)
@@ -6393,68 +6384,52 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频断点位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 与本地 [_persistPosition] 对应：远端无播放列表（[_episodes] 恒空）也无 DB 行，
-  /// 按稳定 bookUid 落 prefs（离线时仍可恢复）。controller 用 `_activeBookUid` 调
-  /// [onPositionWrite]，故回调 [uid] 即构造 [_remotePositionPrefKey] 用的同一 bookUid。
+  /// 断点落本机进度表（[_recordProgress]，与本地 [_recordLocalProgress] 同一个写入口；
+  /// 离线时仍可恢复）。[identity] 是**这个位置所属那一程**的身份（载入时绑进控制器的
+  /// 写入回调、换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器
+  /// 的最后几拍不会落到新一集的键上。键：合集模式 = (成员 id, 0)（成员天然隔离，书架
+  /// 上的在线源集就是它自己那一行）；单视频 / 书架流媒体书 = (_activeBookUid, 0)；
+  /// host-playlist = (_activeBookUid, 集号)。
   ///
-  /// TODO-653：同时把进度 best-effort 上报到 host（跨设备同步真相源）。上报失败
-  /// （离线 / 旧 host 无端点）只记日志不抛——本地 prefs 已写，不阻塞播放也不丢进度。
-  Future<void> _persistRemotePosition(String uid, int posMs) async {
-    if (_sourceReviewActive) return;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+  /// 门槛按后端（`ProgressPolicy`）：远端流近起点不记（BUG-996），直播频道（IPTV 频道
+  /// 列表导入的频道行，按条目来源判定）报不出总时长时不记（[streamProgressSource]）。
+  ///
+  /// TODO-653：落了本机就把同一拍（同一个戳）best-effort 上报到 host（跨设备同步真相
+  /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
+  /// 进度。
+  Future<void> _recordAndReportRemoteProgress(
+    RemoteVideoPlaybackBackend remote,
+    EpisodeIdentity identity,
+    int posMs,
+  ) async {
     final int clamped = posMs < 0 ? 0 : posMs;
-    // BUG-996：位置低于「真观看」阈值（近视频起点）时不落本地带戳断点、也不上报 host。
-    // 否则慢远端流 resume 未落地（BUG-179 恢复守护耗尽兜底到 ~0）时写入的 ~0 断点带
-    // now 戳，会在 LWW 里完胜 host 的真进度（host `lastPositionMs` 派生进度 updatedAtMs=0）
-    // → 下次打开从头播放。近起点不算有效进度，跳过不写即可。
-    const int kMeaningfulRemoteWatchMs = 5000;
-    if (clamped < kMeaningfulRemoteWatchMs) return;
-    // TODO-885 / 合集连播：按当前集 key 落库 + 上报。合集模式键 = (当前成员 id, 0)（成员天然
-    // 隔离，与 host 按成员带回的 positionMs 对齐）；单视频/host-playlist = (_activeBookUid,
-    // _currentEpisode)（此时 keyUid==uid，行为零变化）。传入的 [uid] 恒是 _activeBookUid。
-    final (String keyUid, int episodeIndex) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
-    // 直播频道（IPTV 频道列表导入的频道行，按条目来源判定）报不出总时长：它的
-    // position 只是「开播至今」，写下去下次会带着 start=<旧位置> 起播、跳出直播窗口。
-    // 其它远端（互联转码 / Jellyfin 渐进式 …）mpv 暂时报不出时长也照常写与上报。
-    // 见 [shouldPersistStreamPosition]。
-    if (!shouldPersistStreamPosition(
-      isLiveChannel:
-          isIptvChannelBookUid(keyUid) || isIptvChannelBookUid(_activeBookUid),
-      durationMs: _controller?.durationMs,
-    )) {
-      return;
-    }
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(keyUid, episodeIndex),
+    final String keyUid = identity.progressKey.uid;
+    final int episodeIndex = identity.progressKey.episodeIndex;
+    final HostEpisodeIndex hostEpisode =
+        identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
+    final int? nowMs = await _recordProgress(
+      VideoProgressKey(keyUid, episodeIndex: episodeIndex),
       clamped,
+      source: streamProgressSource(
+        isLiveChannel:
+            isIptvChannelBookUid(keyUid) ||
+            isIptvChannelBookUid(_activeBookUid),
+        durationMs: _controller?.durationMs,
+      ),
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(keyUid, episodeIndex),
-      nowMs,
-    );
-    // 书架流媒体书（YouTube/直链，TODO-1157）**有** VideoBooks 行（[_bookRow] 非空），
-    // 只写 prefs 会让书架的「继续观看 / 在看筛选 / 合集续播选集」对它全部失明——那些
-    // 读的是 `lastPositionMs` / `lastPlayedAt`。与本地 [_persistPosition] 对齐补写 DB 行
-    // （resume 仍走上面的 prefs LWW，两者读写路径互不干扰）。互联远端无行，保持原样。
-    //
-    // 合集连播（在线视频源入库集）时当前成员就是它自己那一行：写 keyUid，不是起播
-    // 那一集的 _activeBookUid——否则换集后的进度全写进第一集的行。
-    if (_bookRow != null) {
-      final String rowUid = _isRemoteCollection ? keyUid : _activeBookUid;
-      await widget.repo.updatePosition(rowUid, clamped, playedAt: nowMs);
-    }
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    if (client == null) return;
+    if (nowMs == null) return;
+    final RemoteVideoClient client = remote.client;
     try {
-      // BUG-3367：互联 host 的当前集 / 单视频（episodeIndex<=0，正是 sweep 用的
-      // `video_remote_position_<uid>` 键）走与 sweep 同一入口，上报成功即推进位置
-      // 基线——否则顺序接力（本机看完、另一台接着看）会被下轮 sweep 误判成冲突。
-      // host-playlist 的非首集（`#ep<n>` 键）sweep 不同步，也就不记基线。
-      if (client is InterconnectSyncBackend && episodeIndex <= 0) {
+      // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
+      // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着
+      // 看）会被下轮 sweep 误判成冲突。host-playlist 的非首集 sweep 不同步，也就不记
+      // 基线。
+      final InterconnectSyncBackend? reportHost = !hostEpisode.isPlaylistEpisode
+          ? interconnectHostOf(client)
+          : null;
+      if (reportHost != null) {
         await _remoteSessionFor(
-          client,
+          reportHost,
         ).report(keyUid, (positionMs: clamped, updatedAtMs: nowMs));
       } else {
         await _remoteReportGate.position(
@@ -6462,7 +6437,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           keyUid,
           clamped,
           nowMs,
-          episodeIndex: episodeIndex,
+          episodeIndex: hostEpisode,
         );
       }
     } catch (e) {
@@ -6470,52 +6445,57 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 暂停上报的基线：上一次告诉服务器的「正在播放」状态；null = 本次起播尚未上报
-  /// Start（不上报暂停/继续）。
-  bool? _lastReportedRemotePlaying;
-
   /// 起播上报（Jellyfin / Emby 的 `/Sessions/Playing`）：流已打开、controller 就绪后
   /// 调一次。此前本仓从不发它，服务器没见过 Start，仪表盘「正在播放」看不到本客户端、
   /// 后续 Progress / Stopped 也没有会话可关联。失败只记日志（离线 / 兼容层无端点）。
   void _startRemotePlaybackSession(
-    RemoteVideoClient client,
-    RemoteVideoInfo info,
+    RemotePlaybackInstance playback,
     int positionMs,
   ) {
     if (_sourceReviewActive) return;
+    final RemoteVideoClient client = playback.client;
     if (client is! RemoteVideoPlaybackSession) return;
-    // 每次起播（[_loadRemoteEpisode] 把基线清回 null）只发一次 Start：加载途中按下
-    // 「从这里继续观看」时，就绪回调与加载收尾会各调一次（BUG-3490）。
-    if (_lastReportedRemotePlaying != null) return;
+    // 每条流只发一次 Start：加载途中按下「从这里继续观看」时，就绪回调与加载收尾会
+    // 各调一次（BUG-3490）。基线挂在这条流上，新的一条流（换集 / 换档）从 null 起。
+    if (playback.lastReportedPlaying != null) return;
     // 起播即「正在播放」（autoPlay）；之后 controller 的 playing 翻转才是暂停 / 继续。
-    _lastReportedRemotePlaying = true;
+    playback.lastReportedPlaying = true;
     unawaited(
-      _remoteReportGate.start(client, info.id, positionMs).catchError((
-        Object e,
-      ) {
-        debugPrint('[VideoFushiPage] remote playback start upload failed: $e');
-        return false;
-      }),
+      _remoteReportGate
+          .start(
+            client as RemoteVideoPlaybackSession,
+            playback.info.id,
+            positionMs,
+          )
+          .catchError((Object e) {
+            debugPrint(
+              '[VideoFushiPage] remote playback start upload failed: $e',
+            );
+            return false;
+          }),
     );
   }
 
   /// controller 监听：播放态翻转即时上报暂停 / 继续（成熟客户端都这么做；此前心跳
-  /// 恒 `IsPaused=false`，用户暂停半小时服务器仍显示在播）。
+  /// 恒 `IsPaused=false`，用户暂停半小时服务器仍显示在播）。同步回调：上报给此刻
+  /// 正在放的那条流。
   void _syncRemotePlaybackPausedState() {
-    final bool? last = _lastReportedRemotePlaying;
+    final RemotePlaybackInstance? playback =
+        _episodeSlot.current.remotePlayback;
+    if (playback == null) return;
+    final bool? last = playback.lastReportedPlaying;
     if (last == null) return;
     final VideoPlayerController? controller = _controller;
-    final Object? session = _effectiveRemoteClient;
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (controller == null || info == null) return;
+    final Object session = playback.client;
+    if (controller == null) return;
     if (session is! RemoteVideoPlaybackSession) return;
     final bool playing = controller.isPlaying;
     if (playing == last) return;
-    _lastReportedRemotePlaying = playing;
+    playback.lastReportedPlaying = playing;
     final int positionMs = controller.positionMs ?? 0;
     unawaited(
       _remoteReportGate
-          .paused(session, info.id, positionMs, paused: !playing)
+          .paused(session, playback.info.id, positionMs, paused: !playing)
           .catchError((Object e) {
             debugPrint('[VideoFushiPage] remote pause state upload failed: $e');
             return false;
@@ -6523,7 +6503,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// 向支持会话生命周期的远端源上报本次播放已停止。
+  /// 向支持会话生命周期的远端源上报 [playback] 这条流已停止（由
+  /// [VideoEpisodeSession.reportRemoteStopped] 认领后调用，每条流只到这里一次）。
   ///
   /// Jellyfin 的 Stopped 不只是最后一次断点写入，还会触发已播放判定、webhook 和
   /// 播放统计；因此只在完成、退出或换集时调用，绝不放进每秒位置心跳。失败只记日志，
@@ -6532,130 +6513,71 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 卡片片段回看中不在这里拦：Stopped 由回看闸门（[_remoteReportGate]）压住，闸门的
   /// 回看分支改为只摘会话、停转码（BUG-5020）——此前这里先 return，Jellyfin / Emby
   /// 回看那一程的转码 ffmpeg 就在服务器上空转到超时。
-  Future<void> _reportRemotePlaybackStopped({
-    required RemoteVideoInfo? info,
-    required RemoteVideoClient? client,
-    required int positionMs,
-    required int generation,
-  }) async {
-    final Object? stopClient = client;
-    if (info == null ||
-        (stopClient is! RemoteVideoPlaybackStop &&
-            stopClient is! RemoteVideoPlaybackDetach)) {
+  Future<void> _reportRemotePlaybackStopped(
+    RemotePlaybackInstance playback,
+    int positionMs,
+  ) async {
+    final Object stopClient = playback.client;
+    if (stopClient is! RemoteVideoPlaybackStop &&
+        stopClient is! RemoteVideoPlaybackDetach) {
       return;
     }
-    if (!_remotePlaybackStopGenerations.add(generation)) return;
     try {
       await _remoteTeardown.track(
-        () => _remoteReportGate.stop(stopClient, info.id, positionMs),
+        () => _remoteReportGate.stop(stopClient, playback.info.id, positionMs),
       );
     } catch (e) {
       debugPrint('[VideoFushiPage] remote playback stop upload failed: $e');
     }
   }
 
-  /// 本页丢掉第 [generation] 次远端播放的流（退出 / 换集 / 换档、换线路重载之前）：
-  /// 让来源释放这次播放在服务端占着的资源（BUG-4461，互联 host 的流票与转码）。
+  /// 本页丢掉 [playback] 这条流（退出 / 换集 / 换档、换线路重载之前，由
+  /// [VideoEpisodeSession.releaseRemote] 认领后调用）：让来源释放这次播放在服务端占着
+  /// 的资源（BUG-4461，互联 host 的流票与转码）。
   ///
   /// 与 [_reportRemotePlaybackStopped] 分开：停止上报在自然播完时也发，那时页面
   /// 还开着、可回拖重看，流不能作废。这里**同步**调用、不等结果——来源在第一个
   /// await 之前就摘下这次会话的登记，紧接着起的新播放（同一视频 id）不受影响；
-  /// 按 generation 去重，晚到的重复调用不会摘掉新会话。回看模式与停止上报同口径
+  /// 认领在这条流上，晚到的重复调用不会摘掉新会话。回看模式与停止上报同口径
   /// 不发（票按 TTL 过期）。
-  void _releaseRemotePlayback({
-    required RemoteVideoInfo? info,
-    required RemoteVideoClient? client,
-    required int generation,
-  }) {
+  void _releaseRemotePlayback(RemotePlaybackInstance playback) {
     if (_sourceReviewActive) return;
-    final Object? releaseClient = client;
-    if (info == null || releaseClient is! RemoteVideoPlaybackRelease) return;
-    if (!_remotePlaybackReleaseGenerations.add(generation)) return;
-    unawaited(releaseClient.releaseRemoteVideoPlayback(info.id));
+    final Object releaseClient = playback.client;
+    if (releaseClient is! RemoteVideoPlaybackRelease) return;
+    unawaited(releaseClient.releaseRemoteVideoPlayback(playback.info.id));
   }
 
-  /// 在第 [generation] 次远端播放会话里把当前集重载到 [positionMs]：换线路 / 手动
-  /// 换档 / 自适应换档 / 换版本共用（HBK-AUDIT-005）。次序与每个异步边界的会话复核
-  /// 见 [reloadRemoteEpisodeInSession]；[generation] 由调用方在**发起时**（它自己的
-  /// 第一个 await 之前）取。会话的 info / client / 集号在这里一次取定，只在会话仍是
-  /// [generation] 时才被用到。返回本程是否收尾成功（false = 页面没了或已被换集接管）。
-  Future<bool> _reloadRemoteEpisodeInSession({
-    required int generation,
+  /// 同一集重载到 [positionMs]：换线路 / 手动换档 / 自适应换档 / 换版本共用
+  /// （HBK-AUDIT-005）。[from] 是调用方在**发起时**（它自己的第一个 await 之前）捕获的
+  /// 那一程；次序与每个异步边界的复核在 [VideoEpisodeSlot.reload]。返回本程是否收尾
+  /// 成功（false = 页面没了或已被换集接管）。
+  Future<bool> _reloadRemoteEpisode(
+    VideoEpisodeSession from, {
     required int positionMs,
-  }) {
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    final int episode = _playingEpisodeIndex < 0 ? 0 : _playingEpisodeIndex;
-    return reloadRemoteEpisodeInSession(
-      generation: generation,
-      currentGeneration: () => _remotePlaybackGeneration,
-      isMounted: () => mounted,
-      release: () => _releaseRemotePlayback(
-        info: info,
-        client: client,
-        generation: generation,
-      ),
-      reportStopped: () => _reportRemotePlaybackStopped(
-        info: info,
-        client: client,
-        positionMs: positionMs,
-        generation: generation,
-      ),
-      load: () => _loadRemoteEpisode(
-        episode,
-        // 必须是 explicitCue，否则 near-end 判据会把「快看完时换档 / 换线路」直接
-        // 归零回片头。
-        startIntent: EpisodeStartIntent.explicitCue,
-        initialPositionMsOverride: positionMs,
-      ),
+  }) async {
+    final VideoEpisodeSession? session = await _episodeSlot.reload(
+      from,
+      positionMs: positionMs,
     );
+    if (session == null || !mounted) return false;
+    if (!await _driver.reloadStream(session, positionMs: positionMs)) {
+      return false;
+    }
+    return mounted && session.isCurrent;
   }
 
-  /// Flush the local position and then report the remote session stop.
-  ///
-  /// The caller deliberately starts this future without awaiting it so route
-  /// exit cannot be blocked by a database write. Keeping the async body here,
-  /// outside the exit method, also makes that non-blocking boundary explicit.
-  Future<void> _flushPositionAndReportRemotePlaybackStopped({
-    required VideoPlayerController? controller,
-    required RemoteVideoInfo? info,
-    required RemoteVideoClient? client,
-    required int? positionMs,
-    required int generation,
-  }) async {
-    try {
-      await controller?.flushPosition();
-    } finally {
-      if (positionMs != null) {
-        await _reportRemotePlaybackStopped(
-          info: info,
-          client: client,
-          positionMs: positionMs,
-          generation: generation,
-        );
-      }
-    }
-  }
-
-  /// Persist a remote episode position and then close that remote playback
-  /// session. The operation is handed to [persistInBackground] by callers.
-  Future<void> _persistRemotePositionAndReportPlaybackStopped({
-    required String uid,
-    required int positionMs,
-    required RemoteVideoInfo? info,
-    required RemoteVideoClient? client,
-    required int generation,
-  }) async {
-    try {
-      await _persistRemotePosition(uid, positionMs);
-    } finally {
-      await _reportRemotePlaybackStopped(
-        info: info,
-        client: client,
-        positionMs: positionMs,
-        generation: generation,
-      );
-    }
+  /// 远端换集时旧一程的收尾（[VideoEpisodeSlot.open]）：按旧一程的身份落断点再上报
+  /// 停止。播放器此刻没有位置（还没起播）时只释放旧流。
+  VideoEpisodeExit _remoteEpisodeExit(RemoteVideoPlaybackBackend remote) {
+    final int? positionMs = _controller?.positionMs;
+    if (positionMs == null) return const VideoEpisodeExit.discard();
+    return VideoEpisodeExit.flush(
+      positionMs: positionMs,
+      flush: (EpisodeIdentity identity, int? positionMs) =>
+          positionMs == null || identical(identity, EpisodeIdentity.unopened)
+          ? Future<void>.value()
+          : _recordAndReportRemoteProgress(remote, identity, positionMs),
+    );
   }
 
   /// 载入一个本地视频行：单视频，或本地合集里的一集（统一合集 Phase 3 起每集是独立
@@ -6665,34 +6587,48 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// DB 有 cue 缓存时直接用 / 重解析）> 本行没有选择时沿用同合集兄弟集最近一次的选择
   /// （[_siblingSubtitleChoice]，按描述匹配到本集，BUG-5464）> sidecar 探测 > 字幕文件夹
   /// > 内封轨自动加载。
-  Future<void> _loadSingle(VideoBookRow row) async {
+  /// 本地单视频起播。[session] 是起播入口（[_init] / [_relinkMissingResource]）开的那一
+  /// 程：每个 await 之后问它还是不是当前，作废了就停，绝不读「当前一程」顶替。
+  Future<void> _loadSingle(
+    VideoBookRow row,
+    VideoEpisodeSession session,
+  ) async {
     // iOS：下面先要读同目录字幕 / 封面等原文件，访问窗口得在第一次读盘前就位
     // （BUG-3697；控制器 load 里还有一道，覆盖不经这里的打开路径）。
-    await SourceFolderAccess.instance.ensureForPath(row.videoPath);
+    await SourceFolderAccess.instance.ensureForPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
+    if (!session.isCurrent) return;
     _loadAlignmentHint = null;
     // 这一集自动挑字幕（同目录外挂 / 字幕文件夹 / 内封轨）的目标语言：读库解析一次，
     // 下面三条兜底与字幕菜单排序共用。
-    _resolvedSubtitleLanguageTag =
+    final String languageTag =
         (await resolveVideoSubtitleLanguageTarget(
           appModel.database,
           row,
-          explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+          explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
           globalDefaultContentLanguage: appModel.defaultContentLanguage,
           preferredCollectionId: widget.playlistCollectionId,
         ))?.tag ??
         '';
-    final bool subtitleExplicitlyOff = SubtitleSource.isOff(row.subtitleSource);
+    if (!session.isCurrent) return;
+    _resolvedSubtitleLanguageTag = languageTag;
+    final bool subtitleExplicitlyOff =
+        row.subtitleSource == StoredSubtitleSource.off;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
-    final String? ownSubtitleChoice = row.subtitleSource;
+    // 本机解析不了的字幕文件也是本行自己的选择：不拿兄弟集的选择替它。
+    final StoredSubtitleSource? ownSubtitleChoice = row.subtitleSource;
     final SiblingSubtitleChoice? siblingChoice = _siblingSubtitleChoice;
     final InheritedSubtitleIntent? inheritedSubtitle =
-        (ownSubtitleChoice == null || ownSubtitleChoice.isEmpty) &&
-            siblingChoice != null
+        ownSubtitleChoice == null && siblingChoice != null
         ? inheritedSubtitleIntent(siblingChoice)
         : null;
-    final ({String videoPath, String? subtitleSource}) paths =
-        await _relocateSingleMediaPaths(row);
+    // 库里存逻辑路径（第 3 批 D2）：容器 / 数据根换位置后按本次登记的根解析，不在读时倒推。
+    final ({String videoPath, String? subtitleSource}) paths = (
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+      subtitleSource: localSubtitleSourceText(row.subtitleSource),
+    );
     // video-20：DB 缓存 cue（整表读）改惰性——字幕显式关闭时读了就丢、外挂档重解析
     // 成功时被覆盖，只在真要用它（回退 / 内嵌轨判定 / 兜底链入口）时才读。
     List<AudioCue> cues = const <AudioCue>[];
@@ -6729,7 +6665,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         !subtitleExplicitlyOff &&
         rehydratePath == null &&
         cues.isNotEmpty &&
-        SubtitleSource.isEmbeddedPersisted(externalSub);
+        SubtitleTrackRef.parse(externalSub) is SubtitleTrackEmbedded;
 
     // TODO-818：用户显式关闭字幕。哨幕短路两个自动重选向量（sidecar 探测 + 内嵌轨
     // 抽取），externalSub 保持哨兵原样传给 _applyLoad，恢复后仍是关闭态；cues 保持
@@ -6741,6 +6677,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _activeBookUid,
         primeAlignment: true,
       );
+      if (!session.isCurrent) return;
       cues = reparsed.isNotEmpty
           ? reparsed
           : await widget.repo.loadCues(_activeBookUid);
@@ -6800,7 +6737,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           cues.isEmpty &&
           graphicStreamIndex == null) {
         if (inheritedSubtitle is InheritSubtitleOff) {
-          externalSub = SubtitleSource.offSentinel;
+          externalSub = const SubtitleTrackOff().persisted;
         } else {
           final ({
             String persisted,
@@ -6822,7 +6759,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 自动探测这几层只在「上面都没拿到字幕、也没被关掉」时试：已确定渲染图形轨不再试
     // （BUG-3103），兄弟集关了字幕（①b）也不再试。
     if (!subtitleExplicitlyOff &&
-        !SubtitleSource.isOff(externalSub) &&
+        SubtitleTrackRef.parse(externalSub) is! SubtitleTrackOff &&
         cues.isEmpty &&
         graphicStreamIndex == null) {
       // ② 仍为空：退默认 sidecar 探测。判据只看「还没有 cue」——旧判据额外要求
@@ -6848,11 +6785,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // ③ 还是空：别拿一个恢复不出任何内容的外挂源去挡住播放器的内封轨自动加载
       // （`VideoPlayerController.load` 只在「无外挂路径 + 无 cue」时才后台抽内封文本轨）。
       // 只影响本次加载，**不回写 DB**——用户选过的源仍在库里，下次仍会先试它。
-      if (cues.isEmpty && !SubtitleSource.isEmbeddedPersisted(externalSub)) {
+      if (cues.isEmpty &&
+          SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded) {
         externalSub = null;
       }
     }
+    if (!session.isCurrent) return;
     await _applyLoad(
+      session: session,
       videoPath: paths.videoPath,
       cues: cues,
       title: row.title,
@@ -6868,32 +6808,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       externalSubtitlePath: externalSub,
       renderGraphicStreamIndex: graphicStreamIndex,
     );
-  }
-
-  Future<({String videoPath, String? subtitleSource})>
-  _relocateSingleMediaPaths(VideoBookRow row) async {
-    final String? relocatedVideo = await relocateMissingAppDocumentPath(
-      row.videoPath,
-    );
-    final String videoPath = relocatedVideo ?? row.videoPath;
-    final String? subtitleSource = row.subtitleSource;
-    final String? relocatedSubtitle =
-        subtitleSource == null || subtitleSource.isEmpty
-        ? null
-        : await relocateMissingAppDocumentPath(subtitleSource);
-    final String? effectiveSubtitle = relocatedSubtitle ?? subtitleSource;
-    if (relocatedVideo != null || relocatedSubtitle != null) {
-      await widget.repo.updateLocalMediaPaths(
-        _activeBookUid,
-        videoPath: relocatedVideo,
-        subtitleSource: relocatedSubtitle,
-      );
-      debugPrint(
-        '[VideoFushiPage] relocated app-owned media path(s): '
-        'video=${relocatedVideo != null} subtitle=${relocatedSubtitle != null}',
-      );
-    }
-    return (videoPath: videoPath, subtitleSource: effectiveSubtitle);
   }
 
   /// 恢复本视频行自己持久化的字幕源 [persisted]：在 [videoPath] 的可用字幕源里用
@@ -6920,11 +6834,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 主要救合集里的一集（只存源指针不存 cue）。这里恢复的是**本行自己**的选择，同一
     // 视频本就该恢复同一档；别的集的导入档不会经这里搬过来（BUG-165，见
     // [inheritedSubtitleIntent]）。
-    if (isImportedExternalSubtitlePath(persisted) &&
-        await File(persisted).exists()) {
+    if (SubtitleTrackRef.parse(persisted) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
       final SubtitleSource external = SubtitleSource.external(
-        externalPath: persisted,
-        label: p.basename(persisted),
+        externalPath: path,
+        label: p.basename(path),
       );
       final List<AudioCue> cues = await _loadCuesForSourceInLoad(
         external,
@@ -6990,9 +6906,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String bookUid = _activeBookUid;
     final VideoPlayerController? controller = _controller;
     final bool disc = controller?.isBlurayNavigationSession == true;
-    final String? savedPrimary = disc ? _bookRow?.subtitleSource : null;
+    final String? savedPrimary = disc
+        ? localSubtitleSourceText(_bookRow?.subtitleSource)
+        : null;
     final String? savedSecondary = disc
-        ? _bookRow?.secondarySubtitleSource
+        ? localSubtitleSourceText(
+            (await _playbackSettings.row(bookUid))?.secondarySubtitle,
+          )
         : null;
     final List<SubtitleSource> sources =
         controller?.isBlurayNavigationSession == true
@@ -7108,11 +7028,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// async：档案常是视频同目录 sidecar，视频在网络盘上时同步 stat 会冻结 UI isolate
   /// （BUG-3756）。
   Future<String?> _rehydratableExternalSubtitlePath(String? source) async {
-    if (source == null || source.isEmpty) return null;
-    if (SubtitleSource.isOff(source)) return null;
-    if (subtitleFormatForPath(source) == null) return null;
-    if (!await File(source).exists()) return null;
-    return source;
+    if (SubtitleTrackRef.parse(source) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
+      return path;
+    }
+    return null;
   }
 
   /// 探测视频同目录 sidecar 字幕并解析为 cue（无则 null）。
@@ -7146,7 +7068,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
       if (cues.isEmpty) return null;
       return (path: sidecarPath, cues: cues);
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] sidecar parse failed: $e');
       return null;
     }
@@ -7194,7 +7116,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         content: text,
         bookUid: bookUid,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] external subtitle parse failed: $e');
       return const <AudioCue>[];
     }
@@ -7217,12 +7139,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [RemoteVideoStreamHeaders.httpHeaderFields]；其它远端/本地播放恒返回空 map
   /// （[applyHttpHeaderFieldsToPlayer] 据此 no-op，既有播放路径零影响）。
   Map<String, String> get _streamHttpHeaderFields {
-    final Object? client = _effectiveRemoteClient;
-    if (client is RemoteVideoStreamHeaders) return client.httpHeaderFields;
-    return const <String, String>{};
+    return _backend.capability<RemoteVideoStreamHeaders>()?.httpHeaderFields ??
+        const <String, String>{};
   }
 
   Future<void> _applyLoad({
+    // 这次载入属于哪一程起播：起播入口传自己开的那一程（[VideoEpisodeSlot.open]），
+    // 同一集内的重载（切画质档 / 回退线路）传当前一程。
+    required VideoEpisodeSession session,
     required String? videoPath,
     String? mediaUri,
     required List<AudioCue> cues,
@@ -7242,22 +7166,23 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bool detectHls = true,
     // 互联 host 的蓝光标题段表（见 [VideoPlayerController.load] 的同名参数）。
     BlurayRemoteTitle? remoteDiscTitle,
-    // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）。
-    RemoteDiscMenuSource? remoteDisc,
     // 开盘前检查刚验证过的 BD-J Java 目录（见 [VideoPlayerController.load] 的同名参数）。
     String? verifiedBlurayJavaHome,
   }) async {
+    // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）：流式原盘才有。
+    final RemoteDiscMenuSource? remoteDisc = _driver.discSource;
     _debugLastLoadSubtitle = (
       source: externalSubtitlePath,
       cueCount: cues.length,
     );
     // 常规载入换了一条流：记下它的外挂音轨，供同一条流的切档重载沿用（见
-    // [_streamExternalAudioTracks]）。切档重载（detectHls=false）自己就是从这里取的。
-    if (detectHls) _streamExternalAudioTracks = externalAudioTracks;
-    // 本程所属的远端集序号（[_loadRemoteEpisode] 每程前进；本地载入不前进，恒等）。
-    // 载入途中用户换了集，这一程就作废：失败不置页面失败态、成功也不写页面状态，
-    // 新的一程接管（BUG-4997）。
-    final int loadSeq = _episodeLoadSeq;
+    // [_episode.streamExternalAudioTracks]）。切档重载（detectHls=false）自己就是从这里取的。
+    if (detectHls) {
+      session.state.streamExternalAudioTracks = externalAudioTracks;
+    }
+    // 载入途中用户换了集 / 重新起播，这一程就作废：失败不置页面失败态、成功也不写
+    // 页面状态，新的一程接管（BUG-4997）。
+    final VideoEpisodeSession loadSeq = session;
     _unregisterVideoRemote();
     // 新一次载入作废上一次的网络流「没打开」判定（换集 / 重试共用同一 controller，
     // 旧定时器不得给新一程判死）。
@@ -7267,9 +7192,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // Manual cross-episode navigation retains the session, without reusing the
     // original episode's locator or fingerprint for the newly selected file.
     // 远端条目（互联 host）的字节在 host 上，本机没有文件可比指纹：回跳前已由 host
-    // 对原文件算指纹核验过（见 card_source_router 的 resolveRemoteCardSourceVideo），
-    // 不在这里按本地指纹判死。
-    final CardSourceLink? source = _isRemote ? null : widget.sourceReview;
+    // 对原文件算指纹核验过，不在这里按本地指纹判死（[_VideoPlaybackDriver.verifiesSourceFingerprint]）。
+    final CardSourceLink? source = _driver.verifiesSourceFingerprint
+        ? widget.sourceReview
+        : null;
     // 无指纹的链接是在线内容身份（BUG-3490），身份由库 uid 担保。
     if (source != null && source.fingerprint != null) {
       bool matches = false;
@@ -7323,7 +7249,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // HDR 输出模式交给控制器。
     controller.configureHdrOutput(mode: _videoHdrOutputMode);
     controller.setSourceDolbyVisionHint(
-      _isRemote && _remoteSourceRequiresDolbyVisionReshape,
+      _driver.requiresDolbyVisionReshape(session),
     );
     // BUG-772：首开新建的在途 controller 登记进字段，让页面 dispose 能主动取消它。
     // 换集复用同一 _controller 时不设，避免误 dispose 正在用的实例。
@@ -7343,13 +7269,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           externalSubtitlePath ?? _currentSubtitleSource,
         );
     final VideoMpvConfig mpvConfig = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     );
     // 解析启用的 mpv 着色器为绝对路径（桌面 libmpv 生效，移动端最终静默）。
     // 「画质增强」主开关关闭时保留持久化勾选，但运行时旁路所有 shader。
     final List<String> shaderPaths = mpvConfig.highQuality
         ? await resolveEnabledShaderPaths(
-            decodeEnabledShaders(appModel.videoShadersEnabled),
+            decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
           )
         : const <String>[];
     // 装载 mpv_scripts 目录全部 Lua 脚本（目录即开关，对齐 mpv `scripts/`；每 Player
@@ -7357,7 +7283,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final List<String> luaScriptPaths = await listLuaScriptPaths();
     // 上面两次 await 期间用户可能又换了集：作废的一程绝不能再发起 load——它会让控制器的
     // loadToken 前进，反过来把新一集正在进行的 load 判成过期（BUG-4997）。
-    if (loadSeq != _episodeLoadSeq || !mounted) {
+    if (!loadSeq.isCurrent || !mounted) {
       releaseOwnInitialController();
       return;
     }
@@ -7391,13 +7317,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         cues: cues,
         initialPositionMs: initialPositionMs,
         startIntent: startIntent,
-        resumeMode: appModel.videoResumeMode,
+        resumeMode: appModel.prefsRepo.videoResumeMode,
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
         externalSubtitlePath: externalSubtitlePath,
         // TODO-818：externalSubtitlePath 为「显式关闭」哨兵时，禁止 controller 后台
         // 自动抽取内嵌文本轨成 cue（否则关了字幕重启又被内嵌轨自动选上）。
-        subtitleExplicitlyOff: SubtitleSource.isOff(externalSubtitlePath),
+        subtitleExplicitlyOff:
+            SubtitleTrackRef.parse(externalSubtitlePath) is SubtitleTrackOff,
         renderGraphicStreamIndex: renderGraphicStreamIndex,
         shaderPaths: shaderPaths,
         luaScriptPaths: luaScriptPaths,
@@ -7411,15 +7338,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         verifiedBlurayJavaHome: verifiedBlurayJavaHome,
         onEmbeddedSubtitleAutoLoad: _handleEmbeddedSubtitleAutoLoad,
         preferredSubtitleLanguages: parseSubtitleLanguagePreferences(
-          appModel.videoSubtitlePreferredLanguages,
+          appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint('[VideoFushiPage] video load failed: $e\n$stack');
       ErrorLogService.instance.log('VideoFushi.load', e, stack);
       releaseOwnInitialController(); // BUG-772：在途结束（失败），清标记
-      if (mounted && loadSeq == _episodeLoadSeq) {
+      if (mounted && loadSeq.isCurrent) {
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -7428,7 +7355,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       return;
     }
-    if (loadSeq != _episodeLoadSeq) {
+    if (!loadSeq.isCurrent) {
       // 作废的一程：控制器已被新一程的 load 接管（loadToken 前进，本程 load 静默返回），
       // 这里再写音量 / 制卡源 / 标题 / 字幕选择态都会盖掉新一集的。
       releaseOwnInitialController();
@@ -7438,7 +7365,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // BUG-2032：随包 libmpv 有没有编 Lua 是按平台固定的二进制事实，探到就落 pref，
     // 让全局设置页（无播放器）也能如实说明脚本开关在本平台是否可用。
     if (controller.luaCapability != MpvLuaCapability.unknown) {
-      unawaited(appModel.setVideoMpvLuaCapability(controller.luaCapability));
+      unawaited(
+        appModel.prefsRepo.setVideoMpvLuaCapability(controller.luaCapability),
+      );
     }
     // TODO-1000：远端/流视频（videoPath==null）把制卡抽取源设为可 seek 的流 URL，使
     // ImmersionMiningEngine 能从流 URL 按时间戳裁 GIF/音频（本地视频仍用 videoPath）。
@@ -7465,13 +7394,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 流式原盘会话：标题在 host 的库里，本机没有行可写。
     // 远端断点会经客户端上报：登记进 [_remoteTeardown]，dispose 里 controller 的最后
     // 一次写入还在途时，本页自建的客户端不先关（BUG-5012）。
-    controller.onPositionWrite = remoteDisc != null
-        ? null
-        : _isRemote
-        ? (String uid, int posMs) =>
-              _remoteTeardown.track(() => _persistRemotePosition(uid, posMs))
-        : _persistPosition;
-    if (!mounted || loadSeq != _episodeLoadSeq) {
+    // 流式原盘会话的标题不绑定库行、不写进度。
+    controller.onPositionWrite = switch (_backend) {
+      RemoteDiscVideoPlaybackBackend() => null,
+      final RemoteVideoPlaybackBackend remote =>
+        (String _, int posMs) => _remoteTeardown.track(
+          () => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs),
+        ),
+      LocalVideoPlaybackBackend() ||
+      WebVideoPlaybackBackend() => _recordLocalProgress,
+    };
+    if (!mounted || !loadSeq.isCurrent) {
       releaseOwnInitialController(); // BUG-772：在途结束（页已卸载 / 本程作废），清标记
       return;
     }
@@ -7480,16 +7413,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.dolbyVisionColorsUnsupportedNotifier
       ..removeListener(_onDolbyVisionColorsUnsupportedChanged)
       ..addListener(_onDolbyVisionColorsUnsupportedChanged);
-    if (_isRemote) {
-      controller.removeListener(_syncRemotePlaybackPausedState);
-      controller.addListener(_syncRemotePlaybackPausedState);
-    }
     controller.removeListener(_onDiscNavigationChanged);
     controller.addListener(_onDiscNavigationChanged);
+    // 按来源挂的监听（远端流：暂停 / 继续即时上报；原盘：反复缓冲提示）先摘后挂。
+    controller.removeListener(_syncRemotePlaybackPausedState);
     controller.removeListener(_onRemoteDiscBufferingChanged);
-    if (remoteDisc != null) {
-      controller.addListener(_onRemoteDiscBufferingChanged);
-    }
+    _driver.attachPlaybackListeners(controller);
     _attachControllerChapterListener(controller);
     // 「跳转回退」旁听进度条落点（jump_history.part.dart）。
     _attachVideoJumpHistory(controller);
@@ -7526,7 +7455,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _subtitleMenuSourcesPath = null;
         // BUG-1861：导入档登记同样按视频源作用域，换源一并清空（换集后上一集下载的
         // 档案不该继续挂在新集的字幕轨列表里）。
-        _importedSubtitleSources = const <SubtitleSource>[];
+        session.state.importedSubtitleSources = const <SubtitleSource>[];
       }
       // externalSubtitlePath 即持久化值：外挂路径 / `embedded:<n>` / `off:`（显式关闭
       // 哨兵，TODO-818）都按原样写进 _currentSubtitleSource 供菜单高亮。内嵌自动加载
@@ -7585,7 +7514,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 拍板台 P9AS-fvjJh：视频就绪时作品 uid 与画面尺寸都有了——记住的作品方向、
     // 「按视频比例」进入方向在这里落定。
     _syncVideoAspectRatio(controller);
-    unawaited(_applyVideoOrientationLock());
+    unawaited(_refreshRememberedOrientation());
 
     // 视频就绪后预热查词浮层（BUG-094）：seed 一个常驻隐藏热 WebView，全程复用，
     // 查词不再每次冷加载白屏。放成功分支（缺书/错误态不预热，无视频无需查词）。
@@ -7623,14 +7552,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (widget.initialRemoteFavorite != null &&
         !_initialRemoteFavoriteApplied) {
       _initialRemoteFavoriteApplied = true;
-      await _restoreSecondarySubtitle(controller);
+      await _restoreSecondarySubtitle(controller, session);
       if (mounted) {
         try {
           await _openRemoteVideoFavorite(widget.initialRemoteFavorite!);
-        } catch (error, stack) {
+        } on Exception catch (error, stack) {
           // 可预期的失败（歧义 / 字幕缺失 / 来源不可用）带自己的稳定码报回手机。
           if (error is VideoRemoteException) {
-            appModel.videoRemoteHost.reportError(
+            appModel.syncHost.videoRemoteHost.reportError(
               error.code,
               reason: error.reason,
             );
@@ -7647,7 +7576,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
       }
     } else {
-      unawaited(_restoreOrDefaultSecondarySubtitle(controller));
+      unawaited(_restoreOrDefaultSecondarySubtitle(controller, session));
     }
   }
 
@@ -7656,13 +7585,22 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （反馈 Fz9HXThdSW）。
   Future<void> _restoreOrDefaultSecondarySubtitle(
     VideoPlayerController controller,
+    VideoEpisodeSession session,
   ) async {
-    await _restoreSecondarySubtitle(controller);
+    await _restoreSecondarySubtitle(controller, session);
+    if (!session.isCurrent) return;
     final String? primary = _currentSubtitleSource;
-    if (primary == null || primary.isEmpty || SubtitleSource.isOff(primary)) {
+    final SubtitleTrackRef? primaryRef = SubtitleTrackRef.parse(primary);
+    if (primary == null ||
+        primaryRef == null ||
+        primaryRef is SubtitleTrackOff) {
       return;
     }
-    await _applyDefaultSecondarySubtitle(controller, primarySource: primary);
+    await _applyDefaultSecondarySubtitle(
+      controller,
+      session: session,
+      primarySource: primary,
+    );
   }
 
   /// 副字幕默认语言（反馈 Fz9HXThdSW，参考 PotPlayer「次字幕语言」）：这集没记住过副字幕
@@ -7671,22 +7609,25 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 下次打开就按新偏好挑；用户在菜单里显式选择才记住。
   Future<void> _applyDefaultSecondarySubtitle(
     VideoPlayerController controller, {
+    required VideoEpisodeSession session,
     required String primarySource,
     List<SubtitleSource>? sources,
   }) async {
-    if (_isRemote || controller.isBlurayNavigationSession) return;
+    if (!_driver.appliesDefaultSecondarySubtitle ||
+        controller.isBlurayNavigationSession) {
+      return;
+    }
     if (_currentSecondarySubtitleSource != null) return;
     final List<String> preferences = parseSubtitleLanguagePreferences(
-      appModel.videoSecondarySubtitlePreferredLanguages,
+      appModel.prefsRepo.videoSecondarySubtitlePreferredLanguages,
     );
     if (preferences.isEmpty) return;
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return;
     final String bookUid = _activeBookUid;
-    final int generation = _episodeLoadSeq;
     bool current() =>
         mounted &&
-        generation == _episodeLoadSeq &&
+        session.isCurrent &&
         bookUid == _activeBookUid &&
         identical(_controller, controller) &&
         _currentSecondarySubtitleSource == null;
@@ -7715,11 +7656,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 观看统计的身份 `(uid, episodeIndex)` = 本页此刻播的那个视频：书架书（本地视频 /
   /// 流媒体书）是 `_activeBookUid`（本地每集独立页面，集下标恒 0）；远端与断点键
-  /// [_remotePositionKeyForIndex] 同口径——合集连播 = (当前成员 id, 0)，换成员即换身份；
+  /// [RemoteVideoPlaybackBackend.episodeIdentity] 同口径——合集连播 = (当前成员 id, 0)，换成员即换身份；
   /// host-playlist（同 id 多集）= (_activeBookUid, 集下标)，id 不变、按集覆盖并集分开。
-  (String uid, int episodeIndex) get _watchStatsIdentity => _isRemote
-      ? _remotePositionKeyForIndex(_currentEpisode)
-      : (_activeBookUid, 0);
+  (String uid, int episodeIndex) get _watchStatsIdentity {
+    final EpisodeProgressKey key = _contentEpisodeKey;
+    return (key.uid, key.episodeIndex);
+  }
+
+  /// 这一集内容的身份键（卡片来源 / 观看统计）：远端按当前一程的身份（合集成员 id、host
+  /// 集下标），书架书恒 `(本书, 0)`——统一合集 Phase 3 起每集是独立的库行。
+  EpisodeProgressKey get _contentEpisodeKey => _backend.progressKeyOf(
+    _episodeIdentity,
+    bookKey: EpisodeProgressKey(_activeBookUid, 0),
+  );
 
   /// 当前 [_watchTracker] 的覆盖并集偏好键；身份变了据此判「要不要重建」。
   String? _watchTrackerCoverageKey;
@@ -7745,11 +7694,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// media tracking, which links them from the server's ids. Null for other
   /// remote sources (they have no ids to link from).
   Future<void> Function()? _remoteTrackingCompletion() {
-    // Object? so the capability check below promotes it.
-    final Object? client = _effectiveRemoteClient;
-    final String? id = _effectiveRemoteInfo?.id;
+    final RemoteVideoTrackingEpisodeFetch? client = _backend
+        .capability<RemoteVideoTrackingEpisodeFetch>();
+    final String? id = _driver.sourceItemId;
     if (!appModel.isMediaTrackingOn ||
-        client is! RemoteVideoTrackingEpisodeFetch ||
+        client == null ||
         id == null ||
         id.isEmpty) {
       return null;
@@ -7799,10 +7748,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // host 的 bookUid（同步后与 host 同一媒体归并），媒体服务器 = 服务器条目 id；
     // 统计页对不在库的键已按「已删视频的历史」容错展示（段自带 title）。
     final (String uid, int episodeIndex) = _watchStatsIdentity;
-    final String coverageKey = videoWatchCoverageEpisodePrefKey(
-      uid,
-      episodeIndex,
-    );
+    final String coverageKey = videoCoverageUid(uid, episodeIndex);
     // 原盘「全部播放」：采集器看的是当前这一集的时间轴（BUG-5356），区间变了同样重建。
     final BlurayMenuEpisode? axis = _discMenuActiveEpisode;
     final VideoWatchTracker? current = _watchTracker;
@@ -7823,7 +7769,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 换集 / 换成员不是「打开」。不在 initState 读：错误态 smoke 的 AppModel 未初始化。
     if (!_studyStartModeApplied) {
       _studyStartModeApplied = true;
-      _studyClockGate.applyStartMode(appModel.readerStudyClockStartMode);
+      _studyClockGate.applyStartMode(
+        appModel.prefsRepo.readerStudyClockStartMode,
+      );
     }
     // 单集看完上报：媒体服务器的集（直接播放或已入库的 media-server:// 行）走
     // [_remoteTrackingCompletion]（按服务器 ProviderIds 关联）；其余书架书走本地链路；
@@ -7846,7 +7794,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               mediaKey: uid,
               title: title,
               // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-              idleTimeout: appModel.readingIdleTimeout,
+              idleTimeout: appModel.prefsRepo.readingIdleTimeout,
               // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
               isActive: () => _studyAccrualClaim.timeAllowed,
               onWriteError: (Object e, StackTrace st) => ErrorLogService
@@ -7856,8 +7804,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             ),
             // 已看过的片内区间并集按视频身份持久化：只给字幕字数判「看过没」（次日
             // 重看不再计字；时长照计）。
-            loadCoverage: () => db.getPref(coverageKey),
-            saveCoverage: (String json) => db.setPref(coverageKey, json),
+            loadCoverage: () =>
+                db.getMediaPlayCoverage(kMediaPlayCoverageVideo, coverageKey),
+            saveCoverage: (String json) => db.setMediaPlayCoverage(
+              kMediaPlayCoverageVideo,
+              coverageKey,
+              json,
+            ),
             // BUG-3491（所有者 2026-10-17 拍板）：播放不再给库条目自动打「已看」勾；
             // 列表显示时间进度 + 百分比，续播 / 已看计数认「手动标记或进度到片尾区」。
             // 只保留单集看完的媒体追踪上报。
@@ -7906,7 +7859,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _promptMissingResource(String title) async {
     final VideoBookRow? row = _missingRow;
     // 仅单视频条目（非播放列表、非远端）提供「删除条目」；缺 row 也不提供删除。
-    final bool canDelete = row != null && !_isPlaylist && !_isRemote;
+    final bool canDelete =
+        row != null && !_isPlaylist && _driver.offersLibraryRepair;
     final _MissingResourceChoice? choice =
         await showAppDialog<_MissingResourceChoice>(
           context: context,
@@ -7957,7 +7911,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// - **播放列表 / 其它**：打开与视频库共用的 [VideoImportDialog] 走真实导入流程，
   ///   导入成功后退回视频库（库内出现新条目）。至少是可见的真实动作，不再空转。
   Future<void> _reimportMissingResource(VideoBookRow? row) async {
-    if (row != null && !_isPlaylist && !_isRemote) {
+    if (row != null && !_isPlaylist && _driver.offersLibraryRepair) {
       await _relinkMissingResource(row);
       return;
     }
@@ -8001,12 +7955,23 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       pickedPath: picked.path,
       isRealPath: picked.isRealPath,
       bookUid: row.bookUid,
-      copiesRoot: await enginePaths.pickedVideoCopiesDirectory(),
     );
     if (!mounted) return;
-    // 持久化新路径（只写 videoPath，进度 / 字幕 / 音轨 / 倍速等其它列不动，
-    // updateLocalMediaPaths 用 Value.absent() 保持未触及）。
-    await widget.repo.updateLocalMediaPaths(row.bookUid, videoPath: newPath);
+    // 持久化新路径（BUG-5530）：按路径关联的列（videoPath、playlistJson 各集 path、
+    // 规格 / ED2K 缓存、指着这个文件的刮削图）一次事务改过去；进度 / 字幕 / 音轨 /
+    // 倍速等按 bookUid 的列不动。旧值不是本地绝对路径（早年入库的 content:// 等）时
+    // 没有任何路径列可迁，只写 videoPath。
+    final int migrated = await widget.repo.applyMediaFileMoves(
+      moved: MovedMediaFiles(<String, String>{
+        rootRegistry.localPathOrEmpty(row.videoPath): newPath,
+      }),
+    );
+    if (migrated == 0) {
+      await widget.repo.updateLocalMediaPaths(
+        row.bookUid,
+        videoPath: rootRegistry.toStored(newPath),
+      );
+    }
     // 重读最新行（承载新 videoPath + 其它未变列），清缺失态后原地重新载入播放。
     final VideoBookRow? updated = await widget.repo.getByBookUid(row.bookUid);
     if (updated == null || !mounted) return;
@@ -8020,7 +7985,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _failTorrentVideo = null;
     });
     _showOsd(t.video_resource_relink_success, severity: ToastSeverity.success);
-    await _loadSingle(updated);
+    // 换了一份文件重新起播：新一程，沿 [_loadSingle] 传到 [_applyLoad]。缺失态下没有
+    // 在播的位置可落。
+    final VideoEpisodeSession session = _episodeSlot.open(
+      _localEpisodeIdentity(_activeBookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
+    await _loadSingle(updated, session);
   }
 
   /// 缺失态删除：二次确认后复用 repository 的完整删除 operation，DB 行、app-owned
@@ -8083,9 +8054,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         setState(() => _currentSubtitleSource = source.toPersistedValue());
         final VideoPlayerController? controller = _controller;
         if (controller != null) {
+          // 控制器自动挑轨的回调（同步）：默认副字幕属于此刻这一程。
+          final VideoEpisodeSession session = _episodeSlot.current;
           unawaited(
             _applyDefaultSecondarySubtitle(
               controller,
+              session: session,
               primarySource: source.toPersistedValue(),
             ),
           );
@@ -8120,77 +8094,52 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// 位置持久化（controller 每秒至多一次回调）。
+  /// 网页档进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
+  Future<void> _recordWebProgress(String uid, int posMs) async {
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
+  }
+
+  /// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 播放列表：把进度记到**当前集**的 [PlaylistEntry.positionMs] 并回写整段
-  /// playlistJson（每集各记自己的进度，换集互不干扰）。单视频：写
-  /// VideoBook.lastPositionMs，并镜像到 `video_remote_position_<uid>` +
-  /// `video_remote_position_at_<uid>` prefs（TODO-816 断点②）。
-  ///
-  /// 镜像目的：host 本机播放此视频时，client 拉清单经 host 的 getVideoPosition 读的是
-  /// prefs 键空间；若本机播放只写 lastPositionMs / playlistJson 不写 prefs，host 自看
-  /// 进度就进不了同步读取键 → client 拿不到（用户报「服务端看了视频，客户端再看进度是
-  /// 0」）。镜像后与远端 resume 路径（[_persistRemotePosition]）统一键空间。TODO-885：
-  /// 播放列表也按集镜像到 `video_remote_position_<uid>#ep<N>`，让 client 按集恢复 host
-  /// 自看进度（与远端剧集列表的按集 key 同源）。
-  Future<void> _persistPosition(String uid, int posMs) async {
-    if (_sourceReviewActive) return;
+  /// 统一合集 Phase 3 起每集是独立视频行 → 恒按 `(uid, 0)` 记。本机作为互联 host
+  /// 时对端经 host 端点读的也是这一行（`video_progress`），本机自看的进度对端照样拿得到。
+  Future<void> _recordLocalProgress(String uid, int posMs) async {
     // 原盘「全部播放」：位置在整条播放列表上，记到播放头所在的那一集、按那一集自己的
-    // 时间轴（BUG-5312 / BUG-5356）。
+    // 时间轴与片长（播放器的时长是整条播放列表，BUG-5312 / BUG-5356）。
     final ({String uid, int positionMs, int durationMs})? episode =
         _discMenuEpisodeProgress(uid, posMs);
-    if (episode != null) {
-      return _persistLibraryPosition(
-        episode.uid,
-        episode.positionMs,
-        durationMs: episode.durationMs,
-      );
-    }
-    return _persistLibraryPosition(uid, posMs);
+    await _recordProgress(
+      VideoProgressKey(episode?.uid ?? uid),
+      episode?.positionMs ?? posMs,
+      source: VideoProgressSource.localPlayback,
+      durationMs: episode?.durationMs,
+    );
   }
 
-  /// [_persistPosition] 的落库部分：[posMs] 已在库行 [uid] 自己的时间轴上。
-  /// [durationMs] 见 [_persistKnownDuration]。
-  Future<void> _persistLibraryPosition(
-    String uid,
+  /// 本页一切播放断点写入的唯一出口（本地片源 / 网页档 / 远端流）：写进进度表
+  /// （[VideoProgressStore.record]，门槛按 [source]），连同播放器此刻知道的真实片长
+  /// （BUG-3491：合集续播靠它分清「已打勾的集重看到一半」与「看完了」，集卡靠它算观看
+  /// 百分比）。[durationMs] 给了就用它（原盘「全部播放」里的一集）。源审阅期间不写。
+  /// 返回这一拍盖的戳（没写为 null）。
+  Future<int?> _recordProgress(
+    VideoProgressKey key,
     int posMs, {
+    required VideoProgressSource source,
     int? durationMs,
-  }) async {
-    final int clamped = posMs < 0 ? 0 : posMs;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    // 统一合集 Phase 3：每集是独立 VideoBooks 行 → 恒单视频持久化（写该集自己的
-    // lastPositionMs + 按集 0 镜像远端进度键）。播放列表不再靠 playlistJson 存每集进度。
-    await widget.repo.updatePosition(uid, posMs);
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(uid, 0),
-      clamped,
+  }) {
+    if (_sourceReviewActive) return Future<int?>.value();
+    return VideoProgressStore.of(appModel.database).record(
+      key,
+      posMs,
+      source: source,
+      durationMs: durationMs ?? _controller?.durationMs,
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(uid, 0),
-      nowMs,
-    );
-    await _persistKnownDuration(uid, durationMs: durationMs);
-  }
-
-  /// 上次为哪一集记下了多长的片长（只在变化时重写，见 [_persistKnownDuration]）。
-  (String uid, int durationMs)? _persistedDuration;
-
-  /// BUG-3491：把本集**真实片长**记进 `video_duration_ms_<uid>`。库里没有片长列，
-  /// 合集续播要靠它分清「已打勾的集重看到一半」与「看完了」，集卡要靠它算观看
-  /// 百分比（见 video_duration_pref.dart）。片长是文件事实，同一集只写一次。
-  ///
-  /// [durationMs] 给了就用它（原盘「全部播放」里的一集：播放器的时长是整条播放列表）。
-  Future<void> _persistKnownDuration(String uid, {int? durationMs}) async {
-    durationMs ??= _controller?.durationMs;
-    if (durationMs == null || durationMs <= 0) return;
-    final (String uid, int durationMs)? last = _persistedDuration;
-    if (last != null && last.$1 == uid && last.$2 == durationMs) return;
-    final int? stored = videoDurationMsFromPref(
-      appModel.prefsRepo.getPref(videoDurationPrefKey(uid)),
-    );
-    _persistedDuration = (uid, durationMs);
-    if (stored == durationMs) return;
-    await appModel.prefsRepo.setPref(videoDurationPrefKey(uid), durationMs);
   }
 
   void _prewarmNextEpisodeSubtitleCache() {
@@ -8200,7 +8149,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (next == null) return;
     final String path = _episodes[next].path;
     // 只有本机文件有内嵌字幕可预热：流媒体书（直链 / 网页站地址）、网页档剧集都没有。
-    if (_webMode ||
+    if (!_driver.prewarmsEpisodeSubtitles ||
         path.isEmpty ||
         path == _lastPrewarmedEpisodePath ||
         isNetworkStreamUrl(path)) {
@@ -8221,101 +8170,26 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String _safeFileName(String input) =>
       input.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
 
-  /// 把后端这一集的默认外挂字幕下到临时目录（起播挂字幕与「只登记成菜单行」共用）。
-  ///
-  /// 与取流同一个主机侧集序号 [streamEpisodeIndex]：合集连播里 [index] 是合集内
-  /// 位置，每个成员在主机上都是单视频（恒 0）；传 [index] 主机必回 404，第 2 集起
-  /// 永远拿不到主机选定的外挂字幕（反馈 XmUBLYR1Ut，BUG-3615 漏的客户端一半）。
-  Future<File> _downloadRemoteBackendDefaultSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info, {
-    required int index,
-    required int streamEpisodeIndex,
-    required String? fileName,
-    void Function(double progress)? onProgress,
-  }) async {
-    final Directory temp = await getTemporaryDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName('${info.id}_ep$index', fileName),
-      ),
-    );
-    await client.getRemoteVideoSubtitle(
-      info.id,
-      subtitle,
-      episodeIndex: streamEpisodeIndex,
-      onProgress: onProgress,
-    );
-    return subtitle;
-  }
-
-  /// 把互联 host 上这一集的外挂字幕 [sidecar] 按文件名下到临时目录（反馈
-  /// -CaVsioFhG）。同一集里已下过且文件还在 → 直接复用（[_remoteSidecarSubtitlePaths]）。
-  /// [streamEpisodeIndex] 与 [_downloadRemoteBackendDefaultSubtitle] 同口径（主机侧集序号）。
-  Future<File> _downloadRemoteHostSidecarSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info,
-    RemoteVideoSidecarSubtitle sidecar, {
-    required int index,
-    required int streamEpisodeIndex,
-  }) async {
-    if (client is! RemoteVideoSidecarSubtitleFetch) {
-      throw StateError('remote client cannot fetch host sidecar subtitles');
-    }
-    final int seq = _episodeLoadSeq;
-    final String? cached = _remoteSidecarSubtitlePaths[sidecar.fileName];
-    if (cached != null && await File(cached).exists()) return File(cached);
-    final Directory temp = await getTemporaryDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName(
-          '${info.id}_ep${index}_sc',
-          sidecar.fileName,
-        ),
-      ),
-    );
-    await (client as RemoteVideoSidecarSubtitleFetch)
-        .getRemoteVideoSidecarSubtitle(
-          info.id,
-          subtitle,
-          fileName: sidecar.fileName,
-          episodeIndex: streamEpisodeIndex,
-        );
-    // 换集后才回来的下载不登记进新一集的缓存。
-    if (seq == _episodeLoadSeq) {
-      _remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
-    }
-    return subtitle;
-  }
-
   /// 用户这一集已有别的字幕选择时，起播后把后端默认字幕下好、登记成菜单里的
   /// 「服务端字幕」行（[RemoteBackendDefaultSubtitlePlan.listOnly]），不挂到播放上。
   ///
-  /// 反馈 1QkmT2vVTm：此前这种情况根本不下载，`_remoteSubtitlePath` 留空，host 上的
+  /// 反馈 1QkmT2vVTm：此前这种情况根本不下载，`_episode.remoteSubtitlePath` 留空，host 上的
   /// 日语字幕从菜单消失、选不回来。失败只留痕（菜单如实没有这一行），换集作废。
   Future<void> _listRemoteBackendDefaultSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info, {
-    required int index,
-    required int streamEpisodeIndex,
+    VideoSubtitleSourceProvider sources, {
     required String? fileName,
-    required int seq,
+    required VideoEpisodeSession seq,
   }) async {
     try {
-      final File subtitle = await _downloadRemoteBackendDefaultSubtitle(
-        client,
-        info,
-        index: index,
-        streamEpisodeIndex: streamEpisodeIndex,
+      final File subtitle = await sources.downloadDefaultSubtitle(
+        seq.identity,
         fileName: fileName,
       );
       final List<AudioCue> cues = await _loadExternalSubtitleCues(
         subtitle.path,
-        info.id,
+        sources.itemOf(seq.identity).id,
       );
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (cues.isEmpty) {
         debugPrint(
           '[VideoFushiPage] remote default subtitle not listed: '
@@ -8323,20 +8197,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         );
         return;
       }
-      _rebuild(() => _remoteSubtitlePath = subtitle.path);
-    } catch (e) {
+      _rebuild(() => seq.state.remoteSubtitlePath = subtitle.path);
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] remote default subtitle listing failed: $e');
     }
-  }
-
-  String _remoteSubtitleTempFileName(String videoId, String? hostFileName) {
-    final String fallback = 'fushi_remote_${_safeFileName(videoId)}.srt';
-    if (hostFileName == null || hostFileName.trim().isEmpty) return fallback;
-    final String baseName = p.basename(hostFileName.trim());
-    if (subtitleFormatForPath(baseName) == null) return fallback;
-    final String stem = _safeFileName(p.basenameWithoutExtension(baseName));
-    final String safeStem = stem.isEmpty ? _safeFileName(videoId) : stem;
-    return 'fushi_remote_$safeStem${p.extension(baseName)}';
   }
 
   /// 翻转锁定 / 沉浸模式（TODO-101；锁屏按钮 / Shift+L 快捷键 / 常驻解锁按钮共用）。
@@ -8368,7 +8232,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  VideoImmersiveMode get _videoImmersiveMode => appModel.videoImmersiveMode;
+  VideoImmersiveMode get _videoImmersiveMode =>
+      appModel.prefsRepo.videoImmersiveMode;
 
   // 「指针控制」门控（控制条按钮 / 滚轮 / 右键菜单等触摸/鼠标发起的完整控制）：
   // 沉浸锁定态仅 full 模式放行，防止误触。
@@ -8408,6 +8273,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 先停帧探针：它会把残留的最后一窗打掉。退页前那一秒往往正是要看的那一窗（卡死
     // / 黑闪就发生在退出之前），丢掉它等于丢掉现场。必须排在任何拆页步骤之前。
     _frameProbe.stop();
+    // 没有哪一程起播还是当前的：在途任务的 `isCurrent` 从此恒 false。
+    _episodeSlot.close();
     _playlistStillExists.dispose();
     // 播放列表是进程内共享的（换页后的新页接着用），只摘本页的监听。
     _youtubePlaylist?.removeListener(_onYoutubePlaylistChanged);
@@ -8426,7 +8293,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _unregisterVideoRemote();
     // 退页时高级制卡对话框可能还开着：它的缓冲副本 / 缩略图缓存跟着页面走。
     _discardAdvancedMiningSession();
-    _discBindingGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.discBinding);
     // 退页即停整轨转文字：强杀在途的抽轨 ffmpeg（否则它会在后台把整个文件读完）。
     _cancelGraphicSubtitleOcr();
     // 内封文本字幕的整轨抽取同理（BUG-4838）。
@@ -8447,8 +8314,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // BUG-2043：加载中就被退出（ESC / 系统返回）而还没压上全屏路由 → 接管来的原生
     // 全屏由本页亲自退，不能把窗口留在「原生全屏、栈上无全屏路由」的悬空态。
     _releaseHandedOverNativeFullscreen();
-    // 网页档：退窗口全屏、拆会话、归还底层合成（见 web_source.part.dart）。
-    _disposeWebSource();
+    _detachControllerChapterListener();
+    // 网页档：退窗口全屏、拆会话、归还底层合成（[_WebVideoPlaybackController.dispose]）；
+    // 会话还没接上就退页的那只在 [_pendingDriver] 上。
+    _pendingDriver?.dispose();
+    _pendingDriver = null;
+    _driver.dispose();
     if (Platform.isWindows) {
       // Abnormal route teardown must never leave the app frame hidden. The
       // normal fullscreen exit releases this owner only after HWND restoration.
@@ -8538,12 +8409,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _controller?.dispose();
     // BUG-5012：本页自建的流客户端排在 controller 之后关——controller 释放时的最后一次
     // 断点写入、退出路径发起的落库与停止上报都已登记进 [_remoteTeardown]，等它们用完。
-    final RemoteVideoClient? ownedStreamClient = _resolvedStreamClient;
-    if (ownedStreamClient != null) _releaseOwnedStreamClient(ownedStreamClient);
-    final RemoteVideoClient? handedOverClient = widget.remoteClient;
-    if (widget.ownsRemoteClient && handedOverClient != null) {
-      _releaseOwnedStreamClient(handedOverClient);
-    }
+    _backend.release(_remoteTeardown);
     _videoFocusNode.dispose();
     _titleNotifier.dispose();
     _videoTimeShowsRemainingNotifier?.dispose();
@@ -8570,7 +8436,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _subtitleSearchRequests.dispose();
     _episodeListVisible.dispose();
     _liveChatVisible.dispose();
-    _liveChatProbeSeq++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.liveChatProbe);
     _liveChat?.dispose();
     _liveChat = null;
     _videoSidePanel.dispose();
@@ -8595,6 +8461,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _stagedMineCount.dispose();
     _portraitTab.dispose();
     _longPressSpeedBadge.dispose();
+    _seekHoldTimer?.cancel();
     _subtitleStyleNotifier.dispose();
     _autoAdvanceCountdownTimer?.cancel();
     _autoAdvanceCountdownNotifier.dispose();
@@ -8692,13 +8559,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 与 media_kit 的 `controlsTransitionDuration` 默认对齐：桌面 150ms、移动 300ms。
   /// [_desktopControlsTheme] / [_mobileControlsTheme] / [_buildLockToggleButton] /
   /// [_buildVideoSideActionRail] 都读它，将来调一处全部跟随，不再各写各的 200ms。
-  /// eink 主题下经 [einkSafeDuration] 归零（墨水屏连续重绘=残影），控制条与全部
+  /// 墨水屏 / 系统「减弱动态效果」下经 [fushiMotionDuration] 归零，控制条与全部
   /// 跟随者一次改单点全部生效（UI 巡检 PR-4）。
-  Duration get _videoControlsTransitionDuration => einkSafeDuration(
+  Duration get _videoControlsTransitionDuration => fushiMotionDuration(
     context,
     _isDesktopVideoControls
-        ? const Duration(milliseconds: 150)
-        : const Duration(milliseconds: 300),
+        ? _kDesktopVideoControlsFade
+        : _kMobileVideoControlsFade,
   );
 
   /// 当前是否有承载光标操作的 overlay 打开（设置 / 音轨等浮层 [_videoSidePanel]，或
@@ -8804,7 +8671,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 纯音频没有画面：每次 hover 起一个 ffmpeg 取帧注定失败，同样只显时间戳。
     final bool isLocalFile =
         videoPath != null &&
-        !_isRemote &&
+        _driver.grabsThumbnailsFromFile &&
         !isAudioOnlyMediaPath(videoPath) &&
         Uri.tryParse(videoPath)?.scheme != 'http' &&
         Uri.tryParse(videoPath)?.scheme != 'https';
@@ -9209,7 +9076,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!mounted) return;
     // 成功路径调用，此刻 AppModel 必已初始化 → 安全读取真实 lowMemory 设入 controller
     // （seedWarmSlot/dismissAt 据此决定是否保留热槽）。
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
     _syncPopupOverlay();
     // 诊断时间轴（2026-09-22）：这一行是「小内存模式为什么查词变慢」的分叉点——低内存
@@ -9225,8 +9092,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 查词浮层打开时，点根 Overlay 全屏 dismiss barrier 的处理：**非嵌套**（只有顶层可见）
   /// 时若点到同句另一个字幕字符则**切换查词**（对该字符走 [_lookupAt]：已暂停故不重复暂停、
-  /// 不清 [_pausedForLookup]，`replaceStack` 替换可见浮层）→ 保持暂停、弹窗切到新词；否则
-  /// （命中空白/控件区，或处于嵌套态）[_popNestedPopupAt] 逐层关并据 [_pausedForLookup]
+  /// 页内查词的持有不放手，`replaceStack` 替换可见浮层）→ 保持暂停、弹窗切到新词；否则
+  /// （命中空白/控件区，或处于嵌套态）[_popNestedPopupAt] 逐层关，栈全关时放手并
   /// 恢复播放。门控判据见 [VideoFushiPage.shouldSwitchWordOnBarrierTap]。
   ///
   /// 根因 1（BUG-???，用户报）：barrier 全屏盖在字幕之上、抢走点击 → 单层查词点同句第二个
@@ -9360,7 +9227,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return VideoGraphicSubtitleOcrOverlay(
       controller: controller,
       fit: videoFitModeToBoxFit(_videoFitMode),
-      scope: appModel.videoPauseOcrScope,
+      scope: appModel.prefsRepo.videoPauseOcrScope,
       manualRequestSerial: manualSerial,
       onEnableRequested: () => unawaited(_enablePauseOcrForGraphicSubtitles()),
       prepare: _prepareGraphicSubtitleOcr,
@@ -9395,7 +9262,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (controller == null) return;
     if (!controller.canCaptureFrame) {
       _showOsd(
-        _webFrameCaptureUnavailableMessage(t.video_ocr_frame_web_unsupported),
+        _driver.frameCaptureUnavailableMessage(
+          t.video_ocr_frame_web_unsupported,
+        ),
         icon: FushiIcons.ocr,
       );
       return;
@@ -9408,7 +9277,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「仅图片字幕」（提示只在图片字幕上出现，用户要的就是这一档）；要扩到所有视频去
   /// 设置里选。写完偏好重建本页，覆盖层拿到新 scope 后立即识别当前帧。
   Future<void> _enablePauseOcrForGraphicSubtitles() async {
-    await appModel.setVideoPauseOcrScope(VideoPauseOcrScope.graphicSubtitles);
+    await appModel.prefsRepo.setVideoPauseOcrScope(
+      VideoPauseOcrScope.graphicSubtitles,
+    );
     if (mounted) setState(() {});
   }
 
@@ -9485,7 +9356,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return prepareMangaStreamOcr(
       imageDirPath: workDirPath,
       engines:
-          MangaOcrWizardEngines.resolve(
+          resolveMangaOcrWizardEngines(
             context: context,
             db: appModel.database,
           ).wrapDecideAiDefault(
@@ -9494,9 +9365,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 : (Future<void> Function() _) => consent.decideAiDefault(),
           ),
       preference: MangaOcrEnginePreferenceKey.fromKey(
-        appModel.mangaOcrEnginePreference,
+        appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
       confirmLensUpload: consent != null
           ? consent.confirmLensUpload
           : () async =>
@@ -9545,18 +9416,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _videoCaret.setSurface(CaretSurface.video);
       }
     }
-    if (VideoFushiPage.shouldResumeAfterLookupDismiss(
-      // "Effectively empty" = no visible popup; the hidden warm slot doesn't
-      // block resume.
-      stackEmpty: stackEmpty,
-      pausedForLookup: _pausedForLookup,
-      // 光标仍激活 = 用户还在选词，暂停由光标会话接管（退出光标时恢复）。
-      caretHoldsPause: _videoCaretActive,
-      companionHoldsPause: _companionHook.lookupOpen,
-    )) {
-      _pausedForLookup = false;
-      unawaited(_controller?.resumePlayback());
-    }
+    // "Effectively empty" = no visible popup; the hidden warm slot doesn't block
+    // resume. 浮层栈全关 = 页内查词这一份持有放手；选词光标 / 副屏查词还按着时不续播，
+    // 由它们放手时续（[PlaybackHoldSet.release]）。
+    if (stackEmpty) _playbackHolds.release(PlaybackHoldReason.lookup);
     // 浮层栈全空 = 查词结束，键盘所有权回到视频。浮层 WebView（原生控件）/遮罩
     // 夺走的焦点不会自动归还；这里与「恢复播放」共用同一个关栈汇聚点，覆盖点遮罩 /
     // 返回键 / Esc / 滑动全部关闭路径（TODO-040 ①「点了外面后快捷键失灵」的查词
@@ -9642,12 +9505,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 所有者同一口径）。别的路由（反馈 / 设置等整页、
   /// 根导航上的对话框）压上来时它不再是栈顶，[DictionaryPageMixin] 据此把浮层停靠屏外、
   /// 撤掉整屏 barrier；查词会话与「因查词暂停」原样保留，回到本页即复原。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
   ModalRoute<Object?>? get lookupOwnerRoute {
     if (!mounted) return null;
-    return _videoFullscreenActive
-        ? _videoFullscreenRoute
-        : ModalRoute.of(context);
+    return _videoFullscreenActive ? _videoFullscreenRoute : _ownerRoute;
   }
 
   /// [LookupOwnerRouteProbe] 回报宿主路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry
@@ -9823,9 +9689,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [resolveVideoMineDispatch]），弹窗关不关、续不续播由视频模块的「制卡后行为」定，
   /// 默认「关闭并续播」。
   @override
-  void dropLookupPauseMark() {
-    _pausedForLookup = false;
-  }
+  void dropLookupPauseMark() => _playbackHolds.surrender();
 
   /// mixin 的纯字段制卡 / 覆盖（不带视频媒体）。网页档没有锚点 cue 时的退路：extension
   /// 里调不到 `super`，经这两个转发器。
@@ -9910,27 +9774,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _exitVideoPage() {
     final NavigatorState nav = Navigator.of(context);
     final VideoPlayerController? controller = _controller;
-    final int? remotePositionMs = controller?.positionMs;
-    final RemoteVideoInfo? remoteInfo = _effectiveRemoteInfo;
-    final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
-    final int remoteGeneration = _remotePlaybackGeneration;
-    _releaseRemotePlayback(
-      info: remoteInfo,
-      client: remoteClient,
-      generation: remoteGeneration,
+    // 这一程收尾（[VideoEpisodeSession.close]）：同步释放流 → 补记断点 → 上报停止，
+    // 身份与位置此刻定下。
+    final Future<void> closing = _episodeSlot.current.close(
+      positionMs: controller?.positionMs,
+      flush: (EpisodeIdentity _, int? _) =>
+          controller?.flushPosition() ?? Future<void>.value(),
     );
     exitAfterPersist(
       // 收尾在 pop / dispose 之后才跑完：登记进 [_remoteTeardown]，本页自建的客户端
       // 等它用完再关（BUG-5012）。
-      persist: () => _remoteTeardown.track(
-        () => _flushPositionAndReportRemotePlaybackStopped(
-          controller: controller,
-          info: remoteInfo,
-          client: remoteClient,
-          positionMs: remotePositionMs,
-          generation: remoteGeneration,
-        ),
-      ),
+      persist: () => _remoteTeardown.track(() => closing),
       exit: nav.pop,
       onPersistError: (Object error, StackTrace stack) => ErrorLogService
           .instance
@@ -9944,7 +9798,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     ExternalMediaNavigation.instance.register(
       this,
       _closeForExternalNavigation,
-      videoUid: () => widget.remoteInfo == null ? _activeBookUid : null,
+      videoUid: () => _driver.externalNavigationVideoUid,
       isSourceReview: () => _sourceReviewActive,
       returnToReading: (_sourceReviewSession ?? widget.sourceReviewSession)
           ?.onReturnToReading,
@@ -9984,32 +9838,29 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     while (_dismissTopForegroundLayer()) {}
     _cancelAutoAdvanceCountdown();
     final VideoPlayerController? controller = _controller;
+    // 要关的是此刻这一程；导航途中被取消时它留着、流仍可用。
+    final VideoEpisodeSession session = _episodeSlot.current;
     try {
       await controller?.pause();
-      await _flushPositionAndReportRemotePlaybackStopped(
-        controller: controller,
-        info: _effectiveRemoteInfo,
-        client: _effectiveRemoteClient,
-        positionMs: controller?.positionMs,
-        generation: _remotePlaybackGeneration,
-      );
+      try {
+        await controller?.flushPosition();
+      } finally {
+        final int? positionMs = controller?.positionMs;
+        if (positionMs != null) await session.reportRemoteStopped(positionMs);
+      }
       if (controlsContext != null && fullscreen && controlsContext.mounted) {
         await _exitVideoFullscreen(controlsContext);
       }
-      if (_webWindowFullscreen) await _toggleWebWindowFullscreen();
+      await _driver.leaveWindowFullscreen();
       if (!mounted) return true;
       if (!route.isCurrent) return false;
       // 导航到此才确定要关本页：上面任一处取消导航，本页留下且流仍可用（BUG-4461）。
-      _releaseRemotePlayback(
-        info: _effectiveRemoteInfo,
-        client: _effectiveRemoteClient,
-        generation: _remotePlaybackGeneration,
-      );
+      session.releaseRemote();
       await _watchTracker?.stop();
       navigator.pop();
       await route.completed;
       return true;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'VideoFushiPage.externalNavigation',
         error,
@@ -10082,7 +9933,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 这三条通道一条都收不到。于是「视频里关不掉词典」在浮层持焦时原样复发（BUG-924
   /// 只修好了 Flutter 持焦的那一半）。让浮层自己把这些输入交回来。
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   // 视频页读 popupMineEntry 的键盘绑定派发制卡（video_player_shortcuts.dart）。
   @override
@@ -10125,11 +9976,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 故不走基类默认的 `clearDictionaryResult()`，改用与守卫完全同一个执行体。
   @override
   bool onDictionaryPopupInputToken(String token) {
-    // scope 未命中时函数内部回落 universal（「返回上一级」），与页面派发同口径。
+    // 按视频页分派计划解析（含「返回上一级」），与页面派发同一张表。
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     // videoEnterCaret：选词光标激活期不再「任一键先关浮层」（那会把正在手柄导航
@@ -10150,15 +10001,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   VideoPlayerShortcutActions _buildVideoShortcutActions(
     VideoPlayerController controller,
   ) {
-    // 网页档（站点视频）：要 libmpv 的动作（逐帧 / 小窗 / 着色器对比）诚实 no-op，判据只在
-    // [videoWebBackendSupportsShortcutAction] 写一次；截图与上 / 下一章站点能服务，照常执行
-    // （BUG-5417）。
-    final bool web = controller.isWebBackend;
-    void unsupported() {}
-    VoidCallback webGated(ShortcutAction action, VoidCallback run) =>
-        web && !videoWebBackendSupportsShortcutAction(action)
-        ? unsupported
-        : run;
+    // 这一来源服务不了的动作诚实 no-op（网页档：要 libmpv 的逐帧 / 小窗 / 着色器对比；
+    // 截图与上 / 下一章站点能服务，BUG-5417）。按下那一刻问 driver
+    // （[_VideoPlaybackDriver.supportsShortcutAction]）。
+    VoidCallback sourceGated(ShortcutAction action, VoidCallback run) => () {
+      if (_driver.supportsShortcutAction(action)) run();
+    };
     return VideoPlayerShortcutActions(
       togglePlayPause: () => _runWhenImmersiveAllowsShortcuts(
         () => unawaited(controller.playOrPause()),
@@ -10206,7 +10054,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _keepControlsAliveIfVisible();
         unawaited(controller.seekRelative(_asbSeekMs));
       }),
-      toggleShaderCompare: webGated(
+      // Shift+←/→ = 长步进（±longSeekSeconds 秒），其余语义同短步进。
+      longSeekBackward: () => _runWhenImmersiveAllowsShortcuts(() {
+        _keepControlsAliveIfVisible();
+        unawaited(controller.seekRelative(-_asbLongSeekMs));
+      }),
+      longSeekForward: () => _runWhenImmersiveAllowsShortcuts(() {
+        _keepControlsAliveIfVisible();
+        unawaited(controller.seekRelative(_asbLongSeekMs));
+      }),
+      toggleShaderCompare: sourceGated(
         ShortcutAction.videoToggleShaderCompare,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(_toggleShaderCompare()),
@@ -10232,13 +10089,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 开 / 再按恢复。键盘（_handleHoldSpeedKey）与手柄（_handleHoldSpeedGamepadEdge）
       // 有松开沿，都不经此表（BUG-3330）。
       toggleHoldSpeed: () => _runWhenImmersiveAllowsShortcuts(_toggleHoldSpeed),
-      previousFrame: webGated(
+      previousFrame: sourceGated(
         ShortcutAction.videoPreviousFrame,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(controller.frameStep(forward: false)),
         ),
       ),
-      nextFrame: webGated(
+      nextFrame: sourceGated(
         ShortcutAction.videoNextFrame,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(controller.frameStep(forward: true)),
@@ -10246,14 +10103,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
       // 网页档也走 [_saveScreenshot]：非 DRM 站点（YouTube 等）的帧由页面 canvas 截，与暂停
       // OCR 同一条链路；截不到（Netflix DRM）时它给 OSD 说明，而不是静默 no-op（BUG-5417）。
-      // 同样过 [webGated]：网页档能不能截图只认 [videoWebBackendSupportsShortcutAction] 一处。
-      screenshot: webGated(
+      // 同样过 sourceGated：网页档能不能截图只认 [videoWebBackendSupportsShortcutAction] 一处。
+      screenshot: sourceGated(
         ShortcutAction.videoScreenshot,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(_saveScreenshot(withSubtitles: false)),
         ),
       ),
-      screenshotSubtitled: webGated(
+      screenshotSubtitled: sourceGated(
         ShortcutAction.videoScreenshotSubtitled,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(_saveScreenshot(withSubtitles: true)),
@@ -10269,7 +10126,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }),
       // 'W' = 进/出小窗模式（桌面无边框置顶小窗 / Android 系统画中画）。沉浸锁下
       // 与其它视频键同待遇（锁着就不响应），见 [_runWhenImmersiveAllowsShortcuts]。
-      toggleMiniWindow: webGated(
+      toggleMiniWindow: sourceGated(
         ShortcutAction.videoToggleMiniWindow,
         () => _runWhenImmersiveAllowsShortcuts(
           () => unawaited(_toggleVideoMiniWindow()),
@@ -10334,7 +10191,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 内封章节上/下一章（TODO-424，默认 PageUp/PageDown）：seek 到相邻章起点，
       // 无章节时 controller no-op。与跳句同范式（BUG-2030）：只续命、不唤起；章节**面板**
       // 里点条目仍 poke（那是指针交互，见 [_buildChapterSidePanel]）。
-      previousChapter: webGated(
+      previousChapter: sourceGated(
         ShortcutAction.videoPreviousChapter,
         () => _runWhenImmersiveAllowsShortcuts(() {
           _keepControlsAliveIfVisible();
@@ -10346,7 +10203,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           );
         }),
       ),
-      nextChapter: webGated(
+      nextChapter: sourceGated(
         ShortcutAction.videoNextChapter,
         () => _runWhenImmersiveAllowsShortcuts(() {
           _keepControlsAliveIfVisible();
@@ -10414,8 +10271,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _handleVideoEscapeAction() {
     if (_dismissTopForegroundLayer()) return;
     // 网页档的全屏是窗口全屏（无全屏路由），同一级「退全屏」。
-    if (_webWindowFullscreen) {
-      unawaited(_toggleWebWindowFullscreen());
+    if (_driver.inWindowFullscreen) {
+      unawaited(_driver.leaveWindowFullscreen());
       return;
     }
     final BuildContext? ctx = _videoControlsContext;
@@ -10429,7 +10286,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// TODO-1342：把一次手柄按键解析成视频动作并执行。桌面（GameInput/GameController
   /// 轮询）经外层 [Actions] 的 [GamepadButtonIntent] 派发到这里；Android/原生按键经
   /// [_handleVideoGamepadNativeKey] 走同一入口。仅解析 [ShortcutScope.video]
-  /// 一个作用域——video 是独立 co-active 组，绝不与阅读器/主页的手柄导航冲突。命中
+  /// 一个作用域——video 是独立界面，绝不与阅读器/主页的手柄导航冲突。命中
   /// 返回 true（消费该键、抑制 [GamepadService] 的 A=激活 / B=全局返回 / dpad=移焦
   /// 兜底）；未绑定返回 false，交回 [GamepadService] 的通用兜底（焦点移动等）。
   /// 执行体与键盘快捷键共用 [_buildVideoShortcutActions]，行为完全一致。
@@ -10454,28 +10311,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoNavigablePanelOpen && isVideoPanelFocusNavButton(button)) {
       return false;
     }
-    final ShortcutAction? action =
-        appModel.shortcutRegistry.resolveGamepad(
+    // 视频页分派计划（ShortcutSurface.video）：查词弹窗可见时弹窗覆盖层排最前
+    // （dpad 上下 / X / Y 的词条导航 / 制卡 / 发音压过音量 / 上下条字幕，命中就在
+    // 弹窗上执行完）；然后 video 专属键，未命中才落到「返回上一级」（universal，
+    // 默认手柄 B）——B 的逐级退出（原 videoEscape）现在就走这条。B 不在
+    // dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.video,
           button,
-          scope: ShortcutScope.video,
-        ) ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。video 专属键先解析，未命中才
-        // 落到它——B 的逐级退出（原 videoEscape）现在就走这条。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
         );
-    if (action == null) return false;
-    // 手柄重设计 P2：浮层可见时先给浮层自己的 dictionaryPopup 绑定一次消费机会，再落到
-    // 下面的「已绑键 = 关浮层」。少了这一步，dpad 上下 / X / Y 在 video scope 全都
-    // 有绑定（音量 / 上下条字幕），于是 P2 的词条导航 / 制卡 / 发音四个默认绑定在
-    // 视频页**结构性不可达**——GamepadService 的弹窗兜底排在页面 Actions 之后，
-    // 这里已经 return true 了，永远轮不到。设置里能配、按了没反应正是要禁的形态。
-    // B 不在 dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
-    if (_hasVisiblePopup &&
-        tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button)) {
-      return true;
-    }
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
     // BUG-924：词典浮层可见时，任一已绑手柄键先关顶层浮层并消费（对齐阅读器 + 键盘通道），
     // 而非穿透控制后台视频。放在解析出 action 之后——未绑定的键仍交回 GamepadService 兜底
     // （焦点移动等），不误吞导航。
@@ -10599,28 +10448,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 视频页鼠标通道的解析阶梯：**只有本页自己的 scope**。
-  ///
-  /// 与键盘的分层逐字一致：键盘在页内只解析 video（+ universal 兜底），没接就返回
-  /// ignored 冒泡到 [wrapWithGlobalNavigation]，由那一层解析 universal / global 并
-  /// 执行。鼠标没有冒泡，所以那一层改由 app 根的 `onPointerDown` 兜底
-  /// （[MouseBindingDispatch] 负责两层互斥），**执行体仍然只有最外层那一份**——
-  /// 每页各自复刻一遍 global 的执行体才是真正的重复。
-  /// BUG-2031：阶梯必须与本页**键盘阶梯逐字相同**。第一版只放了本页 scope，于是
-  /// `globalBack`（universal）在页内解析不到，只能落到 app 根那份平铺的
-  /// `Navigator.maybePop()`——而键盘 / 手柄的 `globalBack` 走的是本页的**逐级退出**
-  /// （先关面板 / 退全屏，最后才退页）。同一个动作两条通道两种行为，正是要禁的形态。
-  static const List<ShortcutScope> kVideoMouseLadder = <ShortcutScope>[
-    ShortcutScope.video,
-    ShortcutScope.universal,
-    // global 是 reader / manga / home 三条阶梯早就有的尾段，video 此前是唯一缺口。
-    // 补上它才能让 [ShortcutAction.globalContextMenu]（住在 global）在视频页解析得到
-    // ——否则视频画面上的右键菜单会整个消失。对既有动作零影响：视频页的执行体表
-    // （videoActionCallbacks）里没有任何 global 动作，解析到也返回 false 不认领，
-    // app 根的兜底照常有机会派发同一次按下。
-    ShortcutScope.global,
-  ];
-
   /// 视频页的**鼠标绑定通道**（BUG-1995）：页面根 [Listener] 的 `onPointerDown` 入口。
   ///
   /// 与键盘 / 手柄两条通道同构：按下当场问注册表要动作（press-time 解析，不冻结表），
@@ -10640,39 +10467,53 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「浮层可见时按侧键关词典」由**另一条**路承担：浮层是原生 WebView，指针落在它上面
   /// 时由 [DictionaryPopupLayer] 自己的 Listener 折出 token 回传
   /// （[dictionaryPopupForwardedActions] → [onDictionaryPopupInputToken]）。那条路读的是
-  /// `bindingsFor` / `resolveMouse`，与本入口共用同一份绑定，但不经过这里。
+  /// `bindingsFor` / `resolve(surface, MouseShortcutInput)`，与本入口共用同一份绑定，
+  /// 但不经过这里。
   void _handleVideoPointerDown(PointerDownEvent event) {
     if (_discLearningBlocked) return;
     final ShortcutAction? action = resolveMouseBindingAction(
       registry: appModel.shortcutRegistry,
       buttons: event.buttons,
-      ladder: kVideoMouseLadder,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
-    dispatchClaimedMouseAction(event, () {
-      // 「只关词典」在浮层不可见时按下 = 无事发生，这正是它存在的意义（给侧键一个
-      // 没有副作用的落点）。返回 false = **不认领**，让 app 根兜底照常有机会解析同一
-      // 个按钮上的 global 绑定（等价于键盘返回 ignored 让它冒泡）。
-      if (action == ShortcutAction.videoDismissDict) return false;
-      // BUG-2031：与键盘 / 手柄同款分流——「返回上一级」的执行体不碰播放器，必须排在
-      // controller 门**之前**，否则加载态下侧键退不出转圈中的视频页。走的是本页的逐级
-      // 退出 [_handleVideoEscapeAction]（先关面板 / 退全屏，最后才退页），与键盘 Esc、
-      // 手柄 B 完全同一个执行体；此前阶梯里没有 universal，它只能落到 app 根那份平铺
-      // 的 `maybePop()`，一按直接退整页，比键盘少了一级。
-      if (action == ShortcutAction.globalBack) {
-        _handleVideoEscapeAction();
-        return true;
-      }
-      final VideoPlayerController? controller = _controller;
-      if (controller == null) return false;
-      // 动作不在回调表里（例如 popupMineEntry 这类页面另行分流的）就不算本层派发过。
-      final VoidCallback? run = videoActionCallbacks(
-        _buildVideoShortcutActions(controller),
-      )[action];
-      if (run == null) return false;
-      run();
-      return true;
-    });
+    dispatchClaimedMouseAction(
+      event,
+      () {
+        // 「只关词典」在浮层不可见时按下 = 无事发生，这正是它存在的意义（给侧键一个
+        // 没有副作用的落点）。返回 false = **不认领**，让 app 根兜底照常有机会解析同一
+        // 个按钮上的 global 绑定（等价于键盘返回 ignored 让它冒泡）。
+        if (action == ShortcutAction.videoDismissDict) return false;
+        // BUG-2031：与键盘 / 手柄同款分流——「返回上一级」的执行体不碰播放器，必须排在
+        // controller 门**之前**，否则加载态下侧键退不出转圈中的视频页。走的是本页的逐级
+        // 退出 [_handleVideoEscapeAction]（先关面板 / 退全屏，最后才退页），与键盘 Esc、
+        // 手柄 B 完全同一个执行体；此前阶梯里没有 universal，它只能落到 app 根那份平铺
+        // 的 `maybePop()`，一按直接退整页，比键盘少了一级。
+        if (action == ShortcutAction.globalBack) {
+          _handleVideoEscapeAction();
+          return true;
+        }
+        return _runVideoMouseAction(action);
+      },
+      onHeldRepeat: mouseBindingRepeatsWhileHeld(action)
+          // 按住连发（逐帧 / seek / 音量……）：与键盘自动重复同一个执行体。
+          ? () =>
+                mounted && !_discLearningBlocked && _runVideoMouseAction(action)
+          : null,
+    );
+  }
+
+  /// 鼠标绑定的视频动作执行体（按下与按住连发共用）。返回本次是否真的执行了。
+  bool _runVideoMouseAction(ShortcutAction action) {
+    final VideoPlayerController? controller = _controller;
+    if (controller == null) return false;
+    // 动作不在回调表里（例如 popupMineEntry 这类页面另行分流的）就不算本层派发过。
+    final VoidCallback? run = videoActionCallbacks(
+      _buildVideoShortcutActions(controller),
+    )[action];
+    if (run == null) return false;
+    run();
+    return true;
   }
 
   /// 视频页键盘通道的**唯一**派发点（方案 D）：每次按键当场问注册表，与手柄
@@ -10749,9 +10590,72 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 解析到了但本页没接线（universal scope 里 globalBack 之外的动作）：不消费，
         // 交回既有路径——与 [_handleVideoGamepadButton] 的 `callback == null` 同款。
         if (callback == null) return false;
+        if (action == ShortcutAction.videoSeekForward &&
+            event is KeyDownEvent &&
+            _asbConfig.holdSeekForwardSpeed) {
+          _beginSeekForwardTapHold(event.logicalKey);
+          return true;
+        }
         callback();
         return true;
     }
+  }
+
+  /// 快进键按下沿（已过主通道全部门控、解析为 videoSeekForward）：先不快进，等
+  /// 松开或阈值到点再决定是短按还是长按（对齐 B 站：短按快进、按住临时倍速、松开
+  /// 恢复，按住全程不跳进度）。
+  void _beginSeekForwardTapHold(LogicalKeyboardKey key) {
+    _seekHoldTimer?.cancel();
+    _seekHoldKey = key;
+    _seekHoldEngaged = false;
+    _seekHoldTimer = Timer(kVideoSeekForwardHoldThreshold, () {
+      _seekHoldTimer = null;
+      if (!mounted || _seekHoldKey != key) return;
+      // 松开沿丢了（窗口失焦等）就不进加速，免得倍速卡住没人恢复。
+      if (!HardwareKeyboard.instance.isLogicalKeyPressed(key)) {
+        _seekHoldKey = null;
+        return;
+      }
+      if (_holdSpeedActive || _longPressPreviousSpeed != null) return;
+      _runWhenImmersiveAllowsShortcuts(_engageHoldSpeed);
+      _seekHoldEngaged = _holdSpeedActive;
+    });
+  }
+
+  /// 快进键按下之后的重复 / 松开沿（判据见纯函数
+  /// [resolveSeekForwardTapHoldFollowUp]）。必须排在主通道之前：主通道会把重复沿
+  /// 解析成连发快进，松开沿则只有这里认。
+  bool _handleSeekForwardTapHoldKey(KeyEvent event) {
+    switch (resolveSeekForwardTapHoldFollowUp(
+      event: event,
+      pendingKey: _seekHoldKey,
+      holdEngaged: _seekHoldEngaged,
+    )) {
+      case SeekForwardTapHoldTransition.none:
+        return false;
+      case SeekForwardTapHoldTransition.swallow:
+        return true;
+      case SeekForwardTapHoldTransition.tapSeek:
+        _endSeekForwardTapHold();
+        final VideoPlayerController? controller = _controller;
+        if (controller != null) {
+          videoActionCallbacks(
+            _buildVideoShortcutActions(controller),
+          )[ShortcutAction.videoSeekForward]?.call();
+        }
+        return true;
+      case SeekForwardTapHoldTransition.releaseHold:
+        _endSeekForwardTapHold();
+        _releaseHoldSpeed();
+        return true;
+    }
+  }
+
+  void _endSeekForwardTapHold() {
+    _seekHoldTimer?.cancel();
+    _seekHoldTimer = null;
+    _seekHoldKey = null;
+    _seekHoldEngaged = false;
   }
 
   /// TODO-1342：把整页子树包进手柄输入层。外层 [Actions] 接桌面轮询派发的
@@ -10803,6 +10707,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               _handleHoldSpeedKey(event) == KeyEventResult.handled) {
             return KeyEventResult.handled;
           }
+          // 快进键短按 / 长按：按下沿由主通道接管后，重复与松开沿在这里判。
+          if (_handleSeekForwardTapHoldKey(event)) {
+            return KeyEventResult.handled;
+          }
           // 视频快捷键主通道（方案 D）：press-time 问注册表，整页唯一挂载点。
           if (_handleVideoKeyboardShortcut(event)) {
             return KeyEventResult.handled;
@@ -10835,7 +10743,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// media_kit 桌面控制主题。底部胶囊条改成居中传输组
-  /// `[−10s][上一句][暂停][下一句][+10s]`（清空中央 primaryButtonBar 避免重复），
+  /// `[−Ns][上一句][暂停][下一句][+Ns]`（清空中央 primaryButtonBar 避免重复），
   /// 左端进度、右端全屏；顶栏右侧放 截图/字幕/音轨/倍速/设置 图标（参照截图）。
   /// 上/下一句走 cue 导航（无字幕/转场段对称回退/前进，
   /// [VideoPlayerController.skipToPrevCueOrSeekBack]/[VideoPlayerController.skipToNextCueOrSeekForward]）。
@@ -10907,7 +10815,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               desktop: desktop,
               slot: slot,
             ),
-            // ±10s 放不下文字时先退成纯图标，再考虑收进「⋯」（BUG-2832：判据是
+            // ±Ns 放不下文字时先退成纯图标，再考虑收进「⋯」（BUG-2832：判据是
             // 这条栏**实际放不放得下**，不再是「底栏宽 >= 600」）。
             compactChild:
                 item == VideoControlItem.seekBackward ||
@@ -10993,7 +10901,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       message: MaterialLocalizations.of(context).showMenuTooltip,
       child: _chromeIconButton(
         // MD3 Expressive：溢出菜单用竖排 ⋮（M3 顶栏 / 底栏的溢出惯例）。
-        icon: _appleChrome ? Icons.more_horiz : Icons.more_vert,
+        icon: _chromeSkin.overflowIcon,
         onPressed: onPressed,
         desktop: desktop,
         tonal: tonal,
@@ -11038,9 +10946,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _controlsHoldSeekDrag;
   }
 
-  /// MD3 Expressive chrome 是否生效（Apple 设计系统之外的一切，含墨水屏）。
-  bool get _m3eChrome => !_appleChrome;
-
   /// MD3 Expressive 图标钮的直径：沿用旧 media_kit 按钮「字形 + 12」的命中区量级，
   /// 按钮行高（[_videoButtonBarHeight]）与字幕避让的几何不变。
   double get _m3eButtonExtent => 40 * _videoUiScale * _controlsDensityScale;
@@ -11059,38 +10964,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bool selected = false,
     VideoM3eButtonTone tone = VideoM3eButtonTone.neutral,
     double? appleIconSize,
-  }) {
-    if (_appleChrome) {
-      final double size = appleIconSize ?? _videoControlIconSize;
-      final Widget glyph = FushiIcon(icon, size: size);
-      return desktop
-          ? MaterialDesktopCustomButton(
-              icon: glyph,
-              iconSize: appleIconSize,
-              onPressed: onPressed,
-            )
-          : MaterialCustomButton(
-              icon: glyph,
-              iconSize: appleIconSize,
-              onPressed: onPressed,
-            );
-    }
-    final double extent = _m3eButtonExtent;
-    return VideoM3eIconButton(
-      icon: FushiIcon(icon),
-      onPressed: onPressed,
-      extent: extent,
-      iconSize: extent * 0.54,
-      tonal: tonal,
-      selected: selected,
-      tone: tone,
-    );
-  }
+  }) => _chromeSkin.iconButton(
+    this,
+    icon: icon,
+    onPressed: onPressed,
+    desktop: desktop,
+    tonal: tonal,
+    selected: selected,
+    tone: tone,
+    glyphSize: appleIconSize,
+  );
 
   /// 状态型按钮的 tonal 强调档（M3E「中性面 + 关键处 tonal 色块」）：面板 / 列表
   /// 已打开、字幕已开 → secondary；当前句已收藏 → tertiary；其余中性。
-  VideoM3eButtonTone _videoControlItemTone(VideoControlItem item) {
-    if (!_m3eChrome) return VideoM3eButtonTone.neutral;
+  VideoM3eButtonTone _videoControlItemTone(VideoControlItem item) =>
+      _chromeSkin.itemTone(this, item);
+
+  /// [_videoControlItemTone] 的 M3E 判定（Apple 恒中性）。
+  VideoM3eButtonTone _m3eControlItemTone(VideoControlItem item) {
     final _VideoSidePanelKind? panel = _videoSidePanel.value?.kind;
     bool on;
     switch (item) {
@@ -11116,14 +11007,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         on = true;
       // 弹幕开关：开着 = secondary tonal 选中态（M3E toggle），关 = 中性。
       case VideoControlItem.danmaku:
-        on = appModel.videoDanmakuEnabled;
+        on = appModel.prefsRepo.videoDanmakuEnabled;
       case VideoControlItem.subtitleTrack:
         {
-          final String? source = _currentSubtitleSource;
-          on =
-              source != null &&
-              source.isNotEmpty &&
-              source != SubtitleSource.offSentinel;
+          on = switch (SubtitleTrackRef.parse(_currentSubtitleSource)) {
+            null || SubtitleTrackOff() => false,
+            SubtitleTrackEmbedded() ||
+            SubtitleTrackFile() ||
+            SubtitleTrackHostSidecar() ||
+            SubtitleTrackUnrecognized() => true,
+          };
         }
       case VideoControlItem.favoriteSentence:
         {
@@ -11273,19 +11166,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     //
     // 标题走 ValueListenableBuilder（BUG-120）：全屏路由不随页面 setState 重建，
     // 监听 _titleNotifier 才能在全屏换集后刷新标题。
-    // Apple：标题在中段（topCenter）时与 iOS 26 播放器一样居中于两组玻璃钮之间。
-    return _topBarTitleText(
+    // 本方法只服务 M3E 顶栏（[_VideoChromeSkin.topButtonBar]）；Apple 顶栏标题见
+    // [_appleTopBarTitleText]。
+    return _m3eTopBarTitle(
       alignment: slot == VideoControlSlot.topRight
           ? AlignmentDirectional.centerEnd
-          : _appleChrome && slot == VideoControlSlot.topCenter
-          ? AlignmentDirectional.center
           : AlignmentDirectional.centerStart,
     );
   }
 
-  Widget _topBarTitleText({required AlignmentGeometry alignment}) {
-    if (_m3eChrome) return _m3eTopBarTitle(alignment: alignment);
-    // 标题不在玻璃里：Apple 控制条显隐时跟玻璃同一条进度淡（[FushiGlassPresenceFade]）。
+  /// Apple 顶栏标题（[_VideoAppleChrome._appleTopButtonBar]）。标题不在玻璃里：
+  /// 控制条显隐时跟玻璃同一条进度淡（[FushiGlassPresenceFade]）。
+  Widget _appleTopBarTitleText({required AlignmentGeometry alignment}) {
     return FushiGlassPresenceFade(
       child: Align(
         alignment: alignment,
@@ -11421,7 +11313,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 合成一颗「返回 + 标题」胶囊（遮挡最小化，2026-10-06）。用户把别的按钮放进左上、
   /// 或把标题挪走时照旧各自成胶囊。
   bool _m3eBackMergedIntoTitle(VideoControlLayout layout) {
-    if (!_m3eChrome || !_controlsDensity.showTopBar) return false;
+    if (!_controlsDensity.showTopBar) return false;
     if (_topBarTitleSlot() != VideoControlSlot.topCenter) return false;
     final List<VideoControlItem> left = layout.itemsIn(
       VideoControlSlot.topLeft,
@@ -11470,31 +11362,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.playPause:
         return FushiTooltip(
           message: t.video_bottom_play_pause,
-          child: _appleChrome
-              ? _applePlayPauseButton(controller, desktop: desktop)
-              : _m3eChrome
-              ? _m3ePlayPauseButton(controller, slot: slot)
-              : desktop
-              ? MaterialDesktopPlayOrPauseButton(
-                  iconSize: _videoPlayPauseIconSize,
-                )
-              : Listener(
-                  // TODO-1059：media_kit 自带的播放/暂停按钮走它自己的 onPressed，无宿主
-                  // 续命路径。Listener 的 onPointerDown 在每次按下续命控制条，且不吞手势
-                  // （Listener 不参与手势 arena、不消费点击），按钮的播放/暂停照常触发。
-                  onPointerDown: (_) => _pokeControlsVisible(),
-                  child: MaterialPlayOrPauseButton(
-                    iconSize: _videoPlayPauseIconSize,
-                  ),
-                ),
+          child: _chromeSkin.playPauseButton(
+            this,
+            controller,
+            desktop: desktop,
+            slot: slot,
+          ),
         );
       case VideoControlItem.previousCue:
         return FushiTooltip(
           message: t.video_bottom_prev_cue,
           child: _chromeIconButton(
-            icon: _appleChrome
-                ? Icons.skip_previous
-                : Icons.keyboard_double_arrow_left_rounded,
+            icon: _chromeSkin.previousCueIcon,
             desktop: desktop,
             onPressed: () => _skipCueAndPokeControls(forward: false),
           ),
@@ -11503,32 +11382,40 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiTooltip(
           message: t.video_bottom_next_cue,
           child: _chromeIconButton(
-            icon: _appleChrome
-                ? Icons.skip_next
-                : Icons.keyboard_double_arrow_right_rounded,
+            icon: _chromeSkin.nextCueIcon,
             desktop: desktop,
             onPressed: () => _skipCueAndPokeControls(forward: true),
           ),
         );
+      // 短 / 长步进：原样形态带 ±Ns 文字，秒数取 asbplayer 配置（短 seekSeconds、长
+      // longSeekSeconds，动态）；放不下时的纯图标形态由 [_bottomSlotButtons] 作为
+      // compactChild 另给，取哪个由 [VideoControlBar] 按实际宽度定（BUG-2832）。
       case VideoControlItem.seekBackward:
-        // 原样形态带 ±10s 文字；放不下时的纯图标形态由 [_bottomSlotButtons] 作为
-        // compactChild 另给，取哪个由 [VideoControlBar] 按实际宽度定（BUG-2832）。
-        return _seekLabelButton(
-          icon: Icons.fast_rewind_rounded,
-          label: t.video_bottom_seek_back_label,
-          tooltip: t.video_bottom_seek_back,
-          color: _videoChromeButtonForeground(Theme.of(context).colorScheme),
-          onPressed: () => _seekRelative(-10000),
-        );
       case VideoControlItem.seekForward:
-        // 原样形态带 ±10s 文字；放不下时的纯图标形态由 [_bottomSlotButtons] 作为
-        // compactChild 另给，取哪个由 [VideoControlBar] 按实际宽度定（BUG-2832）。
+      case VideoControlItem.longSeekBackward:
+      case VideoControlItem.longSeekForward:
+        final bool forward =
+            item == VideoControlItem.seekForward ||
+            item == VideoControlItem.longSeekForward;
+        final bool long =
+            item == VideoControlItem.longSeekBackward ||
+            item == VideoControlItem.longSeekForward;
+        final int seconds = long
+            ? _asbConfig.longSeekSeconds
+            : _asbConfig.seekSeconds;
+        final int stepMs = long ? _asbLongSeekMs : _asbSeekMs;
         return _seekLabelButton(
-          icon: Icons.fast_forward_rounded,
-          label: t.video_bottom_seek_forward_label,
-          tooltip: t.video_bottom_seek_forward,
+          icon: forward
+              ? Icons.fast_forward_rounded
+              : Icons.fast_rewind_rounded,
+          label: forward
+              ? t.video_bottom_seek_forward_seconds_label(seconds: seconds)
+              : t.video_bottom_seek_back_seconds_label(seconds: seconds),
+          tooltip: _videoControlItemTooltip(item),
+          forward: forward,
+          seconds: seconds,
           color: _videoChromeButtonForeground(Theme.of(context).colorScheme),
-          onPressed: () => _seekRelative(10000),
+          onPressed: () => _seekRelative(forward ? stepMs : -stepMs),
         );
       case VideoControlItem.frameBackward:
         return _frameStepButton(controller, forward: false);
@@ -11695,12 +11582,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           customSlot == _customActionBindings.firstUnboundSlotIndex;
     }
     // 网页档（站点视频）：逐帧 / 截图 / 片段导出 / 音轨都要 libmpv 或本地媒体，按钮不画。
-    if (_webMode &&
-        !videoWebBackendSupportsControlItem(
-          item,
-          hasSiteAudioTracks: _controller?.audioTracks.isNotEmpty ?? false,
-          canCaptureFrame: _controller?.canCaptureFrame ?? false,
-        )) {
+    if (!_driver.supportsControlItem(item)) {
       return false;
     }
     switch (item) {
@@ -11751,6 +11633,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.playPause:
       case VideoControlItem.seekBackward:
       case VideoControlItem.seekForward:
+      case VideoControlItem.longSeekBackward:
+      case VideoControlItem.longSeekForward:
       case VideoControlItem.previousCue:
       case VideoControlItem.nextCue:
       case VideoControlItem.replayCue:
@@ -11821,7 +11705,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             segment: segment,
             jumpContext: jumpContext,
           );
-          final Widget? webHosting = _webHostingTopBarButton(desktop: desktop);
+          final Widget? webHosting = _driver.hostingTopBarButton(
+            desktop: desktop,
+          );
           if (!_videoJumpToolbarShown && webHosting == null) return group;
           return Row(
             mainAxisSize: MainAxisSize.min,
@@ -11959,13 +11845,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
     }
 
-    return VideoGlassSurface(
-      enabled: _appleChrome,
-      padding: items.length + disc.length > 1
-          ? EdgeInsets.symmetric(horizontal: 4 * _videoUiScale)
-          : EdgeInsets.zero,
-      child: buttonGroup(),
-    );
+    // 本方法只服务 M3E 顶栏（[_VideoChromeSkin.topButtonBar]）：按钮组外形由
+    // [VideoBarClusterStyle] 胶囊给，背后没有玻璃。
+    return buttonGroup();
   }
 
   /// [slot] / [segment] 是不是右上组挂「⋯」的最后一段（槽里没有标题时是 lead，有
@@ -12016,6 +11898,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return Icons.fast_rewind;
       case VideoControlItem.seekForward:
         return Icons.fast_forward;
+      case VideoControlItem.longSeekBackward:
+      case VideoControlItem.longSeekForward:
+        return videoControlItemIcon(item);
       case VideoControlItem.frameBackward:
         return Icons.arrow_left;
       case VideoControlItem.frameForward:
@@ -12068,7 +11953,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiIcons.forum;
       // 图标表达当前状态（同沉浸锁）：开 = 弹幕气泡，关 = 划掉的气泡。
       case VideoControlItem.danmaku:
-        return appModel.videoDanmakuEnabled
+        return appModel.prefsRepo.videoDanmakuEnabled
             ? FushiIcons.danmaku
             : FushiIcons.danmakuOff;
       // Non-chip special renders never reach here (filtered by isChipRenderable).
@@ -12110,10 +11995,23 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return _immersiveLocked.value
             ? t.video_immersive_unlock
             : t.video_menu_lock;
+      // 短 / 长步进的 tooltip（也是「⋯」菜单项文案）都带当前配置的秒数。
       case VideoControlItem.seekBackward:
-        return t.video_control_seek_backward;
+        return t.video_control_seek_backward_seconds(
+          seconds: _asbConfig.seekSeconds,
+        );
       case VideoControlItem.seekForward:
-        return t.video_control_seek_forward;
+        return t.video_control_seek_forward_seconds(
+          seconds: _asbConfig.seekSeconds,
+        );
+      case VideoControlItem.longSeekBackward:
+        return t.video_control_seek_backward_seconds(
+          seconds: _asbConfig.longSeekSeconds,
+        );
+      case VideoControlItem.longSeekForward:
+        return t.video_control_seek_forward_seconds(
+          seconds: _asbConfig.longSeekSeconds,
+        );
       case VideoControlItem.frameBackward:
         return t.shortcut_action_video_previous_frame;
       case VideoControlItem.frameForward:
@@ -12164,7 +12062,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return t.video_live_chat_title;
       // tooltip 说「按下会怎样」：开着时提示隐藏，关着时提示显示。
       case VideoControlItem.danmaku:
-        return appModel.videoDanmakuEnabled
+        return appModel.prefsRepo.videoDanmakuEnabled
             ? t.video_control_danmaku_hide
             : t.video_control_danmaku_show;
       case VideoControlItem.volume:
@@ -12240,10 +12138,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         unawaited(controller.playOrPause());
         break;
       case VideoControlItem.seekBackward:
-        unawaited(_seekRelative(-10000));
+        unawaited(_seekRelative(-_asbSeekMs));
         break;
       case VideoControlItem.seekForward:
-        unawaited(_seekRelative(10000));
+        unawaited(_seekRelative(_asbSeekMs));
+        break;
+      case VideoControlItem.longSeekBackward:
+        unawaited(_seekRelative(-_asbLongSeekMs));
+        break;
+      case VideoControlItem.longSeekForward:
+        unawaited(_seekRelative(_asbLongSeekMs));
         break;
       case VideoControlItem.frameBackward:
         _pokeControlsVisible();
@@ -12354,7 +12258,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 与设置面板「显示弹幕」开关同一出口（[_setVideoDanmakuEnabled]：写穿
         // `video_danmaku_enabled` 偏好，开则按当前视频重新加载、关则清空可见弹幕）。
         _pokeControlsVisible();
-        unawaited(_setVideoDanmakuEnabled(!appModel.videoDanmakuEnabled));
+        unawaited(
+          _setVideoDanmakuEnabled(!appModel.prefsRepo.videoDanmakuEnabled),
+        );
         break;
       // Non-chip / handled-by-legacy items never reach here.
       case VideoControlItem.volume:
@@ -12373,7 +12279,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 底栏传输组：`[−10s][上一句][play][下一句][+10s]`，[play] 钉在几何正中（BUG-257）。
+  /// 底栏传输组：`[−Ns][上一句][play][下一句][+Ns]`，[play] 钉在几何正中（BUG-257）。
   ///
   /// 根因：旧底栏 `[时间] Spacer [seek 簇] Spacer [尾部按钮…]` 用两个 [Spacer] 在「时间」
   /// 与「尾部按钮」间均分，尾部按钮越多 seek 簇离整条几何中心越远 → play 偏左。改用
@@ -12383,7 +12289,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// BUG-2792：三区不再 `Stack` 叠放（居中簇与右簇互不知道对方多宽、直接叠画）。
   ///
   /// BUG-2832：三区合成**一条** [VideoControlBar]——左簇 start、传输簇 center、右簇 end，
-  /// 是同一个收起域。放得下时 play 照旧钉正中；放不下时先把 ±10s 退成纯图标，再按
+  /// 是同一个收起域。放得下时 play 照旧钉正中；放不下时先把 ±Ns 退成纯图标，再按
   /// [videoControlItemBarPriority] 把最不要紧的收进右端「⋯」。旧实现给三区各套
   /// `FittedBox(scaleDown)`，窄窗时整排传输键缩成米粒大，点击区远小于 48dp。
   Widget _centeredBottomControlBar(
@@ -12409,7 +12315,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           cluster: VideoBarCluster.start,
         ),
         // 居中传输簇：从 bottomCenter slot 取真实顺序，默认
-        // `[−10s][上一句][play][下一句][+10s]`。
+        // `[−Ns][上一句][play][下一句][+Ns]`。
         ..._bottomSlotButtons(
           VideoControlSlot.bottomCenter,
           controller,
@@ -12434,10 +12340,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// M3E 浮动工具栏的胶囊外形（底栏贴底、顶栏按钮组居中）；Apple 为 null（玻璃
-  /// 胶囊另画）。
-  VideoBarClusterStyle? _m3eFloatingBarStyle({double verticalAlignment = 1}) {
-    if (!_m3eChrome) return null;
+  /// M3E 浮动工具栏的胶囊外形（底栏贴底、顶栏按钮组居中）。只服务 M3E 的顶栏 /
+  /// 底栏 / 跳转记录组（Apple 的玻璃胶囊另画，见 [_VideoAppleChrome]）。
+  VideoBarClusterStyle _m3eFloatingBarStyle({double verticalAlignment = 1}) {
     return videoM3eFloatingBarStyle(
       context,
       scale: _videoUiScale * _controlsDensityScale,
@@ -12451,6 +12356,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       <VideoControlItem>{
         VideoControlItem.seekBackward,
         VideoControlItem.seekForward,
+        VideoControlItem.longSeekBackward,
+        VideoControlItem.longSeekForward,
         VideoControlItem.previousCue,
         VideoControlItem.replayCue,
         VideoControlItem.nextCue,
@@ -12502,23 +12409,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 底栏时间指示器，前景走 chrome 固定亮色强调色（压固定深色 scrim，不随 colorScheme）。
   Widget _bottomPositionIndicator({required bool desktop}) {
-    // Apple：AVKit 的时间是 13pt 等宽数字（tabular figures，跳秒时不左右抖），
-    // 白色 label 略降透明度，让它比按钮字形低一个层级。
-    final TextStyle style = _appleChrome
-        ? TextStyle(
-            height: 1.0,
-            fontSize: 13.0 * _videoUiScale,
-            fontWeight: FontWeight.w500,
-            color: videoChromeNeutralForeground.withValues(alpha: 0.85),
-            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-          )
-        : TextStyle(
-            height: 1.0,
-            fontSize: 12.0 * _videoUiScale,
-            color: _videoChromeAccent(Theme.of(context).colorScheme),
-          );
+    // 本方法只服务 M3E 底栏（[_centeredBottomControlBar]）；Apple 的时间见
+    // [_VideoAppleChrome._appleTimeLabelStyle]。
+    final TextStyle style = TextStyle(
+      height: 1.0,
+      fontSize: 12.0 * _videoUiScale,
+      color: _videoChromeAccent(Theme.of(context).colorScheme),
+    );
     final Player? player = _controller?.videoController?.player;
-    if (_m3eChrome && player != null) {
+    if (player != null) {
       // MD3 Expressive：等宽数字（跳秒不左右抖）、中性前景，点按切「已播 / 剩余」
       // （偏好 [_videoTimeShowsRemaining]，见 [_toggleVideoTimeRemaining]）。
       // 时间读数是一枚 secondary tonal 小胶囊（半透明，M3E 关键处色块）；墨水屏
@@ -12566,7 +12465,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         : MaterialPositionIndicator(style: style);
   }
 
-  /// 带可见标注的 seek 按钮（图标 + `−10s`/`+10s`）。media_kit 的 `MaterialCustomButton`
+  /// 带可见标注的 seek 按钮（图标 + `−Ns`/`+Ns`）。media_kit 的 `MaterialCustomButton`
   /// 只接受单 icon、无可见文字，用户看不懂图标（BUG-257）；这里用 [InkWell] 自绘
   /// 图标 + 紧凑标注，颜色对齐 `buttonBarButtonColor`（cs.primary），仍带 [Tooltip]。
   ///
@@ -12577,6 +12476,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required IconData icon,
     required String label,
     required String tooltip,
+    required bool forward,
+    required int seconds,
     required Color color,
     required VoidCallback onPressed,
   }) {
@@ -12586,6 +12487,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         icon: icon,
         label: label,
         tooltip: tooltip,
+        forward: forward,
+        seconds: seconds,
         color: color,
         onTap: onPressed,
       ),
@@ -12598,32 +12501,61 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required IconData icon,
     required String label,
     required String tooltip,
+    required bool forward,
+    required int seconds,
+    required Color color,
+    required VoidCallback onTap,
+  }) => _chromeSkin.seekStepButton(
+    this,
+    icon: icon,
+    label: label,
+    tooltip: tooltip,
+    forward: forward,
+    seconds: seconds,
+    color: color,
+    onTap: onTap,
+  );
+
+  /// Apple 的 seek 键视觉体（[_VideoChromeSkin.seekStepButton]）。
+  Widget _appleSeekStepGlyph({
+    required String label,
+    required String tooltip,
+    required bool forward,
+    required int seconds,
     required Color color,
     required VoidCallback onTap,
   }) {
-    // Apple：AVKit 的 ±10 秒键是带数字的 SF 字形（gobackward.10 / goforward.10），
-    // 不另挂文字标注；跳转秒数与 MD3 的 ±10s 同一个常量（[_seekRelative] 的 10000）。
-    if (_appleChrome) {
-      final bool forward = tooltip == t.video_bottom_seek_forward;
-      return FushiTooltip(
-        message: tooltip,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: EdgeInsets.all(8 * _videoUiScale),
-            child: FushiIcon(
-              forward
-                  ? CupertinoIcons.goforward_10
-                  : CupertinoIcons.gobackward_10,
-              size: _videoControlIconSize,
-              color: color,
-              semanticLabel: label,
-            ),
+    // Apple：AVKit 的 ±N 秒键是带数字的 SF 字形（gobackward.10 / goforward.30 …），
+    // 不另挂文字标注；秒数 = 调用方给的 [seconds]（短步进取 seekSeconds，长步进取
+    // longSeekSeconds）。
+    // SF 没有对应数字字形的秒数由 [VideoAppleSeekGlyph] 在无数字圆箭头里叠数字。
+    return FushiTooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Padding(
+          padding: EdgeInsets.all(8 * _videoUiScale),
+          child: VideoAppleSeekGlyph(
+            forward: forward,
+            seconds: seconds,
+            size: _videoControlIconSize,
+            color: color,
+            semanticLabel: label,
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  /// M3E 的 seek 键视觉体：图标 + 紧凑 `−Ns`/`+Ns` 标注。
+  Widget _m3eSeekStepLabel({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
     return FushiTooltip(
       message: tooltip,
       child: InkWell(
@@ -12712,13 +12644,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final Widget controlButton = ListenableBuilder(
       listenable: _videoChromeToneListenable,
       builder: (BuildContext _, Widget? __) {
-        // M3E：倍速≠1.0 时直接显示数值 tonal 胶囊。
-        if (_m3eChrome &&
-            button == VideoControlButton.speed &&
-            (_playbackSpeed - 1.0).abs() > 0.001) {
-          return _m3eSpeedValueButton(onPressed: onPressed);
-        }
-        return _chromeIconButton(
+        Widget plain() => _chromeIconButton(
           icon: _videoControlButtonIcon(button),
           desktop: desktop,
           tone: item == null
@@ -12726,6 +12652,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               : _videoControlItemTone(item),
           onPressed: onPressed,
         );
+        // M3E：倍速≠1.0 时直接显示数值 tonal 胶囊（[_VideoChromeSkin.speedButton]）。
+        if (button == VideoControlButton.speed) {
+          return _chromeSkin.speedButton(
+            this,
+            onPressed: onPressed,
+            plain: plain,
+          );
+        }
+        return plain();
       },
     );
     if (popoverLink == null) return controlButton;
@@ -12863,13 +12798,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 那条细线承担），此时热区高必须按 0 算——否则字幕会为一条根本没画出来的
       // 进度条让出三四十像素，小窗里那是画面高度的一大截。
       // Apple 桌面（方案 C）：进度条在底部单行条里，热区不高出按钮行，只让按钮行。
-      seekBarContainerHeight:
-          _controlsDensity.showSeekBar && !_appleInlineSeekLane
-          ? _activeSeekBarContainerHeight * densityScale
+      seekBarContainerHeight: _controlsDensity.showSeekBar
+          ? _chromeSkin.standaloneSeekBarExtent(
+              this,
+              _activeSeekBarContainerHeight * densityScale,
+            )
           : 0,
-      seekBarBottomButtonBarOverlap:
-          _controlsDensity.showSeekBar && !_appleInlineSeekLane
-          ? _activeSeekBarButtonBarOverlap * densityScale
+      seekBarBottomButtonBarOverlap: _controlsDensity.showSeekBar
+          ? _chromeSkin.standaloneSeekBarExtent(
+              this,
+              _activeSeekBarButtonBarOverlap * densityScale,
+            )
           : 0,
       subtitleBreathingGap: _videoSubtitleSeekBarBreathingGap * densityScale,
       bottomChromeBaseline: _videoGeometryBottomBaseline,
@@ -12917,56 +12856,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (mounted) setState(() {});
       return;
     }
-    // 同系列调轴记忆（schema v52）：合集内调轴写系列级，全系列共享（换集/从书架重进
-    // 任一集都读到同一值）；单文件视频（无合集）仍走 per-book，行为与旧版一致。所有
-    // 调轴入口（z/x 微调、asbplayer 对齐、面板滑条/输入/自动对轴）都汇聚到此，写入
-    // 分流一处覆盖全部。
-    //
-    // 互联远端调轴不持久化 bug 根因修复：远端播放（[_isRemote]）在 client 无
-    // VideoBooks 行，旧路径 `updateDelayMs(远端uid)` 是**静默 0 行 UPDATE**（调轴落
-    // 在空气里），重进又被 host 清单值覆盖归 0。改按稳定远端 uid 落 prefs（断点
-    // TODO-559/653 同款范式，跨重启保留）+ best-effort 上报 host（host 侧「严格较新
-    // 时间戳者胜」+ 写穿行值，使 host 本机与其它设备跟随；失败/旧 host 无端点只记
-    // 日志——本地 prefs 已写，不阻塞播放）。合集连播键 = 当前成员 id（与断点键
-    // [_remotePositionKeyForIndex] 同构，成员天然隔离）。
-    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
-    final bool remote = _isRemote;
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
-    final String bookUid = _activeBookUid;
-    final int? collectionId = widget.playlistCollectionId;
-    await _saveReviewableChoice(_ReviewChoiceKind.primaryDelay, () async {
-      if (remote) {
-        final int nowMs = DateTime.now().millisecondsSinceEpoch;
-        await appModel.prefsRepo.setPref(videoRemoteDelayPrefKey(uid), clamped);
-        await appModel.prefsRepo.setPref(videoRemoteDelayAtPrefKey(uid), nowMs);
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(delayMs: clamped, delayAt: nowMs),
-        );
-      } else {
-        if (collectionId != null) {
-          // 系列级写入内聚盖戳：repo 会把值 + now 镜像进**全体视频成员**的
-          // `video_remote_delay_` prefs 对（互联 LWW 用，见 repo doc），此处无需重复。
-          await widget.repo.updateCollectionSubtitleDelayMs(
-            collectionId,
-            clamped,
-          );
-        } else {
-          await widget.repo.updateDelayMs(bookUid, clamped);
-          // 本机调轴镜像盖戳（断点 TODO-816 同范式）：调轴 + now 写进与互联同一键
-          // 空间，使 host 侧 getVideoDelay / 清单以带戳值参与 LWW——否则对端上报过
-          // 一次后，本机后续调轴（row 无戳恒 0）永远输给旧戳、再也传不出去。
-          await appModel.prefsRepo.setPref(
-            videoRemoteDelayPrefKey(bookUid),
-            clamped,
-          );
-          await appModel.prefsRepo.setPref(
-            videoRemoteDelayAtPrefKey(bookUid),
-            DateTime.now().millisecondsSinceEpoch,
-          );
-        }
-      }
-    });
+    // 同系列调轴记忆（schema v52）：合集内调轴写系列级，全系列共享；单文件视频仍走
+    // per-book；远端流按稳定远端 uid 落带戳偏好 + 上报 host。所有调轴入口（z/x 微调、
+    // asbplayer 对齐、面板滑条/输入/自动对轴）都汇聚到此，落点由来源决定
+    // （[_VideoPlaybackDriver.savePrimaryDelay]）。卡片片段回看中暂存、继续观看时补存
+    // （BUG-3490）：落点与键在切换当时捕获。
+    final _VideoPlaybackDriver driver = _driver;
+    final _PlaybackChoiceKey key = _playbackChoiceKey(_currentProgressKey);
+    await _saveReviewableChoice(
+      _ReviewChoiceKind.primaryDelay,
+      () => driver.savePrimaryDelay(clamped, key),
+    );
     if (mounted) setState(() {});
   }
 
@@ -12994,49 +12894,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         icon: Icons.sync_outlined,
       );
     }
-    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
-    final bool remote = _isRemote;
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
-    final String bookUid = _activeBookUid;
-    final int? collectionId = widget.playlistCollectionId;
-    await _saveReviewableChoice(_ReviewChoiceKind.secondaryDelay, () async {
-      // TODO-2837 副字幕调轴入同步通道（播放偏好同步泛化批）：远端按 uid 落带戳
-      // 键对 + 上报 host；null（回跟随）也是一次带戳写，清除同样跨设备收敛。
-      if (remote) {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteSecondaryDelayPrefKey(uid),
-          videoRemoteSecondaryDelayAtPrefKey(uid),
-          clamped?.toString(),
-        );
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(
-            secondaryDelayMs: clamped,
-            secondaryDelayAt: nowMs,
-          ),
-        );
-        return;
-      }
-      if (collectionId != null) {
-        await widget.repo.updateCollectionSecondarySubtitleDelayMs(
-          collectionId,
-          clamped,
-        );
-        if (clamped == null) {
-          // 重置为跟随：连本集 per-book 旧值一起清（见 doc，消除回退复活特例）。
-          await widget.repo.updateSecondaryDelayMs(bookUid, null);
-        }
-      } else {
-        await widget.repo.updateSecondaryDelayMs(bookUid, clamped);
-      }
-      // 本机镜像盖戳（互联 LWW 载体；断点 TODO-816 同范式）：使 host 侧
-      // getVideoPlayback / 清单以带戳值参与逐字段 LWW。
-      await _stampRemoteStringPref(
-        videoRemoteSecondaryDelayPrefKey(bookUid),
-        videoRemoteSecondaryDelayAtPrefKey(bookUid),
-        clamped?.toString(),
-      );
-    });
+    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：落点与键在切换当时捕获。
+    final _VideoPlaybackDriver driver = _driver;
+    final _PlaybackChoiceKey key = _playbackChoiceKey(_currentProgressKey);
+    await _saveReviewableChoice(
+      _ReviewChoiceKind.secondaryDelay,
+      () => driver.saveSecondaryDelay(clamped, key),
+    );
     if (mounted) setState(() {});
   }
 
@@ -13044,7 +12908,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 用「记住的作品方向」，再否则按「进入视频时的方向」设置（默认横屏）。判据在纯
   /// Dart 的 [resolveVideoOrientationLock]。
   VideoOrientationLock get _videoOrientationLock => resolveVideoOrientationLock(
-    entry: VideoEntryOrientation.fromStorage(appModel.videoEntryOrientation),
+    entry: VideoEntryOrientation.fromStorage(
+      appModel.prefsRepo.videoEntryOrientation,
+    ),
     override: _orientationOverride ?? _rememberedOrientation,
     videoAspectRatio: _videoAspectRatio,
   );
@@ -13134,7 +13000,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setLockWindowAspectRatio(bool value) async {
     if (_lockWindowAspectRatio == value) return;
     _lockWindowAspectRatio = value;
-    await appModel.setVideoLockWindowAspectRatio(value);
+    await appModel.prefsRepo.setVideoLockWindowAspectRatio(value);
     await _syncWindowAspectRatioLock();
     if (mounted) setState(() {});
   }
@@ -13145,7 +13011,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setVideoFitMode(VideoFitMode mode) async {
     if (_videoFitMode == mode) return;
     _videoFitMode = mode;
-    await appModel.setVideoFitMode(mode);
+    await appModel.prefsRepo.setVideoFitMode(mode);
     if (mounted) setState(() {});
   }
 
@@ -13154,14 +13020,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoHdrOutputMode == mode) return;
     _videoHdrOutputMode = mode;
     _controller?.configureHdrOutput(mode: mode);
-    await appModel.setVideoHdrOutputMode(mode);
+    await appModel.prefsRepo.setVideoHdrOutputMode(mode);
   }
 
   /// 「YouTube 画质」目标：落盘；网页档（Windows 上 YouTube 走站点播放器）当场下发给站点
   /// 播放器重选档位。mpv 路径播放中换档走画质侧栏，这里的目标对下次打开生效。
   Future<void> _setYoutubeQualityTargetHeight(int height) async {
-    await appModel.setYoutubeQualityTargetHeight(height);
-    await _webSession?.setQualityTarget(height);
+    await appModel.prefsRepo.setYoutubeQualityTargetHeight(height);
+    await _driver.setQualityTarget(height);
   }
 
   /// Persist + apply a new 9-slot control button layout (TODO-274/312 phase 2).
@@ -13171,7 +13037,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// immediately after quick settings or the on-player editor saves.
   Future<void> _setVideoControlLayout(VideoControlLayout layout) async {
     _controlLayoutNotifier.value = layout;
-    await appModel.setVideoControlLayout(layout);
+    await appModel.prefsRepo.setVideoControlLayout(layout);
     if (mounted) setState(() {});
   }
 
@@ -13181,7 +13047,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoImmersiveControlLayout? layout,
   ) async {
     _immersiveControlLayoutJson.value = layout?.encode() ?? '';
-    await appModel.setVideoImmersiveControlLayout(layout);
+    await appModel.prefsRepo.setVideoImmersiveControlLayout(layout);
     if (mounted) setState(() {});
   }
 
@@ -13191,7 +13057,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoCustomActionBindings bindings,
   ) async {
     _customActionBindingsNotifier.value = bindings;
-    await appModel.setVideoCustomActionBindings(bindings);
+    await appModel.prefsRepo.setVideoCustomActionBindings(bindings);
     if (mounted) setState(() {});
   }
 
@@ -13243,7 +13109,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   Future<void> _setAsbConfig(VideoAsbplayerConfig config) async {
     _asbConfig = config;
-    await appModel.setVideoAsbplayerConfig(VideoAsbplayerConfig.encode(config));
+    await appModel.prefsRepo.setVideoAsbplayerConfig(
+      VideoAsbplayerConfig.encode(config),
+    );
     if (mounted) setState(() {});
   }
 
@@ -13294,20 +13162,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 遮蔽态「悬停 / 点击显形」总闸（设置面板 / 全局设置页共用）：落盘后重建本页，
   /// overlay 立刻按新值决定悬停 / 点击是否还能揭开遮蔽。
   Future<void> _setVideoSubtitleObscureReveal(bool value) async {
-    await appModel.setVideoSubtitleObscureReveal(value);
+    await appModel.prefsRepo.setVideoSubtitleObscureReveal(value);
     if (!mounted) return;
     _rebuild(() {});
   }
 
   /// 副字幕「临时显形」开关，同 [_setVideoSubtitleObscureReveal]。
   Future<void> _setVideoSecondarySubtitleObscureReveal(bool value) async {
-    await appModel.setVideoSecondarySubtitleObscureReveal(value);
+    await appModel.prefsRepo.setVideoSecondarySubtitleObscureReveal(value);
     if (!mounted) return;
     _rebuild(() {});
   }
 
   Future<void> _setVideoRespectAssStyle(bool value) async {
-    await appModel.setVideoRespectAssStyle(value);
+    await appModel.prefsRepo.setVideoRespectAssStyle(value);
     if (!mounted) return;
     _rebuild(() {});
   }
@@ -13315,7 +13183,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _persistSubtitleStyle(VideoSubtitleStyle style) async {
     // 写 notifier 即刷新字幕 overlay（video-36f），不再整页 setState。
     _subtitleStyle = style;
-    await appModel.setVideoSubtitleStyle(VideoSubtitleStyle.encode(style));
+    await appModel.prefsRepo.setVideoSubtitleStyle(
+      VideoSubtitleStyle.encode(style),
+    );
   }
 
   /// 切换字幕模糊（'B' 热键 + 设置面板共用）。TODO-840 Part B：在「模糊」与「不遮蔽」
@@ -13323,7 +13193,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 模糊」直觉）。隐藏态由 [_toggleSubtitleHide] / [_cycleSubtitleObscure] 管理。
   Future<void> _toggleSubtitleBlur() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSubtitleObscureMode == VideoSubtitleObscureMode.blur
+        appModel.prefsRepo.videoSubtitleObscureMode ==
+            VideoSubtitleObscureMode.blur
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.blur;
     await _setSubtitleObscureMode(next);
@@ -13331,13 +13202,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 循环字幕遮蔽三态（Shift+B，TODO-840 Part B）：不遮蔽 → 模糊 → 隐藏 → …。
   Future<void> _cycleSubtitleObscure() async {
-    await _setSubtitleObscureMode(appModel.videoSubtitleObscureMode.next);
+    await _setSubtitleObscureMode(
+      appModel.prefsRepo.videoSubtitleObscureMode.next,
+    );
   }
 
   /// 开/关「隐藏主字幕」（H，TODO-840 Part B）：隐藏态按 H 回到不遮蔽，否则置为隐藏。
   Future<void> _toggleSubtitleHide() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSubtitleObscureMode == VideoSubtitleObscureMode.hide
+        appModel.prefsRepo.videoSubtitleObscureMode ==
+            VideoSubtitleObscureMode.hide
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.hide;
     await _setSubtitleObscureMode(next);
@@ -13351,7 +13225,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// p90 20ms、最坏 113ms，真实繁忙库上还得排在在途写之后）——用户报的「切换遮罩模式
   /// 好卡」的一半。Future 仍 await 住：落盘失败照旧抛给调用方，不吞异常。
   Future<void> _setSubtitleObscureMode(VideoSubtitleObscureMode mode) async {
-    final Future<void> persisted = appModel.setVideoSubtitleObscureMode(mode);
+    final Future<void> persisted = appModel.prefsRepo
+        .setVideoSubtitleObscureMode(mode);
     if (mounted) setState(() {});
     await persisted;
   }
@@ -13359,14 +13234,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 循环**副字幕**遮蔽三态（Shift+G，TODO-1382）：不遮蔽 → 模糊 → 隐藏 → …。
   Future<void> _cycleSecondarySubtitleObscure() async {
     await _setSecondarySubtitleObscureMode(
-      appModel.videoSecondarySubtitleObscureMode.next,
+      appModel.prefsRepo.videoSecondarySubtitleObscureMode.next,
     );
   }
 
   /// 开/关「隐藏副字幕」（Shift+H，TODO-1382）：隐藏态再按回到不遮蔽，否则置为隐藏。
   Future<void> _toggleSecondarySubtitleHide() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSecondarySubtitleObscureMode ==
+        appModel.prefsRepo.videoSecondarySubtitleObscureMode ==
             VideoSubtitleObscureMode.hide
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.hide;
@@ -13378,7 +13253,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setSecondarySubtitleObscureMode(
     VideoSubtitleObscureMode mode,
   ) async {
-    final Future<void> persisted = appModel
+    final Future<void> persisted = appModel.prefsRepo
         .setVideoSecondarySubtitleObscureMode(mode);
     if (mounted) setState(() {});
     await persisted;
@@ -13395,10 +13270,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     List<String> enabledNames,
   ) async {
     final VideoMpvConfig cfg = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).copyWith(highQuality: highQuality);
-    await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
-    await appModel.setVideoShadersEnabled(encodeEnabledShaders(enabledNames));
+    await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+    await appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(enabledNames),
+    );
     await _controller?.applyMpvConfig(cfg);
     final List<String> paths = highQuality
         ? await resolveEnabledShaderPaths(enabledNames)
@@ -13421,7 +13298,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 相对当前位置 seek（±[deltaMs]，底部胶囊条 / 快捷键共用）。每次都唤醒控制条并
-  /// 重置自动隐藏计时（BUG-175 ②；底部 ±10 按钮是 tap，media_kit 也不重置计时）。
+  /// 重置自动隐藏计时（BUG-175 ②；底部 ±N 按钮是 tap，media_kit 也不重置计时）。
   Future<void> _seekRelative(int deltaMs) async {
     _pokeControlsVisible();
     await _controller?.seekRelative(deltaMs);
@@ -13576,7 +13453,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return controller.currentCue ??
         resolveMiningCueForPosition(
           cues: controller.cues,
-          positionMs: controller.subtitleClockMs ?? 0,
+          positionMs: controller.subtitleClockMs?.sinkMs ?? 0,
           delayMs: _delayMs,
         );
   }
@@ -13724,21 +13601,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }) {
     // 网页档：mpv / 弹幕都作用在 libmpv 或本地文件上，站点视频用不上；「画质增强」页签
     // 画成网页档的档位二选一 + 本档超分（拍板 cbKi3PN0G7-r2）。
-    if (_webMode) groups = videoWebBackendSettingsGroups(groups);
+    groups = _driver.settingsGroups(groups);
     return VideoQuickSettingsSheet(
-      appModel: appModel,
       ref: ref,
-      webPlaybackMode: _webMode
-          ? VideoWebPlaybackModeHost(
-              current: _webHosting,
-              qualityFirstAvailable: _webQualityFirstAvailable,
-              onSelectMode: (WebVideoHosting mode) =>
-                  unawaited(_switchWebHosting(mode)),
-              shaderTier: _webShaderTier,
-              onSelectShaderTier: (VideoShaderTier tier) =>
-                  unawaited(_selectWebShaderTier(tier)),
-            )
-          : null,
+      webPlaybackMode: _driver.playbackModeHost,
       // 单分组面板（字幕 / 音频）恒开在自己的分组；字幕面板挂载即触发字幕源加载。
       initialCategory: groups.length == 1
           ? groups.single.name
@@ -13791,7 +13657,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ? _loadSubtitleWaveformSegment
           : null,
       subtitlePositionListenable: _controller,
-      currentSubtitlePositionMs: () => _controller?.subtitleClockMs ?? -1,
+      currentSubtitlePositionMs: () =>
+          _controller?.subtitleClockMs?.sinkMs ?? -1,
       // TODO-1244：波形对轴视图逐句试听——seek 到该句时间并播放，复用现有播放器（不新建栈）。
       onPlaySubtitleCue: (int startMs) async {
         final VideoPlayerController? controller = _controller;
@@ -13851,11 +13718,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 着色器/mpv 配置面板内嵌（不弹独立对话框）：着色器勾选 → 持久化启用集 +
       // 解析绝对路径 + 实时应用；mpv 配置即改即生效。
       onApplyShaders: (List<String> enabledNames) async {
-        await appModel.setVideoShadersEnabled(
+        await appModel.prefsRepo.setVideoShadersEnabled(
           encodeEnabledShaders(enabledNames),
         );
         final VideoMpvConfig cfg = VideoMpvConfig.decode(
-          appModel.videoMpvConfig,
+          appModel.prefsRepo.videoMpvConfig,
         );
         final List<String> paths = cfg.highQuality
             ? await resolveEnabledShaderPaths(enabledNames)
@@ -13863,7 +13730,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         await _controller?.applyShaders(paths);
       },
       onMpvConfigChanged: (VideoMpvConfig cfg) async {
-        await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+        await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
         final VideoPlayerController? controller = _controller;
         await controller?.applyMpvConfig(cfg);
         // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
@@ -13877,7 +13744,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
         final List<String> paths = cfg.highQuality
             ? await resolveEnabledShaderPaths(
-                decodeEnabledShaders(appModel.videoShadersEnabled),
+                decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
               )
             : const <String>[];
         await _controller?.applyShaders(paths);
@@ -13892,7 +13759,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onVideoFitModeChanged: _setVideoFitMode,
       onHdrOutputModeChanged: _setVideoHdrOutputMode,
       onYoutubeQualityChanged: _setYoutubeQualityTargetHeight,
-      onImmersiveModeChanged: appModel.setVideoImmersiveMode,
+      onImmersiveModeChanged: appModel.prefsRepo.setVideoImmersiveMode,
       onDanmakuEnabledChanged: _setVideoDanmakuEnabled,
       onDanmakuOnlineEnabledChanged: _setVideoDanmakuOnlineEnabled,
       onDanmakuMaxActiveChanged: _setVideoDanmakuMaxActive,
@@ -13902,7 +13769,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onDanmakuBlockRulesChanged: _setVideoDanmakuBlockRules,
       onManualDanmakuMatch: _openDanmakuManualMatch,
       // 「从本机 mpv 导入」找不到时用户手动指定的 mpv 目录，记住下次优先扫。
-      onMpvShaderDirChanged: (String dir) => appModel.setVideoMpvShaderDir(dir),
+      onMpvShaderDirChanged: (String dir) =>
+          appModel.prefsRepo.setVideoMpvShaderDir(dir),
       // 一键画质档位：原子落「mpv 内置缩放开关 + 启用集」并实时应用（着色器文件由
       // 着色器视图在回调前已下载到目录）。统一在此一处写两套 pref，消除两回调顺序耦合。
       onSelectShaderTier:
@@ -14011,11 +13879,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   _EmbeddedTextFullLoad? _primaryEmbeddedFullLoad;
   _EmbeddedTextFullLoad? _secondaryEmbeddedFullLoad;
 
-  /// 主 / 副字幕「选择」的世代：每次用户选源（含关闭）+1。慢的内封抽取结束时世代变了
-  /// = 期间用户已经另选，结果作废、不覆盖新选择。
-  int _primarySubtitleSelectSeq = 0;
-  int _secondarySubtitleSelectSeq = 0;
-
   /// 正在把图形字幕轨整轨 OCR 成文字字幕（一次只跑一轨）。
   bool _graphicSubtitleOcrRunning = false;
 
@@ -14092,7 +13955,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
     }
     // 网页档（站点页面）：顶栏实色、页面从顶栏下沿开始——工具条不能被窗口按钮压住。
-    if (_webMode && !_webPlayerMode) return fushiTitleBarColorsOn(cs.surface);
+    if (_driver.showsSitePage) {
+      return fushiTitleBarColorsOn(cs.surface);
+    }
     final bool videoShown =
         !_failed &&
         !_missingResource &&
@@ -14100,7 +13965,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         videoController != null &&
         _videoReadyToShow &&
         // 网页档没视频时顶上是站点页面自己（登录 / 选人），不是黑底画面。
-        (!_webMode || _webPlayerMode);
+        !_driver.showsSitePage;
     return videoShown ? fushiTitleBarColorsOn(Colors.black) : null;
   }
 
@@ -14140,7 +14005,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return Scaffold(
       // 网页档（底层合成）：站点画面是垫在 Flutter 下面的 WebView2 子窗口，从透明像素处
       // 透出来——页底不能有任何不透明底色（加载 / 失败态自己垫底）。
-      backgroundColor: _webMode ? Colors.transparent : cs.surface,
+      backgroundColor: _driver.videoShowsThroughPage
+          ? Colors.transparent
+          : cs.surface,
       body: Column(
         children: <Widget>[
           // 全局悬浮球的场景按钮（零尺寸，见 [_buildVideoFloatingBallScene]）。
@@ -14171,7 +14038,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String title =
         _titleNotifier.value ??
         _title ??
-        _effectiveRemoteInfo?.title ??
+        _driver.sourceTitle ??
         _bookRow?.title ??
         '';
     return VideoLoadingOverlay(
@@ -14228,7 +14095,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_handleBackOrExit]（同样会 flush 播放位置、清浮层栈）。
   Widget _buildMissingResourceBody(ColorScheme cs) {
     final VideoBookRow? row = _missingRow;
-    final bool canDelete = row != null && !_isPlaylist && !_isRemote;
+    final bool canDelete =
+        row != null && !_isPlaylist && _driver.offersLibraryRepair;
     final String title = _title ?? row?.title ?? '';
     return Center(
       child: Padding(
@@ -14456,7 +14324,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String title =
         _titleNotifier.value ??
         _title ??
-        _effectiveRemoteInfo?.title ??
+        _driver.sourceTitle ??
         _bookRow?.title ??
         '';
     final String reason = _failReason ?? t.video_load_failed_generic;
@@ -14548,7 +14416,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 集合对它们始终为空，双击路径零改变。
   ///
   /// 同一处顺带记「按下是否落在控件上」（[_chromeVideoPointers]）：按真实 hit-test
-  /// 判，取代旧的顶 / 底两条按钮行高几何带——M3E 浮动底栏比那条带高，连点 ±10s
+  /// 判，取代旧的顶 / 底两条按钮行高几何带——M3E 浮动底栏比那条带高，连点 ±Ns
   /// 的上半截会被当成双击画面切全屏。
   void _recordVideoPointerButton(PointerDownEvent event) {
     if (domMouseButtonFromPointerButtons(event.buttons) != null) {
@@ -14619,7 +14487,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
     // 按下落在控件上（控制条任意位置 / 任何可点浮层按钮）不是「点画面」：不参与双击
-    // 判定，并清掉双击追踪——否则连点 ±10s 这类按钮，两次抬起就凑成一次双击画面。
+    // 判定，并清掉双击追踪——否则连点 ±Ns 这类按钮，两次抬起就凑成一次双击画面。
     final BuildContext? controlsContext = _videoControlsContext;
     if (controlsContext == null || !controlsContext.mounted || chromePointer) {
       _lastVideoPointerUpAt = null;
@@ -14695,9 +14563,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _maybeToggleImmersiveSubtitleReveal(Offset globalPosition) {
     if (!videoImmersiveTapRevealsSubtitle(
       immersiveLocked: _immersiveLocked.value,
-      tapRevealEnabled: appModel.videoImmersiveTapReveal,
-      obscureMode: appModel.videoSubtitleObscureMode,
-      revealOnInteraction: appModel.videoSubtitleObscureReveal,
+      tapRevealEnabled: appModel.prefsRepo.videoImmersiveTapReveal,
+      obscureMode: appModel.prefsRepo.videoSubtitleObscureMode,
+      revealOnInteraction: appModel.prefsRepo.videoSubtitleObscureReveal,
     )) {
       return;
     }
@@ -14761,19 +14629,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!left && !right) return false; // 中带：落空，交回平台分流。
     final bool forward = right;
     // MD3 Expressive：提示改成被点那一侧的涟漪（[VideoM3eDoubleTapRipple]），
-    // 取代 OSD 文字条；Apple 保持 OSD。
-    void feedback(String label) {
-      if (_m3eChrome) {
-        _doubleTapRipple.value = VideoM3eRippleEvent(
-          forward: forward,
-          label: label,
-          origin: renderObject.globalToLocal(globalPosition),
-          serial: (_doubleTapRipple.value?.serial ?? 0) + 1,
-        );
-      } else {
-        _showOsd(label, icon: forward ? Icons.fast_forward : Icons.fast_rewind);
-      }
-    }
+    // 取代 OSD 文字条；Apple 保持 OSD（[_VideoChromeSkin.doubleTapFeedback]）。
+    void feedback(String label) => _chromeSkin.doubleTapFeedback(
+      this,
+      forward: forward,
+      label: label,
+      origin: renderObject.globalToLocal(globalPosition),
+    );
 
     if (action == VideoAsbplayerConfig.kDoubleTapSubtitle) {
       // 字幕模式：双击左/右 = 跳上/下一句（无字幕段回退/前进 seekSeconds 秒，TODO-119/073）。
@@ -14808,7 +14670,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 界面大小≠100% 时菜单偏离鼠标 factor≈scale（用户报「调界面大小后右键菜单不在鼠标处」）。
   ///
   /// 修复与查词浮层（[_lookupAt]/[_buildPopupOverlay]）同范式：不读 scale 数值逆算
-  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.appUiScale`），
+  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.themeNotifier.appUiScale`），
   /// 而用 `localToGlobal(..., ancestor: overlay)` 把右键点从 controls 盒子的本地（真实）
   /// 空间沿真实渲染变换链一路映射到 **Overlay 盒子** 坐标系——其间的 FittedBox 缩放被
   /// render transform 链自动吸收，对任意 scale（含自动模式）都自洽、无残差；缩放=1 时
@@ -14947,7 +14809,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         t.video_subtitle_list,
         _toggleSubtitleJumpList,
       ),
-      if (!controller.isWebBackend)
+      if (_driver.offersPlayerContextItems)
         item(
           Icons.audiotrack,
           t.video_audio_track,
@@ -14958,7 +14820,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         item(Icons.high_quality, t.video_quality, _showQualityMenu),
       const PopupMenuDivider(),
       // 截图 / 片段导出要 libmpv 帧或本地文件：网页档（硬件 DRM 画面）不给。
-      if (!controller.isWebBackend) ...<PopupMenuEntry<VoidCallback>>[
+      if (_driver.offersPlayerContextItems) ...<PopupMenuEntry<VoidCallback>>[
         item(
           Icons.photo_camera_outlined,
           t.video_screenshot,
@@ -15060,4 +14922,48 @@ enum _ReviewChoiceKind {
   secondarySubtitle,
   primaryDelay,
   secondaryDelay,
+}
+
+/// 视频页交给 [PlaybackHoldSet] 的播放：读页面此刻的控制器（没 load 时什么都不做）。
+/// 续播走 [VideoPlayerController.resumePlayback]（不是用户显式的 `play`：播完不重播）。
+/// 视频页给 [VideoEpisodeSlot] 的远端流收尾动作：停止上报走回看闸门、释放走来源。
+class _PageRemotePlaybackTeardown implements RemotePlaybackTeardown {
+  _PageRemotePlaybackTeardown(this._page);
+
+  final _VideoFushiPageState _page;
+
+  @override
+  void release(RemotePlaybackInstance playback) =>
+      _page._releaseRemotePlayback(playback);
+
+  @override
+  Future<void> reportStopped(RemotePlaybackInstance playback, int positionMs) =>
+      _page._reportRemotePlaybackStopped(playback, positionMs);
+}
+
+class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
+  _VideoPlaybackHoldTarget(this._state);
+
+  final _VideoFushiPageState _state;
+
+  @override
+  bool get isPlaying => _state._controller?.isPlaying ?? false;
+
+  @override
+  bool get isAtNaturalEnd => _state._controller?.isAtNaturalEnd ?? false;
+
+  /// 最近一次由持有集合下发的暂停 / 续播（手机遥控查词要等它做完再回读播放态）。
+  Future<void> settled = Future<void>.value();
+
+  @override
+  void pause() {
+    unawaited(settled = _state._controller?.pause() ?? Future<void>.value());
+  }
+
+  @override
+  void resume() {
+    unawaited(
+      settled = _state._controller?.resumePlayback() ?? Future<void>.value(),
+    );
+  }
 }

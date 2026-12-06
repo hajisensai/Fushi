@@ -152,7 +152,7 @@ void main() {
       final AppPaths paths = await AppPaths.resolve();
       expect(p.isWithin(isolatedRoot, paths.supportRoot.path), isTrue);
       expect(p.isWithin(isolatedRoot, paths.documentsRoot.path), isTrue);
-      final FushiSyncServerController sync = app.syncServerController;
+      final FushiSyncServerController sync = app.syncHost.syncServerController;
       final GalHookSessionController hook = GalHookSessionController.instance;
       final TexthookerService text = TexthookerService.instance;
       final SyncRepository repository = SyncRepository(app.database);

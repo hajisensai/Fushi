@@ -15,7 +15,9 @@
 //   / delegate 你定（代理按自己的判断做）
 
 import { HttpError, b64urlEncode } from './util.js';
+import { DEVELOPER_ROLES_SQL } from './roles.js';
 import { esc } from './pages.js';
+import { lightboxImage } from './lightbox.js';
 
 export const DECISION_KINDS = { pr: 'PR', feedback: '反馈', issue: 'Issue', review: '审查', design: '设计', other: '其他' };
 export const DECISION_RECS = { do: '建议做', skip: '建议不做', never: '建议永远不做', later: '建议以后', weigh: '看取舍' };
@@ -65,12 +67,21 @@ export function normalizeDecision(input) {
   const rec = input.rec ?? 'weigh';
   if (!(rec in DECISION_RECS)) throw new Error(`${id}: rec 不合法：${rec}`);
   let choices = null;
-  if (input.choices !== undefined && input.choices !== null) {
-    if (!Array.isArray(input.choices) || input.choices.length < 2 || input.choices.length > DECISION_LIMITS.choicesMax) {
+  // 导出的行（list --raw / show）里 choices 是库里存的 JSON 文本，回灌时按同一份文本解析。
+  let rawChoices = input.choices;
+  if (typeof rawChoices === 'string') {
+    try {
+      rawChoices = JSON.parse(rawChoices);
+    } catch {
+      throw new Error(`${id}: choices 不是合法 JSON`);
+    }
+  }
+  if (rawChoices !== undefined && rawChoices !== null) {
+    if (!Array.isArray(rawChoices) || rawChoices.length < 2 || rawChoices.length > DECISION_LIMITS.choicesMax) {
       throw new Error(`${id}: choices 要 2–${DECISION_LIMITS.choicesMax} 项`);
     }
     const seen = new Set();
-    const list = input.choices.map((c) => {
+    const list = rawChoices.map((c) => {
       const key = c && typeof c.key === 'string' ? c.key.trim() : '';
       if (!CHOICE_KEY_RE.test(key) || seen.has(key)) throw new Error(`${id}: choice key 不合法或重复：${c && c.key}`);
       seen.add(key);
@@ -90,6 +101,30 @@ export function normalizeDecision(input) {
     original: clean(input.original, DECISION_LIMITS.originalMax, `${id}: original`),
     rec,
   };
+}
+
+/**
+ * 写入方给的一条事项里的迁移字段（verdict / choice / verdictAt / notes）。`list --raw` / `show` 导出的行
+ * 自带 `verdict: null`、`notes: []`，原样回灌 `add` 是常见用法：null / 空数组一律等于「没给」，
+ * 不能当成非法决定把整批卡死；导出行的列名 `verdict_at` / 留言的 `created_at` 与手写的 `verdictAt` / `at` 等价。
+ * @param {Record<string, unknown>} input
+ * @returns {{verdict: string|null, choice: string|null, verdictAt: number|null,
+ *   notes: Array<{author: unknown, body: unknown, at: number|null}>}}
+ */
+export function decisionMigrationFields(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const safeInt = (v) => (Number.isSafeInteger(v) ? v : null);
+  const verdict = raw.verdict === undefined || raw.verdict === null ? null : String(raw.verdict);
+  const choice = raw.choice === undefined || raw.choice === null ? null : String(raw.choice);
+  const verdictAt = safeInt(raw.verdictAt) ?? safeInt(raw.verdict_at);
+  if (raw.notes !== undefined && raw.notes !== null && !Array.isArray(raw.notes)) {
+    throw new Error(`${raw.id}: notes 必须是数组`);
+  }
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).map((n) => {
+    const note = n && typeof n === 'object' ? n : {};
+    return { author: note.author, body: note.body, at: safeInt(note.at) ?? safeInt(note.created_at) };
+  });
+  return { verdict, choice, verdictAt, notes };
 }
 
 // ---- 附件（迁移 0023） ----
@@ -234,14 +269,14 @@ const INSERT_SHARE_SQL = `INSERT OR IGNORE INTO decision_file_shares (token, dec
 const ACTIVE_SHARE_SQL = `SELECT token FROM decision_file_shares WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL`;
 /** 「有效」分享 = 未撤销且签发人仍是开发者（与公开路由同一口径）；处理台据此显示按钮。 */
 const LIVE_SHARES_SQL = `SELECT s.decision_id, s.file_key, s.token FROM decision_file_shares s
-  JOIN accounts a ON a.id = s.created_by AND a.role = 'dev' WHERE s.revoked_at IS NULL`;
+  JOIN accounts a ON a.id = s.created_by AND a.role IN ${DEVELOPER_ROLES_SQL} WHERE s.revoked_at IS NULL`;
 /**
  * 签发前先撤掉该附件上签发人已不是开发者的那条：它对外已经 404，但还占着部分唯一索引，
  * 不撤的话「分享」会把这条死链接原样回给新的签发人。
  */
 const REVOKE_ORPHAN_SHARE_SQL = `UPDATE decision_file_shares SET revoked_at = ?3
   WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = decision_file_shares.created_by AND a.role = 'dev')`;
+    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = decision_file_shares.created_by AND a.role IN ${DEVELOPER_ROLES_SQL})`;
 const REVOKE_SHARE_SQL = `UPDATE decision_file_shares SET revoked_at = ?3 WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL`;
 /** 分享 / 撤销也刷新 updated_at：卡片版本变了，别的开着的处理台页面会同步到按钮状态。 */
 const TOUCH_DECISION_SQL = 'UPDATE decisions SET updated_at = ?2 WHERE id = ?1';
@@ -305,7 +340,7 @@ export async function sharedFileResponse(env, token) {
   if (!DECISION_SHARE_TOKEN_RE.test(token)) throw new HttpError(404, 'not_found');
   const s = await env.DB.prepare(`SELECT s.decision_id, s.file_key, d.files FROM decision_file_shares s
       JOIN decisions d ON d.id = s.decision_id
-      JOIN accounts a ON a.id = s.created_by AND a.role = 'dev'
+      JOIN accounts a ON a.id = s.created_by AND a.role IN ${DEVELOPER_ROLES_SQL}
     WHERE s.token = ?1 AND s.revoked_at IS NULL`).bind(token).first();
   const f = s && parseDecisionFiles(s.files, s.decision_id).find((x) => x.key === s.file_key);
   if (!f) throw new HttpError(404, 'not_found');
@@ -366,8 +401,9 @@ function filesHtml(row, back) {
     const open = `<a href="${href}" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${esc(fmtSize(f.bytes))}${
       f.by === 'dev' ? ' · 开发者上传' : ''}</span>${shareHtml(row.id, n, shares.get(f.key), back)}`;
     if (view === 'image') {
-      return `<div class="dfile"><div class="dfhead">${open}</div><a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="${
-        esc(f.name)}" loading="lazy"></a></div>`;
+      return `<div class="dfile"><div class="dfhead">${open}</div>${lightboxImage({
+        id: `d-${row.id}-f${n}`, src: `/dev/d/${row.id}/f/${n}`, alt: f.name, imgAttrs: 'loading="lazy"',
+      })}</div>`;
     }
     if (view === 'html') {
       // 分享按钮放在 summary 外面：summary 里的表单按钮会和展开 / 收起抢点击。
@@ -639,8 +675,9 @@ function originalHtml(row) {
     ...originalImageUrls(row.original).map((u, i) => [u, `原文图片 ${i + 1}`]),
   ];
   if (!text && !imgs.length && !media.video) return '';
-  const shots = imgs.map(([src, alt]) => `<a href="${esc(src)}" target="_blank" rel="noopener noreferrer"><img src="${
-    esc(src)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer"></a>`).join('');
+  const shots = imgs.map(([src, alt], i) => lightboxImage({
+    id: `d-${row.id}-o${i}`, src, alt, imgAttrs: 'loading="lazy" referrerpolicy="no-referrer"',
+  })).join('');
   const links = fid ? `<p class="dorig-links"><a href="/dev/f/${esc(fid)}" target="_blank">${
     media.video ? '反馈详情（含视频）' : '反馈详情'}</a></p>` : '';
   return `<details class="dorig" open><summary>原文</summary>${text ? `<div class="body">${esc(text)}</div>` : ''}${

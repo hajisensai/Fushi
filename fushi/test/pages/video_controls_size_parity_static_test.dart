@@ -56,14 +56,12 @@ void main() {
     // TODO-067:控制条尺寸 getter 必须乘以 _videoUiScale,让顶/底栏图标、按钮条高度、
     // 播放键、标题字号都随「界面大小」缩放(视频页被 FushiAppUiScaleNeutralizer 中和,
     // 否则控制条不吃缩放)。撤掉任一 * _videoUiScale 即转红。
+    // 基线按设计系统取自 chrome 契约（[_VideoChromeSkin]），缩放统一乘在这里。
     expect(
-      source,
-      matches(
-        RegExp(
-          r'double get _videoButtonBarHeight\s*=>\s*'
-          r'\(_appleChrome\s*\?\s*_videoButtonBarHeightBase\s*:\s*'
-          r'_videoM3eButtonBarHeightBase\)\s*\*\s*_videoUiScale\s*;',
-        ),
+      compact,
+      contains(
+        'doubleget_videoButtonBarHeight=>'
+        '_chromeSkin.buttonBarHeightBase*_videoUiScale;',
       ),
       reason: 'button bar height must follow appUiScale (TODO-067)',
     );
@@ -71,9 +69,7 @@ void main() {
       compact,
       contains(
         'doubleget_videoControlIconSize=>'
-        '_videoControlIconSizeBase*_videoUiScale*'
-        '(_appleChrome?'
-        '_videoAppleControlIconSizeBase/_videoControlIconSizeBase:1.0);',
+        '_chromeSkin.controlIconSizeBase*_videoUiScale;',
       ),
       reason: 'control icon size must follow appUiScale (TODO-067)',
     );
@@ -81,9 +77,7 @@ void main() {
       compact,
       contains(
         'doubleget_videoPlayPauseIconSize=>'
-        '_videoPlayPauseIconSizeBase*_videoUiScale*'
-        '(_appleChrome?'
-        '_videoApplePlayPauseIconSizeBase/_videoPlayPauseIconSizeBase:1.0);',
+        '_chromeSkin.playPauseIconSizeBase*_videoUiScale;',
       ),
       reason: 'play/pause icon size must follow appUiScale (TODO-067)',
     );
@@ -148,8 +142,16 @@ void main() {
       greaterThanOrEqualTo(10),
       reason: 'all top/bottom control buttons should share one icon size',
     );
+    // media_kit 按钮壳里的播放键（Apple，桌面 / 移动两种壳）同取一个尺寸源。
+    final int playStart = source.indexOf('Widget _applePlayPauseButton(');
+    expect(playStart, isNonNegative);
+    final String play = source.substring(
+      playStart,
+      source.indexOf('\n  }\n', playStart),
+    );
+    expect(play, contains('final double size = _videoPlayPauseIconSize;'));
     expect(
-      'iconSize: _videoPlayPauseIconSize'.allMatches(source).length,
+      'iconSize: size'.allMatches(play).length,
       2,
       reason: 'desktop and mobile play buttons should use the same size',
     );

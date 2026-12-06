@@ -38,7 +38,9 @@ kAllowedRawWriteAnchors = <String, List<String>>{
   'lib/src/media/media_source.dart': <String>[],
   'lib/src/media/audiobook/book_import_dialog.dart': <String>[],
   // PDF 本体拷进书目录（document.pdf），不是封面。
-  'lib/src/pdf/pdf_importer.dart': <String>['kPdfFileName'],
+  '../packages/fushi_engine/lib/pdf/pdf_importer.dart': <String>[
+    'kPdfFileName',
+  ],
   // 旧位置目录整体搬家的逐项 copy 已收进 lib/src/storage/directory_move.dart
   // 的 copyTreeMerging（通用目录搬移，不写封面），这里不再有裸写。
   'lib/src/media/manga/library/online_manga_library_service.dart': <String>[],

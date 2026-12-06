@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -94,8 +93,10 @@ class WebNovelLibrary {
       required DuplicatePolicy policy,
     })?
     importEpub,
-    Future<({int chapterCount, String chaptersJson, String? coverPath})>
-    Function({required String epubFilePath, required String extractDir})?
+    Future<RebuiltEpubTree> Function({
+      required String epubFilePath,
+      required String extractDir,
+    })?
     rebuildInPlace,
   }) : _fetchImage = fetchImage ?? fetchWebNovelImage,
        _importEpub = importEpub ?? _defaultImport,
@@ -110,8 +111,10 @@ class WebNovelLibrary {
     required DuplicatePolicy policy,
   })
   _importEpub;
-  final Future<({int chapterCount, String chaptersJson, String? coverPath})>
-  Function({required String epubFilePath, required String extractDir})
+  final Future<RebuiltEpubTree> Function({
+    required String epubFilePath,
+    required String extractDir,
+  })
   _rebuildInPlace;
 
   static Future<String> _defaultImport({
@@ -276,7 +279,7 @@ class WebNovelLibrary {
         pendingText: merge.pendingText,
         previous: (
           sourceMetadata: latest.sourceMetadata,
-          extractDir: latest.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(latest.extractDir),
         ),
         fresh: (index: merge.chapterIndex, content: merge.content),
       ),
@@ -371,7 +374,7 @@ class WebNovelLibrary {
           pendingText: pendingText,
           previous: (
             sourceMetadata: latest.sourceMetadata,
-            extractDir: latest.extractDir,
+            extractDir: rootRegistry.localPathOrEmpty(latest.extractDir),
           ),
         ),
       );
@@ -392,22 +395,21 @@ class WebNovelLibrary {
   }
 
   Future<void> _rebuild(EpubBookRow row, Uint8List bytes, String raw) async {
-    final Directory temp = await Directory.systemTemp.createTemp(
-      'fushi-web-novel-',
-    );
+    final Directory temp = await createScratchTemp('fushi-web-novel-');
     try {
       final File epub = File(p.join(temp.path, 'book.epub'));
       await epub.writeAsBytes(bytes, flush: true);
-      final ({int chapterCount, String chaptersJson, String? coverPath})
-      rebuilt = await _rebuildInPlace(
+      final RebuiltEpubTree rebuilt = await _rebuildInPlace(
         epubFilePath: epub.path,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       );
       await database.updateEpubBookMihonState(
         row.bookKey,
         sourceMetadata: raw,
         chapterCount: rebuilt.chapterCount,
         chaptersJson: rebuilt.chaptersJson,
+        // 整棵解压树换了：目录 href 跟着新树走。
+        tocJson: Value(rebuilt.tocJson),
       );
     } finally {
       try {
@@ -492,7 +494,7 @@ Uint8List buildWebNovelEpub(WebNovelEpubRequest request) {
 /// 新建 / 就地重建在 UI isolate 上同步读旧解压树的每一章、再同步打 ZIP，长连载
 /// 追一章界面就停一下）。产物经 `Isolate.exit` 交回，不拷贝。
 Future<Uint8List> buildWebNovelEpubInBackground(WebNovelEpubRequest request) =>
-    Isolate.run<Uint8List>(
+    runIsolateWithRoots<Uint8List>(
       () => buildWebNovelEpub(request),
       debugName: 'web-novel-epub',
     );
@@ -818,8 +820,7 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
     if (package != null) await _writePackage(package, next.lang ?? '');
     // 只重数这一章（和新续挂的占位，旧表里没有它）的字数，其余章沿用书行里的：
     // 整本重解析会逐章重读全部正文，连续追 N 章累计 O(N²)（HBK-AUDIT-040）。
-    final ({int chapterCount, String chaptersJson, String? coverPath})
-    reindexed = await EpubImporter.reindexExtractedBook(
+    final RebuiltEpubTree reindexed = await EpubImporter.reindexExtractedBook(
       extractDir: extractDir,
       previousChaptersJson: current.chaptersJson,
       changedHrefs: <String>{p.relative(file.path, from: extractDir)},
@@ -829,6 +830,8 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
       sourceMetadata: next.raw,
       chapterCount: reindexed.chapterCount,
       chaptersJson: reindexed.chaptersJson,
+      // 续了章，OPF 的目录也跟着长：只写章节不写目录，新章进不了目录。
+      tocJson: Value(reindexed.tocJson),
     );
     final List<int?> counts = _chapterCharacters(reindexed.chaptersJson);
     final bool grew = package?.placeholderNumber != null;

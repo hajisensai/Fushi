@@ -18,7 +18,8 @@ import 'package:fushi/src/utils/misc/dashboard_remote_merge.dart'
     show RemoteContinueCandidate;
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, ServerContinueSource;
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBookRow, rootRegistry;
 
 MediaItem _book(String key, String title, {required int position}) => MediaItem(
   mediaIdentifier: ReaderFushiSource.mediaIdentifierFor(key),
@@ -40,10 +41,9 @@ VideoBookRow _video(
 }) => VideoBookRow(
   bookUid: uid,
   title: title ?? uid,
-  videoPath: '/videos/$uid.mkv',
+  videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
   lastPositionMs: positionMs,
   currentEpisode: 0,
-  delayMs: 0,
   completedAt: completedAt,
 );
 
@@ -100,7 +100,6 @@ HomeContinueInputs _inputs({
     memberSortIndex: const <String, int>{},
   ),
   videoWatchAtByUid: watchAt,
-  videoDurationMsOf: (_) => null,
   localMediaServerItemKeyOf: (_) => null,
   games: games,
   remote: remote,

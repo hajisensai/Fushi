@@ -1,18 +1,17 @@
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
-import 'package:fushi/src/focus/fushi_focus_controller.dart';
-import 'package:fushi/src/focus/fushi_focus_scroll.dart';
-import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
+import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
@@ -45,13 +44,11 @@ import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
     show galgameCoverFlightShuttle, galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
-    show
-        StatChartEntrance,
-        formatStatSessionRange,
-        formatStatTime,
-        statDayDataSignature;
+    show formatStatSessionRange, formatStatTime, statDayDataSignature;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -62,7 +59,7 @@ import 'package:fushi/src/media/links/media_link_entries.dart'
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
     show mediaLinkInferCallback;
 import 'package:fushi/src/media/links/media_link_opener.dart'
-    show mediaLinkRemoteVideoSource, mediaLinkSearchAction, openMediaLinkEntry;
+    show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
 import 'package:fushi/src/media/people/person_entry_sections.dart'
@@ -77,6 +74,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -207,7 +205,8 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       ItemScrapeKey(MediaKind.game, game.id),
     );
     final Map<String, int> daily = await _loadRange(game.id, _rangeDays);
-    final String todayKey = formatGalgameDate(DateTime.now());
+    // 会话行的 dateKey 是统计日（BUG-5700），「今日」也按统计日取。
+    final String todayKey = StatWindow(DateTime.now()).todayKey;
     final Map<String, int> today = await _repo.dailySeconds(
       game.id,
       fromDateKey: todayKey,
@@ -226,18 +225,13 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     });
   }
 
-  /// 查最近 [days] 天（含当天）的每日秒数。
+  /// 查最近 [days] 个统计日（含今日）的每日秒数。
   Future<Map<String, int>> _loadRange(String gameId, int days) {
-    final DateTime today = DateTime.now();
-    final DateTime start = DateTime(
-      today.year,
-      today.month,
-      today.day,
-    ).subtract(Duration(days: days - 1));
+    final List<String> keys = StatWindow(DateTime.now()).lastDayKeys(days);
     return _repo.dailySeconds(
       gameId,
-      fromDateKey: formatGalgameDate(start),
-      toDateKey: formatGalgameDate(today),
+      fromDateKey: keys.first,
+      toDateKey: keys.last,
     );
   }
 
@@ -377,7 +371,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// entryKey=galgames.id），落库同走 addToCollection DAO；库页返回后 _reload
   /// 刷新分组。两种版式（浮动顶栏 / 海报面板裸图标页头）共用。
   ///
-  /// 页头动作用 [FushiIconButton]：放不下时才收得进「⋯」（BUG-5451）。
+  /// 页头动作用 [FushiIconButton]：放不下时才收得进「⋯」（BUG-5471）。
   Widget _addToCollectionAction(GalgameEntry game) => FushiIconButton(
     key: const ValueKey<String>('galgame_detail_add_to_collection'),
     tooltip: t.add_to_collection,
@@ -641,8 +635,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     // M3E 饱和色晕：Material 设计系统在模糊 key art 上再叠一层 primaryContainer
     // 从左上角散开的径向色块（无封面时它就是 hero 的底色）；Apple / 墨水屏透明。
     // 只换颜色不增删层，树结构恒定。
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool tint = !isEinkTheme(context) && !isGlassDesign(context);
+    final _HeroTintStyle tint = _HeroTintStyle.of(context, dark: dark);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -651,15 +644,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
             gradient: RadialGradient(
               center: Alignment.topLeft,
               radius: 1.4,
-              colors: <Color>[
-                tint
-                    ? cs.primaryContainer.withValues(alpha: dark ? 0.55 : 0.7)
-                    : Colors.transparent,
-                tint
-                    ? cs.tertiaryContainer.withValues(alpha: 0.25)
-                    : Colors.transparent,
-                Colors.transparent,
-              ],
+              colors: <Color>[tint.center, tint.middle, Colors.transparent],
               stops: const <double>[0, 0.55, 1],
             ),
           ),
@@ -1549,7 +1534,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       ),
       // 跨模块「同一作品」（作品图谱 media_links）：改编动画 / 原作小说…
       MediaLinksSection(
-        remoteVideoSource: mediaLinkRemoteVideoSource(ref: ref),
+        remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
         database: _appModel.database,
         self: (kind: MediaLinkKind.game, key: game.id),
         onOpen: (MediaLinkEntry e) =>
@@ -1708,25 +1693,18 @@ class _GalgameHookStatusCard extends StatelessWidget {
   }
 }
 
-/// 纯函数：把最近 [days] 天（以 [end] 当天为最后一天，含当天）的每日秒数铺成每日
-/// 时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]（秒 ×
-/// 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
+/// 纯函数：把最近 [days] 个统计日（以 [end] 所属统计日为最后一天，含当天；
+/// [StatWindow.lastDayKeys]，与会话行 dateKey 同一语义，BUG-5700）的每日秒数铺成
+/// 每日时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]
+/// （秒 × 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
 List<StatDayData> buildGalgameRangeChartData(
   DateTime end,
   int days,
   Map<String, int> secondsByDay,
-) {
-  final DateTime endDay = DateTime(end.year, end.month, end.day);
-  return <StatDayData>[
-    for (int i = days - 1; i >= 0; i--)
-      () {
-        final String key = formatGalgameDate(
-          endDay.subtract(Duration(days: i)),
-        );
-        return StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000;
-      }(),
-  ];
-}
+) => <StatDayData>[
+  for (final String key in StatWindow(end).lastDayKeys(days))
+    StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000,
+];
 
 /// 一条会话的时间范围文案：`2026-07-24 21:03 → 22:41`（与统计页会话流同一口径，
 /// [formatStatSessionRange]）。
@@ -1741,7 +1719,7 @@ typedef GalgameSessionDay = ({
   int totalSeconds,
 });
 
-/// 纯函数：按 `dateKey`（`galgame_sessions.dateKey`：会话结束所在的本地日期）
+/// 纯函数：按 `dateKey`（`galgame_sessions.dateKey`：会话结束时刻所属的统计日）
 /// 把会话分组。组按日期新 → 旧，组内按开始时刻新 → 旧；输入顺序无关。
 List<GalgameSessionDay> groupGalgameSessionsByDay(
   List<GalgameSessionRow> sessions,
@@ -2026,7 +2004,9 @@ class _GalgameMiningOverridesHost extends ConsumerStatefulWidget {
 class _GalgameMiningOverridesHostState
     extends ConsumerState<_GalgameMiningOverridesHost> {
   Future<void> _save(GalGameMiningOverrides next) async {
-    await ref.read(appProvider).setGalMiningOverrides(widget.gameId, next);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setGalMiningOverrides(widget.gameId, next);
     // 覆盖层落在偏好表，AppModel 不一定为它发通知：写完自己重建一次。
     if (mounted) setState(() {});
   }
@@ -2035,7 +2015,7 @@ class _GalgameMiningOverridesHostState
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider);
     return GalgameMiningOverridesSection(
-      overrides: app.galMiningOverrides(widget.gameId),
+      overrides: app.prefsRepo.galMiningOverrides(widget.gameId),
       global: app.galMiningGlobalSettings,
       onChanged: (GalGameMiningOverrides next) => unawaited(_save(next)),
     );
@@ -2084,4 +2064,36 @@ String? _displaySummary(String? s) {
 String? _nonBlank(String? s) {
   final String? v = s?.trim();
   return v == null || v.isEmpty ? null : v;
+}
+
+/// 详情页 hero 色晕的样式契约：M3E（非墨水屏）在模糊 key art 上叠饱和色晕；
+/// Apple / 墨水屏透明。
+@immutable
+class _HeroTintStyle implements FushiSkinStyle {
+  const _HeroTintStyle({required this.center, required this.middle});
+
+  factory _HeroTintStyle.of(BuildContext context, {required bool dark}) =>
+      fushiStyleBySkin<_HeroTintStyle>(
+        context,
+        material: () {
+          if (isEinkTheme(context)) return _HeroTintStyle._clear;
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return _HeroTintStyle(
+            center: cs.primaryContainer.withValues(alpha: dark ? 0.55 : 0.7),
+            middle: cs.tertiaryContainer.withValues(alpha: 0.25),
+          );
+        },
+        apple: () => _HeroTintStyle._clear,
+      );
+
+  static const _HeroTintStyle _clear = _HeroTintStyle(
+    center: Colors.transparent,
+    middle: Colors.transparent,
+  );
+
+  /// 径向色晕左上角圆心色（primaryContainer 饱和色晕）。
+  final Color center;
+
+  /// 色晕 55% 处的过渡色（tertiaryContainer 淡晕）。
+  final Color middle;
 }

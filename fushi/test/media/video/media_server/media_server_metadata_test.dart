@@ -1,4 +1,4 @@
-// BUG-5455：从媒体服务器「加入媒体库」的剧 / 电影要带上服务器自己的资料（简介 /
+// BUG-5477：从媒体服务器「加入媒体库」的剧 / 电影要带上服务器自己的资料（简介 /
 // 原名 / 评分 / 类型 / 背景 / 分集名与剧照）与观看状态，库里的合集详情页才和
 // 服务器详情页看到同一份东西；用户 / 刮削写过别的身份后不再覆盖。
 import 'dart:io';
@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../../../pages/media_server/fake_media_server_browser.dart';
 
@@ -229,7 +230,10 @@ void main() {
     final List<VideoMetadataImageRow> still = await database
         .getVideoMetadataImages(episodeId: e2.id);
     expect(still.single.kind, VideoMetadataImageKind.thumb.name);
-    expect(File(still.single.localPath!).existsSync(), isTrue);
+    expect(
+      File(rootRegistry.resolve(still.single.localPath!)).existsSync(),
+      isTrue,
+    );
 
     // 作品海报 / 背景 / logo 都落了本地文件；落库地址一律不带令牌。
     final List<VideoMetadataImageRow> art = await database
@@ -244,7 +248,7 @@ void main() {
       ...still,
     ]) {
       expect(row.remoteUrl, isNot(contains('SECRET')));
-      expect(File(row.localPath!).existsSync(), isTrue);
+      expect(File(rootRegistry.resolve(row.localPath!)).existsSync(), isTrue);
     }
 
     // 旧投影（合集资料行）同一份：首页 / 侧栏速览吃它。
@@ -268,10 +272,10 @@ void main() {
     expect((await repository.getByBookUid('e3'))!.completedAt, isNull);
 
     // 本机之后看得更新：服务器的旧断点不回灌。
-    await database.updateVideoBookPosition(
-      'e2',
-      900000,
-      playedAt: 1700000900000,
+    await VideoProgressStore.of(database).putPosition(
+      VideoProgressKey('e2'),
+      positionMs: 900000,
+      at: 1700000900000,
     );
     await library.addMissing(browser, _series);
     expect((await repository.getByBookUid('e2'))!.lastPositionMs, 900000);

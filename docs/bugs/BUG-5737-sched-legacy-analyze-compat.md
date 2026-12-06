@@ -1,0 +1,8 @@
+## BUG-5737 · 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理
+- **报告**：2026-12-02（协调方复审 #4763：临时兼容层按 rules-detail.md「只做根本解」登记影响范围与清理条件）
+- **真实性**：✅ 是登记的临时兼容层，不是缺陷。#4763 把 analyze 作业改成「敲的分析器 + 包目录 + 仓库相对路径」（调度器代数 12）。代数 11 的 checkout 仍会连到代数 12 的守护进程（客户端只要求「代数 ≥ 自己」），它们发来的 analyze 没有 `tool` / `dir`、路径相对 `fushi/`，快照里也是只认旧 stdin 的旧 `worker_analyze.sh`。所以守护进程必须按旧格式下发：`fushi/tool/sched/sched_work.dart` `SchedAnalyzeWork.fromJson`（无 `dir` → `legacy: true`）、`fushi/tool/sched/sched_remote_ssh.dart` `_analyzeInput` 的 legacy 分支、`fushi/tool/test_flow/dist_plan.dart` `kDistAnalyzePathPattern` / `isSafeDistAnalyzePath`。外部不可控的部分是别的 worktree 什么时候更新到代数 12，本仓改不了。
+- **影响范围**：只影响代数 11 客户端（develop 早于 #4763 的 checkout）提交的 `flutter analyze`（从 `fushi/` 跑）：它们照旧按旧规则外包，不受新功能影响。代数 12 客户端永远不走这条分支。
+- **[ ] ① 未修复（未到清理条件）** — 清理时删：`SchedAnalyzeWork.legacy` 字段及 `fromJson` 的无 `dir` 分支和 `toJson` 的 legacy 形态、`_analyzeInput` 的 legacy 分支、`kDistAnalyzePathPattern` / `isSafeDistAnalyzePath`、`sched_daemon.dart` `_legacyAnalyzeFrom` 与 tasks.jsonl 的 `legacyAnalyzeFrom` 字段；同时删 `sched_remote_ssh_test.dart`「a generation-11 client's analyze goes out in its old form」和 `sched_daemon_test.dart`「an analyze in the generation-11 form is journaled ...」。这是行为变化，要加调度器代数。
+- **清理条件**：主力机调度器的 `<状态目录>/sched/tasks.jsonl`（Windows `%LOCALAPPDATA%/fushi-heavy/sched/tasks.jsonl`）里**连续 7 天没有 `legacyAnalyzeFrom` 记录**。守护进程每结束一个 legacy 作业的任务就记一行（值 = 客户端代数），查法见 `docs/agent/heavy-lease.md`「analyze 作业」一条。
+- **[x] ② 已加自动化测试** — `sched_remote_ssh_test.dart`（legacy 按旧 stdin 下发、JSON 往返）、`sched_daemon_test.dart`（legacy 作业在 tasks.jsonl 记客户端代数，新格式不记）。
+- **备注**：PR #4763。

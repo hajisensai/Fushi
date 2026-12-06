@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -132,7 +134,10 @@ void main() {
       final String navigation = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync();
-      final String body = methodBody(navigation, 'void _onRestoreComplete()');
+      final String body = methodBody(
+        navigation,
+        'void _onRestoreComplete({required bool revealed})',
+      );
       expect(
         body,
         matches(

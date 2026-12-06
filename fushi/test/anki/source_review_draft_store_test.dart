@@ -51,6 +51,10 @@ void main() {
       final AnkiMiningContext context = AnkiMiningContext(
         sentence: 'sentence',
         cueSentence: 'cue',
+        subtitleTracks: const SubtitleTrackTexts(
+          primary: 'primary line',
+          secondary: 'secondary line',
+        ),
         documentTitle: 'title',
         coverPath: cover.path,
         sentenceAudioPath: sentence.path,
@@ -90,6 +94,7 @@ void main() {
       final AnkiMiningContext restored = draft.mining!.context;
       expect(restored.sentence, context.sentence);
       expect(restored.cueSentence, context.cueSentence);
+      expect(restored.subtitleTracks, context.subtitleTracks);
       expect(restored.documentTitle, context.documentTitle);
       expect(restored.sentenceOffset, context.sentenceOffset);
       expect(restored.source, context.source);

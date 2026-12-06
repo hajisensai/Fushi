@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ai_commands.dart';
-import 'settings_model_commands.dart';
-import 'settings_ops_commands.dart';
-import 'settings_task_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ai_commands.dart';
+import 'package:fushi_cli/src/commands/settings_model_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart';
+import 'package:fushi_cli/src/commands/settings_task_commands.dart';
 
 /// settings 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_settings_routes.dart`）。
 ///
@@ -502,8 +502,9 @@ String _renderConfigEntry(Object? data) {
   }
   final Object? min = data['min'];
   final Object? max = data['max'];
-  if (min != null || max != null)
+  if (min != null || max != null) {
     out.write('\n  范围：${min ?? ''} … ${max ?? ''}');
+  }
   final Object? defaultLabel = data['default'];
   if (defaultLabel != null) {
     out.write('\n  默认：$defaultLabel${data['modified'] == true ? '（已改过）' : ''}');
@@ -574,8 +575,9 @@ String _renderModule(Object? data) {
 }
 
 CtlRequestSpec _buildModuleOrder(CtlCommandContext context) {
-  if (context.rest.isEmpty)
+  if (context.rest.isEmpty) {
     return const CtlRequestSpec.get('/api/admin/modules');
+  }
   return CtlRequestSpec.post(
     '/api/admin/modules/order',
     body: <String, Object?>{'order': context.rest},
@@ -796,8 +798,9 @@ String _renderStatsShow(Object? data) {
   final Object? byKind = data['byKind'];
   if (byKind is Map) {
     for (final MapEntry<Object?, Object?> e in byKind.entries) {
-      if (e.value is Map)
+      if (e.value is Map) {
         out.writeln('  ${e.key}: ${_statLine(e.value! as Map)}');
+      }
     }
   }
   final Object? top = data['topMedia'];

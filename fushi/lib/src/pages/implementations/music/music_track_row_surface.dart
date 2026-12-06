@@ -488,7 +488,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
                       FocusHighlightMode.traditional,
             ),
             child: AnimatedContainer(
-              duration: duration,
+              duration: fushiMotionDuration(context, duration),
               curve: FushiMotion.standard,
               decoration: ShapeDecoration(
                 color: fill,
@@ -561,7 +561,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
           FushiHoverLift(
             forceLifted: _engaged,
             builder: (BuildContext context, bool lifted) => AnimatedRotation(
-              duration: duration,
+              duration: fushiMotionDuration(context, duration),
               curve: FushiMotion.standard,
               // 抬起时轻轻偏一点（约 -2.5°），与色块里压着的封面同一种姿态。
               turns: lifted ? -0.007 : 0,

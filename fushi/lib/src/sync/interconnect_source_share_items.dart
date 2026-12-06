@@ -49,7 +49,7 @@ class _InterconnectSourceShareItemsListState
 
   Future<void> _load() async {
     final AppInterconnectSourceShareHost host = AppInterconnectSourceShareHost(
-      db: widget.appModel.database,
+      database: () => widget.appModel.database,
       enabled: () async => true,
       isOwnerDevicePeer: (String _) async => false,
       pluginStores: widget.appModel.sourceSharePluginStoresOf,

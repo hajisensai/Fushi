@@ -20,6 +20,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_tts_sheet.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -95,7 +96,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               ),
             ],
             onChanged: (SrsReviewReplayButton v) =>
-                app.setSrsReviewReplayButton(v),
+                app.prefsRepo.setSrsReviewReplayButton(v),
           ),
           AdaptiveSettingsSliderRow(
             key: const ValueKey<String>('srs-review-layout-volume'),
@@ -106,21 +107,21 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             value: volume,
             divisions: 20,
             readout: '${(volume * 100).round()}%',
-            onChanged: (double v) => app.setSrsReviewVolume(v),
+            onChanged: (double v) => app.prefsRepo.setSrsReviewVolume(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-intervals'),
             title: t.srs_review_layout_show_intervals,
             subtitle: t.srs_review_layout_show_intervals_hint,
             value: intervals,
-            onChanged: (bool v) => app.setSrsReviewShowIntervals(v),
+            onChanged: (bool v) => app.prefsRepo.setSrsReviewShowIntervals(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-counts'),
             title: t.srs_review_layout_show_counts,
             subtitle: t.srs_review_layout_show_counts_hint,
             value: counts,
-            onChanged: (bool v) => app.setSrsReviewShowCounts(v),
+            onChanged: (bool v) => app.prefsRepo.setSrsReviewShowCounts(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-inline-edit'),
@@ -128,21 +129,21 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             subtitle: t.srs_review_inline_edit_hint,
             subtitleMaxLines: 3,
             value: inlineEdit,
-            onChanged: (bool v) => app.setSrsReviewInlineEdit(v),
+            onChanged: (bool v) => app.prefsRepo.setSrsReviewInlineEdit(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-hide-hard-easy'),
             title: t.srs_review_hide_hard_easy,
             subtitle: t.srs_review_hide_hard_easy_hint,
             value: hideHardEasy,
-            onChanged: (bool v) => app.setSrsReviewHideHardEasy(v),
+            onChanged: (bool v) => app.prefsRepo.setSrsReviewHideHardEasy(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-floating-top-bar'),
             title: t.srs_review_layout_floating_top_bar,
             subtitle: t.srs_review_layout_floating_top_bar_hint,
             value: floating,
-            onChanged: (bool v) => app.setSrsReviewChromeFloating(v),
+            onChanged: (bool v) => app.prefsRepo.setSrsReviewChromeFloating(v),
           ),
           AdaptiveSettingsNavigationRow(
             key: const ValueKey<String>('srs-review-layout-tts'),
@@ -152,8 +153,9 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             showIcon: true,
             onTap: () => showSrsReviewTtsSheet(
               context,
-              initial: app.srsReviewTts,
-              onChanged: app.setSrsReviewTts,
+              initial: SrsReviewTts.decode(app.prefsRepo.srsReviewTts),
+              onChanged: (SrsReviewTts v) =>
+                  app.prefsRepo.setSrsReviewTts(v.encode()),
               voiceSummary: () => _ttsVoiceSummary(app.prefsRepo),
               pickVoice: (BuildContext context) =>
                   _pickTtsVoice(context, app.prefsRepo),
@@ -184,7 +186,8 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
                 label: Text(t.srs_review_layout_image_large),
               ),
             ],
-            onChanged: (SrsReviewImageSize v) => app.setSrsReviewImageSize(v),
+            onChanged: (SrsReviewImageSize v) =>
+                app.prefsRepo.setSrsReviewImageSize(v),
           ),
           if (showDesignSkin) _designSkinRow(ref, app),
         ],
@@ -202,7 +205,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
       subtitle: t.srs_card_appearance_design_skin_hint,
       value: a.designSkin,
       onChanged: (bool v) =>
-          app.setSrsCardAppearance(a.copyWith(designSkin: v)),
+          app.prefsRepo.setSrsCardAppearance(a.copyWith(designSkin: v)),
     );
   }
 }

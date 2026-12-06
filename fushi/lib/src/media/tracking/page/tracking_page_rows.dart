@@ -8,8 +8,6 @@ import 'package:fushi/src/media/tracking/page/tracking_page_data.dart';
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
 import 'package:fushi/src/pages/implementations/activity_feed.dart'
     show formatActivityRelativeTime;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -29,6 +27,7 @@ import 'package:fushi_engine/media/tracking/book_series_link.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// The "Last sync" text of the header.
 String trackingPageLastSync(int lastSyncAt, DateTime now) => lastSyncAt <= 0
@@ -256,11 +255,9 @@ class TrackingAttentionRow extends StatelessWidget {
           icon: const FushiIcon(FushiIcons.refresh),
         ),
       ),
-      // Apple has no "link off" glyph (it maps to the plain link, the same as
-      // the link button next to it): a question mark says "which entry?"
-      // (T1 F19).
+      // Apple 没有断链字形，换成问号（T1 F19，见 [FushiRoleIcons.unlinked]）。
       TrackingAttentionReason.unlinked => (
-        isGlassDesign(context) ? FushiIcons.help : FushiIcons.linkOff,
+        FushiRoleIcons.of(context).unlinked,
         entry.title,
         <String>[
           if (entry.rowKind case final TrackingRowKind kind)
@@ -926,7 +923,7 @@ class TrackingRowMenu extends StatelessWidget {
   Widget build(BuildContext context) => FushiOverflowMenu<String>(
     tooltip: t.media_tracking_page_more_actions,
     // Apple's overflow glyph is the horizontal ellipsis (T1 F19).
-    icon: isGlassDesign(context) ? FushiIcons.moreHoriz : FushiIcons.more,
+    icon: FushiRoleIcons.of(context).more,
     items: <PopupMenuEntry<String>>[
       for (final TrackingRowAction action in actions)
         FushiPopupMenuItem<String>(

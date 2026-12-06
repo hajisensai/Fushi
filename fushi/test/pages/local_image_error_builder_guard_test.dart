@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -107,13 +109,16 @@ void main() {
     final String src = File(
       'lib/main.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int at = src.indexOf('FlutterError.onError = (details) {');
-    expect(at, isNonNegative, reason: '必须装 FlutterError.onError');
-    final String body = balancedBlockFrom(
-      src,
-      at,
-      what: 'FlutterError.onError',
+    // 钩子由四个入口共用的 installTopLevelErrorHooks 赋值（只读拒绝先吸收），主界面的
+    // 处理体是交给它的 onFlutterError。
+    final int install = src.indexOf('installTopLevelErrorHooks(');
+    expect(install, isNonNegative, reason: '必须装 FlutterError.onError');
+    final int at = src.indexOf(
+      'onFlutterError: (FlutterErrorDetails details) {',
+      install,
     );
+    expect(at, isNonNegative, reason: '必须给安装器交 onFlutterError');
+    final String body = balancedBlockFrom(src, at, what: 'onFlutterError');
     final String code = maskComments(body);
     // 分流判据是框架自己打的 `details.silent`，不是消息字符串清单。
     expect(

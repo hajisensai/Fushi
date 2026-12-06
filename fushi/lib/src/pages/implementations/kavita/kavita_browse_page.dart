@@ -55,7 +55,7 @@ class KavitaBrowsePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final List<KavitaServerConfig> usable = usableKavitaServers(
-      servers ?? ref.read(appProvider).prefsRepo.kavitaServers,
+      servers ?? ref.read(preferencesRepositoryProvider).kavitaServers,
     );
     if (usable.length == 1) {
       return KavitaLibrariesPage(server: usable.single, apiFor: apiFor);
@@ -380,7 +380,7 @@ class _KavitaSeriesGridPageState extends ConsumerState<KavitaSeriesGridPage> {
 
   void _openSeries(KavitaSeries series) {
     final AppModel appModel = ref.read(appProvider);
-    final OnlineMangaLibraryService service = appModel
+    final OnlineMangaLibraryService service = appModel.onlineSourcesHost
         .onlineMangaLibraryService(OnlineMangaRuntimeKind.kavita);
     final KavitaServerConfig server = widget.server;
     Navigator.of(context).push(

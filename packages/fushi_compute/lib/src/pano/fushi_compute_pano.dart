@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -75,17 +76,6 @@ typedef _FrameC =
     Int32 Function(Pointer<Void>, Double, Float, Float, Float, Pointer<Size>);
 typedef _FrameDart =
     int Function(Pointer<Void>, double, double, double, double, Pointer<Size>);
-
-/// `ffc_pano_*` 失败（参数表不合法、原生 panic）。
-final class FfcPanoException implements Exception {
-  const FfcPanoException(this.operation, this.status);
-
-  final String operation;
-  final int status;
-
-  @override
-  String toString() => 'FfcPanoException: $operation failed (status $status)';
-}
 
 /// 全景模式：首页可操作（星系开场，拉近变球幕）/ 分享用的 16 秒开场动画。
 enum FfcPanoMode {
@@ -260,7 +250,7 @@ final class FfcPanorama implements Finalizable {
       final Pointer<Pointer<Int32>> ba = arena<Pointer<Int32>>();
       final Pointer<Pointer<Float>> inf = arena<Pointer<Float>>();
       final Pointer<Size> caps = arena<Size>(3);
-      _check('buffers', _b.buffers(_handle, pos, uv, co, ix, ba, inf, caps));
+      _check(_b.buffers, (f) => f(_handle, pos, uv, co, ix, ba, inf, caps));
       _vertexCapacity = caps[0];
       _positions = pos.value.asTypedListOutOfLine(_vertexCapacity * 2);
       _texCoords = uv.value.asTypedListOutOfLine(_vertexCapacity * 2);
@@ -271,7 +261,7 @@ final class FfcPanorama implements Finalizable {
     });
   }
 
-  /// 建图（一次 FFI 交完所有表）。参数不合法抛 [FfcPanoException]。
+  /// 建图（一次 FFI 交完所有表）。失败状态码经 `NativeCalls.check` 定性（表是本进程造的，参数不合法是编程错误）。
   factory FfcPanorama.create(FfcPanoScene scene) {
     final _PanoBindings b = _PanoBindings.instance;
     final Pointer<Float> rects = _copyF32(scene.cellRects);
@@ -284,8 +274,8 @@ final class FfcPanorama implements Finalizable {
     final Pointer<Pointer<Void>> out = malloc<Pointer<Void>>();
     try {
       _check(
-        'new',
-        b.create(
+        b.create,
+        (f) => f(
           rects,
           pages,
           scene.cellCount,
@@ -320,7 +310,7 @@ final class FfcPanorama implements Finalizable {
   }
 
   static final NativeFinalizer _finalizer = NativeFinalizer(
-    _PanoBindings.instance.freePtr,
+    _PanoBindings.instance.freePtr.fn,
   );
 
   final _PanoBindings _b;
@@ -346,24 +336,24 @@ final class FfcPanorama implements Finalizable {
 
   void setMode(FfcPanoMode mode, {int target = -1}) {
     _alive();
-    _check('set_mode', _b.setMode(_handle, mode.wire, target));
+    _check(_b.setMode, (f) => f(_handle, mode.wire, target));
   }
 
   void input(FfcPanoInput kind, double a, [double b = 0]) {
     _alive();
-    _check('input', _b.input(_handle, kind.wire, a, b));
+    _check(_b.input, (f) => f(_handle, kind.wire, a, b));
   }
 
   /// 交互模式下选中作品 [work]，从当前镜头转向并飞到眼前；[t] 与 [frame] 同一时钟。
   void select(int work, double t) {
     _alive();
-    _check('select', _b.select(_handle, work, t));
+    _check(_b.select, (f) => f(_handle, work, t));
   }
 
   /// 上一帧 (x, y) 处的作品下标；没有为 -1。
   int pick(double x, double y) {
     _alive();
-    return _b.pick(_handle, x, y);
+    return _b.pick.fn(_handle, x, y);
   }
 
   /// 算一帧并返回指向原生缓冲区的视图。
@@ -375,7 +365,7 @@ final class FfcPanorama implements Finalizable {
   }) {
     _alive();
     final Pointer<Size> counts = _counts.pointer.cast<Size>();
-    _check('frame', _b.frame(_handle, t, dt, width, height, counts));
+    _check(_b.frame, (f) => f(_handle, t, dt, width, height, counts));
     return FfcPanoFrame(
       vertices: counts[0],
       indexCount: counts[1],
@@ -393,18 +383,23 @@ final class FfcPanorama implements Finalizable {
   void dispose() {
     if (_handle == nullptr) return;
     _finalizer.detach(this);
-    _b.free(_handle);
+    _b.free.fn(_handle);
     _handle = nullptr;
   }
 
   void _alive() {
     if (_handle == nullptr) {
-      throw StateError('FfcPanorama used after dispose');
+      throw InvariantError('FfcPanorama used after dispose');
     }
   }
 
-  static void _check(String op, int rc) {
-    if (rc != FfcStatus.ok) throw FfcPanoException(op, rc);
+  static void _check<F extends Object>(
+    NativeFn<F> fn,
+    int Function(F f) invoke,
+  ) {
+    // 参数表不合法（invalidArgument）是调用方违约、panic 是不变式被破坏：都由
+    // [NativeCalls.check] 抛编程错误（ContractError / InvariantError），不是运行期失败。
+    _PanoBindings.instance.calls.check(fn, invoke);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {
@@ -422,38 +417,59 @@ final class FfcPanorama implements Finalizable {
 
 final class _PanoBindings {
   _PanoBindings._(FushiCompute lib)
-    : create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_pano_new'),
-      buffers = lib.library.lookupFunction<_BuffersC, _BuffersDart>(
+    : calls = lib.calls,
+      create = NativeFn(
+        'ffc_pano_new',
+        (String s) => lib.library.lookupFunction<_NewC, _NewDart>(s),
+      ),
+      buffers = NativeFn(
         'ffc_pano_buffers',
+        (String s) => lib.library.lookupFunction<_BuffersC, _BuffersDart>(s),
       ),
-      setMode = lib.library.lookupFunction<_SetModeC, _SetModeDart>(
+      setMode = NativeFn(
         'ffc_pano_set_mode',
+        (String s) => lib.library.lookupFunction<_SetModeC, _SetModeDart>(s),
       ),
-      input = lib.library.lookupFunction<_InputC, _InputDart>('ffc_pano_input'),
-      select = lib.library.lookupFunction<_SelectC, _SelectDart>(
+      input = NativeFn(
+        'ffc_pano_input',
+        (String s) => lib.library.lookupFunction<_InputC, _InputDart>(s),
+      ),
+      select = NativeFn(
         'ffc_pano_select',
+        (String s) => lib.library.lookupFunction<_SelectC, _SelectDart>(s),
       ),
-      pick = lib.library.lookupFunction<_PickC, _PickDart>('ffc_pano_pick'),
-      frame = lib.library.lookupFunction<_FrameC, _FrameDart>('ffc_pano_frame'),
-      freePtr = lib.library
-          .lookup<NativeFunction<Void Function(Pointer<Void>)>>(
-            'ffc_pano_free',
-          ),
-      free = lib.library
-          .lookupFunction<
-            Void Function(Pointer<Void>),
-            void Function(Pointer<Void>)
-          >('ffc_pano_free');
+      pick = NativeFn(
+        'ffc_pano_pick',
+        (String s) => lib.library.lookupFunction<_PickC, _PickDart>(s),
+      ),
+      frame = NativeFn(
+        'ffc_pano_frame',
+        (String s) => lib.library.lookupFunction<_FrameC, _FrameDart>(s),
+      ),
+      freePtr = NativeFn(
+        'ffc_pano_free',
+        (String s) =>
+            lib.library.lookup<NativeFunction<Void Function(Pointer<Void>)>>(s),
+      ),
+      free = NativeFn(
+        'ffc_pano_free',
+        (String s) =>
+            lib.library.lookupFunction<
+              Void Function(Pointer<Void>),
+              void Function(Pointer<Void>)
+            >(s),
+      );
 
-  final _NewDart create;
-  final _BuffersDart buffers;
-  final _SetModeDart setMode;
-  final _InputDart input;
-  final _SelectDart select;
-  final _PickDart pick;
-  final _FrameDart frame;
-  final Pointer<NativeFunction<Void Function(Pointer<Void>)>> freePtr;
-  final void Function(Pointer<Void>) free;
+  final NativeCalls calls;
+  final NativeFn<_NewDart> create;
+  final NativeFn<_BuffersDart> buffers;
+  final NativeFn<_SetModeDart> setMode;
+  final NativeFn<_InputDart> input;
+  final NativeFn<_SelectDart> select;
+  final NativeFn<_PickDart> pick;
+  final NativeFn<_FrameDart> frame;
+  final NativeFn<Pointer<NativeFunction<Void Function(Pointer<Void>)>>> freePtr;
+  final NativeFn<void Function(Pointer<Void>)> free;
 
   static _PanoBindings? _instance;
 

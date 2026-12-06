@@ -12,7 +12,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
@@ -28,6 +27,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart'
     show safeWindowsFileName;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
@@ -244,11 +244,13 @@ Future<MangaPackageExportVolume> _planVolume(
     throw MangaAudioPackageException('busy', '「${row.title}」$busyReason');
   }
   final String dir = mangaAudioPackageVolumeDir(id);
-  final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+  final File mangaJson = File(
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+  );
   final MokuroPayload payload;
   try {
     final String raw = await mangaJson.readAsString();
-    payload = await Isolate.run(() => parseMangaJson(raw));
+    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
   } on Object {
     throw MangaAudioPackageException(
       'unreadable',
@@ -322,7 +324,9 @@ Future<MangaPackageExportVolume> _planVolume(
       );
     }
     final String active = p.normalize(
-      File(registration.alignmentPath).absolute.path,
+      File(
+        rootRegistry.localPathOrEmpty(registration.alignmentPath),
+      ).absolute.path,
     );
     final File internalAudio = mangaRenderManifestFile(host, bookKey).absolute;
     final File internalDrama = mangaDramaManifestFile(host, bookKey).absolute;
@@ -444,13 +448,14 @@ Future<MangaAudioPackagePart?> _planPart({
       voices.add(voice);
     }
     final String abs = p.normalize(p.join(root, line.file));
-    if (!p.isWithin(root, abs)) {
+    final List<String>? segments = PathContainment.local(root).segmentsOf(abs);
+    if (segments == null || segments.isEmpty) {
       throw MangaAudioPackageException(
         'unsafe_path',
         '「$title」的成品清单引用了清单目录以外的音频：${line.file}',
       );
     }
-    final String rel = p.posix.joinAll(p.split(p.relative(abs, from: root)));
+    final String rel = p.posix.joinAll(segments);
     if (!await File(abs).exists()) {
       missing.add(abs);
       continue;

@@ -50,7 +50,6 @@ Future<bool> openAiAgentSettingsRow(OpContext context, String itemId) async {
   }
   final SettingsContext settings = SettingsContext(
     context: buildContext,
-    appModel: context.appModel,
     ref: context.ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},

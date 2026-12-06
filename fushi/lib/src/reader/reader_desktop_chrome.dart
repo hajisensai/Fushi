@@ -25,6 +25,8 @@ import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinStyle, fushiStyleBySkin;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -750,10 +752,8 @@ class ReaderPanelSpringCurve extends Curve {
 /// 回弹）。
 Curve readerPanelEnterCurve(
   ReaderPanelPresentation presentation, {
-  bool apple = false,
-}) => presentation == ReaderPanelPresentation.bottom || apple
-    ? FushiMotion.enter
-    : const ReaderPanelSpringCurve();
+  Curve side = const ReaderPanelSpringCurve(),
+}) => presentation == ReaderPanelPresentation.bottom ? FushiMotion.enter : side;
 
 /// 从贴边滑出一条全高面板路由（各档见 [ReaderPanelTier]）；[bottomSheetWhenCompact]
 /// 为 true 且窗口窄于 [kReaderPanelCompactWidth] 时改从底部升起
@@ -790,7 +790,6 @@ Future<T?> showReaderSideSheet<T>({
     to: Navigator.of(context).context,
   );
   final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
-  final bool motion = fushiMotionEnabled(context);
   final Size window = MediaQuery.sizeOf(context);
   final ReaderPanelPresentation openedAs = readerPanelPresentationFor(
     window,
@@ -812,7 +811,7 @@ Future<T?> showReaderSideSheet<T>({
     barrierColor: scrim == 0
         ? Colors.transparent
         : Theme.of(context).colorScheme.scrim.withValues(alpha: scrim),
-    transitionDuration: motion ? FushiMotion.long : Duration.zero,
+    transitionDuration: fushiMotionDuration(context, FushiMotion.long),
     // 侧板随 [studyClockTransparentWhen] 豁免学习计时（统计侧板），见
     // StudyClockTransparentSettings（BUG-3994）。
     routeSettings: studyClockRouteSettings(
@@ -870,7 +869,7 @@ Future<T?> showReaderSideSheet<T>({
             parent: animation,
             curve: readerPanelEnterCurve(
               presentationOf(ctx),
-              apple: isGlassDesign(ctx),
+              side: _ReaderPanelRouteStyle.of(ctx).sideEnterCurve,
             ),
             reverseCurve: FushiMotion.exit,
           );
@@ -950,12 +949,40 @@ class _ReaderSideSheetThemesState extends State<_ReaderSideSheetThemes> {
   Widget build(BuildContext context) => _themes.wrap(widget.child);
 }
 
-/// 面板底色：Apple = 分组页底（白 / 纯黑），里面的设置分组卡
-/// （secondaryGroupedBackground）才浮得出来；MD3 = surfaceContainerLow
-/// （Expressive 侧边面板），分组卡 surfaceContainer 比它高一级。
-Color _readerPanelColor(BuildContext ctx) => isGlassDesign(ctx)
-    ? appleColorsOf(ctx).groupedBackground
-    : Theme.of(ctx).colorScheme.surfaceContainerLow;
+/// 面板底色（[_ReaderPanelRouteStyle.panelColor]）。
+Color _readerPanelColor(BuildContext ctx) =>
+    _ReaderPanelRouteStyle.of(ctx).panelColor;
+
+/// 侧板路由在两套设计系统下的取值。
+@immutable
+class _ReaderPanelRouteStyle implements FushiSkinStyle {
+  const _ReaderPanelRouteStyle({
+    required this.panelColor,
+    required this.sideEnterCurve,
+  });
+
+  static _ReaderPanelRouteStyle of(BuildContext context) =>
+      fushiStyleBySkin<_ReaderPanelRouteStyle>(
+        context,
+        material: () => _ReaderPanelRouteStyle(
+          panelColor: Theme.of(context).colorScheme.surfaceContainerLow,
+          sideEnterCurve: const ReaderPanelSpringCurve(),
+        ),
+        apple: () => _ReaderPanelRouteStyle(
+          panelColor: appleColorsOf(context).groupedBackground,
+          sideEnterCurve: FushiMotion.enter,
+        ),
+      );
+
+  /// 面板底色：Apple = 分组页底（白 / 纯黑），里面的设置分组卡
+  /// （secondaryGroupedBackground）才浮得出来；MD3 = surfaceContainerLow
+  /// （Expressive 侧边面板），分组卡 surfaceContainer 比它高一级。
+  final Color panelColor;
+
+  /// 侧边形态的进场曲线：M3E 弹簧（[ReaderPanelSpringCurve]）；Apple 系统 sheet
+  /// 不回弹（[FushiMotion.enter]）。底部 sheet 两套都不回弹。
+  final Curve sideEnterCurve;
+}
 
 /// 侧板旁的面板切换工具栏（M3E 悬浮工具栏，选中项 secondaryContainer；Apple 下
 /// 由 [FushiFloatingToolbar] 自己换成分组玻璃胶囊、选中项强调色字形）。
