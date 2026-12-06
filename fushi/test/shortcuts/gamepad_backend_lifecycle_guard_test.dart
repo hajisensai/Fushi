@@ -120,8 +120,18 @@ void main() {
       expect(header, contains('std::vector<GamepadSnapshot> get_gamepads();'));
       final String list = bodyOf(cpp, 'get_gamepads');
       expect(list, contains('xinput_covers('));
-      expect(plugin, contains('gamepad.id'));
-      expect(plugin.contains('gamepad->id'), isFalse, reason: '平台线程不得再拿活指针');
+      // 只看 listGamepads 分支：轮询线程上的 emit_gamepad_event 拿自己的条目指针是合法的。
+      final int listStart = plugin.indexOf('"listGamepads"');
+      final int listEnd = plugin.indexOf('"gameInputAvailable"', listStart);
+      expect(listStart, greaterThanOrEqualTo(0));
+      expect(listEnd, greaterThan(listStart));
+      final String listBranch = plugin.substring(listStart, listEnd);
+      expect(listBranch, contains('gamepad.id'));
+      expect(
+        listBranch.contains('gamepad->'),
+        isFalse,
+        reason: '平台线程不得再拿条目活指针（reaper / XInput 线程可能正在释放或改写）',
+      );
     });
 
     test('stop 补发松开并 join；进程退出只停不发', () {
