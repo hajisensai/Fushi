@@ -250,6 +250,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 配置改成「组合」时迁移前的原快照备份 `<support>/combo_migration_backups/combo_<ms>.json`
+  /// （拍板台 design-combo-node-split 阶段 3，`ProfileRepository.normalizeCombos`；剔除凭据
+  /// 偏好）：迁移出错时手动找回原配置的唯一途径。
+  comboMigrationBackups(
+    id: 'combo_migration_backups',
+    root: StorageRootId.support,
+    relativePath: 'combo_migration_backups',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 视频剪辑导出 `<导出基目录>/video_clips`：交给用户的导出物，直连平台目录，
   /// 刻意不随数据根走（[StorageRootId.userExports]）。
   videoClips(
