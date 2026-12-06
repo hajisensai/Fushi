@@ -907,7 +907,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     SrsReviewCardOrder.random => t.srs_settings_review_order_random,
   };
 
-  /// 这项设置被另一台设备的修改替换了：项旁一行提示。
   /// 「没有音频时朗读」：多选音频字段，空选 = 不出朗读键（[SrsFieldKeys.deckTtsFill]）。
   Widget _ttsFillField(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -936,6 +935,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
   }
 
+  /// 这项设置被另一台设备的修改替换了：项旁一行提示。
   Widget? _conflictNote(BuildContext context, String key) {
     if (!_conflictKeys.contains(key)) return null;
     return Text(
