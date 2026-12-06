@@ -182,7 +182,7 @@ async function main() {
   // 1. 起 headless Chrome（全新 profile）
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fushi-yt-rec-'));
   const chrome = spawn(CFG.chrome, [
-    '--headless=new', `--remote-debugging-port=${CFG.debugPort}`, `--user-data-dir=${profile}`,
+    '--headless=new', '--do-not-de-elevate', `--remote-debugging-port=${CFG.debugPort}`, `--user-data-dir=${profile}`,
     `--load-extension=${CFG.ext}`, `--disable-extensions-except=${CFG.ext}`,
     `--window-size=${CFG.width},${CFG.height}`, '--lang=zh-CN', '--accept-lang=zh-CN,zh,en',
     '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', '--mute-audio',

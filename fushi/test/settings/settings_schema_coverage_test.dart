@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -2463,6 +2464,11 @@ void main() {
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
       unawaited(appModel.browserExtensionHost.stopFushiApiServer());
+      // 卡顿黑匣子 / 深度归因开关切到 ON 时，单例 JankBlackBox 持着 StatusMonitor 的 1 秒
+      // 周期 Timer（全局还原只写回 pref，不放手）。两个 set 的同步段就关掉开关、取消
+      // Timer，同样只触发、不 await（后面的 prefs 写入是真异步）。
+      unawaited(JankBlackBox.instance.setDeepAttribution(false));
+      unawaited(JankBlackBox.instance.setEnabled(false));
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');
