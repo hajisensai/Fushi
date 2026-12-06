@@ -228,6 +228,21 @@ Object? _withNullMapEntriesUnset(Object? view, Map<String, Object?> vector) {
   return view;
 }
 
+/// 向量生成之后改了的语义（BUG-5881，2026-12-06）：已删除的笔记只看与删除并发的修改（registers.rs
+/// `pending_decision`），遗留的字段冲突不再算待裁决——删除是这条笔记上最后的决定，被删的内容看不见也没法编辑；
+/// 恢复后字段冲突照旧待裁决。向量冻结的是已删除的旧实现的输出，按向量自己的 `concurrent` 把期望改成新语义。
+Object? _withDeletedPendingOnlyConcurrent(
+  Object? view,
+  Map<String, Object?> vector,
+) {
+  if (view is! Map || vector['kind'] != 'note') return view;
+  final Map<String, Object?> v = view.cast<String, Object?>();
+  if (v['deletedAt'] == null) return v;
+  final bool concurrent =
+      (_map(vector['expect'])['concurrent']! as List<Object?>).isNotEmpty;
+  return <String, Object?>{...v, 'pending': concurrent};
+}
+
 List<SrsEditItem> _items(Object? edits, Map<String, Object?> server) {
   return <SrsEditItem>[
     for (final Object? j in edits! as List<Object?>)
@@ -458,6 +473,7 @@ void main() {
   test('实体：寄存器 / 删除 / 删除并发 / 物化视图 / no-op 与旧实现逐条一致', () {
     int checked = 0;
     int unsetAdjusted = 0;
+    int deletedPendingAdjusted = 0;
     for (final Map<String, Object?> v in ofKind(<String>{
       'note',
       'notetype',
@@ -483,8 +499,10 @@ void main() {
         _withEmptySteps(_withLaterDefaults(e['view']), v),
         v,
       );
-      final Object? want = _withNullMapEntriesUnset(before, v);
-      if (jsonEncode(want) != jsonEncode(before)) unsetAdjusted++;
+      final Object? unset = _withNullMapEntriesUnset(before, v);
+      if (jsonEncode(unset) != jsonEncode(before)) unsetAdjusted++;
+      final Object? want = _withDeletedPendingOnlyConcurrent(unset, v);
+      if (jsonEncode(want) != jsonEncode(unset)) deletedPendingAdjusted++;
       expect(jsonEncode(got['view']), jsonEncode(want), reason: jsonEncode(v));
       expect(got['noop'], e['noop'], reason: jsonEncode(v));
       checked++;
@@ -492,6 +510,8 @@ void main() {
     expect(checked, greaterThan(1200));
     // BUG-3987 语义偏离实际改动的向量条数（全部来自 null 的 f/ fieldDef/ tmplDef/ fieldDesc/）。
     expect(unsetAdjusted, 33);
+    // BUG-5881 语义偏离实际改动的向量条数（已删、有字段冲突、没有与删除并发的修改的笔记）。
+    expect(deletedPendingAdjusted, 2);
   });
 
   test('整批与逐个同结果（一批多个实体一次 FFI）', () {
@@ -510,7 +530,12 @@ void main() {
       final Map<String, Object?> e = _map(notes[i]['expect']);
       expect(
         jsonEncode(_noteJson(batch[i])),
-        jsonEncode(_withNullMapEntriesUnset(e['view'], notes[i])),
+        jsonEncode(
+          _withDeletedPendingOnlyConcurrent(
+            _withNullMapEntriesUnset(e['view'], notes[i]),
+            notes[i],
+          ),
+        ),
       );
       expect(_regs(batch[i].edits), e['regs']);
     }

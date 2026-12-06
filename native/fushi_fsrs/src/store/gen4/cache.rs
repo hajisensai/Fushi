@@ -2846,11 +2846,11 @@ mod tests {
             step(0xa1, &(9, 950, vec![(0xb2, 1)], restore));
             assert_eq!(state(), strs(&[["1", "∅"]]), "恢复后字段冲突照旧待裁决");
             assert_rebuild_is_identity(t, col);
-            // 对照：没见过 b2 那条修改的删除与它并发——仍是待裁决（删除与并发修改）。
+            // 对照：没见过 b2 那条修改的删除与它并发——新代把它扣住（冲突中心「扣住的删除」，`weigh.rs`），不生效：
+            // 笔记照常显示，字段冲突照旧待裁决。「已删 + 与删除并发」只剩带旧戳的修改（迁移来的旧记录不参与扣住）。
             let blind = set(EntKind::Note, note(), "deleted", json!(1000));
             step(0xc3, &(1, 1000, vec![(0xa1, 7)], blind));
-            let got = state();
-            assert_eq!(got[0][0], "1", "与删除并发的修改照旧待裁决：{got:?}");
+            assert_eq!(state(), strs(&[["1", "∅"]]));
             assert_rebuild_is_identity(t, col);
         });
     }
