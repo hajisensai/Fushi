@@ -64,9 +64,8 @@ void main() {
       root = Directory.systemTemp.createTempSync('remote_job_link_loss_');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       repo = SyncRepository(db);
-      await repo.setFushiClientToken('tok');
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: _host, deviceName: 'Desk PC'),
+        FushiClientUrl(url: _host, deviceName: 'Desk PC', token: 'tok'),
       ]);
     });
 

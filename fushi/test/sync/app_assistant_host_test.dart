@@ -66,7 +66,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: url, deviceName: 'PC'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return (server, url);
   }
 

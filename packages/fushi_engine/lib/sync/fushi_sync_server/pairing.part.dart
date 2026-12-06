@@ -639,10 +639,18 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   /// 304 空体，client 复用它缓存的那份；变了就回 200 新正文 + 新 ETag。client 因此不必
   /// 设有效期（host 改了设置，下一次探测就看到），又省掉每次切页面都整份传一遍、整份
   /// 解析。`Cache-Control: no-cache` 让中间层也只能「带条件重验后复用」。
-  Future<shelf.Response> _capabilitiesRoute(shelf.Request request) async {
-    final String body = jsonEncode(
-      await _modules.capabilities(tlsEnabled: _securityContext != null),
-    );
+  ///
+  /// 唯一随调用方变的键是 [kCapabilitiesCallerPairedPeerKey]（这枚凭据够不够「已配对
+  /// 设备」信任级）；ETag 按正文算，不同信任级的调用方各得各的。
+  Future<shelf.Response> _capabilitiesRoute(
+    shelf.Request request,
+    InterconnectCaller caller,
+  ) async {
+    final String body = jsonEncode(<String, Object?>{
+      ...await _modules.capabilities(tlsEnabled: _securityContext != null),
+      if (await caller.asPairedPeer() != null)
+        kCapabilitiesCallerPairedPeerKey: true,
+    });
     final String etag = weakContentEtag(utf8.encode(body));
     final Map<String, String> headers = <String, String>{
       'ETag': etag,

@@ -80,10 +80,14 @@ void main() {
     expect(targets.single.displayName, '127.0.0.1');
   });
 
-  test('全局 token 回落；禁用、无 hostId、无凭据的条目不探', () async {
-    await repo.setFushiClientToken('global');
+  test('行内凭据；禁用、无 hostId、无凭据的条目不探', () async {
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'https://10.0.0.1:8765', hostId: 'a'),
+      const FushiClientUrl(
+        url: 'https://10.0.0.1:8765',
+        hostId: 'a',
+        token: 'global',
+      ),
+      const FushiClientUrl(url: 'https://10.0.0.4:8765', hostId: 'd'),
       const FushiClientUrl(
         url: 'https://10.0.0.2:8765',
         hostId: 'b',

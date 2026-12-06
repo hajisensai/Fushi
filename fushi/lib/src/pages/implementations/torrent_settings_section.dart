@@ -92,10 +92,7 @@ Future<DownloadExecutionHosts> loadDownloadExecutionHosts(
 ) async {
   if (!appModel.isDatabaseReady) {
     return (
-      book: HostIdentityBook<FushiClientUrl>(
-        const <FushiClientUrl>[],
-        fallbackToken: null,
-      ),
+      book: HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[]),
       enabled: const <FushiClientUrl>[],
     );
   }
@@ -200,10 +197,7 @@ class _TorrentSettingsSectionState
 
   /// 配对身份账 + 全部已启用地址（含同一台 host 的多条），用于把偏好里的地址归到它的 host。
   DownloadExecutionHosts _paired = (
-    book: HostIdentityBook<FushiClientUrl>(
-      const <FushiClientUrl>[],
-      fallbackToken: null,
-    ),
+    book: HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[]),
     enabled: const <FushiClientUrl>[],
   );
 

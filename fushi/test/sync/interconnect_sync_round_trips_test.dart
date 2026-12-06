@@ -168,7 +168,7 @@ class _Rig {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${proxy.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(_token);
+    await repo.applyManualFushiClientToken(_token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );

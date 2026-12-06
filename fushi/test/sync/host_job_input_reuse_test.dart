@@ -258,9 +258,8 @@ void main() {
     cd2 = write(p.join(clientDir.path, 'CD2', '01.mp3'), cd2Content);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
-    await repo.setFushiClientToken('tok');
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: _host, deviceName: 'Desk PC'),
+      FushiClientUrl(url: _host, deviceName: 'Desk PC', token: 'tok'),
     ]);
     runner = _ConcatRunner();
     hostCandidates = <String>[];
@@ -834,8 +833,13 @@ void main() {
       const String dead = 'http://host-a-old-lan.invalid:8080';
       await repo.setFushiClientUrls(const <FushiClientUrl>[
         // 关掉的旧地址排在前面；两条同属一台 host。
-        FushiClientUrl(url: dead, hostId: 'host-job-route', deviceName: 'PC'),
-        FushiClientUrl(url: _host, hostId: 'host-job-route'),
+        FushiClientUrl(
+          url: dead,
+          hostId: 'host-job-route',
+          deviceName: 'PC',
+          token: 'tok',
+        ),
+        FushiClientUrl(url: _host, hostId: 'host-job-route', token: 'tok'),
       ]);
       wire.deadHosts.add(Uri.parse(dead).host);
       debugInterconnectAddressProbeOverride =
@@ -867,8 +871,13 @@ void main() {
       final String lanHost = Uri.parse(lan).host;
       final String otherHost = Uri.parse(_host).host;
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: lan, hostId: 'host-job-route', deviceName: 'PC'),
-        FushiClientUrl(url: _host, hostId: 'host-job-route'),
+        FushiClientUrl(
+          url: lan,
+          hostId: 'host-job-route',
+          deviceName: 'PC',
+          token: 'tok',
+        ),
+        FushiClientUrl(url: _host, hostId: 'host-job-route', token: 'tok'),
       ]);
       // 开跑时只有 LAN 地址核对得通：提交与前几次观测都走它。
       String reachable = lan;

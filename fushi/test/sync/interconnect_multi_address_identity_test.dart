@@ -20,7 +20,7 @@ FushiDatabase _testDb() =>
 
 /// 只看这一行时的身份（单测里没有别的配对行可认领）。
 HostIdentity? _own(FushiClientUrl row) =>
-    HostIdentity.of(row, <FushiClientUrl>[row], fallbackToken: null);
+    HostIdentity.of(row, <FushiClientUrl>[row]);
 
 void main() {
   setUp(resetInterconnectRaceCache);

@@ -1047,35 +1047,32 @@ final class InterconnectAddressOwnerConflict implements Exception {
 /// 配对」）则这一行脱离旧组（清 hostId / token / 展示名 / learned），再按「行还没有
 /// hostId」处理，旧组其余各行一律不动。
 ///
-/// 「同一台 host」按写入前的身份账、只认 host 自报的 [hostId] 判（[issueHostCredential]），
-/// 不看裸 hostId 相等，也不把锚点写入前的凭据作用域认作这台（URL 不是 host 身份）：
-/// 被认领进这台 host 的老行（手补的 DDNS 地址、BUG-1550 之前没有 hostId、靠全局键
-/// [fallbackToken] 鉴权的行）一并换上新 token，继续归在这台 host 下；别的 host 上靠
-/// 全局键鉴权的行实体化为行内旧凭据——全局键随之改成 [token] 只是「最近一次配对的
-/// 凭据」变了，不是在说它们也改用它（批 3 B5 复审）。[fallbackToken] 是写入前的全局
-/// 配对凭据。[url] 不在列表里时只做后一条。
-List<FushiClientUrl> applyIssuedInterconnectToken(
+/// 「同一台 host」按写入前的身份账、只认 host 一侧的证据判（[issueHostCredential]）：
+/// host 自报的 [hostId]，或 [evidence]（host 证明了自己是锚点旧凭据的签发者：配对时
+/// 挑战应答被回执 / 签发前旧凭据被接受）。有证据时，只有凭据作用域的老 host 的其余老
+/// 地址一起换上新 token 并写上 hostId；没有证据时锚点写入前的凭据作用域不认作这台
+/// （URL 不是 host 身份，BUG-5758 取舍）。地址被改归（[reassignOwner]）时证据不用：
+/// 用户确认了这是另一台设备。[url] 不在列表里时什么都不改。
+HostCredentialIssue<FushiClientUrl> applyIssuedInterconnectToken(
   List<FushiClientUrl> list, {
   required String url,
   required String token,
-  required String? fallbackToken,
   String? hostId,
   bool reassignOwner = false,
+  IssuedCredentialEvidence? evidence,
 }) {
   final HostIdentityBook<FushiClientUrl> before =
-      HostIdentityBook<FushiClientUrl>(list, fallbackToken: fallbackToken);
-  FushiClientUrl withCredential(FushiClientUrl u, String credential) =>
-      u.copyWith(token: credential);
+      HostIdentityBook<FushiClientUrl>(list);
+  FushiClientUrl rewrite(
+    FushiClientUrl u, {
+    required String credential,
+    String? hostId,
+  }) => u.copyWith(token: credential, hostId: hostId);
   final int index = list.indexWhere((FushiClientUrl u) => u.url == url);
   if (index < 0) {
-    return issueHostCredential<FushiClientUrl>(
-      before,
+    return HostCredentialIssue<FushiClientUrl>(
       list,
-      anchor: null,
-      credential: token,
-      reportedHostId: hostId,
-      anchorDetached: false,
-      withCredential: withCredential,
+      provenScopes: const <CredentialScopeIdentity>{},
     );
   }
   List<FushiClientUrl> rows = list;
@@ -1115,7 +1112,8 @@ List<FushiClientUrl> applyIssuedInterconnectToken(
     credential: token,
     reportedHostId: hostId,
     anchorDetached: owner != null,
-    withCredential: withCredential,
+    evidence: owner != null ? null : evidence,
+    rewrite: rewrite,
   );
 }
 
@@ -1302,10 +1300,7 @@ class InterconnectAddressLearner {
     if (viaTunnel && HostIdentity.ownHostIdOf(anchor) == null) {
       return false;
     }
-    final String? token = interconnectTokenFor(
-      anchor,
-      await _repo.getFushiClientToken(),
-    );
+    final String? token = interconnectTokenFor(anchor);
     if (token == null) return false;
     final _PublishedHostAddresses? published = await _fetchPublished(
       anchor,
