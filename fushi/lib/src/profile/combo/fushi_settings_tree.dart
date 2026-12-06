@@ -174,8 +174,11 @@ SettingsTree _buildFushiSettingsTree() {
               ),
             ],
           ),
+          // 查词弹窗按钮排布不是作品级键（[WorkProfileScope.isWorkScopedPrefKey] 不认它，
+          // 作品会话覆盖层不接管它）：作品层拆不出来，只在媒体类型 / 语言层可单独设置。
           const SettingsNode.leaf(
             id: FushiComboNode.miningButtons,
+            splittableAt: _bindingOnlyLayers,
             matchers: <SettingKeyMatcher>[
               SettingKeyMatcher(
                 category: _pref,
