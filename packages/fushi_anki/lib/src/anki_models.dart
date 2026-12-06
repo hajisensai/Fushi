@@ -1042,10 +1042,65 @@ enum AnkiMiningSource {
   manga,
 }
 
+/// 制卡句时间窗内主 / 副两条字幕流各自的原文（反馈 di6Ket2Np7：主字幕、副字幕分别映射到
+/// Anki 字段，对齐 asbplayer 的「按字幕轨映射字段」）。渲染 `{primary-subtitle}` /
+/// `{secondary-subtitle}` 用。
+///
+/// 取法的唯一实现在主 app 的 `subtitleStreamTextInWindow`（与制卡句同一时间窗、按重叠
+/// 取 cue）；本类只是落卡链路上的载体，随 [AnkiMiningContext] 走转发 / 暂存 / 回看草稿，
+/// wire 形状见 [toJson]。某条流没开、没有字幕或窗内没有重叠 cue 时对应字段为 null，
+/// 渲染成空串。
+class SubtitleTrackTexts {
+  const SubtitleTrackTexts({this.primary, this.secondary});
+
+  /// 主字幕流（字幕设置里的「主字幕」）在制卡句时间窗内的原文。
+  final String? primary;
+
+  /// 副字幕流在制卡句时间窗内的原文。
+  final String? secondary;
+
+  /// 两条都没有内容：调用方据此不带这份载体（wire 上整键省略）。
+  bool get isEmpty =>
+      (primary?.isEmpty ?? true) && (secondary?.isEmpty ?? true);
+
+  /// wire 形状（转发 payload / 暂存 meta / 回看草稿共用）：`{"primary": ..., "secondary": ...}`，
+  /// 空的一侧省略。
+  Map<String, String> toJson() => <String, String>{
+    if (primary case final String p when p.isNotEmpty) 'primary': p,
+    if (secondary case final String s when s.isNotEmpty) 'secondary': s,
+  };
+
+  /// [toJson] 的逆。不是对象、或两侧都没有字符串内容时回 null（老 payload 没有这个键）。
+  static SubtitleTrackTexts? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final Object? primary = json['primary'];
+    final Object? secondary = json['secondary'];
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: primary is String && primary.isNotEmpty ? primary : null,
+      secondary: secondary is String && secondary.isNotEmpty ? secondary : null,
+    );
+    return texts.isEmpty ? null : texts;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubtitleTrackTexts &&
+      other.primary == primary &&
+      other.secondary == secondary;
+
+  @override
+  int get hashCode => Object.hash(primary, secondary);
+
+  @override
+  String toString() =>
+      'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
+}
+
 class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
     this.sentenceAudioPath,
@@ -1063,6 +1118,10 @@ class AnkiMiningContext {
   });
   final String sentence;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`）。
+  /// 只有带字幕流的来源（视频页）有值；其余来源为 null，两个占位符渲染成空串。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final String? coverPath;
   final String? sentenceAudioPath;
@@ -1143,6 +1202,7 @@ class AnkiMiningContext {
   AnkiMiningContext withSourceLink(CardSourceLink? value) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
@@ -1175,6 +1235,7 @@ class AnkiMiningContext {
   }) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
     sentenceAudioPath: sentenceAudioRef,
@@ -1214,6 +1275,8 @@ enum AnkiHandlebar {
   popupSelectionHtml('{popup-selection-html}'),
   sentence('{sentence}'),
   cueSentence('{cue-sentence}'),
+  primarySubtitle('{primary-subtitle}'),
+  secondarySubtitle('{secondary-subtitle}'),
   frequencies('{frequencies}'),
   frequencyHarmonicRank('{frequency-harmonic-rank}'),
   pitchAccentPositions('{pitch-accent-positions}'),
@@ -1324,6 +1387,10 @@ class AnkiHandlebarRenderer {
         return _sentenceValue(payload, context);
       case AnkiHandlebar.cueSentence:
         return _cueSentenceValue(payload, context);
+      case AnkiHandlebar.primarySubtitle:
+        return _boldMatched(context.subtitleTracks?.primary ?? '', payload);
+      case AnkiHandlebar.secondarySubtitle:
+        return _boldMatched(context.subtitleTracks?.secondary ?? '', payload);
       case AnkiHandlebar.frequencies:
         return payload.frequenciesHtml;
       case AnkiHandlebar.frequencyHarmonicRank:
@@ -1581,8 +1648,13 @@ class AnkiHandlebarRenderer {
     AnkiMiningContext context,
   ) {
     final String text = context.cueSentence ?? context.sentence;
+    return _boldMatched(text, payload);
+  }
+
+  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
+  static String _boldMatched(String text, AnkiMiningPayload payload) {
     final String matched = payload.matched;
-    if (matched.isEmpty) return text;
+    if (matched.isEmpty || text.isEmpty) return text;
     return text.replaceFirst(matched, '<b>$matched</b>');
   }
 }
