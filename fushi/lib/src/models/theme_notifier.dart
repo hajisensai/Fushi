@@ -910,9 +910,6 @@ class ThemeNotifier extends ChangeNotifier {
     'shell_content_layout',
     'shell_block_arrangement',
     'shell_smooth_corners',
-    pageTitleFontScalePrefKey,
-    pageTitleWeightPrefKey,
-    pageTitleColorPrefKey,
     tintAppLogoPrefKey,
     mascotGlowPrefKey,
     followAppIconPrefKey,
@@ -2540,14 +2537,10 @@ class ThemeNotifier extends ChangeNotifier {
 
   // ── 页面大标题样式（拍板台 DN2p82rNPg）──────────────────────────────
 
-  /// 页面大标题字号比例（1 = 出厂字号），随 Profile 走。
-  static const String pageTitleFontScalePrefKey = 'page_title_font_scale';
-
-  /// 页面大标题粗细（[PageTitleWeight.prefValue]；空串 = 没选过，跟出厂字重）。
-  static const String pageTitleWeightPrefKey = 'page_title_weight';
-
-  /// 页面大标题颜色（[PageTitleColor.prefValue]）。
-  static const String pageTitleColorPrefKey = 'page_title_color';
+  /// 页面大标题三项的偏好键（登记在 [kPageTitlePrefKeyDefs]，随 Profile 走）。
+  static const String pageTitleFontScalePrefKey = kPageTitleFontScalePrefKey;
+  static const String pageTitleWeightPrefKey = kPageTitleWeightPrefKey;
+  static const String pageTitleColorPrefKey = kPageTitleColorPrefKey;
 
   /// 三项合成的页面大标题样式，经 [FushiShellTheme.pageTitle] 随主题下发。
   FushiPageTitleStyle get pageTitleStyle => FushiPageTitleStyle(
@@ -2556,15 +2549,12 @@ class ThemeNotifier extends ChangeNotifier {
     color: pageTitleColor,
   );
 
-  double get pageTitleFontScale {
-    final Object? raw = _get(
+  double get pageTitleFontScale => FushiPageTitleStyle.normalizeFontScale(
+    _prefOf<double>(
       pageTitleFontScalePrefKey,
-      defaultValue: FushiPageTitleStyle.defaultFontScale,
-    );
-    return FushiPageTitleStyle.normalizeFontScale(
-      raw is num ? raw.toDouble() : FushiPageTitleStyle.defaultFontScale,
-    );
-  }
+      FushiPageTitleStyle.defaultFontScale,
+    ),
+  );
 
   Future<void> setPageTitleFontScale(double value) async {
     await _set(
@@ -2575,9 +2565,8 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   /// 选过的粗细；null = 没选过（各处用自己的出厂字重）。
-  PageTitleWeight? get pageTitleWeight => PageTitleWeight.fromPref(
-    _get(pageTitleWeightPrefKey, defaultValue: '') as String?,
-  );
+  PageTitleWeight? get pageTitleWeight =>
+      PageTitleWeight.fromPref(_prefOf<String>(pageTitleWeightPrefKey, ''));
 
   /// 偏好里是否存了显式粗细（设置页「恢复默认」据此删值回到跟出厂走）。
   bool get hasStoredPageTitleWeight => pageTitleWeight != null;
@@ -2588,11 +2577,10 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   PageTitleColor get pageTitleColor => PageTitleColor.fromPref(
-    _get(
-          pageTitleColorPrefKey,
-          defaultValue: PageTitleColor.defaultColor.prefValue,
-        )
-        as String?,
+    _prefOf<String>(
+      pageTitleColorPrefKey,
+      PageTitleColor.defaultColor.prefValue,
+    ),
   );
 
   Future<void> setPageTitleColor(PageTitleColor value) async {

@@ -1255,7 +1255,7 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
 /// 颜色。字号是连续比例滑条（维护者：「大小应该是调节字号大小而不是写死一个
 /// 值」），对 MD3 页头大字（手机 46 → 收起 28、宽窗 84）与 Apple 大标题（iOS 34）
 /// 等比生效，展开 / 收起一起缩，收缩动效比例不变；粗细 / 颜色是档位分段。三项
-/// 都随 [FushiShellTheme] 下发、随 Profile 走（`ThemeNotifier._profileThemePrefKeys`）。
+/// 都随 [FushiShellTheme] 下发、随 Profile 走（偏好键登记 `kPageTitlePrefKeyDefs`）。
 SettingsSection _pageTitleSection() {
   return SettingsSection(
     id: 'appearance.section.page_title',

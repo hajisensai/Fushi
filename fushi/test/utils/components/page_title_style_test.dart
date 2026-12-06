@@ -6,6 +6,8 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart'
+    show kFushiPrefRegistry;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart'
@@ -117,25 +119,20 @@ void main() {
       expect(titleOfTheme().weight, isNull);
     });
 
-    test('三个偏好键随 Profile 走', () {
-      expect(
-        ThemeNotifier.isProfileThemePrefKey(
-          ThemeNotifier.pageTitleFontScalePrefKey,
-        ),
-        isTrue,
-      );
-      expect(
-        ThemeNotifier.isProfileThemePrefKey(
-          ThemeNotifier.pageTitleWeightPrefKey,
-        ),
-        isTrue,
-      );
-      expect(
-        ThemeNotifier.isProfileThemePrefKey(
-          ThemeNotifier.pageTitleColorPrefKey,
-        ),
-        isTrue,
-      );
+    test('三个偏好键登记成随 Profile 的类型化设置键，不进作品级主题名单', () {
+      for (final String key in <String>[
+        ThemeNotifier.pageTitleFontScalePrefKey,
+        ThemeNotifier.pageTitleWeightPrefKey,
+        ThemeNotifier.pageTitleColorPrefKey,
+      ]) {
+        expect(kFushiPrefRegistry.keyNamed(key), isNotNull, reason: key);
+        expect(
+          kFushiPrefRegistry.has(key, PrefTrait.outsideProfile),
+          isFalse,
+          reason: key,
+        );
+        expect(ThemeNotifier.isProfileThemePrefKey(key), isFalse, reason: key);
+      }
     });
   });
 

@@ -10,7 +10,40 @@ library;
 
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// 页面大标题字号比例（double，1 = 出厂字号）。
+const String kPageTitleFontScalePrefKey = 'page_title_font_scale';
+
+/// 页面大标题粗细（[PageTitleWeight.prefValue]；空串 = 没选过，跟出厂字重）。
+const String kPageTitleWeightPrefKey = 'page_title_weight';
+
+/// 页面大标题颜色（[PageTitleColor.prefValue]）。
+const String kPageTitleColorPrefKey = 'page_title_color';
+
+/// 页面大标题三项的偏好键登记（经 `fushi_pref_registry.dart` 汇总）：随 Profile、进备份、
+/// 跨设备同步。不进 `ThemeNotifier.profileThemePrefKeys`（作品级手写名单只减不增）。
+const List<PrefKeyDef> kPageTitlePrefKeyDefs = <PrefKeyDef>[
+  PrefKey<double>(
+    kPageTitleFontScalePrefKey,
+    defaultValue: FushiPageTitleStyle.defaultFontScale,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kPageTitleWeightPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kPageTitleColorPrefKey,
+    defaultValue: 'body',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+];
 
 /// 页面大标题的粗细。没选过（null）时各处沿用自己的出厂字重（MD3 模块页
 /// w900、设置分类页 w700，Apple 大标题 w700）。
