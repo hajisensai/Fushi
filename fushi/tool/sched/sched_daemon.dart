@@ -46,8 +46,12 @@
 // (SchedNode.foreignBookedMb). A retiring daemon's slots are foreign to its
 // successor the same way. (Grant files, `grant-*.lock`, are not part of
 // this layer: the process a local grant went to holds one, and they are
-// scanned with compat off too; heavy-lease.md section 7b.) Removal: drop [_takeLocalSlot]'s file lock,
-// [_scanForeign] and the `compat` option, and the foreign fields stay zero.
+// scanned with compat off too; heavy-lease.md section 7b.) Each slot file
+// held by a tool that is not a daemon is journaled once in
+// <heavy>/sched-transition.jsonl ([kSchedTransitionJournal]), the evidence
+// for the clean-up condition (docs/bugs/BUG-5648). Removal: drop
+// [_takeLocalSlot]'s file lock, the slot-file branch of [_readForeign]
+// with its journal, and the `compat` option.
 
 import 'dart:async';
 import 'dart:convert';
@@ -145,6 +149,16 @@ const Duration kSchedStalledFor = Duration(minutes: 10);
 /// How often the daemon looks at slot files it does not hold (transition
 /// layer) and runs its housekeeping.
 const Duration kSchedForeignScanEvery = Duration(seconds: 2);
+
+/// The label prefix of a slot file / grant file a scheduler daemon wrote
+/// (`sched: <job label>`); any other label is an older tool's.
+const String kSchedSlotLabelPrefix = 'sched: ';
+
+/// Under the machine's heavy directory: one JSON line per slot-file holder
+/// that is not a scheduler daemon, as the transition layer saw it
+/// ([SchedDaemon] `_notePreSchedulerHolder`; BUG-5648's clean-up
+/// condition).
+const String kSchedTransitionJournal = 'sched-transition.jsonl';
 
 /// daemon.log is cut to its newer half past this size.
 const int kSchedLogMaxBytes = kBoundedLogMaxBytes;
@@ -1016,10 +1030,6 @@ class SchedDaemon {
       // scripts predate the sampler or nothing measures there.
       'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
-      // The generation of a client whose analyze came in the generation-11
-      // form (SchedAnalyzeWork.legacy): the clean-up condition of that
-      // compatibility layer counts these (docs/bugs, heavy-lease.md).
-      'legacyAnalyzeFrom': _legacyAnalyzeFrom(j),
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -1029,13 +1039,6 @@ class SchedDaemon {
     } on FileSystemException catch (e) {
       _log('tasks.jsonl: $e');
     }
-  }
-
-  /// The client generation of [j] when its work is an analyze in the
-  /// generation-11 form ([SchedAnalyzeWork.legacy]), else null.
-  static int? _legacyAnalyzeFrom(_Job? j) {
-    final SchedWork? w = j?.work;
-    return w is SchedAnalyzeWork && w.legacy ? j!.session.generation : null;
   }
 
   /// Runs [body]; an exception is logged (never silently dropped).
@@ -1110,6 +1113,16 @@ class SchedDaemon {
     }
     if (generation > kSchedGeneration) {
       wire.send(refuse('newer generation $generation: retire this daemon'));
+      return null;
+    }
+    if (generation < kSchedOldestClientGeneration) {
+      wire.send(
+        refuse(
+          'client generation $generation is older than '
+          '$kSchedOldestClientGeneration, the oldest this scheduler serves: '
+          'merge origin/develop into this checkout',
+        ),
+      );
       return null;
     }
     if (_retiring) {
@@ -2241,7 +2254,7 @@ class SchedDaemon {
                 slot: i,
                 pid: j.session.pid,
                 startedAtMs: DateTime.now().millisecondsSinceEpoch,
-                label: 'sched: ${j.label}',
+                label: '$kSchedSlotLabelPrefix${j.label}',
                 cwd: j.cwd,
                 capMb: p.memMb,
                 kind: _holderKind(j.kind),
@@ -2281,7 +2294,7 @@ class SchedDaemon {
             slot: t.slot,
             pid: j.session.pid,
             startedAtMs: DateTime.now().millisecondsSinceEpoch,
-            label: 'sched: ${j.label}',
+            label: '$kSchedSlotLabelPrefix${j.label}',
             cwd: j.cwd,
             capMb: t.memMb,
             kind: _holderKind(j.kind),
@@ -2387,6 +2400,37 @@ class SchedDaemon {
     }
   }
 
+  /// Pre-scheduler holders already journaled by this daemon
+  /// ([_notePreSchedulerHolder]): `<slot>/<pid>/<startedAtMs>`.
+  final Set<String> _preSchedulerSeen = <String>{};
+
+  /// Journals, once per holder, a slot file held by a tool that is not a
+  /// scheduler daemon (an old heavy.dart of a checkout not rebased yet) in
+  /// [kSchedTransitionJournal] under the machine's heavy directory: the
+  /// evidence the clean-up condition of the transition layer (BUG-5648)
+  /// is read from. daemon.log is cut to its newer half past
+  /// kSchedLogMaxBytes (about two days here), too short for that
+  /// condition's 7 days.
+  void _notePreSchedulerHolder(int slot, SchedSlotHolder? h) {
+    if (!_preSchedulerSeen.add('$slot/${h?.pid}/${h?.startedAtMs}')) return;
+    try {
+      final String line = jsonEncode(<String, Object?>{
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'layer': 'BUG-5648',
+        'slot': slot,
+        'pid': h?.pid,
+        'label': h?.label,
+        'cwd': h?.cwd,
+      });
+      appendBoundedLog(
+        File('${heavyDir.path}/$kSchedTransitionJournal'),
+        '$line\n',
+      );
+    } on FileSystemException catch (e) {
+      _log('$kSchedTransitionJournal: $e');
+    }
+  }
+
   /// What anyone but this daemon holds here, one entry per slot (a
   /// retiring daemon's grant shows as its slot file and its holder's grant
   /// file); the caller holds admission.lock ([_underAdmission]).
@@ -2452,6 +2496,9 @@ class SchedDaemon {
             h?.pid ?? 0,
           ),
         );
+        if (!(h?.label.startsWith(kSchedSlotLabelPrefix) ?? false)) {
+          _notePreSchedulerHolder(slot, h);
+        }
         continue;
       }
       if (!name.startsWith(kSchedGrantFilePrefix) || !name.endsWith('.lock')) {
