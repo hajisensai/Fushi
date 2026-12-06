@@ -54,11 +54,13 @@
 //   dart tool/tests_for_changes.dart --scope-guards   # 合并后必跑的目录枚举型守卫
 //   dart tool/tests_for_changes.dart --scope-guards=all   # 声明了扫描面的全部测试
 //
-// 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
+// 输出是相对 `fushi/` 的测试路径，每行一个，经管道交给 dist_test 的清单入口：
 //
-//   cd fushi && dart tool/flutter_test_failures.dart --no-pub \
-//     --output-dir=../.codex-test/flutter-test-trigger \
-//     $(dart tool/tests_for_changes.dart --base=origin/develop)
+//   cd fushi && dart tool/tests_for_changes.dart --base=origin/develop \
+//     | dart tool/dist_test.dart --files-from=-
+//
+// 不用 `$(…)` 展开到命令行：Windows 上的 `dart` 是 dart.bat，cmd.exe 一条命令
+// 8191 字符封顶，几百条路径在那一层就「命令行太长」（test_flow/path_list_file.dart）。
 //
 // ignore_for_file: avoid_print
 
