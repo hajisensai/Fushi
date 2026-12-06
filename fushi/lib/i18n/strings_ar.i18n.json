@@ -10613,7 +10613,7 @@
   "shortcut_gamepad_brand_playstation": "PlayStation",
   "shortcut_gamepad_brand_switch": "Nintendo Switch",
   "shortcut_gamepad_brand_xbox": "Xbox",
-  "shortcut_gamepad_gameinput_missing_hint": "GameInput component not detected. Xbox-compatible controllers still work; other controllers need the Windows Gaming Services installed.",
+  "shortcut_gamepad_gameinput_missing_hint": "لم يُكتشف مكون GameInput. لا تزال وحدات التحكم المتوافقة مع Xbox تعمل؛ أما وحدات التحكم الأخرى فتحتاج إلى تثبيت خدمات ألعاب Windows.",
   "shortcut_gamepad_pick_list": "اختيار من القائمة",
   "shortcut_global_external_enabled": "تفعيل الاختصارات خارج التطبيق",
   "shortcut_global_external_enabled_hint": "مفاتيح تشغيل سريعة على مستوى النظام، وأزرار الفأرة الجانبية، ومشغلات وحدة التحكم التي تعمل أثناء وجود تطبيق آخر في الواجهة. أوقفها لعدم ترك أي خطافات نظام؛ وتُحفظ الروابط أدناه.",

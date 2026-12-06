@@ -10613,7 +10613,7 @@
   "shortcut_gamepad_brand_playstation": "PlayStation",
   "shortcut_gamepad_brand_switch": "Nintendo Switch",
   "shortcut_gamepad_brand_xbox": "Xbox",
-  "shortcut_gamepad_gameinput_missing_hint": "GameInput component not detected. Xbox-compatible controllers still work; other controllers need the Windows Gaming Services installed.",
+  "shortcut_gamepad_gameinput_missing_hint": "Компонент GameInput не обнаружен. Xbox-совместимые контроллеры по-прежнему работают; для остальных контроллеров нужно установить Windows Gaming Services.",
   "shortcut_gamepad_pick_list": "Выбрать из списка",
   "shortcut_global_external_enabled": "Включить сочетания клавиш вне приложения",
   "shortcut_global_external_enabled_hint": "Общесистемные горячие клавиши, боковые кнопки мыши и курки геймпада, работающие, когда активно другое приложение. Выключите, чтобы не оставлять системных перехватчиков; назначения ниже сохранятся.",
