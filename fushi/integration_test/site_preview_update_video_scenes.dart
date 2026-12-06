@@ -7,6 +7,8 @@
 //
 // 素材夹具（SITE_PREVIEW_UV，可空；空则用官网 demo 素材）：
 //   uv.json   {"video": {file, subtitles, title, sentence, charIndex, length, cueStartMs},
+//              "video2": {同 video，可缺；uv-video2 用},
+//              （video / video2 可带 mineEntry：弹窗里第几个词条制卡，缺省 0）
 //              "manga": {title}, "dicts": ["dict/a.zip", ...]}
 //   manga/ocr.json + 页图（同 demo：pages[{image,width,height,blocks[{box,vertical,lines}]}]）
 //   video/<片段> + .srt（同名 sidecar）
@@ -643,13 +645,20 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
   }
 }
 
-/// 视频：素材夹具里的片段 + 日语字幕，点字幕查词 → + 制卡。
-Future<void> _sceneUvVideo(_Ctx c) async {
-  expect(_kUv, isNotEmpty, reason: 'uv-video 需要 SITE_PREVIEW_UV');
-  final Map<String, Object?> v = _uvJson()['video']! as Map<String, Object?>;
+/// 视频：素材夹具里的片段 + 字幕，点字幕查词 → + 制卡。
+///
+/// [key] 是 uv.json 里的配置键：`uv-video` 读 `video`，`uv-video2` 读 `video2`
+/// （同一片段换一句 / 换一个词再录一段，例如英语期一段演示词组、一段演示变形）。
+Future<void> _sceneUvVideo(
+  _Ctx c, {
+  String scene = 'uv-video',
+  String key = 'video',
+}) async {
+  expect(_kUv, isNotEmpty, reason: '$scene 需要 SITE_PREVIEW_UV');
+  final Map<String, Object?> v = _uvJson()[key]! as Map<String, Object?>;
   await _recordVideoLookup(
     c,
-    scene: 'uv-video',
+    scene: scene,
     videoSrc: _uvPath(v['file']! as String),
     srtSrc: _uvPath(v['subtitles']! as String),
     sentence: v['sentence']! as String,
@@ -658,5 +667,198 @@ Future<void> _sceneUvVideo(_Ctx c) async {
     cueStart: v['cueStartMs']! as int,
     title: v['title']! as String,
     size: _kUvSceneSize,
+    // 弹窗里第几个词条制卡（变形词首条常是同形的另一个词，如 cooler 名词「冷却器」）。
+    mineEntryIndex: (v['mineEntry'] as int?) ?? 0,
   );
+}
+
+/// uv.json 的 `mineToSrs: true`：视频 / 阅读段制的卡直接进 Fushi 内置复习库（而不是假
+/// AnkiConnect），后面的 uv-srs-card 才有刚制的卡可背。后台制卡关掉，好按写库判「制好了」。
+Future<void> _uvConfigureMiningTarget(AppModel appModel) async {
+  if (_kUv.isEmpty || _uvJson()['mineToSrs'] != true) return;
+  await appModel.setModuleEnabled(ModuleId.srs, true);
+  await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
+  await appModel.prefsRepo.setSrsMiningBackground(value: false);
+}
+
+/// 复习：打开默认牌组（视频段刚制的卡就落在这里），每张卡正面 → 空格翻到背面
+/// （截图、例句、释义）→ 3 打「良好」，背完夹具里 `srsCard.cards` 张为止。
+Future<void> _sceneUvSrsCard(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final Map<String, Object?> cfg =
+      (_uvJson()['srsCard'] as Map<String, Object?>?) ?? <String, Object?>{};
+  final int cards = (cfg['cards'] as int?) ?? 2;
+  final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
+  final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
+  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  // 录屏只有画面：复习页翻面自动播放的卡片音频（句子原声 / 片段）经这层照常播放，同时记下
+  // 开播时刻和文件，成片按原时刻把同一份音频混回去（compose.py 的 audioCues）。
+  final List<(DateTime, String)> played = <(DateTime, String)>[];
+  unawaited(
+    c.nav.push(
+      adaptivePageRoute<void>(
+        context: c.nav.context,
+        builder: (_) => ProviderScope(
+          overrides: <Override>[
+            srsCardAudioOutputProvider.overrideWith(
+              (Ref ref) => _UvLoggingCardAudioOutput(
+                srsDefaultCardAudioOutput(ref),
+                played,
+              ),
+            ),
+          ],
+          child: SrsReviewPage(
+            deckId: store.defaultDeckId,
+            deckName: (cfg['deckName'] as String?) ?? 'English',
+          ),
+        ),
+      ),
+    ),
+  );
+  final Finder surface = find.byKey(const ValueKey<String>('srs-card-surface'));
+  await _waitFor(
+    tester,
+    () => surface.evaluate().isNotEmpty,
+    timeout: const Duration(seconds: 30),
+    what: '复习页出卡',
+  );
+  await _hold(tester, const Duration(milliseconds: 1500));
+
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-srs-card',
+    rect,
+    Offset(_kUvSceneSize.width - 220, _kUvSceneSize.height - 160),
+  );
+  cursor.hide();
+  int posterMs = 0;
+  for (int i = 0; i < cards; i++) {
+    await _hold(tester, const Duration(milliseconds: 2200));
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    if (i == 0) posterMs = _sinceStart(rec) + 1800;
+    await _hold(tester, const Duration(milliseconds: 4200));
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+    await _hold(tester, const Duration(milliseconds: 900));
+  }
+  await _hold(tester, const Duration(milliseconds: 1500));
+  _uvWriteAudioCues('srs-card-audio', rec.startedAt, played);
+  await c.end(
+    'uv-srs-card',
+    rec,
+    tl,
+    cursor,
+    posterMs: posterMs,
+    outSize: _kUvSceneSize,
+  );
+  c.nav.popUntil((Route<dynamic> r) => r.isFirst);
+  await _hold(tester, const Duration(seconds: 1));
+}
+
+/// 复习页的卡片音频出口：照常交给 [_inner] 播，同时记下每段开播的时刻和文件。
+class _UvLoggingCardAudioOutput implements SrsCardAudioOutput {
+  _UvLoggingCardAudioOutput(this._inner, this._played);
+
+  final SrsCardAudioOutput _inner;
+  final List<(DateTime, String)> _played;
+
+  @override
+  Future<String?> resolve(String name) => _inner.resolve(name);
+
+  @override
+  Future<bool> playToEnd(String path) {
+    _played.add((DateTime.now(), path));
+    return _inner.playToEnd(path);
+  }
+
+  @override
+  Future<void> stop() => _inner.stop();
+}
+
+/// 把录制期间播过的音频拷进夹具目录 [dirName]（测试数据根是临时的），写
+/// `cues.json`：`[{"atMs": 相对录制开始, "file": 拷贝后的文件名}]`。录制开始前播的不要。
+void _uvWriteAudioCues(
+  String dirName,
+  DateTime recStartedAt,
+  List<(DateTime, String)> played,
+) {
+  final Directory dir = Directory(_uvPath(dirName));
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+  dir.createSync(recursive: true);
+  final List<Map<String, Object?>> cues = <Map<String, Object?>>[];
+  for (final (DateTime at, String path) in played) {
+    final int atMs = at.difference(recStartedAt).inMilliseconds;
+    if (atMs < 0) continue;
+    final String name =
+        '${cues.length.toString().padLeft(2, '0')}${p.extension(path)}';
+    File(path).copySync(p.join(dir.path, name));
+    cues.add(<String, Object?>{'atMs': atMs, 'file': name});
+  }
+  File(p.join(dir.path, 'cues.json')).writeAsStringSync(jsonEncode(cues));
+  debugPrint('[uv-srs-card] audio cues ${jsonEncode(cues)}');
+}
+
+/// 浏览器扩展段：让扩展连**本测试 app** 的 Fushi API 服务，由 headless Chrome 录 YouTube
+/// 英文字幕查词 + 点「+」制卡（脚本 tool/update_video/english/record_youtube_lookup.mjs）。
+/// 卡落本 app 的制卡目标（mineToSrs 时就是 Fushi 复习），后面的 uv-srs-card 能翻到它。
+///
+/// uv.json `youtube`：{script: 录制脚本绝对路径, out: 片段输出路径, port: API 端口,
+/// args: [其它脚本参数]}。片段不进录屏目录（不是本窗口的画面），合成时经 -ExtraClips 拷入。
+Future<void> _sceneUvYoutube(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final Map<String, Object?> cfg =
+      _uvJson()['youtube']! as Map<String, Object?>;
+  final AppModel appModel = c.appModel;
+  final int port = (cfg['port'] as int?) ?? 38991;
+  await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty();
+  await appModel.prefsRepo.setFushiApiPort(port);
+  await appModel.prefsRepo.setFushiApiServerEnabled(true);
+  await appModel.browserExtensionHost.applyFushiApiServerConfigChange();
+  debugPrint(
+    '[site-preview] uv-yt api port=${appModel.prefsRepo.fushiApiPort}',
+  );
+
+  final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
+  final bool toSrs = container
+      .read(miningDestinationProvider)
+      .landsInLocalReview;
+  final int revisionBefore = container.read(srsRevisionProvider);
+  final Process proc = await Process.start('node', <String>[
+    cfg['script']! as String,
+    '--port',
+    '$port',
+    '--token',
+    appModel.prefsRepo.fushiApiKey,
+    '--out',
+    cfg['out']! as String,
+    '--mine',
+    for (final Object? a in (cfg['args'] as List<Object?>?) ?? <Object?>[])
+      '$a',
+  ]);
+  proc.stdout
+      .transform(utf8.decoder)
+      .listen((String s) => debugPrint('[uv-yt] ${s.trimRight()}'));
+  proc.stderr
+      .transform(utf8.decoder)
+      .listen((String s) => debugPrint('[uv-yt!] ${s.trimRight()}'));
+  int? exitCode;
+  unawaited(proc.exitCode.then((int code) => exitCode = code));
+  // 脚本跑的几分钟里一直泵帧：API 请求（查词 / 制卡）在本 isolate 里处理。
+  await _waitFor(
+    tester,
+    () => exitCode != null,
+    timeout: const Duration(minutes: 8),
+    what: 'YouTube 查词录制脚本结束',
+  );
+  expect(exitCode, 0, reason: '录制脚本应成功退出');
+  if (toSrs) {
+    await _waitFor(
+      tester,
+      () => container.read(srsRevisionProvider) > revisionBefore,
+      timeout: const Duration(seconds: 30),
+      what: '扩展制的卡写进 Fushi 复习库',
+    );
+  }
 }
