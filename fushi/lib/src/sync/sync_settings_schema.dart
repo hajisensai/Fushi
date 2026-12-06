@@ -57,7 +57,7 @@ import 'package:fushi/src/sync/interconnect_source_share_items.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart' show RemoteBookClient;
 import 'package:fushi/src/sync/hidden_remote_books.dart'
-    show resolveShelfRemoteBookClient;
+    show resolveShelfRemoteBookSources;
 import 'package:fushi/src/sync/remote_book_source_host.dart'
     show remoteBookSourceHost;
 import 'package:fushi/src/pages/implementations/hidden_remote_books_page.dart';
@@ -1541,10 +1541,10 @@ SettingsItem buildHiddenRemoteBooksItem() {
       (_) => HiddenRemoteBooksPage(
         prefs: ctx.appModel.prefsRepo,
         // 只读核对：不在远端建同步根（BUG-3245）。
-        remoteClientLoader: () => resolveShelfRemoteBookClient(
+        remoteSourcesLoader: () async => (await resolveShelfRemoteBookSources(
           ctx.appModel.database,
           createRootFolder: false,
-        ),
+        )).sources,
         sourceHostResolver: (RemoteBookClient client) =>
             remoteBookSourceHost(ctx.appModel.database, client),
       ),

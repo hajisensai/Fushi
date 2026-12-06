@@ -1081,7 +1081,8 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   }) : remoteInfo = null,
        remoteClient = null,
        ownsRemoteClient = false,
-       remoteCollectionMembers = null;
+       remoteCollectionMembers = null,
+       remoteCollectionMemberClients = null;
 
   VideoFushiPage.remote({
     required RemoteVideoInfo info,
@@ -1094,6 +1095,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     this.initialEpisodeIndex,
     this.initialSubtitleListVisible = false,
     this.remoteCollectionMembers,
+    this.remoteCollectionMemberClients,
     this.ownsRemoteClient = false,
     this.initialFullscreen = false,
     super.key,
@@ -1128,6 +1130,11 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// 的是成员 id 而非同 id 的 episodeIndex）。null/单元素 = 独立单视频打开。远端专用；本地走
   /// [playlistCollectionId]，host-playlist 走 host 下发的 [RemoteVideoInfo.episodes]。
   final List<RemoteVideoInfo>? remoteCollectionMembers;
+
+  /// [remoteCollectionMembers] 里**不归 [remoteClient]** 的成员各自的来源（成员 id →
+  /// client）：跨来源合集（互联 / 媒体服务器 / 云盘并存，拍板台 pr4581-remote-sources）
+  /// 连播时每集按自己的来源取流。null / 表里没有的成员 = [remoteClient]。归调用方。
+  final Map<String, RemoteVideoClient>? remoteCollectionMemberClients;
 
   /// 统一合集 Phase 3：本集所属 playlist 合集 id（非空 = 作为播放列表某一集打开，
   /// player 据此建兄弟集列表 + 剧集面板 + 上下集 + 自动连播；null = 独立单视频打开）。
@@ -1274,6 +1281,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     int? initialEpisodeIndex,
     bool initialSubtitleListVisible = false,
     List<RemoteVideoInfo>? remoteCollectionMembers,
+    Map<String, RemoteVideoClient>? remoteCollectionMemberClients,
     bool ownsRemoteClient = false,
     bool initialFullscreen = false,
   }) => FushiAppUiScaleNeutralizer(
@@ -1288,6 +1296,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       initialEpisodeIndex: initialEpisodeIndex,
       initialSubtitleListVisible: initialSubtitleListVisible,
       remoteCollectionMembers: remoteCollectionMembers,
+      remoteCollectionMemberClients: remoteCollectionMemberClients,
       ownsRemoteClient: ownsRemoteClient,
       initialFullscreen: initialFullscreen,
     ),
@@ -4260,6 +4269,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ownsClient: widget.ownsRemoteClient,
           handedOver: true,
           members: widget.remoteCollectionMembers,
+          memberClients: widget.remoteCollectionMemberClients,
         ),
       );
     }
@@ -5588,7 +5598,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final HostEpisodeIndex streamEpisodeIndex =
         identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
     final RemoteVideoInfo info = remote.infoFor(identity);
-    final RemoteVideoClient client = remote.client;
+    // 跨来源合集：这一集按它自己的来源取流（[RemoteVideoPlaybackBackend.clientFor]）。
+    final RemoteVideoClient client = remote.clientFor(identity);
     // 远端画质档（媒体服务器 / 互联）：起播协商前把用户偏好写进 client（client 本身
     // 不读偏好）。两边的偏好键分开，见 [_readQualityPresetIndex]。
     final Object qualityClient = client;
@@ -6570,7 +6581,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
     if (nowMs == null) return;
-    final RemoteVideoClient client = remote.client;
+    // 上报给**这个位置所属那一程**的来源（跨来源合集换集途中旧一程的收尾也不串源）。
+    final RemoteVideoClient client = remote.clientFor(identity);
     try {
       // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
       // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着

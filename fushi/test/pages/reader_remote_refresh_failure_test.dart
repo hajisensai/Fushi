@@ -105,7 +105,7 @@ void main() {
             child ?? const SizedBox.shrink(),
         home: Scaffold(
           body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
+            remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
           ),
         ),
       ),

@@ -135,12 +135,43 @@ void main() {
       expect(asked, 0);
     });
 
-    test('互联在线：互联优先于云盘（与书架同一判据），Jellyfin 照样混入', () async {
+    test('互联在线：与云盘、Jellyfin 三者并存，优先级 互联 > Jellyfin > 云盘', () async {
+      // 拍板台 pr4581-remote-sources（coexist）：此前「有互联就只用互联」，云盘被顶掉。
       await prefs.setJellyfinShowInLibrary(true);
       expect(await resolve(interconnect: live), <RemoteVideoSource>[
         live,
         jellyfin,
+        cloud,
       ]);
+    });
+
+    test('互联 + 云盘（Jellyfin 混排关）：两者并存，互联在前', () async {
+      expect(await resolve(interconnect: live), <RemoteVideoSource>[
+        live,
+        cloud,
+      ]);
+    });
+
+    test('互联 + 云盘并存时同一 id 只留互联那条，云盘独有的照样列出', () async {
+      final List<RemoteVideoSource> sources = await resolve(interconnect: live);
+      final MergedRemoteVideos merged = mergeRemoteVideoListings(
+        <RemoteVideoSourceListing>[
+          for (final RemoteVideoSource s in sources)
+            RemoteVideoSourceListing(
+              source: s,
+              videos: identical(s, live)
+                  ? <RemoteVideoInfo>[video('shared'), video('host-only')]
+                  : <RemoteVideoInfo>[video('shared'), video('cloud-only')],
+            ),
+        ],
+      );
+      expect(merged.videos.map((RemoteVideoInfo v) => v.id), <String>[
+        'shared',
+        'host-only',
+        'cloud-only',
+      ]);
+      expect(merged.owners['shared'], same(live));
+      expect(merged.owners['cloud-only'], same(cloud));
     });
 
     test('「显示远端条目」关：一个来源都没有', () async {
