@@ -113,8 +113,11 @@ class KanjiStrokeLibrary extends ChangeNotifier {
     _setReady(false);
   }
 
+  bool _disposed = false;
+
   void _setReady(bool ready) {
-    if (_ready == ready) return;
+    // 下载结束后的就绪重读可能晚于 dispose（测试里换库、热重启）：丢掉。
+    if (_disposed || _ready == ready) return;
     _ready = ready;
     if (!ready) _cache.clear();
     notifyListeners();
@@ -122,6 +125,7 @@ class KanjiStrokeLibrary extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _assets.removeListener(_onAssets);
     super.dispose();
   }

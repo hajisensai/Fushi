@@ -68,6 +68,11 @@ class _SrsKanjiStrokeDataRowState extends ConsumerState<SrsKanjiStrokeDataRow> {
         subtitle = t.srs_kanji_strokes_data_ready(
           version: kKanjiVgManifest.release,
         );
+        trailing = FushiTextButton(
+          key: const ValueKey<String>('srs-kanji-strokes-data-delete'),
+          onPressed: () => unawaited(_library.delete()),
+          child: Text(t.dialog_delete),
+        );
       } else if (error != null) {
         subtitle = t.srs_kanji_strokes_data_failed(reason: error);
         trailing = FushiTextButton(

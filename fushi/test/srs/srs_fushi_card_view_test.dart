@@ -775,34 +775,39 @@ void main() {
     );
   });
 
-  testWidgets('汉字笔顺：外观开关或词条区块 strokes 选项任一开着，背面词条旁出笔顺格', (
-    WidgetTester tester,
-  ) async {
-    final _KanjiLibrary lib = _KanjiLibrary();
-    final Finder tiles = find.byKey(
-      const ValueKey<String>('srs-kanji-strokes'),
-    );
-    // 默认关：不画。
-    await pump(tester, answer: true, kanji: lib);
-    expect(tiles, findsNothing);
-    // 外观开关（复习页 / 模板卡面同一个宿主开关）。
+  final Finder kanjiTiles = find.byKey(
+    const ValueKey<String>('srs-kanji-strokes'),
+  );
+
+  testWidgets('汉字笔顺：默认关，背面不画笔顺格', (WidgetTester tester) async {
+    await pump(tester, answer: true, kanji: _KanjiLibrary());
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
+  });
+
+  testWidgets('汉字笔顺：外观开关开着，背面词条旁出笔顺格', (WidgetTester tester) async {
     await pump(
       tester,
       answer: true,
-      kanji: lib,
+      kanji: _KanjiLibrary(),
       appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
     );
     await tester.pump();
-    expect(tiles, findsOneWidget);
+    expect(kanjiTiles, findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('srs-kanji-stroke-tile-0')),
       findsOneWidget,
     );
-    // 词条区块的 strokes 选项（写进模板、导出到 Anki 也生效的那一个）。
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：词条区块 strokes 选项开着（导出到 Anki 也生效的那一个）也出笔顺格', (
+    WidgetTester tester,
+  ) async {
     await pump(
       tester,
       answer: true,
-      kanji: lib,
+      kanji: _KanjiLibrary(),
       back: <FushiCardItem>[
         FushiCardBlockItem(
           FushiCardBlock.term,
@@ -812,16 +817,19 @@ void main() {
       ],
     );
     await tester.pump();
-    expect(tiles, findsOneWidget);
-    // 正面不画。
+    expect(kanjiTiles, findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：正面不画', (WidgetTester tester) async {
     await pump(
       tester,
       answer: false,
-      kanji: lib,
+      kanji: _KanjiLibrary(),
       appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
     );
-    expect(tiles, findsNothing);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
   });
 
   testWidgets('外观开关原生生效：隐藏图片 / 词频 / 来源 / 翻译', (WidgetTester tester) async {

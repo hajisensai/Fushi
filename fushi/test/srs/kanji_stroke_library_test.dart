@@ -1,5 +1,6 @@
 // 汉字笔顺数据（拍板台 MrB2IVwbj_）：经 ModelAssetManager 下载 → 校验 → 解包 → 标记就绪；
 // 校验不过不落位；库按字读、删除后通知并回到未就绪；任何发起方装完，库都会自己刷新就绪。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -107,12 +108,17 @@ void main() {
     expect(await lib.isReady(), isFalse);
     expect(await lib.strokesFor('平'), isNull);
 
-    // 另一个发起方（例如设置页）装好：库自己监听管理器，装完重读标记。
+    // 另一个发起方（例如设置页）装好：库自己监听管理器，装完重读标记并通知。
+    final Completer<void> becameReady = Completer<void>();
+    lib.addListener(() {
+      if (lib.readyHint == true && !becameReady.isCompleted) {
+        becameReady.complete();
+      }
+    });
     await assets
         .ensure(KanjiStrokeDataAsset(root: tmp.path, manifest: manifest()))
         .drain<void>();
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await becameReady.future.timeout(const Duration(seconds: 10));
     expect(lib.readyHint, isTrue);
     expect(notified, greaterThan(0));
 

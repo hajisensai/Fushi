@@ -295,11 +295,8 @@ void main() {
         StorageCategoryId.models,
         StorageEntryDeletability.no,
       ),
-      // 汉字笔顺数据（KanjiVG）：读不到时卡面只是不画笔顺格，能重新下载，放开删除。
-      'kanji_strokes': (
-        StorageCategoryId.models,
-        StorageEntryDeletability.confirm,
-      ),
+      // 汉字笔顺数据（KanjiVG）：删除走外观页「笔顺数据」行。
+      'kanji_strokes': (StorageCategoryId.models, StorageEntryDeletability.no),
       'music_analysis_models': (
         StorageCategoryId.models,
         StorageEntryDeletability.no,

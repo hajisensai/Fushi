@@ -1427,10 +1427,6 @@ String srsCardStyleHash(String css) {
   return hash;
 }
 
-final RegExp _cardScriptBlock = RegExp(
-  r'<script\b[\s\S]*?</script\s*>',
-  caseSensitive: false,
-);
 final RegExp _cardStyleBlock = RegExp(
   r'<style(\s[^>]*)?>([\s\S]*?)</style\s*>',
   caseSensitive: false,
@@ -1497,17 +1493,8 @@ final Map<String, ({String body, List<String> styles})> _preparedBodyMemo =
         if (css.trim().isNotEmpty && !styles.contains(css)) styles.add(css);
         return '';
       });
-  final StringBuffer body = StringBuffer();
-  int last = 0;
-  for (final Match m in _cardScriptBlock.allMatches(html)) {
-    body
-      ..write(strip(html.substring(last, m.start)))
-      ..write(m.group(0));
-    last = m.end;
-  }
-  body.write(strip(html.substring(last)));
   final ({String body, List<String> styles}) out = (
-    body: body.toString(),
+    body: srsMapOutsideScripts(html, strip),
     styles: List<String>.unmodifiable(styles),
   );
   _extractMemo[html] = out;
