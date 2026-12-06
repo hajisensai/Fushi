@@ -1,10 +1,9 @@
 // 反馈样本文件附件（槽位 f0..f2，拍板台 PLFh2VXDcN / ZbLcRNOvKU）：扩展名白名单 + 魔数、
 // 原文件名清洗、流式写大附件池、开发者只能作附件下载（文本类可纯文本查看）、反馈人取不回、到期清理。
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { call, makeEnv, nextIp, registerUser } from './harness.js';
 import { FEEDBACK_LIMITS, purgeFeedbackVideos } from '../src/feedback.js';
-import { FILE_EXTENSIONS, FILE_NAME_MAX, fileDisposition, headMatches, parseFileName } from '../src/feedback_files.js';
+import { FILE_NAME_MAX, fileDisposition, headMatches, parseFileName } from '../src/feedback_files.js';
 
 const NOW = Date.UTC(2026, 10, 16, 12);
 const DAY = 24 * 3600 * 1000;
@@ -155,31 +154,11 @@ describe('样本文件上传', () => {
     expect((await putFile(env, g, MD, { ip, now: NOW + DAY })).status).toBe(201);
   });
 
-  it('上限与客户端常量同值；扩展名白名单与客户端同一份', () => {
+  it('上限取值（与客户端同值由 contract/feedback_wire.js 保证，见 wire_contract.test.js）', () => {
     expect(FEEDBACK_LIMITS.fileMaxBytes).toBe(100 * 1000 * 1000);
     expect(FEEDBACK_LIMITS.files).toBe(3);
     expect(FEEDBACK_LIMITS.fileBytesPerIpDay).toBe(100 * 1024 * 1024);
     expect(FEEDBACK_LIMITS.videoBytesPerIpDay).toBe(200 * 1024 * 1024);
-    const dart = readFileSync(new URL('../../../packages/fushi_engine/lib/feedback/feedback_models.dart', import.meta.url), 'utf8');
-    expect(dart).toMatch(/static const int fileMaxBytes = 100 \* 1000 \* 1000;/);
-    expect(dart).toMatch(/static const int files = 3;/);
-    // 撰写页按它提醒「样本文件合计超过今天额度」，必须与服务端同值。
-    expect(dart).toMatch(/static const int fileBytesPerDay = 100 \* 1024 \* 1024;/);
-    const m = /static const Set<String> fileExtensions = <String>\{([^}]*)\};/.exec(dart);
-    expect(m).not.toBeNull();
-    // 字幕部分在客户端是展开有声书字幕格式真相源（...kAudiobookSubtitleExtensions），
-    // 这里同样展开后再比对；除了这一处展开，白名单里不许出现别的非字面量项。
-    const subtitleDart = readFileSync(new URL('../../../packages/fushi_engine/lib/media/audiobook/audiobook_subtitle_formats.dart', import.meta.url), 'utf8');
-    const sm = /const Set<String> kAudiobookSubtitleExtensions = <String>\{([^}]*)\};/.exec(subtitleDart);
-    expect(sm).not.toBeNull();
-    const subtitleExts = [...sm[1].matchAll(/'([a-z0-9]+)'/g)].map((x) => x[1]);
-    expect(subtitleExts.length).toBeGreaterThan(0);
-    const body = m[1].replace(/\/\/[^\n]*/g, '');
-    const spreads = [...body.matchAll(/\.\.\.\s*([A-Za-z_]\w*)/g)].map((x) => x[1]);
-    expect(spreads).toEqual(['kAudiobookSubtitleExtensions']);
-    const clientExts = [...[...body.matchAll(/'([a-z0-9]+)'/g)].map((x) => x[1]), ...subtitleExts].sort();
-    expect(new Set(clientExts).size).toBe(clientExts.length);
-    expect(clientExts).toEqual(Object.keys(FILE_EXTENSIONS).sort());
   });
 });
 

@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:integration_test/integration_test.dart';
@@ -143,15 +142,15 @@ void main() {
       try {
         // 本测试会触发生产 pruneOrphans，故仅允许干净的模拟器音频库配置。
         expect(
-          appModel.localAudioDbs,
+          appModel.localAudioManager.entries,
           isEmpty,
           reason: 'Use an isolated emulator with no user local audio databases',
         );
         final File source = File(path.join(fixture.path, 'copied.db'));
         final String copyTerm = 'cachecopy$suffix';
         _writeAudioDb(source, copyTerm, wav);
-        final LocalAudioDbEntry imported = await appModel
-            .importLocalAudioDbFile(
+        final LocalAudioDbEntry imported = await appModel.localAudioManager
+            .importFile(
               source.path,
               displayName: 'cache-copy-itest-$suffix',
               reference: false,

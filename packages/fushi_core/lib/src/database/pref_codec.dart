@@ -25,10 +25,10 @@ const Object _kNotTagged = _NotTagged();
 /// the four-character string "null" in the UI.
 ///
 /// List support is limited to `List<String>`: [decode] always rebuilds list
-/// prefs as `List<String>`. Storing a `List<int>`/`List<double>` and reading
-/// it back with a matching default is NOT supported and will throw on the
-/// cast. No typed-list pref exists in the codebase; do not add generic
-/// `List<T>` support unless a concrete need appears.
+/// prefs as `List<String>`. A stored list whose elements are not all strings
+/// reads back as the default (typed reads never fail on the stored shape). No
+/// typed-list pref exists in the codebase; do not add generic `List<T>`
+/// support unless a concrete need appears.
 class PrefCodec {
   PrefCodec._();
 
@@ -53,11 +53,45 @@ class PrefCodec {
       return defaultValue;
     }
     if (parsed is T) return parsed;
-    if (T == double && parsed is int) return parsed.toDouble() as T;
-    if (defaultValue is List && parsed is List) {
-      return List<String>.from(parsed) as T;
+    final Object? widened = _widen(parsed, defaultValue);
+    return widened is T ? widened : defaultValue;
+  }
+
+  /// 解码层给出的值 [value]（[decodeUntyped] / 偏好仓库的原始读）按 [T] 收：是 [T] 就给它，
+  /// 存的是整数、要的是 `double` 时转换，存的是字符串列表、要的是 `List<String>` 时重建；别的
+  /// 形状（存值的类型与读法不符：键改过类型、外部导入的设置）给 [defaultValue]。与 [decode]
+  /// 同一契约：类型化读永远不因存值的形状失败。
+  static T typed<T extends Object>(Object? value, T defaultValue) {
+    if (value is T) return value;
+    final Object? widened = _widen(value, defaultValue);
+    return widened is T ? widened : defaultValue;
+  }
+
+  /// [typed] 的可空版：显式存的 `null`（`z:` 标签）读成 null；形状不符给 [defaultValue]
+  /// （没给 = null）。
+  static T? typedOrNull<T extends Object>(Object? value, {T? defaultValue}) {
+    if (value == null) return null;
+    if (value is T) return value;
+    final Object? widened = _widen(value, defaultValue);
+    return widened is T ? widened : defaultValue;
+  }
+
+  /// 存值与读法之间允许的两种放宽：整数读成 `double`，JSON 列表读成 `List<String>`（元素都是
+  /// 字符串时）。不放宽 = null。
+  static Object? _widen(Object? value, Object? defaultValue) {
+    if (value is int && defaultValue is double) return value.toDouble();
+    if (value is List && defaultValue is List) return _strings(value);
+    return null;
+  }
+
+  /// [value] 的元素全是字符串时给 `List<String>`，否则 null。
+  static List<String>? _strings(List<Object?> value) {
+    final List<String> out = <String>[];
+    for (final Object? e in value) {
+      if (e is! String) return null;
+      out.add(e);
     }
-    return defaultValue;
+    return out;
   }
 
   static dynamic decodeUntyped(String raw) {
@@ -87,7 +121,7 @@ class PrefCodec {
       case 'j':
         try {
           return jsonDecode(payload);
-        } catch (_) {
+        } on FormatException {
           return null;
         }
       default:
@@ -96,19 +130,25 @@ class PrefCodec {
   }
 
   static T _heuristic<T>(String raw, T defaultValue) {
-    if (defaultValue is int) return (int.tryParse(raw) ?? defaultValue) as T;
-    if (defaultValue is double) {
-      return (double.tryParse(raw) ?? defaultValue) as T;
+    final Object? parsed = switch (defaultValue) {
+      int() => int.tryParse(raw),
+      double() => double.tryParse(raw),
+      bool() => raw == 'true',
+      List() => _legacyList(raw),
+      _ => raw,
+    };
+    return parsed is T ? parsed : defaultValue;
+  }
+
+  /// 无标签旧值里的 JSON 字符串列表；不是合法 JSON、或元素不全是字符串 = null。
+  static List<String>? _legacyList(String raw) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return null;
     }
-    if (defaultValue is bool) return (raw == 'true') as T;
-    if (defaultValue is List) {
-      try {
-        return List<String>.from(jsonDecode(raw) as List) as T;
-      } catch (_) {
-        return defaultValue;
-      }
-    }
-    return raw as T;
+    return decoded is List ? _strings(decoded) : null;
   }
 
   static dynamic _heuristicUntyped(String raw) {

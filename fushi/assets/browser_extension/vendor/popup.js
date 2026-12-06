@@ -869,11 +869,10 @@ function miningDictionaryFor(idx) {
     const entry = window.lookupEntries?.[idx];
     const glossaries = entry && Array.isArray(entry.glossaries) ? entry.glossaries : null;
     if (!glossaries) return '';
-    const hidden = window.hiddenDictionaryNames || [];
     for (const span of lastSelectionSpans) {
         if (span.entry !== idx) continue;
         const dictName = glossaries[span.gloss]?.dictionary;
-        if (typeof dictName === 'string' && dictName && !hidden.includes(dictName)) {
+        if (typeof dictName === 'string' && dictName) {
             return dictName;
         }
     }
@@ -2228,15 +2227,9 @@ function constructSingleGlossaryHtml(entryIndex) {
         currentGlossary = '';
     };
     
-    // TODO-865 / BUG-419 sibling: hidden term dictionaries stay registered in the
-    // FFI engine (see AppModel.bucketDictPaths — filtering happens at render time),
-    // so entry.glossaries still carries their definitions. The mining payload path
-    // (constructSingleGlossaryHtml / constructGlossaryHtml) must drop them too, the
-    // same way createGlossarySectionWrapper does for the lookup popup, so a disabled
-    // dictionary's glossary never ends up in an Anki card field.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 词典可见性不在这里过滤：window.lookupEntries 进 JS 之前，宿主已经按当前词典
+    // 选择把关掉的词典摘掉了（Dart 侧唯一的执行点），这里拿到的就是该显示 / 该制卡的。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
         const dictChanged = lastDict !== dictName;
@@ -2303,9 +2296,7 @@ function constructGlossaryHtml(entryIndex) {
     let lastDict = '';
     let prevTags = null;
     
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
 
@@ -2593,11 +2584,9 @@ async function probeExportImageSizes(entryIndex) {
     if (!entry || typeof Image !== 'function') {
         return sizes;
     }
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const seen = new Set();
     const probes = [];
     entry.glossaries.forEach(g => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         let content = g.content;
         if (typeof content === 'string') {
             try {
@@ -5836,21 +5825,13 @@ function isRedirectGlossary(glossary) {
 }
 
 function createGlossarySectionWrapper(entry) {
-    // TODO-804: a term dictionary disabled in 词典管理 (its show/hide switch off)
-    // is added to hiddenDictionaryNames by the host. Since BUG-3454 hidden
-    // dictionaries are no longer loaded into the native engine at all
-    // (AppModel.bucketDictPaths); this filter stays as a second line of defence
-    // for the window between a toggle and the scheduled engine reload. Drop them
-    // here, the single grouping point shared by every term-glossary render path,
-    // so a disabled dictionary's definitions never surface in the lookup popup.
-    // Mirrors how collapsedDictionaryNames is consumed in createGlossarySection.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 关掉的词典（词典管理里的显示开关）不会出现在 entry.glossaries 里：宿主在把
+    // 词条交给 JS 之前就按当前词典选择过滤了，这里不再有第二层过滤。
     const grouped = {};
     // glossaryIndex 是**原始** entry.glossaries 下标，不是分组后的序号：它是屏幕 DOM 与
     // 制卡导出树之间唯一的共享坐标（选中高亮靠它对齐，见 collectGlossarySelectionSpans）。
-    // 分组、隐藏词典过滤、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
+    // 分组、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
         grouped[g.dictionary].push({
@@ -6536,7 +6517,6 @@ const FAVORITE_GLOSSARY_MAX_CHARS = 2000;
 function favoriteGlossaryText(entryIndex) {
     const entry = window.lookupEntries?.[entryIndex];
     if (!entry || !Array.isArray(entry.glossaries)) return '';
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const sections = [];
     let lastDict = null;
     let current = [];
@@ -6547,7 +6527,6 @@ function favoriteGlossaryText(entryIndex) {
         current = [];
     };
     for (const g of entry.glossaries) {
-        if (hiddenDictionaryNames.includes(g.dictionary)) continue;
         if (isRedirectGlossary(g)) continue;
         if (g.dictionary !== lastDict) {
             flush();
@@ -7677,15 +7656,14 @@ window.fushiPopupEntryDomIndexFor = function(expression, reading, matched) {
 // 流程自己做（它还要配句子音频 / 视频片段）。
 //
 // 选词条（下标是 lookupEntries 下标，与 buildMinePayload 的 entryIndex 同一套）：
-//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一本未隐藏词典
-//   给了释义」的词条——被隐藏词典过滤空了的词条弹窗里根本不渲染，拿它制卡是一张空卡。
+//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一条释义」
+//   的词条——没有释义的词条弹窗里根本不渲染，拿它制卡是一张空卡。
 // 没有任何词条时回 null（Dart 据此把这一条记为「词典里没有这个词」）。
 window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     const entries = window.lookupEntries;
     if (!Array.isArray(entries) || entries.length === 0) return null;
-    const hidden = window.hiddenDictionaryNames || [];
     const hasVisibleGlossary = (entry) => Array.isArray(entry && entry.glossaries)
-        && entry.glossaries.some(g => !hidden.includes(g.dictionary));
+        && entry.glossaries.length > 0;
     const wantExpression = String(expression || '');
     const wantReading = String(reading || '');
     const tiers = [
@@ -10650,9 +10628,7 @@ window.updatePopupIncremental = function() {
                 body.querySelectorAll(':scope > .glossary-group > [data-dictionary]').forEach(
                     node => existingDicts.add(node.getAttribute('data-dictionary')));
                 const grouped = {};
-                const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
                 entry.glossaries.forEach(g => {
-                    if (hiddenDictionaryNames.includes(g.dictionary)) return;
                     if (isRedirectGlossary(g)) return;
                     if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
                     grouped[g.dictionary].push({

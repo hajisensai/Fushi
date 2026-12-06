@@ -9,20 +9,22 @@
 ## 入口与启动
 
 - 库入口：`lib/fushi_core.dart`
-- 数据库在 `lib/src/database/database.dart` 中通过 `FushiDatabase(dbDirectory)` 构造，内部使用 `NativeDatabase.createInBackground()` 在后台线程打开 `fushi.db`。
+- 数据库在 `lib/src/database/database.dart` 中通过 `FushiDatabase(dbDirectory)` 构造。开库是**后台 isolate 里的单次打开**（`_openFushiDatabase`，F8）：头部校验、侧车恢复阶梯、PRAGMA、版本门槛与失败分类在同一个 isolate 里一次做完，开好的连接原地交给那里的 drift 服务端；调用方 isolate 上没有同步 sqlite 调用，失败在 open future 上以类型化异常回来。不要再引入第二条开库生命周期（`createInBackground` 再开一次、调用方 isolate 上探测），守卫 `fushi/test/database/db_open_recovery_guard_test.dart`。
+- 索引一律以 `@TableIndex` 声明在表类上（新装由 `createAll` 建全，迁移台阶调 `_createDeclaredIndexes`），不再手写 `CREATE INDEX` 清单。每次开库 `beforeOpen` 跑 `_reconcileSchemaShape`，按生成的 schema 补缺表 / 缺列 / 缺或走样的索引并记日志。守卫 `test/schema_upgrade_equivalence_test.dart`：v75 真实库（`test/fixtures/fushi_db_v75_schema.sql`）按生产路径升到当前版本后与新装库逐项等价、对账零补，且 `drift_schemas/drift_schema_v<当前版本>.json` 与生成 schema 同形——升 schema 后在本目录跑 `dart run drift_dev schema dump lib/src/database/database.dart drift_schemas/drift_schema_v<N>.json` 追加快照。
 - PRAGMA 配置：`journal_mode=WAL`，`foreign_keys=ON`。
 
 ## 对外接口
 
 - `FushiDatabase` -- 全部数据访问层，提供 media items / anki mappings / search history / audiobooks / audio cues / srt books / reader positions / bookmarks / reading statistics / preferences / dictionary metadata / epub books / book tags / profiles 等完整 CRUD API。
 - `PrefCodec` -- 偏好值的 `encode<T>` / `decode<T>` 泛型编解码。
+- `PrefKey<T>` / `PrefKeyFamily<T>` / `PrefKeyRegistry`（`lib/src/prefs/pref_key.dart`，架构重构 F1）-- 偏好键登记表的类型：键名 + 类型与编解码 + 默认值 + 正交策略（`PrefPolicy`：随 Profile、可同步、备份归属、设备本地、凭据、安装级）+ 类别（设置 / 状态）+ 动态键族；`lookup(String)` 反查、`policyOf(String)` 按「更严」合并命中的登记并叠加凭据形状兜底。app 的登记表在 `fushi/lib/src/prefs/fushi_pref_registry.dart`。
 - `FushiTextSelection` -- 跨模块共享的文本选区数据模型。
 
 ## 关键依赖与配置
 
 - `drift: ">=2.33.0 <2.34.0"` + `sqlite3` -- ORM 与 SQLite 绑定。**本包零 Flutter**（pubspec 不声明 `sdk: flutter`，包测试用 `package:test`）；SQLite 原生库由 `sqlite3` 3.x 的 build hook 作为 native asset 提供：app 随 `flutter build` 打包，服务端走 `dart build cli`；不要加 `sqlite3_flutter_libs`（只配 2.x，会多塞一份 SQLite）。
 - `path: ^1.8.2` -- 路径处理。
-- 代码生成：`drift_dev: ^2.23.0` + `build_runner`，生成 `database.g.dart`。
+- 代码生成：`drift_dev`（精确钉版，全仓只在本包声明，须与上面的 drift 系列成对，BUG-5615）+ `build_runner`，在本目录直接 `dart run build_runner build --delete-conflicting-outputs` 生成 `database.g.dart`（约 3～5 分钟），不需要隔离副本；升 drift 时同步改 drift_dev 钉版与守卫 `fushi/test/build/drift_codegen_pin_guard_test.dart` 的登记表。
 
 ## 数据模型
 

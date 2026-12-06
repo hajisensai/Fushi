@@ -19,8 +19,10 @@ class ComicAdRules {
 
   /// 原生库内置的默认规则（最后 10 张、前 3 张永不判、彩色占比 0.12、长边缩到 900）。
   factory ComicAdRules.defaults({FushiWebCoreLibrary? library}) {
-    final FwcComicAdRules r = (library ?? FushiWebCoreLibrary.instance).bindings
-        .fwc_comic_ad_default_rules();
+    final FwcComicAdRules r = (library ?? FushiWebCoreLibrary.instance)
+        .bindings
+        .fwc_comic_ad_default_rules
+        .fn();
     return ComicAdRules(
       tailWindow: r.tailWindow,
       protectedLeadingPages: r.protectedLeadingPages,
@@ -85,7 +87,7 @@ class ComicAdDetector {
     final ffi.Pointer<FwcComicAdRules> r = calloc<FwcComicAdRules>();
     try {
       rules._writeTo(r);
-      final int start = _library.bindings.fwc_comic_ad_candidate_start(
+      final int start = _library.bindings.fwc_comic_ad_candidate_start.fn(
         pageCount,
         r,
       );
@@ -128,7 +130,7 @@ class ComicAdDetector {
         final FushiWebCoreLibrary lib = FushiWebCoreLibrary.load(
           libraryPath: path,
         );
-        return lib.bindings.fwc_comic_ad_detect_batch(
+        return lib.bindings.fwc_comic_ad_detect_batch.fn(
           ffi.Pointer<FwcComicAdRules>.fromAddress(rAddr),
           ffi.Pointer<ffi.Pointer<ffi.Uint8>>.fromAddress(pAddr),
           ffi.Pointer<ffi.Size>.fromAddress(lAddr),

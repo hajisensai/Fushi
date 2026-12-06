@@ -295,14 +295,27 @@ struct StorageOp {
 // 卡住，限速还随 fastResume 落盘）。set_max_uploads 的 0/-1 都是「不限」。
 //
 // 正确的位置是 payload 本身：piece 只会作为对 request 的应答发出，所以
-// 截停期间吞掉对端的 request（含 allowed-fast），控制消息一概不动。附带
-// 两件不让截停「看着像在传」的事：
-// - 截停生效那一刻 choke 已 unchoke 的对端（choke 会顺带 reject 已排队的
-//   请求），并把该种子的 unchoke 名额压到 1，免得 choker 把一堆全局上传
-//   槽位浪费在只会被吞请求的连接上；
+// 截停期间不应答对端的 request（含 allowed-fast），控制消息一概不动。
+//
+// 「不应答」必须是协议意义上的**拒绝**，不能是静默吞掉：被吞的请求在对端
+// 仍算在途，对端要等 libtorrent 的 request_timeout（默认 60 s）才放弃重发，
+// 解除截停后下载照样卡一分钟（本地对端 / 截停前就连上的对端必现：截停期间
+// libtorrent 会照常 unchoke 它们，请求一来就被吞）。所以截停期间：
+// - 连接一律保持 choke（截停生效那一刻 choke；之后被 unchoke 的连接在它
+//   第一次要块时落回 choke）——
+//   choke 本身就是协议里的「别再要了」：不支持 fast 扩展的对端收到 choke
+//   即丢弃全部在途请求，支持的对端由 libtorrent 对已排队请求逐个 reject；
+//   并把该种子的 unchoke 名额压到 1，免得 choker 把全局上传槽位浪费在只会
+//   被拒的连接上；
+// - choke 之后仍到来的请求（allowed-fast，或对端没及时看到 choke）由本插件
+//   回 BEP 6 reject_request（libtorrent 自己在 choke 状态下会照常供
+//   allowed-fast 的块，不能交还给它）。对端收到 reject 会把块退回 picker，
+//   被 choke 时还会把该片移出 allowed-fast 集，不会来回打转；
 // - 解除那一刻把仍被 choke 着、但对端早已表态 interested 的连接补一次
 //   unchoke 机会 —— 尤其是本地对端（ignore_unchoke_slots，choker 不管它们，
 //   只在收到 interested 时 unchoke 一次），不补就永远卡在 choked。
+// 截停生效时已排在 libtorrent 发送队列里的 allowed-fast 请求仍会被应答
+// （peer_connection_handle 不暴露撤回已排队请求的口子），最多几个块。
 // 状态只在 libtorrent 网络线程读（peer_plugin 回调），由 FFI 线程写；单个
 // atomic<bool> 足矣。
 struct UploadGate {
@@ -319,27 +332,67 @@ class UploadGatePeerPlugin final : public lt::peer_plugin {
 
   lt::string_view type() const override { return "fushi_upload_gate"; }
 
-  bool on_request(const lt::peer_request&) override {
-    // true = 已处理，libtorrent 不再排这个请求 → 不发 piece。
-    return gate_->blocked.load();
+  // 握手保留位第 7 字节的 0x04 = 对端支持 fast 扩展（BEP 6），只有这样的
+  // 对端认 reject_request（libtorrent 自己的判据同此，见 bt_peer_connection）。
+  bool on_handshake(lt::span<char const> reserved_bits) override {
+    supports_fast_ = reserved_bits.size() >= 8 && (reserved_bits[7] & 0x04) != 0;
+    return true;
   }
 
+  bool on_request(const lt::peer_request& r) override {
+    if (!gate_->blocked.load()) return false;
+    // 截停中：先把连接落到 choke（已 choke 时是 no-op），再明确拒绝这一条。
+    // true = 已处理，libtorrent 不再排这个请求 → 不发 piece。
+    keep_choked();
+    if (supports_fast_) send_reject(r);
+    return true;
+  }
+
+  // 边沿触发：截停 / 解除各落实一次，其余时间不碰 choke 状态（每秒强行
+  // choke 会与 choker 拉锯：choke 非本地对端会触发 choker 重算、再 unchoke
+  // 一个）。截停期间被 choker / 本地对端规则 unchoke 的连接，由 on_request
+  // 在它第一次要块时落回 choke。
   void tick() override {
     const bool blocked = gate_->blocked.load();
     if (blocked == applied_) return;
     applied_ = blocked;
     if (pc_.is_disconnecting() || pc_.is_connecting()) return;
     if (blocked) {
-      pc_.choke_this_peer();  // 已 choke 时是 no-op
+      keep_choked();
     } else if (pc_.is_choked() && pc_.is_peer_interested()) {
       pc_.maybe_unchoke_this_peer();
     }
   }
 
  private:
+  void keep_choked() {
+    if (pc_.is_disconnecting() || pc_.is_connecting() || pc_.in_handshake()) {
+      return;
+    }
+    if (!pc_.is_choked()) pc_.choke_this_peer();
+  }
+
+  // BEP 6 reject_request：<len=13><id=16><index><begin><length>，整数大端。
+  // 与 libtorrent 自己的 write_reject_request 走同一条 send_buffer（加密层在
+  // 它之后），字节完全一致。
+  void send_reject(const lt::peer_request& r) {
+    char msg[17] = {0, 0, 0, 13, 16};
+    const auto put32 = [&msg](int at, std::uint32_t v) {
+      msg[at] = char((v >> 24) & 0xff);
+      msg[at + 1] = char((v >> 16) & 0xff);
+      msg[at + 2] = char((v >> 8) & 0xff);
+      msg[at + 3] = char(v & 0xff);
+    };
+    put32(5, std::uint32_t(static_cast<int>(r.piece)));
+    put32(9, std::uint32_t(r.start));
+    put32(13, std::uint32_t(r.length));
+    pc_.send_buffer(msg, int(sizeof(msg)));
+  }
+
   lt::peer_connection_handle pc_;
   std::shared_ptr<UploadGate> gate_;
   bool applied_;  // 本连接已落实的截停状态（边沿触发，免得与 choker 拉锯）
+  bool supports_fast_ = false;
 };
 
 // torrent_handle → 闸 的登记表。登记与注销都是 O(log N)：种子销毁时由它的
@@ -496,6 +549,15 @@ struct ht_session_ctx {
   // 逐条赋值会让后到的空实例（如 Teredo IPv6）把 IPv4 的节点数盖成 0。
   int dht_nodes = -1;
 
+  // BUG-5628：listen_succeeded_alert / listen_failed_alert 收割的监听端点，
+  // (地址文本, socket_type) → 端口。TCP 与 UDP（uTP + DHT 共用）不一定同
+  // 端口：BUG-2023 的 listen-bind 回退补丁在 UDP bind 被拒（Windows UDP
+  // 保留段）时只把 UDP 挪到别的端口、TCP 留原端口。session::listen_port()
+  // 只给 TCP 口，要拿 UDP 口只能从这里查（ht_session_status 的 udp_port）。
+  // 条目只在 listen_failed_alert 时删；ht_apply_session_settings 改
+  // listen_interfaces 时整表清空（关旧 socket 不发 alert）。
+  std::map<std::pair<std::string, int>, int> listen_ports;
+
   // 最近一次 session_stats_alert 的累计收发字节（-1 = 尚未采样过）与采样
   // 时刻；相邻两次采样差分出会话级速率（含协议开销，正是「session 级」
   // 想要的口径）。
@@ -599,6 +661,16 @@ void drain_alerts(ht_session_ctx* ctx) {
   std::vector<lt::alert*> alerts;
   ctx->ses.pop_alerts(&alerts);
   for (const lt::alert* a : alerts) {
+    // BUG-5628：记下每个监听端点的实际端口（TCP / uTP 分开）。
+    if (const auto* ls = lt::alert_cast<lt::listen_succeeded_alert>(a)) {
+      ctx->listen_ports[{ls->address.to_string(), int(ls->socket_type)}] =
+          ls->port;
+      continue;
+    }
+    if (const auto* lf = lt::alert_cast<lt::listen_failed_alert>(a)) {
+      ctx->listen_ports.erase({lf->address.to_string(), int(lf->socket_type)});
+      continue;
+    }
     if (const auto* pf = lt::alert_cast<lt::piece_finished_alert>(a)) {
       if (pf->handle.is_valid()) {
         // 队列满了先丢最旧的，保证「没有消费者」时占用有上限。
@@ -992,11 +1064,22 @@ HT_EXPORT int ht_apply_session_settings(
     int active_downloads, int active_seeds, int max_upload_slots) {
   if (session == nullptr) return 0;
   try {
+    ht_session_ctx* const ctx = as_ctx(session);
     lt::settings_pack sp;
     if (listen_port > 0) {
       const std::string port = std::to_string(listen_port);
-      sp.set_str(lt::settings_pack::listen_interfaces,
-                 "0.0.0.0:" + port + ",[::]:" + port);
+      const std::string listen = "0.0.0.0:" + port + ",[::]:" + port;
+      // BUG-5628：换监听端点时 libtorrent 直接关旧 socket，不发
+      // listen_failed_alert，listen_ports 里的旧端点会一直留着。值真变了才
+      // 清（没变 libtorrent 不重开 socket、不会再发 listen_succeeded_alert）；
+      // 清之前先收割一次，免得队列里旧端点的 succeeded alert 在清空后才
+      // 被收割、把旧条目写回来。
+      if (ctx->ses.get_settings().get_str(
+              lt::settings_pack::listen_interfaces) != listen) {
+        drain_alerts(ctx);
+        ctx->listen_ports.clear();
+      }
+      sp.set_str(lt::settings_pack::listen_interfaces, listen);
     }
     sp.set_bool(lt::settings_pack::enable_dht, enable_dht != 0);
     sp.set_bool(lt::settings_pack::enable_lsd, enable_lsd != 0);
@@ -1278,7 +1361,16 @@ HT_EXPORT int ht_connect_peer(void* session, const char* info_hash,
     lt::error_code ec;
     const auto addr = lt::make_address(ip, ec);
     if (ec) return 0;
-    h.connect_peer(lt::tcp::endpoint(addr, std::uint16_t(port)));
+    // BUG-5628：只给 pex_encryption，**不带 pex_utp**。libtorrent 的默认
+    // flags 含 pex_utp，而 update_peer 每次见到 pex_utp 都把该 peer 的
+    // supports_utp 重新置 true —— 这会抵消 connect_failed 里「uTP 连不上
+    // 就退回 TCP」的回退。[port] 是对方的 TCP 监听口；对方 UDP 被挪到别的
+    // 端口时（BUG-2023 回退补丁），调用方每次重复 connect_peer 都把它拉回
+    // 去拨一个不存在的 uTP 端点，超时后进 60 s 起步的重连退避，元数据 /
+    // 下载就卡死。不带 pex_utp 时新 peer 仍默认先试 uTP，但失败后会正常
+    // 落回 TCP，且重复调用不再撤销这次回退。
+    h.connect_peer(lt::tcp::endpoint(addr, std::uint16_t(port)),
+                   lt::peer_source_flags_t{}, lt::pex_encryption);
     return 1;
   } catch (...) {
     return 0;
@@ -2289,7 +2381,23 @@ HT_EXPORT char* ht_session_status(void* session) {
     const lt::settings_pack sp = ctx->ses.get_settings();
     const bool dht_running = ctx->ses.is_dht_running();
     std::string out = "{\"ok\":true";
-    out += ",\"listen_port\":" + std::to_string(int(ctx->ses.listen_port()));
+    const int tcp_port = int(ctx->ses.listen_port());
+    out += ",\"listen_port\":" + std::to_string(tcp_port);
+    // BUG-5628：与 listen_port 同一监听地址上的 UDP（uTP / DHT）端口；
+    // 尚未收到 listen alert 或该地址没有 UDP 监听时为 0。
+    int udp_port = 0;
+    for (const auto& [key, port] : ctx->listen_ports) {
+      if (key.second != int(lt::socket_type_t::tcp) || port != tcp_port) {
+        continue;
+      }
+      const auto it = ctx->listen_ports.find(
+          {key.first, int(lt::socket_type_t::utp)});
+      if (it != ctx->listen_ports.end()) {
+        udp_port = it->second;
+        break;
+      }
+    }
+    out += ",\"udp_port\":" + std::to_string(udp_port);
     out += std::string(",\"dht_running\":") +
            (dht_running ? "true" : "false");
     // DHT 关着时指标不再更新，报 0 而不是残留的旧节点数（-1 仍表示未采样）。

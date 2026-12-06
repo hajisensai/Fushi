@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show DanmakuNative, DanmakuParseOutcome, DanmakuParseResult;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 const List<String> _danmakuSidecarSuffixes = <String>[
   '.danmaku.xml',
@@ -77,12 +78,12 @@ Future<VideoDanmakuLoadResult> loadDanmakuSidecarFile(
     // 均可跨 isolate 传输，`_parseDanmakuContent` 是无闭包捕获的顶层纯函数。
     final String content = await readTextWithEncoding(file);
     final String ext = p.extension(file.path).toLowerCase();
-    final List<VideoDanmakuItem> items = await compute(_parseDanmakuContent, (
-      content,
-      ext == '.json',
-    ));
+    final List<VideoDanmakuItem> items = await computeWithRoots(
+      _parseDanmakuContent,
+      (content, ext == '.json'),
+    );
     return VideoDanmakuLoadResult(items: items, sourcePath: file.path);
-  } catch (e) {
+  } on Exception catch (e) {
     return VideoDanmakuLoadResult(
       items: const <VideoDanmakuItem>[],
       sourcePath: file.path,
@@ -104,7 +105,7 @@ List<VideoDanmakuItem> _parseDanmakuContent((String, bool) request) {
 /// native/fushi_compute/src/parse/danmaku.rs）：它逐位复刻了旧 Dart 实现
 /// （`package:xml` / `jsonDecode` + 逐条转换 + `List.sort`）的结果，冻结向量见
 /// packages/fushi_compute/test/danmaku_parity_test.dart。原生库是硬依赖，缺失时抛
-/// `FushiComputeUnavailableError`（不是解析失败，不吞成空表）。
+/// `NativeLibraryUnavailableError`（不是解析失败，不吞成空表）。
 VideoDanmakuItem _danmakuItem(
   int startMs,
   String text,

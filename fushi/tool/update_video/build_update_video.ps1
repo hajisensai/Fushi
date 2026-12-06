@@ -1,4 +1,4 @@
-# 一键出一期版本更新视频（B 站横屏 1920×1080）。在 fushi/ 下：
+﻿# 一键出一期版本更新视频（B 站横屏 1920×1080）。在 fushi/ 下：
 #   pwsh -File tool/update_video/build_update_video.ps1 -Spec tool/update_video/3.4.0.json `
 #        -Uv D:\path\to\uvfix -Bgm D:\path\to\bgm.m4a -Out D:\path\to\Fushi-3.4.0.mp4
 #
@@ -38,7 +38,7 @@ if (-not $raw) { throw "没找到本次录制的原始产物目录" }
 
 $stage = Join-Path $AppRoot "build\update_video\$($raw.Name)"
 New-Item -ItemType Directory -Force (Join-Path $stage "public\preview"), (Join-Path $stage "public\overview") | Out-Null
-& $dart run tool/site_previews/postprocess.dart --raw $raw.FullName --site $stage
+& $dart tool/site_previews/postprocess.dart --raw $raw.FullName --site $stage
 if ($LASTEXITCODE -ne 0) { throw "后期失败（exit $LASTEXITCODE）" }
 
 $composeArgs = @("tool/update_video/compose.py", "--spec", $Spec, "--clips", (Join-Path $stage "public\preview"), "--out", $Out)

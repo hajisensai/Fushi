@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -47,7 +48,7 @@ Future<DatabaseCheckReport> runAppDatabaseCheck(
   final String dir = appModel.databaseDirectory.path;
   final Future<DatabaseCheckReport> run = runDatabaseCheck(
     appModel.database,
-    dbPath: p.join(dir, fushiDatabaseFileName),
+    dbPath: AppStorageArea.mainDatabase.pathUnder(dir),
     backupPath: p.join(
       dir,
       databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch),

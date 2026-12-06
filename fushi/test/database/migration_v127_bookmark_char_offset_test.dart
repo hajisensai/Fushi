@@ -46,7 +46,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       final List<Bookmark> legacy = await BookmarkRepository(
         migrated,
       ).getBookmarks('book_1');

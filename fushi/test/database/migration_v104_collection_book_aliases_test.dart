@@ -24,7 +24,7 @@ void main() {
           uid: const Value<String>('book-uid'),
           title: 'Title',
           epubPath: '/book.epub',
-          extractDir: '/book',
+          extractDir: rootRegistry.toStored('/book'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 10,

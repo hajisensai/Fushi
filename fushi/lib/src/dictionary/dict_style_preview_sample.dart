@@ -1,9 +1,8 @@
 /// 词典样式预览用的样例词条。
 ///
 /// 形状必须与生产契约逐字段一致——预览跑的是真 `popup.js`，字段名错一个就是
-/// 那一段静默不渲染，而用户会以为是自己的样式没生效。契约真源：C++
-/// `native/fushidicts/fushidicts_src/popup_json.cpp:67 build_popup_json()`，
-/// Dart 回落 `dictionary_popup_webview.dart:2357 buildLookupEntriesJson()`。
+/// 那一段静默不渲染，而用户会以为是自己的样式没生效。契约真源：
+/// `LookupDocument.toPopupJson()`（`packages/fushi_dictionary/lib/src/lookup/lookup_document.dart`）。
 ///
 /// 这一条刻意把每个可调部位都点亮：振假名、表达标签、去屈折链、两组频率、
 /// 两组音调（数字位 + IPA）、两本词典分组（其一多义项走 ol/li、其一结构化内容）、

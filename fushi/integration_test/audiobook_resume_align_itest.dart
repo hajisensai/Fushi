@@ -4,14 +4,12 @@ import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show ReaderFushiPage, charCountsFromChaptersJson;
+    show ReaderFushiPage;
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart'
     show StatisticsCenterPage;
 import 'package:fushi/src/stats/study_diag_log.dart' show StudyDiagLog;
@@ -19,12 +17,17 @@ import 'package:fushi_audio/fushi_audio.dart'
     show
         AudioCue,
         AudiobookRepository,
+        LocalProgressWrite,
+        ReaderCharAnchor,
         ReaderPosition,
-        ReaderPositionRepository,
+        ReaderProgressStore,
         SubtitleRematchCodec;
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show storedChapterCharCounts;
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedAudiobook;
 import 'helpers/media_fixtures.dart' show buildSampleCues, kFixtureChapterHref;
@@ -88,7 +91,7 @@ Future<void> _closeReader(WidgetTester tester) async {
 Future<ReaderPosition?> _openAndSettle(
   WidgetTester tester,
   String bookKey,
-  ReaderPositionRepository positions,
+  ReaderProgressStore positions,
   String uid,
   bool Function(ReaderPosition pos) accept,
   String label,
@@ -131,7 +134,7 @@ const String _kViewportProbeJs = r'''
   var details = '';
   try { details = window.fushiProgressDetails ? String(window.fushiProgressDetails()) : 'no-fn'; } catch (e) { details = 'err:' + e; }
   var p = -1;
-  try { p = r && r.calculateProgress ? r.calculateProgress() : -1; } catch (e) { p = 'err:' + e; }
+  try { p = r ? r.calculateProgress() : -1; } catch (e) { p = 'err:' + e; }
   return JSON.stringify({
     innerW: window.innerWidth, innerH: window.innerHeight,
     clientW: document.documentElement.clientWidth, clientH: document.documentElement.clientHeight,
@@ -183,7 +186,7 @@ void main() {
           final EpubBookRow? row = await db.getEpubBook(bookKey);
           expect(row, isNotNull);
           final String uid = row!.uid;
-          final List<int>? counts = charCountsFromChaptersJson(
+          final List<int>? counts = storedChapterCharCounts(
             row.chaptersJson,
             row.chapterCount,
           );
@@ -212,17 +215,17 @@ void main() {
           final AudiobookRepository audio = AudiobookRepository(db);
           await audio.saveCues(bookKey: bookKey, cues: cues);
           await audio.updateFollowAudio(bookKey: bookKey, value: true);
-          final ReaderPositionRepository positions = ReaderPositionRepository(
-            db,
-          );
+          final ReaderProgressStore positions = ReaderProgressStore(db);
 
           try {
             // ── A. 正文存档 5%、音频在第 90 句 → 重开书起点在音频处 ────────
-            await positions.save(
-              bookUid: uid,
-              sectionIndex: 0,
-              normCharOffset: 500,
-              charOffset: null,
+            await positions.commit(
+              LocalProgressWrite(
+                bookUid: uid,
+                sectionIndex: 0,
+                normCharOffset: 500,
+                charAnchor: ReaderCharAnchor.unmeasured,
+              ),
             );
             const int audioCue = 90;
             await audio.updatePositionMs(
@@ -246,7 +249,8 @@ void main() {
               reason: 'BUG-3430：开书落在阅读存档（5%），不被音频位置盖掉',
             );
             expect(
-              appModel.audiobookSession.controller?.isPlaying ?? false,
+              appModel.audiobookHost.audiobookSession.controller?.isPlaying ??
+                  false,
               isFalse,
               reason: '起点解析不触发播放',
             );
@@ -264,7 +268,7 @@ void main() {
             );
             // 首次按播放：跟读把正文带到音频那句（≈ 90%），对齐 Hoshi。
             final AudiobookPlayerController playing =
-                appModel.audiobookSession.controller!;
+                appModel.audiobookHost.audiobookSession.controller!;
             await playing.setVolume(0);
             await playing.play();
             ReaderPosition? afterPlay;

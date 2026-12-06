@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 /// BUG-3197：重新导入字幕后有声书的音频进度被重置（阅读页数不受影响）。
 ///
-/// `audiobook_pos_<key>` 存的是全书毫秒，而多文件有声书的「文件时长」是从 cue 推的
+/// `audiobook_progress.position_ms` 存的是全书毫秒，而多文件有声书的「文件时长」是从 cue 推的
 /// （该文件内 cue 的最大 endMs）。换一份字幕 = 换一组文件时长 = 同一个毫秒数指向
 /// 别的文件 / 别的偏移。修法：cue 整组替换的唯一入口（两个 repository 的
 /// `saveCues`）按旧 cue 把全书毫秒拆回（文件下标, 文件内偏移），再按新 cue 重新
@@ -310,7 +310,7 @@ void main() {
       paths: <int, String>{0: '/a/0.new.m4a'},
     );
     expect(await repo.readPositionMs('Vol'), 1500 + 1000 + 400);
-    expect((await repo.findByBookKey('Vol'))!.audioPaths, <String>[
+    expect((await repo.registrationForBook('Vol'))!.audioPaths, <String>[
       '/a/0.new.m4a',
       '/a/1.m4a',
       '/a/2.m4a',

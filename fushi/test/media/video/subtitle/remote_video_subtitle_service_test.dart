@@ -8,6 +8,7 @@ import 'package:fushi/src/media/video/subtitle/remote_video_subtitle_service.dar
 import 'package:fushi/src/sync/interconnect_job_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleStage;
@@ -190,7 +191,7 @@ void main() {
       episodes: <RemoteVideoSubtitleEpisode>[
         RemoteVideoSubtitleEpisode(
           videoId: 'v1',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
           title: 'K-ON 02',
         ),
       ],
@@ -267,8 +268,14 @@ void main() {
       expect(a.path, isNot(b.path), reason: '第 2 集取回的字幕不能覆盖第 1 集的');
       expect(a.existsSync(), isTrue);
       expect(b.existsSync(), isTrue);
-      expect(second.episodes.single.episode.matches('v1', 1), isTrue);
-      expect(second.episodes.single.episode.matches('v1', 0), isFalse);
+      expect(
+        second.episodes.single.episode.matches('v1', HostEpisodeIndex(1)),
+        isTrue,
+      );
+      expect(
+        second.episodes.single.episode.matches('v1', HostEpisodeIndex.single),
+        isFalse,
+      );
     });
   });
 
@@ -549,7 +556,11 @@ void main() {
         isTrue,
       );
       expect(e.matchesDiscTitle('disc-main', null), isFalse);
-      expect(e.matches('disc-main', 0), isFalse, reason: '不能当成锚点那一行');
+      expect(
+        e.matches('disc-main', HostEpisodeIndex.single),
+        isFalse,
+        reason: '不能当成锚点那一行',
+      );
     });
   });
 
@@ -559,7 +570,7 @@ void main() {
       episodes: <RemoteVideoSubtitleEpisode>[
         RemoteVideoSubtitleEpisode(
           videoId: 'v1',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
           title: 'K-ON 02',
           audioTrack: 1,
         ),
@@ -1013,10 +1024,19 @@ void main() {
 
     test('只问放视频的那台 host；老 host 返回空 kinds（区分「不支持」与连不上）', () async {
       final SyncRepository repo = SyncRepository(db);
-      await repo.setFushiClientToken('tok');
+      // 两台不同的 host 各自签发配对凭据（行内凭据）。不带 hostId 的老条目共用同一份
+      // 凭据时，唯一身份口径（HostIdentity.of）把它们认作同一台 host。
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://host-a.invalid:8080', deviceName: 'A'),
-        FushiClientUrl(url: 'http://host-b.invalid:8080', deviceName: 'B'),
+        FushiClientUrl(
+          url: 'http://host-a.invalid:8080',
+          deviceName: 'A',
+          token: 'issued-by-a',
+        ),
+        FushiClientUrl(
+          url: 'http://host-b.invalid:8080',
+          deviceName: 'B',
+          token: 'issued-by-b',
+        ),
       ]);
       final List<String> asked = <String>[];
       final InterconnectJobClient client = InterconnectJobClient(

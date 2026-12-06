@@ -23,7 +23,7 @@ void main() {
       expect(js, contains('e.preventDefault()'));
       expect(js, contains("document.addEventListener('touchstart'"));
       expect(js, contains('setTimeout'));
-      expect(js, contains("callHandler('onImageLongPress'"));
+      expect(js, contains("fushiBridge.emit('onImageLongPress'"));
       expect(js, contains('clearImageLongPressTimer'));
       expect(js, contains('imageLongPressConsumed'));
       expect(js, contains('_fushiBlockImageUrl(e.target'));
@@ -41,9 +41,9 @@ void main() {
     );
     expect(helper, contains('ReaderFushiSource.kHost'));
     expect(helper, contains("uri.path.startsWith('/epub/')"));
-    expect(helper, contains('p.canonicalize(_extractDir!)'));
-    expect(helper, contains('p.isWithin'));
-    expect(helper, contains('File(filePath)'));
+    // 越界判据只在 EpubExtractRoot.resolve 里（见 epub_path_resolution_guard_test）。
+    expect(helper, contains('root.resolve(epubPath)?.file'));
+    expect(helper, isNot(contains('p.isWithin')));
     expect(helper, contains('file.existsSync()'));
 
     final String viewer = _functionSource(
@@ -57,8 +57,8 @@ void main() {
   test('reader exposes desktop copy and mobile image action handlers', () {
     final String source = readReaderPageSource();
 
-    expect(source, contains("handlerName: 'onImageContextMenu'"));
-    expect(source, contains("handlerName: 'onImageLongPress'"));
+    expect(source, contains('case ReaderImageContextMenu():'));
+    expect(source, contains('case ReaderImageLongPress():'));
     expect(source, contains('Future<void> _showReaderImageContextMenu('));
     expect(
       source,
@@ -66,10 +66,7 @@ void main() {
     );
     expect(source, contains('Future<void> _copyReaderImageToClipboard('));
     // 长按图片：全局图片动作面板（保存 / 分享），阅读器只解析文件再委派。
-    expect(
-      source,
-      contains('await _showReaderImageActions(args[0] as String);'),
-    );
+    expect(source, contains('return _showReaderImageActions(event.url);'));
     expect(
       source,
       contains('await showImageActionsSheet(context, file: file);'),
@@ -202,22 +199,15 @@ void main() {
   );
 
   test('Windows runner registers a native image clipboard channel', () {
-    final String constants = read('lib/src/utils/misc/channel_constants.dart');
+    final String constants = read(
+      '../packages/fushi_platform/lib/src/channels/channel_constants.dart',
+    );
     final String header = read('windows/runner/flutter_window.h');
     final String runner = read('windows/runner/flutter_window.cpp');
 
     expect(constants, contains('clipboardImage'));
-    // 折叠空白后匹配：`dart format` 会把长构造调用拆行并补尾逗号，守卫钉语义不钉排版。
-    expect(
-      RegExp(
-        r"clipboardImage=MethodChannel\('\$_prefix/clipboard_image',?\)",
-      ).hasMatch(compactCode(constants)),
-      isTrue,
-      reason:
-          r"clipboardImage must be MethodChannel('$_prefix/clipboard_image')",
-    );
     expect(header, contains('clipboard_image_channel_'));
-    expect(runner, contains('"app.fushi.reader/clipboard_image"'));
+    expect(runner, contains('fushi_channels::kClipboardImage'));
     expect(runner, contains('copyImageFile'));
     expect(runner, contains('CopyImageFileToClipboard'));
     expect(runner, contains('CF_DIB'));

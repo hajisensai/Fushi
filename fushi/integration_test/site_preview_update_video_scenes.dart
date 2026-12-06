@@ -28,7 +28,7 @@ Future<void> _uvImportDictionaries(AppModel appModel) async {
   for (final Object? rel in _uvJson()['dicts']! as List<Object?>) {
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: File(_uvPath('$rel')),
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -37,7 +37,9 @@ Future<void> _uvImportDictionaries(AppModel appModel) async {
       progress.dispose();
     }
   }
-  debugPrint('[site-preview] uv dictionaries=${appModel.dictionaries.length}');
+  debugPrint(
+    '[site-preview] uv dictionaries=${appModel.dictRepo.dictionaries.length}',
+  );
 }
 
 /// 录制客户区：比官网的 1280×720 大一档，放大到 1080p 时字更清楚。
@@ -269,8 +271,9 @@ Future<void> _sceneUvManga(_Ctx c) async {
       );
     }
   }
-  final MangaReaderPreferences prefsBefore = c.appModel.mangaReaderPreferences;
-  await c.appModel.setMangaReaderPreferences(
+  final MangaReaderPreferences prefsBefore =
+      c.appModel.prefsRepo.mangaReaderPreferences;
+  await c.appModel.prefsRepo.setMangaReaderPreferences(
     prefsBefore.copyWithJson(<String, Object?>{'bubbleTextStrip': true}),
   );
   try {
@@ -376,7 +379,7 @@ Future<void> _sceneUvManga(_Ctx c) async {
     c.nav.pop();
     await _hold(tester, const Duration(seconds: 1));
   } finally {
-    await c.appModel.setMangaReaderPreferences(prefsBefore);
+    await c.appModel.prefsRepo.setMangaReaderPreferences(prefsBefore);
   }
 }
 
@@ -498,7 +501,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
     orElse: () => fail('YouTube 搜索结果里没有 ${m['videoId']}：${hits.tracks}'),
   );
   final MusicPlayItem item = musicServerPlayItem(yt, track);
-  final MusicPlayerEngine engine = c.appModel.musicSession.engine;
+  final MusicPlayerEngine engine = c.appModel.musicHost.musicSession.engine;
 
   final String userMode = c.appModel.prefsRepo.musicVisualizerMode;
   final bool userRandom = c.appModel.prefsRepo.musicVisualizerRandom;

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
 import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 
 /// 网文章节里「没取到的插图」的落盘标记。
 ///
@@ -107,17 +108,14 @@ bool isLnReaderBookImageKey(String name) =>
 
 /// 解压树 [extractDir] 里插图条目 [name] 对应的文件；[name] 不是生成规则下的
 /// 插图文件名、或规范化后不在该书 `OEBPS/images/` 目录内时为 null（调用方不得
-/// 读写它）。
+/// 读写它）。越界判定与书内其它 href 同一个解析器 [EpubExtractRoot]，只是根收窄到
+/// 图片目录：条目名相对 `OEBPS/` 拼接，落到 `OEBPS/images/` 之外的一律不认。
 File? lnReaderBookImageFile(String extractDir, String name) {
   if (!_bookImageFilePattern.hasMatch(name)) return null;
-  final String imagesDir = p.normalize(
-    p.absolute(p.join(extractDir, 'OEBPS', 'images')),
-  );
-  final String target = p.normalize(
-    p.absolute(p.join(extractDir, 'OEBPS', name)),
-  );
-  if (!p.isWithin(imagesDir, target)) return null;
-  return File(target);
+  final String oebps = p.join(p.absolute(extractDir), 'OEBPS');
+  return EpubExtractRoot(
+    p.join(oebps, 'images'),
+  ).resolve(name, from: oebps)?.file;
 }
 
 final RegExp _markerPattern = RegExp(

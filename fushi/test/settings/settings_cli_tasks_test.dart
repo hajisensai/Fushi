@@ -114,20 +114,20 @@ void main() {
       );
       final Map<String, Object?> running = await getSettingsTask(
         registry,
-        task.id,
+        task.id.value,
       );
       expect(running['finished'], isFalse);
       unawaited(Future<void>(gate.complete));
       final Map<String, Object?> done = await getSettingsTask(
         registry,
-        task.id,
+        task.id.value,
         waitSeconds: 5,
       );
       expect(done['finished'], isTrue);
       expect(done['status'], 'done');
       expect(done['result'], <String, Object?>{'file': 'x'});
       await expectLater(
-        getSettingsTask(registry, task.id, waitSeconds: 601),
+        getSettingsTask(registry, task.id.value, waitSeconds: 601),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
         ),
@@ -168,7 +168,7 @@ void main() {
           listSettingsTasks(registry, 'update')['tasks']! as List<Object?>;
       expect(updates, hasLength(2));
       expect(
-        () => cancelSettingsTask(registry, install.id),
+        () => cancelSettingsTask(registry, install.id.value),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 409),
         ),

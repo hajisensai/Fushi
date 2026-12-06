@@ -15,10 +15,17 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 /// XML 坏了）只记日志、保持为空，下次再试。
 ///
 /// 同步读盘、不进后台 isolate：每本两个小 XML、且只发生一次；书架页在 widget 测试
-/// 的假异步区里也会调到这里，`Isolate.run` 在那里永不完成。
+/// 的假异步区里也会调到这里，`runIsolateWithRoots` 在那里永不完成。
 Future<int> backfillEpubSeries(FushiDatabase db) async {
-  final List<({String bookKey, String extractDir})> pending = await db
-      .getEpubBooksMissingSourceMetadata();
+  // 解析不了的正文目录（来源已删、宿主没有该根）= 不在本机，跳过。
+  final List<({String bookKey, String extractDir})> pending =
+      <({String bookKey, String extractDir})>[
+        for (final ({String bookKey, StoredPath? extractDir}) b
+            in await db.getEpubBooksMissingSourceMetadata())
+          if (rootRegistry.tryResolveNullable(b.extractDir)
+              case final String dir)
+            (bookKey: b.bookKey, extractDir: dir),
+      ];
   int written = 0;
   for (final ({String bookKey, String extractDir}) book in pending) {
     // 解压目录不在（外置数据根没挂上）不能记成「读过、没有声明」。

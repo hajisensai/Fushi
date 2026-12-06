@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:test/test.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
+import 'package:test/test.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// Dart ↔ JS 学习单位计数**对拍**。
 ///
@@ -14,7 +15,7 @@ import 'package:fushi_engine/stats/study_char_count.dart';
 /// 只靠互相引用的注释维持「逐区间对齐」，**没有任何测试会在两者分叉时报红**——
 /// 分叉的表现是续读位置和书架进度静默偏移，不会崩、不会报错。
 ///
-/// 本测试用 node 真执行 [kStudyUnitJs]（与真机注入的是同一个 Dart 常量），拿同一
+/// 本测试用 node 真执行 [readerEngineFile('study_unit')]（与真机注入的是同一个 Dart 常量），拿同一
 /// 批语料逐条比对：
 /// ① `window.fushiStudyUnits.count(s)` == Dart [countStudyChars]`(s)`；
 /// ② 逐位置 `isUnitEnd` 累加的总数 == `count(s)`——调用点用的是 `isUnitEnd`、
@@ -90,7 +91,7 @@ void main() {
     try {
       // 真值：与真机注入 WebView 的是同一个常量，不抄副本。
       final File jsFile = File('${tmp.path}/study_units.js');
-      jsFile.writeAsStringSync(kStudyUnitJs);
+      jsFile.writeAsStringSync(readerEngineFile('study_unit'));
       final File corpusFile = File('${tmp.path}/corpus.json');
       corpusFile.writeAsStringSync(jsonEncode(corpus));
 

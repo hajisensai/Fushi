@@ -17,10 +17,12 @@ void main() {
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>(bookUid),
         title: Value<String>('冷门剧场版'),
-        videoPath: Value<String>('D:/Anime/冷门剧场版.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Anime/冷门剧场版.mkv'),
+        ),
       ),
     );
   });

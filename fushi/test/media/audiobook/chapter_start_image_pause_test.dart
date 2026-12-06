@@ -62,12 +62,15 @@ void main() {
     final String bridge = File(
       'lib/src/media/audiobook/audiobook_bridge.dart',
     ).readAsStringSync();
+    final String binding = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart',
+    ).readAsStringSync();
 
     test('音频跨章导航前记下到达章，图片章停留已落在目标宿主时不重复触发', () {
       expect(
         reader,
         contains(
-          '_audioChapterArrivalSection = pausedOnTarget ? -1 : newSection;',
+          '_audiobook.markChapterArrival(pausedOnTarget ? -1 : newSection);',
         ),
         reason: '_handleCueCrossChapter 须在 _navigateToChapter 前记下到达章',
       );
@@ -79,9 +82,9 @@ void main() {
     });
 
     test('到达标记只在目标章落地后的第一次真实 cue 高亮消费', () {
-      final int i = reader.indexOf('bool _consumeAudioChapterArrival(');
+      final int i = binding.indexOf('bool consumeChapterArrival(');
       expect(i, greaterThan(-1));
-      final String fn = reader.substring(i, i + 500);
+      final String fn = binding.substring(i, i + 500);
       expect(
         fn,
         contains(
@@ -92,15 +95,17 @@ void main() {
       expect(
         fn,
         contains(
-          'if (_restoreInFlight || _currentChapter != section) return false;',
+          'if (restoreInFlight || currentChapter != section) return false;',
         ),
         reason: '载入期瞬态 notify 不消费标记',
       );
       expect(
         reader,
-        contains('fromChapterStart: _consumeAudioChapterArrival(cue),'),
+        contains('fromChapterStart: _audiobook.consumeChapterArrival('),
         reason: '_onCueChanged 的高亮须透传到达标记',
       );
+      expect(reader, contains('currentChapter: _currentChapter,'));
+      expect(reader, contains('restoreInFlight: _restoreInFlight,'));
     });
 
     test('JS 桥两条高亮路径都把 fromChapterStart 透传到 __fushiImagePauseAdvance', () {

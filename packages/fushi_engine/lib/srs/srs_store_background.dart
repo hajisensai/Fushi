@@ -13,13 +13,13 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 在后台 isolate 里重开一份只读副本所需的全部参数（都可发送）。
 final class SrsStoreReopenSpec {
@@ -80,6 +80,7 @@ final class SrsStoreReopenSpec {
       ),
       profileUid: profileUid,
       deviceId: deviceId,
+      engine: FfiFsrsEngine.create(libraryPath: libraryPath),
       // 开机时钟恒 0：本机状态行里的校时锚点不会被认下（[SrsTrustedClock.restoreAnchor] 要求开机时钟不倒退），
       // 「此刻」恒等于交接时主副本的可信时间。
       trustedClock: SrsTrustedClock(
@@ -103,7 +104,10 @@ Future<T> srsRunWithStoreInBackground<T>(
   String debugName = 'srs-store-background',
 }) async {
   final SrsStoreReopenSpec spec = await SrsStoreReopenSpec.of(store);
-  return Isolate.run<T>(_backgroundBody(spec, body), debugName: debugName);
+  return runIsolateWithRoots<T>(
+    _backgroundBody(spec, body),
+    debugName: debugName,
+  );
 }
 
 /// 后台 isolate 的入口闭包（顶层函数：只捕获 [spec] 与 [body]）。

@@ -36,10 +36,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 日志 source 标签（不是 i18n key）。
 const String kPreviousExitUncleanSource = 'Process.previousExitUnclean';
@@ -1100,23 +1102,11 @@ List<ExitReportEntry> formatAndroidExitReports(
 File? resolveWindowsCrashSummaryFile({
   required bool isWindows,
   required String? localAppData,
-}) {
-  if (!isWindows || localAppData == null || localAppData.isEmpty) return null;
-  return File('$localAppData\\Fushi\\crashdumps\\crash_summary.log');
-}
-
-/// 读出并清空摘要文件；不存在 / 空返回 null。
-String? readAndClearTextFile(File file) {
-  try {
-    if (!file.existsSync()) return null;
-    final String content = file.readAsStringSync().trim();
-    if (content.isEmpty) return null;
-    file.writeAsStringSync('', flush: true);
-    return content;
-  } on FileSystemException {
-    return null;
-  }
-}
+}) => resolveLocalAppDataFile(
+  r'Fushi\crashdumps\crash_summary.log',
+  isWindows: isWindows,
+  localAppData: localAppData,
+);
 
 /// 日志 source：Windows 会话结束（关机 / 注销 / Restart Manager）时进程被系统结束。
 const String kWindowsSessionEndSource = 'Process.windowsSessionEnd';
@@ -1127,10 +1117,11 @@ const String kWindowsSessionEndSource = 'Process.windowsSessionEnd';
 File? resolveWindowsSessionEndFile({
   required bool isWindows,
   required String? localAppData,
-}) {
-  if (!isWindows || localAppData == null || localAppData.isEmpty) return null;
-  return File('$localAppData\\Fushi\\crashdumps\\session_end.log');
-}
+}) => resolveLocalAppDataFile(
+  r'Fushi\crashdumps\session_end.log',
+  isWindows: isWindows,
+  localAppData: localAppData,
+);
 
 /// `WM_ENDSESSION` 的 lParam 位（winuser.h）。
 const int _kEndSessionCloseApp = 0x00000001;
@@ -1708,6 +1699,9 @@ String? summarizeMetricKitCrash(
 
 const String kActivityCrashRecoveredSource = 'Process.activityCrashRecovered';
 const String _kActivityBreadcrumbPrefix = 'activity_';
+
+/// macOS 崩溃报告「已看到哪一份」的游标文件（诊断目录内，与日志同住）。
+const String _kExitReportStateFileName = 'previous_exit_state.json';
 const String _kActivityBreadcrumbSuffix = '.breadcrumb';
 final RegExp _kActivityNamePattern = RegExp(r'^[a-z0-9_]+$');
 
@@ -2211,15 +2205,15 @@ abstract final class PreviousExitLog {
   /// [collector] 只给测试替换收集实现（免得在开发机上读走真实的崩溃摘要文件）。
   static Future<void> foldIntoErrorLog({
     @visibleForTesting
-    Future<List<ExitReportEntry>> Function(Directory appDir)? collector,
+    Future<List<ExitReportEntry>> Function(Directory diagnosticsDir)? collector,
   }) async {
     try {
-      final Directory? appDir = ErrorLogService.instance.appDirectory;
-      if (appDir == null) return;
+      final Directory? diagnosticsDir = ErrorLogService.instance.appDirectory;
+      if (diagnosticsDir == null) return;
       final List<ExitReportEntry> entries = collector != null
-          ? await collector(appDir)
+          ? await collector(diagnosticsDir)
           : await collect(
-              appDir: appDir,
+              diagnosticsDir: diagnosticsDir,
               version: fushiRunningCodeVersion ?? kUnknownSessionVersion,
             );
       final String? previousVersion = _previous?.version;
@@ -2260,7 +2254,7 @@ abstract final class PreviousExitLog {
   /// 可注入的收集实现（测试缝）。平台开关与各来源的位置都可替换。
   @visibleForTesting
   static Future<List<ExitReportEntry>> collect({
-    required Directory appDir,
+    required Directory diagnosticsDir,
     required String version,
     bool? isAndroid,
     bool? isWindows,
@@ -2282,11 +2276,13 @@ abstract final class PreviousExitLog {
     // 启动早期（复习同步等长活动开跑之前）收走上次进程留下的活动面包屑；严重级等下面
     // 会话判定出来后统一定（[describeActivityBreadcrumb]）。
     final List<ActivityBreadcrumbRecord> breadcrumbs = takeActivityBreadcrumbs(
-      appDir,
+      diagnosticsDir,
     );
 
     final SessionMarker marker = SessionMarker(
-      File('${appDir.path}${Platform.pathSeparator}session_marker.json'),
+      File(
+        '${diagnosticsDir.path}${Platform.pathSeparator}session_marker.json',
+      ),
       pid: pid,
       version: version,
     );
@@ -2406,7 +2402,7 @@ abstract final class PreviousExitLog {
           macProcessName ??
           File(Platform.resolvedExecutable).uri.pathSegments.last;
       final _ExitReportState state = _ExitReportState(
-        File('${appDir.path}/previous_exit_state.json'),
+        File('${diagnosticsDir.path}/$_kExitReportStateFileName'),
       );
       final int seen = state.readMacSeenAt();
       // 只收上次会话启动之后的报告：更早的属于更早的进程，不是「上次怎么没的」
@@ -2479,7 +2475,10 @@ abstract final class PreviousExitLog {
 
     if (isIOS ?? Platform.isIOS) {
       final Directory dir =
-          iosMetricKitDir ?? Directory('${appDir.path}/metrickit');
+          iosMetricKitDir ??
+          Directory(
+            '${diagnosticsDir.path}/${AppPaths.metricKitDirectoryName}',
+          );
       if (dir.existsSync()) {
         final List<File> files =
             dir

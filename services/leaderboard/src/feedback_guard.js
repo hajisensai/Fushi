@@ -10,6 +10,7 @@
 //      链接过多打 links 标记。
 //   4. 附件炸弹：截图按文件头读宽高，超大尺寸拒收（解码炸弹）；日志按 gzip 尾部
 //      ISIZE 拒收解压后过大的，出文本时再按上限截流（ISIZE 可伪造，截流是兜底）。
+import { FEEDBACK_WIRE } from '../contract/feedback_wire.js';
 
 /** 剥掉的不可见 / 方向控制字符：LRM/RLM、LRE..RLO、LRI..PDI、零宽空格 / 非连接符、词连接符、BOM、软连字符。 */
 // eslint-disable-next-line no-misleading-character-class
@@ -84,8 +85,9 @@ export function mergeFlags(a, b) {
 
 // ---- 附件 ----
 
-export const IMAGE_MAX_SIDE = 8192;
-export const IMAGE_MAX_PIXELS = 40_000_000;
+/** 截图单边 / 总像素上限：与 app 共享（contract/feedback_wire.js）。 */
+export const IMAGE_MAX_SIDE = FEEDBACK_WIRE.screenshotMaxSide;
+export const IMAGE_MAX_PIXELS = FEEDBACK_WIRE.screenshotMaxPixels;
 
 function u16be(b, i) { return (b[i] << 8) | b[i + 1]; }
 function u16le(b, i) { return b[i] | (b[i + 1] << 8); }

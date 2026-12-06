@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-493 (TODO-1053 Bug B) 源码守卫：重锚时序竞态致进度概率不显示——事件驱动版。
 ///
@@ -13,15 +12,19 @@ import '../helpers/source_guard.dart';
 ///
 /// 根因修复（轮询 → 事件）：JS 侧把 _reanchorPending 的写入收敛到单一 setter
 /// `_setReanchorPending`（_sharedJs，两 shell 共用），true→false（重锚 settle）那一刻
-/// callHandler('onReanchorSettled') 通知 Dart；Dart 侧（webview.part.dart）注册该 handler，
+/// fushiBridge.emit('onReanchorSettled') 通知 Dart；Dart 侧（webview.part.dart）注册该 handler，
 /// 收到即补刷一次进度。任何一处清旗（含 commit 成功之外的逃逸路径）都会通知，轮询重试
 /// 机制整体删除。本守卫盯死：清旗单点化（除 setter 外无直接赋值）、settle 通知存在、
 /// Dart handler 接线、轮询不复活、onAfterCommit 补刷仍在。
 void main() {
-  String read(String path) => File(path).readAsStringSync();
+  String read(String path, {List<String> engine = const <String>[]}) =>
+      readReaderSources(dart: <String>[path], engine: engine);
 
   test('JS 侧 _reanchorPending 写入单点化（唯一赋值在 _setReanchorPending 内）', () {
-    final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String js = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     expect(
       js,
       contains('_setReanchorPending: function(value)'),
@@ -40,7 +43,10 @@ void main() {
   });
 
   test('JS 侧 true→false 转换必须 callHandler(onReanchorSettled) 通知 Dart', () {
-    final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String js = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     final int start = js.indexOf('_setReanchorPending: function(value)');
     expect(start, greaterThan(-1));
     final int end = js.indexOf('\n  },', start);
@@ -48,7 +54,7 @@ void main() {
     final String body = js.substring(start, end);
     expect(
       body,
-      contains("callHandler('onReanchorSettled')"),
+      contains("fushiBridge.emit('onReanchorSettled')"),
       reason: 'settle（true→false）必须经 bridge 通知 Dart 补刷进度',
     );
     // 只在真的发生 true→false 转换时通知（置 true / false→false 不得刷屏）。
@@ -62,13 +68,14 @@ void main() {
   test('Dart 侧注册 onReanchorSettled handler 并补刷进度', () {
     final String webview = read(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install', 'wheel_paged'],
     );
     expect(
       webview,
-      contains("handlerName: 'onReanchorSettled'"),
+      contains('case ReaderReanchorSettled():'),
       reason: 'webview.part.dart 必须注册 settle 通知 handler',
     );
-    final int start = webview.indexOf("handlerName: 'onReanchorSettled'");
+    final int start = webview.indexOf('case ReaderReanchorSettled():');
     final String body = webview.substring(start, start + 400);
     expect(
       body,
@@ -117,7 +124,7 @@ void main() {
       contains(
         'onAfterCommit: () async { '
         'await _applyPendingPreciseLocate(); '
-        '_audiobookController?.resyncReaderToAudio(); '
+        '_audiobook.controller?.resyncReaderToAudio(); '
         'await _refreshProgress(); },',
       ),
       reason:

@@ -16,8 +16,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 假网络盘路径标记（跨平台：只看路径里有没有这一段）。
 const String _kNetSegment = '__fushi_net_mount__';
@@ -132,11 +132,10 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  LocalLibraryHostService makeService() => LocalLibraryHostService(
-    db: db,
+  LocalLibraryHostService makeService() => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',
@@ -157,15 +156,15 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/ep1',
         title: 'EP1',
-        videoPath: ep1,
-        coverPath: Value<String?>(cover),
+        videoPath: rootRegistry.toStored(ep1),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/ep2',
         title: 'EP2',
-        videoPath: ep2,
+        videoPath: rootRegistry.toStored(ep2),
       ),
     );
     // 网络盘上已经不在的文件：stat 回 notFound → sizeBytes null。
@@ -173,7 +172,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/gone',
         title: 'Gone',
-        videoPath: p.join(showDir, 'gone.mkv'),
+        videoPath: rootRegistry.toStored(p.join(showDir, 'gone.mkv')),
       ),
     );
     final LocalLibraryHostService svc = makeService();
@@ -222,8 +221,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/c',
         title: 'C',
-        videoPath: p.join(tmp.path, 'local.mkv'),
-        coverPath: Value<String?>(cover),
+        videoPath: rootRegistry.toStored(p.join(tmp.path, 'local.mkv')),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
       ),
     );
     final LocalLibraryHostService svc = makeService();

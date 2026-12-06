@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-068 guard: the app-wide UI [TextStyle] must follow the *display*
 /// language ([appLocale]), not the pinned Japanese reading language
@@ -24,38 +27,29 @@ void main() {
   late String primaryMaterialAppSource;
 
   setUpAll(() {
-    final String source = File(
+    // 按语法树取声明（BUG-5876）：getter 形态变化（`=> ...` / `{ ... }`）不影响，红信号
+    // 来自下面的内容断言。textStyle 与它的 helper `_isIdeographicLocale` 一起看。
+    final DartSource appModel = DartSource.library(
       'lib/src/models/app_model.dart',
-    ).readAsStringSync();
-    // Anchor on the bare member name so the guard survives a getter-shape
-    // change (`=> ...` vs `{ ... }`) and the red signal comes from the content
-    // assertions below, not from the marker disappearing.
-    textStyleSource = _functionSource(
-      source,
-      'get textStyle',
-      // The next member after textStyle / its helper.
-      'TextTheme get textTheme',
     );
+    textStyleSource = <String>[
+      appModel.declarationCode('textStyle', owner: 'AppModel'),
+      appModel.declarationCode('_isIdeographicLocale', owner: 'AppModel'),
+    ].join('\n');
 
-    final String mainSource = File(
-      'lib/main.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    appLocaleGetterSource = _functionSource(
-      mainSource,
-      'Locale get locale',
-      // 锚 = locale getter 之后下一个顶层声明的 doc 注释首行（_wrapFocusNavigation，
-      // 2026-07-22 焦点层恒定挂载改造后注释重写，锚随之更新）。
-      '}\n\n/// 焦点导航层',
+    final DartSource main = DartSource.library('lib/main.dart');
+    appLocaleGetterSource = main.declarationCode(
+      'locale',
+      owner: '_FushiReaderAppState',
+      kind: DeclKind.getter,
     );
     // TODO-960: the primary app subtree is now wrapped in a locale-keyed
     // [KeyedSubtree] (so a desktop hot language switch remounts everything),
     // so anchor on that wrapper. The MaterialApp constructor still lives
     // immediately inside it, so the assertions below are unchanged.
-    primaryMaterialAppSource = _functionSource(
-      mainSource,
-      'return KeyedSubtree(',
-      '\n  }\n\n  /// Responsible for managing global app-wide state.',
-    );
+    final List<Expression> keyed = callsNamed(main.unit, 'KeyedSubtree');
+    expect(keyed, hasLength(1), reason: 'main.dart 里应恰有一处 KeyedSubtree 包裹主应用');
+    primaryMaterialAppSource = main.code(keyed.single);
   });
 
   test('textStyle.locale follows the display language (appLocale), not ja', () {
@@ -173,14 +167,4 @@ void main() {
           'not the app chrome locale',
     );
   });
-}
-
-/// Returns the substring of [source] from the first [start] marker up to the
-/// next [end] marker — the same pattern the reader static guards use.
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

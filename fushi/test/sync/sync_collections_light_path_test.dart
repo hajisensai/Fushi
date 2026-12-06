@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -33,12 +34,7 @@ void main() {
           audioDatabaseRoot: work,
           tempDir: work,
           deviceId: deviceId,
-          syncStats: false,
-          syncAudioBookPosition: false,
-          syncContent: false,
-          syncMangaContent: false,
-          syncAudioBookFiles: false,
-          syncDictionary: false,
+          enabled: const <SyncToggle>{SyncToggle.favorites},
         );
 
     setUp(() async {

@@ -86,7 +86,11 @@ void main() {
     for (final String step in <String>[
       // BUG-2754：删行收成单事务批量 deleteVideoBooks、回收收成批量版。
       'deleteVideoBooks(',
-      '_reclaimDeletedVideoBooksAssetsUnlocked(',
+      // 第 3 批（受管区域单一删除者）起，行指着的 app 副本（封面 / 导入字幕 / 额外
+      // 图片）由受管文件账本的触发器在删行同一事务里释放、由 ManagedFileKeeper 唯一
+      // 删除，删除入口自己不再删它们；入口剩下的派生物尾活是按视频路径键的缓存
+      // （内封字幕抽取、原盘字幕产物），少了这一步同样留残留。
+      '_dropDerivedCachesUnlocked(',
       'compactAfterVideoDeleteBestEffort(',
     ]) {
       expect(

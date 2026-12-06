@@ -18,13 +18,16 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AgentAskState, agentAskToWire;
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 模型调用的抽象：测试用 stub 回放固定的工具调用序列，不打真网。
 abstract interface class AgentLlm {
@@ -317,6 +320,91 @@ abstract final class AgentStopCode {
   /// [AgentEntry.fromJson]）；也是补给模型的那条工具结果的错误码
   /// （[repairInterruptedAgentHistory]）。
   static const String interrupted = 'interrupted';
+}
+
+/// [AgentSession.send] 的下场：这句话有没有进对话。
+enum AgentSendOutcome {
+  /// 进了对话、它那一轮已经结束（那一轮怎么停的看条目）。
+  delivered,
+
+  /// 空白的一句，什么都没做。
+  empty,
+
+  /// 还没轮到它（排在自动续轮后面 / 还在准备）用户就按了停止：没进对话，
+  /// 不发模型请求。
+  cancelled,
+
+  /// 会话已经关掉（[AgentSession.dispose]）：没进对话，不发模型请求。
+  disposed,
+
+  /// 上一句还没有下场（在跑 / 在排队）：这一句没接，没进对话。
+  busy;
+
+  /// 这个下场记进提问下场表（[AgentAskLedger]）的状态；空白的一句不记，为 null。
+  /// 「话进没进对话」只看 [AgentAskState.entered]，本机界面与过线的两个入口同一个
+  /// 判定。
+  AgentAskState? get askState => switch (this) {
+    AgentSendOutcome.delivered => AgentAskState.delivered,
+    AgentSendOutcome.empty => null,
+    AgentSendOutcome.cancelled => AgentAskState.cancelled,
+    AgentSendOutcome.disposed => AgentAskState.disposed,
+    AgentSendOutcome.busy => AgentAskState.busy,
+  };
+}
+
+/// 带 id 的提问的下场表：命令行 `ai ask` 与互联远端界面按 id 问「那句话后来怎么样
+/// 了」的唯一来源（过线形状见 `package:fushi_cli` 的 `agent_ask.dart`）。
+///
+/// 只有 [AgentSession] 写得进来（写入口库私有），它在 [AgentSession.send] 走到每个
+/// 下场的那一刻记一笔——与交给本机界面的 [AgentSendOutcome] 是同一次判定，不另算。
+/// 只活在内存里：不进存档，会话关掉 / 进程重启后就没有了（提问方那边看到的是会话
+/// 没了）。最多留最近 [capacity] 条，淘汰最早已有定论的。
+final class AgentAskLedger {
+  /// 最多留几条。
+  static const int capacity = 32;
+
+  final LinkedHashMap<String, AgentAskState> _states =
+      LinkedHashMap<String, AgentAskState>();
+
+  /// [askId] 这次提问此刻的下场；没记过（没带 id / 已淘汰）为 null。
+  AgentAskState? stateOf(String askId) => _states[askId];
+
+  /// 过线的下场表（先问的在前）。
+  List<Map<String, Object?>> toWire() => <Map<String, Object?>>[
+    for (final MapEntry<String, AgentAskState> ask in _states.entries)
+      agentAskToWire(ask.key, ask.value),
+  ];
+
+  void _set(String askId, AgentAskState state) {
+    _states[askId] = state;
+    while (_states.length > capacity) {
+      String? oldest;
+      for (final MapEntry<String, AgentAskState> ask in _states.entries) {
+        if (!ask.value.pending) {
+          oldest = ask.key;
+          break;
+        }
+      }
+      if (oldest == null) return;
+      _states.remove(oldest);
+    }
+  }
+}
+
+/// [AgentSession.send] 抛出的错：这句话**已经进了对话**（用户条目与模型历史里都
+/// 有了），之后它那一轮或紧跟的续轮出了错（模型客户端以外的异常；模型请求失败
+/// 不抛，记成停止条目）。[error] 是原来的错。
+///
+/// 没进对话时的错原样抛出、不包这一层：`prepare` 抛的错。调用方据此区分「可以把话
+/// 还给用户」与「话已经在对话里」，不靠猜。
+final class AgentSendFailedAfterEntry implements Exception {
+  const AgentSendFailedAfterEntry(this.error, this.stackTrace);
+
+  final Object error;
+  final StackTrace stackTrace;
+
+  @override
+  String toString() => 'AgentSendFailedAfterEntry: $error';
 }
 
 /// 存档读回的模型历史：补齐没跑完那一轮留下的半截工具调用。
@@ -712,6 +800,30 @@ Map<String, Object?> agentDescribeResult(
   };
 }
 
+/// [AgentSession.send] 接下、还没开始它那一轮的一句话。
+class _QueuedSend {
+  _QueuedSend(this.askId);
+
+  /// 提问方给的 id（[AgentSession.send] 的 `askId`）；没带为 null。
+  final String? askId;
+
+  final Completer<AgentSendOutcome> _voided = Completer<AgentSendOutcome>();
+
+  /// 非空 = 已作废，值是它的下场。
+  AgentSendOutcome? voided;
+
+  /// 作废的那一刻完成，值同 [voided]；没被作废就一直不完成。这句话在等的每样东西
+  /// （准备、排在前面的那一轮）都拿它来赛跑，作废不必等手上那样东西收尾。
+  Future<AgentSendOutcome> get whenVoided => _voided.future;
+
+  /// 作废；先到的原因算数。
+  void voidWith(AgentSendOutcome why) {
+    if (voided != null) return;
+    voided = why;
+    _voided.complete(why);
+  }
+}
+
 /// 一场 AI 助手对话。
 class AgentSession {
   AgentSession({
@@ -762,8 +874,44 @@ class AgentSession {
   /// 已发生的费用不跟着重算；不同币种分开记。
   final Map<String, double> _cost;
   bool _running = false;
+
+  /// 用户对**当前这一轮**按了停止。只在 [_beginTurn] 复位——起一轮的唯一入口；
+  /// 轮与轮之间保持，被停掉的那一轮结束后不自动接着续（[_drainTaskEvents]）。
   bool _cancelled = false;
+
+  /// 会话已关掉（[dispose]）。没有任何路径复位它：之后不起任何一轮。
+  bool _disposed = false;
   int _seq = 0;
+
+  /// 在途的那句用户的话：从 [send] 接下它到它那一轮跑完（含准备、排在自动续轮
+  /// 后面等的那段），或到它被作废的那一刻——作废当场清掉（[_voidQueuedSend]），不等
+  /// [send] 自己醒来，所以按停止之后紧跟着说的下一句不会撞上「上一句还没结束」。
+  _QueuedSend? _inFlightSend;
+
+  /// [send] 接下了、还没开始它那一轮的那句话（在准备，或排在自动续轮后面）。
+  /// [cancel] / [dispose] 作废它（[_voidQueuedSend]），[send] 醒来发现已作废就不
+  /// 起轮。
+  _QueuedSend? _queuedSend;
+
+  /// 排队的那句话在等的信号：一轮结束时响（被作废走 [_QueuedSend.whenVoided]）。
+  Completer<void>? _queueWake;
+
+  /// 带 id 的提问的下场表（只有 [send] 这条路径写）。
+  final AgentAskLedger asks = AgentAskLedger();
+
+  /// 给带 id 的提问记一笔下场并通知（过线的快照 / 状态回包跟着变）；没带 id 不记。
+  void _markAsk(String? askId, AgentAskState state) {
+    if (askId == null) return;
+    asks._set(askId, state);
+    _notify();
+  }
+
+  /// 记下 [outcome] 再把它交回去：[send] 里不经一轮就有定论的下场都从这里出。
+  AgentSendOutcome _settleAsk(String? askId, AgentSendOutcome outcome) {
+    final AgentAskState? state = outcome.askState;
+    if (state != null) _markAsk(askId, state);
+    return outcome;
+  }
 
   /// 本轮的工具调用上限：每轮开头重置为 [AgentLimits.maxToolCallsPerTurn]，
   /// 技能调 [AgentSkillContext.beginLongTask] 后提高。
@@ -782,6 +930,10 @@ class AgentSession {
 
   bool get running => _running;
 
+  /// 用户的一句话还没跑完（含排队等着的）。[running] 为真而这里为假 = 正在跑的是
+  /// 长任务结束后的自动续轮（[continueAfterTask]）：此时 [send] 不拒绝，排在它后面。
+  bool get sending => _inFlightSend != null;
+
   /// 本会话累计 token 用量（spec §11「费用」）。
   AiChatUsage get usage => _usage;
 
@@ -794,14 +946,47 @@ class AgentSession {
       (_usage.cacheReadTokens ?? 0) +
       (_usage.cacheWriteTokens ?? 0);
 
+  /// 关掉会话：在途的一轮停在下一个检查点，排队的那句话作废，之后不再起任何一轮
+  /// （[send] 回 [AgentSendOutcome.disposed]，晚到的任务结果只记下不续轮）。
   void dispose() {
+    _disposed = true;
     _cancelled = true;
+    _voidQueuedSend(AgentSendOutcome.disposed);
     unawaited(_changes.close());
   }
 
-  /// 停止当前一轮：在途的模型请求返回后不再继续。
+  /// 停止：在途的一轮在模型请求返回后不再继续；排在它后面还没开始的那句话一并作废
+  /// （用户按停止的意思是别再跑了，[send] 回 [AgentSendOutcome.cancelled]）；这一轮
+  /// 期间结束的任务结果留着，随下一句话 / 下一次任务通知交给模型，不立刻再续一轮。
   void cancel() {
     if (_running) _cancelled = true;
+    _voidQueuedSend(AgentSendOutcome.cancelled);
+  }
+
+  /// 作废排队的那句话，[why] 就是它的下场（先到的原因算数：先按停止再关掉的仍是
+  /// 「被取消」）。
+  void _voidQueuedSend(AgentSendOutcome why) {
+    final _QueuedSend? queued = _queuedSend;
+    if (queued == null) return;
+    _queuedSend = null;
+    if (identical(_inFlightSend, queued)) _inFlightSend = null;
+    queued.voidWith(why);
+    _settleAsk(queued.askId, why);
+  }
+
+  void _wakeQueuedSend() {
+    final Completer<void>? wake = _queueWake;
+    _queueWake = null;
+    wake?.complete();
+  }
+
+  /// 起一轮的唯一入口。已关掉的会话不起轮（回 false，调用方不得继续）；停止标志
+  /// 只在这里复位。
+  bool _beginTurn() {
+    if (_disposed) return false;
+    _running = true;
+    _cancelled = false;
+    return true;
   }
 
   /// 用户说一句话，跑完这一轮（模型可能连调多个工具）。
@@ -809,17 +994,123 @@ class AgentSession {
   /// [images] 随这句一起发给模型（视觉模型才该给，调用方按提供商的
   /// `acceptsImages` 判断）；留在本场历史里，后续追问还能看到同一张图，但不进
   /// 存档（[agentMessageToJson] 不存图片）。
-  Future<void> send(
+  ///
+  /// [prepare]：这一轮开始前调用方要先做完的异步准备（如连接外部工具）。放在这里
+  /// 而不是调用方自己先 await，是为了让准备期间与排队期间同一口径：这句话已被
+  /// 接下（[sending] 为真），[cancel] / [dispose] 都能作废它。
+  ///
+  /// 返回这句话的下场（[AgentSendOutcome]）。还没起它那一轮时被作废就**立刻**给出
+  /// 下场，不等手上在等的东西：排在前面的那一轮照跑；没做完的 [prepare] 留在后台
+  /// 自己收尾，它之后出的错只记日志，不算在任何一句话头上。所以 [prepare] 可能在
+  /// 上一次还没收尾时又被下一句话调用——调用方要按在途去重（如
+  /// `McpClientToolbox.prepare`），而不是再做一遍。
+  ///
+  /// 上一句还没有下场时再说一句不接：回 [AgentSendOutcome.busy]，不抛错。
+  ///
+  /// 抛错时话进没进对话看错的类型：[AgentSendFailedAfterEntry] = 已经进了，其余
+  /// （[prepare] 抛的）= 没进。
+  ///
+  /// [askId]：提问方（命令行 / 互联远端界面）给这次提问取的 id。给了就把它的下场
+  /// 记进 [asks]，从接下它到有定论每一步都记，提问方按 id 读得到——包括不等这次
+  /// 调用返回的入口。同一个 id 只能问一次（重发由入口先查 [AgentAskLedger.stateOf]
+  /// 挡掉），再用抛 [ArgumentError]。
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
+    Future<void> Function()? prepare,
+    String? askId,
   }) async {
-    if (_running) throw StateError('上一轮还没结束');
     final String trimmed = text.trim();
-    if (trimmed.isEmpty) return;
-    _running = true;
-    _cancelled = false;
+    if (trimmed.isEmpty) return AgentSendOutcome.empty;
+    if (askId != null && asks.stateOf(askId) != null) {
+      throw ArgumentError('ask id already used: $askId');
+    }
+    if (sending) return _settleAsk(askId, AgentSendOutcome.busy);
+    if (_disposed) return _settleAsk(askId, AgentSendOutcome.disposed);
+    final _QueuedSend queued = _QueuedSend(askId);
+    _inFlightSend = queued;
+    _queuedSend = queued;
+    _markAsk(askId, AgentAskState.queued);
     try {
+      if (prepare != null) {
+        try {
+          await _unlessVoided(queued, Future<void>.sync(prepare));
+        } on Object {
+          // 准备出错：话没进对话。已被作废的那句不会走到这里（作废在先时准备的
+          // 错只记日志，见 [_unlessVoided]）。
+          _markAsk(askId, AgentAskState.failed);
+          rethrow;
+        }
+      }
+      // 用户自己的上一句已在上面挡掉，此刻还在跑的只可能是长任务结束后的自动续轮
+      // （续接带未完成任务的存档对话时几乎必然）：排在它后面，不拒绝、不丢。续轮
+      // 结束时若还排着别的任务结果会紧接着再续一轮，所以循环等到真的空下来。
+      while (_running && queued.voided == null) {
+        await _unlessVoided(queued, (_queueWake ??= Completer<void>()).future);
+      }
+      final AgentSendOutcome? voided = queued.voided;
+      if (voided != null) return voided;
+      _queuedSend = null;
+      if (!await _sendNow(
+        trimmed,
+        context: context,
+        images: images,
+        askId: askId,
+      )) {
+        return _settleAsk(askId, AgentSendOutcome.disposed);
+      }
+    } finally {
+      // prepare 抛错时它还挂在队上。
+      if (identical(_queuedSend, queued)) _queuedSend = null;
+      // 已作废的那句醒来时，下一句话可能已经在途：只清自己的。
+      if (identical(_inFlightSend, queued)) _inFlightSend = null;
+    }
+    try {
+      await _drainTaskEvents();
+    } on Object catch (error, stack) {
+      Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
+    }
+    return AgentSendOutcome.delivered;
+  }
+
+  /// 等 [wait]，[queued] 先被作废就不等了——[send] 起轮之前等任何东西的唯一方式。
+  ///
+  /// [wait] 先出错就原样抛出。作废在先时 [wait] 留在后台自己收尾：之后出的错只记
+  /// 日志（那句话已经有了下场，不能变成没人接的异步错误，也不属于下一句话）。
+  Future<void> _unlessVoided(_QueuedSend queued, Future<void> wait) {
+    final Completer<void> first = Completer<void>();
+    wait.then<void>(
+      (_) {
+        if (!first.isCompleted) first.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        if (first.isCompleted) {
+          engineLog.log('AgentSession.send.abandonedWait', error, stack);
+        } else {
+          first.completeError(error, stack);
+        }
+      },
+    );
+    unawaited(
+      queued.whenVoided.then<void>((_) {
+        if (!first.isCompleted) first.complete();
+      }),
+    );
+    return first.future;
+  }
+
+  /// 起用户这句话的一轮；会话已关掉时不起，回 false。
+  Future<bool> _sendNow(
+    String trimmed, {
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+    required String? askId,
+  }) async {
+    if (!_beginTurn()) return false;
+    try {
+      // 与用户条目同一刻：从这里起这句话就在对话里了。
+      if (askId != null) asks._set(askId, AgentAskState.running);
       _add(
         AgentEntry(
           id: _nextId(),
@@ -834,8 +1125,8 @@ class AgentSession {
           : '\n\n<ui_context>${jsonEncode(context.toJson())}</ui_context>';
       // 这里还排着任务结果，只可能是存档读回的：上一轮跑到一半进程没了，那时排队
       // 的结果没来得及交给模型。随这句话一起交出去，模型才知道那些任务的下场
-      // （反馈 qg_L2sVx3p）。活的会话在跑一轮时不接受新话，排队的结果在那一轮
-      // 结束时就已续上。
+      // （反馈 qg_L2sVx3p）。活的会话里排队的结果在那一轮结束时就已续上，这句话
+      // 要等续轮全部跑完才走到这里。
       final String taskBlock = _pendingTaskEvents.isEmpty
           ? ''
           : '${_taskUpdateText(_takePendingTaskEvents())}\n\n';
@@ -843,11 +1134,23 @@ class AgentSession {
         AiChatMessage.user('$taskBlock$trimmed$contextBlock', images: images),
       );
       await _runTurn();
+    } on Object catch (error, stack) {
+      // 起了这一轮就算进了对话：用户条目是上面第一步加的。
+      Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
     } finally {
-      _running = false;
-      _notify();
+      // 它那一轮结束（出没出错都一样：话已经在对话里）。先记再收轮，随收轮的那次
+      // 通知一起出去——回包里不会有「没在跑、那句话却还标着在跑」的一版。
+      if (askId != null) asks._set(askId, AgentAskState.delivered);
+      _endTurn();
     }
-    await _drainTaskEvents();
+    return true;
+  }
+
+  /// 一轮结束：放行排在后面的 [send]，通知界面。
+  void _endTurn() {
+    _running = false;
+    _wakeQueuedSend();
+    _notify();
   }
 
   /// 撤销一条工具调用。
@@ -881,11 +1184,23 @@ class AgentSession {
   /// 本场做过、还能撤销的写操作数。
   int get undoableCount => entries.where((AgentEntry e) => e.canUndo).length;
 
-  /// 还在跑的长任务 id。
-  List<String> get runningTaskIds => <String>[
-    for (final AgentEntry e in entries)
-      if (e.taskId != null && e.taskState == 'running') e.taskId!,
-  ];
+  /// 还在跑的长任务（每个任务一条）：哪个操作起的、任务 id。会话从存档读回时
+  /// 据此重新盯（`rewatchAgentSessionOpTasks`）——条目的 running 只是存档那一刻
+  /// 的读数，任务之后的下场要重新去问。
+  ///
+  /// 任务的身份是（操作 id, 任务 id）：任务 id 只在起它的那个操作背后的登记表里
+  /// 唯一，两个操作各自的任务可以同名。
+  List<({String opId, String taskId})> get runningTasks {
+    final Set<(String, String)> seen = <(String, String)>{};
+    return <({String opId, String taskId})>[
+      for (final AgentEntry e in entries)
+        if ((e.toolName, e.taskId) case (
+          final String opId,
+          final String taskId,
+        ) when e.taskState == 'running' && seen.add((opId, taskId)))
+          (opId: opId, taskId: taskId),
+    ];
+  }
 
   /// 等本轮结束再报告的任务结果（任务在模型还在说话时结束）。随存档落盘：
   /// 这一轮没跑完进程就没了时，读回后随下一句话交给模型（[send]）。
@@ -894,6 +1209,9 @@ class AgentSession {
   /// 长任务结束（spec §6.1）：把条目标成 done / failed，在对话里插一条通知，
   /// 再**自动续一轮**——模型拿到结果去汇报或做下一步（如下载完再补字幕）。
   /// 正在跑一轮时先排队，这一轮结束后再续。任务结果是不可信数据。
+  ///
+  /// 续轮期间用户说的话排在它后面（[send]），所有宿主（本机 AI 页、
+  /// `ai ask`、app / 服务端当互联 host）同一口径。
   Future<void> continueAfterTask(
     String taskId, {
     required String opId,
@@ -902,7 +1220,9 @@ class AgentSession {
     String? summary,
   }) async {
     for (final AgentEntry e in entries) {
-      if (e.taskId == taskId) e.taskState = succeeded ? 'done' : 'failed';
+      if (e.taskId == taskId && e.toolName == opId) {
+        e.taskState = succeeded ? 'done' : 'failed';
+      }
     }
     _add(
       AgentEntry(
@@ -921,28 +1241,36 @@ class AgentSession {
       'succeeded': succeeded,
       ...status,
     };
-    if (_running) {
-      _pendingTaskEvents.add(event);
-      return;
-    }
-    await _resumeWithTaskEvents(<Map<String, Object?>>[event]);
+    // 正在跑一轮：排队。会话已关掉：只记下（条目与通知已更新，结果随存档留着，
+    // 下次续接后随第一句话交给模型），不起轮。
+    _pendingTaskEvents.add(event);
+    if (_running || _disposed) return;
+    // 连同被停掉的那一轮留下的结果一起、按结束的先后交出去。
+    await _resumeWithTaskEvents(_takePendingTaskEvents());
   }
 
+  /// 调用方保证此刻没在跑（[continueAfterTask]、[_drainTaskEvents]）。
   Future<void> _resumeWithTaskEvents(List<Map<String, Object?>> events) async {
-    _running = true;
-    _cancelled = false;
+    if (!_beginTurn()) {
+      _pendingTaskEvents.addAll(events);
+      return;
+    }
     try {
       _history.add(AiChatMessage.user(_taskUpdateText(events)));
       await _runTurn();
     } finally {
-      _running = false;
-      _notify();
+      _endTurn();
     }
     await _drainTaskEvents();
   }
 
+  /// 一轮结束后把这一轮期间结束的任务结果续上。刚结束的那一轮是被停掉的
+  /// （[_cancelled] 还留着）或会话已关掉时不续：结果留在队里，随下一句话
+  /// （[_sendNow]）或下一次任务通知那一轮之后交出去。
   Future<void> _drainTaskEvents() async {
-    if (_pendingTaskEvents.isEmpty || _running) return;
+    if (_pendingTaskEvents.isEmpty || _running || _cancelled || _disposed) {
+      return;
+    }
     await _resumeWithTaskEvents(_takePendingTaskEvents());
   }
 
