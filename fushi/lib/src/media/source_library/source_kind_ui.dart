@@ -188,6 +188,16 @@ List<SourceLibraryKind> sourceKindsOfModule(ModuleId module) =>
         if (sourceKindUiOf(kind)?.module == module) kind,
     ];
 
+/// 与 [kind] 同列在一个来源页里的种类（同模块的全部种类，含它自己）；app 上没接的种类
+/// 只有它自己。「添加本地文件夹」的去重与排序按这一组算：同一个根不该被书来源与有声书
+/// 文件夹各登记一次、把同一批文件导入两遍。
+List<SourceLibraryKind> sourceKindsListedWith(SourceLibraryKind kind) {
+  final SourceKindUi? ui = sourceKindUiOf(kind);
+  return ui == null
+      ? <SourceLibraryKind>[kind]
+      : sourceKindsOfModule(ui.module);
+}
+
 /// [mediaKind] 落库串对应的 app UI 能力；未知串或 app 上没接的种类返回 null。
 SourceKindUi? sourceKindUiOfDbValue(String mediaKind) {
   final SourceLibraryKind? kind = SourceLibraryKind.tryParse(mediaKind);
