@@ -24,8 +24,10 @@ import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_builtin_template_restore_action.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_kanji_stroke_data_row.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/srs/srs_card_face_route.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -1003,6 +1005,18 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
             a.showSource,
             (bool v) => a.copyWith(showSource: v),
           ),
+          // 汉字笔顺（拍板台 MrB2IVwbj_）：打开时按需下载一次 KanjiVG 数据，下面一行看进度。
+          _switch(
+            'kanji-strokes',
+            t.srs_card_appearance_kanji_strokes,
+            a.kanjiStrokeOrder,
+            (bool v) {
+              if (v) ref.read(kanjiStrokeLibraryProvider).ensureInBackground();
+              return a.copyWith(kanjiStrokeOrder: v);
+            },
+            subtitle: t.srs_card_appearance_kanji_strokes_hint,
+          ),
+          if (a.kanjiStrokeOrder) const SrsKanjiStrokeDataRow(),
           // 释义只显示前 N 本词典（对齐 Lapis {glossary-first-N}）：只改显示，旧卡同样生效。
           AdaptiveSettingsSegmentedRow<int>(
             key: const ValueKey<String>('srs-card-glossary-dicts'),
