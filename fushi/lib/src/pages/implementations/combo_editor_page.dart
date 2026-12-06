@@ -16,6 +16,7 @@ import 'package:fushi/src/profile/combo/combo_node_widgets.dart';
 import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_section_footer.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -98,8 +99,8 @@ class _ComboEditorPageState extends State<ComboEditorPage> {
   @override
   Widget build(BuildContext context) {
     final ComboEditorData? data = _data;
-    return AdaptiveSettingsScaffold(
-      title: Text(data?.profile.name ?? t.profile_combo_editor_title),
+    return SettingsKitScaffold.list(
+      title: data?.profile.name ?? t.profile_combo_editor_title,
       children: <Widget>[
         if (_loading)
           const Padding(

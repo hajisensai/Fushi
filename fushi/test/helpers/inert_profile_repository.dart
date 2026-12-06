@@ -212,6 +212,26 @@ class InertProfileRepository implements ProfileRepository {
   Future<void> splitComboSrsLibrary(int profileId) async {}
 
   @override
+  Future<ComboDocument> comboSplitsOf(int profileId) async =>
+      ComboDocument.empty;
+
+  @override
+  Future<bool> replaceComboSplits(
+    int profileId,
+    ComboDocument document,
+  ) async => false;
+
+  @override
+  Future<WorkComboSnapshot> workComboSnapshotOf(String bookUid) async =>
+      const WorkComboSnapshot.followDefault();
+
+  @override
+  Future<bool> restoreWorkComboSnapshot(
+    String bookUid,
+    WorkComboSnapshot before,
+  ) async => true;
+
+  @override
   Future<WorkComboTable> loadWorkComboTable({
     required String bookUid,
     String? languageTag,
