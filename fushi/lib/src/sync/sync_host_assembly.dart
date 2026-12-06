@@ -1034,6 +1034,7 @@ class SyncHostAssembly extends ChangeNotifier
         report.booksRecovered > 0 ||
         report.audiobooksImported > 0 ||
         report.localBookProgressPulled > 0 ||
+        report.bookFinishMarksApplied > 0 ||
         report.collectionsUpdated > 0) {
       // 合集专属同步（仅 collectionsUpdated>0、无书内容导入）也必须刷新书架 tab：
       // 否则后台把合集成员落库后，书架非响应式的 _shelfMapsFuture 永不重载，合集

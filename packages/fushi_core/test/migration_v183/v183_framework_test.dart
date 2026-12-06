@@ -214,6 +214,10 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE video_download_jobs DROP COLUMN release_payload',
     );
+    // v185（BUG-5878）加的读完标记戳列同样拆掉。
+    await fresh.customStatement(
+      'ALTER TABLE epub_books DROP COLUMN completed_stamp_at',
+    );
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }

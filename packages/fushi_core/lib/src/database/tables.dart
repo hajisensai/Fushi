@@ -787,6 +787,19 @@ class EpubBooks extends Table {
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   DateTimeColumn get completedAt => dateTime().nullable()();
 
+  /// v185（BUG-5878）：[completedAt] 这一标记最后一次被写的时刻（epoch 毫秒），跨设备
+  /// 同步「读完」标记的 LWW 戳——与视频的 `video_progress.completed_stamp_at` 同形。
+  /// 0 = 本机从没写过这本书的标记；带戳的 null [completedAt] = 显式取消过读完，清除因此
+  /// 也能跨设备收敛。
+  ///
+  /// 只经数据库层的读完标记写口写（`setEpubBookCompleted` / `markEpubBookCompletedIfUnset`
+  /// / `landEpubBookCompleted`；`insertEpubBook` 收到带标记的行时同样盖戳）：本机写盖
+  /// `localSyncStampAfter`，落地对端值取对端戳（`syncStampToLand`），标记与戳在同一条语句
+  /// 里落，没有不盖戳的写法（守卫 `epub_book_finish_mark_single_writer_test.dart`）。v185
+  /// 迁移把存量已读完的行回填成 `completed_at` 的毫秒值，旧版里标的读完首次同步就能压过
+  /// 从没标过的设备。
+  IntColumn get completedStampAt => integer().withDefault(const Constant(0))();
+
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留书目（归 NULL），不连坐删条目。
   IntColumn get sourceId => integer().nullable().references(

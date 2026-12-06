@@ -66,7 +66,7 @@ const String _kLegacyCapabilitiesJson =
     'tleDvd":false,"videoClipAudioDiscTitleDvdAngle":false,"videoSubtitle'
     'Backfill":false,"videoGraphicSubtitleTrack":false,"videoMetadataOrde'
     'ring":false,"serviceConfig":false,"sourceShare":false,"pluginRelay":'
-    'false,"profileTransfer":false},"tls":{"enabled":false},"pairing":{"v'
+    'false,"profileTransfer":false,"bookFinishMarks":false},"tls":{"enabled":false},"pairing":{"v'
     '2":true}}';
 
 class _OcrService implements MangaOcrService {
@@ -2036,6 +2036,7 @@ void main() {
       'libraryVideoMetadata: * /api/library/metadata/** → credential @videoMetadata',
       'libraryTags: * /api/library/tags → credential @tags',
       'libraryMediaLinks: * /api/library/media-links → credential @mediaLinks',
+      'libraryBookFinishMarks: * /api/library/book-finish-marks → credential @bookFinishMarks',
       'libraryOnlineItems: * /api/library/online-items → credential @onlineItems',
       'tombstones: * /api/tombstones → credential @tombstones',
       'libraryState: * /api/library/aggregate → credential @library',

@@ -48,6 +48,7 @@ import 'migrations/v183/retired_pref_families.dart'
 import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
+import 'migrations/v185_book_finish_stamp.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -4160,6 +4161,19 @@ base class FushiDatabase extends _$FushiDatabase
                 videoDownloadJobs,
                 videoDownloadJobs.releasePayload,
               );
+            }
+          },
+          db: this,
+        );
+      }
+      if (due(185)) {
+        // v185（BUG-5878）：`epub_books.completed_stamp_at`——书「读完」标记的跨设备 LWW
+        // 戳；存量已读完的行按 completed_at 回填，见 migrations/v185_book_finish_stamp.dart。
+        // 加列按列存在性守卫：epub_books 在更早的台阶里按当前表定义建表时已带这一列。
+        await runV185BookFinishStamp(
+          addColumn: () async {
+            if (!await _columnExists('epub_books', 'completed_stamp_at')) {
+              await m.addColumn(epubBooks, epubBooks.completedStampAt);
             }
           },
           db: this,

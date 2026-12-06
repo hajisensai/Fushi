@@ -1,5 +1,5 @@
 /// 清单类同步种类（架构重构 B2，manifest-kind-kernel）：一份能整份交换的规范化 JSON
-/// 清单——合集、标签、作品图谱、在线源条目。
+/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记。
 ///
 /// 「编解码、host 上存的形状、云盘上按设备分文件的命名、本机清单怎么读、LWW 种类怎么并」
 /// **只在这里写一遍**：
@@ -15,6 +15,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart'
     show loadLocalCollectionManifest;
@@ -230,6 +231,44 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
       mediaLinkManifestCovers(remote, local);
 }
 
+/// 书的读完标记（`book_finish_mark_sync.dart`，BUG-5878）：每本书一对（标记，戳），逐书
+/// 「严格较新的戳胜」，取消同样收敛。漫画卷、PDF 是同一张表的行，一并覆盖。
+final class BookFinishMarksManifestKind
+    extends LwwManifestKind<BookFinishMarkManifest> {
+  const BookFinishMarksManifestKind();
+
+  @override
+  SyncKindId get id => SyncKindId.bookFinishMarks;
+
+  @override
+  String get fileStem => 'book-finish-marks';
+
+  @override
+  String get liveStageLabel => 'book finish marks live sync';
+
+  @override
+  String get cloudStageLabel => 'book finish marks cloud sync';
+
+  @override
+  bool isEmpty(BookFinishMarkManifest manifest) => manifest.marks.isEmpty;
+
+  @override
+  Future<BookFinishMarkManifest> loadLocal(FushiDatabase db) =>
+      loadLocalBookFinishMarkManifest(db);
+
+  /// 只写 `epub_books` 的读完标记那一对列（经 `landEpubBookCompleted`）。
+  @override
+  Set<String> get landingTables => const <String>{'epub_books'};
+
+  @override
+  Future<int> apply(FushiDatabase db, BookFinishMarkManifest remote) =>
+      applyBookFinishMarkManifest(db, remote);
+
+  @override
+  bool covers(BookFinishMarkManifest remote, BookFinishMarkManifest local) =>
+      bookFinishMarkManifestCovers(remote, local);
+}
+
 /// 合集（`collection_sync_engine.dart`）：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序
 /// 整合集 LWW。并入要基线，不是 LWW（client 的轮次与 host 的两步合并各自持基线）。
 final class CollectionsManifestKind
@@ -302,6 +341,8 @@ const CollectionsManifestKind kCollectionsManifestKind =
     CollectionsManifestKind();
 const OnlineLibraryManifestKind kOnlineLibraryManifestKind =
     OnlineLibraryManifestKind();
+const BookFinishMarksManifestKind kBookFinishMarksManifestKind =
+    BookFinishMarksManifestKind();
 
 /// 登记表里全部清单类种类（[SyncKind.manifest] 不为空的那些，按表序）。
 List<ManifestKind<CanonicalJsonManifest>> get kManifestKinds =>
@@ -321,6 +362,9 @@ extension ManifestKindCodec<M extends CanonicalJsonManifest>
             MediaLinksManifestKind() => MediaLinkManifest.fromJson(json),
             CollectionsManifestKind() => CollectionManifest.fromJson(json),
             OnlineLibraryManifestKind() => OnlineLibraryManifest.fromJson(json),
+            BookFinishMarksManifestKind() => BookFinishMarkManifest.fromJson(
+              json,
+            ),
           }
           as M;
 

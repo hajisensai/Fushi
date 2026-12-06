@@ -73,7 +73,8 @@ enum HostCapability {
   serviceConfig('serviceConfig'),
   sourceShare(kInterconnectSourceShareFeature),
   pluginRelay(kInterconnectPluginRelayFeature),
-  profileTransfer('profileTransfer');
+  profileTransfer('profileTransfer'),
+  bookFinishMarks('bookFinishMarks');
 
   const HostCapability(this.wireKey);
 

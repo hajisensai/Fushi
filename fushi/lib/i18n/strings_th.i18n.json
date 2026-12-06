@@ -13106,6 +13106,7 @@
   "sync_password": "รหัสผ่าน",
   "sync_peer_book_delete_confirm": "ลบ \"$name\" ออกจากอุปกรณ์คู่หรือไม่? ไฟล์และความคืบหน้าการอ่านบนอุปกรณ์นั้นจะถูกลบถาวร และเครื่องนี้ไม่มีสำเนา การกระทำนี้ย้อนกลับไม่ได้",
   "sync_peer_gap_dim_aggregate": "Statistics and favorites",
+  "sync_peer_gap_dim_book_finish_marks": "Finished marks on books",
   "sync_peer_gap_dim_collections": "คอลเลกชัน",
   "sync_peer_gap_dim_deletion_tombstones": "การลบที่ทำบนโฮสต์",
   "sync_peer_gap_dim_local_audio": "เสียงในเครื่อง (จับคู่ด้วยชื่อที่แสดงเท่านั้น)",
