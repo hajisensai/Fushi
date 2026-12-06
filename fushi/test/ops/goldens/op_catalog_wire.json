@@ -283,9 +283,6 @@
     "POST /api/admin/video/regroup",
     "GET /api/admin/video/works/:id/sections",
     "POST /api/admin/video/sections",
-    "GET /api/admin/video/discovery/search",
-    "GET /api/admin/video/discovery/works/:id/resources",
-    "POST /api/admin/video/discovery/acquire",
     "GET /api/admin/video/player",
     "POST /api/admin/video/player/volume",
     "GET /api/admin/video/player/audio-tracks",
@@ -313,6 +310,9 @@
     "POST /api/admin/video/subtitle-fill",
     "GET /api/admin/video/subtitle-fill",
     "POST /api/admin/video/subtitle-fill-undo",
+    "GET /api/admin/video/discovery/search",
+    "GET /api/admin/video/discovery/works/:id/resources",
+    "POST /api/admin/video/discovery/acquire",
     "GET /api/admin/game/games",
     "POST /api/admin/game/launch",
     "GET /api/admin/game/windows",
@@ -18274,7 +18274,7 @@
     "video.discovery.resources": {
       "describe": {
         "id": "video.discovery.resources",
-        "summary": "Search downloadable resources (torrents) for a discovered work. Returns opaque resource ids for video.discovery.acquire, valid during this app run only. Each resource carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
+        "summary": "Search downloadable resources (torrents) for a discovered work. Returns opaque resource ids for video.discovery.acquire, valid during this app run only. Each resource carries what is needed to pick one: size, seeders / leechers / completed, resolution, release group, indexer trusted / remake flags, info hash, publish time and the episode scope parsed from its title (episodes.kind: single, range, season or unknown; pack = several episodes). Each resource also carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
         "method": "GET",
         "path": "/api/admin/video/discovery/works/:id/resources",
         "risk": "read",
@@ -18290,6 +18290,21 @@
             "name": "q",
             "type": "string",
             "description": "Override the search text."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Only keep resources that cover this episode (single releases of that episode, ranges / season packs that include it, and releases whose title names no episode)."
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "batch = only multi-episode packs (episode range or season pack), single = only single-episode or unnumbered releases, all (default).",
+            "enum": [
+              "all",
+              "batch",
+              "single"
+            ]
           }
         ]
       },
@@ -18303,6 +18318,19 @@
           "q": {
             "type": "string",
             "description": "Override the search text."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Only keep resources that cover this episode (single releases of that episode, ranges / season packs that include it, and releases whose title names no episode)."
+          },
+          "pack": {
+            "type": "string",
+            "description": "batch = only multi-episode packs (episode range or season pack), single = only single-episode or unnumbered releases, all (default).",
+            "enum": [
+              "all",
+              "batch",
+              "single"
+            ]
           }
         },
         "required": [
@@ -18328,7 +18356,7 @@
           {
             "name": "category",
             "type": "string",
-            "description": "anime, tv, movie or all.",
+            "description": "anime, tv, movie or all (default all).",
             "enum": [
               "anime",
               "tv",
@@ -18352,7 +18380,7 @@
           },
           "category": {
             "type": "string",
-            "description": "anime, tv, movie or all.",
+            "description": "anime, tv, movie or all (default all).",
             "enum": [
               "anime",
               "tv",
