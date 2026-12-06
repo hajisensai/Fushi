@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi/src/anki/anki_field_value_view.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -117,6 +118,7 @@ Widget _host(Future<void> Function(BuildContext) onTapBody) {
 }
 
 void main() {
+  setUpAll(() => ankiFieldPreviewUsesWebView = false);
   // 回读不了 Anki 的后端（AnkiMobile）上点 ✓：反查恒空，既不能当「卡还在」（用户
   // 可能早就在 Anki 里删了，那 ✓ 是谎），也不能当「卡没了」直接重制（卡还在时就
   // 默默多出第二张）。用户报「卡片删掉也不会检测是否还存在」——iOS 没有任何自动
@@ -476,6 +478,41 @@ void main() {
     expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
   });
 
+  testWidgets('source field changes default to preview and can switch to HTML '
+      'source', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      _host((BuildContext context) async {
+        await showAnkiSourceNoteChanges(
+          context: context,
+          original: <String, String>{'Glossary': '<ul><li>old</li></ul>'},
+          candidate: <String, String>{
+            'Glossary': '<div style="color:red">new <b>gloss</b></div>',
+          },
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Glossary'));
+    await tester.pumpAndSettle();
+    // 预览：标签被渲染掉，看不到原始 HTML。
+    expect(find.textContaining('<div'), findsNothing);
+    expect(find.textContaining('new gloss'), findsOneWidget);
+    await tester.tap(find.text(t.card_source_review_view_source));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('<div style="color:red">'), findsOneWidget);
+  });
+
+  test('buildAnkiFieldPreviewHtml wraps the field and forbids scripts', () {
+    final String html = buildAnkiFieldPreviewHtml(
+      '<b>x</b>',
+      foreground: const Color(0xFF123456),
+    );
+    expect(html, contains('<body><b>x</b></body>'));
+    expect(html, contains("default-src 'none'"));
+    expect(html, contains('color:#123456'));
+  });
+
   testWidgets(
     'source field changes expose complete values and return only explicitly selected fields',
     (WidgetTester tester) async {
@@ -520,6 +557,9 @@ void main() {
         find.byKey(const ValueKey<String>('anki-source-change-Sentence')),
       );
       await tester.tap(find.text('Sentence'));
+      await tester.pumpAndSettle();
+      // 默认是渲染预览；切到源码后完整值都在（折叠只限行数，不截断文本）。
+      await tester.tap(find.text(t.card_source_review_view_source));
       await tester.pumpAndSettle();
       expect(find.text(original), findsOneWidget);
       expect(find.text(candidate), findsOneWidget);

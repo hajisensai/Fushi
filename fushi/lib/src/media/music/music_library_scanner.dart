@@ -37,6 +37,7 @@ class MusicScanSummary {
     required this.removedTrackCount,
     required this.errors,
     this.importedPlaylistCount = 0,
+    this.updatedPlaylistCount = 0,
   });
 
   /// 扫描后本来源的在库曲目数。
@@ -56,6 +57,9 @@ class MusicScanSummary {
 
   /// 本次新导入的播放列表文件数（`.m3u` / `.m3u8`，见 music_local_playlists.dart）。
   final int importedPlaylistCount;
+
+  /// 本次按文件原地更新的自动导入歌单数（列表文件变了、歌单没被用户改过）。
+  final int updatedPlaylistCount;
 
   /// 给来源行 `lastScanError` 的摘要；全部成功为 null。
   String? get errorSummary => errors.isEmpty
@@ -342,12 +346,17 @@ class MusicLibraryScanner {
           (path: e.path, mtimeMs: e.modifiedAt, size: e.sizeBytes),
     ];
     // 播放列表文件：Rust 远程游标不认它们，这里读字节、解析、按远程路径拼相对条目。
-    // 不需要自动导入的（[musicPlaylistFileNeedsAutoImport]）连字节都不取——每个远程文件
-    // 一次往返；筛过的结果经 extraPlaylists 交给 [_importPlaylists]，那里不再筛。
+    // 判据（[musicPlaylistFileAutoImportAction]）说不动的连字节都不取——每个远程文件一次
+    // 往返；筛过的经 extraPlaylists 交给 [_importPlaylists]，导入时在事务里再判一次。
     final List<MusicListedFile> playlistFiles = <MusicListedFile>[
       for (final MusicListedFile f in files)
         if (_isPlaylistFile(f.path) &&
-            await musicPlaylistFileNeedsAutoImport(_db, f.path))
+            await musicPlaylistFileAutoImportAction(
+                  _db,
+                  f.path,
+                  stamp: _listedStamp(f),
+                ) !=
+                MusicPlaylistFileAutoImportAction.skip)
           f,
     ];
     // CUE 与待导入的播放列表有界并发地取（远程每个文件一次往返，串行时扫描时延随文件数
@@ -367,7 +376,8 @@ class MusicLibraryScanner {
       for (final MusicListedFile f in playlistFiles)
         MusicScanPlaylist(
           f.path,
-          mtimeMs: f.mtimeMs ?? 0,
+          mtimeMs: _listedStamp(f).mtimeMs,
+          sizeBytes: _listedStamp(f).sizeBytes,
           playlist: resolveRemoteMusicPlaylistEntries(
             f.path,
             _playlistParser(fetched[f.path]!),
@@ -439,7 +449,7 @@ class MusicLibraryScanner {
     Future<void> Function(List<MusicScannedTrack> tracks)? prepareBatch,
     String? Function(MusicScannedTrack track)? coverPathOf,
     bool embeddedCoverReadable = true,
-    // 调用方已按 [musicPlaylistFileNeedsAutoImport] 筛过的列表（远程扫描）。
+    // 调用方已按 [musicPlaylistFileAutoImportAction] 筛过的列表（远程扫描）。
     List<MusicScanPlaylist> extraPlaylists = const <MusicScanPlaylist>[],
   }) async {
     final List<({String path, int mtimeAt, int size, String trackUid})> known =
@@ -492,9 +502,14 @@ class MusicLibraryScanner {
           case MusicScanCover():
             // 远程曲目的内嵌封面：本地扫描不会产出这种记录（封面之后按路径现读）。
             await onCover?.call(r);
-          case MusicScanPlaylist(:final String path):
-            // 本地扫描每次都报回目录里的全部列表文件：只留需要自动导入的。
-            if (await musicPlaylistFileNeedsAutoImport(_db, path)) {
+          case MusicScanPlaylist():
+            // 本地扫描每次都报回目录里的全部列表文件：只留判据说要动的。
+            if (await musicPlaylistFileAutoImportAction(
+                  _db,
+                  r.path,
+                  stamp: (mtimeMs: r.mtimeMs, sizeBytes: r.sizeBytes),
+                ) !=
+                MusicPlaylistFileAutoImportAction.skip) {
               playlists.add(r);
             }
         }
@@ -532,14 +547,18 @@ class MusicLibraryScanner {
     // 整源再做：writeMusicScanBatch / softDeleteMissingMusicTracks 各自在同一事务里只对
     // 改动到的目录重算（HBK-AUDIT-027），零变化的增量扫描不读任何归组数据。
     if (reparseAll) await _db.setPref(revisionKey, revision);
-    final int imported = await _importPlaylists(playlists, errors);
+    final ({int created, int updated}) imported = await _importPlaylists(
+      playlists,
+      errors,
+    );
     return MusicScanSummary(
       trackCount: seen.length,
       parsedTrackCount: parsed,
       unchangedFileCount: unchanged,
       removedTrackCount: removed,
       errors: errors,
-      importedPlaylistCount: imported,
+      importedPlaylistCount: imported.created,
+      updatedPlaylistCount: imported.updated,
     );
   }
 
@@ -591,6 +610,10 @@ class MusicLibraryScanner {
     );
   }
 
+  /// 远程列出的文件的指纹：来源报不出修改时刻 / 大小的记 -1（未知，见 [MusicPlaylistFileStamp]）。
+  static MusicPlaylistFileStamp _listedStamp(MusicListedFile f) =>
+      (mtimeMs: f.mtimeMs ?? -1, sizeBytes: f.size ?? -1);
+
   static bool _isPlaylistFile(String path) {
     final int dot = path.lastIndexOf('.');
     return dot >= 0 &&
@@ -599,38 +622,46 @@ class MusicLibraryScanner {
         );
   }
 
-  /// 曲目落库之后再导入本次见到的、需要自动导入的播放列表文件（条目要对上刚扫进来的
-  /// 曲目）；一条都没对上的不建歌单，下次扫描再试。单份列表出错记进 [errors]，不影响其余。
-  Future<int> _importPlaylists(
+  /// 曲目落库之后再自动导入本次见到的、判据说要动的播放列表文件（条目要对上刚扫进来的
+  /// 曲目）：新建或按文件原地更新；一条都没对上的不动，下次扫描再试。单份列表出错记进
+  /// [errors]，不影响其余。
+  Future<({int created, int updated})> _importPlaylists(
     List<MusicScanPlaylist> pending,
     List<MusicScanError> errors,
   ) async {
-    // [pending] 已按 [musicPlaylistFileNeedsAutoImport] 筛过（远程在取字节前、本地在
-    // 收扫描记录时）：一份待导入的都没有就不读曲库全表。
-    if (pending.isEmpty) return 0;
+    // [pending] 已按 [musicPlaylistFileAutoImportAction] 筛过（远程在取字节前、本地在
+    // 收扫描记录时）：一份要动的都没有就不读曲库全表。
+    if (pending.isEmpty) return (created: 0, updated: 0);
     final List<MusicTrackRow> library = await _db.listMusicTracks();
     final int now = DateTime.now().millisecondsSinceEpoch;
-    int imported = 0;
+    int created = 0;
+    int updated = 0;
     for (final MusicScanPlaylist pl in pending) {
       try {
-        final ({
-          MusicPlaylistImportOutcome outcome,
-          String playlistUid,
-          int matched,
-        })
-        r = await importMusicPlaylistFile(
-          _db,
-          path: pl.path,
-          file: pl.playlist,
-          now: now,
-          libraryTracks: library,
-        );
-        if (r.outcome == MusicPlaylistImportOutcome.imported) imported++;
+        final ({MusicPlaylistAutoImportOutcome outcome, String playlistUid}) r =
+            await autoImportMusicPlaylistFile(
+              _db,
+              path: pl.path,
+              file: pl.playlist,
+              stamp: (mtimeMs: pl.mtimeMs, sizeBytes: pl.sizeBytes),
+              now: now,
+              libraryTracks: library,
+            );
+        switch (r.outcome) {
+          case MusicPlaylistAutoImportOutcome.created:
+            created++;
+          case MusicPlaylistAutoImportOutcome.updated:
+            updated++;
+          case MusicPlaylistAutoImportOutcome.unchanged:
+          case MusicPlaylistAutoImportOutcome.skipped:
+          case MusicPlaylistAutoImportOutcome.noMatches:
+            break;
+        }
       } on Object catch (e) {
         errors.add(MusicScanError(pl.path, '$e'));
       }
     }
-    return imported;
+    return (created: created, updated: updated);
   }
 
   /// 扫一个音乐来源（本地目录）。原生库缺失（[NativeLibraryUnavailableError]）与根不可读
@@ -663,6 +694,7 @@ class MusicLibraryScanner {
       removedTrackCount: summary.removedTrackCount,
       errors: <MusicScanError>[...summary.errors, ...discErrors],
       importedPlaylistCount: summary.importedPlaylistCount,
+      updatedPlaylistCount: summary.updatedPlaylistCount,
     );
   }
 }

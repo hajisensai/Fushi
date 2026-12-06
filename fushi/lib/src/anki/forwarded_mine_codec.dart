@@ -101,6 +101,7 @@ class ForwardedMinePayloadBuilder {
       rawPayloadJson: rawPayloadJson,
       sentence: context.sentence,
       cueSentence: context.cueSentence,
+      subtitleTracks: context.subtitleTracks,
       documentTitle: context.documentTitle,
       sentenceOffset: context.sentenceOffset,
       source: context.source?.name,

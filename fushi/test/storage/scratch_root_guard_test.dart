@@ -68,8 +68,6 @@ void main() {
     expect(
       callers,
       <String>{
-        // iOS 文件选择器把选中的文件拷进 `<沙盒>/tmp`：要认得那个目录才能清。
-        'lib/src/engine_bindings.dart',
         // 全局查词宿主（原生）按 GetTempPath 写的日志。
         'lib/src/lookup/global_lookup_log.dart',
         // 语音 hook DLL（原生）按 GetTempPath 落的 wav。

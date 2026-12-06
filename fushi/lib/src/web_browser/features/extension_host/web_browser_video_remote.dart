@@ -804,6 +804,8 @@ class WebBrowserVideoRemote extends ChangeNotifier {
       stillFrameAtMs: (selection.startMs + cue.delayMs).clamp(0, 1 << 30),
       sentence: '',
       cueSentence: null,
+      // 浏览器扩展的页面播放器只回报当前那一条字幕，没有主 / 副两条流可取。
+      subtitleTracks: null,
     ), parsed.overrides);
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     // 手机送来的词典媒体已在 [parseVideoRemoteMineRequest] 里清洗过（只留落在词典资源根

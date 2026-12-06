@@ -1024,9 +1024,23 @@ void main() {
       expect(after.lastError, isNull);
       expect(after.retryCount, 0);
 
-      // 钉选的 Jimaku 条目带不过来：记进账本与 issue，测试名与实现一致。
-      expect((await ledgerDetail())['droppedJimakuPins'], 1);
-      expect(issueKinds(), contains(LegacyImportIssueKind.subtitlePinDropped));
+      // 旧订阅钉的 Jimaku 条目 + 语言原样成为新订阅的钉选，派生的每一集都带上它
+      // （拍板台 design-b3-n1-jimaku-pin）；不再记成「带不过来」。
+      final VideoDownloadSubtitlePin pin = VideoDownloadSubtitlePin(
+        provider: VideoSubtitlePinProvider.jimaku,
+        entryId: '99',
+        language: 'ja',
+      );
+      expect(after.subtitlePin, pin);
+      expect(
+        enqueued.map((VideoDownloadEnqueueRequest r) => r.subtitlePin),
+        everyElement(pin),
+      );
+      expect((await ledgerDetail())['droppedJimakuPins'], 0);
+      expect(
+        issueKinds(),
+        isNot(contains(LegacyImportIssueKind.subtitlePinDropped)),
+      );
     },
   );
 
@@ -1164,7 +1178,16 @@ void main() {
       }, reason: '`1_0`（整个动画大类）是搜索范围，不是候选的精确分类');
       final Map<String, dynamic> detail = await ledgerDetail();
       expect(detail['convertedLegacySubscriptionRows'], 1);
-      expect(detail['droppedJimakuPins'], 1);
+      expect(detail['droppedJimakuPins'], 0);
+      expect(
+        row.subtitlePin,
+        VideoDownloadSubtitlePin(
+          provider: VideoSubtitlePinProvider.jimaku,
+          entryId: '99',
+          language: 'ja',
+        ),
+        reason: 'filterJson 里的旧钉选并进 v185 的钉选列',
+      );
 
       // 用户在面板里启用后，订阅服务能跑。
       await database.updateVideoDownloadSubscription(
@@ -1196,8 +1219,8 @@ void main() {
   });
 
   // 设计 batch3 §3.11 说 Jimaku 意图已映射进任务表——实际只有**已下好**的字幕（暂存行，
-  // 条目 id 在 selectedSubtitleId 里）带得过来；`pending` 计划钉的条目，新管线没有「钉选
-  // 条目」可落（拍板台 design-b3-n1-jimaku-pin），如实记进账本 droppedJimakuPins 与
+  // 条目 id 在 selectedSubtitleId 里）带得过来；`pending` 计划钉的条目，在旧计划这条路上没有「钉选
+  // 条目」可生效（legacy 整理形态的字幕阶段只装暂存行、不搜），如实记进账本 droppedJimakuPins 与
   // issue，原 JSON 留在 legacy_import_archive/。非视频内容种类照常映射。用 v182 真实落盘的
   // 原样 JSON（含旧版才有的 `subtitleAlignPending` 等字段）钉住。
   test('v182 raw plan JSON: pending Jimaku pin is dropped and counted in the '

@@ -28,7 +28,7 @@ void main() {
       FushiClientUrl(url: 'http://other:1', hostId: 'B'),
     ];
     final HostIdentityBook<FushiClientUrl> book =
-        HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
+        HostIdentityBook<FushiClientUrl>(urls);
     final FushiPairLink link = interconnectStickerLinkFor(book, urls.first)!;
     expect(link.hasTicket, isFalse);
     expect(link.hostId, 'A');

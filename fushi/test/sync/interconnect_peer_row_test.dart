@@ -12,7 +12,7 @@ import 'sync_settings_schema_source_corpus.dart';
 /// 选什么显示 / 测哪些行是纯函数（单测）；面板是私有 State，接线用源码守卫
 /// （同目录 `interconnect_settings_bug1693_guard_test.dart` 范式）。
 HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
-    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+    HostIdentityBook<FushiClientUrl>(rows);
 
 void main() {
   group('BUG-4275 interconnectPeerRowName', () {

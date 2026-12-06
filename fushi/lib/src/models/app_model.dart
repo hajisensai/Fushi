@@ -3329,7 +3329,7 @@ class AppModel
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
-      fallbackToken: await SyncRepository(_database).getFushiClientToken(),
+
       mutateUrls:
           (List<FushiClientUrl> Function(List<FushiClientUrl>) transform) =>
               SyncRepository(_database).updateFushiClientUrls(transform),
@@ -6490,10 +6490,7 @@ class AppModel
   HostIdentityBook<FushiClientUrl> get pairedFushiClientUrls =>
       _pairedFushiClientUrls;
   HostIdentityBook<FushiClientUrl> _pairedFushiClientUrls =
-      HostIdentityBook<FushiClientUrl>(
-        const <FushiClientUrl>[],
-        fallbackToken: null,
-      );
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[]);
 
   /// 重读 [pairedFushiClientUrls]。读失败只记日志、保留旧副本（只是一行副标题）。
   Future<void> refreshPairedFushiClientUrls() async {

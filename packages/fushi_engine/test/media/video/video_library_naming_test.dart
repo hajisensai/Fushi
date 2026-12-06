@@ -41,6 +41,21 @@ void main() {
       expect(kVideoLibraryExtrasDirectoryName, 'Extras');
     });
 
+    test('one padded token for display too: no season → E02, season → S01', () {
+      expect(videoEpisodeToken(null, 2), 'E02');
+      expect(videoEpisodeToken(null, 1, lastEpisode: 2), 'E01-E02');
+      expect(videoEpisodeToken(null, 123), 'E123');
+      expect(videoSeasonToken(1), 'S01');
+      expect(videoSeasonToken(0), 'S00');
+      expect(videoFractionalEpisodeToken(3), 'E03');
+      expect(videoFractionalEpisodeToken(12.5), 'E12.5');
+      expect(
+        parseVideoEpisodeToken(videoEpisodeToken(null, 2)),
+        isNull,
+        reason: '无季号记号不是磁盘文件名形态',
+      );
+    });
+
     test('rejects malformed tokens', () {
       for (final String bad in <String>[
         'S1E2',

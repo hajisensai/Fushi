@@ -60121,6 +60121,29 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     requiredDuringInsert: false,
   );
   @override
+  late final GeneratedColumnWithTypeConverter<VideoDownloadSubtitlePin?, String>
+  subtitlePin =
+      GeneratedColumn<String>(
+        'subtitle_pin_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<VideoDownloadSubtitlePin?>(
+        $VideoDownloadJobsTable.$convertersubtitlePin,
+      );
+  static const VerificationMeta _importedEarlyAtMeta = const VerificationMeta(
+    'importedEarlyAt',
+  );
+  @override
+  late final GeneratedColumn<int> importedEarlyAt = GeneratedColumn<int>(
+    'imported_early_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
   late final GeneratedColumnWithTypeConverter<StoredPath?, String>
   observedSavePath =
       GeneratedColumn<String>(
@@ -60317,6 +60340,8 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     organizationPolicy,
     subtitlePolicy,
     releasePayload,
+    subtitlePin,
+    importedEarlyAt,
     observedSavePath,
     targetRelativeRoot,
     lifecycle,
@@ -60557,6 +60582,15 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         ),
       );
     }
+    if (data.containsKey('imported_early_at')) {
+      context.handle(
+        _importedEarlyAtMeta,
+        importedEarlyAt.isAcceptableOrUnknown(
+          data['imported_early_at']!,
+          _importedEarlyAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('target_relative_root')) {
       context.handle(
         _targetRelativeRootMeta,
@@ -60775,6 +60809,16 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         DriftSqlType.string,
         data['${effectivePrefix}release_payload'],
       ),
+      subtitlePin: $VideoDownloadJobsTable.$convertersubtitlePin.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}subtitle_pin_json'],
+        ),
+      ),
+      importedEarlyAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}imported_early_at'],
+      ),
       observedSavePath: $VideoDownloadJobsTable.$converterobservedSavePathn
           .fromSql(
             attachedDatabase.typeMapping.read(
@@ -60846,6 +60890,8 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     return $VideoDownloadJobsTable(attachedDatabase, alias);
   }
 
+  static TypeConverter<VideoDownloadSubtitlePin?, String?>
+  $convertersubtitlePin = const VideoDownloadSubtitlePinConverter();
   static TypeConverter<StoredPath, String> $converterobservedSavePath =
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $converterobservedSavePathn =
@@ -60904,6 +60950,17 @@ class VideoDownloadJobRow extends DataClass
   /// 不再从文件行反推形态。
   final String? releasePayload;
 
+  /// v185：用户手选的字幕条目钉选（[VideoDownloadSubtitlePin]：来源 + 条目 id + 语言，拍板台
+  /// `design-b3-n1-jimaku-pin`）。NULL = 没钉选，字幕阶段按全局字幕语言 + 作品身份自动匹配；
+  /// 有值时字幕阶段只在这个条目里按包内真实文件名对位。
+  final VideoDownloadSubtitlePin? subtitlePin;
+
+  /// v185：边下边播——下载途中已提前整理并入库的时刻（拍板台
+  /// `design-b3-n1-play-while-dl`）。NULL = 没提前入库。任务仍停在 `download` 阶段被跟踪
+  /// 进度；下完后整理阶段认领已落位的文件、照常补字幕与刮削。「文件还没进受管来源」的
+  /// 判据（订阅改目标来源、来源失效改绑）按这一列区分下载中的任务，不再只看阶段。
+  final int? importedEarlyAt;
+
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
   final StoredPath? observedSavePath;
   final String? targetRelativeRoot;
@@ -60948,6 +61005,8 @@ class VideoDownloadJobRow extends DataClass
     required this.organizationPolicy,
     required this.subtitlePolicy,
     this.releasePayload,
+    this.subtitlePin,
+    this.importedEarlyAt,
     this.observedSavePath,
     this.targetRelativeRoot,
     required this.lifecycle,
@@ -61023,6 +61082,14 @@ class VideoDownloadJobRow extends DataClass
     map['subtitle_policy'] = Variable<String>(subtitlePolicy);
     if (!nullToAbsent || releasePayload != null) {
       map['release_payload'] = Variable<String>(releasePayload);
+    }
+    if (!nullToAbsent || subtitlePin != null) {
+      map['subtitle_pin_json'] = Variable<String>(
+        $VideoDownloadJobsTable.$convertersubtitlePin.toSql(subtitlePin),
+      );
+    }
+    if (!nullToAbsent || importedEarlyAt != null) {
+      map['imported_early_at'] = Variable<int>(importedEarlyAt);
     }
     if (!nullToAbsent || observedSavePath != null) {
       map['observed_save_path'] = Variable<String>(
@@ -61117,6 +61184,12 @@ class VideoDownloadJobRow extends DataClass
       releasePayload: releasePayload == null && nullToAbsent
           ? const Value.absent()
           : Value(releasePayload),
+      subtitlePin: subtitlePin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(subtitlePin),
+      importedEarlyAt: importedEarlyAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(importedEarlyAt),
       observedSavePath: observedSavePath == null && nullToAbsent
           ? const Value.absent()
           : Value(observedSavePath),
@@ -61186,6 +61259,10 @@ class VideoDownloadJobRow extends DataClass
       ),
       subtitlePolicy: serializer.fromJson<String>(json['subtitlePolicy']),
       releasePayload: serializer.fromJson<String?>(json['releasePayload']),
+      subtitlePin: serializer.fromJson<VideoDownloadSubtitlePin?>(
+        json['subtitlePin'],
+      ),
+      importedEarlyAt: serializer.fromJson<int?>(json['importedEarlyAt']),
       observedSavePath: serializer.fromJson<StoredPath?>(
         json['observedSavePath'],
       ),
@@ -61236,6 +61313,8 @@ class VideoDownloadJobRow extends DataClass
       'organizationPolicy': serializer.toJson<String>(organizationPolicy),
       'subtitlePolicy': serializer.toJson<String>(subtitlePolicy),
       'releasePayload': serializer.toJson<String?>(releasePayload),
+      'subtitlePin': serializer.toJson<VideoDownloadSubtitlePin?>(subtitlePin),
+      'importedEarlyAt': serializer.toJson<int?>(importedEarlyAt),
       'observedSavePath': serializer.toJson<StoredPath?>(observedSavePath),
       'targetRelativeRoot': serializer.toJson<String?>(targetRelativeRoot),
       'lifecycle': serializer.toJson<String>(lifecycle),
@@ -61280,6 +61359,8 @@ class VideoDownloadJobRow extends DataClass
     String? organizationPolicy,
     String? subtitlePolicy,
     Value<String?> releasePayload = const Value.absent(),
+    Value<VideoDownloadSubtitlePin?> subtitlePin = const Value.absent(),
+    Value<int?> importedEarlyAt = const Value.absent(),
     Value<StoredPath?> observedSavePath = const Value.absent(),
     Value<String?> targetRelativeRoot = const Value.absent(),
     String? lifecycle,
@@ -61335,6 +61416,10 @@ class VideoDownloadJobRow extends DataClass
     releasePayload: releasePayload.present
         ? releasePayload.value
         : this.releasePayload,
+    subtitlePin: subtitlePin.present ? subtitlePin.value : this.subtitlePin,
+    importedEarlyAt: importedEarlyAt.present
+        ? importedEarlyAt.value
+        : this.importedEarlyAt,
     observedSavePath: observedSavePath.present
         ? observedSavePath.value
         : this.observedSavePath,
@@ -61420,6 +61505,12 @@ class VideoDownloadJobRow extends DataClass
       releasePayload: data.releasePayload.present
           ? data.releasePayload.value
           : this.releasePayload,
+      subtitlePin: data.subtitlePin.present
+          ? data.subtitlePin.value
+          : this.subtitlePin,
+      importedEarlyAt: data.importedEarlyAt.present
+          ? data.importedEarlyAt.value
+          : this.importedEarlyAt,
       observedSavePath: data.observedSavePath.present
           ? data.observedSavePath.value
           : this.observedSavePath,
@@ -61482,6 +61573,8 @@ class VideoDownloadJobRow extends DataClass
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
           ..write('releasePayload: $releasePayload, ')
+          ..write('subtitlePin: $subtitlePin, ')
+          ..write('importedEarlyAt: $importedEarlyAt, ')
           ..write('observedSavePath: $observedSavePath, ')
           ..write('targetRelativeRoot: $targetRelativeRoot, ')
           ..write('lifecycle: $lifecycle, ')
@@ -61528,6 +61621,8 @@ class VideoDownloadJobRow extends DataClass
     organizationPolicy,
     subtitlePolicy,
     releasePayload,
+    subtitlePin,
+    importedEarlyAt,
     observedSavePath,
     targetRelativeRoot,
     lifecycle,
@@ -61573,6 +61668,8 @@ class VideoDownloadJobRow extends DataClass
           other.organizationPolicy == this.organizationPolicy &&
           other.subtitlePolicy == this.subtitlePolicy &&
           other.releasePayload == this.releasePayload &&
+          other.subtitlePin == this.subtitlePin &&
+          other.importedEarlyAt == this.importedEarlyAt &&
           other.observedSavePath == this.observedSavePath &&
           other.targetRelativeRoot == this.targetRelativeRoot &&
           other.lifecycle == this.lifecycle &&
@@ -61616,6 +61713,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
   final Value<String> organizationPolicy;
   final Value<String> subtitlePolicy;
   final Value<String?> releasePayload;
+  final Value<VideoDownloadSubtitlePin?> subtitlePin;
+  final Value<int?> importedEarlyAt;
   final Value<StoredPath?> observedSavePath;
   final Value<String?> targetRelativeRoot;
   final Value<String> lifecycle;
@@ -61658,6 +61757,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
     this.releasePayload = const Value.absent(),
+    this.subtitlePin = const Value.absent(),
+    this.importedEarlyAt = const Value.absent(),
     this.observedSavePath = const Value.absent(),
     this.targetRelativeRoot = const Value.absent(),
     this.lifecycle = const Value.absent(),
@@ -61701,6 +61802,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
     this.releasePayload = const Value.absent(),
+    this.subtitlePin = const Value.absent(),
+    this.importedEarlyAt = const Value.absent(),
     this.observedSavePath = const Value.absent(),
     this.targetRelativeRoot = const Value.absent(),
     this.lifecycle = const Value.absent(),
@@ -61752,6 +61855,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     Expression<String>? organizationPolicy,
     Expression<String>? subtitlePolicy,
     Expression<String>? releasePayload,
+    Expression<String>? subtitlePin,
+    Expression<int>? importedEarlyAt,
     Expression<String>? observedSavePath,
     Expression<String>? targetRelativeRoot,
     Expression<String>? lifecycle,
@@ -61796,6 +61901,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
       if (organizationPolicy != null) 'organization_policy': organizationPolicy,
       if (subtitlePolicy != null) 'subtitle_policy': subtitlePolicy,
       if (releasePayload != null) 'release_payload': releasePayload,
+      if (subtitlePin != null) 'subtitle_pin_json': subtitlePin,
+      if (importedEarlyAt != null) 'imported_early_at': importedEarlyAt,
       if (observedSavePath != null) 'observed_save_path': observedSavePath,
       if (targetRelativeRoot != null)
         'target_relative_root': targetRelativeRoot,
@@ -61842,6 +61949,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     Value<String>? organizationPolicy,
     Value<String>? subtitlePolicy,
     Value<String?>? releasePayload,
+    Value<VideoDownloadSubtitlePin?>? subtitlePin,
+    Value<int?>? importedEarlyAt,
     Value<StoredPath?>? observedSavePath,
     Value<String?>? targetRelativeRoot,
     Value<String>? lifecycle,
@@ -61885,6 +61994,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
       organizationPolicy: organizationPolicy ?? this.organizationPolicy,
       subtitlePolicy: subtitlePolicy ?? this.subtitlePolicy,
       releasePayload: releasePayload ?? this.releasePayload,
+      subtitlePin: subtitlePin ?? this.subtitlePin,
+      importedEarlyAt: importedEarlyAt ?? this.importedEarlyAt,
       observedSavePath: observedSavePath ?? this.observedSavePath,
       targetRelativeRoot: targetRelativeRoot ?? this.targetRelativeRoot,
       lifecycle: lifecycle ?? this.lifecycle,
@@ -61982,6 +62093,14 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     if (releasePayload.present) {
       map['release_payload'] = Variable<String>(releasePayload.value);
     }
+    if (subtitlePin.present) {
+      map['subtitle_pin_json'] = Variable<String>(
+        $VideoDownloadJobsTable.$convertersubtitlePin.toSql(subtitlePin.value),
+      );
+    }
+    if (importedEarlyAt.present) {
+      map['imported_early_at'] = Variable<int>(importedEarlyAt.value);
+    }
     if (observedSavePath.present) {
       map['observed_save_path'] = Variable<String>(
         $VideoDownloadJobsTable.$converterobservedSavePathn.toSql(
@@ -62065,6 +62184,8 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
           ..write('releasePayload: $releasePayload, ')
+          ..write('subtitlePin: $subtitlePin, ')
+          ..write('importedEarlyAt: $importedEarlyAt, ')
           ..write('observedSavePath: $observedSavePath, ')
           ..write('targetRelativeRoot: $targetRelativeRoot, ')
           ..write('lifecycle: $lifecycle, ')
@@ -64205,6 +64326,18 @@ class $VideoDownloadSubscriptionsTable extends VideoDownloadSubscriptions
     requiredDuringInsert: false,
     defaultValue: const Constant('bestEffort'),
   );
+  @override
+  late final GeneratedColumnWithTypeConverter<VideoDownloadSubtitlePin?, String>
+  subtitlePin =
+      GeneratedColumn<String>(
+        'subtitle_pin_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<VideoDownloadSubtitlePin?>(
+        $VideoDownloadSubscriptionsTable.$convertersubtitlePin,
+      );
   static const VerificationMeta _enabledMeta = const VerificationMeta(
     'enabled',
   );
@@ -64356,6 +64489,7 @@ class $VideoDownloadSubscriptionsTable extends VideoDownloadSubscriptions
     collectionId,
     organizationPolicy,
     subtitlePolicy,
+    subtitlePin,
     enabled,
     nextCheckAt,
     claimedBy,
@@ -64763,6 +64897,13 @@ class $VideoDownloadSubscriptionsTable extends VideoDownloadSubscriptions
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_policy'],
       )!,
+      subtitlePin: $VideoDownloadSubscriptionsTable.$convertersubtitlePin
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}subtitle_pin_json'],
+            ),
+          ),
       enabled: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}enabled'],
@@ -64814,6 +64955,9 @@ class $VideoDownloadSubscriptionsTable extends VideoDownloadSubscriptions
   $VideoDownloadSubscriptionsTable createAlias(String alias) {
     return $VideoDownloadSubscriptionsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<VideoDownloadSubtitlePin?, String?>
+  $convertersubtitlePin = const VideoDownloadSubtitlePinConverter();
 }
 
 class VideoDownloadSubscriptionRow extends DataClass
@@ -64846,6 +64990,10 @@ class VideoDownloadSubscriptionRow extends DataClass
   final int? collectionId;
   final String organizationPolicy;
   final String subtitlePolicy;
+
+  /// v185：订阅带的字幕条目钉选（同 `video_download_jobs.subtitle_pin_json`）；订阅派生的
+  /// 任务继承它。NULL = 没钉选。
+  final VideoDownloadSubtitlePin? subtitlePin;
   final bool enabled;
   final int? nextCheckAt;
   final String? claimedBy;
@@ -64881,6 +65029,7 @@ class VideoDownloadSubscriptionRow extends DataClass
     this.collectionId,
     required this.organizationPolicy,
     required this.subtitlePolicy,
+    this.subtitlePin,
     required this.enabled,
     this.nextCheckAt,
     this.claimedBy,
@@ -64943,6 +65092,13 @@ class VideoDownloadSubscriptionRow extends DataClass
     }
     map['organization_policy'] = Variable<String>(organizationPolicy);
     map['subtitle_policy'] = Variable<String>(subtitlePolicy);
+    if (!nullToAbsent || subtitlePin != null) {
+      map['subtitle_pin_json'] = Variable<String>(
+        $VideoDownloadSubscriptionsTable.$convertersubtitlePin.toSql(
+          subtitlePin,
+        ),
+      );
+    }
     map['enabled'] = Variable<bool>(enabled);
     if (!nullToAbsent || nextCheckAt != null) {
       map['next_check_at'] = Variable<int>(nextCheckAt);
@@ -65018,6 +65174,9 @@ class VideoDownloadSubscriptionRow extends DataClass
           : Value(collectionId),
       organizationPolicy: Value(organizationPolicy),
       subtitlePolicy: Value(subtitlePolicy),
+      subtitlePin: subtitlePin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(subtitlePin),
       enabled: Value(enabled),
       nextCheckAt: nextCheckAt == null && nullToAbsent
           ? const Value.absent()
@@ -65079,6 +65238,9 @@ class VideoDownloadSubscriptionRow extends DataClass
         json['organizationPolicy'],
       ),
       subtitlePolicy: serializer.fromJson<String>(json['subtitlePolicy']),
+      subtitlePin: serializer.fromJson<VideoDownloadSubtitlePin?>(
+        json['subtitlePin'],
+      ),
       enabled: serializer.fromJson<bool>(json['enabled']),
       nextCheckAt: serializer.fromJson<int?>(json['nextCheckAt']),
       claimedBy: serializer.fromJson<String?>(json['claimedBy']),
@@ -65119,6 +65281,7 @@ class VideoDownloadSubscriptionRow extends DataClass
       'collectionId': serializer.toJson<int?>(collectionId),
       'organizationPolicy': serializer.toJson<String>(organizationPolicy),
       'subtitlePolicy': serializer.toJson<String>(subtitlePolicy),
+      'subtitlePin': serializer.toJson<VideoDownloadSubtitlePin?>(subtitlePin),
       'enabled': serializer.toJson<bool>(enabled),
       'nextCheckAt': serializer.toJson<int?>(nextCheckAt),
       'claimedBy': serializer.toJson<String?>(claimedBy),
@@ -65157,6 +65320,7 @@ class VideoDownloadSubscriptionRow extends DataClass
     Value<int?> collectionId = const Value.absent(),
     String? organizationPolicy,
     String? subtitlePolicy,
+    Value<VideoDownloadSubtitlePin?> subtitlePin = const Value.absent(),
     bool? enabled,
     Value<int?> nextCheckAt = const Value.absent(),
     Value<String?> claimedBy = const Value.absent(),
@@ -65202,6 +65366,7 @@ class VideoDownloadSubscriptionRow extends DataClass
     collectionId: collectionId.present ? collectionId.value : this.collectionId,
     organizationPolicy: organizationPolicy ?? this.organizationPolicy,
     subtitlePolicy: subtitlePolicy ?? this.subtitlePolicy,
+    subtitlePin: subtitlePin.present ? subtitlePin.value : this.subtitlePin,
     enabled: enabled ?? this.enabled,
     nextCheckAt: nextCheckAt.present ? nextCheckAt.value : this.nextCheckAt,
     claimedBy: claimedBy.present ? claimedBy.value : this.claimedBy,
@@ -65279,6 +65444,9 @@ class VideoDownloadSubscriptionRow extends DataClass
       subtitlePolicy: data.subtitlePolicy.present
           ? data.subtitlePolicy.value
           : this.subtitlePolicy,
+      subtitlePin: data.subtitlePin.present
+          ? data.subtitlePin.value
+          : this.subtitlePin,
       enabled: data.enabled.present ? data.enabled.value : this.enabled,
       nextCheckAt: data.nextCheckAt.present
           ? data.nextCheckAt.value
@@ -65331,6 +65499,7 @@ class VideoDownloadSubscriptionRow extends DataClass
           ..write('collectionId: $collectionId, ')
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
+          ..write('subtitlePin: $subtitlePin, ')
           ..write('enabled: $enabled, ')
           ..write('nextCheckAt: $nextCheckAt, ')
           ..write('claimedBy: $claimedBy, ')
@@ -65371,6 +65540,7 @@ class VideoDownloadSubscriptionRow extends DataClass
     collectionId,
     organizationPolicy,
     subtitlePolicy,
+    subtitlePin,
     enabled,
     nextCheckAt,
     claimedBy,
@@ -65410,6 +65580,7 @@ class VideoDownloadSubscriptionRow extends DataClass
           other.collectionId == this.collectionId &&
           other.organizationPolicy == this.organizationPolicy &&
           other.subtitlePolicy == this.subtitlePolicy &&
+          other.subtitlePin == this.subtitlePin &&
           other.enabled == this.enabled &&
           other.nextCheckAt == this.nextCheckAt &&
           other.claimedBy == this.claimedBy &&
@@ -65448,6 +65619,7 @@ class VideoDownloadSubscriptionsCompanion
   final Value<int?> collectionId;
   final Value<String> organizationPolicy;
   final Value<String> subtitlePolicy;
+  final Value<VideoDownloadSubtitlePin?> subtitlePin;
   final Value<bool> enabled;
   final Value<int?> nextCheckAt;
   final Value<String?> claimedBy;
@@ -65484,6 +65656,7 @@ class VideoDownloadSubscriptionsCompanion
     this.collectionId = const Value.absent(),
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
+    this.subtitlePin = const Value.absent(),
     this.enabled = const Value.absent(),
     this.nextCheckAt = const Value.absent(),
     this.claimedBy = const Value.absent(),
@@ -65521,6 +65694,7 @@ class VideoDownloadSubscriptionsCompanion
     this.collectionId = const Value.absent(),
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
+    this.subtitlePin = const Value.absent(),
     this.enabled = const Value.absent(),
     this.nextCheckAt = const Value.absent(),
     this.claimedBy = const Value.absent(),
@@ -65566,6 +65740,7 @@ class VideoDownloadSubscriptionsCompanion
     Expression<int>? collectionId,
     Expression<String>? organizationPolicy,
     Expression<String>? subtitlePolicy,
+    Expression<String>? subtitlePin,
     Expression<bool>? enabled,
     Expression<int>? nextCheckAt,
     Expression<String>? claimedBy,
@@ -65603,6 +65778,7 @@ class VideoDownloadSubscriptionsCompanion
       if (collectionId != null) 'collection_id': collectionId,
       if (organizationPolicy != null) 'organization_policy': organizationPolicy,
       if (subtitlePolicy != null) 'subtitle_policy': subtitlePolicy,
+      if (subtitlePin != null) 'subtitle_pin_json': subtitlePin,
       if (enabled != null) 'enabled': enabled,
       if (nextCheckAt != null) 'next_check_at': nextCheckAt,
       if (claimedBy != null) 'claimed_by': claimedBy,
@@ -65642,6 +65818,7 @@ class VideoDownloadSubscriptionsCompanion
     Value<int?>? collectionId,
     Value<String>? organizationPolicy,
     Value<String>? subtitlePolicy,
+    Value<VideoDownloadSubtitlePin?>? subtitlePin,
     Value<bool>? enabled,
     Value<int?>? nextCheckAt,
     Value<String?>? claimedBy,
@@ -65679,6 +65856,7 @@ class VideoDownloadSubscriptionsCompanion
       collectionId: collectionId ?? this.collectionId,
       organizationPolicy: organizationPolicy ?? this.organizationPolicy,
       subtitlePolicy: subtitlePolicy ?? this.subtitlePolicy,
+      subtitlePin: subtitlePin ?? this.subtitlePin,
       enabled: enabled ?? this.enabled,
       nextCheckAt: nextCheckAt ?? this.nextCheckAt,
       claimedBy: claimedBy ?? this.claimedBy,
@@ -65766,6 +65944,13 @@ class VideoDownloadSubscriptionsCompanion
     if (subtitlePolicy.present) {
       map['subtitle_policy'] = Variable<String>(subtitlePolicy.value);
     }
+    if (subtitlePin.present) {
+      map['subtitle_pin_json'] = Variable<String>(
+        $VideoDownloadSubscriptionsTable.$convertersubtitlePin.toSql(
+          subtitlePin.value,
+        ),
+      );
+    }
     if (enabled.present) {
       map['enabled'] = Variable<bool>(enabled.value);
     }
@@ -65831,6 +66016,7 @@ class VideoDownloadSubscriptionsCompanion
           ..write('collectionId: $collectionId, ')
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
+          ..write('subtitlePin: $subtitlePin, ')
           ..write('enabled: $enabled, ')
           ..write('nextCheckAt: $nextCheckAt, ')
           ..write('claimedBy: $claimedBy, ')
@@ -89459,6 +89645,463 @@ class MusicPlaylistEntriesCompanion
   }
 }
 
+class $MusicPlaylistFileImportsTable extends MusicPlaylistFileImports
+    with TableInfo<$MusicPlaylistFileImportsTable, MusicPlaylistFileImportRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MusicPlaylistFileImportsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _playlistUidMeta = const VerificationMeta(
+    'playlistUid',
+  );
+  @override
+  late final GeneratedColumn<String> playlistUid = GeneratedColumn<String>(
+    'playlist_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileMtimeMsMeta = const VerificationMeta(
+    'fileMtimeMs',
+  );
+  @override
+  late final GeneratedColumn<int> fileMtimeMs = GeneratedColumn<int>(
+    'file_mtime_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileSizeMeta = const VerificationMeta(
+    'fileSize',
+  );
+  @override
+  late final GeneratedColumn<int> fileSize = GeneratedColumn<int>(
+    'file_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileDigestMeta = const VerificationMeta(
+    'fileDigest',
+  );
+  @override
+  late final GeneratedColumn<String> fileDigest = GeneratedColumn<String>(
+    'file_digest',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entriesDigestMeta = const VerificationMeta(
+    'entriesDigest',
+  );
+  @override
+  late final GeneratedColumn<String> entriesDigest = GeneratedColumn<String>(
+    'entries_digest',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _recordedAtMeta = const VerificationMeta(
+    'recordedAt',
+  );
+  @override
+  late final GeneratedColumn<int> recordedAt = GeneratedColumn<int>(
+    'recorded_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    playlistUid,
+    fileMtimeMs,
+    fileSize,
+    fileDigest,
+    entriesDigest,
+    recordedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'music_playlist_file_imports';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MusicPlaylistFileImportRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('playlist_uid')) {
+      context.handle(
+        _playlistUidMeta,
+        playlistUid.isAcceptableOrUnknown(
+          data['playlist_uid']!,
+          _playlistUidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_playlistUidMeta);
+    }
+    if (data.containsKey('file_mtime_ms')) {
+      context.handle(
+        _fileMtimeMsMeta,
+        fileMtimeMs.isAcceptableOrUnknown(
+          data['file_mtime_ms']!,
+          _fileMtimeMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fileMtimeMsMeta);
+    }
+    if (data.containsKey('file_size')) {
+      context.handle(
+        _fileSizeMeta,
+        fileSize.isAcceptableOrUnknown(data['file_size']!, _fileSizeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fileSizeMeta);
+    }
+    if (data.containsKey('file_digest')) {
+      context.handle(
+        _fileDigestMeta,
+        fileDigest.isAcceptableOrUnknown(data['file_digest']!, _fileDigestMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fileDigestMeta);
+    }
+    if (data.containsKey('entries_digest')) {
+      context.handle(
+        _entriesDigestMeta,
+        entriesDigest.isAcceptableOrUnknown(
+          data['entries_digest']!,
+          _entriesDigestMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_entriesDigestMeta);
+    }
+    if (data.containsKey('recorded_at')) {
+      context.handle(
+        _recordedAtMeta,
+        recordedAt.isAcceptableOrUnknown(data['recorded_at']!, _recordedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {playlistUid};
+  @override
+  MusicPlaylistFileImportRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MusicPlaylistFileImportRow(
+      playlistUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}playlist_uid'],
+      )!,
+      fileMtimeMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_mtime_ms'],
+      )!,
+      fileSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_size'],
+      )!,
+      fileDigest: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_digest'],
+      )!,
+      entriesDigest: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entries_digest'],
+      )!,
+      recordedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}recorded_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MusicPlaylistFileImportsTable createAlias(String alias) {
+    return $MusicPlaylistFileImportsTable(attachedDatabase, alias);
+  }
+}
+
+class MusicPlaylistFileImportRow extends DataClass
+    implements Insertable<MusicPlaylistFileImportRow> {
+  final String playlistUid;
+
+  /// 列表文件的修改时刻（毫秒）。
+  final int fileMtimeMs;
+
+  /// 列表文件的字节数。
+  final int fileSize;
+
+  /// 列表文件内容的摘要。
+  final String fileDigest;
+
+  /// 导入 / 上次按文件更新后歌单内容的摘要。
+  final String entriesDigest;
+
+  /// 这一行最后一次写入的时刻（毫秒）。
+  final int recordedAt;
+  const MusicPlaylistFileImportRow({
+    required this.playlistUid,
+    required this.fileMtimeMs,
+    required this.fileSize,
+    required this.fileDigest,
+    required this.entriesDigest,
+    required this.recordedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['playlist_uid'] = Variable<String>(playlistUid);
+    map['file_mtime_ms'] = Variable<int>(fileMtimeMs);
+    map['file_size'] = Variable<int>(fileSize);
+    map['file_digest'] = Variable<String>(fileDigest);
+    map['entries_digest'] = Variable<String>(entriesDigest);
+    map['recorded_at'] = Variable<int>(recordedAt);
+    return map;
+  }
+
+  MusicPlaylistFileImportsCompanion toCompanion(bool nullToAbsent) {
+    return MusicPlaylistFileImportsCompanion(
+      playlistUid: Value(playlistUid),
+      fileMtimeMs: Value(fileMtimeMs),
+      fileSize: Value(fileSize),
+      fileDigest: Value(fileDigest),
+      entriesDigest: Value(entriesDigest),
+      recordedAt: Value(recordedAt),
+    );
+  }
+
+  factory MusicPlaylistFileImportRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MusicPlaylistFileImportRow(
+      playlistUid: serializer.fromJson<String>(json['playlistUid']),
+      fileMtimeMs: serializer.fromJson<int>(json['fileMtimeMs']),
+      fileSize: serializer.fromJson<int>(json['fileSize']),
+      fileDigest: serializer.fromJson<String>(json['fileDigest']),
+      entriesDigest: serializer.fromJson<String>(json['entriesDigest']),
+      recordedAt: serializer.fromJson<int>(json['recordedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'playlistUid': serializer.toJson<String>(playlistUid),
+      'fileMtimeMs': serializer.toJson<int>(fileMtimeMs),
+      'fileSize': serializer.toJson<int>(fileSize),
+      'fileDigest': serializer.toJson<String>(fileDigest),
+      'entriesDigest': serializer.toJson<String>(entriesDigest),
+      'recordedAt': serializer.toJson<int>(recordedAt),
+    };
+  }
+
+  MusicPlaylistFileImportRow copyWith({
+    String? playlistUid,
+    int? fileMtimeMs,
+    int? fileSize,
+    String? fileDigest,
+    String? entriesDigest,
+    int? recordedAt,
+  }) => MusicPlaylistFileImportRow(
+    playlistUid: playlistUid ?? this.playlistUid,
+    fileMtimeMs: fileMtimeMs ?? this.fileMtimeMs,
+    fileSize: fileSize ?? this.fileSize,
+    fileDigest: fileDigest ?? this.fileDigest,
+    entriesDigest: entriesDigest ?? this.entriesDigest,
+    recordedAt: recordedAt ?? this.recordedAt,
+  );
+  MusicPlaylistFileImportRow copyWithCompanion(
+    MusicPlaylistFileImportsCompanion data,
+  ) {
+    return MusicPlaylistFileImportRow(
+      playlistUid: data.playlistUid.present
+          ? data.playlistUid.value
+          : this.playlistUid,
+      fileMtimeMs: data.fileMtimeMs.present
+          ? data.fileMtimeMs.value
+          : this.fileMtimeMs,
+      fileSize: data.fileSize.present ? data.fileSize.value : this.fileSize,
+      fileDigest: data.fileDigest.present
+          ? data.fileDigest.value
+          : this.fileDigest,
+      entriesDigest: data.entriesDigest.present
+          ? data.entriesDigest.value
+          : this.entriesDigest,
+      recordedAt: data.recordedAt.present
+          ? data.recordedAt.value
+          : this.recordedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MusicPlaylistFileImportRow(')
+          ..write('playlistUid: $playlistUid, ')
+          ..write('fileMtimeMs: $fileMtimeMs, ')
+          ..write('fileSize: $fileSize, ')
+          ..write('fileDigest: $fileDigest, ')
+          ..write('entriesDigest: $entriesDigest, ')
+          ..write('recordedAt: $recordedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    playlistUid,
+    fileMtimeMs,
+    fileSize,
+    fileDigest,
+    entriesDigest,
+    recordedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MusicPlaylistFileImportRow &&
+          other.playlistUid == this.playlistUid &&
+          other.fileMtimeMs == this.fileMtimeMs &&
+          other.fileSize == this.fileSize &&
+          other.fileDigest == this.fileDigest &&
+          other.entriesDigest == this.entriesDigest &&
+          other.recordedAt == this.recordedAt);
+}
+
+class MusicPlaylistFileImportsCompanion
+    extends UpdateCompanion<MusicPlaylistFileImportRow> {
+  final Value<String> playlistUid;
+  final Value<int> fileMtimeMs;
+  final Value<int> fileSize;
+  final Value<String> fileDigest;
+  final Value<String> entriesDigest;
+  final Value<int> recordedAt;
+  final Value<int> rowid;
+  const MusicPlaylistFileImportsCompanion({
+    this.playlistUid = const Value.absent(),
+    this.fileMtimeMs = const Value.absent(),
+    this.fileSize = const Value.absent(),
+    this.fileDigest = const Value.absent(),
+    this.entriesDigest = const Value.absent(),
+    this.recordedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MusicPlaylistFileImportsCompanion.insert({
+    required String playlistUid,
+    required int fileMtimeMs,
+    required int fileSize,
+    required String fileDigest,
+    required String entriesDigest,
+    required int recordedAt,
+    this.rowid = const Value.absent(),
+  }) : playlistUid = Value(playlistUid),
+       fileMtimeMs = Value(fileMtimeMs),
+       fileSize = Value(fileSize),
+       fileDigest = Value(fileDigest),
+       entriesDigest = Value(entriesDigest),
+       recordedAt = Value(recordedAt);
+  static Insertable<MusicPlaylistFileImportRow> custom({
+    Expression<String>? playlistUid,
+    Expression<int>? fileMtimeMs,
+    Expression<int>? fileSize,
+    Expression<String>? fileDigest,
+    Expression<String>? entriesDigest,
+    Expression<int>? recordedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (playlistUid != null) 'playlist_uid': playlistUid,
+      if (fileMtimeMs != null) 'file_mtime_ms': fileMtimeMs,
+      if (fileSize != null) 'file_size': fileSize,
+      if (fileDigest != null) 'file_digest': fileDigest,
+      if (entriesDigest != null) 'entries_digest': entriesDigest,
+      if (recordedAt != null) 'recorded_at': recordedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MusicPlaylistFileImportsCompanion copyWith({
+    Value<String>? playlistUid,
+    Value<int>? fileMtimeMs,
+    Value<int>? fileSize,
+    Value<String>? fileDigest,
+    Value<String>? entriesDigest,
+    Value<int>? recordedAt,
+    Value<int>? rowid,
+  }) {
+    return MusicPlaylistFileImportsCompanion(
+      playlistUid: playlistUid ?? this.playlistUid,
+      fileMtimeMs: fileMtimeMs ?? this.fileMtimeMs,
+      fileSize: fileSize ?? this.fileSize,
+      fileDigest: fileDigest ?? this.fileDigest,
+      entriesDigest: entriesDigest ?? this.entriesDigest,
+      recordedAt: recordedAt ?? this.recordedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (playlistUid.present) {
+      map['playlist_uid'] = Variable<String>(playlistUid.value);
+    }
+    if (fileMtimeMs.present) {
+      map['file_mtime_ms'] = Variable<int>(fileMtimeMs.value);
+    }
+    if (fileSize.present) {
+      map['file_size'] = Variable<int>(fileSize.value);
+    }
+    if (fileDigest.present) {
+      map['file_digest'] = Variable<String>(fileDigest.value);
+    }
+    if (entriesDigest.present) {
+      map['entries_digest'] = Variable<String>(entriesDigest.value);
+    }
+    if (recordedAt.present) {
+      map['recorded_at'] = Variable<int>(recordedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MusicPlaylistFileImportsCompanion(')
+          ..write('playlistUid: $playlistUid, ')
+          ..write('fileMtimeMs: $fileMtimeMs, ')
+          ..write('fileSize: $fileSize, ')
+          ..write('fileDigest: $fileDigest, ')
+          ..write('entriesDigest: $entriesDigest, ')
+          ..write('recordedAt: $recordedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $MusicRemoteTracksTable extends MusicRemoteTracks
     with TableInfo<$MusicRemoteTracksTable, MusicRemoteTrackRow> {
   @override
@@ -100523,6 +101166,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $MusicPlaylistsTable musicPlaylists = $MusicPlaylistsTable(this);
   late final $MusicPlaylistEntriesTable musicPlaylistEntries =
       $MusicPlaylistEntriesTable(this);
+  late final $MusicPlaylistFileImportsTable musicPlaylistFileImports =
+      $MusicPlaylistFileImportsTable(this);
   late final $MusicRemoteTracksTable musicRemoteTracks =
       $MusicRemoteTracksTable(this);
   late final $MusicServerDownloadsTable musicServerDownloads =
@@ -100802,6 +101447,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     musicDiscSources,
     musicPlaylists,
     musicPlaylistEntries,
+    musicPlaylistFileImports,
     musicRemoteTracks,
     musicServerDownloads,
     musicServerPendingActions,
@@ -143180,6 +143826,8 @@ typedef $$VideoDownloadJobsTableCreateCompanionBuilder =
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
       Value<String?> releasePayload,
+      Value<VideoDownloadSubtitlePin?> subtitlePin,
+      Value<int?> importedEarlyAt,
       Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
@@ -143224,6 +143872,8 @@ typedef $$VideoDownloadJobsTableUpdateCompanionBuilder =
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
       Value<String?> releasePayload,
+      Value<VideoDownloadSubtitlePin?> subtitlePin,
+      Value<int?> importedEarlyAt,
       Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
@@ -143492,6 +144142,21 @@ class $$VideoDownloadJobsTableFilterComposer
 
   ColumnFilters<String> get releasePayload => $composableBuilder(
     column: $table.releasePayload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    VideoDownloadSubtitlePin?,
+    VideoDownloadSubtitlePin,
+    String
+  >
+  get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get importedEarlyAt => $composableBuilder(
+    column: $table.importedEarlyAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -143824,6 +144489,16 @@ class $$VideoDownloadJobsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get importedEarlyAt => $composableBuilder(
+    column: $table.importedEarlyAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get observedSavePath => $composableBuilder(
     column: $table.observedSavePath,
     builder: (column) => ColumnOrderings(column),
@@ -144051,6 +144726,17 @@ class $$VideoDownloadJobsTableAnnotationComposer
 
   GeneratedColumn<String> get releasePayload => $composableBuilder(
     column: $table.releasePayload,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<VideoDownloadSubtitlePin?, String>
+  get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get importedEarlyAt => $composableBuilder(
+    column: $table.importedEarlyAt,
     builder: (column) => column,
   );
 
@@ -144309,6 +144995,9 @@ class $$VideoDownloadJobsTableTableManager
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
                 Value<String?> releasePayload = const Value.absent(),
+                Value<VideoDownloadSubtitlePin?> subtitlePin =
+                    const Value.absent(),
+                Value<int?> importedEarlyAt = const Value.absent(),
                 Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
@@ -144351,6 +145040,8 @@ class $$VideoDownloadJobsTableTableManager
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
                 releasePayload: releasePayload,
+                subtitlePin: subtitlePin,
+                importedEarlyAt: importedEarlyAt,
                 observedSavePath: observedSavePath,
                 targetRelativeRoot: targetRelativeRoot,
                 lifecycle: lifecycle,
@@ -144395,6 +145086,9 @@ class $$VideoDownloadJobsTableTableManager
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
                 Value<String?> releasePayload = const Value.absent(),
+                Value<VideoDownloadSubtitlePin?> subtitlePin =
+                    const Value.absent(),
+                Value<int?> importedEarlyAt = const Value.absent(),
                 Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
@@ -144437,6 +145131,8 @@ class $$VideoDownloadJobsTableTableManager
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
                 releasePayload: releasePayload,
+                subtitlePin: subtitlePin,
+                importedEarlyAt: importedEarlyAt,
                 observedSavePath: observedSavePath,
                 targetRelativeRoot: targetRelativeRoot,
                 lifecycle: lifecycle,
@@ -145954,6 +146650,7 @@ typedef $$VideoDownloadSubscriptionsTableCreateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
+      Value<VideoDownloadSubtitlePin?> subtitlePin,
       Value<bool> enabled,
       Value<int?> nextCheckAt,
       Value<String?> claimedBy,
@@ -145992,6 +146689,7 @@ typedef $$VideoDownloadSubscriptionsTableUpdateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
+      Value<VideoDownloadSubtitlePin?> subtitlePin,
       Value<bool> enabled,
       Value<int?> nextCheckAt,
       Value<String?> claimedBy,
@@ -146202,6 +146900,16 @@ class $$VideoDownloadSubscriptionsTableFilterComposer
   ColumnFilters<String> get subtitlePolicy => $composableBuilder(
     column: $table.subtitlePolicy,
     builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    VideoDownloadSubtitlePin?,
+    VideoDownloadSubtitlePin,
+    String
+  >
+  get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<bool> get enabled => $composableBuilder(
@@ -146449,6 +147157,11 @@ class $$VideoDownloadSubscriptionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get enabled => $composableBuilder(
     column: $table.enabled,
     builder: (column) => ColumnOrderings(column),
@@ -146651,6 +147364,12 @@ class $$VideoDownloadSubscriptionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumnWithTypeConverter<VideoDownloadSubtitlePin?, String>
+  get subtitlePin => $composableBuilder(
+    column: $table.subtitlePin,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get enabled =>
       $composableBuilder(column: $table.enabled, builder: (column) => column);
 
@@ -146841,6 +147560,8 @@ class $$VideoDownloadSubscriptionsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
+                Value<VideoDownloadSubtitlePin?> subtitlePin =
+                    const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<int?> nextCheckAt = const Value.absent(),
                 Value<String?> claimedBy = const Value.absent(),
@@ -146877,6 +147598,7 @@ class $$VideoDownloadSubscriptionsTableTableManager
                 collectionId: collectionId,
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
+                subtitlePin: subtitlePin,
                 enabled: enabled,
                 nextCheckAt: nextCheckAt,
                 claimedBy: claimedBy,
@@ -146915,6 +147637,8 @@ class $$VideoDownloadSubscriptionsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
+                Value<VideoDownloadSubtitlePin?> subtitlePin =
+                    const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<int?> nextCheckAt = const Value.absent(),
                 Value<String?> claimedBy = const Value.absent(),
@@ -146951,6 +147675,7 @@ class $$VideoDownloadSubscriptionsTableTableManager
                 collectionId: collectionId,
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
+                subtitlePin: subtitlePin,
                 enabled: enabled,
                 nextCheckAt: nextCheckAt,
                 claimedBy: claimedBy,
@@ -159770,6 +160495,254 @@ typedef $$MusicPlaylistEntriesTableProcessedTableManager =
       MusicPlaylistEntryRow,
       PrefetchHooks Function({bool playlistUid})
     >;
+typedef $$MusicPlaylistFileImportsTableCreateCompanionBuilder =
+    MusicPlaylistFileImportsCompanion Function({
+      required String playlistUid,
+      required int fileMtimeMs,
+      required int fileSize,
+      required String fileDigest,
+      required String entriesDigest,
+      required int recordedAt,
+      Value<int> rowid,
+    });
+typedef $$MusicPlaylistFileImportsTableUpdateCompanionBuilder =
+    MusicPlaylistFileImportsCompanion Function({
+      Value<String> playlistUid,
+      Value<int> fileMtimeMs,
+      Value<int> fileSize,
+      Value<String> fileDigest,
+      Value<String> entriesDigest,
+      Value<int> recordedAt,
+      Value<int> rowid,
+    });
+
+class $$MusicPlaylistFileImportsTableFilterComposer
+    extends Composer<_$FushiDatabase, $MusicPlaylistFileImportsTable> {
+  $$MusicPlaylistFileImportsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get playlistUid => $composableBuilder(
+    column: $table.playlistUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileMtimeMs => $composableBuilder(
+    column: $table.fileMtimeMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileSize => $composableBuilder(
+    column: $table.fileSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileDigest => $composableBuilder(
+    column: $table.fileDigest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entriesDigest => $composableBuilder(
+    column: $table.entriesDigest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MusicPlaylistFileImportsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MusicPlaylistFileImportsTable> {
+  $$MusicPlaylistFileImportsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get playlistUid => $composableBuilder(
+    column: $table.playlistUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileMtimeMs => $composableBuilder(
+    column: $table.fileMtimeMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileSize => $composableBuilder(
+    column: $table.fileSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileDigest => $composableBuilder(
+    column: $table.fileDigest,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entriesDigest => $composableBuilder(
+    column: $table.entriesDigest,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MusicPlaylistFileImportsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MusicPlaylistFileImportsTable> {
+  $$MusicPlaylistFileImportsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get playlistUid => $composableBuilder(
+    column: $table.playlistUid,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fileMtimeMs => $composableBuilder(
+    column: $table.fileMtimeMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fileSize =>
+      $composableBuilder(column: $table.fileSize, builder: (column) => column);
+
+  GeneratedColumn<String> get fileDigest => $composableBuilder(
+    column: $table.fileDigest,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get entriesDigest => $composableBuilder(
+    column: $table.entriesDigest,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get recordedAt => $composableBuilder(
+    column: $table.recordedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$MusicPlaylistFileImportsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MusicPlaylistFileImportsTable,
+          MusicPlaylistFileImportRow,
+          $$MusicPlaylistFileImportsTableFilterComposer,
+          $$MusicPlaylistFileImportsTableOrderingComposer,
+          $$MusicPlaylistFileImportsTableAnnotationComposer,
+          $$MusicPlaylistFileImportsTableCreateCompanionBuilder,
+          $$MusicPlaylistFileImportsTableUpdateCompanionBuilder,
+          (
+            MusicPlaylistFileImportRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $MusicPlaylistFileImportsTable,
+              MusicPlaylistFileImportRow
+            >,
+          ),
+          MusicPlaylistFileImportRow,
+          PrefetchHooks Function()
+        > {
+  $$MusicPlaylistFileImportsTableTableManager(
+    _$FushiDatabase db,
+    $MusicPlaylistFileImportsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MusicPlaylistFileImportsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$MusicPlaylistFileImportsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MusicPlaylistFileImportsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> playlistUid = const Value.absent(),
+                Value<int> fileMtimeMs = const Value.absent(),
+                Value<int> fileSize = const Value.absent(),
+                Value<String> fileDigest = const Value.absent(),
+                Value<String> entriesDigest = const Value.absent(),
+                Value<int> recordedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MusicPlaylistFileImportsCompanion(
+                playlistUid: playlistUid,
+                fileMtimeMs: fileMtimeMs,
+                fileSize: fileSize,
+                fileDigest: fileDigest,
+                entriesDigest: entriesDigest,
+                recordedAt: recordedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String playlistUid,
+                required int fileMtimeMs,
+                required int fileSize,
+                required String fileDigest,
+                required String entriesDigest,
+                required int recordedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MusicPlaylistFileImportsCompanion.insert(
+                playlistUid: playlistUid,
+                fileMtimeMs: fileMtimeMs,
+                fileSize: fileSize,
+                fileDigest: fileDigest,
+                entriesDigest: entriesDigest,
+                recordedAt: recordedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MusicPlaylistFileImportsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MusicPlaylistFileImportsTable,
+      MusicPlaylistFileImportRow,
+      $$MusicPlaylistFileImportsTableFilterComposer,
+      $$MusicPlaylistFileImportsTableOrderingComposer,
+      $$MusicPlaylistFileImportsTableAnnotationComposer,
+      $$MusicPlaylistFileImportsTableCreateCompanionBuilder,
+      $$MusicPlaylistFileImportsTableUpdateCompanionBuilder,
+      (
+        MusicPlaylistFileImportRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $MusicPlaylistFileImportsTable,
+          MusicPlaylistFileImportRow
+        >,
+      ),
+      MusicPlaylistFileImportRow,
+      PrefetchHooks Function()
+    >;
 typedef $$MusicRemoteTracksTableCreateCompanionBuilder =
     MusicRemoteTracksCompanion Function({
       required String trackUid,
@@ -165389,6 +166362,11 @@ class $FushiDatabaseManager {
       $$MusicPlaylistsTableTableManager(_db, _db.musicPlaylists);
   $$MusicPlaylistEntriesTableTableManager get musicPlaylistEntries =>
       $$MusicPlaylistEntriesTableTableManager(_db, _db.musicPlaylistEntries);
+  $$MusicPlaylistFileImportsTableTableManager get musicPlaylistFileImports =>
+      $$MusicPlaylistFileImportsTableTableManager(
+        _db,
+        _db.musicPlaylistFileImports,
+      );
   $$MusicRemoteTracksTableTableManager get musicRemoteTracks =>
       $$MusicRemoteTracksTableTableManager(_db, _db.musicRemoteTracks);
   $$MusicServerDownloadsTableTableManager get musicServerDownloads =>

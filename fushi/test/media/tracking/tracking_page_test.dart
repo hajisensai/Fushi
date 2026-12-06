@@ -1345,13 +1345,13 @@ void main() {
       }
     });
     await pumpApp(tester, page());
-    expect(find.text('Frieren S1'), findsOneWidget);
+    expect(find.text('Frieren S01'), findsOneWidget);
     expect(
       find.textContaining(t.media_tracking_remote_episodes_watched(n: '2')),
       findsOneWidget,
     );
 
-    await tester.tap(find.text('Frieren S1'));
+    await tester.tap(find.text('Frieren S01'));
     await settle(tester, rounds: 20);
     expect(find.byType(TrackingLinkDialog), findsOneWidget);
     await tester.tap(
@@ -1365,7 +1365,7 @@ void main() {
     expect(site.pushed, isNotEmpty);
     expect(site.pushed.last.mapping.mediaType, 'remote_series');
     expect(site.pushed.last.outbox.progress, 4);
-    expect(find.text('Frieren S1'), findsNothing, reason: 'not listed now');
+    expect(find.text('Frieren S01'), findsNothing, reason: 'not listed now');
     expect(
       await tester.runAsync(repository.listRemoteEpisodes),
       hasLength(2),

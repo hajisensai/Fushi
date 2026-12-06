@@ -373,6 +373,8 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
   // —— 只做预览 / 装饰，键盘归页面里的编辑框（点一下 Flutter 编辑框即取回 OS 焦点）——
   'lib/src/anki/anki_video_template_page.dart': '模板预览，键盘归页面里的编辑框',
   'lib/src/anki/lapis_style_editor_page.dart': '样式预览，键盘归页面里的编辑框',
+  'lib/src/anki/anki_field_value_view.dart':
+      '「选择要更新的字段」弹窗里的字段值 HTML 只读预览：禁脚本外链、不接页面级键盘，键盘归弹窗里的 Flutter 控件',
   'lib/src/pages/implementations/dict_style_preview.dart': '词典样式预览，无键盘交互',
   'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
       '卡面外观页：预览卡面只读，键盘归左侧控件',

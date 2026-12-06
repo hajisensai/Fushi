@@ -23,7 +23,7 @@ import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
-    show HostIdIdentity, HostIdentity;
+    show HostIdIdentity, HostIdentity, materializeHostClaims;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
@@ -48,15 +48,19 @@ String _scoped(String logical, String hostId) =>
 String _credScoped(String logical, String token) =>
     remoteScopedKey(logical, HostIdentity.credentialTagOf(token));
 
-/// [HostIdentity.of] 认领到的 hostId；认不出（凭据作用域 / 无身份）= null。
-String? _claimedHostIdOf(
-  FushiClientUrl candidate,
-  List<FushiClientUrl> all, {
-  required String? fallbackToken,
-}) => switch (HostIdentity.of(candidate, all, fallbackToken: fallbackToken)) {
-  HostIdIdentity(:final String hostId) => hostId,
-  _ => null,
-};
+/// 配对列表写口经 [materializeHostClaims] 给 [candidate] 实体化出的 hostId；
+/// 认不出（无证据 / 证据不唯一）= null。
+String? _claimedHostIdOf(FushiClientUrl candidate, List<FushiClientUrl> all) {
+  final List<FushiClientUrl> rows = materializeHostClaims(
+    all,
+    withHostId: (FushiClientUrl row, String hostId) =>
+        row.copyWith(hostId: hostId),
+  );
+  return switch (HostIdentity.of(rows[all.indexOf(candidate)], rows)) {
+    HostIdIdentity(:final String hostId) => hostId,
+    _ => null,
+  };
+}
 
 Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
   EpubBooksCompanion.insert(
@@ -178,8 +182,11 @@ Future<T> _buildBackend<T extends InterconnectSyncBackend>(
   final FushiDatabase db = pairingDb ?? _memDb();
   if (pairingDb == null) addTearDown(db.close);
   final SyncRepository repo = SyncRepository(db);
-  await repo.setFushiClientUrls(candidates);
-  await repo.setFushiClientToken(_token);
+  // 配对凭据在行上（v185 起没有全局回落凭据）：没写凭据的行按同一份配对凭据补上。
+  await repo.setFushiClientUrls(<FushiClientUrl>[
+    for (final FushiClientUrl c in candidates)
+      c.token == null ? c.withToken(_token) : c,
+  ]);
   final InterconnectSyncBackend backend =
       create?.call() ?? InterconnectSyncBackend.withProbe(_probe);
   await backend.restoreAuth(repo);
@@ -831,33 +838,45 @@ void main() {
   });
 
   group('HostIdentity.of', () {
-    test('认得出 hostId → host；认不出 → 所用凭据；没有凭据 → null', () {
+    test('认得出 hostId → host；认不出 → 行内凭据；读时不认领；没有凭据 → null', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
         hostId: 'a',
         token: 't',
       );
       final FushiClientUrl linked = FushiClientUrl(url: 'http://ddns');
+      final FushiClientUrl sameToken = FushiClientUrl(
+        url: 'http://ddns2',
+        token: 't',
+      );
       final FushiClientUrl other = FushiClientUrl(
         url: 'http://other',
         token: 'u',
       );
-      final List<FushiClientUrl> all = <FushiClientUrl>[a, linked, other];
+      final List<FushiClientUrl> all = <FushiClientUrl>[
+        a,
+        linked,
+        sameToken,
+        other,
+      ];
+      expect(HostIdentity.of(a, all), const HostIdentity.hostId('a'));
+      expect(HostIdentity.of(linked, all), isNull);
+      // 与带 hostId 的地址同一份凭据也不在读时认领：认领只由写口实体化成行上 hostId。
       expect(
-        HostIdentity.of(linked, all, fallbackToken: 't'),
-        const HostIdentity.hostId('a'),
+        HostIdentity.of(sameToken, all),
+        HostIdentity.credentialScope(
+          credential: 't',
+          addressKey: 'http://ddns2',
+        ),
       );
       expect(
-        HostIdentity.of(other, all, fallbackToken: 't'),
+        HostIdentity.of(other, all),
         HostIdentity.credentialScope(
           credential: 'u',
           addressKey: 'http://other',
         ),
       );
-      expect(
-        HostIdentity.of(linked, <FushiClientUrl>[linked], fallbackToken: null),
-        isNull,
-      );
+      expect(HostIdentity.of(linked, <FushiClientUrl>[linked]), isNull);
       expect(
         HostIdentity.credentialTagOf('u'),
         isNot(HostIdentity.credentialTagOf('t')),
@@ -865,29 +884,36 @@ void main() {
     });
   });
 
-  group('HostIdentity.of 认领 hostId', () {
+  group('materializeHostClaims 认领 hostId', () {
     const String fpA = 'aa:bb:cc';
     const String fpB = 'dd:ee:ff';
 
     test('自带 hostId 的候选就用它', () {
       final FushiClientUrl c = FushiClientUrl(url: 'http://x', hostId: 'h');
-      expect(_claimedHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'), 'h');
+      expect(_claimedHostIdOf(c, <FushiClientUrl>[c]), 'h');
     });
 
-    test('老条目回落全局凭据、与带 hostId 的地址同一份 → 认领那台', () {
+    test('老条目行内凭据与带 hostId 的地址同一份 → 认领那台', () {
+      final FushiClientUrl a = FushiClientUrl(
+        url: 'http://lan',
+        hostId: 'a',
+        token: 't',
+      );
+      final FushiClientUrl legacy = FushiClientUrl(
+        url: 'http://ddns',
+        token: 't',
+      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), 'a');
+    });
+
+    test('老条目没有行内凭据也没有指纹 → 无证据，认不出', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
         hostId: 'a',
         token: 't',
       );
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://ddns');
-      expect(
-        _claimedHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          legacy,
-        ], fallbackToken: 't'),
-        'a',
-      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), isNull);
     });
 
     test('凭据不同 → 认不出', () {
@@ -900,13 +926,7 @@ void main() {
         url: 'http://other',
         token: 'u',
       );
-      expect(
-        _claimedHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          legacy,
-        ], fallbackToken: 't'),
-        isNull,
-      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), isNull);
     });
 
     test('两边都钉了指纹：指纹不同即使凭据相同也不认，指纹相同即使凭据不同也认', () {
@@ -926,22 +946,23 @@ void main() {
         fingerprintSha256: fpA.toUpperCase(),
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, other, same];
-      expect(_claimedHostIdOf(other, all, fallbackToken: 't'), isNull);
-      expect(_claimedHostIdOf(same, all, fallbackToken: 't'), 'a');
+      expect(_claimedHostIdOf(other, all), isNull);
+      expect(_claimedHostIdOf(same, all), 'a');
     });
 
     test('与两台 host 都对得上 → 来源不可考，认不出', () {
-      final FushiClientUrl a = FushiClientUrl(url: 'http://a', hostId: 'a');
-      final FushiClientUrl b = FushiClientUrl(url: 'http://b', hostId: 'b');
-      final FushiClientUrl legacy = FushiClientUrl(url: 'http://c');
-      expect(
-        _claimedHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          b,
-          legacy,
-        ], fallbackToken: 't'),
-        isNull,
+      final FushiClientUrl a = FushiClientUrl(
+        url: 'http://a',
+        hostId: 'a',
+        token: 't',
       );
+      final FushiClientUrl b = FushiClientUrl(
+        url: 'http://b',
+        hostId: 'b',
+        token: 't',
+      );
+      final FushiClientUrl legacy = FushiClientUrl(url: 'http://c', token: 't');
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, b, legacy]), isNull);
     });
   });
 }

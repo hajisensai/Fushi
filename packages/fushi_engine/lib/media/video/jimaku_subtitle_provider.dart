@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart' show VideoSubtitlePinProvider;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
@@ -48,23 +49,27 @@ class JimakuVideoSubtitleProvider
       if (request.media?.originalTitle != null) request.media!.originalTitle!,
     ]);
     try {
-      final List<JimakuEntry> found = await _client.searchEntries(
-        anilistId: request.media?.anilistId,
-        // 真人剧的权威关联键：AniList 只覆盖动画，没有它就只能拿显示名去模糊碰（BUG-1849）。
-        tmdbId: tmdbIdFor(request.media),
-        queryFallbacks: fallbacks,
-        // Jimaku 的 anime 过滤是硬相等且服务端默认 true：真人剧必须显式 false 才搜得到。
-        // 三态由请求方（扩展桥/未来的 UI 开关）经 [_animeFilterFor] 决定——曾经这里
-        // 同时传 bool `anime:` 与 animeFilter 两个参数，而分流只看后者，前者传了不生效。
-        throwOnError: true,
-        animeFilter: _animeFilterFor(request),
-      );
-      // 泛化回退词一次能搜出几十个条目，逐条列文件会把 25 次/窗口的配额当场打穿
-      // （见 [kJimakuMaxEntriesPerSearch]）：只列与作品标题最像的几个。
-      final List<JimakuEntry> entries = pickJimakuEntriesForTitles(
-        found,
-        fallbacks,
-      );
+      final VideoSubtitlePinnedEntry? pinned = request.pinnedEntry;
+      final List<JimakuEntry> entries;
+      if (pinned != null) {
+        // 钉选条目：按 id 直取，不按作品身份 / 标题搜（拍板台 design-b3-n1-jimaku-pin）。
+        // 条目没了（被站方删 / 合并）如实报 notFound，不退回模糊搜——用户钉它正是因为
+        // 自动匹配选错了。
+        final JimakuEntry? entry = await _pinnedEntry(pinned);
+        if (entry == null) {
+          return ProviderBatchResult<VideoSubtitleCandidate>.failure(
+            ExternalProviderFailure(
+              providerId: 'jimaku',
+              operation: 'search',
+              kind: ExternalProviderFailureKind.notFound,
+              message: 'the pinned Jimaku entry ${pinned.entryId} is gone',
+            ),
+          );
+        }
+        entries = <JimakuEntry>[entry];
+      } else {
+        entries = await _searchEntriesFor(request, fallbacks);
+      }
       final List<VideoSubtitleCandidate> candidates =
           <VideoSubtitleCandidate>[];
       final List<ExternalProviderFailure> failures =
@@ -189,6 +194,37 @@ class JimakuVideoSubtitleProvider
         _jimakuFailure('search', error),
       );
     }
+  }
+
+  /// 钉选条目 → Jimaku 条目；id 不是数字（坏数据）或站上已没有这个条目为 null。
+  Future<JimakuEntry?> _pinnedEntry(VideoSubtitlePinnedEntry pinned) async {
+    switch (pinned.provider) {
+      case VideoSubtitlePinProvider.jimaku:
+        final int? id = int.tryParse(pinned.entryId);
+        if (id == null) return null;
+        return _client.getEntry(id);
+    }
+  }
+
+  /// 不钉选时按作品身份 / 标题搜条目，只留与作品标题最像的几个。
+  Future<List<JimakuEntry>> _searchEntriesFor(
+    VideoSubtitleSearchRequest request,
+    List<String> fallbacks,
+  ) async {
+    final List<JimakuEntry> found = await _client.searchEntries(
+      anilistId: request.media?.anilistId,
+      // 真人剧的权威关联键：AniList 只覆盖动画，没有它就只能拿显示名去模糊碰（BUG-1849）。
+      tmdbId: tmdbIdFor(request.media),
+      queryFallbacks: fallbacks,
+      // Jimaku 的 anime 过滤是硬相等且服务端默认 true：真人剧必须显式 false 才搜得到。
+      // 三态由请求方（扩展桥/未来的 UI 开关）经 [_animeFilterFor] 决定——曾经这里
+      // 同时传 bool `anime:` 与 animeFilter 两个参数，而分流只看后者，前者传了不生效。
+      throwOnError: true,
+      animeFilter: _animeFilterFor(request),
+    );
+    // 泛化回退词一次能搜出几十个条目，逐条列文件会把 25 次/窗口的配额当场打穿
+    // （见 [kJimakuMaxEntriesPerSearch]）：只列与作品标题最像的几个。
+    return pickJimakuEntriesForTitles(found, fallbacks);
   }
 
   @override
@@ -329,16 +365,21 @@ SubtitleWorkClaim jimakuEntryWorkClaim(JimakuEntry entry) {
   );
 }
 
-/// Jimaku 条目层面的季号事实（[subtitleSourceEntrySeason]）：条目的 AniList id 与
-/// 请求作品的 AniList id 相等才采信请求季号（Jimaku 按季各开条目、各挂 AniList id），
-/// 否则只看条目名里唯一的季度记号。纯函数。
+/// Jimaku 条目层面的季号事实（[subtitleSourceEntrySeason]）：条目就是请求钉选的那个
+/// （用户亲手认定它属于这部作品），或条目的 AniList id 与请求作品的 AniList id 相等，
+/// 才采信请求季号（Jimaku 按季各开条目、各挂 AniList id），否则只看条目名里唯一的季度
+/// 记号。纯函数。
 int? jimakuEntrySeason(JimakuEntry entry, VideoSubtitleSearchRequest request) {
   final int? requested = request.media?.anilistId;
+  final VideoSubtitlePinnedEntry? pinned = request.pinnedEntry;
   return subtitleSourceEntrySeason(
     identityConfirmed:
-        requested != null &&
-        entry.anilistId != null &&
-        entry.anilistId == requested,
+        (pinned != null &&
+            pinned.provider == VideoSubtitlePinProvider.jimaku &&
+            pinned.entryId == '${entry.id}') ||
+        (requested != null &&
+            entry.anilistId != null &&
+            entry.anilistId == requested),
     requestedSeason: request.effectiveSeason,
     entryNames: <String?>[entry.name, entry.englishName, entry.japaneseName],
   );

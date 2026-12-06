@@ -18,7 +18,6 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
     show findSidecarSubtitle;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show adoptPickedVideoCopy;
@@ -710,8 +709,6 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                                 pickedPath: pickedVideoPath,
                                 isRealPath: false,
                                 bookUid: uid,
-                                copiesRoot: await enginePaths
-                                    .pickedVideoCopiesDirectory(),
                               );
                               if (mounted) {
                                 // 源副本已被挪走：后续失败重试必须指向新位置。

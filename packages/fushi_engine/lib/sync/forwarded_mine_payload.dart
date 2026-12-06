@@ -25,6 +25,7 @@ class ForwardedMinePayload {
     required this.rawPayloadJson,
     required this.sentence,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.sentenceOffset,
     this.source,
@@ -50,6 +51,11 @@ class ForwardedMinePayload {
   final String rawPayloadJson;
   final String sentence;
   final String? cueSentence;
+
+  /// [AnkiMiningContext.subtitleTracks]；wire 键 `subtitleTracks`（形状见
+  /// [SubtitleTrackTexts.toJson]），空时省略——老主机不认识这个键，照旧落卡、两个字幕
+  /// 原文占位符渲染成空串。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final int? sentenceOffset;
 
@@ -101,6 +107,9 @@ class ForwardedMinePayload {
     'rawPayloadJson': rawPayloadJson,
     'sentence': sentence,
     if (cueSentence != null) 'cueSentence': cueSentence,
+    if (subtitleTracks case final SubtitleTrackTexts tracks
+        when !tracks.isEmpty)
+      'subtitleTracks': tracks.toJson(),
     if (documentTitle != null) 'documentTitle': documentTitle,
     if (sentenceOffset != null) 'sentenceOffset': sentenceOffset,
     if (source != null) 'source': source,
@@ -150,6 +159,7 @@ class ForwardedMinePayload {
       rawPayloadJson: raw,
       sentence: json['sentence'] as String? ?? '',
       cueSentence: json['cueSentence'] as String?,
+      subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       documentTitle: json['documentTitle'] as String?,
       sentenceOffset: (json['sentenceOffset'] as num?)?.toInt(),
       source: json['source'] as String?,

@@ -1078,8 +1078,12 @@ class VideoBookRepository {
   /// widgets after the rows disappear while still preventing scrape maintenance
   /// from entering before every deleted row's app-owned assets are reclaimed.
   ///
-  /// [deleteLocalFiles]（删除确认框「同时删除本地文件」）：行删掉、UI 释放句柄之后，
-  /// 再把被删行自己的原始视频文件（`videoPath` + 播放列表各集，见
+  /// app 自有副本（封面、字幕副本、选择器副本 `imported_videos`、iOS 收件箱批次
+  /// `inbox_imports`）一律由受管文件账本回收：删行触发器释放引用，唯一回收器
+  /// （`ManagedFileKeeper`）删，本方法不碰（拍板台 `design-b3-d3-playlist-ledger`）。
+  ///
+  /// [deleteLocalFiles]（删除确认框「同时删除本地文件」）：这是本方法唯一会删的文件——
+  /// 用户的原件。行删掉、UI 释放句柄之后，再把被删行自己的原始视频文件（`videoPath` + 播放列表各集，见
   /// [localVideoFileCandidates]）**以及跟着这些视频走的 sidecar 外挂字幕**（见
   /// [localVideoSidecarSubtitleCandidates]，BUG-2565）从磁盘删掉。护栏：仍被任何
   /// 幸存行引用的视频/字幕文件保留；远端流没有文件；相对路径不删；只删文件不删目录。
@@ -1089,13 +1093,10 @@ class VideoBookRepository {
   /// 反过来会成环），所以这两步都由 `video_library_delete.dart` 在上层接线。
   ///
   /// [onReclaimProgress]：行删掉之后的尾活进度，给大批量删除的进度条用（BUG-4748 /
-  /// 35YfcYO-zR）。逐本回收每本两步（app 副本、内嵌字幕缓存）；要删原件 / 选择器
-  /// 副本时再加每本两步（sidecar 字幕扫描、原件删除，按实际条数折算）——所以
-  /// `total` 是删除条数的 2 或 4 倍，最后一个文件删完才报满。之后若要压缩数据库，
-  /// 再报一次 [VideoReclaimPhase.compacting]。
-  ///
-  /// [keepLocalFiles]：调用方确认已转交给别的库的原始文件，与幸存行引用的文件同等
-  /// 进删除护栏（含 iOS 选择器副本的强制回收）。
+  /// 35YfcYO-zR）。逐本两步（派生缓存、原盘字幕产物）；要删原件时再加每本两步
+  /// （sidecar 字幕扫描、原件删除，按实际条数折算）——所以 `total` 是删除条数的 2 或
+  /// 4 倍，最后一个文件删完才报满。之后若要压缩数据库，再报一次
+  /// [VideoReclaimPhase.compacting]。
   Future<int> deleteVideoBooksAndReclaimAssets(
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1104,7 +1105,6 @@ class VideoBookRepository {
     bool removeFromCollections = true,
     LocalVideoFileDeleteHooks? localFileHooks,
     Future<void> Function()? afterDeleteBeforeReclaim,
-    Iterable<String> keepLocalFiles = const <String>[],
     VideoReclaimProgressCallback? onReclaimProgress,
   }) {
     final VideoScrapeOperationLease? lease =
@@ -1121,7 +1121,6 @@ class VideoBookRepository {
         removeFromCollections: removeFromCollections,
         localFileHooks: localFileHooks,
         afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
-        keepLocalFiles: keepLocalFiles,
         onReclaimProgress: onReclaimProgress,
       ),
     ).whenComplete(lease.release);
@@ -1135,7 +1134,6 @@ class VideoBookRepository {
     required bool removeFromCollections,
     required LocalVideoFileDeleteHooks? localFileHooks,
     required Future<void> Function()? afterDeleteBeforeReclaim,
-    required Iterable<String> keepLocalFiles,
     required VideoReclaimProgressCallback? onReclaimProgress,
   }) async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
@@ -1194,15 +1192,9 @@ class VideoBookRepository {
     try {
       await afterDeleteBeforeReclaim?.call();
     } finally {
-      // 选择器导入副本（iOS 容器 `tmp/` 里 app 拷出来的整份视频，BUG-2863）是 app
-      // 自有资产：没勾「同时删除本地文件」也要回收，只是候选限定在副本目录之内，
-      // 用户自己的原件仍然只听勾选框的。只是几个目录路径，提到回收之前取，好让
-      // 进度总数一开始就把原件删除算进去。
-      final List<String> importCopyDirs = deleteLocalFiles || deleted.isEmpty
-          ? const <String>[]
-          : await _pickerImportCopyDirsBestEffort();
-      final bool deletesLocalFiles =
-          deleted.isNotEmpty && (deleteLocalFiles || importCopyDirs.isNotEmpty);
+      // 删文件只有一种：用户勾了「同时删除本地文件」时删原件。app 自有副本（含选择器
+      // 副本、收件箱批次）已由删行触发器释放给账本，回收器删，这里不碰。
+      final bool deletesLocalFiles = deleted.isNotEmpty && deleteLocalFiles;
       // 进度单位：每本两步（派生缓存、原盘字幕产物）；要删原件时再加每本两步（sidecar
       // 扫描、原件删除），
       // 这两段的实际条数（视频数 / 候选数）按比例折算进各自 deleted.length 步，
@@ -1220,15 +1212,13 @@ class VideoBookRepository {
         );
       }
       if (deletesLocalFiles) {
-        // 原件删除是用户意图（勾了「同时删除本地文件」/ iOS 选择器副本），护栏要全部
-        // 幸存行引用的原件与外挂字幕：只在这条分支读一次全表。
+        // 原件删除是用户意图（勾了「同时删除本地文件」），护栏要全部幸存行引用的原件与
+        // 外挂字幕：只在这条分支读一次全表。
         final List<VideoBookRow> survivors = await listAll();
         final Map<String, VideoPlaybackSettingsRow> survivorSettings =
             await _playbackSettings.rows(<String>[
               for (final VideoBookRow row in survivors) row.bookUid,
             ]);
-        bool selected(String path) =>
-            deleteLocalFiles || isPickerImportCopyPath(path, importCopyDirs);
         // 原件删除排在 app 副本回收之后、compact 之前：行早已消失，这里是尾活；
         // 单文件失败逐条回传（[LocalFileDeleteReport]），不翻转删除结果。
         final Set<String> stillReferenced = <String>{
@@ -1236,9 +1226,6 @@ class VideoBookRepository {
           // 幸存行手动挂着的外挂字幕也进护栏：它可能正躺在被删视频旁边、名字还
           // 对得上（用户给 B.mkv 挂了 A.ja.srt），那也不能删。
           ...referencedLocalSubtitlePaths(survivors, survivorSettings),
-          // 调用方声明「这些文件已归别处所有」（纯音频搬进音乐库后曲目还指着它，
-          // BUG-4175）：iOS 选择器副本也不回收。
-          for (final String path in keepLocalFiles) platformPathKey(path),
         };
         final List<String> videoCandidates = <String>[
           for (final snapshot in deleted)
@@ -1246,9 +1233,7 @@ class VideoBookRepository {
               videoPath: snapshot.videoPath,
               playlistJson: snapshot.playlistJson,
             ))
-              if (selected(path) &&
-                  !stillReferenced.contains(platformPathKey(path)))
-                path,
+              if (!stillReferenced.contains(platformPathKey(path))) path,
         ];
         // 视频旁的外挂字幕跟着视频走（BUG-2565）：勾了「同时删除本地文件」却把
         // `<同名>.ja.srt` 留在用户目录里，下次扫描/导入同一目录还会被当成孤儿
@@ -1264,9 +1249,7 @@ class VideoBookRepository {
                     reclaimSteps + scaled(done, videoCandidates.length),
                   ),
           ))
-            if (selected(path) &&
-                !stillReferenced.contains(platformPathKey(path)))
-              path,
+            if (!stillReferenced.contains(platformPathKey(path))) path,
         ];
         report(reclaimSteps + n);
         if (candidates.isNotEmpty) {
@@ -1309,34 +1292,6 @@ class VideoBookRepository {
       );
     }
     return deleted.length;
-  }
-
-  /// 选择器导入副本目录（[EnginePaths.pickerImportCopyDirectories]）的路径表，连同
-  /// 解析符号链接后的真实路径一起给出——iOS 的 `/var` 是 `/private/var` 的链接，
-  /// 库里存的路径与 `TMPDIR` 哪一边带 `/private` 不由我们决定。取不到只少回收，
-  /// 不翻转「行已删」。
-  Future<List<String>> _pickerImportCopyDirsBestEffort() async {
-    try {
-      final List<String> out = <String>[];
-      for (final Directory dir
-          in await enginePaths.pickerImportCopyDirectories()) {
-        out.add(dir.path);
-        try {
-          final String resolved = await dir.resolveSymbolicLinks();
-          if (resolved != dir.path) out.add(resolved);
-        } on FileSystemException {
-          // 目录不存在：原路径照样参与比对，里面也不会有文件可删。
-        }
-      }
-      return out;
-    } catch (e, stack) {
-      engineLog.log(
-        'VideoBookRepository.pickerImportCopyDirectories',
-        e,
-        stack,
-      );
-      return const <String>[];
-    }
   }
 
   /// 跑一个 [LocalVideoFileDeleteHooks] 挂钩：挂钩失败只记日志，绝不翻转「行已删、

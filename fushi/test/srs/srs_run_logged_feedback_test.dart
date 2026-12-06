@@ -34,7 +34,7 @@ void main() {
       () async => throw const SrsLegacyMainDatabasePending(),
     );
     await settle();
-    expect(shown, <String>[t.srs_gen4_legacy_main_db]);
+    expect(shown, <String>[t.srs_gen4_legacy_main_db_import]);
   });
 
   test('body 成功：不提示', () async {

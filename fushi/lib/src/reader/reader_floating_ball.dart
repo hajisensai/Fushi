@@ -45,8 +45,15 @@ const double kReaderFloatingBallGap = 6;
 const double kReaderFloatingBallMargin = 8;
 
 /// 球本体的 M3E FAB 形状：收起是圆角方块（FAB 56/16 按 48 等比 ≈ 14），展开
-/// 变形成正圆关闭钮（FAB menu 的 close button）。
+/// 变形成正圆关闭钮（FAB menu 的 close button）。这是出厂球径
+/// [kReaderFloatingBallSize] 下的值；用户调了球径时按同一比例缩放
+/// （[readerFloatingBallCollapsedRadius]），形状不随大小走样。应用外原生球固定 48，
+/// 直接用这个值。
 const double kReaderFloatingBallCollapsedRadius = 14;
+
+/// 球径为 [size] 时收起态的圆角：与出厂 48 / 14 等比。
+double readerFloatingBallCollapsedRadius(double size) =>
+    kReaderFloatingBallCollapsedRadius * size / kReaderFloatingBallSize;
 
 /// 单列时按钮旁标签胶囊：与按钮的间距、高度、最大宽度（含内边距）。
 const double kReaderFloatingBallLabelGap = 8;
@@ -64,6 +71,15 @@ const double kReaderFloatingBallMinTouchTarget = 48;
 /// 底层合成（网页视频档，`underlay_composition.dart`）开着时不用：球要登记成挖洞输入区，
 /// 洞里没有网页像素，半透明的球透出的是黑底，所以那一档收起态也画成不透明。
 const double kReaderFloatingBallIdleOpacity = 0.42;
+
+/// 用户可调的球径范围（dp，设置 → 悬浮球 → 大小；出厂 [kReaderFloatingBallSize]）。
+/// 下限 40：再小命中区低于可点最小尺寸的八成，手指够不着。
+const double kReaderFloatingBallMinSize = 40;
+const double kReaderFloatingBallMaxSize = 80;
+
+/// 用户可调的收起态不透明度范围（出厂 [kReaderFloatingBallIdleOpacity]）。
+const double kReaderFloatingBallMinIdleOpacity = 0.2;
+const double kReaderFloatingBallMaxIdleOpacity = 1.0;
 
 /// 动作按钮登记挖洞时的内收量：抗锯齿边 + 按下缩放（[FushiMotion.pressScale]）让出的
 /// 半圈，洞始终落在按下后仍不透明的圆面里。
@@ -281,8 +297,16 @@ class ReaderFloatingBall extends StatefulWidget {
     this.foregroundColor,
     this.animate = true,
     this.showLabels = true,
+    this.ballSize = kReaderFloatingBallSize,
+    this.idleOpacity = kReaderFloatingBallIdleOpacity,
     super.key,
   });
+
+  /// 球径（dp）；展开按钮的大小不随它变。
+  final double ballSize;
+
+  /// 收起态不透明度；展开 / 拖动 / 底层合成时仍是 1。
+  final double idleOpacity;
 
   /// 阅读正文视口在 Stack 坐标系里的矩形（扣掉 chrome / 系统 inset）。
   final Rect viewport;
@@ -433,6 +457,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
     dock: _dock,
     verticalFraction: _fraction,
     actionCount: widget.actions.length,
+    ballSize: widget.ballSize,
     labelReach: _labelWidths.isEmpty
         ? 0
         : _labelWidths.reduce((double a, double b) => math.max(a, b)),
@@ -517,6 +542,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
       dock: _dock,
       verticalFraction: _fraction,
       actionCount: n,
+      ballSize: widget.ballSize,
     );
     if (bare.columnCount != 1) return const <double>[];
     final double available =
@@ -785,8 +811,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   }) {
     final double opacity = dragging || underlay
         ? 1
-        : kReaderFloatingBallIdleOpacity +
-              (1 - kReaderFloatingBallIdleOpacity) * progress;
+        : widget.idleOpacity + (1 - widget.idleOpacity) * progress;
     return Opacity(
       opacity: opacity,
       // container：球必须自成一个语义节点。不设时这条标注会往上冒、并进包住整个
@@ -824,8 +849,10 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
 /// 球面贴图：Fushi 吉祥物（透明底前景，与启动页同一张），叠在主题色 FAB 上。
 const String kReaderFloatingBallIconAsset = 'assets/meta/splash_foreground.png';
 
-/// 球面吉祥物的解码宽度：432² 原图只在 48dp 球里露脸，按 4× 解码足够，别整帧进缓存。
-const int kReaderFloatingBallMascotDecodeWidth = 192;
+/// 球面吉祥物的解码宽度：432² 原图只在球里露脸，按可调最大球径
+/// [kReaderFloatingBallMaxSize] 的 4× 解码足够，别整帧进缓存。
+const int kReaderFloatingBallMascotDecodeWidth =
+    4 * kReaderFloatingBallMaxSize ~/ 1;
 
 /// 球面吉祥物图片源：按主题强调色推出的 [tint] 换色（墨水屏由 surface 推出，褪成
 /// 灰阶）；基线紫下就是原图。
@@ -921,11 +948,10 @@ class _BallFace extends StatelessWidget {
     closeColor = einkMode
         ? cs.onSurface
         : Color.lerp(cs.onPrimaryContainer, cs.onPrimary, c)!;
-    final double radius =
-        (kReaderFloatingBallCollapsedRadius +
-                (size / 2 - kReaderFloatingBallCollapsedRadius) * s)
-            .clamp(0.0, size / 2)
-            .toDouble();
+    final double collapsedRadius = readerFloatingBallCollapsedRadius(size);
+    final double radius = (collapsedRadius + (size / 2 - collapsedRadius) * s)
+        .clamp(0.0, size / 2)
+        .toDouble();
     surface = Material(
       color: container,
       shadowColor: cs.shadow,

@@ -1091,6 +1091,48 @@ mixin _FushiDbPrefsMedia
     videoBookEntries,
   )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
 
+  /// `video_path` 恰是 [paths] 之一的视频行（含进度投影），按 rowid 序（同一路径多行时
+  /// 调用方取第一条，与整表读的表序一致）。[paths] 空时不查库。
+  ///
+  /// 按需查的入口（BUG-5785）：入库判重 / 认搬家不再整表读进内存逐行归一，而是由调用方
+  /// 把要找的路径换算成库内形态（`rootRegistry.toStored`，D2 之后来源根 / 受管根下的
+  /// 路径是规范的 `fushi-src://` / `fushi-root://`）后等值查。
+  Future<List<VideoBookRow>> videoBooksAtStoredPaths(Set<StoredPath> paths) {
+    if (paths.isEmpty)
+      return Future<List<VideoBookRow>>.value(<VideoBookRow>[]);
+    return (select(
+      videoBookEntries,
+    )..where((t) => t.videoPath.isInValues(paths))).get();
+  }
+
+  /// `book_uid` 落在 [base] 这一「同名族」里的全部 uid：[base] 本身与 `<base> (<n>)`
+  /// （`coreUniqueVideoBookUid` 防撞名派生的那一族）。走 `video_books` 主键的范围查：
+  /// 以 `<base> (` 开头的串恰在 `[<base> (, <base> ))` 区间里（`)` 紧跟 `(`），不整表读。
+  Future<Set<String>> videoBookUidsInFamily(String base) async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT book_uid FROM video_books '
+      'WHERE book_uid = ?1 OR (book_uid >= ?2 AND book_uid < ?3)',
+      variables: <Variable<Object>>[
+        Variable<String>(base),
+        Variable<String>('$base ('),
+        Variable<String>('$base )'),
+      ],
+      readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{videoBooks},
+    ).get();
+    return <String>{for (final QueryRow r in rows) r.read<String>('book_uid')};
+  }
+
+  /// 还没有内容指纹（`video_content_fingerprints` 无行）的视频行，按 rowid 序。指纹补算
+  /// 只看这些行（加上调用方点名复查的），不整表读（BUG-5785）。
+  Future<List<VideoBookRow>> videoBooksWithoutContentFingerprint() =>
+      (select(videoBookEntries)..where(
+            (t) => notExistsQuery(
+              select(videoContentFingerprints)
+                ..where((f) => f.bookUid.equalsExp(t.bookUid)),
+            ),
+          ))
+          .get();
+
   /// 全部视频行（含进度投影，见 [getVideoBookByBookUid]）。
   Future<List<VideoBookRow>> allVideoBooks() => select(videoBookEntries).get();
 

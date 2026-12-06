@@ -68,7 +68,7 @@ void main() {
           learned: true,
         ),
         FushiClientUrl(url: 'https://a.example', hostId: 'A'),
-      ], fallbackToken: null),
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -81,7 +81,7 @@ void main() {
       prefs,
       HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
         FushiClientUrl(url: moved, hostId: 'B'),
-      ], fallbackToken: null),
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -94,7 +94,7 @@ void main() {
       prefs,
       HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
         FushiClientUrl(url: moved, hostId: 'B'),
-      ], fallbackToken: null),
+      ]),
       url: moved,
       previousHostId: 'A',
     );

@@ -46,7 +46,6 @@ void main() {
     resetInterconnectRaceCache();
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
-    await repo.setFushiClientToken('global');
   });
 
   tearDown(() async {
@@ -90,7 +89,7 @@ void main() {
 
   test('整段超时：响应头到了但响应体永不结束，在超时内抛 unreachable', () async {
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: 'http://10.0.0.1:8080'),
+      FushiClientUrl(url: 'http://10.0.0.1:8080', token: 'global'),
     ]);
     final StreamController<List<int>> stuck = StreamController<List<int>>();
     // 没人听的 controller 的 close() 永不完成：不等它。
@@ -573,7 +572,7 @@ void main() {
 
     test('retire：已交出去的响应流读完才关闭', () async {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://10.0.0.1:8080'),
+        FushiClientUrl(url: 'http://10.0.0.1:8080', token: 'global'),
       ]);
       final StreamController<List<int>> body = StreamController<List<int>>();
       final InterconnectHostChannel ch = channel(
@@ -613,7 +612,9 @@ void main() {
         await req.response.close();
       });
       final String url = 'http://127.0.0.1:${server.port}';
-      await repo.setFushiClientUrls(<FushiClientUrl>[FushiClientUrl(url: url)]);
+      await repo.setFushiClientUrls(<FushiClientUrl>[
+        FushiClientUrl(url: url, token: 'global'),
+      ]);
       final int before = debugInterconnectSharedPlainLeases;
       InterconnectHostChannel make() => InterconnectHostChannel(
         repo: repo,
@@ -648,7 +649,7 @@ void main() {
 
     test('close 时在途的请求（响应体挂起）与之后的请求都抛 cancelled', () async {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://10.0.0.1:8080'),
+        FushiClientUrl(url: 'http://10.0.0.1:8080', token: 'global'),
       ]);
       final StreamController<List<int>> stuck = StreamController<List<int>>();
       // 没人听的 controller 的 close() 永不完成：不等它。
@@ -983,7 +984,11 @@ void main() {
   group('能力探测', () {
     test('404 → unsupported；200 带能力 → Available；401 → authRejected', () async {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://10.0.0.1:8080', deviceName: 'PC'),
+        FushiClientUrl(
+          url: 'http://10.0.0.1:8080',
+          deviceName: 'PC',
+          token: 'global',
+        ),
       ]);
       final InterconnectHostRef host = InterconnectHostRef.anchor(
         'http://10.0.0.1:8080',
@@ -1286,16 +1291,16 @@ void main() {
     });
   });
 
-  test('ref：按 host 身份认（hostId；认不出的老条目按凭据作用域）；标签取组内设备名', () {
+  test('ref：按 host 身份认（行上 hostId；没有 hostId 的老条目按凭据作用域）；标签取组内设备名', () {
     const List<FushiClientUrl> rows = <FushiClientUrl>[
       FushiClientUrl(url: 'http://a', hostId: 'h1', learned: true),
       FushiClientUrl(url: 'http://b', hostId: 'h1', deviceName: 'Desk PC'),
       FushiClientUrl(url: 'http://c', token: 'tc'),
-      FushiClientUrl(url: 'http://d', enabled: false),
+      FushiClientUrl(url: 'http://d', hostId: 'h1', enabled: false),
       FushiClientUrl(url: 'http://e', token: 'tc'),
     ];
     final HostIdentityBook<FushiClientUrl> book =
-        HostIdentityBook<FushiClientUrl>(rows, fallbackToken: 'global');
+        HostIdentityBook<FushiClientUrl>(rows);
     final InterconnectHostRef? h1 = interconnectHostRefForUrl(book, 'http://a');
     expect(h1?.key, 'host:h1');
     expect(h1?.anchorUrl, 'http://b', reason: '锚点取手输代表地址');
@@ -1312,7 +1317,7 @@ void main() {
       'http://c',
     );
     expect(h1.matches(rows[2], book), isFalse);
-    expect(h1.matches(rows[3], book), isTrue, reason: '同一份凭据认领到 h1');
+    expect(h1.matches(rows[3], book), isTrue, reason: '行上记着 h1');
     expect(
       InterconnectHostRef.anchor('http://c').matches(rows[2], book),
       isTrue,

@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonToken;
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -548,13 +550,15 @@ final class TrackingSeriesIndex {
   }
 }
 
-/// "Frieren S1" for a remembered media server episode's season (the
-/// episode's own title when the server named no series).
+/// "Frieren S01" for a remembered media server episode's season (the
+/// episode's own title when the server named no series). The season code is
+/// the shared [videoSeasonToken], same family as the episode titles'
+/// `S01E03`.
 String remoteSeasonTitle(MediaTrackingRemoteEpisodeRow row) {
   final String series = row.seriesTitle.trim();
   if (series.isEmpty) return row.title;
   final int? season = row.seasonNumber;
-  return season == null ? series : '$series S$season';
+  return season == null ? series : '$series ${videoSeasonToken(season)}';
 }
 
 /// Collection member types that are not books.

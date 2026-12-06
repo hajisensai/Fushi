@@ -213,12 +213,16 @@ void main() {
             cueSpans: clipCueSpansWithDelay(span: span, delayMs: 0),
           );
       expect(classified.isExportable, isTrue);
+      // 拍板 GQoBc2cIjq：cue 文本与选区一致 → 卡片就是选区本身，无需强调。
       expect(
-        audiobookClipCueTextMatchesSelection(
+        audiobookClipSelectionEmphasis(
           selectedText: selection.text,
-          cueSpans: classified.cueSpans,
+          cueTexts: <String>[
+            for (final AudiobookClipCueSpan cueSpan in classified.cueSpans)
+              cueSpan.text,
+          ],
         ),
-        isTrue,
+        everyElement(isNull),
       );
       final List<int> highlights = clipFramePlan(
         cues: span,

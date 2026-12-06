@@ -294,7 +294,7 @@ void main() {
           HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
             FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
             FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
-          ], fallbackToken: null);
+          ]);
       final List<HostDownloadTarget> targets = <HostDownloadTarget>[pc, nas];
       expect(matchDownloadHost(targets, paired, 'h-pc'), same(pc));
       expect(matchDownloadHost(targets, paired, 'h-nas'), same(nas));
@@ -469,10 +469,11 @@ void main() {
       );
     });
 
-    // 批 3 B5 复审：删除粒度是「行上记的 hostId」，不是 [HostIdentity.of] 的认领结果。
-    // 凭同一份凭据被认领到 h1 的手输老地址（失效的 DDNS 别名）只删它自己；删 h1 的
-    // 任一行也不连带删它。
-    group('被认领的手输老地址', () {
+    // 批 3 B5 复审 / pr4751a：删除粒度是「行上记的 hostId」。认领不在读时算，由配对
+    // 列表写口实体化成行上 hostId（[materializeHostClaims]）：实体化之前的手输老地址
+    // （失效的 DDNS 别名）只删它自己、删 h1 也不连带它；实体化之后它就是 h1 的一行，
+    // 删 h1 一起删。
+    group('有证据的手输老地址', () {
       const List<FushiClientUrl> claimed = <FushiClientUrl>[
         FushiClientUrl(
           url: 'http://10.0.0.2:7000',
@@ -483,13 +484,27 @@ void main() {
         FushiClientUrl(url: 'http://dead-ddns:7000', token: 'T'),
       ];
 
-      test('前提：老地址确实被认领到 h1', () {
+      List<FushiClientUrl> materialized() => materializeHostClaims(
+        claimed,
+        withHostId: (FushiClientUrl row, String hostId) =>
+            row.copyWith(hostId: hostId),
+      );
+
+      test('前提：读时不认领；写口实体化后老地址行上记 h1', () {
         final HostIdentityBook<FushiClientUrl> book =
-            HostIdentityBook<FushiClientUrl>(claimed, fallbackToken: null);
-        expect(book.identityOf(claimed[1]), const HostIdentity.hostId('h1'));
+            HostIdentityBook<FushiClientUrl>(claimed);
+        expect(book.identityOf(claimed[1]), isA<CredentialScopeIdentity>());
+        expect(materialized()[1].hostId, 'h1');
       });
 
-      test('删被认领的老地址只删那一行', () {
+      test('实体化之后：删 h1 连同被认领的老地址一起删', () {
+        expect(
+          withoutInterconnectHost(materialized(), url: 'http://10.0.0.2:7000'),
+          isEmpty,
+        );
+      });
+
+      test('实体化之前：删老地址只删那一行', () {
         expect(
           withoutInterconnectHost(
             claimed,
@@ -503,7 +518,7 @@ void main() {
         ));
       });
 
-      test('删 h1 的行不连带删被认领的老地址', () {
+      test('实体化之前：删 h1 的行不连带删老地址', () {
         expect(
           withoutInterconnectHost(
             claimed,

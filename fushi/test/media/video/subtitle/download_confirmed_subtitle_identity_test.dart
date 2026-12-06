@@ -327,12 +327,15 @@ void main() {
           _Provider('opensubtitles', () async => throw TimeoutException('t')),
         ]);
 
+    final VideoSubtitleSearchRequest request = VideoSubtitleSearchRequest(
+      media: _scraped(),
+    );
     final ProviderBatchResult<VideoSubtitleCandidate> result = await registry
-        .search(VideoSubtitleSearchRequest(media: _scraped()));
+        .search(request);
 
     expect(result.items, isEmpty);
     expect(
-      registry.describeEmptySearch(result),
+      registry.describeEmptySearch(result, request: request),
       'jimaku: no match; opensubtitles: provider request timed out',
     );
   });

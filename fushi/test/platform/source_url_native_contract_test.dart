@@ -27,6 +27,8 @@ String _sampleLink(FushiIncomingLinkKind kind) => switch (kind) {
   FushiIncomingLinkKind.shortcut => AppShortcut.values.first.url,
   FushiIncomingLinkKind.widget => 'fushi://widget/srs',
   FushiIncomingLinkKind.leaderboard => 'fushi://leaderboard/user/abc',
+  FushiIncomingLinkKind.wrapped =>
+    'fushi://wrapped?year=2025&return=https%3A%2F%2Ffushi.moe%2Fwrapped%2F',
   FushiIncomingLinkKind.lookup => 'fushi://lookup?word=%E7%8C%AB',
   FushiIncomingLinkKind.oauthRedirect => 'fushi://auth/callback?code=x',
   FushiIncomingLinkKind.ankiFetch => fushiAnkiFetchCallback,

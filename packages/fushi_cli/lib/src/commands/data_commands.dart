@@ -183,6 +183,15 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         call: _callDlRelocate,
       ),
       CtlCommandSpec(
+        name: 'import-early',
+        summary:
+            '边下边播：不等下完，把下载中的视频任务提前整理进视频来源并入库'
+            '（没下到的集显示缺失，下完照常补字幕 / 刮削；只对本机任务）',
+        usage: '<jobId>',
+        op: DownloadJobOps.importEarly,
+        call: _callDlImportEarly,
+      ),
+      CtlCommandSpec(
         name: 'rm',
         summary:
             '删除下载任务（--delete-files 同时删已下载文件；--device 远端任务要 host 支持该选项，'
@@ -974,6 +983,12 @@ CtlOpCall _callDlRelocate(CtlCommandContext c) {
     },
   );
 }
+
+CtlOpCall _callDlImportEarly(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
+  },
+);
 
 void _configureDlRm(ArgParser parser) {
   _configureYes(parser);
