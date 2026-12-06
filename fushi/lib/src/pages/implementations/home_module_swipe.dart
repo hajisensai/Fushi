@@ -20,11 +20,10 @@
 /// - **只认触摸**：桌面鼠标 / 触控板拖不切（窄窗桌面也走底栏布局）。
 library;
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/utils/components/fushi_haptics.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';

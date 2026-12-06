@@ -179,7 +179,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/late',
         title: '后来入库',
-        videoPath: '/abs/video/late.mp4',
+        videoPath: rootRegistry.toStored('/abs/video/late.mp4'),
       ),
     );
     homeShellTabNotifier.value = HomeTab.video == tabBefore

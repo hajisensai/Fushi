@@ -1,10 +1,9 @@
 import 'dart:async' show unawaited;
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -34,7 +33,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
-
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。

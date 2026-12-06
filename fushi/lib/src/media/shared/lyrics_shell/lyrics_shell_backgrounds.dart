@@ -1,9 +1,9 @@
 // 歌词页外壳的背景（与有声书无关，从 `media/audiobook/lyrics_player/` 抽出）。
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show ImageFilter;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 饱和度 × 不透明度合成一个颜色矩阵（Rec.709 亮度权重，与 Core Image 同口径）。

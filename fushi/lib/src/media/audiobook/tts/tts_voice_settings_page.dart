@@ -60,6 +60,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -587,8 +588,11 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     onTeardown(() => _local.removeListener(_onLocalEngine));
     _localIrodori.addListener(_onLocalEngine);
     onTeardown(() => _localIrodori.removeListener(_onLocalEngine));
-    listenTo(widget.services.localVoicevox, _onLocalEngine);
-    listenTo(widget.services.localAivisSpeech, _onLocalEngine);
+    listenTo(EngineListenable(widget.services.localVoicevox), _onLocalEngine);
+    listenTo(
+      EngineListenable(widget.services.localAivisSpeech),
+      _onLocalEngine,
+    );
     _maybeAutoDetectVoicepeak(_preset);
   }
 

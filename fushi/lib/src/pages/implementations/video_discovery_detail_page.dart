@@ -1,6 +1,6 @@
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'

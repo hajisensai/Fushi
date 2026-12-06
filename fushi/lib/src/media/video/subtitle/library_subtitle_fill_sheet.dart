@@ -7,14 +7,13 @@
 /// 传入（`library_subtitle_fill_entry.dart` 的 `librarySubtitleFillController` 装配），面板不碰 AppModel。
 library;
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show jimakuLanguageLabel;
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';

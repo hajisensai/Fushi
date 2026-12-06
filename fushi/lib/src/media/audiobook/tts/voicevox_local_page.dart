@@ -5,10 +5,10 @@
 /// 两家引擎（按 [VoicevoxLocalEngine.manifest] 区分文案）。桌面三端有入口。
 library;
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
@@ -20,7 +20,6 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart'
     show formatGptSovitsBytes;
 import 'package:fushi/src/media/audiobook/tts/tts_local_log_dialog.dart';

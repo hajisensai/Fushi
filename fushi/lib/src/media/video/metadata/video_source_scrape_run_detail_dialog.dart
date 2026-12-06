@@ -36,6 +36,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 /// 与后台任务面板、来源摘要行共用的 run 状态文案。
 String videoSourceScrapeRunStatusLabel(String status) => switch (status) {
@@ -101,7 +102,11 @@ class _VideoSourceScrapeRunDetailDialogState
   @override
   void initState() {
     super.initState();
-    listenTo(widget.controller, _taskChanged);
+    final VideoSourceScrapeTaskController? controller = widget.controller;
+    listenTo(
+      controller == null ? null : EngineListenable(controller),
+      _taskChanged,
+    );
   }
 
   void _taskChanged() {

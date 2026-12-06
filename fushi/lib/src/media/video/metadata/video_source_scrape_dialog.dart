@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 /// 打开可重复进入的后台刮削任务面板。任务由应用级 controller 持有，关闭面板只
 /// 隐藏观察器，不会取消网络请求、数据库写入或 sidecar 输出。
@@ -135,7 +136,7 @@ class _VideoSourceScrapeTaskPanelState
   @override
   void initState() {
     super.initState();
-    listenTo(widget.controller, _changed);
+    listenTo(EngineListenable(widget.controller), _changed);
     _lastPhase = widget.controller.progress.phase;
     unawaited(_reloadHistory());
     unawaited(_reloadPendingWorks());

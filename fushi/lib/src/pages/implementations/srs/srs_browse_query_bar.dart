@@ -3,12 +3,11 @@
 /// [srs_browse_query.dart]，这里只画界面；查询串仍是唯一真相（页面持有积木 + 草稿，拼成查询交给内核）。
 library;
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/src/pages/implementations/srs/srs_browse_query.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -26,7 +25,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 积木种类的文字。

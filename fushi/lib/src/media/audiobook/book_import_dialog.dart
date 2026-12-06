@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';

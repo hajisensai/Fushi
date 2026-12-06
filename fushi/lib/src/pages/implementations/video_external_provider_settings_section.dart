@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:io';
+
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';

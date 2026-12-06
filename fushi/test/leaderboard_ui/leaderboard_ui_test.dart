@@ -9,8 +9,6 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
-
-import '../helpers/pending_file_writes.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/leaderboard/leaderboard_features.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -36,6 +34,8 @@ import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import '../helpers/pending_file_writes.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pump_real_until.dart';
 

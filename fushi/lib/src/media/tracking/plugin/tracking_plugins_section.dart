@@ -34,6 +34,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 /// Picks a plugin package and returns its bytes; null when cancelled.
 typedef TrackingPluginPackagePicker =
@@ -93,7 +94,10 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection>
   void initState() {
     super.initState();
     listenTo(_manager.changes, _changed);
-    listenTo(widget.service.statusRevision, _reloadStatuses);
+    listenTo(
+      EngineValueListenableAdapter<int>(widget.service.statusRevision),
+      _reloadStatuses,
+    );
     unawaited(_open());
   }
 

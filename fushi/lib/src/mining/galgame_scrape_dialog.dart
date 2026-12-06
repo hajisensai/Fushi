@@ -1,10 +1,9 @@
 import 'dart:async';
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart' show GalgameSourceRow;
-
 import 'package:fushi/src/mining/galgame_cover_download.dart';
 import 'package:fushi/src/media/metadata/scrape_cover_preview.dart';
 import 'package:fushi/src/mining/galgame_library.dart';

@@ -25,7 +25,6 @@ class MangaPanelModelSettings extends StatefulWidget {
 class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings>
     with StateResourceScope<MangaPanelModelSettings> {
   MangaPanelModelStatus? _status;
-  StreamSubscription<int>? _download;
   int _received = 0;
   bool _busy = false;
 
@@ -63,7 +62,7 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings>
   }
 
   void _listen(Stream<int> progress) {
-    _download = ownSubscription(
+    ownSubscription(
       progress.listen(
         (int value) {
           if (mounted) setState(() => _received = value);

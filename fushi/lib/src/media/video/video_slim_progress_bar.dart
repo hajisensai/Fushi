@@ -1,7 +1,7 @@
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit_video/media_kit_video.dart'
     show VideoControlsChromeRegion;

@@ -10,9 +10,9 @@
 //   时不问，提交在后台跑、不拖住初始化）；那时数据库还没开，提交落在
 //   [CrashReporter.spoolDir]，首页出来后并入反馈中心。
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/feedback/crash_report.dart';

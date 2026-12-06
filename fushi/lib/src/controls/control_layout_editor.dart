@@ -1,12 +1,11 @@
 import 'dart:math' as math;
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:ui' show PathMetric;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-
 import 'package:fushi/src/controls/control_layout.dart';
 import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
