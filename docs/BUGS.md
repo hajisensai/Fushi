@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5160 条。点号进各自文件。
+> 共 5161 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -316,6 +316,7 @@
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
 | [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |
 | [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
+| [BUG-5614](bugs/BUG-5614-youtube-music-cover-letterbox.md) | ✅ | ✅ | youtube-music-cover-letterbox |
 | [BUG-5613](bugs/BUG-5613-storage-page-deletes-manual-covers.md) | ✅ | ✅ | storage-page-deletes-manual-covers |
 | [BUG-5612](bugs/BUG-5612-backup-merge-reader-positions-poison-stamp.md) | ✅ | ✅ | 备份合并的 LWW 没有毒戳防护：备份里的未来时间戳永久压住本机真实进度 |
 | [BUG-5611](bugs/BUG-5611-music-scrape-http-cache-bypassed.md) | ✅ | ✅ | music-scrape-http-cache-bypassed |
