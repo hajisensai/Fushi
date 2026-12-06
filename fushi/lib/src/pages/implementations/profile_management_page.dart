@@ -215,10 +215,9 @@ class _ProfileManagementBodyState extends ConsumerState<ProfileManagementBody> {
   }
 
   Widget _buildMigrationReportRow(ComboMigrationReport report) {
-    final bool cupertino = isCupertinoPlatform(context);
     return AdaptiveSettingsRow(
       key: const ValueKey<String>('profile_combo_migration_report_row'),
-      icon: cupertino ? CupertinoIcons.info : FushiIcons.info,
+      icon: FushiIcons.info,
       showIcon: true,
       title: t.profile_combo_migration_view,
       onTap: () => showComboMigrationReportDialog(context, report),
