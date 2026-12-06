@@ -245,11 +245,16 @@
 
 - 解析规则只写一次：引擎 `packages/fushi_engine/lib/profile/combo/combo_srs_library.dart`
   （`ComboSrsLibraries`，纯函数）；app 读口 `fushi/lib/src/profile/combo/srs_library_resolver.dart`
-  （`loadComboSrsLibraries` / `resolveSrsLibraryUid`），消费方不再拿「激活配置的 uid」当集合身份。
+  （`loadComboSrsLibraries` / `resolveSrsLibraryUid` / 待定时的 `undecidedProfileSrsLibraries`），消费方
+  不再拿「激活配置的 uid」当集合身份。守卫 `fushi/test/profile/srs_library_identity_guard_test.dart`
+  按语法树查 `profileUidOf` / `resolveActiveProfileUid` 的调用点：只许出现在登记过的「配置身份」用途
+  （AI 会话归属、背景图停放、配置分享 / 迁移、采用对端 uid）里，复习库漏走解析器的写法写不出来。
 - 「待定」（还没有默认组合，或默认组合没写 `srs_shared_uid`）时取激活配置自己的 uid（迁移前语义），
   不在没定的时候把卡写进可能被判成别人独立库的集合。
 - 制卡：本机制卡（`_readSrsMiner`）按 作品会话绑定层 + 激活配置 解析；替对端 / 浏览器扩展制卡按
-  所选配置解析（`_hostProfileMiningMiner`）；互联主机的「复习库」目录列共享库 + 独立库。
+  所选配置解析（`SyncHostAssembly.extensionSrsMinerForView`）；互联主机的「复习库」目录列共享库 + 独立库，
+  主机默认落点 / 日界 / 远程复习默认库同口径（develop 的架构重构把这些从 `AppModel` 挪进了
+  `fushi/lib/src/sync/sync_host_assembly.dart`）。
 - 复习页 / .apkg 导入：`srsStoreProvider` 打开 `SrsLibraries.viewedUid`（默认 = 激活配置解析出的库）；
   导入落复习页正看的那份库，所以没拆 `srs.library` 的组合导入同一份 .apkg 落同一个集合，
   `otherProfileNoteType` 冲突只在独立库之间出现。存在独立库时牌组列表顶部出库切换

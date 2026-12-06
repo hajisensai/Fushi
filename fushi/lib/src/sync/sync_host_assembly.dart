@@ -1307,10 +1307,15 @@ class SyncHostAssembly extends ChangeNotifier
         );
       }
     } else {
-      for (final ProfileRow row in rows) {
-        final String uid = await db.profileUidOf(row.id);
-        if (uid == active || await stores.hasReviewData(uid)) {
-          profiles.add(HostReviewMiningProfile(uid: uid, name: row.name));
+      for (final ({int profileId, String uid}) l
+          in await undecidedProfileSrsLibraries(db)) {
+        if (l.uid == active || await stores.hasReviewData(l.uid)) {
+          profiles.add(
+            HostReviewMiningProfile(
+              uid: l.uid,
+              name: names[l.profileId] ?? l.uid,
+            ),
+          );
         }
       }
     }
