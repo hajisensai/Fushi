@@ -302,6 +302,62 @@ void main() {
     expect(find.textContaining('12 books'), findsNothing);
   });
 
+  // 拍板 design-arch-audiobook-kind（选 a）：有声书文件夹是书库模块的第二种来源。书来源
+  // 对话框按模块列出两种来源（各按自己的种类计数），「添加来源」里多一项「有声书文件夹」。
+  testWidgets('book dialog lists audiobook sources with their own count and '
+      'offers an audiobook folder in add source', (tester) async {
+    final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final int novels = await _seedSource(
+      db,
+      label: 'Novels',
+      mediaKind: 'book',
+      rootPath: '/srv/novels',
+      sortOrder: 1,
+    );
+    final int listening = await _seedSource(
+      db,
+      label: 'Listening',
+      mediaKind: 'audiobook',
+      rootPath: '/srv/audiobooks',
+    );
+    await _seedBook(db, 'N1', sourceId: novels);
+    await _seedBook(db, 'A1', sourceId: listening);
+    await _seedBook(db, 'A2', sourceId: listening);
+    await _pumpDialog(tester, db, 'book');
+    expect(find.text('Novels'), findsOneWidget);
+    expect(find.text('Listening'), findsOneWidget);
+    // sortOrder 跨种类排：有声书来源（0）在书来源（1）前面。
+    expect(
+      tester.getTopLeft(find.text('Listening')).dy,
+      lessThan(tester.getTopLeft(find.text('Novels')).dy),
+    );
+    expect(find.textContaining('1 books'), findsOneWidget);
+    expect(find.textContaining('2 audiobooks'), findsOneWidget);
+
+    await tester.tap(find.text('Add source'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-local')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-network')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-local-audiobook')),
+      findsOneWidget,
+    );
+    // 有声书来源只收本地文件夹（种类登记 networkTransports 为空），没有网络项。
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-network-audiobook')),
+      findsNothing,
+    );
+    expect(find.text('Audiobook folder'), findsOneWidget);
+  });
+
   // BUG-513：用户点「重新扫描」后关闭对话框（State dispose、ProviderScope 随路由销毁），
   // 扫描完成的 finally 若再 `ref.read(appProvider)` 会抛
   // `Bad state: No ProviderScope found`（release 下 InheritedWidget 查找返回 null）。
