@@ -1091,9 +1091,9 @@ class Store {
     expect(actual, <String, int>{
       '../packages/fushi_engine/lib/foundation/storage_area.dart': 1,
       'lib/src/anki/card_source_router.dart': 1,
-      'lib/src/models/app_model.dart': 2,
       'lib/src/pages/implementations/home_page.dart': 1,
       'lib/src/sync/manual_sync_ui.dart': 2,
+      'lib/src/sync/sync_host_assembly.dart': 2,
     }, reason: '新代码用 pathUnder；这里只留登记表落地前就用 `/` 手拼、且字符串会进持久化的调用点');
   });
 
@@ -1346,9 +1346,10 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         'CloudWhisperRunningTranscription._transcribeChunk（表达式）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（固定名 chunk.webm）': 1,
       },
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
-  },
+  'lib/src/media/video/backend/video_subtitle_source_provider.dart':
+      <String, int>{
+        'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
+      },
   'lib/src/sync/font_sync.dart': <String, int>{
     'FontSyncService._downloadFont（拼名 font-sync-…）': 1,
   },

@@ -132,7 +132,7 @@ void main() {
     await popAll(tester, appModel);
 
     // ② 内置官方仓库真刷新出目录。
-    final LnReaderManager manager = appModel.lnReaderManager;
+    final LnReaderManager manager = appModel.onlineSourcesHost.lnReaderManager;
     final LnReaderReady ready = await settle(tester, manager.requireReady());
     await settle(tester, manager.refreshStores());
     debugPrint(

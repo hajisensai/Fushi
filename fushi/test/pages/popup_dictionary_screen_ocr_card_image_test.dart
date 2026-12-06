@@ -23,10 +23,13 @@ import 'package:image/image.dart' as img;
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
 /// （[DictionaryPageMixin] 的截屏识字宿主）+ 假 Anki 仓库，锁住
@@ -47,7 +50,8 @@ class _CardImageAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshForWarmDictionaryPopup() async => false;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   int get maximumTerms => 10;
@@ -67,7 +71,13 @@ class _CardImageAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

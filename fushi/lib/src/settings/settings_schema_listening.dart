@@ -89,7 +89,7 @@ SettingsDestination buildListeningDestination() {
               );
               // 退书后台听书时会话仍在播：当场换通知形态（完整 ↔ 最简），与阅读器
               // 快捷设置的开关走同一入口（BUG-3777 A）。
-              settingsContext.appModel.audiobookSession
+              settingsContext.appModel.audiobookHost.audiobookSession
                   .onMediaNotificationToggled(enabled: value);
               settingsContext.refresh();
             },
@@ -371,7 +371,8 @@ SettingsDestination buildListeningDestination() {
               // TODO-1069/1070：走语义意图入口，置位（非翻转）+ 有会话时原子拉/隐
               // 原生悬浮窗 + 写意图 pref。旧实现只裸写 setShowFloatingLyric 旁路，
               // 不真正显隐窗，导致开关不即时、与书内翻转显隐反相。
-              await settingsContext.appModel.setFloatingLyricEnabled(value);
+              await settingsContext.appModel.audiobookHost
+                  .setFloatingLyricEnabled(value);
               settingsContext.refresh();
             },
           ),
@@ -403,10 +404,9 @@ SettingsDestination buildListeningDestination() {
                 ? t.floating_lyric_visible_lines_auto
                 : value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setFloatingLyricVisibleLines(
-                value.round(),
-              );
-              await settingsContext.appModel.audiobookSession
+              await settingsContext.appModel.audiobookHost
+                  .setFloatingLyricVisibleLines(value.round());
+              await settingsContext.appModel.audiobookHost.audiobookSession
                   .resyncFloatingLyricText();
               settingsContext.refresh();
             },
@@ -429,7 +429,7 @@ SettingsDestination buildListeningDestination() {
               // TODO-1069：改字号后把整支 style（含 fontSize）经 FloatingLyricChannel
               // .updateStyle 即时推给原生悬浮窗——与透明度三项对齐。漏掉这一步时字号
               // 只写了 pref，原生窗不刷新，得等改透明度才顺带把字号推过去。
-              await settingsContext.appModel.audiobookSession
+              await settingsContext.appModel.audiobookHost.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
             },
@@ -473,7 +473,7 @@ SettingsDestination buildListeningDestination() {
                 settingsContext,
                 (_) => const CustomFontsPage(target: FontTarget.floatingLyric),
               );
-              await settingsContext.appModel.audiobookSession
+              await settingsContext.appModel.audiobookHost.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
             },
@@ -718,7 +718,7 @@ SettingsDestination buildListeningDestination() {
             onChanged: (SettingsContext settingsContext, double value) async {
               await settingsContext.appModel.prefsRepo
                   .setFloatingLyricCornerRadius(value.round());
-              await settingsContext.appModel.audiobookSession
+              await settingsContext.appModel.audiobookHost.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
             },
@@ -750,7 +750,7 @@ SettingsDestination buildListeningDestination() {
               await settingsContext.appModel.prefsRepo.setFloatingLyricWidth(
                 width,
               );
-              await settingsContext.appModel.audiobookSession
+              await settingsContext.appModel.audiobookHost.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
             },
@@ -790,7 +790,8 @@ Future<void> _commitFloatingLyricStyle(
   Future<void> Function() write,
 ) async {
   await write();
-  await context.appModel.audiobookSession.applyFloatingLyricStyle();
+  await context.appModel.audiobookHost.audiobookSession
+      .applyFloatingLyricStyle();
   context.refresh();
 }
 

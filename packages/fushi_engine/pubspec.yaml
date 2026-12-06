@@ -41,6 +41,9 @@ dependencies:
   # Fushi SRS 纯 Dart 内核（含 native/fushi_fsrs 的 FFI）。原生库是硬依赖（缺库出不了包、测试直接失败）。
   fushi_srs:
     path: ../fushi_srs
+  # 字幕选择编码的唯一实现（SubtitleTrackRef，video_subtitle_source.dart 再导出）。
+  fushi_subtitle_ref:
+    path: ../fushi_subtitle_ref
   # 控制通道路由 / 操作目录的类型（CtlRoute / CtlCall / OpDescription / OpUndo，纯 Dart）：复习的
   # ctl 路由与操作描述（srs/srs_ctl_routes.dart、srs/srs_ctl_ops.dart）是 app 与无头服务端共用的一份实现。
   fushi_cli:

@@ -10,6 +10,8 @@
 // 2. 视频库磁盘布局（`Season XX`、`SxxEyy`）只在 `video_library_naming.dart` 里拼。
 //    下载整理器、库内整理、在场判定各写一份时，靠注释「与下载整理器同一形态」
 //    人工对齐，一处改了另一处就把同一作品拆进两个目录。
+// 3. 媒体服务器 / 在线源条目标题里不补零的 `S1E2` / `E2` 只经 `videoEpisodeShortLabel`。
+//    Jellyfin、Plex、Netflix 元数据各拼一份时，改一处展示形态另外两处就分叉（batch6 N5）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +38,18 @@ final List<RegExp> _organizationPatterns = <RegExp>[
 final List<RegExp> _namingPatterns = <RegExp>[
   RegExp(r'''['"]Season \$'''),
   RegExp(r'''['"]S\$\{[^}]*padLeft\(2'''),
+];
+
+/// 展示用简短集记号的手拼：`'S${season}E$episode'`（不补零）。
+final List<RegExp> _shortLabelPatterns = <RegExp>[
+  RegExp(r'''['"]S\$\{?\w+\}?E\$'''),
+];
+
+/// 简短集记号守卫的扫描范围：媒体服务器客户端、视频域、视频页。
+const List<String> _shortLabelRoots = <String>[
+  'lib/src/sync',
+  'lib/src/media/video',
+  'lib/src/pages/implementations/video_fushi',
 ];
 
 /// 视频库命名守卫的扫描范围：磁盘布局相关的目录（元数据提供方用 `Season N` 当
@@ -98,6 +112,8 @@ void main() {
   final String dir = 'Season $season';
   final String token = 'S${season.toString().padLeft(2, '0')}E01';
   final String title = 'Season of love';
+  final String where = 'S${seasonNumber}E$number';
+  final String key = 'S${videoNumberToken(season)}E${videoNumberToken(ep)}';
 ''';
     expect(_hits(sample, _organizationPatterns), <String>[
       "1: if (job.organizationPolicy == 'legacy') return;",
@@ -107,6 +123,9 @@ void main() {
     expect(_hits(sample, _namingPatterns), <String>[
       r"6: final String dir = 'Season $season';",
       r"7: final String token = 'S${season.toString().padLeft(2, '0')}E01';",
+    ]);
+    expect(_hits(sample, _shortLabelPatterns), <String>[
+      r"9: final String where = 'S${seasonNumber}E$number';",
     ]);
   });
 
@@ -129,6 +148,16 @@ void main() {
       reason:
           '季目录名 / SxxEyy 手拼会和下载整理器、库内整理分叉：改用 '
           'videoSeasonDirectoryName / videoEpisodeToken',
+    );
+  });
+
+  test('展示用简短集记号只经 videoEpisodeShortLabel', () {
+    expect(
+      _scan(_shortLabelRoots, _shortLabelPatterns, <String>{_namingFile}),
+      isEmpty,
+      reason:
+          '媒体服务器 / 在线源标题里手拼 S1E2 会与别的客户端分叉：改用 '
+          'video_library_naming.dart 的 videoEpisodeShortLabel',
     );
   });
 }

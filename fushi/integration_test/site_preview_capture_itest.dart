@@ -401,7 +401,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
   for (final File zip in zips) {
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -675,7 +675,8 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     timeout: const Duration(seconds: 60),
     what: '阅读器正文就绪',
   );
-  AudiobookPlayerController? ctrl() => c.appModel.audiobookSession.controller;
+  AudiobookPlayerController? ctrl() =>
+      c.appModel.audiobookHost.audiobookSession.controller;
   await _waitFor(
     tester,
     () => (ctrl()?.chapterCueCount ?? 0) > 0,

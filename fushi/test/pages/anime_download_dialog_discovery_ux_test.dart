@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiOutlinedButton;
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -132,15 +133,11 @@ class _FakeAppModel extends AppModel {
   final Future<http.Response> Function(http.Request request) _httpHandler;
   final _RecordingPipeline pipeline = _RecordingPipeline();
 
-  @override
-  VideoDownloadPipelineService? get videoDownloadPipelineService => pipeline;
+  /// 非 null：订阅服务在场（只用到「在不在」）。
+  VideoDownloadSubscriptionService? subscriptions;
 
   @override
-  Future<MediaSourceRow?> defaultVideoDownloadSource() async => _kVideoSource;
-
-  @override
-  Future<VideoDownloadBackendTarget>
-  currentVideoDownloadBackendTarget() async => _kTarget;
+  DownloadCenterHost createDownloadCenter() => _FakeDownloadCenter(this);
 
   @override
   Future<http.Client> createDownloadHttpClient() async =>
@@ -153,6 +150,28 @@ class _FakeAppModel extends AppModel {
             ? prefsRepo
             : _FakeAppModelPrefs(prefsRepo),
       );
+}
+
+/// [_FakeAppModel] 的下载中心：管线 / 默认来源 / 落点 / 订阅服务都是替身。
+class _FakeDownloadCenter extends DownloadCenterHost {
+  _FakeDownloadCenter(this._owner) : super(_owner);
+
+  final _FakeAppModel _owner;
+
+  @override
+  VideoDownloadPipelineService? get videoDownloadPipelineService =>
+      _owner.pipeline;
+
+  @override
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async => _kVideoSource;
+
+  @override
+  Future<VideoDownloadBackendTarget>
+  currentVideoDownloadBackendTarget() async => _kTarget;
+
+  @override
+  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
+      _owner.subscriptions;
 }
 
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
@@ -196,11 +215,9 @@ class _PresentSubscriptionService implements VideoDownloadSubscriptionService {
 
 /// 订阅服务在场、但库不可用：建订阅一定失败（任务已入队之后）。
 class _SubscribingAppModel extends _FakeAppModel {
-  _SubscribingAppModel(super.httpHandler);
-
-  @override
-  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
-      _PresentSubscriptionService();
+  _SubscribingAppModel(super.httpHandler) {
+    subscriptions = _PresentSubscriptionService();
+  }
 
   // 订阅写库这一步失败（入队已成功之后）。
   @override

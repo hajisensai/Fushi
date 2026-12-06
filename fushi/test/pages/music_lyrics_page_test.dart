@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show GestureSettings;
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart'
@@ -45,10 +46,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 歌词页（音乐 P1，设计 §6 / §12）的 widget 测试：真 `MusicPlayerEngine`（替身输出后端）、
 /// 真 `MusicLyricsService`（内存库 + 临时目录 sidecar，解析走真 Rust 库）、真弹窗宿主。
@@ -191,7 +194,7 @@ class _LyricsAppModel extends AppModel {
     engine: _engine,
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
@@ -235,16 +238,13 @@ class _LyricsAppModel extends AppModel {
   late final MusicStudyTracker _study = _CountingTracker(this);
 
   @override
-  MusicSession get musicSession => _session;
-
-  @override
-  MusicLyricsService get musicLyrics => _lyrics;
-
-  @override
-  MusicLyricsLive get musicLyricsLive => _live;
-
-  @override
-  MusicStudyTracker get musicStudy => _study;
+  MusicHost createMusicHost() => TestMusicHost(
+    this,
+    session: () => _session,
+    lyrics: () => _lyrics,
+    lyricsLive: () => _live,
+    study: () => _study,
+  );
 
   /// 「查词时暂停」设置（用例可关）。
   bool lookupPause = true;
@@ -256,7 +256,13 @@ class _LyricsAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
@@ -378,9 +384,9 @@ void main() {
     app = _LyricsAppModel(db: db, backend: backend, prefs: prefs, dir: dir);
     app.shortcutRegistry.loadDefaults(TargetPlatform.windows);
     anki = _RecordingAnki();
-    await app.musicSession.engine.playQueue(<MusicPlayItem>[item()]);
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[item()]);
     // 暂停态：歌词视图不挂逐帧 Ticker，pumpAndSettle 能停下来。
-    await app.musicSession.engine.pause();
+    await app.musicHost.musicSession.engine.pause();
   });
 
   // 系统媒体会话判据来自平台服务（假服务 = 没有）：setUp 里已经放过一首，也不该去起
@@ -600,7 +606,7 @@ void main() {
     expect(switchOf('music_lyrics_display_translation').onChanged, isNotNull);
 
     await tester.runAsync(() async {
-      await app.musicSession.engine.playQueue(<MusicPlayItem>[
+      await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
         MusicPlayItem(
           trackUid: 'uid-2',
           path: '${dir.path}${Platform.pathSeparator}plain.flac',
@@ -609,7 +615,7 @@ void main() {
           durationMs: 60000,
         ),
       ]);
-      await app.musicSession.engine.pause();
+      await app.musicHost.musicSession.engine.pause();
     });
     final State<StatefulWidget> state = tester.state(
       find.byType(MusicLyricsPage),
@@ -698,7 +704,7 @@ void main() {
       () => MusicDiscArtIndex.instance.publish(const <String, String>{}),
     );
     MusicDiscArtIndex.instance.publish(<String, String>{'al-1': disc});
-    await app.musicSession.engine.playQueue(<MusicPlayItem>[
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
       MusicPlayItem(
         trackUid: 'uid-1',
         path: '${dir.path}${Platform.pathSeparator}song.flac',
@@ -707,7 +713,7 @@ void main() {
         durationMs: 60000,
       ),
     ]);
-    await app.musicSession.engine.pause();
+    await app.musicHost.musicSession.engine.pause();
     await pumpPage(tester);
     const ValueKey<String> realDisc = ValueKey<String>(
       'music-player-real-disc',
@@ -745,7 +751,7 @@ void main() {
       () => MusicDiscArtIndex.instance.publish(const <String, String>{}),
     );
     MusicDiscArtIndex.instance.publish(<String, String>{'al-1': disc});
-    await app.musicSession.engine.playQueue(<MusicPlayItem>[
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
       MusicPlayItem(
         trackUid: 'uid-1',
         path: '${dir.path}${Platform.pathSeparator}song.flac',
@@ -754,7 +760,7 @@ void main() {
         durationMs: 60000,
       ),
     ]);
-    await app.musicSession.engine.pause();
+    await app.musicHost.musicSession.engine.pause();
     await pumpPage(tester);
     const ValueKey<String> sleeve = ValueKey<String>(
       'music-player-sleeve-disc',
@@ -876,7 +882,10 @@ void main() {
     await tester.pump();
     // LRC 行级：第一行 [1 s, 4 s)（终点取下一行起点）。
     expect(backend.log, contains('ab:1000-4000'));
-    expect(app.musicSession.engine.abLoop?.b, const Duration(seconds: 4));
+    expect(
+      app.musicHost.musicSession.engine.abLoop?.b,
+      const Duration(seconds: 4),
+    );
     expect(app.learningActions, 1, reason: 'AB 循环算学习动作（D4）');
 
     await tester.pump(const Duration(milliseconds: 300));
@@ -896,7 +905,7 @@ void main() {
     );
     await tester.pump();
     expect(backend.log.last, 'ab:null-null');
-    expect(app.musicSession.engine.abLoop, isNull);
+    expect(app.musicHost.musicSession.engine.abLoop, isNull);
 
     await unmountPage(tester);
   });
@@ -982,8 +991,8 @@ void main() {
         };
     await pumpPage(tester);
     // 反馈 d7mXlstcv9：句子音频跟随播放音量（默认开）——播放器音量调到 50。
-    await tester.runAsync(() => app.setMusicVolume(50));
-    await app.musicSession.engine.play();
+    await tester.runAsync(() => app.musicHost.setMusicVolume(50));
+    await app.musicHost.musicSession.engine.play();
     backend.controller.add(
       const MusicBackendPosition(Duration(milliseconds: 4200), null),
     );
@@ -1233,7 +1242,7 @@ void main() {
 
     Future<void> playAndLongPressLine(WidgetTester tester) async {
       await pumpPage(tester);
-      await app.musicSession.engine.play();
+      await app.musicHost.musicSession.engine.play();
       await tester.pump();
       backend.log.clear();
       final Rect row = tester.getRect(find.bySemanticsLabel('沈むように'));
@@ -1273,7 +1282,7 @@ void main() {
     testWidgets('a lookup started on the panel (its lyrics) pauses too; the '
         'companion going away keeps it paused', (WidgetTester tester) async {
       await pumpPage(tester);
-      await app.musicSession.engine.play();
+      await app.musicHost.musicSession.engine.play();
       await tester.pump();
       backend.log.clear();
       companionContexts.lookupOpened();
@@ -1327,7 +1336,7 @@ void main() {
       utf8.encode('1\n00:00:02,000 --> 00:00:04,000\nドラマの台詞\n'),
     );
     await tester.runAsync(
-      () async => app.musicLyrics.saveGenerated(
+      () async => app.musicHost.musicLyrics.saveGenerated(
         'uid-1',
         format: 'srt',
         raw: srt,

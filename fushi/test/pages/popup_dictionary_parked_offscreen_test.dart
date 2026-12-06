@@ -15,6 +15,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-1379：app 外查词窗（PopupDictionaryPage）的常驻隐藏热槽是 Android 原生
 /// InAppWebView 平台视图——IgnorePointer 只挡 Flutter 命中测试，挡不住原生视图直接
@@ -59,7 +60,13 @@ class ParkedPopupTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

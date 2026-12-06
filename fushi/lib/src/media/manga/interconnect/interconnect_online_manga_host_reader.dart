@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
   InterconnectOnlineMangaHostReader(this._serviceFor);
 
-  /// 按 runtime 取书架服务（生产 = `AppModel.onlineMangaLibraryService`）。
+  /// 按 runtime 取书架服务（生产 = `OnlineSourcesHost.onlineMangaLibraryService`）。
   final OnlineMangaLibraryService Function(OnlineMangaRuntimeKind runtime)
   _serviceFor;
 
@@ -171,7 +171,7 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     return entry;
   }
 
-  /// 判据不碰 `AppModel.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
+  /// 判据不碰 `OnlineSourcesHost.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
   static bool _runtimeAvailable(OnlineMangaRuntimeKind runtime) {
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:

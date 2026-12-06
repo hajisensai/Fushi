@@ -289,7 +289,9 @@ void main() {
       for (final bool eink in <bool>[false, true]) {
         final String p = eink ? 'eink' : 'material';
         await _step('$p-apply', () async {
-          await appModel.themeNotifier.setDesignSystem('material');
+          await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+            'material',
+          );
           await appModel.themeNotifier.setBrightnessMode('light');
           await appModel.themeNotifier.setEinkMode(eink);
           await appModel.prefsRepo.setHomeTodayLayout(
@@ -376,7 +378,9 @@ void main() {
       }
 
       await appModel.themeNotifier.setEinkMode(false);
-      await appModel.themeNotifier.setDesignSystem('auto');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
       await appModel.themeNotifier.setBrightnessMode('system');
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {

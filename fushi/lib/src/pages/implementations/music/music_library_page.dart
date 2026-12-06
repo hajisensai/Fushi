@@ -10,6 +10,8 @@ import 'package:drift/drift.dart'
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart'
     show CorpusHit, CorpusSourceKind;
@@ -28,8 +30,6 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -535,7 +535,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     unawaited(_reloadOnlineSources());
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
-      _pluginSub = _app.musicPluginManager.changes.listen(
+      _pluginSub = _app.musicHost.musicPluginManager.changes.listen(
         (_) => unawaited(_reloadOnlineSources()),
       );
     }
@@ -642,7 +642,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   /// 不重建队列、不从头重播，暂停着就接着放；否则从它所在专辑、那一首起播（散曲只播
   /// 它自己）。两种情况都进播放页，与专辑页「播放全部」、迷你条点按一致。
   void _continueListening(MusicTrackRow track, MusicLibrarySnapshot snap) {
-    final MusicPlayerEngine engine = _app.musicSession.engine;
+    final MusicPlayerEngine engine = _app.musicHost.musicSession.engine;
     if (engine.current?.trackUid == track.trackUid) {
       if (!engine.playIntent) unawaited(engine.play());
     } else {
@@ -933,14 +933,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       this,
       visible: true,
       actions: FushiShellHeaderActions(
-        actions: <Widget>[
-          // Apple macOS 档（方案 A 拍板 Q7）：推荐页的刷新在工具栏（iOS 是下拉
-          // 刷新，M3E 在各来源段头）。刷新中 / 没有插件推荐列表（单个服务器来源）
-          // 时禁用。
-          if (!_importOpen &&
-              _section == MusicLibrarySection.recommend &&
-              isGlassDesign(context) &&
-              fushiAppleUsesMacMetrics(context))
+        // Apple macOS 档（方案 A 拍板 Q7）：推荐页的刷新在工具栏（iOS 是下拉
+        // 刷新，M3E 在各来源段头）。刷新中 / 没有插件推荐列表（单个服务器来源）
+        // 时禁用。
+        appleDesktopActions: <Widget>[
+          if (!_importOpen && _section == MusicLibrarySection.recommend)
             ListenableBuilder(
               listenable: _recommendRefresh,
               builder: (BuildContext context, Widget? _) => FushiIconButton(
@@ -953,6 +950,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                     : null,
               ),
             ),
+        ],
+        actions: <Widget>[
           FushiIconButton(
             key: const ValueKey<String>('music_open_search'),
             icon: FushiIcons.search,
@@ -1209,7 +1208,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       handleMusicShortcutKey(
         event,
         registry: _app.shortcutRegistry,
-        engine: _app.musicSession.engine,
+        engine: _app.musicHost.musicSession.engine,
         // 曲库：裸方向键留给网格焦点移动（播放页才有裸 ←/→ ±5 秒）。
         surface: ShortcutSurface.musicLibrary,
       );
@@ -1678,23 +1677,32 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         ),
       );
     }
-    if (_section == MusicLibrarySection.playlists && isGlassDesign(context)) {
-      return _ApplePlaylists(
-        accounts: accountLists,
-        playlists: snap.playlists,
-        counts: snap.playlistTrackCounts,
-        style: _libraryStyle(context, MusicLibrarySection.playlists),
-      );
+    Widget buildMaterial(BuildContext context) {
+      if (accountPlaylists) {
+        return _playlistsWithAccounts(
+          context,
+          accountLists,
+          snap.playlists,
+          snap.playlistTrackCounts,
+        );
+      }
+      return _localSection(context, _section, snap);
     }
-    if (accountPlaylists) {
-      return _playlistsWithAccounts(
-        context,
-        accountLists,
-        snap.playlists,
-        snap.playlistTrackCounts,
-      );
+
+    if (_section != MusicLibrarySection.playlists) {
+      return buildMaterial(context);
     }
-    return _localSection(context, _section, snap);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        return _ApplePlaylists(
+          accounts: accountLists,
+          playlists: snap.playlists,
+          counts: snap.playlistTrackCounts,
+          style: _libraryStyle(context, MusicLibrarySection.playlists),
+        );
+      },
+      material: buildMaterial,
+    );
   }
 
   /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。

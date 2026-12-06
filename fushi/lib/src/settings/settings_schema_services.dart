@@ -19,8 +19,7 @@ import 'package:fushi/src/pages/implementations/video_external_provider_settings
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/media/music/server/music_servers.dart'
-    show kMusicServerBitrateChoices;
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -276,7 +275,7 @@ SettingsDestination buildServicesDestination() {
                               kVideoAniDbHashEnabledPref,
                               value,
                             );
-                            await settingsContext.appModel
+                            await settingsContext.appModel.downloadCenter
                                 .reloadVideoDownloadPipelineRuntime();
                           },
                     ),

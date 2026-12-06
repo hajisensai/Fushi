@@ -75,28 +75,80 @@ enum DiscoveryCoverShape {
 
 /// 封面圆角：MD3 16（与 galgame 海报卡 / Expressive 卡片同档）；Apple 12、
 /// 桌面 10（Apple TV / Music 封面圆角）。
-BorderRadius discoveryCoverRadius(BuildContext context) {
-  if (isGlassDesign(context)) {
-    return BorderRadius.circular(
-      FushiAppleMetrics.of(context).desktop
-          ? 10 * fushiAppleMacScale(context)
-          : 12,
-    );
-  }
-  return BorderRadius.circular(FushiRadii.posterValue);
-}
+BorderRadius discoveryCoverRadius(BuildContext context) =>
+    _DiscoverySkin.of(context).coverRadius;
 
 /// 大横幅圆角：MD3 Expressive 超大圆角 28；Apple 24（桌面 16）。资源站发现页
 /// 的引导横幅用；拼贴首块走色块外形（[fushiCoverBlockShape]）。
-BorderRadius discoveryHeroRadius(BuildContext context) {
-  if (isGlassDesign(context)) {
-    return BorderRadius.circular(
-      FushiAppleMetrics.of(context).desktop
-          ? 16 * fushiAppleMacScale(context)
-          : 24,
-    );
-  }
-  return BorderRadius.circular(28);
+BorderRadius discoveryHeroRadius(BuildContext context) =>
+    _DiscoverySkin.of(context).heroRadius;
+
+/// 发现页的样式契约：封面 / 横幅圆角与占位色。
+///
+/// - 封面圆角：MD3 16（与 galgame 海报卡 / Expressive 卡片同档）；Apple 12、桌面
+///   10（Apple TV / Music 封面圆角）。
+/// - 横幅圆角：MD3 Expressive 超大圆角 28；Apple 24（桌面 16）。
+/// - 占位：MD3 分组底 + onVariant 图标；Apple tertiaryFill + tertiaryLabel。
+@immutable
+class _DiscoverySkin implements FushiSkinStyle {
+  const _DiscoverySkin({
+    required this.coverRadius,
+    required this.heroRadius,
+    required this.placeholderBackground,
+    required this.placeholderForeground,
+    required this.tileExtent,
+  });
+
+  factory _DiscoverySkin.of(BuildContext context) =>
+      fushiStyleBySkin<_DiscoverySkin>(
+        context,
+        material: () {
+          final FushiSurfaceColors surfaces = FushiDesignTokens.of(
+            context,
+          ).surfaces;
+          return _DiscoverySkin(
+            coverRadius: BorderRadius.circular(FushiRadii.posterValue),
+            heroRadius: BorderRadius.circular(28),
+            placeholderBackground: surfaces.group,
+            placeholderForeground: surfaces.onVariant,
+            // MD3 是色块卡的固定高。
+            tileExtent:
+                (
+                  BuildContext context, {
+                  required double width,
+                  required DiscoveryCoverShape shape,
+                  required int titleMaxLines,
+                }) => discoveryTileHeight(context),
+          );
+        },
+        apple: () {
+          final bool desktop = FushiAppleMetrics.of(context).desktop;
+          final double mac = fushiAppleMacScale(context);
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _DiscoverySkin(
+            coverRadius: BorderRadius.circular(desktop ? 10 * mac : 12),
+            heroRadius: BorderRadius.circular(desktop ? 16 * mac : 24),
+            placeholderBackground: apple.tertiaryFill,
+            placeholderForeground: apple.tertiaryLabel,
+            // Apple 是海报卡（封面 + 标题 + 副行），高随卡宽与封面比例。
+            tileExtent: appleDiscoveryTileHeight,
+          );
+        },
+      );
+
+  final BorderRadius coverRadius;
+  final BorderRadius heroRadius;
+  final Color placeholderBackground;
+  final Color placeholderForeground;
+
+  /// 给定卡宽时卡片整块的高度。
+  final double Function(
+    BuildContext context, {
+    required double width,
+    required DiscoveryCoverShape shape,
+    required int titleMaxLines,
+  })
+  tileExtent;
 }
 
 /// 统一的封面占位：分组底色 + 居中单色图标（加载失败 / 骨架共用）。
@@ -114,14 +166,9 @@ class DiscoveryCoverPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color background = apple
-        ? appleColorsOf(context).tertiaryFill
-        : tokens.surfaces.group;
-    final Color foreground = apple
-        ? appleColorsOf(context).tertiaryLabel
-        : tokens.surfaces.onVariant;
+    final _DiscoverySkin skin = _DiscoverySkin.of(context);
+    final Color background = skin.placeholderBackground;
+    final Color foreground = skin.placeholderForeground;
     return ColoredBox(
       color: background,
       child: showIcon
@@ -380,15 +427,12 @@ class DiscoveryCoverCard extends StatelessWidget {
     required double width,
     DiscoveryCoverShape shape = DiscoveryCoverShape.portrait,
     int titleMaxLines = kShelfCardMetaTitleLines,
-  }) => isGlassDesign(context)
-      // Apple：海报卡（封面 + 标题 + 副行），高随卡宽与封面比例。
-      ? appleDiscoveryTileHeight(
-          context,
-          width: width,
-          shape: shape,
-          titleMaxLines: titleMaxLines,
-        )
-      : discoveryTileHeight(context);
+  }) => _DiscoverySkin.of(context).tileExtent(
+    context,
+    width: width,
+    shape: shape,
+    titleMaxLines: titleMaxLines,
+  );
   ImageProvider? get _resolvedTint {
     final ImageProvider? explicit = tintImage;
     if (explicit != null) return explicit;
@@ -830,22 +874,26 @@ class DiscoveryHeroSkeleton extends StatelessWidget {
   const DiscoveryHeroSkeleton({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      final double page = appleDiscoveryPageInset(context);
-      return LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) => Padding(
-          padding: EdgeInsets.fromLTRB(page, 8, page, 0),
-          child: ClipRRect(
-            borderRadius: discoveryHeroRadius(context),
-            child: SizedBox(
-              height: DiscoveryHeroBanner.heightFor(constraints.maxWidth) - 8,
-              child: const DiscoveryCoverPlaceholder(showIcon: false),
-            ),
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildApple(BuildContext context) {
+    final double page = appleDiscoveryPageInset(context);
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) => Padding(
+        padding: EdgeInsets.fromLTRB(page, 8, page, 0),
+        child: ClipRRect(
+          borderRadius: discoveryHeroRadius(context),
+          child: SizedBox(
+            height: DiscoveryHeroBanner.heightFor(constraints.maxWidth) - 8,
+            child: const DiscoveryCoverPlaceholder(showIcon: false),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) => Padding(

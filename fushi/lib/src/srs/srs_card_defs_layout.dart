@@ -84,8 +84,8 @@ final Provider<String> srsDefsLayoutCssProvider = Provider<String>(
     appProvider.select((AppModel app) {
       return srsDefsLayoutCss(
         SrsDefsLayoutConfig(
-          columns: app.popupDictionaryColumns,
-          autoExpandRows: app.popupAutoExpandDictionaries,
+          columns: app.popupDictionary.popupDictionaryColumns,
+          autoExpandRows: app.popupDictionary.popupAutoExpandDictionaries,
           collapseDictionaries: app.prefsRepo.collapseDictionaries,
           collapsedDictionaryNames: popupCollapsedDictionaryNames(app),
           expandedDictionaryNames: popupExpandedDictionaryNames(app),

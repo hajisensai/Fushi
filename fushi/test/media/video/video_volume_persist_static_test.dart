@@ -88,15 +88,27 @@ void main() {
             'volume belongs to the series (collection) or the current title, '
             'including a disc-selected MPLS',
       );
+      // 网页档剧集身份经画面来源驱动（BUG-5839：[_VideoPlaybackDriver.episodeBookUid]）
+      // 给出：本机播放器档恒为 null（落回 widget.bookUid），网页档是那一集落成的书。
       expect(
         _flat(page),
         contains(
           _flat(
-            'String get _activeBookUid => _discBookUid ?? _webEpisodeBookUid ?? widget.bookUid;',
+            'String get _activeBookUid => _discBookUid ?? _driver.episodeBookUid ?? widget.bookUid;',
           ),
         ),
         reason:
             'ordinary local and remote videos retain their existing bookUid key',
+      );
+      expect(
+        _flat(page),
+        contains(_flat('String? get episodeBookUid => null;')),
+        reason: 'the local-player driver never overrides the title identity',
+      );
+      expect(
+        _flat(page),
+        contains(_flat('String? get episodeBookUid => _webEpisodeBookUid;')),
+        reason: 'the web driver keys volume by the episode book it landed on',
       );
       expect(
         _flat(page),

@@ -17,7 +17,8 @@ List<FushiOp> buildDownloadSubscriptionOps(OpContext context) =>
     buildSubscriptionOps(
       SubscriptionOpMount.app,
       SubscriptionOpHost(
-        host: () => context.appModel.appDownloadHost.subscriptions,
+        host: () =>
+            context.appModel.downloadCenter.appDownloadHost.subscriptions,
         availability: context.gates.downloadCenter,
       ),
     );

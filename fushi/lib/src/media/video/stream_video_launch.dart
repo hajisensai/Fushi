@@ -190,8 +190,9 @@ class UnsupportedStreamProtocolException implements Exception {
 /// 由 native 协议栈自行做 TLS 握手，绕不过终结 TLS 的应用内中继，有闪退风险。
 /// [isApplePlatform] 是测试注入口（默认按当前平台）。
 void ensureStreamProtocolSupported(String url, {bool? isApplePlatform}) {
-  final bool apple = isApplePlatform ?? (Platform.isIOS || Platform.isMacOS);
-  if (apple && isAppleUnsupportedStreamUrl(url)) {
+  final bool applePlatform =
+      isApplePlatform ?? (Platform.isIOS || Platform.isMacOS);
+  if (applePlatform && isAppleUnsupportedStreamUrl(url)) {
     throw UnsupportedStreamProtocolException(url);
   }
 }

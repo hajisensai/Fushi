@@ -124,7 +124,7 @@ void main() {
       // ProviderScope 拥有该 appModel 的生命周期，scope 拆除时会 dispose 它；这里
       // 不再额外 addTearDown(dispose)，否则二次 dispose 触发 ChangeNotifier 断言。
 
-      final AudiobookSession session = appModel.audiobookSession;
+      final AudiobookSession session = appModel.audiobookHost.audiobookSession;
       await session.start(
         info: SessionBookInfo(
           bookKey: 'a',
@@ -200,7 +200,7 @@ void main() {
       installPlatform();
       final _MiniBarAppModel appModel = _MiniBarAppModel();
       await ensureMemoryPrefs(appModel, tester: tester);
-      final AudiobookSession session = appModel.audiobookSession;
+      final AudiobookSession session = appModel.audiobookHost.audiobookSession;
       await session.start(
         info: SessionBookInfo(
           bookKey: 'a',
@@ -253,7 +253,7 @@ void main() {
     installPlatform();
     final _MiniBarAppModel appModel = _MiniBarAppModel();
     await ensureMemoryPrefs(appModel, tester: tester);
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     await session.start(
       info: SessionBookInfo(
         bookKey: 'a',
@@ -314,7 +314,7 @@ void main() {
     installPlatform();
     final _MiniBarAppModel appModel = _MiniBarAppModel();
     addTearDown(appModel.dispose);
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     await session.start(
       info: SessionBookInfo(
         bookKey: 'a',

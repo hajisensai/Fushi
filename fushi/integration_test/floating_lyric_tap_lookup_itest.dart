@@ -196,10 +196,11 @@ Future<AudiobookPlayerController?> _waitForActiveAudiobook(
 }) async {
   for (int i = 0; i < maxPolls; i++) {
     await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+    final AudiobookPlayerController? c =
+        appModel.audiobookHost.audiobookSession.controller;
     if (c != null && c.chapterCueCount > 0) return c;
   }
-  return appModel.audiobookSession.controller;
+  return appModel.audiobookHost.audiobookSession.controller;
 }
 
 bool _webViewShown() =>
@@ -492,7 +493,7 @@ void main() {
 
           // Cleanup (isolated app data, but stay tidy anyway).
           await GlobalLookupChannel.hide();
-          await appModel.audiobookSession.toggleFloatingLyric(
+          await appModel.audiobookHost.audiobookSession.toggleFloatingLyric(
             currentlyOn: true,
           );
           await appModel.prefsRepo.setShowFloatingLyric(false);

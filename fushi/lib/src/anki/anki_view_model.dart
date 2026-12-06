@@ -866,7 +866,7 @@ MiningLayerDeps _miningLayerDeps(
           _openSrsNote(ref, noteId, followWorkSession: followWorkSession),
     ),
     pairedHost: PairedHostBaseDeps(
-      client: appModel.createRemoteMiningClient,
+      client: appModel.syncHost.createRemoteMiningClient,
       // 「保存到」被主机退回默认时的提示跟着制卡结果走（RemoteMiningAnkiRepository 填
       // MineOutcome.notice）：单独弹一条会被紧随其后的结果提示顶掉（BUG-4287）。
       targetResetNotice: () => t.anki_mine_to_server_target_reset,

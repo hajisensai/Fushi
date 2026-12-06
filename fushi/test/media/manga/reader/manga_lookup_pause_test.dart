@@ -94,7 +94,7 @@ void main() {
     });
 
     test('制卡后「关闭弹窗、不续播」：撤掉标记后关栈不恢复，保持暂停', () {
-      // 页面的 dropLookupPauseMark → _MangaReadAloudSupport.dropLookupPauseMark →
+      // 页面的 dropLookupPauseMark → MangaReadAloudSupport.dropLookupPauseMark →
       // drop()；随后关栈汇聚点 onAllPopupsDismissed 照常以 resume: true 放手。
       final MangaLookupPause hold = MangaLookupPause();
       final _Playback playback = _Playback(isRunning: true);

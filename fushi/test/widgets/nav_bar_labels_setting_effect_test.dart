@@ -63,13 +63,13 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: FushiFocusRoot(
             child: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () => written?.complete(),

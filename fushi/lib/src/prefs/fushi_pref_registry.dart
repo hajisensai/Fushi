@@ -21,6 +21,8 @@ import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
     show backupContentPrefKeyDefs;
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/adaptive/design_system_preference.dart'
+    show kDesignSystemPrefKeyDefs;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropPrefKeyDefs;
 import 'package:fushi/src/web_browser/web_browser_prefs.dart'
@@ -33,6 +35,7 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
     ...ModuleId.prefKeyDefs,
     ...kWebBrowserPrefKeyDefs,
     ...kPageBackdropPrefKeyDefs,
+    ...kDesignSystemPrefKeyDefs,
     ...backupContentPrefKeyDefs,
     ...kAppPrefKeyDefs,
     // 第 3 批搬出偏好表的键族（fushi_core，服务端登记表同样展开）。

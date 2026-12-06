@@ -273,7 +273,11 @@ void main() {
       final HeavyLocalBook b = book(whole, scope: 'fushi:0123abcd');
       expect(b.bookMb, heavyPadMb(12000));
       expect(b.measured, isFalse, reason: 'a prior, not its measurement');
-      expect(b.capMb, 16384);
+      expect(
+        b.capMb,
+        48640,
+        reason: 'held to the machine\'s limit, not the kind\'s 16 GB',
+      );
       expect(b.why, contains('fushi'));
     });
 
@@ -306,8 +310,8 @@ void main() {
       );
     });
 
-    test('a run that met its ceiling: books past it and is held to the '
-        'machine\'s limit, so the next run finishes and measures', () {
+    test('a run that met its ceiling: books past it, held to the '
+        'machine\'s limit', () {
       final HeavyLocalBook b = book(<HeavyHistoryEntry>[
         scoped('fushi:0123abcd', 16384, capMb: 16384),
       ], scope: 'fushi:0123abcd');
@@ -318,7 +322,30 @@ void main() {
       final HeavyLocalBook below = book(<HeavyHistoryEntry>[
         scoped('fushi:0123abcd', 9000, capMb: 16384),
       ], scope: 'fushi:0123abcd');
-      expect(below.capMb, 16384, reason: 'under its ceiling: no escalation');
+      expect(below.bookMb, isNot(heavyPadMb(16384)));
+      expect(below.capMb, 48640);
+    });
+
+    test('BUG-5862: a class never measured is held to the machine\'s limit '
+        'from its first run, not the kind\'s ceiling', () {
+      final HeavyLocalBook b = book(
+        <HeavyHistoryEntry>[],
+        scope: 'fushi:0123abcd',
+      );
+      expect(b.capMb, 48640);
+      expect(
+        heavyLocalBook(
+          <HeavyHistoryEntry>[],
+          kind: 'analyze',
+          scope: null,
+          staticMb: 16384,
+          kindCapMb: 16384,
+          limitMb: null,
+          now: _now,
+        ).capMb,
+        16384,
+        reason: 'RAM unknown: the kind\'s ceiling',
+      );
     });
 
     test('capMb survives the file', () {

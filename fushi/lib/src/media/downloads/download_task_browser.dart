@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -46,6 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/media/downloads/download_page_skin.dart';
 part 'apple/apple_download_task_browser.dart';
 
 enum DownloadTaskSort { created, title, progress, status }
@@ -258,10 +258,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
   /// 方案 A 的「需要处理 / 进行中 / 已完成」）。
   DownloadTaskGrouping? _groupingChoice;
   DownloadTaskGrouping get _grouping =>
-      _groupingChoice ??
-      (isGlassDesign(context)
-          ? DownloadTaskGrouping.status
-          : DownloadTaskGrouping.collection);
+      _groupingChoice ?? DownloadPageSkin.of(context).defaultGrouping;
   set _grouping(DownloadTaskGrouping value) => _groupingChoice = value;
   bool _reverse = false;
   bool _collapseAll = false;
@@ -771,15 +768,6 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     spacing: 4,
     runSpacing: 4,
     children: <Widget>[
-      // Apple：MD3 的「添加」扩展 FAB 在这里是一颗栏内「+」按钮（FAB 在 Apple
-      // 下不存在）；多选时与 FAB 同样收起。
-      if (isGlassDesign(context) && widget.onAddTask != null && !_selectionMode)
-        FushiIconButton(
-          key: const ValueKey<String>('download-task-add'),
-          tooltip: t.download_task_add,
-          icon: FushiIcons.add,
-          onTap: widget.onAddTask,
-        ),
       _menu<int>(
         id: 'download-task-kind',
         label: _kind == null
@@ -1234,8 +1222,8 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
       material: (BuildContext context) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
         final double page = tokens.spacing.page;
-        // Apple 没有 FAB：「添加」挪进工具行首位（iOS / macOS 的添加动作在栏内，
-        // 见 [_buildTools]）。
+        // 「添加」扩展 FAB 只属于 M3E 这套；Apple 那套的「+」在栏内
+        // （apple/apple_download_task_browser.dart）。
         final bool showFab = widget.onAddTask != null && !_selectionMode;
 
         Widget rowAt(BuildContext context, int index) {
@@ -1437,13 +1425,10 @@ class _ToolPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: ShapeDecoration(
-        color: isGlassDesign(context)
-            ? appleColorsOf(context).fill
-            : cs.surfaceContainerHigh,
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
         shape: const StadiumBorder(),
       ),
       child: child,
@@ -1453,8 +1438,9 @@ class _ToolPill extends StatelessWidget {
 
 /// 下载页汇总色块（紧凑版）：一行总速度（↓ 大号等宽数字 / ↑ 次级）+ 全部暂停 /
 /// 全部继续两颗图标钮；一行活动 / 排队 / 完成计数格与执行设备 chip（本机 / 互联
-/// 主机，点按去下载设置）。M3E 是 primaryContainer 饱和色块，Apple 是强调色淡染
-/// 卡。速度只计报得出实时指标的来源（torrent），其余来源不计入。
+/// 主机，点按去下载设置）。只属于 M3E 那套页面（primaryContainer 饱和色块；Apple
+/// 那套是 `download-summary-apple`）。速度只计报得出实时指标的来源（torrent），
+/// 其余来源不计入。
 class DownloadSummaryHero extends StatelessWidget {
   const DownloadSummaryHero({
     required this.tasks,
@@ -1626,9 +1612,7 @@ class _HeroChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass ? appleColorsOf(context).fill : cs.surface;
+    final Color background = Theme.of(context).colorScheme.surface;
     final Color foreground = FushiRoleColors.of(context).label;
     const BorderRadius radius = FushiM3eShape.smallRadius;
     Widget chip = Material(

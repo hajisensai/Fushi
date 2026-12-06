@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
@@ -184,9 +185,8 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
 
   @override
   Future<void> openMedia({
@@ -1203,4 +1203,16 @@ class _GatedDownloadService extends MangaDownloadService {
     }
     return jobs;
   }
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

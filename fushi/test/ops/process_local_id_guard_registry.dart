@@ -145,9 +145,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._lineVoiceCache':
       'hook line id from the hook session',
-  'lib/src/models/app_model.dart#AppModel._musicPluginQualityOverrides':
+  'lib/src/models/music_host.dart#MusicHost._musicPluginQualityOverrides':
       'track path',
-  'lib/src/models/app_model.dart#AppModel._browserExtensionPopupCssByProfile':
+  'lib/src/models/browser_extension_host.dart#BrowserExtensionHost._popupCssByProfile':
       'profile primary key (database)',
   'lib/src/pages/implementations/bt_site_settings_section.dart#_BtSiteSettingsSectionState._status':
       'BT site id from the site catalog',
@@ -157,7 +157,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'control bar item names (UI layout)',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._controlPopoverTargetKeys':
       'control bar item names (UI layout)',
-  'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._webNetflixMeta':
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#_WebVideoPlaybackController._webNetflixMeta':
       'Netflix title id from the page',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._playlistCoverMeta':
       'playlist file path',
@@ -261,12 +261,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'page name of the volume',
   'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart#MangaAiOcrJobFollower._records':
       'page url of the volume',
-  'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart#_MangaControllerLookupTarget._requests':
-      'in-process lookup request token',
   'lib/src/media/manga/reader/manga_read_aloud_controller.dart#MangaReadAloudController._plans':
       'page index of the open volume',
   'lib/src/media/manga/reader/manga_reader_stream_ocr.dart#MangaStreamPageOcr._results':
       'page index of the open volume',
+  'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart#MangaControllerLookupTarget._requests':
+      'in-process lookup request token',
   'lib/src/media/manga/reader/page/manga_panel_navigator.dart#MangaPanelNavigator._results':
       'page index of the open volume',
   'lib/src/media/manga/web/web_comic_runtime_adapter.dart#WebComicLibraryAdapter._prefetched':
@@ -814,6 +814,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'tracking item key (media type + library key)',
   '../packages/fushi_engine/lib/media/video/disc/disc_format.dart#DiscFormatResolver._byRoot':
       'disc root path',
+  // 下载管线的阶段处理器表：键是任务行 `stage` 列的取值（代码里固定的
+  // VideoDownloadJobStage 清单，落库的），构造时校验恰好覆盖、之后不可变。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart#VideoDownloadPipelineService._stageRegistry':
+      'static VideoDownloadJobStage catalog (persisted stage column)',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.resolvedWorks':
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':

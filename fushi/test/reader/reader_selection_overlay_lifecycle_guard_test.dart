@@ -45,12 +45,12 @@ void main() {
     expect(
       compactCode(body),
       contains(
-        'if(_sideSheetOpen||_appearanceSheetOpen||_studyClock.modalHeld||'
+        'if(_panel.sideSheetOpen||_panel.sessionOpen||_studyClock.modalHeld||'
         '(owner!=null&&!owner.isCurrent)){',
       ),
     );
     final int guard = body.indexOf('!owner.isCurrent');
-    final int insert = body.indexOf('overlay.insert(entry)');
+    final int insert = body.indexOf('_selection.showActionBar(');
     expect(guard, lessThan(insert));
     expect(
       body.substring(guard, insert),
@@ -67,21 +67,25 @@ void main() {
         source,
         'ReaderSelectionCleared',
       );
-      expect(handler, contains('_removeSelectionActionBar()'));
+      expect(handler, contains('_selection.removeActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
     },
   );
 
   test('host teardown clears both the entry and its cached action payload', () {
+    final String controller = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_selection_controller.dart',
+    ).readAsStringSync();
     final String body = maskComments(
-      methodBody(chrome, 'void _removeSelectionActionBar('),
+      methodBody(controller, 'void removeActionBar() {'),
     );
     expect(body, contains('remove()'));
     expect(body, contains('dispose()'));
-    expect(body, contains('_selectionActionBarEntry = null'));
-    expect(body, contains('_selectionActionData = null'));
-    expect(body, contains('_selectionActionSectionIndex = null'));
+    expect(body, contains('_actionBarEntry = null'));
+    expect(body, contains('_actionBarData = null'));
+    expect(body, contains('_actionBarSectionIndex = null'));
   });
   test('all audio modal routes await the shared selection boundary', () {
     final String clock = File(
@@ -134,7 +138,7 @@ void main() {
       );
     }
     // M3E: the audiobook panel is one kind of the shared reader panel. Its
-    // clock hold is `_syncPanelClockHold` (see the study-clock guard) and its
+    // clock hold is `ReaderPanelController.attach` (see the study-clock guard) and its
     // selection boundary is the `_presentSideSheet` route entry asserted above.
     expect(
       maskComments(methodBody(chrome, 'Future<void> _showAppearanceSheet(')),
@@ -143,7 +147,7 @@ void main() {
     final String panel = maskComments(
       methodBody(chrome, 'Future<void> _openReaderPanel('),
     );
-    expect(panel, contains('_syncPanelClockHold(kind)'));
+    expect(panel, contains('_panel.attach(notifier)'));
     expect(panel, contains('await _presentSideSheet('));
     // The unbound-audio branch must not bypass teardown in either input route:
     // both the header button and the B shortcut open the listen entry (TTS /
@@ -168,7 +172,7 @@ void main() {
         source,
         'ReaderSelectionDragStarted',
       );
-      expect(handler, contains('_removeSelectionActionBar()'));
+      expect(handler, contains('_selection.removeActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
     },

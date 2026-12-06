@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1513,16 +1514,20 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 墨水屏只画图标本身）。
   Widget _statusBadge(String bookUid, int memberIndex) {
     final Widget icon = _statusIcon(bookUid, memberIndex);
-    if (isGlassDesign(context) || isEinkTheme(context)) return icon;
-    return SizedBox.square(
-      dimension: 36,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          shape: BoxShape.circle,
-        ),
-        child: Center(child: icon),
-      ),
+    return FushiSkinSwitch(
+      apple: (_) => icon,
+      material: (BuildContext context) => isEinkTheme(context)
+          ? icon
+          : SizedBox.square(
+              dimension: 36,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(child: icon),
+              ),
+            ),
     );
   }
 

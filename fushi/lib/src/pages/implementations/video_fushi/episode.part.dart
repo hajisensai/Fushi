@@ -15,6 +15,28 @@ part of '../video_fushi_page.dart';
 /// domain) keeps calling the extracted `_episodeOverlayPanel` through shared private
 /// scope.
 extension _VideoEpisode on _VideoFushiPageState {
+  /// TODO-885: 远端单条目多集换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
+  /// → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
+  /// 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
+  /// 每集一本流媒体书的列表（[_streamBookEpisodes]）不经这里：它和本地合集一样换页
+  /// （远端键见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
+  Future<void> _switchRemoteEpisodeInPage(
+    RemoteVideoPlaybackBackend remote,
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async {
+    // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
+    // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都
+    // 挡不住换集。
+    final VideoEpisodeExit exit = _remoteEpisodeExit(remote);
+    _watchTracker?.onEpisodeChanged();
+    // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
+    // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
+    await _controller?.pause();
+    if (!mounted) return;
+    await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);
+  }
+
   void _handlePlaybackCompleted() => _handlePlaybackEnded(
     positionMs: _controller?.positionMs,
     durationMs: _controller?.durationMs,
@@ -203,33 +225,8 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 列表 / 合集），换集 = 同一个 WebView 导航到那一集的播放页；落书 / 进度 / 字幕身份由
     // [_onWebState] 按新地址接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）
     // 就照本地换集换页，新页按它自己的地址分流。
-    if (_backend.rendersInWebPage &&
-        (!_streamBookEpisodes ||
-            (index < _webEpisodeUrls.length &&
-                shouldOpenInWebVideoPlayer(_webEpisodeUrls[index])))) {
-      _switchWebEpisode(index);
-      return;
-    }
-
-    // TODO-885: 远端播放列表换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
-    // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
-    // 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
-    // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
-    // （远端键见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
-    final RemoteVideoPlaybackBackend? remote = _backend.remote;
-    if (remote != null && !_streamBookEpisodes) {
-      // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
-      // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都
-      // 挡不住换集。
-      final VideoEpisodeExit exit = _remoteEpisodeExit(remote);
-      _watchTracker?.onEpisodeChanged();
-      // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
-      // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
-      await _controller?.pause();
-      if (!mounted) return;
-      await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);
-      return;
-    }
+    // 远端单条目多集在本页按 host 集序号重新取流（[_switchRemoteEpisodeInPage]）。
+    if (await _driver.switchEpisodeInPage(index, intent: intent)) return;
 
     // 反馈（无编号，子代理发现）：本地换集的 pause / pushReplacement 之间隔着 await，
     // 手动点选与自动连播倒计时归零可同时进入（`_autoAdvanceInFlight` 只挡连播自己）。
@@ -499,10 +496,6 @@ extension _VideoEpisode on _VideoFushiPageState {
       _streamBookEpisodes = true;
       _episodes = refs;
       _currentEpisode = current;
-      // 网页档原地换集导航到的地址（[_switchWebEpisode]）。
-      _webEpisodeUrls = <String>[
-        for (final _PlaylistEpisodeRef e in refs) e.path,
-      ];
     });
   }
 
@@ -527,7 +520,6 @@ extension _VideoEpisode on _VideoFushiPageState {
     _rebuild(() {
       _streamBookEpisodes = false;
       _episodes = const <_PlaylistEpisodeRef>[];
-      _webEpisodeUrls = const <String>[];
       _currentEpisode = 0;
     });
   }
@@ -790,9 +782,9 @@ extension _VideoEpisode on _VideoFushiPageState {
     // M3E：剧集轨道与设置侧板同一层播放器 chrome——无色相中性深色渐变底 +
     // 面板中性主题（季 chip、卡片文字读白前景，强调色仍是 app 主色）；Apple /
     // 墨水屏照旧跟页面主题。
-    final bool neutral = videoM3ePanelNeutral(context);
-    final ColorScheme pageCs = _videoChromeColorScheme(context);
-    final ColorScheme cs = neutral ? videoM3ePanelScheme(pageCs) : pageCs;
+    final ColorScheme cs = VideoPanelSkin.of(
+      context,
+    ).panelScheme(_videoChromeColorScheme(context));
     // M3E 进出场：透明度走 effects 弹簧（不过冲），位移 + 轻微缩放走 spatial
     // 弹簧（带一点回弹）；墨水屏 / 减弱动态效果下 token 时长归零，瞬时到位。
     final FushiMotionScheme motion = context.fushiMotion;

@@ -390,15 +390,14 @@ class _DownloadOverlay extends StatelessWidget {
                           children: [
                             // M3E：百分比是 Display 级大数字（primary），
                             // 下方波浪进度条（MD3 下 Fushi 包装画波浪）。
-                            Text(
-                              '${(clamped * 100).toStringAsFixed(0)}%',
-                              style: Theme.of(context).textTheme.displaySmall
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: isGlassDesign(context)
-                                        ? null
-                                        : Theme.of(context).colorScheme.primary,
-                                  ),
+                            FushiSkinSwitch(
+                              material: (BuildContext context) => _percentText(
+                                context,
+                                clamped,
+                                Theme.of(context).colorScheme.primary,
+                              ),
+                              apple: (BuildContext context) =>
+                                  _percentText(context, clamped, null),
                             ),
                             SizedBox(height: tokens.spacing.gap),
                             FushiLinearProgressIndicator(
@@ -511,3 +510,12 @@ class _DiagnosticLine extends StatelessWidget {
     );
   }
 }
+
+/// 下载进度的百分比大数字：M3E 是 primary 色的 Display 级数字，Apple 用默认字色
+/// （[color] 为 null）。
+Widget _percentText(BuildContext context, double clamped, Color? color) => Text(
+  '${(clamped * 100).toStringAsFixed(0)}%',
+  style: Theme.of(
+    context,
+  ).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w600, color: color),
+);

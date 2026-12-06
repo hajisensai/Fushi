@@ -63,7 +63,7 @@ void main() {
     final AppModel appModel = await readyAppModel(tester);
 
     FloatingLyricStyle style({required bool vertical}) {
-      final FloatingLyricStyleSettings base = appModel
+      final FloatingLyricStyleSettings base = appModel.audiobookHost
           .floatingLyricStyleSettings();
       return buildFloatingLyricStyle(
         theme: appModel.themeNotifier.theme,

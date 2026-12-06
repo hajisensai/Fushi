@@ -28,13 +28,15 @@ void main() {
     refreshes = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith((Ref ref) => _TestAppModel()),
+        ],
         child: MaterialApp(
           home: Scaffold(
             body: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 sctx = SettingsContext(
                   context: context,
-                  appModel: _TestAppModel(),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () => refreshes++,

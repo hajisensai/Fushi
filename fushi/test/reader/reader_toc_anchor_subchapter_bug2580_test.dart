@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -281,6 +282,11 @@ void main() {
     // 用户 DB 里的落库位置：p-003（spine 10）章内 7923 字 = 第七話。
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -293,7 +299,6 @@ void main() {
                     readerCharOffset: 7923,
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:

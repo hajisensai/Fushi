@@ -1173,7 +1173,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         final String? bookKey = _parseBookKey(key);
         if (bookKey != null) sessionKeys.add(bookKey);
       }
-      await appModel.audiobookSession.stopIfPlayingAny(sessionKeys);
+      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(
+        sessionKeys,
+      );
     }
     // 每本都不单独回收数据库空间（compactDatabase:false），整批结束后在 finally 里
     // 回收一次：以前每删一本都跑一次整库 VACUUM + wal_checkpoint，批删 N 本串行 N 次。
@@ -1199,7 +1201,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                       .deleteSrtShelfBook(
                         db: appModel.database,
                         book: book,
-                        appModel: appModel,
+                        thumbnailsDirectory: appModel.thumbnailsDirectory,
                         scope: scope,
                         deleteLocalFiles: deleteLocalFiles,
                         deleteStatistics: deleteStatistics,
@@ -1217,7 +1219,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                       .deleteBook(
                         db: appModel.database,
                         bookKey: bookKey,
-                        appModel: appModel,
+                        thumbnailsDirectory: appModel.thumbnailsDirectory,
                         scope: scope,
                         deleteLocalFiles: deleteLocalFiles,
                         deleteStatistics: deleteStatistics,
@@ -1679,7 +1681,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体（会话身份：srt-backed 是 uid，EPUB 是 bookKey）。
-      await appModel.audiobookSession.stopIfPlayingAny(<String>[
+      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
         book.uid,
         if (book.bookKey.isNotEmpty) book.bookKey,
       ]);
@@ -1691,7 +1693,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .deleteSrtShelfBook(
           db: appModel.database,
           book: book,
-          appModel: appModel,
+          thumbnailsDirectory: appModel.thumbnailsDirectory,
           scope: scope,
           deleteLocalFiles: decision.deleteLocalFiles,
           deleteStatistics: decision.deleteStatistics,
@@ -1725,7 +1727,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 该书当前是否就是活动后台听书会话。
   bool _isBackgroundListeningBook(String bookKey) {
-    final session = appModel.audiobookSession;
+    final session = appModel.audiobookHost.audiobookSession;
     return session.isActive && session.book?.bookKey == bookKey;
   }
 
@@ -1736,7 +1738,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   Future<void> _toggleFloatingLyricFromShelf(String bookKey) async {
     Navigator.pop(context);
     if (_isBackgroundListeningBook(bookKey)) {
-      await appModel.stopBackgroundListening();
+      await appModel.audiobookHost.stopBackgroundListening();
       if (!mounted) return;
       // 2026-10 体验优化：停止后台听书此前静默，用户不确定点没点上。
       FushiToast.show(
@@ -1746,7 +1748,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       _rebuild(() {});
       return;
     }
-    final BackgroundListenResult result = await appModel
+    final BackgroundListenResult result = await appModel.audiobookHost
         .startBackgroundListening(bookKey);
     if (!mounted) return;
     switch (result) {
@@ -1795,12 +1797,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-      await appModel.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        bookKey,
+      ]);
     }
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: appModel.database,
       bookKey: bookKey,
-      appModel: appModel,
+      thumbnailsDirectory: appModel.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,

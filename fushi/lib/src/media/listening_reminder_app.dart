@@ -41,12 +41,14 @@ class ListeningReminderPlayers {
         video ?? companionVideoPlayback;
     return ListeningReminderPlayers(<ListeningReminderPlayer>[
       ListeningReminderPlayer(
-        isPlaying: () => app.musicSession.engine.playIntent,
-        pause: () => app.musicSession.engine.pause(),
+        isPlaying: () => app.musicHost.musicSession.engine.playIntent,
+        pause: () => app.musicHost.musicSession.engine.pause(),
       ),
       ListeningReminderPlayer(
-        isPlaying: () => app.audiobookSession.controller?.isPlaying ?? false,
-        pause: () async => app.audiobookSession.controller?.pause(),
+        isPlaying: () =>
+            app.audiobookHost.audiobookSession.controller?.isPlaying ?? false,
+        pause: () async =>
+            app.audiobookHost.audiobookSession.controller?.pause(),
       ),
       ListeningReminderPlayer(
         isPlaying: () => registry.current?.playing() ?? false,
@@ -118,7 +120,10 @@ Future<void> _deliverListeningReminder(
     }
     return;
   }
-  await postListeningReminderNotification(app.systemNotifier, minutes: minutes);
+  await postListeningReminderNotification(
+    app.appUpdates.systemNotifier,
+    minutes: minutes,
+  );
 }
 
 /// 执行对话框的选择（关掉 / 点遮罩 = 继续听）。
@@ -203,7 +208,7 @@ Future<void> enableListeningReminder(
 }) async {
   await app.prefsRepo.setListeningReminderEnabled(value: value);
   if (!value) return;
-  final UpdateNotifier notifier = app.systemNotifier;
+  final UpdateNotifier notifier = app.appUpdates.systemNotifier;
   if (!await notifier.ensureReady()) return;
   if (await notifier.hasPermission()) return;
   await notifier.requestPermission();

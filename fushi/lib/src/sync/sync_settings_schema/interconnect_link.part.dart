@@ -155,7 +155,7 @@ Future<void> showInterconnectPairQrDialog(
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(
-                        isGlassDesign(ctx) ? 16 : FushiM3eShape.card,
+                        fushiInsetCardRadius(ctx),
                       ),
                     ),
                     padding: const EdgeInsets.all(12),

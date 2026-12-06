@@ -574,7 +574,10 @@ class VideoDownloadSubscriptionService {
     // BUG-1746：判「这一集还用不用管」必须看任务的真实下场，不能只看 jobId 在不在。
     final Map<String, String> lifecycleByJobId = <String, String>{
       for (final VideoDownloadJobRow job
-          in await database.getVideoDownloadJobs())
+          in await database.getVideoDownloadJobsByIds(<String>[
+            for (final VideoDownloadSubscriptionItemRow item in existingItems)
+              ?item.jobId,
+          ]))
         job.jobId: job.lifecycle,
     };
     final List<String> keys = releasesByItem.keys.toList()
@@ -766,7 +769,7 @@ class VideoDownloadSubscriptionService {
     // 这里**不再**重复写一遍 `item.jobId != null` —— 那份副本正是 BUG-1746 的
     // 第二道锁：放开上面的判定后它会照旧把重试挡在门外。判据只留一处。
     final List<VideoDownloadJobRow> jobs = await database
-        .getVideoDownloadJobs();
+        .getVideoDownloadJobsByFingerprint(subscription.fingerprint);
     _ensureLeaseHeld();
     // 认既有任务只有一套判据：同一指纹下 provider+remoteId 相同，**或** infohash
     // 相同（后者正是 pipeline 判重用的唯一索引，别的 provider / AI 下视频 / 发现页
@@ -774,7 +777,6 @@ class VideoDownloadSubscriptionService {
     // 生命周期处理，失败任务按预算恢复，不会被当成「已在队列」挂在死任务上。
     final String? candidateHash = candidate.infoHash?.trim().toLowerCase();
     for (final VideoDownloadJobRow job in jobs) {
-      if (job.fingerprint != subscription.fingerprint) continue;
       final bool sameResource =
           sameProvider(job.resourceProvider) &&
           job.selectedResourceId == candidate.remoteId;

@@ -84,7 +84,7 @@ void main() {
     final String check = File(
       'lib/src/updates/app_update_check.dart',
     ).readAsStringSync();
-    expect(check, contains('channel ?? appUpdateChannelOf(appModel)'));
+    expect(check, contains('channel ?? appUpdateChannelOf(host)'));
     expect(
       check,
       contains('debugChannel: effectiveChannel == UpdateChannel.debug'),

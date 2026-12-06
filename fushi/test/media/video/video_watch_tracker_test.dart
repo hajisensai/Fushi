@@ -561,6 +561,7 @@ void main() {
 
       bool closed = false;
       final Future<void> closing = tracker.close().then((_) => closed = true);
+      // 屏障：完结查询已开始且还没答复，此刻 close 不得先收尾。
       await untilReal(() => lookupStarted, what: 'lookupStarted');
       await Future<void>.delayed(Duration.zero);
       expect(

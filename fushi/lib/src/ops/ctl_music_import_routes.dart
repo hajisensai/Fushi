@@ -45,29 +45,34 @@ import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
 ///
 /// CLI 侧是 `fushi_cli music import / disc-* / plugin-* / lyrics-export / audio-cd*`
 /// （`packages/fushi_cli/lib/src/commands/music_import_commands.dart`）。
-List<CtlRoute> buildMusicImportCtlRoutes(
-  OpContext context,
-) => buildMusicImportCtlRoutesFor(
-  MusicImportCtlDeps(
-    database: () => context.appModel.database,
-    gates: context.gates,
-    intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
-        MusicAudioIntake(db).importMusicFiles(paths),
-    discService: (FushiDatabase db) => MusicDiscImportService(db),
-    discCandidates: musicDiscCandidatesAt,
-    pluginRuntime: () => isMusicPluginSourcesAvailable,
-    plugins: () => context.appModel.musicPluginManager,
-    prefs: () => context.appModel.prefsRepo,
-    exportLyrics: (MusicLyricsTrackRef track, String format, bool overwrite) =>
-        _exportLyrics(context.appModel.musicLyrics, track, format, overwrite),
-    audioCd: const MusicCtlAudioCd(
-      layoutOf: audioCdLayoutOfDirectory,
-      canRip: canRipAudioCd,
-      rip: _ripToDocuments,
-      importRipped: _importRipped,
-    ),
-  ),
-);
+List<CtlRoute> buildMusicImportCtlRoutes(OpContext context) =>
+    buildMusicImportCtlRoutesFor(
+      MusicImportCtlDeps(
+        database: () => context.appModel.database,
+        gates: context.gates,
+        intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
+            MusicAudioIntake(db).importMusicFiles(paths),
+        discService: (FushiDatabase db) => MusicDiscImportService(db),
+        discCandidates: musicDiscCandidatesAt,
+        pluginRuntime: () => isMusicPluginSourcesAvailable,
+        plugins: () => context.appModel.musicHost.musicPluginManager,
+        prefs: () => context.appModel.prefsRepo,
+        exportLyrics:
+            (MusicLyricsTrackRef track, String format, bool overwrite) =>
+                _exportLyrics(
+                  context.appModel.musicHost.musicLyrics,
+                  track,
+                  format,
+                  overwrite,
+                ),
+        audioCd: const MusicCtlAudioCd(
+          layoutOf: audioCdLayoutOfDirectory,
+          canRip: canRipAudioCd,
+          rip: _ripToDocuments,
+          importRipped: _importRipped,
+        ),
+      ),
+    );
 
 Future<String?> _exportLyrics(
   MusicLyricsService service,

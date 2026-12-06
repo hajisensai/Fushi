@@ -51,6 +51,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart'
@@ -342,7 +343,7 @@ void _playSongs(
     return;
   }
   unawaited(
-    app.musicSession.engine.playQueue(
+    app.musicHost.musicSession.engine.playQueue(
       items,
       startIndex: math.min(startIndex, items.length - 1),
       context: MusicQueueContext.mixed,
@@ -1053,7 +1054,7 @@ class _MusicSearchResultsViewState
     final String q = widget.query.trim();
     try {
       final MusicPluginSource src = ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id);
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
@@ -1623,7 +1624,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     MusicPluginSearchBest best;
     try {
       best = await ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id)
           .searchBest(widget.query.trim());
@@ -1710,7 +1711,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     _OverviewResult result;
     try {
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
-        ref.read(appProvider).musicPluginManager.source(m.id),
+        ref.read(musicHostProvider).musicPluginManager.source(m.id),
         type,
         widget.query.trim(),
         page: 0,

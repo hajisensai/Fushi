@@ -149,7 +149,7 @@ void main() {
 
     // Audiobook playback hotkey with no audiobook session: nothing to act on,
     // completes without throwing.
-    expect(appModel.audiobookSession.isActive, isFalse);
+    expect(appModel.audiobookHost.audiobookSession.isActive, isFalse);
     await requests[2].onActivated(const GlobalHotKeyActivation());
 
     // A remap re-applies the whole set.

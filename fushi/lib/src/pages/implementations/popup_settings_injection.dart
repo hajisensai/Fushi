@@ -29,8 +29,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_native_material.dart';
+import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show lookupWordAudioPlaysNatively;
@@ -126,7 +125,7 @@ String _themeVariablesJs({
       override: appModel.overrideDictionaryColor,
     ),
     surfaceContainerHigh: scheme.surfaceContainerHigh,
-    dictionaryColumns: appModel.popupDictionaryColumns,
+    dictionaryColumns: appModel.popupDictionary.popupDictionaryColumns,
   );
   // TODO-1065: mobileExternal tags the doc so popup.css `html.mobile-external`
   // turns the documentElement transparent (external popup washout fix), the
@@ -145,44 +144,6 @@ String _themeVariablesJs({
   final bool eink = theme.extension<FushiEinkTheme>()?.einkMode ?? false;
   final String einkLine =
       "document.documentElement.classList.toggle('eink', $eink);\n";
-  // 弹窗卡面由 Flutter [FushiPopupSurface] 画（app 内两套设计系统都是压在正文上的
-  // 玻璃——与浏览器扩展同一材质；独立窗是不透明面板），WebView 文档背景透明、词条
-  // 直接落在材质上，并与扩展同一套强调色淡染（popup.css `html.fushi-glass-host`）。
-  // 桌面全局查词窗（.global-lookup）卡面是文档自己的 body，不挂；墨水屏不挂。
-  // toggle 同 eink：热槽跨渲染持久，开墨水屏后必须摘掉。
-  final bool glassHost = !globalLookup && !eink;
-  // 背后能不能真模糊（宿主能力声明）：iOS / macOS 的弹窗 WebView 是原生平台视图，
-  // Flutter 画在它背后的面板与正文都采不到，文档里的浮层（音频源菜单）用实底；
-  // 其它平台菜单的 backdrop-filter 真能模糊下面的词条——包括 Android：它的 WebView
-  // 虽是 Hybrid Composition（Flutter 面板因此恒不透明，见 fushiPopupBackdropSampleable），
-  // 菜单模糊的是同一文档里的词条，在 Chromium 自己的合成器里完成，与 Flutter 无关。
-  // 宿主在 WebView 下方垫了原生系统材质（NSVisualEffectView / UIVisualEffectView，
-  // [fushiNativePopupMaterialAvailable]）时，背后是真模糊，走与其它平台同一档。
-  final bool solidBackdrop =
-      (theme.platform == TargetPlatform.iOS ||
-          theme.platform == TargetPlatform.macOS) &&
-      !(glassHost &&
-          !mobileExternal &&
-          fushiNativePopupMaterialAvailable(
-            theme: theme,
-            highContrast: WidgetsBinding
-                .instance
-                .platformDispatcher
-                .accessibilityFeatures
-                .highContrast,
-          ));
-  // Apple 设计系统（色板扩展 [FushiAppleColors] 只挂在 Apple 主题上）：popup.css 的
-  // `html.fushi-glass-host.fushi-apple` 把顶栏 tonal 按钮（「调整上下文」）换成 Apple
-  // 胶囊口径（系统灰填充 + 按下变暗、不做形状变形）；MD3 下走 M3 Expressive 的按压
-  // 形状变形。只随玻璃宿主挂（墨水屏 / 桌面全局查词窗不挂）；toggle 同上要能摘除。
-  final bool appleDesign =
-      glassHost && theme.extension<FushiAppleColors>() != null;
-  // M3 Expressive 视觉层（用户 2026-10-05：Material 设计系统一律 M3E）：popup.css 的
-  // `html.fushi-m3e` 段把卡片 / 标签 / 动作按钮 / 提示 / 菜单换成 M3E 色块与形状。
-  // 只看设计系统本身（不随玻璃宿主）：桌面全局查词窗与 app 外窗同样是 Material。
-  // 墨水屏与 Apple 设计系统不挂。减弱动态效果（系统无障碍「关闭动画」）挂
-  // fushi-reduced-motion，CSS 侧归零按压位移与过渡（CSS 不能写 @media，见生成器）。
-  final bool m3e = !eink && theme.extension<FushiAppleColors>() == null;
   final bool reducedMotion = WidgetsBinding
       .instance
       .platformDispatcher
@@ -194,11 +155,15 @@ String _themeVariablesJs({
   final bool touch =
       theme.platform == TargetPlatform.android ||
       theme.platform == TargetPlatform.iOS;
+  // 设计系统那几枚 class（玻璃宿主 / 实底 / Apple / M3E）由设计系统层按主题给出。
+  final String skinLine = popupDocumentSkinClassJs(
+    theme,
+    globalLookup: globalLookup,
+    mobileExternal: mobileExternal,
+    eink: eink,
+  );
   final String glassLine =
-      "document.documentElement.classList.toggle('fushi-glass-host', $glassHost);\n"
-      "document.documentElement.classList.toggle('fushi-solid-backdrop', $solidBackdrop);\n"
-      "document.documentElement.classList.toggle('fushi-apple', $appleDesign);\n"
-      "document.documentElement.classList.toggle('fushi-m3e', $m3e);\n"
+      '$skinLine'
       "document.documentElement.classList.toggle('fushi-reduced-motion', $reducedMotion);\n"
       "document.documentElement.classList.toggle('fushi-touch', $touch);\n";
   return '''
@@ -371,7 +336,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
-/// 语言。该配置用到的字体路径登记进 [AppModel.extensionProfileViewDictionaryFontPaths]，
+/// 语言。该配置用到的字体路径登记进 `SyncHostAssembly.extensionProfileViewDictionaryFontPaths`，
 /// 扩展随后按路径取字体字节时（`/api/extension/fonts/dictionary`）白名单认得它们。
 ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,
@@ -379,7 +344,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFontForView(
 ) {
   final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
-  appModel.extensionProfileViewDictionaryFontPaths.addAll(
+  appModel.syncHost.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
   );
   return _extensionDictionaryFontFrom(
@@ -1184,7 +1149,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.themeVarsJs == themeVarsJs &&
       cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
-      cached.popupUiScale == appModel.popupUiScale &&
+      cached.popupUiScale == appModel.popupDictionary.popupUiScale &&
       cached.dictionaryFontSize == appModel.prefsRepo.dictionaryFontSize &&
       cached.popupWheelSpeed == appModel.prefsRepo.popupWheelSpeed &&
       cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&
@@ -1209,7 +1174,8 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&
       cached.dictionaryUnifiedStyle ==
           appModel.prefsRepo.dictionaryUnifiedStyle &&
-      cached.autoExpandRows == appModel.popupAutoExpandDictionaries &&
+      cached.autoExpandRows ==
+          appModel.popupDictionary.popupAutoExpandDictionaries &&
       cached.collapsedNames == collapsedNames &&
       // BUG-2158 补修：命中判据必须是产物**全部输入**的廉价投影（本类文档写死的
       // 契约）。漏掉它时「继承 → 显式展开」这一档转移不改 collapsedNames，命中判据
@@ -1228,9 +1194,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 
   final String fontStyleJs = fontStyle.js;
   // 反馈 2jGkpD-iD6：内容 zoom 走弹窗生效缩放（界面大小 × 弹窗缩放系数），单一取值点
-  // AppModel.popupUiScale；盒子尺寸仍按界面大小。
+  // PopupDictionaryEntry.popupUiScale；盒子尺寸仍按界面大小。
   final double zoom = DictionaryPopupWebViewState.popupContentZoom(
-    appUiScale: appModel.popupUiScale,
+    appUiScale: appModel.popupDictionary.popupUiScale,
     dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
   );
 
@@ -1272,7 +1238,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 当前「界面大小」系数与「词典字号」暴露给弹窗（与上面 zoom 同源，每次注入刷新为
     // 最新真值）。滚轮监听器（dictionary_popup_webview 的 _zoomWheelJs，onLoadStop 装一次）
     // 读这两个全局算新字号 → 立即 documentElement.style.zoom，再回调 Dart 持久化。
-    window.__fushiPopupUiScale = ${appModel.popupUiScale};
+    window.__fushiPopupUiScale = ${appModel.popupDictionary.popupUiScale};
     window.__fushiPopupFontSize = ${appModel.prefsRepo.dictionaryFontSize};
     // BUG-1026: 查词弹窗滚轮速度倍率。popup.js 的 wheel 监听器把 factor 乘以它
     // （缺省 1.0）。三种 in-app 弹窗都经此 head 注入；浏览器扩展走 theme 通道另发。
@@ -1389,7 +1355,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       window.__fushiDictUnifiedStyle = ${appModel.prefsRepo.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
-    window.autoExpandRows = ${appModel.popupAutoExpandDictionaries};
+    window.autoExpandRows = ${appModel.popupDictionary.popupAutoExpandDictionaries};
     window.collapsedDictionaryNames = $collapsedNames;
     window.expandedDictionaryNames = $expandedNames;
     window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
@@ -1412,7 +1378,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     themeVarsJs: themeVarsJs,
     fontCacheKey: fontStyle.cacheKey,
     fontArtifactToken: fontStyle.cacheToken,
-    popupUiScale: appModel.popupUiScale,
+    popupUiScale: appModel.popupDictionary.popupUiScale,
     dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
     popupWheelSpeed: appModel.prefsRepo.popupWheelSpeed,
     popupInstantScroll: appModel.prefsRepo.popupInstantScroll,
@@ -1433,7 +1399,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     collapseDictionaries: appModel.prefsRepo.collapseDictionaries,
     compactGlossaries: appModel.prefsRepo.compactGlossaries,
     dictionaryUnifiedStyle: appModel.prefsRepo.dictionaryUnifiedStyle,
-    autoExpandRows: appModel.popupAutoExpandDictionaries,
+    autoExpandRows: appModel.popupDictionary.popupAutoExpandDictionaries,
     collapsedNames: collapsedNames,
     expandedNames: expandedNames,
     kanjiCollapsedNames: kanjiCollapsedNames,

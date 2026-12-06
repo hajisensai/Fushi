@@ -104,7 +104,7 @@ Future<void> openMusicSubtitleGenerateSheet({
     target = await resolve(
       MusicSubtitleTargets(
         database: appModel.database,
-        lyrics: appModel.musicLyrics,
+        lyrics: appModel.musicHost.musicLyrics,
       ),
     );
   } on AppVideoSubtitleTargetNotFound {
@@ -180,7 +180,7 @@ Future<void> openMusicServerSubtitleGenerateSheet({
   ];
   if (loader == null || candidates.isEmpty) return;
   final Set<String> done = candidates.length > 1
-      ? await appModel.musicLyrics.tracksWithGenerated(<String>[
+      ? await appModel.musicHost.musicLyrics.tracksWithGenerated(<String>[
           for (final MusicPlayItem i in candidates) i.trackUid,
         ])
       : const <String>{};

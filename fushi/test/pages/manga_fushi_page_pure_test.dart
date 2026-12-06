@@ -3,7 +3,7 @@ import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
@@ -21,7 +21,7 @@ void main() {
         ],
       );
       expect(
-        MangaFushiPage.resolveReaderMode(
+        mangaResolveReaderMode(
           preferences: const MangaReaderPreferences(
             mode: MangaReadingMode.pagedVertical,
           ),
@@ -32,7 +32,7 @@ void main() {
         MangaReadingMode.pagedVertical,
       );
       expect(
-        MangaFushiPage.resolveReaderMode(
+        mangaResolveReaderMode(
           preferences: const MangaReaderPreferences(
             mode: MangaReadingMode.webtoonGaps,
           ),
@@ -43,7 +43,7 @@ void main() {
         MangaReadingMode.spread,
       );
       expect(
-        MangaFushiPage.resolveReaderMode(
+        mangaResolveReaderMode(
           preferences: const MangaReaderPreferences(
             mode: MangaReadingMode.webtoonGaps,
           ),
@@ -53,7 +53,7 @@ void main() {
         MangaReadingMode.webtoonGaps,
       );
       expect(
-        MangaFushiPage.resolveReaderMode(
+        mangaResolveReaderMode(
           preferences: const MangaReaderPreferences(autoMode: true),
           payload: tallPages,
           hasModeOverride: false,
@@ -64,38 +64,33 @@ void main() {
   );
   group('mangaWindowRange', () {
     test('窗口在起点被 clamp', () {
-      expect(
-        MangaFushiPage.mangaWindowRange(spreadCount: 10, current: 0, radius: 1),
-        <int>[0, 1],
-      );
+      expect(mangaWindowRange(spreadCount: 10, current: 0, radius: 1), <int>[
+        0,
+        1,
+      ]);
     });
 
     test('窗口居中', () {
-      expect(
-        MangaFushiPage.mangaWindowRange(spreadCount: 10, current: 5, radius: 1),
-        <int>[4, 5, 6],
-      );
+      expect(mangaWindowRange(spreadCount: 10, current: 5, radius: 1), <int>[
+        4,
+        5,
+        6,
+      ]);
     });
 
     test('窗口在终点被 clamp', () {
-      expect(
-        MangaFushiPage.mangaWindowRange(spreadCount: 10, current: 9, radius: 1),
-        <int>[8, 9],
-      );
+      expect(mangaWindowRange(spreadCount: 10, current: 9, radius: 1), <int>[
+        8,
+        9,
+      ]);
     });
 
     test('单 spread 书绝不越界', () {
-      expect(
-        MangaFushiPage.mangaWindowRange(spreadCount: 1, current: 0, radius: 2),
-        <int>[0],
-      );
+      expect(mangaWindowRange(spreadCount: 1, current: 0, radius: 2), <int>[0]);
     });
 
     test('零页书回空', () {
-      expect(
-        MangaFushiPage.mangaWindowRange(spreadCount: 0, current: 0, radius: 1),
-        isEmpty,
-      );
+      expect(mangaWindowRange(spreadCount: 0, current: 0, radius: 1), isEmpty);
     });
   });
 
@@ -216,43 +211,40 @@ void main() {
   });
 
   group('阅读模式覆盖', () {
-    test('toggleMangaMode 双向翻转', () {
+    test('mangaToggleReadingMode 双向翻转', () {
       expect(
-        MangaFushiPage.toggleMangaMode(MangaReadingMode.spread),
+        mangaToggleReadingMode(MangaReadingMode.spread),
         MangaReadingMode.webtoon,
       );
       expect(
-        MangaFushiPage.toggleMangaMode(MangaReadingMode.webtoon),
+        mangaToggleReadingMode(MangaReadingMode.webtoon),
         MangaReadingMode.spread,
       );
     });
 
     test('模式 <-> DB 字符串双向映射', () {
-      expect(MangaFushiPage.modeToDbString(MangaReadingMode.spread), 'spread');
+      expect(MangaReadingMode.spread.storageKey, 'spread');
+      expect(MangaReadingMode.webtoon.storageKey, 'webtoon');
       expect(
-        MangaFushiPage.modeToDbString(MangaReadingMode.webtoon),
-        'webtoon',
-      );
-      expect(
-        MangaFushiPage.modeFromDbString('webtoon'),
+        MangaReadingModeSemantics.fromStorageKey('webtoon'),
         MangaReadingMode.webtoon,
       );
       expect(
-        MangaFushiPage.modeFromDbString('spread'),
+        MangaReadingModeSemantics.fromStorageKey('spread'),
         MangaReadingMode.spread,
       );
-      expect(MangaFushiPage.modeFromDbString('???'), MangaReadingMode.spread);
+      expect(
+        MangaReadingModeSemantics.fromStorageKey('???'),
+        MangaReadingMode.spread,
+      );
     });
 
-    test('modeOverrideFromDb：null/空 = 自动判定（回 null）', () {
-      expect(MangaFushiPage.modeOverrideFromDb(null), isNull);
-      expect(MangaFushiPage.modeOverrideFromDb(''), isNull);
+    test('mangaReadingModeOverrideFromDb：null/空 = 自动判定（回 null）', () {
+      expect(mangaReadingModeOverrideFromDb(null), isNull);
+      expect(mangaReadingModeOverrideFromDb(''), isNull);
+      expect(mangaReadingModeOverrideFromDb('spread'), MangaReadingMode.spread);
       expect(
-        MangaFushiPage.modeOverrideFromDb('spread'),
-        MangaReadingMode.spread,
-      );
-      expect(
-        MangaFushiPage.modeOverrideFromDb('webtoon'),
+        mangaReadingModeOverrideFromDb('webtoon'),
         MangaReadingMode.webtoon,
       );
     });

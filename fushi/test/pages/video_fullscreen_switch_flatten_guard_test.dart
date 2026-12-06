@@ -112,7 +112,7 @@ void main() {
 
   test('退全屏改动只作用于本地分支（在远端早退之后）', () {
     final int remoteReturnIdx = switchBody.indexOf(
-      '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
+      'if (await _driver.switchEpisodeInPage(index, intent: intent)) return;',
     );
     final int pushIdx = switchBody.indexOf('navigator.push<void>(nextRoute)');
     expect(remoteReturnIdx, isNonNegative, reason: '远端分支应走 _openRemoteEpisode');

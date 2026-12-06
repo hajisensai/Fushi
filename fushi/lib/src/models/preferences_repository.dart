@@ -160,7 +160,8 @@ import 'package:fushi/src/srs/srs_review_layout.dart'
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/updates/update_probes.dart'
     show kMihonExtensionAutoUpdatePref;
-import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
+import 'package:fushi_engine/srs/srs_mining_target.dart'
+    show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_clip_export_preferences.dart';
@@ -1947,7 +1948,7 @@ class PreferencesRepository extends ChangeNotifier
       (prefOf<int>('popup_dictionary_columns', 1)).clamp(1, 4);
 
   /// TODO-1357: 用户是否显式设过弹窗列数。区分「从未设→用平台默认（桌面 2 / 移动 1，
-  /// 在 [AppModel.popupDictionaryColumns] 解析）」与「显式设过→遵从其值」（三态）。
+  /// 在 `PopupDictionaryEntry.popupDictionaryColumns` 解析）」与「显式设过→遵从其值」（三态）。
   bool get hasExplicitPopupDictionaryColumns =>
       containsKey('popup_dictionary_columns');
 
@@ -4930,7 +4931,9 @@ class PreferencesRepository extends ChangeNotifier
   // 空串 = 全部面板按各自的默认判据（auto）。
   // 只读：首页小组件网格迁移首个布局时读（`migrateHomeWidgetLayout`），不再写。
   Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
-      decodeHomeDashboardPanelModes(prefOf<String>('home_dashboard_panels', ''));
+      decodeHomeDashboardPanelModes(
+        prefOf<String>('home_dashboard_panels', ''),
+      );
 
   Future<void> setHomeDashboardPanels(String json) async {
     await setPref('home_dashboard_panels', json);
@@ -6522,7 +6525,10 @@ class PreferencesRepository extends ChangeNotifier
   /// `structured`（逐字歌词）。默认 `auto`（音乐 P3，设计 §6.3）。
   MusicAssRenderPreference get musicKaraokeAssRender =>
       MusicAssRenderPreference.fromPref(
-        (prefOrNull<String>('music_karaoke_ass_render', defaultValue: 'auto')) ??
+        (prefOrNull<String>(
+              'music_karaoke_ass_render',
+              defaultValue: 'auto',
+            )) ??
             'auto',
       );
 
@@ -8658,3 +8664,11 @@ class _PrefsMediaServerVersionMemory implements MediaServerVersionMemory {
         );
   }
 }
+
+/// [prefs] 里的复习制卡落点（牌组 / 笔记类型 / 字段映射）。
+SrsMiningDestination srsMiningDestinationIn(PreferencesRepository prefs) =>
+    SrsMiningDestination(
+      deckId: prefs.srsMiningDeckId,
+      noteTypeId: prefs.srsMiningNoteTypeId,
+      fieldMappingsByType: prefs.srsMiningFieldMappings,
+    );

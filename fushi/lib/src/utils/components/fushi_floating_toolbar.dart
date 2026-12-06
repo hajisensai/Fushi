@@ -208,6 +208,12 @@ fushiFloatingToolbarPalette(
 double fushiAppleFloatingExtent(BuildContext context) =>
     fushiAppleCompact(context) ? 36 * fushiAppleMacScale(context) : 44;
 
+/// 页头工具钮（含头像钮）的边长：M3E 最小触控边长；Apple 悬浮胶囊按钮边长
+/// （[fushiAppleFloatingExtent]）。
+double fushiHeaderToolExtent(BuildContext context) => isGlassDesign(context)
+    ? fushiAppleFloatingExtent(context)
+    : kMinInteractiveDimension;
+
 /// 悬浮胶囊的装饰：全圆角 + 阴影（MD3 Elevation 3 的两层投影 / Apple 柔和单层投影
 /// + 发丝描边）。墨水屏不画阴影，改一圈 outline 切出轮廓。
 ShapeDecoration fushiFloatingPillDecoration(

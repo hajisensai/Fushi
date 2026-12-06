@@ -122,7 +122,7 @@ void main() {
         final ReaderSettings reader = ReaderSettings(db);
         final ReaderFushiSource source = ReaderFushiSource.instance;
 
-        await theme.setDesignSystem('material');
+        await theme.designSystemPreference.setDesignSystem('material');
         await repo.setStatDayResetHour(0);
         await reader.setFontSize(20);
         await source.setPreference<bool>(
@@ -145,13 +145,13 @@ void main() {
           'src:reader_fushi:hover_auto_lookup': PrefCodec.encode(true),
         });
         // 行换了、事件还没发：缓存按设计不知道（绕开写入口的批量替换必须发事件）。
-        expect(theme.designSystem, 'material');
+        expect(theme.designSystemPreference.designSystem, 'material');
 
         // 调用方只做这一件事。
         await repo.refreshFromDb(cause);
 
         expect(events.single.cause, cause);
-        expect(theme.designSystem, 'glass');
+        expect(theme.designSystemPreference.designSystem, 'glass');
         expect(repo.statDayResetHour, 4);
         expect(FushiDatabase.statDayResetHour, 4, reason: '登记的镜像被重放');
         expect(reader.fontSize, 28);
@@ -294,8 +294,14 @@ void main() {
         () => app.effectiveLookupImeLanguage,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.musicAudioEffects, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.musicEqPreset, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.musicHost.musicAudioEffects,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.musicHost.musicEqPreset,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(
@@ -579,7 +585,6 @@ void main() {
     });
 
     test('「偏好整体换了一份」没有手写刷新名单', () {
-      final String app = _code(File('lib/src/models/app_model.dart'));
       // 入口就是发事件这一步（偏好仓库自己的 refreshFromDb；AppModel 上的
       // refreshPrefCache / refreshPrefCacheIfChanged 转发已删，调用方直接用仓库）。
       final String prefsRepoSrc = _code(
@@ -620,10 +625,10 @@ void main() {
         vm.contains('refreshFromDb(PrefsSnapshotCause.profileSwitch)'),
         isTrue,
       );
-      // 设置同步导入同一条路。
+      // 设置同步导入同一条路（同步后刷新在互联域装配里）。
       expect(
-        'prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport)'
-            .allMatches(app)
+        '_prefs.refreshFromDb(PrefsSnapshotCause.settingsImport)'
+            .allMatches(_code(File('lib/src/sync/sync_host_assembly.dart')))
             .length,
         2,
       );
@@ -709,7 +714,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,
   'lib/src/media/audiobook/now_listening_mini_bar.dart': 1,
   'lib/src/media/manga/discovery/manga_discovery_page.dart': 1,
-  'lib/src/media/manga/manga_ocr_settings_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_catalog_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_source_row.dart': 1,
   'lib/src/media/sources/reader_fushi_source.dart': 5,

@@ -196,7 +196,9 @@ void main() {
     }
 
     // MD3（新库默认设计系统）深 / 浅。
-    await appModel.themeNotifier.setDesignSystem('material');
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'material',
+    );
     await appModel.themeNotifier.setBrightnessMode('dark');
     await tester.pump(const Duration(seconds: 1));
     await capture('md3-dark');
@@ -205,8 +207,12 @@ void main() {
     await capture('md3-light');
 
     // 玻璃设计系统深 / 浅。
-    await appModel.themeNotifier.setDesignSystem('glass');
-    await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.minimal);
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'glass',
+    );
+    await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+      FushiGlassMaterial.minimal,
+    );
     await tester.pump(const Duration(seconds: 1));
     await capture('glass-light');
     await appModel.themeNotifier.setBrightnessMode('dark');
@@ -214,7 +220,9 @@ void main() {
     await capture('glass-dark');
 
     // 对照：关掉原生材质（旧行为 = 不透明面板）。
-    await appModel.themeNotifier.setDesignSystem('material');
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'material',
+    );
     debugNativeMaterialHostSupported = () => false;
     await tester.pump(const Duration(seconds: 1));
     await capture('md3-dark-opaque-control');

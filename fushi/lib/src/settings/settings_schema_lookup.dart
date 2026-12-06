@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
@@ -990,8 +991,11 @@ SettingsDestination buildLookupDestination() {
             max: 6,
             divisions: 6,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupAutoExpandDictionaries.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupAutoExpandDictionaries
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
               settingsContext.appModel.prefsRepo.setPopupAutoExpandDictionaries(
@@ -1014,8 +1018,11 @@ SettingsDestination buildLookupDestination() {
             max: 4,
             divisions: 3,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupDictionaryColumns.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupDictionaryColumns
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
               settingsContext.appModel.prefsRepo.setPopupDictionaryColumns(
@@ -1484,6 +1491,10 @@ Future<void> showAudioSourcesManagerDialog({
   required AppModel appModel,
   VoidCallback? onLocalSourcesEdited,
 }) {
+  final LocalAudioManager localAudio = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(localAudioProvider);
   final Map<String, List<LocalAudioSourcePref>> replacementPrefs =
       <String, List<LocalAudioSourcePref>>{};
   Future<AudioSourceConfig?> pickLocalDb(bool reference) async {
@@ -1526,7 +1537,7 @@ Future<void> showAudioSourcesManagerDialog({
         FushiSnackBar(content: Text(t.local_audio_reference_unavailable)),
       );
     }
-    final LocalAudioDbEntry entry = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudio.importFile(
       picked.path,
       displayName: await suggestLocalAudioDisplayName(picked.path),
       reference: reference && canReference,
@@ -1550,14 +1561,12 @@ Future<void> showAudioSourcesManagerDialog({
         sourcesByPath: replacementPrefs,
         scope: DeleteScope.syncEverywhere,
       ),
-      isLocalDbAvailable: appModel.isLocalAudioDbAvailable,
+      isLocalDbAvailable: localAudio.isAvailable,
       onPickLocalDb: pickLocalDb,
       onReplaceLocalDb: (String oldPath) async {
         final AudioSourceConfig? replacement = await pickLocalDb(false);
         if (replacement != null) {
-          replacementPrefs[replacement.path!] = appModel.sourcePrefsForLocalDb(
-            oldPath,
-          );
+          replacementPrefs[replacement.path!] = localAudio.sourcesFor(oldPath);
         }
         return replacement;
       },
@@ -1566,8 +1575,8 @@ Future<void> showAudioSourcesManagerDialog({
           context: context,
           builder: (_) => LocalAudioSourcesDialog(
             dbPath: path,
-            savedPrefs: appModel.sourcePrefsForLocalDb(path),
-            listSources: () => appModel.listLocalAudioSources(path),
+            savedPrefs: localAudio.sourcesFor(path),
+            listSources: () => localAudio.listSources(path),
             onApply: (List<LocalAudioSourcePref> prefs) =>
                 appModel.setLocalAudioDbSources(path, prefs),
           ),

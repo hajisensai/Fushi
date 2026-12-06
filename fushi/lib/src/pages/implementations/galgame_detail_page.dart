@@ -46,12 +46,9 @@ import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
-    show
-        StatChartEntrance,
-        formatStatSessionRange,
-        formatStatTime,
-        statDayDataSignature;
+    show formatStatSessionRange, formatStatTime, statDayDataSignature;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -77,6 +74,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -637,8 +635,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     // M3E 饱和色晕：Material 设计系统在模糊 key art 上再叠一层 primaryContainer
     // 从左上角散开的径向色块（无封面时它就是 hero 的底色）；Apple / 墨水屏透明。
     // 只换颜色不增删层，树结构恒定。
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool tint = !isEinkTheme(context) && !isGlassDesign(context);
+    final _HeroTintStyle tint = _HeroTintStyle.of(context, dark: dark);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -647,15 +644,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
             gradient: RadialGradient(
               center: Alignment.topLeft,
               radius: 1.4,
-              colors: <Color>[
-                tint
-                    ? cs.primaryContainer.withValues(alpha: dark ? 0.55 : 0.7)
-                    : Colors.transparent,
-                tint
-                    ? cs.tertiaryContainer.withValues(alpha: 0.25)
-                    : Colors.transparent,
-                Colors.transparent,
-              ],
+              colors: <Color>[tint.center, tint.middle, Colors.transparent],
               stops: const <double>[0, 0.55, 1],
             ),
           ),
@@ -2075,4 +2064,36 @@ String? _displaySummary(String? s) {
 String? _nonBlank(String? s) {
   final String? v = s?.trim();
   return v == null || v.isEmpty ? null : v;
+}
+
+/// 详情页 hero 色晕的样式契约：M3E（非墨水屏）在模糊 key art 上叠饱和色晕；
+/// Apple / 墨水屏透明。
+@immutable
+class _HeroTintStyle implements FushiSkinStyle {
+  const _HeroTintStyle({required this.center, required this.middle});
+
+  factory _HeroTintStyle.of(BuildContext context, {required bool dark}) =>
+      fushiStyleBySkin<_HeroTintStyle>(
+        context,
+        material: () {
+          if (isEinkTheme(context)) return _HeroTintStyle._clear;
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return _HeroTintStyle(
+            center: cs.primaryContainer.withValues(alpha: dark ? 0.55 : 0.7),
+            middle: cs.tertiaryContainer.withValues(alpha: 0.25),
+          );
+        },
+        apple: () => _HeroTintStyle._clear,
+      );
+
+  static const _HeroTintStyle _clear = _HeroTintStyle(
+    center: Colors.transparent,
+    middle: Colors.transparent,
+  );
+
+  /// 径向色晕左上角圆心色（primaryContainer 饱和色晕）。
+  final Color center;
+
+  /// 色晕 55% 处的过渡色（tertiaryContainer 淡晕）。
+  final Color middle;
 }

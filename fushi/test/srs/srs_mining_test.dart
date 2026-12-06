@@ -15,6 +15,7 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
+import 'package:fushi/src/sync/sync_host_assembly.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:drift/native.dart';
@@ -1496,11 +1497,7 @@ class _TargetAppModel extends AppModel {
   final bool _mineToServer;
 
   @override
-  FushiRemoteMiningClient createRemoteMiningClient({
-    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
-  }) => FushiRemoteMiningClient(
-    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
-  );
+  SyncHostAssembly createSyncHost() => _MemoryMiningClientSyncHost(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -1544,4 +1541,16 @@ class _NoNativeRepositionAnki extends _FakeAnki {
     listed++;
     return const <AnkiCardInfo>[];
   }
+}
+
+/// 「制卡到服务端」的客户端发送器换成内存库上的（测试不碰真配对表）。
+class _MemoryMiningClientSyncHost extends SyncHostAssembly {
+  _MemoryMiningClientSyncHost(SyncHostContext context) : super(context);
+
+  @override
+  FushiRemoteMiningClient createRemoteMiningClient({
+    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
+  }) => FushiRemoteMiningClient(
+    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
+  );
 }

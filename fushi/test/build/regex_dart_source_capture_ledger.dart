@@ -175,7 +175,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/pages/manga_library_page_split_test.dart': 1,
   'test/pages/nested_lookup_word_anchor_test.dart': 2,
   'test/pages/popup_latch_and_longpress_guard_test.dart': 1,
-  'test/pages/source_page_overwrite_wiring_guard_test.dart': 1,
   'test/pages/texthooker_window_picker_guard_test.dart': 1,
   'test/pages/video_network_mount_sync_io_guard_test.dart': 2,
   'test/pages/video_secondary_subtitle_anchor_wiring_guard_test.dart': 2,

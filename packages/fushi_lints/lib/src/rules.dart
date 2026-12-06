@@ -22,6 +22,7 @@ import 'rules/raw_pref_access.dart';
 import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
+import 'rules/source_root_via_registry.dart';
 import 'rules/stat_fact_reads_via_service.dart';
 import 'rules/storage_write_access.dart';
 import 'rules/stored_path_compare_by_value.dart';
@@ -62,6 +63,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
   VideoRowsViaIntakeRule(),
+  SourceRootViaRegistryRule(),
   ImportSectionOrderRule(),
   NoDynamicCallsRule(),
   IsolateWithRootsRule(),

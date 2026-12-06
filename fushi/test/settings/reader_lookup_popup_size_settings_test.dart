@@ -74,7 +74,6 @@ Widget _readerLookupHarness(
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),

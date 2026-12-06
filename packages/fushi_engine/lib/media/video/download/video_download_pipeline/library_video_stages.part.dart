@@ -653,6 +653,16 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       for (final TorrentFileEntry file in backendFiles) file.index: file,
     };
     final int now = _pipeline._now().millisecondsSinceEpoch;
+    // 发布载荷形态先于文件行落库（materialize）：崩溃重放时整理意图已在、不再重算计划
+    // （[_organizedFilesExist]），之后的阶段只读这一列。
+    await _pipeline.database.updateVideoDownloadJob(
+      job.jobId,
+      VideoDownloadJobsCompanion(
+        releasePayload: Value<String?>(ReleasePayload.ofPlan(plan).stored),
+        updatedAt: Value<int>(now),
+      ),
+    );
+    _pipeline._ensureLeaseHeld();
     for (final VideoOrganizationFilePlan file in plan.files) {
       _pipeline._ensureLeaseHeld();
       final VideoDownloadJobFileRow? row = await _pipeline._jobFileByIndex(
@@ -668,21 +678,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
             rootRegistry.toStoredNullable(file.finalLocalPath),
           ),
           // 同包并列作品也是 `video`，靠「无集号」区分（见
-          // [isVideoDownloadSiblingWorkRow]）。
-          // 原盘里的文件（BUG-4245）不是散装视频：`other`，入库按整盘走
-          // （[videoDownloadJobDiscs] 从路径认回盘）。
-          // 随视频发布的外挂字幕 / 外挂音轨：[videoDownloadCompanionFileKind]，
-          // 不当视频入库、不配字幕、不刮削。
-          kind: Value<String>(
-            file.companion != null
-                ? videoDownloadCompanionFileKind
-                : file.disc != null
-                ? 'other'
-                : file.targetRelativePath.contains('/Extras/') &&
-                      !file.siblingWork
-                ? 'extra'
-                : 'video',
-          ),
+          // [ReleasePayload.isSiblingWork]）；原盘里的文件（BUG-4245）是 `other`，入库
+          // 按整盘走（[videoDownloadJobDiscs] 从路径认回盘）；外挂件不当视频入库。
+          kind: Value<String>(file.jobFileKind),
           season: Value<int?>(file.seasonNumber),
           episode: Value<int?>(file.episodeNumber),
           sizeBytes: Value<int?>(files[file.backendFileIndex]?.size),
@@ -796,10 +794,8 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // 自带的 PGS 轨，库里的成员是 `.mpls` / DVD title。不搜、不按 required 判失败。
     // 判据是显式的「有原盘且没有 video 行」：没有原盘、video 行又恰好没落盘路径
     // 的任务不在此列，仍走下面的 required 语义，不静默推进。
-    final List<VideoDownloadJobFileRow> stageRows = await _pipeline.database
-        .getVideoDownloadJobFiles(job.jobId);
-    if (!stageRows.any((VideoDownloadJobFileRow row) => row.kind == 'video') &&
-        videoDownloadJobDiscs(stageRows).isNotEmpty) {
+    final ReleasePayload payload = _pipeline._releasePayloadOf(job);
+    if (!payload.hasLooseVideos) {
       await _pipeline._advance(job, VideoDownloadJobStage.import);
       return;
     }
@@ -846,7 +842,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       if (movieMain != null && file.id != movieMain.id) continue;
       // 同包并列作品（kg41f2PGdC）同理：任务身份不是它的身份，按任务身份搜到的
       // 只会是本作的字幕。
-      if (isVideoDownloadSiblingWorkRow(job, file)) continue;
+      if (payload.isSiblingWork(file)) continue;
       final List<VideoDownloadJobSubtitleRow> existing = await _pipeline
           .database
           .getVideoDownloadJobSubtitles(job.jobId);
@@ -1334,13 +1330,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     if (lookup == null || mediaKind == null) {
       // 防御分支：import 阶段的闸已保证只有带 MAL/TMDB 身份的任务进到这里。
       // 万一（旧行重试/竞态）没有身份，按同一判据正常完成而不是卡死。
-      await _pipeline._releaseLeaseWith(
-        () => _pipeline.database.completeVideoDownloadJob(
-          jobId: job.jobId,
-          workerId: _pipeline.workerId,
-          completedAt: _pipeline._now().millisecondsSinceEpoch,
-        ),
-      );
+      await _pipeline._cleanup.complete(job);
       return;
     }
     // 「按文件夹」来源只整理不刮削（来源设置里就是这么说的，计划器对它恒空）：
@@ -1350,13 +1340,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         '[download-scrape] ${job.jobId}: managed source ${source.id} groups '
         'by folder, skipping metadata scrape',
       );
-      await _pipeline._releaseLeaseWith(
-        () => _pipeline.database.completeVideoDownloadJob(
-          jobId: job.jobId,
-          workerId: _pipeline.workerId,
-          completedAt: _pipeline._now().millisecondsSinceEpoch,
-        ),
-      );
+      await _pipeline._cleanup.complete(job);
       return;
     }
     final List<VideoDownloadJobFileRow> rows = await _pipeline.database
@@ -1482,13 +1466,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         throw VideoDownloadPipelineActionRequired(message);
       }
     }
-    await _pipeline._releaseLeaseWith(
-      () => _pipeline.database.completeVideoDownloadJob(
-        jobId: job.jobId,
-        workerId: _pipeline.workerId,
-        completedAt: _pipeline._now().millisecondsSinceEpoch,
-      ),
-    );
+    await _pipeline._cleanup.complete(job);
   }
 
   @override

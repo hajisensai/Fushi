@@ -49,7 +49,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles, sidecarSubtitleLanguageTag;
-import 'package:fushi_cli/subtitle_track_ref.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 
 // ---------------------------------------------------------------------------
 // 判缺
@@ -122,11 +122,12 @@ SubtitleCoverage judgeSubtitleCoverage({
   required List<String> coveringFiles,
   required List<SubtitleFillTrack> tracks,
 }) {
-  if (subtitleSource is StoredSubtitleOff) {
+  if (subtitleSource == StoredSubtitleSource.off) {
     return const SubtitleCoverage(SubtitleCoverageKind.userDisabled);
   }
-  if (subtitleSource is StoredSubtitleEmbedded) {
-    final int? index = subtitleSource.streamIndex;
+  if (subtitleSource case StoredSubtitleNonPath(
+    ref: SubtitleTrackEmbedded(streamIndex: final int index),
+  )) {
     for (final SubtitleFillTrack track in tracks) {
       if (track.subtitleIndex == index &&
           normalizeSubtitleLanguageCode(track.language) == wanted) {
@@ -184,8 +185,8 @@ bool subtitleFillMayTakeSelection({
   required bool registeredFileExists,
 }) => switch (subtitleSource) {
   null => true,
-  StoredSubtitleOff() => false,
-  StoredSubtitleEmbedded() => true,
+  StoredSubtitleNonPath(ref: SubtitleTrackOff()) => false,
+  StoredSubtitleNonPath() => true,
   StoredSubtitleFile() => !registeredFileExists,
 };
 
@@ -570,9 +571,7 @@ class LibrarySubtitleFill {
     // 本机解析不了的字幕文件按「文件不在」算（与选的文件被删同一分支）。
     final String? registeredFile = localSubtitleFileOf(source);
     final bool registeredExists =
-        registeredFile != null &&
-        SubtitleTrackRef.parse(registeredFile) is SubtitleTrackFile &&
-        await File(registeredFile).exists();
+        registeredFile != null && await File(registeredFile).exists();
     final SubtitleCoverage coverage = judgeSubtitleCoverage(
       wanted: wanted,
       subtitleSource: source,

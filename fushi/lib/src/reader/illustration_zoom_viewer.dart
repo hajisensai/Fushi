@@ -15,7 +15,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinSwitch;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -127,16 +128,22 @@ class ImageZoomFrame extends StatelessWidget {
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: FushiIconButton(
-                icon: FushiIcons.close,
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                backgroundColor: isGlassDesign(context)
-                    ? null
-                    : cs.secondaryContainer.withValues(alpha: 0.92),
-                enabledColor: isGlassDesign(context)
-                    ? null
-                    : cs.onSecondaryContainer,
-                onTap: () => Navigator.pop(context),
+              // M3E：secondaryContainer 92% 圆底；Apple：组件自带的玻璃圆钮。
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  backgroundColor: cs.secondaryContainer.withValues(
+                    alpha: 0.92,
+                  ),
+                  enabledColor: cs.onSecondaryContainer,
+                  onTap: () => Navigator.pop(context),
+                ),
+                apple: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onTap: () => Navigator.pop(context),
+                ),
               ),
             ),
           ),

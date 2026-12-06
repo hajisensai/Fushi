@@ -654,7 +654,9 @@ Future<void> _importVolume(
           details: check.missingFiles,
         );
       }
-      await host.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+      await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        bookKey,
+      ]);
       await registerMangaAudio(
         db,
         bookKey: bookKey,
@@ -885,7 +887,9 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
       keptVolumes.add(bookKey);
       continue;
     }
-    await host.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+    await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      bookKey,
+    ]);
     final Map<String, Object?> dirs = v['dirs'] is Map
         ? Map<String, Object?>.from(v['dirs']! as Map)
         : const <String, Object?>{};

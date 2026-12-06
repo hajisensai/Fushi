@@ -28,7 +28,7 @@ import 'package:fushi/src/media/manga/library/online_manga_shelf_sidecar.dart';
 ///
 /// 源浏览页手上本来就有 manager，没必要为了「加入书架」再绕一次 AppModel；而
 /// 跨运行时的分派（书架/作品页只有 bookKey，不知道该找谁）走
-/// `AppModel.onlineMangaLibraryService`。
+/// `OnlineSourcesHost.onlineMangaLibraryService`。
 OnlineMangaLibraryService mihonOnlineLibraryService(MihonManager manager) =>
     OnlineMangaLibraryService(
       database: manager.database,

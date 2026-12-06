@@ -14,9 +14,12 @@
 ///   [RemoteVideoPlaybackBackend]，网页档的站点会话在 [WebVideoPlaybackBackend]，流式原盘
 ///   在 [RemoteDiscVideoPlaybackBackend]。拿句柄就是拿到了那种后端，不会出现「判了是远端
 ///   却拿到空客户端」。
+/// - 「画面从哪来」（视频区透明、全屏是窗口全屏、制卡进重放队列……）要动页面状态，不在
+///   这里：播放页的 `_VideoPlaybackDriver`（本机播放器 / 网页档控制器）按画面来源各实现
+///   一份（H7 第二步）。
 /// - 按后端不同的决策写在后端里一次（[progressKeyOf]、[subtitleAppliesInMemory]、
-///   [rendersInWebPage]、[RemoteVideoPlaybackBackend.episodeIdentity]、
-///   [RemoteVideoPlaybackBackend.hostTarget]……），sealed 保证新加一种后端时每一项都要
+///   [subtitleStore]、[RemoteVideoPlaybackBackend.episodeIdentity]、
+///   [RemoteVideoPlaybackBackend.subtitleSources]……），sealed 保证新加一种后端时每一项都要
 ///   回答。
 /// - 后端持有的资源由后端收尾（[release]）：本页现建的远端客户端等退出收尾用完再关
 ///   （BUG-5012），换上新的后端时旧的那只同样收尾。
@@ -34,13 +37,14 @@ import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
 import 'package:fushi/src/media/video/netflix_metadata.dart'
     show WebVideoCoverFetcher;
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
-import 'package:fushi/src/sync/sync_remote_channel.dart'
-    show interconnectHostOf;
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 互联 host 上一条远端视频的定位：`(后端, 视频 id, host 集序号)`。
@@ -57,19 +61,16 @@ sealed class VideoPlaybackBackend {
   /// 远端流后端（互联 host / 媒体服务器 / 流媒体书 / 在线视频源）；其余后端为 null。
   RemoteVideoPlaybackBackend? get remote => null;
 
-  /// 网页档的站点会话；其余后端为 null。
-  WebVideoSession? get webSession => null;
-
   /// 流式原盘会话的盘（盘在已配对 host 上）；其余后端为 null。
   RemoteDiscMenuSource? get remoteDisc => null;
-
-  /// 视频画面是站点页面本身（网页档）：视频区透明、外面再包站点视图、全屏是窗口全屏、
-  /// 没有本机小窗。
-  bool get rendersInWebPage => false;
 
   /// 生成 / 转录 / 重定时 / 导入得到的字幕只在内存里应用、不落本机库：本机没有这一集
   /// 的库行（远端流、流式原盘会话）。
   bool get subtitleAppliesInMemory => false;
+
+  /// 字幕选择存在哪（[VideoSubtitleStore]，H7 第二步）：本机库书写库行，远端写偏好并把副
+  /// 字幕上报 host，流式原盘会话只在内存。每种后端都要回答（不给默认）。
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps);
 
   /// 断点 / 字幕 / 调轴偏好键：远端按这一程的身份（合集成员 id、host 集下标），其余后端
   /// 按书（[bookKey]，本地每集是独立的库行）。
@@ -114,6 +115,10 @@ sealed class VideoPlaybackBackend {
 /// 只有库行），解析完成即换成 [RemoteVideoPlaybackBackend]。
 final class LocalVideoPlaybackBackend extends VideoPlaybackBackend {
   const LocalVideoPlaybackBackend();
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      LibraryVideoSubtitleStore(deps);
 }
 
 /// 网页档：站点页面在 WebView 里放，播放器状态来自页面快照。
@@ -122,11 +127,10 @@ final class WebVideoPlaybackBackend extends VideoPlaybackBackend {
 
   final WebVideoSession session;
 
+  /// 网页档的每一集有自己的库行（`_webEpisodeBookUid`），选择记在库行上。
   @override
-  WebVideoSession get webSession => session;
-
-  @override
-  bool get rendersInWebPage => true;
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      LibraryVideoSubtitleStore(deps);
 
   /// 剧集剧照来自站点公开 CDN（Netflix metadata），用站点取图器。
   static const WebVideoCoverFetcher _coverFetcher = WebVideoCoverFetcher();
@@ -150,6 +154,10 @@ final class RemoteDiscVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get subtitleAppliesInMemory => true;
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      const InMemoryVideoSubtitleStore();
 }
 
 /// 远端流：互联 host、媒体服务器、书架流媒体书（粘贴 URL / 来源库网络视频）、在线视频
@@ -188,6 +196,18 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get subtitleAppliesInMemory => true;
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      RemoteVideoSubtitleStore(deps, capability<RemoteVideoPlaybackSync>());
+
+  /// 远端流的字幕来源端点（内嵌轨抽取、外挂下载、图形轨计时、整集音频，H7 第三步
+  /// 2/2）：播放页的远端字幕路线只经它要字幕档，不再自己伸手拿 [client] / [info]。
+  late final VideoSubtitleSourceProvider subtitleSources =
+      VideoSubtitleSourceProvider(
+        this,
+        sessionDirectory: AppPaths.sessionTempDirectory,
+      );
 
   @override
   T? capability<T extends Object>() {
@@ -269,14 +289,6 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
       progressKey: EpisodeProgressKey(bookUid, index),
       hostEpisodeIndex: HostEpisodeIndex(index),
     );
-  }
-
-  /// 互联 host 上当前远端视频在 [episode] 这一集的定位；非互联远端（媒体服务器 / 在线源 /
-  /// 直链）为 null——那些后端没有「host 本地裁音频」「收字幕」「算指纹」的端点。
-  InterconnectHostVideoTarget? hostTarget(HostEpisodeIndex episode) {
-    final InterconnectSyncBackend? host = interconnectHostOf(client);
-    if (host == null) return null;
-    return (host, info.id, episode);
   }
 
   @override

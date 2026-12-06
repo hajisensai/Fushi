@@ -437,7 +437,7 @@ class _BarLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Color color = switch (tone) {
       _LabelTone.accent => colors.accent,
       _LabelTone.secondary => colors.secondaryForeground,
@@ -525,7 +525,7 @@ class _MangaPlayBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Duration motion = fushiMotionDuration(context, FushiMotion.short);
     final Widget? labelWidget = label;
     final Widget? middleWidget = middle;
@@ -660,7 +660,7 @@ class _PrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return FushiPressScale(
       enabled: action.onPressed != null,
       child: FushiIconButton(
@@ -708,7 +708,7 @@ class _ScrubLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double width = constraints.maxWidth;
@@ -926,7 +926,7 @@ class _SpeedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(
@@ -957,7 +957,7 @@ class _VolumeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(

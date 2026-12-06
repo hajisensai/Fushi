@@ -61,7 +61,6 @@ void main() {
       builder: (BuildContext context, WidgetRef ref, _) {
         final SettingsContext c = SettingsContext(
           context: context,
-          appModel: AppModel(testPlatformServices()),
           ref: ref,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},
@@ -74,6 +73,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Builder(
             builder: (BuildContext context) {

@@ -58,7 +58,8 @@ void main() {
       _flat(pageSrc),
       contains(
         _flat(
-          'String get _activeBookUid => _discBookUid ?? _webEpisodeBookUid ?? widget.bookUid;',
+          'String get _activeBookUid =>'
+          ' _discBookUid ?? _driver.episodeBookUid ?? widget.bookUid;',
         ),
       ),
       reason:

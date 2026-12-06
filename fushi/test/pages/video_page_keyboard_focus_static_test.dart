@@ -330,7 +330,7 @@ void main() {
       }
     }
     // 引擎装配里的 decideAiDefault 也会弹同一个框（prepareMangaStreamOcr 内部调）。
-    final List<int> resolves = 'MangaOcrWizardEngines.resolve('
+    final List<int> resolves = 'resolveMangaOcrWizardEngines('
         .allMatches(masked)
         .map((Match m) => m.start)
         .toList();

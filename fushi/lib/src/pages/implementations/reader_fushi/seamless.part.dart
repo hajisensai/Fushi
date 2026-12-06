@@ -13,7 +13,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
   ({bool active, int index, List<ReaderSeamlessChapterEntry> order})
   _seamlessEngineConfig({required bool continuousMode}) {
     final ReaderSettings s = _settings!;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final bool active =
         book != null &&
         readerSeamlessChaptersActive(
@@ -28,7 +28,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
         order: const <ReaderSeamlessChapterEntry>[],
       );
     }
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubSpreadMap? map = _session.spreadMap;
     return (
       active: true,
       index: _currentChapter,
@@ -45,7 +45,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     required int from,
     required int seq,
   }) async {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final InAppWebViewController? controller = _controller;
     if (!mounted || book == null || controller == null) return;
     final bool valid =
@@ -79,15 +79,14 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     // 在线书：阅读中途挂邻章时取回的字数（多半就是正要进的这一章）此刻才能换
     // ——上一章的单元刚结算完（BUG-4809）。
     _applyDeferredOnlineChapterCharCounts();
-    _audiobookController?.noteManualReaderNavigation();
+    _audiobook.controller?.noteManualReaderNavigation();
     // 代际 +1、章号换成 to、恢复目标与可信位置落在新章章首（位置机一次写齐）。
     _dispatchPosition(SeamlessSectionEntered(section: to));
     final int generation = _navigateGeneration;
-    _chapterAdvanceDirection = to > from ? 1 : -1;
+    _pageTurn.enterSeamlessSection(fromChapter: from, toChapter: to);
     if (_jumpTargetSpan?.chapter != to) _jumpTargetSpan = null;
     _preciseLocateQueue.clear();
-    _pageTurnQueue.clear();
-    _onlineMissingImages?.show(to);
+    _session.missingImages?.show(to);
     _rebuild(() {});
 
     bool stale() =>
@@ -106,13 +105,15 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       // ack 是代次握手（JS 侧从此用新代次上报），单独先发；其余章内数据先查齐，再拼成
       // 一次 evaluateJavascript（每段只隔离运行时异常；有语法错误时整批不执行，由成败表缺失
       // 归因，见 [ReaderInjectionBatch]）。
-      final String? cuesJson = _audiobookController != null
+      final String? cuesJson = _audiobook.controller != null
           ? await _prepareSentenceAudioCuesJson()
           : null;
       final ({String script, void Function() commit})? audiobookBridge =
-          _audiobookController != null ? await _prepareAudiobookBridge() : null;
-      final List<FavoriteSentence> chapterFavs =
-          await _favoriteSentencesForSection(to);
+          _audiobook.controller != null
+          ? await _prepareAudiobookBridge()
+          : null;
+      final List<FavoriteSentence> chapterFavs = await _mining
+          .favoritesForSection(to);
       if (stale()) return;
       final ReaderInjectionResult injected = ReaderInjectionResult.parse(
         await controller.evaluateJavascript(
@@ -146,7 +147,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       return;
     }
 
-    _audiobookController?.notifySectionRestoreCompleted(
+    _audiobook.controller?.notifySectionRestoreCompleted(
       currentReaderSection: to,
       success: true,
     );
@@ -155,6 +156,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     _startProgressPoll();
     final int? prefetchTarget = _htmlPrefetchTarget(to);
     if (prefetchTarget != null) _prefetchAdjacentChapter(prefetchTarget);
-    _prefetchAdjacentChapterImages(to + _chapterAdvanceDirection);
+    _prefetchAdjacentChapterImages(to + _pageTurn.advanceDirection);
   }
 }

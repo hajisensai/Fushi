@@ -6,7 +6,7 @@ import '../helpers/reader_engine_sources.dart';
 /// 与写入之间异步改写 _currentChapter → 记成相邻错章 → 恢复端跳错章、charAnchor 在错章内
 /// 合法 → scrollToCharOffset 静默停错位）。
 ///
-/// 契约：① 存在选区时刻快照字段 _cachedSelectionSectionIndex + 消费 getter
+/// 契约：① 存在选区时刻快照字段（ReaderSelectionController.sectionIndex）+ 消费 getter
 /// _favoriteSectionIndex；② 收藏 toggle / 制卡 / isFavorited 查询三处消费 _favoriteSectionIndex
 /// 而非裸 _lookupSectionIndex；③ 三个选区缓存点都同批快照 section；④ 恢复端对越界 charAnchor
 /// 有回退章首兜底（护住旧脏收藏），不静默停错位。
@@ -14,27 +14,36 @@ void main() {
   String read(String path, {List<String> engine = const <String>[]}) =>
       readReaderSources(dart: <String>[path], engine: engine);
 
-  test('page shell 定义选区章号快照字段 + _favoriteSectionIndex 消费 getter', () {
+  test('选区章号快照字段 + _favoriteSectionIndex 消费 getter', () {
     final String src = read(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     );
+    final String controller = read(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
+    );
     expect(
-      src,
-      contains('int? _cachedSelectionSectionIndex;'),
+      controller,
+      contains('int? _sectionIndex;'),
       reason: '选区时刻快照所属章号的字段必须存在',
     );
     expect(
       src,
       contains(
-        'int get _favoriteSectionIndex =>\n      _cachedSelectionSectionIndex ?? _lookupSectionIndex;',
+        'int get _favoriteSectionIndex =>\n'
+        '      _selection.sectionIndex ?? _lookupSectionIndex;',
       ),
       reason: '消费 getter 优先用快照、无快照回退当前 _lookupSectionIndex',
     );
-    // dispose/clear 时复位快照，避免跨句串味。
+    // clear 时复位快照，避免跨句串味。
+    expect(
+      controller,
+      contains('_sectionIndex = null;'),
+      reason: 'clear 必须复位选区章号快照',
+    );
     expect(
       src,
-      contains('_cachedSelectionSectionIndex = null;'),
-      reason: 'clearDictionaryResult 必须复位选区章号快照',
+      contains('_selection.clear();'),
+      reason: 'clearDictionaryResult 必须清选区快照',
     );
   });
 
@@ -103,7 +112,7 @@ void main() {
     // 歌词 cue 路径在 lookup.part 自己写快照（章号取自 cue fragment）。
     expect(
       lookup,
-      contains('_cachedSelectionSectionIndex = frag.sectionIndex;'),
+      contains('sectionIndex: frag.sectionIndex,'),
       reason: '歌词 cue 路径要写 section 快照',
     );
     // 主 onTextSelected 路径经共用写点 `_applyLookupStateFromSelectionData`
@@ -116,7 +125,9 @@ void main() {
     // 原生选区路径（导出/制卡）也写快照。
     expect(
       chrome,
-      contains('_cachedSelectionSectionIndex = _lookupSectionIndex;'),
+      contains(
+        '_selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);',
+      ),
       reason: '原生选区路径同样锁定所属章号',
     );
     // isFavorited 查询用快照 getter，保证「是否已收藏」判定与写入同源 section。

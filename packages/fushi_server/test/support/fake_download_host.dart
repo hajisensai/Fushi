@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show buildPersistedVideoDownloadJobDetails;
+    show VideoDownloadJobFilesNotDeleted, buildPersistedVideoDownloadJobDetails;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
 /// 内存里的代下载 host：任务按 `j1`、`j2`… 发号，状态转移与管线同口径（暂停 =
@@ -20,6 +20,13 @@ class FakeDownloadHost implements HostDownloadHost {
   /// 删除时缺省删不删文件（无头服务端缺省删，app 当 host 缺省留）。
   bool deleteFilesByDefault = true;
 
+  /// 非 null 时 [add] 直接抛它（模拟管线 / 后端的类型化拒绝）。
+  Exception? addError;
+
+  /// 删除时被占用、删不掉的已下载文件（按任务 id）：与管线同口径，任务行照删，再抛
+  /// [VideoDownloadJobFilesNotDeleted]（只在实际删文件时）。
+  final Map<String, List<String>> lockedFiles = <String, List<String>>{};
+
   int _seq = 0;
 
   /// 清空任务表、记录与发号（同一个 host 换一个宿主再跑一遍用例时）。
@@ -28,6 +35,8 @@ class FakeDownloadHost implements HostDownloadHost {
     added.clear();
     calls.clear();
     getJobCalls = 0;
+    addError = null;
+    lockedFiles.clear();
     _seq = 0;
   }
 
@@ -72,6 +81,7 @@ class FakeDownloadHost implements HostDownloadHost {
 
   @override
   Future<String> add(HostDownloadAddRequest request) async {
+    if (addError case final Exception error) throw error;
     final String id = 'j${++_seq}';
     added.add(request);
     put(id, title: request.title);
@@ -127,6 +137,10 @@ class FakeDownloadHost implements HostDownloadHost {
     final bool effective = deleteFiles ?? deleteFilesByDefault;
     calls.add('delete $jobId files=$effective');
     jobs.remove(jobId);
+    final List<String>? locked = lockedFiles[jobId];
+    if (effective && locked != null && locked.isNotEmpty) {
+      throw VideoDownloadJobFilesNotDeleted(List<String>.unmodifiable(locked));
+    }
     return effective;
   }
 }

@@ -419,7 +419,7 @@ void main() {
             await _waitFor(
               tester,
               () {
-                ctrl = appModel.audiobookSession.controller;
+                ctrl = appModel.audiobookHost.audiobookSession.controller;
                 return ctrl != null && ctrl!.chapterCueCount > 0;
               },
               'audiobook controller attached',

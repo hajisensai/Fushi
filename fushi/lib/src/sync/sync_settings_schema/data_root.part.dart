@@ -808,7 +808,9 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     // 1) 停音频句柄（just_audio / AudiobookPlayerController；桌面经 just_audio_media_kit
     //    → libmpv 打开数据根内的音频文件，未停会锁住 rename/删源）。
     try {
-      await appModel.audiobookSession.stop().timeout(_closeResourceTimeout);
+      await appModel.audiobookHost.audiobookSession.stop().timeout(
+        _closeResourceTimeout,
+      );
     } catch (e) {
       debugPrint(
         'DataRoot migrate: audiobookSession.stop failed/timeout (best-effort): $e',
@@ -827,7 +829,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     //    关 session，迁移器随后在新根上改写 resume 里的 save_path；本进程不再懒建。
     //    **不**做 best-effort：停不下引擎就不该搬文件（抛出 → 迁移在搬任何东西前
     //    失败，旧根原样）。
-    await appModel.releaseEmbeddedTorrentForDataRootMove();
+    await appModel.downloadCenter.releaseEmbeddedTorrentForDataRootMove();
     // 1.5) TODO-1212：释放页面级媒体播放器的文件句柄（视频主播放器 / 离屏缩略图
     //    取帧 Player）。有声书会话上面 stop() 已直接 await disposeAndRelease 释放；
     //    这些视频侧 leaf 播放器是页面级、没有进程级持有者，迁移路径够不到——经

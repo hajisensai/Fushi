@@ -5,7 +5,7 @@
 /// 实现与撤销在 engine 的 `download_ops.dart`——无头服务端 admin 与互联 `/api/downloads`
 /// 挂的是同一份（架构重构 C3）。这里只注入 app 的任务门面：
 ///
-/// - 本机（[_LocalDownloadFacade]）：管线任务走 [AppModel.appDownloadHost]（互联 host 收
+/// - 本机（[_LocalDownloadFacade]）：管线任务走 [DownloadCenterHost.appDownloadHost]（互联 host 收
 ///   对端任务、下载页按钮背后的同一个对象），`direct:` 前缀的任务走下载中心的直链队列
 ///   （[_DirectDownloadFacade]）；新建按目标形态分流（磁链 / 本机 `.torrent` / http 直链），
 ///   没给 `device` 的磁链 / 种子任务按「下载执行设备」偏好可能落到互联 host；
@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
     show RelocateOutcome, RelocateStatus;
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:path/path.dart' as p;
 
@@ -49,7 +50,7 @@ List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
     ),
   ),
   ...buildDownloadJobRelocateOpsFor(
-    () => context.appModel.videoDownloadPipelineService,
+    () => context.appModel.downloadCenter.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
 ];
@@ -86,7 +87,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
     this._appModel, {
     required this.followExecutionPreference,
   }) : _pipeline = HostDownloadOpFacade(
-         _appModel.appDownloadHost,
+         _appModel.downloadCenter.appDownloadHost,
          device: 'local',
        ),
        _direct = _DirectDownloadFacade(_appModel);
@@ -211,7 +212,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
       _isDirect(id) ? _direct.reopen(id) : _pipeline.reopen(id);
 
   @override
-  Future<void> discard(String id) =>
+  Future<List<String>> discard(String id) =>
       _isDirect(id) ? _direct.discard(id) : _pipeline.discard(id);
 
   @override
@@ -239,7 +240,8 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   /// 所以**进入处理器那一刻**一定有库。处理器之后每个 `await` 之间库仍可能被关
   /// （与原先在这里判库的写法同样存在检查与使用之间的时间差）；要根治须由操作
   /// 分发层在处理器执行期间持有这一代库会话的租约，统一解决，不在单个处理器里各判。
-  DiscoveryDownloadQueue get _queue => _appModel.discoveryDownloadQueue;
+  DiscoveryDownloadQueue get _queue =>
+      _appModel.discoveryHost.discoveryDownloadQueue;
 
   DiscoveryDownloadTask _task(String id) {
     final String taskId = parseDirectDownloadTaskId(id) ?? id;
@@ -309,7 +311,9 @@ class _DirectDownloadFacade implements DownloadOpFacade {
     final DiscoveryDownloadQueue queue = _queue;
     final bool added = queue.enqueue(
       item,
-      destinationDir: await _appModel.discoveryDownloadDirFor(kind),
+      destinationDir: await _appModel.discoveryHost.discoveryDownloadDirFor(
+        kind,
+      ),
     );
     final DiscoveryDownloadTask? task = queue.pendingTask(item);
     final String? jobId = task == null
@@ -356,7 +360,11 @@ class _DirectDownloadFacade implements DownloadOpFacade {
       throw const CtlFailure.badRequest('直链任务只移除队列行，不支持 --delete-files');
     }
     _queue.remove(_task(id));
-    return (deletedFiles: false, message: null);
+    return (
+      deletedFiles: false,
+      undeletedFiles: const <String>[],
+      message: null,
+    );
   }
 
   /// 撤销「取消」：直链没有暂停态，重试即续传。
@@ -365,7 +373,10 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
-  Future<void> discard(String id) async => _queue.remove(_task(id));
+  Future<List<String>> discard(String id) async {
+    _queue.remove(_task(id));
+    return const <String>[];
+  }
 
   @override
   void release() {}
@@ -376,7 +387,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 List<FushiOp> buildDownloadJobRelocateOpsFor(
   VideoDownloadPipelineService? Function() pipeline, {
   OpAvailability Function()? availability,
-}) => <FushiOp>[
+}) => mapDownloadFailures(<FushiOp>[
   DownloadJobOps.relocate.bind(
     availability: availability,
     handler: (OpArgs args) async {
@@ -386,12 +397,8 @@ List<FushiOp> buildDownloadJobRelocateOpsFor(
       }
       final String id = args.requiredText(DownloadJobOps.id);
       final VideoDownloadJobRelocation request = _relocationOf(args);
-      final RelocateOutcome outcome;
-      try {
-        outcome = await service.relocateJob(id, request);
-      } on VideoDownloadPipelineActionRequired catch (e) {
-        throw CtlFailure.conflict(e.message);
-      }
+      // 管线拒绝（要用户先处理）按下载域的唯一一张表换码（[downloadCtlFailure]）。
+      final RelocateOutcome outcome = await service.relocateJob(id, request);
       return switch (outcome.status) {
         RelocateStatus.success => <String, Object?>{
           'id': id,
@@ -419,7 +426,7 @@ List<FushiOp> buildDownloadJobRelocateOpsFor(
       };
     },
   ),
-];
+]);
 
 /// 参数 → 请求：`moveTo` 与 `fileIndex + name` 恰好给一组。
 VideoDownloadJobRelocation _relocationOf(OpArgs args) {

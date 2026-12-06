@@ -569,6 +569,7 @@ class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
 const Set<String> _stateWaits = <String>{
   'pumpRealUntil',
   'untilReal',
+  'pumpRealUntilAsync',
   'untilRealAsync',
   'untilListenable',
 };
@@ -667,6 +668,341 @@ bool _isConstantPredicate(Expression e) {
     _ => null,
   };
   return result?.unParenthesized is BooleanLiteral;
+}
+
+// ---------------------------------------------------------------------------
+// BUG-5855：等待写对了 helper 还不够——等的必须是随后断言依赖的那份状态，testWidgets 里
+// 也不能用只在当前 zone 里 `Future.delayed` 的等待。
+
+/// 只看状态的等待 helper 的判据参数位置（位置参数下标）。
+const Map<String, int> _predicateSlot = <String, int>{
+  'pumpRealUntil': 1,
+  'pumpRealUntilAsync': 1,
+  'untilReal': 0,
+  'untilRealAsync': 0,
+  'untilListenable': 1,
+};
+
+/// 两轮之间在**当前 zone** 里 `Future.delayed` 的等待：testWidgets 的 fake zone 里没人推进
+/// fake 时钟，判据第一次不成立就挂到框架超时。
+const Set<String> _currentZoneWaits = <String>{'untilReal', 'untilRealAsync'};
+
+/// [arg] 的参数位置：命名参数记名字，位置参数记下标（[positional] 是它之前的位置参数数）。
+Object _slotOf(Argument arg, int positional) =>
+    arg is NamedArgument ? arg.name.lexeme : positional;
+
+/// 同文件的本地包装：名字 → 流进等待判据的参数位置（包装套包装也认）。
+Map<String, Set<Object>> _predicateWrappers(CompilationUnit unit) {
+  final Map<String, Set<Object>> wrappers = <String, Set<Object>>{};
+  final List<(String, FormalParameterList?, FunctionBody)> functions =
+      <(String, FormalParameterList?, FunctionBody)>[
+        for (final FunctionDeclaration f in _all<FunctionDeclaration>(unit))
+          (
+            f.name.lexeme,
+            f.functionExpression.parameters,
+            f.functionExpression.body,
+          ),
+        for (final MethodDeclaration m in _all<MethodDeclaration>(unit))
+          (m.name.lexeme, m.parameters, m.body),
+      ];
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (final (String name, FormalParameterList? params, FunctionBody body)
+        in functions) {
+      if (params == null) continue;
+      final Set<String> flowing = <String>{
+        for (final MethodInvocation call in _all<MethodInvocation>(body))
+          for (final Expression p in _predicatesOf(call, wrappers))
+            for (final SimpleIdentifier id in _all<SimpleIdentifier>(p))
+              id.name,
+      };
+      final Set<Object> slots = <Object>{};
+      int positional = 0;
+      for (final FormalParameter p in params.parameters) {
+        final String? param = p.name?.lexeme;
+        final Object slot = p.isNamed ? (param ?? '') : positional++;
+        if (param != null && flowing.contains(param)) slots.add(slot);
+      }
+      if (slots.isEmpty) continue;
+      final Set<Object> known = wrappers[name] ?? <Object>{};
+      if (!known.containsAll(slots)) {
+        wrappers[name] = <Object>{...known, ...slots};
+        grew = true;
+      }
+    }
+  }
+  return wrappers;
+}
+
+/// [call] 交给等待的判据实参；不是等待（也不是本地包装）就是空。
+List<Expression> _predicatesOf(
+  MethodInvocation call,
+  Map<String, Set<Object>> wrappers,
+) {
+  if (!isBareCall(call)) return const <Expression>[];
+  final int? direct = _predicateSlot[call.methodName.name];
+  final Set<Object>? slots = wrappers[call.methodName.name];
+  if (direct == null && slots == null) return const <Expression>[];
+  final List<Expression> predicates = <Expression>[];
+  int positional = 0;
+  for (final Argument arg in call.argumentList.arguments) {
+    final Object slot = _slotOf(arg, positional);
+    if (arg is! NamedArgument) positional++;
+    if (slot == direct || (slots?.contains(slot) ?? false)) {
+      predicates.add(arg.argumentExpression);
+    }
+  }
+  return predicates;
+}
+
+/// [f] 是 widget 测试体：交给 `testWidgets(...)` 的回调，或首个参数声明成 `WidgetTester`
+/// 的回调（`testWidgets` 的本地包装）。
+bool _isWidgetTestBody(FunctionExpression f) {
+  final AstNode? args = f.parent;
+  final AstNode? call = args is ArgumentList ? args.parent : null;
+  if (call is! MethodInvocation) return false;
+  if (call.methodName.name == 'testWidgets') return true;
+  final NodeList<FormalParameter>? params = f.parameters?.parameters;
+  if (params == null || params.isEmpty) return false;
+  final TypeAnnotation? type = params.first.type;
+  return type is NamedType && type.name.lexeme == 'WidgetTester';
+}
+
+/// [node] 落在 [scope] 里某个 `runAsync(...)` 的实参内（真实事件循环里）。
+bool _insideRunAsync(AstNode node, AstNode scope) {
+  for (AstNode? p = node.parent; p != null && p != scope; p = p.parent) {
+    if (p is MethodInvocation && p.methodName.name == 'runAsync') return true;
+  }
+  return false;
+}
+
+/// [source] 里在 widget 测试体中、`tester.runAsync(...)` 之外调用 `untilReal` /
+/// `untilRealAsync`（或同文件里在 `runAsync` 外调它们的本地函数，包装套包装也认）的行。
+///
+/// 它们两轮之间的 `Future.delayed` 排在 testWidgets 的 fake zone 里，没人推进 fake 时钟
+/// 就永不触发：判据第一次不成立就挂到框架的 10 分钟超时（2026-12-05 首页封面收尾在三台
+/// 机器上都这样挂死）。testWidgets 里等真异步用 `pumpRealUntil` / `pumpRealUntilAsync`，
+/// 或整段放进 `tester.runAsync(...)`。
+List<int> currentZoneWaitsInWidgetTests(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final Set<String> waits = <String>{..._currentZoneWaits};
+  final List<FunctionDeclaration> functions = _all<FunctionDeclaration>(unit);
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (final FunctionDeclaration f in functions) {
+      if (waits.contains(f.name.lexeme)) continue;
+      if (_all<MethodInvocation>(f).any(
+        (MethodInvocation m) =>
+            isBareCall(m) &&
+            waits.contains(m.methodName.name) &&
+            !_insideRunAsync(m, f),
+      )) {
+        waits.add(f.name.lexeme);
+        grew = true;
+      }
+    }
+  }
+  final Set<int> lines = <int>{};
+  for (final FunctionExpression body in _all<FunctionExpression>(unit)) {
+    if (!_isWidgetTestBody(body)) continue;
+    for (final MethodInvocation m in _all<MethodInvocation>(body)) {
+      if (isBareCall(m) &&
+          waits.contains(m.methodName.name) &&
+          !_insideRunAsync(m, body)) {
+        lines.add(unit.lineInfo.getLocation(m.offset).lineNumber);
+      }
+    }
+  }
+  return lines.toList()..sort();
+}
+
+/// 读控件树的根：查找器、tester。整棵控件树按一份状态算——同一次 pump 建出来，任何
+/// 模型状态都投影到它上面，所以等待 / 断言里有一边读控件树就不比对。
+const Set<String> _widgetTreeRoots = <String>{'find', 'tester'};
+
+/// 不代表被测状态的根名：文案表、this。
+const Set<String> _neutralRoots = <String>{'t', 'this'};
+
+/// 控件树这份状态的键。
+const String _widgetTree = '<widget tree>';
+
+/// [expr] 读到的状态：选择子链的根标识符（`service.entries.single` → `service`；
+/// `find.*` / `tester.*` 记成整棵控件树）；表达式内部声明的闭包参数不算。根是本地变量 /
+/// 本地函数时往它最近一层的初始化式 / 函数体里追 [depth] 层（读 `player` 也就读了
+/// `final player = platform.player!` 里的 `platform`）。
+Set<String> _stateKeys(AstNode expr, {int depth = 2}) {
+  final Set<String> declared = <String>{
+    for (final FormalParameter p in _all<FormalParameter>(expr))
+      if (p.name != null) p.name!.lexeme,
+    for (final VariableDeclaration v in _all<VariableDeclaration>(expr))
+      v.name.lexeme,
+  };
+  final Set<String> keys = <String>{};
+  for (final SimpleIdentifier id in _all<SimpleIdentifier>(expr)) {
+    if (!_isRootRead(id)) continue;
+    final String name = id.name;
+    if (declared.contains(name) || _neutralRoots.contains(name)) continue;
+    if (_widgetTreeRoots.contains(name)) {
+      keys.add(_widgetTree);
+      continue;
+    }
+    keys.add(name);
+    if (depth > 0) {
+      for (final AstNode definition in _visibleLocal(id)) {
+        keys.addAll(_stateKeys(definition, depth: depth - 1));
+      }
+    }
+  }
+  return keys;
+}
+
+/// [id] 是一条选择子链的根（不是 `.x` 成员、不是带接收者调用的方法名、不是类型名）。
+bool _isRootRead(SimpleIdentifier id) {
+  final AstNode? p = id.parent;
+  if (p is PropertyAccess && p.propertyName == id) return false;
+  if (p is PrefixedIdentifier && p.identifier == id) return false;
+  if (p is MethodInvocation && p.methodName == id && !isBareCall(p)) {
+    return false;
+  }
+  return p is! Label && p is! NamedType && p is! ConstructorName;
+}
+
+/// [id] 所在作用域里最近一层同名本地变量的初始化式 / 本地函数的函数体。
+List<AstNode> _visibleLocal(SimpleIdentifier id) {
+  for (AstNode? scope = id.parent; scope != null; scope = scope.parent) {
+    if (scope is! Block) continue;
+    final List<AstNode> found = <AstNode>[
+      for (final Statement s in scope.statements)
+        if (s is VariableDeclarationStatement)
+          for (final VariableDeclaration v in s.variables.variables)
+            if (v.name.lexeme == id.name && v.initializer != null)
+              v.initializer!
+            else
+              ...<AstNode>[]
+        else if (s is FunctionDeclarationStatement &&
+            s.functionDeclaration.name.lexeme == id.name)
+          s.functionDeclaration.functionExpression.body,
+    ];
+    if (found.isNotEmpty) return found;
+  }
+  return const <AstNode>[];
+}
+
+/// 等待之后、断言之前不改变「断言紧跟着等待」的语句：读状态的局部变量、冲刷 fake 时钟
+/// 的 `tester.pump` / `pumpAndSettle`、冲一轮真实队列的 `Future.delayed` / `pumpEventQueue`。
+bool _isPassThrough(Statement s) {
+  if (s is VariableDeclarationStatement) return true;
+  if (s is! ExpressionStatement) return false;
+  final Expression raw = s.expression;
+  final Expression e = raw is AwaitExpression ? raw.expression : raw;
+  if (e is InstanceCreationExpression) {
+    return e.constructorName.name?.name == 'delayed';
+  }
+  if (e is! MethodInvocation) return false;
+  final Expression? target = receiverOf(e);
+  final String name = e.methodName.name;
+  if (target is SimpleIdentifier && target.name == 'tester') {
+    return name == 'pump' || name == 'pumpAndSettle';
+  }
+  return name == 'pumpEventQueue' || name == 'delayed';
+}
+
+/// [wait] 语句之后紧随的那条 `expect(...)` 的被测值（中间只隔着 [_isPassThrough]）。等待是
+/// `runAsync` 闭包体的最后一句时，接着看闭包所在语句之后。
+Expression? _followingExpectActual(Statement wait) {
+  Statement current = wait;
+  while (true) {
+    final AstNode? block = current.parent;
+    if (block is! Block) return null;
+    final List<Statement> statements = block.statements;
+    for (int i = statements.indexOf(current) + 1; i < statements.length; i++) {
+      final Statement s = statements[i];
+      if (s is ExpressionStatement) {
+        final Expression e = s.expression;
+        if (e is MethodInvocation &&
+            isBareCall(e) &&
+            e.methodName.name == 'expect' &&
+            e.argumentList.arguments.isNotEmpty) {
+          return e.argumentList.arguments.first.argumentExpression;
+        }
+      }
+      if (!_isPassThrough(s)) return null;
+    }
+    final AstNode? body = block.parent;
+    final AstNode? closure = body?.parent;
+    final AstNode? args = closure?.parent;
+    final AstNode? call = args?.parent;
+    if (body is! BlockFunctionBody ||
+        closure is! FunctionExpression ||
+        call is! MethodInvocation ||
+        call.methodName.name != 'runAsync') {
+      return null;
+    }
+    AstNode? outer = call;
+    while (outer != null && outer is! Statement) {
+      outer = outer.parent;
+    }
+    if (outer is! Statement) return null;
+    current = outer;
+  }
+}
+
+/// 等待语句前的注释里写了 `屏障：<理由>`：等的是断言那份状态「之前一定已发生」的标志。
+bool _isDeclaredBarrier(Statement s) {
+  for (Token? c = s.beginToken.precedingComments; c != null; c = c.next) {
+    final int at = c.lexeme.indexOf('屏障：');
+    if (at >= 0 && c.lexeme.substring(at + '屏障：'.length).trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [source] 里「等待判据读的状态与紧随其后那条 expect 读的状态不相交」的等待所在行。
+///
+/// 等到的条件过早成立（等的是中间状态 / 另一个对象），紧随的断言就读到没收尾的状态，
+/// 宿主快时能过、满载时红；条件永远不成立（等的是正确实现不会出现的状态）就挂到超时
+/// （BUG-5855：b906b2a46b 机械改写出的这两类错位）。所以紧随等待的第一条断言必须读等待
+/// 判据读过的状态（根标识符有交集，本地变量 / 本地函数往里追；读控件树的一边不比对）。
+/// 等的确实是断言那份状态「之前一定已发生」的标志（屏障行上屏、gate 卡住时请求已发出）
+/// 时，在等待语句前用 `// 屏障：<为什么等到它，断言的状态就已落定>` 写明。
+List<int> mismatchedWaitAssertions(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final Map<String, Set<Object>> wrappers = _predicateWrappers(unit);
+  final List<int> lines = <int>[];
+  for (final MethodInvocation call in _all<MethodInvocation>(unit)) {
+    final List<Expression> predicates = _predicatesOf(call, wrappers);
+    if (predicates.isEmpty) continue;
+    final AstNode? parent = call.parent;
+    final AstNode? statement = parent is AwaitExpression
+        ? parent.parent
+        : parent;
+    if (statement is! ExpressionStatement || _isDeclaredBarrier(statement)) {
+      continue;
+    }
+    final Expression? actual = _followingExpectActual(statement);
+    if (actual == null) continue;
+    final Set<String> waited = <String>{
+      for (final Expression p in predicates) ..._stateKeys(p),
+    };
+    final Set<String> asserted = _stateKeys(actual);
+    if (waited.isEmpty ||
+        asserted.isEmpty ||
+        waited.contains(_widgetTree) ||
+        asserted.contains(_widgetTree)) {
+      continue;
+    }
+    if (waited.intersection(asserted).isEmpty) {
+      lines.add(unit.lineInfo.getLocation(call.offset).lineNumber);
+    }
+  }
+  return lines;
 }
 
 /// 等待 helper 自己的契约测试：拿恒 false 判据测「等不到时按 what 报失败」正是它的本职。
@@ -987,6 +1323,146 @@ Future<void> t(dynamic tester, dynamic n, dynamic x, bool ready) async {
       reason:
           '等待的判据要读被测对象的真实状态（存储队列空了、请求答完了、回调答复了、'
           '路由出栈了…）；断言「不会发生」时先等那件可能发生的事的完成信号：\n'
+          '${hits.join('\n')}',
+    );
+  });
+
+  test(
+    '判据自检：认得 testWidgets 里 runAsync 外的 untilReal*（含本地包装），不误伤 runAsync 内与普通 test',
+    () {
+      const String src = '''
+Future<void> settle(bool Function() done) => untilReal(done, what: 'x');
+Future<void> inRealZone(dynamic tester, bool Function() done) =>
+    tester.runAsync(() => untilReal(done, what: 'x'));
+Future<void> contentReady(dynamic tester) => untilRealAsync(() async {
+  await tester.pump();
+  return true;
+}, what: 'x');
+void main() {
+  testWidgets('a', (WidgetTester tester) async {
+    await untilReal(() => ready, what: 'x'); // HIT
+    await untilRealAsync(() async => ready, what: 'x'); // HIT
+    await settle(() => ready); // HIT
+    await tester.runAsync(() async {
+      await untilReal(() => ready, what: 'x');
+      await contentReady(tester);
+    });
+    await inRealZone(tester, () => ready);
+    await pumpRealUntil(tester, () => ready, what: 'x');
+  });
+  widgetCase('b', (WidgetTester tester) async {
+    await settle(() => ready); // HIT
+  });
+  test('c', () async {
+    await untilReal(() => ready, what: 'x');
+    await settle(() => ready);
+  });
+}
+''';
+      final List<String> lines = src.split('\n');
+      expect(currentZoneWaitsInWidgetTests(src), <int>[
+        for (int i = 0; i < lines.length; i++)
+          if (lines[i].contains('// HIT')) i + 1,
+      ]);
+    },
+  );
+
+  test(
+    'test/ 下 testWidgets 里没有 runAsync 外的 untilReal / untilRealAsync（fake zone 里挂死）',
+    () {
+      final List<String> hits = <String>[];
+      for (final FileSystemEntity e in Directory(
+        'test',
+      ).listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        final String path = e.path.replaceAll(r'\', '/');
+        for (final int line in currentZoneWaitsInWidgetTests(
+          e.readAsStringSync(),
+        )) {
+          hits.add('$path:$line');
+        }
+      }
+      expect(
+        hits,
+        isEmpty,
+        reason:
+            'testWidgets 里等真异步用 pumpRealUntil / pumpRealUntilAsync（每轮 runAsync 让出 + '
+            'pump），或把整段放进 tester.runAsync(...)：\n${hits.join('\n')}',
+      );
+    },
+  );
+
+  test('判据自检：认得等待与紧随断言读的状态错位，不误伤同一状态、控件树与写明的屏障', () {
+    const String src = '''
+Future<void> waitUntil(bool Function() done) => untilReal(done, what: 'x');
+Future<void> settle(dynamic tester, bool Function() until) =>
+    pumpRealUntil(tester, until, what: 'x');
+Future<void> t(dynamic tester, dynamic service, dynamic loopback, dynamic job,
+    dynamic platform, dynamic hooks) async {
+  await untilReal(() => loopback.grabRecentCalls != 0, what: 'x'); // HIT
+  expect(service.entries, hasLength(1));
+  await waitUntil(() => loopback.grabRecentCalls != 0); // HIT
+  await Future<void>.delayed(const Duration(milliseconds: 5));
+  expect(service.entries.single.fallbackReason, 'x');
+  await settle(tester, () => hooks.inFlight == false); // HIT
+  await tester.pump();
+  final int n = 1;
+  expect(service.events, isEmpty);
+  await tester.runAsync(() async {
+    await untilReal(() => loopback.done, what: 'x'); // HIT
+  });
+  expect(service.entries, isEmpty);
+  await untilReal(() => job.isTerminal, what: 'x');
+  expect(job.status, 'cancelled');
+  await untilReal(() => platform.player != null, what: 'x');
+  final dynamic player = platform.player!;
+  expect(player.landed, isFalse);
+  bool done() => service.entries.isNotEmpty;
+  await waitUntil(done);
+  expect(service.entries.single, 'x');
+  await settle(tester, () => service.loaded);
+  expect(find.text('x'), findsOneWidget);
+  await settle(tester, () => find.text('x').evaluate().isNotEmpty);
+  expect(service.loaded, isTrue);
+  // 屏障：PUT 被 gate 卡住时待传槽位已登记。
+  await untilReal(() => loopback.grabRecentCalls != 0, what: 'x');
+  expect(service.entries, hasLength(1));
+  // 屏障：
+  await untilReal(() => loopback.grabRecentCalls != 0, what: 'x'); // HIT
+  expect(service.entries, hasLength(1));
+  await untilReal(() => loopback.grabRecentCalls != 0, what: 'x');
+  service.poke();
+  expect(service.entries, hasLength(1));
+  await untilListenable(service, () => service.ready, what: 'x');
+  expect(service.value, 1);
+}
+''';
+    final List<String> lines = src.split('\n');
+    expect(mismatchedWaitAssertions(src), <int>[
+      for (int i = 0; i < lines.length; i++)
+        if (lines[i].contains('// HIT')) i + 1,
+    ]);
+  });
+
+  test('test/ 下紧随等待的断言读的是等待判据读过的状态（否则写明屏障）', () {
+    final List<String> hits = <String>[];
+    for (final FileSystemEntity e in Directory(
+      'test',
+    ).listSync(recursive: true)) {
+      if (e is! File || !e.path.endsWith('.dart')) continue;
+      final String path = e.path.replaceAll(r'\', '/');
+      if (_waitContractTests.contains(path)) continue;
+      for (final int line in mismatchedWaitAssertions(e.readAsStringSync())) {
+        hits.add('$path:$line');
+      }
+    }
+    expect(
+      hits,
+      isEmpty,
+      reason:
+          '等到的条件就是随后断言依赖的终态：等的是中间状态 / 另一个对象，断言就读到没收尾的'
+          '状态（满载时红），等的是正确实现不会出现的状态就挂到超时。改成等断言读的那份状态；'
+          '等的确实是它「之前一定已发生」的标志时，在等待前写 `// 屏障：<理由>`：\n'
           '${hits.join('\n')}',
     );
   });

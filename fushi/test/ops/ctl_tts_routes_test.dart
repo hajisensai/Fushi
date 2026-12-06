@@ -784,6 +784,7 @@ void main() {
     expect(consent, isTrue);
     expect(result, containsPair('taskId', wire));
     expect(result, containsPair('status', 'running'));
+    // 屏障：标注进度在标注器那次调用返回后才记一页。
     await until(() => tasks.taskFor(bookKey)?.progressDone == 1);
     expect(annotator.calls, 1);
 
@@ -959,6 +960,7 @@ void main() {
         (await call('POST', '$item/render'))! as Map<String, Object?>;
     expect(queued['taskId'], wire);
     expect(queued['render'], containsPair('voice', 'v1'));
+    // 屏障：生成器已开跑这一份，同一卷再提交应回「已在排」。
     await until(() => renderRunner.runs == 1);
     final Map<String, Object?> again =
         (await call('POST', '$item/render'))! as Map<String, Object?>;
@@ -986,6 +988,7 @@ void main() {
     final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
       'tts.manga.render-cancel',
     );
+    // 屏障：op 的任务状态由队列里这份作业派生。
     await until(
       () => queue.latestFor(bookKey)!.status == TtsRenderJobStatus.cancelled,
     );
@@ -995,6 +998,7 @@ void main() {
     await expectLater(call('POST', '$item/render/cancel'), failure(404));
 
     expect((await undo()).status, OpUndoStatus.done);
+    // 屏障：撤销重新排上的作业已开跑（生成器第二次起跑），此刻不该是终态。
     await until(() => renderRunner.runs == 2);
     expect(queue.latestFor(bookKey)!.isTerminal, isFalse);
   });
@@ -1652,6 +1656,7 @@ void main() {
       params: <String, String>{'key': wire, 'name': '太郎'},
     );
     expect(r1, containsPair('taskId', wire));
+    // 屏障：生成器开跑时作业的逐句请求已经定了。
     await until(() => renderRunner.runs == 1);
     final TtsRenderJob job1 = queue.latestFor(bookKey)!;
     expect(job1.lineRequests.single.lineId, 'p0b0');

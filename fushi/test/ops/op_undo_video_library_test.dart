@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -43,7 +44,17 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
+  DownloadCenterHost createDownloadCenter() => _TestDownloadCenter(this);
+}
+
+class _TestDownloadCenter extends DownloadCenterHost {
+  _TestDownloadCenter(this._owner) : super(_owner);
+
+  final _TestAppModel _owner;
+
+  @override
+  VideoSubtitleBackfillService? get videoSubtitleBackfillService =>
+      _owner.backfill;
 
   @override
   String? seriesSubtitleLanguage(String seriesKey) => null;

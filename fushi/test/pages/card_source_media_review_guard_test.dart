@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, MethodInvocation, SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_guard.dart' as guard;
 
 String _body(String source, String name) {
@@ -133,10 +136,10 @@ void main() {
       // 媒体库在线条目（粘贴链接 / YouTube / 在线视频源剧集）同样直接在线回看：
       // 不再提示先下载，回看中也不进网页播放器（站点播放器会记观看记录）。
       final int streamBook = video.indexOf('if (isStreamVideoBook(row))');
-      // 网页站分流（原生页网页档 / 内置网页播放器页）收在 web_source.part.dart 的
-      // `_openWebSource`，主壳里只剩这一处调用。
+      // 网页站分流（原生页网页档）收在 web_source.part.dart 的网页档控制器
+      // `_WebVideoPlaybackController.open`，主壳里只剩这一处调用。
       final int webpagePlayer = video.indexOf(
-        'await _openWebSource(row);',
+        'await web.open(row);',
         streamBook,
       );
       expect(streamBook, greaterThan(0));
@@ -248,11 +251,8 @@ void main() {
     'manga review gates positions, chapter state and the reading ledger',
     () {
       // 回看判据只经宿主一处给出，两个对象在各自入口拦。
-      expect(
-        manga,
-        contains('bool get progressSuspended => _sourceReviewActive;'),
-      );
-      expect(manga, contains('suspended: () => _sourceReviewActive,'));
+      expect(manga, contains('bool get progressSuspended => _review.active;'));
+      expect(manga, contains('suspended: () => _review.active,'));
       for (final String signature in <String>[
         'Future<void> persist(int page, double fraction) async {',
         'Future<void> saveCurrentChapter() async {',
@@ -271,9 +271,30 @@ void main() {
           contains('$signature\n    if (_suspended()) return'),
         );
       }
-      expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
-      expect(manga, contains('chapter.key == widget.sourceReview!.chapterId'));
-      expect(manga, contains('_study.resetLedger();'));
+      // 换章归 MangaReaderNavigator（L4 第三轮 2/2）：回看态只在内存里换章，不写书架。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+        ).readAsStringSync(),
+        contains(
+          '_host.navHostSourceReviewActive\n'
+          '          ? entry.copyWith(currentChapterIndex: index)',
+        ),
+      );
+      // 卡片来源定位只在装载链里套用一次（MangaChapterLoader，第 5 批拆漫画页 State）。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+        ).readAsStringSync(),
+        contains('chapter.key == sourceReview!.chapterId'),
+      );
+      // 回看转正常阅读归 MangaSourceReviewController（第 6 批）：先清回看账本再起表。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+        ).readAsStringSync(),
+        contains('_study.resetLedger();'),
+      );
     },
   );
 
@@ -328,7 +349,7 @@ void main() {
           in <({String source, String method, String kind})>[
             (
               source: audio,
-              method: 'Future<void> _selectAudioTrack(',
+              method: 'Future<void> _persistAudioTrackChoice(',
               kind: 'audioTrack',
             ),
             (
@@ -341,34 +362,15 @@ void main() {
               method: 'Future<void> _setSecondaryDelayMs(',
               kind: 'secondaryDelay',
             ),
+            // 字幕选择的唯一写出口（H7 第二步：落点是后端给的 VideoSubtitleStore）。
             (
               source: video,
-              method: 'void _rememberRemoteSubtitleSource(',
+              method: 'Future<void> _savePrimarySubtitle(',
               kind: 'primarySubtitle',
             ),
             (
-              source: subtitle,
-              method: 'Future<bool> _selectSubtitleSource(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSubtitleOff(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<bool> _selectSecondarySubtitleSource(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSecondarySubtitleOff(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _clearRemoteSecondarySubtitle(',
+              source: video,
+              method: 'Future<void> _saveSecondarySubtitle(',
               kind: 'secondarySubtitle',
             ),
           ]) {
@@ -383,20 +385,57 @@ void main() {
           reason: site.method,
         );
       }
-      // 远端主字幕只经 _rememberRemoteSubtitleSource；直调 AppModel 的只剩清理。
+      // 各字幕例程只经上面两个出口写选择（_remember* 是它们的不等版）。
+      for (final (String method, String exit) in <(String, String)>[
+        ('Future<bool> _selectSubtitleSource(', '_savePrimarySubtitle('),
+        ('Future<void> _selectSubtitleOff(', '_savePrimarySubtitle('),
+        ('Future<bool> _applyRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        ('Future<void> _clearRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        (
+          'Future<bool> _selectSecondarySubtitleSource(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _selectSecondarySubtitleOff(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _clearRemoteSecondarySubtitle(',
+          '_rememberSecondarySubtitle(',
+        ),
+      ]) {
+        final int at = subtitle.indexOf(method);
+        expect(at, greaterThan(0), reason: method);
+        final String body = subtitle.substring(
+          at,
+          subtitle.indexOf('\n  }\n', at),
+        );
+        expect(body, contains(exit), reason: method);
+      }
+      // 绕过暂存出口直写存取策略的只剩清理（删档后清回无偏好，见下一条用例）。
+      // 按语法树数调用（注释里的同名文本不算）。
+      final DartSource reviewSources = DartSource.files(<String>[
+        'lib/src/pages/implementations/video_fushi_page.dart',
+        'lib/src/pages/implementations/video_fushi/audio_track.part.dart',
+        'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
+      ]);
       expect(
-        RegExp(
-          r'appModel\.prefsRepo\.setRemoteSubtitleSource\(',
-        ).allMatches(subtitle).length,
+        <MethodInvocation>[
+          for (final CompilationUnit unit in reviewSources.units)
+            for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+              if (const <String>{
+                    'savePrimary',
+                    'saveSecondary',
+                  }.contains(call.methodName.name) &&
+                  call.realTarget is SimpleIdentifier &&
+                  (call.realTarget! as SimpleIdentifier).name ==
+                      '_subtitleStore')
+                call,
+        ].length,
         1,
       );
-      expect(
-        RegExp(
-          r'\(\) async \{\n\s*final int nowMs = await _playbackSettings\.stamp\w+\(',
-        ).allMatches(all).length,
-        greaterThanOrEqualTo(3),
-        reason: 'remote secondary subtitle writes are deferred closures too',
-      );
+      expect(all, isNot(contains('setRemoteSubtitleSource(')));
+      expect(all, isNot(contains('stampSecondarySubtitle(')));
       expect(
         all,
         isNot(contains('unawaited(() async {\n      final int nowMs')),
@@ -424,10 +463,9 @@ void main() {
     expect(
       body,
       contains(
-        'unawaited(appModel.prefsRepo.setRemoteSubtitleSource(uid, ep, null));',
+        'await _subtitleStore.savePrimary(_progressKeyOf(session), null);',
       ),
     );
-    expect(body, contains('await widget.repo.saveSubtitleSelection('));
   });
 
   test('BUG-3490 library online items mint fingerprint-less links', () {

@@ -16,6 +16,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -51,17 +52,12 @@ class _RuntimeAppModel extends AppModel {
   Completer<void>? gate;
 
   @override
-  bool get supportsEmbeddedTorrent => true;
-
-  @override
-  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() =>
-      dllLoads ? _kEmbeddedCaps : null;
+  DownloadCenterHost createDownloadCenter() => _RuntimeDownloadCenter(this);
 
   /// 启动已成功落地（镜像真实实现的 `_embeddedTorrentMaintenanceSlot` 已登记的幂等短路）。
   bool _started = false;
 
-  @override
-  Future<void> startDownloadCenter() async {
+  Future<void> fakeStartDownloadCenter() async {
     // 与真实实现一样幂等：模块开关发出的那次启动可能在测试再调入口之前就已落地、
     // 在飞 future 已清空，此时再调必须是 no-op，否则计数取决于 microtask 次序。
     if (_started) return;
@@ -76,6 +72,24 @@ class _RuntimeAppModel extends AppModel {
     }
     _started = true;
   }
+}
+
+/// [_RuntimeAppModel] 的下载中心：本平台有内置引擎，DLL 能否加载与启动本身由模型上的
+/// 替身字段决定。
+class _RuntimeDownloadCenter extends DownloadCenterHost {
+  _RuntimeDownloadCenter(this._owner) : super(_owner);
+
+  final _RuntimeAppModel _owner;
+
+  @override
+  bool get supportsEmbeddedTorrent => true;
+
+  @override
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() =>
+      _owner.dllLoads ? _kEmbeddedCaps : null;
+
+  @override
+  Future<void> startDownloadCenter() => _owner.fakeStartDownloadCenter();
 }
 
 void main() {
@@ -108,14 +122,14 @@ void main() {
     test('下载服务没起（save roots 未设）时运行库仍判为可用', () {
       final _RuntimeAppModel appModel = _RuntimeAppModel();
 
-      expect(appModel.isEmbeddedTorrentHostPrepared, isFalse);
+      expect(appModel.downloadCenter.isEmbeddedTorrentHostPrepared, isFalse);
       expect(
-        appModel.isEmbeddedTorrentRuntimeAvailable,
+        appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable,
         isTrue,
         reason: '服务没起不等于缺运行库：DLL 能加载就该判可用',
       );
       expect(
-        appModel.isEmbeddedTorrentReady,
+        appModel.downloadCenter.isEmbeddedTorrentReady,
         isFalse,
         reason: '服务没备好路径时懒建入口交不出内置后端，不能判可接任务',
       );
@@ -124,8 +138,11 @@ void main() {
     test('DLL 加载不了时运行库判为不可用', () {
       final _RuntimeAppModel appModel = _RuntimeAppModel(dllLoads: false);
 
-      expect(appModel.isEmbeddedTorrentRuntimeAvailable, isFalse);
-      expect(appModel.isEmbeddedTorrentReady, isFalse);
+      expect(
+        appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable,
+        isFalse,
+      );
+      expect(appModel.downloadCenter.isEmbeddedTorrentReady, isFalse);
     });
   });
 
@@ -135,7 +152,7 @@ void main() {
       expect(appModel.moduleVisibility.isEnabled(ModuleId.browse), isFalse);
 
       await appModel.setModuleEnabled(ModuleId.browse, true);
-      await appModel.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.ensureDownloadCenterRunning();
 
       expect(
         appModel.serviceStarts,
@@ -148,7 +165,7 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
 
       await appModel.setModuleEnabled(ModuleId.browse, false);
-      await appModel.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.ensureDownloadCenterRunning();
 
       expect(appModel.serviceStarts, 0);
     });
@@ -158,8 +175,10 @@ void main() {
       final Completer<void> gate = Completer<void>();
       appModel.gate = gate;
 
-      final Future<void> first = appModel.ensureDownloadCenterRunning();
-      final Future<void> second = appModel.ensureDownloadCenterRunning();
+      final Future<void> first = appModel.downloadCenter
+          .ensureDownloadCenterRunning();
+      final Future<void> second = appModel.downloadCenter
+          .ensureDownloadCenterRunning();
       await appModel.setModuleEnabled(ModuleId.browse, true);
       gate.complete();
       await Future.wait(<Future<void>>[first, second]);
@@ -171,10 +190,10 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
       appModel.nextStartError = const FileSystemException('boom');
 
-      await appModel.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.ensureDownloadCenterRunning();
       expect(appModel.serviceStarts, 1);
 
-      await appModel.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.ensureDownloadCenterRunning();
       expect(
         appModel.serviceStarts,
         2,

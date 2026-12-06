@@ -174,7 +174,7 @@ void main() {
     test('全语料恰两处落定入账：正文的页（_refreshProgress）与歌词的句（_settleLyricsCue）', () {
       // 2026-11-10 歌词模式是独立模式（取代 10-04 的「覆盖层 + 正文在下面按页入账」）：
       // 歌词模式的单元是当前句，换句即 arrive；正文在歌词模式期间不采样
-      // （_refreshProgress 首条门挡 _lyricsMode），两处互斥、不会轮流 arrive。
+      // （_refreshProgress 首条门挡 _lyrics.mode），两处互斥、不会轮流 arrive。
       // 两处都经 arriveReadUnitThroughStartGate(ledger: _readLedger)（BUG-3100）。
       expect(
         'arriveReadUnitThroughStartGate('.allMatches(masked),
@@ -191,7 +191,7 @@ void main() {
       expect(
         containsCodeLine(
           methodBody(corpus, 'Future<void> _refreshProgress()'),
-          'if (_controller == null || _restoreInFlight || _lyricsMode) return;',
+          'if (_controller == null || _restoreInFlight || _lyrics.mode) return;',
         ),
         isTrue,
         reason: '歌词模式期间正文那页不采样，否则与当前句轮流 arrive、账本来回撤回',
@@ -393,7 +393,9 @@ void main() {
         methodBody(corpus, 'void _switchOnlineChapterCharCounts('),
         contains('_readLedger.reset();'),
       );
-      final int review = masked.indexOf('void _onSourceReviewChanged() {');
+      final int review = masked.indexOf(
+        'void _onSourceReviewChanged(bool ended) {',
+      );
       expect(review, isNonNegative);
       final String body = masked.substring(
         review,

@@ -914,14 +914,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
           },
         ),
     ];
-    return BlurayDiscMenuChrome(
-      visible: _discMenuChromeVisible,
-      transitionDuration: _videoControlsTransitionDuration,
-      slideEnabled: !_appleChrome,
-      hiddenOffset: Offset(0, -24 * _videoUiScale),
-      margin: EdgeInsets.zero,
-      onHoverChanged: _setDiscMenuChromeHovered,
-      onFocusChanged: _setDiscMenuChromeFocused,
+    return _chromeSkin.discMenuChrome(
+      this,
       child: ValueListenableBuilder<String?>(
         valueListenable: _titleNotifier,
         builder: (BuildContext _, String? title, __) => FushiFloatingTopBar(
@@ -944,6 +938,20 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       ),
     );
   }
+
+  /// 原盘菜单独立顶栏的外壳（[_VideoChromeSkin.discMenuChrome]）：[slide] = 随显隐
+  /// 弹簧滑入（M3E）；Apple 只淡入淡出。
+  Widget _discMenuChromeShell({required bool slide, required Widget child}) =>
+      BlurayDiscMenuChrome(
+        visible: _discMenuChromeVisible,
+        transitionDuration: _videoControlsTransitionDuration,
+        slideEnabled: slide,
+        hiddenOffset: Offset(0, -24 * _videoUiScale),
+        margin: EdgeInsets.zero,
+        onHoverChanged: _setDiscMenuChromeHovered,
+        onFocusChanged: _setDiscMenuChromeFocused,
+        child: child,
+      );
 
   /// 原盘提供的可选音轨（去掉 auto / no 占位）。
   List<AudioTrack> _discAudioTracks(VideoPlayerController controller) =>

@@ -1,12 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart'
-    show createInterconnectMangaOcrRunner, mangaAiOcrProviderReady;
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
-import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
+import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -20,9 +16,8 @@ import 'package:fushi/i18n/strings.g.dart';
 ///
 /// 全平台显示（P4）：模型下载/状态行移动端也需要（单框补扫用识别三件套）；
 /// 整卷 OCR 向导仍桌面/远程，外部 mokuro CLI 块在 section 正文内自行按桌面
-/// gating。模型管理子页复用 [MangaOcrSettingsSection]，
-/// 服务从 [mangaOcrServiceProvider] 取（本文件是 UI 侧少数几个直接经 provider
-/// 触达 `MangaOcrServiceImpl` 的接线点之一——见 provider 注释）。
+/// gating。模型管理子页复用 [MangaOcrSettingsSection]，偏好与服务的接线统一走
+/// [wiredMangaOcrSettingsSection]（服务从 `mangaOcrServiceProvider` 取）。
 SettingsSection buildMangaOcrSection() {
   return SettingsSection(
     id: 'manga.section.ocr',
@@ -50,33 +45,7 @@ SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
     title: 'OCR',
     icon: FushiIcons.ocr,
     sections: const <SettingsSection>[],
-    body: (SettingsContext c) => MangaOcrSettingsSection(
-      service: c.ref.watch(mangaOcrServiceProvider),
-      enginePreferenceGetter: () =>
-          c.appModel.prefsRepo.mangaOcrEnginePreference,
-      enginePreferenceSetter: c.appModel.prefsRepo.setMangaOcrEnginePreference,
-      parallelTasksGetter: () => c.appModel.prefsRepo.mangaOcrParallelTasks,
-      parallelTasksSetter: c.appModel.prefsRepo.setMangaOcrParallelTasks,
-      ignoreFuriganaGetter: () => c.appModel.prefsRepo.mangaOcrIgnoreFurigana,
-      ignoreFuriganaSetter: c.appModel.prefsRepo.setMangaOcrIgnoreFurigana,
-      localModelGetter: () => c.appModel.prefsRepo.mangaOcrLocalModel,
-      localModelSetter: c.appModel.prefsRepo.setMangaOcrLocalModel,
-      lensLanguageGetter: () => c.appModel.prefsRepo.mangaOcrLensLanguage,
-      lensLanguageSetter: c.appModel.prefsRepo.setMangaOcrLensLanguage,
-      pairedHostModelGetter: () => c.appModel.prefsRepo.mangaOcrPairedHostModel,
-      pairedHostModelSetter: c.appModel.prefsRepo.setMangaOcrPairedHostModel,
-      // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
-      aiModeGetter: isAiModuleEnabled(c.appModel.moduleVisibility)
-          ? () => c.appModel.prefsRepo.mangaOcrAiMode
-          : null,
-      aiModeSetter: c.appModel.prefsRepo.setMangaOcrAiMode,
-      aiProviderReady: () => mangaAiOcrProviderReady(c.appModel),
-      openAiSettings: pushAiSettingsPage,
-      remoteRunner: createInterconnectMangaOcrRunner(
-        c.appModel,
-        c.appModel.database,
-      ),
-    ),
+    body: (SettingsContext c) => wiredMangaOcrSettingsSection(c.ref),
   );
 }
 
@@ -123,8 +92,10 @@ SettingsSection buildMangaCatalogSection() {
         label: (double v) => t.stat_format_days(n: v.round()),
         value: (SettingsContext c) =>
             c.appModel.prefsRepo.mangaCoverCacheMaxAgeDays.toDouble(),
-        onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaCoverCacheMaxAgeDays(value.round()),
+        onChanged: (SettingsContext c, double value) => c
+            .appModel
+            .onlineSourcesHost
+            .setMangaCoverCacheMaxAgeDays(value.round()),
         defaultValue: kMangaCoverCacheDefaultMaxAgeDays.toDouble(),
       ),
     ],

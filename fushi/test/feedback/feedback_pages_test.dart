@@ -2311,6 +2311,8 @@ void main() {
         usedSlots: const <String>{'s0', 'log'},
       );
     });
+    // 屏障：新截图先落盘进待传槽位再上传（_addScreenshotsNow → _stash → 上传），PUT
+    // 被 gate 卡住时待传集合已经定了。
     await settleIo(
       tester,
       () => server.requests.any((http.Request r) => r.method == 'PUT'),
@@ -2332,9 +2334,10 @@ void main() {
     gate.complete();
     late FeedbackRetryResult r;
     await tester.runAsync(() async => r = await adding);
-    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
     expect(r.uploaded, 1);
     expect(r.remaining, 0);
+    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
+    expect(f.attachInFlight('oldoldold0'), isFalse);
     expect(f.pendingSlots('oldoldold0'), isEmpty);
     await tester.pump();
     expect(

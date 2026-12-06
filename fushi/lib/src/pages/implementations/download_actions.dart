@@ -56,7 +56,7 @@ enum GenericPushOutcome {
 /// 它当「未配置」再弹一次配置引导，字段原样、无错误提示，用户出不去。所以两处
 /// 必须是同一个函数，而不是各判各的。
 bool torrentBackendReady(AppModel appModel) =>
-    appModel.readyVideoDownloadBackend != null;
+    appModel.downloadCenter.readyVideoDownloadBackend != null;
 
 /// 首次下载弹「上传/做种」一次性提示（默认关上传、询问开启、可配限速/时长/
 /// 分享率）；确认后落偏好（即时应用到内置引擎）并置首用 flag。仅内置引擎相关。
@@ -68,7 +68,7 @@ Future<void> maybeShowTorrentUploadConsent(
     appModel.prefsRepo.qbConnectionConfig,
   );
   if (appModel.prefsRepo.torrentUploadIntroShown ||
-      !appModel.isEmbeddedTorrentReady ||
+      !appModel.downloadCenter.isEmbeddedTorrentReady ||
       config.backend == QbConnectionConfig.backendQbittorrent ||
       // 借互联设备的引擎：上传 / 做种由那台设备自己的设置管，本机这份不下发。
       config.backend == QbConnectionConfig.backendFushiHost) {
@@ -80,7 +80,7 @@ Future<void> maybeShowTorrentUploadConsent(
     builder: (BuildContext ctx) => TorrentUploadConsentDialog(
       initialConfig: config,
       onApply: (QbConnectionConfig next) async {
-        await appModel.setQbConnectionConfig(next);
+        await appModel.downloadCenter.setQbConnectionConfig(next);
         await appModel.prefsRepo.setTorrentUploadIntroShown();
       },
     ),
@@ -147,14 +147,14 @@ Future<GenericPushOutcome> pushGenericMagnet({
     return GenericPushOutcome.invalidMagnet;
   }
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
+      appModel.downloadCenter.videoDownloadPipelineService;
   if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
 
   await maybeShowTorrentUploadConsent(context, appModel);
 
   final String displayName = parseMagnetDisplayName(trimmed) ?? trimmed;
   try {
-    final VideoDownloadBackendTarget target = await appModel
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(
@@ -202,11 +202,11 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
         : GenericPushOutcome.notReady;
   }
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
+      appModel.downloadCenter.videoDownloadPipelineService;
   if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
   await maybeShowTorrentUploadConsent(context, appModel);
   try {
-    final VideoDownloadBackendTarget target = await appModel
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(
@@ -292,7 +292,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
   // 先给一次风险说明（勾过「不再提示」就跳过），取消 = 这次不下。
   if (item.kind == DiscoveryMediaKind.game &&
       isExternalDiscoverySource(
-        appModel.mediaDiscoveryService,
+        appModel.discoveryHost.mediaDiscoveryService,
         item.sourceId,
       )) {
     if (!await confirmDownloadNotice(
@@ -312,7 +312,9 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
       }
       bool resolving = true;
       try {
-        final MediaDiscoverySource? source = appModel.mediaDiscoveryService
+        final MediaDiscoverySource? source = appModel
+            .discoveryHost
+            .mediaDiscoveryService
             .sourceById(item.sourceId);
         if (source == null) {
           return DownloadStartResult.declined('发现源 ${item.sourceId} 已不可用');
@@ -385,9 +387,11 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
         ]);
       }
     case DiscoveryPayloadKind.httpFile:
-      final bool added = appModel.discoveryDownloadQueue.enqueue(
+      final bool added = appModel.discoveryHost.discoveryDownloadQueue.enqueue(
         item,
-        destinationDir: await appModel.discoveryDownloadDirFor(item.kind),
+        destinationDir: await appModel.discoveryHost.discoveryDownloadDirFor(
+          item.kind,
+        ),
       );
       return added
           ? DownloadStartResult.started(<DownloadStartNotice>[

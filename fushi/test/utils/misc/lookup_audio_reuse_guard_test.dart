@@ -12,7 +12,7 @@ String _read(String path) => File(path).readAsStringSync();
 
 void main() {
   group('③ remote lookup connections are reused', () {
-    final String src = _read('lib/src/models/app_model.dart');
+    final String src = _read('lib/src/sync/sync_host_assembly.dart');
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
 
     // 互联请求（远端查词 / 查音频 URL / 制卡转发 / 服务端词典目录）的 keep-alive
@@ -40,7 +40,9 @@ void main() {
       );
       expect(
         flat,
-        contains('_remoteAudioHttpClientSlot.obtain( _processLifetime,'),
+        contains(
+          '_remoteAudioHttpClientSlot.obtain( _context.processLifetime,',
+        ),
         reason: 'lazy-init exactly one client, owned by the process lifetime',
       );
     });

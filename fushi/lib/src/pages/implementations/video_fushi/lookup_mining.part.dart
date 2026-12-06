@@ -295,8 +295,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
     bool awaitLocalLanding = false,
   }) async {
     // 网页档：画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡
-    // （见 web_source.part.dart）。
-    if (_backend.rendersInWebPage) return _onWebMineEntry(fields);
+    // （[_WebVideoPlaybackController.mineEntry]）。
+    return _driver.mineEntry(fields, awaitLocalLanding: awaitLocalLanding);
+  }
+
+  /// 本机播放器制卡：从播放中的媒体裁音频 / 截画面。
+  Future<MinePopupResult> _mineFromPlayerMedia(
+    Map<String, String> fields, {
+    required bool awaitLocalLanding,
+  }) async {
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -397,7 +404,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Map<String, String> fields,
   ) async {
     // 网页档覆盖最新那张卡：没有可裁的媒体，只覆盖字段（mixin 路径）。
-    if (_backend.rendersInWebPage) return _updateFieldsOnly(noteId, fields);
+    return _driver.updateEntry(noteId, fields);
+  }
+
+  /// 本机播放器覆盖最新那张卡：重新裁媒体。
+  Future<MinePopupResult> _updateFromPlayerMedia(
+    int noteId,
+    Map<String, String> fields,
+  ) async {
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -719,10 +733,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 句子音频跟随播放音量（d7mXlstcv9，与歌曲 / 有声书卡同一开关同一套换算）：点击当下
     // 播放器的音量（静音按 0 算 → 不跟随，截一段无声的卡没有意义）；开关关 → null，
     // 原始电平、ffmpeg 参数与现状逐字节相同。
-    final double? audioGainDb = videoMiningClipGainDb(
+    final double? audioGainDb = _driver.miningClipGainDb(
       followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
       volume: controller.muted ? 0 : controller.requestedVolume,
-      webBackend: controller.isWebBackend,
     );
     final String episodeScope = _playingEpisodeScope;
     final SourceReviewSession? reviewSession = _sourceReviewSession;
@@ -985,16 +998,16 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 的残余缺口：移动端指纹缺失/URL 编码/网络脆弱仍 I/O error）。老 host 无 clipaudio 端点
     // → 404 → 裁切器返 null → 引擎回退现有 ffmpeg-over-URL 抽取。非 Fushi host（本地/
     // YouTube/直链）不注入。
-    final RemoteVideoInfo? remoteInfo = _backend.remote?.info;
+    final String? remoteItemId = _driver.sourceItemId;
     Future<String?> Function({
       required int startMs,
       required int endMs,
       required String outputPath,
     })?
     remoteAudioClipper;
-    if (remoteClient != null && remoteInfo != null) {
+    if (remoteClient != null && remoteItemId != null) {
       final InterconnectSyncBackend backend = remoteClient;
-      final String remoteId = remoteInfo.id;
+      final String remoteId = remoteItemId;
       final int ac = mediaCompression.audioChannels;
       final String bitrate = mediaCompression.audioBitrate;
       remoteAudioClipper =

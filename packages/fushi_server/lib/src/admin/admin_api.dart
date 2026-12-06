@@ -25,12 +25,11 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
     show subtitleLanguageNativeName;
 import 'package:fushi_engine/utils/net/app_http.dart'
     show createAppHttpIoClient;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadPipelineActionRequired;
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show SourceScrapeReport;
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
@@ -135,11 +134,10 @@ class AdminApi {
     String method,
     String path,
   ) {
-    if (error is FormatException) return _err(400, error.message);
-    if (error is ArgumentError) return _err(400, '${error.message}');
     if (error is UploadRejected) return _err(error.status, error.message);
-    if (error is VideoDownloadPipelineActionRequired) {
-      return _err(409, error.message);
+    // 参数错误（400）与下载域异常按 engine 的唯一一张映射表换码，与下载 / 订阅操作同一套。
+    if (downloadCtlFailure(error) case final CtlFailure failure) {
+      return _err(failure.status, failure.message ?? failure.code);
     }
     // 只有运行期失败（Exception）收成 500；编程错误（Error，含偏好未装载的
     // PrefsNotLoadedError）照常上抛，不伪装成一次失败的请求。

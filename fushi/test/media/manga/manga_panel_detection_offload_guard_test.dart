@@ -78,22 +78,39 @@ void main() {
     );
     expect('if(!_active)returnfalse;'.allMatches(nav).length, 1);
     expect(nav, contains('!_active)returnnull;'));
-    expect(page, contains('boolgetpanelHostIsWebtoon=>_mode.isWebtoon;'));
+    expect(page, contains('boolgetpanelHostIsWebtoon=>_nav.mode.isWebtoon;'));
+    // 制卡取分镜归查词制卡 controller（它不读阅读模式）。
+    final String mining = File(
+      'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
     expect(
-      page.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
+      mining.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
       isTrue,
       reason: '制卡取分镜（_miningPanels）按制卡页形状跳过条漫长条，不按阅读模式',
     );
     expect(
-      page.contains('if(_mode.isWebtoon)returnconst<Rect>[];'),
+      mining.contains('isWebtoon'),
       isFalse,
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );
+    // 状态 chip 归控制层（MangaReaderChromeLayer）：开关 + 分页语义。
+    final String chrome = File(
+      'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
     expect(
-      page.contains('appModel.prefsRepo.mangaPanelNavigation&&_mode.isPaged'),
+      chrome.contains(
+        'host.chromeHostPanelNavigationPref&&host.chromeHostMode.isPaged',
+      ),
       isTrue,
     );
-    for (final String flat in <String>[nav, page]) {
+    expect(
+      page,
+      contains(
+        'boolgetchromeHostPanelNavigationPref=>'
+        'appModel.prefsRepo.mangaPanelNavigation;',
+      ),
+    );
+    for (final String flat in <String>[nav, page, chrome]) {
       expect(
         flat.contains('mangaPanelNavigation||_mode==MangaReadingMode.webtoon'),
         isFalse,
@@ -151,17 +168,20 @@ void main() {
       contains('entriesForSpread(target.spread)'),
       reason: '预热走与按键同一条检测链，结果进同一份会话缓存',
     );
-    final String page = readerPage.readAsStringSync();
+    // 翻页 / 跳页 / 换模式 / 设置重应用都归 MangaReaderNavigator（L4 第三轮 2/2）。
+    final String readerNav = File(
+      'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+    ).readAsStringSync();
     for (final String caller in <String>[
-      'Future<void> _commitMangaSpread(int target) async {',
-      'Future<void> _jumpToPage(int oneBasedPage, {double fraction = 0}) async {',
+      'Future<void> commitSpread(int target) async {',
+      'Future<void> jumpToPage(int oneBasedPage, {double fraction = 0}) async {',
       // 换阅读模式 / 设置重应用（方向、跨页偏移、模式）时当场预热，不等下一次翻页
       // 再懒检测。
-      'Future<void> _toggleReadingMode() async {',
-      'Future<void> _reapplyReaderPreferences() async {',
+      'Future<void> toggleReadingMode() async {',
+      'Future<void> reloadAfterPreferences({required bool relayout}) async {',
     ]) {
       expect(
-        bodyOf(page, caller),
+        bodyOf(readerNav, caller),
         contains('_panels.prewarm()'),
         reason: caller,
       );

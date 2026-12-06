@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
@@ -81,10 +82,9 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  Future<void> deleteDictionary(Dictionary dictionary) async {
-    deleted.add(dictionary.name);
-    store.removeWhere((Dictionary d) => d.name == dictionary.name);
-  }
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance =
+      _FakeAppModelMaintenance(this);
 
   @override
   late final DictionaryRepository dictRepo = _FakeAppModelDict(this);
@@ -96,6 +96,19 @@ class _FakeAppModel extends AppModel {
             ? prefsRepo
             : _FakeAppModelPrefs(prefsRepo),
       );
+}
+
+/// 词典维护替身：删除落到 [_FakeAppModel.store]，并记进 [_FakeAppModel.deleted]。
+class _FakeAppModelMaintenance extends DictionaryMaintenanceService {
+  _FakeAppModelMaintenance(this._app) : super(_app, _app.dictionaryLookup);
+
+  final _FakeAppModel _app;
+
+  @override
+  Future<void> deleteDictionary(Dictionary dictionary) async {
+    _app.deleted.add(dictionary.name);
+    _app.store.removeWhere((Dictionary d) => d.name == dictionary.name);
+  }
 }
 
 /// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。

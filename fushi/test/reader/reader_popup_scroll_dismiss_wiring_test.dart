@@ -110,8 +110,29 @@ void main() {
       'void onDismissBarrierScrollDrag(int pointer, Offset delta)',
     );
     expect(drag, contains('clearDictionaryResult();'));
-    expect(drag, contains('pointerRouter.addRoute('));
+    expect(
+      drag,
+      contains('_selection.followScrollDismissPointer(pointer, delta);'),
+    );
+    // 跟随本身归 ReaderSelectionController：认领时挂 PointerRouter，抬起 / 取消 / 关页时摘。
+    final String controller = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
+    ).readAsStringSync();
+    final String follow = bodyOf(
+      controller,
+      'void followScrollDismissPointer(int pointer, Offset delta)',
+    );
+    expect(follow, contains('stopFollowingScrollDismissPointer();'));
+    expect(follow, contains('pointerRouter.addRoute('));
+    expect(
+      bodyOf(controller, 'void stopFollowingScrollDismissPointer()'),
+      contains('pointerRouter.removeRoute('),
+    );
+    expect(
+      bodyOf(controller, '  void dispose() {'),
+      contains('stopFollowingScrollDismissPointer();'),
+    );
     final String dispose = bodyOf(reader, '  void dispose() {');
-    expect(dispose, contains('_stopFollowingScrollDismissPointer();'));
+    expect(dispose, contains('_selection.dispose();'));
   });
 }

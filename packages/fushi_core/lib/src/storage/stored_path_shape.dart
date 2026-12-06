@@ -17,6 +17,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
+
 import 'stored_path.dart';
 
 /// 一个值里路径元素的位置（见库文档）。
@@ -53,26 +55,19 @@ final class RootDefinitionShape extends PathValueShape {
       inner.rewrite(value, map);
 }
 
-/// 字幕来源四态编码：`off:`、`embedded:<n>` 两个哨兵原样，其余是一条路径。
+/// 字幕来源编码（[SubtitleTrackRefCodec] 唯一解释）：只有 [SubtitleTrackFile] 那一态是路径，
+/// 关闭、内嵌轨、互联 host 外挂（`hostsidecar:<名>`，不是本机路径，BUG-5861）、历史畸形值
+/// 原样。
 final class SubtitleSourceShape extends PathValueShape {
   /// 唯一形态。
   const SubtitleSourceShape();
 
-  /// `off:` 哨兵（与 fushi_engine `SubtitleSource` 同值，冻结的持久化格式）。
-  static const String offSentinel = 'off:';
-
-  /// `embedded:<n>` 前缀（同上）。
-  static const String embeddedPrefix = 'embedded:';
-
   @override
-  String rewrite(String value, PathElementMapper map) {
-    if (value.isEmpty ||
-        value == offSentinel ||
-        value.startsWith(embeddedPrefix)) {
-      return value;
-    }
-    return map.path(value);
-  }
+  String rewrite(String value, PathElementMapper map) =>
+      switch (SubtitleTrackRef.parse(value)) {
+        SubtitleTrackFile(:final String path) => map.path(path),
+        _ => value,
+      };
 }
 
 /// 值是 JSON，路径元素的位置由 [node] 描述。
@@ -109,7 +104,7 @@ final class JsonPathString extends JsonPathNode {
       value is String && value.isNotEmpty ? map.path(value) : value;
 }
 
-/// 这个 JSON 值是一条字幕来源四态编码（见 [SubtitleSourceShape]）。
+/// 这个 JSON 值是一条字幕来源编码（见 [SubtitleSourceShape]）。
 final class JsonSubtitleSource extends JsonPathNode {
   /// 唯一形态。
   const JsonSubtitleSource();
@@ -220,7 +215,7 @@ const PathValueShape kPathListJsonShape = JsonPathShape(
   JsonListOf(JsonPathString()),
 );
 
-/// 字幕来源四态编码（`video_books.subtitle_source` 等）：只有「本地文件」那一态是路径。
+/// 字幕来源编码（`video_books.subtitle_source` 等）：只有「本地文件」那一态是路径。
 const PathValueShape kSubtitleSourceShape = SubtitleSourceShape();
 
 /// `video_books.playlist_json`：对象数组，每项的 `path` 是一条路径。

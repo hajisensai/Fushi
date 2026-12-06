@@ -62,8 +62,9 @@ Future<bool> _pumpUntil(
   return done();
 }
 
-TtsReadAlong? _readAlong(AppModel appModel) =>
-    TtsReadAlong.forController(appModel.audiobookSession.controller);
+TtsReadAlong? _readAlong(AppModel appModel) => TtsReadAlong.forController(
+  appModel.audiobookHost.audiobookSession.controller,
+);
 
 Future<String> _importBook(AppModel appModel, String fileName) async {
   final String key = await EpubImporter.import(
@@ -86,7 +87,7 @@ Future<void> _openBook(WidgetTester tester, String bookKey) async {
 }
 
 Future<void> _closeBook(WidgetTester tester, AppModel appModel) async {
-  await appModel.audiobookSession.stop();
+  await appModel.audiobookHost.audiobookSession.stop();
   await tester.pump(const Duration(milliseconds: 500));
   final Finder reader = find.byType(ReaderFushiPage);
   if (reader.evaluate().isNotEmpty) {
@@ -146,7 +147,7 @@ Future<void> _startReading(
     await captureFlutterFrame(tester, 'fail-start');
     _log(
       'start failed; dialog open=${readHere.evaluate().isNotEmpty} '
-      'controller=${appModel.audiobookSession.controller} texts='
+      'controller=${appModel.audiobookHost.audiobookSession.controller} texts='
       '${find.byType(Text).evaluate().map((Element e) => (e.widget as Text).data).whereType<String>().take(40).join(' | ')}',
     );
   }

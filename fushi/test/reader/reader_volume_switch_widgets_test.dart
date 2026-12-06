@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -74,6 +75,11 @@ void main() {
       ];
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => model),
+          ],
+
           child: withShortcutScope(
             MaterialApp(
               theme: ThemeData(useMaterial3: true),
@@ -87,7 +93,6 @@ void main() {
                         onJumpSection: (int index, String? _) async =>
                             jumpedSections.add(index),
                         onExitReader: () {},
-                        appModel: model,
                         ref: ref,
                         isFushiReader: true,
                         presentation:
@@ -266,6 +271,11 @@ void main() {
       addTearDown(() => ReaderFushiSource.readerSettings = previous);
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => model),
+          ],
+
           child: withShortcutScope(
             MaterialApp(
               theme: ThemeData(useMaterial3: true),
@@ -280,7 +290,6 @@ void main() {
                         readerProgress: const (0, 1),
                         onJumpSection: (int _, String? __) async {},
                         onExitReader: () {},
-                        appModel: model,
                         ref: ref,
                         isFushiReader: true,
                         presentation:
@@ -409,6 +418,11 @@ void main() {
       addTearDown(() => ReaderFushiSource.readerSettings = previous);
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => model),
+          ],
+
           child: withShortcutScope(
             MaterialApp(
               theme: ThemeData(useMaterial3: true),
@@ -423,7 +437,6 @@ void main() {
                         readerProgress: const (0, 1),
                         onJumpSection: (int _, String? __) async {},
                         onExitReader: () {},
-                        appModel: model,
                         ref: ref,
                         isFushiReader: true,
                         presentation:

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
@@ -24,6 +25,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -234,17 +236,18 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
     favorites: favorites,
   );
 
   @override
-  MusicSession get musicSession => _session;
-
-  @override
-  MusicPluginManager get musicPluginManager => manager;
+  MusicHost createMusicHost() => TestMusicHost(
+    this,
+    session: () => _session,
+    pluginManager: () => manager,
+  );
 }
 
 void main() {
@@ -414,10 +417,13 @@ void main() {
     await openTrackMenu(tester, '1');
     await tapMenuItem(tester, t.music_action_start_station);
     expect(app.manager.log, contains('radio:1'));
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     expect(engine.current?.title, 'Track r1');
     expect(engine.source?.id, 'radio:$_pluginId:1');
-    expect(app.musicSession.queueFeeds.activeSource, same(engine.source));
+    expect(
+      app.musicHost.musicSession.queueFeeds.activeSource,
+      same(engine.source),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -683,7 +689,7 @@ void main() {
     expect(menuAction('watchVideo'), findsNothing);
     await tester.tap(menuAction('play'));
     await tester.pumpAndSettle();
-    expect(app.musicSession.engine.current?.title, 'Local One');
+    expect(app.musicHost.musicSession.engine.current?.title, 'Local One');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -854,7 +860,7 @@ void main() {
     expect(find.text('Singer · $_pluginId'), findsOneWidget);
     await tester.tap(find.byKey(ValueKey<String>('music-track-$uid')));
     await tester.pumpAndSettle();
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     expect(engine.current?.title, 'Remote Nine');
     expect(engine.current?.trackUid, uid);
     expect(engine.current?.path, musicPluginTrackPath(_pluginId, '9'));

@@ -132,9 +132,12 @@ void main() {
       final String apply = slice(
         chrome,
         'void _applyLookupStateFromSelectionData(ReaderSelectionData data) {',
-        '_cachedSelectionRange =',
+        '_selection.adoptSelectionData(',
       );
-      expect(apply, contains('_lookupCue = _cueForSelectionData(data);'));
+      expect(
+        apply,
+        contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
+      );
       final String fill = slice(
         chrome,
         'Future<void> _fillLookupStateFromSelectionData(',
@@ -162,8 +165,8 @@ void main() {
         '\n  }\n',
       );
       final int payload = resolve.indexOf('cueForPointerPayload(');
-      final int offset = resolve.indexOf('_findCueForOffset(');
-      final int sentence = resolve.indexOf('_findCueForSentence(');
+      final int offset = resolve.indexOf('_audioCues.cueForOffset(');
+      final int sentence = resolve.indexOf('_audioCues.srtCueForSentence(');
       expect(payload, greaterThanOrEqualTo(0));
       expect(offset, greaterThan(payload), reason: 'cue 身份优先于坐标反查');
       expect(sentence, greaterThan(offset), reason: '文本匹配是最后一级回退');

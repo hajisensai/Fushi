@@ -169,9 +169,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(poppedResult, 'bookkey1');
       expect(importedPath, jsonPath);
       expect(importedExternal, isFalse);
-      expect(poppedResult, 'bookkey1');
     },
   );
 

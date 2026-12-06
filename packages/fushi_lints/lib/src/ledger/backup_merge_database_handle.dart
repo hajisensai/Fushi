@@ -67,9 +67,11 @@ abstract final class BackupMergeDatabaseHandle {
       'AdoptedProgressWrite',
       'FavoriteSentence',
       'ReaderCharAnchor',
+      'ReaderProgressGuard',
       'SourceNewer',
     },
     'package:fushi_core/fushi_core.dart': <String>{
+      'MangaChapterStateRow',
       'MediaCollectionRow',
       'MediaKind',
       'MediaLinkKind',

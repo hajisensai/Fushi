@@ -550,12 +550,14 @@ class _LibraryCtlHandlers {
     if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-      await _app.audiobookSession.stopIfPlayingAny(<String>[key.id]);
+      await _app.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        key.id,
+      ]);
     }
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: _db,
       bookKey: key.id,
-      appModel: _app,
+      thumbnailsDirectory: _app.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,
@@ -582,7 +584,7 @@ class _LibraryCtlHandlers {
       throw const CtlFailure.rejected('纯字幕书不支持连同统计一起删（会连坐同名书的统计）');
     }
     if (decision.deleteLocalFiles) {
-      await _app.audiobookSession.stopIfPlayingAny(<String>[
+      await _app.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
         book.uid,
         if (book.bookKey.isNotEmpty) book.bookKey,
       ]);
@@ -595,7 +597,7 @@ class _LibraryCtlHandlers {
         .deleteSrtShelfBook(
           db: _db,
           book: book,
-          appModel: _app,
+          thumbnailsDirectory: _app.thumbnailsDirectory,
           scope: decision.scope,
           deleteLocalFiles: decision.deleteLocalFiles,
           deleteStatistics: decision.deleteStatistics,
@@ -621,7 +623,7 @@ class _LibraryCtlHandlers {
       result = await deleteVideoBooksWithDecision(
         repo: repo,
         database: _db,
-        pipeline: _app.videoDownloadPipelineService,
+        pipeline: _app.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[key.id],
         decision: decision,
       );

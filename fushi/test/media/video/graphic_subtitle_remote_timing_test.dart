@@ -5,10 +5,10 @@ import 'dart:ui' show Rect, Size;
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
 import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
-import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
@@ -385,8 +385,8 @@ void main() {
         () => c.graphicSubtitleRegionTrack.value != null,
         what: 'c.graphicSubtitleRegionTrack.value != null',
       );
-      expect(downloads, 1);
       expect(c.graphicSubtitleRegionTrack.value?.regions, hasLength(1));
+      expect(downloads, 1);
       // 整轨 OCR 拿控制器手里同一个输入（页面 [_remoteGraphicTrackOcrInput]）。
       expect(
         c.graphicSubtitleTimingInputForTrack(
