@@ -99,7 +99,8 @@ final class RemoteDebugPeerFeed {
   String? _sourceEpoch;
   int _sourceSeq = 0;
 
-  final ListQueue<RemoteDebugLogRecord> _ring = ListQueue<RemoteDebugLogRecord>();
+  final ListQueue<RemoteDebugLogRecord> _ring =
+      ListQueue<RemoteDebugLogRecord>();
   int _latestSeq = 0;
 
   /// 推送方窗口的到期时刻（它自报的状态里取）。
@@ -190,11 +191,11 @@ final class RemoteDebugInbox {
   }
 
   /// 全部设备，最近推过的在前。
-  List<RemoteDebugPeerFeed> get peers =>
-      _byIdentity.values.toList()..sort(
-        (RemoteDebugPeerFeed a, RemoteDebugPeerFeed b) =>
-            b.lastPushAt.compareTo(a.lastPushAt),
-      );
+  List<RemoteDebugPeerFeed> get peers => _byIdentity.values.toList()
+    ..sort(
+      (RemoteDebugPeerFeed a, RemoteDebugPeerFeed b) =>
+          b.lastPushAt.compareTo(a.lastPushAt),
+    );
 
   RemoteDebugPeerFeed? byId(String id) {
     for (final RemoteDebugPeerFeed f in _byIdentity.values) {

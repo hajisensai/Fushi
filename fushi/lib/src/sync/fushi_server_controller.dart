@@ -909,7 +909,9 @@ class FushiSyncServerController extends ChangeNotifier {
       ),
       // 限时远程调试（拍板台 Q-VhIhw-1v）：窗口是进程级的（跨互联服务重启存活，用户开一次
       // 管到点），开没开由窗口自己判，端点表据此 404。
-      remoteDebug: HostProvided<RemoteDebugHost>(AppRemoteDebugService.instance),
+      remoteDebug: HostProvided<RemoteDebugHost>(
+        AppRemoteDebugService.instance,
+      ),
       // 已配对设备跟随本机账户自动登录（开关在实现里按请求实时读）。
       leaderboardLinkHost: services.leaderboardLinkHost.map(
         (InterconnectLeaderboardLinkHost Function() make) => make(),

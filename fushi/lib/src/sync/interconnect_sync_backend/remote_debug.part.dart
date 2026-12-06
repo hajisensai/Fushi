@@ -18,7 +18,10 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
     final _HostReply res = await _send(
       _request('GET', '$_apiBase${InterconnectRemoteDebugOps.status.pattern}'),
     );
-    _checkRemoteDebugReply(res, 'GET ${InterconnectRemoteDebugOps.status.pattern}');
+    _checkRemoteDebugReply(
+      res,
+      'GET ${InterconnectRemoteDebugOps.status.pattern}',
+    );
     return res.decodeObject(
       (Map<String, dynamic> json) => Map<String, Object?>.from(json),
     );
@@ -33,8 +36,10 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
   }) async {
     await _reloadSessionFrom(repo);
     await _ensureResolved();
-    final Uri uri = Uri.parse('$_apiBase${InterconnectRemoteDebugOps.logs.pattern}')
-        .replace(
+    final Uri uri =
+        Uri.parse(
+          '$_apiBase${InterconnectRemoteDebugOps.logs.pattern}',
+        ).replace(
           queryParameters: <String, String>{
             RemoteDebugOps.after.name: '$after',
             if (epoch != null) RemoteDebugOps.epoch.name: epoch,
@@ -42,7 +47,10 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
           },
         );
     final _HostReply res = await _send(_request('GET', uri.toString()));
-    _checkRemoteDebugReply(res, 'GET ${InterconnectRemoteDebugOps.logs.pattern}');
+    _checkRemoteDebugReply(
+      res,
+      'GET ${InterconnectRemoteDebugOps.logs.pattern}',
+    );
     return res.decode((Object? json) {
       final RemoteDebugLogPage? page = RemoteDebugLogPage.fromJson(json);
       if (page == null) throw const FormatException('bad remote debug page');

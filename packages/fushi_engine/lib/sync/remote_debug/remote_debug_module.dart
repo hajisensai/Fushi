@@ -79,15 +79,14 @@ List<FushiOp> buildRemoteDebugInterconnectOps(
   ),
   InterconnectRemoteDebugOps.inbox.bind(
     handler: (OpArgs args) async {
-      final RemoteDebugPushBatch? batch = RemoteDebugPushBatch.fromJson(
-        <String, Object?>{
-          'epoch': args.text(InterconnectRemoteDebugOps.pushEpoch),
-          'device': args.text(InterconnectRemoteDebugOps.pushDevice),
-          'status': args.object(InterconnectRemoteDebugOps.pushStatus),
-          'records': args.objects(InterconnectRemoteDebugOps.pushRecords),
-          'dropped': args.integer(InterconnectRemoteDebugOps.pushDropped),
-        },
-      );
+      final RemoteDebugPushBatch? batch =
+          RemoteDebugPushBatch.fromJson(<String, Object?>{
+            'epoch': args.text(InterconnectRemoteDebugOps.pushEpoch),
+            'device': args.text(InterconnectRemoteDebugOps.pushDevice),
+            'status': args.object(InterconnectRemoteDebugOps.pushStatus),
+            'records': args.objects(InterconnectRemoteDebugOps.pushRecords),
+            'dropped': args.integer(InterconnectRemoteDebugOps.pushDropped),
+          });
       if (batch == null) {
         throw const CtlFailure.badRequest('invalid remote debug batch');
       }

@@ -221,11 +221,10 @@ RemoteDebugLogPage pageRemoteDebugLog(
   final int from = clientEpoch == epoch ? max(0, after) : 0;
   final int cap = clampRemoteDebugLimit(limit);
   final List<RemoteDebugLogRecord> candidates =
-      retained.where((RemoteDebugLogRecord r) => r.seq > from).toList()
-        ..sort(
-          (RemoteDebugLogRecord a, RemoteDebugLogRecord b) =>
-              a.seq.compareTo(b.seq),
-        );
+      retained.where((RemoteDebugLogRecord r) => r.seq > from).toList()..sort(
+        (RemoteDebugLogRecord a, RemoteDebugLogRecord b) =>
+            a.seq.compareTo(b.seq),
+      );
   final List<RemoteDebugLogRecord> taken = candidates.length > cap
       ? candidates.sublist(0, cap)
       : candidates;

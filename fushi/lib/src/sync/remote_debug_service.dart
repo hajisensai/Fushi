@@ -88,7 +88,8 @@ class AppRemoteDebugService extends ChangeNotifier
     this.heartbeatInterval = const Duration(seconds: 30),
   }) : window = window ?? RemoteDebugWindow(now: now),
        inbox = inbox ?? RemoteDebugInbox(now: now),
-       _readLocalLog = readLocalLog ?? ErrorLogService.instance.readRemoteDebugLog,
+       _readLocalLog =
+           readLocalLog ?? ErrorLogService.instance.readRemoteDebugLog,
        _deviceMeta = deviceMeta ?? collectFeedbackMeta,
        _now = now ?? DateTime.now,
        _startedAt = (now ?? DateTime.now)() {
@@ -131,8 +132,7 @@ class AppRemoteDebugService extends ChangeNotifier
     SyncRepository? repo,
     RemoteDebugPushChannel? channel,
   }) {
-    _channel =
-        channel ?? (repo == null ? null : _BackendPushChannel(repo));
+    _channel = channel ?? (repo == null ? null : _BackendPushChannel(repo));
     window.open(duration);
   }
 

@@ -49,6 +49,7 @@ import 'package:fushi/src/sync/desktop_oauth_wait_dialog.dart';
 import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
+import 'package:fushi/src/sync/remote_debug_settings.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectRoute, probeInterconnectRouteCredential;
 import 'package:fushi/src/updates/host_self_update_service.dart'
@@ -1194,6 +1195,40 @@ SettingsDestination buildInterconnectDestination() {
             builder: (SettingsContext ctx) => InterconnectHostUpdateTile(
               remote: InterconnectHostUpdateRemote(
                 SyncRepository(ctx.appModel.database),
+              ),
+            ),
+          ),
+        ],
+      ),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：本机的调试窗口（用户手动开、到点强制关，开着时
+      // 已配对设备可只读看本机日志；本机当 client 时自动推给所连 host），与看别的设备日志的
+      // 入口。host / client 两种角色都讲得通，只跟互联总开关走。
+      SettingsSection(
+        id: 'interconnect.remote_debug.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.interconnect_remote_debug_title,
+        visible: interconnectActive,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug',
+            searchTitle: t.interconnect_remote_debug_title,
+            icon: FushiIcons.timer,
+            builder: (SettingsContext ctx) => RemoteDebugWindowTile(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
+          ),
+          SettingsActionItem(
+            id: 'interconnect.remote_debug_viewer',
+            title: t.interconnect_remote_debug_viewer,
+            subtitle: t.interconnect_remote_debug_viewer_hint,
+            icon: FushiIcons.code,
+            cli: const SettingsCliAction.unsupported(
+              '看日志用 fushi_cli debug host-logs / peers / peer-logs（-f 跟随）',
+            ),
+            onTap: (SettingsContext ctx) => pushSettingsPage(
+              ctx,
+              (BuildContext context) => RemoteDebugViewerPage(
+                repository: SyncRepository(ctx.appModel.database),
               ),
             ),
           ),
