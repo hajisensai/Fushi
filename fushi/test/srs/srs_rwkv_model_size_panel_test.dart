@@ -102,11 +102,15 @@ void main() {
 
     // 分段条的段标签不一定是可点的独立 Text（自适应分段组件自己画），直接走行的回调：测的是选了之后的接线。
     row(tester).onChanged(SrsRwkvModelSize.small);
-    // 写设置文件是真 IO：假时钟里 pump 推进 Dart 侧，runAsync 让出真实事件循环给文件写入，交替直到写完。
+    // 写设置文件是真 IO：假时钟里 pump 推进 Dart 侧，runAsync 让出真实事件循环给文件写入，交替直到
+    // 档位 provider 重读出新档。等的是 provider 而不是文件内容：文件内容先可见、写入的 Future
+    // 后完成（Linux 上常见），srsSetRwkvModelSize 在写入完成后才 invalidate，只等文件会早退。
     await pumpRealUntil(
       tester,
-      () => readSrsRwkvModelSize(support) == SrsRwkvModelSize.small,
-      what: 'readSrsRwkvModelSize(support) == SrsRwkvModelSize.small',
+      () =>
+          container.read(srsRwkvModelSizeProvider).valueOrNull ==
+          SrsRwkvModelSize.small,
+      what: 'srsRwkvModelSizeProvider == SrsRwkvModelSize.small',
       realStep: const Duration(milliseconds: 10),
     );
     await tester.pumpAndSettle();

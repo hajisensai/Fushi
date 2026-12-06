@@ -78,10 +78,7 @@ void main() {
     expect(src, contains('t.update_cached_up_to_date('));
     // 无缓存才退回原「正在检查…」。
     expect(src, contains('t.update_checking_now'));
-    expect(
-      src,
-      contains('cacheWriter: appModel.prefsRepo.setUpdateCheckCache,'),
-    );
+    expect(src, contains('cacheWriter: host.prefsRepo.setUpdateCheckCache,'));
   });
 
   test('cache lives in the preferences table (no schema bump)', () {

@@ -56,8 +56,7 @@ List<SettingsItem> customThemesFlowOps() => <SettingsItem>[
     searchTitle: t.reader_theme,
     cliList: SettingsCliList(
       list: (SettingsContext c) async => <Map<String, Object?>>[
-        for (final CustomThemeEntry e
-            in c.appModel.themeNotifier.customThemes)
+        for (final CustomThemeEntry e in c.appModel.themeNotifier.customThemes)
           ctlCustomThemeRecord(c.appModel, e),
       ],
       add: _addTheme,

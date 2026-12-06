@@ -876,7 +876,6 @@ test/utils/misc/update_install_evidence_test.dart	1
 test/utils/misc/update_stack_single_source_guard_test.dart	1
 test/utils/popup_display_prefs_theme_vars_test.dart	1
 test/video/macos_video_trafficlight_hide_guard_test.dart	1
-test/widgets/adaptive_nav_reverse_search_leading_test.dart	1
 test/widgets/dcomp_compositor_shutdown_guard_test.dart	3
 test/widgets/fushi_file_picker_row_tap_test.dart	1
 test/widgets/fushi_floating_toolbar_test.dart	1

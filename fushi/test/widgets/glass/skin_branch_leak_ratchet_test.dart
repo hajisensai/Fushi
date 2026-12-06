@@ -414,8 +414,14 @@ bool isSkinFlagName(String name) {
   return words.isNotEmpty && words.every(_skinFlagWords.contains);
 }
 
-/// 遮蔽后代码里的 `bool 名字` / `bool get 名字`（[skinFlagDeclarations] 的快路径）。
-final RegExp _boolName = RegExp(r'\bbool\??\s+(?:get\s+)?(\w+)');
+/// [skinFlagDeclarations] 的快路径：遮蔽后代码里有没有名字含皮肤词的 `bool 名字` /
+/// `bool get 名字`。皮肤旗名的每个词都是皮肤词（[isSkinFlagName]），所以这是它的超集；
+/// 只判有无、不取名字（名字一律从语法树取）。
+final RegExp _boolWithSkinWord = RegExp(
+  r'\bbool\??\s+(?:get\s+)?\w*(?:'
+  '${_skinFlagWords.join('|')})',
+  caseSensitive: false,
+);
 
 bool _isBool(TypeAnnotation? type) =>
     type is NamedType && type.name.lexeme == 'bool';
@@ -426,12 +432,8 @@ List<SkinRead> skinFlagDeclarations(MaskedSources sources) {
   final List<SkinRead> reads = <SkinRead>[];
   for (final String path in sources.raw.keys) {
     if (_componentLayers.any(path.startsWith)) continue;
-    // 快路径：没有一个 `bool 名字` 是皮肤旗名的文件免掉解析。
-    if (!_boolName
-        .allMatches(sources.code(path))
-        .any((Match m) => isSkinFlagName(m.group(1)!))) {
-      continue;
-    }
+    // 快路径：没有一个 `bool 名字` 含皮肤词的文件免掉解析。
+    if (!_boolWithSkinWord.hasMatch(sources.code(path))) continue;
     final CompilationUnit unit = _unitOf(sources, path);
     void add(Token name) {
       if (!isSkinFlagName(name.lexeme)) return;
@@ -505,16 +507,24 @@ final RegExp _appleComponentType = RegExp(r'^(?:Fushi)?Apple[A-Z]');
 /// 枚举（可空）的静态 `maybe…` 成员名。从源码声明求出（不是手写名单）；返回别的
 /// 类型的是带数据的通道，不在其中。
 Map<String, Set<String>> appleMarkerProbes(MaskedSources sources) {
-  final Set<String> enums = <String>{
-    for (final String source in sources.raw.values)
-      for (final Match m in _enumDeclaration.allMatches(source)) m.group(1)!,
-  };
+  // 「是不是枚举」按语法树判（注释 / 字符串里的 `enum X` 不是声明）；原文 contains
+  // 只当省掉解析的预筛。
+  final Map<String, bool> enumByName = <String, bool>{};
+  bool isEnum(String name) => enumByName.putIfAbsent(
+    name,
+    () => sources.raw.keys.any(
+      (String path) =>
+          sources.raw[path]!.contains('enum $name') &&
+          _unitOf(sources, path).declarations.any(
+            (CompilationUnitMember d) =>
+                d is EnumDeclaration && d.namePart.typeName.lexeme == name,
+          ),
+    ),
+  );
   final Map<String, Set<String>> probes = <String, Set<String>>{};
   for (final String path in sources.raw.keys) {
     final String raw = sources.raw[path]!;
-    if (!raw.contains('maybe') || !_appleClassDeclaration.hasMatch(raw)) {
-      continue;
-    }
+    if (!raw.contains('maybe') || !raw.contains('Apple')) continue;
     for (final CompilationUnitMember d in _unitOf(sources, path).declarations) {
       final String? type = _typeNameOf(d);
       if (type == null || !_appleComponentType.hasMatch(type)) continue;
@@ -524,16 +534,13 @@ Map<String, Set<String>> appleMarkerProbes(MaskedSources sources) {
         final TypeAnnotation? returned = m.returnType;
         if (returned is! NamedType) continue;
         final String name = returned.name.lexeme;
-        if (name != 'bool' && !enums.contains(name)) continue;
+        if (name != 'bool' && !isEnum(name)) continue;
         (probes[type] ??= <String>{}).add(m.name.lexeme);
       }
     }
   }
   return probes;
 }
-
-final RegExp _enumDeclaration = RegExp(r'\benum\s+(\w+)');
-final RegExp _appleClassDeclaration = RegExp(r'\bclass\s+(?:Fushi)?Apple[A-Z]');
 
 /// 组件层之外探测 Apple 专用标记 scope（[appleMarkerProbes]）的每一处：调用或拆下来
 /// 当函数用。这类 scope 只在 Apple 外壳里挂、只带标记值，判 null / 比值就是判皮肤
@@ -550,7 +557,7 @@ List<SkinRead> appleScopeProbeReads(MaskedSources sources) {
     if (!sources.code(path).contains('.maybe')) continue;
     final CompilationUnit unit = _unitOf(sources, path);
     for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
-      final Expression? target = m.target;
+      final Expression? target = receiverOf(m);
       if (target is! SimpleIdentifier) continue;
       if (!probe(target.name, m.methodName.name)) continue;
       reads.add((

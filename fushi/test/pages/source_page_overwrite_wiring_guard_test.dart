@@ -9,35 +9,42 @@
 // 覆写真的落到 `updateMinedNote`——新加的宿主漏接时这里先红。
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
 
 /// 宿主主文件 + 它 `part` 进来的文件 + 它从自己目录树里 import 的文件（页面持有的
-/// controller），掩掉注释后折叠空白。
+/// controller），掩掉注释后折叠空白。part / import 指令按语法树取（注释掉的指令不算）。
 String _hostCorpus(File host) {
   final String source = host.readAsStringSync();
   final StringBuffer corpus = StringBuffer(compactCode(source));
-  final RegExp partRe = RegExp(
-    r'''^part\s+['"]([^'"]+)['"]\s*;''',
-    multiLine: true,
-  );
-  for (final RegExpMatch m in partRe.allMatches(source)) {
-    final File part = File(p.join(host.parent.path, m.group(1)!));
-    corpus.write(compactCode(part.readAsStringSync()));
-  }
+  final CompilationUnit unit = parseString(
+    content: source.replaceAll('\r\n', '\n'),
+    throwIfDiagnostics: false,
+  ).unit;
   final String hostDir = p.posix.normalize(
     p.relative(host.parent.path, from: 'lib').replaceAll(r'\', '/'),
   );
-  final RegExp importRe = RegExp(
-    r"^import\s+'package:fushi/([^']+)'",
-    multiLine: true,
-  );
-  for (final RegExpMatch m in importRe.allMatches(source)) {
-    final String rel = m.group(1)!;
-    if (!p.posix.isWithin(hostDir, rel)) continue;
-    corpus.write(compactCode(File('lib/$rel').readAsStringSync()));
+  const String fushiPackage = 'package:fushi/';
+  for (final Directive d in unit.directives) {
+    final String? uri = switch (d) {
+      PartDirective(:final StringLiteral uri) => uri.stringValue,
+      ImportDirective(:final StringLiteral uri) => uri.stringValue,
+      _ => null,
+    };
+    if (uri == null) continue;
+    if (d is PartDirective) {
+      corpus.write(
+        compactCode(File(p.join(host.parent.path, uri)).readAsStringSync()),
+      );
+    } else if (uri.startsWith(fushiPackage)) {
+      final String rel = uri.substring(fushiPackage.length);
+      if (!p.posix.isWithin(hostDir, rel)) continue;
+      corpus.write(compactCode(File('lib/$rel').readAsStringSync()));
+    }
   }
   return corpus.toString();
 }
