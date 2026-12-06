@@ -40,6 +40,7 @@ import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart'
     show ReaderCustomFontCss, isValidFontData;
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart'
     show
@@ -1426,10 +1427,6 @@ String srsCardStyleHash(String css) {
   return hash;
 }
 
-final RegExp _cardScriptBlock = RegExp(
-  r'<script\b[\s\S]*?</script\s*>',
-  caseSensitive: false,
-);
 final RegExp _cardStyleBlock = RegExp(
   r'<style(\s[^>]*)?>([\s\S]*?)</style\s*>',
   caseSensitive: false,
@@ -1496,17 +1493,8 @@ final Map<String, ({String body, List<String> styles})> _preparedBodyMemo =
         if (css.trim().isNotEmpty && !styles.contains(css)) styles.add(css);
         return '';
       });
-  final StringBuffer body = StringBuffer();
-  int last = 0;
-  for (final Match m in _cardScriptBlock.allMatches(html)) {
-    body
-      ..write(strip(html.substring(last, m.start)))
-      ..write(m.group(0));
-    last = m.end;
-  }
-  body.write(strip(html.substring(last)));
   final ({String body, List<String> styles}) out = (
-    body: body.toString(),
+    body: srsMapOutsideScripts(html, strip),
     styles: List<String>.unmodifiable(styles),
   );
   _extractMemo[html] = out;
@@ -1934,6 +1922,35 @@ Future<WebResourceResponse?> srsCardFontResponse(
   );
 }
 
+/// 笔顺数据请求的响应：[library] 里有这个字就回 KanjiVG 原文，否则 404（模板脚本据此
+/// 不画这一格；数据没下好时由原生侧 / 设置页起下载，WebView 这里不触发下载）。
+@visibleForTesting
+Future<WebResourceResponse> srsKanjiVgResponse(
+  String kanji,
+  KanjiStrokeLibrary library,
+) async {
+  final Uint8List? bytes = await library.svgBytes(kanji);
+  if (bytes == null) {
+    return WebResourceResponse(
+      contentType: 'text/plain',
+      statusCode: 404,
+      reasonPhrase: 'Not Found',
+      headers: const <String, String>{'Access-Control-Allow-Origin': '*'},
+      data: Uint8List(0),
+    );
+  }
+  return WebResourceResponse(
+    contentType: 'image/svg+xml',
+    statusCode: 200,
+    reasonPhrase: 'OK',
+    headers: const <String, String>{
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'private, max-age=86400',
+    },
+    data: bytes,
+  );
+}
+
 /// 本平台卡面媒体的 URL 前缀（自定义 scheme 平台与拦截 https 的平台不同）。
 final String srsCardMediaUrlPrefix = srsMediaUrlPrefix(
   customScheme: webViewUsesCustomSchemeTransport,
@@ -2037,6 +2054,7 @@ SrsCardFaceDocument srsCardFaceDocumentFor(
   required String Function(String path) fontUrl,
   Iterable<Map<String, dynamic>> fonts = const <Map<String, dynamic>>[],
   String? fontRoot,
+  String? kanjiVgBase,
 }) {
   final bool dark = theme.brightness == Brightness.dark;
   final bool fushi = face.fushiCard;
@@ -2069,6 +2087,7 @@ SrsCardFaceDocument srsCardFaceDocumentFor(
             fontUrl: fontUrl,
             fonts: fonts,
             fontRoot: fontRoot,
+            kanjiVgBase: kanjiVgBase,
           )
         : skin
         ? srsCardDesignSkinCss(
@@ -2263,6 +2282,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           srsCardFontUrl(path, customScheme: webViewUsesCustomSchemeTransport),
       fonts: inputs.fonts,
       fontRoot: inputs.fontRoot,
+      kanjiVgBase: srsKanjiVgUrlBase(
+        customScheme: webViewUsesCustomSchemeTransport,
+      ),
     );
     _docCache = SrsCardFaceDocumentCache(inputs, document);
     return document;
@@ -2299,6 +2321,10 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
               )
             : const <String>{},
       );
+    }
+    final String? kanji = srsKanjiVgCharFromUrl(url);
+    if (kanji != null) {
+      return srsKanjiVgResponse(kanji, ref.read(kanjiStrokeLibraryProvider));
     }
     if (srsMediaNameFromUrl(url) == null) return null;
     return srsCardMediaResponse(url, await _mediaStore());

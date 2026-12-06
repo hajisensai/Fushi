@@ -317,6 +317,18 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 汉字笔顺数据 `<support>/kanji_strokes/<KanjiVG 版本>/kanji/*.svg`（复习卡笔顺格，
+  /// 能重新下载；下载进行中归下载器，区域级不放开删除，删除走外观页「笔顺数据」行，
+  /// 删完笔顺库立刻回到未就绪）。
+  kanjiStrokes(
+    id: 'kanji_strokes',
+    root: StorageRootId.support,
+    relativePath: 'kanji_strokes',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 音乐分析模型 `<support>/music_analysis_models/<版本>`（分析进行中被占着，不放开删除）。
   musicAnalysisModels(
     id: 'music_analysis_models',

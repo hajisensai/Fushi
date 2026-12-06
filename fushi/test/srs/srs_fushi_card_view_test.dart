@@ -17,6 +17,8 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_video_clip.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_defs_scroll_window.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
+import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
@@ -32,6 +34,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -84,6 +87,24 @@ Map<String, String> _fields([Map<String, String> extra = const {}]) =>
       ...extra,
     };
 
+/// 内存笔顺库：示例词条「通う」的「通」用测试夹具里的「日」字笔画代替（只验出格）。
+class _KanjiLibrary extends KanjiStrokeLibrary {
+  _KanjiLibrary()
+    : super(rootResolver: () async => '', assets: ModelAssetManager());
+
+  @override
+  Future<bool> isReady() async => true;
+
+  @override
+  bool? get readyHint => true;
+
+  @override
+  Future<KanjiStrokes?> strokesFor(String char) async => parseKanjiVgSvg(
+    char,
+    File('test/srs/fixtures/kanjivg_065e5.svg').readAsStringSync(),
+  );
+}
+
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -103,6 +124,7 @@ void main() {
     bool thenFront = false,
     void Function(String src)? onImageTap,
     void Function(double deltaY)? onZoomWheel,
+    KanjiStrokeLibrary? kanji,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -114,6 +136,7 @@ void main() {
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),
         srsMediaStoreProvider.overrideWith((Ref ref) async => store),
+        if (kanji != null) kanjiStrokeLibraryProvider.overrideWithValue(kanji),
         srsCardFaceBuilderProvider.overrideWithValue((
           BuildContext context,
           SrsCardFace face,
@@ -750,6 +773,63 @@ void main() {
       findsOne,
       reason: '内嵌 <audio> 的单词音频照样有播放按钮',
     );
+  });
+
+  final Finder kanjiTiles = find.byKey(
+    const ValueKey<String>('srs-kanji-strokes'),
+  );
+
+  testWidgets('汉字笔顺：默认关，背面不画笔顺格', (WidgetTester tester) async {
+    await pump(tester, answer: true, kanji: _KanjiLibrary());
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
+  });
+
+  testWidgets('汉字笔顺：外观开关开着，背面词条旁出笔顺格', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: true,
+      kanji: _KanjiLibrary(),
+      appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('srs-kanji-stroke-tile-0')),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：词条区块 strokes 选项开着（导出到 Anki 也生效的那一个）也出笔顺格', (
+    WidgetTester tester,
+  ) async {
+    await pump(
+      tester,
+      answer: true,
+      kanji: _KanjiLibrary(),
+      back: <FushiCardItem>[
+        FushiCardBlockItem(
+          FushiCardBlock.term,
+        ).withOption(kFushiOptStrokes, '1'),
+        for (final FushiCardBlock b in FushiCardBlock.values)
+          if (b != FushiCardBlock.term) FushiCardBlockItem(b),
+      ],
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：正面不画', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: false,
+      kanji: _KanjiLibrary(),
+      appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
   });
 
   testWidgets('外观开关原生生效：隐藏图片 / 词频 / 来源 / 翻译', (WidgetTester tester) async {

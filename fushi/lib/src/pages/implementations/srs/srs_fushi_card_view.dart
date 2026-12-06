@@ -36,6 +36,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardItem,
         kFushiOptAudio,
         kFushiOptFreq,
+        kFushiOptStrokes,
         kFushiOptLabel,
         kFushiOptPitch,
         kFushiOptTranslation;
@@ -49,6 +50,7 @@ import 'package:fushi/src/anki/card_source_router.dart'
 import 'package:fushi/src/models/app_model.dart' show appProvider;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/font_face_weight.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_source_jump.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_video_clip.dart';
@@ -883,16 +885,51 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
         (c.maxWidth * 0.10).clamp(min, s.sizeOf(s.tokens.termMax)) /
         min *
         s.appearance.termScale;
-    return SrsRubyText(
+    final TextStyle termStyle = s.term(s.tokens.termMin, scale: scale);
+    final Widget term = SrsRubyText(
       key: const ValueKey<String>('srs-fushi-term'),
       segments: segs,
-      style: s.term(s.tokens.termMin, scale: scale),
+      style: termStyle,
       rubyStyle: s.text(
         s.tokens.termMin,
         scale: scale * _kSrsRubyRatio,
         color: s.muted,
       ),
       lookup: true,
+    );
+    // 汉字笔顺（拍板台 MrB2IVwbj_）：外观开关或词条区块的 strokes 选项（导出到 Anki 也生效的
+    // 那一个）任一开着就在词条旁画；放不下时折到下一行。
+    final bool strokes =
+        s.appearance.kanjiStrokeOrder ||
+        (_plan.itemOf(FushiCardBlock.term)?.flag(kFushiOptStrokes) ?? false);
+    if (!strokes) return term;
+    final double size = (termStyle.fontSize ?? 32) * 1.25;
+    return Wrap(
+      spacing: s.gap,
+      runSpacing: s.gap / 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        term,
+        SrsKanjiStrokeTiles(
+          text: segs.map((SrsInline x) => x.text).join(),
+          style: SrsKanjiStrokeStyle(
+            size: size,
+            ink: s.scheme.onSurface,
+            activeInk: s.scheme.primary,
+            number: s.scheme.primary,
+            guide: s.scheme.outlineVariant.withValues(alpha: 0.6),
+            tile: s.tokens.surface1(s.scheme),
+            radius: s.tokens.radiusSmall,
+            credit: s.text(
+              s.tokens.termMin,
+              scale: 0.34,
+              height: 1.2,
+              color: s.muted,
+              ui: true,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
