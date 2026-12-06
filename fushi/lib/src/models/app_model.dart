@@ -188,6 +188,7 @@ import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_settings_drift_store.dart';
@@ -2747,6 +2748,25 @@ class AppModel
     database,
     platformServices.createAnkiRepository(),
     isDictionaryInstalled: isDictionaryInstalledOnDisk,
+    srsUserData: comboSrsUserData,
+    comboMigrationBackupDirectory: comboMigrationBackupDirectory,
+  );
+
+  /// 组合迁移定复习库归属（拍板台 design-srs-shared-library §4.2）：本机复习数据里 [uids] 中哪些有用户数据；
+  /// null = 此刻判断不了（库打不开、主库里还有没搬过的旧复习表……），归属留到下次再定。判据见
+  /// [SrsStorageHost.profileUidsWithUserData]。
+  Future<Set<String>?> comboSrsUserData(List<String> uids) async {
+    final SrsStorageHost? host = _srsStorageHost;
+    if (host == null) return null;
+    return host.profileUidsWithUserData(uids);
+  }
+
+  /// 组合迁移前的原快照备份目录（`<support>/combo_migration_backups/`）。
+  static Future<Directory> comboMigrationBackupDirectory() async => Directory(
+    path.join(
+      (await AppPaths.supportRootDirectory()).path,
+      'combo_migration_backups',
+    ),
   );
 
   @override
@@ -4076,6 +4096,9 @@ class AppModel
       // BUG-1994：切 profile 时「这本词典装没装」只认磁盘目录。闭包是惰性的，
       // 只在 applyProfile（用户操作）里调，那时 late 的资源目录早已就位。
       isDictionaryInstalled: isDictionaryInstalledOnDisk,
+      // 组合迁移（ensureDefaultProfile 里归一）：复习库归属判据与原快照备份。
+      srsUserData: comboSrsUserData,
+      comboMigrationBackupDirectory: comboMigrationBackupDirectory,
     );
     // 系统语音兜底（「朗读声音」里的系统语音预设拿不到 AppModel）按已装词典
     // 的词头语言定语言：现读，词典增删即时生效（BUG-3669）。
@@ -6386,7 +6409,8 @@ class AppModel
   Future<void> _setStatDayResetHourByUser(int value) async {
     await prefsRepo.setStatDayResetHour(value);
     final int hour = prefsRepo.statDayResetHour;
-    final String uid = await database.resolveActiveProfileUid();
+    // 日界写进激活配置解析出的那份复习库（组合阶段 4：默认共享库）。
+    final String uid = await resolveSrsLibraryUid(database);
     if (uid.isEmpty) return;
     final SrsProfileStores Function()? reader = srsProfileStoresReader;
     SrsDbStore? store;
@@ -6440,7 +6464,7 @@ class AppModel
     String profileUid,
     Future<SrsDayRollover?> Function() readSynced,
   ) async {
-    if (profileUid != await database.resolveActiveProfileUid()) return;
+    if (profileUid != await resolveSrsLibraryUid(database)) return;
     final Object? pending = prefsRepo.getPref(
       _srsDayRolloverPendingKey(profileUid),
     );
@@ -6873,7 +6897,7 @@ class AppModel
     );
   }
 
-  /// 读 `srsProfileStoresProvider` 的委托（各配置的复习副本登记处）。AppModel 不在 Riverpod
+  /// 抓图取词的引擎解析：与漫画在线直读同一口径（引擎偏好 / 本机模型），但用户此刻
   /// 图里，由 main.dart 在根容器建好后注入；未注入（测试 / 弹窗进程）时按「复习不可用」处理。
   @override
   SrsProfileStores Function()? srsProfileStoresReader;

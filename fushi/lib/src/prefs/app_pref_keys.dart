@@ -28,6 +28,8 @@ import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
 import 'package:fushi/src/models/preference_keys.dart'
     show
+        kComboMigrationNoticePendingPrefKey,
+        kComboMigrationReportPrefKey,
         kLibraryManualOrderPrefKeyPrefix,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
@@ -237,6 +239,20 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // 绑定临时切换前用户自己选的配置 id：与 active_profile_id 同族。
   PrefKey.untyped(
     'profile_fallback_id',
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
+  // 组合迁移报告与「还没提示」标记（拍板台 design-combo-node-split 阶段 3）：
+  // 描述本库那一次迁移，与 active_profile_id / profile_fallback_id 同族，不随 Profile 切换。
+  PrefKey<String>(
+    kComboMigrationReportPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
+  PrefKey<bool>(
+    kComboMigrationNoticePendingPrefKey,
+    defaultValue: false,
     policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
