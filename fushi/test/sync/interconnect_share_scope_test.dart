@@ -162,8 +162,9 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async =>
-            encodeAggregateWireJson(_peerSnapshot().toJson()),
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(_peerSnapshot().toJson()),
+        ),
         pushMerged: (Uint8List body) async =>
             pushedJson = decodeAggregateWireJson(body),
         shareStats: true,
@@ -202,8 +203,9 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async =>
-            encodeAggregateWireJson(_peerSnapshot().toJson()),
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(_peerSnapshot().toJson()),
+        ),
         pushMerged: (Uint8List body) async =>
             pushedJson = decodeAggregateWireJson(body),
         shareStats: false,
@@ -233,7 +235,9 @@ void main() {
       await AggregateSyncService(db).syncOverClient(
         fetchRemote: () async {
           fetched = true;
-          return encodeAggregateWireJson(_peerSnapshot().toJson());
+          return AggregateRemoteSnapshot(
+            encodeAggregateWireJson(_peerSnapshot().toJson()),
+          );
         },
         pushMerged: (Uint8List body) async => pushed = true,
         shareStats: false,
@@ -258,14 +262,16 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => null,
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(const AggregateSnapshot().toJson()),
+        ),
         pushMerged: (Uint8List body) async =>
             pushedJson = decodeAggregateWireJson(body),
         shareStats: true,
         shareFavorites: false,
       );
 
-      // 收藏关掉后本机没有任何可共享内容 → 退化路径也不该推空快照。
+      // 收藏关掉后本机没有任何可共享内容 → 不推空快照。
       expect(pushedJson, isNull);
     });
   });

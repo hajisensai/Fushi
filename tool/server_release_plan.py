@@ -12,7 +12,10 @@ app repo instead and follows its three channels:
   with the same tag yet;
 * debug:  `develop` moved past the commit the server's rolling `debug-rolling`
   release was built from (recorded as `source-sha: <sha>` in its body), and the
-  change is not docs-only.
+  change is not docs-only. Skipped while the debug channel is paused
+  (`FUSHI_PAUSE_DEBUG_RELEASE` = 'true', the switch release.yml /
+  release-desktop.yml use for the app's push-triggered debug builds); formal and
+  beta keep flowing.
 
 An app release whose commit does not contain SERVER_BUILD_FLOOR is never a
 candidate: its source predates what this workflow builds (no server bundle
@@ -51,12 +54,18 @@ IRRELEVANT_PATH = re.compile(
 )
 # GitHub's compare API lists at most 300 files; a full list means "maybe more".
 COMPARE_FILE_CAP = 300
-# Oldest develop commit release-server.yml can build: #3400 (Flutter 3.50.0 pin),
-# which already contains #3468 (packages/fushi_server/tool/build_linux_bundle.sh).
-# App v3.3.0 (a2638e03) predates both and fails on either platform (fushi-server
-# run 45491284403). Bump this in the same commit as any change that stops the
-# workflow from building older sources.
-SERVER_BUILD_FLOOR = "283a92028615e3ddf92cd510d316234ae2ecbf35"
+# Oldest develop commit release-server.yml can build: the commit that added the
+# `verify` subcommand of packages/fushi_server/tool/build_windows_bundle.ps1 (#4722).
+# The windows job checks the bundle against the source tree's required-file list
+# (like the linux job's build_linux_bundle.sh verify); older sources have no such
+# subcommand. Previous floor: #4696 (1c843530d0, build_windows_bundle.ps1 prepare:
+# the patched packages became path overrides on links that must exist before pub
+# get). Before that: #3400 (283a920286, Flutter 3.50.0 pin + build_linux_bundle.sh);
+# app v3.3.0 (a2638e03) predates even that (fushi-server run 45491284403). Bump
+# this with any change that stops the workflow from building older sources (the
+# floor must be a commit that has the new contract; it cannot name itself, so it is
+# set in the commit right after, merged together).
+SERVER_BUILD_FLOOR = "b3381069b81c77c5c25cc12ae762a4379e7f477e"
 
 # endpoint -> parsed JSON, or None when the API answers 404.
 Fetch = Callable[[str], Optional[object]]
@@ -124,6 +133,7 @@ def plan_auto(
     source_repo: str,
     caller_repo: str,
     warn: Callable[[str], None],
+    pause_debug: bool = False,
 ) -> Plan:
     def has_server_release(tag: str) -> bool:
         return fetch(f"repos/{caller_repo}/releases/tags/{tag}") is not None
@@ -166,6 +176,9 @@ def plan_auto(
         plan = candidate("beta", beta)
         if plan is not None:
             return plan
+
+    if pause_debug:
+        return Plan("", reason="debug channel paused (FUSHI_PAUSE_DEBUG_RELEASE=true)")
 
     head_commit = fetch(f"repos/{source_repo}/commits/develop")
     head = head_commit.get("sha") if isinstance(head_commit, dict) else None
@@ -224,6 +237,14 @@ def gh_fetch(endpoint: str) -> Optional[object]:
     raise RuntimeError(f"gh api {endpoint}: {proc.stderr.strip()}")
 
 
+def debug_paused(value: str) -> bool:
+    """Same rule as the app workflows' job-level `vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true'`.
+
+    GitHub expression `==` compares strings case-insensitively and does not trim.
+    """
+    return value.lower() == "true"
+
+
 def write_outputs(plan: Plan) -> None:
     lines: List[str] = [
         f"channel={plan.channel}",
@@ -254,6 +275,7 @@ def main() -> int:
     plan = plan_auto(
         gh_fetch, failures, source_repo, caller_repo,
         lambda msg: print(f"::warning title=Server auto release::{msg}"),
+        pause_debug=debug_paused(os.environ.get("PAUSE_DEBUG_RELEASE", "")),
     )
     write_outputs(plan)
     if plan.channel:

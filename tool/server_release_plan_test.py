@@ -7,6 +7,7 @@ Run:  python3 tool/server_release_plan_test.py   (no network, no framework)
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import unittest
 from typing import Dict, List, Optional
@@ -19,6 +20,7 @@ from server_release_plan import (  # noqa: E402
     Plan,
     count_failures,
     debug_change_is_relevant,
+    debug_paused,
     plan_auto,
     target_key,
     workflow_file_of,
@@ -72,9 +74,14 @@ def _routes(**overrides: object) -> Dict[str, object]:
     return routes
 
 
-def _plan(routes: Dict[str, object], failures: Optional[Dict[str, int]] = None) -> Plan:
+def _plan(
+    routes: Dict[str, object],
+    failures: Optional[Dict[str, int]] = None,
+    pause_debug: bool = False,
+) -> Plan:
     warnings: List[str] = []
-    return plan_auto(FakeApi(routes), failures or {}, SRC, SRV, warnings.append)
+    return plan_auto(FakeApi(routes), failures or {}, SRC, SRV, warnings.append,
+                     pause_debug=pause_debug)
 
 
 class PlanAutoTest(unittest.TestCase):
@@ -102,6 +109,21 @@ class PlanAutoTest(unittest.TestCase):
     def test_debug_when_develop_moved(self) -> None:
         p = _plan(_routes())
         self.assertEqual((p.channel, p.source_ref, p.tag_name), ("debug", HEAD, ""))
+
+    def test_paused_debug_is_not_planned(self) -> None:
+        api = FakeApi(_routes())
+        p = plan_auto(api, {}, SRC, SRV, [].append, pause_debug=True)
+        self.assertEqual(p.channel, "")
+        self.assertIn("paused", p.reason)
+        self.assertNotIn(f"repos/{SRC}/commits/develop", api.calls)
+
+    def test_pause_does_not_hold_back_formal_or_beta(self) -> None:
+        routes = _routes()
+        del routes[f"repos/{SRV}/releases/tags/v3.3.0"]
+        self.assertEqual(_plan(routes, pause_debug=True).channel, "formal")
+        routes = _routes()
+        del routes[f"repos/{SRV}/releases/tags/v2.7.0-beta.14929"]
+        self.assertEqual(_plan(routes, pause_debug=True).channel, "beta")
 
     def test_debug_first_build_without_rolling_release(self) -> None:
         routes = _routes()
@@ -175,6 +197,12 @@ class HelpersTest(unittest.TestCase):
         self.assertFalse(debug_change_is_relevant(
             {"status": "ahead", "files": [{"filename": "fushi/lib/x.dart"}]}))
 
+    def test_debug_paused_only_on_exact_true(self) -> None:
+        self.assertTrue(debug_paused("true"))
+        self.assertTrue(debug_paused("TRUE"))  # expression == ignores case
+        for value in ("", "false", " true", "1", "yes"):
+            self.assertFalse(debug_paused(value), value)
+
     def test_workflow_file_of(self) -> None:
         self.assertEqual(workflow_file_of(
             "hajisensai/fushi-server/.github/workflows/release.yml@refs/heads/main"),
@@ -194,6 +222,43 @@ class HelpersTest(unittest.TestCase):
             ]},
         })
         self.assertEqual(count_failures(api, SRV, "release.yml"), {"v3.3.0": 2})
+
+
+class FloorIsInHistoryTest(unittest.TestCase):
+    """SERVER_BUILD_FLOOR must be a commit of this branch's history.
+
+    plan_auto asks GitHub's compare API whether a candidate contains the floor.
+    A floor commit that a squash / rebase merge rewrote never reaches develop:
+    compare then answers 404 / "diverged" for every candidate and automatic
+    server releases stop without any error here. ci-config-gate checks out the
+    full history (fetch-depth: 0) for this.
+    """
+
+    def test_floor_is_an_ancestor_of_head(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-C", root, *args], capture_output=True, text=True
+            )
+
+        shallow = git("rev-parse", "--is-shallow-repository").stdout.strip()
+        self.assertNotEqual(
+            shallow, "true",
+            "shallow clone: SERVER_BUILD_FLOOR cannot be checked "
+            "(check out with fetch-depth: 0)")
+        exists = git("cat-file", "-e", SERVER_BUILD_FLOOR + "^{commit}")
+        self.assertEqual(
+            exists.returncode, 0,
+            f"SERVER_BUILD_FLOOR {SERVER_BUILD_FLOOR} is not a commit of this "
+            "repository (squashed / rebased away?): point it at the commit on "
+            "develop that carries the new build contract")
+        ancestor = git("merge-base", "--is-ancestor", SERVER_BUILD_FLOOR, "HEAD")
+        self.assertEqual(
+            ancestor.returncode, 0,
+            f"SERVER_BUILD_FLOOR {SERVER_BUILD_FLOOR} is not an ancestor of "
+            "HEAD (a squash / rebase merge rewrote it?): the release planner "
+            "would treat every source as older than the floor")
 
 
 if __name__ == "__main__":

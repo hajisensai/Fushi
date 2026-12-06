@@ -262,127 +262,12 @@ Map<String, String> srsMiningFieldMappingsFor({
       : srsEffectiveFieldMappings(type, stored);
 }
 
-/// 字段名归一：小写、去掉空白与常见分隔符（`Expression Audio` = `expression_audio`）。
-String _normalizeFieldName(String name) =>
-    name.toLowerCase().replaceAll(RegExp(r'[\s_\-\.:/·・（）()\[\]【】「」]'), '');
-
-/// Lapis 字段按归一名索引；Fushi 卡片改名后的字段（`Term` / `Media` / `Source` …，
-/// [FushiCardFields]）一并收进来，导入的 Fushi 导出包（非内置）也能按名字认出。
-final Map<String, String> _lapisByNormalizedName = <String, String>{
-  for (final MapEntry<String, String> e
-      in FushiCardNoteType.defaultFieldMappings.entries)
-    _normalizeFieldName(e.key): e.value,
-  for (final MapEntry<String, String> e
-      in LapisNoteType.defaultFieldMappings.entries)
-    _normalizeFieldName(e.key): e.value,
-};
-
-/// 常见字段名（英 / 中 / 日，已归一）→ 制卡内容槽。只收语义明确的名字；拿不准的
-/// （如裸 `notes` / `extra`）不猜，宁可留「未映射」让用户自己选。
-const Map<String, String> _fieldNameSynonyms = <String, String>{
-  // 词形
-  'front': '{expression}',
-  'word': '{expression}',
-  'term': '{expression}',
-  'vocab': '{expression}',
-  'vocabulary': '{expression}',
-  'targetword': '{expression}',
-  'kanji': '{expression}',
-  '单词': '{expression}',
-  '生词': '{expression}',
-  '词语': '{expression}',
-  '词汇': '{expression}',
-  '正面': '{expression}',
-  '単語': '{expression}',
-  '語彙': '{expression}',
-  '表面': '{expression}',
-  '見出し語': '{expression}',
-  // 读音
-  'reading': '{reading}',
-  'kana': '{reading}',
-  'hiragana': '{reading}',
-  'wordreading': '{reading}',
-  '读音': '{reading}',
-  '读法': '{reading}',
-  '假名': '{reading}',
-  '読み': '{reading}',
-  '読み方': '{reading}',
-  'よみ': '{reading}',
-  // 注音
-  'furigana': '{furigana-plain}',
-  'wordfurigana': '{furigana-plain}',
-  '注音': '{furigana-plain}',
-  '振假名': '{furigana-plain}',
-  'ふりがな': '{furigana-plain}',
-  // 释义
-  'back': '{glossary-first}',
-  'meaning': '{glossary-first}',
-  'definition': '{glossary-first}',
-  'translation': '{glossary-first}',
-  'english': '{glossary-first}',
-  '释义': '{glossary-first}',
-  '意思': '{glossary-first}',
-  '词义': '{glossary-first}',
-  '翻译': '{glossary-first}',
-  '中文': '{glossary-first}',
-  '背面': '{glossary-first}',
-  '意味': '{glossary-first}',
-  '定義': '{glossary-first}',
-  '訳': '{glossary-first}',
-  '裏面': '{glossary-first}',
-  'definitions': '{glossary}',
-  'dictionary': '{glossary}',
-  '词典': '{glossary}',
-  '辞書': '{glossary}',
-  // 例句
-  'sentence': '{sentence}',
-  'example': '{sentence}',
-  'examplesentence': '{sentence}',
-  'context': '{sentence}',
-  '例句': '{sentence}',
-  '句子': '{sentence}',
-  '例文': '{sentence}',
-  '文': '{sentence}',
-  // 音频
-  'audio': '{audio}',
-  'sound': '{audio}',
-  'wordaudio': '{audio}',
-  'pronunciation': '{audio}',
-  '发音': '{audio}',
-  '音频': '{audio}',
-  '音声': '{audio}',
-  '発音': '{audio}',
-  'sentenceaudio': '{sentence-audio}',
-  'sentencesound': '{sentence-audio}',
-  '例句音频': '{sentence-audio}',
-  '例句发音': '{sentence-audio}',
-  '例文音声': '{sentence-audio}',
-  // 图片
-  'picture': '{card-image}',
-  'image': '{card-image}',
-  'screenshot': '{card-image}',
-  '图片': '{card-image}',
-  '截图': '{card-image}',
-  '图像': '{card-image}',
-  '画像': '{card-image}',
-  // 来源（MiscInfo 等价字段）：与 Anki 侧预设 / 通用默认映射共用同一个值——作品标题
-  // 回跳链接 + 片段时间窗（反馈 GNiu1BuCKw：视频卡要带文件名和时间点）。`source` /
-  // `miscinfo` 已经由上面的 Fushi 卡片 / Lapis 默认表命中，这里只补非英文写法。
-  '来源': FushiCardFields.sourceDefaultMapping,
-  '來源': FushiCardFields.sourceDefaultMapping,
-  '出典': FushiCardFields.sourceDefaultMapping,
-  '出处': FushiCardFields.sourceDefaultMapping,
-  '出處': FushiCardFields.sourceDefaultMapping,
-  '출처': FushiCardFields.sourceDefaultMapping,
-};
-
-/// 按字段名猜一个制卡内容槽：Lapis 同名字段（大小写 / 分隔符不敏感）→ Lapis 默认；
-/// 再查常见同义名表。猜不到返回 null。
-String? srsGuessFieldMapping(String fieldName) {
-  final String key = _normalizeFieldName(fieldName);
-  if (key.isEmpty) return null;
-  return _lapisByNormalizedName[key] ?? _fieldNameSynonyms[key];
-}
+/// 按字段名猜一个制卡内容槽：经唯一的字段角色启发表（[fieldRoleFor]，只认 [FieldRoleConsumer.reviewMiningGuess] 的范围：Lapis / Fushi 卡片同名
+/// 字段与常见同义名，大小写 / 分隔符不敏感）认出角色，取它的默认占位符。猜不到返回 null。
+String? srsGuessFieldMapping(String fieldName) => fieldRoleFor(
+  fieldName,
+  FieldRoleConsumer.reviewMiningGuess,
+)?.defaultMapping;
 
 /// 必须映射的字段：第一个字段（为空时制卡被拒，与 Anki 同规则）+ 任一卡片模板
 /// **正面**直接引用的字段（`{{字段}}` / `{{kanji:字段}}`；只出现在 `{{#字段}}`
@@ -468,6 +353,26 @@ class SrsMiner with AnkiNoteComposer {
   }
 
   /// 一条现存笔记及其笔记类型（不存在 / 已删为 null）。
+  /// 覆写成功提示里的牌组名：笔记的首选牌组（[SrsNoteView.deckId]）；首选牌组为空或已删（卡片早挪到别的牌组）时
+  /// 取它的卡片实际所在的牌组（按 cloze 序号、卡片 ID 取第一张能认出牌组的卡）。都认不出给 null，提示走不带牌组名的
+  /// 文案（反馈 OGj5irRpo7：以前认不出首选牌组就显示「卡片已覆盖到『』」）。
+  Future<String?> _landedDeckName(String noteId, String? preferred) async {
+    final SrsDeckTree tree = await store.deckTree();
+    if (preferred != null && tree[preferred] != null) {
+      return tree.fullName(preferred);
+    }
+    final List<SrsCardCacheRow> cards =
+        <SrsCardCacheRow>[...await store.cardsOfNote(noteId)]
+          ..sort((SrsCardCacheRow a, SrsCardCacheRow b) {
+            final int byOrd = a.clozeOrd.compareTo(b.clozeOrd);
+            return byOrd != 0 ? byOrd : a.id.compareTo(b.id);
+          });
+    for (final SrsCardCacheRow c in cards) {
+      if (tree[c.deckId] != null) return tree.fullName(c.deckId);
+    }
+    return null;
+  }
+
   Future<(SrsNoteView, SrsNoteTypeView)?> _live(String noteId) async {
     final SrsNoteView? note = await store.note(noteId);
     if (note == null || note.deletedAt != null) return null;
@@ -659,7 +564,7 @@ class SrsMiner with AnkiNoteComposer {
   }) async {
     try {
       return await _mine(settings, rawPayloadJson, context);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',
         error: e,
@@ -806,15 +711,15 @@ class SrsMiner with AnkiNoteComposer {
           ).toJson(),
         });
       }
-      final SrsDeckTree tree = await store.deckTree();
-      final String? deckId = note.deckId;
       return MineOutcome.success(
         noteId: SrsIds.ankiNumericId(noteId),
-        deckName: deckId == null || tree[deckId] == null
-            ? null
-            : tree.fullName(deckId),
+        deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );
+    } on NativeLibraryUnavailableError {
+      // fushi_fsrs / fushi_compute（笔记的数字 id 走 SrsIds.ankiNumericId）都是硬依赖：加载不了是
+      // 部署缺陷，不换成「这张没制成」。
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',

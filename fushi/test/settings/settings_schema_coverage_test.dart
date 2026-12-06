@@ -26,7 +26,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show fushiM3eMenuAnimationStyle;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
@@ -42,6 +41,7 @@ import '../../integration_test/helpers/effect_probes.dart';
 import '../../integration_test/helpers/focus_driver.dart';
 import '../../integration_test/helpers/schema_settings_verifier.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 这些设置在 widget/unit 覆盖 harness 里观测不到「真生效」（消费点在真实
 /// WebView popup.js / 原生通知 / Android-only 更新路径 / 音量键回调 / 单例
@@ -215,9 +215,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // music_lyrics_service_plugins_test 咬住，开关写入来源列表偏好由 music_lyrics_providers_test 咬住。
   'music/LRCLIB':
       'test/media/music/lyrics/music_lyrics_service_plugins_test.dart + test/pages/music/music_lyrics_providers_test.dart',
-  // 查词时暂停：生效点在歌词页查词回调（musicLyricsShouldPauseForLookup）与桌面歌词
-  // 点词（MusicLookupPause，music_lookup_pause_test，BUG-4198），harness 设置页两者
-  // 都没有；判据由 music_lyrics_page_logic_test 咬住。
+  // 查词时暂停：生效点在歌词页查词回调与桌面歌词点词（BUG-4198），都经
+  // PlaybackHoldSet.acquire(pause: 设置值)，harness 设置页两者都没有；判据由
+  // playback_hold_set_test 咬住。
   // 开关值经 MusicScrapeService 的 vgmdbEnabled 读取器交给 VgmdbProvider（关 = 不发请求）。
   'music/VGMdb lookup':
       'test/media/music/metadata/music_scrape_service_test.dart',
@@ -303,6 +303,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 设置页 harness 里没有展开的悬浮球。行为由 floating_ball_labels_test 咬住。
   'floatingBall/Show button labels':
       'test/floating_ball/floating_ball_labels_test.dart',
+  // 悬浮球「大小」「不透明度」：生效点在应用内悬浮球本体，设置页 harness 里没有球。
+  // 球径 / 收起态不透明度驱动球面、偏好读写与夹值由 floating_ball_size_opacity_test 咬住。
+  'floatingBall/Ball size':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
+  'floatingBall/Ball opacity':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
   // 「跳转记录」顶栏图标开关（小说 / 漫画 / 视频三页共用，页面现读 jumpHistoryToolbar）：
   // 生效点在阅读 / 播放页顶栏，harness 设置页里没有这些页。行为由三页各自的专项测试咬住。
   'floatingBall/Jump history':
@@ -374,9 +380,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Notify about video extension updates':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '
       'test/updates/mihon_extension_update_probe_test.dart（视频扩展域投递落 animeExtension）',
+  // 小说插件扩展域：同一条机制（开关经 enabledPrefKey 落 prefsRepo）；投递归属由
+  // mihon_extension_update_probe_test「小说插件域：投递落 novelExtension」咬住。
+  'system/Notify about novel plugin updates':
+      'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '
+      'test/updates/mihon_extension_update_probe_test.dart（小说插件域投递落 novelExtension）',
   // 扩展后台自动更新（mihon_extension_auto_update）：写 prefsRepo（changed=true），
   // 生效点是启动期的扩展更新探针——AppModel 按开关决定给不给
-  // MihonExtensionAutoUpdater、以及 dueOnStart 是否含两个扩展域。harness 里没有
+  // ExtensionAutoUpdater、以及 dueOnStart 是否含各扩展域。harness 里没有
   // Mihon sidecar 与扩展仓库索引，观测不到。行为由探针层用例咬住：「关着（autoUpdate
   // = null）不装只投递」「开着且空闲装同签名的」「不空闲一个都不装」「dueOnStart
   // 启动轮照查」。
@@ -389,6 +400,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Auto-add new episodes to the video library':
       'test/updates/update_check_scheduler_test.dart（番剧新集域只看 '
       'video_library_auto_update，不看提醒开关）',
+  // 「关闭时最小化到托盘」：只在 Windows 显示（visible: hostPlatform.isWindows），Linux CI
+  // 的 harness 看不到它，Windows 本机才会枚举到。写 prefsRepo 后推给原生托盘通道，
+  // 生效点在原生侧拦 SC_CLOSE；由托盘通道用例与原生关闭契约守卫咬住。
+  'system/Minimize to tray when closing':
+      'test/platform/desktop/desktop_tray_test.dart（开关变化立即重推 closeToTray；'
+      '原生只拦 SC_CLOSE 且受 close_to_tray_ 门控）',
   'system/Notify about app releases':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃）',
   'system/System notifications':
@@ -410,7 +427,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Share usage statistics':
       'test/updates/usage_heartbeat_test.dart（关掉开关不发心跳、反馈不带安装 id）',
   // v92 阅读空闲门（分钟）：写 prefsRepo（changed=true），生效点是阅读器建
-  // StudyClock 时读一次 appModel.readingIdleTimeout——harness 里没有阅读器。
+  // StudyClock 时读一次 appModel.prefsRepo.readingIdleTimeout——harness 里没有阅读器。
   // 空闲门行为由 study_clock_test「阅读空闲门」用例咬住，接线由
   // statistics_write_convergence_guard_test ⑤ 咬住。
   'general/Idle timeout':
@@ -571,7 +588,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/manga_tap_zones_test.dart（四种布局几何 + RTL 镜像）'
       ' + test/media/manga/manga_overlay_background_tap_zone_test.dart（注入表）',
   // 顶栏悬浮/固定：写 prefsRepo（changed=true），生效点是阅读器打开书时读一次
-  // appModel.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
+  // appModel.prefsRepo.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
   // 由 manga_reader_chrome_test 咬住让位/绘制两条纯函数，manga_fushi_page_test
   // 「悬浮顶栏」用例咬住偏好 → 页面形态的接线。
   'manga/Floating toolbar':
@@ -831,7 +848,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Auto-fetch series info':
       'test/media/video/scraper/auto_scrape_service_test.dart',
   // 库内自动补刮总闸。写 prefsRepo（changed=true），生效点在
-  // VideoLibraryScrapeSweep.sweepOnce 的进场门（关=不发起任何补刮批次），不是
+  // VideoLibraryScrapeSweep.sweepRound 的进场门（关=不发起任何补刮批次），不是
   // reader CSS / 主题树，无适用探针；由专项测试咬住（总闸关=不补刮但队列仍可见、
   // 总闸开=只补无规范身份的作品）。
   'video/Auto-fill missing series info':
@@ -1098,14 +1115,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/base_source_page_ai_pick_test.dart: 自动判断开着：查词后 AI 回来即换到最前 / 没指派提供商：自动开着也不发请求',
   // 持久化/焦点/写穿由 settings_flatten_anki_profile_test 覆盖；真正加标签的消费点在
   // 制卡路径 reader_fushi/mining.part.dart 与 video_fushi/lookup_mining.part.dart 的
-  // bookTitleTag（读 appModel.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
+  // bookTitleTag（读 appModel.prefsRepo.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
   // 测的是已删死契约 TagsField.onCreatorOpenAction，已随该契约删除。
   'cardCreation/Auto-add work title to tags':
       'test/settings/settings_flatten_anki_profile_test.dart + live consume in '
       'reader_fushi/mining.part.dart & video_fushi/lookup_mining.part.dart (bookTitleTag)',
   // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB，原「chars_12345 标签」）。写 prefsRepo
   // （changed=true），真正的消费点在制卡路径 reader_fushi/mining.part.dart 的
-  // charPositionText（读 appModel.autoAddCharPositionToTags），harness 里没有阅读器、
+  // charPositionText（读 appModel.prefsRepo.autoAddCharPositionToTags），harness 里没有阅读器、
   // 也没有 Anki，探不到「卡上 MiscInfo 真写了位置」。两端各有专项测试咬住：注入点由源码
   // 守卫钉死（开关门控 + 走 absoluteCharOffsetOf + 负数哨兵不退化成 0），落字段由
   // fushi_anki 的 charPositionTargetField / buildMinedFields 用例钉死。
@@ -1389,8 +1406,21 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // next play via applyMpvConfigToPlayer / VideoSubtitleOverlay / asb config).
   'video/Long-press speed':
       'test/media/video/video_asbplayer_config_test.dart + test/pages/video_settings_schema_guard_test.dart',
+  // 键盘长按快进键临时倍速开关：生效点在视频页 Focus.onKeyEvent 的按键状态机，
+  // harness 设置页里没有播放页（且播放页要真实 libmpv）。由纯函数状态机逐条单测 +
+  // config 往返（默认开 / 旧档回落）+ 页内接线源码守卫（开关门住按下沿、follow-up
+  // 排在主通道前、进入 / 恢复走共用临时倍速）咬住。
+  'video/Hold → for temporary speed':
+      'test/media/video/video_seek_forward_tap_hold_test.dart + '
+      'test/media/video/video_asbplayer_config_test.dart',
   'video/Seek seconds':
       'test/media/video/video_asbplayer_config_test.dart + test/media/video/video_seek_relative_test.dart',
+  // 第二档「长步进」秒数：消费点是视频页 Shift+←/→ 快捷键、控制条长步进按钮与
+  // 手机遥控 seekStep，harness 设置页里没有播放页。
+  'video/Long seek step':
+      'test/media/video/video_asbplayer_config_test.dart（longSeekSeconds 默认 / 旧档 / 夹值）+ '
+      'test/shortcuts/video_shortcut_registry_test.dart（Shift+←/→ 派发长步进回调）+ '
+      'test/sync/video_remote_host_seek_step_test.dart（快照 longSeekSeconds / seekStep 命令）',
   'video/Subtitle pause playback mode':
       'test/media/video/video_asbplayer_config_test.dart',
   'video/Quality enhancement':
@@ -1858,11 +1888,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'syncBackup/Storage backend':
       'test/sync/sync_channel_scope_test.dart + '
       'test/sync/interconnect_backup_backend_test.dart',
-  // 首选下载源：本 PR 的根因修复本体——所选来源钉住首项且不被探针竞速顶掉、不适用时
-  // 降级可观测，正负对照都在这两个文件里。
+  // 首选下载源：所选来源在分片计划里是最优偏好档、不被测速顶掉，不适用时降级可观测，
+  // 正负对照都在这两个文件里。
   'system/Preferred download source':
       'test/utils/misc/update_checker_mirror_fallback_test.dart + '
-      'test/utils/misc/update_checker_race_test.dart',
+      'test/utils/misc/update_download_sources_test.dart',
 
   // ── 下面这批 changed=false，因为值不写 `preferences` 表 ──
   // Profile 选择器写的确实是 preferences 的 active_profile_id，但 harness 里只有一个
@@ -2282,15 +2312,11 @@ void main() {
               colorScheme: ColorScheme.fromSeed(
                 seedColor: const Color(0xFF386A58),
               ),
-              extensions: <ThemeExtension<dynamic>>[
-                FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-              ],
             ),
             home: Consumer(
               builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
                 final SettingsContext sctx = SettingsContext(
                   context: ctx,
-                  appModel: ref.read(appProvider),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -2438,7 +2464,7 @@ void main() {
       // 用 tester.runAsync 又会冲掉无关的 image-cache 真异步引出 path_provider
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
-      unawaited(appModel.stopFushiApiServer());
+      unawaited(appModel.browserExtensionHost.stopFushiApiServer());
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

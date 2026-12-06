@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 设备端「待发制卡」队列的存储：一行元数据（`pending_mine_queue`）+ 一个载荷
 /// 文件（`<root>/<id>.json`，[ForwardedMinePayload] 的 JSON，媒体字节已内联）。
@@ -31,11 +32,13 @@ class PendingMineStore {
     Future<Directory> Function() support,
   ) => PendingMineStore(
     db: db,
-    root: () async => Directory(p.join((await support()).path, dirName)),
+    root: () async => Directory(
+      EngineStorageArea.pendingMineQueue.pathUnder((await support()).path),
+    ),
   );
 
   /// 载荷目录名（`<support>/pending_mine_queue`）。
-  static const String dirName = 'pending_mine_queue';
+  static final String dirName = EngineStorageArea.pendingMineQueue.relativePath;
 
   /// 延迟取库：仓库 provider 在 AppModel 初始化前就可能被构建（widget 测试的
   /// 最小宿主根本没有库），只有真的入队 / 补发时才需要它。

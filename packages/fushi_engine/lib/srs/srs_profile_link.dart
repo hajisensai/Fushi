@@ -42,7 +42,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, InvariantError, parseContract, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -60,7 +61,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
         srsLocationDirOf;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
 
 /// srs.db `srs_meta`：本设备改用别的 uid 之前用过的同步 v2 设备身份（JSON 数组）。换 uid 后本机在新集合里是新的
 /// v2 设备，旧集合的本机身份行也随并入删掉了——不记下来就认不出同步目录里那个旧 uid 目录是自己留下的孤儿。
@@ -91,12 +92,15 @@ const int kSrsLocationJsonMaxBytes = 64 * 1024;
 /// 让协议 3 的旧版本读到「要升级」就停下；它不是任何设备，[srsListRemoteProfiles] 不把它算成写入者——否则每个新代集合都像
 /// 「已经有别的设备」，关联永远判成保持。派生规则只在内核（`ids` 的 `tombstone_device` → `gen4/location.rs`
 /// `tombstone_device`，与立围栏写的是同一个函数），Dart 不自己拿命名空间算（`srs_kernel_ids_guard_test`）；一批一次 FFI。
-List<String> srsTombstoneDevices(List<String> dirs) => <String>[
-  for (final Object? d in SrsKernelIds.askFor(null, <List<Object?>>[
+List<String> srsTombstoneDevices(List<String> dirs) => parseContract(
+  'tombstone_device',
+  SrsKernelIds.askFor(null, <List<Object?>>[
     for (final String dir in dirs) <Object?>['tombstone_device', dir],
-  ]))
-    d! as String,
-];
+  ]),
+  (Object? reply) => <String>[
+    for (final Object? d in reply! as List<Object?>) d! as String,
+  ],
+);
 
 /// 内核 `collection_info` 回包的 `joins`（`{op, from, dir, salts, trusted}` 的列表）里受信作者写的那些 `Join`：
 /// 被并入的集合标识 `from` 与它的位置目录名 `dir`（没有为 null）。内核 `AlreadyJoined`（`identity.rs` `ix.joined`）也只认
@@ -106,11 +110,15 @@ List<({String from, String? dir})> srsTrustedJoins(Object? joins) =>
     <({String from, String? dir})>[
       if (joins is List)
         for (final Object? j in joins)
-          if (j is Map && j['trusted'] == true && j['from'] is String)
-            (
-              from: j['from']! as String,
-              dir: j['dir'] is String ? j['dir']! as String : null,
-            ),
+          if (j is Map && j['trusted'] == true)
+            if (j['from'] case final String from)
+              (
+                from: from,
+                dir: switch (j['dir']) {
+                  final String dir => dir,
+                  _ => null,
+                },
+              ),
     ];
 
 /// 一个并入提示：别的设备的集合 [collection]（位置目录名 [dir]）已经把这个集合并了进去。
@@ -136,6 +144,7 @@ class SrsRemoteProfile {
     this.mergingInto = const <String, String>{},
     this.collection,
     this.joinHints = const <SrsJoinHint>[],
+    this.retiredWriters = const <String>{},
   });
 
   /// 显示名：[names] 的第一个（最近改动过的说明文件报的名字），没有时用 uid。
@@ -152,8 +161,15 @@ class SrsRemoteProfile {
   /// 目录里的并入提示（[kSrsJoinHintPrefix]）：别的集合已经把这个集合并了进去。
   final List<SrsJoinHint> joinHints;
 
-  /// 目录里的写入者（`<deviceId>#<化身号>`）。
+  /// 目录里的写入者（`<deviceId>#<化身号>`）。含 [retiredWriters]。
   final List<String> writers;
+
+  /// 只在已退役的旧位置里出现过的写入者：目录立了新代根 `v4/`（[collection] 读自 `v4/meta.json`），而它在
+  /// `v4/devices/` 下没有设备目录、只在旧根 `v3/` / `v2/`（新代立根后都立了围栏，旧版本在握手就停下）或旧格式写入者
+  /// 目录里留着。它不会再往这个集合写东西，不是成员：[stayingWriters] 不含它，名字、有无笔记、笔记数、设备名、最新
+  /// 时刻也都不采信它的说明文件——那是它停在旧版本时的样子（BUG-5526：平板目录里一台协议 1 时代的旧设备让关联
+  /// 永远判成「已关联」，平板从此不再采用电脑的集合）。
+  final Set<String> retiredWriters;
 
   /// 各写入者说明文件里最新的修改时刻（毫秒；后端不给或没有说明文件时为 null）。让用户分辨候选用。
   final int? updatedAt;
@@ -187,9 +203,10 @@ class SrsRemoteProfile {
   /// 写入者算作这个 profile 的成员（BUG-4296）。旧版本不写这个键：空，按以前那样算。
   final Map<String, String> mergingInto;
 
-  /// 不在离开中的写入者（[writers] 去掉 [mergingInto] 里的）。
-  Iterable<String> get stayingWriters =>
-      writers.where((String w) => !mergingInto.containsKey(w));
+  /// 还算这个集合成员的写入者（[writers] 去掉离开中的 [mergingInto] 与已退役的 [retiredWriters]）。
+  Iterable<String> get stayingWriters => writers.where(
+    (String w) => !mergingInto.containsKey(w) && !retiredWriters.contains(w),
+  );
 }
 
 /// 关联决定。
@@ -373,11 +390,14 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
     // 写入者 → 当前采信的那份说明文件的（来源优先级, 修改时刻）。同一写入者可能有好几份（协议 3 时代写在旧根
     // `v3/devices/`，现在写 `v4/devices/`，旧那份没人删）：采信哪份按优先级 + 时刻定，不按目录列举顺序。
     final Map<String, (int, int?)> chosenOf = <String, (int, int?)>{};
-    bool? hasNotes;
-    int? updatedAt;
-    final List<String> devices = <String>[];
-    int? noteCount;
+    // 有无笔记、笔记数、最新时刻、设备名按写入者分开记，列完、知道谁已退役（[SrsRemoteProfile.retiredWriters]）之后再汇总。
+    final Map<String, bool> hasNotesOf = <String, bool>{};
+    final Map<String, int> atOf = <String, int>{};
+    final Map<String, int> noteCountOf = <String, int>{};
+    final List<(String, String)> deviceOf = <(String, String)>[];
     final Map<String, String> mergingInto = <String, String>{};
+    // `v4/devices/` 下有设备目录的写入者（只有 head、没发布说明文件的也算：它在新代根上同步着）。
+    final Set<String> v4Writers = <String>{};
     String? v4Collection;
     String? v3Collection;
     final List<SrsJoinHint> hints = <SrsJoinHint>[];
@@ -394,7 +414,7 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
       final Map<String, Object?>? info = read.$1;
       if (info == null) return false;
       final int? at = read.$2;
-      if (at != null && (updatedAt == null || at > updatedAt!)) updatedAt = at;
+      if (at != null && at > (atOf[writer] ?? -1)) atOf[writer] = at;
       final (int, int?)? prev = chosenOf[writer];
       final bool chosen =
           prev == null ||
@@ -422,14 +442,14 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
         }
       }
       final Object? notes = info['hasNotes'];
-      if (notes is bool) hasNotes = (hasNotes ?? false) || notes;
-      final Object? device = info['device'];
-      if (device is String && device.isNotEmpty && !devices.contains(device)) {
-        devices.add(device);
+      if (notes is bool) {
+        hasNotesOf[writer] = (hasNotesOf[writer] ?? false) || notes;
       }
+      final Object? device = info['device'];
+      if (device is String && device.isNotEmpty) deviceOf.add((writer, device));
       final Object? count = info['notes'];
-      if (count is int && (noteCount == null || count > noteCount!)) {
-        noteCount = count;
+      if (count is int && count > (noteCountOf[writer] ?? -1)) {
+        noteCountOf[writer] = count;
       }
       return true;
     }
@@ -450,6 +470,7 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
           for (final AssetEntry dev in await store.listChildren(d.id)) {
             if (!dev.isFolder) continue;
             final String name = srsV2WriterName(dev.name);
+            v4Writers.add(name);
             if (await readInfo(name, dev.id, _kSrsInfoRankV4) &&
                 !writers.contains(name)) {
               writers.add(name);
@@ -483,6 +504,32 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
       writers.add(w.name);
       await readInfo(w.name, w.id, _kSrsInfoRankLegacy);
     }
+    final Set<String> retired = v4Collection == null
+        ? const <String>{}
+        : <String>{
+            for (final String w in writers)
+              if (!v4Writers.contains(w)) w,
+          };
+    bool live(String w) => !retired.contains(w);
+    nameOf.removeWhere((String w, _) => !live(w));
+    nameAtOf.removeWhere((String w, _) => !live(w));
+    mergingInto.removeWhere((String w, _) => !live(w));
+    bool? hasNotes;
+    for (final MapEntry<String, bool> e in hasNotesOf.entries) {
+      if (live(e.key)) hasNotes = (hasNotes ?? false) || e.value;
+    }
+    int? updatedAt;
+    for (final MapEntry<String, int> e in atOf.entries) {
+      if (live(e.key) && e.value > (updatedAt ?? -1)) updatedAt = e.value;
+    }
+    int? noteCount;
+    for (final MapEntry<String, int> e in noteCountOf.entries) {
+      if (live(e.key) && e.value > (noteCount ?? -1)) noteCount = e.value;
+    }
+    final List<String> devices = <String>[];
+    for (final (String w, String device) in deviceOf) {
+      if (live(w) && !devices.contains(device)) devices.add(device);
+    }
     // 名字集合按「说明文件新的在前、同刻按写入者名（UTF-16 码元序）」排（[SrsRemoteProfile.displayName] 取第一个），
     // 不跟目录列举顺序走。
     final List<String> byRecency = nameOf.keys.toList()
@@ -507,6 +554,7 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
         mergingInto: mergingInto,
         collection: v4Collection ?? v3Collection,
         joinHints: hints,
+        retiredWriters: retired,
       ),
     );
   }
@@ -574,7 +622,7 @@ Future<void> srsWriteJoinHint(
   final String name = '$kSrsJoinHintPrefix$collection.json';
   final AssetEntry? old = await store.findAsset(target, name);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_join_hint_',
   );
   try {
@@ -619,7 +667,7 @@ Future<(Map<String, Object?>?, int?)> _readJsonAsset(
   final int? size = a.sizeBytes;
   if (size != null && size > kSrsLocationJsonMaxBytes) return (null, null);
   final int? at = a.modifiedAt;
-  final Directory dir = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory dir = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {
@@ -672,7 +720,7 @@ Future<void> srsPublishProfileInfo(
   // 允许同名多文件的后端（Google Drive）先删旧的再写，避免读到旧的那份。
   final AssetEntry? old = await store.findAsset(writer, kSrsProfileInfoName);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {
@@ -966,7 +1014,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           resumed,
           await srsListRemoteProfiles(backend),
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         onError?.call('SrsProfileLinker.cleanup', e, stack);
       }
       await _settle(resumed, directoryKey);
@@ -1106,22 +1154,33 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     SrsDbStore store, {
     bool includeOtherCollections = false,
   }) async {
-    final Map<String, Object?> info =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_info',
-          if (includeOtherCollections) 'includeOtherCollections': true,
-        })).map;
+    final Map<String, Object?> info = (await store.sync2Command(
+      SrsKernelOp.collectionInfo,
+      <String, Object?>{
+        if (includeOtherCollections) 'includeOtherCollections': true,
+      },
+    )).map;
     final List<({String from, String? dir})> joins = srsTrustedJoins(
       info['joins'],
     );
-    return (
-      collection: info['collection']! as String,
-      dir: info['dir']! as String,
-      joined: <String>{for (final j in joins) j.from},
-      joins: joins,
-      otherCollections: includeOtherCollections
-          ? (info['otherCollections']! as List<Object?>).cast<String>().toSet()
-          : const <String>{},
+    // 内核回包是契约数据：取值对不上是两侧代码不一致（编程错误），经 parseContract 定型成
+    // InvariantError，不当成运行期失败被上面的 `on Exception` 边界收进「下一轮再补」。
+    return parseContract(
+      'collection_info',
+      info,
+      (reply) => (
+        collection: reply['collection']! as String,
+        dir: reply['dir']! as String,
+        joined: <String>{for (final j in joins) j.from},
+        joins: joins,
+        otherCollections: includeOtherCollections
+            ? <String>{
+                for (final Object? c
+                    in reply['otherCollections']! as List<Object?>)
+                  c! as String,
+              }
+            : const <String>{},
+      ),
     );
   }
 
@@ -1218,14 +1277,15 @@ class SrsDbProfileLinker implements SrsProfileLinker {
               (oldDevice == null || w != srsV2WriterName(oldDevice)),
         ) ??
         false;
-    final Map<String, Object?> out =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_adopt',
-          'collection': target.collection,
-          'dir': target.uid,
-          'confirmed': true,
-          'now': store.now().$1,
-        })).map;
+    final Map<String, Object?> out = (await store.sync2Command(
+      SrsKernelOp.collectionAdopt,
+      <String, Object?>{
+        'collection': target.collection,
+        'dir': target.uid,
+        'confirmed': true,
+        'now': store.now().$1,
+      },
+    )).map;
     final Object? outcome = out['outcome'];
     try {
       switch (outcome) {
@@ -1245,7 +1305,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         case 'same' || 'alreadyJoined' || 'saltsAdded':
           break;
         default:
-          throw StateError('collection_adopt: unexpected outcome $outcome');
+          throw InvariantError('collection_adopt: unexpected outcome $outcome');
       }
       if (outcome == 'joined') {
         // 两个方向都在被并入 / 离开的那个目录里放提示（[_ensureJoinHints]，按刚写下的 `Join` 派生）。目录在上面可能刚
@@ -1256,9 +1316,8 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           where: 'adopt',
         );
       }
-    } on StateError {
-      rethrow;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 内核的 StateError（上面「意外结果」）与原生库加载失败都是 Error，不在这里接，照常抛出。
       // 认领已在内核提交；位置上的收拾下一轮补：旧目录照样按「本机的旧化身」不算别人的数据，提示由每轮发布
       // （[publish] → [_ensureJoinHints]）按日志补写。
       onError?.call('SrsProfileLinker.adoptCleanup', e, stack);

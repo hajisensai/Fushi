@@ -1,6 +1,15 @@
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   group('pickSameNameSubs（外挂字幕只列当前集同名前缀）', () {
     const String base = "Miss Kobayashi's Dragon Maid - S01E01";
@@ -96,7 +105,7 @@ void main() {
     });
   });
 
-  group('isImportedExternalSubtitlePath（真实下载文件名，用户报「退出再进字幕没了」）', () {
+  group('replayableSubtitleFile（真实下载文件名，用户报「退出再进字幕没了」）', () {
     // 用户实测截图里的 Jimaku 候选文件名：带括号、CRC、双语后缀。恢复捷径靠这个判据
     // 决定「要不要按路径直接加载」——它一旦认不出，重进就会掉回「只扫视频同目录」的
     // 分支，而下载的字幕根本不住在那儿，字幕就此消失（BUG-1848 同批）。
@@ -109,9 +118,7 @@ void main() {
         'Re Life in a different world from zero.S01E01.WEBRip.ja[cc].srt',
       ]) {
         expect(
-          isImportedExternalSubtitlePath(
-            '/home/u/Documents/app/video_subtitles/$name',
-          ),
+          replayableSubtitleFile('/home/u/Documents/app/video_subtitles/$name'),
           isTrue,
           reason: '认不出就等于重进后字幕消失：$name',
         );
@@ -119,12 +126,9 @@ void main() {
     });
 
     test('内嵌源与非字幕扩展名仍然不认', () {
-      expect(isImportedExternalSubtitlePath('embedded:2'), isFalse);
-      expect(isImportedExternalSubtitlePath(''), isFalse);
-      expect(
-        isImportedExternalSubtitlePath('/x/video_subtitles/subs.zip'),
-        isFalse,
-      );
+      expect(replayableSubtitleFile('embedded:2'), isFalse);
+      expect(replayableSubtitleFile(''), isFalse);
+      expect(replayableSubtitleFile('/x/video_subtitles/subs.zip'), isFalse);
     });
   });
 }

@@ -1,10 +1,10 @@
-// AI 操作记录页：列表顶部留白必须让出页头大字（BUG-5456，与 BUG-5171 同一机制）。
+// AI 操作记录页：列表顶部留白必须让出页头大字（BUG-5478，与 BUG-5171 同一机制）。
 // MD3 与 Apple 两套设计系统各跑一遍。
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_history_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
@@ -27,9 +27,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );

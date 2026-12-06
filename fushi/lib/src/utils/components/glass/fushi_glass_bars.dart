@@ -2764,7 +2764,7 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar> {
       // 焦点驱动滚动的唯一实现者（守卫 focus_architecture_static_test）。
       FushiFocusScroll.ensureVisible(
         target,
-        duration: einkSafeDuration(context, const Duration(milliseconds: 200)),
+        duration: fushiMotionDuration(context, Durations.short4),
       );
     });
   }

@@ -3,23 +3,28 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/dictionary_repository.dart'
-    show RemoteDictionary;
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
 import 'package:fushi/src/pages/implementations/dictionary_manager_panels.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 词典管理页（2026-10 M3 Expressive 重做）的真页面行为测试：不拉 Drift / 引擎，
 /// 只把 AppModel 的词典读写面换成内存实现，验证两种布局、批量操作与三条排序
 /// 路径（详情按钮 / 键盘 Alt+↑↓ / 拖拽由 FushiReorderableColumn 自己的测试覆盖）。
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this.store) : super(testPlatformServices());
+  _FakeAppModel(this.store) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final List<Dictionary> store;
   final List<String> deleted = <String>[];
@@ -33,34 +38,8 @@ class _FakeAppModel extends AppModel {
       _sorted().where((Dictionary d) => d.type == type).toList();
 
   @override
-  List<Dictionary> get dictionaries => _sorted();
-  @override
-  List<Dictionary> get termDictionaries => _ofType(DictionaryType.term);
-  @override
-  List<Dictionary> get kanjiDictionaries => _ofType(DictionaryType.kanji);
-  @override
-  List<Dictionary> get kanjiSectionDictionaries =>
-      kanjiSectionDictionariesOf(_sorted());
-  @override
-  List<Dictionary> get freqDictionaries => _ofType(DictionaryType.frequency);
-  @override
-  List<Dictionary> get pitchDictionaries => _ofType(DictionaryType.pitch);
-
-  // 没配服务器：服务器托管词典为空（真 AppModel 的 dictRepo 在这里没初始化）。
-  @override
-  List<RemoteDictionary> get remoteDictionaries => const <RemoteDictionary>[];
-
-  @override
   Map<String, DictionaryFormat> get dictionaryFormats =>
       <String, DictionaryFormat>{'yomichan': YomichanFormat.instance};
-
-  @override
-  bool get autoUpdateDictionaries => false;
-  @override
-  DictionaryUpdateInterval get dictionaryUpdateInterval =>
-      DictionaryUpdateInterval.weekly;
-  @override
-  DateTime? get lastDictionaryUpdateAt => null;
 
   @override
   Future<void> toggleDictionaryHidden(Dictionary dictionary) async {
@@ -71,38 +50,12 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) async {
-    dictionary.hiddenLanguages = <String>[
-      for (final String code in dictionary.hiddenLanguages)
-        if (code != 'ja') code,
-      if (hidden) 'ja',
-    ];
-  }
-
-  // 没配服务器：没有同名目录行可镜像（真 AppModel 走 dictRepo，这里未初始化）。
-  @override
-  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {}
-
-  @override
-  Future<void> setDictionaryCollapseState(
-    Dictionary dictionary,
-    DictionaryCollapseState state,
-  ) async {
-    dictionary.expandedLanguages = state == DictionaryCollapseState.expanded
-        ? <String>['ja']
-        : <String>[];
-    dictionary.collapsedLanguages = state == DictionaryCollapseState.collapsed
-        ? <String>['ja']
-        : <String>[];
-  }
-
-  @override
   Future<void> setDictionaryKanjiCardCollapseState(
     Dictionary dictionary,
     DictionaryCollapseState state,
   ) async {
     if (!dictionary.hasEmbeddedKanji) {
-      return setDictionaryCollapseState(dictionary, state);
+      return dictRepo.setDictionaryCollapseState(dictionary, 'ja', state);
     }
     final Map<String, String> metadata = Map<String, String>.of(
       dictionary.metadata,
@@ -117,7 +70,85 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  Future<void> cycleDictionaryCollapseState(Dictionary dictionary) async {
+  Future<void> updateDictionaryOrder(
+    List<Dictionary> newDictionaries, {
+    String? moved,
+  }) async {
+    orderWrites++;
+    for (final Dictionary updated in newDictionaries) {
+      store.firstWhere((Dictionary d) => d.name == updated.name).order =
+          updated.order;
+    }
+  }
+
+  @override
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance =
+      _FakeAppModelMaintenance(this);
+
+  @override
+  late final DictionaryRepository dictRepo = _FakeAppModelDict(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// 词典维护替身：删除落到 [_FakeAppModel.store]，并记进 [_FakeAppModel.deleted]。
+class _FakeAppModelMaintenance extends DictionaryMaintenanceService {
+  _FakeAppModelMaintenance(this._app) : super(_app, _app.dictionaryLookup);
+
+  final _FakeAppModel _app;
+
+  @override
+  Future<void> deleteDictionary(Dictionary dictionary) async {
+    _app.deleted.add(dictionary.name);
+    _app.store.removeWhere((Dictionary d) => d.name == dictionary.name);
+  }
+}
+
+/// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。
+class _FakeAppModelDict extends Fake implements DictionaryRepository {
+  _FakeAppModelDict(this._app);
+
+  final _FakeAppModel _app;
+
+  @override
+  Future<void> setDictionaryHidden(
+    Dictionary dictionary,
+    String languageCode,
+    bool hidden,
+  ) async {
+    dictionary.hiddenLanguages = <String>[
+      for (final String code in dictionary.hiddenLanguages)
+        if (code != 'ja') code,
+      if (hidden) 'ja',
+    ];
+  }
+
+  @override
+  Future<void> setDictionaryCollapseState(
+    Dictionary dictionary,
+    String languageCode,
+    DictionaryCollapseState state,
+  ) async {
+    dictionary.expandedLanguages = state == DictionaryCollapseState.expanded
+        ? <String>['ja']
+        : <String>[];
+    dictionary.collapsedLanguages = state == DictionaryCollapseState.collapsed
+        ? <String>['ja']
+        : <String>[];
+  }
+
+  @override
+  Future<void> cycleDictionaryCollapseState(
+    Dictionary dictionary,
+    String languageCode,
+  ) async {
     const String code = 'ja';
     switch (dictionary.collapseStateFor(JapaneseLanguage.instance)) {
       case DictionaryCollapseState.inherit:
@@ -133,16 +164,32 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  Future<void> updateDictionaryOrder(
-    List<Dictionary> newDictionaries, {
-    String? moved,
-  }) async {
-    orderWrites++;
-    for (final Dictionary updated in newDictionaries) {
-      store.firstWhere((Dictionary d) => d.name == updated.name).order =
-          updated.order;
-    }
-  }
+  List<Dictionary> get dictionaries => _app._sorted();
+
+  @override
+  List<Dictionary> get termDictionaries => _app._ofType(DictionaryType.term);
+
+  @override
+  List<Dictionary> get kanjiDictionaries => _app._ofType(DictionaryType.kanji);
+
+  @override
+  List<Dictionary> get kanjiSectionDictionaries =>
+      kanjiSectionDictionariesOf(_app._sorted());
+
+  @override
+  List<Dictionary> get freqDictionaries =>
+      _app._ofType(DictionaryType.frequency);
+
+  @override
+  List<Dictionary> get pitchDictionaries => _app._ofType(DictionaryType.pitch);
+
+  // 没配服务器：服务器托管词典为空（真 AppModel 的 dictRepo 在这里没初始化）。
+  @override
+  List<RemoteDictionary> get remoteDictionaries => const <RemoteDictionary>[];
+
+  // 没配服务器：没有同名目录行可镜像（真 AppModel 走 dictRepo，这里未初始化）。
+  @override
+  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {}
 
   /// 与 `DictionaryRepository.setDictionaryLanguageOverride` 同一语义：只改语言，
   /// 不动任何序号（语言只是标签，拍板台 zBzX4B7037）。
@@ -151,17 +198,26 @@ class _FakeAppModel extends AppModel {
     Dictionary dictionary,
     String? language,
   ) async {
-    store
+    _app.store
             .firstWhere((Dictionary d) => d.name == dictionary.name)
             .languageOverride =
         language;
   }
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   @override
-  Future<void> deleteDictionary(Dictionary dictionary) async {
-    deleted.add(dictionary.name);
-    store.removeWhere((Dictionary d) => d.name == dictionary.name);
-  }
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.weekly;
+
+  @override
+  bool get autoUpdateDictionaries => false;
+
+  @override
+  DateTime? get lastDictionaryUpdateAt => null;
 }
 
 List<Dictionary> _sampleDictionaries() => <Dictionary>[
@@ -192,7 +248,7 @@ List<Dictionary> _sampleDictionaries() => <Dictionary>[
 ];
 
 List<String> _termOrder(_FakeAppModel model) =>
-    model.termDictionaries.map((Dictionary d) => d.name).toList();
+    model.dictRepo.termDictionaries.map((Dictionary d) => d.name).toList();
 
 Future<_FakeAppModel> _pumpPage(
   WidgetTester tester, {
@@ -276,10 +332,7 @@ void main() {
       find.byKey(const ValueKey<String>('dict-detail-enabled-三省堂国語辞典 第七版')),
     );
     await _settle(tester);
-    expect(
-      model.dictionaries.first.isHidden(JapaneseLanguage.instance),
-      isTrue,
-    );
+    expect(model.dictRepo.dictionaries.first.isTermHidden, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -351,6 +404,111 @@ void main() {
     },
   );
 
+  group('BUG-5489: registered dictionaries whose files are gone', () {
+    tearDown(() {
+      DictionaryFileHealthMonitor.instance.value = DictionaryFileHealth.healthy;
+    });
+
+    testWidgets(
+      'missing files: banner, row tag, and re-import / delete in the detail',
+      (WidgetTester tester) async {
+        DictionaryFileHealthMonitor.instance.value = const DictionaryFileHealth(
+          issues: <String, DictionaryFileIssue>{
+            'JMdict': DictionaryFileIssue.missing,
+          },
+          lookupTermTotal: 3,
+          lookupTermMissing: 1,
+        );
+        await _pumpPage(tester, size: const Size(1280, 800));
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-health-banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(t.dictionary_files_list_banner_missing(n: 1)),
+          findsOneWidget,
+        );
+        expect(find.byType(DictionaryFileIssueTag), findsOneWidget);
+
+        await tester.tap(find.text('JMdict'));
+        await _settle(tester);
+        expect(
+          find.byKey(const ValueKey<String>('dict-detail-file-issue-JMdict')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-issue-reimport')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-issue-delete')),
+          findsOneWidget,
+        );
+        // 行标签 + 详情标题下的标签。
+        expect(find.byType(DictionaryFileIssueTag), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('files back: banner and tags disappear without a reload', (
+      WidgetTester tester,
+    ) async {
+      DictionaryFileHealthMonitor.instance.value = const DictionaryFileHealth(
+        issues: <String, DictionaryFileIssue>{
+          'JMdict': DictionaryFileIssue.missing,
+        },
+      );
+      await _pumpPage(tester, size: const Size(1280, 800));
+      expect(find.byType(DictionaryFileIssueTag), findsOneWidget);
+      DictionaryFileHealthMonitor.instance.value = DictionaryFileHealth.healthy;
+      await _settle(tester);
+      expect(find.byType(DictionaryFileIssueTag), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('dict-file-health-banner')),
+        findsNothing,
+      );
+    });
+
+    testWidgets(
+      'unreadable (storage unavailable): explained, no delete offered in the '
+      'notice — Apple design too',
+      (WidgetTester tester) async {
+        DictionaryFileHealthMonitor.instance.value = const DictionaryFileHealth(
+          issues: <String, DictionaryFileIssue>{
+            'JMdict': DictionaryFileIssue.unreadable,
+          },
+        );
+        await _pumpPage(
+          tester,
+          size: const Size(400, 860),
+          platform: TargetPlatform.iOS,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text(t.dictionary_files_list_banner_unreadable(n: 1)),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('JMdict'));
+        await _settle(tester);
+        expect(
+          find.byKey(const ValueKey<String>('dict-detail-file-issue-JMdict')),
+          findsOneWidget,
+        );
+        expect(find.text(t.dictionary_files_unreadable_detail), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-issue-delete')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-issue-reimport')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
   testWidgets('narrow window: card list opens a bottom sheet', (
     WidgetTester tester,
   ) async {
@@ -421,8 +579,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('dict-batch-disable')));
     await _settle(tester);
     final Map<String, bool> hidden = <String, bool>{
-      for (final Dictionary d in model.termDictionaries)
-        d.name: d.isHidden(JapaneseLanguage.instance),
+      for (final Dictionary d in model.dictRepo.termDictionaries)
+        d.name: d.isTermHidden,
     };
     expect(hidden, <String, bool>{
       'JMdict': true,
@@ -437,9 +595,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('dict-batch-enable')));
     await _settle(tester);
     expect(
-      model.termDictionaries.where(
-        (Dictionary d) => d.isHidden(JapaneseLanguage.instance),
-      ),
+      model.dictRepo.termDictionaries.where((Dictionary d) => d.isTermHidden),
       isEmpty,
     );
 

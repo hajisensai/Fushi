@@ -5,12 +5,16 @@
 // （nodeType / tagName / nodeValue / 兄弟与父子指针），断言 extendSegments 放宽首尾
 // 的结果与 Hoshi Reader Android 的标点归属一致。
 const { readPayload, compileScript } = require('./reader_harness_support.js');
+const { installFushiSelection, closestByTagList } = require('../helpers/reader_engine_js.cjs');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-const window = {};
+// 「哪些文本不在正文流里」只问 selection.js 的 isNonBodyText（生产实现，共用 helper 装出）。
+const window = {
+  fushiSelection: installFushiSelection({ window: {}, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 } }),
+};
 compileScript(['window'], data.script, 'sentence_audio_ownership_behavior_test-1.js')(window);
 const ownership = window.fushiSentenceAudioOwnership;
 assert(ownership && typeof ownership.extendSegments === 'function',
@@ -22,6 +26,7 @@ function link(parent, children) {
   parent.lastChild = children[children.length - 1] || null;
   children.forEach(function(child, i) {
     child.parentNode = parent;
+    child.parentElement = parent;
     child.previousSibling = children[i - 1] || null;
     child.nextSibling = children[i + 1] || null;
   });
@@ -29,7 +34,9 @@ function link(parent, children) {
 }
 function el(tag) {
   const children = Array.prototype.slice.call(arguments, 1);
-  return link({nodeType: 1, tagName: tag.toUpperCase()}, children);
+  const node = {nodeType: 1, tagName: tag.toUpperCase()};
+  node.closest = (selector) => closestByTagList(node, selector);
+  return link(node, children);
 }
 function txt(value) {
   return {nodeType: 3, nodeValue: value};
@@ -77,6 +84,12 @@ const t3e = txt('飛');
 const t3f = txt('」');
 el('body', el('p', el('ruby', t3e, el('rt', txt('と'))), t3f));
 expectExtend('trailing after ruby', [seg(t3e, '飛')], '飛|」');
+// 注释容器 <rtc> 与 rt / rp 同属非正文（isNonBodyText）：旧的本地标签表只认 rt / rp，
+// 会钻进 <rtc> 把注释里的「。」当成正文后文，收尾的「」」就够不着。
+const t3g = txt('飛');
+const t3h = txt('」');
+el('body', el('p', el('ruby', t3g, el('rtc', txt('とぶ。'))), t3h));
+expectExtend('trailing after ruby rtc', [seg(t3g, '飛')], '飛|」');
 
 // ④ 块边界：上一段的「。」不越段；下一段的「「」只进本段的句子。
 const t4a = txt('あいう。');

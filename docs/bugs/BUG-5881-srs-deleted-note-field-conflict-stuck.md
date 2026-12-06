@@ -1,0 +1,6 @@
+## BUG-5881 · 带字段冲突的已删笔记点「确认删除」消不掉
+- **报告**：2026-12-06（实现拍板 d6njR3G6zE「一台删除、一台修改的待裁决笔记批量处理」时发现）
+- **真实性**：✅ 真 bug。两台设备各改了同一条笔记的同一个字段（字段冲突待裁决），之后一台把它删掉：缓存行 `deleted_at` 非空、`pending_decision = 1`，冲突中心与编辑页都把它标成「一台设备删除了这条笔记，另一台设备同时修改了它」（`srs_conflicts_page.dart` / `srs_note_editor_page.dart` `_buildDeletedBanner` 按 `deletedAt != null` 判）。编辑页「确认删除」（修前 `srs_note_editor_page.dart` `_confirmDelete`）只再写一次删除：待裁决的判据（`native/fushi_fsrs/src/registers.rs` `pending_decision`：任一寄存器有冲突，或已删且有与删除并发的修改）里字段冲突那一半不受删除影响，行一直挂着，点几次都消不掉（同 BUG-3797 的症状）。在当前同步 v2 下，真正的「删除与并发修改」会被扣成「扣住的删除」（`sync2Conflicts`，另一节），所以「已删 + 待裁决」里这一种是能走到的主要来源。
+- **[x] ① 已修复** — 裁决收成一份：`packages/fushi_engine/lib/srs/srs_note_conflict_resolve.dart` `srsResolveNoteDeleteConflicts`。以删除为准 = 新的删除 + 笔记上遗留的字段冲突按当前生效值落定（有冲突的寄存器写回生效值不是空写，内核 `write_is_noop`），笔记上不再有待裁决；保留 = 清掉删除，字段冲突照旧留给用户。编辑页「确认删除」与冲突中心「批量处理」的「全部以删除为准 / 全部保留」都走它。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/srs/srs_note_conflict_resolve_test.dart`「删除与并发修改」组（以删除为准后不再待裁决；保留后卡片重新可见、复习记录还在、字段冲突照旧）；`fushi/test/srs/srs_conflicts_pending_delete_test.dart`（批量处理两项，MD3 / Apple）。
+- **备注**：另一种根本做法是改内核判据（已删笔记只看与删除并发的修改，字段冲突在恢复后才重新算待裁决），要升 `CACHE_RULES` 整层重建、动两代缓存，波及面大，未做；当前做法不改判据，只让「以删除为准」把这条笔记上的决定一次做完。

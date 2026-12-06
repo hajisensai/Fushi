@@ -10,10 +10,10 @@
 // - 统计页：`loadSrsStats` 一次。
 // 设计与口径见 docs/specs/2026-10-23-srs-rust-store.md §7。
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
@@ -87,7 +87,7 @@ Uint8List _apkg(int notes, int revs) {
 
 /// 把训练集送进后台 isolate 数一遍（闭包只捕获输入本身）。
 Future<int> _itemsInIsolate(SrsOptimizationInput input) =>
-    Isolate.run<int>(() => input.items.length);
+    runIsolateWithRoots<int>(() => input.items.length);
 
 /// 只收行、不跑模型的后端。
 class _CountingBackend implements SrsRwkvBackend {
@@ -202,10 +202,8 @@ void main() {
         createClient: () => throw const SocketException('offline'),
       );
       final File weights = models.weightsFile
-        ..writeAsBytesSync(Uint8List(kSrsRwkvSmallWeightsBytes));
-      File(
-        '${weights.path}.verified',
-      ).writeAsStringSync(kSrsRwkvSmallWeightsSha256);
+        ..writeAsBytesSync(Uint8List(models.model.expectedBytes));
+      File('${weights.path}.verified').writeAsStringSync(models.model.sha256);
       final _CountingBackend backend = _CountingBackend();
       final SrsRwkvService rwkv = SrsRwkvService(
         store: store,

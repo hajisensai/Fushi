@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 /// 守卫：`EpubBooks.format` 的取值纪律。
 ///
 /// ## 守什么

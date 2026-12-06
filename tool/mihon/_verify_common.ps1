@@ -1,4 +1,4 @@
-# tool/mihon/verify_*.ps1 的共享片段。
+﻿# tool/mihon/verify_*.ps1 的共享片段。
 #
 # 存在理由：两个 verify 脚本起临时 m-extension-server 前都要「拿一个空闲回环
 # 端口 + 生一个一次性 bearer token」，这段是逐字节相同的惯用法。SonarCloud CPD

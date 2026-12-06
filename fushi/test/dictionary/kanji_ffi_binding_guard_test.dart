@@ -89,7 +89,17 @@ void main() {
     );
     expect(models.contains('class FushiKanjiResult'), isTrue);
     expect(engine.contains('FushiKanjiResult _convertKanji('), isTrue);
-    // initializeTyped must accept the kanji bucket so S4 can route kanji dicts.
-    expect(engine.contains('List<String> kanjiPaths'), isTrue);
+    // 装载输入必须带 kanji 桶，S4 才能把汉字词典送进引擎。装载集合已从
+    // `initializeTyped(kanjiPaths: …)` 收成不可变的 [EngineLoadSpec]（f476acab89 /
+    // c80c7bb2aa）：钉住「spec 有 kanji 桶」与「装载时把这个桶逐个交给 addKanjiDict」
+    // 两端——只钉声明不钉消费，桶在装载处被漏掉时守卫照样绿。
+    final String loadSpec = read(
+      '../packages/fushi_dictionary/lib/src/engine/engine_load_spec.dart',
+    );
+    expect(loadSpec.contains('final List<String> kanjiPaths;'), isTrue);
+    expect(
+      engine.contains('spec.kanjiPaths.forEach(engine.addKanjiDict)'),
+      isTrue,
+    );
   });
 }

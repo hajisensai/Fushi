@@ -8,6 +8,8 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
+
 import 'temp_dir_cleanup.dart';
 
 /// `BackupCategory.games`：游戏库（galgames + galgame_sources + 封面文件）成为
@@ -23,10 +25,19 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_games_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[src, dst]) {
       if (d.existsSync()) await cleanupTempDir(d);
     }
   });
+
+  /// 切到 [root] 这台「设备」：登记它的受管根（`<root>/documents`、`<root>/support`）。
+  /// 第 3 批 D2-backup 起库里存逻辑路径（封面 `fushi-root://documents/game_covers/…`），
+  /// 封面树落回本机同一区域，换设备不改写就解析到本机；导出前登记源设备、导入前登记本机。
+  void useDevice(Directory root) => registerTestStorageRoots(
+    documents: p.join(root.path, 'documents'),
+    support: p.join(root.path, 'support'),
+  );
 
   Future<int> countRows(
     FushiDatabase db,
@@ -64,6 +75,7 @@ void main() {
     String gameId = 'G1',
     String exePath = r'D:\games\g1\g1.exe',
   }) async {
+    useDevice(root);
     final String dbDir = p.join(root.path, 'support');
     final String covers = p.join(root.path, 'documents', 'game_covers');
     Directory(dbDir).createSync(recursive: true);
@@ -75,10 +87,12 @@ void main() {
       GalgamesCompanion.insert(
         id: gameId,
         name: 'Game One',
-        exePath: exePath,
-        workdir: p.dirname(exePath),
+        exePath: rootRegistry.toStored(exePath),
+        workdir: rootRegistry.toStored(p.dirname(exePath)),
         addedAt: 1,
-        coverPath: Value<String?>(p.join(covers, '$gameId.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(covers, '$gameId.png')),
+        ),
       ),
     );
     await db.upsertGalgameSource(
@@ -91,13 +105,10 @@ void main() {
       ),
     );
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: gameId,
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: gameId,
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await db.upsertStudySegment(
       StudySegmentsCompanion.insert(
@@ -128,7 +139,6 @@ void main() {
       mediaType: kActivityMediaGame,
       title: 'Game One',
       mediaKey: gameId,
-      dateKey: '2026-01-01',
       timestampMs: 3000,
       charsDelta: 5,
     );
@@ -137,7 +147,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -172,12 +182,7 @@ void main() {
 
   BackupService serviceFor(
     ({FushiDatabase db, String dbDir, String coversRoot}) s,
-  ) => BackupService(
-    db: s.db,
-    dbDirectory: s.dbDir,
-    appVersion: '1.0.0',
-    gameCoversRootDirectory: s.coversRoot,
-  );
+  ) => BackupService(db: s.db, dbDirectory: s.dbDir, appVersion: '1.0.0');
 
   Set<BackupCategory> allExcept(BackupCategory c) =>
       BackupCategory.values.toSet()..remove(c);
@@ -252,7 +257,7 @@ void main() {
     await s.db.close();
 
     expect(meta.gameCount, 1);
-    expect(meta.gameCoversRoot, s.coversRoot);
+    expect(meta.gameCoversRoot, isNull, reason: '格式 2 的清单不记内容根');
     expect(meta.progressCount, 1);
     expect(
       meta.statsCount,
@@ -275,7 +280,7 @@ void main() {
     final BackupMeta round = BackupMeta.fromJson(meta.toJson());
     expect(round.gameCount, 1);
     expect(round.progressCount, 1);
-    expect(round.gameCoversRoot, s.coversRoot);
+    expect(round.gameCoversRoot, isNull);
   });
 
   test('statistics 未勾：study_segments 与其墓碑真的被裁掉', () async {
@@ -349,7 +354,11 @@ void main() {
         reason: '旧 meta 无计数 → 窥探 DB 行数',
       );
       expect(viaPeek.countFor(BackupCategory.progress), 1);
-      expect(viaPeek.countFor(BackupCategory.statistics), 2);
+      expect(
+        viaPeek.countFor(BackupCategory.statistics),
+        5,
+        reason: '窥探与导出计数同一口径（都从规则表的「统计」表集合派生），不再只数其中几张',
+      );
       expect(viaPeek.has(BackupCategory.games), isTrue);
 
       // 纯函数面：legacy meta + 窥探值 → present。
@@ -405,13 +414,13 @@ void main() {
           '本机游戏库删光；未知必须按存在处理',
     );
     expect(pure.countFor(BackupCategory.games), 0, reason: '无计数，只标存在');
-    // 新格式 meta（有计数）不受 peekFailed 影响：计数是权威。
+    // 新格式 meta（有计数、且按本版类别口径数出）不受 peekFailed 影响：计数是权威。
     final BackupContentSummary known =
         BackupRestoreService.summarizeBackupEntries(
           const <String>['fushi.db'],
           BackupMeta(
             appVersion: '1',
-            schemaVersion: 1,
+            schemaVersion: kFushiDbSchemaVersion,
             createdAt: DateTime(2026),
             bookCount: 0,
             statsCount: 0,
@@ -456,19 +465,22 @@ void main() {
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
     await BackupRestoreService.restoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
-      expect(games.single.coverPath, p.join(curCovers, 'G1.png'));
+      expect(
+        rootRegistry.resolveNullable(games.single.coverPath),
+        p.join(curCovers, 'G1.png'),
+      );
       expect(File(p.join(curCovers, 'G1.png')).existsSync(), isTrue);
       expect(await countRows(cur, 'galgame_sessions'), 1);
     } finally {
@@ -482,6 +494,7 @@ void main() {
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
@@ -489,7 +502,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
@@ -524,12 +536,12 @@ void main() {
       expect(legacyMeta.gameCount, isNull);
       expect(legacyMeta.excludedCategories, isNot(contains('games')));
 
+      useDevice(dst);
       final String curDbDir = p.join(dst.path, 'support');
       Directory(curDbDir).createSync(recursive: true);
       await BackupRestoreService.restoreBackup(
         dbDirectory: curDbDir,
         zipPath: legacyZip,
-        gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
       );
       final FushiDatabase cur = FushiDatabase(curDbDir);
       try {
@@ -553,10 +565,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'G2',
         name: 'Game Two',
-        exePath: r'D:\games\g2\g2.exe',
-        workdir: r'D:\games\g2',
+        exePath: rootRegistry.toStored(r'D:\games\g2\g2.exe'),
+        workdir: rootRegistry.toStored(r'D:\games\g2'),
         addedAt: 2,
-        coverPath: Value<String?>(p.join(s.coversRoot, 'G2.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(s.coversRoot, 'G2.png')),
+        ),
       ),
     );
     final String zip = p.join(src.path, 'merge.zip');
@@ -564,6 +578,7 @@ void main() {
     await s.db.close();
 
     // target：同一部游戏 T1（bgm:100）装在别的路径、自己的封面 + 自己的会话。
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
@@ -575,10 +590,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'T1',
         name: 'Game One (local)',
-        exePath: r'E:\gal\one\one.exe',
-        workdir: r'E:\gal\one',
+        exePath: rootRegistry.toStored(r'E:\gal\one\one.exe'),
+        workdir: rootRegistry.toStored(r'E:\gal\one'),
         addedAt: 9,
-        coverPath: Value<String?>(p.join(curCovers, 'T1.jpg')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(curCovers, 'T1.jpg')),
+        ),
       ),
     );
     await seed.upsertGalgameSource(
@@ -591,20 +608,16 @@ void main() {
       ),
     );
     await seed.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: 'T1',
-        startMs: 9000,
-        endMs: 9900,
-        durationSeconds: 1,
-        dateKey: '2026-01-02',
-      ),
+      gameId: 'T1',
+      startMs: 9000,
+      endMs: 9900,
+      durationSeconds: 1,
     );
     await seed.close();
 
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
 
     final FushiDatabase cur = FushiDatabase(curDbDir);
@@ -615,11 +628,15 @@ void main() {
         'G2',
       }, reason: 'G1 与 T1 同刮削身份 → 去重不插；G2 独有 → 插入');
       final GalgameRow t1 = games.singleWhere((GalgameRow g) => g.id == 'T1');
-      expect(t1.coverPath, p.join(curCovers, 'T1.jpg'), reason: '目标自己的行原样保留');
-      expect(t1.exePath, r'E:\gal\one\one.exe');
+      expect(
+        rootRegistry.resolveNullable(t1.coverPath),
+        p.join(curCovers, 'T1.jpg'),
+        reason: '目标自己的行原样保留',
+      );
+      expect(rootRegistry.resolveNullable(t1.exePath), r'E:\gal\one\one.exe');
       final GalgameRow g2 = games.singleWhere((GalgameRow g) => g.id == 'G2');
       expect(
-        g2.coverPath,
+        rootRegistry.resolveNullable(g2.coverPath),
         p.join(curCovers, 'G2.png'),
         reason: '新插入行的 cover_path 重定位到本机 game_covers',
       );
@@ -715,7 +732,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase again = FushiDatabase(curDbDir);
     try {
@@ -734,19 +750,153 @@ void main() {
     }
   });
 
+  /// 本机目标库：[games] 里每款游戏（id、名、exe、bgm 条目）各带一条 bgm 刮削快照。
+  Future<String> seedTarget(
+    List<({String id, String name, String exe, String bgm})> games,
+  ) async {
+    final String curDbDir = p.join(dst.path, 'support');
+    Directory(curDbDir).createSync(recursive: true);
+    final FushiDatabase seed = FushiDatabase(curDbDir);
+    for (final g in games) {
+      await seed.upsertGalgame(
+        GalgamesCompanion.insert(
+          id: g.id,
+          name: g.name,
+          exePath: rootRegistry.toStored(g.exe),
+          workdir: rootRegistry.toStored(p.dirname(g.exe)),
+          addedAt: 9,
+        ),
+      );
+      await seed.upsertGalgameSource(
+        GalgameSourcesCompanion.insert(
+          gameId: g.id,
+          source: 'bgm',
+          externalId: Value<String?>(g.bgm),
+          dataJson: '{"local":true}',
+          fetchedAt: 9,
+        ),
+      );
+    }
+    await seed.close();
+    return curDbDir;
+  }
+
+  test('合并导入：同 id 即同一款——备份后本机重新刮削成别的条目，不撞主键、并进同一行', () async {
+    // src：G1（bgm:100，D:\games\g1\g1.exe）。本机：同 id、同 exe 的 G1，备份后
+    // 重新刮削成了 bgm:200（刮削 id 与备份不相交）。
+    final s = await seedSource(src);
+    final String zip = p.join(src.path, 'merge.zip');
+    await serviceFor(s).createBackup(zip);
+    await s.db.close();
+    final String curDbDir = await seedTarget(
+      <({String id, String name, String exe, String bgm})>[
+        (id: 'G1', name: 'Game One', exe: r'D:\games\g1\g1.exe', bgm: '200'),
+      ],
+    );
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDbDir,
+      zipPath: zip,
+    );
+
+    final FushiDatabase cur = FushiDatabase(curDbDir);
+    try {
+      expect(
+        (await cur.getAllGalgames()).map((GalgameRow g) => g.id).toList(),
+        <String>['G1'],
+        reason: '同 id 的行就是同一款，不新插',
+      );
+      final List<GalgameSourceRow> sources = await cur.getGalgameSources('G1');
+      expect(
+        sources.map((GalgameSourceRow r) => r.externalId).toList(),
+        <String?>['200'],
+        reason: '刮削快照以本机为准（同一刮削源本机已有就不覆盖）',
+      );
+      expect(
+        await countRows(cur, 'galgame_sessions', "WHERE game_id = 'G1'"),
+        1,
+        reason: '备份里的会话并进同一行',
+      );
+      expect(
+        await countRows(
+          cur,
+          'tag_assignments',
+          "WHERE media_kind = 'game' AND entry_key = 'G1'",
+        ),
+        1,
+      );
+    } finally {
+      await cur.close();
+    }
+  });
+
+  test('合并导入：本机重复入库造成歧义时不猜、不插第三份，游戏子行不悬空', () async {
+    // 本机两款都是 bgm:100（同一部作品入库了两次），备份里的 G1 也是 bgm:100：
+    // 对不上唯一一款，也不能当成「本机没有」再插一份。
+    final s = await seedSource(src);
+    final String zip = p.join(src.path, 'merge.zip');
+    await serviceFor(s).createBackup(zip);
+    await s.db.close();
+    final String curDbDir =
+        await seedTarget(<({String id, String name, String exe, String bgm})>[
+          (id: 'T1', name: 'Copy A', exe: r'E:\a\a.exe', bgm: '100'),
+          (id: 'T2', name: 'Copy B', exe: r'E:\b\b.exe', bgm: '100'),
+        ]);
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDbDir,
+      zipPath: zip,
+    );
+
+    final FushiDatabase cur = FushiDatabase(curDbDir);
+    try {
+      expect(
+        (await cur.getAllGalgames()).map((GalgameRow g) => g.id).toSet(),
+        <String>{'T1', 'T2'},
+        reason: '歧义不新插重复游戏',
+      );
+      for (final String table in <String>[
+        'galgame_sessions',
+        'galgame_sources',
+      ]) {
+        expect(
+          await countRows(cur, table, "WHERE game_id = 'G1'"),
+          0,
+          reason: '$table 不得留下指向未落地游戏的行',
+        );
+      }
+      expect(await countRows(cur, 'galgame_sessions'), 0, reason: '不猜是哪一份');
+      expect(
+        await countRows(cur, 'study_segments', "WHERE media_key = 'G1'"),
+        0,
+      );
+      expect(
+        await countRows(cur, 'tag_assignments', "WHERE media_kind = 'game'"),
+        0,
+      );
+      expect(
+        await countRows(cur, 'study_segments', "WHERE media_kind = 'read'"),
+        1,
+        reason: '非游戏数据照常合并',
+      );
+    } finally {
+      await cur.close();
+    }
+  });
+
   test('合并导入 games 未勾：不插游戏；无宿主的游戏事实行跳过而非悬空', () async {
     final s = await seedSource(src);
     final String zip = p.join(src.path, 'merge.zip');
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
-      gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
     );
     final FushiDatabase cur = FushiDatabase(curDbDir);
     try {

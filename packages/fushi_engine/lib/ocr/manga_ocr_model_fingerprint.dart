@@ -13,8 +13,10 @@
 /// 文件一次 stat + 一次小 JSON 读。
 ///
 /// 清单由调用方显式传入（`MangaOcrLocalModel.manifest`）：本文件被
-/// `manga_ocr_local_model.dart` 引用，反向引用模型枚举会造成循环 import，所以
-/// 「按已选模型解析」的入口 `resolveInstalledLocalMangaOcrEngineSignature` 住在那边。
+/// `manga_ocr_local_model.dart` 引用，反向引用模型枚举会造成循环 import。「按已选
+/// 模型解析」只有一个入口：服务自己的 `MangaOcrEngineSignatureSource.resolveEngineSignature`
+/// （`MangaOcrServiceImpl`，含读法开关与自定义模型），宿主经
+/// `resolveMangaOcrEngineSignature(service)` 取，不另按模型枚举重算。
 library;
 
 import 'dart:convert';
@@ -26,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 记忆化 sidecar 文件名（与模型同目录；删模型目录即一并清掉）。
 ///
@@ -43,7 +46,9 @@ const int kMangaOcrModelFingerprintLength = 12;
 /// parent 求得（`MangaOcrLocalModel.modelsDirectory`），启动清理也按它定位遗留文件。
 Future<Directory> defaultMangaOcrModelsDir() async {
   final Directory support = await enginePaths.supportRootDirectory();
-  return Directory(p.join(support.path, 'ocr_models', 'manga'));
+  return Directory(
+    p.join(EngineStorageArea.ocrModels.pathUnder(support.path), 'manga'),
+  );
 }
 
 /// 单个文件的 sha256（流式，不把大模型整份读进内存）。

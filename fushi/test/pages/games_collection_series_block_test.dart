@@ -156,9 +156,9 @@ void main() {
       mediaType: MediaKind.game,
       entryKey: 'g1',
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: '${dir.path}/gone.png', sourceUrl: null),
-        (path: backdrop.path, sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored('${dir.path}/gone.png'), sourceUrl: null),
+        (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
     );
     final GameItemScrapeArt art = (await tester.runAsync(
@@ -247,6 +247,5 @@ void main() {
     expect(block.art, FushiCoverBlockArt.portrait);
     expect(block.overview, '科幻 / 纯爱 · ★ 8.2');
     expect(block.chip, '2020 · ${t.game_collection_work_count(n: 2)}');
-    await tester.pump(const Duration(seconds: 11));
   });
 }

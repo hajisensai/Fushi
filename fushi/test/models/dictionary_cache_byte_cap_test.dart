@@ -21,28 +21,25 @@ FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 }
 
-/// 造一条估算体积由 [popupJsonChars] 主导的搜索结果（估算 ≈ 2×chars）。
-DictionarySearchResult _bigSearchResult(String term, int popupJsonChars) {
-  final DictionarySearchResult result = DictionarySearchResult(
+/// 造一条估算体积由释义文本主导的搜索结果（[chars] 个字符 → 估算 ≈ 2×chars）。
+DictionarySearchResult _bigSearchResult(String term, int chars) {
+  return DictionarySearchResult(
     searchTerm: term,
-    entries: [DictionaryEntry(word: term, meaning: 'meaning')],
+    entries: [DictionaryEntry(word: term, meaning: 'j' * chars)],
     bestLength: term.length,
   );
-  result.popupJson = 'j' * popupJsonChars;
-  return result;
 }
 
 void main() {
   group('size estimators', () {
-    test('estimateDictionarySearchResultBytes counts popupJson at 2 bytes '
+    test('estimateDictionarySearchResultBytes counts text at 2 bytes '
         'per UTF-16 code unit', () {
-      final DictionarySearchResult without = _bigSearchResult('猫', 0)
-        ..popupJson = null;
+      final DictionarySearchResult without = _bigSearchResult('猫', 0);
       final DictionarySearchResult with100k = _bigSearchResult('猫', 100000);
       final int delta =
           estimateDictionarySearchResultBytes(with100k) -
           estimateDictionarySearchResultBytes(without);
-      expect(delta, 200000, reason: 'popupJson 是缓存大头，必须按 UTF-16 每字符 2 字节精确计入');
+      expect(delta, 200000, reason: '释义文本是缓存大头，必须按 UTF-16 每字符 2 字节精确计入');
       expect(
         estimateDictionarySearchResultBytes(with100k),
         greaterThanOrEqualTo(200000),
@@ -89,7 +86,7 @@ void main() {
       await db.close();
     });
 
-    // 低内存上限 8MB；每条 popupJson 3M 字符 → 估算 ≈ 6MB：单条可驻留，
+    // 低内存上限 8MB；每条释义 3M 字符 → 估算 ≈ 6MB：单条可驻留，
     // 两条 12MB 必超限 → 最旧的被淘汰。
     const int bigChars = 3 * 1000 * 1000;
 
@@ -192,10 +189,11 @@ void main() {
 
   group('app_model wiring guard (source scan)', () {
     // AppModel 的初始化链路挂着真实 FFI 引擎 + 文件系统，flutter_test 无法
-    // 整链构造；最强可落地守卫是源码扫描：两个 DictionaryRepository 构造点
-    // （主进程 initialise + :popup 进程 initialiseForDictionaryPopup）都必须
-    // 接 isLowMemory，否则低内存模式永远拿不到 8MB 上限。
-    test('both DictionaryRepository construction sites pass isLowMemory', () {
+    // 整链构造；最强可落地守卫是源码扫描：DictionaryRepository 只在开库会话时
+    // （`_beginDatabaseSession`，主进程 initialise 与 :popup 进程
+    // initialiseForDictionaryPopup 共用，BUG-5637）建一处，必须接 isLowMemory，
+    // 否则低内存模式永远拿不到 8MB 上限。
+    test('the DictionaryRepository construction site passes isLowMemory', () {
       final File f = File('lib/src/models/app_model.dart');
       expect(
         f.existsSync(),
@@ -204,6 +202,7 @@ void main() {
       );
       final String src = f.readAsStringSync();
 
+      // 构造点写在交给 `_ownDictionaryRepository` 的工厂里（测试 seam 注入替身时不建）。
       const String marker = 'DictionaryRepository(';
       int found = 0;
       int from = 0;
@@ -211,12 +210,16 @@ void main() {
         final int at = src.indexOf(marker, from);
         if (at < 0) break;
         // 跳过 import/注释里的出现：只统计 `DictionaryRepository(` 后真正的
-        // 构造实参段（到配对右括号为止的窗口，用 300 字符窗口近似即可）。
+        // 构造实参段（到配对右括号为止）。
         final String window = src.substring(
           at,
-          (at + 300).clamp(0, src.length),
+          _matchingParen(src, at + marker.length - 1) + 1,
         );
-        if (window.contains('_database')) {
+        // 生产的两个构造点都建在这一代的连接上（`session.database`）。
+        if (window
+            .substring(marker.length)
+            .trimLeft()
+            .startsWith('session.database')) {
           found++;
           expect(
             window.contains('isLowMemory'),
@@ -230,11 +233,22 @@ void main() {
       }
       expect(
         found,
-        2,
+        1,
         reason:
-            'app_model.dart 应有主进程 + popup 进程两个构造点；数量变化'
-            '时请同步更新本守卫',
+            'app_model.dart 应只有开库会话处一个构造点（两条初始化路径共用）；'
+            '数量变化时请同步更新本守卫',
       );
     });
   });
+}
+
+/// [open] 处的 `(` 配对的 `)` 下标（没配上就到文末）。
+int _matchingParen(String src, int open) {
+  int depth = 0;
+  for (int i = open; i < src.length; i++) {
+    final String c = src[i];
+    if (c == '(') depth++;
+    if (c == ')' && --depth == 0) return i;
+  }
+  return src.length - 1;
 }

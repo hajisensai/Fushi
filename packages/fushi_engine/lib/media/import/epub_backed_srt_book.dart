@@ -45,10 +45,12 @@ Future<void> writeEpubBackedSrtBook({
     final bool patched = await repo.patchByUid(
       uid,
       title: title,
-      srtPath: srtPath,
+      srtPath: rootRegistry.toStoredNullable(srtPath),
       bookKey: bookKey,
       author: author,
-      audioPaths: audioPaths.isNotEmpty ? List<String>.of(audioPaths) : null,
+      audioPaths: audioPaths.isNotEmpty
+          ? rootRegistry.toStoredAll(audioPaths)
+          : null,
     );
     if (!patched) {
       // 行不存在：这才是真正的整行创建。cover_path 刻意留空（见上文）。

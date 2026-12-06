@@ -94,7 +94,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(find.text('01:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 1);
+    expect(appModel.prefsRepo.statDayResetHour, 1);
     expect(
       FushiDatabase.statDayResetHour,
       1,
@@ -109,13 +109,13 @@ void main() {
     await tester.tap(find.byIcon(Icons.remove));
     await tester.pumpAndSettle();
     expect(find.text('00:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 0);
+    expect(appModel.prefsRepo.statDayResetHour, 0);
 
     // 下限夹紧：0 再减仍是 0。
     await tester.tap(find.byIcon(Icons.remove));
     await tester.pumpAndSettle();
     expect(find.text('00:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 0);
+    expect(appModel.prefsRepo.statDayResetHour, 0);
   });
 
   testWidgets('opens through showStatSettingsDialog without layout errors', (
@@ -155,7 +155,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('01:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 1);
+    expect(appModel.prefsRepo.statDayResetHour, 1);
 
     await tester.tap(find.text(t.dialog_close));
     await tester.pumpAndSettle();

@@ -16,7 +16,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
@@ -39,7 +38,7 @@ typedef MusicVideoNearbyCollector =
 
 Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
   Map<String, List<MusicReleaseVideoCandidate>> dirs,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => <String, MusicVideoNearbyFiles>{
     for (final MapEntry<String, List<MusicReleaseVideoCandidate>> d
         in dirs.entries)
@@ -50,8 +49,8 @@ Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
 /// 这首曲目参不参加后台匹配：本机文件、本身不是视频。纯函数。
 bool musicTrackWantsAutoVideoMatch(MusicTrackRow track) =>
     track.deletedAt == null &&
-    isMusicLocalFilePath(track.path) &&
-    !isVideoMediaPath(track.path);
+    isMusicLocalFilePath(rootRegistry.localPathOrEmpty(track.path)) &&
+    !isVideoMediaPath(rootRegistry.localPathOrEmpty(track.path));
 
 /// 已有的绑定还算不算数（算数就不再自动找）：用户确认过的、非本地的（在线 / 动画集）都
 /// 算；本地绑定只在文件还在时算。
@@ -113,14 +112,30 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
     }
   }
 
+  /// 一轮绑定在**开轮时的那一个库**上（与响度扫描同一做法，BUG-5387）：换库 / 关库时
+  /// 被取消，对到一半的那对不再等，旧库读出的曲目不会写进换上来的新库。
   Future<void> _runOnce() async {
     final FushiDatabase? db = _database();
     if (db == null) return;
+    try {
+      await db.runBackgroundWork<void>(
+        'music.videoAutoMatch',
+        (DatabaseWorkToken work) => _runOnceOn(db, work),
+      );
+    } on DatabaseWorkCancelledException {
+      // 库要关了：没对的配对仍缺 match_check，下次开库启动那一轮再对。
+      _again = false;
+    }
+  }
+
+  Future<void> _runOnceOn(FushiDatabase db, DatabaseWorkToken work) async {
     final Map<String, List<MusicTrackRow>> byDir =
         <String, List<MusicTrackRow>>{};
     for (final MusicTrackRow t in await db.listMusicTracks()) {
       if (!musicTrackWantsAutoVideoMatch(t)) continue;
-      (byDir[p.dirname(t.path)] ??= <MusicTrackRow>[]).add(t);
+      (byDir[p.dirname(rootRegistry.localPathOrEmpty(t.path))] ??=
+              <MusicTrackRow>[])
+          .add(t);
     }
     if (byDir.isEmpty) return;
     final List<MusicRelease> releases = await loadMusicReleases(db);
@@ -131,7 +146,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       },
     );
     final Set<String> withVideos = await db.musicTrackUidsWithVideos();
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     final MusicVideoService service = _service(db);
     for (final MapEntry<String, List<MusicTrackRow>> dir in byDir.entries) {
@@ -150,13 +165,52 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
           track: track,
           checks: checks,
         )) {
-          if ((await service.alignLocal(track, video)).bound) {
+          if (!_enabled()) return;
+          work.throwIfCancelled();
+          if (await _alignPair(service, track, video, work)) {
             _boundThisRun++;
             notifyListeners();
             break;
           }
         }
       }
+    }
+  }
+
+  /// 对一对（歌, 视频）。一对出错只影响这一对：记日志、不记「已对过」（下一轮再试），
+  /// 本轮接着对后面的——不能让一个读不了的文件把整轮、以及之后每一轮都挡在同一处。
+  /// 起止各记一条诊断（带耗时），卡住时能从诊断环看出卡在哪一对。
+  Future<bool> _alignPair(
+    MusicVideoService service,
+    MusicTrackRow track,
+    MusicVideoFileStamp video,
+    DatabaseWorkToken work,
+  ) async {
+    final Stopwatch watch = Stopwatch()..start();
+    ErrorLogService.instance.logDiagnostic(
+      'MusicVideoAutoMatcher',
+      'align start: ${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
+    );
+    try {
+      final bool bound = (await work.guard(
+        service.alignLocal(track, video),
+      )).bound;
+      ErrorLogService.instance.logDiagnostic(
+        'MusicVideoAutoMatcher',
+        'align done in ${watch.elapsedMilliseconds} ms (bound=$bound): '
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
+      );
+      return bound;
+    } on DatabaseWorkCancelledException {
+      rethrow;
+    } on Object catch (e, st) {
+      ErrorLogService.instance.log(
+        'MusicVideoAutoMatcher.align',
+        'Failed after ${watch.elapsedMilliseconds} ms: '
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}: $e',
+        st,
+      );
+      return false;
     }
   }
 }
@@ -166,7 +220,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
 List<MusicVideoFileStamp> musicVideoPairsToCheck(
   MusicVideoNearbyFiles files, {
   required MusicTrackRow track,
-  required Map<(String, String), MusicVideoMatchCheckRow> checks,
+  required Map<(String, StoredPath), MusicVideoMatchCheckRow> checks,
 }) => <MusicVideoFileStamp>[
   for (final ({MusicVideoFileStamp file, double score}) c
       in musicVideoCandidatesFor(
@@ -174,7 +228,11 @@ List<MusicVideoFileStamp> musicVideoPairsToCheck(
         title: track.title,
         artist: track.artistCredit,
       ))
-    if (!_checked(checks[(track.trackUid, c.file.path)], c.file)) c.file,
+    if (!_checked(
+      checks[(track.trackUid, rootRegistry.toStored(c.file.path))],
+      c.file,
+    ))
+      c.file,
 ];
 
 bool _checked(MusicVideoMatchCheckRow? row, MusicVideoFileStamp file) =>

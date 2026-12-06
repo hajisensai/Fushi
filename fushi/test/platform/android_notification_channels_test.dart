@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/android/app/src/main/java/app/fushi/reader/**
+// tests-for-changes: fushi/android/app/src/main/kotlin/app/fushi/reader/**
 // 拍板台 left3621：Android 通知渠道名跟界面语言，不再在原生里写死英文。
 import 'dart:io';
 
@@ -107,18 +109,10 @@ void main() {
       );
     });
 
-    test('Java 通道名与 Dart 一致，且主引擎注册了 handler', () {
-      expect(
-        _read('$_javaRoot/constants/ChannelNames.java'),
-        contains('NOTIFICATION_CHANNELS = PREFIX + "/notification_channels"'),
-      );
-      expect(
-        _read('lib/src/utils/misc/channel_constants.dart'),
-        contains(r"'$_prefix/notification_channels'"),
-      );
+    test('主引擎注册了 handler', () {
       expect(
         _read('$_javaRoot/MainActivity.java'),
-        contains('NotificationChannelNames.registerWith(flutterEngine'),
+        contains('NotificationChannelNames.handler('),
       );
     });
   });
@@ -165,8 +159,9 @@ void main() {
 
     test('插件建的两个渠道也用本地化名字', () {
       final String appModel = _read('lib/src/models/app_model.dart');
+      // 更新通知随 F7 第一轮拆进 AppUpdatesHost（#4904）。
       expect(
-        appModel,
+        _read('lib/src/models/app_updates_host.dart'),
         contains('androidChannelName: t.notification_channel_updates'),
         reason: 'flutter_local_notifications 每次发通知都会用传入名字重建渠道',
       );

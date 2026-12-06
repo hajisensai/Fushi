@@ -56,7 +56,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>('Show $s - $e'),
-            videoPath: Value<String>(video.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
             sourceId: Value<int?>(sourceId),
           ),
         );

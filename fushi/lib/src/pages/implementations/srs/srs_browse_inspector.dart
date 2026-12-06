@@ -48,7 +48,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -59,11 +58,11 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 检查器的页签。
 enum SrsBrowseInspectorTab { preview, edit, history }
@@ -192,10 +191,10 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
     final int seq = ++_seq;
     final SrsCardDetail? detail;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       detail = await store.cardDetail(widget.row.cardId);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowseInspector.load', e, stack);
       if (_landable(seq)) {
         setState(() {
@@ -438,9 +437,7 @@ class _PreviewTab extends ConsumerWidget {
       }
     }
     final String term = inspector.row.sortText;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color accent = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spacing.gap,
@@ -747,7 +744,7 @@ class _EditTabState extends ConsumerState<_EditTab> {
                 key: ValueKey<String>('srs-browse-field-${f.name}'),
                 name: f.name,
                 model: _models[f.id]!,
-                // 与编辑页同一个字段 AI 键（BUG-5380）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
+                // 与编辑页同一个字段 AI 键（BUG-5470）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
                 headerActions: srsFieldAiHeaderActions(
                   this.context,
                   ref,
@@ -893,7 +890,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   Future<void> _load() async {
     try {
       await _read();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowseInspector.history', e, stack);
       if (mounted) setState(() => _loadError = e);
     }
@@ -906,7 +903,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   }
 
   Future<void> _read() async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null) return;
     final SrsCardHistory history = await store.history(widget.detail.card.id);
     final SrsDeckTree tree = await store.deckTree();
@@ -918,22 +915,20 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     final SrsSchedulingConfig config = tree[deck] == null
         ? const SrsSchedulingConfig()
         : tree.schedulingConfig(deck);
-    final FsrsEngine? engine = store.engine;
+    final FsrsEngine engine = store.engine;
     final SrsAlgorithm alg = config.algorithm.memoryAlgorithm;
     final List<SrsReviewLog> logs = history.effective;
     final int interval = widget.row.intervalDays ?? 1;
-    final List<({int atMs, double r})> curve = engine == null
-        ? const <({int atMs, double r})>[]
-        : srsBrowseRetentionCurve(
-            engine: engine,
-            algorithm: alg,
-            params: config.params.length == alg.paramCount
-                ? config.params
-                : engine.defaultParams(alg),
-            logs: logs,
-            nowMs: nowMs,
-            futureDays: math.max(7, interval * 1.5),
-          );
+    final List<({int atMs, double r})> curve = srsBrowseRetentionCurve(
+      engine: engine,
+      algorithm: alg,
+      params: config.params.length == alg.paramCount
+          ? config.params
+          : engine.defaultParams(alg),
+      logs: logs,
+      nowMs: nowMs,
+      futureDays: math.max(7, interval * 1.5),
+    );
     if (!mounted) return;
     setState(() {
       _loadError = null;
@@ -977,11 +972,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
       ),
       (t.srs_browse_history_reviews, '${row.reps} · ${row.lapses}'),
     ];
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : scheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<Widget> children = <Widget>[
       LayoutBuilder(
         builder: (BuildContext context, BoxConstraints c) {
@@ -1060,9 +1051,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                           target: data.target,
                           nowMs: data.nowMs,
                           progress: p,
-                          line: apple
-                              ? appleColorsOf(context).accent
-                              : scheme.primary,
+                          line: FushiRoleColors.of(context).accent,
                           guide: muted.withValues(alpha: 0.4),
                         ),
                       ),
@@ -1143,9 +1132,11 @@ class _LogRow extends StatelessWidget {
           if (days != null && days > 0) t.srs_browse_history_days(n: days),
         ].join(' · '),
       ),
-      trailing: log.durationMs > 0
+      trailing: srsCountedAnswerMs(log) > 0
           ? Text(
-              t.srs_browse_history_seconds(n: (log.durationMs / 1000).round()),
+              t.srs_browse_history_seconds(
+                n: (srsCountedAnswerMs(log) / 1000).round(),
+              ),
             )
           : null,
     );
@@ -1341,7 +1332,6 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final SrsBrowseRow? item = widget.result.rowAt(_index);
     final String title = item == null || item.sortText.isEmpty
         ? t.srs_browse_preview
@@ -1370,7 +1360,8 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
         title: title,
         subtitle: position,
         masthead: true,
-        actions: apple || shellRedesignActive(context)
+        // Apple 必然是重设计外壳（墨水屏强制 M3E），所以只判外壳形态。
+        actions: shellRedesignActive(context)
             ? <Widget>[
                 for (final FushiToolbarItem i in nav)
                   FushiIconButton(
@@ -1382,31 +1373,27 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
                   ),
               ]
             : const <Widget>[],
-        header: apple
-            ? null
-            : Padding(
-                padding: EdgeInsets.fromLTRB(
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
+        materialHeader: Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.spacing.page,
+            tokens.spacing.gap,
+            tokens.spacing.page,
+            tokens.spacing.gap,
+          ),
+          child: FushiFloatingTopBar(
+            title: title,
+            subtitle: position,
+            leading: <FushiToolbarItem>[
+              if (navigator != null && navigator.canPop())
+                FushiToolbarItem(
+                  icon: FushiIcons.back,
+                  label: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => unawaited(navigator.maybePop()),
                 ),
-                child: FushiFloatingTopBar(
-                  title: title,
-                  subtitle: position,
-                  leading: <FushiToolbarItem>[
-                    if (navigator != null && navigator.canPop())
-                      FushiToolbarItem(
-                        icon: FushiIcons.back,
-                        label: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip,
-                        onPressed: () => unawaited(navigator.maybePop()),
-                      ),
-                  ],
-                  actions: <List<FushiToolbarItem>>[nav],
-                ),
-              ),
+            ],
+            actions: <List<FushiToolbarItem>>[nav],
+          ),
+        ),
         body: SafeArea(
           child: Padding(
             padding: EdgeInsets.fromLTRB(

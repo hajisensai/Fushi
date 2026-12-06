@@ -13,9 +13,35 @@ class VideoSubtitleRegistry {
 
   final List<VideoSubtitleProvider> providers;
 
+  /// 这次请求实际要问的来源：带钉选条目（[VideoSubtitleSearchRequest.pinnedEntry]）时
+  /// 只问被钉的那一家——「只在这个条目里找」，别家按作品身份搜到的不算数；否则全部。
+  List<VideoSubtitleProvider> _participants(
+    VideoSubtitleSearchRequest request,
+  ) {
+    final VideoSubtitlePinnedEntry? pinned = request.pinnedEntry;
+    if (pinned == null) return providers;
+    return <VideoSubtitleProvider>[
+      for (final VideoSubtitleProvider provider in providers)
+        if (provider.id == pinned.providerId) provider,
+    ];
+  }
+
   Future<ProviderBatchResult<VideoSubtitleCandidate>> search(
     VideoSubtitleSearchRequest request,
   ) async {
+    final VideoSubtitlePinnedEntry? pinned = request.pinnedEntry;
+    final List<VideoSubtitleProvider> participants = _participants(request);
+    if (pinned != null && participants.isEmpty) {
+      // 被钉的来源本机没配（没填 key / 关掉了）：如实报出来，不悄悄换别家按作品身份搜。
+      final ExternalProviderFailure failure = ExternalProviderFailure(
+        providerId: pinned.providerId,
+        operation: 'search',
+        kind: ExternalProviderFailureKind.unsupported,
+        message: 'the pinned subtitle source is not configured',
+      );
+      engineLog.logDiagnostic('VideoSubtitleRegistry.search', failure);
+      return ProviderBatchResult<VideoSubtitleCandidate>.failure(failure);
+    }
     final bool anime =
         request.media?.discoveryCategory == VideoDiscoveryCategory.anime;
     // 此前非动画只放 OpenSubtitles，理由大概是「Jimaku 是番剧字幕站」。这不成立：
@@ -23,7 +49,7 @@ class VideoSubtitleRegistry {
     // 日语字幕、OpenSubtitles 又最缺日语轨的一类。真正把真人剧挡死的是
     // JimakuAnimeFilter（BUG-1694），那个修好之后这道分类门就只剩「少搜一家」的
     // 净损失。动画仍旧 Jimaku 优先，排序不变。
-    final List<VideoSubtitleProvider> applicable = providers.toList()
+    final List<VideoSubtitleProvider> applicable = participants.toList()
       ..sort((VideoSubtitleProvider a, VideoSubtitleProvider b) {
         if (anime && a.id != b.id) {
           if (a.id == 'jimaku') return -1;
@@ -70,15 +96,19 @@ class VideoSubtitleRegistry {
   /// 不能只报 `failures.first`：正常应答但零命中的来源不进 failures，于是「Jimaku
   /// 没搜到这部作品」会被另一家的超时盖住，用户看到「超时」去查网络，真正该查的
   /// 身份问题无人知晓（BUG-3926）。
+  ///
+  /// 只列这次 [request] 实际问过的来源（钉选条目时只有被钉的那家）：没问过的报
+  /// 「no match」会让人以为它也搜过。
   String describeEmptySearch(
-    ProviderBatchResult<VideoSubtitleCandidate> result,
-  ) {
+    ProviderBatchResult<VideoSubtitleCandidate> result, {
+    required VideoSubtitleSearchRequest request,
+  }) {
     final Map<String, String> failed = <String, String>{};
     for (final ExternalProviderFailure failure in result.failures) {
       failed.putIfAbsent(failure.providerId, () => failure.message);
     }
     return <String>[
-      for (final VideoSubtitleProvider provider in providers)
+      for (final VideoSubtitleProvider provider in _participants(request))
         '${provider.id}: ${failed.remove(provider.id) ?? 'no match'}',
       // 不属于任何已登记来源的失败（理论上没有）也要说出来，不吞。
       for (final MapEntry<String, String> rest in failed.entries)

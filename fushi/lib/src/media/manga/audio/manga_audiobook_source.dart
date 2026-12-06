@@ -11,7 +11,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -99,8 +98,9 @@ bool attachTokenTimingIfAligned(List<AudioCue> stored, List<AudioCue> parsed) {
 Future<MangaAudiobookMatchResult> matchMangaAudiobookInBackground(
   List<MangaAudiobookQueryLine> lines,
   List<MangaAudiobookCue> corpus,
-) =>
-    Isolate.run(() => matchMangaLinesToAudiobook(lines: lines, corpus: corpus));
+) => runIsolateWithRoots(
+  () => matchMangaLinesToAudiobook(lines: lines, corpus: corpus),
+);
 
 /// 按 bookKey 与库里的原始标题给出展示名。
 typedef MangaBookTitleResolver =
@@ -154,8 +154,12 @@ class MangaAudiobookSourceService {
   /// `manga.json`、演出稿的页下标没有统一坐标，不支持——返回 null，读不出来也返回 null。
   Future<MokuroPayload?> loadPayload(String bookKey) async {
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null || row.extractDir.isEmpty) return null;
-    final File json = File(p.join(row.extractDir, row.epubPath));
+    if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
+      return null;
+    }
+    final File json = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (!await json.exists()) return null;
     try {
       return parseMangaJson(await json.readAsString());
@@ -184,7 +188,7 @@ class MangaAudiobookSourceService {
       final List<AudioCue> stored = await repo.cuesForBook(key);
       counts[key] = stored.length;
       if (stored.isEmpty) continue;
-      final Audiobook? ab = await repo.findByBookKey(key);
+      final Audiobook? ab = await repo.registrationForBook(key);
       if (ab != null && await _attachTiming(key, ab, stored)) timed.add(key);
       cues.addAll(stored.map(MangaAudiobookCue.fromAudioCue));
     }
@@ -206,7 +210,7 @@ class MangaAudiobookSourceService {
       final List<AudioCue> parsed = await parseCuesForFormat(file, bookKey, 0);
       if (!await attachAsrCueTokenTiming(parsed, file.path)) return false;
       return attachTokenTimingIfAligned(stored, parsed);
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 逐 token 时间是可选增强：读不动只是半句命中不可用，整句匹配照常。
       ErrorLogService.instance.log(
         'MangaAudiobookSource.tokenTiming',

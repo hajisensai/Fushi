@@ -154,6 +154,13 @@ describe('/v1/decisions 读写', () => {
     expect(list.data.items.map((x) => [x.id, x.stage])).toEqual([['fb1', 'todo'], ['pr1', 'todo']]);
     expect((await api(env, key, 'GET', '/v1/decisions/pr1')).data.item.notes).toEqual([]);
     expect((await api(env, key, 'GET', '/v1/decisions/nope')).status).toBe(404);
+
+    // list --raw / show 导出的行原样回灌：null 决定、空留言都等于没给，不算迁移字段。
+    const dumped = await api(env, key, 'POST', '/v1/decisions',
+      { body: { items: [{ id: 'm2', title: 't', ask: 'a', verdict: null, choice: null, notes: [] }] } });
+    expect(dumped.data).toEqual({ inserted: ['m2'], skipped: [] });
+    expect((await api(env, key, 'POST', '/v1/decisions', { body: { items: [{ id: 'm3', title: 't', ask: 'a', notes: [{ body: 'x' }] }] } })).data.detail)
+      .toMatch(/迁移字段/);
   });
 
   it('留言记为 Claude 并带签发人；校正决定校验方案、记无署名；结单后不能再校正', async () => {

@@ -4,7 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/models/dictionary_download_controller.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart'
     show DictionaryRepository, RemoteDictionary, RemoteDictionaryHostSource;
@@ -23,8 +26,11 @@ import 'package:fushi/src/pages/implementations/dictionary_manager_panels.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart' show ToastSeverity;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 词典管理页的服务器托管词典行（设计稿 1）：与本机词典同一条混排列表，
 /// 每行一个来源标签，列表上方来源筛选，服务器行的开关写配置的 hidden，服务器上
@@ -32,7 +38,9 @@ import '../helpers/test_platform_services.dart';
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this.store, this.remote, {List<RemoteDictionary>? catalog})
     : catalogRows = catalog,
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final List<Dictionary> store;
   List<RemoteDictionary> remote;
@@ -57,24 +65,6 @@ class _FakeAppModel extends AppModel {
 
   List<Dictionary> _ofType(DictionaryType type) =>
       _sorted().where((Dictionary d) => d.type == type).toList();
-
-  @override
-  List<Dictionary> get dictionaries => _sorted();
-  @override
-  List<Dictionary> get termDictionaries => _ofType(DictionaryType.term);
-  @override
-  List<Dictionary> get kanjiDictionaries => _ofType(DictionaryType.kanji);
-  @override
-  List<Dictionary> get kanjiSectionDictionaries =>
-      kanjiSectionDictionariesOf(_sorted());
-  @override
-  List<Dictionary> get freqDictionaries => _ofType(DictionaryType.frequency);
-  @override
-  List<Dictionary> get pitchDictionaries => _ofType(DictionaryType.pitch);
-
-  @override
-  List<RemoteDictionary> get remoteDictionaries =>
-      List<RemoteDictionary>.of(remote)..sort(RemoteDictionary.compareByOrder);
 
   @override
   Future<Map<String, String>> remoteDictionaryHostNames() async =>
@@ -114,8 +104,8 @@ class _FakeAppModel extends AppModel {
       refreshedHosts.add(hostId);
 
   @override
-  Map<String, RemoteDictionaryHostReachability>
-  get remoteDictionaryHostReachability => reachability;
+  DictionaryLookupService get dictionaryLookup => _lookup;
+  late final DictionaryLookupService _lookup = _FakeLookup(this);
 
   @override
   bool get canRefreshRemoteDictionaries => true;
@@ -125,35 +115,6 @@ class _FakeAppModel extends AppModel {
 
   @override
   Future<void> showProfilesMenu() async => profilesOpened++;
-
-  @override
-  Future<void> setRemoteDictionaryLocalDisplayName(
-    RemoteDictionary dictionary,
-    String? displayName,
-  ) async {
-    localNameWrites.add((dictionary.name, displayName));
-    remote = <RemoteDictionary>[
-      for (final RemoteDictionary r in remote)
-        r.key == dictionary.key
-            ? RemoteDictionary(
-                hostId: r.hostId,
-                name: r.name,
-                type: r.type,
-                order: r.order,
-                lastSeenAt: r.lastSeenAt,
-                hidden: r.hidden,
-                revision: r.revision,
-                sourceLanguage: r.sourceLanguage,
-                missingSince: r.missingSince,
-                localDisplayName: displayName,
-              )
-            : r,
-    ];
-  }
-
-  @override
-  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
-      const <String, bool>{'h1': false};
 
   @override
   Future<void> setRemoteDictionaryHidden(
@@ -169,39 +130,6 @@ class _FakeAppModel extends AppModel {
 
   /// 「两者」行开关镜像的写入（名字, hidden）：各 host 的同名目录行，含不查词的。
   final List<(String, bool)> catalogHiddenWrites = <(String, bool)>[];
-
-  @override
-  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {
-    catalogHiddenWrites.add((name, hidden));
-    List<RemoteDictionary> apply(List<RemoteDictionary> rows) =>
-        <RemoteDictionary>[
-          for (final RemoteDictionary r in rows)
-            r.name == name ? r.copyWith(hidden: hidden) : r,
-        ];
-    remote = apply(remote);
-    if (catalogRows case final List<RemoteDictionary> rows) {
-      catalogRows = apply(rows);
-    }
-  }
-
-  @override
-  Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) async {
-    store
-        .firstWhere((Dictionary d) => d.name == dictionary.name)
-        .hiddenLanguages = hidden
-        ? <String>['ja']
-        : <String>[];
-    dictionary.hiddenLanguages = hidden ? <String>['ja'] : <String>[];
-  }
-
-  @override
-  Future<void> forgetRemoteDictionary(String hostId, String name) async {
-    forgotten.add((hostId, name));
-    remote = <RemoteDictionary>[
-      for (final RemoteDictionary r in remote)
-        if (!(r.hostId == hostId && r.name == name)) r,
-    ];
-  }
 
   @override
   Future<void> updateMixedDictionaryOrder(
@@ -240,17 +168,162 @@ class _FakeAppModel extends AppModel {
       DictionaryDownloadController(showOutcome: outcomes.add);
 
   @override
-  DictionaryDownloadController get dictionaryDownloadController => _downloads;
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance = _FakeMaintenance(
+    this,
+    dictionaryLookup,
+  );
 
   @override
   Map<String, DictionaryFormat> get dictionaryFormats =>
       <String, DictionaryFormat>{'yomichan': YomichanFormat.instance};
 
   @override
-  bool get autoUpdateDictionaries => false;
+  late final DictionaryRepository dictRepo = _FakeAppModelDict(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。
+/// 查词服务替身：来源卡片读的可达性与「host 有没有套用词典选择」。
+class _FakeLookup extends DictionaryLookupService {
+  _FakeLookup(this._app) : super(_app, isDictionaryPopupProcess: _mainProcess);
+
+  static bool _mainProcess() => false;
+
+  final _FakeAppModel _app;
+
+  @override
+  Map<String, RemoteDictionaryHostReachability>
+  get remoteDictionaryHostReachability => _app.reachability;
+
+  @override
+  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
+      const <String, bool>{'h1': false};
+}
+
+/// 词典维护替身：下载任务结果收进 [_FakeAppModel.outcomes]。
+class _FakeMaintenance extends DictionaryMaintenanceService {
+  _FakeMaintenance(this._app, DictionaryLookupService lookup)
+    : super(_app, lookup);
+
+  final _FakeAppModel _app;
+
+  @override
+  DictionaryDownloadController get dictionaryDownloadController =>
+      _app._downloads;
+}
+
+class _FakeAppModelDict extends Fake implements DictionaryRepository {
+  _FakeAppModelDict(this._app);
+
+  final _FakeAppModel _app;
+
+  @override
+  Future<void> setDictionaryHidden(
+    Dictionary dictionary,
+    String languageCode,
+    bool hidden,
+  ) async {
+    _app.store
+        .firstWhere((Dictionary d) => d.name == dictionary.name)
+        .hiddenLanguages = hidden
+        ? <String>['ja']
+        : <String>[];
+    dictionary.hiddenLanguages = hidden ? <String>['ja'] : <String>[];
+  }
+
+  @override
+  List<Dictionary> get dictionaries => _app._sorted();
+
+  @override
+  List<Dictionary> get termDictionaries => _app._ofType(DictionaryType.term);
+
+  @override
+  List<Dictionary> get kanjiDictionaries => _app._ofType(DictionaryType.kanji);
+
+  @override
+  List<Dictionary> get kanjiSectionDictionaries =>
+      kanjiSectionDictionariesOf(_app._sorted());
+
+  @override
+  List<Dictionary> get freqDictionaries =>
+      _app._ofType(DictionaryType.frequency);
+
+  @override
+  List<Dictionary> get pitchDictionaries => _app._ofType(DictionaryType.pitch);
+
+  @override
+  List<RemoteDictionary> get remoteDictionaries =>
+      List<RemoteDictionary>.of(_app.remote)
+        ..sort(RemoteDictionary.compareByOrder);
+
+  @override
+  Future<void> setRemoteDictionaryLocalDisplayName(
+    RemoteDictionary dictionary,
+    String? displayName,
+  ) async {
+    _app.localNameWrites.add((dictionary.name, displayName));
+    _app.remote = <RemoteDictionary>[
+      for (final RemoteDictionary r in _app.remote)
+        r.key == dictionary.key
+            ? RemoteDictionary(
+                hostId: r.hostId,
+                name: r.name,
+                type: r.type,
+                order: r.order,
+                lastSeenAt: r.lastSeenAt,
+                hidden: r.hidden,
+                revision: r.revision,
+                sourceLanguage: r.sourceLanguage,
+                missingSince: r.missingSince,
+                localDisplayName: displayName,
+              )
+            : r,
+    ];
+  }
+
+  @override
+  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {
+    _app.catalogHiddenWrites.add((name, hidden));
+    List<RemoteDictionary> apply(List<RemoteDictionary> rows) =>
+        <RemoteDictionary>[
+          for (final RemoteDictionary r in rows)
+            r.name == name ? r.copyWith(hidden: hidden) : r,
+        ];
+    _app.remote = apply(_app.remote);
+    if (_app.catalogRows case final List<RemoteDictionary> rows) {
+      _app.catalogRows = apply(rows);
+    }
+  }
+
+  @override
+  Future<void> forgetRemoteDictionary(String hostId, String name) async {
+    _app.forgotten.add((hostId, name));
+    _app.remote = <RemoteDictionary>[
+      for (final RemoteDictionary r in _app.remote)
+        if (!(r.hostId == hostId && r.name == name)) r,
+    ];
+  }
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
+
   @override
   DictionaryUpdateInterval get dictionaryUpdateInterval =>
       DictionaryUpdateInterval.weekly;
+
+  @override
+  bool get autoUpdateDictionaries => false;
+
   @override
   DateTime? get lastDictionaryUpdateAt => null;
 }
@@ -1297,5 +1370,88 @@ void main() {
     );
     await _pressEnter(tester);
     expect(refreshed, 1);
+  });
+
+  // 反馈 ujt4V8GdT8：本机词典文件丢了（元数据还在），互联 host 上有同名副本——以前只能在线
+  // 重下或手选文件，host 上那份拉不回来。现在详情给「从 <host> 恢复」，横幅给一键全部恢复。
+  group('missing files with a server copy', () {
+    setUp(() {
+      DictionaryFileHealthMonitor.instance.value = const DictionaryFileHealth(
+        issues: <String, DictionaryFileIssue>{
+          'JMdict': DictionaryFileIssue.missing,
+          'Local only': DictionaryFileIssue.missing,
+        },
+      );
+    });
+    tearDown(
+      () => DictionaryFileHealthMonitor.instance.value =
+          DictionaryFileHealth.healthy,
+    );
+
+    testWidgets(
+      'detail offers Restore from the host that has it; Enter pulls',
+      (WidgetTester tester) async {
+        final _FakeAppModel model = await _pumpPage(tester);
+        Focus.of(tester.element(find.text('JMdict'))).requestFocus();
+        await tester.pump();
+        await _pressEnter(tester);
+        final Finder restore = find.byKey(
+          const ValueKey<String>('dict-file-issue-restore-h1'),
+        );
+        expect(restore, findsOneWidget);
+        expect(find.text('Restore from Box'), findsOneWidget);
+        // h2 目录上没有 JMdict：不给从 h2 恢复。
+        expect(
+          find.byKey(const ValueKey<String>('dict-file-issue-restore-h2')),
+          findsNothing,
+        );
+
+        await _focusInside(tester, restore);
+        await _pressEnter(tester);
+        await _settle(tester);
+        expect(model.transfer!.downloads, <(String, String)>[('h1', 'JMdict')]);
+        expect(model.outcomes.single.severity, ToastSeverity.success);
+      },
+    );
+
+    testWidgets('no server copy: no Restore action (re-import / delete stay)', (
+      WidgetTester tester,
+    ) async {
+      await _pumpPage(tester);
+      Focus.of(tester.element(find.text('Local only'))).requestFocus();
+      await tester.pump();
+      await _pressEnter(tester);
+      expect(
+        find.byKey(const ValueKey<String>('dict-file-issue-reimport')),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (Widget w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith(
+                'dict-file-issue-restore-',
+              ),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('banner restores every restorable one in one run', (
+      WidgetTester tester,
+    ) async {
+      final _FakeAppModel model = await _pumpPage(tester);
+      final Finder all = find.byKey(
+        const ValueKey<String>('dict-file-health-restore-all'),
+      );
+      expect(all, findsOneWidget);
+      expect(find.text('Restore 1 from server'), findsOneWidget);
+
+      await _focusInside(tester, all);
+      await _pressEnter(tester);
+      await _settle(tester);
+      expect(model.transfer!.downloads, <(String, String)>[('h1', 'JMdict')]);
+      expect(model.outcomes.single.message, 'Restored 1 dictionaries');
+    });
   });
 }

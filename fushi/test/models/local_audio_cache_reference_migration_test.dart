@@ -131,7 +131,7 @@ void main() {
         LocalAudioSourcePref(name: 'other'),
       ]);
       expect(path.isWithin(store.path, migrated.last.path), isTrue);
-      expect(LocalAudioManager.isInternalCopyName(migrated.last.path), isTrue);
+      expect(_isInternalCopyName(migrated.last.path), isTrue);
       final List<dynamic> expectedSources = List<dynamic>.from(
         beforeSources as List,
       );
@@ -146,12 +146,7 @@ void main() {
       await prefs.loadFromDb();
       await manager.migrateTemporaryReferences(temporary);
       expect(manager.entries.last.path, migrated.last.path);
-      expect(
-        store.listSync().whereType<File>().where(
-          (File file) => LocalAudioManager.isInternalCopyName(file.path),
-        ),
-        hasLength(1),
-      );
+      expect(_internalCopiesIn(manager.libraryDirectory), hasLength(1));
     },
   );
 
@@ -173,12 +168,7 @@ void main() {
       final Map<String, String> before = prefs.prefsSnapshot;
       await manager.migrateTemporaryReferences(temporary);
       expect(prefs.prefsSnapshot, before);
-      expect(
-        store.listSync().whereType<File>().where(
-          (File file) => LocalAudioManager.isInternalCopyName(file.path),
-        ),
-        isEmpty,
-      );
+      expect(_internalCopiesIn(manager.libraryDirectory), isEmpty);
       expect(File(invalid).readAsStringSync(), 'not sqlite');
     },
   );
@@ -298,12 +288,7 @@ void main() {
       expect(copiedPath, isNotNull);
       expect(File(copiedPath!).existsSync(), isTrue);
       // CAS 失败只留下可回收副本，不重试并覆盖用户刚保存的配置。
-      expect(
-        store.listSync().whereType<File>().where(
-          (File file) => LocalAudioManager.isInternalCopyName(file.path),
-        ),
-        hasLength(1),
-      );
+      expect(_internalCopiesIn(manager.libraryDirectory), hasLength(1));
       await manager.pruneOrphans(
         concurrentManager.entries.map((LocalAudioDbEntry entry) => entry.path),
       );
@@ -368,3 +353,16 @@ void main() {
     },
   );
 }
+
+/// 复制模式导入的库副本命名（`LocalAudioManager` 的内部副本）。
+bool _isInternalCopyName(String filePath) =>
+    RegExp(r'^local_audio_\d+\.db$').hasMatch(path.basename(filePath));
+
+/// [library] 里的库副本（目录还没建过时为空）。
+List<File> _internalCopiesIn(Directory library) => library.existsSync()
+    ? library
+          .listSync()
+          .whereType<File>()
+          .where((File file) => _isInternalCopyName(file.path))
+          .toList()
+    : <File>[];

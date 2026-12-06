@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 import 'srs_test_support.dart' show openSrsTestStorage;
 
@@ -21,6 +23,7 @@ void main() {
       core: srs.core,
       profileUid: _kProfile,
       deviceId: 'memo-test',
+      engine: FfiFsrsEngine.create(),
     );
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
@@ -40,7 +43,7 @@ void main() {
         srsLapisFieldId(_kProfile, 'Expression'): '猫',
       },
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 绕过事件直接在缓存里造一条「待裁决」：不推进内容指纹。信号递增后仍是上次的结果，
@@ -51,20 +54,63 @@ void main() {
       'UPDATE notes SET pending_decision = 1 WHERE lower(hex(id)) = ?',
       <Object>[note.replaceAll('-', '').toLowerCase()],
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, fp);
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 一条牌组收起（界面状态）同样不推进指纹。
     await store.setDeckCollapsed(store.defaultDeckId, true);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, fp);
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 内容修改记录落库：指纹变，重算（读到缓存里那条待裁决）。
     await store.setFlag((await store.cardsOfNote(note)).single.id, 2);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, isNot(fp));
     expect(await container.read(srsConflictCountProvider.future), 1);
+  });
+
+  test('冲突角标数「可能重复的笔记」组，与冲突页同口径；标过「不是重复」后不再数（反馈 4cqrL4u9UI）', () async {
+    final SrsStorage srs = await openSrsTestStorage();
+    final SrsDbStore store = await SrsDbStore.open(
+      core: srs.core,
+      profileUid: _kProfile,
+      deviceId: 'memo-test',
+      engine: FfiFsrsEngine.create(),
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        srsStoreProvider.overrideWith((Ref ref) async => store),
+      ],
+    );
+    addTearDown(container.dispose);
+    final ProviderSubscription<AsyncValue<int>> sub = container.listen(
+      srsConflictCountProvider,
+      (_, _) {},
+    );
+    addTearDown(sub.close);
+
+    Future<String> add(String expression, String reading) => store.createNote(
+      noteTypeId: store.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(_kProfile, 'Expression'): expression,
+        srsLapisReadingFieldId(_kProfile): reading,
+      },
+    );
+    final String a = await add('雪', 'ゆき');
+    final String b = await add('雪', 'ゆき');
+    await add('雪', 'せつ');
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+    expect(await store.duplicateNoteGroups(), hasLength(1));
+    expect(
+      await container.read(srsConflictCountProvider.future),
+      1,
+      reason: '只有重复笔记组时角标不能是 0：冲突页会列出这一组',
+    );
+
+    await store.dismissDuplicates(<String>[a, b]);
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+    expect(await container.read(srsConflictCountProvider.future), 0);
   });
 }

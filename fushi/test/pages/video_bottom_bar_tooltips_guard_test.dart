@@ -91,15 +91,21 @@ void main() {
       greaterThanOrEqualTo(3),
       reason: 'previous/play/next cue buttons each need a Tooltip',
     );
+    // 短 / 长步进四颗 seek 键的 tooltip 都走 _videoControlItemTooltip（带当前配置的
+    // 秒数：短步进 seekSeconds、长步进 longSeekSeconds），不再写死「10 秒」。
     expect(
-      'tooltip: t.video_bottom_seek_back'.allMatches(slotButtons).length,
+      'tooltip: _videoControlItemTooltip(item)'.allMatches(slotButtons).length,
       1,
-      reason: '-10s seek button should pass tooltip into _seekLabelButton',
+      reason:
+          'each seek button should pass its dynamic tooltip to '
+          '_seekLabelButton',
     );
+    // 旧的写死「10 秒」文案键（video_bottom_seek_back / forward）不再出现在底栏。
     expect(
-      'tooltip: t.video_bottom_seek_forward'.allMatches(slotButtons).length,
-      1,
-      reason: '+10s seek button should pass tooltip into _seekLabelButton',
+      RegExp(
+        r't\.video_bottom_seek_(back|forward)(?!_seconds_label)',
+      ).hasMatch(slotButtons),
+      isFalse,
     );
     expect(
       bar.contains('VideoControlSlot.bottomCenter'),
@@ -115,20 +121,28 @@ void main() {
     // 缩进变了；守的是「委托给共享 helper」这条，不是缩进。2026-10-05 M3E 重做在
     // Expanded 与 helper 之间夹了一层显隐位移（VideoM3eChromeSlide），故只钉
     // 「helper 作为 child 出现且各一次」。
+    // 两套主题的底栏都经 chrome 契约（[_VideoChromeSkin.bottomButtonBar]）取，M3E
+    // 的按钮行（[_m3eBottomButtonBar]）把 desktop 原样传给共享 helper。
     final String flat = corpus.replaceAll(RegExp(r'\s+'), '');
     expect(
-      'child:_centeredBottomControlBar(controller,desktop:true)'
+      '...skin.bottomButtonBar(this,controller,layout,desktop:true)'
           .allMatches(flat)
           .length,
       1,
       reason: 'desktop bottom bar should use the shared helper',
     );
     expect(
-      'child:_centeredBottomControlBar(controller,desktop:false)'
+      '...skin.bottomButtonBar(this,controller,layout,desktop:false)'
           .allMatches(flat)
           .length,
       1,
       reason: 'mobile bottom bar should use the shared helper',
+    );
+    expect(
+      'child:_centeredBottomControlBar(controller,desktop:desktop)'
+          .allMatches(flat)
+          .length,
+      1,
     );
   });
 

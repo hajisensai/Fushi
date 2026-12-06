@@ -10,12 +10,23 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import '../srs/srs_test_support.dart' show openSrsTestStorage;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
+
+import '../srs/srs_test_support.dart' show openSrsTestStorage;
 
 class _NoLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -70,6 +81,7 @@ void main() {
       core: srs.core,
       profileUid: '01928c3e-0000-7000-8000-0000000000ff',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     endpoint = SrsAnkiConnectEndpoint(
       handler: SrsAnkiConnectHandler(
