@@ -81,10 +81,12 @@ sealed class _VideoSubtitleRoute {
 
   // ── 生成字幕 / 整集音频 ───────────────────────────────────────────────────
 
-  /// 字幕工作台里嵌的「生成字幕」面板；这一集跑不了管线时 null。
+  /// 字幕工作台里嵌的「生成字幕」面板；这一集跑不了管线时 null。[autoFetchAudio] 见
+  /// [_VideoPlaybackDriver.subtitleStudioPanel]（本机文件不用拉，忽略它）。
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   });
 
   /// 打开「生成字幕」管线。
@@ -221,6 +223,7 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   }) => _state._librarySubtitleStudioPanel(controller, inApp: inApp);
 
   @override
@@ -364,7 +367,13 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
-  }) => _state._remoteSubtitleStudioPanel(backend, controller, inApp: inApp);
+    bool autoFetchAudio = false,
+  }) => _state._remoteSubtitleStudioPanel(
+    backend,
+    controller,
+    inApp: inApp,
+    autoFetchAudio: autoFetchAudio,
+  );
 
   @override
   Future<void> openPipeline(
