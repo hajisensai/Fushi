@@ -507,6 +507,9 @@ Future<void> _handleMineBridge(
     'ankiConnect': false,
     'noteId': null,
   };
+  // 句子音频格式在 try 之外读：下面的 catch 接所有失败，偏好没装载完的失败不能被它当成
+  // 「制卡失败」吞掉走另一条路（preferences_via_prefs_core 的 ready-check）。
+  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
   try {
     final Map<Object?, Object?> raw = _firstMapArg(message);
     final Map<String, String> requested = <String, String>{
@@ -532,6 +535,8 @@ Future<void> _handleMineBridge(
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
+          // model 非空时 audioFormat 必非空（同一个 model 在 try 之前读的）。
+          audioFormat: audioFormat!,
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -590,6 +595,7 @@ Future<Map<String, Object?>> _mineEntry(
   String? coverPath,
   bool recordStats = true,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  required SentenceAudioFormat audioFormat,
   bool toastOutcome = false,
 }) async {
   await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -602,7 +608,7 @@ Future<Map<String, Object?>> _mineEntry(
       await prepareOverlaySentenceAudio(
         sentenceAudio,
         fields: fields,
-        audioFormat: model.prefsRepo.miningAudioFormat,
+        audioFormat: audioFormat,
       );
   final MineOutcome outcome;
   try {
@@ -733,6 +739,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
             crop: plan.crop,
             mosaic: plan.mosaic,
           );
+    final SentenceAudioFormat audioFormat = model.prefsRepo.miningAudioFormat;
     try {
       return updateNoteId == null
           ? await _mineEntry(
@@ -742,6 +749,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
               coverPath: cover?.path,
               recordStats: false,
               sentenceAudio: sentenceAudio,
+              audioFormat: audioFormat,
               toastOutcome: frame?.reportOutcomeOnHost ?? false,
             )
           : await _updateEntry(
@@ -751,6 +759,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
               sentenceContext,
               coverPath: cover?.path,
               sentenceAudio: sentenceAudio,
+              audioFormat: audioFormat,
             );
     } finally {
       if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
@@ -1061,6 +1070,8 @@ Future<void> _handleUpdateBridge(
     'ankiConnect': false,
     'noteId': null,
   };
+  // 同 [_handleMineBridge]：偏好在接所有失败的 try 之外读。
+  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
   try {
     final Map<Object?, Object?> envelope = _firstMapArg(message);
     final int? noteId = (envelope['noteId'] is num)
@@ -1094,6 +1105,7 @@ Future<void> _handleUpdateBridge(
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
+          audioFormat: audioFormat!,
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -1132,6 +1144,7 @@ Future<Map<String, Object?>> _updateEntry(
   String sentenceContext, {
   String? coverPath,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  required SentenceAudioFormat audioFormat,
 }) async {
   await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
   final BaseAnkiRepository repo = model.miningAnkiRepository;
@@ -1139,7 +1152,7 @@ Future<Map<String, Object?>> _updateEntry(
       await prepareOverlaySentenceAudio(
         sentenceAudio,
         fields: fields,
-        audioFormat: model.prefsRepo.miningAudioFormat,
+        audioFormat: audioFormat,
       );
   final MineOutcome outcome;
   try {
