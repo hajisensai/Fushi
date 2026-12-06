@@ -413,10 +413,12 @@ bool matchesVideoWatchStatus({
 /// [isAttachedExtra] = 该条目是刮削已挂到某部作品下的特典 / 花絮（NCOP 等）。
 /// 它虽不是合集成员，也属于那部作品，视为系列内：不进「非系列」散片档（拍板
 /// iq5LGY1BWp），「系列内」档则收进来。
+/// 必填：每个调用点都要显式回答「是不是已挂作品的特典」，判不出（如远端占位）
+/// 就明写 `false`，不靠默认值静默漏判。
 bool matchesVideoSeriesFilter({
   required VideoSeriesFilter filter,
   required bool inSeries,
-  bool isAttachedExtra = false,
+  required bool isAttachedExtra,
 }) {
   final bool member = inSeries || isAttachedExtra;
   switch (filter) {

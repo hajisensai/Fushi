@@ -6269,6 +6269,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                               matchesVideoSeriesFilter(
                                 filter: _effectiveSeriesFilter,
                                 inSeries: _remoteCollectionId(v) != null,
+                                // 远端占位不带本机刮削挂载信息，判不出是否特典。
+                                isAttachedExtra: false,
                               ) &&
                               matchesVideoWatchStatus(
                                 filter: _watchStatusFilter,

@@ -307,6 +307,7 @@ void main() {
         matchesVideoSeriesFilter(
           filter: VideoSeriesFilter.standalone,
           inSeries: false,
+          isAttachedExtra: false,
         ),
         isTrue,
       );
