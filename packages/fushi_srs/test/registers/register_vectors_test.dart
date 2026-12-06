@@ -440,7 +440,11 @@ Map<String, Object?> _runEntity(Map<String, Object?> v) {
         <Object?>[
           n[0],
           n[1],
-          srsEditIsNoop(edits[n[0]! as String]!, jsonDecode(n[1]! as String)),
+          srsEntityEditIsNoop(
+            edits,
+            n[0]! as String,
+            jsonDecode(n[1]! as String),
+          ),
         ],
     ],
   };
