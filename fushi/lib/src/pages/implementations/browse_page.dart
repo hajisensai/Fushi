@@ -589,6 +589,27 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     }
   }
 
+  /// 下载任务「边下边播」（拍板台 design-b3-n1-play-while-dl）：交给管线
+  /// [VideoDownloadPipelineService.importWhileDownloading] 提前整理并入库。管线拒绝
+  /// （元数据还没就绪、整理 / 入库失败）原样抛给面板的统一失败提示；任务本身照常下载。
+  Future<void> _importDownloadJobWhileDownloading(
+    VideoDownloadJobRow job,
+  ) async {
+    final VideoDownloadPipelineService? pipeline = ref
+        .read(appProvider)
+        .downloadCenter
+        .videoDownloadPipelineService;
+    if (pipeline == null) return;
+    final VideoDownloadEarlyImport outcome = await pipeline
+        .importWhileDownloading(job.jobId);
+    if (!mounted) return;
+    _showDownloadSnack(switch (outcome) {
+      VideoDownloadEarlyImport.imported => t.download_task_import_early_ok,
+      VideoDownloadEarlyImport.downloadFinished =>
+        t.download_task_import_early_finished,
+    });
+  }
+
   /// 「补对齐文件」：把已下完的孤立音频直接喂进统一导入对话框。
   ///
   /// 本仓有声书是字幕对齐驱动的，`download-only-audiobook` 任务落地的只有音频
@@ -1151,6 +1172,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
         await _pairDownloadedAudiobook(job);
       },
       onRelocate: _relocateDownloadJob,
+      onImportWhileDownloading: _importDownloadJobWhileDownloading,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
         final pipeline = appModel.downloadCenter.videoDownloadPipelineService;

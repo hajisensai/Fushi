@@ -115,6 +115,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
   // 与同表其余任务操作同一道「浏览」模块门。
   'POST /api/admin/downloads/:id/relocate': _Change.newRoute,
+  // 第 7 批接回「边下边播」（拍板台 design-b3-n1-play-while-dl，
+  // `downloads.job.import-early`），同上。
+  'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

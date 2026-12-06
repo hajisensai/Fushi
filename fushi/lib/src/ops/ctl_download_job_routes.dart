@@ -11,10 +11,13 @@
 ///   没给 `device` 的磁链 / 种子任务按「下载执行设备」偏好可能落到互联 host；
 /// - 互联 host（`device` = hostId / 地址 / 设备名）：[RemoteDownloadOpFacade]。
 ///
-/// 另有只在本机管线上的任务操作「改名 / 移动」（声明见
-/// `packages/fushi_cli/lib/src/ops/specs/download_job_ops.dart`，CLI 是
-/// `fushi_cli dl relocate <jobId> (--to <目录> | --file <下标> --name <新名>)`）：背后是
-/// [VideoDownloadPipelineService.relocateJob]，与同一张任务表上的其余操作同一道下载中心门。
+/// 另有只在本机管线上的任务操作（声明见
+/// `packages/fushi_cli/lib/src/ops/specs/download_job_ops.dart`）：「改名 / 移动」（CLI
+/// `fushi_cli dl relocate <jobId> (--to <目录> | --file <下标> --name <新名>)`，背后是
+/// [VideoDownloadPipelineService.relocateJob]）与「边下边播」（CLI
+/// `fushi_cli dl import-early <jobId>`，背后是
+/// [VideoDownloadPipelineService.importWhileDownloading]），与同一张任务表上的其余操作
+/// 同一道下载中心门。
 library;
 
 import 'dart:convert';
@@ -49,7 +52,7 @@ List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
       availability: context.gates.downloadCenter,
     ),
   ),
-  ...buildDownloadJobRelocateOpsFor(
+  ...buildDownloadJobPipelineOpsFor(
     () => context.appModel.downloadCenter.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
@@ -382,9 +385,9 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   void release() {}
 }
 
-/// 「改名 / 移动」的操作本体：管线按回调注入；null = 下载中心还没起（合规与模块门由
-/// [availability] 先挡）。
-List<FushiOp> buildDownloadJobRelocateOpsFor(
+/// 只在本机管线上的任务操作本体（「改名 / 移动」「边下边播」）：管线按回调注入；
+/// null = 下载中心还没起（合规与模块门由 [availability] 先挡）。
+List<FushiOp> buildDownloadJobPipelineOpsFor(
   VideoDownloadPipelineService? Function() pipeline, {
   OpAvailability Function()? availability,
 }) => mapDownloadFailures(<FushiOp>[
@@ -423,6 +426,28 @@ List<FushiOp> buildDownloadJobRelocateOpsFor(
           '文件已改名 / 移动到 ${outcome.newPath ?? ''}，但库仍指向旧路径：'
               '${outcome.error ?? ''}',
         ),
+      };
+    },
+  ),
+  DownloadJobOps.importEarly.bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final VideoDownloadPipelineService? service = pipeline();
+      if (service == null) {
+        throw const CtlFailure.unsupported('本机下载中心不可用或还没起来');
+      }
+      final String id = args.requiredText(DownloadJobOps.id);
+      // 不满足判据、元数据没就绪、整理 / 入库失败都是管线拒绝，按下载域的唯一一张表
+      // 换码（[downloadCtlFailure]）。
+      final VideoDownloadEarlyImport outcome = await service
+          .importWhileDownloading(id);
+      return <String, Object?>{
+        'id': id,
+        'status': switch (outcome) {
+          VideoDownloadEarlyImport.imported => 'imported',
+          // 请求轮到前已下完：正常整理入库接手，不再提前入库。
+          VideoDownloadEarlyImport.downloadFinished => 'downloadFinished',
+        },
       };
     },
   ),
