@@ -195,5 +195,18 @@ void main() {
   }
   add(_versionOf('worktree', File(_dataPath).readAsStringSync()));
   File(_outPath).writeAsStringSync(_render(out));
+  // 生成物要过 CI 的 dart format 检查：写完就地格式化，不靠跑完的人记得手动 format。
+  final ProcessResult fmt = Process.runSync(
+    Platform.resolvedExecutable,
+    <String>['format', _outPath],
+  );
+  if (fmt.exitCode != 0) {
+    throw ProcessException(
+      Platform.resolvedExecutable,
+      <String>['format', _outPath],
+      '${fmt.stderr}',
+      fmt.exitCode,
+    );
+  }
   stdout.writeln('wrote $_outPath (${out.length} versions)');
 }

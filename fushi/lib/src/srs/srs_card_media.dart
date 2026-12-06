@@ -90,9 +90,8 @@ String srsMapOutsideScripts(
   String html,
   String Function(String chunk) rewrite,
 ) {
-  if (!html.contains('<script') && !html.contains('<SCRIPT')) {
-    return rewrite(html);
-  }
+  // 与 [_scriptBlock] 同样不分大小写（`<Script>` 也是脚本）。
+  if (!html.toLowerCase().contains('<script')) return rewrite(html);
   final StringBuffer out = StringBuffer();
   int last = 0;
   for (final Match m in _scriptBlock.allMatches(html)) {
