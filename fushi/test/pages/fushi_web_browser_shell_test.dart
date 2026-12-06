@@ -41,6 +41,7 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/web_browser/web_browser_sites.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -104,7 +105,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: overrides(),
-        child: TranslationProvider(child: MaterialApp(home: home)),
+        child: TranslationProvider(
+          child: withShortcutScope(MaterialApp(home: home)),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -452,13 +455,15 @@ void main() {
       ProviderScope(
         overrides: overrides(),
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                FushiDesktopTitleBar(
-                  title: const SizedBox.shrink(),
-                  child: child!,
-                ),
-            home: const FushiWebBrowserHomePage(),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  FushiDesktopTitleBar(
+                    title: const SizedBox.shrink(),
+                    child: child!,
+                  ),
+              home: const FushiWebBrowserHomePage(),
+            ),
           ),
         ),
       ),
@@ -542,13 +547,15 @@ void main() {
       ProviderScope(
         overrides: overrides(),
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                FushiDesktopTitleBar(
-                  title: const SizedBox.shrink(),
-                  child: child!,
-                ),
-            home: const FushiWebBrowserHomePage(),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  FushiDesktopTitleBar(
+                    title: const SizedBox.shrink(),
+                    child: child!,
+                  ),
+              home: const FushiWebBrowserHomePage(),
+            ),
           ),
         ),
       ),
@@ -1122,10 +1129,12 @@ void main() {
       ProviderScope(
         overrides: overrides(),
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                FushiAppUiScale(scale: 1.12, child: child!),
-            home: const FushiWebBrowserHomePage(),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  FushiAppUiScale(scale: 1.12, child: child!),
+              home: const FushiWebBrowserHomePage(),
+            ),
           ),
         ),
       ),

@@ -297,7 +297,7 @@ void main() {
     test('gal 开关关闭时跟随 app 内共享值，不误用已写入的独立宽高', () async {
       await prefs.setPref('gal_card_lookup_max_width', 1200.0);
       await prefs.setPref('gal_card_lookup_max_height', 1500.0);
-      expect(appModel.galCardLookupIndependentSize, isFalse);
+      expect(appModel.prefsRepo.galCardLookupIndependentSize, isFalse);
 
       const GlobalLookupRoute galRoute = GlobalLookupRoute.galCard(
         routeEpoch: 2,
@@ -310,7 +310,10 @@ void main() {
       );
       expect(
         inGame,
-        LookupSize(appModel.popupMaxWidth, appModel.popupMaxHeight),
+        LookupSize(
+          appModel.prefsRepo.popupMaxWidth,
+          appModel.prefsRepo.popupMaxHeight,
+        ),
       );
     });
   });

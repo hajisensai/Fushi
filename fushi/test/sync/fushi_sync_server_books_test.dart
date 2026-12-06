@@ -1,12 +1,15 @@
 import 'dart:typed_data';
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4];
 
@@ -140,10 +143,14 @@ class _FakeLibraryService implements FushiLibraryHostService {
   ) async {
     final RemoteBookProgress current =
         bookProgress[bookKey] ?? RemoteBookProgress.empty;
-    bookProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    bookProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   // ── local audio stubs ──────────────────────────────────────────────────────
@@ -251,7 +258,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_books_srv').path,
       port: 0,
       token: token,
@@ -592,7 +599,7 @@ void main() {
   // ── no service injected ──────────────────────────────────────────────────────
 
   test('books endpoints return 404 when no service injected', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_bare').path,
       port: 0,
       token: token,

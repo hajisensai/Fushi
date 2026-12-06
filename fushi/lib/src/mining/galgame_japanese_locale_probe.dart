@@ -14,12 +14,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/pe_resources.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// exe 只读前 16 MB：资源段与 `.rdata` 字符串几乎都在前部，读整个几 GB 的壳包没有意义。
 const int kGalLocaleProbeExeReadLimit = 16 * 1024 * 1024;
@@ -397,7 +397,7 @@ Future<Set<GalJapaneseLocaleEvidence>> _probeExe(String exePath) async {
   if (head == null) return const <GalJapaneseLocaleEvidence>{};
   // 最多 16 MB 的逐字节扫描不占主 isolate：启动路径上几十毫秒的卡顿对用户可感。
   // `classifyPeForLocale` 是顶层纯函数，入参/返回值都可跨 isolate 传递。
-  return Isolate.run(() => classifyPeForLocale(head));
+  return runIsolateWithRoots(() => classifyPeForLocale(head));
 }
 
 Future<Set<GalJapaneseLocaleEvidence>> _probeDirectory(String exePath) async {

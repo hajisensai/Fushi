@@ -19,6 +19,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_visualizer.dart';
 
 import '../visualizer_test_helpers.dart';
+import '../../../../helpers/real_until.dart';
 
 List<CappellaLine> _wordLines() =>
     buildCappellaLines(LyricVisualizerRuntime(sampleWordTimeline()).lines);
@@ -615,9 +616,10 @@ void main() {
           '${dir.path}/0000_smile.png',
         ).writeAsBytesSync(png!.buffer.asUint8List());
         pack.load('emoji');
-        for (int i = 0; i < 100 && pack.imageAt(0) == null; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
+        await untilReal(
+          () => pack.imageAt(0) != null,
+          what: 'pack.imageAt(0) != null',
+        );
       });
       expect(pack.length, 1);
       expect(pack.imageAt(0), isNotNull);

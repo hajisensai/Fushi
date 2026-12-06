@@ -1,4 +1,4 @@
-# Build fushi-anki-sync (Windows). See README.md.
+﻿# Build fushi-anki-sync (Windows). See README.md.
 #
 # 1. Shallow-clone official Anki at the pinned tag into .anki-src (once), with the two
 #    translation submodules rslib's build needs.

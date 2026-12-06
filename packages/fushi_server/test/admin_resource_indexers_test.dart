@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -107,7 +107,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_admin_ri_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
+    prefs = await ServerPrefs.open(db);
     probeRequests = <http.Request>[];
   });
 
@@ -171,7 +171,7 @@ void main() {
     );
   }
 
-  String? rawPref(String key) => prefs.getPref(key) as String?;
+  String? rawPref(String key) => prefs.prefOrNull<String>(key);
 
   test('GET 默认：没有 BT 站、没有 Torznab、没有内置源；host 未运行时 applied=false', () async {
     final AdminApi api = await buildApi();

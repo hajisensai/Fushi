@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show pendingMineCountProvider;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart'
     show platformServicesProvider;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart'
@@ -19,9 +20,12 @@ import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/models/module_id.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TargetAppModel extends AppModel {
-  _TargetAppModel({this.srsModuleOn = true}) : super(testPlatformServices());
+  _TargetAppModel({this.srsModuleOn = true}) : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final bool srsModuleOn;
   SrsMiningTarget _target = SrsMiningTarget.anki;
@@ -30,13 +34,28 @@ class _TargetAppModel extends AppModel {
   ModuleVisibility get moduleVisibility =>
       ModuleVisibility(<ModuleId>{if (srsModuleOn) ModuleId.srs});
 
-  @override
-  SrsMiningTarget get srsMiningTarget => _target;
-
   void switchTo(SrsMiningTarget target) {
     _target = target;
     notifyListeners();
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
+
+  @override
+  SrsMiningTarget get srsMiningTarget => _app._target;
 }
 
 /// 只作用于 Anki 的正文条目（目标 = Fushi 复习时必须不可见）。
@@ -88,7 +107,12 @@ const List<String> _srsEntries = <String>[
   'card_creation.srs.background_mining',
 ];
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late SettingsDestination dest;
@@ -122,7 +146,6 @@ void main() {
             ref.watch(appProvider);
             ctx = SettingsContext(
               context: context,
-              appModel: app,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -198,7 +221,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: app,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -238,7 +260,6 @@ void main() {
               ref.watch(pendingMineCountProvider);
               ctx = SettingsContext(
                 context: context,
-                appModel: app,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

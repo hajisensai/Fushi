@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // BUG-2957 守卫：premium 档的 [GlassContainer] 必须自带 LiquidGlassLayer。
 //
 // `liquid_glass_widgets` 的 premium 档在引擎支持着色器 ImageFilter（Impeller，
@@ -15,7 +16,16 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AssignmentExpression,
+        CompilationUnit,
+        Expression,
+        SimpleIdentifier,
+        VariableDeclaration;
 import 'package:test/test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 返回 `GlassContainer(` 调用的实参文本（括号配平）。
 List<({int line, String args})> _glassContainerCalls(String source) {
@@ -66,15 +76,32 @@ bool _mayBePremium(String qualityExpr, String source) {
     r'^([A-Za-z_]\w*)$',
   ).firstMatch(qualityExpr.trim());
   if (ident == null) return false;
-  // 同文件里由 prominent / premium 赋值的局部变量。
-  final RegExp decl = RegExp('\\b${ident.group(1)}\\s*=\\s*([^;]*);');
-  return decl
-      .allMatches(source)
-      .any(
-        (RegExpMatch d) =>
-            d.group(1)!.contains('prominent: true') ||
-            d.group(1)!.contains('GlassQuality.premium'),
-      );
+  // 同文件里由 prominent / premium 初始化或赋值的变量：按语法树取右值（注释掉的
+  // 诱饵不算，右值里的分号也不会把它截断）。
+  return _valuesAssignedTo(ident.group(1)!, source).any(
+    (String value) =>
+        value.contains('prominent: true') ||
+        value.contains('GlassQuality.premium'),
+  );
+}
+
+final Map<String, CompilationUnit> _units = <String, CompilationUnit>{};
+
+/// [source] 里给名为 [name] 的变量的全部初值 / `=` 赋值右值（源码文本）。
+Iterable<String> _valuesAssignedTo(String name, String source) sync* {
+  final CompilationUnit unit = _units[source] ??= DartSource(source).unit;
+  for (final VariableDeclaration v in nodesOf<VariableDeclaration>(unit)) {
+    final Expression? init = v.initializer;
+    if (v.name.lexeme == name && init != null) yield init.toSource();
+  }
+  for (final AssignmentExpression a in nodesOf<AssignmentExpression>(unit)) {
+    final Expression lhs = a.leftHandSide;
+    if (a.operator.lexeme == '=' &&
+        lhs is SimpleIdentifier &&
+        lhs.name == name) {
+      yield a.rightHandSide.toSource();
+    }
+  }
 }
 
 void main() {

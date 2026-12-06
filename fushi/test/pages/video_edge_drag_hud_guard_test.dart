@@ -35,7 +35,15 @@ void main() {
       );
       expect(handle, isNot(contains('Volume')));
       expect(handle, isNot(contains('Brightness')));
-      final String rest = maskComments(page.replaceFirst(handle, ''));
+      // methodBody 返回的体已把注释掩成等长空白，必须在同样掩过注释的语料里剔除；
+      // 拿原文去 replaceFirst，体里一有注释就静默剔不掉，豁免形同没做。
+      final String code = maskComments(page);
+      final String rest = code.replaceFirst(handle, '');
+      expect(
+        rest.length,
+        code.length - handle.length,
+        reason: '查词卡拖动条方法体必须真的从语料里剔除',
+      );
       expect(
         rest.contains('onVerticalDragStart:'),
         isFalse,

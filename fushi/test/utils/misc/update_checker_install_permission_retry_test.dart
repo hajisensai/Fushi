@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
@@ -17,6 +19,12 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 ///   * 非该 code 的 PlatformException → rethrow，走原「下载失败」路径。
 /// 关键回归：续接重试期间不得弹 update_download_failed（旧实现把权限码当下载失败吞）。
 class _FakeUpdater extends PlatformUpdater {
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
+
   _FakeUpdater({required this.failuresBeforeSuccess, this.errorCode});
 
   /// 前 N 次 apply 抛错（errorCode），第 N+1 次成功。

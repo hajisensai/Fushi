@@ -34,13 +34,12 @@ void main() {
   late String src;
 
   setUpAll(() {
-    final File f = File('lib/src/models/app_model.dart');
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason: 'app_model.dart not found at ${f.absolute.path}',
-    );
-    src = f.readAsStringSync();
+    // 删除入口在词典维护服务，引擎排期在查词服务，重排序转发在 AppModel。
+    src = <String>[
+      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
+    ].map((String path) => File(path).readAsStringSync()).join('\n');
   });
 
   /// Extracts the body of a method/function named [name] using relative brace
@@ -77,15 +76,18 @@ void main() {
     fail('unbalanced braces scanning $name');
   }
 
-  test('A: _rebuildDictPathsCache rebuilds the engine even when all path '
+  test('A: requestEngineReschedule rebuilds the engine even when all path '
       'buckets are empty (deleting the last dictionary must reload)', () {
-    final String body = bodyOf('void _rebuildDictPathsCache(');
+    final String body = bodyOf(
+      'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+    );
     // 引擎装载现在是「排期 + 用前结算」：这个回调挂在每一次词典元数据写入上，
     // 就地全量重建会让批量导入变成 O(N²)（导第 N 本要把前 N-1 本卸了再装回）。
     // 守的不变式没变——集合必须被推给引擎，且**不带空集合豁免**；变的只是推的
-    // 方式，所以这里认 scheduleTyped 与 initializeTyped 两种表达之一。
+    // 方式，所以这里认 schedule（派生的 EngineLoadSpec）与 initializeTyped 两种表达之一。
+    // 空集合也是一份 spec：与引擎当前那份不等就排期，删掉最后一本照样落进空引擎。
     expect(
-      body.contains('FushiDicts.scheduleTyped') ||
+      body.contains('FushiDicts.schedule(') ||
           body.contains('FushiDicts.initializeTyped'),
       isTrue,
       reason: 'rebuild must drive the FFI engine (schedule or immediate)',
@@ -95,7 +97,7 @@ void main() {
     // stale engine after deleting the last dictionary (BUG-171 hole A).
     expect(
       RegExp(
-        r'isNotEmpty\s*\)\s*\{?\s*FushiDicts\.(scheduleTyped|initializeTyped)',
+        r'isNotEmpty\s*\)\s*\{?\s*FushiDicts\.(schedule|initializeTyped)',
       ).hasMatch(body.replaceAll(RegExp(r'\s+'), ' ')),
       isFalse,
       reason:
@@ -105,43 +107,48 @@ void main() {
     );
   });
 
-  test('A2: async rebuild schedules unconditionally, then settles the load', () {
-    // 异步重建拆成两段（BUG-4510）：_scheduleDictPathsAsync 负责探测 + 排期，
-    // _rebuildDictPathsCacheAsync 先 await 排期再装载。
-    final String schedule = bodyOf('Future<bool> _scheduleDictPathsAsync(');
-    expect(
-      schedule.contains('FushiDicts.scheduleTyped') ||
-          schedule.contains('FushiDicts.initializeTyped'),
-      isTrue,
-      reason: 'the async schedule half must drive the engine',
-    );
-    // 启动路径必须**真的把它装完**，而不是只排期就走人：排期没结算时引擎里还是
-    // 空的/旧的，第一次查词才补装——那笔成本会掉在用户脸上。
-    final String rebuild = bodyOf('Future<void> _rebuildDictPathsCacheAsync(');
-    final int scheduled = rebuild.indexOf('await _scheduleDictPathsAsync()');
-    final int loaded = rebuild.indexOf('FushiDicts.loadPendingAsync()');
-    expect(
-      scheduled >= 0 && loaded > scheduled,
-      isTrue,
-      reason:
-          'the rebuild must await the schedule half and then settle the '
-          'pending load itself',
-    );
-    expect(
-      RegExp(
-        r'isNotEmpty\s*\)\s*\{?\s*FushiDicts\.(scheduleTyped|initializeTyped)',
-      ).hasMatch(schedule.replaceAll(RegExp(r'\s+'), ' ')),
-      isFalse,
-      reason:
-          'async rebuild must not skip the engine on empty path set '
-          '(BUG-171).',
-    );
-  });
+  test(
+    'A2: async rebuild schedules unconditionally, then settles the load',
+    () {
+      // 异步重建拆成两段（BUG-4510）：scheduleEngine 负责探测 + 排期，
+      // reloadEngine 先 await 排期再装载。
+      final String schedule = bodyOf(
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+      );
+      expect(
+        schedule.contains('FushiDicts.schedule(') ||
+            schedule.contains('FushiDicts.initializeTyped'),
+        isTrue,
+        reason: 'the async schedule half must drive the engine',
+      );
+      // 启动路径必须**真的把它装完**，而不是只排期就走人：排期没结算时引擎里还是
+      // 空的/旧的，第一次查词才补装——那笔成本会掉在用户脸上。
+      final String rebuild = bodyOf('Future<void> reloadEngine(');
+      final int scheduled = rebuild.indexOf('await scheduleEngine()');
+      final int loaded = rebuild.indexOf('FushiDicts.loadPendingAsync()');
+      expect(
+        scheduled >= 0 && loaded > scheduled,
+        isTrue,
+        reason:
+            'the rebuild must await the schedule half and then settle the '
+            'pending load itself',
+      );
+      expect(
+        RegExp(
+          r'isNotEmpty\s*\)\s*\{?\s*FushiDicts\.(schedule|initializeTyped)',
+        ).hasMatch(schedule.replaceAll(RegExp(r'\s+'), ' ')),
+        isFalse,
+        reason:
+            'async rebuild must not skip the engine on empty path set '
+            '(BUG-171).',
+      );
+    },
+  );
 
   test('B: deleteDictionaries (delete-all) reloads the FFI engine', () {
     final String body = bodyOf('Future<void> deleteDictionaries(');
     expect(
-      body.contains('await dictRepo.clearDictionaryMetadata()'),
+      body.contains('await _dictRepo.clearDictionaryMetadata()'),
       isTrue,
       reason:
           'deleting ALL dictionaries must rebuild the engine so no stale '
@@ -202,7 +209,7 @@ void main() {
   test('E: deleteDictionaries（清空全部）先重载引擎再删目录', () {
     final String body = bodyOf('Future<void> deleteDictionaries(');
     final int rebuild = body.indexOf(
-      'await dictRepo.clearDictionaryMetadata()',
+      'await _dictRepo.clearDictionaryMetadata()',
     );
     final int dir = body.indexOf('deleteDictionaryDirectory(');
     expect(rebuild, greaterThanOrEqualTo(0));

@@ -58,7 +58,7 @@ void main() {
           persistRoot: persistRoot,
         ),
         isEmpty,
-        reason: '导入时 app 自己复制的那份由 deletePersistDir 回收，不算原件',
+        reason: '导入时 app 自己复制的那份随持久目录归回收器，不算原件',
       );
     });
 

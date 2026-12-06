@@ -15,6 +15,7 @@ import 'package:fushi/src/settings/theme_preset_card.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -157,6 +158,7 @@ void main() {
       ..themeNotifier = notifier;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => model)],
         child: MaterialApp(
           theme: notifier.darkTheme,
           home: Scaffold(
@@ -166,7 +168,6 @@ void main() {
                   return buildThemeSelector(
                     SettingsContext(
                       context: context,
-                      appModel: model,
                       ref: ref,
                       readerSource: ReaderFushiSource.instance,
                       refresh: () {},

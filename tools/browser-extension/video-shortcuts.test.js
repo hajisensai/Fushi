@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { decide, nextRate } = require('./video-shortcuts.js');
+const SETTINGS_MANIFEST = require('./settings-manifest.js');
 const optionsHtml = fs.readFileSync(require.resolve('./options.html'), 'utf8');
 const optionsJs = fs.readFileSync(require.resolve('./options.js'), 'utf8');
 
@@ -119,6 +120,7 @@ function createRuntime(initialSettings = {}, {
       },
     },
   };
+  context.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(context);
   vm.runInContext(targetSource, context, { filename: 'video-target.js' });
   vm.runInContext(source, context, { filename: 'video-shortcuts.js' });
@@ -303,6 +305,7 @@ async function loadOptionsRuntime(initialSettings = {}) {
     setTimeout() { return 1; },
     clearTimeout() {},
   };
+  context.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInNewContext(optionsJs, context, { filename: 'options.js' });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -748,7 +751,8 @@ test('options：快退秒数 / 按住倍速下拉的取值与 video-shortcuts.js
     assert.ok(m, 'options.html 缺 ' + id);
     const values = [...m[1].matchAll(/value="([^"]+)"/g)].map((x) => x[1]);
     assert.deepStrictEqual(values, opts);
-    assert.ok(optionsJs.includes(`${id}: { key: '${id}', fallback: '${dflt}' }`), 'options.js selectSettings 缺 ' + id);
+    // options.js 的下拉缺省来自 settings-manifest.js（与 video-shortcuts.js 同一份）。
+    assert.strictEqual(SETTINGS_MANIFEST.selects[id].default, dflt, 'settings-manifest selects 缺 ' + id);
   }
 });
 

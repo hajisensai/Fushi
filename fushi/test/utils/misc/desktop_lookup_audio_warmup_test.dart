@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1015 + BUG-1690 守卫。
 ///
@@ -153,14 +156,22 @@ void main() {
         isFalse,
         reason: '预热 body 不得内联固定 Duration 作为等待预算',
       );
-      final RegExp valve = RegExp(
-        r'static\s+const\s+Duration\s+_warmUpStuckValve\s*=\s*'
-        r'Duration\(seconds:\s*(\d+)\)',
+      // 按语法树取 `_warmUpStuckValve` 的初值 `Duration(seconds: N)`（注释掉的诱饵
+      // 声明不算）。
+      final Expression? seconds = namedArgumentOf(
+        callsNamed(
+          DartSource(desktop).initializer('_warmUpStuckValve'),
+          'Duration',
+        ).single,
+        'seconds',
       );
-      final Match? valveMatch = valve.firstMatch(desktop);
-      expect(valveMatch, isNotNull, reason: '缺少 _warmUpStuckValve 常量');
       expect(
-        int.parse(valveMatch!.group(1)!),
+        seconds,
+        isNotNull,
+        reason: '_warmUpStuckValve 必须是 Duration(seconds: N)',
+      );
+      expect(
+        numericValue(seconds!),
         greaterThanOrEqualTo(10),
         reason: '保险丝必须远大于任何真实设备唤醒耗时（≥10s），否则又变回预算',
       );

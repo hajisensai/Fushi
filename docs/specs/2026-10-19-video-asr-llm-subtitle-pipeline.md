@@ -150,7 +150,7 @@
 
 ## 6. 改动清单
 
-### 上游 hajisensai/fushi-subtitles（算法；七处 git 依赖须一起重钉 sha）
+### 上游 hajisensai/fushi-subtitles（算法；合并后跑 `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>` 重钉）
 
 - `asr_core`：「按给定分段识别」API（输出每段文本 + token 时间）；分段器抽象，新增 MOSS 外部 CLI 实现（注入进程启动器，不在上游直接依赖 Fushi 的 `HelperProcessRegistry`）；MOSS GGUF 与 audio.cpp 运行库写进模型清单（固定版本 + 哈希）。
 - `asr_subtitles`：多句长条拆分（token 时间对齐 + 停顿兜底），连同第 3 节 S5 的参数与测试。

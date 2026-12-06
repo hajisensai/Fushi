@@ -52,7 +52,7 @@ void main() {
       expect(find.byType(OnboardingWizardPage), findsOneWidget);
 
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       await tester.pump(const Duration(milliseconds: 500));
 
       final RecommendedPackDownloadController controller =
@@ -153,7 +153,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
       }
       expect(find.byType(OnboardingWizardPage), findsNothing);
-      expect(appModel.onboardingCompleted, isTrue);
+      expect(appModel.prefsRepo.onboardingCompleted, isTrue);
 
       expect(
         cancelledByApp,

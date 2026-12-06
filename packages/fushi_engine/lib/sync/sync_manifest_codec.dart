@@ -13,8 +13,11 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/remote_json.dart';
+
 /// 校验 [json] 是 JSON object，返回类型化 Map；否则抛 [FormatException]
 /// （文案 `<label>: not a JSON object`，与收敛前逐字一致）。
+@remoteJsonParser
 Map<String, dynamic> requireManifestObject(Object? json, String label) {
   if (json is! Map<String, dynamic>) {
     throw FormatException('$label: not a JSON object');
@@ -25,6 +28,7 @@ Map<String, dynamic> requireManifestObject(Object? json, String label) {
 /// 校验并返回清单 `version`：非 int / <1 抛 `bad version`；严格大于
 /// [currentVersion]（更新版 app 写的清单）抛 `newer than supported`——宁可跳过
 /// 本轮该维度同步，也不能按旧语义误读新字段后把降级结果写回破坏新端数据。
+@remoteJsonParser
 int requireManifestVersion(
   Map<String, dynamic> json, {
   required int currentVersion,
@@ -44,6 +48,7 @@ int requireManifestVersion(
 
 /// 校验 [json] 的 [key] 字段是 List 并返回；否则抛 [FormatException]
 /// （文案 `<label>: bad <key>`，与收敛前逐字一致）。
+@remoteJsonParser
 List<Object?> requireManifestList(
   Map<String, dynamic> json,
   String key,

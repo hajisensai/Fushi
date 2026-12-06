@@ -8,11 +8,10 @@
 // past tense of `speak`) hands us the same notation once per entry, and every
 // consumer renders one tag per element.
 //
-// Why the fix has to live in enrich_pitch and nowhere downstream: all three
+// Why the fix has to live in enrich_pitch and nowhere downstream: both
 // downstream dedups key on the WHOLE entry —
-//   * Dart buildPopupJsonFromLookup, language.dart pKey
+//   * Dart buildLookupDocument, lookup_document.dart pitch fingerprint
 //     `dictName:positions,patterns|transcriptions`
-//   * the native mirror, popup_json.cpp GroupData::seen_pitches
 //   * popup.js mergeIdenticalPitchGroups
 // so an entry that carries a duplicate INSIDE itself is seen once and kept
 // whole. Only the flattening site can see the duplicate.

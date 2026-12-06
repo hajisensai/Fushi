@@ -19,12 +19,11 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 阅读方向分段的取值：两种翻页方向 + 竖向长条（条漫）。
 enum MangaQuickDirection { rtl, ltr, vertical }
@@ -365,10 +364,7 @@ class _QuickRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final Color label = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color label = FushiRoleColors.of(context).secondaryLabel;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
       child: Column(

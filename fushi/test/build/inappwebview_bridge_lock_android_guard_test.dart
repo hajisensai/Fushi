@@ -1,3 +1,5 @@
+// tests-for-changes: third_party/flutter_inappwebview_android/android/src/main/java/com/pichillilorenzo/flutter_inappwebview_android/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

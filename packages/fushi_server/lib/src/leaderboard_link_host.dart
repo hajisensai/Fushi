@@ -28,7 +28,7 @@ import 'package:fushi_server/src/commands/leaderboard_commands.dart'
     show kLeaderboardDefaultBaseUrl;
 import 'package:fushi_server/src/leaderboard_store.dart';
 import 'package:http/http.dart' as http;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 class ServerLeaderboardLinkHost implements InterconnectLeaderboardLinkHost {
   ServerLeaderboardLinkHost({

@@ -16,8 +16,8 @@
 //!    schema 比这一版的协议 3 旧（v3.3.0 正式版是 26）——先用**冻结的协议 3 代码**（`SrsCore::open` 的升级阶梯与
 //!    `store/legacy3` `sync2_dispatch` 的 `migrate` / `dedup` / `replay_pending`）做完。**在原件的副本上做**
 //!    （`files::PREPARE_COPY`）：原件的写锁从这一步之前持到封存，原件在提交点之前一个字节不写，不论结局都还能被写它的
-//!    那个协议 3 版本打开；之后的读快照与阶段都开在副本上。什么都不用补的库不拷副本。补不了的（并入做到一半、缺缓存
-//!    配置、库比这一版新、文件坏了）拦下，[BlockCode] 给机器可读的原因。
+//!    那个协议 3 版本打开；之后的读快照与阶段都开在副本上。什么都不用补的库不拷副本。补不了的（并入做到一半、库比这一版
+//!    新、文件坏了）拦下，[BlockCode] 给机器可读的原因。
 //! 4. **前提核对**（[Step::Precondition]）：补完之后再核对一遍：整库的（`legacy::library_blockers`）与每个 profile 的
 //!    （`dryrun::profile_blockers`）一项不齐就 [Outcome::Blocked]（[BlockCode::Precondition]），原因逐条列出。
 //! 4. **临时文件里走一遍阶段**：在 `srs4.db-migrating` 里逐 profile 跑 `dryrun::profile_stages`（与预演**同一个函数**）：
@@ -60,7 +60,6 @@
 //! - 保留副本到期换墓碑库：`seal::write_tombstone`，由 G7-5 / G10 按 D6 / D32 的口径调。
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -218,9 +217,6 @@ pub enum BlockCode {
     Migrating,
     /// 旧库正被别的连接写（[BLOCKED_BUSY]）。等一会再来。
     Busy,
-    /// 旧库里有 profile 没给缓存配置（`legacy::all_profiles` 里每个都要有；Dart 按 `gen4_migrate_profiles` 的 `profiles`
-    /// 给）。调用方的 bug，补上再跑。
-    MissingCacheConfig,
     /// 旧库的 schema 比这一版的协议 3 新（用更新的版本写过）：这一版读不了，要装新版本。
     SchemaNewer,
     /// `srs.db` 不是协议 3 的库（没有 `srs_meta.schema`）。
@@ -242,7 +238,6 @@ impl BlockCode {
         match self {
             BlockCode::Migrating => "migrating",
             BlockCode::Busy => "busy",
-            BlockCode::MissingCacheConfig => "missingCacheConfig",
             BlockCode::SchemaNewer => "schemaNewer",
             BlockCode::NotProtocol3 => "notProtocol3",
             BlockCode::Corrupt => "corrupt",
@@ -261,10 +256,12 @@ pub const BLOCKED_BUSY: &str = "busy: the protocol 3 library is being written";
 
 /// 迁移的参数。
 pub struct Options<'a> {
-    /// 每个 profile 的缓存配置（`CacheConfig` 的 JSON 文本，与 app 交给新代内核的同一份：规范 ID、不带盐，Dart
-    /// `srsCacheConfigFor`）。**每个 profile 都要有**：没有它新代缓存层建不出内置笔记类型的行（前提里拦下）。对拍时
-    /// 冻结的协议 3 重建要的带盐那份由内核按 profile uid 派生（`class.rs` `legacy_config_for`），调用方不拼盐。
-    pub caches: &'a BTreeMap<String, String>,
+    /// 缓存配置（`CacheConfig` 的 JSON 文本，与 app 交给新代内核的同一份：规范 ID、不带盐，Dart `srsCacheConfig`）。
+    /// **全库一份、每个 profile 共用**：G9-7 起根上 ID 不带盐，配置里的默认牌组与内置笔记类型（模板、CSS、字段 /
+    /// 模板 ID）不依赖 profile，按 profile 各交一份只会让请求随 profile 数线性膨胀（1200 个 profile 的库 ≈ 300 MB 的
+    /// 单个 JSON，Dart 编码时堆耗尽）。旧库里每个 profile（含孤儿 uid）都用它，没有「漏给了哪个」这一类拦下。对拍时冻结的
+    /// 协议 3 重建要的带盐那份由内核按 profile uid 派生（`class.rs` `legacy_config_for`），调用方不拼盐。
+    pub cache_config: &'a str,
     /// 灌入每批条数（[DEFAULT_BATCH]）。
     pub batch: u64,
     /// 本机墙钟（毫秒）：新身份的建立时刻、HLC 起点、报告时间戳。
@@ -437,7 +434,7 @@ fn probe_schema(path: &Path) -> Result<Option<i64>, Result<String, String>> {
     })
 }
 
-/// 本次迁移要给缓存配置的 profile：旧库里全部有数据的 profile（`legacy::all_profiles`，含只在投影表里的孤儿 uid）。
+/// 旧库里全部有数据的 profile（`legacy::all_profiles`，含只在投影表里的孤儿 uid；迁移本身的缓存配置全库一份，不按它列）。
 /// 全局命令 `gen4_migrate_profiles` 回给 Dart（只读，开读快照、读完即关；每张表按 profile 跳着取，profile 数 × 一次索引
 /// 查找，但仍是毫秒级以上的磁盘读，Dart 在后台 isolate 调）。
 pub fn legacy_profiles(dir: &Path) -> Result<Vec<String>, String> {
@@ -883,7 +880,7 @@ fn migrate_locked(dir: &Path, opts: Options<'_>) -> Result<Outcome, String> {
             progress(s, done, total);
         };
         let mut tracked_opts = Options {
-            caches: opts.caches,
+            cache_config: opts.cache_config,
             batch: opts.batch,
             now_ms: opts.now_ms,
             stop: opts.stop,
@@ -925,13 +922,9 @@ fn prepare_and_stage(
     (opts.progress)(Step::Prepare, 0, 1);
     let plan = {
         let src = dryrun::open_legacy(&legacy)?;
-        let plan = prepare::plan(&src, version, opts.caches);
+        let plan = prepare::plan(&src, version);
         let _ = src.execute_batch("ROLLBACK");
         plan?
-    };
-    let plan = match plan {
-        Ok(plan) => plan,
-        Err(out) => return Ok(out),
     };
     let source = if plan.is_empty() {
         legacy.clone()
@@ -993,7 +986,7 @@ fn with_snapshot(
         let mut blockers = legacy::library_blockers(&src)?;
         let profiles = legacy::profiles(&src)?;
         for p in &profiles {
-            let (hard, later) = profile_blockers(&src, p, opts.caches)?;
+            let (hard, later) = profile_blockers(&src, p, true)?;
             blockers.extend(hard.into_iter().chain(later).map(|b| format!("{p}: {b}")));
         }
         Ok((profiles, blockers, seal::legacy_identity(origin)?))
@@ -1218,7 +1211,7 @@ fn stage_all(
         new_device: opts.new_device,
     };
     let mut stage_opts = dryrun::Options {
-        caches: opts.caches,
+        cache_config: Some(opts.cache_config),
         batch,
         keep: true,
         examples: DEFAULT_EXAMPLES,

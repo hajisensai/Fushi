@@ -97,7 +97,6 @@ void main() {
     final BuildContext rootContext = appModel.navigatorKey.currentContext!;
     final ProviderContainer container = ProviderScope.containerOf(rootContext);
     final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-    expect(store.canSchedule, isTrue, reason: 'FSRS 内核应可用');
     await store.ensureBuiltins();
     final String uid = store.profileUid;
     final String longDefinition = List<String>.generate(
@@ -116,7 +115,7 @@ void main() {
         },
       );
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
     final List<String> painted = <String>[];
     final List<int> paintedAtUs = <int>[];
@@ -191,8 +190,8 @@ void main() {
 
     // 两轮：设计系统样式覆盖关（= 模板原样、零注入）/ 开，各 10 张。
     for (final bool skin in <bool>[false, true]) {
-      await appModel.setSrsCardAppearance(
-        appModel.srsCardAppearance.copyWith(designSkin: skin),
+      await appModel.prefsRepo.setSrsCardAppearance(
+        appModel.prefsRepo.srsCardAppearance.copyWith(designSkin: skin),
       );
       await _pumpFor(tester, const Duration(milliseconds: 600));
       final String mode = skin ? 'skin-on' : 'skin-off';

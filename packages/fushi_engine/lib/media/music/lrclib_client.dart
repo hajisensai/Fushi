@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 一次 GET：返回 (状态码, 响应体)。
@@ -29,7 +30,14 @@ class LrclibRecord {
     this.syncedLyrics,
   });
 
-  factory LrclibRecord.fromJson(Map<String, Object?> j) => LrclibRecord(
+  /// LRCLIB 是第三方 API：已知字段形状不符经 [parseUntrusted] 抛 [FormatException]。
+  factory LrclibRecord.fromJson(Map<String, Object?> j) => parseUntrusted(
+    'lrclib record',
+    j,
+    (Map<String, Object?> json) => LrclibRecord._decode(json),
+  );
+
+  factory LrclibRecord._decode(Map<String, Object?> j) => LrclibRecord(
     id: (j['id'] as num?)?.toInt() ?? 0,
     trackName: (j['trackName'] ?? j['name'] ?? '') as String,
     artistName: (j['artistName'] ?? '') as String,

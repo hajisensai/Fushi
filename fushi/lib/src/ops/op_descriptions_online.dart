@@ -18,15 +18,6 @@ import 'package:fushi/src/ops/op_task_status.dart';
 /// - iOS 合规：可用性只认 [StoreRestrictedCapability]。
 List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
   final _OnlineUndo u = _OnlineUndo(kit);
-  final OpAvailability Function() anyOnline =
-      _anyStore(const <StoreRestrictedCapability>[
-        StoreRestrictedCapability.onlineMangaSource,
-        StoreRestrictedCapability.onlineVideoSource,
-        StoreRestrictedCapability.onlineNovelSource,
-      ]);
-  final OpAvailability Function() discovery = kit.whenStoreAllows(
-    StoreRestrictedCapability.externalDiscovery,
-  );
   return <OpDescription>[
     // ── 扩展仓库 ──────────────────────────────────────────────────────────
     OpDescription(
@@ -37,7 +28,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the extension repositories configured for one ecosystem '
           '(manga = Mihon, anime = Aniyomi, novel = LNReader) with sync errors.',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.repo.add',
@@ -50,9 +40,10 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'card. Undo removes the repository again.',
       risk: OpRisk.write,
       confirm: true,
+      installsCode: true,
       params: const <OpParam>[
         _kind,
-        OpParam.string(
+        OpParam.remoteUrl(
           'url',
           description: 'Repository index URL (https preferred).',
           required: true,
@@ -62,7 +53,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'User trusted a plain-http repository URL.',
         ),
       ],
-      availability: anyOnline,
       undo: u.repoAddUndo(),
     ),
     OpDescription(
@@ -75,14 +65,14 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[
         _kind,
-        OpParam.string(
+        // 只从已存的仓库表里删一条，不请求它。
+        OpParam.storedAddress(
           'url',
           description: 'Repository URL exactly as listed by online.repo.list.',
           required: true,
         ),
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: anyOnline,
       undo: u.repoRemoveUndo(),
     ),
     OpDescription(
@@ -93,7 +83,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'Re-fetch every repository catalog of one ecosystem (refreshes the '
           'list of installable extensions and update badges; installs nothing).',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     // ── 扩展 ──────────────────────────────────────────────────────────────
     OpDescription(
@@ -118,7 +107,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'Filter by language code, e.g. "ja".',
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.extension.install',
@@ -132,6 +120,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'Undo uninstalls it (only if it was not installed before).',
       risk: OpRisk.write,
       confirm: true,
+      installsCode: true,
       params: const <OpParam>[
         _kind,
         OpParam.string(
@@ -147,7 +136,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               'User trusted the extension signer (SHA-256 shown on the card).',
         ),
       ],
-      availability: anyOnline,
       undo: u.extensionInstallUndo(),
     ),
     OpDescription(
@@ -161,6 +149,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'version is not kept.',
       risk: OpRisk.irreversible,
       confirm: true,
+      installsCode: true,
       params: const <OpParam>[
         _kind,
         OpParam.string(
@@ -168,7 +157,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'Only update this extension id; omit for all updatable.',
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.extension.remove',
@@ -182,7 +170,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       // 路由的 clearData 参数在这里刻意不声明（未声明的参数会被拒）：AI 侧卸载永远
       // 保留数据，所以可撤销；清数据是独立的不可逆操作 online.source.clear-data。
       risk: OpRisk.write,
-      availability: anyOnline,
       undo: u.extensionRemoveUndo(),
       params: const <OpParam>[
         OpParam.string(
@@ -213,7 +200,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         _kind,
         OpParam.boolean('enabled', description: 'true = on.', required: true),
       ],
-      availability: anyOnline,
       undo: u.extensionEnabledUndo(),
     ),
     // ── 在线源 ────────────────────────────────────────────────────────────
@@ -225,7 +211,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the online sources provided by installed extensions '
           '(id, name, language, enabled, pinned).',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.search',
@@ -240,7 +225,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         OpParam.string('q', description: 'Search keywords.', required: true),
         OpParam.integer('page', description: 'Page number, from 1.'),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.get',
@@ -252,13 +236,13 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       params: const <OpParam>[
         _sourceId,
         _kind,
-        OpParam.string(
+        // 作品引用：交给已装扩展（安装时用户已确认，D9）按它自己的站点拼请求。
+        OpParam.entityRef(
           'url',
           description: 'Work url from online.source.search / browse.',
           required: true,
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.add',
@@ -272,13 +256,13 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       params: const <OpParam>[
         _sourceId,
         _kind,
-        OpParam.string(
+        // 作品引用：交给已装扩展（安装时用户已确认，D9）按它自己的站点拼请求。
+        OpParam.entityRef(
           'url',
           description: 'Work url from online.source.search / browse.',
           required: true,
         ),
       ],
-      availability: anyOnline,
       undo: u.sourceAddUndo(),
     ),
     OpDescription(
@@ -287,7 +271,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/sources/:sourceId/downloads',
       summary:
           'Download chapters / episodes of an online work. manga: adds to shelf and '
-          'queues unlocked chapters (online.manga-download.list); anime: queues '
+          'queues unlocked chapters (returns jobIds, see online.manga-download.list); anime: queues '
           'episodes in the download center (returns taskIds); novel: starts a '
           'whole-book download task (returns task id, see online.task.get). Undo '
           'cancels / removes what was queued and the shelf entry it created.',
@@ -298,7 +282,8 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       params: const <OpParam>[
         _sourceId,
         _kind,
-        OpParam.string(
+        // 作品引用：交给已装扩展（安装时用户已确认，D9）按它自己的站点拼请求。
+        OpParam.entityRef(
           'url',
           description: 'Work url from online.source.search / browse.',
           required: true,
@@ -309,7 +294,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               '1-based ranges like "1-10,15,20-"; omit for all chapters / episodes.',
         ),
       ],
-      availability: anyOnline,
       undo: u.sourceDownloadUndo(),
     ),
     OpDescription(
@@ -326,7 +310,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         OpParam.boolean('enabled', description: 'Source on / off.'),
         OpParam.boolean('pinned', description: 'Pin to the top of the list.'),
       ],
-      availability: anyOnline,
       undo: u.sourceSettingsUndo(),
     ),
     OpDescription(
@@ -337,7 +320,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List a Mihon/Aniyomi source\'s preferences (key, kind, current value, '
           'options). Not available for novel plugins.',
       params: const <OpParam>[_sourceIdAny, _kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.set-pref',
@@ -363,7 +345,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: anyOnline,
       undo: u.sourcePreferenceUndo(),
     ),
     OpDescription(
@@ -380,7 +361,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         _kind,
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.filters',
@@ -390,7 +370,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the filters a source supports (Mihon/Aniyomi: apply to search; '
           'LNReader: apply to popular / latest).',
       params: const <OpParam>[_sourceId, _kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.browse',
@@ -418,7 +397,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               '{filter name or path: value} from online.source.filters.',
         ),
       ],
-      availability: anyOnline,
     ),
     // ── 发现 ──────────────────────────────────────────────────────────────
     OpDescription(
@@ -429,7 +407,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List discovery sources (resource indexers for books, audiobooks, manga, '
           'games) and whether each is enabled.',
       params: const <OpParam>[_domainOptional],
-      availability: discovery,
     ),
     OpDescription(
       id: 'online.discovery.search',
@@ -437,7 +414,8 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/discovery/search',
       summary:
           'Search discovery sources for downloadable resources. Result ids '
-          '(r1, r2…) are valid for online.discovery.acquire during this app run.',
+          'are opaque and valid for online.discovery.acquire during this app '
+          'run only.',
       params: const <OpParam>[
         _domainOptional,
         OpParam.string('q', description: 'Search keywords.', required: true),
@@ -447,7 +425,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               'Only this discovery source id (online.discovery.sources).',
         ),
       ],
-      availability: discovery,
     ),
     OpDescription(
       id: 'online.discovery.acquire',
@@ -467,10 +444,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: kit.all(<OpAvailability Function()>[
-        discovery,
-        kit.whenStoreAllows(StoreRestrictedCapability.downloads),
-      ]),
     ),
     // ── 播放遥控 ──────────────────────────────────────────────────────────
     const OpDescription(
@@ -615,19 +588,6 @@ const OpParam _target = OpParam.string(
 );
 
 // ── 私有助手（可能值得提进 OpDescribeKit） ───────────────────────────────
-
-/// 几个合规能力**任一**可用即可用（一条路由按 `kind` 服务多个受限生态时用）。
-OpAvailability Function() _anyStore(
-  List<StoreRestrictedCapability> capabilities,
-) => () {
-  for (final StoreRestrictedCapability c in capabilities) {
-    if (c.isAvailable) return const OpAvailability.available();
-  }
-  return OpAvailability.unavailable(
-    'store_restricted',
-    capabilities.map((StoreRestrictedCapability c) => c.name).join('|'),
-  );
-};
 
 /// 撤销读写时要带的「作用域」：路径参数 + 原调用 body 里的若干字段（如 `kind`）。
 /// kit 的 snapshotUndo 只带路径参数，而本域每条路由都靠 body 的 `kind` 选生态。
@@ -1211,8 +1171,9 @@ class _OnlineUndo {
 
   /// 下载的撤销，按生态：
   /// - novel：任务还在跑 → 取消；已完成 → 删掉它建的那本书（没被读过）；
-  /// - manga：取消 + 删除这次新入队的章节任务（按书 + 执行前任务 id 差集），再删
-  ///   这次新进书架的条目；
+  /// - manga：取消 + 删除这次新入队的章节任务（回包的 `jobIds` 里执行前还不存在的
+  ///   那些——执行前就在队列里的任务不是这次建的，别的批次后来入队的也不是），
+  ///   再删这次新进书架的条目；
   /// - anime：未完成的剧集任务暂停后连 `.part` 放弃；已下完的保留并在消息里说明。
   OpUndo sourceDownloadUndo() => OpUndo(
     capture: (CtlCall call) async {
@@ -1230,6 +1191,7 @@ class _OnlineUndo {
         payload: <String, Object?>{
           ...before,
           'bookKey': r['bookKey'],
+          'jobIds': r['jobIds'],
           'taskId': r['id'],
           'taskIds': r['taskIds'],
         },
@@ -1291,6 +1253,11 @@ class _OnlineUndo {
           in payload['jobsBefore'] as List? ?? const <Object?>[])
         '$id',
     };
+    // 升级前落盘的撤销记录没有 jobIds（当时的回包不带）：只剩「执行前不存在」
+    // 这一个判据可用。
+    final Set<String>? queuedHere = (payload['jobIds'] as List?)
+        ?.map((Object? id) => '$id')
+        .toSet();
     for (final Map<String, Object?> job in _rows(
       await kit.callRoute(
         'GET',
@@ -1301,6 +1268,7 @@ class _OnlineUndo {
     )) {
       final String id = '${job['id']}';
       if (before.contains(id)) continue;
+      if (queuedHere != null && !queuedHere.contains(id)) continue;
       final Map<String, String> params = <String, String>{'id': id};
       if (job['status'] == 'queued' || job['status'] == 'running') {
         await kit.callRoute(

@@ -14,18 +14,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._config) : super(testPlatformServices());
+  _TestAppModel(this._config) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   QbConnectionConfig _config;
 
@@ -41,16 +46,40 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
+  DownloadCenterHost createDownloadCenter() => _TestDownloadCenter(this);
 
-  // prefs 未初始化的裸 AppModel：只在内存里记住配置，不落盘、不碰 native。
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// prefs 未初始化的裸 AppModel：下载配置只在内存里记住，不落盘、不碰 native。
+class _TestDownloadCenter extends DownloadCenterHost {
+  _TestDownloadCenter(this._owner) : super(_owner);
+
+  final _TestAppModel _owner;
+
   @override
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    if (config != null) _config = config;
+    if (config != null) _owner._config = config;
   }
 }
 
-Widget _harness(QbConnectionConfig config) {
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
+}
+
+Future<Widget> _harness(WidgetTester tester, QbConnectionConfig config) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -63,6 +92,8 @@ Widget _harness(QbConnectionConfig config) {
     });
   final AppModel appModel = _TestAppModel(config)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -75,9 +106,6 @@ Widget _harness(QbConnectionConfig config) {
         useMaterial3: true,
         platform: TargetPlatform.android,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
       ),
       home: Scaffold(
         body: SizedBox(
@@ -107,7 +135,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text('Tracker subscription'), findsOneWidget);
@@ -124,7 +152,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text(exempt), findsWidgets);
@@ -137,7 +165,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      _harness(_embedded.copyWith(limitLocalPeers: true)),
+      await _harness(tester, _embedded.copyWith(limitLocalPeers: true)),
     );
     await tester.pumpAndSettle();
 
@@ -155,7 +183,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text('Apply limits to LAN peers'), findsOneWidget);
@@ -176,7 +204,7 @@ void main() {
     // BUG-5071 起下发序列收进 EmbeddedTorrentHostClient.postConfig（app 与无头服务端
     // 共用）：AppModel → postConfig → applyLimits 命令 → 工作 isolate 里的
     // EmbeddedTorrentHost.applyLimits，三环各钉一处。
-    final File f = File('lib/src/models/app_model.dart');
+    final File f = File('lib/src/models/download_center_host.dart');
     expect(f.existsSync(), isTrue, reason: 'run from the fushi/ package root');
     final String app = maskComments(f.readAsStringSync());
     expect(

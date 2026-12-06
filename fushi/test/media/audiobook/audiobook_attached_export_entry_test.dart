@@ -5,6 +5,7 @@ import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 「导出有声书（M4B）」原先只挂在制作页上：离开制作页后，已附加有声书的书就再也
 /// 找不到导出出口。导出对任何已附加的有声书都成立（TTS 制作的或用户导入的），所以
@@ -30,7 +31,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: bookKey,
         format: 'srt',
-        path: r'C:\b\tts_audiobook.srt',
+        path: rootRegistry.toStored(r'C:\b\tts_audiobook.srt'),
       );
     });
 
@@ -46,16 +47,13 @@ void main() {
       ),
     );
     // `_initExisting` 是一次 DB 往返：显式 pump 排空，等只读视图出现。
-    for (
-      int i = 0;
-      i < 20 && find.text(t.audiobook_attached).evaluate().isEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.text(t.audiobook_attached).evaluate().isNotEmpty,
+      what: 'find.text(t.audiobook_attached).evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     expect(find.text(t.audiobook_attached), findsOneWidget);
 
     final Finder exportRow = find.byKey(

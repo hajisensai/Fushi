@@ -362,9 +362,16 @@ final class VirtualCollectionRegistry {
   /// 写入口经钩子物化用的库（现取：app 关库重开后换新对象）。
   FushiDatabase Function()? _database;
 
-  /// app 打开主库时挂上，库层写入口遇到负 id 才能自己物化。
-  void attachDatabase(FushiDatabase Function() database) =>
-      _database = database;
+  /// app 每打开一代主库挂一次，库层写入口遇到负 id 才能自己物化。
+  ///
+  /// 物化记录（虚拟 id → 真合集 id、物化过的剧）是关于某一代库的事实：换代（切资料、
+  /// 恢复备份）后旧 id 在新库里指的是别的合集或不存在，挂新一代时一并作废，写入口
+  /// 遇到负 id 按新库重新物化。
+  void attachDatabase(FushiDatabase Function() database) {
+    _database = database;
+    _materialized.clear();
+    _materializedSeries.clear();
+  }
 
   Future<int> _materializeForWrite(int id) async {
     final int? done = _materialized[id];
