@@ -6,7 +6,8 @@
 // 视频诊断、复现完卡顿再提交反馈，附上来的日志里一行性能数据都没有。
 //
 // 这里只摘**白名单类别**的行：会话 / 视频页生命周期 / 帧耗时 / mpv 属性采样 / 内存
-// 策略 / 热槽，以及 libmpv 转写行里 warn 及以上的。这些行只含毫秒数、计数、平台
+// 策略 / 热槽 / 漫画 OCR 计时（白名单由 `VideoDiagCategory.feedbackSafe` 派生），以及
+// libmpv 转写行里 warn 及以上的。这些行只含毫秒数、计数、平台
 // 与解码参数，不含片名与路径；查词（`lookup`）与弹窗（`popup`）两类带查询词，
 // libmpv 的 verbose 转写行带文件路径 / 流 URL，一律不收（需要时让用户走
 // 「设置 › 诊断 › 导出视频诊断日志」整份导出）。整份文件上限 4 MB，只读末尾一段。
@@ -25,14 +26,11 @@ const int kFeedbackVideoDiagTailBytes = 2 * 1024 * 1024;
 /// 3600 行约合 20 分钟连续播放，文本约 700 KB，gzip 后远低于反馈日志上限。
 const int kFeedbackVideoDiagMaxLines = 3600;
 
-/// 原样收录的类别（精确匹配）。
-const Set<String> kFeedbackVideoDiagCategories = <String>{
-  VideoDiagCategory.session,
-  VideoDiagCategory.video,
-  VideoDiagCategory.frame,
-  VideoDiagCategory.mpvStats,
-  VideoDiagCategory.memory,
-  VideoDiagCategory.warmSlot,
+/// 原样收录的类别（精确匹配）：由 [VideoDiagCategory.feedbackSafe] 派生，不另抄一份。
+final Set<String> kFeedbackVideoDiagCategories = <String>{
+  for (final MapEntry<String, bool> entry
+      in VideoDiagCategory.feedbackSafe.entries)
+    if (entry.value) entry.key,
 };
 
 /// libmpv 转写行（`mpv/<模块>`）只收这几级：报错与告警值得和其它域对时刻，verbose
