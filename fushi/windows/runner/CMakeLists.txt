@@ -50,6 +50,8 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "screen_ocr_overlay.cpp"
   "startup_trace.cpp"
+  "subtitle_font_fallback.cpp"
+  "subtitle_font_fallback_channel.cpp"
   "system_font_list.cpp"
   "system_ocr_channel_host.cpp"
   "system_ocr_windows.cpp"
@@ -376,6 +378,24 @@ add_custom_target(fushi_windows_attached_layout_validation_gate
   VERBATIM
 )
 add_dependencies(${BINARY_NAME} fushi_windows_attached_layout_validation_gate)
+
+# ASS missing-font fallback must replay libass get_fallback against the real
+# DirectWrite system collection: Arial base face, append-only face list and
+# libass weight matching inside the Win32 family.
+add_executable(fushi_windows_subtitle_font_fallback_test
+  "tests/subtitle_font_fallback_test.cpp"
+  "subtitle_font_fallback.cpp"
+)
+apply_standard_settings(fushi_windows_subtitle_font_fallback_test)
+target_compile_definitions(fushi_windows_subtitle_font_fallback_test PRIVATE
+  "NOMINMAX")
+target_link_libraries(fushi_windows_subtitle_font_fallback_test PRIVATE dwrite)
+add_custom_target(fushi_windows_subtitle_font_fallback_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_subtitle_font_fallback_test>"
+  DEPENDS fushi_windows_subtitle_font_fallback_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_subtitle_font_fallback_gate)
 
 # Saved-sample calibration must use exactly the DirectWrite catch geometry
 # used by the live surface, including UTF-16 clusters and overflow rejection.
