@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反向绑定索引（TODO-612 阶段 0）。
 ///
@@ -10,9 +11,9 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 /// 可视化键盘/手柄图需要反过来「按物理键/按钮查哪些 action 绑了它」，用于高亮判定。
 /// 本类只是该映射的**只读反向投影**，不持有状态、不写注册表、不改任何序列化契约。
 ///
-/// 按 [ShortcutScope.coactiveScopes] 过滤：同一物理键在不同 co-active 组里可能绑给
-/// 不同 action，可视化图一次只渲染一个 scope 视角，故构造时按传入 scope 的整组
-/// （含 co-active）展开，与 [FushiShortcutRegistry.resolveKeyboard] 的解析口径一致。
+/// 按分派计划过滤：同一物理键在不同界面上可能绑给不同 action，可视化图一次只渲染
+/// 一个 scope 视角，故构造时按该 scope 的主界面（[ShortcutSurface.primaryFor]）自解析
+/// 的各层展开，与 [FushiShortcutRegistry.resolve] 的解析口径一致。
 ///
 /// 纯数据类：给定相同的注册表绑定 + scope，反向结果完全确定。
 @immutable
@@ -36,8 +37,8 @@ class ReverseBindingIndex {
   /// 逻辑键 → 完整 [InputBinding] 列表（保留 modifier），按需查证具体组合。
   final Map<LogicalKeyboardKey, List<InputBinding>> _keyboardBindings;
 
-  /// 从注册表为指定 [scope] 构建反向索引：展开该 scope 的整个 co-active 组，让
-  /// 高亮口径与运行时解析（resolveKeyboard 按 coactiveScopes 扫描）一致。
+  /// 从注册表为指定 [scope] 构建反向索引：展开该 scope 主界面自解析的各层，让高亮
+  /// 口径与运行时解析（[FushiShortcutRegistry.resolve]）一致。
   factory ReverseBindingIndex.fromRegistry(
     FushiShortcutRegistry registry,
     ShortcutScope scope,
@@ -49,16 +50,28 @@ class ReverseBindingIndex {
     final Map<LogicalKeyboardKey, List<InputBinding>> keyboardBindings =
         <LogicalKeyboardKey, List<InputBinding>>{};
 
-    for (final ShortcutScope coactive in scope.coactiveScopes) {
-      for (final ShortcutAction action in ShortcutAction.actionsForScope(
-        coactive,
+    final List<ScopeLayer> layers = ShortcutSurface.primaryFor(
+      scope,
+    ).resolvedLayers;
+    final Set<ShortcutAction> seenKeyboard = <ShortcutAction>{};
+    final Set<ShortcutAction> seenGamepad = <ShortcutAction>{};
+    for (final ScopeLayer layer in layers) {
+      for (final ShortcutAction action in layer.actionsOn(
+        ShortcutChannel.keyboard,
       )) {
-        final ShortcutBindingSet set = registry.bindingsFor(action);
-        for (final InputBinding kb in set.keyboardBindings) {
+        if (!seenKeyboard.add(action)) continue;
+        for (final InputBinding kb
+            in registry.bindingsFor(action).keyboardBindings) {
           (keyboard[kb.key] ??= <ShortcutAction>[]).add(action);
           (keyboardBindings[kb.key] ??= <InputBinding>[]).add(kb);
         }
-        for (final GamepadBinding gp in set.gamepadBindings) {
+      }
+      for (final ShortcutAction action in layer.actionsOn(
+        ShortcutChannel.gamepad,
+      )) {
+        if (!seenGamepad.add(action)) continue;
+        for (final GamepadBinding gp
+            in registry.bindingsFor(action).gamepadBindings) {
           (gamepad[gp.button] ??= <ShortcutAction>[]).add(action);
         }
       }
@@ -96,7 +109,7 @@ class ReverseBindingIndex {
     );
   }
 
-  /// 该逻辑键是否已绑给本 scope（含 co-active）的任意 action。
+  /// 该逻辑键是否已绑给本 scope 主界面上的任意 action。
   bool isKeyboardBound(LogicalKeyboardKey key) =>
       keyboard.containsKey(key) && keyboard[key]!.isNotEmpty;
 

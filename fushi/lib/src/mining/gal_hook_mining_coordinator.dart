@@ -12,6 +12,7 @@ import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/mining/galgame_window_video.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
@@ -22,6 +23,9 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/mining/gal_hook_mining_result.dart';
+
+export 'package:fushi/src/mining/gal_hook_mining_result.dart';
 
 typedef GalHookGifCapture =
     Future<GalWindowAnimatedCapture?> Function({
@@ -74,86 +78,6 @@ class GalHookLineScreenshot {
   final String lineId;
   final Uint8List pngBytes;
 }
-
-class GalHookMiningResult {
-  const GalHookMiningResult({
-    this.outcome,
-    this.failureReason,
-    this.sentenceAudioMissing = false,
-    this.degradedToStill = false,
-    this.degradedToAnimated = false,
-    this.staleScene = false,
-    this.audioFallbackDisabled = false,
-    this.unmappedTokens = const <String>[],
-    this.retryWrite,
-  });
-
-  final MineOutcome? outcome;
-  final String? failureReason;
-  final bool sentenceAudioMissing;
-  final bool degradedToStill;
-
-  /// 用户选了「视频片段」但片段没做出来（录制未启动 / 帧不足 2 张 / ffmpeg 失败），
-  /// 退回动图成卡时置真。再退到静图时置的是 [degradedToStill]（两者互斥）。
-  final bool degradedToAnimated;
-
-  /// 制卡的是**历史行**（非当前最新行）时置真：画面截图只能抓 mine 时刻的当前窗口帧，
-  /// 无法重建历史行当时的画面，故显式标注「画面可能与该台词不对应」，供调用方提示用户
-  /// （BUG-955：禁止把当前画面冒充成历史台词的画面而不告知）。
-  final bool staleScene;
-  final bool audioFallbackDisabled;
-  final List<String> unmappedTokens;
-
-  /// 反馈 y90oiVojic：写卡这一步失败（Anki 没开 / 没配置 / 引擎中止）时非空。用**这一次
-  /// 已经做好的**画面与句音重新写卡，不重新抓窗口——后台落地时那句台词早已不在屏上，
-  /// 重抓只会抓到别的画面。重复卡片、音频门禁、画面失败不给重试（重来结果不会变）。
-  ///
-  /// [repo] 是**点重试这一刻**的制卡仓库：失败多半是「没配置 / 后端没开」，用户改完
-  /// 设置（可能换了制卡目标）再点重试，要写进现在的目标，而不是失败那一刻的旧仓库。
-  final GalHookRetryWrite? retryWrite;
-
-  bool get aborted => outcome == null;
-  bool get success => outcome?.result == MineResult.success;
-
-  /// BUG-1908：制卡失败是不是**因为 Anki 里已经有这张卡**。见
-  /// `MinePopupResult.duplicate` —— 浮窗据它区分「卡已存在」与「真的没制成」，
-  /// 不必回查 Anki（TODO-448 禁止失败后回查把按钮翻成 ✓）。
-  bool get duplicate => outcome?.result == MineResult.duplicate;
-
-  /// 后端暂不可达（或批量制卡），卡进了本机待发队列、之后补发。浮窗画 ✓ 不回查
-  /// （popup.js `reply.queued`），也不带失败原因——卡没有丢。
-  bool get queued => outcome?.result == MineResult.queued;
-
-  /// BUG-1908：[message] 是**失败时给用户看的原因**，由调用方（浮窗控制器）填入
-  /// 已本地化的文案。
-  ///
-  /// 此前这个回程只有两个字段，宿主即便算出了「没选卡组 / 字段映射对不上 / 截图
-  /// 失败」也没地方放；浮窗那边 `ankiConnect:false` 是正常 resolve、不抛，
-  /// 既不进 catch 也不进 if —— 整段没有 else，用户零反馈。而 galgame 浮窗是独立的
-  /// native WebView2 窗口，宿主的 Flutter toast 画在主 app 窗口的 Overlay 上，
-  /// 游戏全屏时主窗在后台，那些 toast 一个也看不见。
-  Map<String, Object?> toPopupReply({String? message}) => <String, Object?>{
-    'ankiConnect': success,
-    'noteId': success ? outcome?.noteId : null,
-    if (!success && !queued && message != null && message.isNotEmpty)
-      'message': message,
-    if (duplicate) 'duplicate': true,
-    if (queued) 'queued': true,
-  };
-
-  /// 反馈 y90oiVojic：新卡采样完成、写卡转后台时立刻回给查词弹窗的回包。popup.js 据
-  /// `queued` 把按钮画成「已加入制卡队列」的 ✓ 并解锁（与在线视频后台制卡同一形态），
-  /// 用户可以马上挖下一个词；结局由宿主在落地时报。
-  static const Map<String, Object?> queuedPopupReply = <String, Object?>{
-    'ankiConnect': false,
-    'noteId': null,
-    'queued': true,
-  };
-}
-
-/// 写卡失败后的重写入口（见 [GalHookMiningResult.retryWrite]）。
-typedef GalHookRetryWrite =
-    Future<GalHookMiningResult> Function({required BaseAnkiRepository repo});
 
 /// [GalHookMiningCoordinator.startMineLine] 的回执：采样阶段已经结束。
 ///
@@ -253,7 +177,7 @@ class GalHookMiningCoordinator {
   );
 
   static Future<Directory> _defaultCreateTempDirectory() =>
-      Directory.systemTemp.createTemp('fushi-gal-card-job-');
+      createScratchTemp('fushi-gal-card-job-');
 
   /// 单帧截图落卡前统一降采样。
   ///
@@ -425,7 +349,10 @@ class GalHookMiningCoordinator {
     GalHookLineScreenshot? previewStill,
   }) async {
     GalHookMiningResult failure(Object error, StackTrace stack) =>
-        GalHookMiningResult(failureReason: error.toString());
+        GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.internal,
+          failureReason: error.toString(),
+        );
     void logFailure(Object error, StackTrace stack) => ErrorLogService.instance
         .log('GalHookMiningCoordinator.mineLine', error, stack);
     // 两段队列都是「串行 + 永不毒化」（BUG-956）：单次制卡异常（含错误日志自身抛）
@@ -518,6 +445,7 @@ class GalHookMiningCoordinator {
     if (entry == null || !_lineValidator(entry)) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'captured line is no longer available',
         ),
       );
@@ -527,6 +455,7 @@ class GalHookMiningCoordinator {
             providedLineScreenshot.pngBytes.isEmpty)) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'screenshot does not match captured line',
         ),
       );
@@ -537,6 +466,7 @@ class GalHookMiningCoordinator {
       // 打码位置是在那张预览图上框的：换了一行就不是同一张图，不能把码打到别的画面上。
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'screenshot does not match captured line',
         ),
       );
@@ -557,13 +487,17 @@ class GalHookMiningCoordinator {
     if (!occurrenceIsCurrent()) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'captured occurrence is no longer available',
         ),
       );
     }
     if (!state.externalWindowMode || window == null) {
       return done(
-        const GalHookMiningResult(failureReason: 'game window is not bound'),
+        const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.windowUnbound,
+          failureReason: 'game window is not bound',
+        ),
       );
     }
 
@@ -611,6 +545,7 @@ class GalHookMiningCoordinator {
 
     GalHookMiningResult captureFailed(WindowCaptureResult still) =>
         GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.capture,
           failureReason: still.error ?? 'game window capture failed',
         );
 
@@ -824,6 +759,7 @@ class GalHookMiningCoordinator {
             stack,
           );
           return const GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.capture,
             failureReason: 'game window capture failed',
           );
         }
@@ -865,10 +801,10 @@ class GalHookMiningCoordinator {
     if (sentenceAudioMissing &&
         job.state.audioFallbackPolicy.blocksMiningWhenMissing) {
       return const GalHookMiningResult(
+        failureStage: GalHookMiningFailureStage.audioGate,
         failureReason:
             'no matching game resource audio; audio fallback is disabled',
         sentenceAudioMissing: true,
-        audioFallbackDisabled: true,
       );
     }
     await writeDictionaryMediaCache(
@@ -890,6 +826,7 @@ class GalHookMiningCoordinator {
         // 还有没有这一行无关。
         if (!retrying && !job.occurrenceIsCurrent()) {
           return const GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.lineUnavailable,
             failureReason: 'captured occurrence is no longer available',
           );
         }
@@ -928,6 +865,7 @@ class GalHookMiningCoordinator {
         );
         if (mined.aborted || mined.outcome is! MineOutcome) {
           return GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.write,
             failureReason: mined.abortReason ?? 'scene card mining aborted',
             sentenceAudioMissing: sentenceAudioMissing,
             degradedToStill: degradedToStill,
@@ -971,8 +909,10 @@ class GalHookMiningCoordinator {
     retryWrite = ({required BaseAnkiRepository repo}) =>
         _finishQueue.enqueue<GalHookMiningResult>(
           () => writeCard(retrying: true, repo: repo),
-          buildFailure: (Object error, StackTrace stack) =>
-              GalHookMiningResult(failureReason: error.toString()),
+          buildFailure: (Object error, StackTrace stack) => GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.internal,
+            failureReason: error.toString(),
+          ),
           onError: (Object error, StackTrace stack) => ErrorLogService.instance
               .log('GalHookMiningCoordinator.retryWrite', error, stack),
         );

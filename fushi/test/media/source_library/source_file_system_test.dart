@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/media/source_library/**
 // TODO-817 M1a / TODO-1274 SourceFileSystem 测试：
 //  ① LocalSourceFileSystem 在临时目录建 epub/mp4/srt → listFiles 返回正确 entries
 //     （isDirectory 正确 + recursive 行为）
@@ -230,10 +231,12 @@ void main() {
       final File src = File(
         p.join(
           Directory.current.path,
+          '..',
+          'packages',
+          'fushi_engine',
           'lib',
-          'src',
           'media',
-          'source_library',
+          'library_scan',
           'source_file_system.dart',
         ),
       );

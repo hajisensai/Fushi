@@ -17,6 +17,12 @@
 - `PlatformIntegration` (`lib/src/platform_integration.dart`) -- 平台集成抽象。
 - `StoragePaths` (`lib/src/storage_paths.dart`) -- 存储路径抽象。
 
+## 平台通道契约（`lib/fushi_channels.dart`）
+
+- `src/channels/fushi_channel.dart`：通道运行期类型（`FushiChannelPlatform`、`FushiAndroidEngine`、`FushiMethodChannel`、`FushiContractChannel` 等）。
+- `src/channels/channel_constants.dart`：**生成物**（`FushiChannels`、各通道方法常量），唯一源是 `fushi/tool/platform_channels/manifest.dart`，在 `fushi/` 下跑 `dart tool/gen_platform_channels.dart` 重生成，不手改。
+- app 与第一方包（如 `fushi_anki`）一律从 `package:fushi_platform/fushi_channels.dart` 取通道，不手写通道名；守卫 `fushi/test/platform/platform_channel_manifest_guard_test.dart` 扫 `packages/` 下全部第一方包。
+
 ## 关键依赖与配置
 
 - 仅依赖 `flutter` SDK，零第三方依赖。

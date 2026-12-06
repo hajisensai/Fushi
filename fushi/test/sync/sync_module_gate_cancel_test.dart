@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
@@ -77,12 +78,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: root,
   audioDatabaseRoot: root,
   tempDir: root,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
   onProgress: onProgress,
   cancellation: cancellation,
 );
@@ -195,6 +191,10 @@ void main() {
         );
         Directory('${work.path}/$name').createSync(recursive: true);
         File('${work.path}/$name/index.json').writeAsStringSync('{}');
+        // 装载必需的三组文件齐了才算本机已装（localDictionaryFileStates），否则
+        // 这两本判 restorable、只拉不推，词典阶段一项都不开工。
+        File('${work.path}/$name/blobs.bin').writeAsBytesSync(<int>[1, 2, 3]);
+        File('${work.path}/$name/key.index').writeAsBytesSync(<int>[4, 5]);
       }
       final FakeAssetStore store = FakeAssetStore();
       final _Flag flag = _Flag();
@@ -234,7 +234,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
       final List<bool> inFlight = <bool>[];
@@ -266,7 +265,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
 
@@ -291,12 +289,8 @@ void main() {
         ..hold = Completer<void>();
       final _HoldingBackend interconnect = _HoldingBackend('interconnect', log);
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
 
       final Future<ManualSyncResult> run = _manual(db, work);

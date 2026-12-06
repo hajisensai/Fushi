@@ -12,7 +12,9 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.d
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart'
     show downloadAudiobookshelfSubtitle;
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
+    show srtBookHasGeneratedBody;
+import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/media/import/import_progress_card.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_subtitle_dialog.dart'
@@ -128,13 +130,12 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       (_audioPaths != null && _audioPaths!.isNotEmpty) || _subtitlePath != null;
 
   /// 这本书的正文是不是由 cue 生成的（换字幕会连带重建正文，需要提示用户）。
-  /// 判据与 [reimportSrtBook] 内部的负向闸门同源：EPUB 有声书的配对行
-  /// （`srtbook_epub_<bookKey>`）正文是用户自己的 EPUB，绝不重建。
-  bool get _bodyIsGenerated {
-    final String bookKey = widget.book.bookKey;
-    if (bookKey.isEmpty) return false;
-    return widget.book.uid != epubBackedSrtBookUid(bookKey);
-  }
+  /// 判据与 [reimportSrtBook] 内部的负向闸门同源（[srtBookHasGeneratedBody]）：EPUB
+  /// 有声书的配对行正文是用户自己的 EPUB，绝不重建。
+  bool get _bodyIsGenerated => srtBookHasGeneratedBody(
+    uid: widget.book.uid,
+    bookKey: widget.book.bookKey,
+  );
 
   String get _currentAudioLabel {
     final List<String>? picked = _audioPaths;
@@ -173,6 +174,7 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
               FushiStaggeredEntrance(
                 index: 0,
                 child: ImportPickTileGrid(
+                  groupTitle: t.import_group_files,
                   children: <Widget>[
                     ImportPickTile(
                       tone: ImportTone.coral,
@@ -236,10 +238,12 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
           ),
         ),
         actions: <Widget>[
-          adaptiveDialogAction(
-            context: context,
-            onPressed: _idle ? () => Navigator.pop(context) : null,
-            child: Text(t.dialog_cancel),
+          FushiSheetAction.cancel(
+            child: adaptiveDialogAction(
+              context: context,
+              onPressed: _idle ? () => Navigator.pop(context) : null,
+              child: Text(t.dialog_cancel),
+            ),
           ),
           buildImportAction(context, onImport: _doImport, enabled: _idle),
         ],

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
@@ -14,7 +14,7 @@ Widget _app(Widget child, {required bool glass}) {
     theme: buildFushiThemeData(
       scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
       textTheme: Typography.material2021().black,
-      glass: glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off,
+      glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
       glassDesign: glass,
     ).copyWith(splashFactory: NoSplash.splashFactory),
     builder: (BuildContext context, Widget? child) =>

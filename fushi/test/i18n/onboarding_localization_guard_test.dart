@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/i18n/**
+// tests-for-changes: fushi/lib/src/onboarding/**
+
 import 'dart:convert';
 import 'dart:io';
 

@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -86,6 +87,28 @@ void main() {
               'error': 'Not a paired device',
             }),
             code: 'unauthorized_peer',
+          ),
+          // A current host's route table refuses admission in the shared
+          // interconnect format; the receiver explains it the same way.
+          (
+            status: 404,
+            body: InterconnectDenial.notAvailable.body,
+            code: 'game_stream_off',
+          ),
+          (
+            status: 403,
+            body: InterconnectDenial.httpsRequired.body,
+            code: 'https_required',
+          ),
+          (
+            status: 403,
+            body: InterconnectDenial.pairedPeerRequired.body,
+            code: 'unauthorized_peer',
+          ),
+          (
+            status: 405,
+            body: InterconnectDenial.methodNotAllowed.body,
+            code: 'http_rejected',
           ),
           (
             status: 500,

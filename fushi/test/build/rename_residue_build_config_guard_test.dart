@@ -1,6 +1,12 @@
+// tests-for-changes: ci/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: tools/**
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 // ---------------------------------------------------------------------------
 // Fushi 改名收尾守卫（构建/打包/运维**脚本与配置**面）。
@@ -162,17 +168,6 @@ final List<_Exemption> _repoSlugExemptions = <_Exemption>[
         '与本仓改名无关。',
   ),
   _Exemption(
-    pathSuffix: '../pubspec.yaml',
-    context: RegExp('fushi-subtitles'),
-    reason:
-        'hajisensai/fushi-subtitles 是 ASR 算法层的**独立仓库**真名（GPL-3.0，'
-        '按 sha 钉的 git 依赖），不是本仓改名前的旧 slug。根 pubspec 里这条 '
-        'dependency_overrides 把 fushi_asr_core 钉回同仓同 sha —— 新引进的 '
-        'fushi_asr_subtitles 的 pubspec 写的是 `^0.1.0`（上游靠 workspace 解析），'
-        '单包从 git 引进来时 pub 会当 hosted 去 pub.dev 找而解析失败。'
-        '行级 context 只放行这一行，同文件里新长出来的其它失效 slug 照样报。',
-  ),
-  _Exemption(
     pathSuffix: 'tool/check_release_policy.ps1',
     context: RegExp('fushi-server'),
     reason:
@@ -180,6 +175,18 @@ final List<_Exemption> _repoSlugExemptions = <_Exemption>[
         '那边的 release.yml 以 workflow_call 回调本仓 release-server.yml，Release '
         '落那边）。守卫脚本里提到它是为了说明「本仓自己禁发服务端包」的规则来源。'
         '行级 context 只放行含 fushi-server 的行，其它失效 slug 照样报。',
+  ),
+  _Exemption(
+    pathSuffix: 'tool/server_release_plan.py',
+    context: RegExp('fushi-server'),
+    reason:
+        '同上：服务端自动发布的轮询规划脚本由 hajisensai/fushi-server 的定时 '
+        'release.yml 调用，查的就是那边已有哪些 release。',
+  ),
+  _Exemption(
+    pathSuffix: 'tool/server_release_plan_test.py',
+    context: RegExp('fushi-server'),
+    reason: '同上：规划脚本测试里的发布仓夹具。',
   ),
 ];
 
@@ -344,10 +351,11 @@ void main() {
     RegExp(r'^\s*applicationId\s+"([^"]+)"', multiLine: true),
     'applicationId',
   );
-  final String repoSlug = _requiredMatch(
-    File('lib/src/utils/misc/update_checker_release.dart'),
-    RegExp(r"kGitHubRepo\s*=\s*'([^']+)'"),
-    'kGitHubRepo',
+  // Dart 真相源按语法树取常量初值（注释掉的诱饵声明不算）。
+  final String repoSlug = stringValue(
+    DartSource.file(
+      'lib/src/utils/misc/update_checker_release.dart',
+    ).initializer('kGitHubRepo'),
   );
   final String repoOwner = repoSlug.split('/').first;
   final String repoName = repoSlug.split('/').last;

@@ -1,17 +1,19 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show Rect;
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart'
-    show BuildContext, Color, ColorScheme, Theme, ThemeData;
+    show BuildContext, Theme, ThemeData;
 import 'package:fushi_anki/fushi_anki.dart';
-
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
 import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
@@ -27,8 +29,11 @@ import 'package:fushi_engine/models/content_language.dart'
     show resolveContentLanguage;
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/mining/gal_hook_mining_coordinator.dart';
+import 'package:fushi/src/mining/gal_hook_mining_failure_text.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/galgame_window_gif.dart';
@@ -48,14 +53,10 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/misc/ruby_markup.dart';
-import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
-import 'package:path/path.dart' as p;
 
 typedef GalHookPreferenceReader =
     Object? Function(String key, {required Object? defaultValue});
@@ -66,215 +67,6 @@ typedef GalHookPreferenceWriter =
 /// [ReaderFushiSource]（media source 偏好store，与本控制器用的 prefsRepo 不是同一
 /// 个存储），所以单独开一条读取口而不是复用 [GalHookPreferenceReader]。
 typedef GalHookHoverAutoLookupReader = bool Function();
-
-/// Hook 浮窗工具条与台词层的配色（native D2D 绘制，Dart 只下发 ARGB）。
-///
-/// `buttonTextColor` / `buttonBgColor` / `activeColor` 是台词正文窗自己用的
-/// 历史三色（滚动条、非 hook 模式的窗内工具条），叠在游戏画面上，保持深底可读。
-/// `toolbar*` 是独立工具条窗（M3E 浮动工具栏）的主题色；`toolbarBgColor` alpha
-/// 为 0 时 native 走历史外观。`highlightColor` 是台词查词命中的底色块。
-typedef GalHookToolbarPalette = ({
-  int buttonTextColor,
-  int buttonBgColor,
-  int activeColor,
-  int toolbarBgColor,
-  int toolbarIconColor,
-  int toolbarHoverColor,
-  int toolbarActiveBgColor,
-  int toolbarActiveIconColor,
-  int toolbarTooltipBgColor,
-  int toolbarTooltipTextColor,
-  int highlightColor,
-});
-
-/// native 结构体默认的查词命中底色（琥珀 50%），没有主题时原样保留。
-const int kGalHookTextLegacyHighlightColor = 0x80FFD54F;
-
-int _argbWithAlpha(Color color, int alpha) =>
-    (alpha << 24) | (color.toARGB32() & 0x00FFFFFF);
-
-/// 查词命中底色：跨明暗恒定的 fixed 色阶，按台词填色的明暗取反差最大的一档——
-/// 浅色字（默认白字）垫 `onPrimaryFixedVariant`（tone 30），深色字垫
-/// `primaryFixed`（tone 90）。描边照旧画在其上，可读性不靠底色单独兜。
-int _galHookHighlightColor(ColorScheme scheme, int textColor) {
-  final double textLuminance = Color(textColor).computeLuminance();
-  final Color fill = textLuminance > 0.4
-      ? scheme.onPrimaryFixedVariant
-      : scheme.primaryFixed;
-  return _argbWithAlpha(fill, 0xC0);
-}
-
-/// M3E 重设计：工具条与查词高亮跟随 app 主题，不再写死紫色 / 琥珀。
-///
-/// - 独立工具条窗 = M3E 浮动工具栏：tonal `surfaceContainer` 全圆角胶囊、图标
-///   `onSurfaceVariant`、激活态 `secondaryContainer` 圆底 + `onSecondaryContainer`
-///   图标、悬停 = `onSurfaceVariant` 8% 状态层。随主题明暗变化（浅色主题就是浅色
-///   工具栏），与主窗口的浮动工具栏同一副长相。
-/// - 正文窗的历史三色（滚动条等）仍取跨明暗恒定的 fixed 角色，因为它们画在台词
-///   底板 / 游戏画面上。
-/// - Apple 设计系统：系统二级分组底 + label 图标、强调色淡底 + 强调色图标。
-/// - 墨水屏：纯黑白。
-///
-/// [theme] 为 null（主窗口导航树尚未建好、或测试里的裸 AppModel）时回落到历史配色。
-GalHookToolbarPalette galHookToolbarPalette(
-  ThemeData? theme, {
-  int textColor = 0xFFFFFFFF,
-}) {
-  if (theme == null) {
-    return (
-      buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
-      buttonBgColor: kGalHookToolbarLegacyButtonBgColor,
-      activeColor: kGalHookToolbarLegacyActiveColor,
-      toolbarBgColor: 0,
-      toolbarIconColor: 0,
-      toolbarHoverColor: 0,
-      toolbarActiveBgColor: 0,
-      toolbarActiveIconColor: 0,
-      toolbarTooltipBgColor: 0,
-      toolbarTooltipTextColor: 0,
-      highlightColor: kGalHookTextLegacyHighlightColor,
-    );
-  }
-  final bool eink = theme.extension<FushiEinkTheme>()?.einkMode ?? false;
-  if (eink) {
-    return (
-      buttonTextColor: 0xFFFFFFFF,
-      buttonBgColor: 0x55FFFFFF,
-      activeColor: 0xFFFFFFFF,
-      toolbarBgColor: 0xFFFFFFFF,
-      toolbarIconColor: 0xFF000000,
-      toolbarHoverColor: 0x29000000,
-      toolbarActiveBgColor: 0xFF000000,
-      toolbarActiveIconColor: 0xFFFFFFFF,
-      toolbarTooltipBgColor: 0xFF000000,
-      toolbarTooltipTextColor: 0xFFFFFFFF,
-      highlightColor: 0x66808080,
-    );
-  }
-  final ColorScheme scheme = theme.colorScheme;
-  int argb(Color color) => color.toARGB32();
-  final int bodyButtonBg =
-      (kGalHookToolbarLegacyButtonBgColor & 0xFF000000) |
-      (argb(scheme.secondaryFixedDim) & 0x00FFFFFF);
-  final int bodyActive =
-      0xFF000000 | (argb(scheme.primaryFixedDim) & 0x00FFFFFF);
-  final int highlight = _galHookHighlightColor(scheme, textColor);
-  // 槽位悬停提示气泡 = M3 plain tooltip：inverseSurface 底 + onInverseSurface 字。
-  final int tooltipBg = _argbWithAlpha(scheme.inverseSurface, 0xFF);
-  final int tooltipText = _argbWithAlpha(scheme.onInverseSurface, 0xFF);
-  final FushiAppleColors? apple = theme.extension<FushiAppleColors>();
-  if (apple != null) {
-    return (
-      buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
-      buttonBgColor: bodyButtonBg,
-      activeColor: bodyActive,
-      toolbarBgColor: _argbWithAlpha(apple.secondaryGroupedBackground, 0xF2),
-      toolbarIconColor: 0xFF000000 | (argb(apple.label) & 0x00FFFFFF),
-      toolbarHoverColor: argb(apple.fill),
-      toolbarActiveBgColor: _argbWithAlpha(apple.accent, 0x2E),
-      toolbarActiveIconColor: 0xFF000000 | (argb(apple.accent) & 0x00FFFFFF),
-      toolbarTooltipBgColor: tooltipBg,
-      toolbarTooltipTextColor: tooltipText,
-      highlightColor: highlight,
-    );
-  }
-  return (
-    buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
-    buttonBgColor: bodyButtonBg,
-    activeColor: bodyActive,
-    toolbarBgColor: _argbWithAlpha(scheme.surfaceContainer, 0xFF),
-    toolbarIconColor: _argbWithAlpha(scheme.onSurfaceVariant, 0xFF),
-    toolbarHoverColor: _argbWithAlpha(
-      scheme.onSurfaceVariant,
-      (FushiStateLayer.hover * 255).round(),
-    ),
-    toolbarActiveBgColor: _argbWithAlpha(scheme.secondaryContainer, 0xFF),
-    toolbarActiveIconColor: _argbWithAlpha(scheme.onSecondaryContainer, 0xFF),
-    toolbarTooltipBgColor: tooltipBg,
-    toolbarTooltipTextColor: tooltipText,
-    highlightColor: highlight,
-  );
-}
-
-/// 台词窗三色（字 / 底 / 描边）的取值。
-typedef GalHookCaptionColors = ({int text, int background, int outline});
-
-/// 台词窗三色「跟随主题」的判据：偏好**没写过**，或写的正是历史默认值。
-///
-/// 偏好键与历史默认值都不改（老配置照读）。历史上设置页的「恢复默认」写回的就是
-/// 这个默认值，而且存量用户从没改过颜色时偏好表里要么没有这行、要么是它——两种都
-/// 按「跟随主题」处理。代价：存量里**刻意**选了与历史默认逐位相同颜色的用户（纯黑
-/// 底 / 纯白字 / 0xE0 黑描边）也会被当成跟随；这一位无法从存储里区分。
-bool galHookCaptionColorFollowsTheme(int stored, int legacyDefault) =>
-    (stored & 0xFFFFFFFF) == (legacyDefault & 0xFFFFFFFF);
-
-/// 「跟随主题」时台词窗三色：底 = 强调色派生的 M3E 容器 `primaryContainer`，
-/// 字 = 配对的 `onPrimaryContainer`，描边 = 同一容器色（0xE0），所以底板透明
-/// （默认不透明度 0）时描边就是一圈主题色光晕，底板不透明时描边与底融为一体。
-/// 随预设 / 明暗 / 纯黑 / 自定义主题变化（经 [GalHookOverlayThemeSync]）。
-///
-/// 墨水屏与无主题时回落历史黑底白字黑描边。
-GalHookCaptionColors galHookThemeCaptionColors(ThemeData? theme) {
-  const GalHookCaptionColors legacy = (
-    text: PreferencesRepository.galHookTextColorDefault,
-    background: PreferencesRepository.galHookTextBackgroundColorDefault,
-    outline: PreferencesRepository.galHookTextOutlineColorDefault,
-  );
-  if (theme == null) return legacy;
-  if (theme.extension<FushiEinkTheme>()?.einkMode ?? false) return legacy;
-  final ColorScheme scheme = theme.colorScheme;
-  return (
-    text: _argbWithAlpha(scheme.onPrimaryContainer, 0xFF),
-    background: _argbWithAlpha(scheme.primaryContainer, 0xFF),
-    outline: _argbWithAlpha(scheme.primaryContainer, 0xE0),
-  );
-}
-
-/// 把三个偏好原值解析成实际下发的颜色：跟随主题的那几项换成 [theme] 配对色。
-GalHookCaptionColors galHookResolveCaptionColors(
-  ThemeData? theme, {
-  required int text,
-  required int background,
-  required int outline,
-}) {
-  final GalHookCaptionColors themed = galHookThemeCaptionColors(theme);
-  return (
-    text:
-        galHookCaptionColorFollowsTheme(
-          text,
-          PreferencesRepository.galHookTextColorDefault,
-        )
-        ? themed.text
-        : text,
-    background:
-        galHookCaptionColorFollowsTheme(
-          background,
-          PreferencesRepository.galHookTextBackgroundColorDefault,
-        )
-        ? themed.background
-        : background,
-    outline:
-        galHookCaptionColorFollowsTheme(
-          outline,
-          PreferencesRepository.galHookTextOutlineColorDefault,
-        )
-        ? themed.outline
-        : outline,
-  );
-}
-
-/// 下发给 native `show` / `updateStyle` 的工具条主题字段（历史三色另走具名参数）。
-Map<String, Object?> galHookToolbarThemeArgs(GalHookToolbarPalette palette) =>
-    <String, Object?>{
-      'toolbarBgColor': palette.toolbarBgColor,
-      'toolbarIconColor': palette.toolbarIconColor,
-      'toolbarHoverColor': palette.toolbarHoverColor,
-      'toolbarActiveBgColor': palette.toolbarActiveBgColor,
-      'toolbarActiveIconColor': palette.toolbarActiveIconColor,
-      'toolbarTooltipBgColor': palette.toolbarTooltipBgColor,
-      'toolbarTooltipTextColor': palette.toolbarTooltipTextColor,
-      'highlightColor': palette.highlightColor,
-    };
 
 /// App 级 Windows Hook 台词浮窗控制器。
 /// 台词 TTS 失败的用户提示（浮窗 toast 与设置页试听共用）：按失败类型给原因，
@@ -312,8 +104,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: (String key) => _readPreference(key, ''),
-          preferenceWriter: _writeAttachedPreference,
+          profileReader: (String exePath) => _readAttachedProfile(
+            GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedProfile(
+                GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );
@@ -461,10 +259,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
   /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isInitialised) {
-      return const GalLineTtsVoiceContext();
-    }
+    // 台词只在 [start]（初始化完成后）之后的会话里来。
+    final AppModel appModel = _appModel!;
     final String exe = _session.currentCaptureExecutable?.trim() ?? '';
     final GalgameEntry? game = exe.isEmpty
         ? null
@@ -564,17 +360,20 @@ class GalHookTextOverlayController extends ChangeNotifier {
       modeReader: () => _upscalingModeForCurrentSession(appModel),
     );
     _session.attachMagpieUpscaling(magpie);
-    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落偏好表，每游戏
-    // 一个 key，值是 [GalCaptureMemory] 的 JSON。会话内 id（source_ptr、native
-    // thread_id）跨启动全都会变，能持久化的只有弱指纹——错恢复可在工作台一键改，
-    // 且用户一改就同步覆盖记忆，见 session 侧注释。
+    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落
+    // `galgame_capture_memories` 表，每游戏一行，值是 [GalCaptureMemory] 的 JSON。会话
+    // 读记忆是同步热路径，所以启动时整表读进内存（一款游戏一行，量很小），写入同时
+    // 落表。会话内 id（source_ptr、native thread_id）跨启动全都会变，能持久化的只有
+    // 弱指纹——错恢复可在工作台一键改，且用户一改就同步覆盖记忆，见 session 侧注释。
+    final Map<String, String> captureMemories = await appModel.database
+        .getAllGalgameCaptureMemories();
+    _lookupSurfaces
+      ..clear()
+      ..addAll(await appModel.database.getAllGalgameLookupSurfaces());
     _session.attachCaptureMemory(
       load: (String gameKey) {
-        final Object? stored = appModel.prefsRepo.getPref(
-          'gal_capture_memory::$gameKey',
-          defaultValue: '',
-        );
-        if (stored is! String || stored.isEmpty) {
+        final String? stored = captureMemories[gameKey];
+        if (stored == null || stored.isEmpty) {
           return const GalCaptureMemory();
         }
         try {
@@ -586,12 +385,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
         return const GalCaptureMemory();
       },
       save: (String gameKey, GalCaptureMemory memory) {
-        unawaited(
-          appModel.prefsRepo.setPref(
-            'gal_capture_memory::$gameKey',
-            jsonEncode(memory.toJson()),
-          ),
-        );
+        final String json = jsonEncode(memory.toJson());
+        captureMemories[gameKey] = json;
+        unawaited(appModel.database.setGalgameCaptureMemory(gameKey, json));
       },
     );
     // 启动期对账：上次崩溃 / 被任务管理器结束时，退出清理根本没跑过，配置里会留着
@@ -693,11 +489,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   ///
   /// 三条边界都落到「关闭」（裁决本身是纯函数 [resolveSessionUpscalingMode]）：
   /// ① 窗口附着捕获（没走启动路径）→ `launchExe` 为空 → 没有稳定游戏身份，不猜；
-  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读；
-  /// ③ App 还没初始化完 → 没有 DB。
-  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。
+  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读。
+  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。会话只在 [start]（初始化完成后）
+  /// 之后起。
   MagpieUpscalingMode _upscalingModeForCurrentSession(AppModel appModel) {
-    if (!appModel.isInitialised) return kMagpieDefaultUpscalingMode;
     final String? exe = _session.state.launchExe;
     final GalgameEntry? game = (exe == null || exe.isEmpty)
         ? null
@@ -735,6 +530,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     }
   }
 
+  @rawPrefAccess
   Object? _readPreference(String key, Object? fallback) {
     final GalHookPreferenceReader? reader = _preferenceReader;
     if (reader != null) return reader(key, defaultValue: fallback);
@@ -742,13 +538,30 @@ class GalHookTextOverlayController extends ChangeNotifier {
         fallback;
   }
 
-  Future<void> _writeAttachedPreference(String key, Object? value) async {
+  /// 每个游戏的查词浮层方案（`galgame_lookup_surfaces`，键 = 规范化 exe 路径）：附着
+  /// 控制器同步读，所以启动时整表读进内存（一款游戏一行），写入同时落表。
+  final Map<String, String> _lookupSurfaces = <String, String>{};
+
+  Object? _readAttachedProfile(String exeKey) {
+    final GalHookPreferenceReader? reader = _preferenceReader;
+    if (reader != null) return reader(exeKey, defaultValue: '');
+    return _lookupSurfaces[exeKey] ?? '';
+  }
+
+  /// 写一个游戏的方案；空串 / null = 删掉。
+  Future<void> _writeAttachedProfile(String exeKey, Object? value) async {
     final GalHookPreferenceWriter? writer = _preferenceWriter;
     if (writer != null) {
-      await writer(key, value);
+      await writer(exeKey, value);
       return;
     }
-    await _appModel?.prefsRepo.setPref(key, value);
+    final String? json = value is String && value.isNotEmpty ? value : null;
+    if (json == null) {
+      _lookupSurfaces.remove(exeKey);
+    } else {
+      _lookupSurfaces[exeKey] = json;
+    }
+    await _appModel?.database.setGalgameLookupSurface(exeKey, json);
   }
 
   GalLookupTextLayoutV1 _attachedLayoutFor(
@@ -766,6 +579,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @rawPrefAccess
   double _readDouble(
     String key, {
     required double fallback,
@@ -777,6 +591,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _readColor(String key, int fallback) {
     final Object? stored = _readPreference(key, fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -862,7 +677,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return AppFontLoader.resolveForNativeOverlay(
       settings.gameLookupFonts,
       allowedDirectories: <String>[
-        p.join(model.appDirectory.path, 'custom_fonts'),
+        AppStorageArea.customFonts.pathUnder(model.appDirectory.path),
       ],
     );
   }
@@ -1190,7 +1005,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         _scheduleSyncRetry();
       }
       return acknowledged;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // The controller records the desired lifecycle edge before awaiting the
       // platform reply, so a later central sync can retry it. A transient
       // channel failure must not also suppress the independent text overlay.
@@ -1209,7 +1024,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         admitted,
         stillCurrent: stillCurrent,
       );
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // setProviderAdmission closes its local gate before retiring an existing
       // route. The caller must not cross a provider/session handoff after a
       // failed retirement; a later sync can retry the same false edge.
@@ -2630,9 +2445,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = JapaneseLanguage.instance
-        .wordFromIndex(text: entry.text, index: index)
-        .trim();
+    final String term = (await JapaneseLanguage.instance.wordFromIndex(
+      text: entry.text,
+      index: index,
+    )).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,
@@ -2938,9 +2754,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
     final BaseAnkiRepository repo = model.miningAnkiRepository;
     final TexthookerLineEntry? entry = _session.entryById(lineId);
-    final String? cardSentence = entry == null
-        ? sentenceOverride
-        : _cardSentenceForGame(entry, sentenceOverride ?? entry.text);
+    // 反馈 uEnwXmBIR0：用户在查词卡「编辑例句后制卡」里改过的例句原样上卡，不再按台词行
+    // 重新取句 / 过滤；台词行仍用来对齐游戏画面与语音。
+    final String? editedSentence = editedMineSentenceOf(fields);
+    final String? cardSentence =
+        editedSentence ??
+        (entry == null
+            ? sentenceOverride
+            : _cardSentenceForGame(entry, sentenceOverride ?? entry.text));
     // 全局 gal 制卡设置 + 当前游戏的覆盖层（反馈 3dRZdakRdJ）。
     final GalMiningSettings mining = model.galMiningSettingsForGame(
       _session.activityGameKey,
@@ -2949,19 +2770,20 @@ class GalHookTextOverlayController extends ChangeNotifier {
       lineId: lineId,
       fields: fields,
       sentenceOverride:
-          sentenceOverride != null ||
+          editedSentence != null ||
+              sentenceOverride != null ||
               (entry != null && cardSentence != entry.text)
           ? cardSentence
           : null,
       occurrence: occurrence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.miningImageQuality,
-        audioTier: model.miningAudioQuality,
+        imageTier: model.prefsRepo.miningImageQuality,
+        audioTier: model.prefsRepo.miningAudioQuality,
         format: mining.animatedFormat,
       ),
       repo: repo,
       updateNoteId: updateNoteId,
-      addTitleTag: model.autoAddBookNameToTags,
+      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
       // gal 制卡有两个入口：本浮窗与 texthooker 页。两处必须逐字同形地透传同一组
       // 偏好，否则同一个设置在一个入口生效、另一个入口静默用默认值（协调器的
       // `imageMode`/`animatedFormat` 默认 gif 会把漏传吞成「看着正常的旧行为」）。
@@ -2981,15 +2803,25 @@ class GalHookTextOverlayController extends ChangeNotifier {
     // 仍然陪等的两种：采样就已失败（结论现成，原因要就地回给弹窗）；覆写既有卡
     // （popup.js 的 updateEntry 路径不认 queued，且卡本来就在，与视频覆写同口径）。
     if (ticket.captured && updateNoteId == null) {
+      // review-gal-overlay-mine-fail：记下这张卡由哪条查词路由（哪个覆盖窗）发起，结局
+      // 落地时推回那里——弹窗撤掉「已加入」、就地说原因（全屏游戏里看不到主窗 toast，
+      // BUG-1908）；同一弹窗再点 ✓ 的 queueOverwrite 也照这本台账如实回答。
+      final QueuedMineTicket queued = OverlayQueuedMines.begin(
+        expression: fields['expression'] ?? '',
+        reading: fields['reading'] ?? '',
+        route: GlobalLookupChannel.currentRoute,
+      );
       unawaited(
         _landLookupMineInBackground(
           ticket.result,
+          queued: queued,
           model: model,
           fields: fields,
           sentence: mineSentence,
         ),
       );
-      return GalHookMiningResult.queuedPopupReply;
+      // 回包带上本次凭据：落地推来的结局凭它认领发起的那颗按钮（结局先到也不丢）。
+      return queued.queuedPopupReply(GalHookMiningResult.queuedPopupReply);
     }
     return _reportLookupMine(
       await ticket.result,
@@ -2999,11 +2831,13 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
-  /// 后台写卡落地：报结果（成功 / 失败 + 重试），成功时补记统计并让正在显示这个词的
-  /// 弹窗重问制卡态。弹窗拿到的是 `queued`，bridge 不会替它记统计（只认
+  /// 后台写卡落地：报结果（主窗 toast：成功 / 失败 + 重试；同时把结局推回发起它的
+  /// 覆盖窗 [queued]，弹窗就地翻面 / 说原因），成功时补记统计并让正在显示这个词的
+  /// 应用内弹窗重问制卡态。弹窗拿到的是 `queued`，bridge 不会替它记统计（只认
   /// `ankiConnect: true`），所以统计在这里、落地时记，恰好一次。
   Future<void> _landLookupMineInBackground(
     Future<GalHookMiningResult> pending, {
+    required QueuedMineTicket queued,
     required AppModel model,
     required Map<String, String> fields,
     required String sentence,
@@ -3018,33 +2852,47 @@ class GalHookTextOverlayController extends ChangeNotifier {
         error,
         stack,
       );
-      result = GalHookMiningResult(failureReason: '$error');
+      result = GalHookMiningResult(
+        failureStage: GalHookMiningFailureStage.internal,
+        failureReason: '$error',
+      );
     }
     final GalHookRetryWrite? retryWrite = result.retryWrite;
-    _reportLookupMine(
+    // 用同一份画面与句音重写（游戏画面早已换了，不能重新采样）。沿用同一张 [queued]：
+    // 查词卡上那颗按钮凭同一个 token 认领重写的结局。
+    final VoidCallback? rewrite = retryWrite == null
+        ? null
+        : () {
+            FushiToast.showMine(
+              msg: t.card_mining_pending,
+              status: MineToastStatus.pending,
+              term: fields['expression'],
+              reading: fields['reading'],
+            );
+            unawaited(
+              _landLookupMineInBackground(
+                retryWrite(repo: model.miningAnkiRepository),
+                queued: queued,
+                model: model,
+                fields: fields,
+                sentence: sentence,
+              ),
+            );
+          };
+    final Map<String, Object?> reply = _reportLookupMine(
       result,
       repo: model.miningAnkiRepository,
       fields: fields,
       updateNoteId: null,
-      retry: retryWrite == null
+      // toast 的「重试」与查词卡上的 + 共用台账里同一个一次性入口：谁先点谁生效，
+      // 另一处再点不会写出第二张。
+      retry: rewrite == null
           ? null
-          : () {
-              FushiToast.showMine(
-                msg: t.card_mining_pending,
-                status: MineToastStatus.pending,
-                term: fields['expression'],
-                reading: fields['reading'],
-              );
-              unawaited(
-                _landLookupMineInBackground(
-                  retryWrite(repo: model.miningAnkiRepository),
-                  model: model,
-                  fields: fields,
-                  sentence: sentence,
-                ),
-              );
-            },
+          : () => OverlayQueuedMines.retry(queued.token),
     );
+    // 主窗 toast 在游戏全屏时看不见：同一个结局（含失败原因）推回发起它的查词卡；
+    // 失败且还能重写时，卡上的 + 就是「重试」（全屏游戏里唯一看得见的重试入口）。
+    unawaited(OverlayQueuedMines.settle(queued, reply, rewrite: rewrite));
     if (!result.success) return;
     unawaited(
       recordOverlayMinedStats(model, fields, result.outcome?.noteId, sentence),
@@ -3066,13 +2914,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
         ? null
         : MineNoticeAction(label: t.card_notice_retry, onPressed: retry);
     if (result.aborted) {
-      // 截图已经成功后，resource-only 音频门禁也可能中止制卡。不要把所有
-      // abort 都误报成“窗口截图失败”；与 texthooker 页入口保持同一分流。
-      final String abortMessage = result.audioFallbackDisabled
-          ? t.game_audio_fallback_disabled_missing
-          : result.failureReason != null
-          ? '${t.external_window_capture_failed}：${result.failureReason}'
-          : t.external_window_capture_failed;
+      // 按停在哪一步分流（行失效 / 没绑窗口 / 截图 / 音频门禁 / 写卡被引擎中止），
+      // 不把所有 abort 都报成「窗口截图失败」；与 texthooker 页入口共用同一函数。
+      final String abortMessage = galHookMiningAbortMessage(result);
       FushiToast.showMine(
         msg: abortMessage,
         status: MineToastStatus.failed,

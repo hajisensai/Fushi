@@ -17,22 +17,20 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellLayoutInstallDefault;
 import 'package:fushi/src/utils/system_transparency.dart';
+import '../helpers/theme_fixture.dart';
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 }
 
-class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
+final class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
   _DesignSystemMigrationRaceDatabase()
     : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
   final Completer<void> migrationReloadReadCaptured = Completer<void>();
   final Completer<void> releaseMigrationReloadRead = Completer<void>();
-  final Completer<void> setterWriteStarted = Completer<void>();
-  final Completer<void> releaseSetterWrite = Completer<void>();
 
   bool holdNextDesignSystemRead = false;
-  bool holdNextDesignSystemWrite = false;
 
   @override
   Future<String?> getPref(String key) async {
@@ -44,16 +42,6 @@ class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
     }
     return value;
   }
-
-  @override
-  Future<void> setPref(String key, String value) async {
-    if (key == 'design_system' && holdNextDesignSystemWrite) {
-      holdNextDesignSystemWrite = false;
-      setterWriteStarted.complete();
-      await releaseSetterWrite.future;
-    }
-    await super.setPref(key, value);
-  }
 }
 
 void main() {
@@ -64,6 +52,7 @@ void main() {
 
   setUp(() async {
     db = _testDb();
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, textThemeBuilder);
     await Future<void>.delayed(Duration.zero);
   });
@@ -531,7 +520,7 @@ void main() {
 
     test('material design system keeps the real platform', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      await notifier.setDesignSystem('material');
+      await notifier.designSystemPreference.setDesignSystem('material');
 
       expect(notifier.theme.platform, TargetPlatform.windows);
       expect(notifier.darkTheme.platform, TargetPlatform.windows);
@@ -541,65 +530,91 @@ void main() {
       tearDown(() => SystemTransparency.reduceTransparency.value = false);
 
       test('glass is a visible design system rendered by Material', () async {
-        await notifier.setDesignSystem('glass');
-        expect(notifier.designSystem, 'glass');
-        expect(notifier.designSystemTheme, FushiDesignSystem.material);
+        await notifier.designSystemPreference.setDesignSystem('glass');
+        expect(notifier.designSystemPreference.designSystem, 'glass');
+        expect(isGlassDesignTheme(notifier.theme), isTrue);
       });
 
       test(
         'glass material is off unless the glass design system is chosen',
         () async {
-          await notifier.setGlassMaterial(FushiGlassMaterial.frosted);
-          await notifier.setDesignSystem('material');
-          expect(notifier.glassMaterial, FushiGlassMaterial.off);
+          await notifier.designSystemPreference.setGlassMaterial(
+            FushiGlassMaterial.premium,
+          );
+          await notifier.designSystemPreference.setDesignSystem('material');
+          expect(
+            notifier.designSystemPreference.glassMaterialTier,
+            FushiGlassMaterial.premium,
+          );
+          expect(
+            notifier.designSystemPreference.glassMaterial,
+            FushiGlassMaterial.off,
+          );
           expect(
             notifier.theme.extension<FushiGlassTheme>()?.material,
             FushiGlassMaterial.off,
           );
 
-          await notifier.setDesignSystem('glass');
-          expect(notifier.glassMaterial, FushiGlassMaterial.off);
+          await notifier.designSystemPreference.setDesignSystem('glass');
+          expect(
+            notifier.designSystemPreference.glassMaterial,
+            FushiGlassMaterial.premium,
+          );
           expect(
             notifier.theme.extension<FushiGlassTheme>()?.material,
-            FushiGlassMaterial.off,
+            FushiGlassMaterial.premium,
           );
         },
       );
 
-      // 2026-10-12：Apple 设计系统去掉玻璃特效、直接原生 Cupertino 实色——
-      // 已存 frosted / liquid 的偏好读取时一律为 off，存储值不改写。
+      // 2026-11：玻璃画质四档（off / minimal / standard / premium）存在
+      // `glass_quality`，缺省精简；旧键 `glass_material`（frosted / liquid）冻结不读。
       test(
-        'glass tier is pinned to off, even with a stored liquid pref',
+        'glass tier defaults to minimal and ignores the frozen legacy key',
         () async {
-          await notifier.setDesignSystem('glass');
-          expect(notifier.glassMaterialTier, FushiGlassMaterial.off);
-          expect(notifier.glassMaterial, FushiGlassMaterial.off);
-
-          await notifier.setGlassMaterial(FushiGlassMaterial.liquid);
-          expect(notifier.glassMaterialTier, FushiGlassMaterial.off);
-          expect(notifier.glassMaterial, FushiGlassMaterial.off);
+          await db.setPref('glass_material', PrefCodec.encode('liquid'));
+          await notifier.refreshFromDb();
+          await notifier.designSystemPreference.setDesignSystem('glass');
           expect(
-            notifier.theme.extension<FushiGlassTheme>()?.material,
-            FushiGlassMaterial.off,
+            notifier.designSystemPreference.glassMaterialTier,
+            FushiGlassMaterial.minimal,
+          );
+          expect(
+            notifier.designSystemPreference.glassMaterial,
+            FushiGlassMaterial.minimal,
           );
 
-          await notifier.setGlassMaterial(FushiGlassMaterial.frosted);
-          expect(notifier.glassMaterialTier, FushiGlassMaterial.off);
-          expect(notifier.designSystem, 'glass');
+          for (final FushiGlassMaterial tier in FushiGlassMaterial.values) {
+            await notifier.designSystemPreference.setGlassMaterial(tier);
+            expect(notifier.designSystemPreference.glassMaterialTier, tier);
+            expect(notifier.designSystemPreference.glassMaterial, tier);
+            expect(notifier.theme.extension<FushiGlassTheme>()?.material, tier);
+          }
+          expect(notifier.designSystemPreference.designSystem, 'glass');
         },
       );
 
       test('system reduce-transparency turns glass off and rebuilds', () async {
-        await notifier.setDesignSystem('glass');
+        await notifier.designSystemPreference.setDesignSystem('glass');
+        await notifier.designSystemPreference.setGlassMaterial(
+          FushiGlassMaterial.standard,
+        );
         int notified = 0;
         notifier.addListener(() => notified++);
 
         SystemTransparency.reduceTransparency.value = true;
         expect(notified, 1);
-        expect(notifier.glassMaterial, FushiGlassMaterial.off);
+        expect(
+          notifier.designSystemPreference.glassMaterial,
+          FushiGlassMaterial.off,
+        );
 
         SystemTransparency.reduceTransparency.value = false;
-        expect(notifier.glassMaterial, FushiGlassMaterial.off);
+        expect(notified, 2);
+        expect(
+          notifier.designSystemPreference.glassMaterial,
+          FushiGlassMaterial.standard,
+        );
       });
     });
   });
@@ -662,311 +677,311 @@ void main() {
     });
   });
 
-  group('ThemeNotifier.designSystemTheme reflects design_system pref', () {
-    for (final String value in <String>['cupertino', 'macos', 'fluent']) {
-      test(
-        'hidden design_system=$value snapshot is immediately auto',
-        () async {
-          await db.setPref('design_system', PrefCodec.encode(value));
-          notifier.loadFromPrefsSnapshot(<String, String>{
-            'design_system': PrefCodec.encode(value),
-          });
+  group(
+    'DesignSystemPreference.designSystem normalizes the design_system pref',
+    () {
+      for (final String value in <String>['cupertino', 'macos', 'fluent']) {
+        test(
+          'hidden design_system=$value snapshot is immediately auto',
+          () async {
+            await db.setPref('design_system', PrefCodec.encode(value));
+            notifier.loadFromPrefsSnapshot(<String, String>{
+              'design_system': PrefCodec.encode(value),
+            });
 
-          expect(notifier.designSystem, 'auto');
-          expect(notifier.designSystemTheme, FushiDesignSystem.auto);
+            expect(notifier.designSystemPreference.designSystem, 'auto');
+            expect(isGlassDesignTheme(notifier.theme), isFalse);
+            final Map<String, String> prefs = await db.getAllPrefs();
+            expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
+          },
+        );
+
+        test('hidden design_system=$value refresh persists auto', () async {
+          await db.setPref('design_system', PrefCodec.encode(value));
+          int notifyCount = 0;
+          notifier.addListener(() => notifyCount++);
+          await notifier.refreshFromDb();
+
+          expect(notifier.designSystemPreference.designSystem, 'auto');
+          final Map<String, String> prefs = await db.getAllPrefs();
+          expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
+          expect(notifyCount, 1, reason: 'refreshFromDb 只在尾部统一通知一次');
+        });
+      }
+
+      test('design_system=material → MD3 theme', () {
+        notifier.loadFromPrefsSnapshot(<String, String>{
+          'design_system': PrefCodec.encode('material'),
+        });
+
+        expect(notifier.designSystemPreference.designSystem, 'material');
+        expect(isGlassDesignTheme(notifier.theme), isFalse);
+      });
+
+      test('absent design_system → defaults to auto', () {
+        notifier.loadFromPrefsSnapshot(<String, String>{});
+
+        expect(notifier.designSystemPreference.designSystem, 'auto');
+        expect(isGlassDesignTheme(notifier.theme), isFalse);
+      });
+
+      test('explicit design_system=auto → MD3 theme', () {
+        notifier.loadFromPrefsSnapshot(<String, String>{
+          'design_system': PrefCodec.encode('auto'),
+        });
+
+        expect(notifier.designSystemPreference.designSystem, 'auto');
+        expect(isGlassDesignTheme(notifier.theme), isFalse);
+      });
+
+      test(
+        'setDesignSystem rejects hidden values by normalizing to auto',
+        () async {
+          await notifier.designSystemPreference.setDesignSystem('macos');
+
+          expect(notifier.designSystemPreference.designSystem, 'auto');
           final Map<String, String> prefs = await db.getAllPrefs();
           expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
         },
       );
 
-      test('hidden design_system=$value refresh persists auto', () async {
-        await db.setPref('design_system', PrefCodec.encode(value));
-        int notifyCount = 0;
-        notifier.addListener(() => notifyCount++);
-        await notifier.refreshFromDb();
-
-        expect(notifier.designSystem, 'auto');
-        final Map<String, String> prefs = await db.getAllPrefs();
-        expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
-        expect(notifyCount, 1, reason: 'refreshFromDb 只在尾部统一通知一次');
-      });
-    }
-
-    test('design_system=material → designSystemTheme is material', () {
-      notifier.loadFromPrefsSnapshot(<String, String>{
-        'design_system': PrefCodec.encode('material'),
-      });
-
-      expect(notifier.designSystem, 'material');
-      expect(notifier.designSystemTheme, FushiDesignSystem.material);
-      expect(
-        notifier.theme.extension<FushiDesignSystemTheme>()!.designSystem,
-        FushiDesignSystem.material,
-      );
-    });
-
-    test('absent design_system → defaults to auto', () {
-      notifier.loadFromPrefsSnapshot(<String, String>{});
-
-      expect(notifier.designSystem, 'auto');
-      expect(notifier.designSystemTheme, FushiDesignSystem.auto);
-      expect(
-        notifier.theme.extension<FushiDesignSystemTheme>()!.designSystem,
-        FushiDesignSystem.auto,
-      );
-    });
-
-    test('explicit design_system=auto → designSystemTheme is auto', () {
-      notifier.loadFromPrefsSnapshot(<String, String>{
-        'design_system': PrefCodec.encode('auto'),
-      });
-
-      expect(notifier.designSystem, 'auto');
-      expect(notifier.designSystemTheme, FushiDesignSystem.auto);
-    });
-
-    test(
-      'setDesignSystem rejects hidden values by normalizing to auto',
-      () async {
-        await notifier.setDesignSystem('macos');
-
-        expect(notifier.designSystem, 'auto');
-        final Map<String, String> prefs = await db.getAllPrefs();
-        expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
-      },
-    );
-
-    test('stale hidden snapshot does not overwrite a newer material write and '
-        'reloads notifier memory', () async {
-      final String hiddenRaw = PrefCodec.encode('macos');
-      final String materialRaw = PrefCodec.encode('material');
-      await db.setPref('design_system', hiddenRaw);
-      final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
-        await db.getAllPrefs(),
-      );
-
-      // 模拟另一进程在本进程拿到旧 snapshot 后已选择 material。
-      await db.setPref('design_system', materialRaw);
-      final String versionBeforeMigration = (await db.getPref(
-        FushiDatabase.prefsVersionKey,
-      ))!;
-      int notifyCount = 0;
-      notifier.addListener(() => notifyCount++);
-
-      notifier.loadFromPrefsSnapshot(staleSnapshot);
-      await pumpEventQueue(times: 10);
-
-      expect(await db.getPref('design_system'), materialRaw);
-      expect(notifier.designSystem, 'material');
-      expect(
-        await db.getPref(FushiDatabase.prefsVersionKey),
-        versionBeforeMigration,
-        reason: 'CAS 失败不能 bump prefs_version',
-      );
-      expect(notifyCount, 1, reason: '异步重读 material 后必须驱动已挂载界面重建');
-    });
-
-    test('migration reload cannot overwrite a design system setter that starts '
-        'while its database read is suspended', () async {
-      final _DesignSystemMigrationRaceDatabase raceDb =
-          _DesignSystemMigrationRaceDatabase();
-      final ThemeNotifier raceNotifier = ThemeNotifier(
-        raceDb,
-        textThemeBuilder,
-      );
-      Future<void>? setterFuture;
-
-      try {
-        final String hiddenRaw = PrefCodec.encode('macos');
-        await raceDb.setPref('design_system', hiddenRaw);
-        final Map<String, String> staleSnapshot = await raceDb.getAllPrefs();
-        await raceDb.setPref('design_system', PrefCodec.encode('auto'));
-
-        raceDb.holdNextDesignSystemRead = true;
-        raceNotifier.loadFromPrefsSnapshot(staleSnapshot);
-        await raceDb.migrationReloadReadCaptured.future;
-
-        raceDb.holdNextDesignSystemWrite = true;
-        setterFuture = raceNotifier.setDesignSystem('material');
-        await raceDb.setterWriteStarted.future;
-        expect(
-          raceNotifier.designSystem,
-          'material',
-          reason: 'setter 在等待 DB 前已更新内存',
-        );
-
-        raceDb.releaseMigrationReloadRead.complete();
-        await pumpEventQueue(times: 10);
-        raceDb.releaseSetterWrite.complete();
-        await setterFuture;
-        await pumpEventQueue(times: 10);
-
-        expect(
-          await raceDb.getPref('design_system'),
-          PrefCodec.encode('material'),
-        );
-        expect(
-          raceNotifier.designSystem,
-          'material',
-          reason: '旧 migration reload 不能覆盖已开始的用户设置',
-        );
-      } finally {
-        if (!raceDb.releaseMigrationReloadRead.isCompleted) {
-          raceDb.releaseMigrationReloadRead.complete();
-        }
-        if (!raceDb.releaseSetterWrite.isCompleted) {
-          raceDb.releaseSetterWrite.complete();
-        }
-        if (setterFuture != null) {
-          await setterFuture;
-        }
-        await pumpEventQueue(times: 10);
-        raceNotifier.dispose();
-        await raceDb.close();
-      }
-    });
-
-    test('two database connections keep a newer material write after the stale '
-        'snapshot barrier is released', () async {
-      final bool previousWarningSetting =
-          driftRuntimeOptions.dontWarnAboutMultipleDatabases;
-      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
-      final Directory tempDirectory = await Directory.systemTemp.createTemp(
-        'fushi-design-cas-',
-      );
-      final File databaseFile = File(
-        '${tempDirectory.path}${Platform.pathSeparator}preferences.sqlite',
-      );
-      final FushiDatabase processADb = FushiDatabase.forTesting(
-        DatabaseConnection(NativeDatabase(databaseFile)),
-      );
-      final FushiDatabase processBDb = FushiDatabase.forTesting(
-        DatabaseConnection(NativeDatabase(databaseFile)),
-      );
-      final ThemeNotifier processANotifier = ThemeNotifier(
-        processADb,
-        textThemeBuilder,
-      );
-      final Completer<void> releaseStaleSnapshot = Completer<void>();
-
-      try {
-        await processADb.setPref(
-          'design_system',
-          PrefCodec.encode('cupertino'),
-        );
-        final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
-          await processADb.getAllPrefs(),
-        );
-        final Future<void> delayedMigration = () async {
-          await releaseStaleSnapshot.future;
-          processANotifier.loadFromPrefsSnapshot(staleSnapshot);
-          await pumpEventQueue(times: 10);
-        }();
-
-        await processBDb.setPref('design_system', PrefCodec.encode('material'));
-        final String versionBeforeMigration = (await processBDb.getPref(
-          FushiDatabase.prefsVersionKey,
-        ))!;
-        releaseStaleSnapshot.complete();
-        await delayedMigration;
-
-        expect(
-          await processBDb.getPref('design_system'),
-          PrefCodec.encode('material'),
-        );
-        expect(processANotifier.designSystem, 'material');
-        expect(
-          await processBDb.getPref(FushiDatabase.prefsVersionKey),
-          versionBeforeMigration,
-        );
-      } finally {
-        if (!releaseStaleSnapshot.isCompleted) {
-          releaseStaleSnapshot.complete();
-        }
-        processANotifier.dispose();
-        await processBDb.close();
-        await processADb.close();
-        await tempDirectory.delete(recursive: true);
-        driftRuntimeOptions.dontWarnAboutMultipleDatabases =
-            previousWarningSetting;
-      }
-    });
-
-    test(
-      'replaying the same stale hidden snapshot migrates and bumps once',
-      () async {
-        final String hiddenRaw = PrefCodec.encode('cupertino');
-        await db.setPref('design_system', hiddenRaw);
-        final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
-          await db.getAllPrefs(),
-        );
-
-        notifier.loadFromPrefsSnapshot(staleSnapshot);
-        await pumpEventQueue(times: 10);
-        final String versionAfterFirstMigration = (await db.getPref(
-          FushiDatabase.prefsVersionKey,
-        ))!;
-        expect(
-          PrefCodec.decode<int>(versionAfterFirstMigration, 0),
-          2,
-          reason: '旧值写入一次、CAS 迁移一次',
-        );
-
-        notifier.loadFromPrefsSnapshot(staleSnapshot);
-        await pumpEventQueue(times: 10);
-
-        expect(
-          PrefCodec.decode((await db.getPref('design_system'))!, ''),
-          'auto',
-        );
-        expect(
-          await db.getPref(FushiDatabase.prefsVersionKey),
-          versionAfterFirstMigration,
-          reason: '重复旧 snapshot 的 CAS 失败不能再次 bump',
-        );
-      },
-    );
-
-    test(
-      'snapshot migration write failure never escapes as an uncaught Future',
-      () async {
-        await db.getAllPrefs();
-        await db.close();
-        final List<Object> uncaughtErrors = <Object>[];
-        final List<String?> migrationLogs = <String?>[];
-        final DebugPrintCallback previousDebugPrint = debugPrint;
-        debugPrint = (String? message, {int? wrapWidth}) {
-          migrationLogs.add(message);
-        };
-
-        try {
-          await runZonedGuarded<Future<void>>(
-            () async {
-              notifier.loadFromPrefsSnapshot(<String, String>{
-                'design_system': PrefCodec.encode('macos'),
-              });
-              await pumpEventQueue(times: 10);
-            },
-            (Object error, StackTrace stackTrace) {
-              uncaughtErrors.add(error);
-            },
+      test(
+        'stale hidden snapshot does not overwrite a newer material write and '
+        'reloads notifier memory',
+        () async {
+          final String hiddenRaw = PrefCodec.encode('macos');
+          final String materialRaw = PrefCodec.encode('material');
+          await db.setPref('design_system', hiddenRaw);
+          final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
+            await db.getAllPrefs(),
           );
-        } finally {
-          debugPrint = previousDebugPrint;
-        }
 
-        expect(notifier.designSystem, 'auto');
-        expect(uncaughtErrors, isEmpty);
-        expect(
-          migrationLogs.join('\n'),
-          allOf(
+          // 模拟另一进程在本进程拿到旧 snapshot 后已选择 material。
+          await db.setPref('design_system', materialRaw);
+          final String versionBeforeMigration = (await db.getPref(
+            FushiDatabase.prefsVersionKey,
+          ))!;
+          int notifyCount = 0;
+          notifier.addListener(() => notifyCount++);
+
+          notifier.loadFromPrefsSnapshot(staleSnapshot);
+          await pumpEventQueue(times: 10);
+
+          expect(await db.getPref('design_system'), materialRaw);
+          expect(notifier.designSystemPreference.designSystem, 'material');
+          expect(
+            await db.getPref(FushiDatabase.prefsVersionKey),
+            versionBeforeMigration,
+            reason: 'CAS 失败不能 bump prefs_version',
+          );
+          expect(notifyCount, 1, reason: '异步重读 material 后必须驱动已挂载界面重建');
+        },
+      );
+
+      test(
+        'migration reload cannot overwrite a design system setter that commits '
+        'while its database read is suspended',
+        () async {
+          final _DesignSystemMigrationRaceDatabase raceDb =
+              _DesignSystemMigrationRaceDatabase();
+          final ThemeNotifier raceNotifier = ThemeNotifier(
+            raceDb,
+            textThemeBuilder,
+          );
+
+          try {
+            // 缓存里是隐藏值、库里已经被别人改成 auto：迁移的比较后写落空，转去按行重读。
+            // 那次重读读到 auto 之后停住（结果晚到）。
+            await raceDb.setPref('design_system', PrefCodec.encode('auto'));
+            raceDb.holdNextDesignSystemRead = true;
+            raceNotifier.loadFromPrefsSnapshot(<String, String>{
+              'design_system': PrefCodec.encode('macos'),
+            });
+            await raceDb.migrationReloadReadCaptured.future;
+
+            // 读在路上时用户改了设计系统，并且已经提交。
+            await raceNotifier.designSystemPreference.setDesignSystem(
+              'material',
+            );
+            expect(
+              raceNotifier.designSystemPreference.designSystem,
+              'material',
+            );
+
+            raceDb.releaseMigrationReloadRead.complete();
+            await pumpEventQueue(times: 10);
+
+            expect(
+              await raceDb.getPref('design_system'),
+              PrefCodec.encode('material'),
+            );
+            expect(
+              raceNotifier.designSystemPreference.designSystem,
+              'material',
+              reason: '旧 migration reload 不能覆盖已开始的用户设置',
+            );
+          } finally {
+            if (!raceDb.releaseMigrationReloadRead.isCompleted) {
+              raceDb.releaseMigrationReloadRead.complete();
+            }
+            await pumpEventQueue(times: 10);
+            raceNotifier.dispose();
+            await raceDb.close();
+          }
+        },
+      );
+
+      test(
+        'two database connections keep a newer material write after the stale '
+        'snapshot barrier is released',
+        () async {
+          final bool previousWarningSetting =
+              driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+          driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+          final Directory tempDirectory = await Directory.systemTemp.createTemp(
+            'fushi-design-cas-',
+          );
+          final File databaseFile = File(
+            '${tempDirectory.path}${Platform.pathSeparator}preferences.sqlite',
+          );
+          final FushiDatabase processADb = FushiDatabase.forTesting(
+            DatabaseConnection(NativeDatabase(databaseFile)),
+          );
+          await processADb.prefsCore.load();
+          final FushiDatabase processBDb = FushiDatabase.forTesting(
+            DatabaseConnection(NativeDatabase(databaseFile)),
+          );
+          await processBDb.prefsCore.load();
+          final ThemeNotifier processANotifier = ThemeNotifier(
+            processADb,
+            textThemeBuilder,
+          );
+          final Completer<void> releaseStaleSnapshot = Completer<void>();
+
+          try {
+            await processADb.setPref(
+              'design_system',
+              PrefCodec.encode('cupertino'),
+            );
+            final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
+              await processADb.getAllPrefs(),
+            );
+            final Future<void> delayedMigration = () async {
+              await releaseStaleSnapshot.future;
+              processANotifier.loadFromPrefsSnapshot(staleSnapshot);
+              await pumpEventQueue(times: 10);
+            }();
+
+            await processBDb.setPref(
+              'design_system',
+              PrefCodec.encode('material'),
+            );
+            final String versionBeforeMigration = (await processBDb.getPref(
+              FushiDatabase.prefsVersionKey,
+            ))!;
+            releaseStaleSnapshot.complete();
+            await delayedMigration;
+
+            expect(
+              await processBDb.getPref('design_system'),
+              PrefCodec.encode('material'),
+            );
+            expect(
+              processANotifier.designSystemPreference.designSystem,
+              'material',
+            );
+            expect(
+              await processBDb.getPref(FushiDatabase.prefsVersionKey),
+              versionBeforeMigration,
+            );
+          } finally {
+            if (!releaseStaleSnapshot.isCompleted) {
+              releaseStaleSnapshot.complete();
+            }
+            processANotifier.dispose();
+            await processBDb.close();
+            await processADb.close();
+            await tempDirectory.delete(recursive: true);
+            driftRuntimeOptions.dontWarnAboutMultipleDatabases =
+                previousWarningSetting;
+          }
+        },
+      );
+
+      test(
+        'replaying the same stale hidden snapshot migrates and bumps once',
+        () async {
+          final String hiddenRaw = PrefCodec.encode('cupertino');
+          await db.setPref('design_system', hiddenRaw);
+          final Map<String, String> staleSnapshot = _withSettledLayoutInstall(
+            await db.getAllPrefs(),
+          );
+
+          notifier.loadFromPrefsSnapshot(staleSnapshot);
+          await pumpEventQueue(times: 10);
+          final String versionAfterFirstMigration = (await db.getPref(
+            FushiDatabase.prefsVersionKey,
+          ))!;
+          expect(
+            PrefCodec.decode<int>(versionAfterFirstMigration, 0),
+            2,
+            reason: '旧值写入一次、CAS 迁移一次',
+          );
+
+          notifier.loadFromPrefsSnapshot(staleSnapshot);
+          await pumpEventQueue(times: 10);
+
+          expect(
+            PrefCodec.decode((await db.getPref('design_system'))!, ''),
+            'auto',
+          );
+          expect(
+            await db.getPref(FushiDatabase.prefsVersionKey),
+            versionAfterFirstMigration,
+            reason: '重复旧 snapshot 的 CAS 失败不能再次 bump',
+          );
+        },
+      );
+
+      test(
+        'snapshot migration write failure never escapes as an uncaught Future',
+        () async {
+          await db.getAllPrefs();
+          await db.close();
+          final List<Object> uncaughtErrors = <Object>[];
+          final List<String?> migrationLogs = <String?>[];
+          final DebugPrintCallback previousDebugPrint = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            migrationLogs.add(message);
+          };
+
+          try {
+            await runZonedGuarded<Future<void>>(
+              () async {
+                notifier.loadFromPrefsSnapshot(<String, String>{
+                  'design_system': PrefCodec.encode('macos'),
+                });
+                await pumpEventQueue(times: 10);
+              },
+              (Object error, StackTrace stackTrace) {
+                uncaughtErrors.add(error);
+              },
+            );
+          } finally {
+            debugPrint = previousDebugPrint;
+          }
+
+          expect(notifier.designSystemPreference.designSystem, 'auto');
+          expect(uncaughtErrors, isEmpty);
+          // 写没成：乐观值随写入失败自己退掉，没有「失败后再重读一遍」这一步，日志只有一条。
+          expect(
+            migrationLogs.join('\n'),
             contains('design_system migration write failed'),
-            contains('design_system migration reload failed'),
-          ),
-        );
-      },
-    );
-  });
+          );
+        },
+      );
+    },
+  );
 
   group('ThemeNotifier.appUiScale reflects app_ui_scale pref', () {
     test('app_ui_scale=1.5 → appUiScale is the in-range normalized value', () {

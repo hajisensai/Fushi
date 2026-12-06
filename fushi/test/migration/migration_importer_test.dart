@@ -307,11 +307,13 @@ void main() {
   });
 
   test('aggregateExpectedCounts 取逐表最大；verifyImportedCounts 不足才红', () async {
-    await writeBatch(MigrationBatch.core, positions: 5);
-    await writeBatch(MigrationBatch.books, books: 3, positions: 5);
-    final MigrationScanResult r = await importer.scan(tmp);
     final Map<String, int> expected = MigrationImporter.aggregateExpectedCounts(
-      r.ready,
+      <Map<String, int>>[
+        MigrationImporter.countMergeSource(makeDb('core_src.db', positions: 5)),
+        MigrationImporter.countMergeSource(
+          makeDb('books_src.db', books: 3, positions: 5),
+        ),
+      ],
     );
     expect(expected, {'epub_books': 3, 'reader_positions': 5});
 

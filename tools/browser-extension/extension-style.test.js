@@ -57,6 +57,7 @@ function loadTheme(opts) {
     },
   };
   sandbox.window = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(THEME_SRC, sandbox, { filename: 'theme.js' });
   return { theme: sandbox.fushiTheme, rootAttrs, stored, removed, set: (p) => sandbox.chrome.storage.local.set(p) };
@@ -155,6 +156,7 @@ function loadContent(fushiTheme) {
   };
   if (fushiTheme) sandbox.window.fushiTheme = fushiTheme;
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8'), sandbox, { filename: 'content.js' });
@@ -402,7 +404,9 @@ test('options 信息架构：每项最多一行说明；查词 / 字幕 / 字幕
 
 test('options：重组不丢功能——options.js 绑定的每个开关 / 下拉 / 字幕外观控件在页面上都还在', () => {
   const ids = new Set();
-  for (const block of [/const toggleIds = Object\.freeze\(\{([\s\S]*?)\}\);/, /const selectSettings = Object\.freeze\(\{([\s\S]*?)\}\);/,
+  // 下拉的控件 id = settings-manifest.js 的 selects 键（options.js 由它派生 selectSettings）。
+  for (const id of Object.keys(require('./settings-manifest.js').selects)) ids.add(id);
+  for (const block of [/const toggleIds = Object\.freeze\(\{([\s\S]*?)\}\);/,
     /const subtitleStyleFields = Object\.freeze\(\{([\s\S]*?)\}\);/]) {
     const body = block.exec(OPTIONS_JS)[1];
     for (const m of body.matchAll(/^\s*(\w+):/gm)) ids.add(m[1]);
@@ -417,17 +421,17 @@ test('options：重组不丢功能——options.js 绑定的每个开关 / 下�
 
 test('工具栏菜单：快捷开关缺省值与设置页 settingDefaults 逐项一致', () => {
   const ap = require('./vendor/action-popup.js');
-  const defaults = /const settingDefaults = Object\.freeze\(\{([\s\S]*?)\}\);/.exec(OPTIONS_JS)[1];
-  for (const [key, value] of Object.entries(ap.FUSHI_AP_QUICK_DEFAULTS)) {
-    const m = new RegExp('^\\s*' + key + ':\\s*(true|false),', 'm').exec(defaults);
-    assert.ok(m, 'settingDefaults 缺 ' + key);
-    assert.strictEqual(String(value), m[1], key + ' 缺省值与设置页不一致');
-    assert.strictEqual(ap.fushiQuickToggleOn(key, {}), value);
+  // 设置页 settingDefaults 与工具栏菜单都取 settings-manifest.js 的 toggles。
+  const toggles = require('./settings-manifest.js').toggles;
+  for (const key of ap.FUSHI_AP_QUICK_KEYS) {
+    assert.ok(toggles[key], 'settings-manifest toggles 缺 ' + key);
+    const value = toggles[key].default;
+    assert.strictEqual(ap.fushiQuickToggleOn(key, {}), value, key + ' 缺省值与设置页不一致');
     assert.strictEqual(ap.fushiQuickToggleOn(key, { [key]: !value }), !value);
   }
   const html = fs.readFileSync(path.join(__dirname, 'vendor', 'action-popup.html'), 'utf8');
   const keys = [...html.matchAll(/class="hp-toggle hp-quick-toggle"[^>]*data-key="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(keys.sort(), Object.keys(ap.FUSHI_AP_QUICK_DEFAULTS).sort());
+  assert.deepStrictEqual(keys.sort(), [...ap.FUSHI_AP_QUICK_KEYS].sort());
   // 菜单里的开关总数控制在三个（含「Fushi 字幕」）。
   assert.strictEqual((html.match(/class="hp-toggle /g) || []).length, 3);
 });

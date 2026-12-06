@@ -799,7 +799,7 @@ class TorznabClient
             ? 'downloaded metainfo hash does not match search result'
             : 'downloaded file is not valid torrent metainfo',
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       throw ExternalProviderFailure.fromException(
         providerId: 'torznab:${candidate.config.id}',
         operation: 'resolve',
@@ -1036,8 +1036,7 @@ String? _firstNonEmpty(Iterable<String?> values) {
 String? _normalizeHash(String? raw) {
   if (raw == null) return null;
   final String value = raw.trim().toLowerCase();
-  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(value) ||
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+  if (isTorrentInfoHashHex(value)) {
     return value;
   }
   return null;

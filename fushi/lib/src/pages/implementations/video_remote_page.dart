@@ -13,6 +13,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
+import 'package:fushi/src/media/favorites/favorite_video_origin_failure.dart';
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
@@ -31,6 +32,7 @@ import 'package:fushi/src/pages/implementations/video_remote/video_remote_volume
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
@@ -86,11 +88,15 @@ class VideoRemotePage extends ConsumerStatefulWidget {
   const VideoRemotePage({
     required this.repository,
     required this.peer,
+    required this.hostKey,
     this.httpClient,
     super.key,
   });
   final SyncRepository repository;
   final FushiClientUrl peer;
+
+  /// 这台电脑的身份键（`HostIdentity.key`，列主机时按完整配对列表判出）。
+  final String hostKey;
   final http.Client? httpClient;
   @override
   ConsumerState<VideoRemotePage> createState() => VideoRemotePageState();
@@ -116,9 +122,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   late final VideoRemoteClient _client = VideoRemoteClient(
     repository: widget.repository,
     peer: widget.peer,
+    hostKey: widget.hostKey,
     httpClient: widget.httpClient,
   );
-  late http.Client _dictionaryHttp = widget.httpClient ?? http.Client();
   late FushiRemoteLookupClient _lookup = _createLookup();
   Map<String, dynamic> _state = <String, dynamic>{};
   List<Map<String, dynamic>> _cues = <Map<String, dynamic>>[];
@@ -227,7 +233,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   FushiRemoteLookupClient _createLookup() => FushiRemoteLookupClient(
     repo: widget.repository,
     onlyCandidate: widget.peer,
-    httpClient: _client.guardPlaintext(_dictionaryHttp),
+    httpClient: widget.httpClient,
     pinnedClientFactory: _client.pinnedClientFactory,
   );
 
@@ -242,7 +248,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         if (_foreground) return;
         _foreground = true;
         _generation++;
-        _dictionaryHttp = widget.httpClient ?? http.Client();
         _lookup = _createLookup();
         _clock?.cancel();
         _clock = Timer.periodic(
@@ -259,7 +264,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         _retry?.cancel();
         _cancelFavoriteWait();
         final String? lookupContext = _dropLookupSession();
-        _dictionaryHttp.close();
+        _lookup.cancelPending();
         _client.cancelPending();
         _disconnecting = _disconnecting.then(
           (_) => _disconnect(lookupContextId: lookupContext),
@@ -285,7 +290,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupContextId = null;
     _lookupSerial++;
     _popup.dispose();
-    _dictionaryHttp.close();
+    _lookup.cancelPending();
     _client.cancelPending();
     _generation++;
     _clock?.cancel();
@@ -313,6 +318,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final VideoRemoteClient cleanup = VideoRemoteClient(
       repository: widget.repository,
       peer: widget.peer,
+      hostKey: widget.hostKey,
       httpClient: widget.httpClient,
     );
     try {
@@ -430,9 +436,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     setState(() {
       _state = value;
       if (value['error'] != null) {
-        _error = videoRemoteErrorText(
-          VideoRemoteError(value['error'].toString()),
-        );
+        _error = videoRemoteErrorText(_snapshotError(value));
       }
       _anchor = DateTime.now();
       _revision = (value['revision'] as num?)?.toInt() ?? _revision;
@@ -755,6 +759,25 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 跳到 [position]（拖进度条 / ±10 秒）。
   Future<void> seekTo(Duration position) =>
       _command('seek', positionMs: position.inMilliseconds.clamp(0, 1 << 30));
+
+  /// 短 / 长步进：电脑支持 `seekStep` 时让电脑按它自己的步长跳（电脑是步长的唯一
+  /// 真相源，手机标签显示电脑上报的秒数）；旧版电脑不认这条命令，回退成以当前位置
+  /// 为基准的绝对 `seek`（短 10 秒 / 长 30 秒，见 [videoRemoteSeekStepSeconds]）。
+  Future<void> seekStep({required bool forward, required bool long}) {
+    final Map<String, dynamic>? command = videoRemoteSeekStepCommand(
+      capabilities,
+      forward: forward,
+      long: long,
+    );
+    if (command != null) return _command('seekStep', extra: command);
+    final int deltaMs =
+        videoRemoteSeekStepSeconds(_state, capabilities, long: long) * 1000;
+    return seekTo(
+      Duration(
+        milliseconds: positionMs.round() + (forward ? deltaMs : -deltaMs),
+      ),
+    );
+  }
 
   /// 电脑支持的可选遥控能力（快照 `capabilities`）；旧版电脑不上报 = 全都不支持，
   /// 对应按钮置灰，不会发出它听不懂的命令。
@@ -1194,12 +1217,31 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupCueId = null;
     _lookupSessionId = null;
     _lookupSubtitleVersion = null;
+    _lookupKeepPaused = false;
   }
 
-  Future<void> _sendLookupEnd(String contextId) async {
+  /// 本次查词结束时电脑别续播（[dropLookupPauseMark]：制卡后「关闭弹窗、不续播」）。
+  /// 随上下文一起清（[_clearLookupContext]），只作用于眼前这次查词。
+  bool _lookupKeepPaused = false;
+
+  /// 遥控页控制的是电脑上的视频播放：停靠与「制卡后行为」都听视频那一行（默认关弹窗
+  /// 并续播），不落到查词那一行。
+  @override
+  ModuleId get lookupHostModule => ModuleId.video;
+
+  /// 手机查词会按住电脑上的视频（`lookupBegin` 让电脑以 remoteLookup 暂停）：制卡后
+  /// 「关闭弹窗、不续播」先记下，随后关栈发的 `lookupEnd` 带 `resume: false`，电脑放手
+  /// 但不续播。没有开着的上下文时无事可做。
+  @override
+  void dropLookupPauseMark() {
+    if (_lookupContextId != null) _lookupKeepPaused = true;
+  }
+
+  Future<void> _sendLookupEnd(String contextId, {bool resume = true}) async {
     await _client.call('lookupEnd', <String, dynamic>{
       'contextId': contextId,
       'requestId': _client.requestId(),
+      if (!resume) 'resume': false,
     });
   }
 
@@ -1220,9 +1262,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     if (!mounted || _popup.hasVisiblePopup || _popup.isSearchingUi) return;
     final String? contextId = _lookupContextId;
     if (contextId == null) return;
+    final bool resume = !_lookupKeepPaused;
     _lookupSerial++;
     _clearLookupContext();
-    unawaited(_guard(() => _sendLookupEnd(contextId)));
+    unawaited(_guard(() => _sendLookupEnd(contextId, resume: resume)));
   }
 
   /// 后台：收起弹框栈并交出要结束的上下文（由断开流程用一次性 client 发
@@ -1242,7 +1285,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   /// 常驻热槽（BUG-094）：第一次查词时才 seed——那时 AppModel 一定已初始化。
   void _ensureWarmPopup() {
-    _popup.lowMemory = mixinAppModel.lowMemoryMode;
+    _popup.lowMemory = mixinAppModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
   }
 
@@ -1285,7 +1328,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         // 语言登记查词来源语言）。遥控端本机的查词语言与这次查词无关。
         // 词典选择则归遥控端：用户在词典管理里对这台电脑关掉 / 排过的词典照样生效
         // （拍板台 pr3602）。老 host 忽略该字段。
-        dictionaryConfigFor: _appModel.remoteLookupDictionaryConfigFor,
+        dictionaryConfigFor: ref
+            .read(dictionaryLookupProvider)
+            .remoteLookupDictionaryConfigFor,
       );
     } catch (e) {
       // 电脑不可达 / 配对被拒：横幅报原因，弹框按「没查到」收尾（不留半截搜索态）。
@@ -1764,7 +1809,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     if (waiter == null || waiter.isCompleted || favorite == null) return;
     try {
       if (_state['error'] != null) {
-        throw VideoRemoteError(_state['error'].toString());
+        throw _snapshotError(_state);
       }
       final Map<String, dynamic>? cue = _favoriteCue(favorite);
       if (cue != null) waiter.complete(cue);
@@ -1865,10 +1910,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       },
       child: Scaffold(
         body: AnimatedSwitcher(
-          duration: fushiMotionDuration(
-            context,
-            const Duration(milliseconds: 220),
-          ),
+          duration: fushiMotionDuration(context, Durations.short4),
           child: _touchpad ? _touchpadView() : _scaffold(projection),
         ),
       ),
@@ -2044,13 +2086,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
           onCloseVideo: canCloseVideo ? () => unawaited(closeVideo()) : null,
           onOpenTouchpad: available ? () => setTouchpad(true) : null,
           onSeek: available ? (Duration to) => unawaited(seekTo(to)) : null,
-          onCustomizeControls: _prefs == null
-              ? null
-              : () => unawaited(
-                  runWithLookupPopupHidden<void>(
-                    () => showVideoRemoteControlEditor(context, prefs: _prefs),
-                  ),
-                ),
+          onCustomizeControls: () => unawaited(
+            runWithLookupPopupHidden<void>(
+              () => showVideoRemoteControlEditor(context, prefs: _prefs),
+            ),
+          ),
         ),
       ),
     );
@@ -2189,6 +2229,16 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       currentFavorited:
           current != null && _starred.contains(current['id'].toString()),
       volume: volume,
+      seekSeconds: videoRemoteSeekStepSeconds(
+        _state,
+        capabilities,
+        long: false,
+      ),
+      longSeekSeconds: videoRemoteSeekStepSeconds(
+        _state,
+        capabilities,
+        long: true,
+      ),
     );
   }
 
@@ -2238,12 +2288,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     return null;
   }
 
-  /// 按钮布局读偏好（偏好仓库未就绪时用出厂布局）。
-  PreferencesRepository? get _prefs =>
-      mixinAppModel.isPreferencesReady ? mixinAppModel.prefsRepo : null;
+  /// 按钮布局读偏好。
+  PreferencesRepository get _prefs => mixinAppModel.prefsRepo;
 
-  VideoRemoteControlLayout _controlLayout() =>
-      _prefs?.videoRemoteControlLayout ?? VideoRemoteControlLayout.defaults;
+  VideoRemoteControlLayout _controlLayout() => _prefs.videoRemoteControlLayout;
 
   /// 遥控协议没有倍速与电脑端字幕显隐命令：这两个按钮置灰而不是点了没反应。
   /// 选集 / 字幕轨 / 音量要电脑在快照里声明支持（旧版电脑置灰）；选集还要有
@@ -2286,9 +2334,13 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         // 制卡要先选词：打开当前句的查词弹框。
         if (current != null) await openLookup(current, 0);
       case VideoRemoteControlItem.seekBack:
-        await seekTo(Duration(milliseconds: positionMs.round() - 10000));
+        await seekStep(forward: false, long: false);
       case VideoRemoteControlItem.seekForward:
-        await seekTo(Duration(milliseconds: positionMs.round() + 10000));
+        await seekStep(forward: true, long: false);
+      case VideoRemoteControlItem.longSeekBack:
+        await seekStep(forward: false, long: true);
+      case VideoRemoteControlItem.longSeekForward:
+        await seekStep(forward: true, long: true);
       case VideoRemoteControlItem.episodes:
         await pickEpisode();
       case VideoRemoteControlItem.subtitleTrack:
@@ -2363,6 +2415,10 @@ String videoRemoteErrorText(Object error) {
     case 'favorite_subtitle_ambiguous':
       return t.video_remote_error_favorite_ambiguous;
     case 'favorite_source_unavailable':
+      // 新版电脑随码附上细分原因（来源没登录 / 对端离线 / 扩展没装……）；旧版电脑
+      // 不带、或带了本机还不认识的原因，退回笼统文案。
+      return FavoriteVideoOriginFailure.fromWireReason(error.reason)?.message ??
+          t.video_remote_error_favorite_source_unavailable;
     case 'favorite_subtitle_unavailable':
       return t.video_remote_error_favorite_source_unavailable;
     case 'favorite_subtitle_missing':
@@ -2432,3 +2488,14 @@ String videoRemoteErrorText(Object error) {
   }
   return t.video_remote_error_unknown(code: code);
 }
+
+/// 快照上的异步失败（`error` + 可选的细分原因 `errorReason`，见
+/// `VideoRemoteHost.reportError`）。
+VideoRemoteError _snapshotError(Map<String, dynamic> snapshot) =>
+    VideoRemoteError(
+      snapshot['error'].toString(),
+      reason: switch (snapshot['errorReason']) {
+        final String reason when reason.isNotEmpty => reason,
+        _ => null,
+      },
+    );

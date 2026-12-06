@@ -4,8 +4,8 @@
 /// 只留「重来 / 良好」时只解释这两颗。点「知道了」后落偏好 [kSrsRatingGuideDismissedPrefKey]，
 /// 以后不再出现（换设备 / 重装照旧会再见一次：这是本机提示，不是同步设置）。
 ///
-/// 偏好层没装好（启动早期 / 没接数据库的测试宿主）时不显示：记不住「已看过」就不能保证只出现一次，
-/// 宁可不出也不每次都弹。
+/// 只挂在复习页里，复习页本身就读偏好：能走到这里偏好一定已装载（装载前读偏好会抛），
+/// 这里不另设「偏好没装好就不出」的判据。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +18,6 @@ import 'package:fushi/src/srs/srs_providers.dart' show srsRunLogged;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -28,12 +27,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 /// 偏好：评分说明是否已被关掉（缺省 = 没关，第一次复习时显示）。
 const String kSrsRatingGuideDismissedPrefKey = 'srs_rating_guide_dismissed';
 
-/// 评分说明此刻该不该显示。偏好没装好时恒为 false（见文件头）。
+/// 评分说明此刻该不该显示。
 final StateProvider<bool> srsRatingGuideVisibleProvider = StateProvider<bool>((
   Ref ref,
 ) {
   final AppModel app = ref.read(appProvider);
-  if (!app.isPreferencesReady) return false;
   return app.prefsRepo.getPref(
         kSrsRatingGuideDismissedPrefKey,
         defaultValue: false,
@@ -45,7 +43,6 @@ final StateProvider<bool> srsRatingGuideVisibleProvider = StateProvider<bool>((
 Future<void> dismissSrsRatingGuide(WidgetRef ref) async {
   ref.read(srsRatingGuideVisibleProvider.notifier).state = false;
   final AppModel app = ref.read(appProvider);
-  if (!app.isPreferencesReady) return;
   await app.prefsRepo.setPref(kSrsRatingGuideDismissedPrefKey, true);
 }
 
@@ -58,8 +55,6 @@ class SrsRatingGuide extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final List<(SrsRatingTone, String, String)> rows =
         <(SrsRatingTone, String, String)>[
           (SrsRatingTone.again, t.srs_rating_again, t.srs_rating_guide_again),
@@ -89,7 +84,7 @@ class SrsRatingGuide extends ConsumerWidget {
                 children: <Widget>[
                   _ToneChip(
                     label: rows[i].$2,
-                    colors: srsRatingColors(rows[i].$1, cs, apple: apple),
+                    colors: srsRatingColors(context, rows[i].$1),
                   ),
                   Expanded(child: Text(rows[i].$3, style: body)),
                 ],

@@ -2,7 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -28,7 +28,7 @@ void main() {
         textTheme: Typography.material2021().black,
         glass:
             material ??
-            (glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off),
+            (glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off),
         glassDesign: glass,
       );
 
@@ -85,7 +85,7 @@ void main() {
         (_) => Column(
           children: <Widget>[
             FushiSwitch(value: true, onChanged: (_) {}),
-            FushiSwitch.adaptive(value: false, onChanged: (_) {}),
+            FushiSwitch(value: false, onChanged: (_) {}),
           ],
         ),
         glass: false,
@@ -103,7 +103,7 @@ void main() {
       final List<bool> focusChanges = <bool>[];
       await pumpHost(
         tester,
-        (StateSetter setState) => FushiSwitch.adaptive(
+        (StateSetter setState) => FushiSwitch(
           value: value,
           focusNode: node,
           onFocusChange: focusChanges.add,
@@ -263,13 +263,16 @@ void main() {
       );
       expect(find.byType(RangeSlider), findsNothing);
       expect(find.byType(GlassContainer), findsNothing);
-      final Finder thumbs = find.byWidgetPredicate(
-        (Widget w) =>
-            w is Container &&
-            w.decoration is BoxDecoration &&
-            (w.decoration as BoxDecoration).shape == BoxShape.circle &&
-            (w.decoration as BoxDecoration).color == Colors.white,
-      );
+      // iOS 27 滑块圆钮是 37×24 的白色胶囊（9c99cffa484），不再是正圆：
+      // 认白色实底 + 胶囊圆角（半高）或正圆。
+      final Finder thumbs = find.byWidgetPredicate((Widget w) {
+        if (w is! Container || w.decoration is! BoxDecoration) return false;
+        final BoxDecoration d = w.decoration! as BoxDecoration;
+        if (d.color != Colors.white) return false;
+        if (d.shape == BoxShape.circle) return true;
+        final double? h = w.constraints?.maxHeight;
+        return h != null && d.borderRadius == BorderRadius.circular(h / 2);
+      });
       expect(thumbs, findsNWidgets(2));
 
       // Tab 进第一个拇指（起点），→ 加一格。
@@ -576,7 +579,7 @@ void main() {
     ) async {
       await pumpHost(
         tester,
-        (_) => FushiSwitchListTile.adaptive(
+        (_) => FushiSwitchListTile(
           value: true,
           onChanged: (_) {},
           title: const Text('Wifi'),
@@ -595,7 +598,7 @@ void main() {
       bool value = false;
       await pumpHost(
         tester,
-        (StateSetter setState) => FushiSwitchListTile.adaptive(
+        (StateSetter setState) => FushiSwitchListTile(
           value: value,
           focusNode: node,
           secondary: const Icon(Icons.wifi),
@@ -756,7 +759,7 @@ void main() {
   // 玻璃设计系统与表面材质正交：毛玻璃档与「降低透明度」（材质 off，玻璃变
   // 实心）下组件族不变，仍是玻璃组件。
   for (final FushiGlassMaterial material in <FushiGlassMaterial>[
-    FushiGlassMaterial.frosted,
+    FushiGlassMaterial.minimal,
     FushiGlassMaterial.off,
   ]) {
     testWidgets('glass design under ${material.name} surfaces stays glass', (

@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 
+import 'dist_plan.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';
 
@@ -330,9 +331,21 @@ class DistRunVerdict {
     required this.results,
     required this.requested,
     this.filtered = false,
+    this.noWorker = const <DistNoWorker>[],
   });
 
   final List<DistBatchResult> results;
+
+  /// Placements no worker of the config can run (dist_plan.dart
+  /// [distNoWorker]), reported by name. The ones left to CI are not in
+  /// [requested]; the others are, and so count as not run.
+  final List<DistNoWorker> noWorker;
+
+  /// The [noWorker] placements this run goes on without.
+  late final List<DistNoWorker> leftToCi = <DistNoWorker>[
+    for (final DistNoWorker n in noWorker)
+      if (n.leftToCi) n,
+  ];
 
   /// Tests are selected by name / tag: single batches may run none, the run
   /// as a whole must still run at least one (as `flutter test` here would).
@@ -394,7 +407,11 @@ class DistRunVerdict {
       return 'no test matched the name / tag filter in any suite';
     }
     if (notRun.isNotEmpty) {
-      return '${notRun.length} of ${requested.length} suite(s) never ran: '
+      final int stranded = noWorker
+          .where((DistNoWorker n) => !n.leftToCi)
+          .length;
+      return '${notRun.length} of ${requested.length} suite(s) never ran'
+          '${stranded == 0 ? '' : ' ($stranded of them: no worker can run them)'}: '
           '${notRun.take(5).join(', ')}'
           '${notRun.length > 5 ? ', ...' : ''}';
     }
@@ -496,6 +513,15 @@ String renderDistSummary({
       ..writeln();
     for (final String path in verdict.notRun) {
       out.writeln('- `$path`');
+    }
+  }
+  if (verdict.noWorker.isNotEmpty) {
+    out
+      ..writeln()
+      ..writeln('## No worker can run')
+      ..writeln();
+    for (final DistNoWorker n in verdict.noWorker) {
+      out.writeln('- ${n.line}');
     }
   }
   return out.toString();

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（BUG-031 / TODO-291 阶段2）：有声书音量持久化是「load 读 + 改写 persist」
 /// 两段接线，任一段被回归删掉都会让音量重新变成「不保存」。TODO-291 阶段2 把控制器创建 +
@@ -82,19 +83,14 @@ void main() {
     test(
       'reader dispose detaches the session instead of disposing controller',
       () {
-        final RegExpMatch? body = RegExp(
-          r'void dispose\(\) \{(.*?)\n    super\.dispose\(\);',
-          dotAll: true,
-        ).firstMatch(reader);
-        expect(body, isNotNull, reason: '找不到 reader dispose 方法体');
-        final String disposeBody = body!.group(1)!;
+        final String disposeBody = DartSource(reader).bodyCode('dispose');
         expect(
           disposeBody.contains('audiobookSession.detachReader(this)'),
           isTrue,
           reason: 'reader dispose 必须 detach session（不 dispose 控制器）',
         );
         expect(
-          disposeBody.contains('_audiobookController?.dispose()'),
+          disposeBody.contains('_audiobook.controller?.dispose()'),
           isFalse,
           reason: 'reader dispose 不得 dispose 控制器（控制器归 session 进程级持有）',
         );

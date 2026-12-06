@@ -8,12 +8,12 @@
 //          GitHub Release 也装得下），清单里带每片 sha256。
 //
 // 用法（在 `fushi/` 下）：
-//   dart run tool/make_download_manifest.dart \
+//   dart tool/make_download_manifest.dart \
 //     --input D:\packs\fushi-recommended-2026-08-14.fushi.zip \
 //     --whole-url https://fushi.moe/pack/pack-2026-08-14/fushi-recommended.fushi.zip \
 //     --mode range --version 2026-08-14
 //
-//   dart run tool/make_download_manifest.dart \
+//   dart tool/make_download_manifest.dart \
 //     --input ...zip --mode slice --part-size 256MiB --out-dir D:\packs\slices \
 //     --whole-url https://fushi.moe/pack/pack-2026-08-14/fushi-recommended.fushi.zip \
 //     --part-base-url https://github.com/hajisensai/fushi-pack/releases/download/pack-2026-08-14 \n//     --part-base-url https://fushi.moe/pack/pack-2026-08-14 \
@@ -405,7 +405,7 @@ String _human(int bytes) {
 }
 
 const String _usage = '''
-用法：dart run tool/make_download_manifest.dart --input <包> --whole-url <https 直链> [选项]
+用法：dart tool/make_download_manifest.dart --input <包> --whole-url <https 直链> [选项]
 
   --input <path>           要分发的包（必填）
   --whole-url <url>        整包直链，写进清单 url 字段（必填，https）

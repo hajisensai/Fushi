@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 来源「⋯」菜单里的一项（重命名 / 恢复自动分组 / 导出诊断包 / 生成字幕 /
 /// 打开文件夹 / 隐私 / 保留为我的来源 / 移除来源）。`MediaSourcesView` 的列表
@@ -96,6 +97,7 @@ class ImportSourceBlockData {
     required this.menu,
     this.lastScanText,
     this.isPrivate = false,
+    this.remote = false,
     this.autoOwnerText,
     this.scanError = false,
     this.working = false,
@@ -123,6 +125,9 @@ class ImportSourceBlockData {
   /// 「上次扫描 …」；null = 从未扫描。
   final String? lastScanText;
   final bool isPrivate;
+
+  /// 网络来源（非本地文件夹）：Apple 导入页行首画云而不是文件夹。
+  final bool remote;
 
   /// 「由视频来源「X」自动添加」副行。
   final String? autoOwnerText;
@@ -1082,9 +1087,7 @@ class _ImportSourceDragHandle extends StatelessWidget {
       dimension: 48,
       child: Center(
         child: FushiIcon(
-          isGlassDesign(context)
-              ? FushiIcons.dragHandle
-              : FushiIcons.dragIndicator,
+          FushiRoleIcons.of(context).dragHandle,
           size: 20,
           color: color.withValues(alpha: 0.75),
         ),

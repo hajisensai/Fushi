@@ -11,7 +11,7 @@ extension _VideoSentenceAudioSource on _VideoFushiPageState {
     MiningRequestOverrides? overrides,
   ) =>
       SentenceAudioSourcePick.tryFromWireName(overrides?.audioSource) ??
-      appModel.videoMiningAudioSource;
+      appModel.prefsRepo.videoMiningAudioSource;
 
   /// 真实音轨（去掉 libmpv 的 auto/no 伪轨，顺序 = ffmpeg `0:a:N`）的声道事实。
   /// 布局取 mpv `demux-channels`，声道数取 `demux-channel-count`（都是源文件的，
@@ -48,7 +48,8 @@ extension _VideoSentenceAudioSource on _VideoFushiPageState {
   AdvancedMiningAudioSources _advancedMiningAudioSources(
     VideoPlayerController controller,
   ) {
-    final SentenceAudioSourcePick setting = appModel.videoMiningAudioSource;
+    final SentenceAudioSourcePick setting =
+        appModel.prefsRepo.videoMiningAudioSource;
     final List<SentenceAudioSourcePick> choices =
         sentenceAudioSourceDialogChoices(controller.realAudioStreamCount);
     return AdvancedMiningAudioSources(

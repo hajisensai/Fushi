@@ -43,12 +43,15 @@ class HistoryReaderPageState<T extends BaseHistoryPage>
       appModel.getCurrentSourceForMediaType(mediaType: mediaType);
 
   @override
-  bool get shouldPlaceholderBeShown =>
-      appModel.getMediaTypeHistory(mediaType: mediaType).isEmpty;
+  bool get shouldPlaceholderBeShown => appModel.mediaHistoryRepo
+      .getMediaTypeHistory(mediaTypeKey: mediaType.uniqueKey)
+      .isEmpty;
 
   @override
   Widget build(BuildContext context) {
-    List<MediaItem> items = appModel.getMediaTypeHistory(mediaType: mediaType);
+    List<MediaItem> items = appModel.mediaHistoryRepo.getMediaTypeHistory(
+      mediaTypeKey: mediaType.uniqueKey,
+    );
 
     if (shouldPlaceholderBeShown) {
       return buildPlaceholder();

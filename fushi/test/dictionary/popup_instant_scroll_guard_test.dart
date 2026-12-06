@@ -19,6 +19,11 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/reader_engine_sources.dart';
+
+import '../helpers/pref_defaults.dart';
+
 void main() {
   const List<String> popupCopies = <String>[
     'assets/popup/popup.js', // in-app 渲染器（真源）
@@ -86,7 +91,7 @@ void main() {
       expect(
         src,
         contains(
-          r'window.__fushiPopupInstantScroll = ${appModel.popupInstantScroll};',
+          r'window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};',
         ),
         reason: 'in-app 弹窗必须在 head 注入里下发该偏好',
       );
@@ -94,28 +99,40 @@ void main() {
       // 开关要等到别的输入变化才生效。
       expect(
         src,
-        contains('cached.popupInstantScroll == appModel.popupInstantScroll &&'),
+        contains(
+          'cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&',
+        ),
         reason: '静态段 memo 命中判据必须含该偏好，否则改设置不重新注入',
       );
       expect(
         src,
-        contains('cached.compactGlossaries == appModel.compactGlossaries &&'),
+        contains(
+          'cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&',
+        ),
         reason: '静态段 memo 命中判据必须含紧凑释义，否则改设置不重新注入',
       );
     });
 
     test('偏好经 theme 通道下发到浏览器扩展弹窗', () {
-      final String appModel = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915）；输入两路随 F7 第三轮
+      // （#4924）拆进 PopupDictionaryEntry，按语法树取两条方法体。
+      final DartSource entry = DartSource.file(
+        'lib/src/lookup/popup_dictionary_entry.dart',
+      );
       expect(
-        appModel,
+        File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
         contains("'--fushi-instant-scroll': inputs.instantScroll ? '1' : '0',"),
         reason: '扩展弹窗只有 theme 这一条下发通道（与 --fushi-wheel-speed 同法）',
       );
       // 反馈 biLEesNqWb：theme 表的输入由 App 当前设置与扩展所选配置的只读视图两路填。
-      expect(appModel, contains('instantScroll: popupInstantScroll,'));
-      expect(appModel, contains('instantScroll: p.popupInstantScroll,'));
+      expect(
+        entry.bodyCode('activePopupAppearance', owner: 'PopupDictionaryEntry'),
+        contains('instantScroll: _prefs.popupInstantScroll,'),
+      );
+      expect(
+        entry.bodyCode('popupAppearanceForView', owner: 'PopupDictionaryEntry'),
+        contains('instantScroll: p.popupInstantScroll,'),
+      );
       for (final String path in <String>[
         'assets/browser_extension/content.js',
         '../tools/browser-extension/content.js',
@@ -133,9 +150,10 @@ void main() {
     });
 
     test('caret 注入带守卫：未定义的 fushiCaret 不得中止整条注入串', () {
-      final String src = File(
-        'lib/src/reader/reader_caret_scripts.dart',
-      ).readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_caret_scripts.dart'],
+        engine: const <String>['caret'],
+      );
       expect(
         src,
         contains(
@@ -157,7 +175,9 @@ void main() {
       ).readAsStringSync();
       expect(
         injection,
-        contains(r'window.compactGlossaries = ${appModel.compactGlossaries};'),
+        contains(
+          r'window.compactGlossaries = ${appModel.prefsRepo.compactGlossaries};',
+        ),
       );
       final String popup = File('assets/popup/popup.js').readAsStringSync();
       expect(
@@ -173,8 +193,8 @@ void main() {
         contains("id: 'lookup.compact_glossaries',"),
       );
       expect(
-        File('lib/src/models/preferences_repository.dart').readAsStringSync(),
-        contains("getPref('popup_compact_glossaries', defaultValue: false)"),
+        emptyPrefsView().compactGlossaries,
+        isFalse,
         reason: '默认 false = 保持存量用户观感不变（Android 那边默认 true）',
       );
       expect(

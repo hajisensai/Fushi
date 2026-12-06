@@ -1,0 +1,6 @@
+## BUG-5723 · manga-chapter-probe-marks-mihon-in-use
+- **报告**：2026-12-01（用户：架构重构 M1 复审 medium，PR #4716）
+- **真实性**：✅ 真 bug。后台漫画追更探针（`fushi/lib/src/models/app_model.dart` `startUpdateChecks` 的 `UpdateFeedKind.mangaChapter` 探针）以前传 `serviceFor: onlineMangaLibraryService`，Mihon 分支经用户侧入口 `mihonManager`（`_mihonManagerSlot.obtain()`，取即标在用）拿宿主：只要扩展探针在启动时为后台自动更新建过 Mihon 宿主，追更探针跑一轮就把 Mihon 运行时判成「在用」，扩展自动更新被它自己的后台检查推迟到下次启动（下次启动同样如此，等于永久推迟）。同一类问题的机制是：后台检查（宿主登记表、整张探针表）能直接或间接摸到用户侧入口，而守卫 `online_source_host_guard_test.dart` 只看登记表函数体里直接引用的那一层成员，探针表不查，套一层辅助函数也不查（复审实测把 bug 原样放回、或经一层私有辅助函数取 `mihonManager`，守卫都是绿的）。
+- **[x] ① 已修复** — 书架服务的运行时分派收成一处 `_onlineMangaLibraryServiceOn(runtime, mihon:)`（`app_model.dart:9115`），Mihon 宿主由调用方给：用户侧 `onlineMangaLibraryService` 给 `() => mihonManager`（`app_model.dart:9110`），追更探针给已建的那份（`_mihonManagerSlot.peekUnmarked`，`app_model.dart:2538`），不再经用户侧入口。视频新集探针同样只用 `_animeMihonManagerSlot.peekUnmarked`。
+- **[x] ② 已加自动化测试** — 守卫 `fushi/test/media/online/online_source_host_guard_test.dart` 改为从后台检查的根成员（`_extensionHostsForUpdateCheck`、`startUpdateChecks`）出发算 AppModel 成员引用的传递闭包，闭包里任何成员调用户侧 `slot.obtain()` 就判红并给出整条引用路径；只有真实在运行时上跑会话的 `mangaDownloadService`（探针为订阅作品入队的自动下载）是闭包边界。自测变异覆盖：追更探针改回用户侧服务入口、探针直接取用户侧 getter、登记表条件经一层 / 两层私有辅助函数取宿主。AppModel 行为层测试（构造整个 AppModel 跑一轮探针）当前测试基建做不到，结构守卫是最强可落地层。
+- **备注**：复审第 4 轮（PR #4716）发现；实现方第 3 轮已顺手修了代码但没登记、没有能判红的测试，本条补齐。

@@ -1,13 +1,12 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/media/video/subtitle_style_preview.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
+import 'package:fushi/src/media/video/video_web_playback_mode_panel.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart'
     show videoQuickSettingsHostOf;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart';
 import 'package:fushi/src/settings/master_detail_settings_sheet.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -19,7 +18,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -75,13 +73,11 @@ ThemeData videoQuickSettingsCompactTheme(ThemeData base) {
 /// 仍是 app 主色，见 video_m3e_panel_theme.dart）；Apple 是液态玻璃厚档。
 class VideoQuickSettingsSheet extends StatefulWidget {
   const VideoQuickSettingsSheet({
-    required this.appModel,
     required this.ref,
     required this.host,
     this.initialCategory,
     this.groups = VideoQuickSettingsSheet.settingsGroups,
-    this.webBackend = false,
-    this.onSwitchToBuiltinWebPlayer,
+    this.webPlaybackMode,
     super.key,
   });
 
@@ -98,10 +94,11 @@ class VideoQuickSettingsSheet extends StatefulWidget {
   /// 本面板展示的分组；只有一个时不画顶部页签（字幕 / 音频面板）。
   final List<VideoGroup> groups;
 
-  final AppModel appModel;
-
   /// Riverpod ref from the video page, forwarded to the schema-projected
-  /// settings so [SettingsContext] always has a real [WidgetRef].
+  /// settings so [SettingsContext] always has a real [WidgetRef]. The
+  /// [AppModel] is derived from it ([SettingsContext.appModel] reads the
+  /// scope's `appProvider`); the sheet takes no second AppModel, so the panel
+  /// can never read prefs from a different model than the one its rows write.
   final WidgetRef ref;
 
   /// 播放页能力槽：schema 投影项经它读页面权威值 / 回调持久化 + 实时应用。
@@ -112,14 +109,10 @@ class VideoQuickSettingsSheet extends StatefulWidget {
   /// 原来「外面浮的轨切换器」收进本面板对应 tab。
   final String? initialCategory;
 
-  /// 网页站点后端（窗口档，站点画面由 WebView2 自己画）：「画质增强」页不画着色器管理视图
-  /// （着色器作用在 libmpv 上，对站点画面不生效），改画说明态——为什么不生效 +
-  /// [onSwitchToBuiltinWebPlayer] 入口（拍板 kp-No6loQi：页签整页消失会被当成功能没了）。
-  final bool webBackend;
-
-  /// 网页档「画质增强」说明态里的「切换到内置网页播放器」（内置档有自己的超分）。null =
-  /// 不给入口（站点入口没有库里的书，内置档读不到）。只在 [webBackend] 时用到。
-  final VoidCallback? onSwitchToBuiltinWebPlayer;
+  /// 非 null = 网页站点后端：「画质增强」页不画 mpv 着色器管理视图（作用在 libmpv 上，对站点
+  /// 画面不生效），改画网页档的档位二选一 + 本档的超分（[VideoWebPlaybackModePanel]，拍板
+  /// cbKi3PN0G7-r2；页签不能整页消失，拍板 kp-No6loQi）。
+  final VideoWebPlaybackModeHost? webPlaybackMode;
 
   @override
   State<VideoQuickSettingsSheet> createState() =>
@@ -291,9 +284,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
           FushiDividerControl(
             height: 1,
             thickness: 1,
-            color: isCupertinoPlatform(context)
-                ? CupertinoColors.separator.resolveFrom(context)
-                : tokens.surfaces.outline,
+            color: tokens.surfaces.outline,
           ),
         // 分类内容：每页一个独立滚动视图（PageStorageKey 记住各自滚动位置），
         // 左右横滑切页（与阅读器设置面板同款 TabBarView）；单分组面板（字幕 /
@@ -366,12 +357,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   Widget _buildPageHint(String selectedId) {
     final VideoGroup? group = _groupFor(selectedId);
     if (group == null) return const SizedBox.shrink();
-    final ThemeData theme = Theme.of(context);
-    final TextStyle? style = isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).footnoteStyle(context)
-        : theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          );
+    final TextStyle? style = settingsHintTextStyle(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
@@ -441,11 +427,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   /// 面板项的 [SettingsContext]：挂上视频能力槽（host），schema 投影项据此走
   /// 页面回调实时应用；refresh 恒为本面板 setState（值 getter 重读 host/pref）。
   SettingsContext _settingsContext() {
-    return createSettingsContext(
-      appModel: widget.appModel,
-      ref: widget.ref,
-      video: widget.host,
-    );
+    return createSettingsContext(ref: widget.ref, video: widget.host);
   }
 
   /// 某分类的详情内容（不含返回页头）：把分类 id 映射到 [VideoGroup]，经
@@ -534,22 +516,16 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
                   (SettingsItem item) =>
                       item.id.contains('subtitle_style_preview'),
                 ))
-              SettingsSection(
-                id: s.id,
-                title: s.title,
-                footer: s.footer,
-                visible: s.visible,
-                presentation: s.presentation,
-                summaryBuilder: s.summaryBuilder,
-                items: <SettingsItem>[_subtitlePreviewItem, ...s.items],
-              )
+              s.withItems(<SettingsItem>[_subtitlePreviewItem, ...s.items])
             else
               s,
         ];
-      case VideoGroup.shaders when widget.webBackend:
-        // 网页档：着色器与其余着色器行都作用在 libmpv 上，对站点画面不生效，整页换成说明态。
+      case VideoGroup.shaders when widget.webPlaybackMode != null:
+        // 网页档：mpv 着色器行都作用在 libmpv 上，对站点画面不生效；整页换成档位 + 本档超分。
+        final VideoWebPlaybackModeHost web = widget.webPlaybackMode!;
         sections = const <SettingsSection>[];
-        shaderBody = (SettingsContext _) => _buildWebShadersNotice();
+        shaderBody = (SettingsContext _) =>
+            VideoWebPlaybackModePanel(host: web);
       case VideoGroup.shaders:
         // 着色器管理视图自带三个分组（画质档位 / 进阶 / 已安装着色器），各是一个
         // 标题在卡片外的 [AdaptiveSettingsSection]。若当成 schema 行渲染，整个视图
@@ -569,19 +545,10 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
         sections = <SettingsSection>[
           for (final SettingsSection s in base.sections)
             if (s.items.any((SettingsItem i) => i.id != _shaderManagerItemId))
-              SettingsSection(
-                id: s.id,
-                title: s.title,
-                footer: s.footer,
-                visible: s.visible,
-                presentation: s.presentation,
-                summaryBuilder: s.summaryBuilder,
-                liveListenable: s.liveListenable,
-                items: <SettingsItem>[
-                  for (final SettingsItem i in s.items)
-                    if (i.id != _shaderManagerItemId) i,
-                ],
-              ),
+              s.withItems(<SettingsItem>[
+                for (final SettingsItem i in s.items)
+                  if (i.id != _shaderManagerItemId) i,
+              ]),
         ];
       case VideoGroup.danmaku:
       case VideoGroup.controls:
@@ -596,33 +563,6 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
           : sections,
       body: shaderBody,
       bodyBeforeSections: true,
-    );
-  }
-
-  /// 网页档「画质增强」页的说明态：一行说明着色器为什么不生效，有入口时再给一行
-  /// 「切换到内置网页播放器」。走共享分组 / 行组件，MD3 与 Apple 两套随设计系统自适应。
-  Widget _buildWebShadersNotice() {
-    final VoidCallback? onSwitch = widget.onSwitchToBuiltinWebPlayer;
-    return AdaptiveSettingsSection(
-      children: <Widget>[
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('video.player.web_shaders_notice'),
-          icon: Icons.info_outline,
-          showIcon: true,
-          title: t.video_settings_web_shaders_unavailable,
-          subtitle: t.video_settings_web_shaders_unavailable_hint,
-        ),
-        if (onSwitch != null)
-          AdaptiveSettingsRow(
-            key: const ValueKey<String>('video.player.web_switch_builtin'),
-            icon: Icons.swap_horiz,
-            showIcon: true,
-            title: t.video_settings_web_switch_builtin,
-            subtitle: t.video_settings_web_switch_builtin_hint,
-            trailing: const FushiIcon(Icons.chevron_right),
-            onTap: onSwitch,
-          ),
-      ],
     );
   }
 

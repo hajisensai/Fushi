@@ -14,11 +14,14 @@ import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
+import 'package:fushi/src/media/video/video_web_playback_mode_panel.dart'
+    show VideoWebPlaybackModeHost;
 import 'package:fushi/src/media/video/video_quick_settings_sheet.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/settings/settings_destination.dart' show VideoGroup;
 
 import 'test_platform_services.dart';
@@ -49,6 +52,17 @@ class VideoSheetHarness {
       );
     return VideoSheetHarness._(db, appModel, tmpDir);
   }
+
+  /// 面板所在的 ProviderScope：与 `main.dart` 根作用域同形——平台服务换成测试桩，
+  /// [appProvider] 换成本 harness 的 [appModel]。面板的 [AppModel] 只从这里经
+  /// `SettingsContext` 派生，不另传。
+  Widget scope({required Widget child}) => ProviderScope(
+    overrides: <Override>[
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+      appProvider.overrideWith((Ref ref) => appModel),
+    ],
+    child: child,
+  );
 
   Future<void> dispose() async {
     await db.close();
@@ -265,20 +279,17 @@ Widget buildVideoSheetUnderTest({
   required VideoQuickSettingsHost host,
   String? initialCategory,
   List<VideoGroup> groups = VideoGroup.values,
-  bool webBackend = false,
-  VoidCallback? onSwitchToBuiltinWebPlayer,
+  VideoWebPlaybackModeHost? webPlaybackMode,
 }) {
-  return ProviderScope(
+  return harness.scope(
     child: Consumer(
       builder: (BuildContext context, WidgetRef ref, Widget? _) {
         return VideoQuickSettingsSheet(
-          appModel: harness.appModel,
           ref: ref,
           host: host,
           initialCategory: initialCategory,
           groups: groups,
-          webBackend: webBackend,
-          onSwitchToBuiltinWebPlayer: onSwitchToBuiltinWebPlayer,
+          webPlaybackMode: webPlaybackMode,
         );
       },
     ),

@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -16,10 +20,6 @@ import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
@@ -32,7 +32,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -47,7 +46,7 @@ import 'package:fushi/src/media/links/media_link_entries.dart'
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
     show mediaLinkInferCallback;
 import 'package:fushi/src/media/links/media_link_opener.dart'
-    show mediaLinkSearchAction, openMediaLinkEntry;
+    show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show showMediaLinksDialog;
 import 'package:fushi/src/media/links/work_kinds_badge.dart';
@@ -71,6 +70,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
+import 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/mining/galgame_library_query.dart';
@@ -105,7 +105,8 @@ import 'package:fushi/src/pages/implementations/library_filter_panel.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_bar.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart';
 import 'package:fushi/src/models/library_grid_columns.dart'
-    show LibraryGridDomain;
+    show LibraryGridDomain, libraryGridColumnChoices;
+import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart';
@@ -122,10 +123,8 @@ import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/galgame_poster_card.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -142,8 +141,15 @@ import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable, WindowSizeClass;
+
+// 游玩状态文案挪到叶子文件（首页 Apple 版面要用、本文件在大 import 环里），
+// 详情 / 条目菜单等既有调用点照旧从这里拿。
+export 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart'
+    show galgamePlayStatusLabel;
 
 // 游戏进合集（统一媒体库）：mediaType 用 [MediaKind.game]（P5 枚举地基，取代旧
 // 常量 kGameCollectionMediaType）。entryKey = `galgames.id`（添加时刻微秒时间戳
@@ -211,7 +217,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 搜索 / 排序 / 筛选视图状态（除搜索词外持久化）。
   late GalgameLibraryView _view = GalgameLibraryView.decode(
-    _appModel.galgameLibraryView,
+    _appModel.prefsRepo.galgameLibraryView,
   );
 
   final TextEditingController _searchController = TextEditingController();
@@ -232,7 +238,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 单行页头（嵌在游戏 tab 里、非 Cupertino）：搜索 / 刮削 / 排序 / 筛选 /
   /// 管理标签 / 布局切换都进页头动作；Cupertino 与独立 push 保留旧工具行。
-  bool get _singleRowHeader => widget.embedded && !isCupertinoPlatform(context);
+  bool get _singleRowHeader => widget.embedded;
 
   /// 合集分组映射（与书架 `_loadShelfMaps` 同款三件套）：合集字典、条目 → 主折叠
   /// 合集 id、条目在主折叠合集里的 sortIndex。[_reload] 时一并批量预取。
@@ -283,7 +289,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     _repo.addListener(_refresh);
     // BUG-1911：下载中的游戏要在库页占位，所以也得跟着下载队列刷新。
-    _appModel.discoveryDownloadQueue.addListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.addListener(_refresh);
     // 游戏首页「全部 ›」/「游玩状态」图例带着视图跳过来：本页常驻 IndexedStack、
     // 不会重读偏好，所以经这条 notifier 就地换视图（挂载前就发出的请求，偏好里
     // 已是新视图，这里消费掉即可）。
@@ -331,7 +337,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     _collectionDisplayCounts.dispose();
     _appModel.prefsRepo.removeListener(_onPrefsChanged);
     _repo.removeListener(_refresh);
-    _appModel.discoveryDownloadQueue.removeListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.removeListener(_refresh);
     galgameLibraryViewRequestNotifier.removeListener(_onViewRequest);
     _headerSearch.dispose();
     _searchController.dispose();
@@ -353,12 +359,17 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     final FushiDatabase db = _appModel.database;
     final List<MediaCollectionRow> collections = await db
         .getAllMediaCollections();
-    final Map<String, int> primaryMap = await db
-        .getPrimaryCollectionIdByEntry();
+    // 游戏库只按游戏键问归属：只取游戏成员（媒体服务器镜像的视频成员可达数万行）。
+    const Set<MediaKind> gameKinds = <MediaKind>{MediaKind.game};
+    final Map<String, int> primaryMap = await db.getPrimaryCollectionIdByEntry(
+      kinds: gameKinds,
+    );
     final Map<String, int> memberSortIndex = <String, int>{};
     // 有游戏成员的合集：只给它们探系列色块的背景图 / 艺术字文件。
     final Set<int> gameCollectionIds = <int>{};
-    for (final MediaCollectionItemRow m in await db.getAllCollectionItems()) {
+    for (final MediaCollectionItemRow m in await db.getCollectionItemsOfKinds(
+      gameKinds,
+    )) {
       final String key = '${m.mediaType}|${m.entryKey}';
       if (primaryMap[key] == m.collectionId) memberSortIndex[key] = m.sortIndex;
       if (m.mediaType == MediaKind.game.dbValue) {
@@ -570,7 +581,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 改视图状态并持久化（搜索词不落库，见 [GalgameLibraryView]）。
   void _setView(GalgameLibraryView next) {
     setState(() => _view = next);
-    unawaited(_appModel.setGalgameLibraryView(next.encode()));
+    unawaited(_appModel.prefsRepo.setGalgameLibraryView(next.encode()));
   }
 
   /// 当前要渲染的列表（筛选 + 搜索 + 排序，纯函数）。上锁（未解锁）的游戏先拿掉
@@ -669,6 +680,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                   ? ScrapeBatchItemResult.applied
                   : ScrapeBatchItemResult.skipped;
             }
+          } on NativeLibraryUnavailableError {
+            rethrow;
           } catch (e, stack) {
             ErrorLogService.instance.log('GamesLibrary.scrapeAll', e, stack);
             result = ScrapeBatchItemResult.failed;
@@ -975,31 +988,24 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     if (widget.embedded) {
       return body;
     }
-    // Apple 没有 FAB：「添加游戏」是导航栏右上角的「+」（iOS / macOS 列表页的
-    // 添加动作在导航栏），MD3 才挂右下扩展 FAB。
-    final bool apple = isGlassDesign(context);
+    // 「添加游戏」是本页主操作：Apple 在导航栏右上角「+」、MD3 右下扩展 FAB
+    // （[FushiPrimaryAction]）。
+    final FushiPrimaryAction add = FushiPrimaryAction(
+      icon: FushiIcons.add,
+      label: t.game_add,
+      tooltip: t.game_add,
+      navBarKey: const ValueKey<String>('games-library-add'),
+      onPressed: _addGame,
+    );
     return Scaffold(
       appBar: FushiAppBar(
         title: Text(t.games),
         actions: <Widget>[
           const GamesLibraryLayoutToggle(),
-          if (apple)
-            FushiIconButton(
-              key: const ValueKey<String>('games-library-add'),
-              icon: FushiIcons.add,
-              tooltip: t.game_add,
-              onTap: _addGame,
-            ),
+          ...add.navBarActions(context),
         ],
       ),
-      floatingActionButton: apple
-          ? null
-          : FushiFab(
-              icon: const FushiIcon(FushiIcons.add),
-              label: Text(t.game_add),
-              tooltip: t.game_add,
-              onPressed: _addGame,
-            ),
+      floatingActionButton: add.fab(context),
       body: body,
     );
   }
@@ -1146,17 +1152,20 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     return libraryGridColumnsSection(
       sizeClass: sizeClass,
       selected: _gridFixedColumns,
-      onSelected: (int? columns) {
-        unawaited(
-          _appModel.prefsRepo.setLibraryGridColumns(
-            LibraryGridDomain.games,
-            sizeClass,
-            columns,
-          ),
-        );
-        setState(() {});
-      },
+      onSelected: _setGridColumns,
     );
+  }
+
+  /// 写回当前尺寸档的「每行数量」（null = 自动）：排序菜单 / 抽屉与网格缩放共用。
+  void _setGridColumns(int? columns) {
+    unawaited(
+      _appModel.prefsRepo.setLibraryGridColumns(
+        LibraryGridDomain.games,
+        libraryGridSizeClassOf(context),
+        columns,
+      ),
+    );
+    setState(() {});
   }
 
   /// 窄窗「排序与显示」底部抽屉：排序维度（再点当前维度 = 翻转方向，选中项带
@@ -1272,6 +1281,15 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           _buildCompactOverflowMenu(),
         ],
       ),
+      // Apple iOS 档：标签胶囊 + 「管理标签…」在工具行下面一行（方案 A 第 8 项）；
+      // M3E 下 [LibraryToolbar] 不画这一行。
+      appleFilterRow: FushiTagFilterBar(
+        tags: allTags,
+        part: FushiTagFilterBarPart.appleFilterRow,
+        onToggleFilter: _toggleTagFilter,
+        onReorder: _reorderTags,
+        onTagsChanged: () => ref.invalidate(gameTagMapProvider),
+      ),
     );
   }
 
@@ -1347,9 +1365,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     return FushiPopupMenuButton<Object>(
       key: const ValueKey<String>('games_toolbar_overflow'),
       tooltip: t.common_more_actions,
-      icon: FushiIcon(
-        isGlassDesign(context) ? FushiIcons.moreHoriz : FushiIcons.more,
-      ),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (Object value) {
         if (value is GalgameSortField) {
           _selectSortField(value);
@@ -1437,6 +1453,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       title: t.game_filter,
       clearLabel: t.game_filter_reset,
       onClearAll: _clearAllFilters,
+      canClear: () =>
+          _view.hasActiveFilter || ref.read(selectedTagIdsProvider).isNotEmpty,
       sections: (BuildContext ctx, LibraryFilterPanelUpdate update) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(ctx);
         void apply(GalgameLibraryView next) => update(() => _setView(next));
@@ -1444,31 +1462,27 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
             ref.read(allTagsProvider).valueOrNull ?? const <BookTagRow>[];
         final Set<int> selectedUserTags = ref.read(selectedTagIdsProvider);
         return <Widget>[
-          // M3E：单选维度用 choice chip、多选维度（标签）用 filter chip；状态
-          // chip 带各自的语义图标（与封面角标同一套）。
-          LibraryFilterSection(
+          // 单选维度 / 多选维度走共享分组（M3E = choice / filter chip，Apple =
+          // 菜单 / 分段 / 对勾行）；状态带各自的语义图标（与封面角标同一套）。
+          LibraryFilterChoiceSection<GalgamePlayStatus?>(
             title: t.game_filter_status,
-            children: <Widget>[
-              FushiChoiceChip(
-                label: Text(t.game_filter_all),
-                selected: _view.status == null,
-                onSelected: (_) => apply(_view.copyWith(clearStatus: true)),
-              ),
-              for (final GalgamePlayStatus status in <GalgamePlayStatus>[
-                ...kGalgamePlayStatusMenuOrder,
-                GalgamePlayStatus.unset,
-              ])
-                FushiChoiceChip(
-                  avatar: FushiIcon(galgamePlayStatusIcon(status), size: 18),
-                  label: Text(galgamePlayStatusLabel(status)),
-                  selected: _view.status == status,
-                  onSelected: (bool selected) => apply(
-                    selected
-                        ? _view.copyWith(status: status)
-                        : _view.copyWith(clearStatus: true),
-                  ),
-                ),
+            values: const <GalgamePlayStatus?>[
+              null,
+              ...kGalgamePlayStatusMenuOrder,
+              GalgamePlayStatus.unset,
             ],
+            selected: _view.status,
+            allValue: null,
+            allLabel: t.game_filter_all,
+            labelOf: (GalgamePlayStatus? status) =>
+                galgamePlayStatusLabel(status!),
+            avatarOf: (GalgamePlayStatus? status) =>
+                status == null ? null : galgamePlayStatusIcon(status),
+            onSelected: (GalgamePlayStatus? status) => apply(
+              status == null
+                  ? _view.copyWith(clearStatus: true)
+                  : _view.copyWith(status: status),
+            ),
           ),
           LibraryFilterChoiceSection<GalgameLocalFilter>(
             title: t.game_filter_source,
@@ -1483,39 +1497,32 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           // 用户标签（共享标签池，原库页标签 chip 行）：多选 = 取交集，与原
           // chip 行同一语义（[filteredGameIdsProvider]）。
           if (userTags.isNotEmpty)
-            LibraryFilterSection(
+            LibraryFilterMultiChoiceSection<int>(
               key: const ValueKey<String>('games_filter_user_tags'),
               title: t.game_user_tags_title,
-              children: <Widget>[
-                for (final BookTagRow tag in userTags)
-                  FushiFilterChip(
-                    key: ValueKey<String>('games_filter_user_tag_${tag.id}'),
-                    label: Text(tag.name),
-                    selected: selectedUserTags.contains(tag.id),
-                    onSelected: (bool _) =>
-                        update(() => _toggleTagFilter(tag.id)),
-                  ),
-              ],
+              values: <int>[for (final BookTagRow tag in userTags) tag.id],
+              selected: selectedUserTags,
+              labelOf: (int id) =>
+                  userTags.firstWhere((BookTagRow tag) => tag.id == id).name,
+              itemKeyOf: (int id) =>
+                  ValueKey<String>('games_filter_user_tag_$id'),
+              onChanged: (Set<int> next) => update(() {
+                for (final int id in next.difference(selectedUserTags)) {
+                  _toggleTagFilter(id);
+                }
+                for (final int id in selectedUserTags.difference(next)) {
+                  _toggleTagFilter(id);
+                }
+              }),
             ),
           if (allTags.isNotEmpty)
-            LibraryFilterSection(
+            LibraryFilterMultiChoiceSection<String>(
               title: t.game_filter_tags,
-              children: <Widget>[
-                for (final String tag in allTags)
-                  FushiFilterChip(
-                    label: Text(tag),
-                    selected: _view.tags.contains(tag),
-                    onSelected: (bool selected) {
-                      final Set<String> next = Set<String>.of(_view.tags);
-                      if (selected) {
-                        next.add(tag);
-                      } else {
-                        next.remove(tag);
-                      }
-                      apply(_view.copyWith(tags: next));
-                    },
-                  ),
-              ],
+              values: allTags,
+              selected: _view.tags,
+              labelOf: (String tag) => tag,
+              onChanged: (Set<String> next) =>
+                  apply(_view.copyWith(tags: Set<String>.of(next))),
             ),
           SizedBox(height: tokens.spacing.gap),
           AdaptiveSettingsSwitchRow(
@@ -1535,6 +1542,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     return FushiPlaceholderMessage(
       icon: FushiIcons.games,
       message: t.game_empty,
+      // Apple ContentUnavailable 式说明行：也可以直接拖放（M3E 不变）。
+      appleDetail: t.book_import_drop_hint,
       // 嵌壳时空态引导去「导入」分段（唯一入库位置）；独立使用时直接选 exe。
       action: widget.embedded
           ? FushiFilledButton.icon(
@@ -1613,7 +1622,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
             visible,
             tagFilterActive: tagFilterActive,
           );
-          return MediaQuery.removePadding(
+          final Widget content = MediaQuery.removePadding(
             context: context,
             removeTop: true,
             child: CustomScrollView(
@@ -1639,6 +1648,14 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
               ],
             ),
           );
+          // 网格布局下双指捏合 / ⌘± 调每行个数（Apple 外壳，M3E 原样返回）。
+          if (_listLayout) return content;
+          return LibraryGridZoom(
+            columns: metrics.columns,
+            choices: libraryGridColumnChoices(libraryGridSizeClassOf(context)),
+            onColumnsChanged: _setGridColumns,
+            child: content,
+          );
         },
       ),
     );
@@ -1654,7 +1671,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// （[gameDownloadBlockTasks]），多于一屏横滑。
   List<Widget> _buildPendingDownloadSlivers(BuildContext context) {
     final List<DiscoveryDownloadTask> tasks = gameDownloadBlockTasks(
-      _appModel.discoveryDownloadQueue.tasks,
+      _appModel.discoveryHost.discoveryDownloadQueue.tasks,
     );
     if (tasks.isEmpty) return const <Widget>[];
     final VoidCallback? openDownloads =
@@ -2116,6 +2133,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   void _showWorkLinks(MediaLinkEndpoint self) {
     unawaited(
       showMediaLinksDialog(
+        remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
         context: context,
         database: _appModel.database,
         self: self,
@@ -2135,7 +2153,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     MediaCollectionRow collection,
   ) {
     final List<String?> candidates = <String?>[
-      collection.coverPath,
+      rootRegistry.tryResolveNullable(collection.coverPath),
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload.coverPath,
     ];
@@ -2198,7 +2216,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload,
     ];
-    final String? own = collection.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     final bool hasOwnCover =
         own != null && own.isNotEmpty && File(own).existsSync();
     // NSFW 逐张判定（拍板台 w04vrhUAaX）：合集自设封面按合集，成员封面按成员
@@ -2420,9 +2438,8 @@ List<DiscoveryDownloadTask> pendingGameDownloads(
 /// 不是**存**出来的：下载完成走既有的入库路径落成真条目；失败的留在块里标「下载
 /// 失败」（在下载页重试 / 清除），取消的自然消失。
 ///
-/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏计划落 JSON
-/// 文件、无变更通知，且 `AnimeDownloadPlan.coverUrl` 对游戏恒为 null，没有可占位的
-/// 名称+封面。见本条 bug 档的备注。
+/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏任务在下载
+/// 管线表里（`discovery-game`），手动磁力没有可占位的名称+封面。见本条 bug 档的备注。
 ///
 /// 库页下载块逐项列的任务：游戏域里还在队列中（排队 / 下载中 / 等待重试）的，
 /// 加上**失败**的——失败是用户得知道的真实状态（重试 / 清除在下载页）；已完成
@@ -2814,7 +2831,9 @@ class GameItemScrapeArt {
       final List<ItemImageRow> rows =
           (await db.getItemImagesOfKind(kind))
               .where(
-                (ItemImageRow r) => r.mediaType == game && r.path.isNotEmpty,
+                (ItemImageRow r) =>
+                    r.mediaType == game &&
+                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
               )
               .toList()
             ..sort(
@@ -2824,7 +2843,9 @@ class GameItemScrapeArt {
       final Map<String, String> out = <String, String>{};
       for (final ItemImageRow row in rows) {
         if (out.containsKey(row.entryKey)) continue;
-        if (await File(row.path).exists()) out[row.entryKey] = row.path;
+        if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+          out[row.entryKey] = rootRegistry.localPathOrEmpty(row.path);
+        }
       }
       return out;
     }
@@ -2872,7 +2893,8 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
       (await db.getMediaImagesOfKind(kind))
           .where(
             (MediaImageRow r) =>
-                collectionIds.contains(r.collectionId) && r.path.isNotEmpty,
+                collectionIds.contains(r.collectionId) &&
+                rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
           )
           .toList()
         ..sort(
@@ -2883,7 +2905,9 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
   for (final MediaImageRow row in rows) {
     final int cid = row.collectionId!;
     if (out.containsKey(cid)) continue;
-    if (await File(row.path).exists()) out[cid] = row.path;
+    if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+      out[cid] = rootRegistry.localPathOrEmpty(row.path);
+    }
   }
   return out;
 }
@@ -2919,16 +2943,6 @@ MediaNsfwTarget? gameCollectionMemberNsfw({
   }
   return MediaNsfwTarget.game(entryKey, adult: false);
 }
-
-/// 游玩状态的用户可读标签（枚举 `.name` 直接上屏是 17 语言用户的灾难）。
-String galgamePlayStatusLabel(GalgamePlayStatus status) => switch (status) {
-  GalgamePlayStatus.unset => t.game_status_unset,
-  GalgamePlayStatus.wantToPlay => t.game_status_want_to_play,
-  GalgamePlayStatus.played => t.game_status_played,
-  GalgamePlayStatus.playing => t.game_status_playing,
-  GalgamePlayStatus.onHold => t.game_status_on_hold,
-  GalgamePlayStatus.dropped => t.game_status_dropped,
-};
 
 /// 排序维度的用户可读标签。
 String galgameSortFieldLabel(GalgameSortField field) => switch (field) {
@@ -3041,7 +3055,7 @@ class _GameCard extends StatelessWidget {
     // Actions.maybeInvoke 的上溯停止条件是「本层注册了这个 Intent 类型没有」，
     // 与 enabled 无关，详见 [GamepadButtonForwardingAction] 的类文档。
     //
-    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同 co-active 组，而 Y 在那里
+    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同一界面，而 Y 在那里
     // 已经绑给了注册表动作 homeFocusSearch（shortcut_defaults）。卡片聚焦时抢 Y
     // 就是把一个**可配置、设置页里看得见**的动作静默吞掉——而游戏库里焦点几乎总
     // 在某张卡上，等于该 tab 里 Y=搜索永久失效。home 组的手柄默认只占 LT/RT/Y，
@@ -3275,11 +3289,7 @@ class _GameCard extends StatelessWidget {
                     ],
                     FushiPopupMenuButton<GalgameItemAction>(
                       tooltip: t.common_more_actions,
-                      icon: FushiIcon(
-                        isGlassDesign(context)
-                            ? FushiIcons.moreHoriz
-                            : FushiIcons.more,
-                      ),
+                      icon: FushiIcon(FushiRoleIcons.of(context).more),
                       onSelected: actions.dispatch,
                       itemBuilder: (BuildContext context) =>
                           <PopupMenuEntry<GalgameItemAction>>[
@@ -3572,9 +3582,19 @@ class GalgameStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final IconData icon = galgamePlayStatusIcon(status);
     final String label = galgamePlayStatusLabel(status);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return CoverBadge(icon: icon, label: label, iconSize: 12);
-    }
+    final Widget coverBadge = CoverBadge(
+      icon: icon,
+      label: label,
+      iconSize: 12,
+    );
+    return FushiSkinSwitch(
+      apple: (_) => coverBadge,
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? coverBadge : _buildToned(context, icon, label),
+    );
+  }
+
+  Widget _buildToned(BuildContext context, IconData icon, String label) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiCardTone? tone = galgamePlayStatusTone(status);
     final FushiCardColors? toned = tone == null
@@ -3668,7 +3688,7 @@ class GamesLibraryLayoutToggle extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     return ListenableBuilder(
       listenable: prefs,
       builder: (BuildContext context, Widget? _) {
@@ -3705,30 +3725,6 @@ String galgameBlockSemanticLabel(GalgameEntry game) {
     if (!played || game.playStatus != GalgamePlayStatus.unset)
       galgamePlayStatusLabel(game.playStatus),
   ].join(' · ');
-}
-
-/// 游玩状态色点（设计稿「6 档游玩状态 chip」表）：深色 / 浅色两套，在各自的
-/// 色块底上与 chip 文字一起都 ≥4.5:1。没有「已通关」这一档——[GalgamePlayStatus]
-/// 只有 6 档，「玩过」就是它。
-Color galgamePlayStatusDotColor(
-  GalgamePlayStatus status,
-  Brightness brightness,
-) {
-  final bool dark = brightness == Brightness.dark;
-  return switch (status) {
-    GalgamePlayStatus.unset =>
-      dark ? const Color(0xFF8F8B96) : const Color(0xFF6B6E7B),
-    GalgamePlayStatus.wantToPlay =>
-      dark ? const Color(0xFFA9C8FF) : const Color(0xFF2F62C9),
-    GalgamePlayStatus.playing =>
-      dark ? const Color(0xFF9BE0AB) : const Color(0xFF1D8A45),
-    GalgamePlayStatus.played =>
-      dark ? const Color(0xFFE7CF6F) : const Color(0xFF8A6A00),
-    GalgamePlayStatus.onHold =>
-      dark ? const Color(0xFFC9C6CF) : const Color(0xFF5D5A66),
-    GalgamePlayStatus.dropped =>
-      dark ? const Color(0xFFFF9B9B) : const Color(0xFFB3261E),
-  };
 }
 
 /// 色块里的游玩状态 chip（设计稿 `.chip.stc`）：底 = 状态色点 24% 叠在色块底色

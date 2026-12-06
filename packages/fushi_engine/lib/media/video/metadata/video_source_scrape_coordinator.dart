@@ -12,6 +12,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show applyScrapedCollectionCover;
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayPlaylistLooksEpisodic, kBlurayMaxPlaylistBytes;
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart'
@@ -67,7 +69,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/metadata/anidb_title_catalog.dart';
 import 'package:fushi_engine/media/video/metadata/anime_episode_relations.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_json.dart'
@@ -819,7 +820,7 @@ class VideoSourceScrapeCoordinator
   /// 剧集/电影形态由来源计划里的真实成员决定，与 [_resolveWork] 同一判据。
   VideoMetadataMediaKind _manualMediaKind(VideoSourceScrapeWork work) {
     final VideoNameInfo parsed = parseVideoFilename(
-      p.basename(work.members.first.videoPath),
+      p.basename(storedPathNamingText(work.members.first.videoPath)),
     );
     return _looksEpisodic(work, parsed)
         ? VideoMetadataMediaKind.tv
@@ -1290,6 +1291,8 @@ class VideoSourceScrapeCoordinator
           }
         } on VideoSourceScrapeCancelled {
           rethrow;
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (error) {
           failed++;
           final bool transient = isTransientVideoMetadataFailure(error);
@@ -1438,7 +1441,7 @@ class VideoSourceScrapeCoordinator
     }
 
     final VideoNameInfo parsed = parseVideoFilename(
-      p.basename(localWork.members.first.videoPath),
+      p.basename(storedPathNamingText(localWork.members.first.videoPath)),
     );
     final int? seasonNumber = _parsedSeason(localWork, parsed);
     // 单文件单元带着已确认身份时，形态跟身份走（`Movie 01.mkv` 这种带序号的
@@ -1461,7 +1464,7 @@ class VideoSourceScrapeCoordinator
     // 播放」、没有逐集播放列表），否则是电影盘（BUG-4695）。
     if (!localWork.isEpisodic && kindEvidence == null) {
       final VideoMetadataMediaKind? discKind = await _blurayTitleKind(
-        localWork.members.single.videoPath,
+        rootRegistry.localPathOrEmpty(localWork.members.single.videoPath),
       );
       if (discKind != null) {
         kind = discKind;
@@ -1476,12 +1479,12 @@ class VideoSourceScrapeCoordinator
         ).readForPaths(
           sourceRoot: videoScrapeRootFor(source, <String>[
             for (final VideoBookRow member in localWork.members)
-              member.videoPath,
+              rootRegistry.localPathOrEmpty(member.videoPath),
           ]),
           fallbackTitle: localWork.title,
           videoPaths: <String>[
             for (final VideoBookRow member in localWork.members)
-              member.videoPath,
+              rootRegistry.localPathOrEmpty(member.videoPath),
           ],
         );
     final List<VideoMetadataLookup> storedLookups = await _store.lookupsForWork(
@@ -1623,7 +1626,8 @@ class VideoSourceScrapeCoordinator
       VideoMetadataProviderKind.tmdb,
     );
     final List<String> pathHints = <String>[
-      for (final VideoBookRow member in localWork.members) member.videoPath,
+      for (final VideoBookRow member in localWork.members)
+        rootRegistry.localPathOrEmpty(member.videoPath),
     ];
     final bool hasExplicitId = parseExplicitVideoMetadataIds(
       pathHints,
@@ -1897,9 +1901,9 @@ class VideoSourceScrapeCoordinator
       );
     }
     // 「搜过但查无」由 resolver 判（见 [VideoMetadataResolution.searchedWithoutResult]）：
-    // 不只看 status——主源查无 + 兜底源没配置时状态是 providerUnavailable，结论
-    // 同样是「能问的都问过了」；反过来鉴权失败 / 临时故障也是 providerUnavailable，
-    // 那是没搜成，换标题重搜只会撞同一个故障。
+    // 不只看 status——显式 id 直取不到也是 notFound，那不是标题搜索的结论；
+    // 鉴权失败 / 临时故障（providerUnavailable）是没搜成，换标题重搜只会撞同一个
+    // 故障。主源查无 + 兜底源没配置算查无：没配置的源没有发言权。
     if (canonicalLookup == null &&
         hashLookup == null &&
         resolution.searchedWithoutResult) {
@@ -2351,7 +2355,7 @@ class VideoSourceScrapeCoordinator
           workTitle: localWork.title,
           message:
               '${userVerified.length} 个文件按用户手动指定的季集绑定（UserVerified），本轮不改：'
-              '${userVerified.values.map((VideoEpisodeBindingOverrideRow r) => '${p.basename(localWork.members.firstWhere((VideoBookRow m) => m.bookUid == r.bookUid).videoPath)} → 第 ${r.seasonNumber} 季第 ${r.episodeNumber} 集').join('、')}。',
+              '${userVerified.values.map((VideoEpisodeBindingOverrideRow r) => '${p.basename(storedPathNamingText(localWork.members.firstWhere((VideoBookRow m) => m.bookUid == r.bookUid).videoPath))} → 第 ${r.seasonNumber} 季第 ${r.episodeNumber} 集').join('、')}。',
         ),
       );
     }
@@ -2436,7 +2440,7 @@ class VideoSourceScrapeCoordinator
   ///  - 其余（电视剧 / OVA / Web…）→ 每个 AniDB 作品**新建一个播放列表合集**
   ///    收下该组成员，作为 `collection:` 剧集单元刮——剧集作品以合集为锚、一合集
   ///    一部，所以对齐 Shoko 多 series 的方式就是把合集拆成多个。
-  /// 原合集：视频成员全被拆走时整个删除（`deleteMediaCollectionWithAssets`，
+  /// 原合集：视频成员全被拆走时整个删除（`FushiDatabase.deleteMediaCollection`，
   /// 写合集级墓碑，按文件名归组的重扫不再把它按原名重建）；否则只移走已拆成员
   /// 并清掉合集级作品残留。任一成员没有 AniDB 身份 → 空表（不能猜归属，保持
   /// 原「请拆分合集」待确认）；目录合集不在此路径（计划器不把它当剧集单元）。
@@ -2488,11 +2492,7 @@ class VideoSourceScrapeCoordinator
     );
     if (wholeCollection) {
       // 刮削按 AniDB 作品拆分是自动整理，不是用户拒绝这个分组（不记整理分组键）。
-      await deleteMediaCollectionWithAssets(
-        database,
-        collection.id,
-        userIntent: false,
-      );
+      await database.deleteMediaCollection(collection.id, userIntent: false);
     } else {
       for (final String uid in splitUids) {
         await database.removeFromCollection(
@@ -2575,14 +2575,21 @@ class VideoSourceScrapeCoordinator
       // 没有媒体字节的文件（`.strm` / 清单 / 网络流，见 [_isHashableMediaPath]）
       // 不哈希：原样留给主循环按标题识别，也不进 [_preIdentified]——主循环的
       // [_identifyWork] 同样跳过它，不会指望这里留下结果。
-      if (!_isHashableMediaPath(member.videoPath)) continue;
+      if (!_isHashableMediaPath(
+        rootRegistry.localPathOrEmpty(member.videoPath),
+      )) {
+        continue;
+      }
       token.throwIfCancelled();
       final AnidbHashIdentityResult result = await hashIdentityService
           .identifyFile(
-            member.videoPath,
+            rootRegistry.localPathOrEmpty(member.videoPath),
             isCancelled: () => token.isCancelled,
-            onProgress: (int bytes, int total) =>
-                onHashProgress(member.videoPath, bytes, total),
+            onProgress: (int bytes, int total) => onHashProgress(
+              rootRegistry.localPathOrEmpty(member.videoPath),
+              bytes,
+              total,
+            ),
           );
       token.throwIfCancelled();
       if (result.status == AnidbHashIdentityStatus.cancelled) {
@@ -2590,7 +2597,7 @@ class VideoSourceScrapeCoordinator
       }
       // 结果（含未命中 / 失败）留给主循环的 [_identifyWork] 复用：那边负责打
       // 每个文件的识别日志，这里不重复识别、不重复记账。
-      _preIdentified[member.videoPath] = result;
+      _preIdentified[rootRegistry.localPathOrEmpty(member.videoPath)] = result;
       final AnidbFileIdentity? identity = result.identity;
       if (result.status != AnidbHashIdentityStatus.matched ||
           identity == null) {
@@ -2610,8 +2617,12 @@ class VideoSourceScrapeCoordinator
             for (final VideoSourceScrapeWork work in entry.value)
               work.members.single,
           ]..sort(
-            (VideoBookRow a, VideoBookRow b) =>
-                a.videoPath.toLowerCase().compareTo(b.videoPath.toLowerCase()),
+            (VideoBookRow a, VideoBookRow b) => rootRegistry
+                .localPathOrEmpty(a.videoPath)
+                .toLowerCase()
+                .compareTo(
+                  rootRegistry.localPathOrEmpty(b.videoPath).toLowerCase(),
+                ),
           );
       final _PlannedSplitGroup group = await _planAnidbGroup(
         animeId: entry.key,
@@ -2679,7 +2690,7 @@ class VideoSourceScrapeCoordinator
   ) async {
     final VideoBookRow member = work.members.single;
     if (parseExplicitVideoMetadataIds(<String>[
-      member.videoPath,
+      rootRegistry.localPathOrEmpty(member.videoPath),
     ], fallbackMediaKind: VideoMetadataMediaKind.tv).isNotEmpty) {
       return true;
     }
@@ -2696,9 +2707,11 @@ class VideoSourceScrapeCoordinator
             database,
           ),
         ).readForPaths(
-          sourceRoot: videoScrapeRootFor(source, <String>[member.videoPath]),
+          sourceRoot: videoScrapeRootFor(source, <String>[
+            rootRegistry.localPathOrEmpty(member.videoPath),
+          ]),
           fallbackTitle: work.title,
-          videoPaths: <String>[member.videoPath],
+          videoPaths: <String>[rootRegistry.localPathOrEmpty(member.videoPath)],
         );
     return _lookupsForNfo(nfo).isNotEmpty;
   }
@@ -2830,7 +2843,10 @@ class VideoSourceScrapeCoordinator
     // 已关闭 / 未配置」的提示也不出——这一单元本来就没有可哈希的文件。
     final List<VideoBookRow> hashableMembers = <VideoBookRow>[
       for (final VideoBookRow member in work.members)
-        if (_isHashableMediaPath(member.videoPath)) member,
+        if (_isHashableMediaPath(
+          rootRegistry.localPathOrEmpty(member.videoPath),
+        ))
+          member,
     ];
     if (hashableMembers.isEmpty) return const _HashWorkEvidence();
     if (!hashIdentityService.enabled) {
@@ -2867,12 +2883,17 @@ class VideoSourceScrapeCoordinator
       // 合并预处理（[_mergeStandaloneByAnidbWork]）已经识别过的文件直接复用，
       // 一个文件一批只识别一次；没经过预处理的（合集单元成员）照常现场识别。
       final AnidbHashIdentityResult result =
-          _preIdentified.remove(member.videoPath) ??
+          _preIdentified.remove(
+            rootRegistry.localPathOrEmpty(member.videoPath),
+          ) ??
           await hashIdentityService.identifyFile(
-            member.videoPath,
+            rootRegistry.localPathOrEmpty(member.videoPath),
             isCancelled: () => token.isCancelled,
-            onProgress: (int bytes, int total) =>
-                onProgress(member.videoPath, bytes, total),
+            onProgress: (int bytes, int total) => onProgress(
+              rootRegistry.localPathOrEmpty(member.videoPath),
+              bytes,
+              total,
+            ),
           );
       token.throwIfCancelled();
       if (result.status == AnidbHashIdentityStatus.cancelled) {
@@ -2916,7 +2937,7 @@ class VideoSourceScrapeCoordinator
           SourceScrapeIssue(
             workTitle: work.title,
             message:
-                'AniDB ED2K 文件识别${result.fromStore ? '（已记录，未重算）' : '成功'}：${p.basename(member.videoPath)}; '
+                'AniDB ED2K 文件识别${result.fromStore ? '（已记录，未重算）' : '成功'}：${p.basename(storedPathNamingText(member.videoPath))}; '
                 'hash=${result.matchedEd2k ?? result.hash?.ed2k}; fileId=${identity.fileId}; animeId=${identity.animeId}; '
                 'episodeId=${identity.episodeId}; episodeNumber=${identity.episodeNumber}'
                 '${identity.episodeAirDate == null ? '' : '; aired=${identity.episodeAirDate}'}。'
@@ -2931,7 +2952,7 @@ class VideoSourceScrapeCoordinator
           SourceScrapeIssue(
             workTitle: work.title,
             message:
-                '${p.basename(member.videoPath)}：${_hashFailureReason(result)}'
+                '${p.basename(storedPathNamingText(member.videoPath))}：${_hashFailureReason(result)}'
                 '继续严格标题识别。',
           ),
         );
@@ -3135,7 +3156,7 @@ class VideoSourceScrapeCoordinator
         <String, ({int? season, int? episode})>{
           for (final VideoBookRow member in localWork.members)
             member.bookUid: _shiftedEpisodeKey(
-              parseVideoPath(member.videoPath),
+              parseVideoPath(rootRegistry.localPathOrEmpty(member.videoPath)),
               episodeOffsets[member.bookUid] ?? 0,
             ),
         };
@@ -3337,9 +3358,11 @@ class VideoSourceScrapeCoordinator
         warnings.add(
           SourceScrapeIssue(
             workTitle: localWork.title,
-            path: localWork.members
-                .firstWhere((VideoBookRow m) => m.bookUid == entry.key)
-                .videoPath,
+            path: rootRegistry.tryResolveNullable(
+              localWork.members
+                  .firstWhere((VideoBookRow m) => m.bookUid == entry.key)
+                  .videoPath,
+            ),
             message: '绝对集号 $episode 超出已知各季集数或续作集数未知，未自动折算；保留原编号待人工确认。',
           ),
         );
@@ -4151,10 +4174,10 @@ class VideoSourceScrapeCoordinator
         warnings.add(
           SourceScrapeIssue(
             workTitle: localWork.title,
-            path: member.videoPath,
+            path: rootRegistry.tryResolveNullable(member.videoPath),
             message:
-                '${p.basename(member.videoPath)}：本文件还覆盖 AniDB 集 $epnoText（eid ${share.episodeId}），'
-                '经 TMDB S${extra.tmdbEpisode.seasonNumber}E${extra.tmdbEpisode.episodeNumber} 对应到第 ${extraKey.$1} 季第 ${extraKey.$2} 集'
+                '${p.basename(storedPathNamingText(member.videoPath))}：本文件还覆盖 AniDB 集 $epnoText（eid ${share.episodeId}），'
+                '经 TMDB ${videoEpisodeToken(extra.tmdbEpisode.seasonNumber, extra.tmdbEpisode.episodeNumber)} 对应到第 ${extraKey.$1} 季第 ${extraKey.$2} 集'
                 '（${_ratingLabel(extra.rating)}），同一文件再绑一集。',
           ),
         );
@@ -4167,10 +4190,10 @@ class VideoSourceScrapeCoordinator
         warnings.add(
           SourceScrapeIssue(
             workTitle: localWork.title,
-            path: member.videoPath,
+            path: rootRegistry.tryResolveNullable(member.videoPath),
             message:
                 'AniDB 集 ${identity.episodeNumber}（eid ${identity.episodeId}）已对上 TMDB '
-                'S${tmdb.seasonNumber}E${tmdb.episodeNumber}（${_ratingLabel(link.rating)}），'
+                '${videoEpisodeToken(tmdb.seasonNumber, tmdb.episodeNumber)}（${_ratingLabel(link.rating)}），'
                 '但本卡片没有对应季（映射表无该季切片），保留文件名解析的季集。',
           ),
         );
@@ -4190,11 +4213,11 @@ class VideoSourceScrapeCoordinator
       warnings.add(
         SourceScrapeIssue(
           workTitle: localWork.title,
-          path: member.videoPath,
+          path: rootRegistry.tryResolveNullable(member.videoPath),
           message:
-              '${p.basename(member.videoPath)}：文件名解析为 ${current == null ? '无季集' : '第 ${current.$1} 季第 ${current.$2} 集'}，'
+              '${p.basename(storedPathNamingText(member.videoPath))}：文件名解析为 ${current == null ? '无季集' : '第 ${current.$1} 季第 ${current.$2} 集'}，'
               'AniDB 文件身份（集 ${identity.episodeNumber}${identity.episodeAirDate == null ? '' : '，播出 ${identity.episodeAirDate}'}）'
-              '经 TMDB S${tmdb.seasonNumber}E${tmdb.episodeNumber} 对应到第 ${cardKey.$1} 季第 ${cardKey.$2} 集'
+              '经 TMDB ${videoEpisodeToken(tmdb.seasonNumber, tmdb.episodeNumber)} 对应到第 ${cardKey.$1} 季第 ${cardKey.$2} 集'
               '（${_ratingLabel(link.rating)}），按身份归位。',
         ),
       );
@@ -4417,6 +4440,7 @@ class VideoSourceScrapeCoordinator
     };
     for (final VideoMetadataLookup lookup in persisted) {
       if (lookup.provider == VideoMetadataProviderKind.local ||
+          lookup.provider == VideoMetadataProviderKind.mediaserver ||
           lookup.provider == VideoMetadataProviderKind.anidb ||
           lookup.provider == VideoMetadataProviderKind.mal ||
           lookup.provider == VideoMetadataProviderKind.tmdb) {
@@ -4781,8 +4805,8 @@ class VideoSourceScrapeCoordinator
         personKey,
       );
       if (row == null) continue;
-      if (row.profilePath case final String existing
-          when existing.isNotEmpty && File(existing).existsSync()) {
+      if (row.profilePath case final StoredPath existing
+          when File(rootRegistry.localPathOrEmpty(existing)).existsSync()) {
         downloaded++;
         continue;
       }
@@ -4828,7 +4852,10 @@ class VideoSourceScrapeCoordinator
         );
         continue;
       }
-      await database.updateVideoMetadataPersonProfilePath(personKey, destPath);
+      await database.updateVideoMetadataPersonProfilePath(
+        personKey,
+        rootRegistry.toStored(destPath),
+      );
       downloaded++;
     }
   }
@@ -4851,7 +4878,8 @@ class VideoSourceScrapeCoordinator
     final List<SourceScrapeIssue> warnings = <SourceScrapeIssue>[];
     final List<SourceScrapeIssue> errors = <SourceScrapeIssue>[];
     final List<String> memberPaths = <String>[
-      for (final VideoBookRow member in localWork.members) member.videoPath,
+      for (final VideoBookRow member in localWork.members)
+        rootRegistry.localPathOrEmpty(member.videoPath),
     ];
     final String sidecarRoot = videoScrapeRootFor(source, memberPaths);
     // 无来源范围补齐成员所在作品目录的磁盘实况，否则专属目录判定缺前提。
@@ -4864,7 +4892,9 @@ class VideoSourceScrapeCoordinator
     if (metadata.kind == VideoMetadataMediaKind.movie) {
       layout = VideoSidecarTargetResolver.resolveMovie(
         sourceRoot: sidecarRoot,
-        videoPath: localWork.members.single.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(
+          localWork.members.single.videoPath,
+        ),
         knownSourceVideoPaths: knownWorkPaths,
       );
     } else {
@@ -4875,7 +4905,7 @@ class VideoSourceScrapeCoordinator
           warnings.add(
             SourceScrapeIssue(
               workTitle: localWork.title,
-              path: member.videoPath,
+              path: rootRegistry.tryResolveNullable(member.videoPath),
               message: '无法从文件名确定集号，跳过该分集 sidecar',
             ),
           );
@@ -4883,7 +4913,7 @@ class VideoSourceScrapeCoordinator
         }
         members.add(
           VideoEpisodePath(
-            path: member.videoPath,
+            path: rootRegistry.localPathOrEmpty(member.videoPath),
             seasonNumber: key.$1,
             episodeNumber: key.$2,
           ),
@@ -5171,9 +5201,12 @@ class VideoSourceScrapeCoordinator
           if (current != null &&
               (current.coverPath == null ||
                   await generated.isUnmodifiedGeneratedArtifact(
-                    current.coverPath!,
+                    rootRegistry.localPathOrEmpty(current.coverPath!),
                   ))) {
-            await database.updateVideoBookCover(planned.bookUid, coverPath);
+            await database.updateVideoBookCover(
+              planned.bookUid,
+              rootRegistry.toStored(coverPath),
+            );
           }
         }
       });
@@ -5247,7 +5280,7 @@ class VideoSourceScrapeCoordinator
           bookUid: Value<String?>(bookUid),
           kind: kind.dbValue,
           position: Value<int>(position),
-          path: path,
+          path: rootRegistry.toStored(path),
           sourceUrl: Value<String?>(image.url),
         ),
       );
@@ -5475,7 +5508,7 @@ class VideoSourceScrapeCoordinator
     year: year,
     sampleFileNames: <String>[
       for (final VideoBookRow member in localWork.members)
-        p.basename(member.videoPath),
+        p.basename(storedPathNamingText(member.videoPath)),
     ],
     candidates: <AiVideoIdentityCandidate>[
       for (final VideoSourceScrapeConfirmationCandidate option in options)
@@ -5664,7 +5697,7 @@ class VideoSourceScrapeCoordinator
   ) => videoScrapeTitleCandidates(
     workTitle: work.title,
     parsedSeries: parsed.series,
-    videoPath: work.members.first.videoPath,
+    videoPath: rootRegistry.localPathOrEmpty(work.members.first.videoPath),
   );
 
   /// 识别词给每个成员算出的集号偏移（0 不入表）。词表空时恒为空表。
@@ -5674,7 +5707,7 @@ class VideoSourceScrapeCoordinator
     final Map<String, int> offsets = <String, int>{};
     for (final VideoBookRow member in work.members) {
       final int offset = words
-          .apply(p.basename(member.videoPath))
+          .apply(p.basename(storedPathNamingText(member.videoPath)))
           .episodeOffset;
       if (offset != 0) offsets[member.bookUid] = offset;
     }
@@ -5693,7 +5726,7 @@ class VideoSourceScrapeCoordinator
       final int offset = offsets[member.bookUid] ?? 0;
       if (offset == 0) continue;
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(member.videoPath),
+        p.basename(storedPathNamingText(member.videoPath)),
       );
       final ({int? season, int? episode}) shifted = _shiftedEpisodeKey(
         parsed,
@@ -5727,7 +5760,9 @@ class VideoSourceScrapeCoordinator
     VideoNameInfo filename,
   ) {
     if (filename.season != null) return filename.season;
-    final String path = work.members.first.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(
+      work.members.first.videoPath,
+    );
     for (final String directory in <String>[
       p.basename(p.dirname(path)),
       p.basename(p.dirname(p.dirname(path))),
@@ -5742,9 +5777,11 @@ class VideoSourceScrapeCoordinator
     final List<String> candidates = <String>[
       work.title,
       for (final VideoBookRow row in work.members) ...<String>[
-        p.basenameWithoutExtension(row.videoPath),
-        p.basename(p.dirname(row.videoPath)),
-        p.basename(p.dirname(p.dirname(row.videoPath))),
+        p.basenameWithoutExtension(storedPathNamingText(row.videoPath)),
+        p.basename(p.dirname(rootRegistry.localPathOrEmpty(row.videoPath))),
+        p.basename(
+          p.dirname(p.dirname(rootRegistry.localPathOrEmpty(row.videoPath))),
+        ),
       ],
     ];
     // 年份必须经过仓内唯一的 anitomy 式解析器。直接在整段路径上找 4 位数字会
@@ -5973,23 +6010,30 @@ List<String> videoScrapeTitleCandidates({
 /// 排好（入库时按盘序 × 盘内集序写进合集），这里照这个顺序编号。
 ///
 /// 只作用于「含分集成员、或成员跨多张盘」的盘作品；单张逐集播放列表的盘维持按文件名
-/// 解析的旧行为。不是这种作品返回空表。
+/// 解析的旧行为。不是这种作品返回空表。合集里混着用户自己加进来的普通视频时只给
+/// 原盘成员编号（普通视频照旧按文件名定号，BUG-5391）。
 Map<String, (int, int)> discOrdinalEpisodeOverrides(
   VideoSourceScrapeWork work,
 ) {
   if (!work.isEpisodic) return const <String, (int, int)>{};
+  final List<VideoBookRow> discMembers = <VideoBookRow>[];
   final Set<String> roots = <String>{};
   bool anyEpisode = false;
   for (final VideoBookRow member in work.members) {
-    final String? root = discRootForMemberPath(member.videoPath);
-    if (root == null) return const <String, (int, int)>{};
+    final String? root = discRootForMemberPath(
+      rootRegistry.localPathOrEmpty(member.videoPath),
+    );
+    if (root == null) continue;
+    discMembers.add(member);
     roots.add(root.toLowerCase());
-    anyEpisode = anyEpisode || isBlurayEpisodePath(member.videoPath);
+    anyEpisode =
+        anyEpisode ||
+        isBlurayEpisodePath(rootRegistry.localPathOrEmpty(member.videoPath));
   }
   if (!anyEpisode && roots.length < 2) return const <String, (int, int)>{};
   return <String, (int, int)>{
-    for (int i = 0; i < work.members.length; i++)
-      work.members[i].bookUid: (1, i + 1),
+    for (int i = 0; i < discMembers.length; i++)
+      discMembers[i].bookUid: (1, i + 1),
   };
 }
 

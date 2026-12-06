@@ -22,10 +22,13 @@ void main() {
     final String src = read(
       'lib/src/pages/implementations/video_fushi/episode.part.dart',
     );
-    final int remoteBranch = src.indexOf('if (_isRemote) {');
+    // 每集一本流媒体书的列表（拍板台 zGXhhMAglH）换页、不进远端分支。
+    final int remoteBranch = src.indexOf(
+      'Future<void> _switchRemoteEpisodeInPage(',
+    );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
-      'await _loadRemoteEpisode(index, startIntent: intent);',
+      'await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);',
       remoteBranch,
     );
     expect(remoteBranch, greaterThanOrEqualTo(0));
@@ -63,12 +66,10 @@ void main() {
       reason: '_loadRemoteEpisode 换集时应亮 OSD',
     );
     expect(
-      compactCode(
-        methodBody(page, 'Future<void> _loadRemoteEpisode('),
-      ).contains(
+      compactCode(methodBody(page, 'Future<void> _loadRemoteStream(')).contains(
         compactCode(
           'finally { '
-          'if (mounted && switching && seq == _episodeLoadSeq) { '
+          'if (mounted && switching && seq.isCurrent) { '
           '_remoteSwitchPhase.value = null; } }',
         ),
       ),
@@ -107,7 +108,7 @@ void main() {
     );
     expect(
       RegExp(
-        r'_activeRemoteMember =\s*_remoteMembers\[_currentEpisode\.clamp\(',
+        r'if \(seq\.isCurrent && _currentEpisode >= 0\) \{\s*remote\.activateMember\(_currentEpisode\);',
       ).hasMatch(page),
       true,
       reason: '失败时应把当前成员指针拨回旧集',

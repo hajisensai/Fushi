@@ -12,8 +12,8 @@ import 'package:fushi/src/second_screen/game_stream_panel_host.dart';
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/game_stream_receiver.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteLookupDictionaryConfig;
+import 'package:fushi/src/sync/fushi_remote_lookup_client.dart'
+    show RemoteLookupDictionaryConfigFor;
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 
 /// Leaving the stream succeeded locally but the host was not told.
@@ -39,7 +39,7 @@ final String gameStreamReceiverClientId =
 /// this one path so settings, lookup and mining behave identically.
 ///
 /// [dictionaryConfigFor] is this receiver's dictionary selection for the host
-/// (`AppModel.remoteLookupDictionaryConfigFor`): lookups run on the host, but
+/// (`DictionaryLookupService.remoteLookupDictionaryConfigFor`): lookups run on the host, but
 /// the dictionaries the user hid / reordered for it on this device apply.
 Future<void> openGameStreamSession({
   required BuildContext context,
@@ -48,8 +48,7 @@ Future<void> openGameStreamSession({
   required FushiClientUrl peer,
   required GameStreamSession session,
   required GameStreamVideoSettings settings,
-  required RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)
-  dictionaryConfigFor,
+  required RemoteLookupDictionaryConfigFor dictionaryConfigFor,
   String? clientId,
   ValueChanged<GameStreamVideoSettings>? onSettingsChanged,
   GameStreamLookupLayout lookupLayout = const GameStreamLookupLayout(),

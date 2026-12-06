@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart' show methodBody;
 import 'reader_history_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -74,21 +76,21 @@ void main() {
       'SubtitleSource? _firstMatching(',
     );
     expect(
-      body.contains('isImportedExternalSubtitlePath('),
+      body.contains('hasParseableExtension: true'),
       isTrue,
       reason:
           'app 文档目录里的导入字幕不在剧集目录、listAllSubtitleSources 扫不到，'
           '必须按持久化的绝对路径直接加载（BUG-132）',
     );
     expect(
-      body.contains('await File(persisted).exists()'),
+      body.contains('await File(path).exists()'),
       isTrue,
       reason:
           '按路径加载前要确认文件仍在磁盘上（async：BUG-3756 网络盘上同步 stat '
           '冻结 UI isolate）',
     );
     // 该捷径必须排在同目录枚举之前。
-    final int shortcut = body.indexOf('isImportedExternalSubtitlePath(');
+    final int shortcut = body.indexOf('hasParseableExtension: true');
     final int enumerate = body.indexOf('listAllSubtitleSources(');
     expect(
       shortcut,
@@ -97,27 +99,37 @@ void main() {
     );
   });
 
-  test('BUG-165: 换集时导入字幕捷径按目录归属判定（剧集同目录 sidecar 不沿用）', () {
-    final String body = region(
+  test('BUG-165: 别的集的导入字幕不经恢复捷径搬到本集（沿用兄弟集选择走描述匹配）', () {
+    final String restore = region(
       'Future<({String persisted, List<AudioCue> cues, int? graphicStreamIndex})?>',
       'SubtitleSource? _firstMatching(',
     );
-    // 换集分支必须改用按目录归属区分的判定，而非只看扩展名的
-    // isImportedExternalSubtitlePath——否则上一集同目录 sidecar 会被原样沿用到新集。
+    // 持久化恢复只恢复**本行自己**的选择：精确匹配同一源，不再有「换集」分支——别的集
+    // 的选择由 _restoreInheritedSubtitle 按描述翻译（BUG-5464）。
     expect(
-      body.contains('shouldReusePersistedSubtitleAcrossEpisode('),
-      isTrue,
-      reason:
-          '换集（crossEpisode）时捷径必须按目录归属区分导入字幕 vs 剧集同目录 '
-          'sidecar，剧集同目录 sidecar 要落回枚举按新集名重新匹配（BUG-165）',
+      restore.contains('crossEpisode'),
+      isFalse,
+      reason: '换集已不经 _restorePersistedSubtitle，两套跨集机制不能并存',
     );
-    expect(
-      body.contains('crossEpisode'),
-      isTrue,
-      reason: '目录归属判定只能加在换集分支，不影响单视频恢复',
-    );
+    expect(restore.contains('_firstMatching(sources, persisted)'), isTrue);
     // 捷径条件仍要确认文件在磁盘上（async，BUG-3756）。
-    expect(body.contains('await File(persisted).exists()'), isTrue);
+    expect(restore.contains('await File(path).exists()'), isTrue);
+    final String inherit = region(
+      '  _restoreInheritedSubtitle({',
+      '_loadChosenSubtitleForLoad(SubtitleSource chosen',
+    );
+    expect(
+      inherit.contains('resolveInheritedSubtitleSource('),
+      isTrue,
+      reason: '沿用兄弟集选择必须按描述落到本集的源上',
+    );
+    expect(
+      inherit.contains('hasParseableExtension') || inherit.contains('File('),
+      isFalse,
+      reason:
+          '兄弟集下载 / 导入的字幕档只属于那一集，沿用路径不得按路径直接加载它'
+          '（否则切到新集仍显示上一集的字幕，BUG-165）',
+    );
   });
 
   test('TODO-016: 字幕菜单只补入当前持久化的导入字幕源', () {
@@ -324,10 +336,7 @@ void main() {
   });
 
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
-    final String applyLoad = region(
-      'Future<void> _applyLoad({',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
-    );
+    final String applyLoad = methodBody(src, '  Future<void> _applyLoad({');
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
       isTrue,
@@ -339,9 +348,9 @@ void main() {
       reason: '自动抽取结果应统一交给页面处理成功/失败提示',
     );
 
-    final String handler = region(
-      'void _handleEmbeddedSubtitleAutoLoad(',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+    final String handler = methodBody(
+      src,
+      '  void _handleEmbeddedSubtitleAutoLoad(',
     );
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),
@@ -373,13 +382,15 @@ void main() {
       panel.contains('if (_jimakuQuery() != null)'),
       isTrue,
       reason:
-          'Jimaku 入口门控必须按「能否算出番名 query」判定，不能用 !_isRemote '
+          'Jimaku 入口门控必须按「能否算出番名 query」判定，不能用 _backend.remote == null '
           '把远端视频整条入口隐藏（TODO-573）',
     );
     expect(
-      panel.contains('if (!_isRemote && _currentVideoPath != null)'),
+      panel.contains(
+        'if (_backend.remote == null && _currentVideoPath != null)',
+      ),
       isFalse,
-      reason: '旧的 !_isRemote 门控会让远端视频看不到「自动获取字幕」，必须移除',
+      reason: '旧的 _backend.remote == null 门控会让远端视频看不到「自动获取字幕」，必须移除',
     );
     // 入口本体仍在（标题 + 打开对话框）。
     expect(panel.contains('t.video_subtitle_search_open'), isTrue);
@@ -387,10 +398,29 @@ void main() {
   });
 
   test('TODO-573: 远端 Jimaku query 取 host 标题，下载后走内存应用', () {
-    // _jimakuQuery：本地用文件名解析 series，远端用 host 下发的标题。
+    // _jimakuQuery 问字幕路线：本机用文件名解析 series，远端用 host 下发的标题。
+    expect(
+      src.contains(
+        'String? _jimakuQuery() => _driver.subtitleRoute.searchQuery();',
+      ),
+      isTrue,
+    );
+    final String route = File(
+      'lib/src/pages/implementations/video_fushi/subtitle_route.part.dart',
+    ).readAsStringSync();
+    expect(
+      route.contains('searchQuery() => _state._librarySubtitleSearchQuery();'),
+      isTrue,
+    );
+    expect(
+      route.contains(
+        'searchQuery() => _state._remoteSubtitleSearchQuery(backend);',
+      ),
+      isTrue,
+    );
     final String query = region(
-      'String? _jimakuQuery() {',
-      'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
+      'String? _librarySubtitleSearchQuery() {',
+      'String? _remoteSubtitleSearchQuery(',
     );
     expect(
       query.contains('_currentVideoPath'),
@@ -403,26 +433,24 @@ void main() {
       reason: 'query 经 parseVideoFilename 收敛成番名 series',
     );
     // BUG-2626（PR #1595）起远端分支经 remoteSubtitleSeriesQuery 选词，标题取
-    // **当前**条目的 _effectiveRemoteInfo——widget.remoteInfo 是首播那一集，换集后
-    // 已陈旧。回退到 host 标题这条语义不变，只是来源换成了不会过期的那份。
+    // **当前**条目（后端的 info）——widget.remoteInfo 是首播那一集，换集后已陈旧。
+    final String remoteQuery = region(
+      'String? _remoteSubtitleSearchQuery(',
+      'int? _jimakuEpisodeNumber()',
+    );
     expect(
-      query.contains('_effectiveRemoteInfo?.title'),
+      remoteQuery.contains('remote.info.title'),
       isTrue,
       reason: '远端无本地文件名，query 必须能回退到 host 下发的当前条目标题',
     );
     expect(
-      query.contains('widget.remoteInfo?.title'),
+      remoteQuery.contains('widget.remoteInfo?.title'),
       isFalse,
       reason: 'widget.remoteInfo 是首播那一集，换集后陈旧，不得再当 query 来源',
     );
-    expect(
-      query.contains('_isRemote'),
-      isTrue,
-      reason: '远端分支按 _isRemote 取标题作为 query 来源',
-    );
 
-    // _openJimakuDialog：远端下载后内存应用（_applyRemoteSubtitle，不写本地 DB），
-    // 本地仍走 _selectSubtitleSource 持久化。
+    // 下载应用按字幕路线分：远端内存应用（_applyRemoteSubtitle，不写本地 DB），
+    // 本地走 _selectSubtitleSource 持久化。
     final String dialog = region(
       'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
       'Future<void> _pickAndImportSubtitle(',
@@ -432,30 +460,32 @@ void main() {
       isTrue,
       reason: '对话框 query 复用 _jimakuQuery，不再直接读 _currentVideoPath',
     );
+    expect(dialog.contains('_driver.subtitleRoute.applyDownloaded('), isTrue);
     expect(
-      dialog.contains('if (_isRemote)'),
+      route.contains('_state._applyDownloadedRemoteSubtitle(') &&
+          route.contains('_state._applyDownloadedLibrarySubtitle('),
       isTrue,
-      reason: '远端必须按 _isRemote 分流：没有本地 DB 行，不能走持久化链路',
+      reason: '远端没有本地 DB 行，不能走持久化链路：下载应用按字幕路线分流',
+    );
+    final String remoteApply = region(
+      'Future<void> _applyDownloadedRemoteSubtitle(',
+      'Future<void> _applyDownloadedLibrarySubtitle(',
     );
     expect(
-      dialog.contains('_applyRemoteSubtitle(controller, downloaded)'),
+      remoteApply.contains('_applyRemoteSubtitle(controller, downloaded)'),
       isTrue,
       reason:
           '远端下载的字幕只能内存应用（_applyRemoteSubtitle），与远端「本地导入字幕」'
           '同一不落 DB 的链路（TODO-573）',
     );
+    expect(remoteApply.contains('_selectSubtitleSource('), isFalse);
     expect(
-      dialog.contains('_selectSubtitleSource(controller, source)'),
+      region(
+        'Future<void> _applyDownloadedLibrarySubtitle(',
+        'Future<void> _pickAndImportSubtitle(',
+      ).contains('_selectSubtitleSource(controller, source)'),
       isTrue,
       reason: '本地视频仍走 _selectSubtitleSource 持久化外挂字幕源',
     );
-    // 远端分支必须早返回，不要再落到本地持久化分支。
-    final int remoteApply = dialog.indexOf(
-      '_applyRemoteSubtitle(controller, downloaded)',
-    );
-    final int localSelect = dialog.indexOf(
-      '_selectSubtitleSource(controller, source)',
-    );
-    expect(remoteApply, lessThan(localSelect), reason: '远端分支应在本地持久化分支之前并早返回');
   });
 }

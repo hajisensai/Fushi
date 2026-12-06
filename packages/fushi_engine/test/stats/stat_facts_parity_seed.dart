@@ -48,7 +48,7 @@ Future<void> seedStatParityDb(FushiDatabase db) async {
             bookKey: key,
             title: title,
             epubPath: '$key.epub',
-            extractDir: key,
+            extractDir: rootRegistry.toStored(key),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: r.next(1000),
@@ -147,8 +147,8 @@ Future<void> seedStatParityDb(FushiDatabase db) async {
           GalgamesCompanion.insert(
             id: id,
             name: name,
-            exePath: '$id.exe',
-            workdir: id,
+            exePath: rootRegistry.toStored('$id.exe'),
+            workdir: rootRegistry.toStored(id),
             addedAt: 0,
           ),
         );

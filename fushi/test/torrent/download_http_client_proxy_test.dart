@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -350,7 +356,7 @@ void main() {
         code,
         contains(
           'selected:(SettingsContextsettingsContext)=>'
-          'settingsContext.appModel.p2pProxyMode',
+          'settingsContext.appModel.prefsRepo.p2pProxyMode',
         ),
       );
       // 三档一个不能少；值与 prefs 层字面量一致。

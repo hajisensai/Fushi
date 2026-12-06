@@ -30,12 +30,10 @@ class SrsRestoreBlockedException implements Exception {
       'take a restore right now ($reason); nothing was changed';
 }
 
-/// 还原覆盖新代库时的暂存目录名（与主库同目录，换库是同盘改名）。
-const String _srsStagedDirName = 'srs-restore-staged';
-
-/// 覆盖还原的暂存目录。
+/// 覆盖还原的暂存目录（与主库同目录，换库是同盘改名；登记在
+/// [AppStorageArea.srsRestoreStaging]）。
 String _srsStagedDir(String dbDirectory) =>
-    p.join(dbDirectory, _srsStagedDirName);
+    AppStorageArea.srsRestoreStaging.pathUnder(dbDirectory);
 
 /// 覆盖还原换下来的本机新代库的回退副本名（[stamp] 是还原开始的时间）。
 String _srsRollbackName(DateTime stamp) {
@@ -110,9 +108,7 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     }
   }
-  final Directory work = await Directory.systemTemp.createTemp(
-    'fushi_srs_restore_',
-  );
+  final Directory work = await createScratchTemp('fushi_srs_restore_');
   final _SrsRestoreUnits out = _SrsRestoreUnits(work, <SrsBackupLandUnit>[]);
   try {
     if (manifest != null) {
@@ -186,7 +182,16 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     } else if (legacySrsTablesInFile(mainPath)) {
       // 2026-10-23 之前：SRS 表在备份主库里，只有 v1 事件 → JSONL，内核在临时协议 3 库里备好再读入。
-      final FushiDatabase src = FushiDatabase.atFile(mainPath);
+      // 只读出老形态的 SRS 表。包内库一律按包里记录的**源设备**根开（设计 §2.3）：
+      // 合并路径传进来的 [backupDbPath] 已由调用方按同一份根迁过（restore.part.dart
+      // `mergeRestoreBackup`），再开是空操作；没迁过的包内库在这里迁时根也对得上。
+      final FushiDatabase src = FushiDatabase.openFile(
+        mainPath,
+        access: _backupAccess,
+        hostContext: _backupBlobContext(
+          meta?.sourceRoots ?? StorageRootTable.none,
+        ),
+      );
       try {
         final SrsBackupSource source = SrsBackupSource.database(src);
         int i = 0;
@@ -324,7 +329,11 @@ Future<void> _finishSrsRestoreInMainDb(
   String dbDirectory,
   List<Map<String, String>> pending,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     for (final Map<String, String> pr in pending) {
       await insertSrsRestoredProfile(db, name: pr['name']!, uid: pr['uid']!);
@@ -346,32 +355,84 @@ Map<String, Object?> _srsGen4PlanJson(
   'profiles': pending,
 };
 
+/// sidecar 的 `srs` 键解析后的形态（[_SrsRecoveryPlan.parse]）。
+sealed class _SrsRecoveryPlan {
+  const _SrsRecoveryPlan();
+
+  /// 解析 `srs` 键。缺省 / null → [_NoSrsRecoveryPlan]；字符串 → 协议 3 时代的旧计划；对象 →
+  /// 新代计划（`rollback` 是字符串、`profiles` 是 `{name, uid}` 字符串对象的数组，缺省为空）。
+  /// 形态不对返回 null（标记坏了，调用方按坏标记处理）：只做类型检查、不做类型断言，坏数据
+  /// 不变成 `Error`（设计 §2.5）。
+  static _SrsRecoveryPlan? parse(Object? raw) {
+    switch (raw) {
+      case null:
+        return const _NoSrsRecoveryPlan();
+      case final String plan:
+        return _LegacySrsRecoveryPlan(plan);
+      case final Map<Object?, Object?> plan:
+        final Object? rollback = plan['rollback'];
+        final Object profiles = plan['profiles'] ?? const <Object?>[];
+        if (rollback is! String || profiles is! List<Object?>) return null;
+        final List<Map<String, String>> pending = <Map<String, String>>[];
+        for (final Object? pr in profiles) {
+          if (pr is! Map<Object?, Object?>) return null;
+          final Object? name = pr['name'];
+          final Object? uid = pr['uid'];
+          if (name is! String || uid is! String) return null;
+          pending.add(<String, String>{'name': name, 'uid': uid});
+        }
+        return _Gen4SrsRecoveryPlan(rollback: rollback, pending: pending);
+    }
+    return null;
+  }
+}
+
+/// 覆盖还原没动复习库（复习未勾 / 备份不带）。
+final class _NoSrsRecoveryPlan extends _SrsRecoveryPlan {
+  const _NoSrsRecoveryPlan();
+}
+
+/// 新代计划：换库（[rollback] 是本机旧库的回退名）+ 主库收尾（[pending] 是要补的档案）。
+final class _Gen4SrsRecoveryPlan extends _SrsRecoveryPlan {
+  const _Gen4SrsRecoveryPlan({required this.rollback, required this.pending});
+
+  final String rollback;
+  final List<Map<String, String>> pending;
+}
+
+/// 协议 3 时代的旧计划（字符串）。
+final class _LegacySrsRecoveryPlan extends _SrsRecoveryPlan {
+  const _LegacySrsRecoveryPlan(this.plan);
+
+  final String plan;
+}
+
 /// 启动恢复：重放 sidecar 的 `srs` 键。新代计划 → 换库 + 主库收尾。协议 3 时代的旧计划（字符串，旧版本还原到一半
 /// 崩溃、升级后才重启）→ **不再删 / 换 `srs.db`**（迁移之后它是封存副本；没迁移时它是本机唯一的复习数据），只把没换
 /// 进去的暂存文件改名留存、记日志：一张卡、一条记录都不丢，备份里的复习数据可以再还原一次。
-Future<void> _recoverSrsRestorePlan(String dbDirectory, Object? plan) async {
-  if (plan is Map) {
-    final List<Map<String, String>> pending = <Map<String, String>>[
-      for (final Map<Object?, Object?> pr
-          in ((plan['profiles'] as List?) ?? const <Object?>[]).cast<Map>())
-        <String, String>{
-          'name': pr['name']! as String,
-          'uid': pr['uid']! as String,
-        },
-    ];
-    await _swapInStagedSrsLibrary(dbDirectory, plan['rollback']! as String);
-    await _finishSrsRestoreInMainDb(dbDirectory, pending);
-    return;
-  }
-  if (plan is! String) return;
-  final File staged = File(BackupRestoreService._srsStagedPath(dbDirectory));
-  if (staged.existsSync()) {
-    final String kept = '${staged.path}-unapplied';
-    await staged.rename(kept);
-    debugPrint(
-      'srs restore recovery: a protocol 3 restore plan ($plan) was left by an '
-      'older version; srs.db is left untouched and the staged file is kept '
-      'at $kept',
-    );
+Future<void> _recoverSrsRestorePlan(
+  String dbDirectory,
+  _SrsRecoveryPlan plan,
+) async {
+  switch (plan) {
+    case _NoSrsRecoveryPlan():
+      return;
+    case _Gen4SrsRecoveryPlan(:final String rollback, :final pending):
+      await _swapInStagedSrsLibrary(dbDirectory, rollback);
+      await _finishSrsRestoreInMainDb(dbDirectory, pending);
+    case _LegacySrsRecoveryPlan(:final String plan):
+      final File staged = File(
+        BackupRestoreService._srsStagedPath(dbDirectory),
+      );
+      if (!staged.existsSync()) return;
+      final String kept = AppStorageArea.legacySrsRestoreUnapplied.pathUnder(
+        dbDirectory,
+      );
+      await staged.rename(kept);
+      debugPrint(
+        'srs restore recovery: a protocol 3 restore plan ($plan) was left by '
+        'an older version; srs.db is left untouched and the staged file is '
+        'kept at $kept',
+      );
   }
 }

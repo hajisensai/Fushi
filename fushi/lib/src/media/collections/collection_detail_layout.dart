@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 作品详情页的**共享布局**（2026-10 M3E 重做）：hero（fanart / 封面模糊 + 色晕
 /// scrim 大背景、2:3 封面卡、Display 级标题 / logo、原名、元信息 chip 行、主操作
@@ -70,9 +71,7 @@ double collectionHeroBackdropBlur({ImageProvider? backdrop}) =>
 /// hero 上的数字 / 标签胶囊描边（发现页详情仍在用的白字胶囊）：Apple 的 hero
 /// 元信息是无描边的半透明胶囊（描边是 MD3 outlined chip 的语言），玻璃下去掉描边。
 Border? _heroChipBorder(BuildContext context, double alpha) =>
-    isGlassDesign(context)
-    ? null
-    : Border.all(color: Colors.white.withValues(alpha: alpha));
+    fushiOnImageChipBorder(context, alpha);
 
 /// 作品详情 hero（M3E）：
 ///
@@ -918,9 +917,8 @@ class CollectionSeasonTabBar extends StatelessWidget {
       for (int i = 0; i < labels.length; i++)
         Tab(key: tabKeys[i], text: labels[i]),
     ];
-    final Widget bar;
-    if (isGlassDesign(context)) {
-      bar = FushiTabBar(
+    final Widget bar = FushiSkinSwitch(
+      apple: (BuildContext context) => FushiTabBar(
         controller: controller,
         trackInset: 0,
         isScrollable: true,
@@ -928,53 +926,54 @@ class CollectionSeasonTabBar extends StatelessWidget {
         dividerHeight: 0,
         onTap: onTap,
         tabs: tabs,
-      );
-    } else {
-      final TextStyle labelStyle = context.fushiType.titleSmallEmphasized;
-      bar = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double natural = _naturalWidth(context, labelStyle);
-          // +2：量尺取整的余量，免得刚好摆得下时多出一丝滚动范围。
-          final double wanted = natural + _framePadding * 2 + 2;
-          final double width = constraints.maxWidth.isFinite
-              ? math.min(wanted, constraints.maxWidth)
-              : wanted;
-          return Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SizedBox(
-              width: width,
-              child: FushiFloatingToolbarSurface(
-                height: 48,
-                padding: const EdgeInsets.all(_framePadding),
-                child: FushiTabBar(
-                  controller: controller,
-                  track: false,
-                  padding: EdgeInsets.zero,
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  dividerHeight: 0,
-                  labelStyle: labelStyle,
-                  unselectedLabelStyle: context.fushiType.titleSmall,
-                  onTap: onTap,
-                  indicator: ShapeDecoration(
-                    shape: const StadiumBorder(),
-                    color: cs.secondaryContainer,
+      ),
+      material: (BuildContext context) {
+        final TextStyle labelStyle = context.fushiType.titleSmallEmphasized;
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final double natural = _naturalWidth(context, labelStyle);
+            // +2：量尺取整的余量，免得刚好摆得下时多出一丝滚动范围。
+            final double wanted = natural + _framePadding * 2 + 2;
+            final double width = constraints.maxWidth.isFinite
+                ? math.min(wanted, constraints.maxWidth)
+                : wanted;
+            return Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SizedBox(
+                width: width,
+                child: FushiFloatingToolbarSurface(
+                  height: 48,
+                  padding: const EdgeInsets.all(_framePadding),
+                  child: FushiTabBar(
+                    controller: controller,
+                    track: false,
+                    padding: EdgeInsets.zero,
+                    isScrollable: true,
+                    tabAlignment: TabAlignment.start,
+                    dividerHeight: 0,
+                    labelStyle: labelStyle,
+                    unselectedLabelStyle: context.fushiType.titleSmall,
+                    onTap: onTap,
+                    indicator: ShapeDecoration(
+                      shape: const StadiumBorder(),
+                      color: cs.secondaryContainer,
+                    ),
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicatorAnimation: TabIndicatorAnimation.elastic,
+                    labelColor: cs.onSecondaryContainer,
+                    unselectedLabelColor: cs.onSurfaceVariant,
+                    splashBorderRadius: const BorderRadius.all(
+                      Radius.circular(999),
+                    ),
+                    tabs: tabs,
                   ),
-                  indicatorSize: TabBarIndicatorSize.tab,
-                  indicatorAnimation: TabIndicatorAnimation.elastic,
-                  labelColor: cs.onSecondaryContainer,
-                  unselectedLabelColor: cs.onSurfaceVariant,
-                  splashBorderRadius: const BorderRadius.all(
-                    Radius.circular(999),
-                  ),
-                  tabs: tabs,
                 ),
               ),
-            ),
-          );
-        },
-      );
-    }
+            );
+          },
+        );
+      },
+    );
     return Padding(
       key: const ValueKey<String>('collection-season-tabs'),
       // 胶囊左缘与「选集」标题、集列表同一条页边。
@@ -1115,14 +1114,10 @@ class CollectionEpisodeNumberPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final Color fill = current
-        ? cs.primary
-        : (apple ? cs.surface.withValues(alpha: 0.86) : cs.secondaryContainer);
-    final Color fg = current
-        ? cs.onPrimary
-        : (apple ? cs.onSurface : cs.onSecondaryContainer);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color fill = current ? cs.primary : roles.imageBadgeFill;
+    final Color fg = current ? cs.onPrimary : roles.onBadge;
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 30),
       child: DecoratedBox(
@@ -1240,18 +1235,17 @@ class CollectionEpisodeCard extends StatelessWidget {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiTypography type = context.fushiType;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final bool highlight = isContinue && !eink;
-    // Apple：primaryContainer 在单色强调色下就是灰填充，续播集认不出来；改用
-    // 高一阶的实色 raised 底（iOS 选中行同款）。M3E：续播集 = primaryContainer
-    // 饱和色块。卡圆角走 M3E 卡档 20（内边距 10 + 缩略图 12 近似同心）。
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    // 续播集整卡高亮见 [FushiRoleColors.highlightContainer]。卡圆角走 M3E 卡档 20
+    // （内边距 10 + 缩略图 12 近似同心）。
     final Color container = highlight
-        ? (apple ? cs.surfaceContainerHigh : cs.primaryContainer)
+        ? roles.highlightContainer
         : cs.surfaceContainerLow;
-    final Color fg = highlight && !apple ? cs.onPrimaryContainer : cs.onSurface;
-    final Color fgVariant = highlight && !apple
-        ? cs.onPrimaryContainer.withValues(alpha: 0.78)
+    final Color fg = highlight ? roles.onHighlight : cs.onSurface;
+    final Color fgVariant = highlight
+        ? roles.onHighlightVariant
         : cs.onSurfaceVariant;
     final double? progress = this.progress;
     final double? percent = positionMs > 0 && progress != null && progress > 0
@@ -1281,7 +1275,7 @@ class CollectionEpisodeCard extends StatelessWidget {
     final Widget completedIcon = FushiIcon(
       FushiIcons.filled(FushiIcons.success),
       key: const ValueKey<String>('collection-episode-completed'),
-      color: apple ? cs.primary : cs.tertiary,
+      color: roles.completion,
       size: 18,
     );
     final Widget? statusLead = positionMs > 0

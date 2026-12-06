@@ -102,16 +102,22 @@ final class AudioCdInfo {
 
 /// 读光驱失败（打不开 / 没有盘 / 不是音频 CD）。业务失败：给用户看原因、不当部署缺陷。
 final class AudioCdReadException implements Exception {
-  const AudioCdReadException(this.device, this.status);
+  const AudioCdReadException(this.device, this.status, [this.error]);
 
   final String device;
   final int status;
 
+  /// 原生库记下的原因（`ffm_last_error`）。
+  final NativeError? error;
+
   /// 本平台不支持读物理光驱（Android / iOS）。
-  bool get unsupported => status == FfmStatus.unsupported;
+  bool get unsupported => status == FfiStatus.musicUnsupported;
 
   @override
-  String toString() => 'AudioCdReadException($device, status $status)';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'AudioCdReadException($device, ${FfiStatus.describe(status)})$reason';
+  }
 }
 
 typedef _ListDrivesC = Int32 Function(Pointer<Pointer<Uint8>>, Pointer<Size>);
@@ -202,12 +208,18 @@ AudioCdInfo decodeAudioCdInfo(Uint8List bytes) {
 class AudioCdReader {
   AudioCdReader._(FushiMusic lib) : _lib = lib {
     try {
-      _list = lib.library.lookupFunction<_ListDrivesC, _ListDrivesDart>(
+      _list = NativeFn(
         'ffm_cd_list_drives',
+        (String s) =>
+            lib.library.lookupFunction<_ListDrivesC, _ListDrivesDart>(s),
       );
-      _read = lib.library.lookupFunction<_ReadC, _ReadDart>('ffm_cd_read');
-      _fromRaw = lib.library.lookupFunction<_FromRawC, _FromRawDart>(
+      _read = NativeFn(
+        'ffm_cd_read',
+        (String s) => lib.library.lookupFunction<_ReadC, _ReadDart>(s),
+      );
+      _fromRaw = NativeFn(
         'ffm_cd_info_from_raw',
+        (String s) => lib.library.lookupFunction<_FromRawC, _FromRawDart>(s),
       );
     } on ArgumentError catch (e) {
       throw lib.missingSymbols('audio CD', e);
@@ -215,9 +227,9 @@ class AudioCdReader {
   }
 
   final FushiMusic _lib;
-  late final _ListDrivesDart _list;
-  late final _ReadDart _read;
-  late final _FromRawDart _fromRaw;
+  late final NativeFn<_ListDrivesDart> _list;
+  late final NativeFn<_ReadDart> _read;
+  late final NativeFn<_FromRawDart> _fromRaw;
 
   static AudioCdReader? _instance;
 
@@ -242,8 +254,7 @@ class AudioCdReader {
     final Pointer<Pointer<Uint8>> outPtr = calloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = calloc<Size>();
     try {
-      final int rc = _list(outPtr, outLen);
-      if (rc != FfmStatus.ok) return const <String>[];
+      _lib.calls.check(_list, (f) => f(outPtr, outLen));
       final Uint8List bytes = _take(outPtr, outLen);
       final ByteData v = ByteData.sublistView(bytes);
       int at = 0;
@@ -271,8 +282,13 @@ class AudioCdReader {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       input.asTypedListOutOfLine(path.length).setAll(0, path);
-      final int rc = _read(input, path.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) throw AudioCdReadException(device, rc);
+      final NativeCallException? failed = _lib.calls.failure(
+        _read,
+        (f) => f(input, path.length, outPtr, outLen),
+      );
+      if (failed != null) {
+        throw AudioCdReadException(device, failed.status, failed.error);
+      }
       return decodeAudioCdInfo(_take(outPtr, outLen));
     } finally {
       malloc.free(input);
@@ -292,10 +308,11 @@ class AudioCdReader {
     try {
       a.asTypedListOutOfLine(toc.length).setAll(0, toc);
       b.asTypedListOutOfLine(text.length).setAll(0, text);
-      final int rc = _fromRaw(a, toc.length, b, text.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) {
-        throw FormatException('not a valid CD TOC (status $rc)');
-      }
+      final NativeCallException? failed = _lib.calls.failure(
+        _fromRaw,
+        (f) => f(a, toc.length, b, text.length, outPtr, outLen),
+      );
+      if (failed != null) throw FormatException('not a valid CD TOC: $failed');
       return decodeAudioCdInfo(_take(outPtr, outLen));
     } finally {
       malloc.free(a);

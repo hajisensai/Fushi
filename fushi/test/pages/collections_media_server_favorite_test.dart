@@ -14,6 +14,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-5402：从媒体服务器浏览页直接串流（没「加入媒体库」）时收藏的视频句，
 /// bookKey 是服务器条目 id、本机没有 `video_books` 行。旧实现在收藏夹里点这一行
@@ -55,7 +56,9 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    appModel = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    appModel = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs);
   });
 
   tearDown(() async {
@@ -85,9 +88,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: appModel.navigatorKey,
-            home: const CollectionsPage(),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: appModel.navigatorKey,
+              home: const CollectionsPage(),
+            ),
           ),
         ),
       ),
@@ -116,8 +121,14 @@ void main() {
           'jellyfin:http://gone:8096|u1',
           () => t.video_favorite_server_signed_out,
         ),
-        // 来源是互联对端（不是媒体服务器）：本机找不回来，笼统提示。
-        ('interconnect', () => t.video_favorite_source_unavailable),
+        // 来源是互联对端、本机没开互联：说清要开互联、配对那台设备。
+        ('interconnect', () => t.video_favorite_peer_unavailable),
+        // 来源是云盘、本机没开云同步：说清要用同一种云盘开云同步。
+        ('cloud:webDav', () => t.video_favorite_cloud_unavailable),
+        // 粘贴的直链：没有可回去的入口。
+        ('url_stream', () => t.video_favorite_not_reopenable),
+        // 在线源但没记重开规格（v180 之前收的）：同样回不去，明说原因。
+        ('anime-source:ext:42', () => t.video_favorite_not_reopenable),
       ]) {
     testWidgets('a favorite that recorded its source (${c.$1}) and cannot be '
         'reopened says why', (WidgetTester tester) async {
@@ -139,9 +150,11 @@ void main() {
         ProviderScope(
           overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
           child: TranslationProvider(
-            child: MaterialApp(
-              navigatorKey: appModel.navigatorKey,
-              home: const CollectionsPage(),
+            child: withShortcutScope(
+              MaterialApp(
+                navigatorKey: appModel.navigatorKey,
+                home: const CollectionsPage(),
+              ),
             ),
           ),
         ),

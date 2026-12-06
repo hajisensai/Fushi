@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一条本机反馈记录。
 class FeedbackTicket {
@@ -164,7 +165,9 @@ class FeedbackTicketStore {
   final Directory supportRoot;
   final String fileName;
 
-  File get file => File(p.join(supportRoot.path, 'feedback', fileName));
+  File get file => File(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), fileName),
+  );
 
   /// 读全部记录（新的在前）。文件不存在 / 损坏返回空清单（损坏的原文件改名留档，不覆盖）。
   Future<List<FeedbackTicket>> read() async {
@@ -256,8 +259,9 @@ class FeedbackPendingStore {
 
   final Directory supportRoot;
 
-  Directory get _root =>
-      Directory(p.join(supportRoot.path, 'feedback', 'pending'));
+  Directory get _root => Directory(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'pending'),
+  );
 
   File _file(String id, String slot) =>
       File(p.join(_root.path, p.basename(id), p.basename(slot)));
@@ -477,8 +481,12 @@ class FeedbackContactStore {
 
   final Directory supportRoot;
 
-  File get file =>
-      File(p.join(supportRoot.path, 'feedback', 'last_contact.txt'));
+  File get file => File(
+    p.join(
+      AppStorageArea.feedback.pathUnder(supportRoot.path),
+      'last_contact.txt',
+    ),
+  );
 
   /// 没有记录返回空串。
   Future<String> read() async {

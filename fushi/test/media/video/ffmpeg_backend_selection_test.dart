@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：ffmpeg 后端选择的平台路由。
 ///
@@ -63,28 +64,14 @@ void main() {
 
   test('Android/iOS 路由到 KitFfmpegBackend，桌面仍 CLI', () {
     // 引擎选择器：显式覆盖 → CLI；否则问平台装配点；装配点没装 → CLI。
-    final RegExpMatch? body = RegExp(
-      r'FfmpegBackend _selectBackend\(\) \{(.*?)\n\}',
-      dotAll: true,
-    ).firstMatch(src);
-    expect(body, isNotNull, reason: '应有 _selectBackend 平台分流');
-    final String b = body!.group(1)!;
+    final String b = DartSource(src).bodyCode('_selectBackend');
     expect(
       b.contains('ffmpegPlatformBackendProvider'),
       isTrue,
       reason: '引擎选择器必须问平台装配点，移动端的自编后端从那里进来',
     );
     // app 装配：移动端分流到自编后端，桌面不装（退回 CLI）；且真的把它装进装配点。
-    final RegExpMatch? platform = RegExp(
-      r'FfmpegBackend _platformFfmpegBackend\(\) \{(.*?)\n\}',
-      dotAll: true,
-    ).firstMatch(bindings);
-    expect(
-      platform,
-      isNotNull,
-      reason: 'engine_bindings 应有 _platformFfmpegBackend',
-    );
-    final String pb = platform!.group(1)!;
+    final String pb = DartSource(bindings).bodyCode('_platformFfmpegBackend');
     expect(
       pb.contains('Platform.isAndroid || Platform.isIOS'),
       isTrue,
@@ -92,11 +79,12 @@ void main() {
     );
     expect(pb.contains('KitFfmpegBackend()'), isTrue);
     expect(
-      bindings.contains(
-        'ffmpegPlatformBackendProvider = _platformFfmpegBackend;',
-      ),
+      RegExp(
+        r'ffmpegPlatformBackend:\s*const HostProvided<FfmpegBackend Function\(\)>\(\s*'
+        r'_platformFfmpegBackend\b',
+      ).hasMatch(bindings),
       isTrue,
-      reason: '分流函数必须真的装进引擎的 ffmpegPlatformBackendProvider',
+      reason: '分流函数必须真的装进引擎装配的 ffmpegPlatformBackend 槽位',
     );
     // BUG-1664：显式 ffmpeg 覆盖必须仍能把移动端拽回 CLI 后端。断言改钉**单一入口**
     // `ffmpegEnvOverride()`（原先钉的是 `FUSHI_FFMPEG` 字面量，那个字面量现在只存在于

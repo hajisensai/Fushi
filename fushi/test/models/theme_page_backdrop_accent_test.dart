@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 页面背景：自定义图片导入、候选取色与「从图片取色」覆盖主题配色。
 void main() {
@@ -68,6 +69,8 @@ void main() {
     pageBackdropSettings.value = const PageBackdropSettings();
     pageBackdropModuleOverrides.value =
         const <HomeTab, PageBackdropModuleOverride>{};
+    pageBackdropPageOverrides.value =
+        const <PageBackdropPage, PageBackdropModuleOverride>{};
     await database.close();
     if (scratch.existsSync()) scratch.deleteSync(recursive: true);
   });
@@ -628,6 +631,70 @@ void main() {
     expect(primary(), accent);
   });
 
+  test('复习答题页单独设图：与模块层同存一对键互不丢，恢复继承才删图（拍板台 xxbbL0j15l）', () async {
+    notifier = build();
+    await notifier.setPageBackdropModulePreset(
+      HomeTab.srs,
+      PageBackdropPreset.wave,
+    );
+    await notifier.importPageBackdropPageImage(
+      PageBackdropPage.srsReview,
+      source('review.png'),
+      portrait: false,
+    );
+    final PageBackdropModuleOverride review =
+        pageBackdropPageOverrides.value[PageBackdropPage.srsReview]!;
+    expect(review.preset, PageBackdropPreset.custom);
+    expect(review.landscapeImagePath, startsWith(store.path));
+    expect(File(review.landscapeImagePath!).existsSync(), isTrue);
+    expect(
+      pageBackdropSettingsFor(HomeTab.srs).preset,
+      PageBackdropPreset.wave,
+      reason: '总览页（复习模块）不受答题页影响',
+    );
+    expect(
+      pageBackdropSettingsFor(
+        null,
+        page: PageBackdropPage.srsReview,
+      ).landscapeImagePath,
+      review.landscapeImagePath,
+    );
+
+    // 改模块层（换图会触发清扫、恢复跟随会整体改写两个键）不能丢掉页面层。
+    await notifier.importPageBackdropModuleImage(
+      HomeTab.srs,
+      source('srs.png'),
+      portrait: false,
+    );
+    await notifier.setPageBackdropModulePreset(HomeTab.srs, null);
+    expect(pageBackdropModuleOverrides.value, isEmpty);
+    expect(pageBackdropPageOverrides.value[PageBackdropPage.srsReview], review);
+    expect(File(review.landscapeImagePath!).existsSync(), isTrue);
+
+    // 关掉：纯色，图先留着（切回自定义还能用）。
+    await notifier.setPageBackdropPagePreset(
+      PageBackdropPage.srsReview,
+      PageBackdropPreset.plain,
+    );
+    expect(
+      pageBackdropSettingsFor(
+        null,
+        page: PageBackdropPage.srsReview,
+      ).effectivePreset,
+      PageBackdropPreset.plain,
+    );
+    expect(File(review.landscapeImagePath!).existsSync(), isTrue);
+
+    // 恢复继承：连同本页的图一起删，回到模块（此时即全局）。
+    await notifier.setPageBackdropPagePreset(PageBackdropPage.srsReview, null);
+    expect(pageBackdropPageOverrides.value, isEmpty);
+    expect(File(review.landscapeImagePath!).existsSync(), isFalse);
+    expect(
+      pageBackdropSettingsFor(null, page: PageBackdropPage.srsReview),
+      pageBackdropSettings.value,
+    );
+  });
+
   test('模块单独设形状预设；恢复跟随全局连同模块图片一起删', () async {
     notifier = build();
     await notifier.setPageBackdropModulePreset(
@@ -700,6 +767,23 @@ void main() {
     );
   });
 
+  test('换图清孤儿时激活配置行恰好不在（ProfileNotFoundException）：照常换图、旧图收掉，不中断', () async {
+    // BUG-5724：profileUidOf 缺行改抛 ProfileNotFoundException 后，清孤儿那处 `on StateError` 接不到它，
+    // 换图整个失败。这里让解析激活配置身份时抛它，换图仍要走完。
+    await database.close();
+    database = _ActiveProfileRowGoneDatabase();
+    notifier = build();
+    await notifier.importPageBackdropImage(source('a.png'), portrait: false);
+    final String first = pageBackdropSettings.value.landscapeImagePath!;
+
+    await notifier.importPageBackdropImage(source('b.png'), portrait: false);
+
+    final String second = pageBackdropSettings.value.landscapeImagePath!;
+    expect(second, isNot(first));
+    expect(File(second).existsSync(), isTrue);
+    expect(File(first).existsSync(), isFalse, reason: '没人引用的旧复制件照常收掉');
+  });
+
   test('没存过背景样式（新装 / 恢复默认删键）默认柔光晕染', () {
     notifier = build();
     expect(notifier.pageBackdropPreset, PageBackdropPreset.mesh);
@@ -718,4 +802,13 @@ void main() {
       PageBackdropPreset.mesh,
     );
   });
+}
+
+/// 激活配置行在两次查询之间被删的库：[FushiDatabase.resolveActiveProfileUid] 抛 [ProfileNotFoundException]。
+final class _ActiveProfileRowGoneDatabase extends FushiDatabase {
+  _ActiveProfileRowGoneDatabase() : super.forTesting(NativeDatabase.memory());
+
+  @override
+  Future<String> resolveActiveProfileUid() async =>
+      throw const ProfileNotFoundException(1);
 }
