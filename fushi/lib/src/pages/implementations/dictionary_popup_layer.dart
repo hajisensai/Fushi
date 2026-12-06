@@ -10,7 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         kLookupPopupDefaultHeight,
         kLookupPopupDefaultWidth,
