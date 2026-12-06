@@ -349,7 +349,7 @@ Set<String> referencedLocalSubtitlePaths(
 /// 落点只能是选择器副本区域（拍板台 `design-b3-d3-playlist-ledger`，守卫
 /// `picked_video_copy_landing_guard_test.dart`）：区域由本函数自己取，调用方给不了别的
 /// 目录。副本归引用它的视频行，只由受管文件账本回收——本函数**不删**区域里任何已有文件：
-/// 落点是 `<区域>/<sanitize(bookUid)>/<n>/<原文件名>`，`n` 取第一个还不存在的序号，同一本书
+/// 落点是 `<区域>/<sanitize(bookUid)>/<n>/<原文件名>`，`n` 取第一个还不存在的序号目录（每次收编独占一个新建目录），同一本书
 /// 重新选择 / 重新链接时旧副本原样留给账本（还被指着就保留，释放了才回收）。保留原文件名，
 /// 标题 / sidecar 派生不变。复制成功但删源失败时撤掉新副本再抛，不留两份。
 Future<String> adoptPickedVideoCopy({
@@ -367,13 +367,17 @@ Future<String> adoptPickedVideoCopy({
     return pickedPath;
   }
   final String name = p.basename(pickedPath);
-  String target;
+  // 每次收编独占一个新建的 `<n>/`：序号按「目录不存在」取，不按「目标文件不存在」取——
+  // 否则不同名的新副本会落进还装着在册旧副本的目录，下面删源失败时撤销本次写入就会
+  // 连旧副本一起删（复审 high）。
   int n = 0;
-  do {
-    target = p.join(bookDir.path, '$n', name);
+  while (await FileSystemEntity.type(p.join(bookDir.path, '$n')) !=
+      FileSystemEntityType.notFound) {
     n++;
-  } while (await File(target).exists() || await Directory(target).exists());
-  await Directory(p.dirname(target)).create(recursive: true);
+  }
+  final Directory slot = Directory(p.join(bookDir.path, '$n'));
+  await slot.create(recursive: true);
+  final String target = p.join(slot.path, name);
   final File source = File(pickedPath);
   try {
     await source.rename(target);
@@ -382,13 +386,13 @@ Future<String> adoptPickedVideoCopy({
     // rename 跨文件系统 / 跨卷会失败（EXDEV）：走 copy + 删源。源文件本身不在
     // 时 copy 照样抛，真实失败不会被这里吞掉。
   }
-  final File copied = await source.copy(target);
+  await source.copy(target);
   try {
     await source.delete();
   } on FileSystemException {
-    // 新副本还没被任何行引用（落库在本函数返回之后）：`<n>/` 是本次新建的目录，整个是
-    // 本次写入的残留。
-    await deleteWriteResidue(copied.parent, WriteResidueKind.uncommitted);
+    // 新副本还没被任何行引用（落库在本函数返回之后）：`<n>/` 是上面按「目录不存在」
+    // 取号后本次新建的目录，里面只有本次写入，整个是残留。
+    await deleteWriteResidue(slot, WriteResidueKind.uncommitted);
     rethrow;
   }
   return target;

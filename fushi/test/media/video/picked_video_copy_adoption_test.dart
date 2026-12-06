@@ -103,6 +103,68 @@ void main() {
     expect(await second.exists(), isFalse);
   });
 
+  test('同 bookUid 不同名的新副本落进新的序号目录，不进还装着旧副本的目录', () async {
+    final File first = await pickerCopy('a.mp4', 'a');
+    final String firstStored = await adoptPickedVideoCopy(
+      pickedPath: first.path,
+      isRealPath: false,
+      bookUid: 'video/AB',
+    );
+    final File second = await pickerCopy('b.mp4', 'b');
+
+    final String secondStored = await adoptPickedVideoCopy(
+      pickedPath: second.path,
+      isRealPath: false,
+      bookUid: 'video/AB',
+    );
+
+    expect(p.basename(p.dirname(firstStored)), '0');
+    expect(p.basename(p.dirname(secondStored)), '1');
+    expect(await File(firstStored).readAsString(), 'a');
+    expect(await File(secondStored).readAsString(), 'b');
+  });
+
+  test('rename 与删源都失败时只撤掉本次写入，在册旧副本还在', () async {
+    final File first = await pickerCopy('a.mp4', 'a');
+    final String firstStored = await adoptPickedVideoCopy(
+      pickedPath: first.path,
+      isRealPath: false,
+      bookUid: 'video/LOCK',
+    );
+    final File second = await pickerCopy('b.mp4', 'b');
+    // 让 rename 与删源都失败、copy（只读源）照样成功：Windows 上占着一个打开句柄
+    // （不带 FILE_SHARE_DELETE），POSIX 上把源目录设成只读。
+    RandomAccessFile? holder;
+    if (Platform.isWindows) {
+      holder = await second.open();
+    } else {
+      await Process.run('chmod', <String>['555', pickerTmp.path]);
+    }
+    try {
+      await expectLater(
+        adoptPickedVideoCopy(
+          pickedPath: second.path,
+          isRealPath: false,
+          bookUid: 'video/LOCK',
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+    } finally {
+      await holder?.close();
+      if (!Platform.isWindows) {
+        await Process.run('chmod', <String>['755', pickerTmp.path]);
+      }
+    }
+
+    expect(await File(firstStored).readAsString(), 'a');
+    expect(await second.exists(), isTrue);
+    // 本次新建的 1/ 整个撤掉，不留两份。
+    expect(
+      await Directory(p.join(p.dirname(p.dirname(firstStored)), '1')).exists(),
+      isFalse,
+    );
+  });
+
   test('已经在区域里的路径（失败重试）原样返回', () async {
     final File picked = await pickerCopy('E04.mkv', 'x');
     final String stored = await adoptPickedVideoCopy(
