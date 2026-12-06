@@ -240,7 +240,7 @@ class _FakeServer {
 void main() {
   late Directory root;
 
-  // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5608）。
+  // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
   void testWidgets(String description, WidgetTesterCallback body) =>
       ft.testWidgets(description, (WidgetTester tester) async {
         await body(tester);

@@ -22,6 +22,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import '../helpers/ast_receiver.dart';
+
 /// 一处没有登记撤销的裸挂资源。
 final class RawAttachment {
   const RawAttachment({
@@ -250,12 +252,12 @@ bool _matches(String source, String matcher) =>
 bool _isConstruction(Expression e) {
   if (e is InstanceCreationExpression) return true;
   if (e is MethodInvocation) {
-    final Expression? target = e.target;
+    final Expression? target = receiverOf(e);
     if (target == null) return _ctorName.hasMatch(e.methodName.name);
     // `Foo.named(...)`：命名构造。
     return target is SimpleIdentifier && _ctorName.hasMatch(target.name);
   }
-  if (e is CascadeExpression) return _isConstruction(e.target);
+  if (e is CascadeExpression) return _isConstruction(receiverOf(e)!);
   return false;
 }
 
@@ -400,7 +402,7 @@ class _Walker extends RecursiveAstVisitor<void> {
     if (_wrapped > 0) return;
     final Expression lhs = node.leftHandSide;
     final (Expression? target, String? prop) = switch (lhs) {
-      PropertyAccess() => (lhs.target, lhs.propertyName.name),
+      PropertyAccess() => (receiverOf(lhs), lhs.propertyName.name),
       PrefixedIdentifier() => (lhs.prefix, lhs.identifier.name),
       _ => (null, null),
     };
@@ -431,7 +433,7 @@ class _Walker extends RecursiveAstVisitor<void> {
   }
 
   bool _isTimerOrLifecycleCtor(MethodInvocation node) {
-    final Expression? target = node.target;
+    final Expression? target = receiverOf(node);
     final String name = node.methodName.name;
     if (target == null) {
       return name == 'Timer' || name == 'AppLifecycleListener';

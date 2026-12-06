@@ -207,7 +207,7 @@ class FeedbackTicketStore {
   static final Map<String, Future<void>> _writeTails = <String, Future<void>>{};
 
   /// 仅测试：还有排队 / 进行中的写入（widget 测试收尾要等它排空再删临时目录，
-  /// 见 test/helpers/pending_file_writes.dart，BUG-5608）。
+  /// 见 test/helpers/pending_file_writes.dart，BUG-5913）。
   static bool get debugHasPendingWrites => _writeTails.isNotEmpty;
 
   /// 整份覆盖写入。同一文件的并发调用按调用顺序依次落盘，最后一次调用的内容为准。

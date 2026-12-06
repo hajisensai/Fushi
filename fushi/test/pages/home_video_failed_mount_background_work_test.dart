@@ -32,6 +32,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {
@@ -66,6 +67,9 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
   late Directory storeDir;
+
+  // 视频库页只挂在自己的 tab 下：先把 shell tab 切过去，被测页才「在眼前」。
+  setUp(() => showShellTabForTest(HomeTab.video));
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
