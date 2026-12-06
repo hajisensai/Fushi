@@ -1612,6 +1612,7 @@ class SrsRemoteStoreService {
               r.rating,
               // 日志存真实用时（不封 60 秒，封顶在统计聚合处做：kSrsMaxAnswerDurationMs），只去掉负数。
               durationMs: r.durationMs < 0 ? 0 : r.durationMs,
+              questionMs: r.questionMs,
               studyDeckId: r.deck,
               custom: r.custom,
               expectBase: r.checkBase ? (lastLogId: r.base) : null,

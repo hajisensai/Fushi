@@ -679,6 +679,11 @@ const FROZEN_SIDE: &[(&str, &str, &[&str])] = &[
         "迁移编排：空间估算量旧缓存三张表的现有体积",
         &["srs_cards_cache", "srs_notes_cache", "srs_stat_reviews"],
     ),
+    (
+        "proto1.rs",
+        "协议 1 主库表导入（拍板台 design-srs-proto1-main-db-import）：认来源里有没有协议 1 的表，协议 1 与协议 3 同表同列",
+        &["srs_entities"],
+    ),
 ];
 
 #[test]

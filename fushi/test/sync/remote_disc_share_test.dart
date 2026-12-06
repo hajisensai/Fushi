@@ -739,6 +739,59 @@ void main() {
     );
   });
 
+  test('buffering monitor: pause / seek / resume buffering is not a stall', () {
+    final RemoteDiscBufferingMonitor monitor = RemoteDiscBufferingMonitor();
+    DateTime at(int s) => DateTime(2026, 10, 24).add(Duration(seconds: s));
+    expect(monitor.update(buffering: false, now: at(0)), isFalse);
+    // Seek in flight: three buffering edges never count.
+    for (int i = 0; i < 4; i++) {
+      final int t = 10 + i * 10;
+      expect(
+        monitor.update(buffering: true, now: at(t), seeking: true),
+        isFalse,
+      );
+      expect(monitor.update(buffering: false, now: at(t + 1)), isFalse);
+    }
+    // Paused (menu) buffering never counts.
+    for (int i = 0; i < 4; i++) {
+      final int t = 60 + i * 10;
+      expect(
+        monitor.update(buffering: true, now: at(t), playing: false),
+        isFalse,
+      );
+      expect(monitor.update(buffering: false, now: at(t + 1)), isFalse);
+    }
+    // Buffering right after resume (inside grace) does not count either.
+    expect(
+      monitor.update(buffering: false, now: at(100), playing: false),
+      isFalse,
+    );
+    expect(monitor.update(buffering: true, now: at(101)), isFalse);
+    expect(monitor.update(buffering: false, now: at(102)), isFalse);
+    // A long pause emits no notifications in between (position is frozen):
+    // grace runs from the resume, not from the moment pause was pressed.
+    expect(
+      monitor.update(buffering: false, now: at(103), playing: false),
+      isFalse,
+    );
+    expect(monitor.update(buffering: false, now: at(113)), isFalse);
+    expect(monitor.update(buffering: true, now: at(114)), isFalse);
+    expect(monitor.update(buffering: false, now: at(115)), isFalse);
+    // Seek lands during a stall: that stall is discarded.
+    expect(monitor.update(buffering: true, now: at(120)), isFalse);
+    expect(
+      monitor.update(buffering: true, now: at(121), seeking: true),
+      isFalse,
+    );
+    expect(monitor.update(buffering: false, now: at(125)), isFalse);
+    // Only real playing stalls accumulate: two so far, the third triggers.
+    expect(monitor.update(buffering: true, now: at(140)), isFalse);
+    expect(monitor.update(buffering: false, now: at(141)), isFalse);
+    expect(monitor.update(buffering: true, now: at(150)), isFalse);
+    expect(monitor.update(buffering: false, now: at(151)), isFalse);
+    expect(monitor.update(buffering: true, now: at(160)), isTrue);
+  });
+
   test('member file names that are disc titles', () {
     expect(isRemoteDiscMemberFileName('00800.MPLS'), isTrue);
     expect(isRemoteDiscMemberFileName('TITLE_01.dvdtitle'), isTrue);

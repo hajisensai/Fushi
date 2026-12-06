@@ -214,6 +214,15 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE video_download_jobs DROP COLUMN release_payload',
     );
+    // v185（第 7 批）加的列与表同理。
+    for (final String column in <String>[
+      'video_download_jobs DROP COLUMN subtitle_pin_json',
+      'video_download_jobs DROP COLUMN imported_early_at',
+      'video_download_subscriptions DROP COLUMN subtitle_pin_json',
+    ]) {
+      await fresh.customStatement('ALTER TABLE $column');
+    }
+    await fresh.customStatement('DROP TABLE music_playlist_file_imports');
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }

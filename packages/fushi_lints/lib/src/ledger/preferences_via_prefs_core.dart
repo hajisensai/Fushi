@@ -131,7 +131,7 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/main.dart',
       readyCheck,
-      17,
+      15,
       '主进程根组件的入站事件门：链接 / 快捷方式 / 小组件 / 外部打'
           '开的视频与书 / AnkiMobile 回跳在初始化完成前只入队，回'
           '到前台的补发等初始化，加载态',

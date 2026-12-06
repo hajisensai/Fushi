@@ -5017,8 +5017,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     String cardId,
     int rating, {
     int durationMs = 0,
-  }) async =>
-      (await answerAndStudy(cardId, rating, durationMs: durationMs)).log;
+    int? questionMs,
+  }) async => (await answerAndStudy(
+    cardId,
+    rating,
+    durationMs: durationMs,
+    questionMs: questionMs,
+  )).log;
 
   /// 评分并排出下一张（复习页的一次作答）：预览（一次命令）→ 写日志、刷新缓存、按 [studyDeckId] 排队（同一次
   /// `apply` 命令，见 native/fushi_fsrs/src/store/study.rs）。[studyDeckId] 为 null 只评分。
@@ -5029,11 +5034,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [expectBase]（远程作答）：调用方出题时看到的这张卡最后一条生效日志（null = 还没有日志）。核对与落库是内核的
   /// 同一条 `apply`（`expectLast`）：卡已经不在、或它的最后一条日志不是这一条（出题之后又被作答 / 撤销过）就什么都
   /// 不落，抛 [SrsStaleCardError]。
+  ///
+  /// [durationMs] 是出题到评分的总用时，[questionMs] 是其中翻面前的部分（[SrsReviewLog.questionMs]；null = 没记）。
+  /// 两者都只去掉负数、不封顶；[questionMs] 不会超过总用时。
   @override
   Future<SrsAnswerOutcome> answerAndStudy(
     String cardId,
     int rating, {
     int durationMs = 0,
+    int? questionMs,
     String? studyDeckId,
     SrsCustomStudy? custom,
     ({String? lastLogId})? expectBase,
@@ -5072,6 +5081,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         origin: SrsLogOrigin.fushi,
         reviewType: SrsReviewType.ofQueue(before.queue),
         durationMs: durationMs,
+        questionMs: srsQuestionMsWithin(questionMs, durationMs),
         paramsHash: srsParamsHash(p.algorithm, p.params),
         algorithm: p.algorithm.wire,
         utcOffsetMin: raw.day.utcOffsetMin,
@@ -6273,12 +6283,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       noteRows(const <String, Object?>{'pending': true});
 
   /// 一批卡 / 笔记的人读名：笔记缓存的 `sort_field`（笔记类型的排序字段——缺省第一个字段——去标签、去首尾空白，与浏览页的排序字段同口径；
-  /// 卡片按所属笔记）。固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
+  /// 卡片按所属笔记）。排序字段都非空时固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
   ///
   /// 冲突中心以前逐条 `cardDetail` / `note`（每条三次读 + 一次字段寄存器物化）：6950 条冲突的库上一次整页
   /// 重读要 2 万次读、63 s，常驻内存翻倍到 3.3 GB（BUG-4948）。
   ///
-  /// 没有缓存行、或排序字段为空的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
+  /// 排序字段为空的笔记（拍板 d6njR3G6zE：冲突中心「一台删除、一台修改」的待裁决笔记整列标题都是「—」，看不出是
+  /// 哪条）退到笔记内容：按笔记类型的字段顺序取第一个去标签后非空的字段（[_contentLabelsOf]，只读这些笔记的视图，
+  /// 一块一条命令）。内容也全空、或根本不存在的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
   Future<({Map<String, String> cards, Map<String, String> notes})>
   sortLabelsOf({
     Iterable<String> cardIds = const <String>[],
@@ -6306,10 +6318,17 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       );
       final SrsStringColumn id = n.strings('id');
       final SrsStringColumn sort = n.strings('sort_field');
+      // 只有缓存里有这条笔记、排序字段却为空的才退到内容；不存在的 ID 不多读一次。
+      final List<String> blank = <String>[];
       for (int i = 0; i < n.rows; i++) {
         final String text = sort[i].trim();
-        if (text.isNotEmpty) sortOf[id[i]] = text;
+        if (text.isNotEmpty) {
+          sortOf[id[i]] = text;
+        } else {
+          blank.add(id[i]);
+        }
       }
+      sortOf.addAll(await _contentLabelsOf(blank));
     }
     return (
       cards: <String, String>{
@@ -6321,6 +6340,37 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           if (sortOf[id] case final String text) id: text,
       },
     );
+  }
+
+  /// [sortLabelsOf] 的兜底：排序字段为空的笔记按笔记类型的字段顺序取第一个非空字段（与 `sort_field` 同口径：
+  /// [ankiStripHtml] 后去首尾空白、至多 200 个 UTF-16 码元），类型里没有的字段排在后面。读的是物化视图（含已删除的），
+  /// 不按条读。
+  Future<Map<String, String>> _contentLabelsOf(List<String> noteIds) async {
+    if (noteIds.isEmpty) return const <String, String>{};
+    final Map<String, String> out = <String, String>{};
+    for (final SrsNoteView? n in (await notes(noteIds)).values) {
+      if (n == null) continue;
+      final SrsNoteTypeView? type = await noteType(n.noteTypeId);
+      final List<String> order = <String>[
+        ...?type?.fields.map((SrsFieldDef f) => f.id),
+        for (final String id in n.fields.keys)
+          if (type == null || !type.fields.any((SrsFieldDef f) => f.id == id))
+            id,
+      ];
+      for (final String fieldId in order) {
+        final String text = ankiStripHtml(n.field(fieldId)).trim();
+        if (text.isEmpty) continue;
+        // 截断不劈开代理对。
+        final int cut = text.length <= 200
+            ? text.length
+            : (text.codeUnitAt(199) & 0xFC00) == 0xD800
+            ? 199
+            : 200;
+        out[n.id] = text.substring(0, cut);
+        break;
+      }
+    }
+    return out;
   }
 
   /// 标志类 / 设置类的同步冲突（被覆盖的候选），不含机器产出（第六轮审查第 10 条）与界面状态（折叠）。
@@ -6822,6 +6872,14 @@ class SrsStudyState {
 /// 内核里（`history::counted_answer_ms`），Dart 侧显示单条日志用 [srsCountedAnswerMs]，普通 Anki 导出写 revlog
 /// `time` 时同样封顶；只有复习历史捐赠包写原值。
 const int kSrsMaxAnswerDurationMs = 60000;
+
+/// 翻面前用时落进日志前的规整：null 照旧（没记）；负数按 0；不超过总用时 [durationMs]（负数按 0）。
+int? srsQuestionMsWithin(int? questionMs, int durationMs) {
+  if (questionMs == null) return null;
+  final int total = durationMs < 0 ? 0 : durationMs;
+  if (questionMs < 0) return 0;
+  return questionMs > total ? total : questionMs;
+}
 
 /// [log] 计入学习用时的作答用时（与内核 `history::counted_answer_ms` 同一条规则）：负数按 0；Fushi 记的封到
 /// [kSrsMaxAnswerDurationMs]；Anki 导入的照 Anki 记的值（它已按那份集合的 `maxTaken` 封过）。

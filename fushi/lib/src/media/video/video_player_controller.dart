@@ -51,6 +51,9 @@ import 'package:fushi/src/media/video/subtitle_text_override.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
+import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
+    as subtitle_track_texts;
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi/src/media/video/web_video_platform_player.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
@@ -2976,6 +2979,22 @@ class VideoPlayerController extends ChangeNotifier
   /// 副字幕**生效**调轴（毫秒）：独立值优先，未设置时跟随主字幕 [_delayMs]。
   /// 副字幕活动集求解 / 制卡逆变换 / 片段字幕导出的共享真相源。
   int get effectiveSecondaryDelayMs => _secondaryDelayMs ?? _delayMs;
+
+  /// 制卡句时间窗（**播放器轴**、未加首尾留白）内主 / 副字幕流各自的原文
+  /// （`{primary-subtitle}` / `{secondary-subtitle}`，反馈 di6Ket2Np7）。两条流各按自己的
+  /// 生效调轴换到播放器轴再比，取法见 [subtitleTrackTextsInWindow]。图形字幕没有正文，
+  /// 主字幕槽是图形轨时主字幕原文为空。
+  SubtitleTrackTexts? subtitleTrackTextsInWindow({
+    required int windowStartMs,
+    required int windowEndMs,
+  }) => subtitle_track_texts.subtitleTrackTextsInWindow(
+    primaryCues: _cues,
+    primaryDelayMs: _delayMs,
+    secondaryCues: _secondaryCues,
+    secondaryDelayMs: effectiveSecondaryDelayMs,
+    windowStartMs: windowStartMs,
+    windowEndMs: windowEndMs,
+  );
 
   /// [miningCues]（BUG-1592 有效 cue 流）对应的生效调轴：主流非空用主轨
   /// [_delayMs]，主流为空落副字幕流时用 [effectiveSecondaryDelayMs]。制卡按位置

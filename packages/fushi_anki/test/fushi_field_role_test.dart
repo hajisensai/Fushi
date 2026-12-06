@@ -168,6 +168,8 @@ void main() {
       '{popup-selection-html}',
       '{sentence}',
       '{cue-sentence}',
+      '{primary-subtitle}',
+      '{secondary-subtitle}',
       '{frequencies}',
       '{frequency-harmonic-rank}',
       '{pitch-accent-positions}',

@@ -200,6 +200,7 @@
     "POST /api/admin/downloads/:id/priority",
     "DELETE /api/admin/downloads/:id",
     "POST /api/admin/downloads/:id/relocate",
+    "POST /api/admin/downloads/:id/import-early",
     "GET /api/admin/subscriptions",
     "GET /api/admin/subscriptions/:id",
     "GET /api/admin/subscriptions/:id/items",
@@ -3028,6 +3029,37 @@
         ]
       },
       "needsConfirmation": false
+    },
+    "downloads.job.import-early": {
+      "describe": {
+        "id": "downloads.job.import-early",
+        "summary": "Play while downloading: add a still-downloading video job to the library now. Its files are organized into the video source and imported; episodes not downloaded yet show as missing until the download fills them in, and subtitles and metadata follow once it finishes. Only downloading video-library jobs whose torrent metadata is ready.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/import-early",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Download job id (see `dl ls`).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Download job id (see `dl ls`)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
     },
     "downloads.job.list": {
       "describe": {

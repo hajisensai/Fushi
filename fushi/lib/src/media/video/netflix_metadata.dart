@@ -16,7 +16,7 @@ import 'package:fushi/src/media/video/video_chapter.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/webview/untrusted_page_urls.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
-    show videoEpisodeShortLabel;
+    show videoEpisodeToken;
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 
 /// 一集。
@@ -108,15 +108,13 @@ class NetflixTitleMetadata {
     return i >= 0 ? episodes[i].markers : movieMarkers;
   }
 
-  /// 落库书名：剧集「作品 · S1E2 集名」，电影就是片名。
+  /// 落库书名：剧集「作品 · S01E02 集名」，电影就是片名。只作用于新入库的集：
+  /// 已落库的书名不追改（不做数据迁移，用户改过的显示名也不动）。
   String displayTitleFor(String watchId) {
     final int i = indexOfEpisode(watchId);
     if (i < 0) return title;
     final NetflixEpisode e = episodes[i];
-    final String code = videoEpisodeShortLabel(
-      season: e.seasonSeq,
-      episode: e.seq,
-    );
+    final String code = videoEpisodeToken(e.seasonSeq, e.seq);
     final String episodeTitle = e.title.isEmpty ? code : '$code ${e.title}';
     return title.isEmpty ? episodeTitle : '$title · $episodeTitle';
   }

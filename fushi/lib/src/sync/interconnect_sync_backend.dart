@@ -471,13 +471,11 @@ abstract class _InterconnectSession extends SyncRemote
   /// 已启用地址都是候选（单例）。
   final InterconnectRowFilter? _candidateFilter;
   List<FushiClientUrl> _candidates = const <FushiClientUrl>[];
-  String? _token;
 
-  /// 最近一次 [_loadConfig] 读到的全部配对地址（含未启用）+ 全局凭据：本会话所有
-  /// 身份判定（会话身份、基线作用域、[scopedToHost] 的筛选）都从这一本账出。
+  /// 最近一次 [_loadConfig] 读到的全部配对地址（含未启用）：本会话所有身份判定（会话
+  /// 身份、基线作用域、[scopedToHost] 的筛选）都从这一本账出。
   HostIdentityBook<FushiClientUrl> _book = HostIdentityBook<FushiClientUrl>(
     const <FushiClientUrl>[],
-    fallbackToken: null,
   );
   bool _sessionResolved = false;
 
@@ -775,7 +773,6 @@ abstract class _InterconnectSession extends SyncRemote
               u.enabled && (filter == null || filter(u, book)),
         )
         .toList();
-    final String? token = book.fallbackToken;
     // BUG-1183：这里原本无条件 `_sessionResolved = false`，而 [restoreAuth] 又是每个
     // 消费方（书架 / 视频页 / 首页 dashboard）取 client 的必经之路，且本类是**单例**。
     // 净效果：每切一次页面就把已经探明可达的地址作废一次，下一次网络操作要重跑
@@ -785,7 +782,7 @@ abstract class _InterconnectSession extends SyncRemote
     // 会话该不该重来，取决于**配置是否真的变了**——地址集合、启用状态、钉扎指纹、
     // 令牌。没变就保留已解析地址；变了才作废。地址失联的换路由径由 [clearCache]
     // 负责（SyncManager 重试前调用），与本处正交、不受影响。
-    final String signature = _sessionSignature(candidates, token);
+    final String signature = _sessionSignature(candidates);
     if (signature != _configSignature) {
       _configSignature = signature;
       _sessionResolved = false;
@@ -798,7 +795,6 @@ abstract class _InterconnectSession extends SyncRemote
       sessionIdentityRevision.value++;
     }
     _candidates = candidates;
-    _token = token;
     _book = book;
     _learnRepo = repo;
     // 会话没作废（启用地址 / 指纹 / 凭据都没变）时，已选候选的**身份**仍可能变了：
@@ -842,15 +838,11 @@ abstract class _InterconnectSession extends SyncRemote
   /// 会话身份指纹：只包含影响「该连哪个地址、用什么凭据」的字段。`deviceName`
   /// 是纯展示名，改它不该触发全候选重探测，故不进签名。
   ///
-  /// BUG-1550：每候选自带的 token 也进签名——重新配对某一台只改那一行的凭据，
-  /// 全局键可能一字未动，不入签名就检测不到「对端身份变了」，已解析会话会带着
-  /// 旧凭据继续用。
-  static String _sessionSignature(
-    List<FushiClientUrl> candidates,
-    String? token,
-  ) {
+  /// BUG-1550：每候选自带的 token 也进签名——重新配对某一台只改那几行的凭据，
+  /// 不入签名就检测不到「对端身份变了」，已解析会话会带着旧凭据继续用。
+  static String _sessionSignature(List<FushiClientUrl> candidates) {
     // 换行做分隔符：URL 与指纹里都不可能出现裸换行，不会拼出歧义签名。
-    final StringBuffer buffer = StringBuffer(token ?? '');
+    final StringBuffer buffer = StringBuffer();
     for (final FushiClientUrl candidate in candidates) {
       buffer
         ..write('\n')
@@ -870,7 +862,7 @@ abstract class _InterconnectSession extends SyncRemote
     final Map<String, List<String>> pinsByToken = <String, List<String>>{};
     for (final FushiClientUrl u in _candidates) {
       if (!host.matches(u, _book)) continue;
-      final String? token = interconnectTokenFor(u, _token);
+      final String? token = interconnectTokenFor(u);
       if (token == null) continue;
       final List<String> pins = pinsByToken.putIfAbsent(
         token,
@@ -950,8 +942,8 @@ abstract class _InterconnectSession extends SyncRemote
   /// 这里，不能因此砍掉同一条通道上在途的上传 / 下载。
   void _bindProvisionalSession() {
     for (final FushiClientUrl candidate in _candidates) {
-      // BUG-1550：凭据按候选取（自带优先、回落全局），两者都空就跳过这一条。
-      final String? token = interconnectTokenFor(candidate, _token);
+      // BUG-1550：凭据按候选取（行内凭据），没有就跳过这一条。
+      final String? token = interconnectTokenFor(candidate);
       if (token == null) continue;
       final String baseUrl;
       try {
@@ -1269,12 +1261,9 @@ abstract class _InterconnectSession extends SyncRemote
     );
   }
 
-  /// BUG-1550：是否至少有一个已启用候选拿得出凭据（自带 token 或全局回落）。
-  /// 取代旧的「全局 token 非空」判据——per-peer token 时代全局键可能为空，而各
-  /// 地址行上仍有各自有效的凭据。
-  bool get _hasAnyCredential => _candidates.any(
-    (FushiClientUrl u) => interconnectTokenFor(u, _token) != null,
-  );
+  /// BUG-1550：是否至少有一个已启用候选拿得出凭据（行内凭据）。
+  bool get _hasAnyCredential =>
+      _candidates.any((FushiClientUrl u) => interconnectTokenFor(u) != null);
 
   @override
   Future<void> authenticate({required SyncRepository repo}) async {
@@ -1296,11 +1285,7 @@ abstract class _InterconnectSession extends SyncRemote
   Future<void> signOut({required SyncRepository repo}) async {
     _closeSession();
     _candidates = const <FushiClientUrl>[];
-    _token = null;
-    _book = HostIdentityBook<FushiClientUrl>(
-      const <FushiClientUrl>[],
-      fallbackToken: null,
-    );
+    _book = HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[]);
     _sessionResolved = false;
     _resolveFlight = null;
     _activeCandidate = null;
@@ -1310,11 +1295,6 @@ abstract class _InterconnectSession extends SyncRemote
     await repo.updateFushiClientUrls(
       (List<FushiClientUrl> _) => const <FushiClientUrl>[],
     );
-    // Also wipe the legacy single-url key, else getFushiClientUrls would
-    // migrate it back on the next read.
-    // ignore: deprecated_member_use_from_same_package
-    await repo.setFushiClientUrl(null);
-    await repo.setFushiClientToken(null);
   }
 
   @override
@@ -1972,7 +1952,7 @@ final class _SessionPairing implements InterconnectPairingSource {
 
   final _InterconnectSession _session;
 
-  /// 会话在 [_InterconnectSession._loadConfig] 时读到的配对账本（含全局回落凭据）：
+  /// 会话在 [_InterconnectSession._loadConfig] 时读到的配对账本（地址行与行内凭据）：
   /// 身份按它现算（[HostIdentity.of]），与会话记账用的是同一份。
   @override
   Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() =>

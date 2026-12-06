@@ -183,6 +183,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     int stillFrameAtMs,
     String sentence,
     String? cueSentence,
+    SubtitleTrackTexts? subtitleTracks,
   })
   _resolveVideoMiningRange(VideoPlayerController controller) {
     final CardSourceLink? restored = widget.sourceReview;
@@ -211,6 +212,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
         stillFrameAtMs: restored.startMs!,
         sentence: text,
         cueSentence: text,
+        // 主 / 副字幕原文与制卡句同一时间窗（卡片自己记的片段区间，播放器轴）。
+        subtitleTracks: controller.subtitleTrackTextsInWindow(
+          windowStartMs: restored.startMs!,
+          windowEndMs: restored.endMs!,
+        ),
       );
     }
     // 查词窗口多句合一（TODO-270 E）。当前 cue 多段兜底（含 gap，BUG-188）。
@@ -283,6 +289,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 : simultaneousCueText(controller.cueStreamOwning(cue), cue))
           : mergedSentence,
       sentence: mergedSentence,
+      // 反馈 di6Ket2Np7：主 / 副字幕原文取制卡句**未 pad** 的时间窗（与封面锚点同一逆变换
+      // 到播放器轴；两条流各按自己的调轴比），首尾留白不把邻句的译文带进来。无区间时为 null。
+      subtitleTracks: mergedRange == null
+          ? null
+          : controller.subtitleTrackTextsInWindow(
+              windowStartMs: miningClipTimeMs(mergedRange.startMs, clipDelayMs),
+              windowEndMs: miningClipTimeMs(mergedRange.endMs, clipDelayMs),
+            ),
     );
   }
 
@@ -321,6 +335,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       int stillFrameAtMs,
       String sentence,
       String? cueSentence,
+      SubtitleTrackTexts? subtitleTracks,
     })
     range = applyVideoMiningOverrides(
       _resolveVideoMiningRange(controller),
@@ -358,6 +373,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       stillFrameAtMs: range.stillFrameAtMs,
       sentence: range.sentence,
       cueSentence: range.cueSentence,
+      subtitleTracks: range.subtitleTracks,
       overrides: overrides,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
@@ -427,6 +443,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       int stillFrameAtMs,
       String sentence,
       String? cueSentence,
+      SubtitleTrackTexts? subtitleTracks,
     })
     range = applyVideoMiningOverrides(
       _resolveVideoMiningRange(controller),
@@ -441,6 +458,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       stillFrameAtMs: range.stillFrameAtMs,
       sentence: range.sentence,
       cueSentence: range.cueSentence,
+      subtitleTracks: range.subtitleTracks,
       overrides: overrides,
       updateNoteId: noteId,
     );
@@ -611,6 +629,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       stillFrameAtMs: request.range.stillFrameAtMs,
       sentence: request.range.sentence,
       cueSentence: request.range.cueSentence,
+      subtitleTracks: request.range.subtitleTracks,
       overrides: request.overrides,
       updateNoteId: noteId,
       frozenCurrentFrame: request.frame,
@@ -646,6 +665,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     required int stillFrameAtMs,
     required String sentence,
     String? cueSentence,
+    SubtitleTrackTexts? subtitleTracks,
     MiningRequestOverrides? overrides,
     int? updateNoteId,
     VideoMiningHistorySnapshot? historySnapshot,
@@ -885,6 +905,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 stillFrameAtMs: stillFrameAtMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                subtitleTracks: subtitleTracks,
                 overrides: overrides,
                 historySnapshot: historySnapshot,
                 onBackgroundLanded: onBackgroundLanded,
@@ -1076,6 +1097,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         stillFrameAtMs: stillFrameAtMs,
         sentence: sentence,
         cueSentence: cueSentence,
+        subtitleTracks: subtitleTracks,
         // TODO-761（方案 B）：播放列表下拼「系列名 - 剧集名」，单视频/远端仍是剧集名，零变化。
         documentTitle: documentTitle,
         audioStreamIndex: audioStreamIndex,

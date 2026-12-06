@@ -179,7 +179,7 @@ String _textOf(WidgetTester tester, String key) =>
     tester.widget<Text>(find.byKey(ValueKey<String>(key))).data!;
 
 HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
-    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+    HostIdentityBook<FushiClientUrl>(rows);
 
 void main() {
   final TestWidgetsFlutterBinding binding =

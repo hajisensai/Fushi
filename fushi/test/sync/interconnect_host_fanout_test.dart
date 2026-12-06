@@ -30,8 +30,10 @@ Future<SyncRepository> _repo({
   String? token = 'tok',
 }) async {
   final SyncRepository repo = SyncRepository(db);
-  await repo.setFushiClientUrls(urls);
-  await repo.setFushiClientToken(token);
+  await repo.setFushiClientUrls(<FushiClientUrl>[
+    for (final FushiClientUrl u in urls)
+      interconnectTokenFor(u) == null ? u.withToken(token) : u,
+  ]);
   return repo;
 }
 
@@ -226,28 +228,6 @@ void main() {
       authByHost['b'],
       'Basic ${base64Encode(utf8.encode('hibiki:token-b'))}',
     );
-  });
-
-  // 老配置（行上无 token）回落全局键，升级路径零破坏。
-  test('行上无 token 的候选回落全局 token', () async {
-    final FushiDatabase db = _testDb();
-    addTearDown(db.close);
-    final SyncRepository repo = await _repo(
-      db: db,
-      urls: const <FushiClientUrl>[FushiClientUrl(url: 'http://legacy:8765')],
-      token: 'global-token',
-    );
-    String? auth;
-    final InterconnectHostFanout transport = InterconnectHostFanout(
-      repo: repo,
-      httpClient: MockClient((http.Request request) async {
-        auth = request.headers['Authorization'];
-        return http.Response(jsonEncode(<String, dynamic>{'ok': true}), 200);
-      }),
-    );
-
-    await _post(transport);
-    expect(auth, 'Basic ${base64Encode(utf8.encode('hibiki:global-token'))}');
   });
 
   // 两台 host（各自签发的凭据）：老版本那台没有这个端点，换下一台。

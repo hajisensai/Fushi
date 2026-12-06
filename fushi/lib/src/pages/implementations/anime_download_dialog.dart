@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaSourceRow, VideoDownloadSubtitlePin, VideoSubtitlePinProvider;
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart'
     show
         NyaaResourceCandidate,
@@ -338,6 +339,12 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 下标——重搜的结果集顺序和长度都会变，下标是错的身份。换番（[_selectMedia]）
   /// 才清空：那是另一部番，旧手选没有意义。
   int? _userPickedJimakuEntryId;
+
+  /// 用户亲手动过字幕区（手选条目 / 手动重搜 / 改语言）：这时当前条目 + 语言就是他要
+  /// 的字幕，入队时作为任务的钉选交给下载管线（[_subtitlePin]，拍板台
+  /// `design-b3-n1-jimaku-pin`）。没动过就不钉，管线照全局字幕语言 + 作品身份自动
+  /// 匹配（多来源、可回退），比钉死一条自动选的条目更稳。换番（[_selectMedia]）清掉。
+  bool _jimakuChosenByUser = false;
   List<JimakuFile> _jimakuFiles = const <JimakuFile>[];
   String? _jimakuPreferredLanguage;
   int? _jimakuSearchEpisode;
@@ -552,6 +559,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       _selectedJimakuEntry = null;
       // 换番：旧番的手选条目对新番没有意义，清掉。
       _userPickedJimakuEntryId = null;
+      _jimakuChosenByUser = false;
       _jimakuFiles = const <JimakuFile>[];
       _jimakuPreferredLanguage = null;
       _jimakuSearchEpisode = null;
@@ -713,7 +721,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   Future<void> _searchJimakuManual() async {
     final String query = _jimakuQueryCtrl.text.trim();
     if (query.isEmpty || _jimakuLoading) return;
-    setState(() => _appliedJimakuSearch = _currentJimakuSearchInput());
+    setState(() {
+      _appliedJimakuSearch = _currentJimakuSearchInput();
+      _jimakuChosenByUser = true;
+    });
     await _runJimakuSearch(
       anilistId: null,
       queries: <String>[query],
@@ -891,7 +902,22 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // 记下「用户手选过这一条」，供重搜时优先沿用、并让季号校验对它放行
     // （见 [resolveJimakuEntry]）。**只有这条路径**能置位。
     _userPickedJimakuEntryId = entry.id;
+    _jimakuChosenByUser = true;
     await _loadJimakuFilesFor(entry);
+  }
+
+  /// 入队时交给下载管线的字幕条目钉选：用户动过字幕区（[_jimakuChosenByUser]）且眼下
+  /// 有选中的条目时，钉「这个 Jimaku 条目 + 选中的语言」（选「全部」= 只钉条目，语言照
+  /// 全局字幕语言）。管线字幕阶段只在这个条目里按包内真实文件名对位，订阅派生的每一集
+  /// 也继承它。
+  VideoDownloadSubtitlePin? get _subtitlePin {
+    final JimakuEntry? entry = _selectedJimakuEntry;
+    if (!_jimakuChosenByUser || entry == null) return null;
+    return VideoDownloadSubtitlePin(
+      provider: VideoSubtitlePinProvider.jimaku,
+      entryId: '${entry.id}',
+      language: _jimakuPreferredLanguage,
+    );
   }
 
   /// 切到条目 [entry] 并拉它的文件列表 → 重建索引 → 刷新已选种子的字幕命中。
@@ -948,6 +974,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   void _selectJimakuLanguage(String? language) {
     setState(() {
       _jimakuPreferredLanguage = language;
+      _jimakuChosenByUser = true;
       _jimakuIndex = JimakuEpisodeIndex.fromFiles(
         _jimakuFiles,
         preferredLanguage: language,
@@ -1092,8 +1119,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   ///
   /// 字幕**不在这一刻下载**（BUG-1206）：此刻手上只有 Nyaa 标题，包里到底有哪些
   /// 文件要等种子元数据才知道。勾了字幕就按 best-effort 入队，管线的字幕阶段
-  /// 按包内真实视频文件名逐集反查（Jimaku 在字幕来源里），集号与条数是事实而非
-  /// 猜测；本页的 Jimaku 条目 / 文件列表只用于让用户预先确认有没有字幕可配。
+  /// 按包内真实视频文件名逐集反查，集号与条数是事实而非猜测。用户在本页手选过
+  /// Jimaku 条目 / 语言时，这份选择作为钉选（[_subtitlePin]）随任务与订阅落库，
+  /// 管线只在这个条目里对位；没动过就照全局字幕语言自动匹配（Jimaku 在字幕来源里）。
   Future<void> _push({bool subscribe = false}) async {
     final AppModel appModel = ref.read(appProvider);
     final NyaaTorrent? torrent = _selectedTorrent;
@@ -1132,6 +1160,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           subtitlePolicy: _includeSubs
               ? VideoDownloadSubtitlePolicy.bestEffort
               : VideoDownloadSubtitlePolicy.none,
+          subtitlePin: _includeSubs ? _subtitlePin : null,
         );
     final StrictVideoSubscriptionFilter? filter = subscribe
         ? _subscriptionFilterFor(torrent)
@@ -1957,14 +1986,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                     selectedLanguage: _jimakuPreferredLanguage,
                     enabled: !_pushing && !_jimakuLoading,
                     onSelected: _selectJimakuLanguage,
-                  ),
-                  const SizedBox(height: 4),
-                  // 条目 / 语言选择只决定下面列出哪些字幕给用户看：下载管线在下载完成后
-                  // 按包内真实文件名、依全局字幕语言自己匹配（BUG-1206），不接收这里的
-                  // 选择。条目级钉选要不要交给管线，在拍板台（design-b3-n1-jimaku-pin）。
-                  Text(
-                    t.anime_download_jimaku_preview_hint,
-                    style: theme.textTheme.bodySmall,
                   ),
                 ],
                 const SizedBox(height: 4),

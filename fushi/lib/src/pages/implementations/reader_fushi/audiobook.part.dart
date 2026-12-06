@@ -1497,16 +1497,10 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           );
           return;
         }
-        // BUG-1321：字幕措辞与 EPUB 选区不一致时禁用逐句高亮（静态精确选区卡，
-        // BUG-968 契约不变），但整段音频窗已经通过 sentenceRange 进入 range——静态
-        // 回退裁的仍是整段选区音频，不再塌缩成单句。
-        if (dynamicPlan != null && !dynamicPlan.cueTextMatches) {
-          debugPrint(
-            '[ReaderFushi] export-clip: cue text != selection — static '
-            'exact-selection card over the full selection window.',
-          );
-          dynamicPlan = null;
-        }
+        // 拍板 GQoBc2cIjq（取代 BUG-968 的「不一致降级为静态选区卡」）：字幕措辞与
+        // EPUB 选区不一致、或 cue 宽于选区时，计划照常走逐句高亮——画面显示的就是
+        // 覆盖这段音频的完整 cue 文本，选区由 plan.selectionEmphasis 加强调。音频窗
+        // 与画面同源于一组 cue，不再出现「一句静态字 + 多句声音」。
         // TODO-1115：尝试多句连读 + 逐句高亮跟随。把选区映射到有序 cue 列表；≥1 句即走
         // 动态路径（单句时自然退化为单句动态，仍可回退单句静态）。跨章/跨文件 span 为空
         // → dynamicPlan 为 null → 直接走原单句静态路径（never break userspace）。
@@ -1630,16 +1624,19 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     );
     if (!result.isExportable) return (plan: null, range: planRange);
 
-    // Aligned cues are subtitle data, not necessarily the exact EPUB text the
-    // user selected. Mismatches must use the static exact-selection card.
-    // BUG-1321：不一致时**不再丢弃整个计划**——整段音频窗（globalStart/End）依旧是
-    // 选区的真实音频范围，丢掉它会让静态回退退回 currentSentence 单句锚，产出
-    // 「全文卡片 + 只有第一句声音」。这里保留窗口、只标记 cueTextMatches=false，
-    // 调度方据此禁用逐句高亮（静态精确选区卡），音频仍裁整段。
-    final bool cueTextMatches = audiobookClipCueTextMatchesSelection(
-      selectedText: classifyText,
-      cueSpans: result.cueSpans,
-    );
+    // 对齐 cue 是字幕数据，措辞可能与 EPUB 选区不同，cue 也可能宽于选区（粗对齐一个
+    // cue 盖住多句）。BUG-1321：此时**绝不丢计划**——整段音频窗（globalStart/End）是
+    // 选区的真实音频范围，丢掉会退回 currentSentence 单句锚。拍板 GQoBc2cIjq：画面也
+    // 不再降级成只渲选区的静态卡，而是显示整段 cue 文本 + 逐句高亮（与音频一致），
+    // 选区能在 cue 文本里定位到时加强调；定位不到就只是不画强调。
+    final List<AudiobookClipEmphasisRange?> selectionEmphasis =
+        audiobookClipSelectionEmphasis(
+          selectedText: classifyText,
+          cueTexts: <String>[
+            for (final AudiobookClipCueSpan cueSpan in result.cueSpans)
+              cueSpan.text,
+          ],
+        );
 
     // TODO-1127：把选区里抽取到的插图按归一化文档位置分配到各 cue 段之后。cue 的
     // normCharStart 从 sasayaki 编码的 textFragmentId 解出（解不出的 cue 传 null，不作
@@ -1665,7 +1662,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         globalStartMs: result.globalStartMs,
         globalEndMs: result.globalEndMs,
         cueSpans: result.cueSpans,
-        cueTextMatches: cueTextMatches,
+        selectionEmphasis: selectionEmphasis,
         imagesByCueIndex: imagesByCueIndex,
       ),
       range: planRange,
@@ -1794,8 +1791,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         }
         return;
       }
+      // 拍板 GQoBc2cIjq：画面文字与音频同源——有计划时音频裁的是整段 cue 窗口，卡片
+      // （动态逐帧与其失败后的静态回退）都显示同一组 cue 文本；无计划时才用选区文本。
+      final String cardText = dynamicPlan == null
+          ? text
+          : audiobookClipCardText(dynamicPlan.cueSpans);
       final AudiobookClipTextLayout layout = computeClipTextLayout(
-        textLength: text.runes.length,
+        textLength: cardText.runes.length,
         baseFontSize: baseFontSize,
         vertical: vertical,
         lineHeight: lineHeight,
@@ -1845,13 +1847,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         Uint8List? pngBytes;
         if (layout.vertical) {
           pngBytes = await renderAudiobookClipTextViaWebView(
-            text: text,
+            text: cardText,
             layout: layout,
           );
         }
         pngBytes ??= await renderAudiobookClipTextToPng(
           overlay: overlay,
-          text: text,
+          text: cardText,
           layout: layout,
         );
         if (pngBytes == null) {
@@ -2023,6 +2025,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           images: i < plan.imagesByCueIndex.length
               ? plan.imagesByCueIndex[i]
               : const <Uint8List>[],
+          emphasis: i < plan.selectionEmphasis.length
+              ? plan.selectionEmphasis[i]
+              : null,
         ),
     ];
     final List<int> distinctIndices = <int>[];
@@ -2315,7 +2320,7 @@ class _AudiobookClipDynamicPlan {
     required this.globalStartMs,
     required this.globalEndMs,
     required this.cueSpans,
-    this.cueTextMatches = true,
+    this.selectionEmphasis = const <AudiobookClipEmphasisRange?>[],
     this.imagesByCueIndex = const <List<Uint8List>>[],
   });
 
@@ -2324,11 +2329,11 @@ class _AudiobookClipDynamicPlan {
   final int globalEndMs;
   final List<AudiobookClipCueSpan> cueSpans;
 
-  /// BUG-1321：对齐 cue 拼接文本是否与用户真实选区（空白归一化后）完全一致。
-  /// false = 字幕措辞与 EPUB 文本有出入——只允许静态精确选区卡（禁逐句高亮渲字幕文本，
-  /// BUG-968 契约不变），但**整段音频窗仍然有效**：此前直接丢弃整个计划，导致长选区
-  /// 退化成「全文卡片 + 只有第一句声音」。
-  final bool cueTextMatches;
+  /// 拍板 GQoBc2cIjq：与 [cueSpans] 同下标对齐的「用户选区在该句里的强调范围」
+  /// （null = 该句不强调）。卡片恒显示整段 cue 文本（与裁出的音频一致）；cue 文本与
+  /// 选区完全一致或选区定位不到时全为 null。取代 BUG-968/BUG-1321 的「文本一致」
+  /// 降级开关——不一致不再把画面降成只有选区的静态卡。
+  final List<AudiobookClipEmphasisRange?> selectionEmphasis;
 
   /// TODO-1127：与 [cueSpans] 同下标对齐的「每句后夹带插图」列表（选区里夹在该句之后的
   /// EPUB 插图字节，已降采样）。绝大多数句子为空列表；空则等价旧行为（只渲文本）。

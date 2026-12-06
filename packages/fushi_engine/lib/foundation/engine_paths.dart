@@ -98,27 +98,15 @@ abstract class EnginePaths {
   Future<Directory> audiobooksDirectory() =>
       areaDirectory(EngineStorageArea.audiobooks);
 
-  /// 系统文件选择器把用户选中的文件**拷进** app 沙盒时落盘的目录（BUG-2863）。
-  ///
-  /// 这些目录里的媒体文件不是用户的原件，而是 app 为了能读到它才复制出来的整份
-  /// 副本：iOS 的 file_picker 以 `UIDocumentPickerModeImport` 打开，选中的视频被
-  /// 搬进容器 `tmp/`（`NSTemporaryDirectory()`），库里 `videoPath` 存的就是这份
-  /// 副本。删库条目时它们与封面、字幕副本一样属于 app 自有资产，必须回收——否则
-  /// 「删了视频还占储存」。
-  ///
-  /// 默认只有 [pickedVideoCopiesDirectory]：选择器交回的临时副本在落库前已被挪进
-  /// 那里（BUG 见 `adoptPickedVideoCopy`），它和 iOS `tmp/` 一样是 app 自有副本。
-  /// 桌面 / Android SAF 解析成功时选择器给的是用户真实路径，根本不进这个目录。
-  Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    await pickedVideoCopiesDirectory(),
-  ];
-
   /// 选择器临时副本的持久落点 `<support>/imported_videos`（不创建）。
   ///
   /// iOS file_picker 的 import 模式把选中视频放进 `NSTemporaryDirectory()`，安卓
   /// 无全文件访问 / provider 解析不出真实路径时放进 app cache——两处都会被系统或
   /// `FilePicker.clearTemporaryFiles()` 清空。要长期引用的视频必须在落库前挪到
   /// 这里，`videoPath` 才不会过一阵变成「找不到文件」。
+  ///
+  /// 落在这里的副本归引用它的视频行，只由受管文件账本回收（`ManagedFileKeeper`，拍板台
+  /// `design-b3-d3-playlist-ledger`）。唯一写入口是 `adoptPickedVideoCopy`。
   Future<Directory> pickedVideoCopiesDirectory() =>
       areaDirectory(EngineStorageArea.pickedVideoCopies);
 }

@@ -27,6 +27,8 @@ import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoFractionalEpisodeToken;
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -54,7 +56,7 @@ export 'package:fushi/src/media/video/online/anime_source_launch.dart';
 String animeSourceEpisodeLabel(MihonAnime anime, MihonEpisode episode) {
   final double number = episode.number;
   final String suffix = number > 0
-      ? 'E${number == number.roundToDouble() ? number.round().toString().padLeft(2, '0') : number}'
+      ? videoFractionalEpisodeToken(number)
       : episode.name;
   return '${anime.title} - $suffix';
 }

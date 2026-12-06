@@ -129,6 +129,12 @@ const Set<String> _kSubtitleAreas = <String>{'video_subtitles'};
 const Set<String> _kBookAreas = <String>{'epub_books'};
 const Set<String> _kAudiobookAreas = <String>{kAudiobookPersistArea};
 const Set<String> _kGameCoverAreas = <String>{'game_covers'};
+// 选择器副本与收件箱批次：视频行指着的 app 自有副本只可能落在这两处（守卫
+// fushi `test/storage/picked_video_copy_landing_guard_test.dart`）。
+const Set<String> _kPickedVideoCopyAreas = <String>{
+  kPickedVideoCopiesArea,
+  kInboxImportsArea,
+};
 
 ManagedLedgerSpec _ledger(
   ManagedFileOwnerKind owner,
@@ -222,10 +228,14 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
   // （`VideoStorage` 类文档）。每次写下的值都在写入事务里入队登记，属主删掉时这些副本一并回收。
   // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
   // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
+  // 选择器副本（`imported_videos`，v185 起 iOS / 安卓缓存里的存量副本也已搬进来）与 iOS
+  // 收件箱批次（`inbox_imports`）是属主自有文件，只由账本回收；用户原件不在受管区域，账本
+  // 不碰——删原件只有「同时删除本地文件」这一种用户意图（拍板台 `design-b3-d3-playlist-ledger`）。
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.videoPath,
     _bare,
     empty: EmptyStoredPath.sentinel,
+    ledger: _ledger(ManagedFileOwnerKind.videoBook, _kPickedVideoCopyAreas),
   ),
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.subtitleSource,
@@ -243,13 +253,12 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     empty: EmptyStoredPath.toNull,
     ledger: _ledger(ManagedFileOwnerKind.videoBook, _kCoverAreas),
   ),
-  // 未带账本声明（与设计 §3.2「playlist_json 逐成员」有偏差）：选择器副本还有
-  // `deleteVideoBooksAndReclaimAssets` 这个删除者、iOS 副本不在受管根上，半套收进账本会
-  // 多出第二个删除者。整体收编的根本方案在拍板台 `design-b3-d3-playlist-ledger`。
+  // 播放列表各集逐成员记账（设计 §3.2）：同 `video_path`，只有落在副本区域的成员归账本。
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.playlistJson,
     kPlaylistJsonShape,
     empty: EmptyStoredPath.keep,
+    ledger: _ledger(ManagedFileOwnerKind.videoBook, _kPickedVideoCopyAreas),
   ),
   StoredPathColumn(
     (FushiDatabase db) => db.videoPlaybackSettings.secondarySubtitle,
@@ -1094,6 +1103,11 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'playlist_uid',
     'track_uid',
   ], _kPlain),
+  NotStoredPathText('music_playlist_file_imports', <String>[
+    'playlist_uid',
+    'file_digest',
+    'entries_digest',
+  ], _kPlain),
   NotStoredPathText('music_playlists', <String>[
     'playlist_uid',
     'name',
@@ -1393,6 +1407,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'organization_policy',
     'subtitle_policy',
     'release_payload',
+    'subtitle_pin_json',
     'lifecycle',
     'stage',
     'claimed_by',
@@ -1428,6 +1443,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'category',
     'organization_policy',
     'subtitle_policy',
+    'subtitle_pin_json',
     'claimed_by',
     'last_error',
   ], _kPlain),

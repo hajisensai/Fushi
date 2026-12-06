@@ -799,6 +799,9 @@ const List<String> _deviceLocalTables = <String>[
   // 路径与 track_uid，设备本地。无外键，删除 / 回灌顺序无约束。
   'music_video_prints',
   'music_video_match_checks',
+  // v185：自动导入歌单的列表文件指纹（本机那份文件的修改时刻 / 大小 / 摘要 + 导入基线），
+  // 设备本地。无外键，删除 / 回灌顺序无约束。
+  'music_playlist_file_imports',
   // v135：游戏 VNDB 配音表缓存。纯缓存、可由 VNDB 重新取得，设备本地。无外键。
   'game_voice_casts',
   // v133：音乐刮削三表。键是 track_uid（含本机路径）、内容可由重刮重建，与曲库目录
@@ -868,6 +871,7 @@ const List<String> _deviceLocalTablesParentFirst = <String>[
   'video_content_fingerprints',
   'music_video_prints',
   'music_video_match_checks',
+  'music_playlist_file_imports',
   'game_voice_casts',
   'music_scrape_meta',
   'music_metadata_raw_snapshots',

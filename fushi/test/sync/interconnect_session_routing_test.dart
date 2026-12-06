@@ -30,8 +30,11 @@ void main() {
     FushiProbe probe, {
     String token = 'tok',
   }) async {
-    await repo.setFushiClientUrls(urls);
-    await repo.setFushiClientToken(token);
+    // 行内凭据为空的行填上 [token]（没有全局回落凭据了，配对会把凭据写到每一行）。
+    await repo.setFushiClientUrls(<FushiClientUrl>[
+      for (final FushiClientUrl u in urls)
+        interconnectTokenFor(u) == null ? u.withToken(token) : u,
+    ]);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       probe,
     );
@@ -130,21 +133,6 @@ void main() {
     expect(probed, <String>['http://peer-a:8765', 'http://peer-b:8765']);
     expect(tokensSeen['http://peer-a:8765'], 'token-a');
     expect(tokensSeen['http://peer-b:8765'], 'token-b');
-  });
-
-  test('行上没有 token 的老条目回落全局凭据', () async {
-    final Map<String, String> tokensSeen = <String, String>{};
-    final InterconnectSyncBackend backend = await session(
-      const <FushiClientUrl>[FushiClientUrl(url: 'http://legacy:8765')],
-      (String url, String token) async {
-        tokensSeen[url] = token;
-        return true;
-      },
-      token: 'global-token',
-    );
-    await backend.ensureResolved();
-    expect(backend.activeBaseUrl, WebDavOps.normalizeUrl('http://legacy:8765'));
-    expect(tokensSeen['http://legacy:8765'], 'global-token');
   });
 
   test('一份凭据都没有：不探，直接报未配对', () async {

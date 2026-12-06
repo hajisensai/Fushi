@@ -37,10 +37,16 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5137 条。点号进各自文件。
+> 共 5143 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5883](bugs/BUG-5883-early-import-lost-torrent-readd.md) | 🚧 | 🚧 | early-import-lost-torrent-readd |
+| [BUG-5882](bugs/BUG-5882-inbox-batch-sidecar-orphans.md) | 🚧 | 🚧 | inbox-batch-sidecar-orphans |
+| [BUG-5881](bugs/BUG-5881-srs-deleted-note-field-conflict-stuck.md) | ✅ | ✅ | 带字段冲突的已删笔记点「确认删除」消不掉 |
+| [BUG-5880](bugs/BUG-5880-srs-conflict-pending-title-dash.md) | ✅ | ✅ | 冲突中心待裁决笔记标题显示「—」 |
+| [BUG-5879](bugs/BUG-5879-server-srs-proto1-main-tables-hidden.md) | 🚧 | 🚧 | server-srs-proto1-main-tables-hidden |
+| [BUG-5878](bugs/BUG-5878-video-path-lookup-no-index.md) | 🚧 | 🚧 | 视频按路径查行没有索引，根外路径按原样存、写法不唯一 |
 | [BUG-5877](bugs/BUG-5877-heavy-tool-starved-in-own-job-ceiling.md) | ✅ | ✅ | heavy-tool-starved-in-own-job-ceiling |
 | [BUG-5876](bugs/BUG-5876-source-guard-literal-slice-anchors.md) | 🚧 | ✅ | 源码守卫按字面量 indexOf / 相邻成员切片钉旧文件位置，拆一次红一片 |
 | [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | ✅ | ✅ | surface-scope-form-probe-skin-branch |
@@ -130,7 +136,7 @@
 | [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | ✅ | ✅ | e5-enrichment-handlers-stored-path |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
-| [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | 🚧 | 🚧 | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |
+| [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | ✅ | ✅ | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |
 | [BUG-5784](bugs/BUG-5784-b3-e3-audiobook-member-uid.md) | 🚧 | 🚧 | E3 有声书来源成员 media_uid 仍是正文 epub uid，待 I1 落地换成 audiobook_id |
 | [BUG-5783](bugs/BUG-5783-injected-script-guard-dataflow-edges.md) | 🚧 | 🚧 | injected-script-guard-dataflow-edges |
 | [BUG-5782](bugs/BUG-5782-b3-i1-audiobook-identity-remaining-dual-lookups.md) | ✅ | ✅ | b3-i1-audiobook-identity-remaining-dual-lookups |
@@ -157,7 +163,7 @@
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
 | [BUG-5760](bugs/BUG-5760-non-dart-regex-body-guards.md) | 🚧 | 🚧 | 非 Dart 语料（C++/TS/JS/Rust/Java/pbxproj/CSS）的源码守卫仍用正则从原文抓块体 / 常量初值 |
 | [BUG-5759](bugs/BUG-5759-test-fixed-round-real-drains.md) | 🚧 | 🚧 | test/ 下约 100 处按固定轮数排空真实异步再断言（无条件封顶的 drain） |
-| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
+| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | ✅ | ✅ | host-repair-legacy-rows-revoked |
 | [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | 🚧 | 🚧 | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |

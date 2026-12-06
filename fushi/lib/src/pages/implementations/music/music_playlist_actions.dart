@@ -210,12 +210,11 @@ Future<String?> musicImportPlaylistFile({
       String playlistUid,
       int matched,
     })
-    r = await importMusicPlaylistFile(
+    r = await importMusicPlaylistFileManually(
       db,
       path: path,
       file: file,
       now: _now(),
-      forceNewCopy: true,
     );
     final String name = musicPlaylistFileTitle(path, file);
     switch (r.outcome) {

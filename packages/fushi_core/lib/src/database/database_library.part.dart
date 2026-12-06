@@ -120,7 +120,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 删来源前据此决定要不要让用户选迁移目标：FK setNull 会把这些行的
   /// `target_source_id` 静默清空，订阅从此每轮报「目标来源不可用」、在途任务
   /// 整理时报「受管来源不存在」。「未整理完」= 未完成且仍在
-  /// [kVideoDownloadSourceRebindableStages]（文件还没落进来源目录）。
+  /// [VideoDownloadJobPlacement.targetSourceRebindable]（文件还没落进来源目录）。
   Future<({int subscriptions, int pendingJobs})>
   countVideoDownloadReferencesToSource(int sourceId) async {
     final Expression<int> subscriptionCount = videoDownloadSubscriptions
@@ -176,7 +176,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       videoDownloadJobs.lifecycle
           .equals(VideoDownloadJobLifecycle.completed)
           .not() &
-      videoDownloadJobs.stage.isIn(kVideoDownloadSourceRebindableStages);
+      videoDownloadJobs.targetSourceRebindable;
 
   /// 删除来源：依赖 FK onDelete:setNull，归属本来源的 video_books / epub_books
   /// 自动把 source_id 归 NULL（条目保留，不连坐删）。返回删除行数。

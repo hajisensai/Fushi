@@ -258,7 +258,7 @@ class InterconnectHostFanout {
     // 身份（哪几条地址是同一台 host）按配对列表现算（[HostIdentity.of] 唯一口径）。
     final HostIdentityBook<FushiClientUrl> book = await _repo
         .getHostIdentityBook();
-    final String? fallbackToken = book.fallbackToken;
+
     final InterconnectHostRef? only = onlyCandidate == null
         ? null
         : InterconnectHostRef.ofRow(onlyCandidate);
@@ -340,9 +340,7 @@ class InterconnectHostFanout {
           json: decoded,
           allUnreachable: false,
           mayHaveDelivered: true,
-          candidate: response.via.copyWith(
-            token: interconnectTokenFor(response.via, fallbackToken),
-          ),
+          candidate: response.via,
         );
       }
       mayHaveDelivered = true;

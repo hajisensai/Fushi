@@ -25,6 +25,8 @@ import 'package:fushi_engine/media/video/download/video_resource_version_groups.
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken, videoSeasonToken;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -2285,8 +2287,10 @@ class _VideoDiscoverySubtitleSearchDialogState
             candidate.language,
             if (candidate.releaseName?.trim().isNotEmpty == true)
               candidate.releaseName!,
-            if (candidate.season case final int season) 'S$season',
-            if (candidate.episode case final int episode) 'E$episode',
+            if (candidate.episode case final int episode)
+              videoEpisodeToken(candidate.season, episode)
+            else if (candidate.season case final int season)
+              videoSeasonToken(season),
             if (candidate.fileSize case final int bytes)
               FushiByteFormat.bytes(bytes),
             if (candidate.downloadCount > 0) '${candidate.downloadCount}✓',

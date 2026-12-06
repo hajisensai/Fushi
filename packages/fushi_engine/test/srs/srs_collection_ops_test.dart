@@ -244,12 +244,14 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
       card: 'c',
       rating: 3,
       durationMs: 1200,
+      questionMs: 800,
       deck: 'd',
       custom: _custom,
       checkBase: true,
       base: 'l0',
     )),
-    '{"card":"c","rating":3,"durationMs":1200,"deck":"d","custom":$_customJson,'
+    '{"card":"c","rating":3,"durationMs":1200,"questionMs":800,"deck":"d",'
+        '"custom":$_customJson,'
         '"checkBase":true,"base":"l0"}',
   ),
   SrsCollectionOp.undo => (
@@ -551,6 +553,7 @@ void main() {
             card: 'c',
             rating: 3,
             durationMs: 1200,
+            questionMs: 700,
             deck: null,
             custom: null,
             checkBase: true,
@@ -560,22 +563,31 @@ void main() {
     expect(answer.card, 'c');
     expect(answer.rating, 3);
     expect(answer.durationMs, 1200);
+    expect(answer.questionMs, 700);
     // 「核对基准，且基准是『还没有日志』」与「不核对」是两回事。
     expect(answer.checkBase, isTrue);
     expect(answer.base, isNull);
     expect(
-      SrsCollectionOp.answerAndStudy
-          .encodeRequest((
-            card: 'c',
-            rating: 3,
-            durationMs: 0,
-            deck: null,
-            custom: null,
-            checkBase: false,
-            base: null,
-          ))
-          .containsKey('checkBase'),
-      isFalse,
+      SrsCollectionOp.answerAndStudy.encodeRequest((
+        card: 'c',
+        rating: 3,
+        durationMs: 0,
+        questionMs: null,
+        deck: null,
+        custom: null,
+        checkBase: false,
+        base: null,
+      )).keys,
+      isNot(anyOf(contains('checkBase'), contains('questionMs'))),
+    );
+    // 旧客户端不发翻面前用时：解出来是 null（没记），不是 0。
+    expect(
+      SrsCollectionOp.answerAndStudy.decodeRequest(<String, Object?>{
+        'card': 'c',
+        'rating': 3,
+        'durationMs': 900,
+      }).questionMs,
+      isNull,
     );
 
     final SrsNoteTypeChangeRequest change = SrsCollectionOp.changeNoteType

@@ -166,8 +166,8 @@ void main() {
 
   testWidgets('互联来源：「仅从本机移除」不发删除请求', (WidgetTester tester) async {
     // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
-    await SyncRepository(db).setFushiClientToken('tk');
     await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
@@ -186,11 +186,11 @@ void main() {
     WidgetTester tester,
   ) async {
     // 配对总带凭据：身份（HostIdentity.of）按凭据认这台老 host，没有凭据的行没有身份。
-    await SyncRepository(db).setFushiClientToken('tk');
     await SyncRepository(db).addFushiClientUrl(
       _FakeInterconnectClient.baseUrl,
       deviceName: 'Study-PC',
     );
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
@@ -449,8 +449,8 @@ void main() {
 
   testWidgets('找回列表：按来源分组列出，「恢复」后书重新出现在书架上', (WidgetTester tester) async {
     // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
-    await SyncRepository(db).setFushiClientToken('tk');
     await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();

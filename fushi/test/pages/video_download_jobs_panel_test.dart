@@ -775,6 +775,67 @@ void main() {
     );
   });
 
+  // 边下边播（videoDownloadJobCanImportWhileDownloading）：只给正在下载、有后端任务、
+  // 还没提前入库过的受管视频任务；入过之后改显示「已入库，可边下边播」。
+  testWidgets(
+    'import-early entry: only downloading managed jobs not yet imported',
+    (WidgetTester tester) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      final List<String> requested = <String>[];
+      await _pumpPanel(
+        tester,
+        size: const Size(1200, 1800),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          onImportWhileDownloading: (VideoDownloadJobRow job) async {
+            requested.add(job.jobId);
+          },
+        ),
+      );
+      store.emit(<VideoDownloadJobRow>[
+        _job(
+          id: 'downloading',
+          title: 'Show downloading',
+        ).copyWith(torrentHash: const Value<String?>('downloading-hash')),
+        _job(id: 'early', title: 'Show early').copyWith(
+          torrentHash: const Value<String?>('early-hash'),
+          importedEarlyAt: const Value<int?>(5),
+        ),
+        _job(
+          id: 'domain',
+          title: 'Show domain',
+          organizationPolicy: 'discovery-novel',
+        ).copyWith(torrentHash: const Value<String?>('domain-hash')),
+        _job(
+          id: 'queued',
+          title: 'Show queued',
+          stage: VideoDownloadJobStage.enqueue,
+        ).copyWith(torrentHash: const Value<String?>('queued-hash')),
+      ]);
+      await tester.pumpAndSettle();
+
+      Finder entry(String id) =>
+          find.byKey(ValueKey<String>('video-download-job-import-early-$id'));
+      expect(entry('downloading'), findsOneWidget);
+      expect(entry('early'), findsNothing);
+      expect(entry('domain'), findsNothing);
+      expect(entry('queued'), findsNothing);
+      expect(
+        find.byKey(
+          const ValueKey<String>('video-download-job-imported-early-early'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(t.download_task_imported_early), findsOneWidget);
+
+      await tester.tap(entry('downloading'));
+      await tester.pumpAndSettle();
+      expect(requested, <String>['downloading']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   // 改名 / 移动（videoDownloadJobCanRelocate）：完整卡按钮、紧凑卡「⋯」菜单与展开详情里的
   // 图标三处入口，只给已完成的受管视频任务；按域入库、仅下载、未完成的都不给；busy 时禁用。
   group('relocate entries', () {

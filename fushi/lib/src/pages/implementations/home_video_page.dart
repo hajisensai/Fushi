@@ -2731,6 +2731,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       matchesVideoSeriesFilter(
         filter: _effectiveSeriesFilter,
         inSeries: _isCollectionMember(b.bookUid),
+        isAttachedExtra: _localExtraBookUids.contains(b.bookUid),
       ) &&
       matchesVideoWatchStatus(
         filter: _watchStatusFilter,
@@ -6268,6 +6269,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                               matchesVideoSeriesFilter(
                                 filter: _effectiveSeriesFilter,
                                 inSeries: _remoteCollectionId(v) != null,
+                                // 远端占位不带本机刮削挂载信息，判不出是否特典。
+                                isAttachedExtra: false,
                               ) &&
                               matchesVideoWatchStatus(
                                 filter: _watchStatusFilter,

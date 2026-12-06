@@ -342,7 +342,6 @@ void main() {
       resetInterconnectRaceCache();
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       repo = SyncRepository(db);
-      await repo.setFushiClientToken('tok');
     });
 
     tearDown(() async {
@@ -353,7 +352,11 @@ void main() {
 
     test('listJobs 遇到卡住的响应体：在请求超时内抛 unreachable', () async {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://10.0.0.1:8080', deviceName: 'PC'),
+        FushiClientUrl(
+          url: 'http://10.0.0.1:8080',
+          deviceName: 'PC',
+          token: 'tok',
+        ),
       ]);
       final StreamController<List<int>> stuck = StreamController<List<int>>();
       // 没人听的 controller 的 close() 永不完成：不等它。
@@ -388,7 +391,11 @@ void main() {
       '删除部分成功（host 回 200 + undeletedFiles）：delete() 如实读回，不当完整删除（BUG-5864）',
       () async {
         await repo.setFushiClientUrls(const <FushiClientUrl>[
-          FushiClientUrl(url: 'http://10.0.0.1:8080', deviceName: 'PC'),
+          FushiClientUrl(
+            url: 'http://10.0.0.1:8080',
+            deviceName: 'PC',
+            token: 'tok',
+          ),
         ]);
         final InterconnectDownloadClient client = InterconnectDownloadClient(
           repo: repo,
@@ -430,12 +437,17 @@ void main() {
           'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:'
           'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99';
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://192.168.1.5:8080', hostId: 'h1'),
+        FushiClientUrl(
+          url: 'http://192.168.1.5:8080',
+          hostId: 'h1',
+          token: 'tok',
+        ),
         FushiClientUrl(
           url: 'https://pc.example.net:8443',
           hostId: 'h1',
           fingerprintSha256: fp,
           deviceName: 'PC',
+          token: 'tok',
         ),
       ]);
       debugInterconnectAddressProbeOverride =

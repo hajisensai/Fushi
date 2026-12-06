@@ -43,7 +43,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
       ]);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async => true,
       );
@@ -126,7 +126,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
       ]);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
       probeCalls = 0;
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async {

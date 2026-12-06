@@ -63,7 +63,7 @@ import 'package:fushi/src/media/video/media_server/media_server_route_failover.d
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
-    show videoEpisodeShortLabel, videoEpisodeToken;
+    show videoEpisodeToken;
 
 /// 1 毫秒 = 10000 个 Jellyfin tick（100ns）。
 const int kTicksPerMs = 10000;
@@ -3988,10 +3988,7 @@ class JellyfinVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.seasonNumber;
     final String show = (item.seriesName ?? series?.name ?? '').trim();
-    final String where = videoEpisodeShortLabel(
-      season: seasonNumber,
-      episode: number,
-    );
+    final String where = videoEpisodeToken(seasonNumber, number);
     final int? seasonCount = season?.childCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,

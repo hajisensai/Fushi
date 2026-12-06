@@ -79,8 +79,9 @@ export 'package:fushi_engine/sync/sync_channel_scope.dart'
 /// M1b）按 `clientDeviceId` 逐台派发，而列表里的地址可能属于**不同的 host**
 /// （LAN 发现里点谁配谁，每次都往同一个列表 append）。凭据若只有一个全局槽，
 /// 配对第二台就会把第一台的 token 覆盖掉——之后第一台地址排在前面、依然可达、
-/// 却用着第二台的 token → 401。故 token 落在**地址行上**，[token] 为空的行
-/// （老配置 / 手动加的同 host 备用地址）回落到全局键，行为与升级前逐字一致。
+/// 却用着第二台的 token → 401。故 token 落在**地址行上**；v185 起只有行内凭据（全局
+/// 回落键已实体化成各行的行内凭据后删除，拍板台 `design-b5-host-repair-evidence` c），
+/// [token] 为空的行就是还没有凭据、等配对的地址。
 class FushiClientUrl implements HostAddressFacts {
   const FushiClientUrl({
     required this.url,
@@ -92,6 +93,7 @@ class FushiClientUrl implements HostAddressFacts {
     this.learned = false,
     this.addressKind,
     this.lookupEnabled = true,
+    this.aliasMergePending = false,
   });
 
   @override
@@ -107,12 +109,12 @@ class FushiClientUrl implements HostAddressFacts {
   /// 对端展示名（M0 仅落地，UI/配对在 M1 使用）。
   final String? deviceName;
 
-  /// 本地址专属的访问凭据（BUG-1550）。配对成功时写在这里；null/空 = 老配置或
-  /// 同 host 的备用地址，回落全局 `sync_hibiki_client_token`。
+  /// 本地址专属的访问凭据（BUG-1550）。配对成功时写在这里（同一台 host 的全部地址
+  /// 一起换，53NT7G_tSO）；null/空 = 这条地址还没有凭据，用不了，等配对或手贴凭据。
   ///
   /// 该字段随 `sync_hibiki_client_urls` 落库，而该键已在
   /// [SyncRepository.deviceLocalPrefKeys] 的设备本地清单里，故不会随备份/同步
-  /// 携带出设备（与全局 token 键同待遇）。
+  /// 携带出设备（与行内凭据同待遇）。
   @override
   final String? token;
 
@@ -141,6 +143,11 @@ class FushiClientUrl implements HostAddressFacts {
   /// [token] 同为设备本地。同一台 host 的多条地址由设置页一起改。
   final bool lookupEnabled;
 
+  /// v185 把这条老地址的认领实体化成行上 [hostId] 时打的标记：它升级前按自己的地址伪
+  /// id 记账的状态（旧口径别名）还没并进这台 host 的规范键。启动归并
+  /// （[SyncRepository.settleHostKeys]）并掉后在同一事务清掉，此后恒为 false。
+  final bool aliasMergePending;
+
   /// 这条地址此刻能否承担远端**词典**查词：已启用且没关掉 [lookupEnabled]。
   bool get isDictionaryLookupCandidate => enabled && lookupEnabled;
 
@@ -155,6 +162,7 @@ class FushiClientUrl implements HostAddressFacts {
     if (addressKind != null) 'kind': addressKind,
     // 只记非默认值：默认开着的老条目写回后逐字节不变。
     if (!lookupEnabled) 'lookupEnabled': false,
+    if (aliasMergePending) 'aliasMergePending': true,
   };
 
   factory FushiClientUrl.fromJson(Map<String, dynamic> json) => FushiClientUrl(
@@ -170,6 +178,7 @@ class FushiClientUrl implements HostAddressFacts {
     learned: json['learned'] as bool? ?? false,
     addressKind: json['kind'] as String?,
     lookupEnabled: json['lookupEnabled'] as bool? ?? true,
+    aliasMergePending: json['aliasMergePending'] as bool? ?? false,
   );
 
   /// 复制并覆盖部分字段（不可变更新）。`null` 入参保留原值；要显式清空请直接构造。
@@ -183,6 +192,7 @@ class FushiClientUrl implements HostAddressFacts {
     bool? learned,
     String? addressKind,
     bool? lookupEnabled,
+    bool? aliasMergePending,
   }) => FushiClientUrl(
     url: url ?? this.url,
     enabled: enabled ?? this.enabled,
@@ -193,6 +203,34 @@ class FushiClientUrl implements HostAddressFacts {
     learned: learned ?? this.learned,
     addressKind: addressKind ?? this.addressKind,
     lookupEnabled: lookupEnabled ?? this.lookupEnabled,
+    aliasMergePending: aliasMergePending ?? this.aliasMergePending,
+  );
+
+  /// 行内凭据换成 [token]（null = 清掉），其余字段原样（[copyWith] 清不掉字段）。
+  FushiClientUrl withToken(String? token) => FushiClientUrl(
+    url: url,
+    enabled: enabled,
+    fingerprintSha256: fingerprintSha256,
+    deviceName: deviceName,
+    token: token,
+    hostId: hostId,
+    learned: learned,
+    addressKind: addressKind,
+    lookupEnabled: lookupEnabled,
+    aliasMergePending: aliasMergePending,
+  );
+
+  /// 清掉 [aliasMergePending]（启动归并并掉旧口径别名之后），其余字段原样。
+  FushiClientUrl withoutAliasMergePending() => FushiClientUrl(
+    url: url,
+    enabled: enabled,
+    fingerprintSha256: fingerprintSha256,
+    deviceName: deviceName,
+    token: token,
+    hostId: hostId,
+    learned: learned,
+    addressKind: addressKind,
+    lookupEnabled: lookupEnabled,
   );
 }
 
@@ -204,12 +242,10 @@ class FushiClientUrl implements HostAddressFacts {
 /// 归组（写入前后各用各自那批行判）。
 List<FushiClientUrl> inheritInterconnectLookupDisabled(
   List<FushiClientUrl> before,
-  List<FushiClientUrl> after, {
-  required String? fallbackToken,
-}) {
+  List<FushiClientUrl> after,
+) {
   final HostIdentityBook<FushiClientUrl> was = HostIdentityBook<FushiClientUrl>(
     before,
-    fallbackToken: fallbackToken,
   );
   final Map<HostIdentity, bool> allOffByHost = <HostIdentity, bool>{};
   final Set<(HostIdentity, String)> knownMembership =
@@ -223,7 +259,6 @@ List<FushiClientUrl> inheritInterconnectLookupDisabled(
   if (!allOffByHost.containsValue(true)) return after;
   final HostIdentityBook<FushiClientUrl> now = HostIdentityBook<FushiClientUrl>(
     after,
-    fallbackToken: fallbackToken,
   );
   bool joinsDisabledHost(FushiClientUrl u) {
     if (!u.lookupEnabled) return false;
@@ -251,15 +286,20 @@ Set<String> remoteDictionaryLookupHostIdsOf(
       if (book.identityOf(u) case final HostIdentity host) host.key,
 };
 
-/// BUG-1550：解析某个候选地址该用哪份凭据——地址行自带的 [FushiClientUrl.token]
-/// 优先，为空时回落全局 token（老配置 / 同 host 的备用地址）。两者都空返回 null，
-/// 调用方按「未配置凭据」处理。
-///
-/// 抽成顶层函数而非 [SyncRepository] 方法：全部消费方（sync backend / POST 传输层 /
-/// 漫画 OCR client）都已经各自把候选列表与全局 token 读在手上，这里只做纯选择，
-/// 不再多打一次库。
-String? interconnectTokenFor(FushiClientUrl candidate, String? fallbackToken) =>
-    hostAddressCredential(candidate, fallbackToken);
+/// BUG-1550：某个候选地址的凭据——地址行自带的 [FushiClientUrl.token]（v185 起没有
+/// 全局回落）。空返回 null，调用方按「未配置凭据」处理。
+String? interconnectTokenFor(FushiClientUrl candidate) =>
+    hostAddressCredential(candidate);
+
+/// 设置页「手动填写」输入框显示的凭据：[urls] 每一行都带行内凭据且彼此相同时是它
+/// （手贴凭据写到每一行后就是这个形状），否则 null（各台 host 各有一份，没有「一份
+/// 共同的」可显示）。
+String? interconnectSharedToken(List<FushiClientUrl> urls) {
+  final Set<String?> tokens = <String?>{
+    for (final FushiClientUrl u in urls) interconnectTokenFor(u),
+  };
+  return tokens.length == 1 ? tokens.single : null;
+}
 
 /// TODO-961 M1：当一个已记录非空指纹的 https 候选地址再次出现、但带来的新指纹与
 /// 已存指纹不符时抛出（疑似 MITM 或 host 重置了证书）。**绝不静默覆盖已存指纹**——
@@ -288,11 +328,11 @@ const String kSyncSettingsEnabledPrefKey = 'sync_settings_enabled';
 /// [SyncRepository.isBackupMergeSettingsEnabled]）。
 const String kBackupMergeSettingsPrefKey = 'backup_merge_import_settings';
 
-/// 互联配对配置的读取面：地址行 + 全局回落凭据。`InterconnectHostChannel` 只认它，
+/// 互联配对配置的读取面：地址行（凭据在行上）。`InterconnectHostChannel` 只认它，
 /// 不认某一种存法——[SyncRepository] 每次读库；互联同步后端的会话交出它在
 /// `restoreAuth` 时读到的那份快照（一次同步几千个请求，不为每个请求读两次库）。
 abstract interface class InterconnectPairingSource {
-  /// 配对地址行 + 全局回落凭据的身份账本：通道按它选地址、判「这条地址是哪台 host」。
+  /// 配对地址行的身份账本：通道按它选地址、判「这条地址是哪台 host」。
   Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook();
 }
 
@@ -1705,8 +1745,11 @@ class SyncRepository implements InterconnectPairingSource {
 
   // ── Fushi Client (connect to another Fushi instance) ───────────
 
-  static const _keyFushiClientUrl = 'sync_hibiki_client_url';
   static const _keyFushiClientUrls = 'sync_hibiki_client_urls';
+  // v185 退役的旧单地址键与全局回落凭据键：v185 已把它们实体化进地址列表后删除，运行期
+  // 不再读写。只留偏好键登记（[_prefKeyDefs]）：旧版本导出的备份里仍可能带着它们，导入
+  // 时须按设备本地剔除，不能当普通设置写进本机。
+  static const _keyFushiClientUrl = 'sync_hibiki_client_url';
   static const _keyFushiClientToken = 'sync_hibiki_client_token';
   // 视频模块遥控按钮上次选中的 host（hostId）。指向本设备配对的那台电脑，
   // 随备份到别的设备只会指错，属设备本地。
@@ -1717,32 +1760,28 @@ class SyncRepository implements InterconnectPairingSource {
   Future<void> setVideoRemoteLastHostId(String? hostId) =>
       _setOrDelete(_keyVideoRemoteLastHostId, hostId);
 
-  /// 旧的单地址 API，仅为向后兼容保留；新代码请用 [getFushiClientUrls]。
-  @Deprecated('Use getFushiClientUrls / setFushiClientUrls')
-  Future<String?> getFushiClientUrl() => _db.getPref(_keyFushiClientUrl);
-  @Deprecated('Use getFushiClientUrls / setFushiClientUrls')
-  Future<void> setFushiClientUrl(String? v) =>
-      _setOrDelete(_keyFushiClientUrl, v);
-
-  /// 有序候选地址列表（下标即优先级）。新键缺失时，从旧的单地址键迁移种子，
-  /// 保证老用户无感。
+  /// 有序候选地址列表（下标即优先级）。旧单地址键已由 v185 实体化成列表的一行，
+  /// 这里不再拿它当种子。
   Future<List<FushiClientUrl>> getFushiClientUrls() async {
     final raw = await _db.getPref(_keyFushiClientUrls);
-    if (raw != null) {
-      return parseUntrusted(
-        'fushi client urls',
-        jsonDecode(raw),
-        (Object? j) => <FushiClientUrl>[
-          for (final Object? e in j! as List<Object?>)
-            FushiClientUrl.fromJson((e! as Map).cast<String, dynamic>()),
-        ],
-      );
+    if (raw == null) return const <FushiClientUrl>[];
+    return parseUntrusted(
+      'fushi client urls',
+      jsonDecode(raw),
+      (Object? j) => <FushiClientUrl>[
+        for (final Object? e in j! as List<Object?>)
+          FushiClientUrl.fromJson((e! as Map).cast<String, dynamic>()),
+      ],
+    );
+  }
+
+  /// [url] 那一行的行内凭据（没有这一行 / 没有凭据 → null）。配对入口重配一条已配对的
+  /// 地址时拿它向 host 取证（`FushiPairV2Client.pair(previousCredential:)`）。
+  Future<String?> getFushiClientCredential(String url) async {
+    for (final FushiClientUrl u in await getFushiClientUrls()) {
+      if (u.url == url) return interconnectTokenFor(u);
     }
-    final legacy = await _db.getPref(_keyFushiClientUrl);
-    if (legacy != null && legacy.isNotEmpty) {
-      return <FushiClientUrl>[FushiClientUrl(url: legacy)];
-    }
-    return const <FushiClientUrl>[];
+    return null;
   }
 
   /// 候选地址列表的进程内「已变更」广播。除了设置页，后台的地址学习
@@ -1754,64 +1793,58 @@ class SyncRepository implements InterconnectPairingSource {
     0,
   );
 
-  /// 配对列表的读-改-写口（地址列表；全局凭据另见 [setFushiClientToken]，两者同一条
-  /// 写路径 [_updatePairing]）。[transform] 返回同一个实例 = 不写盘。
+  /// 配对列表的读-改-写口（与签发凭据 [setFushiClientTokenForUrl] 同一条写路径
+  /// [_updatePairing]）。[transform] 返回同一个实例 = 不写盘。
   Future<List<FushiClientUrl>> updateFushiClientUrls(
     List<FushiClientUrl> Function(List<FushiClientUrl> current) transform,
   ) => _updatePairing(urls: transform);
 
-  /// 配对事实（地址列表 + 全局凭据）唯一的写路径（批 3 B5）：
+  /// 配对事实（地址列表，每行自带凭据与 hostId）唯一的写路径（批 3 B5）：
   ///
   /// - 读、改、写与键归并全在**一个库事务**里：同一个库上的事务互斥，后台地址学习、
   ///   链接配对、设置页各自的读-改-写不会互相覆盖（并发时后写者把前者的结果、甚至用户
   ///   刚删掉的 host 连同 token 写回来，审查问题 10）。不另设进程级写链——串行化的
   ///   范围就是这个库，别的库（测试里每例一个）的写不会被排在一起。
+  /// - 认领实体化（[materializeHostClaims]）：没记 hostId、但有 host 一侧证据（指纹 /
+  ///   行内凭据）认得出是哪台的行，写上那台的 hostId——读侧只看行上事实，删除按行上
+  ///   hostId 删一台时它随之一起删（`pr4751a`）。
   /// - 查词开关继承（[inheritInterconnectLookupDisabled]）。
-  /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 认领到
+  /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 被实体化
   ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
   ///   （[mergeHostKeyedState]），任何一步失败都不落。
-  /// - [issue]（链接配对签发凭据，与 [urls] 二选一）拿到写入前的地址列表与全局凭据——
-  ///   「同一台 host」按写入前的身份账判（[applyIssuedInterconnectToken]），与
-  ///   [hostKeyMerges] 同一口径：凭据作用域不因签发被认作新 host，凭据与按 host 记账的
-  ///   状态按同一个判定走。
-  /// - [urls] / [issue] 返回同一个实例、[token] 与现值相同 = 不写盘。
+  /// - [issue]（配对签发凭据，与 [urls] 二选一）拿到写入前的地址列表——「同一台 host」
+  ///   按写入前的身份账与 host 一侧的证据判（[applyIssuedInterconnectToken]），被证据
+  ///   并入的凭据作用域交给 [hostKeyMerges] 的 `proven`：凭据与按 host 记账的状态按同一个
+  ///   判定走。
+  /// - [urls] / [issue] 返回同一个实例（且没有可实体化的认领）= 不写盘。
   Future<List<FushiClientUrl>> _updatePairing({
     List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
-    List<FushiClientUrl> Function(
-      List<FushiClientUrl> current,
-      String? currentToken,
-    )?
+    HostCredentialIssue<FushiClientUrl> Function(List<FushiClientUrl> current)?
     issue,
-    (String?,)? token,
   }) async {
     assert(urls == null || issue == null, 'urls 与 issue 二选一');
     final (List<FushiClientUrl> after, bool changed) = await _db.transaction(
       () async {
         final List<FushiClientUrl> before = await getFushiClientUrls();
-        final String? beforeToken = await getFushiClientToken();
-        final String? afterToken = token == null ? beforeToken : token.$1;
+        final HostCredentialIssue<FushiClientUrl>? issued = issue?.call(before);
         final List<FushiClientUrl> edited =
-            issue?.call(before, beforeToken) ?? urls?.call(before) ?? before;
-        final List<FushiClientUrl> after = identical(edited, before)
+            issued?.rows ?? urls?.call(before) ?? before;
+        final List<FushiClientUrl> claimed = materializeHostClaims(
+          edited,
+          withHostId: (FushiClientUrl u, String hostId) =>
+              u.copyWith(hostId: hostId),
+        );
+        final List<FushiClientUrl> after = identical(claimed, before)
             ? before
-            : inheritInterconnectLookupDisabled(
-                before,
-                edited,
-                fallbackToken: afterToken,
-              );
-        final bool urlsChanged = !identical(after, before);
-        final bool tokenChanged = token != null && afterToken != beforeToken;
-        if (!urlsChanged && !tokenChanged) return (after, false);
-        if (urlsChanged) await _writeFushiClientUrls(after);
-        if (tokenChanged) await _writeFushiClientToken(afterToken);
+            : inheritInterconnectLookupDisabled(before, claimed);
+        if (identical(after, before)) return (after, false);
+        await _writeFushiClientUrls(after);
         await mergeHostKeyedState(
           _db,
           hostKeyMerges(
-            HostIdentityBook<FushiClientUrl>(after, fallbackToken: afterToken),
-            before: HostIdentityBook<FushiClientUrl>(
-              before,
-              fallbackToken: beforeToken,
-            ),
+            HostIdentityBook<FushiClientUrl>(after),
+            before: HostIdentityBook<FushiClientUrl>(before),
+            proven: issued?.provenScopes ?? const <CredentialScopeIdentity>{},
           ),
         );
         return (after, true);
@@ -1821,35 +1854,45 @@ class SyncRepository implements InterconnectPairingSource {
     return after;
   }
 
-  /// 启动时归并：升级前就已存在的认领关系 / 同一份凭据下的多条老地址，它们按旧口径
-  /// （每条地址各自的伪 id）落库的状态不会经历任何一次「写入」，所以启动时把别名并进
-  /// 规范键（[hostKeyMerges]，不带 before）。之后的变化都由写口 [_updatePairing] 在
+  /// 启动时归并：同一份凭据下的多条老地址按旧口径（每条地址各自的伪 id）落库的状态不会
+  /// 经历任何一次「写入」，所以启动时把别名并进规范键（[hostKeyMerges]，不带 before）；
+  /// v185 把认领实体化成 hostId 的老地址（[FushiClientUrl.aliasMergePending]）的地址键
+  /// 一并并进它行上的 hostId，同一事务清掉标记。之后的变化都由写口 [_updatePairing] 在
   /// 写入事务里并掉。与写口一样在一个库事务里读列表并归并，两者互斥；幂等，失败下次
   /// 启动重来。
   ///
   /// 由 `AppModel` 在仓库装载后、按 host 记账的服务（词典目录等）启动前调用一次；读身份
   /// 的地方（[getHostIdentityBook]）不触发写——读不该顺带开写事务。
   Future<void> settleHostKeys() => _db.transaction<void>(() async {
+    final List<FushiClientUrl> rows = await getFushiClientUrls();
+    final Map<HostIdentity, Set<String>> aliases =
+        <HostIdentity, Set<String>>{};
+    for (final FushiClientUrl u in rows) {
+      final String? hostId = HostIdentity.ownHostIdOf(u);
+      if (!u.aliasMergePending || hostId == null) continue;
+      (aliases[HostIdentity.hostId(hostId)] ??= <String>{}).addAll(<String>{
+        u.url,
+        HostIdentity.addressKeyOf(u.url),
+      });
+    }
     await mergeHostKeyedState(
       _db,
-      hostKeyMerges(
-        HostIdentityBook<FushiClientUrl>(
-          await getFushiClientUrls(),
-          fallbackToken: await getFushiClientToken(),
-        ),
-      ),
+      hostKeyMerges(HostIdentityBook<FushiClientUrl>(rows), aliases: aliases),
     );
+    if (rows.any((FushiClientUrl u) => u.aliasMergePending)) {
+      await _writeFushiClientUrls(<FushiClientUrl>[
+        for (final FushiClientUrl u in rows)
+          u.aliasMergePending ? u.withoutAliasMergePending() : u,
+      ]);
+    }
   });
 
-  /// 配对地址行 + 全局凭据的身份账本（[HostIdentityBook]）：需要「这条地址是哪台
-  /// host」的地方都从它判。按 host 记账的状态只在规范键名下（启动时 [settleHostKeys]、
-  /// 写口 [_updatePairing] 负责归并）。
+  /// 配对地址行的身份账本（[HostIdentityBook]）：需要「这条地址是哪台 host」的地方都
+  /// 从它判。按 host 记账的状态只在规范键名下（启动时 [settleHostKeys]、写口
+  /// [_updatePairing] 负责归并）。
   @override
   Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async {
-    return HostIdentityBook<FushiClientUrl>(
-      await getFushiClientUrls(),
-      fallbackToken: await getFushiClientToken(),
-    );
+    return HostIdentityBook<FushiClientUrl>(await getFushiClientUrls());
   }
 
   /// 按 host 记账的状态唯一的读-改-写入口（`host_keyed_scope.dart`）：在一个库事务里
@@ -1950,82 +1993,55 @@ class SyncRepository implements InterconnectPairingSource {
   /// 同语义的 norm，两份实现一旦漂开就会出现「铉扎握手过了、TOFU 说不符」）。
   static bool _fingerprintEquals(String a, String b) => fingerprintEquals(a, b);
 
-  Future<String?> getFushiClientToken() async {
-    final encoded = await _db.getPref(_keyFushiClientToken);
-    return encoded != null ? _decodeSecret(encoded) : null;
+  /// BUG-1550：用户在设置页手贴凭据——写到配对列表此刻的**每一行**（空 = 清掉各行的
+  /// 行内凭据）。与 v185 之前「全局键改成它、同时清掉各行残留的行内凭据」的生效结果相同：
+  /// 每条地址都用用户贴的这一份。之后新加的地址不借用它（没有全局回落了），各自配对或再贴。
+  /// 经 [_updatePairing]：认领实体化、键归并与写入同一事务。
+  Future<void> applyManualFushiClientToken(String? token) {
+    final String? v = (token == null || token.isEmpty) ? null : token;
+    return _updatePairing(
+      urls: (List<FushiClientUrl> urls) {
+        if (urls.every((FushiClientUrl u) => interconnectTokenFor(u) == v)) {
+          return urls;
+        }
+        return <FushiClientUrl>[
+          for (final FushiClientUrl u in urls) u.withToken(v),
+        ];
+      },
+    );
   }
 
-  /// 全局配对凭据。改它会改变靠它鉴权的老条目的身份（凭据作用域），所以与地址列表
-  /// 走同一条写路径 [_updatePairing]（键归并同一事务）。地址行上的行内凭据不动；用户
-  /// 手贴凭据要压过行内凭据时用 [overrideFushiClientToken]。
-  Future<void> setFushiClientToken(String? v) => _updatePairing(token: (v,));
-
-  /// BUG-1550：用户在设置页手贴凭据——显式覆盖：全局键改成 [v]，同时清掉各地址行上残留
-  /// 的 per-peer 凭据（否则那些行仍用旧凭据，用户贴了也不生效、还查不出为什么）。两件事
-  /// 在 [_updatePairing] 的同一个事务里落盘，身份账只变一次。
-  Future<void> overrideFushiClientToken(String? v) => _updatePairing(
-    token: (v,),
-    urls: (List<FushiClientUrl> urls) {
-      if (!urls.any((FushiClientUrl u) => u.token != null)) return urls;
-      return <FushiClientUrl>[
-        for (final FushiClientUrl u in urls)
-          FushiClientUrl(
-            url: u.url,
-            enabled: u.enabled,
-            fingerprintSha256: u.fingerprintSha256,
-            deviceName: u.deviceName,
-            hostId: u.hostId,
-            learned: u.learned,
-            addressKind: u.addressKind,
-            lookupEnabled: u.lookupEnabled,
-          ),
-      ];
-    },
-  );
-
-  Future<void> _writeFushiClientToken(String? v) async {
-    if (v == null) {
-      await _deleteKey(_keyFushiClientToken);
-      return;
-    }
-    await _setString(_keyFushiClientToken, _encodeSecret(v));
-  }
-
-  /// BUG-1550：把配对拿到的 per-peer token 落在**这一条地址**上，并同步写全局键。
-  ///
-  /// 两处都写的理由：地址行上的 token 让「多台对端各自一份凭据」成立（这是本 bug
-  /// 的根因修复）；全局键继续维持，是给之后手动补的、行内没有凭据的同 host 备用地址
-  /// 用的。全局键这一变只是「最近一次配对的凭据」跟着变：别的 host 上靠旧全局键鉴权的
-  /// 行实体化为行内旧凭据，这台 host 的全部行（按写入前的身份账判，含被认领进来的老行）
-  /// 换上新凭据，见 [applyIssuedInterconnectToken]（批 3 B5 复审）。
-  ///
-  /// [url] 不在列表里时只写全局键（配对流程会在此之前把地址 append 进去，正常路径
-  /// 不会走到；防御性处理避免凭据丢失）。
+  /// BUG-1550：把配对拿到的 per-peer token 落在**这一条地址**上（行内凭据；地址行上的
+  /// token 让「多台对端各自一份凭据」成立）。
   ///
   /// 53NT7G_tSO：host 按设备只认一份 token（重新配对即作废旧的），所以新 token 同时
   /// 写到**同一台 host 的全部地址**；[hostId]（配对时 ping 回报的身份）让还没归组的
-  /// 新地址先按指纹判据归组，见 [applyIssuedInterconnectToken]。
+  /// 新地址先按指纹判据归组，[evidence]（host 证明了自己是这条地址旧凭据的签发者）让
+  /// 只有凭据作用域的老 host 的其余地址一起换新、并进这台，见
+  /// [applyIssuedInterconnectToken]。
+  ///
+  /// [url] 不在列表里时什么都不写（配对流程会在此之前把地址 append 进去，正常路径
+  /// 不会走到）。
   ///
   /// 地址归属闸：[url] 已归另一台 host 而 [reassignOwner] 为 false 时，变换里抛
   /// [InterconnectAddressOwnerConflict]（与 [addFushiClientUrl] 抛
-  /// [FushiFingerprintMismatchException] 同一模式），列表与全局 token 键都不写。
+  /// [FushiFingerprintMismatchException] 同一模式），列表不写。
   Future<void> setFushiClientTokenForUrl(
     String url,
     String token, {
     String? hostId,
     bool reassignOwner = false,
+    IssuedCredentialEvidence? evidence,
   }) async {
     await _updatePairing(
-      issue: (List<FushiClientUrl> urls, String? currentToken) =>
-          applyIssuedInterconnectToken(
-            urls,
-            url: url,
-            token: token,
-            fallbackToken: currentToken,
-            hostId: hostId,
-            reassignOwner: reassignOwner,
-          ),
-      token: (token,),
+      issue: (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
+        urls,
+        url: url,
+        token: token,
+        hostId: hostId,
+        reassignOwner: reassignOwner,
+        evidence: evidence,
+      ),
     );
   }
 
@@ -2069,6 +2085,7 @@ class SyncRepository implements InterconnectPairingSource {
           learned: existing.learned,
           addressKind: existing.addressKind,
           lookupEnabled: existing.lookupEnabled,
+          aliasMergePending: existing.aliasMergePending,
         );
     });
     return cleared;

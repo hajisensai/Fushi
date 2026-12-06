@@ -77,6 +77,11 @@ class _ReaderHistoryDeleteDialogState extends State<ReaderHistoryDeleteDialog> {
 
   Future<void> _confirm() async {
     if (_saving) return;
+    // 「从所有设备删除」不可撤销 → 二次确认；取消则留在本框、不写回勾选记忆。
+    if (widget.showSyncScope && _syncDelete) {
+      final bool ok = await confirmSyncEverywhereDeletion(context);
+      if (!ok || !mounted) return;
+    }
     setState(() => _saving = true);
     try {
       // 本次勾选状态即下次默认值；被隐藏的那一项保持加载来的旧值，不会被覆盖。

@@ -28,23 +28,19 @@ const List<FushiClientUrl> _urls = <FushiClientUrl>[
   FushiClientUrl(url: 'http://10.0.0.5:38765', hostId: 'h2', deviceName: 'NAS'),
 ];
 
-/// 全局配对凭据（没带自己令牌的地址用它；[HostIdentity.of] 按它归 host）。
-const String _g = 'g';
-
 HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> urls) =>
-    HostIdentityBook<FushiClientUrl>(urls, fallbackToken: _g);
+    HostIdentityBook<FushiClientUrl>(urls);
 
 List<FushiClientUrl> _withLookup(
   List<FushiClientUrl> urls,
   String hostId,
   bool enabled,
-) =>
-    withInterconnectHostLookupEnabled(urls, hostId, enabled, fallbackToken: _g);
+) => withInterconnectHostLookupEnabled(urls, hostId, enabled);
 
 List<FushiClientUrl> _inherit(
   List<FushiClientUrl> before,
   List<FushiClientUrl> after,
-) => inheritInterconnectLookupDisabled(before, after, fallbackToken: _g);
+) => inheritInterconnectLookupDisabled(before, after);
 
 String _summary(List<FushiClientUrl> urls) =>
     remoteDictionaryServersSummary(_book(urls));
@@ -83,7 +79,7 @@ void main() {
       const FushiClientUrl(url: 'http://192.168.1.99:38765'),
     ]);
     expect(after[3].lookupEnabled, isFalse);
-    // 没有 hostId、与 h1 / h2 共用全局凭据（来源不可考）的新地址不归 h1，不跟着关。
+    // 没有 hostId、也还没有凭据（没有身份）的新地址不归 h1，不跟着关。
     expect(after[4].lookupEnabled, isTrue);
     // h2 开着：照常。
     expect(after[2].lookupEnabled, isTrue);
@@ -251,7 +247,6 @@ void main() {
         await applyInterconnectHostLookupIntent(
           hostId: hostId,
           enabled: enabled,
-          fallbackToken: _g,
           mutateUrls:
               (
                 List<FushiClientUrl> Function(List<FushiClientUrl>) transform,

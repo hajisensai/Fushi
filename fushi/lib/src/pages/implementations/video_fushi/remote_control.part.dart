@@ -406,6 +406,11 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       stillFrameAtMs: miningClipTimeMs(selection.startMs, cue.delayMs),
       sentence: '',
       cueSentence: null,
+      // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机制卡同一取法。
+      subtitleTracks: controller.subtitleTrackTextsInWindow(
+        windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
+        windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
+      ),
     ), overrides);
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     // 回跳锚点按句子所属那一行的时间轴记（原盘「全部播放」= 那一集，BUG-5356）。
@@ -437,6 +442,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       stillFrameAtMs: range.stillFrameAtMs,
       sentence: sentence,
       cueSentence: selection.cueSentence,
+      subtitleTracks: range.subtitleTracks,
       overrides: overrides,
       silent: true,
       forceForeground: true,

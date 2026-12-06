@@ -41,7 +41,7 @@ abstract final class _DiscoveryPackStages extends _VideoDownloadFormStages {
         'The download has no visible files',
       );
     }
-    await _pipeline._ensureDownloadedFileRows(job, backendFiles);
+    await _pipeline._recordBackendFileRows(job, backendFiles, downloaded: true);
     final Map<int, TorrentFileEntry> byIndex = <int, TorrentFileEntry>{
       for (final TorrentFileEntry file in backendFiles) file.index: file,
     };

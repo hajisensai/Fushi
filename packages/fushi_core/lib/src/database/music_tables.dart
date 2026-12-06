@@ -306,6 +306,56 @@ class MusicPlaylistEntries extends Table {
   IntColumn get addedAt => integer()();
 }
 
+/// 播放列表文件自动导入的指纹（v185，拍板台 `design-arch-i5-playlist-reimport`：用户「根本性
+/// 做完」，集成方定口径）。
+///
+/// 每份从曲库目录里的列表文件（m3u / m3u8 / pls）**自动导入**的歌单一行，键是歌单 uid
+/// （`importedMusicPlaylistUid`，由文件路径派生，所以不另存路径）。记两样东西：
+///
+/// - 导入（或上次按文件原地更新）时那份文件的指纹：修改时刻 [fileMtimeMs]、大小 [fileSize]、
+///   内容摘要 [fileDigest]——扫描时先比修改时刻 / 大小，变了再取字节比摘要；
+/// - 那一刻歌单内容的摘要 [entriesDigest]（歌单名 + 按位置排好的曲目 uid 序列）——歌单现在
+///   的摘要与它相等 = 用户导入后没改过（增删、排序、改名都算改过）。
+///
+/// 来源报不出修改时刻 / 大小时整份指纹记成未知（[fileMtimeMs] = -1、[fileSize] = 0），下次
+/// 扫描一律取内容比 [fileDigest]。
+///
+/// 文件变了且歌单没被用户改过 → 按文件原地更新、刷新这一行；用户改过 → 不覆盖、保留用户
+/// 版本；用户删掉的歌单（软删墓碑还在）不复活。没有这一行的自动导入歌单（v185 之前导入的）
+/// 不知道导入时的基线，一律当用户的歌单，不自动覆盖。两种摘要的算法与判据只在 app 的
+/// `music_local_playlists.dart` 一处。
+///
+/// 设备本地：指纹是本机那份文件的事实，不进备份 / 同步；无外键（与别的设备本地缓存表一样，
+/// 备份恢复回灌顺序无约束），歌单没了的行由导入判据当不存在处理。
+@DataClassName('MusicPlaylistFileImportRow')
+class MusicPlaylistFileImports extends Table {
+  TextColumn get playlistUid => text()();
+
+  /// 列表文件的修改时刻（毫秒）。
+  IntColumn get fileMtimeMs => integer()();
+
+  /// 列表文件的字节数。
+  IntColumn get fileSize => integer()();
+
+  /// 列表文件内容的摘要。
+  TextColumn get fileDigest => text()();
+
+  /// 导入 / 上次按文件更新后歌单内容的摘要。
+  TextColumn get entriesDigest => text()();
+
+  /// 这一行最后一次写入的时刻（毫秒）。
+  IntColumn get recordedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{playlistUid};
+
+  @override
+  List<String> get customConstraints => <String>[
+    "CHECK (playlist_uid != '' AND file_digest != '' AND entries_digest != '')",
+    'CHECK (file_size >= 0)',
+  ];
+}
+
 /// 远程曲目（schema v148，反馈 0tRY-D2JgG）：只能串流、不进扫描曲库的曲目（YouTube 内置音源、
 /// 在线音源插件）被用户「加入音乐库」或加进本地歌单后，在这里留一行元数据。
 ///

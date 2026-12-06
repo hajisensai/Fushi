@@ -71,6 +71,8 @@ import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
+import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
+import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
     show InterconnectLanRelocator, installInterconnectLanRelocation;
 import 'package:fushi/src/sync/interconnect_p2p_app.dart'
@@ -316,6 +318,10 @@ AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
 /// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
 LeaderboardDeepLink? _pendingArgvLeaderboardLink;
 
+/// 桌面冷启动 argv 里的年度总结深链（`fushi://wrapped?year=&return=`，官网年度总结页
+/// 「用 Fushi 打开」）。根 build 就绪后交给 `_yearWrappedLinks` 队列。
+YearWrappedLink? _pendingArgvYearWrappedLink;
+
 /// Single source of truth for the status/navigation bar overlay style.
 ///
 /// Maps an app [brightness] to the matching system bar icon brightness while
@@ -413,6 +419,11 @@ void main([List<String> args = const <String>[]]) {
       );
       if (leaderboardLink != null) {
         _pendingArgvLeaderboardLink = leaderboardLink;
+        break;
+      }
+      final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(arg);
+      if (wrappedLink != null) {
+        _pendingArgvYearWrappedLink = wrappedLink;
         break;
       }
       final String? word = lookupWordFromDeepLink(arg);
@@ -1255,6 +1266,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         run: _runLeaderboardLink,
       );
 
+  /// 官网年度总结页「用 Fushi 打开」的深链（`fushi://wrapped?…`），冷启动排队同上。
+  late final YearWrappedLinkQueue _yearWrappedLinks = YearWrappedLinkQueue(
+    isActive: () => mounted,
+    run: (YearWrappedLink link) => runYearWrappedLink(link, ref),
+    exclusive: true,
+  );
+
   /// 桌面小组件的快照采集 / 推送（Android / iOS / macOS 同一份 JSON）；其余平台整个不工作。
   late final WidgetSnapshotSource _widgetSnapshots = WidgetSnapshotSource(
     ref: ref,
@@ -2022,6 +2040,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _queueWidgetLink(link);
       case LeaderboardIncomingLink(:final LeaderboardDeepLink link):
         _queueLeaderboardLink(link);
+      case WrappedIncomingLink(:final YearWrappedLink link):
+        _queueYearWrappedLink(link);
       // iOS：快捷指令 / 其它 app 打开的 `fushi://lookup?word=` 交给应用内查词弹窗
       // （Android 的这条链接由 manifest 直接路由到 :popup 查词窗，到不了这里；
       // Windows 走 argv / WM_COPYDATA，见 [lookupWordFromDeepLink]）。
@@ -2136,8 +2156,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
+  /// 入站事件（快捷方式 / 排行榜 / 年度总结 / 小组件链接）能否立刻执行：根组件还挂着、
+  /// 且初始化已完成。未就绪的只入队，由 [rootShellInputsProvider] 的订阅补发。
+  /// 四个 `_queue*` 入口共用这一处判断，不各写一份。
+  bool get _inboundEventsReady =>
+      mounted && ref.read(appProvider).isInitialised;
+
   void _queueAppShortcut(AppShortcut shortcut) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
     // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
@@ -2157,9 +2183,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
+  }
+
+  void _queueYearWrappedLink(YearWrappedLink link) {
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
+    _yearWrappedLinks.enqueue(link, ready: ready);
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2175,7 +2207,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueWidgetLink(WidgetLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
   }
@@ -2466,6 +2498,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     if (leaderboardLink != null) {
       _queueLeaderboardLink(leaderboardLink);
+      return null;
+    }
+    final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(videoPath);
+    if (wrappedLink != null) {
+      _queueYearWrappedLink(wrappedLink);
       return null;
     }
     // BUG-1666：单实例转交的是「候选 argv 字符串」，不只视频路径——Anki 卡片上的
@@ -3865,6 +3902,12 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
     }
     _leaderboardLinks.schedule();
+    final YearWrappedLink? argvYearWrappedLink = _pendingArgvYearWrappedLink;
+    if (argvYearWrappedLink != null) {
+      _pendingArgvYearWrappedLink = null;
+      _yearWrappedLinks.enqueue(argvYearWrappedLink, ready: false);
+    }
+    _yearWrappedLinks.schedule();
     // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
     // 变化由 [onContextChanged] 去重后触发。
     if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
