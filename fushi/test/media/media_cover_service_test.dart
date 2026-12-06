@@ -302,7 +302,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/test_ep'),
           title: const Value('测试视频'),
-          videoPath: const Value('/tmp/test_ep.mkv'),
+          videoPath: Value(rootRegistry.toStored('/tmp/test_ep.mkv')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -329,7 +329,7 @@ void main() {
 
       expect(dest, p.join(covers.path, videoCoverFileName('video/test_ep')));
       expect(File(dest).existsSync(), isTrue);
-      expect((await row()).coverPath, dest);
+      expect(rootRegistry.resolveNullable((await row()).coverPath), dest);
       final CoverMeta? meta = await CoverMetaStore(covers).get('video/test_ep');
       expect(
         meta?.origin,
@@ -552,7 +552,9 @@ void main() {
       expect(saved, p.join(covers.path, videoCoverFileName('$id')));
       expect(File(saved).existsSync(), isTrue);
       expect(
-        (await db.getMediaCollectionById(id))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(id))!.coverPath,
+        ),
         saved,
         reason: '只落盘不写库 = 用户换了封面但界面永远看不到',
       );
@@ -564,8 +566,8 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/e1'),
           title: const Value('E1'),
-          videoPath: const Value('/v/e1.mkv'),
-          coverPath: const Value('/covers/e1.jpg'),
+          videoPath: Value(rootRegistry.toStored('/v/e1.mkv')),
+          coverPath: Value(rootRegistry.toStored('/covers/e1.jpg')),
         ),
       );
       await db.addToCollection(id, MediaKind.video, 'video/e1');
@@ -579,7 +581,9 @@ void main() {
       );
 
       expect(
-        (await db.getVideoBookByBookUid('video/e1'))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getVideoBookByBookUid('video/e1'))!.coverPath,
+        ),
         '/covers/e1.jpg',
         reason: '「匹配的是合集的封面，谁说应用到本机里面的视频了」——BUG-1211',
       );

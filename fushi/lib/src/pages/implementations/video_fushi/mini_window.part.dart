@@ -25,9 +25,9 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 本机有没有小窗可用：桌面恒有（主窗自己变形）；移动端取决于系统画中画，
   /// 只有 Android 有、且要 API 26+（见 [AndroidPictureInPicture.isSupported]）。
   bool get _miniWindowAvailable =>
-      // 网页档没有小窗：站点画面是 WebView2 子窗口，主窗缩成小窗塞不下站点布局，
-      // 系统画中画也拿不到这条画面。
-      !_webMode && (isDesktopPlatform || _pictureInPictureSupported);
+      // 网页档没有小窗（[_WebVideoPlaybackController.hasMiniWindow]）。
+      _driver.hasMiniWindow &&
+      (isDesktopPlatform || _pictureInPictureSupported);
 
   /// 当前画面宽高比；尺寸还没解析出来时退回 16:9（两个平台的小窗几何都要它，
   /// 且都不接受 0 / NaN）。
@@ -248,7 +248,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: <Color>[
-              _appleChrome ? const Color(0x33000000) : const Color(0x73000000),
+              _chromeSkin.miniWindowTopScrim,
               const Color(0x00000000),
             ],
           ),
@@ -426,7 +426,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 「控制条已经回来了、细线还挂着」的重影。
   Widget _buildVideoSlimProgressBar(VideoPlayerController controller) {
     final VideoControlsDensitySpec density = _controlsDensity;
-    final bool enabled = appModel.videoSlimProgressBar;
+    final bool enabled = appModel.prefsRepo.videoSlimProgressBar;
     final ColorScheme cs = _videoChromeColorScheme(context);
     return Positioned(
       left: 0,
@@ -462,7 +462,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
               final double lineHeight = 3 * _videoUiScale;
               final Widget bar = VideoSlimProgressBar(
                 // 有未落地的 seek 时读它的目标（细线自己不猜落地，见其 positionMs 注释）。
-                positionMs: () => controller.resumePositionMs,
+                positionMs: () => controller.resumePositionMs?.sinkMs,
                 durationMs: () => controller.durationMs,
                 // 播放器 chrome 的「主题色」口径：裸压固定深色 scrim 的前景必须取亮 tone
                 // primary，直接用 cs.primary 在浅色 / eink 主题下是深色、黑压黑不可见。
@@ -508,70 +508,26 @@ extension _VideoMiniWindow on _VideoFushiPageState {
     required IconData icon,
     required String tooltip,
     required VoidCallback onPressed,
-  }) {
-    // Apple：小窗右上角的退出钮是一枚小号玻璃圆钮（与居中三键同材质）。
-    if (_appleChrome) {
-      return Padding(
-        padding: EdgeInsets.all(2 * _videoUiScale),
-        child: VideoGlassCircleButton(
-          icon: icon,
-          tooltip: tooltip,
-          onPressed: onPressed,
-          size: 28 * _videoUiScale,
-          iconSize: 14 * _videoUiScale,
-        ),
-      );
-    }
-    return FushiIconButtonControl(
-      icon: FushiIcon(icon),
-      iconSize: 18 * _videoUiScale,
-      color: videoChromeNeutralForeground,
-      tooltip: tooltip,
-      onPressed: onPressed,
-      padding: EdgeInsets.all(4 * _videoUiScale),
-      constraints: const BoxConstraints(),
-    );
-  }
+  }) => _chromeSkin.miniWindowIconButton(
+    this,
+    icon: icon,
+    tooltip: tooltip,
+    onPressed: onPressed,
+  );
 
+  /// 小窗居中三键（[_VideoChromeSkin.miniWindowRoundButton]）。
   Widget _miniWindowRoundButton({
     required IconData icon,
     required String tooltip,
     required ColorScheme colorScheme,
     required VoidCallback onPressed,
     bool primary = false,
-  }) {
-    final double size = (primary ? 56 : 40) * _videoUiScale;
-    // Apple：系统画中画 / AVKit 居中三键——无填充色的透明液态玻璃圆钮，SF 实心
-    // 字形（FushiIcon 换形），主播放键更大。
-    if (_appleChrome) {
-      return VideoGlassCircleButton(
-        icon: icon,
-        tooltip: tooltip,
-        onPressed: onPressed,
-        size: size,
-        iconSize: size * (primary ? 0.42 : 0.4),
-      );
-    }
-    return FushiTooltip(
-      message: tooltip,
-      child: Material(
-        color: _osdSurfaceColor(colorScheme),
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: FushiIcon(
-              icon,
-              size: size * 0.5,
-              // 与圆底 [_osdSurfaceColor] 自配对（随 app 日间 / 深色模式）。
-              color: _osdTextColor(colorScheme),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  }) => _chromeSkin.miniWindowRoundButton(
+    this,
+    icon: icon,
+    tooltip: tooltip,
+    colorScheme: colorScheme,
+    onPressed: onPressed,
+    primary: primary,
+  );
 }

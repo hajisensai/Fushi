@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 void main() {
   Future<FushiDatabase> openV79Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 80),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
@@ -78,7 +79,7 @@ CREATE TABLE media_items (
     expect(online.position, 42);
     expect(online.duration, 100);
     final Map<String, dynamic> snap =
-        jsonDecode(online.snapshotJson) as Map<String, dynamic>;
+        jsonDecode(online.snapshotJson.encode()) as Map<String, dynamic>;
     expect(snap['title'], '在线漫画');
     expect(snap['imageUrl'], 'https://ex.com/c.jpg');
     expect(snap['author'], '作者');
@@ -88,7 +89,7 @@ CREATE TABLE media_items (
       (r) => r.mediaSource == 'hibiki',
     );
     final Map<String, dynamic> bookSnap =
-        jsonDecode(book.snapshotJson) as Map<String, dynamic>;
+        jsonDecode(book.snapshotJson.encode()) as Map<String, dynamic>;
     expect(
       bookSnap.containsKey('imageUrl'),
       isFalse,

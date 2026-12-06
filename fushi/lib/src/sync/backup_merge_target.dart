@@ -37,9 +37,12 @@ import 'package:fushi_audio/fushi_audio.dart'
     show
         FavoriteSentence,
         FavoriteSentenceRepository,
+        ReaderProgressGuard,
         ReaderProgressStore,
         ReaderProgressWrite;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart'
+    show MangaProgressStore;
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart' as collections;
@@ -62,11 +65,16 @@ sealed class BackupMergeWriteTarget {
 }
 
 /// 备份合并可直写的表：不是同步内核的表（与 [HostedManifestKind.landingTables] 不相交，
-/// 测试守）。新增一张要直写的表就在这里加一项。
+/// 测试守），也不是有落地广播的进度仓所有的表（`reader_positions` 归书级进度仓、
+/// `manga_chapter_states` 归章状态仓：直写不广播，开着的阅读器会话关书 flush 会把合并进来
+/// 的更新进度盖回去，BUG-5655 / BUG-5841；它们只经 [BackupMergeTarget.commitReaderPositions]
+/// / [BackupMergeTarget.commitMangaChapterStates] 落）。新增一张要直写的表就在这里加一项。
 enum BackupMergeTable implements BackupMergeWriteTarget {
   activityEvents('activity_events'),
   ankiMappings('anki_mappings'),
   audioCues('audio_cues'),
+  audiobookPlaybackSettings('audiobook_playback_settings'),
+  audiobookProgress('audiobook_progress'),
   audiobooks('audiobooks'),
   bookCustomCss('book_custom_css'),
   bookProfiles('book_profiles'),
@@ -103,6 +111,7 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
   studySegments('study_segments'),
   videoBooks('video_books'),
   videoHourlyLogs('video_hourly_logs'),
+  videoProgress('video_progress'),
   videoWatchStatistics('video_watch_statistics');
 
   const BackupMergeTable(this.sql);
@@ -198,6 +207,13 @@ final class BackupMergeReader {
   /// 阅读进度仓对 [writes] 的裁决里会落地几条（只算不写）。
   Future<int> countReaderPositionLandings(List<ReaderProgressWrite> writes) =>
       ReaderProgressStore(_db).countLandings(writes);
+
+  /// 章状态仓对备份章状态 [rows] 的裁决里会落几章（只算不写，与
+  /// [BackupMergeTarget.commitMangaChapterStates] 同一套分派与裁决）。
+  Future<int> countMangaChapterLandings(
+    List<MangaChapterStateRow> rows, {
+    required ReaderProgressGuard guard,
+  }) => MangaProgressStore(_db).countBackupLandings(rows, guard: guard);
 
   /// 本库全部收藏句。
   Future<List<FavoriteSentence>> favoriteSentences() =>
@@ -299,6 +315,12 @@ final class BackupMergeTarget extends BackupMergeReader {
   /// 阅读位置经进度仓落地（裁决与广播都在进度仓，BUG-5655）。
   Future<int> commitReaderPositions(List<ReaderProgressWrite> writes) =>
       ReaderProgressStore(_db).commitAll(writes);
+
+  /// 漫画章状态经章状态仓落地（按书的形态分派、裁决与广播都在仓里，BUG-5841）。
+  Future<int> commitMangaChapterStates(
+    List<MangaChapterStateRow> rows, {
+    required ReaderProgressGuard guard,
+  }) => MangaProgressStore(_db).adoptBackupStates(rows, guard: guard);
 
   /// 收藏句整表写回（`favorite_sentences`）。
   Future<void> replaceFavoriteSentences(List<FavoriteSentence> sentences) =>

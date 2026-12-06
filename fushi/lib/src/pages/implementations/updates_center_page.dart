@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -23,13 +22,13 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 更新中心（v101）：四个域的更新事件汇成一页。
 ///
@@ -189,24 +188,36 @@ class _UpdatesCenterPageState extends State<UpdatesCenterPage>
     // 的分段控件——不再用 M3E 悬浮工具栏顶替导航栏。
     // 重设计外壳（墨水屏除外）：页头大字——页名 + 平铺的三项动作，域筛选是页名
     // 下一行（与库页二级页签同一组件，[_buildMastheadFilter]）。
-    final bool masthead = shellRedesignActive(context);
-    final bool apple = isGlassDesign(context);
-    final bool split = masthead || apple;
-    return FushiPageScaffold(
-      masthead: true,
-      title: t.updates_center_title,
-      header: split ? null : _buildTopBar(context),
-      actions: split ? _buildAppleActions() : const <Widget>[],
-      headerBottom: masthead
-          ? _buildMastheadFilter()
-          : apple
-          ? _buildAppleFilter()
-          : null,
-      // Builder：正文要在页头脚手架之内取 MediaQuery 顶部让位（状态栏 + 浮动
-      // 页头）。
-      body: Builder(builder: _buildList),
+    if (shellRedesignActive(context)) {
+      return _scaffold(
+        actions: _buildAppleActions(),
+        headerBottom: _buildMastheadFilter(),
+      );
+    }
+    return FushiSkinSwitch(
+      material: (BuildContext context) =>
+          _scaffold(header: _buildTopBar(context)),
+      apple: (_) => _scaffold(
+        actions: _buildAppleActions(),
+        headerBottom: _buildAppleFilter(),
+      ),
     );
   }
+
+  Widget _scaffold({
+    Widget? header,
+    List<Widget> actions = const <Widget>[],
+    Widget? headerBottom,
+  }) => FushiPageScaffold(
+    masthead: true,
+    title: t.updates_center_title,
+    header: header,
+    actions: actions,
+    headerBottom: headerBottom,
+    // Builder：正文要在页头脚手架之内取 MediaQuery 顶部让位（状态栏 + 浮动
+    // 页头）。
+    body: Builder(builder: _buildList),
+  );
 
   /// Apple 导航栏右侧动作：与 MD3「⋯」里同三项，默认平铺、放不下时由
   /// [FushiPageHeader] 收进它自己的 ⋯ 菜单。
@@ -499,7 +510,6 @@ class _UpdateEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final UpdateFeedKind? kind = UpdateFeedKind.fromDbValue(entry.kind);
     final bool unseen = fresh;
     final Map<String, Object?> detail = decodeUpdateFeedDetail(
@@ -565,9 +575,7 @@ class _UpdateEntryTile extends StatelessWidget {
       trailing: unseen
           ? DecoratedBox(
               decoration: BoxDecoration(
-                color: isGlassDesign(context)
-                    ? appleColorsOf(context).accent
-                    : theme.colorScheme.primary,
+                color: FushiRoleColors.of(context).accent,
                 shape: BoxShape.circle,
               ),
               child: const SizedBox.square(dimension: 8),

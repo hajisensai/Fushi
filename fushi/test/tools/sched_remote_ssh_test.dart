@@ -15,10 +15,12 @@ import '../../tool/sched/sched_exes.dart';
 import '../../tool/sched/sched_launch.dart'
     show SchedResources, kSchedResourceFiles, schedBundleResources;
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_claims.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/sched/sched_worker_config.dart';
+import '../../tool/sched/sched_worker_scripts.dart';
 
 const String _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -44,6 +46,18 @@ final String _slotScript = File(
   'tool/dist_test/worker_slot.sh',
 ).readAsStringSync().replaceAll('\r\n', '\n');
 
+/// develop's worker files as the daemon would hold them.
+final SchedWorkerFiles _files = SchedWorkerFiles(
+  version: 'f' * 40,
+  files: <String, List<int>>{
+    'worker_run.sh': utf8.encode('echo run\n'),
+    'worker_prepare.sh': utf8.encode('echo prepare\n'),
+  },
+);
+
+({SchedWorkerFiles? files, String? why}) _haveFiles() =>
+    (files: _files, why: null);
+
 /// One process the code under test started.
 class _Call {
   _Call(this.executable, this.args, this.environment);
@@ -56,6 +70,10 @@ class _Call {
 
   /// The remote command of an ssh call.
   String get remote => args.last;
+
+  /// [remote] without the `as <tenure> ` a shim step of a lock taken with
+  /// handover goes under.
+  String get step => remote.replaceFirst(RegExp(r'^as \S+ '), '');
 }
 
 class _Stdin implements StreamConsumer<List<int>> {
@@ -134,7 +152,7 @@ class _Transport {
   ({String verb, Future<void> gate})? replyHold;
 
   bool _matches(({String verb, Future<void> gate})? hold, _Call call) =>
-      hold != null && !call.isGit && call.remote.startsWith(hold.verb);
+      hold != null && !call.isGit && call.step.startsWith(hold.verb);
 
   Future<Process> start(
     String executable,
@@ -165,7 +183,7 @@ class _Transport {
   }
 
   Iterable<_Call> where(String verb) =>
-      calls.where((_Call c) => !c.isGit && c.remote.startsWith('$verb '));
+      calls.where((_Call c) => !c.isGit && c.step.startsWith('$verb '));
   Iterable<_Call> get pushes => calls.where((_Call c) => c.isGit);
 }
 
@@ -176,7 +194,7 @@ _Reply _fail(int code, String err, [String out = '']) =>
 /// A worker that does what it is asked.
 _Reply _happy(_Call c) {
   if (c.isGit) return _ok();
-  final String r = c.remote;
+  final String r = c.step;
   if (r.startsWith('lock ')) return _ok('locked work\n');
   if (r.startsWith('prepare ')) return _ok('prepared\n');
   if (r.startsWith('finish ') || r.startsWith('kill ')) return _ok();
@@ -196,21 +214,79 @@ const DistWorkerConfig _shimConfig = DistWorkerConfig(
 void main() {
   late _Transport t;
   late SshSchedRemote node;
+  // This machine's record of the remote slots (sched_remote_claims.dart),
+  // fresh for each test.
+  late Directory claimsDir;
+  late SchedRemoteClaims claims;
   final List<String> logs = <String>[];
   void log(String line) => logs.add(line);
 
   SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
     config,
     slotScript: _slotScript,
+    workerFiles: _haveFiles,
+    claims: claims,
     start: t.start,
     killTree: (Process p) async => p.kill(),
   );
 
   setUp(() {
     logs.clear();
+    claimsDir = Directory.systemTemp.createTempSync('sched_claims_');
+    claims = SchedRemoteClaims(claimsDir, owner: 'scheduler A');
     t = _Transport(_happy);
     node = make(_shimConfig);
   });
+
+  tearDown(() {
+    // A test may leave a slot claimed (a ready without its yieldSlot, a
+    // gate never opened): its lock file stays open, and on Windows the
+    // directory with it; each test has its own, so nothing carries over.
+    try {
+      claimsDir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Left in the temp directory.
+    }
+  });
+
+  // Review of #4821: ssh that does not start here (no perl for its process
+  // group) is this machine's failure; the node was never asked.
+  test(
+    'a probe whose ssh cannot start here says so, not unreachable',
+    () async {
+      const String noPerl =
+          'this machine has no perl (none on PATH /usr/bin), which every step '
+          'process needs for its process group; install perl';
+      final SshSchedRemote here = SshSchedRemote(
+        _shimConfig,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: claims,
+        start:
+            (
+              String executable,
+              List<String> arguments, {
+              Map<String, String>? environment,
+              String? workingDirectory,
+            }) async =>
+                throw ProcessException(executable, arguments, noPerl, 2),
+        killTree: (Process p) async {},
+      );
+      final SchedProbe p = await here.probe();
+      expect(p.localWhy, contains(noPerl));
+      expect(
+        p.unhealthyWhy,
+        startsWith('not reached from here: cannot start '),
+      );
+      expect(p.unhealthyWhy, contains('has no perl'));
+      expect(p.unhealthyWhy, isNot(contains('unreachable')));
+      // A node that does not answer still is.
+      expect(
+        const SchedProbe(reachable: false, why: 'timeout').unhealthyWhy,
+        'unreachable: timeout',
+      );
+    },
+  );
 
   test(
     'the lock is taken once and kept across batches and snapshots',
@@ -219,7 +295,7 @@ void main() {
       expect(t.where('lock'), hasLength(1));
       final String tenure = node.tenureOf(0)!;
       expect(tenure, matches(_tenure));
-      expect(t.where('lock').single.remote, 'lock 1 $tenure 0');
+      expect(t.where('lock').single.step, 'lock 1 $tenure 0 handover');
       expect(node.warmCommit(0), _a);
 
       // The same snapshot again: warm, nothing goes over the wire.
@@ -241,7 +317,7 @@ void main() {
       expect(t.where('lock'), hasLength(1));
       expect(node.tenureOf(0), tenure);
       expect(t.pushes, hasLength(2));
-      expect(t.where('prepare').map((_Call c) => c.remote), <String>[
+      expect(t.where('prepare').map((_Call c) => c.step), <String>[
         'prepare 1 $_a',
         'prepare 1 $_b',
       ]);
@@ -253,7 +329,7 @@ void main() {
     'a snapshot is pushed to a slot once, forced to the tenure ref',
     () async {
       await node.prefetch(_snapA, log: log);
-      expect(t.where('lock').map((_Call c) => c.remote.split(' ')[1]), <String>[
+      expect(t.where('lock').map((_Call c) => c.step.split(' ')[1]), <String>[
         '1',
         '2',
       ]);
@@ -294,7 +370,7 @@ void main() {
     await node.ready(0, _snapA, log: log);
     bool lostOnce = false;
     t.reply = (_Call c) {
-      if (!c.isGit && c.remote.startsWith('prepare ') && !lostOnce) {
+      if (!c.isGit && c.step.startsWith('prepare ') && !lostOnce) {
         lostOnce = true;
         return _fail(2, 'error: slot is not locked; call lock first\n');
       }
@@ -308,7 +384,7 @@ void main() {
 
     // Found at run time: infra, and the next ready starts over.
     t.reply = (_Call c) {
-      if (!c.isGit && c.remote.startsWith('run ')) {
+      if (!c.isGit && c.step.startsWith('run ')) {
         return _fail(2, 'error: slot is not locked; call lock first\n');
       }
       return _happy(c);
@@ -329,6 +405,96 @@ void main() {
     expect(t.where('lock'), hasLength(3));
   });
 
+  // BUG-5831: the lock is taken with consent to hand it over between
+  // batches, so every step that touches the checkout goes as its tenure's
+  // and is refused once another run has the lock.
+  group('handover', () {
+    test('a shim slot is locked with handover and every step goes as its '
+        'tenure', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(t.where('lock').single.remote, 'lock 1 $tenure 0 handover');
+      expect(t.where('prepare').single.remote, 'as $tenure prepare 1 $_a');
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(t.where('run').single.remote, startsWith('as $tenure run 1 '));
+    });
+
+    test('a shim from before the handover is locked as before and gets '
+        'plain steps; it is not asked again', () async {
+      t.reply = (_Call c) =>
+          !c.isGit && c.step.startsWith('lock ') && c.step.endsWith(' handover')
+          ? _fail(2, 'error: usage: lock <slot> <runId> [wait]\n')
+          : _happy(c);
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(t.where('lock').map((_Call c) => c.remote), <String>[
+        'lock 1 $tenure 0 handover',
+        'lock 1 $tenure 0',
+      ]);
+      expect(t.where('prepare').single.remote, 'prepare 1 $_a');
+      await node.ready(1, _snapA, log: log);
+      expect(t.where('lock').last.remote, 'lock 2 ${node.tenureOf(1)} 0');
+      expect(t.where('lock'), hasLength(3));
+    });
+
+    test('a batch whose lock went to another run between batches never '
+        'started: busy, no fault of its units, the slot cold', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+          ? _fail(
+              2,
+              'error: slot is not locked by $tenure (it is '
+              '20261204-130000-bbbb\'s now); call lock first\n',
+            )
+          : _happy(c);
+      final SchedRemoteResult r = await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(r.infra, contains('went to another run between batches'));
+      expect(r.infraKind, SchedRemoteFailureKind.busy);
+      expect(node.heldSlots, isEmpty);
+      expect(node.warmCommit(0), isNull);
+    });
+
+    test('a reclaim whose kill fails for anything but the connection is '
+        'leftovers, not a fault of the units', () async {
+      await node.ready(0, _snapA, log: log);
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+          ? _fail(76, 'stalled: pub get made no progress for 600s\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapB, log: log),
+        throwsA(isA<SchedRemoteFailure>()),
+      );
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('kill ')
+          ? _fail(1, 'kill: operation not permitted\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapB, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => f.kind,
+            'kind',
+            SchedRemoteFailureKind.leftovers,
+          ),
+        ),
+      );
+    });
+  });
+
   group('ready failures are typed', () {
     Future<SchedRemoteFailureKind> kindOf(_Reply Function(_Call) reply) async {
       t.reply = reply;
@@ -343,7 +509,7 @@ void main() {
     test('lock held by someone else: busy', () async {
       expect(
         await kindOf(
-          (_Call c) => !c.isGit && c.remote.startsWith('lock ')
+          (_Call c) => !c.isGit && c.step.startsWith('lock ')
               ? _fail(
                   75,
                   'busy: in use by dist_test run 20261130-000000-ffff '
@@ -381,7 +547,7 @@ void main() {
       () async {
         expect(
           await kindOf(
-            (_Call c) => !c.isGit && c.remote.startsWith('prepare ')
+            (_Call c) => !c.isGit && c.step.startsWith('prepare ')
                 ? _fail(
                     3,
                     'Flutter 3.49 here, the snapshot wants 3.50\n',
@@ -406,7 +572,7 @@ void main() {
       );
       expect(
         await kindOf(
-          (_Call c) => !c.isGit && c.remote.startsWith('prepare ')
+          (_Call c) => !c.isGit && c.step.startsWith('prepare ')
               ? _fail(2, 'error: checkout $_a failed\n')
               : _happy(c),
         ),
@@ -419,7 +585,7 @@ void main() {
       () async {
         expect(
           await kindOf(
-            (_Call c) => !c.isGit && c.remote.startsWith('prepare ')
+            (_Call c) => !c.isGit && c.step.startsWith('prepare ')
                 ? _fail(76, 'stalled: pub get made no progress for 600s\n')
                 : _happy(c),
           ),
@@ -445,9 +611,9 @@ void main() {
     }) {
       t.reply = (_Call c) =>
           !c.isGit &&
-              (c.remote.startsWith('run ') ||
-                  c.remote.startsWith('analyze ') ||
-                  c.remote.startsWith('build '))
+              (c.step.startsWith('run ') ||
+                  c.step.startsWith('analyze ') ||
+                  c.step.startsWith('build '))
           ? reply(c)
           : _happy(c);
       return node.run(
@@ -494,7 +660,7 @@ void main() {
           coverage: true,
         ),
       );
-      expect(t.where('run').map((_Call c) => c.remote), <String>[
+      expect(t.where('run').map((_Call c) => c.step), <String>[
         'run 1 4',
         'run 1 2 --fushi-package=fushi_core --name x --coverage',
       ]);
@@ -506,7 +672,7 @@ void main() {
         timeout: const Duration(milliseconds: 200),
       );
       expect(r.infra, contains('timed out'));
-      expect(t.where('kill').single.remote, 'kill 1');
+      expect(t.where('kill').single.step, 'kill 1');
     });
 
     test('kill() ends a batch as infra "killed"', () async {
@@ -535,7 +701,7 @@ void main() {
         const Duration(seconds: 5),
       );
       expect(r.infra, 'killed');
-      expect(t.where('kill').single.remote, 'kill 1');
+      expect(t.where('kill').single.step, 'kill 1');
       // The next batch is not killed by the old request.
       t.startHold = null;
       expect((await run((_Call c) => _ok())).infra, isNull);
@@ -571,7 +737,7 @@ void main() {
         )).infra,
         contains('no Android NDK'),
       );
-      expect(t.where('build').single.remote, 'build 1 flutter apk --debug');
+      expect(t.where('build').single.step, 'build 1 flutter apk --debug');
     });
 
     test(
@@ -595,7 +761,7 @@ void main() {
           ],
         );
         expect(ok.exitCode, 0);
-        expect(t.where('analyze').single.remote, 'analyze 1 --fatal-infos');
+        expect(t.where('analyze').single.step, 'analyze 1 --fatal-infos');
         expect(
           t.where('analyze').single.stdin,
           'dart fushi\nfushi/lib/main.dart\npackages/fushi_engine/lib/sync\n',
@@ -683,7 +849,7 @@ void main() {
       'mem_total_mb=15917\n',
     );
     final SchedProbe p = await node.probe();
-    expect(t.calls.single.remote, 'hello');
+    expect(t.calls.single.step, 'hello');
     expect(p.reachable, isTrue);
     expect(p.flutterVersion, '3.50.0');
     expect(p.paused, isFalse);
@@ -718,7 +884,7 @@ void main() {
           _ok('flutter=3.50.0\nfree_disk_gb=90\nexes=node,chrome\n');
       final SchedProbe p = await node.probe(executables: true);
       expect(
-        t.calls.single.remote,
+        t.calls.single.step,
         <String>['hello', ...schedExeProbeSpecs()].join(' '),
       );
       expect(p.executables, <String>{'node', 'chrome'});
@@ -727,7 +893,7 @@ void main() {
       expect(old.executables, isNull);
       expect(old.unhealthyWhy, isNull, reason: 'still healthy, just no exes');
       final SchedProbe plain = await node.probe();
-      expect(t.calls.last.remote, 'hello');
+      expect(t.calls.last.step, 'hello');
       expect(plain.executables, isNull);
       // Configured host executables do not count; configured others do.
       expect(node.capabilities, isEmpty);
@@ -742,7 +908,7 @@ void main() {
       1,
     }, reason: 'the lock is recorded where taken');
     await node.release(1);
-    expect(t.where('finish').single.remote, 'finish 2 $tenure');
+    expect(t.where('finish').single.step, 'finish 2 $tenure');
     expect(node.tenureOf(1), isNull);
     expect(node.heldSlots, isEmpty);
     expect(node.warmCommit(1), isNull);
@@ -752,6 +918,250 @@ void main() {
     await node.ready(1, _snapA, log: log);
     expect(t.where('lock'), hasLength(2));
     expect(t.pushes, hasLength(2));
+  });
+
+  // 2026-12-04: every scheduler of this machine (the shared daemon and
+  // each checkout's private one) kept its own tenure per slot and held the
+  // lock between batches; the others met it `busy: in use by dist_test run
+  // <id> (between steps ...)` 471 times. The slot is the machine's now.
+  group("this machine's schedulers share a slot", () {
+    late SchedRemoteClaims otherClaims;
+    late SshSchedRemote other;
+
+    setUp(() {
+      otherClaims = SchedRemoteClaims(claimsDir, owner: 'scheduler B');
+      other = SshSchedRemote(
+        _shimConfig,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: otherClaims,
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+    });
+
+    test('a slot one uses is taken for the other until it is yielded, then '
+        'used under the same lock, warm, with nothing sent', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(other.inUseElsewhere, <int, String>{0: 'scheduler A'});
+      expect(node.inUseElsewhere, isEmpty);
+      await expectLater(
+        other.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>()
+              .having(
+                (SchedRemoteFailure f) => f.kind,
+                'kind',
+                SchedRemoteFailureKind.taken,
+              )
+              .having(
+                (SchedRemoteFailure f) => f.message,
+                'message',
+                contains('scheduler A'),
+              ),
+        ),
+      );
+      // A prefetch goes around it (slot 2 is free: taken, pushed, let go).
+      await other.prefetch(_snapA, log: log);
+      expect(t.where('lock').map((_Call c) => c.step.split(' ')[1]), <String>[
+        '1',
+        '2',
+      ]);
+      expect(node.inUseElsewhere, isEmpty, reason: 'the prefetch let go');
+      expect(node.heldSlots, <int>{0, 1}, reason: "the machine's locks");
+
+      await node.yieldSlot(0);
+      expect(other.inUseElsewhere, isEmpty);
+      final int before = t.calls.length;
+      await other.ready(0, _snapA, log: log);
+      expect(t.calls.length, before, reason: 'held, warm and confirmed');
+      expect(other.tenureOf(0), tenure);
+      expect(node.inUseElsewhere, <int, String>{0: 'scheduler B'});
+
+      // Another snapshot: pushed under the same tenure, never locked anew.
+      await other.ready(0, _snapB, log: log);
+      expect(t.where('lock'), hasLength(2));
+      expect(t.pushes.last.args, contains('+$_b:refs/dist/$tenure'));
+      await other.yieldSlot(0);
+      expect(node.warmCommit(0), _b, reason: 'what B prepared there');
+      final int after = t.calls.length;
+      await node.ready(0, _snapB, log: log);
+      expect(t.calls.length, after, reason: 'warm with B already');
+    });
+
+    // Review of #4869: the daemon named slots from 0 and the worker from 1,
+    // so a busy friend#1 in the log was the worker's slot 2.
+    test(
+      'a slot is named as its worker numbers it, in every message',
+      () async {
+        await node.ready(1, _snapA, log: log);
+        expect(t.where('lock').single.step, startsWith('lock 2 '));
+        await expectLater(
+          other.ready(1, _snapA, log: log),
+          throwsA(
+            isA<SchedRemoteFailure>().having(
+              (SchedRemoteFailure f) => f.message,
+              'message',
+              startsWith('friend#2: '),
+            ),
+          ),
+        );
+        t.reply = (_Call c) => !c.isGit && c.step.startsWith('lock ')
+            ? _fail(75, 'busy: in use by dist_test run 20261130-000000-ffff\n')
+            : _happy(c);
+        await expectLater(
+          other.ready(0, _snapA, log: log),
+          throwsA(
+            isA<SchedRemoteFailure>().having(
+              (SchedRemoteFailure f) => f.message,
+              'message',
+              startsWith('friend#1: '),
+            ),
+          ),
+        );
+        expect(t.where('lock').last.step, startsWith('lock 1 '));
+      },
+    );
+
+    test('a lock found lost is taken again under the same tenure', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+          ? _fail(2, 'error: slot is not locked; call lock first\n')
+          : _happy(c);
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(node.tenureOf(0), isNull);
+      // The far end still has it under that tenure (a shim without slot.sh
+      // turns its own owner away): ours, not busy.
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('lock ')
+          ? _fail(
+              75,
+              'busy: in use by dist_test run $tenure '
+              '(between steps, last heartbeat 3s ago)\n',
+            )
+          : _happy(c);
+      await node.ready(0, _snapA, log: log);
+      expect(t.where('lock').map((_Call c) => c.step), <String>[
+        'lock 1 $tenure 0 handover',
+        'lock 1 $tenure 0 handover',
+      ]);
+      expect(node.tenureOf(0), tenure);
+    });
+
+    // Review of #4869: taken again under the same tenure, the far end
+    // found its own owner and only refreshed the lock, so the next batch
+    // ran next to what the stalled step had left there.
+    test('a slot not trusted any more is reclaimed: what is left on it is '
+        'ended before anything runs there', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(t.where('kill'), isEmpty, reason: 'a first take is no reclaim');
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+          ? _fail(76, 'stalled: pub get made no progress for 600s\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapB, log: log),
+        throwsA(isA<SchedRemoteFailure>()),
+      );
+      t.reply = _happy;
+      final int from = t.calls.length;
+      await node.ready(0, _snapB, log: log);
+      final List<String> after = <String>[
+        for (final _Call c in t.calls.skip(from))
+          c.isGit ? 'push' : c.step.split(' ').take(2).join(' '),
+      ];
+      expect(after, <String>['lock 1', 'kill 1', 'push', 'prepare 1']);
+      expect(t.where('lock').last.step, 'lock 1 $tenure 0 handover');
+      // Trusted again: a renewal later sends no kill.
+      await node.ready(0, _snapB, log: log);
+      expect(t.where('kill'), hasLength(1));
+    });
+
+    test('a record its scheduler left in use is not trusted: cold, '
+        'reclaimed, never warm', () async {
+      final SchedRemoteSlotClaim dead = SchedRemoteClaims(
+        claimsDir,
+        owner: 'scheduler D (died)',
+      ).slot(node: 'friend', host: 'u@friend', checkout: 'work');
+      expect(dead.tryClaim(), isTrue);
+      dead.write(
+        SchedRemoteSlotRecord(
+          tenure: '20261204-120000-dddd',
+          held: true,
+          confirmedMs: DateTime.now().millisecondsSinceEpoch,
+          have: const <String>{_a},
+          warm: _a,
+          user: 'scheduler D (died)',
+          inUse: true,
+        ),
+      );
+      dead.unclaim();
+      expect(node.warmCommit(0), _a, reason: 'what the record says');
+
+      await node.ready(0, _snapA, log: log);
+      expect(
+        t.where('lock').single.step,
+        'lock 1 20261204-120000-dddd 0 handover',
+      );
+      expect(t.where('kill').single.step, 'kill 1');
+      expect(t.pushes, hasLength(1), reason: 'what it had is not trusted');
+      expect(t.where('prepare').single.step, 'prepare 1 $_a');
+    });
+
+    test('a reclaim whose kill fails takes nothing on: the next take '
+        'reclaims again', () async {
+      await node.ready(0, _snapA, log: log);
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+          ? _fail(2, 'error: slot is not locked; call lock first\n')
+          : _happy(c);
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('kill ')
+          ? _fail(255, 'ssh: connect to host friend: timed out\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => f.kind,
+            'kind',
+            SchedRemoteFailureKind.unreachable,
+          ),
+        ),
+      );
+      expect(t.where('prepare'), hasLength(1), reason: 'nothing ran there');
+      t.reply = _happy;
+      await node.ready(0, _snapA, log: log);
+      expect(t.where('kill'), hasLength(2));
+    });
+
+    test('an idle release leaves a slot another used within idleFor, and a '
+        "closing scheduler leaves another's warm slot", () async {
+      await node.ready(0, _snapA, log: log);
+      await node.yieldSlot(0);
+      await other.release(0, idleFor: const Duration(minutes: 10));
+      expect(t.where('finish'), isEmpty);
+      await other.close();
+      expect(t.where('finish'), isEmpty);
+      expect(node.heldSlots, <int>{0});
+      await node.close();
+      expect(t.where('finish').single.step, startsWith('finish 1 '));
+      expect(node.heldSlots, isEmpty);
+    });
   });
 
   test('close() lets go of locks whose take was in flight, after it lands; '
@@ -775,10 +1185,10 @@ void main() {
     await fetching;
     // Each lock taken is let go under the tenure it was taken with.
     expect(
-      t.where('finish').map((_Call c) => c.remote),
+      t.where('finish').map((_Call c) => c.step),
       unorderedEquals(<String>[
         for (final _Call l in locks)
-          'finish ${l.remote.split(' ')[1]} ${l.remote.split(' ')[2]}',
+          'finish ${l.step.split(' ')[1]} ${l.step.split(' ')[2]}',
       ]),
     );
     expect(t.pushes, isEmpty, reason: 'closed while taking: nothing pushed');
@@ -812,7 +1222,7 @@ void main() {
     await expectLater(readying, throwsA(isA<SchedRemoteFailure>()));
     await closing;
     expect(
-      t.where('finish').map((_Call c) => c.remote.split(' ')[1]),
+      t.where('finish').map((_Call c) => c.step.split(' ')[1]),
       unorderedEquals(<String>['1', '2']),
     );
     expect(node.heldSlots, isEmpty);
@@ -832,7 +1242,7 @@ void main() {
 
     _Reply trusted(_Call c) {
       if (c.isGit) return _ok();
-      if (c.remote.contains('bash -s -- take')) return _ok('locked\n');
+      if (c.step.contains('bash -s -- take')) return _ok('locked\n');
       return _ok();
     }
 
@@ -841,26 +1251,95 @@ void main() {
       node = make(mac);
     });
 
+    test('a take worker_slot.sh refused for leftovers it could not end is '
+        'leftovers', () async {
+      t.reply = (_Call c) => !c.isGit && c.step.contains('bash -s -- take')
+          ? _fail(
+              2,
+              'no worker_kill.sh in /x to end what is left\n'
+              'error: take of /x: what is left there was not ended\n',
+            )
+          : trusted(c);
+      await expectLater(
+        node.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => f.kind,
+            'kind',
+            SchedRemoteFailureKind.leftovers,
+          ),
+        ),
+      );
+    });
+
+    test('a reclaim asks worker_slot.sh to end the leftovers even for its '
+        'own owner; a first take does not', () async {
+      final SchedRemoteSlotClaim dead =
+          SchedRemoteClaims(claimsDir, owner: 'scheduler D (died)').slot(
+            node: 'mac',
+            host: 'me@mac',
+            checkout: schedRemoteCheckout(mac, 1),
+          );
+      expect(dead.tryClaim(), isTrue);
+      dead.write(
+        const SchedRemoteSlotRecord(
+          tenure: '20261204-120000-dddd',
+          held: true,
+          inUse: true,
+        ),
+      );
+      dead.unclaim();
+      await node.ready(1, _snapA, log: log);
+      await node.ready(0, _snapA, log: log);
+      final List<String> takes = <String>[
+        for (final _Call c in t.calls)
+          if (!c.isGit && c.step.contains('bash -s -- take')) c.step,
+      ];
+      expect(takes, hasLength(2));
+      expect(takes[0], contains(' 20261204-120000-dddd 0 reclaim'));
+      expect(takes[1], isNot(contains('reclaim')));
+    });
+
     test('take sends worker_slot.sh; every step checks the tenure owns the '
         'lock', () async {
       await node.ready(1, _snapA, log: log);
       final String tenure = node.tenureOf(1)!;
-      final _Call take = t.calls.first;
-      expect(take.remote, contains('fushi-dist/work-2'));
-      expect(take.remote, contains('bash -s -- take'));
-      expect(take.remote, endsWith('$tenure 0'));
+      // develop's worker files go first, under their version; never a
+      // snapshot's own.
+      final String scripts = schedTrustedScriptsDir(_files.version);
+      final _Call install = t.calls.first;
+      expect(install.stdin, schedTrustedInstallScript(_files));
+      final _Call take = t.calls[1];
+      expect(take.step, contains('fushi-dist/work-2'));
+      expect(take.step, contains('bash -s -- take'));
+      expect(take.step, contains('DIST_SCRIPTS=$scripts '));
+      // ... and once the lock is its own, the version is pinned in it.
+      expect(
+        take.step,
+        endsWith(
+          '$tenure 0 handover && ${schedTrustedPinCommand(_files.version)}',
+        ),
+      );
       expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
-      final _Call checkout = t.calls.firstWhere(
-        (_Call c) => !c.isGit && c.remote.contains('git checkout'),
+      // Review of #4872: the checkout is the prepare's first phase (under
+      // worker_watch.sh, the checkout's holder from its first command on),
+      // never a step of its own; the prepare checks the lock is the
+      // tenure's, and names the tenure for the script to check it again.
+      expect(
+        t.calls.where((_Call c) => !c.isGit && c.step.contains('checkout -q')),
+        isEmpty,
       );
-      expect(checkout.remote, contains('lock/owner'));
-      expect(checkout.remote, contains(tenure));
       final _Call prepare = t.calls.firstWhere(
-        (_Call c) => !c.isGit && c.remote.contains('worker_prepare.sh'),
+        (_Call c) => !c.isGit && c.step.contains('worker_prepare.sh'),
       );
-      expect(prepare.remote, contains("HTTPS_PROXY='http://p:1'"));
-      expect(prepare.remote, contains('DIST_NATIVE_PEER="\$HOME"/'));
+      expect(prepare.step, contains('lock/owner 2>/dev/null)" != $tenure ]'));
+      expect(prepare.step, contains('DIST_TENURE=$tenure '));
+      expect(prepare.step, endsWith('worker_prepare.sh $_a'));
+      expect(prepare.step, contains("HTTPS_PROXY='http://p:1'"));
+      expect(prepare.step, contains('bash $scripts/worker_prepare.sh'));
+      expect(prepare.step, contains('DIST_CHECKOUT="\$HOME"/'));
+      expect(prepare.step, contains('DIST_NATIVE_PEER="\$HOME"/'));
       expect(node.runsItests, isTrue);
 
       await node.run(
@@ -871,12 +1350,13 @@ void main() {
         onLine: (_) {},
         log: log,
       );
-      expect(t.calls.last.remote, contains('worker_run.sh itest'));
-      expect(t.calls.last.remote, contains(tenure));
+      expect(t.calls.last.step, contains('bash $scripts/worker_run.sh itest'));
+      expect(t.calls.last.step, contains(tenure));
+      expect(t.calls.last.step, contains('DIST_TENURE=$tenure '));
 
       // The ceiling goes to the worker; what its work took comes back and
       // is not output of the step.
-      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+      t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
           ? (
               out: 'No issues found!\n',
               err:
@@ -905,10 +1385,10 @@ void main() {
         ),
       );
       expect(
-        t.calls.last.remote,
+        t.calls.last.step,
         contains(
           'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
-          'DIST_MEM_FLOOR_MB=2048 bash',
+          'DIST_MEM_FLOOR_MB=2048 DIST_TENURE=$tenure DIST_CHECKOUT=',
         ),
       );
       expect(capped.peakMb, 14100);
@@ -916,7 +1396,7 @@ void main() {
       expect(capped.memShort, isNull);
 
       // The machine had no room for it: nothing ran, and it says why.
-      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+      t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
           ? (
               out: '',
               err: '::fushi-dist mem-short:: 9984 9908 1000 2048\n',
@@ -951,24 +1431,127 @@ void main() {
       t.reply = trusted;
 
       await node.release(1);
-      expect(t.calls.last.remote, contains('bash -s -- drop'));
-      expect(t.calls.last.remote, endsWith(tenure));
+      expect(t.calls.last.step, contains('bash -s -- drop'));
+      expect(t.calls.last.step, endsWith(tenure));
+    });
+
+    test('a slot runs the worker files its take installed until it is '
+        'taken again', () async {
+      SchedWorkerFiles have = _files;
+      final SshSchedRemote pinned = SshSchedRemote(
+        mac,
+        slotScript: _slotScript,
+        workerFiles: () => (files: have, why: null),
+        claims: claims,
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+      await pinned.ready(1, _snapA, log: log);
+      Future<String> analyze() async {
+        await pinned.run(
+          1,
+          const SchedAnalyzeWork(
+            options: <String>[],
+            paths: <String>['fushi/lib'],
+            tool: 'flutter',
+            dir: 'fushi',
+          ),
+          const <String>['fushi/lib'],
+          timeout: const Duration(minutes: 1),
+          onLine: (_) {},
+          log: log,
+        );
+        return t.calls.last.step;
+      }
+
+      final String a = schedTrustedScriptsDir(_files.version);
+      expect(await analyze(), contains('bash $a/worker_analyze.sh'));
+      // The daemon reads a newer set: the tenure's steps keep theirs.
+      final SchedWorkerFiles newer = SchedWorkerFiles(
+        version: 'e' * 40,
+        files: _files.files,
+      );
+      have = newer;
+      // A probe meanwhile installs it on the machine (the next take's).
+      t.reply = (_Call c) => c.step.contains('flutter --version')
+          ? _ok('flutter=3.50.0\nfree_disk_gb=300\n')
+          : trusted(c);
+      await pinned.probe();
+      t.reply = trusted;
+      expect(await analyze(), contains('bash $a/worker_analyze.sh'));
+      // The next ready takes again, with the new set, and pins that.
+      await pinned.ready(1, _snapA, log: log);
+      final String b = schedTrustedScriptsDir(newer.version);
+      final _Call take = t.calls.lastWhere(
+        (_Call c) => c.step.contains('bash -s -- take'),
+      );
+      expect(take.step, contains('DIST_SCRIPTS=$b '));
+      expect(await analyze(), contains('bash $b/worker_analyze.sh'));
     });
 
     test('probe asks flutter and df under the configured PATH', () async {
       t.reply = (_Call c) =>
           _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
       final SchedProbe p = await node.probe();
-      expect(t.calls.single.remote, contains('mem_total_mb='));
+      // develop's worker files go first (once), then the probe proper.
+      expect(t.calls, hasLength(2));
+      expect(t.calls.first.stdin, schedTrustedInstallScript(_files));
+      expect(t.calls.last.step, contains('mem_total_mb='));
       expect(p.memTotalMb, 16384);
-      expect(
-        t.calls.single.remote,
-        startsWith('export PATH="\$HOME/flutter/bin'),
-      );
-      expect(t.calls.single.remote, contains('flutter --version'));
+      expect(t.calls.last.step, startsWith('export PATH="\$HOME/flutter/bin'));
+      expect(t.calls.last.step, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');
       expect(p.freeDiskGb, 300);
       expect(p.unhealthyWhy, isNull);
+    });
+
+    test('a trusted worker that lacks what its prepare needs, or a daemon '
+        'without develop\'s worker files, is no place to run', () async {
+      // Known at the first probe: the files are installed before it, and
+      // the probe asks the installed worker_prepare.sh.
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=300\nprepare_missing=python\n');
+      expect(
+        (await node.probe()).unhealthyWhy,
+        contains('missing python, which its worker_prepare.sh needs'),
+      );
+      expect(
+        t.calls.last.step,
+        contains('d=${schedTrustedScriptsDir(_files.version)};'),
+      );
+      expect(
+        t.calls.last.step,
+        contains('bash "\$d/worker_prepare.sh" --missing'),
+      );
+
+      final SshSchedRemote bare = SshSchedRemote(
+        mac,
+        slotScript: _slotScript,
+        workerFiles: () => (files: null, why: 'develop unreachable'),
+        claims: claims,
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
+      // Its own reason, not the machine's: the probe (shared by every
+      // scheduler of the machine) does not carry it, ownWhy says it live.
+      expect((await bare.probe()).unhealthyWhy, isNull);
+      expect(bare.ownWhy, contains('develop unreachable'));
+      expect(node.ownWhy, isNull);
+      t.calls.clear();
+      t.reply = trusted;
+      await expectLater(
+        bare.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => '$f',
+            'text',
+            contains('a snapshot\'s own are never run'),
+          ),
+        ),
+      );
+      // Nothing was taken, pushed or run.
+      expect(t.calls, isEmpty);
     });
 
     test(
@@ -977,11 +1560,11 @@ void main() {
         t.reply = (_Call c) =>
             _ok('flutter=3.50.0\nfree_disk_gb=300\nexes=ffmpeg\n');
         final SchedProbe p = await node.probe(executables: true);
-        expect(t.calls.single.remote, contains('; bash -s -- exes '));
+        expect(t.calls.last.step, contains('; bash -s -- exes '));
         for (final String spec in schedExeProbeSpecs()) {
-          expect(t.calls.single.remote, contains(spec));
+          expect(t.calls.last.step, contains(spec));
         }
-        expect(t.calls.single.stdin, _slotScript);
+        expect(t.calls.last.stdin, _slotScript);
         expect(p.executables, <String>{'ffmpeg'});
         expect(node.capabilities, <String>{kDistItestCapability});
       },
@@ -1015,6 +1598,8 @@ void main() {
     final List<SchedRemote> nodes = createSchedRemotes(
       config.absolute.path,
       slotScript: _slotScript,
+      workerFiles: _haveFiles,
+      claims: claims,
     );
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
@@ -1024,12 +1609,19 @@ void main() {
       () => createSchedRemotes(
         '${dir.absolute.path}/missing.json',
         slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: claims,
       ),
       throwsFormatException,
     );
     config.writeAsStringSync('{"workers": [{"name": "x"}]}');
     expect(
-      () => createSchedRemotes(config.absolute.path, slotScript: _slotScript),
+      () => createSchedRemotes(
+        config.absolute.path,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: claims,
+      ),
       throwsFormatException,
     );
   });
@@ -1071,25 +1663,32 @@ void main() {
       );
     final SchedResources loaded = SchedResources.load(res.path);
     res.deleteSync(recursive: true);
-    t.reply = (_Call c) => !c.isGit && c.remote.contains('bash -s -- take')
+    t.reply = (_Call c) => !c.isGit && c.step.contains('bash -s -- take')
         ? _ok('locked\n')
         : _ok();
     final SchedRemote linux = createSchedRemotes(
       config.path,
       slotScript: loaded.slotScript,
+      workerFiles: _haveFiles,
+      claims: claims,
       start: t.start,
       killTree: (Process p) async => p.kill(),
     ).single;
     await linux.ready(1, _snapA, log: log);
     final _Call take = t.calls.firstWhere(
-      (_Call c) => !c.isGit && c.remote.contains('bash -s -- take'),
+      (_Call c) => !c.isGit && c.step.contains('bash -s -- take'),
     );
     expect(take.stdin, _slotScript);
 
     // Relative paths are refused, not resolved against the cwd.
     expect(() => SchedResources.load('tool'), throwsStateError);
     expect(
-      () => createSchedRemotes('workers.local.json', slotScript: _slotScript),
+      () => createSchedRemotes(
+        'workers.local.json',
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: claims,
+      ),
       throwsFormatException,
     );
   });

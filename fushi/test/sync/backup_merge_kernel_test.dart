@@ -1,3 +1,5 @@
+// tests-for-changes: docs/bugs/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -289,8 +291,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'G3',
         name: 'Same Title',
-        exePath: r'D:\elsewhere\start.exe',
-        workdir: r'D:\elsewhere',
+        exePath: rootRegistry.toStored(r'D:\elsewhere\start.exe'),
+        workdir: rootRegistry.toStored(r'D:\elsewhere'),
         addedAt: 1,
       ),
     );
@@ -302,8 +304,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'T3',
         name: 'Same Title',
-        exePath: r'E:\games\start.exe',
-        workdir: r'E:\games',
+        exePath: rootRegistry.toStored(r'E:\games\start.exe'),
+        workdir: rootRegistry.toStored(r'E:\games'),
         addedAt: 1,
       ),
     );
@@ -660,7 +662,7 @@ EpubBooksCompanion _book(String key, String uid) => EpubBooksCompanion.insert(
   uid: Value(uid),
   title: key,
   epubPath: '/fake/$key.epub',
-  extractDir: '/fake/$key-$uid',
+  extractDir: rootRegistry.toStored('/fake/$key-$uid'),
   chapterCount: 1,
   chaptersJson: '[]',
   importedAt: 1000,
@@ -669,14 +671,14 @@ EpubBooksCompanion _book(String key, String uid) => EpubBooksCompanion.insert(
 VideoBooksCompanion _video(String uid) => VideoBooksCompanion.insert(
   bookUid: uid,
   title: uid,
-  videoPath: 'https://media.example/$uid.mp4',
+  videoPath: rootRegistry.toStored('https://media.example/$uid.mp4'),
 );
 
 GalgamesCompanion _game(String id, String exe) => GalgamesCompanion.insert(
   id: id,
   name: 'Game $id',
-  exePath: exe,
-  workdir: p.dirname(exe),
+  exePath: rootRegistry.toStored(exe),
+  workdir: rootRegistry.toStored(p.dirname(exe)),
   addedAt: 1,
 );
 

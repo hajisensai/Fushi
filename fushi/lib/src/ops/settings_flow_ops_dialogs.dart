@@ -9,6 +9,8 @@ import 'package:fushi/src/media/video/video_settings_cli_ops.dart'
         setVideoMpvShaderDirForCli,
         videoShaderTierNameFromPrefs;
 import 'package:fushi/src/media/video/video_shader_tier.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show localAudioProvider, preferencesRepositoryProvider;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/audio_sources_cli.dart'
     show
@@ -146,6 +148,7 @@ List<SettingsItem> audioSourcesFlowOps() => <SettingsItem>[
       run: (SettingsContext c, Map<String, String> args) =>
           localAudioSubSourcesForCli(
             c.appModel,
+            localAudio: c.ref.read(localAudioProvider),
             path: args['path']!,
             spec: args['value'],
           ),
@@ -179,7 +182,8 @@ List<SettingsItem> videoShaderFlowOps() => <SettingsItem>[
     searchTitle: t.video_shader_pick_mpv_dir,
     cliValue: SettingsCliValue(
       offPageWritable: true,
-      read: (SettingsContext c) => c.appModel.videoMpvShaderDir,
+      read: (SettingsContext c) =>
+          c.ref.read(preferencesRepositoryProvider).videoMpvShaderDir,
       write: setVideoMpvShaderDirForCli,
       help: '本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找）',
     ),

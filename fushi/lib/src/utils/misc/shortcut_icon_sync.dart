@@ -1,6 +1,5 @@
 import 'dart:convert' show utf8;
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
@@ -9,6 +8,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
 /// 用户当前选的图。纯 Dart 侧负责 PNG → 多尺寸 .ico 编码 + 落盘（带内容哈希文件
@@ -117,7 +117,7 @@ Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
   final String name = shortcutIcoFileName(sourceBytes);
   final File dest = File('${dir.path}${Platform.pathSeparator}$name');
   if (await dest.exists() && await dest.length() > 0) return dest.path;
-  final Uint8List? icoBytes = await Isolate.run(
+  final Uint8List? icoBytes = await runIsolateWithRoots(
     () => buildMultiSizeIco(sourceBytes),
   );
   if (icoBytes == null) return null;

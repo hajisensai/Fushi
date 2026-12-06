@@ -8,18 +8,62 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 class _BarrierTapAppModel extends AppModel {
-  _BarrierTapAppModel() : super(testPlatformServices());
+  _BarrierTapAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BarrierTapAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BarrierTapAppModelPrefs
+            ? prefsRepo
+            : _BarrierTapAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_BarrierTapAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BarrierTapAppModelPrefs extends PreferencesRepository {
+  _BarrierTapAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -32,31 +76,15 @@ class _BarrierTapAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
   bool get lowMemoryMode => false;
+}
 
+/// [_BarrierTapAppModel] 覆写的 [ThemeNotifier] 成员。
+class _BarrierTapAppModelTheme extends Fake implements ThemeNotifier {
   @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
+  double get appUiScale => 1.0;
 }
 
 class _RecordingHostPage extends BaseSourcePage {
@@ -322,7 +350,7 @@ void main() {
       expect(
         RegExp(
           r'GlobalKey get _surfaceWebViewKey =>\s*'
-          r'_lyricsMode \? _lyricsWebViewKey : _webViewKey;',
+          r'_lyrics\.mode \? _lyrics\.webViewKey : _webViewKey;',
         ).hasMatch(corpus),
         isTrue,
         reason: 'outside lyrics mode the surface key must be the body WebView',
@@ -343,7 +371,7 @@ void main() {
       // only closes it -- it must not reach _selectTextAt (which would look up
       // the word under the finger). Lyrics overlay taps keep their own meaning.
       final int toggleGuard = body.indexOf(
-        'if (!_lyricsMode && !ReaderFushiSource.instance.highlightOnTap) {',
+        'if (!_lyrics.mode && !ReaderFushiSource.instance.highlightOnTap) {',
       );
       expect(toggleGuard, greaterThan(0));
       expect(

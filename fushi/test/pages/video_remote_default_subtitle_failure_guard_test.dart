@@ -38,17 +38,19 @@ void main() {
   test('默认字幕下载包在局部 try/catch 里，失败只 debugPrint', () {
     expect(branch.contains('try {'), isTrue, reason: '默认字幕分支应有局部 try');
     expect(
-      branch.contains('_downloadRemoteBackendDefaultSubtitle('),
+      branch.contains('.downloadDefaultSubtitle('),
       isTrue,
       reason: '下载调用应在该分支内',
     );
     expect(
-      branch.indexOf('_downloadRemoteBackendDefaultSubtitle('),
+      branch.indexOf('.downloadDefaultSubtitle('),
       greaterThan(branch.indexOf('try {')),
       reason: '下载调用必须落在 try 块内',
     );
+    // 全仓兜底已收窄成 `on Exception catch`（0b89b8f942，Error 是 bug 要上抛）；
+    // 字幕下载 / 解析失败都以 Exception 抛出，两种写法都接得住。
     expect(
-      RegExp(r'\} catch \(\w+\) \{').hasMatch(branch),
+      RegExp(r'\} (?:on Exception )?catch \(\w+\) \{').hasMatch(branch),
       isTrue,
       reason: '应有局部 catch 吸收字幕下载异常',
     );

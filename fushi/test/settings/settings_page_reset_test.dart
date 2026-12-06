@@ -159,7 +159,6 @@ class _HostState extends ConsumerState<_Host> {
   Widget build(BuildContext context) {
     final SettingsContext sctx = SettingsContext(
       context: context,
-      appModel: ref.read(appProvider),
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {
@@ -402,7 +401,6 @@ void main() {
     final BuildContext context = tester.element(find.byType(_Host));
     final SettingsContext sctx = SettingsContext(
       context: context,
-      appModel: ProviderScope.containerOf(context).read(appProvider),
       ref: (tester.state(find.byType(_Host)) as ConsumerState<_Host>).ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},

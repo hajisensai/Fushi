@@ -124,7 +124,7 @@ class WebBrowserVideoRemotePorts {
   )
   runtime;
 
-  /// 遥控宿主（`AppModel.videoRemoteHost`）的登记 / 注销。
+  /// 遥控宿主（`SyncHostAssembly.videoRemoteHost`）的登记 / 注销。
   final void Function(VideoRemotePlaybackBinding binding) register;
   final void Function(VideoRemotePlaybackBinding binding) unregister;
 
@@ -133,7 +133,7 @@ class WebBrowserVideoRemotePorts {
   /// （例如 Netflix 首页的预告片）就会登记，跟有没有手机无关。
   final ValueListenable<VideoRemotePlaybackBinding?> controlledBinding;
 
-  /// 沉浸制卡（`AppModel.createRemoteMiningService().mineImmersion`）。
+  /// 沉浸制卡（`SyncHostAssembly.createRemoteMiningService().mineImmersion`）。
   final Future<RemoteMineResult> Function(ImmersionMinePayload payload)
   mineImmersion;
 

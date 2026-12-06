@@ -64,12 +64,14 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        // 生产里 SettingsContext 的 appModel 就是作用域里的 appProvider：两头一致，
+        // 经 Provider 读域服务的设置项才和经 appModel 读的落在同一份偏好上。
+        overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -130,7 +132,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: '/Bk.epub',
-        extractDir: '/Bk',
+        extractDir: rootRegistry.toStored('/Bk'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -140,7 +142,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'v1',
         title: 'V',
-        videoPath: '/v.mp4',
+        videoPath: rootRegistry.toStored('/v.mp4'),
       ),
     );
 

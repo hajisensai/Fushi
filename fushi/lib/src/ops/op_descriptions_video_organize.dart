@@ -43,7 +43,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
       }
       final ({int reverted, List<String> errors}) outcome =
           await revertVideoOrganize(
-            kit.context.appModel.videoFilenameOrganizeService,
+            kit.context.appModel.downloadCenter.videoFilenameOrganizeService,
             plan,
           );
       if (outcome.errors.isEmpty) return const OpUndoOutcome.done();

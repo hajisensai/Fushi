@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/src/media/video/discovery/**
+// tests-for-changes: packages/fushi_engine/lib/media/video/discovery/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

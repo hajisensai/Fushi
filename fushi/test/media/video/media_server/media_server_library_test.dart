@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -20,6 +22,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -210,7 +213,10 @@ void main() {
     expect(await library.addToLibrary(browser, series), 3);
 
     final VideoBookRow row = (await repository.getByBookUid('e2'))!;
-    expect(isMediaServerVideoPath(row.videoPath), isTrue);
+    expect(
+      isMediaServerVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+      isTrue,
+    );
     expect(isStreamVideoBook(row), isTrue);
     final MediaCollectionRow collection = (await database
         .getMediaCollectionByNaturalKey('The Show', 'playlist'))!;
@@ -364,7 +370,11 @@ void main() {
       expect(signals, greaterThan(0), reason: '加入要通知压在栈里的详情页');
 
       signals = 0;
-      await repository.updatePosition('e1', 42000);
+      await repository.progress.putPosition(
+        VideoProgressKey('e1'),
+        positionMs: 42000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
       await flush();
       expect(signals, 0, reason: '播放进度写入不改变在库与否，不该触发全表重读');
 
@@ -378,10 +388,9 @@ void main() {
     final VideoBookRow local = VideoBookRow(
       bookUid: 'local',
       title: 'Local',
-      videoPath: 'C:/videos/a.mkv',
+      videoPath: rootRegistry.toStored('C:/videos/a.mkv'),
       currentEpisode: 0,
       lastPositionMs: 0,
-      delayMs: 0,
       importedAt: 0,
       streamSpecJson: MediaServerBookSpec(
         serverId: 'srv',

@@ -11,7 +11,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 /// 阅读统计计时的停 / 续此前只有指针入口（状态行 / 播放条内联读数里那颗
 /// `ReaderStudyClockButton`）：键盘 / 手柄用户中途离开得先唤出底栏再找按钮。
 /// `readerToggleStudyClock` 把它做成 reader scope 的可改键动作（默认 P），执行体
-/// 与那颗按钮同一入口 `_toggleStudyClockManualPause`。
+/// 与那颗按钮同一入口 `_studyClock.toggleManualPause`。
 void main() {
   group('readerToggleStudyClock', () {
     test('lives in the reader scope', () {
@@ -96,7 +96,7 @@ void main() {
       );
       expect(
         m!.group(0),
-        contains('_toggleStudyClockManualPause();'),
+        contains('_studyClock.toggleManualPause();'),
         reason:
             'the shortcut must share the button entry so stop / resume '
             'semantics (settle segment, re-anchor tick) stay in one place',

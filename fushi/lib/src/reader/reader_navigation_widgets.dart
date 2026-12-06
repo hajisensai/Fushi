@@ -14,6 +14,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -107,10 +109,10 @@ class ReaderTocRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors? apple = glass ? appleColorsOf(context) : null;
-    final ColorScheme cs = theme.colorScheme;
+    final _TocRowStyle style = _TocRowStyle.of(context);
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     final bool current = state == ReaderTocRowState.current;
     final double indent = level * kReaderTocIndent;
 
@@ -125,7 +127,7 @@ class ReaderTocRow extends StatelessWidget {
         child: Text(
           title,
           style: theme.textTheme.labelLarge?.copyWith(
-            color: glass ? apple!.secondaryLabel : cs.primary,
+            color: style.headerColor,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -133,10 +135,10 @@ class ReaderTocRow extends StatelessWidget {
     }
 
     final Color titleColor = current
-        ? (glass ? apple!.label : cs.onSecondaryContainer)
+        ? style.currentTitle
         : state == ReaderTocRowState.read
-        ? (glass ? apple!.secondaryLabel : cs.onSurfaceVariant)
-        : (glass ? apple!.label : cs.onSurface);
+        ? roles.secondaryLabel
+        : roles.label;
     final TextStyle? titleStyle =
         (level == 0 ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium)
             ?.copyWith(
@@ -148,14 +150,10 @@ class ReaderTocRow extends StatelessWidget {
                   : FontWeight.w400,
               height: 1.35,
             );
-    final Color guideColor = glass ? apple!.separator : cs.outlineVariant;
-    final Color fill = eink
-        ? Colors.transparent
-        : glass
-        ? apple!.accent.withValues(alpha: 0.14)
-        : cs.secondaryContainer;
+    final Color guideColor = roles.separator;
+    final Color fill = eink ? Colors.transparent : skin.listCurrentFill;
     final double radius = current
-        ? (glass ? 10 : 20)
+        ? style.currentRadius
         : readerPanelItemRadius(context);
 
     final Widget body = ConstrainedBox(
@@ -178,10 +176,10 @@ class ReaderTocRow extends StatelessWidget {
                 builder: (BuildContext context, double s, Widget? child) =>
                     Transform.scale(scale: s, child: child),
                 child: ReaderShapeBadge(
-                  icon: glass ? FushiIcons.play : FushiIcons.readingMode,
-                  size: glass ? 26 : 32,
+                  icon: style.currentIcon,
+                  size: style.currentBadgeSize,
                   shape: ReaderBadgeShape.cookie4,
-                  iconSize: glass ? 18 : 17,
+                  iconSize: style.currentBadgeIconSize,
                 ),
               ),
               const SizedBox(width: 12),
@@ -207,7 +205,7 @@ class ReaderTocRow extends StatelessWidget {
                       : MaterialLocalizations.of(context).expandedIconTapHint,
                   icon: FushiIcon(
                     FushiIcons.expandMore,
-                    color: glass ? apple!.tertiaryLabel : cs.onSurfaceVariant,
+                    color: roles.tertiaryLabel,
                   ),
                   onPressed: onToggleExpanded,
                 ),
@@ -228,8 +226,8 @@ class ReaderTocRow extends StatelessWidget {
         onTap: onTap,
         borderRadius: br,
         canRequestFocus: !focusRoot,
-        splashFactory: glass ? NoSplash.splashFactory : null,
-        highlightColor: glass ? apple!.fill : null,
+        splashFactory: skin.splashFactory,
+        highlightColor: skin.highlightColor,
         child: body,
       ),
     );
@@ -239,7 +237,7 @@ class ReaderTocRow extends StatelessWidget {
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
           borderRadius: br,
-          border: eink ? Border.all(color: cs.outline) : null,
+          border: eink ? Border.all(color: theme.colorScheme.outline) : null,
         ),
         child: row,
       );
@@ -341,19 +339,12 @@ class ReaderNavProgressHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors? apple = glass ? appleColorsOf(context) : null;
     final ColorScheme cs = theme.colorScheme;
-    final Color bg = glass
-        ? apple!.secondaryGroupedBackground
-        : eink
-        ? cs.surface
-        : cs.primaryContainer;
-    final Color fg = glass ? apple!.label : cs.onPrimaryContainer;
-    final Color fgSoft = glass
-        ? apple!.secondaryLabel
-        : cs.onPrimaryContainer.withValues(alpha: 0.78);
+    final _NavProgressStyle style = _NavProgressStyle.of(context);
+    final Color bg = style.background;
+    final Color fg = style.foreground;
+    final Color fgSoft = style.softForeground;
     final String title = chapter == null || chapter!.isEmpty
         ? fallbackTitle
         : chapter!;
@@ -381,10 +372,10 @@ class ReaderNavProgressHero extends StatelessWidget {
               ],
             ),
             style: big?.copyWith(
-              color: glass ? apple!.label : cs.onPrimaryContainer,
-              fontWeight: glass ? FontWeight.w700 : FontWeight.w800,
+              color: fg,
+              fontWeight: style.percentWeight,
               height: 1.0,
-              letterSpacing: glass ? 0 : -1,
+              letterSpacing: style.percentLetterSpacing,
               fontFeatures: tabular,
             ),
           );
@@ -394,12 +385,8 @@ class ReaderNavProgressHero extends StatelessWidget {
         : ReaderPanelProgress(
             key: const ValueKey<String>('reader_nav_progress_bar'),
             value: f,
-            color: glass ? apple!.accent : (eink ? cs.onSurface : cs.primary),
-            trackColor: glass
-                ? apple!.fill
-                : eink
-                ? cs.outlineVariant
-                : cs.onPrimaryContainer.withValues(alpha: 0.16),
+            color: style.barColor,
+            trackColor: style.barTrack,
           );
     final ({List<double> back, List<double> forward})? marks = jumpMarks;
     // 跳转刻度比 4dp 的进度条高：上下溢出画（Clip.none），不改进度条占的高度，
@@ -441,12 +428,7 @@ class ReaderNavProgressHero extends StatelessWidget {
       content = Row(
         children: <Widget>[
           if (pct != null) ...<Widget>[
-            percent(
-              glass
-                  ? theme.textTheme.headlineSmall
-                  : theme.textTheme.headlineMedium,
-              glass ? theme.textTheme.titleSmall : theme.textTheme.titleMedium,
-            ),
+            percent(style.compactPercent, style.compactPercentUnit),
             const SizedBox(width: 14),
           ],
           Expanded(
@@ -487,7 +469,7 @@ class ReaderNavProgressHero extends StatelessWidget {
                         runSpacing: 6,
                         children: <Widget>[
                           for (final String r in readouts)
-                            _ReadoutChip(label: r, glass: glass),
+                            _ReadoutChip(label: r),
                         ],
                       ),
                     ],
@@ -501,14 +483,7 @@ class ReaderNavProgressHero extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
-                percent(
-                  glass
-                      ? theme.textTheme.headlineLarge
-                      : theme.textTheme.displaySmall,
-                  glass
-                      ? theme.textTheme.titleMedium
-                      : theme.textTheme.titleLarge,
-                ),
+                percent(style.percent, style.percentUnit),
                 if (caption != null) ...<Widget>[
                   const SizedBox(width: 8),
                   Padding(
@@ -533,7 +508,9 @@ class ReaderNavProgressHero extends StatelessWidget {
       key: const ValueKey<String>('reader_nav_progress_card'),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(glass ? 14 : (compact ? 20 : 28)),
+        borderRadius: BorderRadius.circular(
+          compact ? style.compactRadius : style.radius,
+        ),
         border: eink ? Border.all(color: cs.outline) : null,
       ),
       child: Padding(
@@ -556,23 +533,31 @@ class ReaderNavProgressHero extends StatelessWidget {
   }
 }
 
+/// 进度卡里的一条读数：M3E 是 onPrimaryContainer 10% 底的小胶囊；Apple 是
+/// secondaryLabel 纯文字。
 class _ReadoutChip extends StatelessWidget {
-  const _ReadoutChip({required this.label, required this.glass});
+  const _ReadoutChip({required this.label});
 
   final String label;
-  final bool glass;
+
+  TextStyle? _style(BuildContext context, Color color) =>
+      Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: color,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      );
 
   @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    final TextStyle? style = theme.textTheme.labelMedium?.copyWith(
-      color: glass
-          ? appleColorsOf(context).secondaryLabel
-          : cs.onPrimaryContainer,
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
-    if (glass) return Text(label, style: style);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: _buildMaterial,
+    apple: (BuildContext context) => Text(
+      label,
+      style: _style(context, appleColorsOf(context).secondaryLabel),
+    ),
+  );
+
+  Widget _buildMaterial(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final TextStyle? style = _style(context, cs.onPrimaryContainer);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: cs.onPrimaryContainer.withValues(alpha: 0.1),
@@ -616,4 +601,147 @@ class _HeroCover extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 目录行在两套设计系统下的取值（O2）。
+@immutable
+class _TocRowStyle implements FushiSkinStyle {
+  const _TocRowStyle({
+    required this.headerColor,
+    required this.currentTitle,
+    required this.currentRadius,
+    required this.currentIcon,
+    required this.currentBadgeSize,
+    required this.currentBadgeIconSize,
+  });
+
+  static _TocRowStyle of(BuildContext context) =>
+      fushiStyleBySkin<_TocRowStyle>(
+        context,
+        material: () {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return _TocRowStyle(
+            headerColor: cs.primary,
+            currentTitle: cs.onSecondaryContainer,
+            currentRadius: 20,
+            currentIcon: FushiIcons.readingMode,
+            currentBadgeSize: 32,
+            currentBadgeIconSize: 17,
+          );
+        },
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _TocRowStyle(
+            headerColor: apple.secondaryLabel,
+            currentTitle: apple.label,
+            currentRadius: 10,
+            currentIcon: FushiIcons.play,
+            currentBadgeSize: 26,
+            currentBadgeIconSize: 18,
+          );
+        },
+      );
+
+  /// 卷 / 部分组标题色（M3E primary / Apple secondaryLabel）。
+  final Color headerColor;
+
+  /// 当前章标题色（M3E onSecondaryContainer / Apple label）。
+  final Color currentTitle;
+
+  /// 当前章高亮圆角（M3E 20 / Apple 10）。
+  final double currentRadius;
+
+  /// 当前章徽标：M3E 阅读字形 32 / 17；Apple 播放字形 26 / 18。
+  final IconData currentIcon;
+  final double currentBadgeSize;
+  final double currentBadgeIconSize;
+}
+
+/// 导航面板进度卡在两套设计系统下的取值（O2）。M3E 是 primaryContainer 饱和
+/// 色块（墨水屏纸色 + 描边），Apple 是分组卡。
+@immutable
+class _NavProgressStyle implements FushiSkinStyle {
+  const _NavProgressStyle({
+    required this.background,
+    required this.foreground,
+    required this.softForeground,
+    required this.percentWeight,
+    required this.percentLetterSpacing,
+    required this.barColor,
+    required this.barTrack,
+    required this.compactPercent,
+    required this.compactPercentUnit,
+    required this.percent,
+    required this.percentUnit,
+    required this.compactRadius,
+    required this.radius,
+  });
+
+  static _NavProgressStyle of(BuildContext context) =>
+      fushiStyleBySkin<_NavProgressStyle>(
+        context,
+        material: () {
+          final ThemeData theme = Theme.of(context);
+          final ColorScheme cs = theme.colorScheme;
+          final bool eink = isEinkTheme(context);
+          return _NavProgressStyle(
+            background: eink ? cs.surface : cs.primaryContainer,
+            foreground: cs.onPrimaryContainer,
+            softForeground: cs.onPrimaryContainer.withValues(alpha: 0.78),
+            percentWeight: FontWeight.w800,
+            percentLetterSpacing: -1,
+            barColor: eink ? cs.onSurface : cs.primary,
+            barTrack: eink
+                ? cs.outlineVariant
+                : cs.onPrimaryContainer.withValues(alpha: 0.16),
+            compactPercent: theme.textTheme.headlineMedium,
+            compactPercentUnit: theme.textTheme.titleMedium,
+            percent: theme.textTheme.displaySmall,
+            percentUnit: theme.textTheme.titleLarge,
+            compactRadius: 20,
+            radius: 28,
+          );
+        },
+        apple: () {
+          final ThemeData theme = Theme.of(context);
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _NavProgressStyle(
+            background: apple.secondaryGroupedBackground,
+            foreground: apple.label,
+            softForeground: apple.secondaryLabel,
+            percentWeight: FontWeight.w700,
+            percentLetterSpacing: 0,
+            barColor: apple.accent,
+            barTrack: apple.fill,
+            compactPercent: theme.textTheme.headlineSmall,
+            compactPercentUnit: theme.textTheme.titleSmall,
+            percent: theme.textTheme.headlineLarge,
+            percentUnit: theme.textTheme.titleMedium,
+            compactRadius: 14,
+            radius: 14,
+          );
+        },
+      );
+
+  final Color background;
+  final Color foreground;
+  final Color softForeground;
+
+  /// 大号百分比的字重与字距（M3E Emphasized w800 / -1；Apple w700 / 0）。
+  final FontWeight percentWeight;
+  final double percentLetterSpacing;
+
+  /// 进度条填充与轨道。
+  final Color barColor;
+  final Color barTrack;
+
+  /// 百分比数字 / 「%」单位的字阶：紧凑形态与完整形态各一组。
+  final TextStyle? compactPercent;
+  final TextStyle? compactPercentUnit;
+  final TextStyle? percent;
+  final TextStyle? percentUnit;
+
+  /// 卡片圆角：紧凑 / 完整（M3E 20 / 28；Apple 都是 14）。
+  final double compactRadius;
+  final double radius;
 }

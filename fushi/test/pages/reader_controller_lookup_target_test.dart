@@ -306,13 +306,8 @@ void main() {
   });
 
   group('word steps across blocks land on word starts', () {
-    List<String> Function(String) words(String marked) {
-      final List<String> parts = marked.split('|');
-      return (String text) {
-        expect(text, parts.join());
-        return parts;
-      };
-    }
+    /// The split of a `|`-marked text (the markers are not in the text).
+    List<String> words(String marked) => marked.split('|');
 
     ReaderWordStepContext ctx(
       String text,
@@ -322,12 +317,12 @@ void main() {
     }) => (text: text, index: index, cutBefore: cutBefore, cutAfter: cutAfter);
 
     test('inside the block: the next / previous word start', () {
-      final List<String> Function(String) tok = words('私は|先生と|呼んだ');
+      final List<String> tok = words('私は|先生と|呼んだ');
       expect(
         ReaderControllerWordStepScripts.planStep(
           ctx('私は先生と呼んだ', 0),
           1,
-          tokenize: tok,
+          words: tok,
         ),
         (delta: 2, crossesBlock: false),
       );
@@ -335,7 +330,7 @@ void main() {
         ReaderControllerWordStepScripts.planStep(
           ctx('私は先生と呼んだ', 6),
           -1,
-          tokenize: tok,
+          words: tok,
         ),
         (delta: -1, crossesBlock: false),
       );
@@ -346,7 +341,7 @@ void main() {
       final ReaderWordStepMove? move = ReaderControllerWordStepScripts.planStep(
         ctx('私は先生と呼んだ', 5),
         1,
-        tokenize: words('私は|先生と|呼んだ'),
+        words: words('私は|先生と|呼んだ'),
       );
       // 8 units long, caret at 5: 3 units lands just past the block's end.
       expect(move, (delta: 3, crossesBlock: true));
@@ -354,7 +349,7 @@ void main() {
         ReaderControllerWordStepScripts.entryDelta(
           ctx('「はい」', 0),
           1,
-          tokenize: words('「|はい|」'),
+          words: words('「|はい|」'),
         ),
         1,
       );
@@ -363,7 +358,7 @@ void main() {
         ReaderControllerWordStepScripts.entryDelta(
           ctx('はい', 0),
           1,
-          tokenize: words('はい'),
+          words: words('はい'),
         ),
         isNull,
       );
@@ -374,7 +369,7 @@ void main() {
       final ReaderWordStepMove? move = ReaderControllerWordStepScripts.planStep(
         ctx('私は先生', 0),
         -1,
-        tokenize: words('私は|先生'),
+        words: words('私は|先生'),
       );
       expect(move, (delta: -1, crossesBlock: true));
       // Previous block 「先生と呼んだ。」, caret on 。: back to 呼んだ.
@@ -382,7 +377,7 @@ void main() {
         ReaderControllerWordStepScripts.entryDelta(
           ctx('先生と呼んだ。', 6),
           -1,
-          tokenize: words('先生と|呼んだ|。'),
+          words: words('先生と|呼んだ|。'),
         ),
         -3,
       );
@@ -391,7 +386,7 @@ void main() {
         ReaderControllerWordStepScripts.planStep(
           ctx('あ私は', 1),
           -1,
-          tokenize: words('あ|私は'),
+          words: words('あ|私は'),
         ),
         (delta: -1, crossesBlock: false),
       );
@@ -403,7 +398,7 @@ void main() {
         ReaderControllerWordStepScripts.planStep(
           ctx('私は', 0, cutAfter: true),
           1,
-          tokenize: words('私は'),
+          words: words('私は'),
         ),
         isNull,
       );
@@ -411,7 +406,7 @@ void main() {
         ReaderControllerWordStepScripts.planStep(
           ctx('私は', 0, cutBefore: true),
           -1,
-          tokenize: words('私は'),
+          words: words('私は'),
         ),
         isNull,
       );

@@ -79,15 +79,19 @@ void main() {
     await appModel.prefsRepo.setAiVideoDownloadQuality('1080p');
     await appModel.prefsRepo.setAiVideoDownloadSubtitleLanguage('');
 
-    if (appModel.videoResourceRegistry == null) {
-      await appModel.startAnimeDownloadService();
+    if (appModel.downloadCenter.videoResourceRegistry == null) {
+      await appModel.downloadCenter.startDownloadCenter();
     }
-    for (int i = 0; i < 20 && appModel.videoResourceRegistry == null; i++) {
+    for (
+      int i = 0;
+      i < 20 && appModel.downloadCenter.videoResourceRegistry == null;
+      i++
+    ) {
       await tester.pump(const Duration(milliseconds: 500));
     }
     debugPrint(
-      '[ai-acquire-probe] registry=${appModel.videoResourceRegistry != null} '
-      'pipeline=${appModel.videoDownloadPipelineService != null}',
+      '[ai-acquire-probe] registry=${appModel.downloadCenter.videoResourceRegistry != null} '
+      'pipeline=${appModel.downloadCenter.videoDownloadPipelineService != null}',
     );
 
     HomePage.debugSelectTab?.call(HomeTab.video);

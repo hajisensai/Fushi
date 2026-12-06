@@ -10,6 +10,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kPluginPackageExtensions;
 import 'package:fushi/src/media/drag_drop/plugin_package_drop_target.dart';
@@ -24,8 +26,6 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_lay
 import 'package:fushi/src/pages/implementations/music/music_plugin_login.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction, MusicMenuAnchor, showMusicActionMenu;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
@@ -187,7 +187,8 @@ class MusicPluginSettingsBody extends StatefulWidget {
 }
 
 class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody> {
-  MusicPluginManager get _manager => widget.appModel.musicPluginManager;
+  MusicPluginManager get _manager =>
+      widget.appModel.musicHost.musicPluginManager;
   late Future<List<InstalledMusicPlugin>> _plugins = _manager.listInstalled();
   bool _busy = false;
 
@@ -305,51 +306,59 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody> {
           ) {
             final List<InstalledMusicPlugin> plugins =
                 snap.data ?? const <InstalledMusicPlugin>[];
-            if (isGlassDesign(context)) {
-              return _buildApple(context, snap, plugins);
-            }
-            return FushiEntranceScope(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: tokens.spacing.gap,
-                children: <Widget>[
-                  Text(
-                    t.music_plugins_hint,
-                    style: context.fushiType.bodySmall,
-                  ),
-                  if (snap.connectionState != ConnectionState.done || _busy)
-                    const FushiLinearProgressIndicator()
-                  else if (plugins.isEmpty)
-                    Text(
-                      t.music_plugins_empty,
-                      style: context.fushiType.bodyMedium,
-                    ),
-                  for (int i = 0; i < plugins.length; i++)
-                    FushiStaggeredEntrance(
-                      index: i,
-                      child: _PluginTile(
-                        key: ValueKey<String>(
-                          'music-plugin-setting-${plugins[i].id}',
+            return FushiSkinSwitch(
+              apple: (BuildContext context) {
+                return _buildApple(context, snap, plugins);
+              },
+              material: (BuildContext context) {
+                return FushiEntranceScope(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: tokens.spacing.gap,
+                    children: <Widget>[
+                      Text(
+                        t.music_plugins_hint,
+                        style: context.fushiType.bodySmall,
+                      ),
+                      if (snap.connectionState != ConnectionState.done || _busy)
+                        const FushiLinearProgressIndicator()
+                      else if (plugins.isEmpty)
+                        Text(
+                          t.music_plugins_empty,
+                          style: context.fushiType.bodyMedium,
                         ),
-                        plugin: plugins[i],
-                        appModel: widget.appModel,
-                        onToggle: (bool v) => unawaited(_toggle(plugins[i], v)),
-                        onUninstall: () => unawaited(_uninstall(plugins[i])),
+                      for (int i = 0; i < plugins.length; i++)
+                        FushiStaggeredEntrance(
+                          index: i,
+                          child: _PluginTile(
+                            key: ValueKey<String>(
+                              'music-plugin-setting-${plugins[i].id}',
+                            ),
+                            plugin: plugins[i],
+                            appModel: widget.appModel,
+                            onToggle: (bool v) =>
+                                unawaited(_toggle(plugins[i], v)),
+                            onUninstall: () =>
+                                unawaited(_uninstall(plugins[i])),
+                          ),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FushiPressScale(
+                          child: FushiFilledButton.icon(
+                            key: const ValueKey<String>('music_plugin_install'),
+                            onPressed: _busy
+                                ? null
+                                : () => unawaited(_install()),
+                            icon: const FushiIcon(FushiIcons.importFile),
+                            label: Text(t.music_plugins_install),
+                          ),
+                        ),
                       ),
-                    ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FushiPressScale(
-                      child: FushiFilledButton.icon(
-                        key: const ValueKey<String>('music_plugin_install'),
-                        onPressed: _busy ? null : () => unawaited(_install()),
-                        icon: const FushiIcon(FushiIcons.importFile),
-                        label: Text(t.music_plugins_install),
-                      ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             );
           },
     );
@@ -669,7 +678,7 @@ class _PluginAccountRow extends StatefulWidget {
 
 class _PluginAccountRowState extends State<_PluginAccountRow> {
   MusicPluginSource get _source =>
-      widget.appModel.musicPluginManager.source(widget.manifest.id);
+      widget.appModel.musicHost.musicPluginManager.source(widget.manifest.id);
   late Future<MusicPluginAccount> _account = _source.account();
 
   void _reload() => setState(() {
@@ -696,7 +705,7 @@ class _PluginAccountRowState extends State<_PluginAccountRow> {
     if (!ok) return;
     try {
       await _source.logout();
-      widget.appModel.onMusicPluginAccountChanged(widget.manifest.id);
+      widget.appModel.musicHost.onMusicPluginAccountChanged(widget.manifest.id);
     } on MusicPluginException catch (e) {
       FushiToast.show(
         msg: musicPluginErrorText(e),
@@ -725,84 +734,88 @@ class _PluginAccountRowState extends State<_PluginAccountRow> {
             : t.music_plugin_account_anonymous;
         final bool login = a != null && !a.loggedIn || snap.hasError;
         final bool logout = a != null && a.loggedIn;
-        if (isGlassDesign(context)) {
-          // Apple：账号子行——状态一行脚注字 + 行尾强调色文字按钮（登录 / 退出）。
-          final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-          return ConstrainedBox(
-            constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
+        return FushiSkinSwitch(
+          apple: (BuildContext context) {
+            // Apple：账号子行——状态一行脚注字 + 行尾强调色文字按钮（登录 / 退出）。
+            final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+            return ConstrainedBox(
+              constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      status,
+                      key: ValueKey<String>(
+                        'music-plugin-account-status-${widget.manifest.id}',
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: metrics.footnoteStyle(context),
+                    ),
+                  ),
+                  if (login)
+                    AppleImportSectionAction(
+                      key: ValueKey<String>(
+                        'music-plugin-login-${widget.manifest.id}',
+                      ),
+                      label: t.music_plugin_account_login,
+                      onTap: () => unawaited(_login()),
+                    ),
+                  if (logout)
+                    AppleImportSectionAction(
+                      key: ValueKey<String>(
+                        'music-plugin-logout-${widget.manifest.id}',
+                      ),
+                      label: t.music_plugin_account_logout,
+                      onTap: () => unawaited(_logout()),
+                    ),
+                  SizedBox(width: 6 * metrics.scale),
+                ],
+              ),
+            );
+          },
+          material: (BuildContext context) {
+            return Padding(
+              padding: EdgeInsets.only(left: tokens.spacing.gap),
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: tokens.spacing.gap,
+                runSpacing: tokens.spacing.gap * 0.5,
+                children: <Widget>[
+                  FushiIcon(FushiIcons.account, size: 18),
+                  Text(
                     status,
                     key: ValueKey<String>(
                       'music-plugin-account-status-${widget.manifest.id}',
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: metrics.footnoteStyle(context),
+                    style: context.fushiType.bodyMedium,
                   ),
-                ),
-                if (login)
-                  AppleImportSectionAction(
-                    key: ValueKey<String>(
-                      'music-plugin-login-${widget.manifest.id}',
+                  if (login)
+                    FushiPressScale(
+                      child: FushiTextButton.icon(
+                        key: ValueKey<String>(
+                          'music-plugin-login-${widget.manifest.id}',
+                        ),
+                        onPressed: () => unawaited(_login()),
+                        icon: const FushiIcon(FushiIcons.login),
+                        label: Text(t.music_plugin_account_login),
+                      ),
                     ),
-                    label: t.music_plugin_account_login,
-                    onTap: () => unawaited(_login()),
-                  ),
-                if (logout)
-                  AppleImportSectionAction(
-                    key: ValueKey<String>(
-                      'music-plugin-logout-${widget.manifest.id}',
+                  if (logout)
+                    FushiPressScale(
+                      child: FushiTextButton.icon(
+                        key: ValueKey<String>(
+                          'music-plugin-logout-${widget.manifest.id}',
+                        ),
+                        onPressed: () => unawaited(_logout()),
+                        icon: const FushiIcon(FushiIcons.logout),
+                        label: Text(t.music_plugin_account_logout),
+                      ),
                     ),
-                    label: t.music_plugin_account_logout,
-                    onTap: () => unawaited(_logout()),
-                  ),
-                SizedBox(width: 6 * metrics.scale),
-              ],
-            ),
-          );
-        }
-        return Padding(
-          padding: EdgeInsets.only(left: tokens.spacing.gap),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: tokens.spacing.gap,
-            runSpacing: tokens.spacing.gap * 0.5,
-            children: <Widget>[
-              FushiIcon(FushiIcons.account, size: 18),
-              Text(
-                status,
-                key: ValueKey<String>(
-                  'music-plugin-account-status-${widget.manifest.id}',
-                ),
-                style: context.fushiType.bodyMedium,
+                ],
               ),
-              if (login)
-                FushiPressScale(
-                  child: FushiTextButton.icon(
-                    key: ValueKey<String>(
-                      'music-plugin-login-${widget.manifest.id}',
-                    ),
-                    onPressed: () => unawaited(_login()),
-                    icon: const FushiIcon(FushiIcons.login),
-                    label: Text(t.music_plugin_account_login),
-                  ),
-                ),
-              if (logout)
-                FushiPressScale(
-                  child: FushiTextButton.icon(
-                    key: ValueKey<String>(
-                      'music-plugin-logout-${widget.manifest.id}',
-                    ),
-                    onPressed: () => unawaited(_logout()),
-                    icon: const FushiIcon(FushiIcons.logout),
-                    label: Text(t.music_plugin_account_logout),
-                  ),
-                ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

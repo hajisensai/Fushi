@@ -9,7 +9,7 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 为什么只能守源码：注入点 `_prepareMiningContext` / `_miningCharPosition()` 是
 /// `reader_fushi/mining.part.dart` 里 `extension _ReaderMining on
 /// _ReaderFushiPageState` 的**私有**成员，读的又是页面 state 上的锚点字段
-/// （`_cachedSentenceRange` / `阅读位置机的可信位置（committed）` / `_chapterCumulativeChars`）。
+/// （选区快照句范围 `_selection.studySpan` / `阅读位置机的可信位置（committed）` / `_chapterCumulativeChars`）。
 /// 这个页面 headless 起不来（WebView + 真 EPUB + 真 Anki），行为层拿不到这条线，
 /// 只能在结构上把三条不变式钉死。
 ///
@@ -47,11 +47,11 @@ void main() {
       );
       final String value = values.single;
 
-      // ② 开关门控：撤掉 `appModel.autoAddCharPositionToTags && ... ? ... : null`，
+      // ② 开关门控：撤掉 `appModel.prefsRepo.autoAddCharPositionToTags && ... ? ... : null`，
       //    偏好开关就成了摆设（关掉照样写位置）→ 本条红。
       expect(
         value,
-        contains('appModel.autoAddCharPositionToTags'),
+        contains('appModel.prefsRepo.autoAddCharPositionToTags'),
         reason:
             '注入必须被「制卡位置写入 MiscInfo」偏好（冻结键 '
             'auto_add_char_position_to_tags）门控；开关关掉时这个值必须是 null',
@@ -77,7 +77,7 @@ void main() {
       final String src = readReaderPageSource();
 
       // 制卡链路在 `AnkiMiningContext(...)` 之前有一串 await（截图 / 句子音频 /
-      // 合集反查）。悬挂期间用户可以再查一个词、甚至翻一页，把 _cachedSentenceRange
+      // 合集反查）。悬挂期间用户可以再查一个词、甚至翻一页，把选区快照
       // 与 阅读位置机的可信位置（committed） 改写。同 snapshotSentenceOffset 的既有纪律：
       // 位置必须在第一个 await 前定格。
       final String? snapshot = initializerExpression(
@@ -125,26 +125,27 @@ void main() {
         reason: '制卡位置必须与阅读账本共用 absoluteCharOffsetOf 换算',
       );
 
-      // 两级锚都在：句锚（与制卡历史同源）+ 视口锚兜底。句锚可以在方法体里直接读，
-      // 也可以经 `_miningStudySpan()` 一跳取到（BUG-4914：卡片来源链接、制卡历史与
-      // 制卡位置共用这一个学习单位口径，句级 / 选区的先后由
-      // `reader_source_study_span_test.dart` 的行为测试钉住）。跟进这一跳再查锚字段，
-      // 两处都不读句锚 → 本条照样红。
-      final String sentenceAnchors =
-          containsIdentifierCall(body, '_miningStudySpan')
-          ? body +
-                methodBody(
-                  src,
-                  '({int offset, int length})? _miningStudySpan()',
-                )
-          : body;
+      // 两级锚都在：句锚（与制卡历史同源）+ 视口锚兜底。句锚经
+      // `_selection.studySpan` 一跳取到（BUG-4914：卡片来源链接、制卡历史与制卡位置
+      // 共用这一个学习单位口径，句级 / 选区的先后由 `reader_source_study_span_test.dart`
+      // 的行为测试钉住）。跟进这一跳再查锚字段，两处都不读句锚 → 本条照样红。
       expect(
-        containsIdentifier(sentenceAnchors, '_cachedSentenceRange'),
+        body.contains('_selection.studySpan'),
+        isTrue,
+        reason: '一级锚经选区快照的学习单位范围取',
+      );
+      final int at = src.indexOf(
+        '({int offset, int length})? get studySpan => readerSourceStudySpan(',
+      );
+      expect(at, isNonNegative);
+      final String studySpan = src.substring(at, src.indexOf(');', at));
+      expect(
+        containsIdentifier(studySpan, '_sentenceRange'),
         isTrue,
         reason: '一级锚是制卡那句话在本章的偏移',
       );
       expect(
-        containsIdentifier(sentenceAnchors, '_cachedSelectionRange'),
+        containsIdentifier(studySpan, '_selectionRange'),
         isTrue,
         reason: '无句级 span 时退到选区偏移',
       );

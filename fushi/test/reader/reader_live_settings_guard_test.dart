@@ -120,7 +120,7 @@ void main() {
 
   // TODO-842：「反转阅读器底栏」改完不实时生效须退出重进。根因=该项 onChanged
   // 只调 quick-settings sheet 自身 refresh()，不触碰下层 reader 页；reader 底栏裸读
-  // appModel.reverseReaderBottomBar（非 ref.watch），只有 reader 页 rebuild 才重取值。
+  // appModel.prefsRepo.reverseReaderBottomBar（非 ref.watch），只有 reader 页 rebuild 才重取值。
   // 修复=新增轻量 onChromeReloadLive hook（纯 setState 重建 chrome 层，不重锚/不重排/
   // 不动 WebView），reader 注册+dispose 置 null，settings_actions 新增
   // notifyReaderChromeChanged，reverse_reader_bottom_bar 的 onChanged 改走它。

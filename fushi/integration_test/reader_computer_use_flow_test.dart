@@ -21,6 +21,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
@@ -119,8 +120,8 @@ Future<void> _enableFocusNavigation(
   WidgetTester tester,
   AppModel appModel,
 ) async {
-  if (appModel.experimentalFocusNavigationEnabled) return;
-  await appModel.setExperimentalFocusNavigationEnabled(true);
+  if (appModel.prefsRepo.experimentalFocusNavigationEnabled) return;
+  await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
   await tester.pump(const Duration(seconds: 1));
 }
 
@@ -146,7 +147,7 @@ Future<void> _ensureLookupDictionary(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   final Completer<void> imported = Completer<void>();
   try {
-    await appModel.importDictionary(
+    await appModel.dictionaryMaintenance.importDictionary(
       file: generated,
       progressNotifier: progress,
       onImportSuccess: () {
@@ -176,9 +177,8 @@ Future<bool> _hasLookupEntry(
   String term,
   String expectedGloss,
 ) async {
-  final result = await appModel.searchDictionary(
-    searchTerm: term,
-    searchWithWildcards: false,
+  final result = await appModel.dictionaryLookup.lookup(
+    LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
   );
   if (result.entries.any(
     (entry) =>
@@ -188,7 +188,7 @@ Future<bool> _hasLookupEntry(
   )) {
     return true;
   }
-  return result.popupJson?.contains(expectedGloss) ?? false;
+  return result.document.toPopupJson().contains(expectedGloss);
 }
 
 Future<void> _openSeededBook(

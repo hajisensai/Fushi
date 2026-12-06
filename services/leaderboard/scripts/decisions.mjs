@@ -44,7 +44,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   ADD_NOTE_SQL, CLOSE_DECISION_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
   INSERT_DECISION_SQL, LIST_DECISIONS_SQL, LIST_NOTES_SQL, SET_FILES_SQL, SET_VERDICT_SQL, cleanDecisionText,
-  decisionFileType, decisionOriginal, decisionStage, inDecisionStage, insertDecisionArgs, normalizeDecision,
+  decisionFileType, decisionMigrationFields, decisionOriginal, decisionStage, inDecisionStage, insertDecisionArgs, normalizeDecision,
   parseChoices, parseDecisionFiles,
 } from '../src/decisions.js';
 import { BUCKET, d1, d1Write, inlineSql, r2WhereArgs, wrangler } from './feedback.mjs';
@@ -94,19 +94,20 @@ export function addSql(list, now) {
     if (ids.has(d.id)) throw new Error(`本批 id 重复：${d.id}`);
     ids.add(d.id);
     out.push(stmt(INSERT_DECISION_SQL, insertDecisionArgs(d, now)));
-    if (raw.verdict !== undefined) {
-      const v = String(raw.verdict);
+    const m = decisionMigrationFields(raw);
+    if (m.verdict !== null) {
+      const v = m.verdict;
       if (!(v in DECISION_VERDICTS)) throw new Error(`${d.id}: verdict 不合法：${v}`);
-      const choice = v === 'choice' ? String(raw.choice ?? '') : null;
+      const choice = v === 'choice' ? (m.choice ?? '') : null;
       if (v === 'choice' && !parseChoices(d.choices).some((c) => c.key === choice)) throw new Error(`${d.id}: choice 不在 choices 里`);
-      const at = Number.isSafeInteger(raw.verdictAt) ? raw.verdictAt : now;
+      const at = m.verdictAt ?? now;
       out.push(`${inlineSql(SET_VERDICT_SQL, [d.id, v, choice, null, at, now])} AND verdict IS NULL AND created_at = ${now};`);
     }
-    for (const n of raw.notes || []) {
+    for (const n of m.notes) {
       const author = n.author === 'claude' ? 'claude' : 'dev';
       const body = cleanDecisionText(n.body, DECISION_LIMITS.noteMax, `${d.id}: note`);
       if (!body) continue;
-      const at = Number.isSafeInteger(n.at) ? n.at : now;
+      const at = n.at ?? now;
       out.push(`INSERT INTO decision_notes (decision_id, author, account_id, body, created_at) SELECT ${
         inlineSql('?1, ?2, NULL, ?3, ?4', [d.id, author, body, at])} WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ${
         inlineSql('?1', [d.id])} AND created_at = ${now});`);

@@ -105,7 +105,7 @@ void main() {
           ShortcutSurface.reader,
           KeyboardShortcutInput(
             LogicalKeyboardKey.question,
-            modifiers: <ModifierKey>{ModifierKey.shift},
+            modifiers: const <ModifierKey>{ModifierKey.shift},
             physicalKey: PhysicalKeyboardKey.slash,
           ),
         ),
@@ -117,7 +117,7 @@ void main() {
           ShortcutSurface.reader,
           KeyboardShortcutInput(
             LogicalKeyboardKey.question,
-            modifiers: <ModifierKey>{ModifierKey.shift},
+            modifiers: const <ModifierKey>{ModifierKey.shift},
           ),
         ),
         isNull,
@@ -135,7 +135,7 @@ void main() {
           ShortcutSurface.reader,
           KeyboardShortcutInput(
             LogicalKeyboardKey.question,
-            modifiers: <ModifierKey>{ModifierKey.shift},
+            modifiers: const <ModifierKey>{ModifierKey.shift},
             physicalKey: PhysicalKeyboardKey.slash,
           ),
         ),

@@ -23,12 +23,14 @@
       发现旧方案留下的 skip-worktree 密钥标记就先备份真值、再清掉(见 -AllWorktrees)。
     - 调 tool/bootstrap.ps1 完成 pub get + 打补丁(可用 -SkipBootstrap 跳过)。
 
-  网络：bootstrap 是在本脚本同一个 PowerShell 进程里跑的，代理只能靠环境变量继承。
-  agent 每次工具调用都是新 shell，上一条命令里设的 HTTPS_PROXY 不会留到下一条 ——
-  要用代理就和启动命令写在同一条命令里，或者在主 checkout 建 tool/bootstrap.local.env
-  (gitignore，本机私有)一次配好，后者对所有 worktree 长期生效。bootstrap 开跑前会先探
-  一次 pub.dev，不通就把这几种配法打在前面，不再等几分钟后甩一句 socket error 了事。
-  详见 tool/bootstrap.ps1 头部注释。
+  失败提示：pub get / 打补丁失败时按真实原因报（tool/flutter_failure_hint.ps1）——
+  共用 SDK 的版本缓存 bin/cache/flutter.version.json 缺失或被写坏(BUG-5749)、SDK 启动锁
+  被别的 worktree 的 flutter 命令占着、输出里真有网络错误，各给各的修法。
+
+  网络：默认直连。确实要代理的机器，bootstrap 在本脚本同一个 PowerShell 进程里跑，代理
+  只能靠环境变量继承(agent 每次工具调用都是新 shell)：和启动命令写在同一条命令里，或在
+  主 checkout 建 tool/bootstrap.local.env(gitignore，本机私有)一次配好。详见
+  tool/bootstrap.ps1 头部注释。
 
 .PARAMETER AllWorktrees
   迁移用：对本仓库全部 worktree(含主 checkout)清掉旧方案留下的 skip-worktree 密钥标记
@@ -107,7 +109,9 @@ function Copy-Verified {
     if (-not (Test-SameFile $Source $Destination)) { throw "备份 $Destination 与原文件不一致" }
 }
 
-function Write-GitBlob {
+function Write-IndexBlob {
+    # 名字不带 git：它不把调用点的实参原样转给 git(git 的参数在下面的 Arguments 字面量里)；
+    # 名字带 git 的命令会被 fushi/test/tools/git_entry_env_test.dart 当成 git 按参数扫。
     # 把 index 里的 blob 原样(字节)写到 $Dest。不走 PowerShell 管道：管道按行转码，会改坏
     # 内容与换行。
     param([string]$Worktree, [string]$Spec, [string]$Dest)
@@ -160,7 +164,7 @@ function Clear-LegacySkipWorktreeSecret {
                 }
             }
         }
-        Write-GitBlob -Worktree $Worktree -Spec ":$f" -Dest $file
+        Write-IndexBlob -Worktree $Worktree -Spec ":$f" -Dest $file
         $after = (& git -C $Worktree hash-object -- $f | Out-String).Trim()
         if ($after -ne $indexBlob) { throw "$Worktree : $f 写回入库内容后核对不符($after != $indexBlob)" }
         & git -C $Worktree update-index --no-skip-worktree -- $f
@@ -231,7 +235,9 @@ foreach ($tpl in $templates) {
 # 或让它过期。tool/git_hooks/install.sh 往仓库级 hooks 目录(git rev-parse --git-path hooks，
 # 主 checkout 与所有 worktree 共用；设了 core.hooksPath 就是那里)的 post-checkout / post-merge
 # 写一段带标记的块(只改标记之间，用户自己的钩子行保留)，切换后调 tool/git_hooks/gen_i18n.sh
-# 重新生成(戳记没变秒退)。硬门在 fushi/tool/heavy.dart：本机每次 analyze / test / build 前都生成。
+# 重新生成(戳记没变秒退)。块本身先清掉 git 导出的 GIT_DIR 等变量再调脚本(checkout 到还带旧版
+# gen_i18n.sh 的提交也不会经 Flutter 启动脚本写坏共用 SDK，BUG-5749)；每次跑本脚本都会把已装的
+# 旧块原地换新。硬门在 fushi/tool/heavy.dart：本机每次 analyze / test / build 前都生成。
 function Resolve-SetupBash {
     [OutputType([string])]
     param()

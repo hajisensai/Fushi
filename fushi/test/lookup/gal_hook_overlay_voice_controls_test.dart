@@ -103,6 +103,16 @@ void main() {
     await untilReal(done, what: 'done()');
   }
 
+  /// 最近一次推给浮窗的语音控件状态（还没推过是 null）。
+  Map<Object?, Object?>? pushedVoiceState() {
+    final Iterable<MethodCall> pushes = nativeCalls.where(
+      (MethodCall call) => call.method == 'setVoiceState',
+    );
+    return pushes.isEmpty
+        ? null
+        : pushes.last.arguments as Map<Object?, Object?>;
+  }
+
   Future<TexthookerLineEntry> showFirstLine() async {
     await controller.start(appModel: await memoryPrefsAppModel());
     await session.startAttachedCapture(
@@ -120,25 +130,24 @@ void main() {
     final TexthookerLineEntry line = await showFirstLine();
 
     await invokeNative('recaptureVoice');
-    await waitUntil(() => session.isRecapturing);
+    // 终态是「补录已开且已推回浮窗」：session 先进补录态，提示之后才推 setVoiceState
+    // （recaptureCurrentLine），只等前者会读到还没推的浮窗状态。
+    await waitUntil(
+      () => session.isRecapturing && pushedVoiceState()?['recapturing'] == true,
+    );
 
     expect(session.recapturingLineId, line.id);
     expect(controller.isRecapturing, isTrue);
-    final MethodCall pushed = nativeCalls.lastWhere(
-      (MethodCall call) => call.method == 'setVoiceState',
-    );
-    expect((pushed.arguments as Map<Object?, Object?>)['recapturing'], isTrue);
+    expect(pushedVoiceState()!['recapturing'], isTrue);
 
     // 再点一次 = 立即收束；状态必须回推成静止态。
     await invokeNative('recaptureVoice');
-    await waitUntil(() => !session.isRecapturing);
-    final MethodCall settled = nativeCalls.lastWhere(
-      (MethodCall call) => call.method == 'setVoiceState',
+    await waitUntil(
+      () =>
+          !session.isRecapturing && pushedVoiceState()?['recapturing'] == false,
     );
-    expect(
-      (settled.arguments as Map<Object?, Object?>)['recapturing'],
-      isFalse,
-    );
+    expect(session.isRecapturing, isFalse);
+    expect(pushedVoiceState()!['recapturing'], isFalse);
   });
 
   test('没有可播语音时 replayVoice 不进入试听态', () async {

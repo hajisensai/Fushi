@@ -100,14 +100,14 @@ void main() {
 
     setUp(() async {
       h = await CommandHarness.create();
-      module = OcrCommands(io: h.io);
+      module = OcrCommands();
     });
 
     tearDown(() => h.dispose());
 
     /// 先经 import 命令入库一卷漫画 + 一本书，返回 (漫画 key, 书 key)。
     Future<(String, String)> seed() async {
-      final ImportCommands importer = ImportCommands(io: h.io);
+      final ImportCommands importer = ImportCommands();
       final String vol = p.join(h.tmp.path, 'Vol1');
       writeTestMokuro(vol, 'Vol1');
       final String epub = p.join(h.tmp.path, 'a.epub');

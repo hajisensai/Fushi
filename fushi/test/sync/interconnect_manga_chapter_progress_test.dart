@@ -34,17 +34,31 @@ FushiDatabase _memDb() =>
 const String _peerKey = 'mihon-573c-peer-series';
 const String _token = 'interconnect-manga-chapter-progress';
 
+/// host 上的章节式作品：Mihon 书架条目（带描述符，`BookProgressShape` 判章节式），
+/// 按章下载的页图在 `<extractDir>/chapters/` 下（BUG-2474 的 hasMangaChapters）。
 Future<EpubBookRow> _seedHostSeries(FushiDatabase db) async {
+  const OnlineMangaLibraryEntry entry = OnlineMangaLibraryEntry(
+    runtime: OnlineMangaRuntimeKind.mihon,
+    extensionPackage: 'eu.kanade.tachiyomi.extension.test',
+    sourceId: '1',
+    series: OnlineMangaSeries(
+      key: '/series/peer',
+      title: 'Peer series',
+      raw: <String, Object?>{},
+    ),
+    chapters: <OnlineMangaChapter>[],
+  );
   await db.insertEpubBook(
     EpubBooksCompanion.insert(
       bookKey: _peerKey,
       title: 'Peer series',
       epubPath: '',
-      extractDir: '/tmp/$_peerKey',
+      extractDir: rootRegistry.toStored('/tmp/$_peerKey'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
       format: const Value<String>('manga'),
+      sourceMetadata: Value<String?>(entry.encode()),
     ),
   );
   return (await db.getEpubBook(_peerKey))!;
@@ -67,7 +81,7 @@ Future<EpubBookRow> _seedClientShelfRow(FushiDatabase db) async {
       bookKey: localKey,
       title: 'Peer series',
       epubPath: '',
-      extractDir: '',
+      extractDir: null,
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -170,7 +184,8 @@ void main() {
     await startServer(withLibrary: true);
     final EpubBookRow book = await _seedClientShelfRow(clientDb);
     expect(InterconnectMangaChapterSync.hostBookKeyOf(book), _peerKey);
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
+    expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
+    expect(book.progressShape.hasBookLevel, isFalse);
     final EpubBookRow host = await _seedHostSeries(hostDb);
     expect(InterconnectMangaChapterSync.syncsChapterProgress(host), isFalse);
   });
@@ -207,8 +222,9 @@ void main() {
     expect(ch1.updatedAt, now - 9000);
 
     // 「继续阅读」按 updatedAt 选章：两端选到同一话。
-    final OnlineMangaLibraryEntry entry =
-        InterconnectBookProgressSync.interconnectMangaEntryOf(book)!;
+    final OnlineMangaLibraryEntry entry = OnlineMangaLibraryEntry.tryParse(
+      book.sourceMetadata,
+    )!;
     final OnlineMangaLibraryEntry withChapters = entry.copyWith(
       chapters: <OnlineMangaChapter>[
         const OnlineMangaChapter(

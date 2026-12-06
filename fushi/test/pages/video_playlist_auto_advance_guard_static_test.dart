@@ -7,11 +7,7 @@ void main() {
   final String pageSource = readVideoFushiSource();
 
   test('_applyLoad binds completed callback before controller.load', () {
-    final String fn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String fn = methodBody(pageSource, '  Future<void> _applyLoad({');
     final int bindAt = fn.indexOf(
       'controller.setOnCompleted(_handlePlaybackCompleted);',
     );
@@ -68,8 +64,10 @@ void main() {
       contains('final int? nextEpisode = _autoAdvanceTargetEpisode();'),
     );
     expect(
-      fn,
-      contains('appModel.videoPlaylistOrder == VideoPlaylistOrder.sequential'),
+      compactCode(fn),
+      contains(
+        'appModel.prefsRepo.videoPlaylistOrder==VideoPlaylistOrder.sequential',
+      ),
     );
     expect(
       fn,
@@ -81,7 +79,7 @@ void main() {
     expect(fn, contains('shouldAutoPlayNextOnCompletion('));
     expect(
       fn,
-      contains('autoPlayNextEnabled: appModel.videoAutoPlayNext'),
+      contains('autoPlayNextEnabled: appModel.prefsRepo.videoAutoPlayNext'),
       reason: 'EOF advance must honour the auto-play-next toggle',
     );
     expect(fn, contains('hasNextEpisode: nextEpisode != null'));
@@ -164,7 +162,8 @@ void main() {
       );
 
       expect(fn, contains('required EpisodeStartIntent intent'));
-      expect(fn, contains('startIntent: intent'));
+      // 原地换集（远端单条目多集 / 网页档）带着同一个起播意图交给 driver。
+      expect(fn, contains('switchEpisodeInPage(index, intent: intent)'));
 
       final String pageWithoutDefinition = pageSource.replaceFirst(fn, '');
       final Iterable<String> calls = RegExp(
@@ -193,11 +192,7 @@ void main() {
       pageSource,
       '  Future<void> _loadSingle(',
     );
-    final String loadFn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String loadFn = methodBody(pageSource, '  Future<void> _applyLoad({');
 
     expect(loadSingleFn, contains('EpisodeStartIntent.initialOpen'));
     expect(

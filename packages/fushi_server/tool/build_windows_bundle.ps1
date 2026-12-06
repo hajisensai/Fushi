@@ -10,14 +10,18 @@
 # Usage: pwsh packages/fushi_server/tool/build_windows_bundle.ps1 <subcommand>
 #   prepare   ci/apply-patches.sh (patched packages + Flutter SDK patches, BEFORE pub get)
 #             + flutter pub get (workspace)
+#   verify    every required file of build/fushi_server_win/bundle is there (the list is
+#             the source tree's: e.g. lib/pdfium.dll since the server advertises PDF import)
 #
 # Needs Git for Windows (tool/git_bash.ps1 picks its bash.exe, never the WSL one) and the
-# pinned Flutter on PATH (or FUSHI_FLUTTER). No Python, no native registry: preparing the
-# workspace does not depend on which native libraries the bundle carries.
+# pinned Flutter on PATH (or FUSHI_FLUTTER). `prepare` needs no Python and no native registry:
+# preparing the workspace does not depend on which native libraries the bundle carries.
+# `verify` reads the registry (python tool/native_crates.py artifacts windows --server), the
+# same list build_linux_bundle.sh's cmd_verify uses, instead of naming the libraries here.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('prepare')]
+    [ValidateSet('prepare', 'verify')]
     [string]$Command
 )
 
@@ -54,6 +58,43 @@ function Invoke-Prepare {
     }
 }
 
+# Same contract as build_linux_bundle.sh's cmd_verify, Windows file names. lib/pdfium.dll is
+# the pdfium_dart native asset `dart build cli` puts there: the server always advertises PDF
+# import (headless_host's pdfBookImporter), so a bundle without it would only fail at runtime
+# with unsupportedOnThisHost.
+function Invoke-Verify {
+    $bundle = Join-Path $root 'build/fushi_server_win/bundle'
+    # Every `server: true` library of the registry (name<TAB>artifact<TAB>language per line).
+    $python = if (Get-Command python3 -ErrorAction Ignore) { 'python3' } else { 'python' }
+    Push-Location $root
+    try {
+        $rows = @(& $python tool/native_crates.py artifacts windows --server)
+        if ($LASTEXITCODE -ne 0) { throw "native_crates.py artifacts windows --server failed (exit $LASTEXITCODE)" }
+    }
+    finally {
+        Pop-Location
+    }
+    $libs = @($rows | Where-Object { $_ } | ForEach-Object { 'lib/' + ($_ -split "`t")[1] })
+    if ($libs.Count -eq 0) { throw 'native_crates.py listed no server libraries for windows' }
+    $required = @('bin/fushi_server.exe', 'bin/fushi-anki-sync.exe') + $libs + @(
+        'lib/onnxruntime.dll',
+        'lib/pdfium.dll',
+        'share/fushi/transforms/manifest.json'
+    )
+    $missing = $false
+    foreach ($f in $required) {
+        if (Test-Path (Join-Path $bundle $f)) {
+            Write-Host "ok   $f"
+        }
+        else {
+            Write-Host "MISS $f"
+            $missing = $true
+        }
+    }
+    if ($missing) { throw 'bundle is missing required pieces' }
+}
+
 switch ($Command) {
     'prepare' { Invoke-Prepare }
+    'verify' { Invoke-Verify }
 }

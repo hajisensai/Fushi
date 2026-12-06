@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -94,7 +93,7 @@ void main() {
         'return Promise.resolve(null); } };'
         'window.__fushiApplyReaderMargins = function() {};</script>'
         '</head><body><p>$paragraph</p>'
-        '<script>${ReaderSelectionScripts.source()}</script>$engine'
+        '$engine'
         '<script>window.__fushiInstallShell(${jsonEncode(config)});</script>'
         '</body></html>';
   }

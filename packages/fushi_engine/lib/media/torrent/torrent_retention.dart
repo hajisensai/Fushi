@@ -24,7 +24,9 @@ enum TorrentRetentionHolder {
   /// 不随库换代。
   peerLeases(perDataGeneration: false),
 
-  /// app 侧旧 JSON 下载计划（`AnimeDownloadPlanStore`；服务端没有）。跟数据根走。
+  /// app 侧 v182 留下、还没被下载管线接管的旧 JSON 下载计划（宿主步骤
+  /// `n1/legacy_plans_final` 未提交，或内容坏进了隔离区；`pendingLegacyPlanTorrentIds`）。
+  /// 旧计划系统本身已删，服务端没有。跟数据根走。
   legacyPlans(perDataGeneration: true);
 
   const TorrentRetentionHolder({required this.perDataGeneration});

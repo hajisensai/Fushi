@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // 种子快照总线（poll-fanout-full-list）：同一后端绑定只有一处在拉列表，
 // 观测方都从总线读或订阅。本文件守总线的合流 / 复用 / 订阅生命周期，以及
 // 「直接列全量」的调用点只减不增。
@@ -346,8 +349,6 @@ void main() {
     // 的函数库私有，外部拿不到。
     const Map<String, int> baseline = <String, int>{
       // 后端实现 / 协议两端。
-      'packages/fushi_engine/lib/media/torrent/embedded_torrent_backend.dart':
-          1,
       'packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart': 1,
       'packages/fushi_engine/lib/media/torrent/embedded_torrent_host_client.dart':
           1,
@@ -356,6 +357,9 @@ void main() {
       // 合成视图 RoutedTorrentBackend 逐台向持有者列种子（listTorrentsByBackend
       // 的扇出；它自己的 listTorrents 只是转发 listTorrentsByBackend，不带点不计）。
       'packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart': 1,
+      // v182 旧计划导入（宿主步骤 `n1/legacy_plans_final`）：每个旧分类列一次、
+      // 一次性，不是轮询。
+      'fushi/lib/src/media/torrent/video_download_legacy_importer.dart': 1,
       // findTorrentByHash 本身。
       'packages/fushi_engine/lib/media/torrent/torrent_backend.dart': 1,
       // 总线里库私有的 _listEntireBackend（观测方拉全量的唯一一处）+ 写操作
@@ -365,11 +369,6 @@ void main() {
       // listTorrentsByBackend），不是轮询。
       'packages/fushi_engine/lib/media/video/organize/video_filename_organize_service.dart':
           1,
-      // 旧 JSON 计划轮询（N1 收编后删）：按 hash 集合过滤，不列全量。
-      'fushi/lib/src/media/torrent/anime_download_service.dart': 1,
-      // 暂停闸门先按 hash 集合定出各颗所在后端（listTorrentsByBackend(hashes:)），
-      // 一次性，不列全量。
-      'fushi/lib/src/media/torrent/torrent_pause_control.dart': 1,
     };
 
     test('统计口径：调用与 tear-off 都算，注释不算', () {

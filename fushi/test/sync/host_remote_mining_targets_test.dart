@@ -28,11 +28,11 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import '../helpers/fake_platform_services.dart';
 import '../srs/srs_test_support.dart';
 import '../support/app_host_test_assembly.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 const String _uidA = '01928c3e-0000-7000-8000-00000000000a';
 const String _uidB = '01928c3e-0000-7000-8000-00000000000b';
@@ -239,7 +239,8 @@ void main() {
     ])).isNotEmpty;
   }
 
-  FushiRemoteMiningService service() => app.createRemoteMiningService();
+  FushiRemoteMiningService service() =>
+      app.syncHost.createRemoteMiningService();
 
   group('POST /api/mine/targets', () {
     test('互联服务实现了「保存到」（路由据此挂 /api/mine/targets）', () {

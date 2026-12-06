@@ -29,22 +29,29 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/video_progress_seed.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 const String _srt = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
@@ -132,12 +139,18 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
-            videoPath: Value<String>(video(uid)),
-            subtitleSource: Value<String?>(
-              uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video(uid))),
+            subtitleSource: Value<StoredSubtitleSource?>(
+              storedSubtitleSourceOrNull(
+                uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+              ),
             ),
-            lastPlayedAt: Value<int?>(uid == 'ep1' ? ep1PlayedAt : null),
           ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          playedAt: uid == 'ep1' ? ep1PlayedAt : null,
         );
         await db.upsertCollectionItemAt(
           id,
@@ -183,7 +196,9 @@ void main() {
   Future<String?> ep2RowSubtitle(WidgetTester tester) async {
     String? source;
     await tester.runAsync(() async {
-      source = (await db.getVideoBookByBookUid('ep2'))?.subtitleSource;
+      source = localSubtitleSourceText(
+        (await db.getVideoBookByBookUid('ep2'))?.subtitleSource,
+      );
     });
     return source;
   }

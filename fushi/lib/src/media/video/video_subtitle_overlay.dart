@@ -1081,7 +1081,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 流的生效调轴（[VideoPlayerController.effectivePositionMsForCue] 只读这三样）。
   (int?, int, int) _animationClockKey() {
     final VideoPlayerController c = widget.controller;
-    return (c.subtitleClockMs, c.delayMs, c.effectiveSecondaryDelayMs);
+    return (c.subtitleClockMs?.sinkMs, c.delayMs, c.effectiveSecondaryDelayMs);
   }
 
   /// TODO-1312：当前帧渲染的所有字幕字符登记表（每帧 build 重建）。主字幕活动集（重叠
@@ -2747,7 +2747,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         ((styleAngle != null && styleAngle != 0) ? styleAngle : null);
     // \t(\frz) 旋转动画：从基线折叠到目标（逐帧，_syncFadeTicker 驱动）。
     // TODO-2837：等效位置按 cue 所属流取轴（副字幕独立调轴后主副轴可不同）。
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue);
+    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     final int elapsed = (posMs ?? cue.startMs) - cue.startMs;
     final int durMs = cue.endMs - cue.startMs;
     for (final SubtitleTransition tr in markup.transitions) {
@@ -2840,7 +2840,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     AudioCue cue,
   ) {
     if (!widget.respectAssStyle || markup == null) return (x: 0.0, y: 0.0);
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue);
+    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
     final double strokeWidth = _resolveStroke(
       i,
@@ -2890,7 +2890,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final double boxW = shape.widthFraction * sx;
     final double boxH = shape.heightFraction * sy;
 
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue);
+    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
     final int durMs = cue.endMs - cue.startMs;
     final int? fillArgb = ds?.colorArgb ?? cs?.primaryColorArgb;
@@ -2948,7 +2948,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// elapsed = 音画延迟校正后的等效位置 − cue 起点；duration = cue 时长。
   /// TODO-2837：等效位置按 cue 所属流取轴（副字幕独立调轴后主副轴可不同）。
   double _fadeOpacityFor(SubtitleFade fade, AudioCue cue) {
-    final int? pos = widget.controller.effectivePositionMsForCue(cue);
+    final int? pos = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     if (pos == null) return 1.0;
     return fade.opacityAt(pos - cue.startMs, cue.endMs - cue.startMs);
   }
@@ -2985,7 +2985,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   }) {
     // \t 动画 / 卡拉 OK 需要 cue 内已播放时长（逐帧重算由 _syncFadeTicker 驱动）。
     // TODO-2837：等效位置按 cue 所属流取轴（副字幕独立调轴后主副轴可不同）。
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue);
+    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
     final int durMs = cue.endMs - cue.startMs;
     TextStyle fillStyle = _styleForGrapheme(
@@ -3785,7 +3785,9 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final SubtitleMove? move = widget.respectAssStyle ? markup?.move : null;
     if (pf == null && move != null && cue != null) {
       // TODO-2837：等效位置按 cue 所属流取轴（副字幕独立调轴后主副轴可不同）。
-      final int? posMs = widget.controller.effectivePositionMsForCue(cue);
+      final int? posMs = widget.controller
+          .effectivePositionMsForCue(cue)
+          ?.sinkMs;
       final int elapsed = (posMs ?? cue.startMs) - cue.startMs;
       pf = move.posAt(elapsed, cue.endMs - cue.startMs);
     }

@@ -34,7 +34,6 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_diag_export.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -181,7 +180,7 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
 /// 要重建的设置页；设置项自己的联动（notifyListeners / 阅读器重注入）照常发生。
 /// 设置索引（`settings_index.dart`）用的全局设置上下文。
 SettingsContext _settingsContext(OpContext context) =>
-    settingsIndexContext(context.appModel, context.ref);
+    settingsIndexContext(context.ref);
 
 Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
@@ -590,7 +589,7 @@ Map<String, Object?> _moduleJson(AppModel appModel, ModuleId module) =>
       'id': module.name,
       'prefKey': module.prefKey,
       'available': _moduleAvailable(appModel, module),
-      'enabled': appModel.moduleEnabled(module),
+      'enabled': appModel.prefsRepo.moduleEnabled(module),
       'visible': appModel.moduleVisibility.isEnabled(module),
     };
 
@@ -652,7 +651,7 @@ Future<Object?> _setModuleOrder(OpContext context, CtlCall call) async {
     ...head,
     for (final ModuleId module in appModel.moduleVisibility.ordered)
       if (!head.contains(module)) module,
-  ], settingsSlot: appModel.moduleSettingsSlot);
+  ], settingsSlot: appModel.prefsRepo.moduleSettingsSlot);
   return _listModules(context);
 }
 
@@ -1062,8 +1061,8 @@ Future<Object?> _statsExport(OpContext context, CtlCall call) async {
   final String content = await buildStudyDiagExport(
     appModel.database,
     appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-    readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-    statDayResetHour: appModel.statDayResetHour,
+    readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+    statDayResetHour: appModel.prefsRepo.statDayResetHour,
   );
   return _writeExport(call, path, content);
 }

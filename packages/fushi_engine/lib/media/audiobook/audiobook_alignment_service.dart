@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:meta/meta.dart';
 
@@ -189,7 +191,7 @@ String preferredTranscriptExportPath(String srtPath) {
 ///
 /// 1–2 步（整书重切的打包 / 编辑距离对齐 FFI / 结果组装、换正文、读能量包络与吸附）
 /// 整段放在一个后台 isolate 里跑（与匹配器的 `EpubCueMatcher.matchInIsolate` 同一种
-/// `Isolate.run`；fushi_compute 在工作 isolate 里按同一套规则自行加载），大书不在 UI
+/// `runIsolateWithRoots`；fushi_compute 在工作 isolate 里按同一套规则自行加载），大书不在 UI
 /// isolate 上卡帧。cue 与匹配结果是纯数据，拷过去、算完经 `Isolate.exit` 交回：返回的
 /// cue 是新对象，调用方一律用返回值（对话框据此换掉自己持有的列表内容）。两步都不需要
 /// （不是转录产物、没有 token 时间）时不派发，原列表原样返回。
@@ -256,7 +258,7 @@ Future<({List<AudioCue> cues, MatchResult result})> finalizeAlignedCues({
         subtitlePath,
         computeAudiobookTextCoverage(sections: sections, result: result),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('AudiobookAlignmentService.writeAlignedSrt', e, stack);
     }
   }
@@ -344,11 +346,11 @@ const String kAlignedCueIsolateName = 'fushi-aligned-cue-finish';
 @visibleForTesting
 String? debugLastAlignedCueIsolate;
 
-/// 单独成函数：交给 `Isolate.run` 的闭包只捕获 [request]，不把调用方的其它局部变量
+/// 单独成函数：交给 `runIsolateWithRoots` 的闭包只捕获 [request]，不把调用方的其它局部变量
 /// 一起拷过 isolate 边界。
 Future<AlignedCueComputation> _computeAlignedCuesInBackground(
   AlignedCueRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => computeAlignedCues(request),
   debugName: kAlignedCueIsolateName,
 );
@@ -441,7 +443,7 @@ List<EpubSection> epubSectionsFromBook(EpubBook epubBook) {
 /// isolate 的临时实例上，不进主 isolate 的错误日志（与 `EpubImporter` 的导入
 /// isolate 同款）；解析整体失败仍会抛回调用方并由其记日志。
 Future<List<EpubSection>> loadEpubSectionsInBackground(String extractDir) =>
-    Isolate.run(() => epubSectionsFromExtractDir(extractDir));
+    runIsolateWithRoots(() => epubSectionsFromExtractDir(extractDir));
 
 /// 按字幕扩展名分派解析器（原两个导入对话框各持等价副本，已收敛到此单一真相源）。
 Future<List<AudioCue>> parseCuesForFormat(
@@ -500,6 +502,9 @@ Future<List<AudioCue>> parseCuesForFormat(
 /// [isCancelled]：在读章节 / 解析字幕 / 跑 matcher 这几步之间检查，为真时抛
 /// [AudiobookAlignmentCancelled]；matcher 本身在 isolate 里跑、不可中断，所以取消
 /// 在当前步骤结束后生效。开始持久化（0.8）之后不再检查——那之后是提交阶段。
+///
+/// [bookKey] 是独立字幕书由 cue 生成的正文时动手前就抛
+/// [AudiobookOnGeneratedBodyException]（[AudiobookRepository.requireBodyBook]）。
 Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   required FushiDatabase db,
   required AudiobookRepository audiobookRepo,
@@ -521,6 +526,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   void step(AudiobookAlignmentStep s, {String? detail}) =>
       onStep?.call(s, detail: detail);
 
+  await audiobookRepo.requireBodyBook(bookKey);
   throwIfAlignmentCancelled(isCancelled);
   step(AudiobookAlignmentStep.readingText);
   report(0.35, messages.readingIdb);
@@ -528,7 +534,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   try {
     // 按书的 format 取正文（EPUB 章 / PDF 页），见 [loadBookTextSections]。
     sections = await loadBookTextSections(db, bookKey);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('AudiobookAlignmentService.parseEpub', e, stack);
     fushiDebugPrint('[fushi-import] parseFromExtracted failed: $e');
   }
@@ -585,7 +591,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
         sections: sections,
         result: matchResult,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 覆盖率只是展示用的读数，算不出来不能挡住落库。
       engineLog.log('AudiobookAlignmentService.coverage', e, stack);
     }
@@ -611,10 +617,11 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   step(AudiobookAlignmentStep.persisting, detail: p.basename(subtitlePath));
   report(0.8, messages.persisting);
   // 换字幕时旧的持久副本：落库后回收（见函数尾）。
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final String previousSrt = existing?.alignmentPath ?? '';
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
+    contentSink: ManagedLedgerContentSink(db),
     File(subtitlePath),
     persistDir,
     onProgress: (int copied, int total) {
@@ -628,6 +635,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   final List<String> persistedAudioPaths;
   try {
     persistedAudioPaths = await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(db),
       persistDir,
       audioPaths,
       copy: copyAudio,
@@ -661,7 +669,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
           await audiobookRepo.replaceAlignment(
             bookKey: bookKey,
             format: ext,
-            path: persistedSrt,
+            path: rootRegistry.toStored(persistedSrt),
           );
           if (landedAudio.isNotEmpty) {
             await audiobookRepo.replaceAudio(
@@ -679,10 +687,6 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
             audioPaths: landedAudio,
           );
           await audiobookRepo.saveCues(bookKey: bookKey, cues: cues);
-          await audiobookRepo.updateHealthOverlay(
-            bookKey: bookKey,
-            health: health,
-          );
         });
       },
     );
@@ -690,7 +694,8 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
     // 没提交成：这次新落的字幕副本没有行指着它，收走（源文件本来就在持久目录里
     // 时 `persistFileWithProgress` 返回的就是它自己，不是副本，不能删）。
     if (!p.equals(persistedSrt, subtitlePath)) {
-      await deletePersistedSubtitleCopy(
+      await discardPersistedSubtitleCopy(
+        db: db,
         persistDir: persistDir,
         oldPath: persistedSrt,
         keepPath: previousSrt,
@@ -701,7 +706,8 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   // 换了字幕：旧的持久副本已没有行指着它，删掉。不删的话 `persistFileWithProgress`
   // 撞同名退让成 `<stem> _1.<ext>`，每换一次持久目录里就多一份。排在写库之后：
   // 新副本落库前旧的仍是库里唯一指着的那份。只删持久目录里的（引用的原件不碰）。
-  await deletePersistedSubtitleCopy(
+  await discardPersistedSubtitleCopy(
+    db: db,
     persistDir: persistDir,
     oldPath: previousSrt,
     keepPath: persistedSrt,
@@ -717,10 +723,17 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   );
 }
 
-/// 删掉持久目录 [persistDir] 里被换下的字幕副本 [oldPath]（与 [keepPath] 相同、为空、
-/// 或不在持久目录内时什么都不做——引用导入下字幕路径可能是用户原件，绝不能删）。
-/// 删不掉只记日志：留一个孤儿文件不该让已经落库的换字幕失败。
-Future<void> deletePersistedSubtitleCopy({
+/// 把持久目录 [persistDir] 里被换下的字幕副本 [oldPath] 交给回收器删（与 [keepPath]
+/// 相同、为空、或不在持久目录内时什么都不做——引用导入下字幕路径可能是用户原件，绝不能
+/// 删）。交出去失败只记日志：留一个孤儿文件不该让已经落库的换字幕失败。
+///
+/// 不自己删（BUG-5818 第三轮复审）：持久目录是账本里的目录型受管文件，它的整树字节只在
+/// 内容变动之后失效；旧副本在写库**之后**才删，写库时的触发器管不到它。回收器删完在同一个
+/// 事务里让罩着它的目录失效（`ManagedFileLedger.forgetReclaimed`），受管区域也只有它
+/// 一个删除者（BUG-5825）。宿主没把有声书持久目录登记成受管区域（[discardIntoManagedReclaim]
+/// 返回 false）时它不归账本，就地删。
+Future<void> discardPersistedSubtitleCopy({
+  required FushiDatabase db,
   required Directory persistDir,
   required String oldPath,
   required String keepPath,
@@ -731,16 +744,19 @@ Future<void> deletePersistedSubtitleCopy({
       return;
     }
     final File old = File(oldPath);
-    if (old.existsSync()) await old.delete();
+    if (!old.existsSync()) return;
+    if (await discardIntoManagedReclaim(db, oldPath, isDir: false)) return;
+    await old.delete();
   } catch (e, stack) {
-    engineLog.log('AudiobookAlignmentService.deleteOldSubtitle', e, stack);
+    engineLog.log('AudiobookAlignmentService.discardOldSubtitle', e, stack);
   }
 }
 
 /// EPUB 有声书（有 `audiobooks` 行）**只换音频**：持久目录同步成 [audioPaths]
 /// （[copyAudio] 为 false 时引用原路径，不复制），写 `audiobooks` 的音频两列，并把
-/// 配对 SrtBook（[epubBackedSrtBookUid]）的音频一起换掉——互联导出打包两行的音频都
-/// 读（`exportAudioDatabasePackage`），只换一行就会把旧音频继续发给对端。
+/// 同一身份的配对 SrtBook 的音频一起换掉（[AudiobookRepository.replaceAudio] 内同步）
+/// ——互联导出打包两行的音频都读（`exportAudioDatabasePackage`），只换一行就会把旧音频
+/// 继续发给对端。
 ///
 /// cue：对齐文件自带文件映射（SMIL / JSON），或换前换后都只有一个音频文件时，cue 不
 /// 随音频变，原样保留。对齐文件是单时间轴字幕、且换前或换后有多个文件时，cue 归哪个
@@ -748,7 +764,8 @@ Future<void> deletePersistedSubtitleCopy({
 /// [alignAndPersistAudiobook]（字幕就是持久目录里那份，不会被再复制一次）。
 ///
 /// 不碰字幕文件与 `importedAt`：不该让这本书在对端书架上「变成刚导入的」。播放进度按
-/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径。
+/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径。[bookKey] 是
+/// 独立字幕书的生成正文时复制音频之前就抛 [AudiobookOnGeneratedBodyException]。
 Future<List<String>> replaceAudiobookAudio({
   required FushiDatabase db,
   required String bookKey,
@@ -757,7 +774,8 @@ Future<List<String>> replaceAudiobookAudio({
   void Function(int copiedBytes, int totalBytes)? onProgress,
 }) async {
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  await audiobookRepo.requireBodyBook(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final int previousCount = (await resolveAudiobookPlaybackFiles(
     audioPaths: existing?.audioPaths,
     audioRoot: existing?.audioRoot,
@@ -784,15 +802,13 @@ Future<List<String>> replaceAudiobookAudio({
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   // 写库是同步原语的 commit：两行一次提交，抛错则磁盘原样撤回（BUG-4810）。
   return AudiobookStorage.syncAudioFiles(
+    contentSink: ManagedLedgerContentSink(db),
     persistDir,
     audioPaths,
     copy: copyAudio,
     onProgress: onProgress,
-    commit: (List<String> persisted) => db.transaction(() async {
-      await audiobookRepo.replaceAudio(bookKey: bookKey, audioPaths: persisted);
-      await SrtBookRepository(
-        db,
-      ).patchByUid(epubBackedSrtBookUid(bookKey), audioPaths: persisted);
-    }),
+    commit: (List<String> persisted) => db.transaction(
+      () => audiobookRepo.replaceAudio(bookKey: bookKey, audioPaths: persisted),
+    ),
   );
 }

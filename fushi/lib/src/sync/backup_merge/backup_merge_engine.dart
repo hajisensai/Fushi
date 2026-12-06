@@ -18,14 +18,17 @@ import 'package:fushi_audio/fushi_audio.dart'
         AdoptedProgressWrite,
         FavoriteSentence,
         ReaderCharAnchor,
+        ReaderProgressGuard,
         SourceNewer;
 import 'package:fushi_core/fushi_core.dart'
     show
+        MangaChapterStateRow,
         MediaCollectionRow,
         MediaKind,
         MediaLinkKind,
         MediaPrivacyClock,
         SyncDeletionTombstoneRow,
+        StoredPath,
         SyncTombstoneKind,
         TagHostKind,
         capFutureSyncStampSql,
@@ -71,6 +74,8 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
         TagsManifestKind;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyDbName;
 import 'package:fushi_engine/sync/media_link_sync.dart'
     show
         MediaLinkManifest,
@@ -93,7 +98,7 @@ class BackupMergePreviewer {
   BackupMergePreviewer(
     BackupMergeReader reader, {
     String srcAlias = 'mergesrc',
-    Set<String> carriedVideoSourcePaths = const <String>{},
+    Set<StoredPath> carriedVideoSourcePaths = const <StoredPath>{},
     bool fillMissingOnly = false,
     Set<String> excludedBookKeys = const <String>{},
   }) : _reader = reader,
@@ -133,17 +138,21 @@ class BackupMergePreviewer {
     excluded: jsonEncode(_excludedBookKeys.toList(growable: false)),
   );
 
-  /// Source-device absolute video paths whose file actually travelled inside the
-  /// backup (= `BackupMeta.videoFiles.keys`). A merged `video_books` row is only
-  /// materialised when it is REACHABLE on this device: either a streaming book
-  /// (its `video_path` is a network stream URL — http(s) / rtsp … —
+  /// The `video_books.video_path` values (as [StoredPath], compared against the
+  /// source DB's stored text) whose file actually travelled inside the backup
+  /// (= the packed video entries of `BackupMeta.externalFiles`, normalised by
+  /// the restore service — format-1 `videoFiles` mapped through the same
+  /// converter as the blob's v183, `fushi-src://` re-keyed onto this device —
+  /// or the snapshot's still-reachable videos). A merged `video_books` row is
+  /// only materialised when it is REACHABLE on this device: either a streaming
+  /// book (its `video_path` is a network stream URL — http(s) / rtsp … —
   /// self-contained, re-opens by URL) or a local-file book whose file is in this
-  /// set (so `_copyTreeIfAbsent` lands it and `_rebaseVideoPaths` re-points
+  /// set (so `_copyTreeIfAbsent` lands it and `_relocatePackedPaths` re-points
   /// it). A local video whose file never
   /// travelled would otherwise import as a dead "empty video" shell that can
   /// never play (TODO-1261). The preview counter applies the SAME predicate so
   /// the confirm dialog's "will add N" matches what the merge actually inserts.
-  final Set<String> _carriedVideoSourcePaths;
+  final Set<StoredPath> _carriedVideoSourcePaths;
 
   /// SQL fragment (on the src alias `s`) selecting only REACHABLE video rows —
   /// streaming URLs plus local files carried by the backup. Empty carried set →
@@ -179,7 +188,24 @@ class BackupMergePreviewer {
   /// Positional args matching the `?` placeholders in [_reachableVideoPredicate]
   /// (the carried local-file paths, in a stable order). Same order as the set is
   /// iterated when the predicate's placeholders are built.
-  List<String> get _reachableVideoArgs => _carriedVideoSourcePaths.toList();
+  ///
+  /// The predicate runs on the source DB's raw `video_path` column, so the args
+  /// are the stored text ([StoredPath.encode]) — a local absolute path never
+  /// equals it (BUG-5788 class: raw SQL on a path column).
+  List<String> get _reachableVideoArgs => <String>[
+    for (final StoredPath path in _carriedVideoSourcePaths) path.encode(),
+  ];
+
+  /// 本次预览 / 合并比较时间戳用的「现在」（毫秒）。只取一次，预览计数与合并的 LWW 语句同一口径。
+  late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
+
+  /// 备份合并的 LWW 判据（BUG-5612）：src 行的戳 [srcStamp] 严格新于目标行的戳
+  /// [targetStamp]（两者都是 SQL 列表达式）。就是同步侧 [syncStampNewer] 的 SQL 版
+  /// [syncStampNewerSql]——超出未来余量的毒戳（时钟走快的设备写下的）按 0 比较：备份
+  /// 里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常值盖掉
+  /// （自愈）；平局保留本机。
+  String _srcStampNewer(String srcStamp, String targetStamp) =>
+      syncStampNewerSql(srcStamp, targetStamp, nowMs: _nowMs);
 
   /// Read-only estimate of what [BackupMergeEngine.merge] would change, for the import confirm
   /// dialog (TODO-1195 part B). Runs no mutations and opens no transaction, so
@@ -199,7 +225,9 @@ class BackupMergePreviewer {
       'book_key',
       skipBookTombstones: true,
     );
-    final int positions = await _countReaderPositionChanges();
+    final int positions =
+        await _countReaderPositionChanges() +
+        await _countMangaChapterStateChanges();
     return BackupMergePreview(
       newEpubBooks: epub,
       newVideoBooks: video,
@@ -272,6 +300,49 @@ class BackupMergePreviewer {
   Future<int> _countReaderPositionChanges() async =>
       _reader.countReaderPositionLandings(await _srcReaderPositionWrites());
 
+  /// 漫画章状态的合并会落几章：章状态仓对 [_srcMangaChapterStates] 的裁决（只算不写），与
+  /// [BackupMergeEngine._mergeMangaChapterStates] 同一套分派与裁决。
+  Future<int> _countMangaChapterStateChanges() async =>
+      _reader.countMangaChapterLandings(
+        await _srcMangaChapterStates(),
+        guard: _progressGuard,
+      );
+
+  /// 进度类外来写入的落地条件：「只补缺」合并只落本机没有的，否则备份那份严格较新才落。
+  ReaderProgressGuard get _progressGuard =>
+      _fillMissingOnly ? const AbsentLocally() : const SourceNewer();
+
+  /// src 库的漫画章状态，book_uid 经 [_srcBookUidRekey] 换成本库 uid，交给章状态仓（BUG-5841：
+  /// 裁决、按书的形态分派与落地广播只在仓里）。删除墓碑与用户在导入对话框里排除的书一律
+  /// 不落（[_notBlockedBookKey]，与阅读位置同一个阻挡集合）。戳原值交出，截断在仓里。
+  Future<List<MangaChapterStateRow>> _srcMangaChapterStates() async {
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      _srcBookKeyForTombstone,
+    );
+    final List<QueryRow> rows = await _reader
+        .select(
+          'SELECT $_srcBookUidRekey AS book_uid, s.chapter_key, s.last_page, '
+          's.last_fraction, s.page_count, s.read_at, s.updated_at, s.viewed_at '
+          'FROM $_srcAlias.manga_chapter_states AS s '
+          'WHERE ${guard.sql}',
+          variables: <Variable<Object>>[Variable<String>(guard.excluded)],
+        )
+        .get();
+    return <MangaChapterStateRow>[
+      for (final QueryRow r in rows)
+        MangaChapterStateRow(
+          bookUid: r.read<String>('book_uid'),
+          chapterKey: r.read<String>('chapter_key'),
+          lastPage: r.read<int>('last_page'),
+          lastFraction: r.read<int>('last_fraction'),
+          pageCount: r.read<int?>('page_count'),
+          readAt: r.read<int?>('read_at'),
+          updatedAt: r.read<int>('updated_at'),
+          viewedAt: r.read<int?>('viewed_at'),
+        ),
+    ];
+  }
+
   /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
   ///
   /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
@@ -302,7 +373,7 @@ class BackupMergePreviewer {
               ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
               : ReaderCharAnchor.none,
           sourceStamp: r.read<int>('updated_at'),
-          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
+          guard: _progressGuard,
         ),
     ];
   }
@@ -411,17 +482,6 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 「不动本机设置」。
   final bool _mergePortableSettings;
 
-  /// 本次合并比较时间戳用的「现在」（毫秒）。一次合并只取一次，所有 LWW 语句同一口径。
-  late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
-
-  /// 备份合并的 LWW 判据（BUG-5612）：src 行的戳 [srcStamp] 严格新于目标行的戳
-  /// [targetStamp]（两者都是 SQL 列表达式）。就是同步侧 [syncStampNewer] 的 SQL 版
-  /// [syncStampNewerSql]——超出未来余量的毒戳（时钟走快的设备写下的）按 0 比较：备份
-  /// 里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常值盖掉
-  /// （自愈）；平局保留本机。
-  String _srcStampNewer(String srcStamp, String targetStamp) =>
-      syncStampNewerSql(srcStamp, targetStamp, nowMs: _nowMs);
-
   /// src 行落进本库时写的戳：截到 [capFutureSyncStampSql]，毒戳不随合并扩散进本库。
   String _landedStamp(String srcStamp) =>
       capFutureSyncStampSql(srcStamp, nowMs: _nowMs);
@@ -505,7 +565,13 @@ class BackupMergeEngine extends BackupMergePreviewer {
       if (_wants('games')) {
         await _insertMissingGalgames();
       }
-      if (_wants('progress')) await _mergeReaderPositions();
+      if (_wants('progress')) {
+        await _mergeReaderPositions();
+        // 排在 [_insertMissingVideoBooks] 之后：新插入的视频行由触发器建了零值进度
+        // 行，这里按戳盖上备份里的断点 / 看完标记。
+        await _mergeVideoProgress();
+        await _mergeMangaChapterStates();
+      }
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
       await _mergeProfilesAndChildren();
@@ -555,7 +621,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
       await _insertMissing(BackupMergeTable.ankiMappings, 'label');
       if (_wants('progress')) {
         await _mergeBookmarks();
-        await _mergeAudiobookPositionPrefs();
+        await _mergeAudiobookProgress();
         await _mergeWebBrowserHistory();
         await _mergeWebBrowserBookmarks();
       }
@@ -573,7 +639,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
       if (_mergePortableSettings && _wants('settings')) {
         await _mergePortableSettingsFromSource();
       }
-      if (_adoptSourcePreferences) await _adoptMissingPreferences();
+      if (_adoptSourcePreferences) {
+        await _adoptMissingPreferences();
+        await _adoptMissingAudiobookPlaybackSettings();
+      }
       // 本机曲库并掉过重复曲目（v145）：合进来的歌单项 / 歌词 / 播放记录 / 收藏句可能
       // 还挂着败者 uid（别的设备或旧备份），按别名表改指胜者。放在全部合并之后。
       await _target.applyMusicTrackUidAliases();
@@ -777,7 +846,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 不搬它；但 `epub_books` / `video_books` 的 `source_id` 是指向它的**自增整数**
   /// 外键，两库的 id 互不相干，原样搬进来就挂到本机碰巧同号的另一个来源上（或
   /// 悬空）。来源的跨库身份是 `(media_kind, transport, root_path)`——与覆盖导入
-  /// 回填下载任务目标来源（`_insertVideoDownloadJobsFromBak`）同一判据；
+  /// 回填下载任务目标来源（`BackupRestoreService._reboundSourceIdSql`）同一判据；
   /// `root_path` 落库时已按 `normalizeSourceRootPath` 归一，直接比字符串。多个本机
   /// 候选取最小 id，结果确定。映射不到的 src 来源不进表，行上的 `source_id` 落 NULL
   /// （见 [_mappedSourceIdSql]）。
@@ -983,8 +1052,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// matches any src id that already exists here, so it is free), extends the
   /// map with the identity mapping for the rows that now exist here, then unions `galgame_sources` under the remapped game id
   /// (the target keeps its own snapshot for a `(game, source)` it already has).
-  /// `cover_path` is inserted verbatim (source-device path) and re-homed by the
-  /// caller's `_rebaseGameCoverPaths` after the covers are copied in.
+  /// `cover_path` is inserted verbatim: it is a logical path
+  /// (`fushi-root://documents/game_covers/<id>.<ext>`) and the cover tree lands
+  /// in this device's same area, so it resolves as-is (the kept src id keeps
+  /// the file name valid).
   Future<void> _insertMissingGalgames() async {
     await _assertIntegerForeignKeysRemapped('galgames');
     final List<String> cols = await _allColumns('galgames');
@@ -1255,9 +1326,11 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// carried.
   /// A local-file video whose file never travelled is skipped so it never lands
   /// as a dead "empty video" shell that can't play (TODO-1261). `video_books`
-  /// has no autoincrement id (PK is `book_uid`), so every column travels —
+  /// has no autoincrement id (PK is `book_uid`), so its columns travel as-is —
   /// except `source_id`, an integer FK into the device-local `media_sources`,
   /// which is remapped by source identity ([_buildSourceIdMap], BUG-5392).
+  /// The playback progress is NOT on this row (第 3 批 H1：`video_progress`）：
+  /// it merges under the progress category in [_mergeVideoProgress].
   Future<void> _insertMissingVideoBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'video_books',
@@ -1368,6 +1441,129 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// capped) and broadcasts each landing; no LWW of its own here.
   Future<void> _mergeReaderPositions() async {
     await _target.commitReaderPositions(await _srcReaderPositionWrites());
+  }
+
+  /// 视频进度（第 3 批 H1，`video_progress`）按 `(video_uid, episode_index)` 合并。
+  ///
+  /// 断点按 `position_at`、看完标记按 `completed_stamp_at` 各自 LWW，与
+  /// `VideoProgressStore.mergePosition` / `mergeCompleted` 同一口径：严格较新者胜；
+  /// 断点平局取较大位置（戳不动）。比较用 [_srcStampNewer] 的可信戳，落地戳截到
+  /// [_landedStamp]。播放时刻（`played_at`）随断点走：src 断点胜出就连同它的播放时刻
+  /// 一起落（截到同一未来余量），平局不动——与 `VideoProgressStore.mergeFrom` 同口径，
+  /// 合集续播锚点不会因合并错位（BUG-1542）。片长是文件事实，本机未知时补上。
+  ///
+  /// 只并「能落到本机的」进度：src 里有视频行的 uid（本地视频）要本机也有这行视频
+  /// （[_insertMissingVideoBooks] 没落下来的视频不留孤儿进度）；src 里没有视频行的
+  /// uid 是远端条目，照并。
+  ///
+  /// [_fillMissingOnly]：只补缺——本机没有的行插入，本机「空白」的行（触发器建的
+  /// 零值行：无断点、无播放时刻、无看完标记、两个戳都是 0）按 src 整行补上，其余既有行
+  /// 不动。
+  Future<void> _mergeVideoProgress() async {
+    const String match =
+        's.video_uid = video_progress.video_uid '
+        'AND s.episode_index = video_progress.episode_index';
+    final String eligible =
+        '(NOT EXISTS (SELECT 1 FROM $_srcAlias.video_books AS sb '
+        'WHERE sb.book_uid = s.video_uid) '
+        'OR EXISTS (SELECT 1 FROM video_books AS tb '
+        'WHERE tb.book_uid = s.video_uid))';
+    String fromSrc(String expr) =>
+        '(SELECT $expr FROM $_srcAlias.video_progress AS s WHERE $match)';
+    final String landedPositionAt = _landedStamp('s.position_at');
+    final String landedCompletedStamp = _landedStamp('s.completed_stamp_at');
+    final String landedPlayedAt = _landedStamp('s.played_at');
+
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'INSERT INTO video_progress (video_uid, episode_index, position_ms, '
+      'position_at, played_at, duration_ms, completed_at, completed_stamp_at) '
+      'SELECT s.video_uid, s.episode_index, s.position_ms, $landedPositionAt, '
+      '$landedPlayedAt, s.duration_ms, s.completed_at, $landedCompletedStamp '
+      'FROM $_srcAlias.video_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM video_progress AS t '
+      'WHERE t.video_uid = s.video_uid AND t.episode_index = s.episode_index) '
+      'AND $eligible',
+    );
+
+    if (_fillMissingOnly) {
+      await _target.write(
+        BackupMergeTable.videoProgress,
+        'UPDATE video_progress SET '
+        'position_ms = ${fromSrc('s.position_ms')}, '
+        'position_at = ${fromSrc(landedPositionAt)}, '
+        'played_at = ${fromSrc(landedPlayedAt)}, '
+        'duration_ms = COALESCE(duration_ms, ${fromSrc('s.duration_ms')}), '
+        'completed_at = ${fromSrc('s.completed_at')}, '
+        'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+        'WHERE position_ms = 0 AND position_at = 0 AND played_at IS NULL '
+        'AND completed_at IS NULL AND completed_stamp_at = 0 '
+        'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+        'WHERE $match AND $eligible)',
+      );
+      return;
+    }
+
+    // 断点：src 严格较新 → 位置、戳与播放时刻一起落。
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET '
+      'position_ms = ${fromSrc('s.position_ms')}, '
+      'position_at = ${fromSrc(landedPositionAt)}, '
+      'played_at = ${fromSrc(landedPlayedAt)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible '
+      'AND ${_srcStampNewer('s.position_at', 'video_progress.position_at')})',
+    );
+    // 断点平局：取较大位置，戳不动（newestVideoPosition 的平局规则）。
+    final String trustedSrcAt = trustedStoredSyncStampSql(
+      's.position_at',
+      nowMs: _nowMs,
+    );
+    final String trustedTargetAt = trustedStoredSyncStampSql(
+      'video_progress.position_at',
+      nowMs: _nowMs,
+    );
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET position_ms = ${fromSrc('s.position_ms')} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $trustedSrcAt = $trustedTargetAt '
+      'AND s.position_ms > video_progress.position_ms)',
+    );
+    // 看完标记（含显式取消）：src 的标记戳严格较新 → 看完时刻与戳一起落。
+    final String completedNewer = _srcStampNewer(
+      's.completed_stamp_at',
+      'video_progress.completed_stamp_at',
+    );
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET '
+      'completed_at = ${fromSrc('s.completed_at')}, '
+      'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $completedNewer)',
+    );
+    // 片长：文件事实，本机未知时补上。
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET duration_ms = ${fromSrc('s.duration_ms')} '
+      'WHERE duration_ms IS NULL '
+      'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND s.duration_ms IS NOT NULL)',
+    );
+  }
+
+  /// 漫画章状态（v183 起漫画的进度只在章状态上，随「进度」类别走）经章状态仓落地
+  /// （BUG-5841）：章节式作品经它的按章落地、单章作品那一章转交书级进度仓，裁决（备份那一章
+  /// 严格较新 / 「只补缺」时本机没有）、截戳与向开着的阅读器会话广播落地都在仓里——合并时
+  /// 开着的那一章收到落地，关书 flush 不会把并进来的更新章状态盖回去。与
+  /// [_mergeReaderPositions] 同一纪律，没有自己的 LWW SQL。
+  Future<void> _mergeMangaChapterStates() async {
+    await _target.commitMangaChapterStates(
+      await _srcMangaChapterStates(),
+      guard: _progressGuard,
+    );
   }
 
   /// ReadingStatistics MAX-union per {title, dateKey} bucket. Grouping is by
@@ -2249,48 +2445,46 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
-  /// Preferences are device settings -> kept (non-merge by default). The single
-  /// exception is audiobook positions (per-book content): UNION push-only so the
-  /// backup positions for books the device lacks are added, without clobbering
-  /// the device's existing positions.
+  /// 有声书播放位置（`audiobook_progress`，逐本的内容，不是设备设置）：UNION
+  /// push-only——本机没有的书补上备份里的位置，本机已有的位置不动（v182 合并偏好行
+  /// 的同一语义）。
   ///
   /// 与书库行同一道「这本书不得落进本库」闸（[_notBlockedBookKey]：删除墓碑 +
   /// `excludedBookKeys`）：被挡住的书，它的进度也不落，否则恢复后留下没有书的孤儿
-  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。
-  Future<void> _mergeAudiobookPositionPrefs() async {
+  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。progress key 对普通有声书
+  /// 就是 bookKey，对字幕书是 `srt_books.uid`，经源库 `srt_books` 换成该行的
+  /// `book_key` 再比。
+  Future<void> _mergeAudiobookProgress() async {
     final ({String sql, String excluded}) guard = _notBlockedBookKey(
-      _audiobookPositionBookKey,
+      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
+      'WHERE sb.uid = s.progress_key), s.progress_key)',
     );
     await _target.write(
-      BackupMergeTable.preferences,
-      'INSERT INTO preferences ("key", "value") '
-      'SELECT "key", "value" FROM $_srcAlias.preferences AS s '
-      "WHERE s.\"key\" LIKE 'audiobook_pos_%' "
-      'AND NOT EXISTS (SELECT 1 FROM preferences AS t WHERE t."key" = s."key") '
+      BackupMergeTable.audiobookProgress,
+      'INSERT INTO audiobook_progress (progress_key, position_ms, position_at) '
+      'SELECT s.progress_key, s.position_ms, ${_landedStamp('s.position_at')} '
+      'FROM $_srcAlias.audiobook_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM audiobook_progress AS t '
+      'WHERE t.progress_key = s.progress_key) '
       'AND ${guard.sql}',
       args: <Object?>[guard.excluded],
     );
   }
 
-  /// `audiobook_pos_<身份>` / `audiobook_pos_at_<身份>`（位置与它的 LWW 时间戳孪生
-  /// 键）行 `s` 所属书的 bookKey。身份对普通有声书就是 bookKey
-  /// （`AudiobookRepository`），对字幕书是 `srt_books.uid`（`SrtBookRepository`），
-  /// 经源库 `srt_books` 换成该行的 `book_key` 再比。
-  static const String _audiobookPositionIdentity =
-      "CASE WHEN substr(s.\"key\", 1, 17) = 'audiobook_pos_at_' "
-      'THEN substr(s."key", 18) ELSE substr(s."key", 15) END';
-
-  String get _audiobookPositionBookKey =>
-      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
-      'WHERE sb.uid = $_audiobookPositionIdentity), '
-      '$_audiobookPositionIdentity)';
+  /// 有声书逐本播放设置（`audiobook_playback_settings`）是设备设置：与偏好表同一律，
+  /// 平时不合并；只有同机换包名的迁移（[_adoptSourcePreferences]）补本机没有的行
+  /// （v182 时这些是偏好键，走的正是 [_adoptMissingPreferences] 的 insert-if-absent）。
+  Future<void> _adoptMissingAudiobookPlaybackSettings() => _insertMissing(
+    BackupMergeTable.audiobookPlaybackSettings,
+    'progress_key',
+  );
 
   /// 用户给书改的名字（BUG-1488）。
   ///
   /// 改名不写 `epub_books.title`（那一列派生主键 `bookKey`，改列 = 换身份），而是
   /// 往 `preferences` 写一行 `…override_title://fushi://book/<bookKey>` 覆盖。
   /// 于是它撞上了本引擎「preferences 是设备设置 → 不合并」的默认律：母设备改过名
-  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和 `audiobook_pos_%`
+  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和有声书播放位置
   /// 一样是**内容**（跟着书走，不是这台设备的偏好），必须合并。
   ///
   /// 裁决 last-write-wins（BUG-1502），与 [_mergeReaderPositions] /
@@ -2346,8 +2540,11 @@ class BackupMergeEngine extends BackupMergePreviewer {
   ///   `local_audio_*.db` files yet never registered them — the pack's
   ///   pronunciation audio silently never worked.
   ///
-  /// [BackupService] re-homes the embedded paths onto this device's support dir
-  /// afterwards (by filename), for adopted and appended entries alike.
+  /// The paths need no re-homing here: a format-2 blob stores logical paths
+  /// (`fushi-root://support/local_audio/<name>`, resolved on this device), and
+  /// a format-1 (v182) blob was converted by the single v182 → v183 rule when
+  /// it was migrated (`_migrateBackupBlob` → `V182LocalAudioCopies`), before
+  /// this merge reads it.
   Future<void> _mergeAudioSourcePrefs() async {
     for (final String key in _audioSourcePrefKeys) {
       final String? src = await _readPrefValue(key, isSrc: true);
@@ -2369,13 +2566,12 @@ class BackupMergeEngine extends BackupMergePreviewer {
     }
   }
 
-  /// Internal local-audio copies are named `local_audio_<digits>.db` and land
-  /// flat in the support dir with the SAME name on every device, so the
-  /// filename is their identity across machines (timestamp + pid naming makes
-  /// two different files with one name practically impossible).
-  static final RegExp _internalLocalAudioName = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
+  /// Internal local-audio copies are named `local_audio_<digits>.db`
+  /// ([kLocalAudioCopyDbName]) and land in the library directory with the SAME
+  /// name on every device, so the filename is their identity across machines
+  /// (timestamp + pid naming makes two different files with one name
+  /// practically impossible).
+  static final RegExp _internalLocalAudioName = kLocalAudioCopyDbName;
 
   /// Identity of a local-audio registry entry's [path]: the filename for an
   /// internal copy (paths differ per device, the name does not), the full path
@@ -2610,7 +2806,8 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.mangaChapterProgress => const BackupMergeOwnStep(
-    'chapter states live in the book rows carried by bookContent',
+    'manga_chapter_states through MangaProgressStore.adoptBackupStates '
+    '(per-shape owner verdict and landing broadcast, BUG-5841)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.dictionaries => const BackupMergeOwnStep(
@@ -2629,11 +2826,11 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     'push-only union of reachable video_books (+ carried files)',
   ),
   SyncKindId.videoProgress => const BackupMergeOwnStep(
-    'positions ride on the video_books rows (bookContent-style union)',
+    'video_progress position / completed LWW (_mergeVideoProgress)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.audiobookProgress => const BackupMergeOwnStep(
-    'audiobook position prefs union (_mergeAudiobookPositionPrefs)',
+    'audiobook_progress union (_mergeAudiobookProgress)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.aggregate => const BackupMergeOwnStep(

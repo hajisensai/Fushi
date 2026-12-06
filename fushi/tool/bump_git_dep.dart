@@ -1,3 +1,4 @@
+// tests-for-changes: ci/patches/git/**
 // Bumps a patched git dependency (today: fushi-subtitles) to another commit.
 //
 //   dart fushi/tool/bump_git_dep.dart <repo> <sha>     # from the repo root
@@ -26,6 +27,7 @@
 import 'dart:io';
 
 import 'patched_pub.dart' show gitUrlFor;
+import 'test_flow/step_processes.dart';
 
 Future<void> main(List<String> args) async {
   if (args.length != 2) {
@@ -443,14 +445,18 @@ Map<String, String> _readCrateFiles(
 String _baseName(String path) => path.replaceAll(r'\', '/').split('/').last;
 
 Future<void> _run(String exe, List<String> args, String cwd) async {
-  final Process p = await Process.start(
-    exe,
-    args,
-    workingDirectory: cwd,
-    mode: ProcessStartMode.inheritStdio,
-    runInShell: Platform.isWindows && exe == 'cargo',
-  );
-  final int code = await p.exitCode;
+  // Tied to all it starts (test_flow/step_processes.dart): cargo's rustc /
+  // build scripts end with it.
+  final int code = await inStepProcesses((StepProcesses steps) async {
+    final Process p = await steps.start(
+      exe,
+      args,
+      workingDirectory: cwd,
+      mode: ProcessStartMode.inheritStdio,
+      shellOnWindows: exe == 'cargo',
+    );
+    return p.exitCode;
+  });
   if (code != 0) {
     stderr.writeln('bump_git_dep: $exe ${args.join(' ')} exited $code');
     exit(code);

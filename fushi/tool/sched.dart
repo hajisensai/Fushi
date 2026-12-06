@@ -26,7 +26,9 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_daemon.dart';
 import 'sched/sched_launch.dart';
+import 'sched/sched_remote.dart' show schedNoStepsLine;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/step_processes.dart' show stepProcessesUnavailable;
 
 Future<void> main(List<String> args) async {
   final String verb = args.isEmpty ? 'status' : args.first;
@@ -37,6 +39,8 @@ Future<void> main(List<String> args) async {
       final SchedClient? c = await schedConnectExisting(purpose: 'status');
       if (c == null) {
         stdout.writeln('scheduler: not running');
+        final String? noSteps = schedNoStepsLine(stepProcessesUnavailable());
+        if (noSteps != null) stdout.writeln(noSteps);
         exit(0);
       }
       final SchedStatus s = await c.status();

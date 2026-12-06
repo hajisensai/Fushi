@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart';
@@ -82,11 +83,11 @@ void main() {
       nav.pop();
       await tester.pump(const Duration(seconds: 2));
 
-      final lookup = await (await readyAppModel(tester)).searchDictionary(
-        searchTerm: 'testword',
-        searchWithWildcards: false,
-        allowRemoteLookup: false,
+      final lookupModel = await readyAppModel(tester);
+      final lookup = await lookupModel.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: 'testword', maxTerms: lookupModel.maximumTerms),
         useCache: false,
+        allowRemoteLookup: false,
       );
       expect(
         lookup.entries,

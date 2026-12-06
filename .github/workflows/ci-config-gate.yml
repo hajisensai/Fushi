@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
         # Full history, blobs on demand: tool/server_release_plan_test.py checks that
         # SERVER_BUILD_FLOOR is an ancestor of HEAD (git merge-base --is-ancestor).
         with:
@@ -69,26 +70,39 @@ jobs:
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       # 必须紧跟 checkout（vendored_binaries_manifest_guard_test 钉住）。
       - name: Fetch vendored binaries
+        if: ${{ success() }}
+        id: vendored
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: all
       # Claude Code 子代理分流 hook（tool/claude_hooks）与 .claude/agents 定义的一致性：
       # node:test、零依赖、秒级，放在其余守卫前面先红。这批测试以前只在作者本机手跑。
       - name: Run Claude hook tests
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         shell: bash
         run: node --test tool/claude_hooks/*.test.mjs
       - name: Validate unified release policy
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         shell: pwsh
         run: ./tool/check_release_policy.ps1
       # 调试版流水线生成器（发布 run 里 continue-on-error 地调用，红了不会在那里暴露）。
       - name: Debug pulse generator unit tests
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         run: python3 tool/gen_debug_pulse_test.py
       # 服务端自动发布的轮询规划（release-server.yml 的 plan job；红了在 fushi-server 那边才暴露）。
       - name: Server release plan unit tests
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         run: python3 tool/server_release_plan_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         run: python3 tool/symindex/symdb_test.py
+      # 无头服务端 job 的 Dart 包路径过滤（build-multiplatform.yml 的 changes job）：按行解析 pubspec 的
+      # dependencies 段，段边界 / 注释 / dev_dependencies 不漏不多。
+      - name: Server path filter unit tests
+        # 只读 checkout 出来的 .github/scripts 与 pubspec，系统 python3 即可，不依赖 vendored 二进制。
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 .github/scripts/server_path_filter_test.py
       # 下面的磁盘枚举按「引用了 .github / tool 文件」整文件收测试，其中有十几个会 import
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
       # app 代码对主机测试库（登记表 native/crates.json 的 host_test_lib）是硬依赖，与 main.yml unit-tests
@@ -101,34 +115,56 @@ jobs:
       # develop。所以下面准备步骤与守卫步骤用 `!cancelled()` 照跑（job 仍因本步红）；只要 pub get
       # 与 i18n 生成成功就跑守卫，真依赖主机库的那几条自己红，其余照常出结论。
       - name: Build the host test libraries (native/crates.json)
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         uses: ./.github/actions/host-test-libs
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        id: flutter
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           flutter-version: '3.50.0'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        id: pdfium
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           purpose: test
       # 少数被选中的守卫会 import package:fushi 编 app 代码，需要与 main.yml 同样的补丁。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        id: patches
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
         id: pubget
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.flutter.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.patches.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         id: i18n
         if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+      # 不参加根 workspace 的包（tool/barrel_imports、tool/symindex 等，清单在
+      # tool/pub_get_standalone.sh）：改 tool/** 的 PR 不触发 main.yml，它们的 analyze 在这里跑。
+      # 只要 Flutter SDK（tool/pub_get_standalone.sh 取 FLUTTER_ROOT 的 dart）：这些包自己 pub get，
+      # 不经补丁 / 根 workspace 的 pub get / i18n，那几步红了它照跑、照出结论。
+      - name: Analyze the standalone packages (not workspace members)
+        if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
+        shell: bash
+        run: bash tool/analyze_standalone.sh
       - name: Run workflow / release-script guard tests
         if: ${{ !cancelled() && steps.i18n.outcome == 'success' }}
         working-directory: fushi

@@ -259,14 +259,17 @@ void main() {
       expect(
         inj,
         contains(
-          'window.__fushiDictUnifiedStyle = \${appModel.dictionaryUnifiedStyle};',
+          'window.__fushiDictUnifiedStyle = \${appModel.prefsRepo.dictionaryUnifiedStyle};',
         ),
       );
       expect(inj, contains('window.__fushiApplyDictUnifiedStyle?.();'));
       expect(
         inj,
-        contains(
-          'cached.dictionaryUnifiedStyle == appModel.dictionaryUnifiedStyle',
+        matches(
+          RegExp(
+            r'cached\.dictionaryUnifiedStyle\s*==\s*'
+            r'appModel\.prefsRepo\.dictionaryUnifiedStyle\b',
+          ),
         ),
         reason:
             'the static-settings memo must invalidate when the switch flips',
@@ -278,7 +281,10 @@ void main() {
         'lib/src/settings/settings_schema_lookup.dart',
       ).readAsStringSync();
       expect(schema, contains("id: 'lookup.dictionary_unified_style',"));
-      expect(schema, contains('appModel.toggleDictionaryUnifiedStyle()'));
+      expect(
+        schema,
+        contains('appModel.prefsRepo.toggleDictionaryUnifiedStyle()'),
+      );
     });
 
     test(

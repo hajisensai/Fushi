@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:fushi/src/engine_bindings.dart';

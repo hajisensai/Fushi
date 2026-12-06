@@ -1,9 +1,9 @@
 /// 操作目录与进程内调用器（spec §3、§4）。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
-import 'op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 谁在调用。决定 [OpParam.userGate] 参数从哪来。
 enum OpCaller {

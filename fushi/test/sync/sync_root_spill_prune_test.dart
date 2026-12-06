@@ -267,13 +267,18 @@ void main() {
           ),
         );
         await db.upsertVideoBook(
-          const VideoBooksCompanion(
+          VideoBooksCompanion(
             bookUid: Value('video/playlist/K-ON! 全集列表'),
             title: Value('K-ON!'),
-            videoPath: Value(''),
+            videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
-            playlistJson: Value(
-              '[{"title":"ep47","path":"/ep47.mp4","positionMs":633174}]',
+            // 库内原文带 v182 写下的逐集 positionMs：本地库的播放列表经清理一字不动。
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              StoredPlaylistConverter.decode(
+                '[{"title":"ep47",'
+                '"path":"${rootRegistry.toStored('/ep47.mp4').encode()}",'
+                '"positionMs":633174}]',
+              ),
             ),
           ),
         );
@@ -333,7 +338,10 @@ void main() {
         );
         expect(vb, isNotNull);
         expect(vb!.currentEpisode, 47);
-        expect(vb.playlistJson, contains('633174'));
+        expect(
+          StoredPlaylistConverter.encode(vb.playlistJson!),
+          contains('"positionMs":633174'),
+        );
       },
     );
   });

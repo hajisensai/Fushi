@@ -51,6 +51,22 @@ class Page {
             t.lintAt(src, 'ReaderPositionsCompanion.insert'),
           ]);
         },
+    // 合并收口：书级落库原语（按形态写 reader_positions 或单章漫画的章状态）同样只许
+    // 进度仓调。同步 / 重置 / 远程回填曾按形态分两条写路径，漫画那一条直接调它，绕开了
+    // 进度仓的裁决与落地广播。
+    'bookPositionPrimitiveOutsideStore_reported':
+        (ReaderPositionWriterTest t) async {
+          const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> backfill(FushiDatabase db) =>
+    db.putBookPosition(const BookPosition('u'));
+''';
+          final String path = t.writePackageFile(_otherPage, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'putBookPosition'),
+          ]);
+        },
     'soleWriter_exactAllowance_clean': (ReaderPositionWriterTest t) async {
       final String path = t.writePackageFile(_navigation, '''
 import 'package:fushi_audio/fushi_audio.dart';
@@ -948,14 +964,12 @@ class _HoldDb extends FushiDatabase {
         reason: kind,
       );
     }
-    // 手写 SQL 改这张表只有备份导出清空副本一处；备份合并经进度仓提交（commitKind）。
-    expect(
-      <String>[
-        for (final Allowance a in ReaderPositionWriters.exemptions)
-          if (a.kind == ReaderPositionWriters.sqlKind) '${a.path}:${a.count}',
-      ],
-      <String>['fushi/lib/src/sync/backup_service.dart:1'],
-    );
+    // 手写 SQL 改这张表存量为 0：备份导出按表规则整表清副本（不写表名字面量），备份合并
+    // 经进度仓提交（commitKind）。
+    expect(<String>[
+      for (final Allowance a in ReaderPositionWriters.exemptions)
+        if (a.kind == ReaderPositionWriters.sqlKind) '${a.path}:${a.count}',
+    ], <String>[]);
     expect(
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.ownerKind],
       <String>[ReaderPositionWriters.driverEntry],
@@ -1225,6 +1239,11 @@ class ReaderPositionsCompanion {
   const ReaderPositionsCompanion.insert({required String bookUid});
 }
 
+class BookPosition {
+  const BookPosition(this.bookUid);
+  final String bookUid;
+}
+
 class InsertStatement {
   Future<int> insert(Object row) async => 0;
 }
@@ -1233,6 +1252,7 @@ mixin _FushiDbLibrary {
   $ReaderPositionsTable get readerPositions => $ReaderPositionsTable();
   InsertStatement into(Object table) => InsertStatement();
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {}
+  Future<void> putBookPosition(BookPosition position) async {}
   Future<int?> getReaderPosition(String bookUid) async => null;
   $FushiDatabaseManager get managers => $FushiDatabaseManager();
 }

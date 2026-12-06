@@ -38,20 +38,18 @@ void main() {
   });
 
   Future<String?> scannedSubtitle(String subtitleLanguage) async {
-    await LibraryScanner(
-      db: db,
-      subtitleLanguage: subtitleLanguage,
-      extractCovers: false,
-    ).scanAll(<LibraryRootConfig>[
-      LibraryRootConfig(
-        id: 'v',
-        path: libraryRoot.path,
-        kind: SourceLibraryKind.video,
-      ),
-    ]);
-    final String? sub = (await VideoBookRepository(
-      db,
-    ).listAll()).single.subtitleSource;
+    await LibraryScanner(db: db, subtitleLanguage: subtitleLanguage).scanAll(
+      <LibraryRootConfig>[
+        LibraryRootConfig(
+          id: 'v',
+          path: libraryRoot.path,
+          kind: SourceLibraryKind.video,
+        ),
+      ],
+    );
+    final String? sub = localSubtitleSourceText(
+      (await VideoBookRepository(db).listAll()).single.subtitleSource,
+    );
     return sub == null ? null : p.basename(sub);
   }
 

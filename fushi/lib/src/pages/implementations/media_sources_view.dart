@@ -39,8 +39,6 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/media/source_library/game_source_scanner.dart'
-    show countGamesOfSource;
 import 'package:fushi/src/media/alist/alist_source_url.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_credential_store.dart';
@@ -99,7 +97,6 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/import/apple/apple_import_sources.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/media/import/import_choice_dialog.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
@@ -107,6 +104,7 @@ import 'package:fushi/src/media/import/import_source_blocks.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
@@ -493,13 +491,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     return counts;
   }
 
-  /// 来源 [sourceId] 累计拥有的条目数。游戏行不挂来源外键，归属记在来源扫描索引里
-  /// （`game_source_scanner.dart`），走 [countGamesOfSource]；其余按登记的条目落点选表。
+  /// 来源 [sourceId] 累计拥有的条目数（按种类登记的条目落点，见
+  /// [FushiDatabase.countMediaBySourceId]）。
   Future<int> _countOwnedMedia(int sourceId) =>
-      switch (widget.kind.entryStore) {
-        SourceEntryStore.galgameIndex => countGamesOfSource(_db, sourceId),
-        _ => _db.countMediaBySourceId(sourceId, widget.kind),
-      };
+      _db.countMediaBySourceId(sourceId, widget.kind);
 
   /// 重读单个来源的累计计数（重新扫描后刷新该行用）。
   Future<void> _refreshCount(int sourceId) async {
@@ -512,7 +507,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget body = widget.presentation == MediaSourcesPresentation.blocks
-        ? (isGlassDesign(context) ? _buildApple(context) : _buildBlocks())
+        ? FushiSkinSwitch(
+            apple: _buildApple,
+            material: (BuildContext context) => _buildBlocks(),
+          )
         : _buildBody(tokens);
     return widget.scrollable ? SingleChildScrollView(child: body) : body;
   }
@@ -2322,7 +2320,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         ? await autoMusicSourcesRemovalPreview(_db, row.id)
         : (sources: 0, tracks: 0);
     final List<MediaSourceRow> targets = hasDownloadRefs
-        ? (await _appModel.getManagedVideoDownloadSources())
+        ? (await _appModel.downloadCenter.getManagedVideoDownloadSources())
               .where((MediaSourceRow source) => source.id != row.id)
               .toList(growable: false)
         : const <MediaSourceRow>[];
@@ -2347,7 +2345,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
       disableVideoDownloadSubscriptions:
           hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
-      videoDownloadPipeline: _appModel.videoDownloadPipelineService,
+      videoDownloadPipeline:
+          _appModel.downloadCenter.videoDownloadPipelineService,
     );
     await _load();
   }

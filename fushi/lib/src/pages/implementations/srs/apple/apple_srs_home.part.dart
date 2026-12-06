@@ -449,7 +449,6 @@ class _AppleSrsHomeView extends StatelessWidget {
     String? selectedId,
   }) => _DeckList(
     key: ValueKey<String>('srs-tree-${rootId ?? '<root>'}'),
-    apple: true,
     data: data,
     rootId: rootId,
     selectedId: selectedId,

@@ -4,6 +4,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart' as webview;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
@@ -11,11 +12,13 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_web_login.dart';
 
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 import '../../helpers/pump_real_until.dart';
 
 /// 小说源 app 内登录：登录页写的是小说源自己的 jar（出站桥唯一的 cookie 存储，
@@ -25,16 +28,23 @@ void main() {
   late FakeLnReaderRuntime runtime;
   late LnReaderCloudflare cloudflare;
   late LnReaderManager manager;
+  late FushiDatabase db;
+  late LnReaderStateStore store;
 
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
     root = await Directory.systemTemp.createTemp('lnreader_login_test');
     runtime = FakeLnReaderRuntime();
-    await File('${root.path}/state.json').writeAsString(
-      '{"stores":[],"installed":[{"id":"syosetu","name":"Syosetu",'
-      '"site":"https://syosetu.example/","lang":"日本語","version":"1.0.0",'
-      '"url":"","iconUrl":"","storeUrl":"","enabled":true,'
-      '"pinned":false,"sortOrder":0,"installedAt":0}]}',
+    (:db, :store) = newLnReaderTestStore();
+    await seedLnReaderState(
+      store,
+      plugins: <LnReaderInstalledPlugin>[
+        testInstalledLnReaderPlugin(
+          'syosetu',
+          name: 'Syosetu',
+          site: 'https://syosetu.example/',
+        ),
+      ],
     );
     cloudflare = LnReaderCloudflare(
       MangaCookieJar(File('${root.path}/cookies.json')),
@@ -43,6 +53,8 @@ void main() {
       rootDirectory: root,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
+      store: store,
+      ensureImported: lnReaderAlreadyImported,
       cloudflare: cloudflare,
     );
     await manager.initialise();
@@ -51,6 +63,7 @@ void main() {
 
   tearDown(() async {
     manager.dispose();
+    await db.close();
     await root.delete(recursive: true);
   });
 

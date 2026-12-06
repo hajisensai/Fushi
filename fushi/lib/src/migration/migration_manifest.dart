@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show InvariantError, createScratchTemp, parseContract;
+    show InvariantError, createScratchTemp, parseContract, runIsolateWithRoots;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -21,8 +20,8 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 /// - 归档级 `size` + `sha256`（防中转目录截断/损坏/被第三方改动）——不做逐
 ///   entry 哈希：archive 3.x 逐 entry 取 content 需整块载入内存，书籍/有声书
 ///   批次可达 GB 级；整档哈希对传输完整性的防护等价。
-/// - DB 批次另带 [tableCounts]（对计划列出的 14 张表逐表 COUNT），导入合并后
-///   语义校验行数。
+/// - DB 批次另带 [tableCounts]（对计划列出的 14 张表逐表 COUNT，导出方 schema 口径）；
+///   导入合并后的行数校验按迁到当前 schema 的合并源现数（见 [tableCounts]）。
 class MigrationManifest {
   const MigrationManifest({
     required this.version,
@@ -60,17 +59,26 @@ class MigrationManifest {
   /// 归档整文件 SHA-256（十六进制小写）。
   final String archiveSha256;
 
-  /// DB 内受核对表的行数（仅含 DB 的批次非空）。
+  /// DB 内受核对表的行数（仅含 DB 的批次非空），按**导出方 schema**（[sourceSchemaVersion]）数。
+  ///
+  /// 只是导出方的记录，导入侧不拿它当合并后的下限：合并输入是迁到当前 schema 的副本，
+  /// 迁移会删行、搬表，下限按那份副本现数（`MigrationImporter.aggregateExpectedCounts`）。
   final Map<String, int> tableCounts;
 
   static const int currentVersion = 1;
 
   /// 计划 P1-2 点名的行数核对表（SQL 表名）。导出方 schema 缺某表时跳过该表
   /// （老版本升级路径），导入侧只比对双方都有的键。
+  ///
+  /// 只增不减：旧包的清单缺新加的表不受影响（[diffTableCounts] 只比双方都有的键），
+  /// 导入侧的下限按迁移后的合并源现数。进度落在哪张表，哪张表就得在这里——
+  /// `manga_chapter_states` 自 v183 起承载全部漫画进度（L1 把本地卷的书级
+  /// `reader_positions` 行搬成 `fushi:volume` 章状态），不核对它，合并丢了漫画进度也判通过。
   static const List<String> countedTables = <String>[
     'epub_books',
     'video_books',
     'reader_positions',
+    'manga_chapter_states',
     'bookmarks',
     'reading_statistics',
     'reading_hourly_logs',
@@ -129,7 +137,7 @@ class MigrationManifest {
   /// 路径与结果都是字符串，可跨 isolate 传。
   static Future<String> sha256OfFile(File file) {
     final String path = file.path;
-    return Isolate.run(() => ffcSha256FileSync(path));
+    return runIsolateWithRoots(() => ffcSha256FileSync(path));
   }
 
   /// 对归档做完整性校验（size + sha256）；一致返回空列表，否则返回人类可读的
@@ -179,7 +187,7 @@ class MigrationManifest {
             (sqlite.Row r) => parseContract(
               'sqlite_master.name',
               r,
-              (Object? _) => r['name'] as String,
+              (reply) => reply['name'] as String,
             ),
           )
           .toSet();

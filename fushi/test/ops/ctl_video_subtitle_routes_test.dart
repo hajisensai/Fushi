@@ -87,7 +87,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('a'),
         title: const Value<String>('K-ON 01'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
   });

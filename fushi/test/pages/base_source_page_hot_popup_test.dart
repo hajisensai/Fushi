@@ -7,19 +7,62 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 class HotPopupTestAppModel extends AppModel {
   HotPopupTestAppModel({this.lowMemory = false})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _HotPopupTestAppModelTheme();
+  }
 
   final bool lowMemory;
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HotPopupTestAppModelPrefs
+            ? prefsRepo
+            : _HotPopupTestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [HotPopupTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _HotPopupTestAppModelPrefs extends PreferencesRepository {
+  _HotPopupTestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final HotPopupTestAppModel _app;
 
   @override
   double get popupMaxWidth => 360;
@@ -34,30 +77,17 @@ class HotPopupTestAppModel extends AppModel {
   // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
   @override
   bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => _app.lowMemory;
+}
+
+/// [HotPopupTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _HotPopupTestAppModelTheme extends Fake implements ThemeNotifier {
   // 该 fake 不跑 initialise()，themeNotifier 是未初始化的 late；弹窗盒子尺寸现在
   // 会乘 appUiScale（base_source_page），故覆写成默认 1.0，避免 LateInitError。
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  bool get lowMemoryMode => lowMemory;
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
 }
 
 class HotPopupHostPage extends BaseSourcePage {

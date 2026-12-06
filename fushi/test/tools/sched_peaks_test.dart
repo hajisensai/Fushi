@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_peaks.dart';
+import '../../tool/test_flow/flutter_sdk_executables.dart';
 
 const Duration _window = Duration(days: 14);
 
@@ -125,4 +126,163 @@ void main() {
     expect(f.lengthSync(), lessThanOrEqualTo(kSchedPeaksMaxBytes ~/ 2 + 1024));
     expect(f.readAsLinesSync().last, contains('7777'));
   });
+
+  test('a last line still being written is not read yet; once its newline '
+      'is there the next read has it', () {
+    final SchedPeakStore writer = SchedPeakStore(heavy);
+    final SchedPeakStore reader = SchedPeakStore(heavy);
+    final File f = File('${heavy.path}/$kSchedPeaksFile');
+    writer.append(_peak('r1', 3000));
+    final String line = jsonEncode(<String, Object?>{
+      'node': 'r2',
+      'memKey': 'analyze:fushi',
+      'peakMb': 4000,
+      'endedUs': DateTime.now().microsecondsSinceEpoch,
+    });
+    List<int>? peaks() => reader
+        .readIfChanged(window: _window)
+        ?.map((SchedPeak p) => p.peakMb)
+        .toList();
+
+    // Half of it: no JSON yet.
+    f.writeAsStringSync(
+      line.substring(0, line.length ~/ 2),
+      mode: FileMode.append,
+    );
+    expect(peaks(), <int>[3000]);
+    // All of it but the newline: still being written.
+    f.writeAsStringSync(
+      line.substring(line.length ~/ 2),
+      mode: FileMode.append,
+    );
+    expect(peaks(), <int>[3000]);
+    // The newline alone (one byte more) is a change: the line is read now.
+    f.writeAsStringSync('\n', mode: FileMode.append);
+    expect(peaks(), <int>[3000, 4000]);
+    expect(peaks(), isNull, reason: 'unchanged since');
+  });
+
+  test('several processes (daemons) appending at once: every line whole, '
+      'none lost', () async {
+    // Separate processes, not isolates: the store's lock is a file lock, and
+    // on POSIX those belong to the process (isolates of one would all hold
+    // it at once).
+    final String root = Directory.current.parent.absolute.path.replaceAll(
+      r'\',
+      '/',
+    );
+    final File script = File('${heavy.path}/writer.dart')
+      ..writeAsStringSync(
+        "import 'dart:io';\n"
+        "import '${File('tool/sched/sched_peaks.dart').absolute.uri}';\n"
+        'void main(List<String> a) {\n'
+        '  final SchedPeakStore s = SchedPeakStore(Directory(a[0]));\n'
+        '  final int n = int.parse(a[2]);\n'
+        // Lines longer than an atomic pipe / page write.
+        "  final String key = 'k' * 1500;\n"
+        '  for (int i = 1; i <= n; i++) {\n'
+        '    s.append((node: a[1], memKey: key, peakMb: i, overCapMb: null,\n'
+        '        endedUs: DateTime.now().microsecondsSinceEpoch));\n'
+        '  }\n'
+        '}\n',
+      );
+    const int writers = 4;
+    const int each = 150;
+    final List<Process> ps = <Process>[
+      for (int w = 0; w < writers; w++)
+        await Process.start(FlutterSdkExecutables.current().dart(), <String>[
+          '--packages=$root/.dart_tool/package_config.json',
+          script.path,
+          heavy.path,
+          'w$w',
+          '$each',
+        ]),
+    ];
+    final List<String> errors = <String>[];
+    final List<int> codes = await Future.wait(<Future<int>>[
+      for (final Process p in ps) ...<Future<int>>[p.exitCode],
+      for (final Process p in ps)
+        p.stderr.transform(utf8.decoder).join().then((String e) {
+          if (e.trim().isNotEmpty) errors.add(e);
+          return 0;
+        }),
+      for (final Process p in ps) p.stdout.drain<void>().then((_) => 0),
+    ]);
+    expect(codes.take(writers), everyElement(0), reason: errors.join('\n'));
+
+    final String text = File(
+      '${heavy.path}/$kSchedPeaksFile',
+    ).readAsStringSync();
+    expect(text, endsWith('\n'));
+    final List<String> lines = const LineSplitter().convert(text);
+    expect(lines, hasLength(writers * each));
+    final Map<String, List<int>> byWriter = <String, List<int>>{};
+    for (final String l in lines) {
+      final Map<String, Object?> j = jsonDecode(l) as Map<String, Object?>;
+      expect(j['memKey'], 'k' * 1500, reason: 'a line got mixed up: $l');
+      byWriter
+          .putIfAbsent(j['node']! as String, () => <int>[])
+          .add(j['peakMb']! as int);
+    }
+    for (int w = 0; w < writers; w++) {
+      expect(byWriter['w$w'], <int>[for (int i = 1; i <= each; i++) i]);
+    }
+    expect(
+      SchedPeakStore(heavy).readIfChanged(window: _window),
+      hasLength(writers * each),
+    );
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  List<String> tmpFiles() => <String>[
+    for (final FileSystemEntity e in heavy.listSync())
+      if (e.path.endsWith('.tmp')) e.path,
+  ];
+
+  test('seed whose rename fails leaves no temporary file behind', () {
+    // Something that is not a file where the file goes: the rename over it
+    // fails on every platform.
+    Directory('${heavy.path}/$kSchedPeaksFile/x').createSync(recursive: true);
+    final File journal = File('${heavy.path}/sched/tasks.jsonl')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('');
+    SchedPeakStore(heavy).seed(<File>[journal], window: _window);
+    expect(
+      FileSystemEntity.typeSync('${heavy.path}/$kSchedPeaksFile'),
+      FileSystemEntityType.directory,
+      reason: 'the rename was meant to fail',
+    );
+    expect(tmpFiles(), isEmpty);
+  });
+
+  test('halving whose rename fails (a reader holds the file) leaves no '
+      'temporary file behind; the measurement itself is kept', () async {
+    final File f = File('${heavy.path}/$kSchedPeaksFile');
+    final String one =
+        '${jsonEncode(<String, Object?>{'node': 'r1', 'memKey': 'test', 'peakMb': 1000, 'endedUs': DateTime.now().microsecondsSinceEpoch})}\n';
+    f.writeAsStringSync(one * (kSchedPeaksMaxBytes ~/ one.length + 1));
+    // Opened without delete sharing: the file cannot be replaced meanwhile.
+    final Process holder = await Process.start('powershell', <String>[
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "\$h = [System.IO.File]::Open('${f.path}', 'Open', 'Read', "
+          "'ReadWrite'); Write-Output held; Start-Sleep -Seconds 120",
+    ]);
+    addTearDown(holder.kill);
+    await holder.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .firstWhere((String l) => l.trim() == 'held')
+        .timeout(const Duration(seconds: 60));
+    SchedPeakStore(heavy).append(_peak('r1', 7777));
+    expect(
+      f.lengthSync(),
+      greaterThan(kSchedPeaksMaxBytes),
+      reason: 'the rename was meant to fail',
+    );
+    expect(f.readAsLinesSync().last, contains('7777'));
+    expect(tmpFiles(), isEmpty);
+    holder.kill();
+    await holder.exitCode;
+  }, testOn: 'windows');
 }

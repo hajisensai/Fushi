@@ -1,3 +1,4 @@
+// tests-for-changes: native/**
 // iOS 出包体积的两道闸（BUG-4655 / BUG-4656）：
 //   * 两条 iOS 出包命令都 `--split-debug-info`（不混淆），拆出来的 Dart 符号按序号存 artifact，
 //     与 dSYM 同保留期——没有它诊断里的 Dart 栈还原不了；
@@ -8,6 +9,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/native_registry.dart';
+
+import '../../tool/test_flow/ci_workflows.dart';
 
 void main() {
   final String desktop = File(
@@ -121,7 +124,12 @@ void main() {
       const String name =
           'Strip local symbols from signed iOS archive and re-export IPA';
       final String s = step(name);
-      expect(s, contains("if: steps.signing.outputs.signed == 'true'"));
+      expect(
+        ciConditionSelection(
+          RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(s)?.group(1),
+        ),
+        contains("steps.signing.outputs.signed == 'true'"),
+      );
       final int strip = s.indexOf('tool/ios_strip_local_symbols.sh" "\$app"');
       final int export = s.indexOf('xcodebuild -exportArchive');
       expect(strip, isNonNegative);

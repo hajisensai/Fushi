@@ -197,8 +197,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           orElse: () => null,
         );
         if (row == null ||
-            row.extractDir.isEmpty ||
-            !Directory(row.extractDir).existsSync()) {
+            rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+            !Directory(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            ).existsSync()) {
           // 本地内容不可用，跳过（与 importRemoteBooks 对称语义）。
           report.errors.add(
             'live push book "$title": extractDir missing or empty',
@@ -208,9 +210,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         final BookFormat format = BookFormat.parseOrEpub(row.format);
         // PDF（反馈 Jq1_ujHa4t）：包 = 书目录里的 PDF 原件，直接上传，不重打包。
-        // 只推给显式宣称能收 PDF 的 host——老 host 会把它当 EPUB 导入失败，无头
-        // 服务端没有 PDF 引擎；这两种对端上 PDF 留在本机，报告里记一条（每轮至多
-        // 一条）说清楚：老 host 提示升级，无头服务端说明它收不了 PDF（拍板
+        // 只推给显式宣称能收 PDF 的 host——老 host 会把它当 EPUB 导入失败，宣称不支持
+        // 的 host（装配里没有 PDF 导入模块）收不下；这两种对端上 PDF 留在本机，报告里记
+        // 一条（每轮至多一条）说清楚：老 host 提示升级，宣称不支持的说明它收不了 PDF（拍板
         // other-sync-peer-version-errors）。
         File? upload;
         if (format == BookFormat.pdf) {
@@ -237,7 +239,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         // 在线合集只有元数据占位，没有可上传的漫画页图。
         if (format == BookFormat.manga &&
-            !hasExportableMangaContent(row.extractDir)) {
+            !hasExportableMangaContent(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            )) {
           index++;
           continue;
         }
@@ -251,8 +255,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           // 漫画 → 书目录整树 zip（manga.json 标记，host importBook 内容嗅探分流）；
           // EPUB → 既有 repackage。
           final bool built = format == BookFormat.manga
-              ? await repackageMangaBook(row.extractDir, tmp.path)
-              : await repackageExtractedEpub(row.extractDir, tmp.path);
+              ? await repackageMangaBook(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                )
+              : await repackageExtractedEpub(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                );
           if (!built) {
             report.errors.add(
               'live push book "$title": repackage produced no output',
@@ -280,7 +290,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
             fileBytes: b,
           ),
         );
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live push book "$title"', e);
       } finally {
         _safeDelete(tmp);
@@ -318,10 +328,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       db: _db,
       backend: backend,
     );
-    // 没有书级进度可与 host 对齐的书（章节式互联漫画，BUG-5352）不进本阶段。
+    // 没有书级进度的书（章节式漫画，BUG-5352、设计 §3.9）不进本阶段。
     final List<EpubBookRow> localBooks = <EpubBookRow>[
       for (final EpubBookRow book in await _db.getAllEpubBooks())
-        if (InterconnectBookProgressSync.syncsBookProgress(book)) book,
+        if (book.progressShape.hasBookLevel) book,
     ];
     if (localBooks.isEmpty) return;
     // 先绑定这一轮的 host（BUG-4434）：基线读写落这台 host 的作用域，之后的 host

@@ -680,9 +680,7 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
             child: Text(
               t.srs_remote_review_hint,
               style: context.fushiType.bodySmall.copyWith(
-                color: isGlassDesign(context)
-                    ? appleColorsOf(context).secondaryLabel
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                color: FushiRoleColors.of(context).secondaryLabel,
               ),
             ),
           ),

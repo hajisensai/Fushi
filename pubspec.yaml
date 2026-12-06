@@ -38,6 +38,7 @@ workspace:
   - packages/fushi_engine
   - packages/fushi_failures
   - packages/fushi_ffi_view
+  - packages/fushi_isolate_reply
   - packages/fushi_launch_presence
   - packages/fushi_music
   - packages/fushi_server
@@ -45,6 +46,7 @@ workspace:
   - packages/fushi_platform
   - packages/fushi_rwkv
   - packages/fushi_srs
+  - packages/fushi_subtitle_ref
   - packages/fushi_torrent
   - packages/gamepads_android_stub
   - packages/gamepads_ios

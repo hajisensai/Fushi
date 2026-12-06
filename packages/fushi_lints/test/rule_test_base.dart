@@ -172,6 +172,23 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
     );
   }
 
+  /// 测试 SDK 的 `Duration` 只有构造与 `compareTo`：照真实 SDK 补上整数读数
+  /// `inMicroseconds` / `inMilliseconds` / `inSeconds`。调用时机同
+  /// [patchSdkForAsyncAndJson]。
+  void patchSdkForDuration() {
+    _patchSdkUnit('core/core.dart', (String s) {
+      const String anchor = '  int compareTo(Duration other) => 0;\n';
+      return _replaceOnce(
+        s,
+        anchor,
+        '$anchor'
+        '  int get inMicroseconds => 0;\n'
+        '  int get inMilliseconds => 0;\n'
+        '  int get inSeconds => 0;\n',
+      );
+    });
+  }
+
   /// 测试 SDK 的 `dart:core` 没有 `NoSuchMethodError` / `RangeError` / `Error.throwWithStackTrace`：
   /// 照真实 SDK 补上（`RangeError extends ArgumentError`，`throwWithStackTrace` 返回 `Never`）。
   /// 调用时机同 [patchSdkForAsyncAndJson]。

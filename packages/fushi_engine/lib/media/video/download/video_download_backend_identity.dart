@@ -182,6 +182,11 @@ String normalizeQbBackendAddress(String raw) {
   return '$scheme://$authority$path';
 }
 
+/// 内置下载器本机安装身份的偏好键（[generateVideoDownloadInstallationId] 生成的值；
+/// 第一次需要时生成并持久化，之后只读复用）。键名冻结。
+const String kVideoDownloadEmbeddedInstallationIdPrefKey =
+    'video_download_embedded_installation_id';
+
 String generateVideoDownloadInstallationId({Random? random}) {
   final Random source = random ?? Random.secure();
   final List<int> bytes = List<int>.generate(16, (_) => source.nextInt(256));

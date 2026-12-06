@@ -23,9 +23,9 @@ import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import 'srs_test_support.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 内层 Anki 仓库：只提供设置；复习模式下写入不该落到这里。
 class _SettingsOnlyAnki extends BaseAnkiRepository {

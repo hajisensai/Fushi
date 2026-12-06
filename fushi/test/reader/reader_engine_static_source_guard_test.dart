@@ -360,7 +360,7 @@ void main() {
         // 注入之后不再有逐块的补发往返。
         final String tail = webview.substring(
           end,
-          webview.indexOf('_lastSyncedWidth = _paginatedWidth;', end),
+          webview.indexOf('_viewport.adoptPaginatedBaseline();', end),
         );
         expect(tail.contains('evaluateJavascript'), isFalse);
         expect(tail.contains('HighlightBridge.inject'), isFalse);

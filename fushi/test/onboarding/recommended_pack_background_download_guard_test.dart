@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// BUG-2097 回归守卫：推荐包下载**不得**再由新手引导页持有。
@@ -122,14 +123,12 @@ void main() {
     // 光断言这两个串各自出现过是**恒真**的：`_bodyWithMiniBar` 在本条 bug 之前
     // 就存在，把 `RecommendedPackDownloadMiniBar()` 挪进只有移动端那一支，两条
     // 断言照样全绿。真正要钉的是「迷你条在那个共用点的函数体**里**」。
-    // 窗口取到函数体结束，不用「锚点 + 固定字符数」（注释一增删就够不到，本仓
-    // 刚在 PR#1230 上因此红过一次 CI）。
-    const String anchor = 'Widget _bodyWithMiniBar() {';
-    final int at = home.indexOf(anchor);
-    expect(at, greaterThan(0), reason: '共用点改名了，守卫需更新');
-    final int end = home.indexOf('\n  }', at);
-    expect(end, greaterThan(at), reason: '找不到 _bodyWithMiniBar 结尾，守卫需更新');
-    final String body = home.substring(at, end);
+    // 成员按语法树取（BUG-5876；改名 / 挪走时报出新落点），注释与字符串掩成空白。
+    final DartSource homePage = DartSource.library(homePagePath);
+    String memberBody(String name) => maskCommentsAndStrings(
+      homePage.declarationCode(name, owner: '_HomePageState'),
+    );
+    final String body = memberBody('_bodyWithMiniBar');
     expect(
       body.contains('RecommendedPackDownloadMiniBar('),
       isTrue,
@@ -142,30 +141,22 @@ void main() {
     // 设计系统整删后只数次数既对不上、也说明不了是哪套布局漏了，改成逐个布局
     // 钉调用链：移动布局直接调共用点；两套宽屏布局（MD3 rail、Apple 侧栏壳）都
     // 经 `_homeContentPane()`，后者调共用点。
-    String memberBody(String anchor, String terminator) {
-      final int memberAt = home.indexOf(anchor);
-      expect(memberAt, greaterThan(0), reason: '$anchor 改名了，守卫需更新');
-      final int memberEnd = home.indexOf(terminator, memberAt);
-      expect(memberEnd, greaterThan(memberAt), reason: '找不到 $anchor 的结尾');
-      return home.substring(memberAt, memberEnd);
-    }
-
     expect(
-      memberBody('Widget _buildMobileLayout() {', '\n  }\n'),
+      memberBody('_buildMobileLayout'),
       contains('_bodyWithMiniBar()'),
       reason: '移动布局必须经共用点挂迷你条',
     );
     expect(
-      memberBody('Widget _homeContentPane() =>', '\n  );\n'),
+      memberBody('_homeContentPane'),
       contains('_bodyWithMiniBar()'),
       reason: '宽屏内容区必须经共用点挂迷你条',
     );
     for (final String wideLayout in <String>[
-      'Widget _buildDesktopLayout(WindowSizeClass sizeClass) {',
-      'Widget _appleSidebarShell({',
+      '_buildDesktopLayout',
+      '_appleSidebarShell',
     ]) {
       expect(
-        memberBody(wideLayout, '\n  }\n'),
+        memberBody(wideLayout),
         contains('_homeContentPane()'),
         reason: '$wideLayout 必须用共用的宽屏内容区，否则这套布局看不见迷你条',
       );

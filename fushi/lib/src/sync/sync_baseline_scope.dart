@@ -5,6 +5,7 @@
 /// 用的那个）不变，只有落库的「存储维度」不同。
 library;
 
+import 'package:fushi/src/sync/host_keyed_state.dart' show moveSyncBaselineRows;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -26,9 +27,9 @@ String baselineStorageDimension(String logicalDimension, String? tag) =>
 final Expando<Map<String, Future<void>>> _adoptions =
     Expando<Map<String, Future<void>>>('syncBaselineAdoptions');
 
-/// 把升级前写下的无后缀旧行按 [adoption] 处理到 [tag] 作用域，并把 [predecessorTags]
-/// （同一远端先前用过的作用域）的行并进来（[tag] 为 null 时什么都不做——那个作用域
-/// 用的就是旧行）：
+/// 把升级前写下的无后缀旧行按 [adoption] 处理到 [tag] 作用域（[tag] 为 null 时什么都
+/// 不做——那个作用域用的就是旧行）。同一台互联 host 先前用过的凭据作用域槽不在这里
+/// 并：配对列表加载 / 写入时由键归并（`host_keyed_state.dart`）在同一事务里并掉。
 /// - [LegacyBaselineAdoption.move]：每个逻辑维度的旧行逐行搬到目标作用域后删除。
 ///   目标行不存在或与旧行相等 → 照搬；目标行已存在且不同 → 两行都删。旧行可能来自
 ///   降级期间（比目标行新），也可能来自曾经认不出 host 的老条目作用域（与目标行谁新
@@ -36,8 +37,6 @@ final Expando<Map<String, Future<void>>> _adoptions =
 ///   覆盖，宁可这一条首轮无基线（两端不同判冲突，不丢数据）。
 /// - [LegacyBaselineAdoption.discard]：删除旧行（来源不可考）。
 /// - [LegacyBaselineAdoption.keep]：旧行不动，不记进程内缓存。
-/// - [predecessorTags]：每个前任作用域的行都按 move 的规则并入，与 [adoption] 无关
-///   （前任作用域与当前作用域是同一台远端，见 `InterconnectHostScope.predecessorTags`）。
 ///
 /// 每一对「源 → 目标」的判空 / 读源行 / 写目标 / 删源行在同一个事务里，进程内按
 /// (db, 源, 目标) 只做一次。
@@ -46,7 +45,6 @@ Future<void> ensureBaselinesAdopted(
   required List<String> logicalDimensions,
   required String? tag,
   required LegacyBaselineAdoption adoption,
-  List<String> predecessorTags = const <String>[],
 }) async {
   if (tag == null) return;
   final Map<String, Future<void>> done = _adoptions[db] ??=
@@ -70,14 +68,6 @@ Future<void> ensureBaselinesAdopted(
     if (adoption != LegacyBaselineAdoption.keep) {
       adopt(logical, storage, adoption);
     }
-    for (final String predecessor in predecessorTags) {
-      if (predecessor == tag) continue;
-      adopt(
-        remoteScopedKey(logical, predecessor),
-        storage,
-        LegacyBaselineAdoption.move,
-      );
-    }
   }
   await Future.wait(waits);
 }
@@ -87,21 +77,18 @@ Future<void> _adoptOne(
   String source,
   String target,
   LegacyBaselineAdoption adoption,
-) => db.transaction(() async {
+) => db.transaction(
+  () => adoption == LegacyBaselineAdoption.move
+      ? moveSyncBaselineRows(db, source, target)
+      : _dropSyncBaselineRows(db, source),
+);
+
+Future<void> _dropSyncBaselineRows(FushiDatabase db, String source) async {
   final Map<String, int> legacy = await db.getSyncBaselinesForDimension(source);
-  if (legacy.isEmpty) return;
-  for (final MapEntry<String, int> row in legacy.entries) {
-    if (adoption == LegacyBaselineAdoption.move) {
-      final int? existing = await db.getSyncBaseline(row.key, target);
-      if (existing == null) {
-        await db.setSyncBaseline(row.key, target, row.value);
-      } else if (existing != row.value) {
-        await db.deleteSyncBaseline(row.key, target);
-      }
-    }
-    await db.deleteSyncBaseline(row.key, source);
+  for (final String assetKey in legacy.keys) {
+    await db.deleteSyncBaseline(assetKey, source);
   }
-});
+}
 
 // ── 文件箱进度基线的远端作用域（BUG-4434 步骤 8）────────────────────────────
 
@@ -127,7 +114,6 @@ class SyncRemoteScope {
     required this.tag,
     required this.adoption,
     this.hostPin,
-    this.predecessorTags = const <String>[],
   });
 
   /// 远端标签（[syncRemoteTag]）；null = 不分槽（认不出的后端），
@@ -136,9 +122,6 @@ class SyncRemoteScope {
 
   /// 升级前无后缀旧行怎么处理（见 [ensureBaselinesAdopted]）。
   final LegacyBaselineAdoption adoption;
-
-  /// 同一远端先前用过的作用域标签，绑定时并入 [tag]（见 [ensureBaselinesAdopted]）。
-  final List<String> predecessorTags;
 
   /// 互联时非空：本次作用域钉住的 host。落地 / 写基线前用
   /// [InterconnectSyncBackend.checkHostPin] 核对，会话中途换了 host 就放弃。
@@ -217,7 +200,6 @@ Future<SyncRemoteScope> syncRemoteScopeOf(
       tag: scope.pin.tag,
       adoption: scope.adoption,
       hostPin: scope.pin,
-      predecessorTags: scope.predecessorTags,
     );
   }
   final SyncBackendType? cloud = cloudBackendTypeOfChannel(
@@ -305,7 +287,6 @@ Future<String> progressBaselineStorageFor(
     logicalDimensions: <String>[kFileBoxProgressDimension],
     tag: scope.tag,
     adoption: scope.adoption,
-    predecessorTags: scope.predecessorTags,
   );
   return baselineStorageDimension(kFileBoxProgressDimension, scope.tag);
 }

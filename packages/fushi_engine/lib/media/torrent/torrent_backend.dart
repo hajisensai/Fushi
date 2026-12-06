@@ -443,12 +443,26 @@ class TorrentFileEntry {
   final int index;
 }
 
+/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
+/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+///
+/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
+/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+final class TorrentBackendUnreachable implements Exception {
+  const TorrentBackendUnreachable(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'TorrentBackendUnreachable: $reason';
+}
+
 /// 种子下载后端接口：唯一的一层。所有方法都在这里，后端是否真的具备某项
 /// 可选能力只由 [capabilities] 回答（运行期事实：DLL 符号组、qB 版本、远端
 /// 宣告），调用方不对后端做类型探测。
 ///
-/// 所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false / 空列表，绝不抛
-/// （与现有 qb 客户端契约一致）。
+/// 除 [listTorrents] 外所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false /
+/// 空列表，绝不抛（与现有 qb 客户端契约一致）。
 abstract interface class TorrentBackend {
   /// 此刻具备的可选能力。
   TorrentBackendCapabilities get capabilities;
@@ -481,6 +495,9 @@ abstract interface class TorrentBackend {
   /// （小写；空集合 = 一个都不列）。按 hash 观察的调用方必须带 [hashes]：后端在
   /// 自己那一侧过滤（qB `?hashes=`、内置引擎在 worker 内），不把全量列表搬过来
   /// 再挑一颗。
+  ///
+  /// 空列表 = 连上了、确实没有；列不出来（连不上 / 认证失败 / 对端报错）抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,

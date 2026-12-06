@@ -20,15 +20,19 @@ export 'src/parsers/subtitle_markup.dart';
 
 // Audiobook core
 export 'src/audiobook/audiobook_model.dart';
+export 'src/audiobook/audiobook_identity.dart';
 export 'src/audiobook/audiobook_health.dart';
 export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';
 export 'src/audiobook/audiobook_local_files.dart';
 export 'src/audiobook/audiobook_playback_files.dart';
-export 'src/audiobook/audiobook_path_relocator.dart';
 export 'src/audiobook/audiobook_position_rebase.dart';
 export 'src/audiobook/audio_file_sort.dart';
 export 'src/audiobook/audiobook_track_timeline.dart';
+export 'src/audiobook/audiobook_cue_index.dart';
+export 'src/audiobook/cue_edge_watch.dart';
+export 'src/audiobook/playback_coordinator.dart';
+export 'src/audiobook/text_leads.dart';
 export 'src/audiobook/remote_audio_binding.dart';
 export 'src/audiobook/srt_book_model.dart';
 export 'src/audiobook/srt_book_repository.dart';

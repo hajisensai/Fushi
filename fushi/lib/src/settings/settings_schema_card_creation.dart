@@ -236,7 +236,7 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.appModel.mineToServerEnabled,
+              mineToServer: c.appModel.prefsRepo.mineToServer,
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -648,7 +648,7 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.appModel.mineToServerEnabled,
+          mineToServer: c.appModel.prefsRepo.mineToServer,
         ))
       AnkiSectionRow.backupImport,
   ];

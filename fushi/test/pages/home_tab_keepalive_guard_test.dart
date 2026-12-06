@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_history/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

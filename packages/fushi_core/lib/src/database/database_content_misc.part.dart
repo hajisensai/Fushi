@@ -31,6 +31,9 @@ typedef MangaChapterStateWrite = ({
   bool clearRead,
 });
 
+/// [_FushiDbContentMisc.getAllBookPositions] 每次 `IN (...)` 的书数（远低于 SQLite 绑定变量上限）。
+const int _kBookPositionChunk = 500;
+
 mixin _FushiDbContentMisc
     on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
   // ── dictionary metadata ─────────────────────────────────────────
@@ -318,7 +321,9 @@ mixin _FushiDbContentMisc
             format: row.read(epubBooks.format)!,
             importedAt: row.read(epubBooks.importedAt)!,
             localAddedAt: row.read(epubBooks.localAddedAt),
-            extractDir: row.read(epubBooks.extractDir)!,
+            extractDir: row.readWithConverter<StoredPath?, String>(
+              epubBooks.extractDir,
+            ),
             completedAt: row.read(epubBooks.completedAt),
           ),
         )
@@ -365,7 +370,9 @@ mixin _FushiDbContentMisc
             title: row.read<String>('title'),
             author: row.read<String?>('author'),
             coverPath: row.read<String?>('cover_path'),
-            extractDir: row.read<String>('extract_dir'),
+            extractDir: const OptionalStoredPathConverter().fromSql(
+              row.read<String>('extract_dir'),
+            ),
             chapterCount: row.read<int>('chapter_count'),
             format: row.read<String>('format'),
             sourceMetadata: row.read<String?>('source_metadata'),
@@ -425,9 +432,9 @@ mixin _FushiDbContentMisc
   )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
 
   /// 按 extractDir 反查书（CSS 编辑器只有 extractDir，需拿 bookKey 记 book_custom_css）。
-  Future<EpubBookRow?> getEpubBookByExtractDir(String extractDir) =>
+  Future<EpubBookRow?> getEpubBookByExtractDir(StoredPath extractDir) =>
       (select(epubBooks)
-            ..where((t) => t.extractDir.equals(extractDir))
+            ..where((t) => t.extractDir.equalsValue(extractDir))
             ..limit(1))
           .getSingleOrNull();
 
@@ -461,7 +468,7 @@ mixin _FushiDbContentMisc
   /// v115：还没有 ISBN 的 EPUB（`format='epub'` 且 `isbn IS NULL`）的
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubIsbns` 只读 OPF 回填。PDF /
   /// 漫画不在内：前者没有 OPF，后者的解压树是页图 + manga.json。
-  Future<List<({String bookKey, String extractDir})>>
+  Future<List<({String bookKey, StoredPath? extractDir})>>
   getEpubBooksMissingIsbn() async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -474,11 +481,13 @@ mixin _FushiDbContentMisc
                 epubBooks.format.equals(BookFormat.epub.dbValue),
           );
     final List<TypedResult> rows = await query.get();
-    return <({String bookKey, String extractDir})>[
+    return <({String bookKey, StoredPath? extractDir})>[
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.read(epubBooks.extractDir)!,
+          extractDir: row.readWithConverter<StoredPath?, String>(
+            epubBooks.extractDir,
+          ),
         ),
     ];
   }
@@ -494,7 +503,7 @@ mixin _FushiDbContentMisc
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubSeries` 只读 OPF 回填系列声明
   /// （n4KC1azJvw）。导入时已写过系列描述符（含「没有声明」标记）或带别的描述符
   /// （在线 / 网页小说）的书不在内。
-  Future<List<({String bookKey, String extractDir})>>
+  Future<List<({String bookKey, StoredPath? extractDir})>>
   getEpubBooksMissingSourceMetadata() async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -507,11 +516,13 @@ mixin _FushiDbContentMisc
                 epubBooks.format.equals(BookFormat.epub.dbValue),
           );
     final List<TypedResult> rows = await query.get();
-    return <({String bookKey, String extractDir})>[
+    return <({String bookKey, StoredPath? extractDir})>[
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.read(epubBooks.extractDir)!,
+          extractDir: row.readWithConverter<StoredPath?, String>(
+            epubBooks.extractDir,
+          ),
         ),
     ];
   }
@@ -1108,7 +1119,10 @@ mixin _FushiDbContentMisc
           mediaKind: kActivityMediaVideo,
           mediaKeys: identified,
         );
-        await _deleteVideoWatchCoveragePrefs(identified);
+        await (this as FushiDatabase).deleteMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          mediaUids: identified,
+        );
       }
       // 本 tile 自身的 title 恒立碑（被删行的防复活；同名幸存者被连带压制是
       // wire title 粒度的已知限制，见 [deleteVideoStatisticsForIdentity] doc）。
@@ -1179,41 +1193,6 @@ mixin _FushiDbContentMisc
         );
       });
     });
-  }
-
-  /// 删这些视频的「已看过区间」偏好：整书键 + 远端 host-playlist 的按集并集
-  /// （`#ep<n>` 后缀，BUG-2587）。uid 可含 LIKE 通配 `_` / `%`：LIKE 只粗筛，精确
-  /// 前缀在 Dart 里复核，按精确键删，不误删邻名视频的按集键。
-  Future<void> _deleteVideoWatchCoveragePrefs(List<String> bookUids) async {
-    final Set<String> wholeKeys = <String>{
-      for (final String uid in bookUids) videoWatchCoveragePrefKey(uid),
-    };
-    final FushiDatabase self = this as FushiDatabase;
-    // 读写都经偏好入口（按前缀读、状态行删除进提交报告）。
-    final List<String> episodeKeys = <String>[
-      for (final PreferenceRow row in await self.getPrefRowsByPrefix(
-        kVideoWatchCoveragePrefPrefix,
-      ))
-        if (_isEpisodeKeyOf(row.key, wholeKeys)) row.key,
-    ];
-    for (final List<String> chunk in _chunkForSqlVariables<String>(<String>[
-      ...wholeKeys,
-      ...episodeKeys,
-    ], _kVideoDeleteChunkSize)) {
-      await self.deletePrefStateRows(chunk);
-    }
-  }
-
-  /// [key] 是否形如 `<wholeKeys 之一>#ep…`（键里可能不止一处 `#ep`，逐处试）。
-  static bool _isEpisodeKeyOf(String key, Set<String> wholeKeys) {
-    for (
-      int at = key.indexOf('#ep');
-      at >= 0;
-      at = key.indexOf('#ep', at + 1)
-    ) {
-      if (wholeKeys.contains(key.substring(0, at))) return true;
-    }
-    return false;
   }
 
   /// [titles] 里过不了歧义复核的那些：库表同名 ≥2，或还挂着非空身份的观看行 /
@@ -1362,15 +1341,11 @@ mixin _FushiDbContentMisc
   Future<void> clearAllVideoStatistics() => transaction(() async {
     final int profileId = await resolveActiveProfileId();
     await clearStudySegments(kActivityMediaVideo, profileId: profileId);
-    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清。经偏好入口删（进提交报告），
-    // 不在活连接上不报告地删行——那会让连接的偏好缓存留着已删的覆盖并集。
-    final FushiDatabase self = this as FushiDatabase;
-    final List<PreferenceRow> coverage = await self.getPrefRowsByPrefix(
-      kVideoWatchCoveragePrefPrefix,
+    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清（`media_play_coverage` 不随
+    // Profile，见 F5b）。
+    await (this as FushiDatabase).deleteMediaPlayCoverage(
+      kMediaPlayCoverageVideo,
     );
-    await self.deletePrefStateRows(<String>[
-      for (final PreferenceRow row in coverage) row.key,
-    ]);
     if (!await legacyStatsVisibleTo(profileId)) return;
     await delete(videoWatchStatistics).go();
     await delete(videoHourlyLogs).go();
@@ -1420,7 +1395,12 @@ mixin _FushiDbContentMisc
   ///   「跟随页图比例自动判定」，非漫画上 = 唯一合法值），故与 [coverPath] 相反，
   ///   必须无条件写穿，不能沿用「null = 不变」。
   ///
-  /// 单条 UPDATE，不动 `extractDir`（三种格式共用同一个书目录）。
+  /// 不动 `extractDir`（三种格式共用同一个书目录）。
+  ///
+  /// 书级进度跟着格式换存放处（设计 §3.9）：文字书 / PDF 在 `reader_positions`，漫画在它
+  /// 那一章的 `manga_chapter_states`。同一个事务里按旧形态读出、删掉旧处、按新形态原值
+  /// 写回（PDF ↔ 漫画页码一一对应；EPUB 的章下标与此前一样原样带过去），不在
+  /// `reader_positions` 里留漫画行。
   Future<void> updateEpubBookFormat(
     String bookKey, {
     required BookFormat format,
@@ -1430,8 +1410,11 @@ mixin _FushiDbContentMisc
     String? coverPath,
     String? mangaReadingMode,
     Value<String?> tocJson = const Value.absent(),
-  }) {
-    return (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
+  }) => transaction(() async {
+    final EpubBookRow? before = await (select(
+      epubBooks,
+    )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
+    await (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
       EpubBooksCompanion(
         format: Value(format.dbValue),
         epubPath: Value(epubPath),
@@ -1442,7 +1425,18 @@ mixin _FushiDbContentMisc
         tocJson: tocJson,
       ),
     );
-  }
+    if (before == null || before.uid.isEmpty) return;
+    final BookProgressShape from = before.progressShape;
+    final BookProgressShape to = BookProgressShape.of(
+      format: format.dbValue,
+      sourceMetadata: before.sourceMetadata,
+    );
+    if (from == to) return;
+    final BookPosition? carried = await _bookPositionFor(before.uid, from);
+    if (carried == null) return;
+    await _deleteBookPosition(before.uid, from);
+    if (to.hasBookLevel) await _putBookPosition(carried, to);
+  });
 
   /// v87：改写一本书的内容语言（BCP-47），决定正文用哪条字体链。
   ///
@@ -1659,13 +1653,22 @@ mixin _FushiDbContentMisc
   /// 后续的普通进度写入抹掉（重读一遍不该把已读标记退回未读）。传 null 表示
   /// 「本次不改变已读状态」，而不是「标记未读」——清除已读走
   /// [clearMangaChapterRead]，让两种意图在调用点就分开。
+  ///
+  /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
+  /// 「重置 / 回到开头」标记，只由书级进度仓写重置位置时落下（[putBookPosition]），
+  /// 这里不传。
+  ///
+  /// [viewed] 为真 = 这次写来自阅读器（在看这一章）：`viewedAt` 记此刻，书的最近阅读跟着
+  /// 走；缺省 false = 状态维护（Kavita 对账等），`viewedAt` 沿用旧值
+  /// （`MangaChapterStates.viewedAt`）。
   Future<void> saveMangaChapterState({
     required String bookUid,
     required String chapterKey,
     required int lastPage,
-    int lastFraction = -1,
+    int lastFraction = 0,
     int? pageCount,
     int? readAt,
+    bool viewed = false,
   }) async {
     if (bookUid.isEmpty || chapterKey.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -1683,7 +1686,8 @@ mixin _FushiDbContentMisc
         // 让它退回 NULL。
         pageCount: Value<int?>(pageCount ?? existing?.pageCount),
         readAt: Value<int?>(readAt ?? existing?.readAt),
-        updatedAt: now,
+        updatedAt: localSyncStampAfter(existing?.updatedAt ?? 0, nowMs: now),
+        viewedAt: Value<int?>(viewed ? now : existing?.viewedAt),
       ),
     );
   }
@@ -1698,6 +1702,10 @@ mixin _FushiDbContentMisc
   ///
   /// 每项的列语义同 [saveMangaChapterState]：`pageCount` / `readAt` 为 null 时沿用
   /// 既有值；`clearRead` 为真时 `readAt` 置空（同 [clearMangaChapterRead]）。
+  ///
+  /// 批量写来自服务器 / 标记，不带页内偏移：`lastFraction` 写 0（页首）；`clearRead`
+  /// 的项是「标未读 = 回到开头」，写回到开头的标记 -1（`MangaChapterStates.lastFraction`）。
+  /// 都不是阅读：`viewedAt` 沿用旧值，书的最近阅读不动。
   Future<void> saveMangaChapterStates({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
@@ -1707,6 +1715,9 @@ mixin _FushiDbContentMisc
     await transaction(() async {
       final Map<String, MangaChapterStateRow> existing =
           await getMangaChapterStates(bookUid);
+      final int stamp = _mangaChapterLocalStamp(existing, <String>[
+        for (final MangaChapterStateWrite write in writes) write.chapterKey,
+      ], nowMs: now);
       for (final MangaChapterStateWrite write in writes) {
         if (write.chapterKey.isEmpty) continue;
         final MangaChapterStateRow? row = existing[write.chapterKey];
@@ -1715,12 +1726,13 @@ mixin _FushiDbContentMisc
             bookUid: bookUid,
             chapterKey: write.chapterKey,
             lastPage: Value<int>(write.lastPage),
-            lastFraction: const Value<int>(-1),
+            lastFraction: Value<int>(write.clearRead ? -1 : 0),
             pageCount: Value<int?>(write.pageCount ?? row?.pageCount),
             readAt: Value<int?>(
               write.clearRead ? null : (write.readAt ?? row?.readAt),
             ),
-            updatedAt: now,
+            updatedAt: stamp,
+            viewedAt: Value<int?>(row?.viewedAt),
           ),
         );
       }
@@ -1732,7 +1744,9 @@ mixin _FushiDbContentMisc
   /// `updatedAt`——它是「继续阅读」选章的依据，换成本机此刻会让刚同步来的旧章被当成最近读的）。
   /// 返回写下的章 key。读-比较-写在同一事务里，与本机阅读器的进度写入互不插队。
   ///
-  /// [rows] 的 `bookUid` 一律以参数 [bookUid] 为准。
+  /// [rows] 的 `bookUid` 一律以参数 [bookUid] 为准。写下的行 `viewedAt` 取既有与待写的较大者
+  /// （`MangaChapterStates.viewedAt`：本机看过就是看过，对端那份不知道本机的阅读；对端是旧版、
+  /// 不带这一项时也不抹掉本机的）。
   Future<List<String>> upsertMangaChapterStatesWhere({
     required String bookUid,
     required List<MangaChapterStateRow> rows,
@@ -1749,15 +1763,281 @@ mixin _FushiDbContentMisc
       final List<String> written = <String>[];
       for (final MangaChapterStateRow row in rows) {
         if (row.chapterKey.isEmpty) continue;
-        if (!replaces(existing[row.chapterKey], row)) continue;
+        final MangaChapterStateRow? current = existing[row.chapterKey];
+        if (!replaces(current, row)) continue;
+        final int? viewedAt = switch ((current?.viewedAt, row.viewedAt)) {
+          (final int a, final int b) => a > b ? a : b,
+          (final int? a, final int? b) => a ?? b,
+        };
         await into(mangaChapterStates).insertOnConflictUpdate(
-          row.copyWith(bookUid: bookUid).toCompanion(false),
+          row
+              .copyWith(bookUid: bookUid, viewedAt: Value<int?>(viewedAt))
+              .toCompanion(false),
         );
         written.add(row.chapterKey);
       }
       return written;
     });
   }
+
+  // ── 书级进度（设计 §3.9 L1）──────────────────────────────────────
+  //
+  // 书级进度的读口与落库原语：文字书落 `reader_positions`，单章漫画落那一章的
+  // `manga_chapter_states`（无损投影），章节式漫画没有书级进度。形态判据只有
+  // [BookProgressShape.of] 一处。读：书架、继续阅读、互联 / 云同步、host 端点都经这里；
+  // 写：一律经书级进度仓 `ReaderProgressStore`（它是 [putBookPosition] 唯一的调用方），
+  // 不直接碰 `reader_positions`（它的写入口拒收漫画书）。
+
+  /// [bookUid] 的书级进度形态；不在 `epub_books` 里的 uid（字幕书等非 epub 域）按文字书。
+  Future<BookProgressShape> bookProgressShapeOf(String bookUid) async {
+    final TypedResult? row =
+        await (selectOnly(epubBooks)
+              ..addColumns(<Expression<Object>>[
+                epubBooks.format,
+                epubBooks.sourceMetadata,
+              ])
+              ..where(epubBooks.uid.equals(bookUid))
+              ..limit(1))
+            .getSingleOrNull();
+    if (row == null) return const TextBookProgress();
+    return BookProgressShape.of(
+      format: row.read(epubBooks.format)!,
+      sourceMetadata: row.read(epubBooks.sourceMetadata),
+    );
+  }
+
+  /// 一本书的书级进度；没有记录 / 章节式漫画返回 null。
+  Future<BookPosition?> getBookPosition(String bookUid) async {
+    if (bookUid.isEmpty) return null;
+    return _bookPositionFor(bookUid, await bookProgressShapeOf(bookUid));
+  }
+
+  /// 全部书的书级进度（书 uid → 进度），书架 / 继续阅读 / 同步 sweep 一次读齐：
+  /// `reader_positions` 一趟、漫画书一趟、单章漫画的章状态按块各一趟，无逐书查询。
+  Future<Map<String, BookPosition>> getAllBookPositions() async {
+    final Map<String, BookPosition> out = <String, BookPosition>{
+      for (final ReaderPositionRow row in await getAllReaderPositions())
+        row.bookUid: _bookPositionOfRow(row),
+    };
+    final Map<String, String> volumeKeyByUid = await _mangaVolumeChapterKeys();
+    final List<String> uids = volumeKeyByUid.keys.toList();
+    for (int start = 0; start < uids.length; start += _kBookPositionChunk) {
+      final List<String> chunk = uids.sublist(
+        start,
+        start + _kBookPositionChunk > uids.length
+            ? uids.length
+            : start + _kBookPositionChunk,
+      );
+      final List<MangaChapterStateRow> states = await (select(
+        mangaChapterStates,
+      )..where((t) => t.bookUid.isIn(chunk))).get();
+      for (final MangaChapterStateRow state in states) {
+        if (volumeKeyByUid[state.bookUid] != state.chapterKey) continue;
+        out[state.bookUid] = _bookPositionOfState(state);
+      }
+    }
+    return out;
+  }
+
+  /// 书级进度的**落库原语**：按形态写 [position]（`updatedAt` 原样落库）。文字书 upsert
+  /// `reader_positions`；单章漫画写那一章的状态（页数 / 已读标记沿用既有值，阅读时刻 =
+  /// 这份进度的时刻）；章节式漫画没有书级进度，抛 [ArgumentError]。
+  ///
+  /// **只有**书级进度仓 `ReaderProgressStore`（`fushi_audio`）在它的事务里、裁决之后调它
+  /// （BUG-5655）：比较后写入、来源时刻、未来戳截断、会话基线、向开着的阅读器广播落地都在
+  /// 进度仓，别处直接调就绕开了这一切。analyzer 规则 `fushi_reader_position_single_writer`
+  /// 把它与 [upsertReaderPosition] 一样当数据库写入 API 守着。读形态与写入的原子性由
+  /// 进度仓的事务提供（它的读当前行、裁决、落库同在一个事务里）。
+  Future<void> putBookPosition(BookPosition position) async =>
+      _putBookPosition(position, await bookProgressShapeOf(position.bookUid));
+
+  /// 只改一章的篇幅与读完标记（不动位置列与 `updatedAt` / `viewedAt`）：书级进度仓给单章
+  /// 漫画落位置时、与位置同一事务的附带写入（阅读器记页数与读完、重置撤掉读完）。
+  /// [pageCount] / [readAt] 为 null 沿用既有值；[unread] 为真撤掉读完标记（与 [readAt]
+  /// 互斥）。没有这一章的行时不写（位置先落，行才存在）。
+  Future<void> updateMangaChapterExtent({
+    required String bookUid,
+    required String chapterKey,
+    int? pageCount,
+    int? readAt,
+    bool unread = false,
+  }) async {
+    assert(!unread || readAt == null, 'unread and readAt are exclusive');
+    if (bookUid.isEmpty || chapterKey.isEmpty) return;
+    if (pageCount == null && readAt == null && !unread) return;
+    await (update(mangaChapterStates)..where(
+          (t) => t.bookUid.equals(bookUid) & t.chapterKey.equals(chapterKey),
+        ))
+        .write(
+          MangaChapterStatesCompanion(
+            pageCount: pageCount == null
+                ? const Value<int?>.absent()
+                : Value<int?>(pageCount),
+            readAt: unread
+                ? const Value<int?>(null)
+                : readAt == null
+                ? const Value<int?>.absent()
+                : Value<int?>(readAt),
+          ),
+        );
+  }
+
+  /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
+  ///
+  /// - 文字书：`reader_positions.updatedAt`（漫画书在那张表里没有行）；
+  /// - 漫画（单章与章节式一样）：各章「阅读时刻」`viewedAt` 取大。它只由阅读器与对端阅读器
+  ///   写（`MangaChapterStates.viewedAt`）：v182 的阅读器每翻一页都在 `reader_positions` 写一份
+  ///   书级行，那份时刻就是漫画的最近阅读；v183 去掉了这份行，阅读时刻落在章上。不认章
+  ///   `updatedAt`：作品页「标为未读」、Kavita 后台对账也刷新它，v182 不会把书因此顶到最近
+  ///   阅读前面（拍板 review-b3-l1-manga-recency）；
+  /// - 所有漫画章另取 `readAt`：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章也算
+  ///   读过（BUG-5332）。
+  ///
+  /// 两种来源在一条 UNION 里一起算；单章漫画只有那一章（章 key 见 [BookProgressShape]），
+  /// 所以「各章取大」对它就是那一章。没在阅读器里看过、也没标记读完的章不算。
+  Future<Map<String, int>> getBookLastReadAt() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT book_uid AS uid, MAX(at) AS at FROM ('
+      ' SELECT book_uid, updated_at AS at FROM reader_positions'
+      ' UNION ALL'
+      ' SELECT book_uid, MAX(COALESCE(viewed_at, 0), COALESCE(read_at, 0)) AS at'
+      ' FROM manga_chapter_states'
+      ' WHERE viewed_at IS NOT NULL OR read_at IS NOT NULL'
+      ') GROUP BY book_uid',
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        readerPositions,
+        mangaChapterStates,
+      },
+    ).get();
+    return <String, int>{
+      for (final QueryRow row in rows)
+        row.read<String>('uid'): row.read<int>('at'),
+    };
+  }
+
+  Future<BookPosition?> _bookPositionFor(
+    String bookUid,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        final ReaderPositionRow? row = await getReaderPosition(bookUid);
+        return row == null ? null : _bookPositionOfRow(row);
+      case MangaVolumeProgress(:final String chapterKey):
+        final MangaChapterStateRow? state = await getMangaChapterState(
+          bookUid: bookUid,
+          chapterKey: chapterKey,
+        );
+        return state == null ? null : _bookPositionOfState(state);
+      case MangaChapteredProgress():
+        return null;
+    }
+  }
+
+  Future<void> _putBookPosition(
+    BookPosition position,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        await upsertReaderPosition(
+          ReaderPositionsCompanion(
+            bookUid: Value<String>(position.bookUid),
+            sectionIndex: Value<int>(position.sectionIndex),
+            normCharOffset: Value<int>(position.normCharOffset),
+            charOffset: Value<int>(position.charOffset),
+            updatedAt: Value<int>(position.updatedAt),
+          ),
+        );
+      case MangaVolumeProgress(:final String chapterKey):
+        final MangaChapterStateRow? existing = await getMangaChapterState(
+          bookUid: position.bookUid,
+          chapterKey: chapterKey,
+        );
+        await into(mangaChapterStates).insertOnConflictUpdate(
+          MangaChapterStatesCompanion.insert(
+            bookUid: position.bookUid,
+            chapterKey: chapterKey,
+            lastPage: Value<int>(position.sectionIndex),
+            lastFraction: Value<int>(position.charOffset),
+            pageCount: Value<int?>(existing?.pageCount),
+            readAt: Value<int?>(existing?.readAt),
+            updatedAt: position.updatedAt,
+            // 单章作品的书级进度只来自阅读器（本机 / 互联与云同步带来的对端阅读器）与重置，
+            // 都按 v182 书级行的口径算一次阅读：阅读时刻 = 这份进度的时刻。
+            viewedAt: Value<int?>(position.updatedAt),
+          ),
+        );
+      case MangaChapteredProgress():
+        throw ArgumentError.value(
+          position.bookUid,
+          'bookUid',
+          'a chaptered manga has no book-level progress',
+        );
+    }
+  }
+
+  Future<void> _deleteBookPosition(
+    String bookUid,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        await (delete(
+          readerPositions,
+        )..where((t) => t.bookUid.equals(bookUid))).go();
+      case MangaVolumeProgress(:final String chapterKey):
+        await (delete(mangaChapterStates)..where(
+              (t) =>
+                  t.bookUid.equals(bookUid) & t.chapterKey.equals(chapterKey),
+            ))
+            .go();
+      case MangaChapteredProgress():
+        break;
+    }
+  }
+
+  /// 单章漫画书 uid → 那一章的 key（[BookProgressShape.of]）。
+  Future<Map<String, String>> _mangaVolumeChapterKeys() async {
+    final List<TypedResult> rows =
+        await (selectOnly(epubBooks)
+              ..addColumns(<Expression<Object>>[
+                epubBooks.uid,
+                epubBooks.sourceMetadata,
+              ])
+              ..where(epubBooks.format.equals(BookFormat.manga.dbValue)))
+            .get();
+    final Map<String, String> out = <String, String>{};
+    for (final TypedResult row in rows) {
+      final String uid = row.read(epubBooks.uid)!;
+      if (uid.isEmpty) continue;
+      final BookProgressShape shape = BookProgressShape.of(
+        format: BookFormat.manga.dbValue,
+        sourceMetadata: row.read(epubBooks.sourceMetadata),
+      );
+      if (shape case MangaVolumeProgress(:final String chapterKey)) {
+        out[uid] = chapterKey;
+      }
+    }
+    return out;
+  }
+
+  static BookPosition _bookPositionOfRow(ReaderPositionRow row) => BookPosition(
+    bookUid: row.bookUid,
+    sectionIndex: row.sectionIndex,
+    normCharOffset: row.normCharOffset,
+    charOffset: row.charOffset,
+    updatedAt: row.updatedAt,
+  );
+
+  static BookPosition _bookPositionOfState(MangaChapterStateRow state) =>
+      BookPosition(
+        bookUid: state.bookUid,
+        sectionIndex: state.lastPage,
+        normCharOffset: 0,
+        charOffset: state.lastFraction,
+        updatedAt: state.updatedAt,
+      );
 
   /// 显式把一章标回未读（作品页的「标为未读」动作）。
   Future<void> clearMangaChapterRead({
@@ -1782,6 +2062,11 @@ mixin _FushiDbContentMisc
     final int now = DateTime.now().millisecondsSinceEpoch;
     const int chunk = 500;
     await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        keys,
+        nowMs: now,
+      );
       for (int start = 0; start < keys.length; start += chunk) {
         final List<String> part = keys.sublist(
           start,
@@ -1793,7 +2078,7 @@ mixin _FushiDbContentMisc
             .write(
               MangaChapterStatesCompanion(
                 readAt: const Value<int?>(null),
-                updatedAt: Value<int>(now),
+                updatedAt: Value<int>(stamp),
               ),
             );
       }
@@ -1807,26 +2092,54 @@ mixin _FushiDbContentMisc
   }) async {
     if (bookUid.isEmpty || chapterKeys.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await batch((Batch batch) {
-      for (final String chapterKey in chapterKeys) {
-        if (chapterKey.isEmpty) continue;
-        batch.insert(
-          mangaChapterStates,
-          MangaChapterStatesCompanion.insert(
-            bookUid: bookUid,
-            chapterKey: chapterKey,
-            readAt: Value<int?>(now),
-            updatedAt: now,
-          ),
-          onConflict: DoUpdate(
-            (_) => MangaChapterStatesCompanion(
+    await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        chapterKeys,
+        nowMs: now,
+      );
+      await batch((Batch batch) {
+        for (final String chapterKey in chapterKeys) {
+          if (chapterKey.isEmpty) continue;
+          batch.insert(
+            mangaChapterStates,
+            MangaChapterStatesCompanion.insert(
+              bookUid: bookUid,
+              chapterKey: chapterKey,
+              // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
+              lastFraction: const Value<int>(0),
               readAt: Value<int?>(now),
-              updatedAt: Value<int>(now),
+              updatedAt: stamp,
             ),
-          ),
-        );
-      }
+            onConflict: DoUpdate(
+              (_) => MangaChapterStatesCompanion(
+                readAt: Value<int?>(now),
+                updatedAt: Value<int>(stamp),
+              ),
+            ),
+          );
+        }
+      });
     });
+  }
+
+  /// 本机一次写多章（同一个戳）要盖的戳：对每一章都是 [localSyncStampAfter]——严格新于
+  /// 那一章已存的可信戳（时钟略快的对端落下的戳也压得过，毒戳按 0 不续），取其中最大的。
+  /// 章状态按章 LWW 同步，本机动作的戳不严格新于已存戳就推不出去。
+  static int _mangaChapterLocalStamp(
+    Map<String, MangaChapterStateRow> existing,
+    Iterable<String> chapterKeys, {
+    required int nowMs,
+  }) {
+    int stamp = nowMs;
+    for (final String key in chapterKeys) {
+      final int after = localSyncStampAfter(
+        existing[key]?.updatedAt ?? 0,
+        nowMs: nowMs,
+      );
+      if (after > stamp) stamp = after;
+    }
+    return stamp;
   }
 
   /// Rewrites a book's on-disk content paths (full-data backup restore rebases
@@ -1835,55 +2148,12 @@ mixin _FushiDbContentMisc
   Future<void> updateEpubBookContentPaths(
     String bookKey, {
     String? epubPath,
-    String? extractDir,
+    StoredPath? extractDir,
     String? coverPath,
   }) => (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
     EpubBooksCompanion(
       epubPath: epubPath == null ? const Value.absent() : Value(epubPath),
       extractDir: extractDir == null ? const Value.absent() : Value(extractDir),
-      coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
-    ),
-  );
-
-  /// Rewrites an audiobook's on-disk paths (full-data backup restore). Only
-  /// supplied fields are written. `alignmentPath` is non-null in the schema, so
-  /// callers that rebase it always pass a value.
-  Future<void> updateAudiobookPaths(
-    String bookKey, {
-    String? audioRoot,
-    String? audioPathsJson,
-    String? alignmentPath,
-  }) => (update(audiobooks)..where((t) => t.bookKey.equals(bookKey))).write(
-    AudiobooksCompanion(
-      audioRoot: audioRoot == null ? const Value.absent() : Value(audioRoot),
-      audioPathsJson: audioPathsJson == null
-          ? const Value.absent()
-          : Value(audioPathsJson),
-      alignmentPath: alignmentPath == null
-          ? const Value.absent()
-          : Value(alignmentPath),
-    ),
-  );
-
-  /// Rewrites a standalone SRT/有声书行的落盘路径（备份恢复 / 合并导入把绝对路径
-  /// rebase 到本机根）。与 [updateAudiobookPaths] 同范式：只写传入的列，null =
-  /// 不动该列。
-  ///
-  /// 键是 **uid**（唯一列）而不是 `bookKey`：独立字幕书的 `bookKey` 是空串
-  /// 哨兵且可重复，拿它做 WHERE 会一次改写全部独立字幕书。
-  Future<void> updateSrtBookPaths(
-    String uid, {
-    String? audioRoot,
-    String? audioPathsJson,
-    String? srtPath,
-    String? coverPath,
-  }) => (update(srtBooks)..where((t) => t.uid.equals(uid))).write(
-    SrtBooksCompanion(
-      audioRoot: audioRoot == null ? const Value.absent() : Value(audioRoot),
-      audioPathsJson: audioPathsJson == null
-          ? const Value.absent()
-          : Value(audioPathsJson),
-      srtPath: srtPath == null ? const Value.absent() : Value(srtPath),
       coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
     ),
   );

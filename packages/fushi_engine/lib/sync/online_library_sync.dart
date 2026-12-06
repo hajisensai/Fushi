@@ -247,7 +247,7 @@ class OnlineLibraryMailbox {
     if (manifest.deviceId.isEmpty) {
       throw ArgumentError.value(manifest.deviceId, 'deviceId', 'empty');
     }
-    await _db.putPrefStateRow(
+    await _db.putPrefRowUnstamped(
       '$keyPrefix${manifest.deviceId}',
       manifest.canonicalJson(),
     );

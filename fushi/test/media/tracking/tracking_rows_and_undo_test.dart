@@ -116,7 +116,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'v1',
           title: 'How.Dare.You.S01E01.1080p',
-          videoPath: '/v/1.mkv',
+          videoPath: rootRegistry.toStored('/v/1.mkv'),
         ),
       );
       await db.upsertVideoScrapeMeta(

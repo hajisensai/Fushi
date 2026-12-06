@@ -161,15 +161,17 @@ class _DownloadNoticeDialogState extends State<DownloadNoticeDialog> {
 }
 
 bool _dismissed(AppModel appModel, DownloadNoticeKind kind) => switch (kind) {
-  DownloadNoticeKind.p2p => appModel.p2pDownloadNoticeDismissed,
-  DownloadNoticeKind.gameResource => appModel.gameResourceNoticeDismissed,
+  DownloadNoticeKind.p2p => appModel.prefsRepo.p2pDownloadNoticeDismissed,
+  DownloadNoticeKind.gameResource =>
+    appModel.prefsRepo.gameResourceNoticeDismissed,
 };
 
 Future<void> _dismiss(AppModel appModel, DownloadNoticeKind kind) =>
     switch (kind) {
-      DownloadNoticeKind.p2p => appModel.setP2pDownloadNoticeDismissed(),
+      DownloadNoticeKind.p2p =>
+        appModel.prefsRepo.setP2pDownloadNoticeDismissed(),
       DownloadNoticeKind.gameResource =>
-        appModel.setGameResourceNoticeDismissed(),
+        appModel.prefsRepo.setGameResourceNoticeDismissed(),
     };
 
 /// 发起下载前调用：需要说明就弹框，返回这次是否继续。

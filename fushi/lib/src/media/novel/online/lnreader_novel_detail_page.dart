@@ -387,7 +387,7 @@ class _LnReaderNovelDetailPageState
           .deleteBook(
             db: appModel.database,
             bookKey: book.bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
             scope: decision.scope,
           );
       if (!mounted) return;

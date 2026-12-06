@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -48,8 +47,6 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
   }
 
   Future<void> _loadCurrentIcon() async {
-    // 「能否自定义」是全局判据（app_icon_apply.dart），网格与分组脚注都读它。
-    unawaited(loadAppIconCustomSupport());
     if (Platform.isAndroid) {
       final String? current = await FushiChannels.iconSwitch
           .invokeMethod<String>('getCurrentIcon');
@@ -287,9 +284,11 @@ class _AppIconTile extends StatelessWidget {
               // 选中仍是强调色细边 + 角标对勾。
               borderColor: selected
                   ? theme.colorScheme.primary
-                  : (isGlassDesign(context)
-                        ? null
-                        : theme.colorScheme.outlineVariant),
+                  : fushiStyleBySkin<_IconTileSkin>(
+                      context,
+                      material: () => _IconTileSkin.material,
+                      apple: () => _IconTileSkin.apple,
+                    ).unselectedBorder(theme),
               onTap: enabled ? onTap : null,
               child: Stack(
                 fit: StackFit.expand,
@@ -381,4 +380,16 @@ Future<void> _writePresetIcon(SettingsContext _, String raw) async {
   if (!ok) {
     throw StateError('系统拒绝切换应用图标（原生图标接口返回失败）');
   }
+}
+
+/// 应用图标选择卡在两套设计系统下的描边（页面级皮肤契约）。
+enum _IconTileSkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  /// 未选中卡的描边：MD3 勾 outlineVariant；Apple 只是实色底、不勾描边框。
+  Color? unselectedBorder(ThemeData theme) => switch (this) {
+    _IconTileSkin.material => theme.colorScheme.outlineVariant,
+    _IconTileSkin.apple => null,
+  };
 }

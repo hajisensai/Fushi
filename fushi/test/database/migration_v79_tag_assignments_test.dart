@@ -17,6 +17,7 @@ void main() {
         ? 'video_book_uid'
         : 'book_uid';
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 79),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
@@ -208,6 +209,7 @@ CREATE TABLE galgame_tag_mappings (
       '（真实迁移跑在 PRAGMA foreign_keys=ON，OR IGNORE 压不住 FK 违规；'
       'pre-v10 FK-off 时代的野库确有孤儿映射行）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 79),
       NativeDatabase.memory(
         setup: (rawDb) {
           // 刻意 FK ON——与生产连接一致，别让 fixture 遮住 FK 崩（review5-2

@@ -2,8 +2,9 @@
 // a job's client (SchedRunLocal, sched_dist_job.dart): `flutter test` /
 // `dart test` with the JSON reporter, or desktop integration tests, in this
 // checkout, without a run-long lease: the daemon admits each batch on its own, and each
-// batch runs in a Job Object of its own (heavy_job.dart HeavyStepJob:
-// memory ceiling, leftovers ended when the batch ends).
+// process of a batch runs tied to all it starts (test_flow/step_processes.dart:
+// a Job Object with the memory ceiling on Windows, a process group on POSIX),
+// which is ended whole when it exits, times out, or the batch is cancelled.
 
 import 'dart:async';
 import 'dart:convert';
@@ -20,21 +21,16 @@ import '../test_flow/dist_results.dart'
     show distItestReport, expandDistItestReports, kDriveProgressLine;
 import '../test_flow/flutter_sdk_executables.dart';
 import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
-import '../test_flow/heavy_job.dart' show HeavyStepJob;
 import '../test_flow/host_native_libs.dart';
+import '../test_flow/step_processes.dart';
 import '../test_flow/suite_load_stall.dart'
-    show
-        SuiteLoadGuard,
-        killProcessTree,
-        kSuiteLoadStallLimit,
-        loadStallMessage;
+    show SuiteLoadGuard, kSuiteLoadStallLimit, loadStallMessage;
 import 'sched_proc.dart'
     show
         DistWorkerStalled,
         collectDistProcess,
         distBashExecutable,
         distEffectiveConcurrency,
-        distKillStepTree,
         distTestEnvironment,
         kDistLocalNativeCeiling,
         kDistLocalNativeStall,
@@ -65,7 +61,7 @@ class SchedLocalRun {
   /// Stopped by [SchedLocalBatch.cancel]: no result at all.
   final bool cancelled;
 
-  /// Peak committed memory of the batch's process tree (Job Object), when
+  /// Peak committed memory of the batch's process trees (Job Objects), when
   /// the OS says.
   final int? peakMb;
 }
@@ -127,7 +123,9 @@ class SchedLocalRunner implements SchedLocalExecutor {
   final String repoRoot;
   final SchedTestWork work;
 
-  /// Each batch's Job Object ceiling (heavy_budget capMb); null = none.
+  /// The memory ceiling of each process tree of a batch (heavy_job.dart
+  /// heavyLocalJobCapMb: this machine's limit; Windows Job Objects); null =
+  /// none.
   final int? capMb;
 
   /// Test processes per batch before [SchedTestWork.concurrency] caps it.
@@ -155,6 +153,10 @@ class SchedLocalRunner implements SchedLocalExecutor {
       return 'local checkout has no pub get yet; run '
           'tool/setup_worktree.ps1 first';
     }
+    // Without process groups (POSIX: no perl) what a batch leaves behind
+    // would outlive it: not one batch here.
+    final String? noGroups = stepProcessesUnavailable();
+    if (noGroups != null) return noGroups;
     if (!nativeLibs) return null;
     // The prebuilt native libraries the tests load must be what this
     // checkout's source builds (check, prepare when they do not match,
@@ -176,19 +178,27 @@ class SchedLocalRunner implements SchedLocalExecutor {
     List<String> argv,
     void Function(String line) log,
   ) async {
-    final Process p = await Process.start(
-      argv.first,
-      argv.sublist(1),
-      workingDirectory: repoRoot,
-    );
-    unawaited(p.stdin.close());
-    final ({ProcessResult result, bool stalled, bool overran}) done =
-        await collectDistProcess(
-          p,
-          stallAfter: kDistLocalNativeStall,
-          ceiling: kDistLocalNativeCeiling,
-          kill: () => distKillStepTree(p),
-        );
+    final StepProcesses step = StepProcesses();
+    final ({ProcessResult result, bool stalled, bool overran}) done;
+    try {
+      final Process p = await step.start(
+        argv.first,
+        argv.sublist(1),
+        workingDirectory: repoRoot,
+      );
+      unawaited(p.stdin.close());
+      done = await collectDistProcess(
+        p,
+        stallAfter: kDistLocalNativeStall,
+        ceiling: kDistLocalNativeCeiling,
+        kill: () => step.end(p),
+        afterExit: () => step.end(p),
+      );
+    } finally {
+      // What the preparation left behind (a build's compiler servers) ends
+      // with it.
+      await step.close();
+    }
     if (done.stalled || done.overran) {
       throw DistWorkerStalled(
         '${argv.join(' ')} '
@@ -260,7 +270,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
                 '${Directory.systemTemp.path}/sched_cov_${pid}_${r.task}_${part++}.info',
               )
             : null;
-        final Process process = await Process.start(
+        final Process process = await batch.start(
           dart
               ? FlutterSdkExecutables.current().dart()
               : FlutterSdkExecutables.current().flutter(),
@@ -283,7 +293,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
           workingDirectory: dir,
           environment: _environment(r),
           includeParentEnvironment: false,
-          runInShell: Platform.isWindows,
+          shellOnWindows: true,
         );
         final _Drive run = await batch.drive(
           process,
@@ -300,7 +310,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
         lines.addAll(run.lines);
         if (exitCode == 0) exitCode = run.exitCode;
         if (run.infraError != null) {
-          return batch.result(
+          return await batch.result(
             exitCode: run.exitCode,
             lines: lines,
             coverage: lcov,
@@ -309,13 +319,13 @@ class SchedLocalRunner implements SchedLocalExecutor {
         }
       }
     } on ProcessException catch (e) {
-      return batch.result(
+      return await batch.result(
         exitCode: -1,
         lines: lines,
         infraError: 'could not start: ${e.message}',
       );
     }
-    return batch.result(exitCode: exitCode, lines: lines, coverage: lcov);
+    return await batch.result(exitCode: exitCode, lines: lines, coverage: lcov);
   }
 
   /// Integration tests: the app is built once per job from the generated
@@ -325,7 +335,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
   Future<SchedLocalRun> _runItests(_LocalBatch batch) async {
     final SchedLocalBatchRequest r = batch.request;
     if (!r.files.every(isDistItestPath)) {
-      return batch.result(
+      return await batch.result(
         exitCode: -1,
         lines: const <String>[],
         infraError: 'integration tests run in batches of their own',
@@ -339,7 +349,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
       if (!_itestBuilt) {
         r.stderrLog.writeln('== building the integration test app');
         final _Drive build = await batch.drive(
-          await Process.start(
+          await batch.start(
             FlutterSdkExecutables.current().flutter(),
             <String>[
               'build',
@@ -350,13 +360,13 @@ class SchedLocalRunner implements SchedLocalExecutor {
               await _writeItestEntry(),
             ],
             workingDirectory: _fushiDir,
-            runInShell: Platform.isWindows,
+            shellOnWindows: true,
           ),
           timeout: _left(r.timeout, elapsed),
           echo: true,
         );
         if (build.infraError != null) {
-          return batch.result(
+          return await batch.result(
             exitCode: build.exitCode,
             lines: const <String>[],
             infraError: build.infraError,
@@ -381,12 +391,12 @@ class SchedLocalRunner implements SchedLocalExecutor {
         } else {
           r.stderrLog.writeln('== $file');
           final _Drive run = await batch.drive(
-            await _startItest(file, r),
+            await _startItest(batch, file),
             timeout: _left(r.timeout, elapsed),
             echo: true,
           );
           if (run.infraError != null) {
-            return batch.result(
+            return await batch.result(
               exitCode: run.exitCode,
               lines: expandDistItestReports(reports),
               infraError: run.infraError,
@@ -416,13 +426,13 @@ class SchedLocalRunner implements SchedLocalExecutor {
         );
       }
     } on ProcessException catch (e) {
-      return batch.result(
+      return await batch.result(
         exitCode: -1,
         lines: expandDistItestReports(reports),
         infraError: 'could not start: ${e.message}',
       );
     }
-    return batch.result(
+    return await batch.result(
       exitCode: exitCode,
       lines: expandDistItestReports(reports),
     );
@@ -449,9 +459,10 @@ class SchedLocalRunner implements SchedLocalExecutor {
     return kDistItestEntryPath;
   }
 
-  Future<Process> _startItest(String file, SchedLocalBatchRequest r) {
+  Future<Process> _startItest(_LocalBatch batch, String file) {
+    final SchedLocalBatchRequest r = batch.request;
     if (Platform.isWindows) {
-      return Process.start(
+      return batch.start(
         'powershell',
         <String>[
           '-NoProfile',
@@ -475,7 +486,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
       );
     }
     final Directory root = Directory.systemTemp.createTempSync('sched_itest_');
-    return Process.start(
+    return batch.start(
       FlutterSdkExecutables.current().flutter(),
       <String>[
         'drive',
@@ -542,12 +553,12 @@ class _Drive {
 
 class _LocalBatch implements SchedLocalBatch {
   _LocalBatch(this.request, int? capMb)
-    : _job = capMb == null ? null : HeavyStepJob.open(capMb);
+    : _processes = StepProcesses(capMb: capMb);
 
   final SchedLocalBatchRequest request;
 
-  /// The batch's Job Object; null where none can be had (non-Windows, CI).
-  final HeavyStepJob? _job;
+  /// The batch's processes, each tied to all it starts.
+  final StepProcesses _processes;
   Process? _process;
   bool cancelled = false;
 
@@ -558,8 +569,25 @@ class _LocalBatch implements SchedLocalBatch {
   Future<void> cancel() async {
     cancelled = true;
     final Process? p = _process;
-    if (p != null) killProcessTree(p.pid);
+    if (p != null) await _processes.end(p);
   }
+
+  /// Starts one process of the batch ([StepProcesses.start]).
+  Future<Process> start(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    bool includeParentEnvironment = true,
+    bool shellOnWindows = false,
+  }) => _processes.start(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory,
+    environment: environment,
+    includeParentEnvironment: includeParentEnvironment,
+    shellOnWindows: shellOnWindows,
+  );
 
   /// Collects [process]'s stdout lines (to [SchedLocalBatchRequest.onLine]
   /// as they come), mirrors stderr into the batch's stderr log, kills the
@@ -570,24 +598,23 @@ class _LocalBatch implements SchedLocalBatch {
     bool echo = false,
     bool watchLoad = false,
   }) async {
-    _job?.adopt(process.pid);
     _process = process;
-    if (cancelled) killProcessTree(process.pid);
+    if (cancelled) unawaited(_processes.end(process));
     unawaited(process.stdin.close());
     const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
     final List<String> lines = <String>[];
     // Followed through the JSON reporter on stdout, with this batch's job's
-    // CPU time (test_flow/suite_load_stall.dart); no job (CI, off, not
-    // Windows): nothing is judged.
+    // CPU time (test_flow/suite_load_stall.dart); where the OS keeps none for
+    // a tree (POSIX): nothing is judged.
     final SuiteLoadGuard? load = watchLoad
         ? SuiteLoadGuard(
             onStall: (List<String> suites) {
               request.stderrLog.writeln(
                 loadStallMessage(suites, kSuiteLoadStallLimit),
               );
-              killProcessTree(process.pid);
+              unawaited(_processes.end(process));
             },
-            cpuTime: _job?.cpuTime,
+            cpuTime: _processes.cpuTime,
           )
         : null;
     final Future<void> out = process.stdout
@@ -609,11 +636,14 @@ class _LocalBatch implements SchedLocalBatch {
     bool timedOut = false;
     final Timer timer = Timer(timeout, () {
       timedOut = true;
-      killProcessTree(process.pid);
+      unawaited(_processes.end(process));
     });
     final int exitCode = await process.exitCode;
     timer.cancel();
     load?.stop();
+    // Also after a normal exit: what it left behind (a flutter_tester whose
+    // flutter tool went first) ends with it, and lets go of the pipes.
+    await _processes.end(process);
     _process = null;
     try {
       await Future.wait(<Future<void>>[
@@ -621,7 +651,7 @@ class _LocalBatch implements SchedLocalBatch {
         err,
       ]).timeout(const Duration(seconds: 10));
     } on TimeoutException {
-      // A survivor holds the pipes open: keep what arrived.
+      // A survivor out of reach holds the pipes open: keep what arrived.
     }
     return _Drive(
       exitCode: exitCode,
@@ -635,15 +665,15 @@ class _LocalBatch implements SchedLocalBatch {
     );
   }
 
-  /// The batch's result; closes its Job Object (ending leftovers).
-  SchedLocalRun result({
+  /// The batch's result, once whatever it still runs has ended.
+  Future<SchedLocalRun> result({
     required int exitCode,
     required List<String> lines,
     List<String> coverage = const <String>[],
     String? infraError,
-  }) {
-    final int? peak = _job?.peakMb();
-    _job?.close();
+  }) async {
+    await _processes.close();
+    final int? peak = _processes.peakMb();
     return SchedLocalRun(
       exitCode: exitCode,
       lines: lines,

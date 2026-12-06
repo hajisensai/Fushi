@@ -153,14 +153,34 @@ void main() {
       // 封面 = 第一页页图相对路径。
       expect(row.coverPath, 'images/p001.jpg');
       // extractDir 指向真实 bookKey 目录，磁盘上有 images + manga.json。
-      expect(p.basename(row.extractDir), bookKey);
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
       expect(
-        File(p.join(row.extractDir, 'images', 'p001.jpg')).existsSync(),
+        p.basename(rootRegistry.localPathOrEmpty(row.extractDir)),
+        bookKey,
+      );
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
         isTrue,
       );
       expect(
-        File(p.join(row.extractDir, 'images', 'p002.jpg')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p001.jpg',
+          ),
+        ).existsSync(),
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p002.jpg',
+          ),
+        ).existsSync(),
         isTrue,
       );
     },
@@ -309,7 +329,9 @@ void main() {
         title: 'Raw Manga',
       );
       final EpubBookRow row = (await db.getEpubBook(bookKey))!;
-      final Map<String, Object?> json = _readMangaJson(row.extractDir);
+      final Map<String, Object?> json = _readMangaJson(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+      );
       final List<Object?> pages = json['pages']! as List<Object?>;
       expect(
         pages.map((Object? page) => (page! as Map)['url']).toList(),
@@ -395,10 +417,20 @@ void main() {
       final EpubBookRow row = (await db.getEpubBook(bookKey))!;
 
       final File f1 = File(
-        p.join(row.extractDir, 'images', 'vol1', 'p001.jpg'),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          'vol1',
+          'p001.jpg',
+        ),
       );
       final File f2 = File(
-        p.join(row.extractDir, 'images', 'vol2', 'p001.jpg'),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          'vol2',
+          'p001.jpg',
+        ),
       );
       expect(f1.existsSync(), isTrue, reason: 'vol1 页应独立落盘');
       expect(f2.existsSync(), isTrue, reason: 'vol2 页应独立落盘');
@@ -406,7 +438,8 @@ void main() {
       expect(f2.readAsBytesSync(), <int>[2, 2]);
 
       final List<Object?> pages =
-          _readMangaJson(row.extractDir)['pages'] as List<Object?>;
+          _readMangaJson(rootRegistry.localPathOrEmpty(row.extractDir))['pages']
+              as List<Object?>;
       final String u0 = (pages[0] as Map<String, Object?>)['url'] as String;
       final String u1 = (pages[1] as Map<String, Object?>)['url'] as String;
       expect(u0, isNot(u1), reason: '两页 url 必须各自独立，不能 alias 到同一图');
@@ -443,7 +476,10 @@ void main() {
       );
       final EpubBookRow row = (await db.getEpubBook(bookKey))!;
       final String u0 =
-          ((_readMangaJson(row.extractDir)['pages'] as List<Object?>)[0]
+          ((_readMangaJson(
+                        rootRegistry.localPathOrEmpty(row.extractDir),
+                      )['pages']
+                      as List<Object?>)[0]
                   as Map<String, Object?>)['url']
               as String;
       expect(
@@ -453,7 +489,14 @@ void main() {
       );
       expect(u0.contains('\\'), isFalse, reason: 'url 绝不能含反斜杠（不可移植）');
       expect(
-        File(p.join(row.extractDir, 'images', 'sub', 'p001.jpg')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'sub',
+            'p001.jpg',
+          ),
+        ).existsSync(),
         isTrue,
       );
     },
@@ -496,15 +539,22 @@ void main() {
       );
       final EpubBookRow row = (await db.getEpubBook(bookKey))!;
       final List<Object?> pages =
-          _readMangaJson(row.extractDir)['pages'] as List<Object?>;
+          _readMangaJson(rootRegistry.localPathOrEmpty(row.extractDir))['pages']
+              as List<Object?>;
       final String u0 = (pages[0] as Map<String, Object?>)['url'] as String;
       final String u1 = (pages[1] as Map<String, Object?>)['url'] as String;
       expect(u0, isNot(u1), reason: 'sanitize 碰撞的两页 url 必须去重不 alias');
       final File f0 = File(
-        p.joinAll(<String>[row.extractDir, ...u0.split('/')]),
+        p.joinAll(<String>[
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          ...u0.split('/'),
+        ]),
       );
       final File f1 = File(
-        p.joinAll(<String>[row.extractDir, ...u1.split('/')]),
+        p.joinAll(<String>[
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          ...u1.split('/'),
+        ]),
       );
       expect(f0.existsSync(), isTrue);
       expect(f1.existsSync(), isTrue);
@@ -724,18 +774,28 @@ void main() {
     // 裸 img_path → destRel 只加 `images/` 前缀，不再带卷名一层。
     expect(row.coverPath, 'images/DLRAW.TO_00001.jpeg');
     final File cover = File(
-      p.join(row.extractDir, 'images', 'DLRAW.TO_00001.jpeg'),
+      p.join(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        'images',
+        'DLRAW.TO_00001.jpeg',
+      ),
     );
     expect(cover.existsSync(), isTrue);
     // 字节来自卷子目录里的真页图（不是同名空壳/别处文件）。
     expect(cover.readAsBytesSync(), <int>[11, 12, 13]);
     expect(
       File(
-        p.join(row.extractDir, 'images', 'DLRAW.TO_00002.jpeg'),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          'DLRAW.TO_00002.jpeg',
+        ),
       ).readAsBytesSync(),
       <int>[14, 15, 16],
     );
-    final Map<String, Object?> json = _readMangaJson(row.extractDir);
+    final Map<String, Object?> json = _readMangaJson(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    );
     expect(
       (json['pages']! as List<Object?>)
           .map((Object? page) => (page! as Map)['url'])
@@ -793,7 +853,13 @@ void main() {
 
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
     expect(
-      File(p.join(row.extractDir, 'images', '001.jpg')).readAsBytesSync(),
+      File(
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          '001.jpg',
+        ),
+      ).readAsBytesSync(),
       <int>[1, 1, 1],
       reason: '候选根只有「就地」与「<卷名>/」两个，绝不能扫到 B/ 去',
     );
@@ -868,7 +934,8 @@ void main() {
     );
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
     final List<Map<Object?, Object?>> pages =
-        (_readMangaJson(row.extractDir)['pages']! as List<Object?>)
+        (_readMangaJson(rootRegistry.localPathOrEmpty(row.extractDir))['pages']!
+                as List<Object?>)
             .cast<Map<Object?, Object?>>();
     final List<String> urls = pages
         .map((Map<Object?, Object?> page) => page['url']! as String)
@@ -878,7 +945,7 @@ void main() {
     expect(urls.toSet(), hasLength(3));
     expect(row.coverPath, urls.first);
     expect(
-      Directory(row.extractDir)
+      Directory(rootRegistry.localPathOrEmpty(row.extractDir))
           .listSync(recursive: true)
           .whereType<File>()
           .where(
@@ -895,7 +962,7 @@ void main() {
     );
     img.Image decodedPage(Map<Object?, Object?> page) => img.decodePng(
       MangaStorage.destFile(
-        row.extractDir,
+        rootRegistry.localPathOrEmpty(row.extractDir),
         page['url']! as String,
       ).readAsBytesSync(),
     )!;

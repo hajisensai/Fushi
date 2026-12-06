@@ -1,3 +1,4 @@
+// tests-for-changes: docs/bugs/**
 // 守卫：bug 跟踪「一 bug 一文件 + 生成式索引」不变式。
 //
 // 背景见 docs/BUGS.md 头部与 tool/bug.dart。旧的单文件 + 全局序号对并发 agent 有敌意
@@ -5,10 +6,14 @@
 // 该数据结构不变式，防有人把正文又塞回 docs/BUGS.md（退回老结构）。
 //
 // 纯 dart:io，不依赖 Flutter 运行时；从 fushi/ 向上找仓库根。
+//
+// ignore_for_file: always_use_package_imports
 
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../../tool/bug.dart' as bug;
 
 /// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
 Directory _repoRoot() {
@@ -125,6 +130,40 @@ void main() {
           .where((n) => n.endsWith('.md') && !n.startsWith('_'))
           .toSet();
       expect(names.toSet(), files, reason: '索引与 docs/bugs/ 不一一对应；$hint');
+    });
+
+    // 上一条只认得出几种已知的坏形状；按行合并漏跑 reindex 还会留下重复表头、过期的
+    // 状态图标 / 标题等。索引是生成物，判据只有一条：marker 之间与 `bug.dart` 在当前
+    // docs/bugs/ 上重新生成的结果逐字一致（与 `bug.dart check` 第 3 步同一判据）。
+    test('索引区与 bug.dart 重新生成的结果逐字一致', () {
+      final content = indexFile.readAsStringSync().replaceAll('\r\n', '\n');
+      final begin = content.indexOf('BUGS-INDEX:BEGIN');
+      final end = content.indexOf('BUGS-INDEX:END');
+      expect(begin, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(begin));
+      final current = content
+          .substring(
+            content.indexOf('\n', begin) + 1,
+            content.lastIndexOf('\n', end) + 1,
+          )
+          .trim();
+      final warnings = <String>[];
+      final expected = bug.runInBugRepoScope<String>(
+        () {
+          bug.bugRepoRoot = root.path;
+          return bug.buildIndexTable(bug.scanBugs()).trim();
+        },
+        logOut: (_) {},
+        logWarn: warnings.add,
+      );
+      expect(warnings, isEmpty, reason: 'docs/bugs/ 里有解析不了的文件');
+      expect(
+        current == expected,
+        isTrue,
+        reason:
+            '索引区与 docs/bugs/ 不同步（重复计数行 / 表头 / 行、过期图标或标题）；'
+            '跑 dart run tool/bug.dart reindex 重建（勿手改）',
+      );
     });
   });
 }

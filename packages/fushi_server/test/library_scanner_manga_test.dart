@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show BookSourceIndex;
+    show SourceEntryIndex;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -111,11 +111,7 @@ void main() {
     // 测试的产物落进上一个已删除的临时目录。
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {
@@ -139,17 +135,25 @@ void main() {
     expect(book.format, 'manga');
     expect(
       File(
-        p.join(book.extractDir, MangaStorage.kMangaJsonFileName),
+        p.join(
+          rootRegistry.localPathOrEmpty(book.extractDir),
+          MangaStorage.kMangaJsonFileName,
+        ),
       ).existsSync(),
       isTrue,
       reason: 'host 列漫画要求 extractDir/manga.json 存在',
     );
     expect(book.coverPath, startsWith('images/'));
-    expect(File(p.join(book.extractDir, book.coverPath!)).existsSync(), isTrue);
+    expect(
+      File(
+        p.join(rootRegistry.localPathOrEmpty(book.extractDir), book.coverPath!),
+      ).existsSync(),
+      isTrue,
+    );
     expect(
       p.isWithin(
         p.join(tmp.path, 'data', 'documents', 'fushi_books'),
-        book.extractDir,
+        rootRegistry.localPathOrEmpty(book.extractDir),
       ),
       isTrue,
       reason: '产物必须落在 ServerPaths.documents/fushi_books 下',
@@ -268,8 +272,10 @@ void main() {
       sourceId: sourceId,
       policy: const DuplicatePolicy.skip(),
     );
-    final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-      ..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
+    final SourceEntryIndex index = SourceEntryIndex.empty(
+      sourceId,
+      SourceLibraryKind.manga,
+    )..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
     await index.save(db);
 
     final ScanSummary summary = await scan();

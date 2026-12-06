@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/*
+// tests-for-changes: fushi/*/**
 // A whole-app `flutter analyze` as several analyzes of parts of the app,
 // whose verdicts are one again (heavy.dart).
 //

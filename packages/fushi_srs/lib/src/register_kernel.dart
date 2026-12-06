@@ -186,8 +186,7 @@ List<SrsEntityEdits> srsEntityEditsOf(
   for (final List<SrsEditItem> e in entities) {
     b.add('{"t":"edits","n":${e.length}}', e);
   }
-  return parseContract('ffsrs edits', null, (_) {
-    final List<Object?> out = b.run(library);
+  return parseContract('ffsrs edits', b.run(library), (List<Object?> out) {
     return <SrsEntityEdits>[
       for (int i = 0; i < entities.length; i++)
         _edits((out[i]! as Map).cast<String, Object?>(), entities[i]),
@@ -260,8 +259,8 @@ SrsNoteView srsNoteViewOfKernel(
   Map<String, String>? fields,
 }) {
   // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
-  return parseContract('srs note view', r, (_) {
-    final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
+  return parseContract('srs note view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
     return SrsNoteView(
       id: id,
       noteTypeId: v['nt']! as String,
@@ -278,7 +277,7 @@ SrsNoteView srsNoteViewOfKernel(
       source: SrsSourceRef.fromJson(v['s']),
       deckId: v['dk'] as String?,
       deletedAt: v['da'] as int?,
-      edits: _edits(r, edits),
+      edits: _edits(reply, edits),
       hasPendingDecision: v['pd'] == true,
     );
   });
@@ -329,8 +328,9 @@ List<SrsNoteTypeView> srsMaterializeNoteTypes(
       s.edits,
     );
   }
-  return parseContract('ffsrs materialize note types', null, (_) {
-    final List<Object?> out = b.run(library);
+  return parseContract('ffsrs materialize note types', b.run(library), (
+    List<Object?> out,
+  ) {
     return <SrsNoteTypeView>[
       for (int i = 0; i < types.length; i++)
         srsNoteTypeViewOfKernel(
@@ -376,8 +376,8 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
   Map<String, Object?> r,
 ) {
   // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
-  return parseContract('srs note type view', r, (_) {
-    final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
+  return parseContract('srs note type view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
     return SrsNoteTypeView(
       id: id,
       ankiNum: v['ak']! as int,
@@ -409,7 +409,7 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
       },
       deletedAt: v['da'] as int?,
       builtinKey: v['bk'] as String?,
-      edits: _edits(r, edits),
+      edits: _edits(reply, edits),
     );
   });
 }
@@ -425,8 +425,9 @@ List<SrsDeckView> srsMaterializeDecks(
   for (final SrsEntitySource d in decks) {
     b.add(_entityGroup('deck', d), d.edits);
   }
-  return parseContract('ffsrs materialize decks', null, (_) {
-    final List<Object?> out = b.run(library);
+  return parseContract('ffsrs materialize decks', b.run(library), (
+    List<Object?> out,
+  ) {
     return <SrsDeckView>[
       for (int i = 0; i < decks.length; i++)
         srsDeckViewOfKernel(
@@ -453,8 +454,8 @@ SrsDeckView srsDeckViewOfKernel(
   Map<String, Object?> r,
 ) {
   // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
-  return parseContract('srs deck view', r, (_) {
-    final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
+  return parseContract('srs deck view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
     return SrsDeckView(
       id: id,
       name: v['nm']! as String,
@@ -491,7 +492,7 @@ SrsDeckView srsDeckViewOfKernel(
       deletedAt: v['da'] as int?,
       builtinKey: v['bk'] as String?,
       createdAt: v['ca']! as int,
-      edits: _edits(r, edits),
+      edits: _edits(reply, edits),
     );
   });
 }
@@ -522,8 +523,8 @@ SrsLanding srsLandEdits(
     '{"t":"land","n":${existing.length + incoming.length},"e":${existing.length}}',
     <SrsEditItem>[...existing, ...incoming],
   );
-  return parseContract('ffsrs land', null, (_) {
-    final Map<String, Object?> out = (b.run(library).single! as Map)
+  return parseContract('ffsrs land', b.run(library), (List<Object?> reply) {
+    final Map<String, Object?> out = (reply.single! as Map)
         .cast<String, Object?>();
     return SrsLanding(
       <bool>[for (final Object? x in out['l']! as List) x == 1],

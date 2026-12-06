@@ -27,6 +27,7 @@ void main() {
   /// 四子表仍是 book_key 键形。user_version=81 → 只走 from<82 步。
   Future<FushiDatabase> openV81Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 82),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
@@ -225,6 +226,7 @@ void main() {
     // v81 uid 回填此前无定向断言（plan 第 9④ 条点名的缺口）：造 pre-v81 库
     // （epub_books 无 uid 列），一次升级连走 v81 回填 + v82 换键。
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 82),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');

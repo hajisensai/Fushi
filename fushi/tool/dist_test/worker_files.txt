@@ -4,9 +4,24 @@
 # `update` (owner opt-in, worker_setup --auto-update) replaces exactly these
 # from the official repository's develop branch -- nothing else under
 # ~/.fushi-worker (the owner's limits, path, prepare.env, pause) is ever
-# written by it. Everything else a batch runs comes with the requester's
+# written by it. The same set is what the scheduler installs on a trusted
+# worker (~/.fushi-dist/scripts/<version>, from the develop copy it read:
+# sched_worker_scripts.dart), so every worker runs develop's scripts, never
+# the ones in the snapshot a run pushed (2026-12-02: an old snapshot had no
+# memory sampler, a branch could bring its own changes to the scheduler's
+# protocol). Only the test code and the repository's own tools
+# (itest_entry.sh, plugin_junctions.dart, native_crates.py ...) come with the
 # snapshot. Names: worker_*.sh|txt here, shim / <name>.sh|txt there
-# (worker_shim.sh manifest_entries checks them); this file lists itself.
+# (worker_shim.sh manifest_entries checks them); the job scripts keep their
+# names, which they find each other by; this file lists itself.
 worker_shim.sh shim
 worker_slot.sh slot.sh
+worker_proc.sh worker_proc.sh
+worker_watch.sh worker_watch.sh
+worker_kill.sh worker_kill.sh
+worker_cache.sh worker_cache.sh
+worker_prepare.sh worker_prepare.sh
+worker_run.sh worker_run.sh
+worker_analyze.sh worker_analyze.sh
+worker_build.sh worker_build.sh
 worker_files.txt files.txt

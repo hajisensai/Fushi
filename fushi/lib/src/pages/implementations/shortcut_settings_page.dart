@@ -64,6 +64,7 @@ import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_layout_view.dart';
 import 'package:fushi/src/shortcuts/visual/keyboard_layout_view.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'shortcut_settings/action_tile.part.dart';
 part 'shortcut_settings/binding_edit_dialog.part.dart';
 part 'shortcut_settings/shortcut_browser.part.dart';
@@ -605,9 +606,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_global_external_enabled_hint,
           icon: FushiIcons.keyboard,
           showIcon: true,
-          value: appModel.appExternalHotkeysEnabled,
+          value: appModel.prefsRepo.appExternalHotkeysEnabled,
           onChanged: (bool value) async {
-            await appModel.setAppExternalHotkeysEnabled(value);
+            await appModel.prefsRepo.setAppExternalHotkeysEnabled(value);
             await GlobalLookupController.instance
                 .applyAppExternalTriggersEnabled();
             if (mounted) setState(() {});
@@ -630,9 +631,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_lookup_page_escape_minimize_hint,
           icon: Icons.minimize_outlined,
           showIcon: true,
-          value: appModel.lookupPageEscapeMinimizesWindow,
+          value: appModel.prefsRepo.lookupPageEscapeMinimizesWindow,
           onChanged: (bool value) async {
-            await appModel.setLookupPageEscapeMinimizesWindow(value);
+            await appModel.prefsRepo.setLookupPageEscapeMinimizesWindow(value);
             if (mounted) setState(() {});
           },
         ),
@@ -723,7 +724,6 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = SettingsContext(
       context: context,
-      appModel: appModel,
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {

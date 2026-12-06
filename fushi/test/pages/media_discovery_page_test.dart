@@ -19,6 +19,7 @@ import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
@@ -114,37 +115,37 @@ class _FakeSource extends MediaDiscoverySource {
   }
 }
 
+class _FakeDiscovery extends DiscoveryHost {
+  _FakeDiscovery(this._owner) : super(_owner);
+
+  final _FakeAppModel _owner;
+
+  @override
+  MediaDiscoveryService get mediaDiscoveryService => _owner._service;
+
+  @override
+  Set<String> get discoveryDisabledSourceIds => const <String>{};
+
+  @override
+  DiscoveryDownloadQueue get discoveryDownloadQueue => _owner._queue;
+
+  @override
+  Future<String> discoveryDownloadDirFor(DiscoveryMediaKind kind) async =>
+      '${Directory.systemTemp.path}/fushi-discovery-test/${kind.name}';
+}
+
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this._service) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
   final MediaDiscoveryService _service;
 
   @override
-  MediaDiscoveryService get mediaDiscoveryService => _service;
-
-  @override
-  Set<String> get discoveryDisabledSourceIds => const <String>{};
-
-  @override
-  DiscoveryDownloadQueue get discoveryDownloadQueue => _queue;
-
-  @override
-  Future<String> discoveryDownloadDirFor(DiscoveryMediaKind kind) async =>
-      '${Directory.systemTemp.path}/fushi-discovery-test/${kind.name}';
+  DiscoveryHost createDiscoveryHost() => _FakeDiscovery(this);
 
   bool gameNoticeDismissed = false;
-
-  @override
-  bool get gameResourceNoticeDismissed => gameNoticeDismissed;
-
-  @override
-  Future<void> setGameResourceNoticeDismissed() async =>
-      gameNoticeDismissed = true;
-
-  @override
-  bool get p2pDownloadNoticeDismissed => true;
 
   late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
     resolvePayload: (DiscoveryResourceItem item) async =>
@@ -152,6 +153,31 @@ class _FakeAppModel extends AppModel {
     importer: (DiscoveryDownloadTask task, File file) async =>
         const DiscoveryImportOutcome(),
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _FakeAppModel _app;
+
+  @override
+  bool get gameResourceNoticeDismissed => _app.gameNoticeDismissed;
+
+  @override
+  Future<void> setGameResourceNoticeDismissed() async =>
+      _app.gameNoticeDismissed = true;
+
+  @override
+  bool get p2pDownloadNoticeDismissed => true;
 }
 
 /// Nyaa 小说域一页结果：做种数 / 内容形态 / 行 class 交错，专供排序与过滤用例。
@@ -564,7 +590,7 @@ void main() {
       find.byKey(const ValueKey<String>('download-notice-cancel')),
     );
     await tester.pumpAndSettle();
-    expect(appModel.discoveryDownloadQueue.tasks, isEmpty);
+    expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, isEmpty);
 
     // 勾「不再提示」+ 继续：入队，偏好落下，下次不再弹。
     await tester.tap(download);
@@ -578,12 +604,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(appModel.gameNoticeDismissed, isTrue);
-    expect(appModel.discoveryDownloadQueue.tasks, hasLength(1));
+    expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, hasLength(1));
 
     // 行内状态（与 Audiobookshelf 条目页同一个组件）：测试队列的 resolver 抛错 →
     // 任务落 failed，行内显示失败原文与就地重试；任务已结束，下载按钮重新出现。
     final DiscoveryDownloadTask task =
-        appModel.discoveryDownloadQueue.tasks.single;
+        appModel.discoveryHost.discoveryDownloadQueue.tasks.single;
     expect(task.status, DiscoveryDownloadStatus.failed);
     final Finder status = find.byKey(
       ValueKey<String>('discovery_item_status_site_${task.item.id}'),
@@ -620,7 +646,7 @@ void main() {
       find.byKey(const ValueKey<String>('discovery-inline-status-retry')),
     );
     await tester.pumpAndSettle();
-    expect(appModel.discoveryDownloadQueue.tasks, hasLength(1));
+    expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, hasLength(1));
     expect(task.status, DiscoveryDownloadStatus.failed);
   });
 
@@ -1289,17 +1315,17 @@ void main() {
       expect(requests, hasLength(3));
     });
 
-    test('app_model 装配：nyaa.si 源按当前偏好现读过滤三态', () {
+    test('发现域装配：nyaa.si 源按当前偏好现读过滤三态', () {
       // 按空白归一后比：断行随格式化变，不是装配变了。
       final String source = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/discovery_host.dart',
       ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
       expect(
         source.contains('qualityFilter: () => NyaaQualityFilter.fromIndex('),
         isTrue,
         reason: '偏好可随时改而源实例常驻，必须按次读，不能构造时定死',
       );
-      expect(source.contains('prefsRepo.discoveryNyaaQualityFilter'), isTrue);
+      expect(source.contains('_prefs.discoveryNyaaQualityFilter'), isTrue);
     });
   });
 }

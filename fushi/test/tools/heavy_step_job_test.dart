@@ -7,7 +7,6 @@
 @TestOn('windows')
 library;
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +14,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/step_processes_windows.dart';
 import '../helpers/real_until.dart';
 
 bool _alive(int pid) {
@@ -45,19 +45,17 @@ void main() {
     addTearDown(job.close);
     expect(job.capMb, heavyNeedFor(HeavyKind.analyze).capMb);
 
-    // 父进程先睡一会儿再起子进程：子进程是进了 job 之后才出生的（flutter.bat
-    // 起 dart、dart 起分析服务器同理）。
-    final Process parent = await Process.start('powershell', <String>[
+    // 父进程在 job 里创建（step_processes_windows.dart），它起的子进程
+    // （flutter.bat 起 dart、dart 起分析服务器同理）生来就在 job 里。
+    final Process parent = startProcessInJob(job.handle, 'powershell', <String>[
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      r'Start-Sleep -Milliseconds 1500; '
-          r"$p = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
+      r"$p = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
           r'-PassThru -WindowStyle Hidden; '
           r'Write-Output $p.Id; Start-Sleep -Seconds 300',
     ]);
     addTearDown(() => parent.kill());
-    expect(job.adopt(parent.pid), isTrue);
 
     final String line = await parent.stdout
         .transform(utf8.decoder)
@@ -77,18 +75,13 @@ void main() {
     await untilReal(() => !(_alive(child)), what: '!(_alive(child))');
     expect(_alive(child), isFalse, reason: '步骤留下的子进程没被收掉');
 
-    // 关了之后不再接进程，再关一次也没事。
-    expect(job.adopt(pid), isFalse);
+    // 关了之后不再起进程，再关一次也没事。
+    expect(job.handle, 0);
+    expect(
+      () => startProcessInJob(job.handle, 'cmd', const <String>['/c', 'exit']),
+      throwsStateError,
+    );
     expect(job.peakMb(), isNull);
     job.close();
-  }, skip: jobsOff ? 'no job objects in this environment' : null);
-
-  test('已经结束的进程接不进来', () async {
-    final HeavyStepJob job = HeavyStepJob.open(1024)!;
-    addTearDown(job.close);
-    final Process p = await Process.start('cmd', <String>['/c', 'exit', '0']);
-    await p.exitCode;
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(job.adopt(p.pid), isFalse);
   }, skip: jobsOff ? 'no job objects in this environment' : null);
 }

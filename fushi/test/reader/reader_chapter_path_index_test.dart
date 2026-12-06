@@ -71,26 +71,36 @@ void main() {
       readReaderSources(
         dart: const <String>[
           'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+          'lib/src/pages/implementations/reader_fushi/controllers/'
+              'reader_chapter_content_cache.dart',
         ],
         engine: const <String>['install', 'wheel_paged'],
       ),
     );
-    final int start = source.indexOf(
+    String body(String signature) {
+      final int start = source.indexOf(signature);
+      expect(start, isNonNegative, reason: signature);
+      // 方法体到行首两格的 `}` 加换行为止（命名参数表的 `}) {` 不算）。
+      return source.substring(start, source.indexOf('\n  }\n', start));
+    }
+
+    // 页面只把当前书的章节列表 / 章数 / 解包目录交给内容缓存（G6），表由它持有。
+    final String page = body(
       'int _chapterIndexForFilePath(EpubResolvedPath filePath) {',
     );
-    expect(start, isNonNegative);
-    final String body = source.substring(start, source.indexOf('\n  }', start));
-    expect(body, contains('ReaderChapterPathIndex.build('));
-    expect(body, contains('index.indexOf(filePath)'));
+    expect(page, contains('_chapterContent.chapterIndexOf('));
+    expect(page, contains('chapters: chapters,'));
+    expect(page, contains('count: chapters.length,'));
+    expect(page, isNot(contains('_chapterFilePath(i) ==')));
+    final String cache = body('  int chapterIndexOf(');
+    expect(cache, contains('ReaderChapterPathIndex.build('));
+    expect(cache, contains('index.indexOf(path)'));
     // 缓存的表必须先按当前章节列表 / 章数 / 解包目录校验再复用：网文追加章节后
     // （adoptTrailingChapters 换新列表）不重建，新章反查一律 -1。
     expect(
-      body,
-      contains(
-        'index.describes(source: chapters, count: chapters.length, dir: dir)',
-      ),
+      cache,
+      contains('index.describes(source: chapters, count: count, dir: dir)'),
     );
-    expect(body, isNot(contains('_chapterFilePath(i) ==')));
   });
 
   test('describes only the same chapter list, length and extract dir', () {

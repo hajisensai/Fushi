@@ -5,8 +5,10 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_core/fushi_core.dart'
+    show spawnOwnedIsolate, runIsolateWithRoots;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import '../fushi_music_library.dart';
 
@@ -394,130 +396,198 @@ abstract final class MusicPluginNative {
 /// 句柄是原生指针地址，同一句柄的调用由 [MusicPluginInstance] 串行化。
 abstract final class MusicPluginNativeAsync {
   static Future<Map<String, Object?>> inspect(Uint8List zip) =>
-      Isolate.run(() => MusicPluginNative.inspect(zip));
+      runIsolateWithRoots(() => MusicPluginNative.inspect(zip));
 
   static Future<Map<String, Object?>> verify(String dir) =>
-      Isolate.run(() => MusicPluginNative.verify(dir));
+      runIsolateWithRoots(() => MusicPluginNative.verify(dir));
 
   static Future<Map<String, Object?>> install(
     Uint8List zip,
     String root,
     String digest,
-  ) => Isolate.run(() => MusicPluginNative.install(zip, root, digest));
+  ) => runIsolateWithRoots(() => MusicPluginNative.install(zip, root, digest));
 
   static Future<({int handle, Map<String, Object?> summary})> open(
     String dir,
     int budgetMs,
-  ) => Isolate.run(() => MusicPluginNative.open(dir, budgetMs));
+  ) => runIsolateWithRoots(() => MusicPluginNative.open(dir, budgetMs));
 
   /// 保险库读写（Windows 上每次经 DPAPI 解封数据密钥，放后台 isolate）。
   static Future<Map<String, Object?>> vault(
     String root,
     Map<String, Object?> op,
-  ) => Isolate.run(() => MusicPluginNative.vault(root, op));
+  ) => runIsolateWithRoots(() => MusicPluginNative.vault(root, op));
+}
+
+/// 插件实例推进 JS 的执行面：[MusicPluginStepWorker] 是唯一的生产实现；测试经
+/// [MusicPluginInstance.open] 的 `spawnStepper` 换成替身（注入 step 的失败）。
+abstract interface class MusicPluginStepper {
+  /// 跑一次 [MusicPluginNative.step]。失败以原异常结束（原生库加载失败就是
+  /// [NativeLibraryUnavailableError] 本身，不换成别的类型）。
+  Future<({Map<String, Object?> out, Uint8List blob})> step(
+    int handle,
+    List<Map<String, Object?>> ops,
+    TransferableTypedData blob,
+  );
+
+  /// 关闭（之后的 [step] 直接失败；在途的以异常结束）。
+  void close();
 }
 
 /// 一个插件实例专属的长驻后台 isolate：step（执行 JS）全在这里跑，不每步新起 isolate。
 ///
 /// 字节走 [TransferableTypedData]（转移所有权、不复制），ops / 结果的 JSON 编解码也在后台
-/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。
-final class MusicPluginStepWorker {
-  MusicPluginStepWorker._(this._isolate, this._send, this._replies);
+/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。回信走共享信封
+/// （`package:fushi_isolate_reply`，与词典引擎 isolate 同一份实现）：成败显式标记；step 的失败
+/// 把**原错误对象**送回，原生库加载失败到了宿主这边仍是 [NativeLibraryUnavailableError]；对象发不
+/// 过去时退成保留类型名与文本的 [RemoteError]。后台 isolate 死了（spawn 挂着 `onError` /
+/// `onExit`），全部在等的 step 以错误结束，之后的 step 直接失败。
+final class MusicPluginStepWorker implements MusicPluginStepper {
+  MusicPluginStepWorker._(
+    this._isolate,
+    this._send,
+    this._replies,
+    this._pending,
+  );
 
   final Isolate _isolate;
   final SendPort _send;
   final ReceivePort _replies;
-  final Map<int, Completer<({Map<String, Object?> out, Uint8List blob})>>
-  _pending = <int, Completer<({Map<String, Object?> out, Uint8List blob})>>{};
-  int _next = 0;
+  final PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>
+  _pending;
   bool _closed = false;
 
+  /// 后台 isolate 死了的原因（非 null 之后的 step 直接以它失败）。
+  RemoteError? _dead;
+
+  static const String _name = 'music-plugin-step';
+
   static Future<MusicPluginStepWorker> spawn() async {
-    final ReceivePort replies = ReceivePort('music-plugin-step');
-    final Isolate isolate = await spawnOwnedIsolate<SendPort>(
-      _main,
-      replies.sendPort,
-      debugName: 'music-plugin-step',
-    );
+    final ReceivePort replies = ReceivePort(_name);
+    final PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>
+    pending =
+        PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>(
+          decode: _decodeStep,
+        );
     final Completer<SendPort> ready = Completer<SendPort>();
-    late final MusicPluginStepWorker worker;
+    MusicPluginStepWorker? worker;
     replies.listen((Object? m) {
-      if (!ready.isCompleted) {
-        ready.complete(m! as SendPort);
+      if (m is SendPort) {
+        if (!ready.isCompleted) ready.complete(m);
         return;
       }
-      worker._onReply(m! as List<Object?>);
+      if (m is IsolateReply) {
+        pending.deliver(m);
+        return;
+      }
+      // onError（[错误文本, 堆栈]）/ onExit（null）：后台 isolate 没了。
+      final RemoteError death = isolateDeath(m, _name);
+      worker?._dead = death;
+      if (!ready.isCompleted) ready.completeError(death, death.stackTrace);
+      pending.failAll(death, death.stackTrace);
     });
-    worker = MusicPluginStepWorker._(isolate, await ready.future, replies);
-    return worker;
+    final Isolate isolate;
+    final SendPort send;
+    try {
+      isolate = await spawnOwnedIsolate<SendPort>(
+        _main,
+        replies.sendPort,
+        debugName: _name,
+        onError: replies.sendPort,
+        onExit: replies.sendPort,
+      );
+      send = await ready.future;
+    } on Object {
+      // 起不来：关掉回信端口（不留一个永远没人发的 ReceivePort 拖住宿主），原样抛给调用方。
+      replies.close();
+      rethrow;
+    }
+    return worker = MusicPluginStepWorker._(isolate, send, replies, pending);
+  }
+
+  static ({Map<String, Object?> out, Uint8List blob}) _decodeStep(
+    Object? value,
+  ) {
+    final List<Object?> r = value! as List<Object?>;
+    return (
+      out: (r[0]! as Map<Object?, Object?>).cast<String, Object?>(),
+      blob: (r[1]! as TransferableTypedData).materialize().asUint8List(),
+    );
   }
 
   /// 在后台 isolate 里跑一次 [MusicPluginNative.step]。
+  @override
   Future<({Map<String, Object?> out, Uint8List blob})> step(
     int handle,
     List<Map<String, Object?>> ops,
     TransferableTypedData blob,
   ) {
+    final RemoteError? dead = _dead;
+    if (dead != null) {
+      return Future<({Map<String, Object?> out, Uint8List blob})>.error(
+        dead,
+        dead.stackTrace,
+      );
+    }
     if (_closed) {
       return Future<({Map<String, Object?> out, Uint8List blob})>.error(
         StateError('插件后台 isolate 已关闭'),
       );
     }
-    final int id = ++_next;
-    final Completer<({Map<String, Object?> out, Uint8List blob})> c =
-        Completer<({Map<String, Object?> out, Uint8List blob})>();
-    _pending[id] = c;
-    _send.send(<Object?>[id, handle, ops, blob]);
-    return c.future;
+    final ({
+      IsolateRequestId id,
+      Future<({Map<String, Object?> out, Uint8List blob})> result,
+    })
+    request = _pending.open();
+    _send.send(_StepRequest(request.id, handle, ops, blob));
+    return request.result;
   }
 
-  void _onReply(List<Object?> m) {
-    final Completer<({Map<String, Object?> out, Uint8List blob})>? c = _pending
-        .remove(m[0]! as int);
-    if (c == null) return;
-    if (m[1] is String) {
-      c.completeError(StateError(m[1]! as String));
-      return;
-    }
-    c.complete((
-      out: (m[1]! as Map<Object?, Object?>).cast<String, Object?>(),
-      blob: (m[2]! as TransferableTypedData).materialize().asUint8List(),
-    ));
-  }
-
-  /// 关闭（之后的 [step] 直接失败；在途的以异常结束）。
+  @override
   void close() {
     if (_closed) return;
     _closed = true;
     _replies.close();
     _isolate.kill(priority: Isolate.immediate);
-    for (final Completer<({Map<String, Object?> out, Uint8List blob})> c
-        in _pending.values) {
-      c.completeError(StateError('插件后台 isolate 已关闭'));
-    }
-    _pending.clear();
+    _pending.failAll(StateError('插件后台 isolate 已关闭'));
   }
 
   static void _main(SendPort replies) {
     final ReceivePort inbox = ReceivePort();
     replies.send(inbox.sendPort);
     inbox.listen((Object? raw) {
-      final List<Object?> m = raw! as List<Object?>;
-      final int id = m[0]! as int;
+      if (raw is! _StepRequest) {
+        // 宿主只发 [_StepRequest]：别的消息是程序错误，抛成未捕获错误让宿主经 onError 结束在等的
+        // step，不猜它的编号。
+        throw ArgumentError.value(raw, 'raw', 'not a _StepRequest');
+      }
+      final _StepRequest(:id, :handle, :ops, :blob) = raw;
       try {
         final ({Map<String, Object?> out, Uint8List blob}) r =
-            MusicPluginNative.step(m[1]! as int, <Map<String, Object?>>[
-              for (final Object? o in m[2]! as List<Object?>)
-                (o! as Map<Object?, Object?>).cast<String, Object?>(),
-            ], (m[3]! as TransferableTypedData).materialize().asUint8List());
-        replies.send(<Object?>[
-          id,
+            MusicPluginNative.step(
+              handle,
+              ops,
+              blob.materialize().asUint8List(),
+            );
+        IsolateReply.sendValue(replies, id, <Object?>[
           r.out,
           TransferableTypedData.fromList(<TypedData>[r.blob]),
         ]);
-      } catch (e) {
-        replies.send(<Object?>[id, '$e', null]);
+      } catch (error, stack) {
+        // 原错误对象送回宿主（共享信封；发不过去时退成 RemoteError），宿主按原类型结束这次
+        // step。
+        IsolateReply.sendError(replies, id, error, stack);
       }
     });
   }
+}
+
+/// 发给插件后台 isolate 的一次 step 请求（编号由 [PendingIsolateReplies.open] 发）。
+final class _StepRequest {
+  const _StepRequest(this.id, this.handle, this.ops, this.blob);
+
+  final IsolateRequestId id;
+  final int handle;
+  final List<Map<String, Object?>> ops;
+  final TransferableTypedData blob;
 }

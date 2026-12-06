@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // "Runs on this machine that write a checkout's build/ never overlap in one
 // worktree" has one judge (HeavyNeed.worktreeExclusive, heavyNeedFor) and
 // one place that holds the worktree lock for a run

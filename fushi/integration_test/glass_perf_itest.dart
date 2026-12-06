@@ -28,7 +28,7 @@ void main() {
       tester.element(find.byType(MaterialApp).first),
     );
     final AppModel appModel = container.read(appProvider);
-    await appModel.setExperimentalFocusNavigationEnabled(true);
+    await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
     await _settle(tester, 2000);
     final FocusDriver driver = FocusDriver(tester);
     final double refresh = tester.view.display.refreshRate > 0
@@ -50,12 +50,16 @@ void main() {
 
     for (int round = 0; round < 2; round++) {
       for (final config in configs) {
-        await appModel.themeNotifier.setGlassMaterial(config.tier);
-        await appModel.themeNotifier.setDesignSystem(config.design);
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+          config.tier,
+        );
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          config.design,
+        );
         await _settle(tester, 1500);
         final String tag =
             'r$round/${config.name} '
-            'resolved=${appModel.glassMaterial.name}';
+            'resolved=${appModel.themeNotifier.designSystemPreference.glassMaterial.name}';
 
         await _measure(tester, '$tag nav', budgetMs, () async {
           final List<Finder> targets = findPrimaryNavigationTargets();
@@ -113,8 +117,12 @@ void main() {
       }
     }
 
-    await appModel.themeNotifier.setDesignSystem('glass');
-    await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.premium);
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'glass',
+    );
+    await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+      FushiGlassMaterial.premium,
+    );
     await _settle(tester, 1000);
     debugPrint('[glass-perf] done');
   });

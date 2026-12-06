@@ -210,20 +210,8 @@ void main() {
   });
 
   group('G5 在线漫画只靠章已读', () {
-    test('章 readAt 并进最近阅读时刻（取大），位置表没有行也算读过', () {
-      final Map<String, int> merged = mergeMangaChapterReadRecency(
-        readerPositionUpdatedAt: <String, int>{'epubA': 300, 'manga': 10},
-        chapterStates: <({String bookUid, int? readAt})>[
-          (bookUid: 'online', readAt: 200),
-          (bookUid: 'online', readAt: 250),
-          (bookUid: 'online', readAt: null),
-          (bookUid: 'manga', readAt: 40),
-          (bookUid: 'epubA', readAt: 100),
-        ],
-      );
-      expect(merged, <String, int>{'epubA': 300, 'manga': 40, 'online': 250});
-    });
-
+    // 章 readAt 与位置时刻取大由 FushiDatabase.getBookLastReadAt 在库里合成（fushi_core
+    // book_progress_test.dart 覆盖），这里只验它喂进来的时刻怎么排。
     test('标记已读的在线漫画进速览「继续」，与库页 hero 同一本', () {
       final MediaItem online = _book(
         'online',
@@ -233,12 +221,7 @@ void main() {
       );
       final _Shelf s = _Shelf(
         books: <MediaItem>[online],
-        readAt: mergeMangaChapterReadRecency(
-          readerPositionUpdatedAt: const <String, int>{},
-          chapterStates: <({String bookUid, int? readAt})>[
-            (bookUid: 'online', readAt: 500),
-          ],
-        ),
+        readAt: const <String, int>{'online': 500},
       );
       expect(s.select().single.recentMs, 500);
       expect(identical(s.peek().resume!.item, online), isTrue);

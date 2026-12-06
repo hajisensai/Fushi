@@ -18,9 +18,33 @@ Future<void> pumpRealUntil(
   Duration realStep = const Duration(milliseconds: 1),
   Duration pumpStep = Duration.zero,
   int minRounds = 0,
+}) => pumpRealUntilAsync(
+  tester,
+  () async => done(),
+  what: what,
+  timeout: timeout,
+  realStep: realStep,
+  pumpStep: pumpStep,
+  minRounds: minRounds,
+);
+
+/// [pumpRealUntil] 的异步判据版（判据要 `await`，如取图片缓存键）。
+///
+/// testWidgets 里不能用 `real_until.dart` 的 `untilRealAsync`：它两轮之间的
+/// `Future.delayed` 落在 fake zone 里，没人推进 fake 时钟就永远不触发，判据第一次不成立
+/// 就挂到框架的 10 分钟超时（2026-12-05 home_dashboard_page_test 的「合集刮削到 logo」
+/// 在三台机器上都这样挂死）。这里每轮的让出走 [WidgetTester.runAsync]、再 pump。
+Future<void> pumpRealUntilAsync(
+  WidgetTester tester,
+  Future<bool> Function() done, {
+  required String what,
+  Duration timeout = const Duration(seconds: 20),
+  Duration realStep = const Duration(milliseconds: 1),
+  Duration pumpStep = Duration.zero,
+  int minRounds = 0,
 }) async {
   final Stopwatch watch = Stopwatch()..start();
-  for (int round = 0; round < minRounds || !done(); round++) {
+  for (int round = 0; round < minRounds || !await done(); round++) {
     if (round >= minRounds && watch.elapsed > timeout) {
       fail('$what: not reached within $timeout');
     }

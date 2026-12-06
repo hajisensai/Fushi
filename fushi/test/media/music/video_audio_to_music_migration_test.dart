@@ -20,6 +20,8 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/video_progress_seed.dart';
+
 void main() {
   late FushiDatabase db;
   late VideoBookRepository repo;
@@ -49,19 +51,27 @@ void main() {
     int lastPositionMs = 0,
     DateTime? completedAt,
     String? subtitleSource,
-  }) => repo.database.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(p.basenameWithoutExtension(path)),
-      videoPath: Value<String>(path),
-      importedAt: const Value<int>(1),
-      sourceId: Value<int?>(sourceId),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-      lastPositionMs: Value<int>(lastPositionMs),
-      completedAt: Value<DateTime?>(completedAt),
-      subtitleSource: Value<String?>(subtitleSource),
-    ),
-  );
+  }) async {
+    await repo.database.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(p.basenameWithoutExtension(path)),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+        importedAt: const Value<int>(1),
+        sourceId: Value<int?>(sourceId),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitleSource),
+        ),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: lastPositionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completedAt,
+    );
+  }
 
   MusicLyricsService lyricsService() => MusicLyricsService(
     database: () => db,
@@ -81,7 +91,9 @@ void main() {
           trackUid:
               'uid:${p.canonicalize(path)}'
               '${cueStartMs == null ? '' : '#$cueStartMs'}',
-          path: normalizeSourceRootPath(path, transport: 'local'),
+          path: rootRegistry.toStored(
+            normalizeSourceRootPath(path, transport: 'local'),
+          ),
           title: p.basenameWithoutExtension(path),
           durationMs: Value<int?>(durationMs),
           cueStartMs: Value<int?>(cueStartMs),
@@ -103,7 +115,9 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: normalizeSourceRootPath(path, transport: 'local'),
+          path: rootRegistry.toStored(
+            normalizeSourceRootPath(path, transport: 'local'),
+          ),
           title: uid,
           cueStartMs: Value<int?>(startMs),
           cueEndMs: Value<int?>(endMs),
@@ -312,7 +326,7 @@ void main() {
     () {
       MusicTrackRow t(int start) => MusicTrackRow(
         trackUid: 't$start',
-        path: '/a.flac',
+        path: rootRegistry.toStored('/a.flac'),
         isLossless: true,
         title: 't',
         hasEmbeddedCover: false,
@@ -419,9 +433,11 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('v/3'),
         title: const Value<String>('drama3'),
-        videoPath: Value<String>(a3),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(a3)),
         importedAt: const Value<int>(1),
-        subtitleSource: Value<String?>(imported),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(imported),
+        ),
       ),
     );
     await video('v/4', a4);
@@ -545,7 +561,8 @@ void main() {
       done,
       lastPlayedAt: 300,
       lastPositionMs: 0,
-      completedAt: DateTime.fromMillisecondsSinceEpoch(400),
+      // 看完时刻按秒存（视图投影 drift 的 DateTime 秒口径）：取整秒。
+      completedAt: DateTime.fromMillisecondsSinceEpoch(400000),
     );
     final MusicAudioIntake intake = MusicAudioIntake(
       db,
@@ -678,7 +695,9 @@ void main() {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: uid,
-            path: normalizeSourceRootPath(disc, transport: 'local'),
+            path: rootRegistry.toStored(
+              normalizeSourceRootPath(disc, transport: 'local'),
+            ),
             title: uid,
             cueStartMs: Value<int?>(start),
             cueEndMs: Value<int?>(end),
@@ -743,7 +762,7 @@ void main() {
   group('pickMigratedTrack', () {
     MusicTrackRow seg(String uid, int? start, int? duration) => MusicTrackRow(
       trackUid: uid,
-      path: '/a.m4b',
+      path: rootRegistry.toStored('/a.m4b'),
       cueStartMs: start,
       durationMs: duration,
       title: uid,
@@ -824,7 +843,7 @@ void main() {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: 'uid:$url',
-            path: url,
+            path: rootRegistry.toStored(url),
             title: p.url.basenameWithoutExtension(url),
             sourceId: Value<int?>(sourceId),
             durationMs: Value<int?>(durationMs),

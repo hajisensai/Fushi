@@ -55,6 +55,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -463,8 +464,10 @@ mixin DictionaryPageMixin {
           expression: expression.isEmpty ? null : expression,
           deck: deck,
           fields: fields,
-          layout: ref.read(appProvider).advancedMiningLayout,
-          setLayout: ref.read(appProvider).setAdvancedMiningLayout,
+          layout: ref.read(preferencesRepositoryProvider).advancedMiningLayout,
+          setLayout: ref
+              .read(preferencesRepositoryProvider)
+              .setAdvancedMiningLayout,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -539,8 +542,9 @@ mixin DictionaryPageMixin {
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
-        (_popupResizePreview?.height ?? mixinAppModel.popupMaxHeight) *
-        mixinAppModel.appUiScale;
+        (_popupResizePreview?.height ??
+            mixinAppModel.prefsRepo.popupMaxHeight) *
+        mixinAppModel.themeNotifier.appUiScale;
     final double effectiveMaxHeight = _popupResizePreview != null
         ? preferredMaxHeight
         : (autoFitHeight ?? preferredMaxHeight)
@@ -561,8 +565,9 @@ mixin DictionaryPageMixin {
       screen: screen,
       bottomDocked: _popupBottomDocked,
       maxWidth:
-          (_popupResizePreview?.width ?? mixinAppModel.popupMaxWidth) *
-          mixinAppModel.appUiScale,
+          (_popupResizePreview?.width ??
+              mixinAppModel.prefsRepo.popupMaxWidth) *
+          mixinAppModel.themeNotifier.appUiScale,
       maxHeight: forcedDock
           ? lookupHostDockedHeight(screen)
           : effectiveMaxHeight,
@@ -600,8 +605,8 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        mixinAppModel.popupMaxWidth,
-        mixinAppModel.popupMaxHeight,
+        mixinAppModel.prefsRepo.popupMaxWidth,
+        mixinAppModel.prefsRepo.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -613,14 +618,17 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(mixinAppModel.popupMaxWidth, mixinAppModel.popupMaxHeight);
+        LookupSize(
+          mixinAppModel.prefsRepo.popupMaxWidth,
+          mixinAppModel.prefsRepo.popupMaxHeight,
+        );
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
         currentBaseHeight: base.height,
         deltaWidthPx: deltaPx.dx,
         deltaHeightPx: deltaPx.dy,
-        uiScale: mixinAppModel.appUiScale,
+        uiScale: mixinAppModel.themeNotifier.appUiScale,
       );
     });
   }
@@ -630,8 +638,8 @@ mixin DictionaryPageMixin {
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      mixinAppModel.setPopupMaxWidth(committed.width);
-      mixinAppModel.setPopupMaxHeight(committed.height);
+      mixinAppModel.prefsRepo.setPopupMaxWidth(committed.width);
+      mixinAppModel.prefsRepo.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -674,7 +682,7 @@ mixin DictionaryPageMixin {
 
   /// 弹窗查词的数据源注入点：首查（[pushNestedPopup]）、加载更多（[loadMoreForEntry]）
   /// 与原地跳转（[navigatePopupInPlace]）三处都只走这里。默认走本机
-  /// [AppModel.searchDictionary]（含它自己的远端优先分支），行为与从前一致；手机字幕
+  /// [DictionaryLookupService.lookup]（含它自己的远端优先分支），行为与从前一致；手机字幕
   /// 遥控器覆写成「只问钉住的那台电脑」，嵌套查词 / 原地跳转 / 加载更多随之同源。
   @protected
   ///
@@ -684,12 +692,16 @@ mixin DictionaryPageMixin {
     required String term,
     required int maximumTerms,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) => mixinAppModel.searchDictionaryWithRuby(
-    searchTerm: term,
-    rubySpans: rubySpans,
-    searchWithWildcards: true,
-    overrideMaximumTerms: maximumTerms,
-  );
+  }) => ref
+      .read(dictionaryLookupProvider)
+      .lookup(
+        LookupQuery(
+          rawTerm: term,
+          maxTerms: maximumTerms,
+          wildcards: true,
+          rubySpans: rubySpans,
+        ),
+      );
 
   /// 自动发音的播放注入点（[autoReadWord] 解析 + 播放的那一步）。默认走本机音频源
   /// [autoReadWordUnified]；查词结果来自别的设备时覆写成问那台设备要发音。返回是否
@@ -743,12 +755,12 @@ mixin DictionaryPageMixin {
       case ScreenOcrCardImageKind.auto:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: model.prefsRepo.miningImageQuality,
         );
       case ScreenOcrCardImageKind.crop:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: model.prefsRepo.miningImageQuality,
           crop: plan.crop,
           mosaic: plan.mosaic,
         );
@@ -1327,7 +1339,7 @@ mixin DictionaryPageMixin {
   }) {
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
     final double emptyHeight =
-        kLookupPopupEmptyHeight * mixinAppModel.appUiScale;
+        kLookupPopupEmptyHeight * mixinAppModel.themeNotifier.appUiScale;
     final double? fitHeight = entry.layoutAutoFitHeight(
       emptyHeight: emptyHeight,
     );
@@ -1484,14 +1496,17 @@ mixin DictionaryPageMixin {
               return;
             }
             final double preferredMaxHeight =
-                mixinAppModel.popupMaxHeight * mixinAppModel.appUiScale;
+                mixinAppModel.prefsRepo.popupMaxHeight *
+                mixinAppModel.themeNotifier.appUiScale;
             // JS 上报的视口是 WebView 的布局高度，对应的外壳是
             // [fullPopupHeight]（WebView 按它布局），不是裁剪后的 pos.height。
             final double nextHeight = resolveAutoFitPopupHeight(
               currentPopupHeight: fullPopupHeight,
               contentHeight: contentHeight,
               viewportHeight: viewportHeight,
-              minHeight: kLookupPopupMinHeight * mixinAppModel.appUiScale,
+              minHeight:
+                  kLookupPopupMinHeight *
+                  mixinAppModel.themeNotifier.appUiScale,
               maxHeight: preferredMaxHeight,
             );
             if ((nextHeight - (entry.autoFitHeight ?? pos.height)).abs() < 1) {
@@ -1627,8 +1642,8 @@ mixin DictionaryPageMixin {
           crossAppAudio: miningAudioSnapshot,
           headerWidget: buildPopupHeaderFor(index),
           topBarScale: dictionaryPopupTopBarScale(
-            appUiScale: mixinAppModel.popupUiScale,
-            dictionaryFontSize: mixinAppModel.dictionaryFontSize,
+            appUiScale: mixinAppModel.popupDictionary.popupUiScale,
+            dictionaryFontSize: mixinAppModel.prefsRepo.dictionaryFontSize,
           ),
         ),
       ),
@@ -1849,7 +1864,7 @@ mixin DictionaryPageMixin {
       return 0;
     }
     if (result.entries.isNotEmpty) {
-      mixinAppModel.addToSearchHistory(
+      mixinAppModel.mediaHistoryRepo.addToSearchHistory(
         historyKey: DictionaryMediaType.instance.uniqueKey,
         searchTerm: trimmed,
       );
@@ -1972,7 +1987,7 @@ mixin DictionaryPageMixin {
       final bool empty = result.entries.isEmpty && result.kanjiResults.isEmpty;
       if (empty && refineSource == null) return;
       if (!empty) {
-        mixinAppModel.addToSearchHistory(
+        mixinAppModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: DictionaryMediaType.instance.uniqueKey,
           searchTerm: trimmed,
         );

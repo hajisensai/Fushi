@@ -8,9 +8,13 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-962: the reader / audiobook (base_source_page) dictionary popup used to
 /// hard-code `allLoaded: true` and never wired `onScrolledToBottom`, so the
@@ -47,7 +51,10 @@ List<DictionaryEntry> _buildEntries(int count) {
 
 class LoadMoreTestAppModel extends AppModel {
   LoadMoreTestAppModel({required this.totalAvailable})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LoadMoreTestAppModelTheme();
+  }
 
   /// Total headwords the (fake) dictionary can return for the query. A request
   /// with `overrideMaximumTerms < totalAvailable` is truncated (allLoaded
@@ -57,59 +64,11 @@ class LoadMoreTestAppModel extends AppModel {
 
   int lastOverrideMaximumTerms = 0;
 
-  /// 每次带来源 ruby 的查询收到的区间（[searchDictionaryWithRuby]）。
+  /// 每次带来源 ruby 的查询收到的区间（[LookupQuery.rubySpans]）。
   final List<List<FushiRubySpan>> rubyQueries = <List<FushiRubySpan>>[];
 
   @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
-  }) async {
-    if (rubySpans.isEmpty) {
-      return searchDictionary(
-        searchTerm: searchTerm,
-        searchWithWildcards: searchWithWildcards,
-        overrideMaximumTerms: overrideMaximumTerms,
-      );
-    }
-    rubyQueries.add(rubySpans);
-    final DictionarySearchResult plain = await searchDictionary(
-      searchTerm: searchTerm,
-      searchWithWildcards: searchWithWildcards,
-      overrideMaximumTerms: overrideMaximumTerms,
-    );
-    // 模拟引擎的读音排序：读音吻合来源 ruby 的那条提到最前。
-    final String wanted = rubySpans.first.reading;
-    final List<DictionaryEntry> ranked = <DictionaryEntry>[
-      ...plain.entries.where((DictionaryEntry e) => e.reading == wanted),
-      ...plain.entries.where((DictionaryEntry e) => e.reading != wanted),
-    ];
-    return DictionarySearchResult(
-      searchTerm: searchTerm,
-      entries: ranked,
-      headwordCount: plain.headwordCount,
-      truncated: plain.truncated,
-    );
-  }
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -122,33 +81,78 @@ class LoadMoreTestAppModel extends AppModel {
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
-  bool get lowMemoryMode => false;
-
-  @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    final int cap = overrideMaximumTerms ?? maximumTerms;
+    final int cap = query.maxTerms;
     lastOverrideMaximumTerms = cap;
     final int n = cap < totalAvailable ? cap : totalAvailable;
     // BUG-1478：假件必须自己声明「截断了没有 / 有几个词头」。
     // 以前消费方靠 `entries.length < cap` 反推，那个反推在预算单位=词头之后
     // 彻底错位（一个词头能带 N 条 entries），所以真值改由构造方显式给出。
     // 本假件里一条 entry 就是一个词头，故 headwordCount == n。
+    List<DictionaryEntry> entries = _buildEntries(n);
+    if (query.rubySpans.isNotEmpty) {
+      rubyQueries.add(query.rubySpans);
+      // 模拟引擎的读音排序：读音吻合来源 ruby 的那条提到最前。
+      final String wanted = query.rubySpans.first.reading;
+      entries = <DictionaryEntry>[
+        ...entries.where((DictionaryEntry e) => e.reading == wanted),
+        ...entries.where((DictionaryEntry e) => e.reading != wanted),
+      ];
+    }
     return DictionarySearchResult(
-      searchTerm: searchTerm,
-      entries: _buildEntries(n),
+      searchTerm: query.rawTerm,
+      entries: entries,
       headwordCount: n,
       truncated: n < totalAvailable,
     );
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LoadMoreTestAppModelPrefs
+            ? prefsRepo
+            : _LoadMoreTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [LoadMoreTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LoadMoreTestAppModelPrefs extends PreferencesRepository {
+  _LoadMoreTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [LoadMoreTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LoadMoreTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class LoadMoreHostPage extends BaseSourcePage {

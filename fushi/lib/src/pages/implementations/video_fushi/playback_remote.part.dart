@@ -102,7 +102,8 @@ class _VideoPagePlaybackRemote
   }
 
   void _requireLocalVideo(String what) {
-    if (_state._isRemote || _state._currentVideoPath == null) {
+    if (!_state._driver.hasDeviceVideoFile ||
+        _state._currentVideoPath == null) {
       throw VideoRemoteFailure('unsupported', '$what只支持本机视频文件');
     }
   }
@@ -190,47 +191,17 @@ class _VideoPagePlaybackRemote
   @override
   Future<VideoRemoteSubtitleState> subtitleState() async {
     final VideoPlayerController controller = _requireController();
-    final bool remote = _state._isRemote;
     final VideoEpisodeSession session = _state._episodeSlot.current;
-    if (!remote) {
-      // 打开设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
-      await _state._ensureSubtitleMenuSourcesLoaded();
-    }
-    final String? primary = _state._currentSubtitleSource;
-    final String? secondary = _state._currentSecondarySubtitleSource;
+    // 远端视频没有本机文件：字幕源来自来源（host / 媒体服务器 / 流），没有本机对轴片段。
+    final bool remote = !_state._driver.hasDeviceVideoFile;
+    final List<VideoRemoteSubtitleTrack> tracks = await _state
+        ._driver
+        .subtitleRoute
+        .remoteControlTracks(this, controller, session);
     return VideoRemoteSubtitleState(
-      tracks: remote
-          ? <VideoRemoteSubtitleTrack>[
-              for (final _RemoteSubtitleRow row in _remoteRows(controller))
-                row.track,
-            ]
-          : <VideoRemoteSubtitleTrack>[
-              for (final SubtitleSource source in _state._menuSubtitleSourcesOf(
-                session,
-              ))
-                VideoRemoteSubtitleTrack(
-                  source: source.toPersistedValue(),
-                  label: source.label,
-                  kind: source.isGraphicEmbedded
-                      ? VideoRemoteSubtitleKind.graphic
-                      : source.isEmbedded
-                      ? VideoRemoteSubtitleKind.embedded
-                      : VideoRemoteSubtitleKind.external,
-                  primary: subtitleSourceMatchesPersistedForMenu(
-                    source,
-                    primary,
-                  ),
-                  secondary: source.matchesPersisted(secondary),
-                  ocrAvailable:
-                      _state._graphicTrackOcrInput(controller, source) != null,
-                  // 副字幕走文本 cue 流，图形轨抽不出文字（面板里点了也是报失败）。
-                  secondarySelectable: !source.isGraphicEmbedded,
-                  language: source.language,
-                  codec: source.codec,
-                ),
-            ],
-      primarySource: primary,
-      secondarySource: secondary,
+      tracks: tracks,
+      primarySource: _state._currentSubtitleSource,
+      secondarySource: _state._currentSecondarySubtitleSource,
       remote: remote,
       asrAvailable:
           _state._canResolveSubtitleTimingAudioOf(session) && isAsrSupported,
@@ -239,10 +210,46 @@ class _VideoPagePlaybackRemote
     );
   }
 
+  /// 本机库书 / 原盘会话的字幕轨表（[_LibrarySubtitleRoute.remoteControlTracks]）：打开
+  /// 设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
+  Future<List<VideoRemoteSubtitleTrack>> _libraryTracks(
+    VideoPlayerController controller,
+    VideoEpisodeSession session,
+  ) async {
+    await _state._ensureSubtitleMenuSourcesLoaded();
+    final String? primary = _state._currentSubtitleSource;
+    final String? secondary = _state._currentSecondarySubtitleSource;
+    return <VideoRemoteSubtitleTrack>[
+      for (final SubtitleSource source in _state._menuSubtitleSourcesOf(
+        session,
+      ))
+        VideoRemoteSubtitleTrack(
+          source: source.toPersistedValue(),
+          label: source.label,
+          kind: source.isGraphicEmbedded
+              ? VideoRemoteSubtitleKind.graphic
+              : source.isEmbedded
+              ? VideoRemoteSubtitleKind.embedded
+              : VideoRemoteSubtitleKind.external,
+          primary: subtitleSourceMatchesPersistedForMenu(source, primary),
+          secondary: source.matchesPersisted(secondary),
+          ocrAvailable:
+              _state._graphicTrackOcrInput(controller, source) != null,
+          // 副字幕走文本 cue 流，图形轨抽不出文字（面板里点了也是报失败）。
+          secondarySelectable: !source.isGraphicEmbedded,
+          language: source.language,
+          codec: source.codec,
+        ),
+    ];
+  }
+
   /// 远端视频的字幕轨行：与字幕面板远端分支（[_VideoSubtitle._buildSubtitleTrackRows]
   /// 与副字幕区）逐类对应——YouTube 字幕轨、host 外挂、host / 流内封轨、本机导入的
   /// 档案（与 host 外挂按路径去重）。每行带上点它时面板会调的处理。
-  List<_RemoteSubtitleRow> _remoteRows(VideoPlayerController controller) {
+  List<_RemoteSubtitleRow> _remoteRows(
+    VideoSubtitleSourceProvider sources,
+    VideoPlayerController controller,
+  ) {
     final String? primary = _state._currentSubtitleSource;
     final String? secondary = _state._currentSecondarySubtitleSource;
     final List<_RemoteSubtitleRow> rows = <_RemoteSubtitleRow>[];
@@ -287,10 +294,18 @@ class _VideoPagePlaybackRemote
           ),
           // host 外挂字幕行（反馈 -CaVsioFhG）的 path 是选择编码，选中时才下载：
           // 与主 / 副字幕菜单同一条分派。
-          applyPrimary: (VideoSubtitlePickOrigin origin) => _state
-              ._applyRemoteSubtitleFileEntry(controller, entry, origin: origin),
-          applySecondary: () =>
-              _state._applyRemoteSecondarySubtitleFileEntry(controller, entry),
+          applyPrimary: (VideoSubtitlePickOrigin origin) =>
+              _state._applyRemoteSubtitleFileEntry(
+                sources,
+                controller,
+                entry,
+                origin: origin,
+              ),
+          applySecondary: () => _state._applyRemoteSecondarySubtitleFileEntry(
+            sources,
+            controller,
+            entry,
+          ),
         ),
       );
     }
@@ -311,7 +326,12 @@ class _VideoPagePlaybackRemote
             primary: primary == source,
             secondary: secondary == source,
             ocrAvailable:
-                _state._remoteGraphicTrackOcrInput(controller, track) != null,
+                _state._remoteGraphicTrackOcrInput(
+                  sources,
+                  controller,
+                  track,
+                ) !=
+                null,
             selectable: selectable,
             secondarySelectable: track.isText,
             language: track.language,
@@ -320,6 +340,7 @@ class _VideoPagePlaybackRemote
           applyPrimary: selectable
               ? (VideoSubtitlePickOrigin origin) =>
                     _state._applyRemoteEmbeddedSubtitle(
+                      sources,
                       controller,
                       track,
                       origin: origin,
@@ -327,6 +348,7 @@ class _VideoPagePlaybackRemote
               : null,
           applySecondary: track.isText
               ? () => _state._applyRemoteEmbeddedSecondarySubtitle(
+                  sources,
                   controller,
                   track,
                 )
@@ -339,10 +361,12 @@ class _VideoPagePlaybackRemote
   }
 
   _RemoteSubtitleRow _remoteRow(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     String source,
   ) =>
       _remoteRows(
+        sources,
         controller,
       ).firstWhereOrNull((_RemoteSubtitleRow r) => r.track.source == source) ??
       (throw VideoRemoteFailure('not_found', '没有字幕轨 $source（video subs 查看）'));
@@ -380,15 +404,23 @@ class _VideoPagePlaybackRemote
     if (_state._subtitleLoadingShown) {
       throw const VideoRemoteFailure('busy', '字幕正在加载，稍后再试');
     }
-    if (_state._isRemote) {
-      await _selectRemoteSubtitle(
-        controller,
-        source,
-        secondary: secondary,
-        origin: origin,
-      );
-      return;
-    }
+    await _state._driver.subtitleRoute.remoteControlSelect(
+      this,
+      controller,
+      source,
+      secondary: secondary,
+      origin: origin,
+    );
+  }
+
+  /// 本机库书 / 原盘会话：字幕面板的主字幕行 / 副字幕可展开区同一入口
+  /// （[_LibrarySubtitleRoute.remoteControlSelect]）。
+  Future<void> _selectLibrarySubtitle(
+    VideoPlayerController controller,
+    String source, {
+    required bool secondary,
+    required VideoSubtitlePickOrigin origin,
+  }) async {
     final SubtitleSource found = await _menuSource(source);
     final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
     // 字幕面板的主字幕行 / 副字幕可展开区同一入口（抽 cue → 切 overlay → 持久化）。
@@ -409,12 +441,13 @@ class _VideoPagePlaybackRemote
   /// 远端：按轨类型分派到面板同一行的处理，结论按当前源有没有换成它判定（几类处理
   /// 的失败都只经 OSD 告知）。
   Future<void> _selectRemoteSubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     String source, {
     required bool secondary,
     required VideoSubtitlePickOrigin origin,
   }) async {
-    final _RemoteSubtitleRow row = _remoteRow(controller, source);
+    final _RemoteSubtitleRow row = _remoteRow(sources, controller, source);
     final Future<void> Function(VideoSubtitlePickOrigin origin)? primary =
         row.applyPrimary;
     final Future<void> Function()? apply = secondary
@@ -449,16 +482,11 @@ class _VideoPagePlaybackRemote
     if (_state._discLearningBlocked) {
       throw const VideoRemoteFailure('unsupported', '光盘菜单阶段不能切字幕');
     }
-    if (secondary) {
-      await (_state._isRemote
-          ? _state._clearRemoteSecondarySubtitle(controller)
-          : _state._selectSecondarySubtitleOff(controller));
-    } else {
-      // 字幕面板「关闭」行同一入口（远端只清内存，本地持久化关闭哨兵）。
-      await (_state._isRemote
-          ? _state._clearRemoteSubtitle(controller)
-          : _state._selectSubtitleOff(controller));
-    }
+    final _VideoSubtitleRoute route = _state._driver.subtitleRoute;
+    // 字幕面板「关闭」行同一入口（远端只清内存，本地持久化关闭哨兵）。
+    await (secondary
+        ? route.turnOffSecondary(controller)
+        : route.turnOffPrimary(controller));
   }
 
   @override
@@ -470,41 +498,33 @@ class _VideoPagePlaybackRemote
     if (subtitleFormatForPath(path) == null) {
       throw VideoRemoteFailure('unsupported', '不支持的字幕格式：${p.extension(path)}');
     }
-    if (_state._webMode) {
-      // 网页档：登记成站点视频的一条轨（主 / 副字幕都可），与面板「导入字幕文件」同一条链路。
-      final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
-      final String? done = await _collectingOsd(
-        osd,
-        () => _state._importWebSubtitleFile(path, secondary: secondary),
-      );
-      if (done == null) {
-        throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
-      }
-      return done;
-    }
-    final bool remote = _state._isRemote;
-    if (!remote && _state._currentVideoPath == null) {
-      throw const VideoRemoteFailure('unsupported', '当前视频没有可挂字幕的本机文件');
-    }
-    if (secondary && !remote) {
-      // 本地视频的副字幕区没有「导入」行：导入的档案进同一份可选列表，再选为副字幕。
-      throw const VideoRemoteFailure(
-        'unsupported',
-        '本机视频的副字幕请先 video sub-import 导入，再用 video sub2 选它（面板也是这样）',
-      );
-    }
+    // 网页档登记成站点视频的一条轨（[_WebVideoPlaybackController.importSubtitleFromRemote]）。
+    return _state._driver.importSubtitleFromRemote(
+      this,
+      controller,
+      path,
+      secondary: secondary,
+    );
+  }
+
+  /// 本机播放器导入字幕（[importSubtitle] 的本机播放器一支）。
+  Future<String> _importSubtitleIntoPlayer(
+    VideoPlayerController controller,
+    String path, {
+    required bool secondary,
+  }) async {
     final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
     // 「导入字幕文件」同一条链路：本地拷进字幕目录 → 选中 → 并入列表；远端拷进字幕
     // 目录 → 内存应用并按集持久化 → 同步到 host（主字幕）。
-    await _collectingOsd(osd, () async {
-      if (!remote) {
-        await _state._importExternalSubtitle(controller, path);
-      } else if (secondary) {
-        await _state._importRemoteSecondarySubtitleFile(controller, path);
-      } else {
-        await _state._importRemoteSubtitleFile(controller, path);
-      }
-    });
+    await _collectingOsd(
+      osd,
+      () => _state._driver.subtitleRoute.remoteControlImport(
+        this,
+        controller,
+        path,
+        secondary: secondary,
+      ),
+    );
     final String? current = secondary
         ? _state._currentSecondarySubtitleSource
         : _state._currentSubtitleSource;
@@ -513,6 +533,102 @@ class _VideoPagePlaybackRemote
       throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
     }
     return current;
+  }
+
+  /// 本机库书 / 原盘会话导入字幕（[_LibrarySubtitleRoute.remoteControlImport]）：拷进字幕
+  /// 目录 → 选中 → 并入列表。副字幕区没有「导入」行（导入的档案进同一份可选列表，再选为
+  /// 副字幕）。
+  Future<void> _importLibrarySubtitle(
+    VideoPlayerController controller,
+    String path, {
+    required bool secondary,
+  }) async {
+    if (_state._currentVideoPath == null) {
+      throw const VideoRemoteFailure('unsupported', '当前视频没有可挂字幕的本机文件');
+    }
+    if (secondary) {
+      throw const VideoRemoteFailure(
+        'unsupported',
+        '本机视频的副字幕请先 video sub-import 导入，再用 video sub2 选它（面板也是这样）',
+      );
+    }
+    await _state._importExternalSubtitle(controller, path);
+  }
+
+  /// 远端流导入字幕（[_RemoteSubtitleRoute.remoteControlImport]）：拷进字幕目录 → 内存
+  /// 应用并按集持久化 → 主字幕同步到 host。
+  Future<void> _importRemoteSubtitle(
+    VideoPlayerController controller,
+    String path, {
+    required bool secondary,
+  }) async {
+    if (secondary) {
+      await _state._importRemoteSecondarySubtitleFile(controller, path);
+    } else {
+      await _state._importRemoteSubtitleFile(controller, path);
+    }
+  }
+
+  /// 本机库书 / 原盘会话的整轨 OCR（[_LibrarySubtitleRoute.remoteControlOcr]）：枚举出的
+  /// 图形轨。
+  Future<_SubtitleOcrRun> _libraryOcrRun(
+    VideoPlayerController controller,
+    String source,
+  ) async {
+    final SubtitleSource found = await _menuSource(source);
+    final String label = found.label;
+    if (!found.isGraphicEmbedded) {
+      throw VideoRemoteFailure('unsupported', '「$label」不是图形字幕轨，不需要 OCR');
+    }
+    if (_state._graphicTrackOcrInput(controller, found) == null) {
+      throw VideoRemoteFailure(
+        'unsupported',
+        '「$label」的编码不支持整轨 OCR（${found.codec ?? '未知编码'}）',
+      );
+    }
+    return (
+      label: label,
+      run: (_GraphicOcrConsentGates consent) =>
+          _state._generateSubtitleFromGraphicTrack(
+            controller,
+            found,
+            startConfirmed: true,
+            consent: consent,
+          ),
+    );
+  }
+
+  /// 远端流的整轨 OCR（[_RemoteSubtitleRoute.remoteControlOcr]）：可整轨取数的远端图形轨
+  /// （host 整轨 / 流地址抽取）。
+  _SubtitleOcrRun _remoteOcrRun(
+    VideoSubtitleSourceProvider sources,
+    VideoPlayerController controller,
+    String source,
+  ) {
+    final _RemoteSubtitleRow row = _remoteRow(sources, controller, source);
+    final RemoteVideoEmbeddedSubtitleTrack? track = row.remoteTrack;
+    final String label = row.track.label;
+    if (track == null || track.isText) {
+      throw VideoRemoteFailure('unsupported', '「$label」不是图形字幕轨，不需要 OCR');
+    }
+    if (_state._remoteGraphicTrackOcrInput(sources, controller, track) ==
+        null) {
+      throw VideoRemoteFailure(
+        'unsupported',
+        '「$label」取不到整轨数据或编码不支持（面板里同样没有「整轨转文字」）',
+      );
+    }
+    return (
+      label: label,
+      run: (_GraphicOcrConsentGates consent) =>
+          _state._generateSubtitleFromRemoteGraphicTrack(
+            sources,
+            controller,
+            track,
+            startConfirmed: true,
+            consent: consent,
+          ),
+    );
   }
 
   /// 起一个长任务：同类任务不并发；[body] 返回结果即成功，抛 [VideoRemoteFailure]
@@ -591,48 +707,10 @@ class _VideoPagePlaybackRemote
   }) async {
     final VideoPlayerController controller = _requireController();
     // 本地：枚举出的图形轨；远端：可整轨取数的远端图形轨（host 整轨 / 流地址抽取）。
-    final Future<void> Function(_GraphicOcrConsentGates consent) run;
-    final String label;
-    if (_state._isRemote) {
-      final _RemoteSubtitleRow row = _remoteRow(controller, source);
-      final RemoteVideoEmbeddedSubtitleTrack? track = row.remoteTrack;
-      label = row.track.label;
-      if (track == null || track.isText) {
-        throw VideoRemoteFailure('unsupported', '「$label」不是图形字幕轨，不需要 OCR');
-      }
-      if (_state._remoteGraphicTrackOcrInput(controller, track) == null) {
-        throw VideoRemoteFailure(
-          'unsupported',
-          '「$label」取不到整轨数据或编码不支持（面板里同样没有「整轨转文字」）',
-        );
-      }
-      run = (_GraphicOcrConsentGates consent) =>
-          _state._generateSubtitleFromRemoteGraphicTrack(
-            controller,
-            track,
-            startConfirmed: true,
-            consent: consent,
-          );
-    } else {
-      final SubtitleSource found = await _menuSource(source);
-      label = found.label;
-      if (!found.isGraphicEmbedded) {
-        throw VideoRemoteFailure('unsupported', '「$label」不是图形字幕轨，不需要 OCR');
-      }
-      if (_state._graphicTrackOcrInput(controller, found) == null) {
-        throw VideoRemoteFailure(
-          'unsupported',
-          '「$label」的编码不支持整轨 OCR（${found.codec ?? '未知编码'}）',
-        );
-      }
-      run = (_GraphicOcrConsentGates consent) =>
-          _state._generateSubtitleFromGraphicTrack(
-            controller,
-            found,
-            startConfirmed: true,
-            consent: consent,
-          );
-    }
+    final _SubtitleOcrRun ocr = await _state._driver.subtitleRoute
+        .remoteControlOcr(this, controller, source);
+    final String label = ocr.label;
+    final Future<void> Function(_GraphicOcrConsentGates consent) run = ocr.run;
     if (_state._graphicSubtitleOcrRunning) {
       throw const VideoRemoteFailure('busy', '已有整轨 OCR 在进行');
     }
@@ -738,7 +816,7 @@ class _VideoPagePlaybackRemote
         final AppAudiobookTranscriber transcriber = AppAudiobookTranscriber(
           serviceFactory: createAsrTranscriptionService,
           preferredLanguageTag: () =>
-              language ?? _state.appModel.asrTranscribeLanguage,
+              language ?? _state.appModel.prefsRepo.asrTranscribeLanguage,
         );
         final int now = DateTime.now().millisecondsSinceEpoch;
         try {
@@ -927,7 +1005,7 @@ class _VideoPagePlaybackRemote
     final AudioCue? cue = resolveVideoLookupAnchorCue(
       currentCue: controller.currentCue,
       cues: controller.miningCues,
-      positionMs: controller.miningPositionMs ?? 0,
+      positionMs: controller.miningPositionMs?.sinkMs ?? 0,
       delayMs: controller.miningDelayMs,
     );
     _state._lastLookupCue = cue;

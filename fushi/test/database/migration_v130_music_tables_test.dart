@@ -244,7 +244,7 @@ MusicTracksCompanion _track(
   String? title,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: title ?? 'title-$uid',
   albumUid: Value<String?>(album),
   sourceId: Value<int?>(sourceId),

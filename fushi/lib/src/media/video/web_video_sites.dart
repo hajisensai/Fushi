@@ -93,10 +93,9 @@ VideoBookRow webVideoSiteRow(WebVideoSite site) => VideoBookRow(
   bookUid:
       '$kWebVideoSiteBookUidPrefix${Uri.tryParse(site.url)?.host ?? site.url}',
   title: site.title,
-  videoPath: site.url,
+  videoPath: rootRegistry.toStored(site.url),
   lastPositionMs: 0,
   currentEpisode: 0,
-  delayMs: 0,
 );
 
 bool isWebVideoSiteBookUid(String bookUid) =>
@@ -159,15 +158,20 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
   bool changed = false;
   if (videoTitle.isNotEmpty &&
       videoTitle != row.title &&
-      webVideoEpisodeTitleIsPlaceholder(row.title, row.videoPath)) {
+      webVideoEpisodeTitleIsPlaceholder(
+        row.title,
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      )) {
     await repo.updateTitle(row.bookUid, videoTitle);
     changed = true;
   }
   final String? coverUrl = webVideoEpisodeCoverUrl(
-    row.videoPath,
+    rootRegistry.localPathOrEmpty(row.videoPath),
     pageImage: pageImage,
   );
-  if ((row.coverPath == null || row.coverPath!.isEmpty) && coverUrl != null) {
+  if ((row.coverPath == null ||
+          rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty) &&
+      coverUrl != null) {
     final String outputPath = p.join(
       (await AppPaths.videoCoversDirectory()).path,
       videoCoverFileName(row.bookUid),
@@ -177,7 +181,7 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
       outputPath: outputPath,
     );
     if (cover != null) {
-      await repo.updateCover(row.bookUid, cover);
+      await repo.updateCover(row.bookUid, rootRegistry.toStored(cover));
       changed = true;
     }
   }

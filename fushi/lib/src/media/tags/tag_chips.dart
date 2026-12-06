@@ -24,6 +24,8 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 一个标签相对于一组目标的勾选状态。
 enum TagCheckState {
   /// 没有任何目标带这个标签。
@@ -136,21 +138,23 @@ class _FushiTagToggleChipState extends State<FushiTagToggleChip>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiTagChip(
-        label: widget.state == TagCheckState.partial
-            ? '${widget.label} · ${_partialMark()}'
-            : widget.count == null
-            ? widget.label
-            : '${widget.label}  ${widget.count}',
-        color: widget.color,
-        selected: widget.state != TagCheckState.none,
-        dimmed: widget.dimmed,
-        tone: FushiTagChipTone.surface,
-        onTap: widget.onTap,
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => FushiTagChip(
+      label: widget.state == TagCheckState.partial
+          ? '${widget.label} · ${_partialMark()}'
+          : widget.count == null
+          ? widget.label
+          : '${widget.label}  ${widget.count}',
+      color: widget.color,
+      selected: widget.state != TagCheckState.none,
+      dimmed: widget.dimmed,
+      tone: FushiTagChipTone.surface,
+      onTap: widget.onTap,
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
@@ -314,16 +318,18 @@ class FushiTagInputChip extends StatelessWidget {
   final VoidCallback onDeleted;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiTagChip(
-        label: label,
-        color: color,
-        selected: true,
-        tone: FushiTagChipTone.surface,
-        onDeleted: onDeleted,
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => FushiTagChip(
+      label: label,
+      color: color,
+      selected: true,
+      tone: FushiTagChipTone.surface,
+      onDeleted: onDeleted,
+    ),
+    material: _buildMaterialSkin,
+  );
+
+  Widget _buildMaterialSkin(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
@@ -403,57 +409,59 @@ class FushiTagActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiTagChip(label: label, onTap: onTap);
-    }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool eink = isEinkTheme(context);
-    final double gap = tokens.spacing.gap;
-    final Color fill = eink ? scheme.surface : scheme.secondaryContainer;
-    final Color fg = eink ? scheme.onSurface : scheme.onSecondaryContainer;
-    final OutlinedBorder shape = RoundedRectangleBorder(
-      borderRadius: FushiM3eShape.smallRadius,
-      side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
-    );
-    return FushiPressScale(
-      scale: 0.94,
-      child: Material(
-        color: fill,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: shape,
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: tokens.density.compactControlHeight,
-            ),
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                gap * 1.25,
-                gap * 0.75,
-                gap * 1.75,
-                gap * 0.75,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  FushiIcon(icon, size: iconSize, color: fg),
-                  SizedBox(width: gap * 0.75),
-                  Text(
-                    label,
-                    style: tokens.type.controlLabel.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w600,
-                    ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiTagChip(label: label, onTap: onTap),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        final bool eink = isEinkTheme(context);
+        final double gap = tokens.spacing.gap;
+        final Color fill = eink ? scheme.surface : scheme.secondaryContainer;
+        final Color fg = eink ? scheme.onSurface : scheme.onSecondaryContainer;
+        final OutlinedBorder shape = RoundedRectangleBorder(
+          borderRadius: FushiM3eShape.smallRadius,
+          side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
+        );
+        return FushiPressScale(
+          scale: 0.94,
+          child: Material(
+            color: fill,
+            shape: shape,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              customBorder: shape,
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: tokens.density.compactControlHeight,
+                ),
+                child: Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    gap * 1.25,
+                    gap * 0.75,
+                    gap * 1.75,
+                    gap * 0.75,
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      FushiIcon(icon, size: iconSize, color: fg),
+                      SizedBox(width: gap * 0.75),
+                      Text(
+                        label,
+                        style: tokens.type.controlLabel.copyWith(
+                          color: fg,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

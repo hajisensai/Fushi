@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';

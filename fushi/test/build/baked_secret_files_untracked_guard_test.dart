@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫：烘进包里的密钥（`*_secret.dart`）不入库，且 git 本身拒收。
 //
 // 起因（2026-12-02）：真值以前放在「入库占位 + 本机 `git update-index
@@ -216,7 +217,7 @@ void main() {
       expect(setup, contains("'by-worktree'"));
       // 顺序：先把工作区写回入库内容、核对，最后才清标记——任何一步失败都不会留下
       // 「没有标记 + 真值」。
-      final int restore = setup.indexOf('Write-GitBlob -Worktree');
+      final int restore = setup.indexOf('Write-IndexBlob -Worktree');
       final int clear = setup.indexOf('update-index --no-skip-worktree');
       expect(restore, greaterThan(0));
       expect(clear, greaterThan(restore));

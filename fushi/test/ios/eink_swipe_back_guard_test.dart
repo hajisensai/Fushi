@@ -31,6 +31,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/theme_fixture.dart';
 

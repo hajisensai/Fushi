@@ -140,17 +140,12 @@ void main() {
       final int resumed = src.indexOf('AppLifecycleState.resumed', i);
       // paused/inactive 分支（resumed 之前）里停时钟。
       final String pausedBranch = src.substring(i, resumed);
-      // BUG-2209：不再直接 `_studyClock?.stop()`，改置生命周期旗 + 统一判据同步
-      // （_ensureStudyClock 在后台到达时看到旗子不会把时钟重新起起来）。
+      // BUG-2209：不再直接停时钟，改置生命周期旗 + 统一判据同步（controller 的
+      // ensure 在后台到达时看到旗子不会把时钟重新起起来）。
       expect(
-        pausedBranch.contains('_studyClockLifecycleStopped = true;'),
+        pausedBranch.contains('_studyClock.setLifecycleStopped(true);'),
         isTrue,
         reason: 'BUG-892 / BUG-2209 回归：后台不置停表旗 → 挂起时长被计入 / 后台听书重启时钟',
-      );
-      expect(
-        pausedBranch.contains('_syncStudyClockRunState();'),
-        isTrue,
-        reason: 'BUG-892 回归：后台不停计时 → 挂起时长被计入',
       );
     });
 
@@ -158,14 +153,9 @@ void main() {
       final int resumed = src.indexOf('AppLifecycleState.resumed');
       final String resumedBranch = src.substring(resumed, resumed + 900);
       expect(
-        resumedBranch.contains('_studyClockLifecycleStopped = false;'),
+        resumedBranch.contains('_studyClock.setLifecycleStopped(false);'),
         isTrue,
         reason: 'BUG-892 / BUG-2209：不清停表旗 → 回前台后时钟永远起不来',
-      );
-      expect(
-        resumedBranch.contains('_syncStudyClockRunState();'),
-        isTrue,
-        reason: 'BUG-892：不重启时钟 → 回前台后阅读时长不再记账',
       );
       // BUG-1052：这里曾经是 `_sessionStartTime = DateTime.now()`。那个重锚在丢弃
       // 后台段的同时，把**重锚前那段还没落库的前台阅读时长**一并抹掉（`_flushReadingStats`
@@ -201,8 +191,15 @@ void main() {
         'epub-nav': readMasked(
           'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
         ),
+        'epub-clock': readMasked(
+          'lib/src/pages/implementations/reader_fushi/controllers/'
+          'reader_study_clock_controller.dart',
+        ),
         'pdf': readMasked('lib/src/pages/implementations/reader_pdf_page.dart'),
         'manga': readMasked('lib/src/media/manga/reader/manga_fushi_page.dart'),
+        'manga-study': readMasked(
+          'lib/src/media/manga/reader/page/manga_study_session.dart',
+        ),
       };
       for (final MapEntry<String, String> e in sources.entries) {
         for (final String needle in <String>[
@@ -230,7 +227,7 @@ void main() {
         'lib/src/pages/implementations/reader_fushi_page.dart',
       );
       expect(
-        shell.contains('_ensureStudyClock().addChars(readUnitsLength(fresh))'),
+        shell.contains('_studyClock.ensure().addChars(readUnitsLength(fresh))'),
         isTrue,
         reason: '字数与时长必须进同一段（同 uid 一行），不得另起累计器',
       );
@@ -258,7 +255,7 @@ void main() {
       );
       // 对已在跑的时钟 start() 是 no-op：重排版不打断计时、不开新段。
       expect(
-        body.contains('_ensureStudyClock();'),
+        body.contains('_studyClock.ensure();'),
         isTrue,
         reason: '恢复完成只能确保时钟在跑，不得重建 / 重锚',
       );

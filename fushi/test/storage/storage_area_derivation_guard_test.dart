@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -1052,7 +1056,7 @@ class Store {
       reason:
           '从根的路径后面又手拼了一段。数据根下的目录或状态文件必须先登记成区域'
           '（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
-          'EngineStorageArea、HostSubsystemArea，写明类目、性质与可删性），再用 '
+          'EngineStorageArea，写明类目、性质与可删性），再用 '
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
           'createScratchTemp（专属临时根）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
@@ -1087,9 +1091,9 @@ class Store {
     expect(actual, <String, int>{
       '../packages/fushi_engine/lib/foundation/storage_area.dart': 1,
       'lib/src/anki/card_source_router.dart': 1,
-      'lib/src/models/app_model.dart': 2,
       'lib/src/pages/implementations/home_page.dart': 1,
       'lib/src/sync/manual_sync_ui.dart': 2,
+      'lib/src/sync/sync_host_assembly.dart': 2,
     }, reason: '新代码用 pathUnder；这里只留登记表落地前就用 `/` 手拼、且字符串会进持久化的调用点');
   });
 
@@ -1165,20 +1169,15 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// 一个登记过的目录，那是改磁盘布局（并入发版前那一次迁移）。在那之前它们留在存储页的
 /// 「数据库 · 只读」里。
 ///
-/// - `local_audio_library_store.dart` / `local_audio_manager.dart`：
-///   `<support>/local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；两处是引擎与
-///   app 各一个派生点，外加按库里存的文件名找回它的那一处）。
-/// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标的
-///   导出副本，每个预设一个文件）。
+/// - `local_audio_library_store.dart`：`local_audio_<时间戳>.db`（本地音频库，文件名带导入
+///   时间戳；落 `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 的
+///   `LocalAudioManager` 同样落库目录，v182 的顶层副本由 `d2/layout_app` 收进来）。
 /// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
 ///   图标，按源图内容哈希命名，旧哈希的文件写新文件前清掉）。
 /// - `audio_recorder_enhancement.dart`：`<平台 support>/<字段 key>/audioRecorder[Temp]`
 ///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
-/// - `backup_service/restore.part.dart` 的 `name`：备份包里的本地音频库解回
-///   `<support>/local_audio_<时间戳>.db`（同上面那个家族；名字来自归档条目，先过
-///   `_localAudioFileName` 的形状校验）。
 /// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
 ///   `<support>/srs4.db.pre-restore-<时间>[-序号]`（存储页的「数据库备份快照」所有者按
 ///   名字形状认领）。
@@ -1186,36 +1185,25 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
       <String, int>{
         'LocalAudioLibraryStore.importPackage（拼名 local_audio_…）': 2,
-        'LocalAudioLibraryStore._resolve（表达式）': 1,
       },
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
     'AudioRecorderEnhancement.enhanceCreatorParams（拼名）': 2,
   },
-  'lib/src/models/local_audio_manager.dart': <String, int>{
-    'LocalAudioManager.importFile（表达式）': 1,
-    'LocalAudioManager.resolveInternalPath（表达式）': 1,
-  },
   'lib/src/settings/database_check_action.dart': <String, int>{
     'runAppDatabaseCheck（表达式）': 1,
-  },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{
-    'BackupRestoreService._reapplyLocalAudioFiles（表达式）': 1,
   },
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     '_swapInStagedSrsLibrary（表达式）': 1,
     '_swapInStagedSrsLibrary（拼名）': 1,
-  },
-  'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
-    'exportPresetIconToFile（拼名 window_icon_…）': 1,
   },
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{
     'ensureShortcutIcoFile（拼名）': 1,
   },
 };
 
-/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（app 是 support
-/// 根，服务端是 `<data_dir>/interconnect`），名字常量与两个宿主的落点表
-/// （`kAppHostAreas` / `kServerHostAreas`）是同一个，所以路径与登记逐字节一致。
+/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（两个宿主都是
+/// support 根），名字常量与引擎登记的区域（`EngineStorageArea.interconnectTlsIdentity` 等）
+/// 是同一个，所以路径与登记逐字节一致。
 /// `sync-data`、`video_fingerprints.json` 在 `fushi_sync_server.dart` 里是同样的写法
 /// （那里的形参名字不像根，词法上看不到）。
 const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
@@ -1226,9 +1214,6 @@ const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
 /// 不是派生新落点：把库里一条过期的绝对路径按它相对 documents 的那一截重新接到当前
 /// documents 根上（BUG-1115 的沙盒重定位），段是存量路径本身。
 const DerivationCounts _existingEntries = <String, Map<String, int>>{
-  'lib/src/media/video/video_resource_check.dart': <String, int>{
-    'relocateMissingAppDocumentPath（表达式）': 1,
-  },
   'lib/src/storage/app_paths.dart': <String, int>{
     'AppPaths.migrateLegacyMetricKitDirectory（表达式）': 1,
   },
@@ -1361,9 +1346,10 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         'CloudWhisperRunningTranscription._transcribeChunk（表达式）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（固定名 chunk.webm）': 1,
       },
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
-  },
+  'lib/src/media/video/backend/video_subtitle_source_provider.dart':
+      <String, int>{
+        'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
+      },
   'lib/src/sync/font_sync.dart': <String, int>{
     'FontSyncService._downloadFont（拼名 font-sync-…）': 1,
   },

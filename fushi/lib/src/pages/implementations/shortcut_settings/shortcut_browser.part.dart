@@ -1203,17 +1203,12 @@ class _GroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     // 与页面底色一致才能「盖住」滚到它下面的行；页面底是半透明（玻璃）时退回
     // 不透明的分组底色，免得标题下面透出行文字。
     final Color scaffold = theme.scaffoldBackgroundColor;
-    final Color background = scaffold.a >= 1
-        ? scaffold
-        : (glass ? apple.groupedBackground : theme.colorScheme.surface);
-    final Color muted = glass
-        ? apple.secondaryLabel
-        : tokens.surfaces.onVariant;
+    final Color background = scaffold.a >= 1 ? scaffold : roles.pageBackground;
+    final Color muted = roles.secondaryLabel;
     return ColoredBox(
       color: background,
       child: Padding(
@@ -1267,9 +1262,7 @@ class _ModifiedDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color color = FushiRoleColors.of(context).accent;
     return FushiTooltip(
       message: t.shortcut_modified,
       child: Container(
@@ -1304,12 +1297,9 @@ class _DomainNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color muted = glass
-        ? apple.secondaryLabel
-        : tokens.surfaces.onVariant;
+    final _ShortcutSkin skin = _ShortcutSkin.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color muted = roles.secondaryLabel;
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap / 4),
       child: FushiListItem(
@@ -1320,9 +1310,7 @@ class _DomainNavItem extends StatelessWidget {
         leading: FushiIcon(
           icon,
           size: 20,
-          color: selected
-              ? (glass ? apple.accent : theme.colorScheme.onSecondaryContainer)
-              : muted,
+          color: selected ? skin.selectedIcon(context) : muted,
         ),
         title: Text(label),
         trailing: Row(
@@ -1416,15 +1404,12 @@ class _KeyFilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
+    final _ShortcutSkin skin = _ShortcutSkin.of(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.card),
       decoration: BoxDecoration(
-        color: glass
-            ? apple.tertiaryFill
-            : theme.colorScheme.secondaryContainer,
+        color: skin.chip(context).fill,
         borderRadius: const BorderRadius.all(Radius.circular(28)),
       ),
       child: Row(
@@ -1432,9 +1417,7 @@ class _KeyFilterBar extends StatelessWidget {
           FushiIcon(
             FushiIcons.commandKey,
             size: 20,
-            color: glass
-                ? apple.secondaryLabel
-                : theme.colorScheme.onSecondaryContainer,
+            color: skin.chip(context).secondary,
           ),
           SizedBox(width: tokens.spacing.gap),
           Flexible(
@@ -1443,9 +1426,7 @@ class _KeyFilterBar extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: glass
-                    ? apple.label
-                    : theme.colorScheme.onSecondaryContainer,
+                color: skin.chip(context).foreground,
               ),
             ),
           ),
@@ -1487,10 +1468,12 @@ class _CaptureSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fg = glass ? apple.label : theme.colorScheme.onPrimaryContainer;
-    final Color accent = glass ? apple.accent : theme.colorScheme.primary;
+    final _ShortcutSkin skin = _ShortcutSkin.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final ({Color fill, Color foreground, double radius}) capture = skin
+        .capture(context);
+    final Color fg = capture.foreground;
+    final Color accent = roles.accent;
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: EdgeInsets.only(
@@ -1498,9 +1481,9 @@ class _CaptureSurface extends StatelessWidget {
         right: tokens.spacing.gap / 2,
       ),
       decoration: BoxDecoration(
-        color: glass ? apple.tertiaryFill : theme.colorScheme.primaryContainer,
+        color: capture.fill,
         border: Border.all(color: accent, width: 2),
-        borderRadius: BorderRadius.all(Radius.circular(glass ? 10 : 28)),
+        borderRadius: BorderRadius.all(Radius.circular(capture.radius)),
       ),
       child: Row(
         children: <Widget>[
@@ -1519,9 +1502,7 @@ class _CaptureSurface extends StatelessWidget {
                   Text(
                     warning!,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: glass
-                          ? apple.destructive
-                          : theme.colorScheme.error,
+                      color: roles.destructive,
                     ),
                   ),
               ],
@@ -1695,9 +1676,11 @@ class _ConflictStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fg = glass ? apple.label : theme.colorScheme.onErrorContainer;
+    final _ShortcutSkin skin = _ShortcutSkin.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final ({Color fill, Color foreground, double radius}) conflict = skin
+        .conflict(context);
+    final Color fg = conflict.foreground;
     // 「两者都保留」只在跨 scope 撞键时是真选项（同 scope 时枚举序靠后的那个永远
     // 解析不到），与编辑对话框同一判据。
     final bool keepBoth = pending.conflict.scope != pending.action.scope;
@@ -1714,10 +1697,8 @@ class _ConflictStrip extends StatelessWidget {
           tokens.spacing.gap / 2,
         ),
         decoration: BoxDecoration(
-          color: glass
-              ? apple.destructive.withValues(alpha: 0.12)
-              : theme.colorScheme.errorContainer,
-          borderRadius: BorderRadius.all(Radius.circular(glass ? 10 : 20)),
+          color: conflict.fill,
+          borderRadius: BorderRadius.all(Radius.circular(conflict.radius)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1728,7 +1709,7 @@ class _ConflictStrip extends StatelessWidget {
                 FushiIcon(
                   FushiIcons.warning,
                   size: 18,
-                  color: glass ? apple.destructive : theme.colorScheme.error,
+                  color: roles.destructive,
                 ),
                 SizedBox(width: tokens.spacing.gap),
                 _BindingKeycap(binding: pending.binding, brand: brand),
@@ -1839,12 +1820,8 @@ class _BindingKeycap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color conflictColor = glass
-        ? apple.destructive
-        : theme.colorScheme.error;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color conflictColor = roles.destructive;
     final Widget face = switch (binding) {
       final InputBinding b => _keyboardFaces(context, b),
       final GamepadBinding b => _gamepadFace(b),
@@ -1871,9 +1848,7 @@ class _BindingKeycap extends StatelessWidget {
                   child: FushiIcon(
                     FushiIcons.close,
                     size: 14,
-                    color: glass
-                        ? apple.secondaryLabel
-                        : tokens.surfaces.onVariant,
+                    color: roles.secondaryLabel,
                   ),
                 ),
               ),
@@ -1944,29 +1919,21 @@ class _KeyFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final Color face = glass ? apple.tertiaryFill : scheme.secondaryContainer;
-    final Color fg = glass ? apple.label : scheme.onSecondaryContainer;
-    final Color step = glass
-        ? apple.separator
-        : Color.alphaBlend(
-            scheme.shadow.withValues(alpha: 0.18),
-            scheme.secondaryContainer,
-          );
+    final _ShortcutSkin skin = _ShortcutSkin.of(context);
+    final ({Color fill, Color foreground, Color secondary}) chip = skin.chip(
+      context,
+    );
+    final Color face = chip.fill;
+    final Color fg = chip.foreground;
     return Container(
       constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap * 0.75),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: face,
-        borderRadius: BorderRadius.all(Radius.circular(glass ? 6 : 8)),
-        border: glass
-            ? Border.all(color: apple.separator, width: 0.8)
-            : Border(bottom: BorderSide(color: step, width: 2)),
+        borderRadius: BorderRadius.all(Radius.circular(skin.keyFaceRadius)),
+        border: skin.keyFaceBorder(context),
       ),
       child: Text(
         label,
@@ -1979,4 +1946,140 @@ class _KeyFace extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 快捷键浏览页在两套设计系统下的取值（页面级皮肤契约，[fushiStyleBySkin]）。
+/// 与 [FushiRoleColors] 一一对应的语义色直接读角色，这里只放本页特有的配对。
+sealed class _ShortcutSkin implements FushiSkinStyle {
+  const _ShortcutSkin();
+
+  static _ShortcutSkin of(BuildContext context) =>
+      fushiStyleBySkin<_ShortcutSkin>(
+        context,
+        material: () => const _ShortcutMaterialSkin(),
+        apple: () => const _ShortcutAppleSkin(),
+      );
+
+  /// 选中分类的图标色。
+  Color selectedIcon(BuildContext context);
+
+  /// 中性色调块（按键搜索结果条、键帽面）：底色 / 主文字 / 次要图标。
+  ({Color fill, Color foreground, Color secondary}) chip(BuildContext context);
+
+  /// 「捕获中」条：底色 / 文字色 / 圆角（描边是强调色）。
+  ({Color fill, Color foreground, double radius}) capture(BuildContext context);
+
+  /// 行内冲突面板：底色 / 文字色 / 圆角。
+  ({Color fill, Color foreground, double radius}) conflict(
+    BuildContext context,
+  );
+
+  /// 键帽圆角。
+  double get keyFaceRadius;
+
+  /// 键帽描边：MD3 是底边一道加深的「台阶」；Apple 是发丝分隔线描边。
+  BoxBorder keyFaceBorder(BuildContext context);
+}
+
+final class _ShortcutMaterialSkin extends _ShortcutSkin {
+  const _ShortcutMaterialSkin();
+
+  @override
+  Color selectedIcon(BuildContext context) =>
+      Theme.of(context).colorScheme.onSecondaryContainer;
+
+  @override
+  ({Color fill, Color foreground, Color secondary}) chip(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return (
+      fill: scheme.secondaryContainer,
+      foreground: scheme.onSecondaryContainer,
+      secondary: scheme.onSecondaryContainer,
+    );
+  }
+
+  @override
+  ({Color fill, Color foreground, double radius}) capture(
+    BuildContext context,
+  ) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return (
+      fill: scheme.primaryContainer,
+      foreground: scheme.onPrimaryContainer,
+      radius: 28,
+    );
+  }
+
+  @override
+  ({Color fill, Color foreground, double radius}) conflict(
+    BuildContext context,
+  ) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return (
+      fill: scheme.errorContainer,
+      foreground: scheme.onErrorContainer,
+      radius: 20,
+    );
+  }
+
+  @override
+  double get keyFaceRadius => 8;
+
+  @override
+  BoxBorder keyFaceBorder(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Border(
+      bottom: BorderSide(
+        color: Color.alphaBlend(
+          scheme.shadow.withValues(alpha: 0.18),
+          scheme.secondaryContainer,
+        ),
+        width: 2,
+      ),
+    );
+  }
+}
+
+final class _ShortcutAppleSkin extends _ShortcutSkin {
+  const _ShortcutAppleSkin();
+
+  @override
+  Color selectedIcon(BuildContext context) => appleColorsOf(context).accent;
+
+  @override
+  ({Color fill, Color foreground, Color secondary}) chip(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (
+      fill: apple.tertiaryFill,
+      foreground: apple.label,
+      secondary: apple.secondaryLabel,
+    );
+  }
+
+  @override
+  ({Color fill, Color foreground, double radius}) capture(
+    BuildContext context,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (fill: apple.tertiaryFill, foreground: apple.label, radius: 10);
+  }
+
+  @override
+  ({Color fill, Color foreground, double radius}) conflict(
+    BuildContext context,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (
+      fill: apple.destructive.withValues(alpha: 0.12),
+      foreground: apple.label,
+      radius: 10,
+    );
+  }
+
+  @override
+  double get keyFaceRadius => 6;
+
+  @override
+  BoxBorder keyFaceBorder(BuildContext context) =>
+      Border.all(color: appleColorsOf(context).separator, width: 0.8);
 }

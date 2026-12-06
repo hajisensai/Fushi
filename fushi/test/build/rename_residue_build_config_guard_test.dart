@@ -1,3 +1,7 @@
+// tests-for-changes: ci/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: tools/**
 import 'dart:io';
 
 import 'package:test/test.dart';

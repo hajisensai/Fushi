@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,12 +54,16 @@ void main() {
   Future<void> captureContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? _) {
               settings = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

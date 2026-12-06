@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -95,8 +94,10 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[localAudio.path])),
-        srtPath: localSrt.path,
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localAudio.path]),
+        ),
+        srtPath: rootRegistry.toStored(localSrt.path),
         importedAt: 1,
       ),
     );
@@ -116,8 +117,10 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[hostAudio.path])),
-        srtPath: hostSrt.path,
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[hostAudio.path]),
+        ),
+        srtPath: rootRegistry.toStored(hostSrt.path),
         importedAt: 1,
       ),
     );
@@ -184,13 +187,11 @@ void main() {
       );
 
   Future<void> seedRecord(String revision) =>
-      RemoteAudiobookRevisionStore(db).put(
-        remoteAudiobookRevisionKeyForSrt(_uid),
-        // 测试 client 没有配对地址：对端身份为空串。
-        RemoteAudiobookRevisionRecord(
-          sourceId: 'interconnect|',
-          revision: revision,
-        ),
+      // 测试 client 没有配对地址：对端身份为空，按不分 host 的来源记。
+      RemoteAudiobookRevisionStore(db).recordUnhostedRevision(
+        key: remoteAudiobookRevisionKeyForSrt(_uid),
+        librarySourceId: 'interconnect',
+        revision: revision,
       );
 
   final Finder updateMeta = find.byKey(
@@ -368,13 +369,13 @@ void main() {
       NativeDatabase.memory(),
     );
     addTearDown(store.close);
-    const RemoteAudiobookRevisionRecord rec = RemoteAudiobookRevisionRecord(
-      sourceId: 'interconnect|',
-      revision: 'r1-a',
-    );
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 8; i++)
-        RemoteAudiobookRevisionStore(store).put('book:k$i', rec),
+        RemoteAudiobookRevisionStore(store).recordUnhostedRevision(
+          key: 'book:k$i',
+          librarySourceId: 'interconnect',
+          revision: 'r1-a',
+        ),
     ]);
     expect(
       (await RemoteAudiobookRevisionStore(store).load()).keys.toSet(),

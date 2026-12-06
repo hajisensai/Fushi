@@ -1,44 +1,42 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart'
+    show VideoShelfCoverSignals;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// 架构重构 H5：视频库后台维护不挂在页面上。缺封面的本地行无论由谁写进库
-/// （入库、刮削清理置空封面……）都由维护服务按数据补上；被刮削资料清理的门挡回的
-/// 那一轮在清理结束后重排，不丢。
+/// 架构重构 H5：视频库的封面指针维护不挂在页面上（书架读路径不写库）。指针过期而封面
+/// 目录里有同名文件的行自愈；封面文件真的没了的行报给封面增强（缺封面抽帧回填本身是
+/// 入库后增强队列的作业，见 `library_enrichment/video_cover_enrichment_test.dart`）。
+/// 被刮削资料清理的门挡回的那一轮在清理结束后重排，不丢；播放写入不排活。
 void main() {
   late Directory temp;
+  late Directory coversDir;
   late FushiDatabase db;
   late VideoLibraryMaintenance maintenance;
-  late List<String> extracted;
+  late List<Set<String>> reported;
+  late StreamSubscription<Set<String>> signals;
 
   setUp(() {
     temp = Directory.systemTemp.createTempSync('fushi-library-maint-');
     enginePaths = FixedEnginePaths(documents: temp, support: temp, temp: temp);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    extracted = <String>[];
-    CoverBackfillLedger.instance.clearAll();
-    maintenance = VideoLibraryMaintenance.of(db)
-      ..extractCover =
-          ({required String videoPath, required String bookUid}) async {
-            extracted.add(bookUid);
-            final Directory covers = Directory(p.join(temp.path, 'covers'))
-              ..createSync(recursive: true);
-            final File cover = File(p.join(covers.path, '$bookUid.jpg'))
-              ..writeAsBytesSync(<int>[1]);
-            return cover.path;
-          };
+    maintenance = VideoLibraryMaintenance.of(db);
+    reported = <Set<String>>[];
+    signals = VideoShelfCoverSignals.unusableCovers(db).listen(reported.add);
   });
 
   tearDown(() async {
+    await signals.cancel();
     VideoLibraryMaintenance.release(db);
     VideoLibraryProjection.release(db);
     await db.close();
@@ -46,18 +44,26 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  Future<String> localVideo(String uid) async {
+  Future<Directory> covers() async =>
+      coversDir = (await enginePaths.videoCoversDirectory())
+        ..createSync(recursive: true);
+
+  Future<void> video(String uid, {String? cover}) async {
     final File file = File(p.join(temp.path, '$uid.mp4'))
       ..writeAsBytesSync(<int>[0]);
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
       ),
     );
-    return file.path;
   }
+
+  Future<String?> coverOf(String uid) async => rootRegistry.resolveNullable(
+    (await db.getVideoBookByBookUid(uid))?.coverPath,
+  );
 
   /// 等读缓存把写入带到、维护把排进来的轮次跑完。
   Future<void> settle() async {
@@ -68,116 +74,99 @@ void main() {
     }
   }
 
-  test('启动整库补一轮；之后新入库的缺封面行由数据触发补上', () async {
-    await localVideo('a');
+  test('启动整库一轮：过期指针自愈到封面目录里的同名文件，丢了文件的报给封面增强', () async {
+    await covers();
+    File(p.join(coversDir.path, 'heal.jpg')).writeAsBytesSync(<int>[1]);
+    // 数据根迁移前存下的旧绝对路径，文件已经不在原处。
+    await video(
+      'heal',
+      cover: p.join(temp.path, 'old_root', 'video_covers', 'heal.jpg'),
+    );
+    // 封面目录内、文件没了。
+    await video('lost', cover: p.join(coversDir.path, 'lost.jpg'));
+    // 封面还在。
+    final String fine = p.join(coversDir.path, 'fine.jpg');
+    File(fine).writeAsBytesSync(<int>[2]);
+    await video('fine', cover: fine);
+
     maintenance.start();
     await settle();
-    expect(extracted, <String>['a']);
-    expect((await db.getVideoBookByBookUid('a'))!.coverPath, isNotNull);
 
-    await localVideo('b');
+    expect(await coverOf('heal'), p.join(coversDir.path, 'heal.jpg'));
+    expect(await coverOf('fine'), fine);
+    expect(await coverOf('lost'), p.join(coversDir.path, 'lost.jpg'));
+    expect(reported.expand((Set<String> s) => s).toSet(), <String>{'lost'});
+  });
+
+  test('启动之后写进库的过期指针由数据触发自愈', () async {
+    await covers();
+    maintenance.start();
     await settle();
-    expect(extracted, <String>['a', 'b']);
-    expect((await db.getVideoBookByBookUid('b'))!.coverPath, isNotNull);
 
-    // 封面被置空（刮削清理等任意写入方）→ 重新补。
-    await db.customStatement(
-      "UPDATE video_books SET cover_path = NULL WHERE book_uid = 'a'",
+    File(p.join(coversDir.path, 'late.jpg')).writeAsBytesSync(<int>[1]);
+    await video(
+      'late',
+      cover: p.join(temp.path, 'old_root', 'video_covers', 'late.jpg'),
     );
     await settle();
-    expect(extracted, <String>['a', 'b', 'a']);
+    expect(await coverOf('late'), p.join(coversDir.path, 'late.jpg'));
   });
 
   test('刮削资料清理持门期间挡回的一轮，清理结束后重排', () async {
+    await covers();
+    File(p.join(coversDir.path, 'heal.jpg')).writeAsBytesSync(<int>[1]);
+    await video(
+      'heal',
+      cover: p.join(temp.path, 'old_root', 'video_covers', 'heal.jpg'),
+    );
     final VideoScrapeOperationLease cleanup =
         VideoScrapeOperationGate.tryEnterMaintenance()!;
-    await localVideo('a');
     maintenance.start();
-    // 门被占着时这一轮挂起等清理结束（idle 不会完成），只等一会儿看它没抽帧。
+    // 门被占着时这一轮挂起等清理结束（idle 不会完成），只等一会儿看它没写。
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(extracted, isEmpty);
+    expect(
+      await coverOf('heal'),
+      p.join(temp.path, 'old_root', 'video_covers', 'heal.jpg'),
+    );
 
     cleanup.release();
     await settle();
-    expect(extracted, <String>['a']);
+    expect(await coverOf('heal'), p.join(coversDir.path, 'heal.jpg'));
   });
 
-  test('缺封面行的断点 / 播放时刻 / 看完写入不排活；视频路径变了才重排', () async {
-    // 流 URL 行（IPTV / 在线源）没有封面，播放时每秒一次断点写入。
-    await db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: 'stream',
-        title: 'stream',
-        videoPath: 'https://example.invalid/live.m3u8',
-      ),
-    );
-    // 本地行抽帧失败（被失败账本拦住），同样一直缺封面。
-    final File broken = File(p.join(temp.path, 'broken.mp4'))
-      ..writeAsBytesSync(<int>[0]);
-    await db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: 'broken',
-        title: 'broken',
-        videoPath: broken.path,
-      ),
-    );
-    maintenance.extractCover =
-        ({required String videoPath, required String bookUid}) async {
-          extracted.add(bookUid);
-          return null;
-        };
+  test('断点 / 播放时刻 / 看完写入不排活；换了封面指针才查', () async {
+    await covers();
+    final String fine = p.join(coversDir.path, 'a.jpg');
+    File(fine).writeAsBytesSync(<int>[1]);
+    await video('a', cover: fine);
+    await video('nocover');
     maintenance.start();
     await settle();
-    expect(extracted, <String>['broken']);
     final int passesAfterStart = maintenance.passCount;
 
+    final VideoProgressStore progress = VideoProgressStore.of(db);
     for (int i = 1; i <= 5; i++) {
-      await db.updateVideoBookPosition('stream', i * 1000, playedAt: i);
-      await db.updateVideoBookPosition('broken', i * 1000, playedAt: i);
+      await progress.putPosition(
+        const VideoProgressKey('a'),
+        positionMs: i * 1000,
+        at: i,
+      );
+      await progress.putPosition(
+        const VideoProgressKey('nocover'),
+        positionMs: i * 1000,
+        at: i,
+      );
       await settle();
     }
-    await db.customStatement(
-      'UPDATE video_books SET completed_at = 1 WHERE book_uid = ?',
-      <Object?>['broken'],
-    );
+    await progress.markCompleted('a', at: 10);
     await settle();
     expect(maintenance.passCount, passesAfterStart);
-    expect(extracted, <String>['broken']);
 
-    // 视频路径变了（换了文件）：值得再试一次。
-    final File replaced = File(p.join(temp.path, 'replaced.mp4'))
-      ..writeAsBytesSync(<int>[0, 1]);
-    await db.customStatement(
-      'UPDATE video_books SET video_path = ? WHERE book_uid = ?',
-      <Object?>[replaced.path, 'broken'],
-    );
+    final String other = p.join(coversDir.path, 'a2.jpg');
+    File(other).writeAsBytesSync(<int>[2]);
+    await db.updateVideoBookCover('a', rootRegistry.toStored(other));
     await settle();
     expect(maintenance.passCount, passesAfterStart + 1);
-    expect(extracted, <String>['broken', 'broken']);
-  });
-
-  test('已有可用封面、流 URL 行都不抽帧', () async {
-    final File cover = File(p.join(temp.path, 'has.jpg'))
-      ..writeAsBytesSync(<int>[1]);
-    final File video = File(p.join(temp.path, 'has.mp4'))
-      ..writeAsBytesSync(<int>[0]);
-    await db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: 'has',
-        title: 'has',
-        videoPath: video.path,
-        coverPath: Value<String?>(cover.path),
-      ),
-    );
-    await db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: 'stream',
-        title: 'stream',
-        videoPath: 'https://example.invalid/stream.m3u8',
-      ),
-    );
-    maintenance.start();
-    await settle();
-    expect(extracted, isEmpty);
+    expect(reported, isEmpty);
   });
 }

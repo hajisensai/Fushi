@@ -142,6 +142,10 @@ class DistWorkerConfig {
   /// owner sets its own share (2026-12-02: the dedicated workers self-linux,
   /// self-mac and wight-mac at 4/5, no desktop of anyone's to leave room
   /// for; their worker's admission by available memory stays the guard).
+  /// The node's limit is never more than its RAM less what it keeps free
+  /// (sched_model.dart schedRemoteLimitMb), whatever the share: a share
+  /// near the whole RAM would otherwise let the scheduler send batches the
+  /// worker could never admit.
   /// Not on a `kind: local` entry: this machine's budget is
   /// FUSHI_HEAVY_BUDGET_MB.
   final HeavyBudgetShare memBudgetShare;
@@ -482,11 +486,6 @@ const Duration kDistPrepareStall = Duration(seconds: 150);
 /// a first build of every crate); this bounds a worker that cannot report.
 const Duration kDistPrepareCeiling = Duration(hours: 3);
 
-/// The most `git checkout` + `git clean` of a pushed snapshot may take on a
-/// trusted worker (seconds on a warm checkout; it prints nothing while it
-/// works, so only a ceiling can bound it).
-const Duration kDistCheckoutCeiling = Duration(minutes: 15);
-
 /// How much longer than the queue wait it asked for an ask for a checkout
 /// (`lock` / `init`) may take: the connection, and worker_kill.sh ending
 /// what a run that is gone left on the checkout (TERM, 10 s, KILL).
@@ -658,16 +657,25 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
 /// Such a node is unhealthy for [kSchedMachineFailureFor] instead of being
 /// tried again with every new dependency set (2026-12-02: wight-win failed
 /// 139 of 140 batches in `pub get`, "untrusted mount point", errno 448 --
-/// Windows refusing to traverse the junctions under .dart_tool in that
-/// session, BUG-5745).
+/// Windows refusing to traverse junctions in that session, BUG-5745).
+///
+/// Not a 448 on a path under .dart_tool/fushi_patched: those junctions came
+/// from the snapshot's own patched_pub.dart, one from before BUG-5805 (the
+/// current one copies there on Windows), so that is the snapshot's prepare
+/// failure; a node must not go unhealthy for hours because one run came
+/// from an old branch.
 String? distMachineFailureLine(String output) {
   for (final String line in output.split('\n')) {
     final String l = line.toLowerCase();
-    if (l.contains('untrusted mount point') ||
-        l.contains('errno = 448') ||
-        line.contains('不受信任的装入点')) {
-      return line.trim();
+    if (!l.contains('untrusted mount point') &&
+        !l.contains('errno = 448') &&
+        !line.contains('不受信任的装入点')) {
+      continue;
     }
+    if (l.replaceAll(r'\', '/').contains('.dart_tool/fushi_patched/')) {
+      continue;
+    }
+    return line.trim();
   }
   return null;
 }

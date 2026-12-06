@@ -16,7 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
@@ -457,8 +457,9 @@ void main() {
       contains(kSrsHomePairedCachePrefKey),
       reason: '描述的是这台设备配对的主机，不随备份 / 同步 / Profile 走',
     );
+    // 偏好层没接上的宿主（SrsTestAppModel 默认接一份固定偏好，这里要的正是「没装载」）。
     final SrsRemoteHostConnector connector = SrsRemoteHostConnector(
-      SrsTestAppModel(),
+      AppModel(testPlatformServices()),
       FfiFsrsEngine.create(),
     );
     expect(connector.readHomeCache, throwsStateError);

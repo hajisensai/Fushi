@@ -17,10 +17,9 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl;
-import 'package:fushi_audio/fushi_audio.dart'
-    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
@@ -34,6 +33,7 @@ import '../../helpers/real_until.dart';
 /// 同一个菜单，以及库里行没了时作品页自己退出。
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, Directory root) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireLocalAudioForTesting(
       prefsRepo: PreferencesRepository(_db),
       databaseDirectory: root,
@@ -44,6 +44,19 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   String get mangaOcrEnginePreference => MangaOcrEnginePreference.localOnnx.key;
@@ -158,7 +171,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
         bookKey: _bookKey,
         title: _bookKey,
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -308,7 +321,7 @@ void main() {
     // 阅读器写位置 → 作品页跟着库的写入通知刷新，不用重进。
     await tester.runAsync(
       () => ReaderProgressStore(f.db).commit(
-        LocalProgressWrite(
+        const LocalProgressWrite(
           bookUid: _bookUid,
           sectionIndex: 3,
           normCharOffset: 0,

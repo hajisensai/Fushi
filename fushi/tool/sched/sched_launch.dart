@@ -706,6 +706,33 @@ Future<(int, SchedSpawnWay)> schedSpawnDetached(
     );
     return (p.pid, SchedSpawnWay.dartDetached);
   }
+  return (
+    await schedSpawnViaWmi(
+      executable,
+      args,
+      workingDirectory: workingDirectory,
+    ),
+    SchedSpawnWay.wmi,
+  );
+}
+
+/// [schedSpawnDetached]'s Windows form inside a Job Object: WMI
+/// Win32_Process.Create ([SchedSpawnWay.wmi]); the pid.
+///
+/// Its window is hidden (Win32_ProcessStartup.ShowWindow = SW_HIDE). The
+/// daemon is a console program and WMI gives it a console of its own; shown,
+/// that console is a Windows Terminal window titled with dartvm.exe's path
+/// (when WT is the default terminal) that takes the focus each time a
+/// daemon starts (measured 2026-12-04: every running daemon had one). Hidden,
+/// it is still a console, which the daemon's inherited-stdio children share
+/// (step_processes_windows.dart) instead of each getting a window. WMI
+/// refuses CREATE_NO_WINDOW in CreateFlags (return value 21), and
+/// DETACHED_PROCESS would leave the daemon without any console.
+Future<int> schedSpawnViaWmi(
+  String executable,
+  List<String> args, {
+  required String workingDirectory,
+}) async {
   final String cmd = <String>[
     executable,
     ...args,
@@ -716,9 +743,12 @@ Future<(int, SchedSpawnWay)> schedSpawnDetached(
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      r'$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create '
+      r'$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly '
+          r'-Property @{ShowWindow=[uint16]0}; '
+          r'$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create '
           r'-Arguments @{CommandLine=$env:FUSHI_SCHED_CMD; '
-          r'CurrentDirectory=$env:FUSHI_SCHED_CWD}; '
+          r'CurrentDirectory=$env:FUSHI_SCHED_CWD; '
+          r'ProcessStartupInformation=$si}; '
           r'[Console]::Out.WriteLine("$($r.ReturnValue) $($r.ProcessId)")',
     ],
     environment: <String, String>{
@@ -733,7 +763,7 @@ Future<(int, SchedSpawnWay)> schedSpawnDetached(
       '(WMI: exit ${r.exitCode} ${r.stdout} ${r.stderr})',
     );
   }
-  return (int.parse(out[1]), SchedSpawnWay.wmi);
+  return int.parse(out[1]);
 }
 
 /// Quotes one argument for a Windows command line (CommandLineToArgvW

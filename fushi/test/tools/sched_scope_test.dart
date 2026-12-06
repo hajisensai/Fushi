@@ -69,7 +69,7 @@ void main() {
 
   test('overrides: FUSHI_SCHED_SCOPE, and a FUSHI_HEAVY_DIR of its own (a '
       'test\'s isolated state) stays as it was', () {
-    final SchedReleased released = (
+    const SchedReleased released = (
       generation: kSchedGeneration,
       behaviourHash: 'h-mine',
     );

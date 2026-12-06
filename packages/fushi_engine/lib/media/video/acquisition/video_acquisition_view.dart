@@ -161,7 +161,7 @@ class VideoAcquisitionView {
       parseUntrusted(
         'video acquisition view',
         json,
-        (Object? _) => _decode(json),
+        (Map<String, Object?> json) => _decode(json),
       );
 
   static VideoAcquisitionView _decode(Map<String, Object?> json) {

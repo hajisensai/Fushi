@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // BUG-5576：flutter_logs（底层 RxLogs）在 Android 上没给 logsExportDirectoryName 时，
 // 把「导出目录」解析成 getExternalFilesDir(null) 根本身，zipsRetentionPeriodInDays
 // （默认 3）到期后冷启动对它 deleteRecursively——Android/data/<包名>/files 整树删光，

@@ -57,18 +57,6 @@ abstract final class DynamicCalls {
       'media_kit 的 NativePlayer 句柄按 dynamic 持有，mpv 命令 / 属性读写走 dynamic 调用',
     ),
     Allowance(
-      'fushi/lib/src/models/theme_notifier.dart',
-      DynamicCalls.callKind,
-      1,
-      '偏好读取 _get 返回 dynamic，直接取 .isEmpty',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/dictionary_popup_webview.dart',
-      DynamicCalls.callKind,
-      8,
-      'JS 回调回来的 extraData（JSON）逐层下标',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/video_remote_page.dart',
       DynamicCalls.callKind,
       4,

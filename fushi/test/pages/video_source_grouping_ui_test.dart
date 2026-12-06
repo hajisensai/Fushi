@@ -49,7 +49,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enable scraping for this source'), findsNothing);
     await tester.tap(find.text('Save'));
-    // BUG-4349 起改分组方式即按新方式重扫该来源：重扫是真 IO（扫描根目录），只在
+    // 屏障：BUG-4349 起改分组方式即按新方式重扫该来源：重扫是真 IO（扫描根目录），只在
     // runAsync 里推进；扫完通知一次媒体库，保存收尾再通知一次。
     // 扫描的文件系统 IO 只在 runAsync 里完成。
     await pumpRealUntil(

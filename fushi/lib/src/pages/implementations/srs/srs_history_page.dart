@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_devices_section.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart';
@@ -54,8 +56,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -259,11 +259,14 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     if (app.isDatabaseReady) {
       final SyncRepository repo = SyncRepository(app.database);
       ownDeviceId = await repo.getOrCreateDeviceId();
-      for (final FushiClientUrl u in await repo.getFushiClientUrls()) {
-        final String? hostId = u.hostId;
+      final HostIdentityBook<FushiClientUrl> book = await repo
+          .getHostIdentityBook();
+      for (final FushiClientUrl u in book.rows) {
         final String? name = u.deviceName?.trim();
-        if (hostId == null || name == null || name.isEmpty) continue;
-        hostNames.putIfAbsent(hostId, () => name);
+        if (name == null || name.isEmpty) continue;
+        if (book.identityOf(u) case HostIdIdentity(:final String hostId)) {
+          hostNames.putIfAbsent(hostId, () => name);
+        }
       }
     }
     if (!mounted) return;
@@ -399,14 +402,18 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   // ---------------------------------------------------------------- 存储位置
 
   Future<void> _saveFolders(List<SrsFolderLocation> folders) async {
-    await ref.read(appProvider).setSrsFolderLocations(folders);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setSrsFolderLocations(folders);
     // 改完立刻跑一轮文件夹位置（新加的马上有一份完整副本）；失败显示在该行上。
     await ref.read(srsAppRuntimeProvider)?.sync.syncFolderLocations();
   }
 
   /// 开 / 关一个同步通道位置的复习同步（只停复习，通道的常规同步照常）。打开时立刻跑一轮全部位置。
   Future<void> _setChannelEnabled(String id, bool enabled) async {
-    await ref.read(appProvider).setSrsLocationEnabled(id, enabled);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setSrsLocationEnabled(id, enabled);
     if (!mounted) return;
     setState(() {});
     if (enabled) {
@@ -421,13 +428,11 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     required ValueChanged<bool>? onChanged,
   }) => KeyedSubtree(
     key: key,
-    child: isGlassDesign(context)
-        ? glassSettingsSwitch(
-            context: context,
-            value: value,
-            onChanged: onChanged,
-          )
-        : adaptiveSwitch(context: context, value: value, onChanged: onChanged),
+    child: adaptiveSettingsSwitch(
+      context: context,
+      value: value,
+      onChanged: onChanged,
+    ),
   );
 
   /// 「添加存储位置」：文件夹在这里直接选；云盘与 Fushi 互联去各自的设置页配置（配好后复习数据自动随它们同步）。
@@ -475,7 +480,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     );
     if (path == null || !mounted) return;
     final List<SrsFolderLocation> folders = ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .srsFolderLocations;
     if (folders.any((SrsFolderLocation l) => l.path == path)) return;
     await _run('addFolder', () async {
@@ -499,7 +504,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     await _run('editFolder', () async {
       await _saveFolders(<SrsFolderLocation>[
         for (final SrsFolderLocation x
-            in ref.read(appProvider).srsFolderLocations)
+            in ref.read(preferencesRepositoryProvider).srsFolderLocations)
           x.id == l.id ? edited : x,
       ]);
     }, failure: (_) => t.srs_timeline_location_unavailable);
@@ -520,7 +525,9 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
       // 配置里去掉、同一个事务里记进「内核待忘」清单；内核忘掉这个位置的同步状态、不再向它转发（`location_forget`）
       // 由同步调度器做——复习模块没起（没有运行时）时等它起来再忘，忘不掉的留在清单里下一轮再来。位置上的文件与本机
       // 卡片不动。
-      await ref.read(appProvider).removeSrsFolderLocation(l.id);
+      await ref
+          .read(preferencesRepositoryProvider)
+          .removeSrsFolderLocation(l.id);
       final SrsSyncScheduler? sync = ref.read(srsAppRuntimeProvider)?.sync;
       if (sync != null) {
         unawaited(
@@ -548,7 +555,9 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     }
     if (s?.error == kSrsSync2BadKdf) return t.srs_timeline_location_bad_kdf;
     if (s?.encrypted ?? false) return t.srs_timeline_location_encrypted;
-    final SrsLocationKey? k = ref.read(appProvider).srsLocationKeys[locationId];
+    final SrsLocationKey? k = ref
+        .read(preferencesRepositoryProvider)
+        .srsLocationKeys[locationId];
     if (k != null && k.pendingEnable) {
       return t.srs_timeline_location_encrypt_pending;
     }
@@ -563,13 +572,15 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
         .read(srsAppRuntimeProvider)
         ?.sync
         .locationCrypto[locationId];
-    final SrsLocationKey? k = ref.read(appProvider).srsLocationKeys[locationId];
+    final SrsLocationKey? k = ref
+        .read(preferencesRepositoryProvider)
+        .srsLocationKeys[locationId];
     final SrsKdf? kdf = s?.kdf;
     if (s?.error == kSrsSync2EncryptionMissing && k != null) {
       // 位置上的 kdf 不见了（本机开过加密）：用本机这把密钥重新写上（同一份盐与校验值），不降级成明文。
       await _run('encrypt', () async {
         await ref
-            .read(appProvider)
+            .read(preferencesRepositoryProvider)
             .setSrsLocationKey(
               locationId,
               SrsLocationKey(keyHex: k.keyHex, kdf: k.kdf, pendingEnable: true),
@@ -601,7 +612,9 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
           pass,
           kdf: kdf,
         );
-        await ref.read(appProvider).setSrsLocationKey(locationId, key);
+        await ref
+            .read(preferencesRepositoryProvider)
+            .setSrsLocationKey(locationId, key);
         await ref.read(srsAppRuntimeProvider)?.syncNow();
         final String? err = ref
             .read(srsAppRuntimeProvider)
@@ -632,7 +645,9 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
         pass,
         pendingEnable: true,
       );
-      await ref.read(appProvider).setSrsLocationKey(locationId, key);
+      await ref
+          .read(preferencesRepositoryProvider)
+          .setSrsLocationKey(locationId, key);
       await ref.read(srsAppRuntimeProvider)?.syncNow();
       FushiToast.show(
         msg: t.srs_timeline_location_encrypt_done,
@@ -670,13 +685,14 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
       final int? prev = lastOk[id];
       lastOk[id] = prev == null || (at != null && at > prev) ? at : prev;
     }
-    final List<SrsFolderLocation> folders = ref
-        .watch(appProvider)
-        .srsFolderLocations;
+    final PreferencesRepository prefs = ref.watch(
+      preferencesRepositoryProvider,
+    );
+    final List<SrsFolderLocation> folders = prefs.srsFolderLocations;
     final Map<String, Object> errors =
         ref.read(srsAppRuntimeProvider)?.sync.folderErrors ??
         const <String, Object>{};
-    final Set<String> disabled = ref.watch(appProvider).srsDisabledLocations;
+    final Set<String> disabled = prefs.srsDisabledLocations;
     final List<String> channels = <String>[
       for (final String id in <String>{...lastOk.keys, ...disabled})
         if (!id.startsWith('folder:')) id,
@@ -921,13 +937,12 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_timeline_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem a in _actions)
                 FushiIconButton(

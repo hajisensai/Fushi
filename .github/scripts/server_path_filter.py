@@ -22,12 +22,33 @@ ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
 SERVER = 'fushi_server'
 
 
+_TOP_LEVEL_KEY = re.compile(r'([A-Za-z_][\w-]*):(?:\s|#|$)')
+_SIBLING_PATH = re.compile(r'\s+path:\s*["\']?\.\./([\w.-]+)')
+
+
+def dependencies_section(pubspec: str) -> list[str]:
+    """Lines of the top-level `dependencies:` mapping (not dev_/dependency_overrides).
+
+    YAML block structure, line by line: the section starts at a column-0 `dependencies:` key and
+    runs until the next column-0 key. Blank lines and column-0 comments do not end it (a comment
+    between two dependencies is still inside the mapping).
+    """
+    section: list[str] = []
+    inside = False
+    for line in pubspec.splitlines():
+        top = _TOP_LEVEL_KEY.match(line)
+        if top is not None:
+            inside = top.group(1) == 'dependencies'
+            continue
+        if inside:
+            section.append(line)
+    return section
+
+
 def path_deps(package: str) -> list[str]:
     text = (ROOT / 'packages' / package / 'pubspec.yaml').read_text(encoding='utf-8')
-    block = re.search(r'^dependencies:\n(.*?)(?=^\S|\Z)', text, re.S | re.M)
-    if block is None:
-        return []
-    return re.findall(r'^\s+path:\s*["\']?\.\./([\w.-]+)', block.group(1), re.M)
+    return [m.group(1) for line in dependencies_section(text)
+            if (m := _SIBLING_PATH.match(line)) is not None]
 
 
 def server_packages() -> list[str]:

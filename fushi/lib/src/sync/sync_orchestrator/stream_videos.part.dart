@@ -47,7 +47,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
             if (!hostUids.contains(r.bookUid) &&
                 isSyncableStreamVideo(
                   bookUid: r.bookUid,
-                  videoPath: r.videoPath,
+                  videoPath: rootRegistry.localPathOrEmpty(r.videoPath),
                 ))
               r,
         ]..sort(
@@ -113,7 +113,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
       if (row == null ||
           !isSyncableStreamVideo(
             bookUid: row.bookUid,
-            videoPath: row.videoPath,
+            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
           )) {
         continue;
       }
@@ -130,7 +130,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
           row.bookUid,
           StreamVideoRegistration(
             title: row.title,
-            url: row.videoPath.trim(),
+            url: rootRegistry.localPathOrEmpty(row.videoPath).trim(),
             streamSpecJson: row.streamSpecJson,
             importedAt: row.importedAt,
           ),

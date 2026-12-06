@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
 /// 有原生实现的平台（与通道清单 `fushi/tool/platform_channels/manifest.dart` 的
 /// `ChannelPlatform` 一一对应）。
@@ -137,26 +138,28 @@ abstract class FushiChannelMethod {
 
 /// 调了当前平台原生侧没实现的方法：调用方漏了 [FushiChannelMethod.isSupported] 判断。
 ///
-/// 这是调用方的编程错误，不是运行期的平台状况，所以是 [Error] 而不是 Exception：
-/// 不该被 catch 吞掉。
-class FushiChannelUnsupportedError extends UnsupportedError {
-  FushiChannelUnsupportedError(String channel, FushiChannelMethod method)
-    : super(
-        '$channel.${method.name} 在 '
-        '${currentFushiChannelPlatform?.name ?? 'web'}'
-        '${currentFushiChannelPlatform == FushiChannelPlatform.android ? ' ${currentFushiAndroidEngine?.name ?? '未声明的'} 引擎' : ''}'
-        ' 上没有原生实现'
-        '（清单只登记了 ${method.platforms.map((FushiChannelPlatform p) => p.name).join(', ')}'
-        '${method.androidEngines.isEmpty ? '' : '；Android 引擎 ${method.androidEngines.map((FushiAndroidEngine e) => e.name).join(', ')}'}；'
-        '调用前先问 isSupported）',
-      );
-}
+/// 这是调用方的编程错误，不是运行期的平台状况，所以是 fushi_failures 声明的编程错误
+/// [ContractError]（违反「先问 isSupported」的调用契约），不是 Exception：`on Exception`
+/// 边界不接它，它直接穿出去暴露漏判的调用方（BUG-5817）。
+ContractError _unsupportedHere(
+  String channel,
+  FushiChannelMethod method,
+) => ContractError(
+  '$channel.${method.name} 在 '
+  '${currentFushiChannelPlatform?.name ?? 'web'}'
+  '${currentFushiChannelPlatform == FushiChannelPlatform.android ? ' ${currentFushiAndroidEngine?.name ?? '未声明的'} 引擎' : ''}'
+  ' 上没有原生实现'
+  '（清单只登记了 ${method.platforms.map((FushiChannelPlatform p) => p.name).join(', ')}'
+  '${method.androidEngines.isEmpty ? '' : '；Android 引擎 ${method.androidEngines.map((FushiAndroidEngine e) => e.name).join(', ')}'}；'
+  '调用前先问 isSupported）',
+  method.name,
+);
 
 /// 登记了方法级契约的通道（唯一源：通道清单）。
 ///
 /// 只收本通道生成的方法常量 [M]，没有裸字符串的 `invokeMethod`：方法名拼错 / 清单外
 /// 的方法编译不过；[invoke] 先查方法的 [FushiChannelMethod.isSupported]，当前平台没有
-/// 原生实现就抛 [FushiChannelUnsupportedError]，不发调用、不靠 `MissingPluginException`
+/// 原生实现就抛编程错误 [ContractError]，不发调用、不靠 `MissingPluginException`
 /// 兜底。原生回调经 [setNativeCallHandler] 按清单分发。本类与设计系统无关（纯平台边界）。
 class FushiContractChannel<M extends FushiChannelMethod> {
   const FushiContractChannel(
@@ -187,11 +190,11 @@ class FushiContractChannel<M extends FushiChannelMethod> {
   @visibleForTesting
   MethodChannel get debugMethodChannel => _channel;
 
-  /// 调原生侧的 [method]。当前平台没有实现时抛 [FushiChannelUnsupportedError]。
+  /// 调原生侧的 [method]。当前平台没有实现时抛 [ContractError]（调用方漏判 isSupported）。
   Future<T?> invoke<T>(M method, [Object? arguments]) {
     assert(!method.fromNative, '$name.${method.name} 是原生发给 Dart 的回调');
     if (!method.isSupported) {
-      throw FushiChannelUnsupportedError(name, method);
+      throw _unsupportedHere(name, method);
     }
     return _channel.invokeMethod<T>(method.name, arguments);
   }

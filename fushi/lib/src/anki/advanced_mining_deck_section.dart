@@ -85,7 +85,7 @@ Future<AdvancedMiningDeckSection> loadAdvancedMiningDeckSection(
             .firstOrNull
             ?.$1;
         if (id == null) return;
-        await ref.read(appProvider).setSrsMiningDeckId(id);
+        await ref.read(preferencesRepositoryProvider).setSrsMiningDeckId(id);
       },
     );
   }
@@ -184,9 +184,9 @@ Future<AdvancedMiningFieldsSection?> loadAdvancedMiningFieldsSection(
   final AppModel appModel = ref.read(appProvider);
   return buildAdvancedMiningFieldsSection(
     settings,
-    remembered: appModel.advancedMiningVisibleFields,
-    setVisibleFields: (Set<String> names) =>
-        appModel.setAdvancedMiningVisibleFields(names.toList()..sort()),
+    remembered: appModel.prefsRepo.advancedMiningVisibleFields,
+    setVisibleFields: (Set<String> names) => appModel.prefsRepo
+        .setAdvancedMiningVisibleFields(names.toList()..sort()),
     loadPreview: fetchPayload == null
         ? null
         : advancedMiningFieldPreview(

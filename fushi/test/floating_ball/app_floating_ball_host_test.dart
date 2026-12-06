@@ -45,17 +45,23 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart'
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/real_until.dart';
 
 class _ReadyAppModel extends AppModel {
-  _ReadyAppModel() : super(testPlatformServices());
+  _ReadyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _ReadyAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
+}
 
+/// [_ReadyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ReadyAppModelTheme extends Fake implements ThemeNotifier {
   // 桩没有主题子系统；宿主读它决定球要不要动画。
   @override
   bool get einkMode => false;
@@ -1975,28 +1981,33 @@ void main() {
           );
         });
 
-        testWidgets('反馈 Eemf0HOZhj：引擎跟随全局（出厂本机模型）而模型没下载 → 设备自带、按屏幕截图识别', (
-          WidgetTester tester,
-        ) async {
-          target.modelReady = false;
-          await startOcr(tester);
-          final SystemOcrPlatform? engine = target.recognizeEngines.single;
-          expect(engine, isA<MethodChannelSystemOcr>());
-          expect(
-            (engine! as MethodChannelSystemOcr).screenText,
-            isTrue,
-            reason: 'Apple 据此走行识别 + 逐字框，不对整屏做文档版面分析',
-          );
-          expect(
-            ErrorLogService.instance.diagnosticEntries
-                .lastWhere(
-                  (ErrorLogEntry e) =>
-                      e.source == 'floating_ball.screen_ocr_timing',
-                )
-                .error,
-            startsWith('engine=systemOcr '),
-          );
-        }, skip: !screenOcrHasSystemEngine);
+        testWidgets(
+          '反馈 Eemf0HOZhj：引擎跟随全局（出厂本机模型）而模型没下载 → 设备自带、按屏幕截图识别',
+          (WidgetTester tester) async {
+            target.modelReady = false;
+            await startOcr(tester);
+            final SystemOcrPlatform? engine = target.recognizeEngines.single;
+            expect(engine, isA<MethodChannelSystemOcr>());
+            expect(
+              (engine! as MethodChannelSystemOcr).screenText,
+              isTrue,
+              reason: 'Apple 据此走行识别 + 逐字框，不对整屏做文档版面分析',
+            );
+            expect(
+              ErrorLogService.instance.diagnosticEntries
+                  .lastWhere(
+                    (ErrorLogEntry e) =>
+                        e.source == 'floating_ball.screen_ocr_timing',
+                  )
+                  .error,
+              startsWith('engine=systemOcr '),
+            );
+          },
+          // screenOcrHasSystemEngine（screen_ocr_engine.dart）的条件直接写在这里：派发层
+          // 只读得到本文件里的平台检查，写成别的文件里的 getter 时它不知道这条只在
+          // Windows / macOS 上跑（dist_platform_gate_guard_test）。
+          skip: !(Platform.isMacOS || Platform.isWindows || Platform.isAndroid),
+        );
 
         testWidgets('反馈 Eemf0HOZhj：截屏识字单独选了 Google Lens → 交给 Lens 识别器', (
           WidgetTester tester,

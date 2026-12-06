@@ -15,7 +15,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinSwitch;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -127,16 +128,22 @@ class ImageZoomFrame extends StatelessWidget {
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: FushiIconButton(
-                icon: FushiIcons.close,
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                backgroundColor: isGlassDesign(context)
-                    ? null
-                    : cs.secondaryContainer.withValues(alpha: 0.92),
-                enabledColor: isGlassDesign(context)
-                    ? null
-                    : cs.onSecondaryContainer,
-                onTap: () => Navigator.pop(context),
+              // M3E：secondaryContainer 92% 圆底；Apple：组件自带的玻璃圆钮。
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  backgroundColor: cs.secondaryContainer.withValues(
+                    alpha: 0.92,
+                  ),
+                  enabledColor: cs.onSecondaryContainer,
+                  onTap: () => Navigator.pop(context),
+                ),
+                apple: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onTap: () => Navigator.pop(context),
+                ),
               ),
             ),
           ),
@@ -211,7 +218,7 @@ Future<void> showImageCopyContextMenu(
   // 界面大小≠100% 时菜单会偏离图片 factor≈scale（BUG-261 同型，视频右键已修）。
   //
   // 修法与 BUG-129/261 同范式：不读 scale 数值逆算（自动模式下生效 scale ≠
-  // appModel.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
+  // appModel.themeNotifier.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
   // 变换链映射到 Overlay 本地坐标系——其间的 FittedBox 缩放被 render transform 自动
   // 吸收，对任意 scale（含自动模式）自洽无残差；scale=1 时变换为单位阵，逐像素等价
   // （向后兼容）。

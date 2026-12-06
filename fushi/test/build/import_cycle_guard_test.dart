@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/test_driver/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -187,9 +192,46 @@ import 'package:test/test.dart';
 /// `MediaCoverService`（书的 override 要 AppModel）——这个只有扫描 / 下载入库用的写盘函数
 /// 挪进本文件，直接经引擎封面 writer 落盘。三件出环，回到 617。
 ///
+/// 2026-12-05 integration/batch5 合入 #4917 / #4918 后实测 618（+1）：阅读器书会话
+/// `reader_book_session`（#4917）持 Kavita 开书同步会话，`kavita_epub_sync` 只为读绑定 / 记同步戳
+/// 建 `KavitaBookService`（删书原语要 `ReaderFushiSource` / AppModel）。绑定读写与「采用服务器
+/// 进度」挪进只碰库的 `kavita_book_binding_store.dart`，同步会话与书会话两件出环，降到 616，
+/// 上限随之下调。
+///
+/// 2026-12-06 integration/batch6 F7 第三轮（弹窗入口 / 窄接口）：互联 host 自更新
+/// `host_self_update_service`、手动检查更新 `app_update_check`、AI 下视频组合根
+/// `app_video_acquisition_assembly` 原来以整个 AppModel 为参数，改收窄接口
+/// `AppHostSelfUpdaterContext` / `AppUpdateCheckHost` / `VideoAcquisitionHostContext`（AppModel
+/// 实现）后连同只依赖它们的件出环（-4）；新抽出的弹窗入口域 `popup_dictionary_entry` 要开
+/// in-app 查词弹窗页、读词典字体（经 popup_settings_injection），在环里（+1）。降到 613，上限随之下调。
+///
+/// 2026-12-06 integration/batch6 F7 第三轮 2/2（互联域装配）：查词弹窗字体端点
+/// `dictionary_webview_media` 只为一个主机名常量、字体路径判据和字体魔数校验 import 了
+/// `ReaderFushiSource` 与阅读器页面，改用 `ReaderCustomFontCss` 与挪进 `reader_settings` 的
+/// `isValidFontData` 后出环，连带 `gal_hook_mining_coordinator` → `game_stream_mining` →
+/// `fushi_server_controller` 一起出环（-4）；新抽出的互联域装配 `sync_host_assembly` 要装配
+/// 删书 / 查词音频 / 制卡链等在环里的件，在环里（+1）。降到 610，上限随之下调。合流时 L4 第三轮
+/// 拆出的 `manga_bookmarks_controller` 只为书架条目 / 当前章键两项 import 了整个
+/// `manga_chapter_loader`（在环里），一起入环（+1）；改成依赖它自己声明的窄接口
+/// `MangaBookmarkChapterContext`（装载器实现）后出环，仍是 610。
+///
+/// 同批 L4 第三轮 2/2（漫画阅读页 part 收成 `page/` 下的类）：七个 part 改成独立库后，阅读设置 /
+/// 翻页导航 / 窗口文档 / 朗读等对象经 `manga_reader_ocr_controller → manga_ocr_wizard_engines`
+/// 与 `ReaderFushiSource.instance`、TTS 声音设置页一起进了环（实测 621）。根子是引擎集合
+/// 值类型 `MangaOcrWizardEngines` 与它的生产装配（读 AppModel 偏好、互联客户端、大模型档位）
+/// 写在一个文件里：只持有 / 传递引擎集合的件（OCR 控制器、整卷任务流、引擎探测、自动 OCR、
+/// 章装载器、阅读器顶栏）都为一个类型连到了 AppModel。装配挪进
+/// `manga_ocr_wizard_engines_assembly.dart`（`resolveMangaOcrWizardEngines`），阅读页各对象读
+/// 全局阅读偏好 / 打开声音设置改走各自宿主口，取页图 / 收临时目录的两个小工具挪到叶子
+/// `manga_page_scratch_io.dart`。这些件连同原在环里的装载器 / OCR 控制器 / 顶栏一起出环，
+/// 降到 603。同一轮把页面上剩下的统计侧栏 / 来源回看 / 配置档解析 / barrier 转发 / 悬浮球场景 /
+/// 本章未下载视图也拆成 `page/` 下的对象与 widget；统计侧栏本体 `reader_statistics_sheet` 只为图表
+/// 进场动画 `StatChartEntrance`（纯动效 widget）import 了整个 `stat_shared`（读 AppModel / Profile），
+/// 动效挪进叶子 `stat_chart_entrance.dart` 后侧栏出环，降到 602，上限随之下调。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 617;
+const int kMaxCycleFiles = 602;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -252,6 +294,44 @@ const List<String> kLeafEntries = <String>[
   'lib/src/ops/op_gates.dart',
   'lib/src/settings/content_language_cli.dart',
   'lib/src/media/video/bluray_disc_collection_artwork.dart',
+  // 2026-12-06 F7 第三轮：互联 host 自更新、手动检查更新、AI 下视频组合根只经窄接口读宿主。
+  'lib/src/updates/host_self_update_service.dart',
+  'lib/src/updates/app_update_check.dart',
+  'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
+  // 2026-12-06 F7 第三轮 2/2：查词弹窗字体端点、gal 制卡协调器、游戏串流制卡、互联服务端控制器出环；
+  // 远端制卡结果映射与远端服务工厂接口是叶子。
+  'lib/src/pages/implementations/dictionary_webview_media.dart',
+  'lib/src/mining/gal_hook_mining_coordinator.dart',
+  'lib/src/sync/game_stream_mining.dart',
+  'lib/src/sync/fushi_server_controller.dart',
+  'lib/src/sync/remote_mine_result.dart',
+  'lib/src/sync/host_remote_service_factory.dart',
+  // 合流 L4 第三轮：漫画书签控制器只依赖章上下文窄接口，不经装载器入环。
+  'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
+  // 合流 L4 第三轮 2/2：引擎集合值类型与生产装配分文件，阅读页对象只经宿主口读全局阅读偏好。
+  'lib/src/media/manga/manga_ocr_wizard_engines.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+  'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+  'lib/src/media/manga/reader/page/manga_reader_settings_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+  'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+  'lib/src/media/manga/reader/page/manga_jump_history_controller.dart',
+  'lib/src/media/manga/reader/page/manga_kavita_sync_controller.dart',
+  'lib/src/media/manga/reader/page/manga_page_curl_controller.dart',
+  'lib/src/media/manga/reader/page/manga_upscale_glue.dart',
+  'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
+  'lib/src/media/manga/reader/page/manga_companion_controller.dart',
+  'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
+  'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
+  'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+  'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+  'lib/src/media/manga/reader/page/manga_profile_resolver.dart',
+  'lib/src/media/manga/reader/page/manga_barrier_forwarder.dart',
+  'lib/src/media/manga/reader/page/manga_floating_ball_scene.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_not_downloaded_view.dart',
+  'lib/src/reader/reader_statistics_sheet.dart',
+  'lib/src/pages/implementations/stat_chart_entrance.dart',
 ];
 
 const List<String> kBarrels = <String>[

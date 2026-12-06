@@ -158,7 +158,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       // 已确认是本平台的纯复制手势，且有 WebView：接管这条复制路径并吞键。全部可见面
       // 都没有选区时静默跳过（不覆盖剪贴板），但仍吞键——阅读器的复制键没有其它合法
       // 语义。无 WebView 时不吞键，交回默认解析。
-      if (_controller != null || _lyricsController != null) {
+      if (_controller != null || _lyrics.controller != null) {
         unawaited(_copyNativeSelectionToClipboard());
         return KeyEventResult.handled;
       }
@@ -370,18 +370,14 @@ extension _ReaderCaret on _ReaderFushiPageState {
     // press fired), even when the caret left meanwhile; a new press needs the
     // caret, and a stray repeat / release (its press went elsewhere) is not
     // ours.
-    final bool pressInFlight = _gamepadAHoldTimer != null || _gamepadALongFired;
+    final bool pressInFlight = _pageTurn.gamepadAPressInFlight;
     if (event is KeyDownEvent) {
       if (!_caretActive) return null;
     } else if (!pressInFlight) {
       return null;
     }
     if (event is KeyDownEvent) {
-      if (_gamepadAHoldTimer != null) return KeyEventResult.handled;
-      _gamepadALongFired = false;
-      _gamepadAHoldTimer = Timer(const Duration(milliseconds: 500), () {
-        _gamepadAHoldTimer = null;
-        _gamepadALongFired = true;
+      _pageTurn.beginGamepadAHold(() {
         if (!mounted || !_focusNavEnabled || !_caretActive) return;
         unawaited(_runCaretAction(CaretAction.longPress));
       });
@@ -389,8 +385,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
     if (event is KeyRepeatEvent) return KeyEventResult.handled;
     if (event is KeyUpEvent) {
-      final bool longFired = _gamepadALongFired;
-      _clearGamepadAHold();
+      final bool longFired = _pageTurn.endGamepadAHold();
       if (longFired || !_caretActive) return KeyEventResult.handled;
       unawaited(_runCaretAction(CaretAction.activate));
       return KeyEventResult.handled;
@@ -402,14 +397,14 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// WebView，把它的选区写系统剪贴板（[copyFromTopmostSurfaceWithSelection]）。
   ///
   /// 候选自顶向下：可见词典弹窗各层（最上层在前，弹窗自己负责穿透 iframe 取选区与
-  /// 复制提示）→ 阅读面。阅读面在歌词覆盖层显示时是歌词 WebView（[_lyricsController]，
+  /// 复制提示）→ 阅读面。阅读面在歌词覆盖层显示时是歌词 WebView（[_lyrics.controller]，
   /// 正文被盖住，它残留的原生选区不是用户看得见的那份，不进候选），否则是正文
   /// [_controller]——与光标 / 查词按 `_caretOnLyrics` 在两个 controller 间切换同一事实，
   /// 只是这里看的是「哪一面在屏上」而不是光标在哪。
   /// 全部为空不写（不覆盖剪贴板已有内容）。
   Future<void> _copyNativeSelectionToClipboard() async {
     final InAppWebViewController? readingSurface = _lyricsOverlayShown
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     await copyFromTopmostSurfaceWithSelection(<Future<bool> Function()>[
       for (final DictionaryPopupWebViewState popup
@@ -441,12 +436,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
     if (text.isEmpty) return false;
     await Clipboard.setData(ClipboardData(text: text));
     return true;
-  }
-
-  void _clearGamepadAHold() {
-    _gamepadAHoldTimer?.cancel();
-    _gamepadAHoldTimer = null;
-    _gamepadALongFired = false;
   }
 
   /// Handles a gamepad button delivered via [GamepadButtonIntent] (desktop
@@ -746,7 +735,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           clearDictionaryResult();
           return KeyEventResult.handled;
         }
-        if (_audiobookController != null) {
+        if (_audiobook.controller != null) {
           unawaited(_showAppearanceSheet(initialSubPage: 'audiobook'));
         } else {
           unawaited(_openListenEntry());
@@ -756,7 +745,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
         // 一键停 / 续阅读统计计时（默认 P），与状态行 / 播放条内联读数里那颗
         // [ReaderStudyClockButton] 同一入口。纯状态切换、不动任何界面，故不像开面板
         // 的动作那样先关词典弹窗——查着词也能停表。
-        _toggleStudyClockManualPause();
+        _studyClock.toggleManualPause();
         return KeyEventResult.handled;
       case ShortcutAction.readerToggleFurigana:
         // 振假名 toggle 态的整页揭示 / 收回（CSS `body.show-all-rt`）：键盘 / 手柄
@@ -801,19 +790,19 @@ extension _ReaderCaret on _ReaderFushiPageState {
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.togglePlayPause();
+        _audiobook.controller?.togglePlayPause();
         return KeyEventResult.handled;
       case ShortcutAction.audiobookNextSentence:
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.skipToNextCue();
+        _audiobook.controller?.skipToNextCue();
         return KeyEventResult.handled;
       case ShortcutAction.audiobookPrevSentence:
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.skipToPrevCue();
+        _audiobook.controller?.skipToPrevCue();
         return KeyEventResult.handled;
       // 歌词模式按钮的快捷键（默认不绑，用户自绑）：与歌词页按钮同一执行体，正文态
       // 同样生效。没有有声书 / 「听书」模块关掉时不消费，让键冒泡给别的动作。
@@ -824,7 +813,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       case ShortcutAction.audiobookSpeedDown:
       case ShortcutAction.audiobookToggleLyricsMode:
       case ShortcutAction.audiobookToggleLyricsMask:
-        final AudiobookPlayerController? ctrl = _audiobookController;
+        final AudiobookPlayerController? ctrl = _audiobook.controller;
         if (ctrl == null || !_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
@@ -839,7 +828,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// current brightness (dark paper used to hard-code the highlight yellow, so
   /// the ring ignored the user's accent; now both follow the theme).
   String _caretRingColorCss() {
-    final Color accent = appModel
+    final Color accent = appModel.themeNotifier
         .buildColorScheme(
           _isReaderThemeDark ? Brightness.dark : Brightness.light,
         )
@@ -854,18 +843,18 @@ extension _ReaderCaret on _ReaderFushiPageState {
     // 歌词覆盖层在场时焦点环进歌词 WebView（[_surfaceController]），否则进正文。
     final InAppWebViewController? surface = _surfaceController;
     if (surface == null || !_readerContentReady || _caretBusy) return;
-    if (_lyricsMode && !_lyricsPageReady) return;
+    if (_lyrics.mode && !_lyrics.pageReady) return;
     _caretBusy = true;
     try {
       final Object? raw = await surface.evaluateJavascript(
-        source: _lyricsMode
+        source: _lyrics.mode
             ? ReaderLyricsCaretScripts.enterInvocation()
             : ReaderCaretScripts.enterInvocation(),
       );
       if (!mounted) return;
       // enter() returns {ok:false} on an empty page (no visible character).
       if (ReaderCaretScripts.moveStatus(raw) != 'moved') return;
-      if (_lyricsMode) {
+      if (_lyrics.mode) {
         // 激活后暂停播放跟随滚动：setCue 只换高亮，不抢滚动。
         await surface.evaluateJavascript(
           source: 'window.__lyricsCaretActive = true;',
@@ -891,11 +880,11 @@ extension _ReaderCaret on _ReaderFushiPageState {
         );
         break;
       case CaretSurface.lyrics:
-        _lyricsController?.evaluateJavascript(
+        _lyrics.controller?.evaluateJavascript(
           source: ReaderLyricsCaretScripts.exitInvocation(),
         );
         // 退出焦点：恢复播放跟随并立即把当前播放行重新居中。
-        _lyricsController?.evaluateJavascript(
+        _lyrics.controller?.evaluateJavascript(
           source:
               'window.__lyricsCaretActive = false;'
               'if(window.__lyricsScrollToCue&&window.__lyricsGetCurrentIndex)'
@@ -1070,7 +1059,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     final Object? raw = await caretWeb.evaluateJavascript(
@@ -1107,7 +1096,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
         return;
       }
       final InAppWebViewController? caretWeb = _caretOnLyrics
-          ? _lyricsController
+          ? _lyrics.controller
           : _controller;
       if (caretWeb == null) return;
       final Object? raw = await caretWeb.evaluateJavascript(
@@ -1136,7 +1125,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1157,7 +1146,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1173,7 +1162,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1222,7 +1211,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
   Future<void> _caretRefresh() async {
     if (!_caretOnReader && !_caretOnLyrics) return;
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(

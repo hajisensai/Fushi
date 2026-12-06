@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:analyzer/dart/ast/ast.dart'
     show Expression, FunctionBody, Statement;
 import 'package:flutter_test/flutter_test.dart';
@@ -101,5 +103,94 @@ void f() {
     ];
     expect(calls('b'), <String>['b(2)', 'x.b(4)']);
     expect(calls('B'), <String>['B.named(3)']);
+  });
+
+  group('按「类型 + 成员名」定位（BUG-5876）', () {
+    final DartSource members = DartSource('''
+class Host {
+  Host(this.x);
+  Host.named() : x = 0;
+  // final int x = 9;
+  final int x;
+  static const int limit = 3;
+  int get value => x;
+  set value(int v) {}
+  /// Docs mention twice().
+  @override
+  String toString() => 'Host';
+}
+extension HostX on Host {
+  int twice() => x * 2;
+}
+final int topLevel = 1;
+''');
+
+    test('字段 / 构造器 / getter 与 setter / 扩展成员 / 顶层量都按名字取到', () {
+      expect(
+        members.declarationCode('x', owner: 'Host'),
+        contains('final int x;'),
+      );
+      expect(
+        members.declarationCode('limit', kind: DeclKind.field),
+        'static const int limit = 3;',
+      );
+      expect(members.declarationCode('Host.named'), contains(': x = 0'));
+      expect(members.declarationCode('Host'), 'Host(this.x);');
+      expect(() => members.declaration('value'), throwsA(isA<TestFailure>()));
+      expect(
+        members.declarationCode('value', kind: DeclKind.getter),
+        contains('=> x'),
+      );
+      expect(members.bodyCode('twice', owner: 'HostX'), contains('x * 2'));
+      expect(members.declarationCode('topLevel'), 'final int topLevel = 1;');
+      expect(members.typeCode('HostX'), startsWith('extension HostX on Host'));
+      expect(
+        members.declarationCode('toString', owner: 'Host'),
+        "String toString() => 'Host';",
+        reason: '不带文档注释与注解',
+      );
+    });
+
+    test('库跟 part：成员挪进 part 文件也找得到；part 文件缺失就红', () {
+      final Directory dir = Directory.systemTemp.createTempSync('dart_decl_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final String root = dir.path.replaceAll(r'\', '/');
+      File('$root/shell.dart').writeAsStringSync(
+        "part 'sub/a.part.dart';\nclass Shell { void stay() {} }\n",
+      );
+      Directory('$root/sub').createSync();
+      File('$root/sub/a.part.dart').writeAsStringSync(
+        "part of '../shell.dart';\n"
+        'extension ShellMoved on Shell { void moved() { stay(); } }\n',
+      );
+      final DartSource lib = DartSource.library('$root/shell.dart');
+      expect(lib.units, hasLength(2));
+      expect(lib.bodyCode('moved', owner: 'ShellMoved'), contains('stay();'));
+      expect(lib.pathOf(lib.body('moved')), '$root/sub/a.part.dart');
+      File('$root/sub/a.part.dart').deleteSync();
+      expect(
+        () => DartSource.library('$root/shell.dart'),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+
+    test('找不到时报出 lib/ 里的新落点（成员拆进别的 host 后守卫照着改入口）', () {
+      final DartSource appModel = DartSource('class AppModel {}');
+      expect(
+        () => appModel.body('refreshAfterSyncRun', owner: 'AppModel'),
+        throwsA(
+          isA<TestFailure>().having(
+            (TestFailure f) => f.message,
+            'message',
+            allOf(
+              contains(
+                'lib/src/sync/sync_host_assembly.dart 的 SyncHostAssembly',
+              ),
+              contains('DartSource.library'),
+            ),
+          ),
+        ),
+      );
+    });
   });
 }

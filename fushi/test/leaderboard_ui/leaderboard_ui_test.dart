@@ -1508,7 +1508,17 @@ void main() {
     tallView(tester);
     final LeaderboardService service = await activeService(tester);
     await tester.pumpWidget(wrap(service, const LeaderboardAccountPage()));
-    await settleIo(tester, selfCached);
+    // 打开账户页只拉设备列表（不 refreshSelf，资料缓存此时不会落盘）：等到设备行画出来。
+    await settleIo(
+      tester,
+      () => find
+          .byKey(
+            const ValueKey<String>('leaderboard-device-KeyOld0000000002'),
+            skipOffstage: false,
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
 
     await tester.scrollUntilVisible(
       byKey('leaderboard-device-KeyOld0000000002'),

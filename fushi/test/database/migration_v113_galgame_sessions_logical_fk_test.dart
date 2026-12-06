@@ -31,8 +31,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Game One',
-          exePath: '/g/one.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/one.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -40,8 +40,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g2',
           name: 'Game Two',
-          exePath: '/g/two.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/two.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

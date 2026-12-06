@@ -1,3 +1,7 @@
+// tests-for-changes: docs/bugs/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // 架构重构 I4（审计 model-provisioning-duplicated）对齐守卫：本机模型下载只经
 // `ModelAssetManager`。以前「单飞 + 进度 + 失败原因 + 取消」写了好几份，PR #4731
 // 复审时又在漫画分镜 / 超分模型里各找到一份没收编的单飞表——靠人盘点会漏，这里
@@ -73,7 +77,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 9,
-  nonModel: 55,
+  nonModel: 52,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
@@ -131,14 +135,11 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/media/novel/online/lnreader_online_book.dart': '在线轻小说章节 / 整本 EPUB',
   'lib/src/media/novel/web/web_novel_library.dart': '网络小说章节 / 插图',
   'lib/src/media/source_library/source_file_system.dart': '来源库远端媒体文件',
-  'lib/src/media/torrent/anime_download_subscription.dart': '番剧订阅种子文件',
-  'lib/src/media/torrent/anime_download_subtitle_resolver.dart': '番剧下载配套的字幕文件',
   'lib/src/media/video/bluray_java_runtime.dart': '蓝光 BD-J 的 Java 运行时（播放依赖）',
   'lib/src/media/video/online/anime_episode_downloader.dart': '在线番剧整集',
   'lib/src/media/video/online/anime_source_video_client.dart': '视频源扩展整集',
   'lib/src/media/video/url_stream_video.dart': '串流视频的字幕 / 附件',
   'lib/src/media/video/video_shader_downloader.dart': 'mpv 着色器',
-  'lib/src/models/app_model.dart': '媒体 / 种子下载的出站客户端',
   'lib/src/onboarding/recommended_pack.dart': '新手推荐字典包',
   'lib/src/onboarding/recommended_pack_download_controller.dart':
       '新手推荐字典包（下载控制器，Dio）',

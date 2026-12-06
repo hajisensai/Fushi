@@ -564,7 +564,7 @@ class SrsMiner with AnkiNoteComposer {
   }) async {
     try {
       return await _mine(settings, rawPayloadJson, context);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',
         error: e,
@@ -716,6 +716,10 @@ class SrsMiner with AnkiNoteComposer {
         deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );
+    } on NativeLibraryUnavailableError {
+      // fushi_fsrs / fushi_compute（笔记的数字 id 走 SrsIds.ankiNumericId）都是硬依赖：加载不了是
+      // 部署缺陷，不换成「这张没制成」。
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',

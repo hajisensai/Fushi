@@ -222,8 +222,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
     return <_VideoSidePanelKind>[
       _VideoSidePanelKind.subtitle,
       // 网页档的音轨只有站点上报了才有（目前只有 Netflix）。
-      if (!_webMode || (_controller?.audioTracks.isNotEmpty ?? false))
-        _VideoSidePanelKind.audio,
+      if (_driver.offersAudioPanel) _VideoSidePanelKind.audio,
       if (_hasChapters) _VideoSidePanelKind.chapters,
       if (_qualityCurrentLabel != null || _isYoutubeStream)
         _VideoSidePanelKind.quality,

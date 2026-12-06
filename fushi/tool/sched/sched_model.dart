@@ -36,6 +36,18 @@ extension type const SchedWorktree._(String key) {
 /// any eligible node; the others are a single unit.
 enum SchedJobKind { test, itest, analyze, build, other }
 
+/// How a slot is named in every log line, note and status: the node and
+/// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
+/// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
+/// everywhere in code; this is the one place they are shown.
+/// (2026-12-04, review of #4869: the daemon wrote `self-linux#0`, the
+/// remote node's messages inside the same line `self-linux#1`, for one
+/// slot.)
+String schedSlotLabel(String node, int slot) => '$node${schedSlotMark(slot)}';
+
+/// [slot] alone as [schedSlotLabel] shows it (`#1`).
+String schedSlotMark(int slot) => '#${slot + 1}';
+
 /// One machine. A remote node with `slots: 2` in workers.local.json is ONE
 /// node with [slots] = 2, not two nodes.
 class SchedNode {
@@ -74,10 +86,12 @@ class SchedNode {
 
   /// Memory all running tasks together may book: defaultHeavyBudgetMb of
   /// the node's RAM (this machine: FUSHI_HEAVY_BUDGET_MB or its own RAM; a
-  /// remote node: the RAM its probe reported, SchedProbe.memTotalMb). Null =
-  /// RAM unknown (a shim older than `mem_total_mb`): slots only. It is also
-  /// the node's limit: a job one batch of which books more here
-  /// (SchedJob.memMbOn) cannot run on it at all (sched_policy.dart).
+  /// remote node: [schedRemoteLimitMb] of the RAM its probe reported,
+  /// SchedProbe.memTotalMb -- its share, never more than its worker could
+  /// ever admit). Null = RAM unknown (a shim older than `mem_total_mb`):
+  /// slots only. It is also the node's limit: a job one batch of which
+  /// books more here (SchedJob.memMbOn) cannot run on it at all
+  /// (sched_policy.dart _memoryLimitBar).
   /// 2026-12-02: remote nodes had no budget, so self-linux (16 GB, no swap,
   /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
   /// killer took the analysis server (flutter analyze exit 247 = -9).
@@ -254,7 +268,7 @@ int schedBookMbOn(
 
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
 /// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
-/// than the node's limit -- its budget, defaultHeavyBudgetMb of its RAM, the
+/// than the node's limit -- its budget, [schedRemoteLimitMb] of its RAM, the
 /// same number that decides whether the job may go there at all -- so a
 /// runaway is ended and reported (and its peak books the kind past the
 /// limit there from then on) instead of taken by the kernel's OOM killer
@@ -276,7 +290,7 @@ int schedRemoteCapMb(
   int? pastCapMb,
 }) {
   if (memTotalMb == null) return capMb;
-  final int limit = defaultHeavyBudgetMb(memTotalMb, share: share);
+  final int limit = schedRemoteLimitMb(memTotalMb, share: share);
   if (pastCapMb != null && pastCapMb >= capMb) return limit;
   return capMb < limit ? capMb : limit;
 }
@@ -285,6 +299,33 @@ int schedRemoteCapMb(
 /// eighth of its RAM, at least 1 GB (RAM unknown: 1 GB).
 int schedRemoteReserveMb(int? memTotalMb) =>
     memTotalMb == null || memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
+
+/// A remote node's limit and budget (SchedNode.memBudgetMb, sched_daemon
+/// _RemoteNode.memBudgetMb): [share] of its RAM (defaultHeavyBudgetMb,
+/// DistWorkerConfig.memBudgetShare), and never more than the RAM less what
+/// the machine keeps free ([schedRemoteReserveMb]) -- the most its worker
+/// could ever admit (worker_proc.sh wp_mem_admit: available - held - floor
+/// >= need, and available is at most the RAM). The one structural judgment
+/// by memory of a remote node: a batch booked past it cannot run there at
+/// all (sched_policy.dart _memoryLimitBar, a "cannot"), and what the worker
+/// is asked for is held to it ([schedRemoteCapMb] -> [schedRemoteNeedMb]),
+/// so whatever its worker says when it turns a batch down for memory
+/// (mem-short) is about what else holds the machine's memory now, never
+/// that the batch could not fit there: the scheduler treats it as the node
+/// being unavailable for a backoff, bounded by kSchedStalledFor, and never
+/// as a reason the job cannot run there. 2026-12-02: a share near the whole
+/// RAM ("1/1") gave budgets the worker could never admit, and a mem-short
+/// answer was then taken for "cannot run there" -- for a passing shortage
+/// too (another run holding the memory), ending suites that could have
+/// run a few minutes later.
+int schedRemoteLimitMb(
+  int memTotalMb, {
+  HeavyBudgetShare share = kHeavyBudgetShare,
+}) {
+  final int budget = defaultHeavyBudgetMb(memTotalMb, share: share);
+  final int admissible = memTotalMb - schedRemoteReserveMb(memTotalMb);
+  return budget < admissible ? budget : admissible;
+}
 
 /// What one batch is estimated to take on a remote node, for its worker's
 /// admission (DIST_MEM_NEED_MB, worker_proc.sh wp_mem_admit): what batches
@@ -495,6 +536,6 @@ class SchedPlacement {
 
   @override
   String toString() =>
-      'SchedPlacement($job -> $node#$slot units=$units mem=$memMb est=$estMs'
+      'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
       '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
 }

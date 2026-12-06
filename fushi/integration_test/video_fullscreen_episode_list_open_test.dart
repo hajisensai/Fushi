@@ -24,7 +24,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBooksCompanion, rootRegistry;
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Video;
 
@@ -96,8 +97,8 @@ Future<String> _seedEpisode(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(File(videoPath).absolute.path),
-      coverPath: Value(File(coverPath).absolute.path),
+      videoPath: Value(rootRegistry.toStored(File(videoPath).absolute.path)),
+      coverPath: Value(rootRegistry.toStored(File(coverPath).absolute.path)),
     ),
   );
   return bookUid;
@@ -258,9 +259,9 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(false);
+      await appModel.prefsRepo.setVideoAutoPlayNext(false);
       // 焦点导航开着时 app 根的兜底节点才可聚焦（Esc 走 Navigator.maybePop 的那条路）。
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final List<String> uids = <String>[];

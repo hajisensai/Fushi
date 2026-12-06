@@ -854,7 +854,9 @@ MiningLayerDeps _miningLayerDeps(
     ),
     review: ReviewLayerDeps(
       miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-      backgroundMining: background ? () => appModel.srsMiningBackground : null,
+      backgroundMining: background
+          ? () => appModel.prefsRepo.srsMiningBackground
+          : null,
       onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
       // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
       writer: appModel.srsNoteWriter,
@@ -864,7 +866,7 @@ MiningLayerDeps _miningLayerDeps(
           _openSrsNote(ref, noteId, followWorkSession: followWorkSession),
     ),
     pairedHost: PairedHostBaseDeps(
-      client: appModel.createRemoteMiningClient,
+      client: appModel.syncHost.createRemoteMiningClient,
       // 「保存到」被主机退回默认时的提示跟着制卡结果走（RemoteMiningAnkiRepository 填
       // MineOutcome.notice）：单独弹一条会被紧随其后的结果提示顶掉（BUG-4287）。
       targetResetNotice: () => t.anki_mine_to_server_target_reset,
@@ -979,7 +981,7 @@ Future<SrsMiner?> _readSrsMiner(
           .minerFor(
             profileUid: await app.database.profileUidOf(miningProfileId),
             destination: app.srsMiningDestination,
-            fallbackRolloverHour: () => app.statDayResetHour,
+            fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
           );
     }
     final SrsDbStore? store = await ref.read(srsStoreProvider.future);

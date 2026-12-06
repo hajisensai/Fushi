@@ -221,7 +221,7 @@ class WebNovelSnapshot {
       return parseUntrusted(
         'web novel snapshot',
         root,
-        (Object? _) => _fromDecoded(raw, root),
+        (json) => _fromDecoded(raw, json),
       );
     } on FormatException {
       return null;
@@ -327,7 +327,7 @@ abstract final class WebArticleExtractor {
     return parseContract(
       'fwc_article_extract frame',
       parts.header,
-      (Object? _) => WebArticle._fromJson(parts.header, parts.body),
+      (Map<String, Object?> header) => WebArticle._fromJson(header, parts.body),
     );
   }
 
@@ -503,13 +503,13 @@ class WebNovelSession implements ffi.Finalizable {
       frame,
     );
     return parseContract('fwc_novel_session_ingest frame', parts.header, (
-      Object? _,
+      Map<String, Object?> header,
     ) {
       final Map<String, Object?> ingest =
-          parts.header['ingest']! as Map<String, Object?>;
+          header['ingest']! as Map<String, Object?>;
       return WebNovelIngest(
         article: WebArticle._fromJson(
-          parts.header['article']! as Map<String, Object?>,
+          header['article']! as Map<String, Object?>,
           parts.body,
         ),
         status: WebNovelIngestStatus.parse((ingest['status'] ?? '') as String),

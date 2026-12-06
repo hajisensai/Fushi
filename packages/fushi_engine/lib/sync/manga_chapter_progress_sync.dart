@@ -1,7 +1,7 @@
 /// 互联同步分章漫画的每章阅读进度（拍板台 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）。
 ///
-/// 经互联收下的章节式漫画（host 端是 Mihon / Aidoku 等分章条目），书级 `reader_positions` 只装
-/// 「当前章第几页」、不带章身份，不能拿来对齐（BUG-5352）；真正的进度在 `manga_chapter_states`
+/// 经互联收下的章节式漫画（host 端是 Mihon / Aidoku 等分章条目）没有书级进度（`BookProgressShape`，
+/// BUG-5352），进度只在 `manga_chapter_states`
 /// （每章页码、页内偏移、已读时刻，`updatedAt` 同时是「继续阅读」选章的依据）。两端章 key 逐字相同
 /// （client 的章表就是 host 页表端点给的章 key），所以按章做 last-write-wins，不需要三方基线：
 ///
@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
@@ -52,12 +53,14 @@ class RemoteMangaChapterState {
     required this.pageCount,
     required this.readAt,
     required this.updatedAtMs,
+    this.viewedAt,
   });
 
   /// 0-based 页码。
   final int lastPage;
 
-  /// webtoon 页内千分比；-1 = 无精确偏移。
+  /// webtoon 页内千分比（0..1000）；翻页 0；缺省 0。-1 = 「回到开头」（标未读）；v182 端发来
+  /// 的 -1 是「无精确偏移」，这条通道只传章节式作品的章，两种读法开章都落页首，不区分。
   final int lastFraction;
 
   /// 该章总页数；未知 null。
@@ -69,6 +72,11 @@ class RemoteMangaChapterState {
   /// 最后一次改动的时刻：LWW 的依据，也是「继续阅读」选章的依据，落地时逐字保留。
   final int updatedAtMs;
 
+  /// 最后一次在阅读器里看这一章的时刻（v183 只增字段 `viewedAt`，`MangaChapterStates.viewedAt`）；
+  /// null = 没看过，或对端是不带这一项的旧版。落地时与本端已有的取大，不参与 LWW 与同戳次序
+  /// （阅读必同时刷新 [updatedAtMs]，变化总随行一起传）。
+  final int? viewedAt;
+
   factory RemoteMangaChapterState.fromRow(MangaChapterStateRow row) =>
       RemoteMangaChapterState(
         lastPage: row.lastPage,
@@ -76,6 +84,7 @@ class RemoteMangaChapterState {
         pageCount: row.pageCount,
         readAt: row.readAt,
         updatedAtMs: row.updatedAt,
+        viewedAt: row.viewedAt,
       );
 
   /// 落进本端 `manga_chapter_states` 的一行。
@@ -90,17 +99,22 @@ class RemoteMangaChapterState {
     pageCount: pageCount,
     readAt: readAt,
     updatedAt: updatedAtMs,
+    viewedAt: viewedAt,
   );
 
-  /// 只换时间戳的副本。
-  RemoteMangaChapterState withUpdatedAt(int atMs) => atMs == updatedAtMs
+  /// 只换时间戳（[updatedAtMs] 与 [viewedAt]）的副本。
+  RemoteMangaChapterState withStamps({
+    required int updatedAtMs,
+    int? viewedAt,
+  }) => updatedAtMs == this.updatedAtMs && viewedAt == this.viewedAt
       ? this
       : RemoteMangaChapterState(
           lastPage: lastPage,
           lastFraction: lastFraction,
           pageCount: pageCount,
           readAt: readAt,
-          updatedAtMs: atMs,
+          updatedAtMs: updatedAtMs,
+          viewedAt: viewedAt,
         );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -109,6 +123,7 @@ class RemoteMangaChapterState {
     if (pageCount != null) 'pageCount': pageCount,
     if (readAt != null) 'readAt': readAt,
     'updatedAt': updatedAtMs,
+    if (viewedAt != null) 'viewedAt': viewedAt,
   };
 
   /// 解析一章；缺 `updatedAt` 或字段类型不对 → [FormatException]（整份拒收，不猜）。
@@ -128,10 +143,11 @@ class RemoteMangaChapterState {
     }
     return RemoteMangaChapterState(
       lastPage: intOf('lastPage') ?? 0,
-      lastFraction: intOf('lastFraction') ?? -1,
+      lastFraction: intOf('lastFraction') ?? 0,
       pageCount: intOf('pageCount'),
       readAt: intOf('readAt'),
       updatedAtMs: updatedAt,
+      viewedAt: intOf('viewedAt'),
     );
   }
 
@@ -142,16 +158,23 @@ class RemoteMangaChapterState {
       other.lastFraction == lastFraction &&
       other.pageCount == pageCount &&
       other.readAt == readAt &&
-      other.updatedAtMs == updatedAtMs;
+      other.updatedAtMs == updatedAtMs &&
+      other.viewedAt == viewedAt;
 
   @override
-  int get hashCode =>
-      Object.hash(lastPage, lastFraction, pageCount, readAt, updatedAtMs);
+  int get hashCode => Object.hash(
+    lastPage,
+    lastFraction,
+    pageCount,
+    readAt,
+    updatedAtMs,
+    viewedAt,
+  );
 
   @override
   String toString() =>
       'RemoteMangaChapterState(page=$lastPage, fraction=$lastFraction, '
-      'pages=$pageCount, readAt=$readAt, at=$updatedAtMs)';
+      'pages=$pageCount, readAt=$readAt, at=$updatedAtMs, viewedAt=$viewedAt)';
 }
 
 /// 章状态表 → `{"states": {…}}`。
@@ -198,7 +221,7 @@ final class MangaChapterRegister
 
   @override
   RemoteMangaChapterState withStamp(RemoteMangaChapterState v, int stamp) =>
-      v.withUpdatedAt(stamp);
+      v.withStamps(updatedAtMs: stamp, viewedAt: v.viewedAt);
 
   @override
   bool samePosition(RemoteMangaChapterState a, RemoteMangaChapterState b) =>
@@ -234,8 +257,33 @@ final class MangaChapterRegister
 /// [MangaChapterRegister] 的唯一实例。
 const MangaChapterRegister kMangaChapterRegister = MangaChapterRegister();
 
+/// 落地前把 [s] 的戳截到 [capFutureSyncStamp]（与 [registerLwwReplaces] 的比较口径一致）。
+/// 阅读时刻 [RemoteMangaChapterState.viewedAt] 同样截：它决定书在最近阅读里的次序，时钟走快的
+/// 设备写下的毒戳不该把书永远钉在最前。[landMangaChapterStates]（host 合并 PUT 与 client 落地）
+/// 写进库的每一行都经这里。
+RemoteMangaChapterState cappedMangaChapterState(
+  RemoteMangaChapterState s, {
+  required int nowMs,
+}) {
+  final int? viewedAt = s.viewedAt;
+  return registerWithCappedStamp(
+    kMangaChapterRegister,
+    s,
+    nowMs: nowMs,
+  ).withStamps(
+    updatedAtMs: capFutureSyncStamp(s.updatedAtMs, nowMs: nowMs),
+    viewedAt: viewedAt == null
+        ? null
+        : capFutureSyncStamp(viewedAt, nowMs: nowMs),
+  );
+}
+
 /// 把 [incoming] 按章 LWW 合并进 [db] 里书 [bookUid] 的章状态（一个事务内读-比较-写，与本机阅读器
 /// 的写入互不插队）。返回真正写下的章 key。host 合并 PUT 与 client 落地共用。
+///
+/// 经章状态仓落地（[MangaProgressStore.landWhere]）：写下的每一章都广播给开着的章会话，阅读器
+/// 在那一章上没翻过就跟过去，关书 flush 不把它盖回去（BUG-5655 的章级等价物）。单章作品那一章
+/// 是书级进度，不经这条通道写（返回空）。
 Future<List<String>> landMangaChapterStates(
   FushiDatabase db, {
   required String bookUid,
@@ -245,14 +293,13 @@ Future<List<String>> landMangaChapterStates(
   if (bookUid.isEmpty || incoming.isEmpty) {
     return Future<List<String>>.value(const <String>[]);
   }
-  return db.upsertMangaChapterStatesWhere(
+  return MangaProgressStore(db).landWhere(
     bookUid: bookUid,
     rows: <MangaChapterStateRow>[
       for (final MapEntry<String, RemoteMangaChapterState> e
           in incoming.entries)
         if (e.key.isNotEmpty)
-          registerWithCappedStamp(
-            kMangaChapterRegister,
+          cappedMangaChapterState(
             e.value,
             nowMs: nowMs,
           ).toRow(bookUid: bookUid, chapterKey: e.key),

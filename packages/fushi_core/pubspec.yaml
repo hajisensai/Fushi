@@ -16,16 +16,27 @@ dependencies:
   # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
   fushi_failures:
     path: ../fushi_failures
+  # 字幕选择编码的唯一实现（StoredSubtitleSource / SubtitleSourceShape 从它派生，BUG-5861）。
+  fushi_subtitle_ref:
+    path: ../fushi_subtitle_ref
   drift: ">=2.33.0 <2.34.0"
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2
+  # `@visibleForTesting`：测试专用的开库构造器（上下文可省）与快照锁只许测试调用，
+  # 由 analyzer 拦住生产代码（第 3 批 P0）；`@nonVirtual`：FushiDatabase.transaction 不许子类
+  # 覆写（进度仓的落库闭包只交给 drift 事务，BUG-5655 复审）。
+  meta: ^1.9.0
   # 专属临时根的进程会话按本进程的启动时刻命名（src/utils/process_start_stamp.dart：
   # Windows GetProcessTimes、macOS / iOS sysctl），并锁住会话目录本身
   # （src/utils/process_directory_lock.dart：POSIX flock、Windows 不共享删除的目录句柄）。
   ffi: ^2.1.3
-  # `@nonVirtual`：FushiDatabase.transaction 不许子类覆写（进度仓的落库闭包只交给 drift 事务，
-  # BUG-5655 复审）。
-  meta: ^1.9.0
+  # 开库 isolate 的回信信封（src/database/database.dart）：失败以原异常对象过边界。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
+  # 日文码点折叠原语（全角 ASCII / 宽度折叠、片假名→平假名）的唯一实现在 fushi_compute 的
+  # text/jp_codepoint_fold.dart（零依赖叶子，fushi_srs 等不带数据库的包也从那里取）。
+  fushi_compute:
+    path: ../fushi_compute
 
 dev_dependencies:
   test: ^1.24.0

@@ -230,7 +230,7 @@ void main() {
         isNot(contains('frag.normCharStart / _chapterCharCounts')),
       );
       expect(audio, isNot(contains('normCharStart: frag.normCharStart')));
-      expect(lookup, contains('_cachedSentenceRange = studyRange'));
+      expect(lookup, contains('studySpan: studyRange == null'));
       expect(
         lookup.replaceAll(RegExp(r'\s+'), ''),
         contains('_studyRangeForAudioFragment(frag'),

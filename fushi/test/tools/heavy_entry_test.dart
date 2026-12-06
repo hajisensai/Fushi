@@ -173,25 +173,25 @@ void main() {
       "    Directory(r'$root/.git').deleteSync(recursive: true);\n"
       '  });\n}\n',
     );
-    for (final List<String> git in <List<String>>[
-      <String>['add', '-A'],
-      <String>[
-        '-c',
-        'user.email=t@t',
-        '-c',
-        'user.name=t',
-        'commit',
-        '-qm',
-        'tests',
-      ],
-    ]) {
+    void git(List<String> args) {
       final ProcessResult g = Process.runSync(
         'git',
-        git,
+        args,
         workingDirectory: root,
       );
-      expect(g.exitCode, 0, reason: 'git ${git.join(' ')}: ${g.stderr}');
+      expect(g.exitCode, 0, reason: 'git ${args.join(' ')}: ${g.stderr}');
     }
+
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '-qm',
+      'tests',
+    ]);
     final Directory results = Directory('${tmp.path}/heavy/results');
     int remembered() => !results.existsSync()
         ? 0
@@ -473,22 +473,26 @@ String _miniCheckout(Directory tmp, String repoRoot) {
   File(
     '$root/tool/native_libs.sh',
   ).writeAsStringSync('printf "status\\tfresh\\n"\n');
-  for (final List<String> git in <List<String>>[
-    <String>['init', '-q'],
-    <String>['add', '-A'],
-    <String>[
-      '-c',
-      'user.email=t@t',
-      '-c',
-      'user.name=t',
-      'commit',
-      '-qm',
-      'init',
-    ],
-  ]) {
-    final ProcessResult r = Process.runSync('git', git, workingDirectory: root);
-    expect(r.exitCode, 0, reason: 'git ${git.join(' ')}: ${r.stderr}');
+  void git(List<String> args) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: root,
+    );
+    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
   }
+
+  git(<String>['init', '-q']);
+  git(<String>['add', '-A']);
+  git(<String>[
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  ]);
   return pkg;
 }
 

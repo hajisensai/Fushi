@@ -125,6 +125,12 @@ AnkiCardInfo _card(int id, int due, String expression) => AnkiCardInfo(
 );
 
 /// 假词频表：`common` 排名 1、`rare` 排名 9999。
+Future<List<List<FushiTermResult>>> _lookupBatch(
+  List<String> expressions,
+) async => <List<FushiTermResult>>[
+  for (final String e in expressions) _lookup(e),
+];
+
 List<FushiTermResult> _lookup(String expression) {
   final int rank = expression == 'common' ? 1 : 9999;
   return <FushiTermResult>[
@@ -181,8 +187,10 @@ void main() {
       runner: AnkiDeckRepositionRunner(
         repo,
         lookup: noFrequencies
-            ? (String e) => const <FushiTermResult>[]
-            : _lookup,
+            ? (List<String> es) async => <List<FushiTermResult>>[
+                for (final String _ in es) const <FushiTermResult>[],
+              ]
+            : _lookupBatch,
         snapshotDirectory: () async => tempDir,
       ),
       loadSettings: repo.loadSettings,
@@ -434,7 +442,7 @@ void main() {
     final r = build();
     final AnkiDeckRepositionRunner runner = AnkiDeckRepositionRunner(
       r.repo,
-      lookup: _lookup,
+      lookup: _lookupBatch,
       snapshotDirectory: () async => tempDir,
     );
 
@@ -476,7 +484,7 @@ void main() {
     final r = build();
     final AnkiDeckRepositionRunner runner = AnkiDeckRepositionRunner(
       r.repo,
-      lookup: _lookup,
+      lookup: _lookupBatch,
       snapshotDirectory: () async => tempDir,
     );
     File snap(String name) =>

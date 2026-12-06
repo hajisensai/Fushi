@@ -15,8 +15,8 @@
 /// 即跳过并如实报 `skipped`。
 ///
 /// 已知边界（不是本命令能修的）：
-/// - PDF：引擎没有纯 Dart 的 PDF 导入（`PdfImporter` 靠 pdfrx 插件栅格化封面），
-///   与代下载同口径以 `unsupportedOnThisHost` 报失败，不假装导入了。
+/// - PDF：走引擎的 `PdfImporter`（PDFium 由 `initServerPdfium` 加载），与代下载同口径：
+///   PDFium 加载不了报 `unsupportedOnThisHost`，文档本身打不开报 `documentUnreadable`。
 /// - `import auto` 对 zip / rar / 7z 小说包沿用代下载执行器的行为：解到**压缩包旁**
 ///   的同名目录再分类（执行器为下载目录设计，会在输入目录里留下解压产物）。
 /// - zip / 7z（含加密包）由原生库 `fushi_compute` 解；rar 需要 7-Zip 命令行
@@ -57,9 +57,8 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrOutDirName, kMangaOcrOutputFileName;
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/discovery_import_host.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
@@ -557,9 +556,7 @@ class _Importer {
 }
 
 class ImportCommands extends CliModule {
-  const ImportCommands({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const ImportCommands();
 
   @override
   List<String> get commands => const <String>['import', 'books'];
@@ -586,21 +583,20 @@ class ImportCommands extends CliModule {
   String get usage => kImportUsage;
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final ArgResults? leaf = command.command;
     if (name == 'books') {
       if (leaf == null) {
-        return _io.usage(
+        return io.usage(
           tr('缺少子命令', 'Missing subcommand'),
           'books backfill-isbn [--json]',
         );
       }
-      return ctx.withRuntime(
-        (ServerRuntime rt) => _backfillIsbn(rt, json: wantsJson(leaf)),
-      );
+      return ctx.withRuntime((ServerRuntime rt) => _backfillIsbn(rt, io));
     }
     if (leaf == null) {
-      return _io.usage(
+      return io.usage(
         tr('缺少子命令', 'Missing subcommand'),
         'import epub|manga|text|auto <path…> [--json]',
       );
@@ -608,7 +604,8 @@ class ImportCommands extends CliModule {
     return _import(leaf, ctx);
   }
 
-  Future<int> _import(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _import(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final String sub = leaf.name!;
     final String usageLine = switch (sub) {
       'epub' => 'import epub <file.epub|dir…> [--json]',
@@ -618,7 +615,7 @@ class ImportCommands extends CliModule {
       _ => 'import auto <path…> [--json]',
     };
     if (leaf.rest.isEmpty) {
-      return _io.usage(tr('缺少输入路径', 'Missing input path'), usageLine);
+      return io.usage(tr('缺少输入路径', 'Missing input path'), usageLine);
     }
     final List<String> paths = <String>[
       for (final String raw in leaf.rest) p.normalize(p.absolute(raw)),
@@ -630,7 +627,7 @@ class ImportCommands extends CliModule {
         ? leaf['author'] as String?
         : null;
     if (title != null && paths.length != 1) {
-      return _io.usage(
+      return io.usage(
         tr('--title 只能配一个输入', '--title only works with a single input'),
         usageLine,
       );
@@ -641,15 +638,17 @@ class ImportCommands extends CliModule {
           path,
     ];
     if (missing.isNotEmpty) {
-      for (final String path in missing) {
-        _io.err.writeln(tr('找不到: $path', 'Not found: $path'));
-      }
-      return kExitNoInput;
+      return io.fail(
+        kExitNoInput,
+        missing
+            .map((String path) => tr('找不到: $path', 'Not found: $path'))
+            .join('\n'),
+      );
     }
     if (sub == 'epub') {
       for (final String path in paths) {
         if (!FileSystemEntity.isDirectorySync(path) && _ext(path) != '.epub') {
-          return _io.usage(
+          return io.usage(
             tr('不是 .epub: $path', 'Not an .epub: $path'),
             usageLine,
           );
@@ -660,7 +659,7 @@ class ImportCommands extends CliModule {
       for (final String path in paths) {
         if (FileSystemEntity.isDirectorySync(path) ||
             !TextToEpub.isSupported(path)) {
-          return _io.usage(
+          return io.usage(
             tr(
               '不支持的文本格式: $path（支持 ${TextToEpub.supportedExtensions.join(' / ')}）',
               'Unsupported text format: $path (supported: ${TextToEpub.supportedExtensions.join(' / ')})',
@@ -671,7 +670,7 @@ class ImportCommands extends CliModule {
       }
     }
     return ctx.withRuntime((ServerRuntime rt) async {
-      final _Importer importer = _Importer(rt.db, rt.log, _io.err);
+      final _Importer importer = _Importer(rt.db, rt.log, io.err);
       final List<ImportItem> items = <ImportItem>[];
       for (final String path in paths) {
         switch (sub) {
@@ -685,18 +684,18 @@ class ImportCommands extends CliModule {
             items.addAll(await importer.auto(path));
         }
       }
-      return _report(items, json: wantsJson(leaf));
+      return _report(items, io);
     });
   }
 
-  int _report(List<ImportItem> items, {required bool json}) {
+  ExitCode _report(List<ImportItem> items, CommandIo io) {
     int count(String status) =>
         items.where((ImportItem i) => i.status == status).length;
     final int imported = count('imported');
     final int skipped = count('skipped');
     final int failed = count('failed');
-    if (json) {
-      _io.json(<String, Object?>{
+    if (io.json) {
+      io.writeJson(<String, Object?>{
         'imported': imported,
         'skipped': skipped,
         'failed': failed,
@@ -708,19 +707,19 @@ class ImportCommands extends CliModule {
       for (final ImportItem i in items) {
         switch (i.status) {
           case 'imported':
-            _io.out.writeln('imported  ${i.bookKeys.join(', ')}  ← ${i.path}');
+            io.out.writeln('imported  ${i.bookKeys.join(', ')}  ← ${i.path}');
           case 'skipped':
-            _io.out.writeln(
+            io.out.writeln(
               tr(
                 'skipped   （同名已在库）${i.path}',
                 'skipped   (same name already in the library) ${i.path}',
               ),
             );
           default:
-            _io.out.writeln('failed    ${i.path}: ${i.error}');
+            io.out.writeln('failed    ${i.path}: ${i.error}');
         }
       }
-      _io.out.writeln(
+      io.out.writeln(
         tr(
           '导入完成: +$imported, 跳过 $skipped, 失败 $failed',
           'Import done: +$imported, skipped $skipped, failed $failed',
@@ -730,12 +729,12 @@ class ImportCommands extends CliModule {
     return failed == 0 ? kExitOk : kExitFailure;
   }
 
-  Future<int> _backfillIsbn(ServerRuntime rt, {required bool json}) async {
+  Future<ExitCode> _backfillIsbn(ServerRuntime rt, CommandIo io) async {
     final int written = await backfillEpubIsbns(rt.db);
-    if (json) {
-      _io.json(<String, Object?>{'written': written});
+    if (io.json) {
+      io.writeJson(<String, Object?>{'written': written});
     } else {
-      _io.out.writeln(
+      io.out.writeln(
         tr('已回填 ISBN: $written 本', 'ISBN backfilled: $written books'),
       );
     }

@@ -340,30 +340,31 @@ void main() {
     expect(shm.existsSync(), isFalse);
   });
 
-  test(
-    'pruneOrphans deletes unreferenced local_audio_*.db files only',
-    () async {
-      // a referenced db we keep
-      final File keep = File('${directory.path}/local_audio_1.db')
-        ..writeAsStringSync('k');
-      // an orphan copied db + sidecars
-      final File orphan = File('${directory.path}/local_audio_2.db')
-        ..writeAsStringSync('o');
-      final File orphanWal = File('${directory.path}/local_audio_2.db-wal')
-        ..writeAsStringSync('w');
-      // an unrelated file that must NOT be touched
-      final File other = File('${directory.path}/fushi.db')
-        ..writeAsStringSync('h');
+  test('pruneOrphans deletes unreferenced local_audio_*.db files only', () async {
+    manager.libraryDirectory.createSync(recursive: true);
+    // a referenced db we keep
+    final File keep = File('${manager.libraryDirectory.path}/local_audio_1.db')
+      ..writeAsStringSync('k');
+    // an orphan copied db + sidecars
+    final File orphan = File(
+      '${manager.libraryDirectory.path}/local_audio_2.db',
+    )..writeAsStringSync('o');
+    final File orphanWal = File(
+      '${manager.libraryDirectory.path}/local_audio_2.db-wal',
+    )..writeAsStringSync('w');
+    // an unrelated file that must NOT be touched
+    final File other = File('${manager.libraryDirectory.path}/notes.db')
+      ..writeAsStringSync('h');
+    // a copy-named file outside the library directory (support root) is not ours
+    final File outside = File('${directory.path}/local_audio_3.db')
+      ..writeAsStringSync('x');
 
-      await manager.pruneOrphans(<String>[keep.path]);
+    await manager.pruneOrphans(<String>[keep.path]);
 
-      expect(keep.existsSync(), isTrue); // referenced -> kept
-      expect(orphan.existsSync(), isFalse); // unreferenced -> deleted
-      expect(orphanWal.existsSync(), isFalse);
-      expect(
-        other.existsSync(),
-        isTrue,
-      ); // not a local_audio_* file -> untouched
-    },
-  );
+    expect(keep.existsSync(), isTrue); // referenced -> kept
+    expect(orphan.existsSync(), isFalse); // unreferenced -> deleted
+    expect(orphanWal.existsSync(), isFalse);
+    expect(other.existsSync(), isTrue); // not a local_audio_* file -> untouched
+    expect(outside.existsSync(), isTrue); // outside the library dir
+  });
 }

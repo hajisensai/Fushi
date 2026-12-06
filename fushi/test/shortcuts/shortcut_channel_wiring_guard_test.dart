@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -260,18 +262,18 @@ void main() {
   test('漫画 scope 开放键盘+手柄+鼠标，翻页动作双通道默认齐全', () {
     // 历史教训（原「只开放键盘」回归钉的反转）：这批 action 曾带着 RB/LB/dpad/B
     // 默认绑定发出去而页面没有任何手柄解析入口——「设置里能配、按了没反应」。
-    // 现在漫画页有真实入口（`_handleGamepadButton` → 漫画页分派计划
-    // manga → universal，见 manga_fushi_page.dart），通道随之打开；本测试钉住新不变式：
+    // 现在漫画页有真实入口（`handleGamepadButton` → 漫画页分派计划
+    // manga → universal，见 page/manga_reader_input_controller.dart），通道随之打开；本测试钉住新不变式：
     //   · 通道恰为 keyboard+gamepad+mouse；
     //   · 翻页动作必须键盘+手柄默认双全（RB/dpad右=前进、LB/dpad左=后退）；
     //   · **不得**有任何 manga 动作默认绑手柄 B——退出/关弹窗归 universal
     //     globalBack 的 B，两级阶梯不许被 manga scope 遮蔽（universal_back_test）。
     //
     // mouse 于本轮接上：本页正文是原生 WebView，指针归谁按平台不同，故**两条腿**
-    // 互斥安装——指针归宿主时走页面根 Listener 的 `_handleMangaPointerDown`，归
+    // 互斥安装——指针归宿主时走页面根 Listener 的 `handlePointerDown`，归
     // WebView 时走页内 JS 鼠标桥（`onMangaMouseButton`）回传
-    // `_handleNativeNavigationKey`。两者都汇进与键盘/手柄同一个
-    // `_executeReaderInputAction`，故不是第二套语义。
+    // `handleBridgeToken`。两者都汇进与键盘/手柄同一个
+    // `MangaReaderInputController.execute`，故不是第二套语义。
     expect(ShortcutScope.manga.channels, <ShortcutChannel>{
       ShortcutChannel.keyboard,
       ShortcutChannel.gamepad,
@@ -382,8 +384,8 @@ void main() {
     const Map<String, String> handlers = <String, String>{
       'lib/src/pages/implementations/reader_fushi/caret.part.dart':
           '_handleReaderPointerDown',
-      'lib/src/media/manga/reader/manga_fushi_page.dart':
-          '_handleMangaPointerDown',
+      'lib/src/media/manga/reader/page/manga_reader_input_controller.dart':
+          'handlePointerDown',
     };
     handlers.forEach((String path, String handler) {
       final String src = File(path).readAsStringSync();

@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart' show compareAudioFilePath;
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow, FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show EpubBookRow, FushiDatabase, runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -69,7 +69,7 @@ final class OpenedEpubBook {
     required EpubExtractRoot root,
     required EpubBookRow? stored,
     required String untitledTitle,
-  }) => Isolate.run(
+  }) => runIsolateWithRoots(
     () => openSync(root: root, stored: stored, untitledTitle: untitledTitle),
     debugName: 'OpenedEpubBook.open',
   );
@@ -135,7 +135,7 @@ final class OpenedEpubBook {
         root.directory,
       ))?.path;
       final EpubBook snapshot = book;
-      final EpubImageIndexLoad result = await Isolate.run(
+      final EpubImageIndexLoad result = await runIsolateWithRoots(
         () => cacheFile == null
             ? EpubImageIndexLoad(images: snapshot.images)
             : loadEpubImagesWithCache(snapshot, File(cacheFile)),
@@ -157,7 +157,7 @@ final class OpenedEpubBook {
   /// 解压树，交给 [EpubBook.adoptTrailingChapters] 并进已打开的书。
   Future<EpubBook> reparse() {
     final String directory = root.directory;
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => EpubParser.parseFromExtracted(directory),
       debugName: 'OpenedEpubBook.reparse',
     );
@@ -170,7 +170,7 @@ final class OpenedEpubBook {
     required String pendingChapterMarker,
   }) {
     final EpubBook snapshot = book;
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => recountChaptersSync(snapshot, pendingChapterMarker),
       debugName: 'OpenedEpubBook.recountChapters',
     );
@@ -235,7 +235,7 @@ final class OpenedEpubBook {
     if (!_tocHasFragment(book.toc)) {
       return Future<Map<String, int>>.value(const <String, int>{});
     }
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => tocAnchorCharOffsetsSync(book),
       debugName: 'OpenedEpubBook.tocAnchorCharOffsets',
     );

@@ -16,6 +16,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
@@ -74,15 +75,13 @@ void main() {
       expect(appModel.isInitialised, isTrue);
 
       // ── Ensure a term dictionary with our known word exists ──────────
-      var probe = await appModel.searchDictionary(
-        searchTerm: knownWord,
-        searchWithWildcards: false,
+      var probe = await appModel.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
       );
       if (probe.entries.isEmpty) {
         await _importTestDictionary(tester, appModel);
-        probe = await appModel.searchDictionary(
-          searchTerm: knownWord,
-          searchWithWildcards: false,
+        probe = await appModel.dictionaryLookup.lookup(
+          LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
         );
       }
       expect(
@@ -352,7 +351,7 @@ Future<void> _importTestDictionary(
   await zipFile.writeAsBytes(zipBytes, flush: true);
 
   final Completer<void> done = Completer<void>();
-  await appModel.importDictionary(
+  await appModel.dictionaryMaintenance.importDictionary(
     file: zipFile,
     progressNotifier: ValueNotifier<String>(''),
     onImportSuccess: () {

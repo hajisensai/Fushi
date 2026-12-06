@@ -9,7 +9,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi/src/media/favorites/favorite_visibility.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
@@ -281,7 +281,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'vid-1',
               title: 'Library title',
-              videoPath: '/v/vid-1.mkv',
+              videoPath: rootRegistry.toStored('/v/vid-1.mkv'),
               importedAt: const Value<int?>(0),
             ),
           );

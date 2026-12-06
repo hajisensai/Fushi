@@ -1,3 +1,5 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -266,14 +268,20 @@ exit 1
       expect(callers, <String>['release.yml']);
       final String release = read('.github/workflows/release.yml');
       final String publishJob = _jobBlock(release, 'publish-settings-catalog');
-      expect(publishJob, contains('    needs: tests\n'));
+      expect(publishJob, contains('    needs: [build, tests]\n'));
       final String condition = RegExp(
         r'^    if:\s*(.+)$',
         multiLine: true,
       ).firstMatch(publishJob)!.group(1)!;
-      // tests 是矩阵：任一单测分片红，裸 needs 会让发布被跳过；只有取消才不发。
-      expect(condition, contains('always()'));
-      expect(condition, contains("needs.tests.result != 'cancelled'"));
+      // tests 是矩阵：任一单测分片红，裸 needs 会让发布被跳过；所以 !cancelled()，门控
+      // 点名 checks 分片的上传步骤（ci_step_independence 规则 7），并等 build（规则 9）。
+      expect(condition, contains('!cancelled()'));
+      expect(
+        condition,
+        contains("needs.tests.outputs.settings_catalog == 'uploaded'"),
+      );
+      expect(condition, contains("needs.build.result == 'success'"));
+      expect(condition, isNot(contains('needs.tests.result !=')));
       expect(condition, contains("github.event_name == 'push'"));
       expect(condition, contains("github.ref_name == 'develop'"));
       expect(condition, contains("github.ref_name == 'main'"));

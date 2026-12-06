@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show TableUpdateQuery, TableInfo;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart';
-import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show EngineSnapshot, FushiDicts;
 import 'package:fushi_music/fushi_music.dart'
     show FushiLyrics, LyricTimeline, decodeLyricTimeline;
 
@@ -56,7 +56,10 @@ List<String> corpusTermKeys(Uint8List terms) {
 /// 确定性的假词元器），生产只有 [FushiDictsCorpusNormalizer] 一个实现。
 abstract interface class CorpusNormalizer {
   /// 当前归一口径的签名；没有任何释义词典时为 null（没有词典就没有词典形，不建索引）。
-  String? get signature;
+  ///
+  /// 跟着引擎的代次走：算之前先让引擎跟上最新排期，签名对应的就是之后的
+  /// [runInBackground] 作业会用到的那套词典，不是「最近一次推过来的快照」。
+  Future<String?> signature();
 
   /// 在后台 isolate 里跑 [job]，给它一个可用的词元函数。[job] 只能捕获可发送的值。
   /// 归一器暂不可用（词典正在重载 / 已释放）时返回 null。
@@ -83,56 +86,40 @@ String corpusNormalizerSignature({
   ]);
 }
 
-/// 生产实现：借当前 [FushiDicts] 句柄给后台 isolate（借用协议见
-/// [FushiDicts.borrowForBackground]），后台里一次 FFI 处理一整批句子。
+/// 生产实现：词典引擎借句柄给后台作业 isolate（[FushiDicts.runWithCorpusTerms]），
+/// 作业里一次 FFI 处理一整批句子。
 class FushiDictsCorpusNormalizer implements CorpusNormalizer {
   const FushiDictsCorpusNormalizer();
 
   @override
-  String? get signature {
-    // 有待办（词典集合刚变、还没装载）时不在这里触发同步装载——那会在 UI isolate 上一口气
-    // 装完全部词典；等 app 自己的异步装载结算后，签名轮询（[_signatureWatch]）再来。
-    if (!FushiDicts.isInitialized || FushiDicts.hasPendingDicts) return null;
-    final List<String> paths = FushiDicts.instance.termDictionaryPaths;
+  Future<String?> signature() async {
+    // 先让引擎跟上最新排期（[FushiDicts.loadPendingAsync]，与之后的语料作业一样：
+    // 内容命令到了引擎那边先把待装的集合装完），按装完后的快照算——刚改过词典集合
+    // 时不会拿上一代的集合签名、再用新一代的集合分词，两者属于同一代。处于映射释放
+    // 作用域内时引擎不装，快照就是作用域外那一代。
+    final EngineSnapshot snapshot = await FushiDicts.loadPendingAsync();
+    final List<String> paths = snapshot.termDictionaryPaths;
     if (paths.isEmpty) return null;
     return corpusNormalizerSignature(
       dictionaries: <({String path, int modifiedMs})>[
         for (final String path in paths)
-          (path: path, modifiedMs: _modifiedMs(path)),
+          (path: path, modifiedMs: await _modifiedMs(path)),
       ],
       scanLength: FushiDicts.scanLength,
     );
   }
 
-  static int _modifiedMs(String path) {
-    try {
-      return Directory(path).statSync().modified.millisecondsSinceEpoch;
-    } on FileSystemException {
-      return 0;
-    }
+  /// 目录修改时刻；目录不在为 0（`FileStat` 对不存在的路径给纪元时刻）。
+  static Future<int> _modifiedMs(String path) async {
+    final FileStat stat = await Directory(path).stat();
+    return stat.type == FileSystemEntityType.notFound
+        ? 0
+        : stat.modified.millisecondsSinceEpoch;
   }
 
   @override
-  Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) {
-    if (!FushiDicts.isInitialized || FushiDicts.hasPendingDicts) {
-      return Future<T?>.value();
-    }
-    // 扫描窗口在本 isolate 上取：读偏好的装配点是 isolate 局部的，后台读不到。
-    final int scanLength = FushiDicts.scanLength;
-    return FushiDicts.instance.borrowForBackground<T>(
-      (int address, String? libraryPath) => Isolate.run<T>(
-        () => job(
-          (List<String> sentences) => FushiDicts.corpusTermsBorrowed(
-            address,
-            libraryPath,
-            scanLength,
-            sentences,
-          ),
-        ),
-        debugName: 'fushi-corpus-ingest',
-      ),
-    );
-  }
+  Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) =>
+      FushiDicts.runWithCorpusTerms<T>(job);
 }
 
 /// 曲库「歌词命中」的本机语料库编排（native/fushi_corpus）：打开语料库、按歌词表增量喂入、
@@ -215,14 +202,18 @@ class LibraryCorpusService {
     on(db.musicLyrics);
     on(db.musicTracks);
     _signatureWatch ??= Timer.periodic(_signaturePollInterval, (_) {
-      final String? signature = _normalizer.signature;
-      if (signature != null && signature != _reconciledSignature) {
-        scheduleReconcile();
-      }
+      unawaited(_pollSignature());
     });
   }
 
   static const Duration _signaturePollInterval = Duration(minutes: 2);
+
+  Future<void> _pollSignature() async {
+    final String? signature = await _normalizer.signature();
+    if (signature != null && signature != _reconciledSignature) {
+      scheduleReconcile();
+    }
+  }
 
   void _unsubscribe() {
     for (final StreamSubscription<Object?> s in _subscriptions) {
@@ -264,19 +255,20 @@ class LibraryCorpusService {
         final int opened = await _openInBackground(dir);
         _address = opened;
         return opened;
-      } on NativeLibraryUnavailableError {
-        // fushi_corpus 是硬依赖：加载不了是部署缺陷，不并进「语料库这次打不开 → null」。
-        _opening = null;
-        rethrow;
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         _opening = null;
         ErrorLogService.instance.log('corpus.open', error, stack);
         return null;
+      } catch (_) {
+        // 原生库加载失败等 Error：fushi_corpus 是硬依赖，加载不了是部署缺陷，不并进「语料库这次
+        // 打不开 → null」；清掉在飞的打开，原样抛给调用方。
+        _opening = null;
+        rethrow;
       }
     }();
   }
 
-  static Future<int> _openInBackground(String dir) => Isolate.run(
+  static Future<int> _openInBackground(String dir) => runIsolateWithRoots(
     () => FushiCorpusIndex.open(dir).address,
     debugName: 'fushi-corpus-open',
   );
@@ -294,7 +286,7 @@ class LibraryCorpusService {
   static Future<T> _inIsolate<T>(
     int address,
     T Function(FushiCorpusIndex index) body,
-  ) => Isolate.run(() => body(FushiCorpusIndex.attach(address)));
+  ) => runIsolateWithRoots(() => body(FushiCorpusIndex.attach(address)));
 
   static List<CorpusDocInfo> Function(FushiCorpusIndex) _docsOp(
     CorpusSourceKind kind, [
@@ -345,10 +337,7 @@ class LibraryCorpusService {
         for (final CorpusGroup g in r.groups)
           if (g.kind == kind) ...g.items,
       ];
-    } on NativeLibraryUnavailableError {
-      // 同上：加载失败不并进「没有命中 → 空列表」。
-      rethrow;
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.searchText', error, stack);
       return const <CorpusHit>[];
     }
@@ -378,10 +367,7 @@ class LibraryCorpusService {
     if (!_started) return null;
     try {
       return await _withIndex(_statsOp);
-    } on NativeLibraryUnavailableError {
-      // 同上：加载失败不并进「没有统计 → null」。
-      rethrow;
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.stats', error, stack);
       return null;
     }
@@ -440,8 +426,9 @@ class LibraryCorpusService {
 
   Future<void> _reconcileMusicNow() async {
     final FushiDatabase? db = _db;
-    final String? normalizer = _normalizer.signature;
-    if (db == null || normalizer == null) return;
+    if (db == null) return;
+    final String? normalizer = await _normalizer.signature();
+    if (normalizer == null) return;
     _reconciledSignature = normalizer;
     final List<CorpusDocInfo>? docs = await _withIndex(
       _docsOp(CorpusSourceKind.music),
@@ -529,10 +516,13 @@ class LibraryCorpusService {
   }
 
   static Future<LyricTimeline?> _timelineOf(MusicLyricRow row) async {
+    // 读解析器版本是原生调用：原生库加载失败是硬依赖缺失，不是「这一首解析失败」，
+    // 放在下面的兜底之外照常抛。
+    final int parserVersion = FushiLyrics.parserVersion;
     try {
       final LyricTimeline t;
       final Uint8List? cache = row.timelineCache;
-      if (cache != null && row.timelineVersion == FushiLyrics.parserVersion) {
+      if (cache != null && row.timelineVersion == parserVersion) {
         t = decodeLyricTimeline(cache);
       } else {
         // 与歌词服务同一条「落库行 → 时间轴」：插件原始各轨要重新合并，手动指定的 ASS 行按
@@ -544,7 +534,7 @@ class LibraryCorpusService {
         );
       }
       return t.copyWith(offsetMs: row.offsetMs);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.lyrics', error, stack);
       return null;
     }
@@ -554,7 +544,7 @@ class LibraryCorpusService {
     Uint8List raw,
     String hint,
     int? durationMs,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => FushiLyrics.parse(raw, hint: hint, durationMs: durationMs),
   );
 

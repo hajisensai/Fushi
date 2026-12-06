@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -131,11 +133,11 @@ void main() {
 /// 正文是 WebView 的宿主 → 必须出现的接线片段。
 const Map<String, List<String>> _wired = <String, List<String>>{
   'lib/src/pages/implementations/reader_fushi_page.dart': <String>[
-    'Object? get popupBodyWebViewId => _lyricsMode',
+    '_lyrics.mode ? _lyrics.webViewId : _controller?.getViewId()',
     '_controller = controller;\n        notifyPopupBodyWebViewChanged();',
-    '_lyricsWebViewController = controller;\n        notifyPopupBodyWebViewChanged();',
-    '_lyricsMode = true);\n        notifyPopupBodyWebViewChanged();',
-    '_lyricsMode = false);\n        notifyPopupBodyWebViewChanged();',
+    '_lyrics.attachWebView(controller);\n        notifyPopupBodyWebViewChanged();',
+    '_rebuild(_lyrics.enter);\n        notifyPopupBodyWebViewChanged();',
+    '_rebuild(_lyrics.leave);\n        notifyPopupBodyWebViewChanged();',
   ],
   'lib/src/media/manga/reader/manga_fushi_page.dart': <String>[
     'Object? get popupBodyWebViewId => _controller?.getViewId()',

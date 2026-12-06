@@ -25,6 +25,7 @@
 const _: Option<&str> = option_env!("FUSHI_WORKTREE_ROOT");
 
 pub mod archive;
+mod byte_batch;
 pub mod crypto;
 pub mod dart;
 /// 原生线程 → Dart 的事件通道（全库共用一份，见 fushi_ffi_core）。
@@ -44,6 +45,7 @@ pub mod signal;
 pub mod stats;
 pub mod text;
 pub mod ts;
+pub mod unicode_norm;
 pub mod upscale;
 
 #[cfg(test)]

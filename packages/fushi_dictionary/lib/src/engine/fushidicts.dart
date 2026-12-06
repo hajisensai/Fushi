@@ -2,22 +2,25 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert' show jsonDecode, utf8;
 import 'dart:ffi';
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File, Platform, RandomAccessFile;
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show fushiDebugPrint, spawnOwnedIsolate;
+    show fushiDebugPrint, spawnOwnedIsolate, runIsolateWithRoots;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 
 import '../ffi/fushidicts_ffi_bindings.dart';
-import '../language/language.dart'
-    show buildPopupJsonFromLookup, buildResultFromLookup;
 import '../language/transform_description_i18n.dart';
+import '../lookup/lookup_document.dart';
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
+import 'dictionary_buckets.dart'
+    show DictionaryType, decodeDictTypeFromBlobHeader;
+import 'engine_load_spec.dart';
 import 'lookup_scheduler.dart';
 import 'ruby_spans.dart';
 // 变形表资源的读法按宿主分：Flutter app 走 rootBundle（`dart.library.ui` 分支），
@@ -30,11 +33,13 @@ import 'fushidicts_models.dart';
 export '../ffi/fushidicts_ffi_bindings.dart'
     show NativeLibraryUnavailableError, kFushiDictsLibEnv, kFushiDictsSpec;
 export 'fushidicts_models.dart';
-export 'background_borrow.dart' show BackgroundBorrowLedger, borrowNativeHandle;
+export 'background_borrow.dart' show BackgroundBorrowLedger;
+export 'engine_load_spec.dart';
 export 'lookup_scheduler.dart' show LookupJobScheduler;
 export 'ruby_spans.dart';
 
 part 'background_lookup.dart';
+part 'engine_isolate.dart';
 
 // ── conversion helpers ──────────────────────────────────────────────
 
@@ -167,76 +172,53 @@ FushiKanjiResult _convertKanji(FfiKanjiResult ffi) {
   );
 }
 
-/// [FushiDicts.tokenizeWithReadingsInBackground] 的后台 isolate debugName。
-@visibleForTesting
-const String kBackgroundTokenizeIsolateName = 'fushi-dict-tokenize';
+/// 词典引擎所在的常驻后台 isolate 的 debugName（见 `engine_isolate.dart`）。
+const String kDictEngineIsolateName = 'fushi-dict-engine';
 
-/// 最近一次后台分词实际跑在哪个 isolate 上（debugName）；只给测试观测用。
+/// 最近一条引擎回信 / 快照来自哪个 isolate（debugName）；只给测试观测用。
 @visibleForTesting
-String? debugLastBackgroundTokenizeIsolate;
+String? debugLastEngineIsolate;
+
+/// 借引擎句柄跑后台作业（[FushiDicts.runWithCorpusTerms]）的 isolate debugName。
+const String kCorpusIngestIsolateName = 'fushi-corpus-ingest';
 
 /// 与 fushidicts_ffi.cpp 的 `kLookupFlagChineseSimpToTrad` 同值。
 const int _lookupFlagChineseSimpToTrad = 1;
 
-// ── main wrapper class ──────────────────────────────────────────────
+/// 一段文本的分词结果：每段的 UTF-16 码元数（总和 = 原文长度）与每段读音
+/// （没要读音时为空表）。
+typedef FushiTokenizedText = ({List<int> lengths, List<String> readings});
 
-class FushiDicts {
-  // ── lifecycle ──────────────────────────────────────────────────
+/// 一批句子的语料词元函数（原生线格式的原样字节，见 [FushiDictsEngine.corpusTerms]）。
+typedef FushiCorpusTermsFn = Uint8List Function(List<String> sentences);
 
-  FushiDicts() {
-    _bindings ??= FushidictsFfiBindings();
-    final Pointer<Void> handle = _bindings!.create();
-    // BUG-2110：FFI 闸门把 native 抛出的异常收敛成「返回零值」，于是 create 失败
-    // 现在返回 nullptr 而不再 terminate。nullptr 是个**非 null 的 Pointer 对象**，
-    // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
-    // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
-    // 原生库是硬依赖：库在、引擎却起不来，与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
-    if (handle == nullptr) {
-      throw NativeLibraryUnavailableError(
-        kFushiDictsSpec.name,
-        'fushidicts_create returned nullptr',
-      );
-    }
-    _handle = handle;
-  }
-  static FushidictsFfiBindings? _bindings;
-  Pointer<Void>? _handle;
+// ── 宿主一侧：引擎的门面 ─────────────────────────────────────────────
 
-  /// 引擎实例代次：每个新实例一个新号。后台查词 isolate 的原始结果缓存按它整体失效
-  /// ——词典集合的任何变化都换新实例（见 [_applyTyped] / [loadPendingAsync]）。
-  /// 不用句柄地址：旧句柄释放后新句柄可能复用同一地址。
-  final int _serial = ++_serialCounter;
-  static int _serialCounter = 0;
-
-  // ── singleton ──────────────────────────────────────────────────
-  static FushiDicts? _instance;
-  static Map<String, String> _stylesCache = {};
-
-  /// 当前引擎里装了几本词典。只服务 [releaseAllMappings] 的空转判断：
-  /// 引擎本来就是空的时候没有 mmap view 要释放，重建纯属浪费
-  /// （清空全部词典会逐本调一次）。
-  static int _loadedDictCount = 0;
-
-  /// 已排期但还没装载的词典集合（null = 引擎与元数据一致，没有待办）。
-  ///
-  /// 为什么要有这个「待办」而不是每次写元数据就地重建：重建 = 卸掉全部词典的
-  /// 文件映射再逐本重新装回来，代价与**当前总词典数**成正比。而写元数据是逐本
-  /// 发生的——批量导入 N 本就写 N 次，启动期的类型自愈也是逐本写——于是总代价
-  /// 变成 O(N²)：导第 100 本时要把前 99 本卸了再装回去。词典一多，导入越来越慢，
-  /// 启动更是直接卡死（用户报告：一次性导入很多词典后 app 打不开）。
-  ///
-  /// 排期后重建**只发生在真正要用引擎之前**（见 [instance] / [dictionaryStyles]）。
-  /// 批量写入期间没人查词，于是 N 次排期塌成 1 次重建，而且不需要任何调用方声明
-  /// 「我是批量的」——少写一个声明就退化回 O(N²) 的设计不算修好。
-  static _PendingDicts? _pending;
+/// 词典引擎的宿主门面：**全部是命令**，原生句柄不在调用方的 isolate 里。
+///
+/// 句柄由常驻后台 isolate（[kDictEngineIsolateName]）独占：装载、查词、分词、匹配
+/// 长度、词频、媒体、样式都在那里跑，宿主只发命令、收成品。引擎的状态（装了哪些
+/// 词典、有没有待装的、映射是否被要求保持释放）只存在那一处；宿主拿到的是它推过来
+/// 的快照（[snapshot] / [snapshots]），不自己推算一份。
+///
+/// 命令在引擎 isolate 里严格按到达顺序执行，所以：
+/// * 「先排期、再查词」不需要调用方自己等装载——查词到达时待装的集合先装完；
+/// * 「释放映射后再删文件」不需要借用账本——释放命令回信时句柄已经销毁（BUG-1756）。
+///
+/// 同步的句柄封装（[FushiDictsEngine]）只在引擎 isolate 与测试里用，两个 barrel 都
+/// 不导出它（`package:fushi_dictionary/engine_testing.dart` 才有）。
+abstract final class FushiDicts {
+  // ── 宿主配置（随引擎 isolate 启动 / 变更时送过去） ─────────────────
 
   /// 原生库绝对路径覆盖（null = 加载器的默认候选：环境变量、exe 旁、bundle 的 `lib/`、裸名，见
   /// `NativeLibraryLoader`）。点名了就只认那个文件；在**首次用引擎之前**设好，绑定一旦创建就缓存，
   /// 之后再改不会换库。原始 FFI 绑定不对外导出（HBK-AUDIT-098），只开这一个口。
   static String? get nativeLibraryPath =>
       FushidictsFfiBindings.libraryPathOverride;
-  static set nativeLibraryPath(String? path) =>
-      FushidictsFfiBindings.libraryPathOverride = path;
+  static set nativeLibraryPath(String? path) {
+    FushidictsFfiBindings.libraryPathOverride = path;
+    _EngineClient.configChanged();
+  }
 
   /// 联合过滤器的缓存目录（null = 不落盘，每次装载后在内存里现建）。
   ///
@@ -245,38 +227,13 @@ class FushiDicts {
   /// 不改词典目录，文件丢了 / 词典集合变了就自动重建，所以放缓存目录即可（**不要**
   /// 放进词典资源目录：那里的子目录会被当成词典盘点）。宿主在首次装载词典前设好；
   /// 之后才设也只是这一轮用内存版。
-  static String? unionFilterCacheDirectory;
-
-  /// 装完一套词典后让原生引擎在它自己的后台线程里备好联合过滤器。立刻返回；建好之前
-  /// 查词照走各词典自己的过滤器，结果相同。引擎销毁时原生侧会叫停并收回那条线程。
-  void _prepareUnionFilter() {
-    final Pointer<Void>? handle = _handle;
-    if (handle == null) return;
-    final Pointer<Utf8> dir = (unionFilterCacheDirectory ?? '').toNativeUtf8(
-      allocator: calloc,
-    );
-    try {
-      _bindings!.prepareUnionFilter(handle, dir, 0);
-    } finally {
-      calloc.free(dir);
-    }
+  static String? get unionFilterCacheDirectory => _unionFilterCacheDirectory;
+  static set unionFilterCacheDirectory(String? directory) {
+    _unionFilterCacheDirectory = directory;
+    _EngineClient.configChanged();
   }
 
-  /// 联合过滤器是否已就绪（给测试 / 诊断观测；查词不需要等它）。
-  bool get unionFilterReady {
-    final Pointer<Void>? handle = _handle;
-    return handle != null && _bindings!.unionFilterState(handle) == 2;
-  }
-
-  static FushiDicts get instance {
-    _applyPendingIfAny();
-    assert(_instance != null, 'FushiDicts.initialize() must be called first');
-    return _instance!;
-  }
-
-  /// 引擎是否可用。有待办时同样算已初始化：待办本身就说明词典集合已知，
-  /// 调用方接着就会经 [instance] 触发结算。
-  static bool get isInitialized => _instance != null || _pending != null;
+  static String? _unionFilterCacheDirectory;
 
   /// 把 zstd 压缩文件 [inPath] 流式解压到 [outPath]（覆盖写）。
   ///
@@ -315,8 +272,7 @@ class FushiDicts {
   /// `<lang>.json`，缓存起来供之后创建的引擎实例装载（去屈折规则表）。[loadAsset]
   /// 收的是资源键（`assets/transforms/...`），由宿主映射到 rootBundle 或磁盘目录。
   ///
-  /// 已在装载中的实例不受影响：变形表只在 [initialize] / [scheduleTyped] 之后
-  /// 新建实例时装进去。
+  /// 已装好的引擎不受影响：变形表在下一次装载（新建引擎实例）时装进去。
   static Future<void> preloadTransformsFrom(
     Future<String> Function(String assetKey) loadAsset,
   ) async {
@@ -338,6 +294,7 @@ class FushiDicts {
       }
     }
     _cachedTransformJsons = jsons;
+    _EngineClient.configChanged();
   }
 
   /// [preloadTransforms] 用的资源读取后端：Flutter 宿主 `'rootBundle'`，纯 Dart 宿主
@@ -347,369 +304,607 @@ class FushiDicts {
   /// 已缓存的变形表份数（null = 从未成功预载）。给宿主自检用。
   static int? get loadedTransformCount => _cachedTransformJsons?.length;
 
-  void _loadCachedTransforms() {
-    if (_cachedTransformJsons == null) return;
-    for (final json in _cachedTransformJsons!) {
-      loadTransforms(json);
-    }
-  }
-
-  /// 旧的扁平装载 API（每条路径同时进 term/freq/pitch 三桶）：立刻生效。
-  ///
-  /// 与 [initializeTyped] 一样属于「立刻」一族，所以同样要清掉待办并推进代次
-  /// ——否则它装完之后，下一次访问 [instance] 会把一份陈旧的待办重放上来，把刚
-  /// 装好的集合盖掉。
-  static void initialize(List<String> paths) {
-    _pending = null;
-    _generation++;
-    _instance?.dispose();
-    final h = FushiDicts();
-    h._loadCachedTransforms();
-    for (final p in paths) {
-      h.addTermDict(p);
-      h.addFreqDict(p);
-      h.addPitchDict(p);
-    }
-    h._prepareUnionFilter();
-    _instance = h;
-    _loadedDictCount = paths.length;
-    _rebuildStylesCache();
-  }
-
-  /// **立刻**把引擎重建成给定集合（卸掉旧映射 + 逐本装载）。
-  ///
-  /// 只在「必须马上生效」时用：删词典目录前后（[releaseAllMappings] / BUG-1756，
-  /// 文件映射不释放就删不掉文件），以及测试。**写元数据的路径请用 [scheduleTyped]**
-  /// ——那条路是逐本触发的，就地重建会把总代价推成 O(N²)。
-  ///
-  /// [termLanguages]：term 词典路径 → 词头语言（BCP-47，见 [termDictLanguagesOf]）。
-  /// 语言是**装载时**交给引擎的属性——标了语言的词典只接受本语言变形表还原出来的
-  /// 词形（英语词典不再被阿尔巴尼亚语的规则查到 Our → O）；查词调用本身不带语言，
-  /// 所以改了某本词典的语言要重新装载（元数据写入本来就会重排期）。不在表里的词典
-  /// 当未标注，行为与此前一致。
-  static void initializeTyped({
-    List<String> termPaths = const [],
-    List<String> freqPaths = const [],
-    List<String> pitchPaths = const [],
-    List<String> kanjiPaths = const [],
-    Map<String, String> termLanguages = const <String, String>{},
-  }) {
-    _pending = null;
-    _applyTyped(termPaths, freqPaths, pitchPaths, kanjiPaths, termLanguages);
-  }
-
-  /// 排期一次引擎重建：只记下目标集合，真正装载推迟到下一次要用引擎时
-  /// （[instance] / [dictionaryStyles] / [loadPendingNow]）。见 [_pending]。
-  ///
-  /// 连续排期只保留最后一次——中间那些集合从来没被任何人观察到，装了也是白装。
-  ///
-  /// [termLanguages] 见 [initializeTyped]。
-  static void scheduleTyped({
-    List<String> termPaths = const [],
-    List<String> freqPaths = const [],
-    List<String> pitchPaths = const [],
-    List<String> kanjiPaths = const [],
-    Map<String, String> termLanguages = const <String, String>{},
-  }) {
-    _pending = _PendingDicts(
-      termPaths: termPaths,
-      freqPaths: freqPaths,
-      pitchPaths: pitchPaths,
-      kanjiPaths: kanjiPaths,
-      termLanguages: termLanguages,
-    );
-    _generation++;
-  }
-
-  /// 主动结算待办（如果有）。给「知道自己接下来会用引擎、且希望装载成本落在此处
-  /// 而不是落在某次用户查词里」的调用方用，比如启动流程。
-  static void loadPendingNow() => _applyPendingIfAny();
-
-  /// 是否还有没结算的待办。测试与启动流程用来断言「引擎已经跟上元数据」。
-  static bool get hasPendingDicts => _pending != null;
-
-  /// 测试观察点：当前待办里的 term 路径（无待办时为空）。只读，不触发结算。
+  /// 已预载的变形表 JSON（引擎 isolate 启动时带过去的那一份）。测试直接建
+  /// `FushiDictsEngine` 时用它装同一套变形表。
   @visibleForTesting
-  static List<String> debugPendingTermPathsForTest() =>
-      List<String>.unmodifiable(_pending?.termPaths ?? const <String>[]);
+  static List<String> get debugTransformJsons =>
+      _cachedTransformJsons ?? const <String>[];
 
-  /// 测试收尾：丢掉待办而**不**装载它。用来隔离用例间的静态状态——直接调
-  /// [loadPendingNow] 会真的去装载路径，那需要 native 库。
+  // ── 装载 ────────────────────────────────────────────────────────
+
+  /// 把引擎的目标装载集合设为 [spec]——宿主从词典元数据 + 磁盘派生出它，每次可能
+  /// 影响装载的元数据写入后交过来。
+  ///
+  /// 与引擎当前的那份（待装的；没有待装就是已装的那份）**相等就什么都不做**，返回
+  /// false。不等才登记为待装，返回 true。「相等」含内容版本
+  /// （[EngineLoadSpec.contentStamps]）：同名词典重导入后路径不变、字节变了，版本
+  /// 不同，照样重装（BUG-171）。映射被释放 / 引擎被销毁后已装的那份随之作废，下一次
+  /// [schedule] 一定登记。
+  ///
+  /// **只登记、不装载**：装载推迟到下一条要用引擎内容的命令到达时（查词、分词、
+  /// 媒体……，或显式的 [loadPendingAsync]）。写元数据是逐本发生的——批量导入 N 本就
+  /// 写 N 次——就地重装会把总代价推成 O(N²)；连续登记只有最后一份会被装。
+  ///
+  /// 命令按发送顺序到达引擎，所以不 `await` 也保证排在之后发出的命令前面。
+  static Future<bool> schedule(EngineLoadSpec spec) {
+    _replaySpec = spec;
+    _contentGeneration++;
+    return _EngineClient.instance.request<bool>(_CmdSchedule(spec));
+  }
+
+  /// 引擎 isolate 意外退出后重新拉起时要补发的那份 spec（最后一次 [schedule] 的
+  /// 入参）；映射被释放 / 引擎被销毁后清空。只服务崩溃恢复，不参与任何判断。
+  static EngineLoadSpec? _replaySpec;
+
+  /// 测试观察点：最后一次 [schedule] 交过来的那份 spec（映射释放 / 销毁后为 null）。
   @visibleForTesting
-  static void dropPendingForTest() {
-    _pending = null;
-    _generation++;
+  static EngineLoadSpec? get debugLastScheduledSpec => _replaySpec;
+
+  /// 宿主一侧的「引擎内容代次」：每次 [schedule] / [noteSpecDerivation] 加一。
+  ///
+  /// [EngineSnapshot.serial] 只在引擎**装好**新集合之后才换代；排期 / 派生登记到装好
+  /// 之间，引擎快照还是旧的，但之后发出的内容命令一定按新集合算（内容命令先等派生、
+  /// 引擎先装待装的）。宿主侧按句缓存的派生结果（分词）用「这个代次 + 快照代次」当
+  /// 有效期：换代之前发出、换代之后才回来的结果不进缓存，也不给换代之后的调用复用。
+  static int get contentGeneration => _contentGeneration;
+  static int _contentGeneration = 0;
+
+  /// 宿主此刻正在派生的那份 spec（没有时为 null），见 [noteSpecDerivation]。
+  static Future<void>? _specDerivation;
+
+  /// 宿主登记「一份新的装载 spec 正在派生」：[derivation] 落定时宿主已经调过
+  /// [schedule]（或派生失败、维持原样）。
+  ///
+  /// 派生要读磁盘（目录在不在、字节是否已物化、内容版本），不能在元数据写入那一帧
+  /// 里同步做完；但写入之后发起的命令必须用新集合。登记之后每条要用引擎内容的命令
+  /// 都先等 [derivation]，不会跑在派生前面。后登记的取代先登记的——宿主的派生自己
+  /// 串行，后一份落定时前一份必然已经落定。**[derivation] 必须有界**（宿主给磁盘
+  /// 盘点套预算），否则之后的每一次查词都跟着挂起。
+  static void noteSpecDerivation(Future<void> derivation) {
+    _contentGeneration++;
+    late final Future<void> tracked;
+    tracked = derivation
+        .then<void>((void _) {}, onError: (Object _) {})
+        .whenComplete(() {
+          if (identical(_specDerivation, tracked)) _specDerivation = null;
+        });
+    _specDerivation = tracked;
   }
 
-  /// 装载代次。每次排期或立刻装载都 +1，用来判定一次进行中的异步装载是否已经
-  /// 被更新的意图取代（见 [loadPendingAsync]）。
-  static int _generation = 0;
-
-  /// 在飞的影子实例：[loadPendingAsync] 装载期间它持有**全部**词典的文件映射。
-  ///
-  /// 必须登记，否则 [releaseAllMappings] 只释放得掉 `_instance` 那一份，shadow
-  /// 手里那份还在——Windows 上删词典目录照样撞 ERROR_USER_MAPPED_FILE，
-  /// 「释放全部映射」这个不变式直接被证伪（BUG-1756 的形状）。
-  static FushiDicts? _inFlightShadow;
-
-  /// **分批让出**地结算待办：每装一本就把控制权交回事件循环一次。
-  ///
-  /// 为什么启动路径必须走这条而不是 [loadPendingNow]：装载是同步 FFI，一口气装
-  /// N 本就是 N 本的时间里主 isolate 完全不动——首帧画不出来，更要命的是**所有
-  /// Timer 都不会触发**，于是 `AppModel` 的 12 秒启动 IO 超时和 `main.dart` 的
-  /// 20 秒「加载太久」逃生 UI 双双失效：两层看门狗都是 Timer，被同步代码堵住的
-  /// 事件循环根本轮不到它们。用户那边看到的就是一直转圈、没有任何逃生口。
-  /// 每本之间让出后，装载再慢也只是慢，看门狗照常计时、UI 照常响应。
-  ///
-  /// 让出必须用 [Future.delayed] 而不是 `await null`：后者只让到 microtask 队列，
-  /// Timer 回调排在 event 队列，microtask 让出救不了看门狗。
-  ///
-  /// 装载在**影子实例**上进行，全部装完才原子替换 [_instance]：让出期间落进来的
-  /// 查词看到的是完整的旧集合，而不是装到一半的半成品。若让出期间有人排了新的
-  /// 集合（或直接同步装载过），本次结果按代次作废并丢弃——最后一次意图说了算。
-  static Future<void> loadPendingAsync() async {
-    final _PendingDicts? pending = _pending;
-    if (pending == null) return;
-    // 映射保持释放的作用域里不装（见 [withMappingsReleased]），待办留到作用域结束。
-    if (_mappingHolds > 0) return;
-    _pending = null;
-    final int generation = _generation;
-
-    final FushiDicts shadow = FushiDicts();
-    _inFlightShadow = shadow;
-    // 只有真的把 shadow 交给 _instance 之后才算「所有权转移」；在那之前的任何
-    // 出口（作废、抛异常、被外部提前销毁）都必须由 finally 把它销毁掉，否则
-    // shadow 成孤儿：native handle 永不 destroy，文件映射在进程存活期内永久泄漏
-    // （Windows 上对应词典目录永久锁死）。
-    bool handedOver = false;
-    try {
-      shadow._loadCachedTransforms();
-      Future<bool> loadAll(
-        List<String> paths,
-        void Function(String) add,
-      ) async {
-        for (final String p in paths) {
-          // 代次查在 add **之前**：让出期间若有人 releaseAllMappings /
-          // disposeInstance，shadow 已被同步销毁（handle 置空），此时再 add 就会
-          // 撞 null handle。恢复后第一件事就是查代次，撞不上。
-          if (generation != _generation) return false;
-          add(p);
-          await Future<void>.delayed(Duration.zero);
-        }
-        return generation == _generation;
-      }
-
-      // 让出期间意图变了：丢掉这份成果（连同它持有的文件映射），别把已经过时的
-      // 集合盖回引擎上。新意图会由它自己的结算路径装载。
-      if (!await loadAll(
-        pending.termPaths,
-        (String p) => shadow.addTermDict(p, language: pending.termLanguages[p]),
-      )) {
-        return;
-      }
-      if (!await loadAll(pending.freqPaths, shadow.addFreqDict)) return;
-      if (!await loadAll(pending.pitchPaths, shadow.addPitchDict)) return;
-      if (!await loadAll(pending.kanjiPaths, shadow.addKanjiDict)) return;
-
-      shadow._prepareUnionFilter();
-      _instance?.dispose();
-      _instance = shadow;
-      handedOver = true;
-      _loadedDictCount =
-          pending.termPaths.length +
-          pending.freqPaths.length +
-          pending.pitchPaths.length +
-          pending.kanjiPaths.length;
-      _rebuildStylesCache();
-    } finally {
-      if (!handedOver) shadow.dispose();
-      if (identical(_inFlightShadow, shadow)) _inFlightShadow = null;
+  static Future<void> _derivationSettled() async {
+    while (true) {
+      final Future<void>? deriving = _specDerivation;
+      if (deriving == null) return;
+      await deriving;
     }
   }
 
-  static void _applyPendingIfAny() {
-    final _PendingDicts? pending = _pending;
-    if (pending == null) return;
-    if (_mappingHolds > 0) {
-      // 映射保持释放的作用域里（[withMappingsReleased]）：待办留到作用域结束。没有
-      // 实例时给一个空的，查词退化成空结果，与 [releaseAllMappings] 之后一致。
-      if (_instance == null) {
-        _applyTyped(
-          const <String>[],
-          const <String>[],
-          const <String>[],
-          const <String>[],
-        );
-      }
-      return;
-    }
-    // 先清待办再装载：装载过程若抛异常，待办不该留在原地被下一次访问重放一遍
-    // （同一份坏数据会把每一次查词都变成一次全量重建尝试）。
-    _pending = null;
-    _applyTyped(
-      pending.termPaths,
-      pending.freqPaths,
-      pending.pitchPaths,
-      pending.kanjiPaths,
-      pending.termLanguages,
+  /// 要用引擎内容的命令的出口（见 [_ContentCmd]：闸在类型上，不在这里）。
+  static Future<T> _content<T>(_ContentCmd command) =>
+      _EngineClient.instance.content<T>(command);
+
+  /// 让引擎跟上最新排期（待装的集合在引擎 isolate 里装完），返回装完后的快照。
+  ///
+  /// 其它命令到达时本来就会先装，这里给「只想等装完」的调用方（启动流程、要读
+  /// [EngineSnapshot.termDictionaryPaths] 的签名对账）。处于 [withMappingsReleased]
+  /// 作用域内时不装，待装的留到作用域结束。
+  static Future<EngineSnapshot> loadPendingAsync() =>
+      _content<EngineSnapshot>(const _CmdSettle());
+
+  /// 引擎最近一次推过来的快照（装载 / 释放 / 销毁各推一次）。读它不发命令、不装载：
+  /// 要「跟上最新排期」的那一份，用 [loadPendingAsync] 的返回值。
+  static EngineSnapshot get snapshot => _EngineClient.lastSnapshot;
+
+  /// 单测用：不起引擎 isolate，直接换掉「最近一次推过来的快照」。
+  @visibleForTesting
+  static set debugSnapshot(EngineSnapshot value) =>
+      _EngineClient.lastSnapshot = value;
+
+  /// 引擎快照流（广播）。
+  static Stream<EngineSnapshot> get snapshots => _EngineClient.snapshots;
+
+  /// 当前已装集合的词典自带样式（[snapshot] 的一部分）。
+  static Map<String, String> get dictionaryStyles => snapshot.styles;
+
+  // ── 查询 ────────────────────────────────────────────────────────
+
+  /// 在引擎 isolate 里跑完整个查词（原生 lookup + 转换 + 结果文档 / 投影构建，见
+  /// `background_lookup.dart`），调用方只收成品。
+  ///
+  /// 引擎里没有装任何集合（从未排期 / 已销毁 / 映射保持释放中）时返回 null；被同
+  /// lane 的新请求取代 / 引擎关停时 [FushiLookupOutcome.superseded] 为 true。
+  static Future<FushiLookupOutcome?> lookup(FushiLookupRequest request) =>
+      _EngineClient.instance.submitLookup(request);
+
+  /// 批量最长匹配分词（一条命令切完整批；每段可带读音）。返回与 [texts] 等长的
+  /// 列表；引擎里没有装任何集合时返回 null。某段原生分词失败（切出来的总长对不上
+  /// 原文）整条命令以引擎里抛的 [StateError] 结束（回信信封带回原对象）——不给
+  /// 「这一段没切」的 null 让调用方悄悄退化成逐码元。
+  ///
+  /// [withReadings] 为 false 时只切分、不逐段查读音（`readings` 为空表）。
+  static Future<List<FushiTokenizedText>?> tokenize(
+    List<String> texts, {
+    bool withReadings = true,
+  }) => _content<List<FushiTokenizedText>?>(
+    _CmdTokenize(texts, withReadings, scanLength),
+  );
+
+  /// 每段文本开头的最长匹配长度（UTF-16 码元；0 = 未命中 / 引擎里没有集合）。
+  /// 一条命令处理整批，结果以 [Int32List] 回传。
+  static Future<Int32List> matchedLengths(List<String> texts) async {
+    final int window = scanLength;
+    return _content<Int32List>(
+      _CmdMatchLengths(<String>[
+        // 引擎只看前 scanLength + 1 个码点：整段余文不必整段过 isolate 边界。
+        for (final String t in texts) scanWindowOf(t, scanLength: window),
+      ], window),
     );
   }
 
-  static void _applyTyped(
-    List<String> termPaths,
-    List<String> freqPaths,
-    List<String> pitchPaths,
-    List<String> kanjiPaths, [
-    Map<String, String> termLanguages = const <String, String>{},
-  ]) {
-    // 同步装载同样算一次新意图：进行中的 [loadPendingAsync] 会据此作废自己的成果，
-    // 不把过时集合盖回来。
-    _generation++;
-    _instance?.dispose();
-    final h = FushiDicts();
-    h._loadCachedTransforms();
-    for (final p in termPaths) {
-      h.addTermDict(p, language: termLanguages[p]);
-    }
-    for (final p in freqPaths) {
-      h.addFreqDict(p);
-    }
-    for (final p in pitchPaths) {
-      h.addPitchDict(p);
-    }
-    for (final p in kanjiPaths) {
-      h.addKanjiDict(p);
-    }
-    h._prepareUnionFilter();
-    _instance = h;
-    _loadedDictCount =
-        termPaths.length +
-        freqPaths.length +
-        pitchPaths.length +
-        kanjiPaths.length;
-    _rebuildStylesCache();
+  /// 单段版的 [matchedLengths]。
+  static Future<int> matchedLength(String text) async =>
+      (await matchedLengths(<String>[text]))[0];
+
+  /// 批量「只要词频」查询：返回与 [expressions] 等长的列表，每项是该词形的词条
+  /// （rules 与 frequencies 齐全，glossaries / pitches 恒为空——原生不解压释义）。
+  /// 一条命令处理整批（Anki 卡组按词频重排几千张卡一次过）。
+  static Future<List<List<FushiTermResult>>> queryFrequencies(
+    List<String> expressions,
+  ) => _content<List<List<FushiTermResult>>>(_CmdFrequencies(expressions));
+
+  /// 词典内嵌媒体文件的字节；没有这份文件 / 引擎里没有集合时为 null。
+  static Future<Uint8List?> mediaFile(String dictionary, String path) async =>
+      (await mediaFiles(<({String dictionary, String path})>[
+        (dictionary: dictionary, path: path),
+      ]))[0];
+
+  /// 批量版的 [mediaFile]：一条命令取整批，字节经 [TransferableTypedData] 过
+  /// isolate 边界（不逐字节拷贝）。返回与 [requests] 等长的列表。
+  static Future<List<Uint8List?>> mediaFiles(
+    List<({String dictionary, String path})> requests,
+  ) async {
+    if (requests.isEmpty) return const <Uint8List?>[];
+    final List<TransferableTypedData?> out =
+        await _content<List<TransferableTypedData?>>(_CmdMedia(requests));
+    return <Uint8List?>[
+      for (final TransferableTypedData? data in out)
+        data?.materialize().asUint8List(),
+    ];
   }
 
-  static void rebuild(List<String> paths) {
-    initialize(paths);
-  }
-
-  static void disposeInstance() {
-    _pending = null;
-    // 代次必须推：否则在飞的 loadPendingAsync 恢复时代次仍相等，会把 shadow 装回
-    // _instance —— 刚被显式销毁的引擎凭空复活（数据根切换 / closeForPopup 可达）。
-    _generation++;
-    _inFlightShadow?.dispose();
-    _inFlightShadow = null;
-    _instance?.dispose();
-    _instance = null;
-    _loadedDictCount = 0;
-    // 引擎没了，后台查词 isolate 与它的缓存一起收掉：未开始的请求作废，在飞那一个
-    // 等它回信（借着的句柄回信后才归还）再停。下一次查词按需重新拉起。
-    unawaited(shutdownBackgroundLookup());
-  }
-
-  /// 停掉本 isolate 的后台查词 isolate（未开始的请求以「已作废」结束，在飞那一个
-  /// 跑完才停）。下一次 [lookupInBackground] 会重新拉起。
-  static Future<void> shutdownBackgroundLookup() =>
-      _BackgroundLookupClient.shutdown();
-
-  /// 让后台查词 isolate 丢掉原始引擎结果缓存。正常情况下缓存已按引擎实例代次失效，
-  /// 这里给「查词结果缓存整体失效」的调用点（词典元数据变更）一个对称的入口。
-  static void clearBackgroundLookupCache() =>
-      _BackgroundLookupClient._current?.clearCache();
-
-  /// 释放**全部**已加载词典的文件映射，把引擎重置成空但可用的实例。
+  /// 借引擎句柄跑一个后台作业：[job] 在专门的后台 isolate（[kCorpusIngestIsolateName]）
+  /// 里执行，拿到一个可同步调用的语料词元函数。[job] 只能捕获可发送的值。
   ///
-  /// 为什么需要这个：词典加载时，native 侧把每本词典的索引（`key.index`，旧式词典是
-  /// `hash.table` + `bloom.filter`）、记录文件（`blobs.bin` / 升级过的 `blobs3.bin`）、
-  /// `media.bin` / `media.idx` 全部 `MapViewOfFile` 常驻映射（`fushidicts_src/query.cpp` 的 `add_dict` →
-  /// `memory/memory.cpp` 的 `map_rd`）。Windows 上只要那份 view 还活着，
-  /// `DeleteFileW` 一律失败（ERROR_USER_MAPPED_FILE 1224），删词典目录必抛
-  /// [FileSystemException]。故**删任何词典目录之前必须先调这里**（BUG-1756）。
-  ///
-  /// 用「重建成空引擎」而不是 [disposeInstance]：`_instance` 始终非 null，释放到
-  /// 重新加载之间落进来的查词退化成空结果，而不是撞 `_instance!` 的 null check。
-  static void releaseAllMappings() {
-    // 待办也要一起清：留着它，删完目录后任何一次查词都会把「含已删词典」的那份
-    // 排期重放回引擎，等于映射又长回来了。
-    _pending = null;
-    // 代次和在飞 shadow 都要在**早退之前**处理：早退路径不经过 initializeTyped，
-    // 代次不变意味着在飞的装载会把含已删词典的集合装回引擎（映射长回来），而
-    // shadow 手里那份映射不释放，目录本身就还删不掉。两者都是 BUG-1756 的形状。
-    _generation++;
-    _inFlightShadow?.dispose();
-    _inFlightShadow = null;
-    if (_instance == null || _loadedDictCount == 0) return;
-    initializeTyped();
+  /// 借用由引擎 isolate 经手（它 retain 句柄、起作业 isolate、作业结束后 release），
+  /// 期间词典重载照常进行——旧句柄等作业归还才销毁；[withMappingsReleased] 会等它。
+  /// 引擎里没有装任何集合时不跑 [job]、返回 null。
+  static Future<T?> runWithCorpusTerms<T>(
+    T Function(FushiCorpusTermsFn terms) job,
+  ) async {
+    final int window = scanLength;
+    final Object? out = await _content<Object?>(
+      _CmdBorrowedJob((FushiCorpusTermsFn terms) => job(terms), window),
+    );
+    return out as T?;
   }
 
-  /// 后台 isolate 对原生句柄的借用账本（[tokenizeWithReadingsInBackground]）。
-  static final BackgroundBorrowLedger _backgroundBorrows =
-      BackgroundBorrowLedger();
+  // ── 释放 / 销毁 ─────────────────────────────────────────────────
 
-  /// 此刻在飞的后台借用全部归还后完成。
+  /// 销毁引擎（待装的一并丢掉），完成时句柄已销毁、文件映射已解除、借出去的后台
+  /// 作业已归还。数据根切换 / 弹窗进程收尾用；之后再 [schedule] 就重新装。
+  static Future<void> disposeInstance() {
+    _replaySpec = null;
+    return _EngineClient.instance.dispose();
+  }
+
+  /// 只给测试用：不经 [disposeInstance] / [shutdown] 直接杀掉引擎 isolate，模拟它意外
+  /// 死亡（宿主随后收到 onExit、判死）。
+  @visibleForTesting
+  static void debugKillEngineIsolate() => _EngineClient.debugKill();
+
+  /// 只给测试用：让引擎 isolate 在收到下一条释放命令（[disposeInstance]）时不回信、直接
+  /// 退出——确定地造出「释放已发出、等回信时引擎才死」，不靠 kill 与 onExit 的先后。
+  @visibleForTesting
+  static Future<void> debugDieOnNextDispose() =>
+      _EngineClient.debugDieOnNextDispose();
+
+  /// 释放**全部**已加载词典的文件映射（待装的一并丢掉），完成时映射已解除。
   ///
-  /// 原生句柄的 destroy 只是退役：被后台借着的旧句柄要等最后一个借用归还才销毁、
-  /// 解除文件映射。所以「dispose 之后马上搬词典文件」必须先等这里——否则后台分词
-  /// 恰好在跑时，Windows 上的映射还活着，搬 / 删照样撞 ERROR_USER_MAPPED_FILE
-  /// （BUG-1756）。删 / 覆盖词典文件用 [withMappingsReleased]，它已经等过了。
+  /// 为什么需要这个：词典加载时，native 侧把每本词典的索引、记录文件、`media.bin` /
+  /// `media.idx` 全部常驻映射（`fushidicts_src/query.cpp` 的 `add_dict` →
+  /// `memory/memory.cpp` 的 `map_rd`）。Windows 上只要那份 view 还活着，`DeleteFileW`
+  /// 一律失败（ERROR_USER_MAPPED_FILE 1224）。**删 / 覆盖词典文件用
+  /// [withMappingsReleased]**——只释放不保持的话，中途任何一次查词都会把待装的装回来。
+  static Future<void> releaseAllMappings() {
+    _replaySpec = null;
+    return _EngineClient.instance.request<void>(const _CmdRelease());
+  }
+
+  /// 引擎借出去的后台作业与维护扫描全部归还后完成（它们映射着词典文件）。
   static Future<void> whenBackgroundBorrowsSettled() =>
-      _backgroundBorrows.settled();
-
-  /// 此刻登记在账本里、尚未归还的后台借用 / 扫描数。只给测试观测次序用。
-  @visibleForTesting
-  static int get debugBackgroundBorrowsInFlight => _backgroundBorrows.inFlight;
-
-  /// 正在进行的 [withMappingsReleased] 作用域数（可嵌套）。大于 0 时待办不结算。
-  static int _mappingHolds = 0;
+      _EngineClient.instance.request<void>(const _CmdAwaitBorrows());
 
   /// 在「词典文件映射保持释放」的作用域里跑 [body]：删 / 覆盖词典文件的入口一律用
   /// 这个（BUG-1756）。
   ///
-  /// 进入时 [releaseAllMappings]，再等在飞的后台借用归还（被借着的旧句柄此刻才销毁、
-  /// 解除映射），然后才跑 [body]。[body] 期间排下的待办（[scheduleTyped]，元数据
-  /// 写入逐本触发）只登记、不结算：释放与删除之间隔着好几个 await（等借用、异步
-  /// delete、Windows 上的占用重试），这时任何一次查词都会把待办装回引擎，正被删 /
-  /// 覆盖的文件又映射上。作用域结束后下一次用引擎时照常结算。[body] 里显式的
-  /// [initializeTyped]（删完装回剩余词典）不受影响——那是调用方明确要的装载。
+  /// 进入时引擎销毁句柄、等借出去的后台作业归还，然后才跑 [body]。[body] 期间登记
+  /// 的 spec（元数据写入逐本触发 [schedule]）只登记、不装载：释放与删除之间隔着好几
+  /// 个 await（异步 delete、Windows 上的占用重试），这时任何一次查词都会把待装的装回
+  /// 引擎，正被删 / 覆盖的文件又映射上。作用域结束后下一条要用引擎的命令照常装载；
+  /// 作用域里到达的查询拿到空结果。
   static Future<T> withMappingsReleased<T>(Future<T> Function() body) async {
-    _mappingHolds++;
+    _replaySpec = null;
+    await _EngineClient.instance.request<void>(const _CmdHold());
     try {
-      releaseAllMappings();
-      await whenBackgroundBorrowsSettled();
       return await body();
     } finally {
-      _mappingHolds--;
+      await _EngineClient.instance.request<void>(const _CmdUnhold());
     }
   }
 
-  static Map<String, String> get dictionaryStyles {
-    _applyPendingIfAny();
-    return _stylesCache;
+  /// 让引擎丢掉原始结果缓存。正常情况下缓存已按引擎实例代次失效，这里给「查词
+  /// 结果缓存整体失效」的调用点（词典元数据变更）一个对称的入口。
+  static void clearBackgroundLookupCache() =>
+      _EngineClient.postIfRunning(const _CmdClearCache());
+
+  /// 停掉引擎 isolate（引擎随之销毁；未开始的查词以「已作废」结束）。下一条命令会
+  /// 重新拉起一个空引擎——测试收尾与进程退出前用。
+  static Future<void> shutdown() {
+    _replaySpec = null;
+    _specDerivation = null;
+    return _EngineClient.shutdown();
   }
 
-  static void _rebuildStylesCache() {
-    if (_instance == null) {
-      _stylesCache = {};
-      return;
-    }
-    _stylesCache = {
-      for (final s in _instance!.getStyles()) s.dictName: s.styles,
-    };
-  }
+  // ── 词典目录维护（不需要句柄，但映射着词典文件） ───────────────────
 
-  /// 退役本实例的原生句柄。
+  /// 给已导入的释义词典补写 `redirect_glossary.flag`（原生 `fushidicts_ensure_redirect_flag`）。
   ///
-  /// 原生 `fushidicts_destroy` 只还掉本实例持有的那个引用：后台 isolate 借着它的
-  /// 调用（[tokenizeWithReadingsInBackground]）照常跑完，最后一个借用归还时句柄才
-  /// 真正销毁。要确认文件映射已解除，等 [whenBackgroundBorrowsSettled]（删 / 覆盖
-  /// 词典文件用 [withMappingsReleased]）。
+  /// 为什么要补：装载（`add_term_dict`）只读这份标记、不扫描；缺标记的旧词典查询期
+  /// 只能逐条检测纯重定向 glossary。新导入的词典由导入端写好标记，这里只处理存量。
+  /// 标记在**下一次装载**时生效，本函数不重载引擎。
+  ///
+  /// 逐本在引擎 isolate 起的维护 isolate 里跑（单本整本扫描最多约 1 s）。与删 / 覆盖
+  /// 词典串行（Windows 上扫描期间映射着索引与记录文件，删不掉）：
+  /// * 每本扫描都登记在引擎的借用账本里，[withMappingsReleased] 会等在跑的那一本；
+  /// * 处于 [withMappingsReleased] 作用域内时不再开始新的一本，本轮剩下的标为
+  ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
+  /// * 开始前目录已不存在（刚被删）的跳过。
+  ///
+  /// 随包原生库没有这个导出时以维护 isolate 里抛的 [NativeLibraryUnavailableError] 结束（回信
+  /// 信封带回原对象；宿主 isolate 不为查导出加载原生库）。
+  static Future<FushiRedirectFlagReport> ensureRedirectFlags(
+    List<String> termDictDirs,
+  ) async {
+    final Map<String, int> results = <String, int>{};
+    final List<String> deferred = <String>[];
+    for (int i = 0; i < termDictDirs.length; i++) {
+      final String dir = termDictDirs[i];
+      final Object? code = await _EngineClient.instance.request<Object?>(
+        _CmdMaintain(_Maintenance.redirectFlag, dir),
+      );
+      if (code == null) {
+        deferred.addAll(termDictDirs.sublist(i));
+        break;
+      }
+      if (code is! int) continue; // 目录已不存在
+      results[dir] = code;
+    }
+    return FushiRedirectFlagReport(results: results, deferred: deferred);
+  }
+
+  /// 把存量词典原地升级到当前磁盘格式（原生 `fushidicts_upgrade_dictionary`，语义见
+  /// `native/fushidicts/fushidicts_include/fushidicts/upgrade.hpp`）。
+  ///
+  /// 原生侧只创建新文件再改名提交、不碰已有文件，所以引擎正装着这本词典时也能调；
+  /// 新格式在**下一次装载**时才生效，本函数不重载引擎。旧文件被映射着（Windows）删不
+  /// 掉时留到引擎释放之后的下一次调用（返回 [FushiDictUpgradeOutcome.upToDate] 的
+  /// 那一支）再清。文件布局全是原生侧的事，Dart 只看返回码。
+  ///
+  /// 串行化与 [ensureRedirectFlags] 完全同一套；处于映射释放作用域内时不再开始新的
+  /// 一本，剩下的进 [FushiDictUpgradeReport.deferred]；开始前目录已不存在的跳过（不进
+  /// 结果、不回调进度）。
+  ///
+  /// [onProgress] 每本跑完回调一次：`done` 是这本在 [dictDirs] 里的序号 + 1（跳过的
+  /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
+  /// `dictDirs.length`。
+  ///
+  /// 随包原生库没有这个导出时以 [NativeLibraryUnavailableError] 结束（同 [ensureRedirectFlags]）。
+  static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
+    List<String> dictDirs, {
+    FushiDictUpgradeProgress? onProgress,
+  }) {
+    return _runPerDictionary(dictDirs, _Maintenance.upgrade, onProgress);
+  }
+
+  /// 只检查 + 清理（原生 `fushidicts_tidy_dictionary`）：已是新格式的词典顺带清掉遗留
+  /// 旧文件、把完成标记换成新名字（[FushiDictUpgradeOutcome.upToDate]）；旧式词典**一个
+  /// 字节都不写**，报 [FushiDictUpgradeOutcome.pending]，由宿主征得用户同意后再交给
+  /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
+  ///
+  /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同，
+  /// 缺导出时同样以 [NativeLibraryUnavailableError] 结束。
+  static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
+    List<String> dictDirs, {
+    FushiDictUpgradeProgress? onProgress,
+  }) {
+    return _runPerDictionary(dictDirs, _Maintenance.tidy, onProgress);
+  }
+
+  static Future<FushiDictUpgradeReport> _runPerDictionary(
+    List<String> dictDirs,
+    _Maintenance kind,
+    FushiDictUpgradeProgress? onProgress,
+  ) async {
+    final Map<String, FushiDictUpgradeOutcome> results =
+        <String, FushiDictUpgradeOutcome>{};
+    final List<String> deferred = <String>[];
+    for (int i = 0; i < dictDirs.length; i++) {
+      final String dir = dictDirs[i];
+      final Object? code = await _EngineClient.instance.request<Object?>(
+        _CmdMaintain(kind, dir),
+      );
+      if (code == null) {
+        deferred.addAll(dictDirs.sublist(i));
+        break;
+      }
+      if (code is! int) continue; // 目录已不存在
+      final FushiDictUpgradeOutcome outcome = FushiDictUpgradeOutcome.fromCode(
+        code,
+      );
+      results[dir] = outcome;
+      onProgress?.call(i + 1, dictDirs.length, dir, outcome);
+    }
+    return FushiDictUpgradeReport(results: results, deferred: deferred);
+  }
+
+  /// 显式确认原生库可用：引擎 isolate 加载原生库并绑定全部符号，失败（各候选都 dlopen 不了 /
+  /// 符号缺失）以唯一加载器抛的 [NativeLibraryUnavailableError] 结束（经回信信封原样带回；
+  /// `ArgumentError` 只是它记下的某个候选的失败原因）。不建句柄、不碰词典目录。
+  /// 纯 Dart 宿主（无头服务端、`dict add`）在用引擎之前调一次，让缺库在启动时暴露。
+  static Future<void> ensureNativeLibrary() =>
+      _EngineClient.instance.request<void>(const _CmdNativeReady());
+
+  /// 探一本已写好的词典目录的盘上内容（原生单一真相，与它声明的类型无关），返回位
+  /// 掩码：bit0（0x1）= 有释义记录，bit1（0x2）= 有汉字记录，读不了为 0。用于把混合
+  /// 词典同时分进两个桶，以及给旧 detect_type 误判的存量词典做类型自愈。
+  ///
+  /// 引擎 isolate 的维护命令（与 [ensureRedirectFlags] 同一套：在维护 isolate 里跑、
+  /// 登记在借用账本里，[withMappingsReleased] 会等它）。纯 kanji 词典要把整张 hash 表
+  /// 扫完，所以不在宿主 isolate 上同步做。返回 null = 这次没探：目录已不存在，或处于
+  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以
+  /// [NativeLibraryUnavailableError] 结束。
+  static Future<int?> probeDictContent(String dir) async {
+    final Object? out = await _EngineClient.instance.request<Object?>(
+      _CmdMaintain(_Maintenance.probeContent, dir),
+    );
+    return out is int ? out : null;
+  }
+
+  /// 读一本词典记录文件头的 meta mode 串，解出它实际是不是 freq / pitch 词典
+  /// （[decodeDictTypeFromBlobHeader]）——term 词典的类型回填迁移用。
+  ///
+  /// 与 [probeDictContent] 同一条维护命令通道（维护 isolate 里读盘、登记在借用账本里）。
+  /// 返回 null = 这次没探（目录 / 记录文件不在、文件不足一个头、映射释放作用域内）；
+  /// 否则 `type` 是解出的类型（不是 freq / pitch 时为 null）。读盘失败以维护 isolate
+  /// 里抛的原异常（`FileSystemException`）结束。
+  static Future<({DictionaryType? type})?> probeDictMetaType(String dir) async {
+    final Object? out = await _EngineClient.instance.request<Object?>(
+      _CmdMaintain(_Maintenance.metaType, dir),
+    );
+    return out is ({DictionaryType? type}) ? out : null;
+  }
+
+  // ── import (static, no handle needed) ───────────────────────────
+  // The C++ side spawns a pthread with 32 MB stack to handle deep
+  // recursion in zip/JSON parsing, so this can safely run in any isolate.
+  static Future<FushiImportResult> importDictionary(
+    String zipPath,
+    String outputDir, {
+    String breadcrumbDir = '',
+  }) async {
+    // 宿主指定的原生库绝对路径是 isolate 局部的静态量，新 isolate 里要重新带上，
+    // 否则后台导入按裸名 dlopen（无头服务端的 bundle/lib 不在系统搜索路径上）。
+    final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
+    return runIsolateWithRoots(() {
+      FushidictsFfiBindings.libraryPathOverride = libraryPath;
+      FushiDictsEngine._bindings ??= FushidictsFfiBindings();
+      final zp = zipPath.toNativeUtf8(allocator: calloc);
+      final od = outputDir.toNativeUtf8(allocator: calloc);
+      // TODO-892: native writes a synchronous '.import_step' crash breadcrumb
+      // into this fixed directory; empty string disables it.
+      final bc = breadcrumbDir.toNativeUtf8(allocator: calloc);
+      try {
+        final r = FushiDictsEngine._bindings!.import_(zp, od, bc);
+        final rPtr = calloc<FfiImportResult>();
+        rPtr.ref = r;
+        try {
+          // Error/early-return branches in native fushidicts_import can leave
+          // detected_type/title/error NULL; guard every conversion so a failed
+          // import reports cleanly instead of crashing on null deref
+          // (HBK-AUDIT-032).
+          return FushiImportResult(
+            success: r.success != 0,
+            title: _utf8OrEmpty(r.title),
+            termCount: r.termCount,
+            metaCount: r.metaCount,
+            freqCount: r.freqCount,
+            pitchCount: r.pitchCount,
+            mediaCount: r.mediaCount,
+            kanjiCount: r.kanjiCount,
+            detectedType: _utf8OrEmpty(r.detectedType),
+            error: _utf8OrEmpty(r.error),
+          );
+        } finally {
+          FushiDictsEngine._bindings!.freeImportResult(rPtr);
+          calloc.free(rPtr);
+        }
+      } finally {
+        calloc.free(zp);
+        calloc.free(od);
+        calloc.free(bc);
+      }
+    });
+  }
+
+  static const int defaultMaxResults = 16;
+
+  // ── 扫描窗口长度（反馈 ezCjUoU2QM） ──────────────────────────────
+  //
+  // 一次查词 / 分词最多从查询串开头取几个码点当最长候选（原生 `scan_candidates` 的
+  // scan_length）。查词、匹配长度、分词、语料词元全读同一个值；后台 isolate 不读
+  // [scanLengthReader]（它是 isolate 局部的），由提交方在本 isolate 上取好值带过去。
+
+  /// 出厂值，也是此前写死的常量。
+  static const int defaultScanLength = 16;
+
+  /// 下限：再短会把常见长词（片假名外来语、复合词接活用）切断，省下的开销也有限。
+  static const int minScanLength = 8;
+
+  /// 上限：查词与分词在每个位置的候选数随窗口线性增长（每个候选都要过一遍变形还原
+  /// 与索引探查），32 = 出厂值两倍的开销封顶；词典里超过 32 个码点的词条极少。
+  static const int maxScanLength = 32;
+
+  /// 把任意整数收进 [minScanLength]..[maxScanLength]。
+  static int clampScanLength(int value) =>
+      value.clamp(minScanLength, maxScanLength);
+
+  /// 宿主装配点：读用户设置的扫描窗口长度（app 在偏好可读时绑到偏好上）。没装配的
+  /// 宿主（服务端、测试）读出厂值。isolate 局部。
+  static int Function() scanLengthReader = _defaultScanLengthReader;
+
+  static int _defaultScanLengthReader() => defaultScanLength;
+
+  /// 当前生效的扫描窗口长度（已夹到合法区间）。
+  static int get scanLength => clampScanLength(scanLengthReader());
+
+  /// [text] 的前 [scanLength] + 1 个码点（引擎结果只依赖这一段）。
+  @visibleForTesting
+  static String scanWindowOf(
+    String text, {
+    int scanLength = defaultScanLength,
+  }) {
+    int units = 0;
+    int codePoints = 0;
+    while (units < text.length && codePoints <= scanLength) {
+      final int unit = text.codeUnitAt(units);
+      final bool surrogatePair =
+          unit >= 0xD800 &&
+          unit <= 0xDBFF &&
+          units + 1 < text.length &&
+          (text.codeUnitAt(units + 1) & 0xFC00) == 0xDC00;
+      units += surrogatePair ? 2 : 1;
+      codePoints++;
+    }
+    return units == text.length ? text : text.substring(0, units);
+  }
+}
+
+// ── 引擎 isolate 一侧：原生句柄的同步封装 ─────────────────────────────
+
+/// 一个原生 fushidicts 句柄的同步封装。**只在引擎 isolate（`engine_isolate.dart`）与
+/// 测试里实例化**——宿主代码拿不到它（两个 barrel 都 `hide`，只有
+/// `package:fushi_dictionary/engine_testing.dart` 导出），所以宿主 isolate 上不可能
+/// 出现同步的词典 FFI。宿主走 [FushiDicts] 的命令。
+class FushiDictsEngine {
+  // ── lifecycle ──────────────────────────────────────────────────
+
+  FushiDictsEngine() {
+    _bindings ??= FushidictsFfiBindings();
+    final Pointer<Void> handle = _bindings!.create();
+    // BUG-2110：FFI 闸门把 native 抛出的异常收敛成「返回零值」，于是 create 失败
+    // 现在返回 nullptr 而不再 terminate。nullptr 是个**非 null 的 Pointer 对象**，
+    // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
+    // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
+    // 原生库是硬依赖：库在、引擎却起不来，与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
+    if (handle == nullptr) {
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        'fushidicts_create returned nullptr',
+      );
+    }
+    _handle = handle;
+  }
+  static FushidictsFfiBindings? _bindings;
+  Pointer<Void>? _handle;
+
+  /// 引擎实例代次：每个新实例一个新号。原始结果缓存与宿主的分词缓存按它整体失效
+  /// ——词典集合的任何变化都换新实例。不用句柄地址：旧句柄释放后新句柄可能复用
+  /// 同一地址。
+  final int serial = ++_serialCounter;
+  static int _serialCounter = 0;
+
+  /// 按 [spec] 建一个装好的引擎：变形表、四桶词典、联合过滤器。任何一步抛异常都把
+  /// 半成品销毁后原样抛出。
+  ///
+  /// [spec] 的 `termLanguages`：term 词典路径 → 词头语言（BCP-47）。语言是**装载时**
+  /// 交给引擎的属性——标了语言的词典只接受本语言变形表还原出来的词形（英语词典不再
+  /// 被阿尔巴尼亚语的规则查到 Our → O）；查词调用本身不带语言，所以改了某本词典的
+  /// 语言要重新装载。不在表里的词典当未标注。
+  factory FushiDictsEngine.load(
+    EngineLoadSpec spec, {
+    List<String> transforms = const <String>[],
+    String? unionFilterCacheDirectory,
+  }) {
+    final FushiDictsEngine engine = FushiDictsEngine();
+    try {
+      transforms.forEach(engine.loadTransforms);
+      for (final String p in spec.termPaths) {
+        engine.addTermDict(p, language: spec.termLanguages[p]);
+      }
+      spec.freqPaths.forEach(engine.addFreqDict);
+      spec.pitchPaths.forEach(engine.addPitchDict);
+      spec.kanjiPaths.forEach(engine.addKanjiDict);
+      engine.prepareUnionFilter(unionFilterCacheDirectory);
+    } on Object {
+      engine.dispose();
+      rethrow;
+    }
+    return engine;
+  }
+
+  /// 装完一套词典后让原生引擎在它自己的后台线程里备好联合过滤器。立刻返回；建好之前
+  /// 查词照走各词典自己的过滤器，结果相同。引擎销毁时原生侧会叫停并收回那条线程。
+  void prepareUnionFilter(String? cacheDirectory) {
+    final Pointer<Void>? handle = _handle;
+    if (handle == null) return;
+    final Pointer<Utf8> dir = (cacheDirectory ?? '').toNativeUtf8(
+      allocator: calloc,
+    );
+    try {
+      _bindings!.prepareUnionFilter(handle, dir, 0);
+    } finally {
+      calloc.free(dir);
+    }
+  }
+
+  /// 联合过滤器是否已就绪（给测试 / 诊断观测；查词不需要等它）。
+  bool get unionFilterReady {
+    final Pointer<Void>? handle = _handle;
+    return handle != null && _bindings!.unionFilterState(handle) == 2;
+  }
+
+  /// 销毁本实例的原生句柄。
+  ///
+  /// 原生 `fushidicts_destroy` 只还掉本实例持有的那个引用：借给后台作业的引用
+  /// （[retainForJob]）还没归还时，句柄等最后一个归还才真正销毁、解除文件映射。
   void dispose() {
     if (_handle != null) {
       _bindings!.destroy(_handle!);
       _handle = null;
     }
+  }
+
+  /// 借一个引用给后台作业 isolate：返回句柄地址，作业结束后必须 [releaseJob]。
+  /// 已 dispose 时返回 null。只由引擎 isolate 调。
+  int? retainForJob() {
+    final Pointer<Void>? handle = _handle;
+    if (handle == null || _bindings!.retain(handle) != 1) return null;
+    return handle.address;
+  }
+
+  /// 归还 [retainForJob] 借出的引用。
+  static void releaseJob(int address) {
+    _bindings!.release(Pointer<Void>.fromAddress(address));
   }
 
   // ── dict loading ────────────────────────────────────────────────
@@ -719,40 +914,21 @@ class FushiDicts {
       List<String>.unmodifiable(_termDictionaryPaths);
   final List<String> _termDictionaryPaths = <String>[];
 
-  /// 借本实例的原生句柄给后台 isolate 用：[work] 拿到句柄地址与库路径覆盖，在后台里
-  /// 调 [corpusTermsBorrowed] 一类静态入口。借用协议同 [tokenizeWithReadingsInBackground]
-  /// （[borrowNativeHandle]：在本 isolate 上 retain / release，期间词典重载照常 dispose
-  /// 本实例，句柄等借用归还才销毁）。本实例已 dispose 时不跑 [work]、返回 null。
-  Future<T?> borrowForBackground<T>(
-    Future<T> Function(int address, String? libraryPath) work,
-  ) {
-    final Pointer<Void>? handle = _handle;
-    if (handle == null) return Future<T?>.value();
-    final FushidictsFfiBindings bindings = _bindings!;
-    final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
-    return borrowNativeHandle<T>(
-      ledger: _backgroundBorrows,
-      retain: () => bindings.retain(handle) == 1,
-      release: () => bindings.release(handle),
-      work: () => work(handle.address, libraryPath),
-    );
-  }
-
   /// 一批句子的语料词元（原生 `fushidicts_corpus_terms`，一次 FFI 处理整批），返回原生
   /// 线格式的原样字节（`N × {u32 M, M × {u32 start16, u32 len16, str 词典形}}`），交给
   /// native/fushi_corpus 直接解析，Dart 不解码。
   ///
-  /// 给**后台 isolate** 用：[address] / [libraryPath] 来自 [borrowForBackground]，调用期间
-  /// 借用必须未归还。[scanLength] 由提交方在宿主 isolate 上取（[FushiDicts.scanLength]，
-  /// 后台 isolate 读不到偏好）。随包原生库没有这个导出时抛 [UnsupportedError]；原生失败抛
-  /// [StateError]。
-  static Uint8List corpusTermsBorrowed(
+  /// 随包原生库没有这个导出时抛 [UnsupportedError]；原生失败抛 [StateError]。
+  Uint8List corpusTerms(int scanLength, List<String> sentences) =>
+      corpusTermsAt(_handle!.address, scanLength, sentences);
+
+  /// [corpusTerms] 的本体，按句柄地址调：后台作业 isolate 拿着 [retainForJob] 借来
+  /// 的地址用它（调用前先在该 isolate 设好 [FushidictsFfiBindings.libraryPathOverride]）。
+  static Uint8List corpusTermsAt(
     int address,
-    String? libraryPath,
     int scanLength,
     List<String> sentences,
   ) {
-    FushidictsFfiBindings.libraryPathOverride = libraryPath;
     final ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? fns =
         lookupCorpusTerms();
     if (fns == null) {
@@ -850,191 +1026,6 @@ class FushiDicts {
     }
   }
 
-  /// Probe a written dictionary directory's on-disk content (single source of
-  /// truth, independent of its declared classification). Returns a bitmask:
-  /// bit0 (0x1) = has term records, bit1 (0x2) = has kanji records, 0 on
-  /// failure. Used to route mixed dictionaries into both buckets and to
-  /// self-heal already-imported dictionaries that detect_type mislabeled.
-  ///
-  /// Static (handle-free): only reads the dictionary's index and record files on
-  /// disk (whichever layout the native side finds), so it can
-  /// run during type migration before any query handle exists.
-  static int probeDictContent(String dir) {
-    _bindings ??= FushidictsFfiBindings();
-    final p = dir.toNativeUtf8(allocator: calloc);
-    try {
-      return _bindings!.probeDictContent(p);
-    } finally {
-      calloc.free(p);
-    }
-  }
-
-  /// 给已导入的释义词典补写 `redirect_glossary.flag`（原生 `fushidicts_ensure_redirect_flag`）。
-  ///
-  /// 为什么要补：装载（`add_term_dict`）只读这份标记、不扫描；缺标记的旧词典查询期
-  /// 只能逐条检测纯重定向 glossary。新导入的词典由导入端写好标记，这里只处理存量。
-  /// 标记在**下一次装载**时生效，本函数不重载引擎。
-  ///
-  /// 逐本在后台 isolate 跑（单本整本扫描最多约 1 s，绝不上 UI isolate）。已有有效
-  /// 标记的词典由原生侧直接读标记返回（不重扫）。
-  ///
-  /// 与删 / 覆盖词典串行（Windows 上扫描期间映射着索引与记录文件，删不掉）：
-  /// * 每本扫描都登记进后台借用账本，[withMappingsReleased] / [whenBackgroundBorrowsSettled]
-  ///   会等在跑的那一本结束；
-  /// * 处于 [withMappingsReleased] 作用域内时不再开始新的一本，本轮剩下的标为
-  ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
-  /// * 开始前目录已不存在（刚被删）的跳过。
-  ///
-  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
-  static Future<FushiRedirectFlagReport> ensureRedirectFlags(
-    List<String> termDictDirs,
-  ) async {
-    if (lookupEnsureRedirectFlag() == null) {
-      // 随包的库与 Dart 绑定版本不符：部署坏了（原生库是硬依赖）。
-      throw NativeLibraryUnavailableError(
-        kFushiDictsSpec.name,
-        'fushidicts_ensure_redirect_flag is not available in this build',
-      );
-    }
-    final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
-    final Map<String, int> results = <String, int>{};
-    final List<String> deferred = <String>[];
-    for (int i = 0; i < termDictDirs.length; i++) {
-      final String dir = termDictDirs[i];
-      if (!await Directory(dir).exists()) continue;
-      // 作用域检查与登记账本之间不能隔 await：withMappingsReleased 先同步 +1 再等
-      // 账本，这里同步看到 0 并立刻登记，它的 settled() 就一定等得到这次扫描。
-      if (_mappingHolds > 0) {
-        deferred.addAll(termDictDirs.sublist(i));
-        break;
-      }
-      results[dir] = await _backgroundBorrows.track(
-        Isolate.run(
-          () => _ensureRedirectFlagIn(libraryPath, dir),
-          debugName: kRedirectFlagIsolateName,
-        ),
-      );
-    }
-    return FushiRedirectFlagReport(results: results, deferred: deferred);
-  }
-
-  static int _ensureRedirectFlagIn(String? libraryPath, String dir) {
-    FushidictsFfiBindings.libraryPathOverride = libraryPath;
-    final EnsureRedirectFlagDart ensure = lookupEnsureRedirectFlag()!;
-    final Pointer<Utf8> p = dir.toNativeUtf8(allocator: calloc);
-    try {
-      return ensure(p);
-    } finally {
-      calloc.free(p);
-    }
-  }
-
-  /// 把存量词典原地升级到当前磁盘格式（原生 `fushidicts_upgrade_dictionary`，语义见
-  /// `native/fushidicts/fushidicts_include/fushidicts/upgrade.hpp`）。
-  ///
-  /// 原生侧只创建新文件再改名提交、不碰已有文件，所以引擎正装着这本词典时也能调；
-  /// 新格式在**下一次装载**时才生效，本函数不重载引擎。旧文件被映射着（Windows）删不
-  /// 掉时留到引擎释放之后的下一次调用（返回 [FushiDictUpgradeOutcome.upToDate] 的
-  /// 那一支）再清。文件布局全是原生侧的事，Dart 只看返回码。
-  ///
-  /// 串行化与 [ensureRedirectFlags] 完全同一套：逐本在后台 isolate 跑（大词典单本可达
-  /// 秒级），每本登记进后台借用账本（[withMappingsReleased] 会等在跑的那一本）；处于
-  /// 映射释放作用域内时不再开始新的一本，剩下的进 [FushiDictUpgradeReport.deferred]；
-  /// 开始前目录已不存在的跳过（不进结果、不回调进度）。
-  ///
-  /// [onProgress] 每本跑完回调一次：`done` 是这本在 [dictDirs] 里的序号 + 1（跳过的
-  /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
-  /// `dictDirs.length`。
-  ///
-  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
-  static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
-    List<String> dictDirs, {
-    FushiDictUpgradeProgress? onProgress,
-  }) {
-    if (lookupUpgradeDictionary() == null) {
-      throw UnsupportedError(
-        'fushidicts_upgrade_dictionary is not available in this build',
-      );
-    }
-    return _runPerDictionary(dictDirs, _upgradeDictionaryIn, onProgress);
-  }
-
-  /// 只检查 + 清理（原生 `fushidicts_tidy_dictionary`）：已是新格式的词典顺带清掉遗留
-  /// 旧文件、把完成标记换成新名字（[FushiDictUpgradeOutcome.upToDate]）；旧式词典**一个
-  /// 字节都不写**，报 [FushiDictUpgradeOutcome.pending]，由宿主征得用户同意后再交给
-  /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
-  ///
-  /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同。
-  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
-  static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
-    List<String> dictDirs, {
-    FushiDictUpgradeProgress? onProgress,
-  }) {
-    if (lookupTidyDictionary() == null) {
-      throw UnsupportedError(
-        'fushidicts_tidy_dictionary is not available in this build',
-      );
-    }
-    return _runPerDictionary(dictDirs, _tidyDictionaryIn, onProgress);
-  }
-
-  /// [upgradeDictionaryFormats] / [tidyDictionaryFormats] 的公共循环：逐本在后台 isolate
-  /// 跑 [entry]，登记进后台借用账本。
-  static Future<FushiDictUpgradeReport> _runPerDictionary(
-    List<String> dictDirs,
-    int Function(String? libraryPath, String dir) entry,
-    FushiDictUpgradeProgress? onProgress,
-  ) async {
-    final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
-    final Map<String, FushiDictUpgradeOutcome> results =
-        <String, FushiDictUpgradeOutcome>{};
-    final List<String> deferred = <String>[];
-    for (int i = 0; i < dictDirs.length; i++) {
-      final String dir = dictDirs[i];
-      if (!await Directory(dir).exists()) continue;
-      // 同 ensureRedirectFlags：作用域检查与登记账本之间不能隔 await。
-      if (_mappingHolds > 0) {
-        deferred.addAll(dictDirs.sublist(i));
-        break;
-      }
-      final int code = await _backgroundBorrows.track(
-        Isolate.run(
-          () => entry(libraryPath, dir),
-          debugName: kDictUpgradeIsolateName,
-        ),
-      );
-      final FushiDictUpgradeOutcome outcome = FushiDictUpgradeOutcome.fromCode(
-        code,
-      );
-      results[dir] = outcome;
-      onProgress?.call(i + 1, dictDirs.length, dir, outcome);
-    }
-    return FushiDictUpgradeReport(results: results, deferred: deferred);
-  }
-
-  static int _upgradeDictionaryIn(String? libraryPath, String dir) {
-    FushidictsFfiBindings.libraryPathOverride = libraryPath;
-    final UpgradeDictionaryDart upgrade = lookupUpgradeDictionary()!;
-    final Pointer<Utf8> p = dir.toNativeUtf8(allocator: calloc);
-    try {
-      // allow_meta_rewrite = 1：纯 freq / pitch / ipa 词典顺带预解析记录。
-      return upgrade(p, 1);
-    } finally {
-      calloc.free(p);
-    }
-  }
-
-  static int _tidyDictionaryIn(String? libraryPath, String dir) {
-    FushidictsFfiBindings.libraryPathOverride = libraryPath;
-    final TidyDictionaryDart tidy = lookupTidyDictionary()!;
-    final Pointer<Utf8> p = dir.toNativeUtf8(allocator: calloc);
-    try {
-      return tidy(p);
-    } finally {
-      calloc.free(p);
-    }
-  }
-
   void loadTransforms(String json) {
     final p = json.toNativeUtf8(allocator: calloc);
     try {
@@ -1042,58 +1033,6 @@ class FushiDicts {
     } finally {
       calloc.free(p);
     }
-  }
-
-  // ── import (static, no handle needed) ───────────────────────────
-  // The C++ side spawns a pthread with 32 MB stack to handle deep
-  // recursion in zip/JSON parsing, so this can safely run in any isolate.
-  static Future<FushiImportResult> importDictionary(
-    String zipPath,
-    String outputDir, {
-    String breadcrumbDir = '',
-  }) async {
-    // 宿主指定的原生库绝对路径是 isolate 局部的静态量，新 isolate 里要重新带上，
-    // 否则后台导入按裸名 dlopen（无头服务端的 bundle/lib 不在系统搜索路径上）。
-    final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
-    return Isolate.run(() {
-      FushidictsFfiBindings.libraryPathOverride = libraryPath;
-      _bindings ??= FushidictsFfiBindings();
-      final zp = zipPath.toNativeUtf8(allocator: calloc);
-      final od = outputDir.toNativeUtf8(allocator: calloc);
-      // TODO-892: native writes a synchronous '.import_step' crash breadcrumb
-      // into this fixed directory; empty string disables it.
-      final bc = breadcrumbDir.toNativeUtf8(allocator: calloc);
-      try {
-        final r = _bindings!.import_(zp, od, bc);
-        final rPtr = calloc<FfiImportResult>();
-        rPtr.ref = r;
-        try {
-          // Error/early-return branches in native fushidicts_import can leave
-          // detected_type/title/error NULL; guard every conversion so a failed
-          // import reports cleanly instead of crashing on null deref
-          // (HBK-AUDIT-032).
-          return FushiImportResult(
-            success: r.success != 0,
-            title: _utf8OrEmpty(r.title),
-            termCount: r.termCount,
-            metaCount: r.metaCount,
-            freqCount: r.freqCount,
-            pitchCount: r.pitchCount,
-            mediaCount: r.mediaCount,
-            kanjiCount: r.kanjiCount,
-            detectedType: _utf8OrEmpty(r.detectedType),
-            error: _utf8OrEmpty(r.error),
-          );
-        } finally {
-          _bindings!.freeImportResult(rPtr);
-          calloc.free(rPtr);
-        }
-      } finally {
-        calloc.free(zp);
-        calloc.free(od);
-        calloc.free(bc);
-      }
-    });
   }
 
   // ── query ───────────────────────────────────────────────────────
@@ -1164,37 +1103,6 @@ class FushiDicts {
     }
   }
 
-  static const int defaultMaxResults = 16;
-
-  // ── 扫描窗口长度（反馈 ezCjUoU2QM） ──────────────────────────────
-  //
-  // 一次查词 / 分词最多从查询串开头取几个码点当最长候选（原生 `scan_candidates` 的
-  // scan_length）。查词、匹配长度、分词、语料词元全读同一个值；后台 isolate 不读
-  // [scanLengthReader]（它是 isolate 局部的），由提交方在本 isolate 上取好值带过去。
-
-  /// 出厂值，也是此前写死的常量。
-  static const int defaultScanLength = 16;
-
-  /// 下限：再短会把常见长词（片假名外来语、复合词接活用）切断，省下的开销也有限。
-  static const int minScanLength = 8;
-
-  /// 上限：查词与分词在每个位置的候选数随窗口线性增长（每个候选都要过一遍变形还原
-  /// 与索引探查），32 = 出厂值两倍的开销封顶；词典里超过 32 个码点的词条极少。
-  static const int maxScanLength = 32;
-
-  /// 把任意整数收进 [minScanLength]..[maxScanLength]。
-  static int clampScanLength(int value) =>
-      value.clamp(minScanLength, maxScanLength);
-
-  /// 宿主装配点：读用户设置的扫描窗口长度（app 在偏好可读时绑到偏好上）。没装配的
-  /// 宿主（服务端、测试）读出厂值。isolate 局部。
-  static int Function() scanLengthReader = _defaultScanLengthReader;
-
-  static int _defaultScanLengthReader() => defaultScanLength;
-
-  /// 当前生效的扫描窗口长度（已夹到合法区间）。
-  static int get scanLength => clampScanLength(scanLengthReader());
-
   // ── lookup (with deinflection) ──────────────────────────────────
   //
   // 排序选项（上游 bc62d2b/86c6e2f）：默认参数下走老导出、行为零变化。
@@ -1217,7 +1125,7 @@ class FushiDicts {
   // [scanLength]：null = 当前设置（[FushiDicts.scanLength]）。
   List<FushiLookupResult> lookup(
     String text, {
-    int maxResults = defaultMaxResults,
+    int maxResults = FushiDicts.defaultMaxResults,
     int? scanLength,
     String? frequencyDictionary,
     FushiLookupFrequencyOrder frequencyOrder = FushiLookupFrequencyOrder.auto,
@@ -1245,7 +1153,7 @@ class FushiDicts {
     Pointer<Void> handle,
     String text, {
     required int scanLength,
-    int maxResults = defaultMaxResults,
+    int maxResults = FushiDicts.defaultMaxResults,
     String? frequencyDictionary,
     FushiLookupFrequencyOrder frequencyOrder = FushiLookupFrequencyOrder.auto,
     String? primaryReading,
@@ -1386,61 +1294,6 @@ class FushiDicts {
     }
   }
 
-  // ── lookup in the background isolate ────────────────────────────
-
-  /// 在常驻后台 isolate 里跑完整个查词（原生 lookup + 转换 + 结果 / 弹窗 JSON 构建，
-  /// 见 `background_lookup.dart`），UI isolate 只收成品。
-  ///
-  /// 句柄：本 isolate 上同步 retain，借到后台回信（或请求还没发出就被同 lane 的新
-  /// 请求取代）才 release；期间词典重载照常 dispose 本实例（[borrowNativeHandle]）。
-  /// 本实例已 dispose（借不到引用）时返回 null。
-  Future<FushiLookupOutcome?> lookupInBackground(FushiLookupRequest request) {
-    final Pointer<Void>? handle = _handle;
-    if (handle == null) return Future<FushiLookupOutcome?>.value();
-    final FushidictsFfiBindings bindings = _bindings!;
-    final _LookupJob job = _LookupJob(
-      address: handle.address,
-      libraryPath: FushidictsFfiBindings.libraryPathOverride,
-      engineSerial: _serial,
-      request: request,
-    );
-    return borrowNativeHandle<FushiLookupOutcome>(
-      ledger: _backgroundBorrows,
-      retain: () => bindings.retain(handle) == 1,
-      release: () => bindings.release(handle),
-      work: () => _BackgroundLookupClient.instance.submit(job),
-    );
-  }
-
-  // ── popup JSON (single source of truth — same C++ as JNI) ───────
-  String lookupPopupJson(
-    String text, {
-    int maxResults = defaultMaxResults,
-    int? scanLength,
-    int maxTerms = 100,
-  }) {
-    final tp = text.toNativeUtf8(allocator: calloc);
-    try {
-      final ptr = _bindings!.lookupPopupJson(
-        _handle!,
-        tp,
-        maxResults,
-        scanLength ?? FushiDicts.scanLength,
-        maxTerms,
-      );
-      if (ptr == nullptr) return '[]';
-      try {
-        // 容错解码：词典 popupJson 数据可能含非法 UTF-8 字节（非标准编码导入的
-        // 词典），严格 toDartString 会抛 FormatException 让整个查词失败。
-        return _utf8OrEmpty(ptr);
-      } finally {
-        _bindings!.freeString(ptr);
-      }
-    } finally {
-      calloc.free(tp);
-    }
-  }
-
   // ── tokenize（最长匹配分词，一次 FFI 切完整段） ────────────────────
   //
   // 语义见 native tokenize.hpp：与此前 Dart 逐位置 `lookup(maxResults: 1)` 循环逐位
@@ -1448,111 +1301,22 @@ class FushiDicts {
   // UTF-16 码元数，总和 = [text].length。匹配长度缓存在原生句柄里，随词典集合重建
   // 而失效。
 
-  /// [text] 的分词长度（UTF-16 码元）。原生调用失败时返回 null。
-  List<int>? tokenizeLengths(String text) =>
-      _tokenize(text, withReadings: false)?.lengths;
-
-  ({List<int> lengths, List<String> readings})? _tokenize(
+  /// 分词 + 可选的每段读音（每段再查一次 `lookup(段, 1)` 的首条读音，未命中为空串）。
+  /// 原生调用失败时抛 [StateError]。[scanLength]：null = 当前 isolate 的设置。
+  FushiTokenizedText tokenize(
     String text, {
     required bool withReadings,
+    int? scanLength,
   }) => _tokenizeWith(
     _bindings!,
     _handle!,
     text,
-    scanLength: FushiDicts.scanLength,
+    scanLength: scanLength ?? FushiDicts.scanLength,
     withReadings: withReadings,
   );
 
-  /// 批量分词 + 每段读音（每段再查一次 `lookup(段, 1)` 的首条读音，未命中为空串），
-  /// 切分与 [tokenizeLengths] 逐位相同。原生分词（浏览器扩展整页分词实测约 177 ms）
-  /// 跑在一个后台 isolate 里，不占调用方（UI）isolate。
-  ///
-  /// 句柄生命周期：在本 isolate 上 `fushidicts_retain` 借一个引用、把地址交给后台、
-  /// 回来后在本 isolate 上 release（[borrowNativeHandle]）。期间词典重载照常
-  /// dispose 本实例——原生 destroy 只是退役，句柄要等这次借用归还才销毁，后台调用
-  /// 不会落到已释放的句柄上；查询与 add_*_dict 之间由句柄内的读写锁互斥。
-  ///
-  /// 返回与 [texts] 等长的列表，某段原生失败为 null（与同步路径同一闸门）；本实例已
-  /// dispose（借不到引用）时返回 null。
-  Future<List<({List<int> lengths, List<String> readings})?>?>
-  tokenizeWithReadingsInBackground(List<String> texts) {
-    final Pointer<Void>? handle = _handle;
-    if (handle == null) {
-      return Future<
-        List<({List<int> lengths, List<String> readings})?>?
-      >.value();
-    }
-    final FushidictsFfiBindings bindings = _bindings!;
-    return borrowNativeHandle<
-      List<({List<int> lengths, List<String> readings})?>
-    >(
-      ledger: _backgroundBorrows,
-      retain: () => bindings.retain(handle) == 1,
-      release: () => bindings.release(handle),
-      work: () => _runBorrowedTokenize(
-        handle.address,
-        FushidictsFfiBindings.libraryPathOverride,
-        // 扫描窗口在本 isolate 上取好带过去：读偏好的装配点是 isolate 局部的。
-        FushiDicts.scanLength,
-        texts,
-      ),
-    );
-  }
-
-  /// 单独成静态函数：交给 `Isolate.run` 的闭包只捕获地址 / 库路径 / 扫描窗口 / 文本
-  /// 这几样可发送的值，不把实例（与它的 Pointer）拖过 isolate 边界。
-  static Future<List<({List<int> lengths, List<String> readings})?>>
-  _runBorrowedTokenize(
-    int address,
-    String? libraryPath,
-    int scanLength,
-    List<String> texts,
-  ) async {
-    final ({
-      List<({List<int> lengths, List<String> readings})?> results,
-      String isolateName,
-    })
-    out = await Isolate.run(
-      () => _tokenizeBorrowedBatch(address, libraryPath, scanLength, texts),
-      debugName: kBackgroundTokenizeIsolateName,
-    );
-    debugLastBackgroundTokenizeIsolate = out.isolateName;
-    return out.results;
-  }
-
-  /// 后台 isolate 的分词本体：按宿主给的库路径在本 isolate 重建绑定（绑定与
-  /// [FushidictsFfiBindings.libraryPathOverride] 都是 isolate 局部的），对借来的
-  /// 句柄地址逐段分词。
-  static ({
-    List<({List<int> lengths, List<String> readings})?> results,
-    String isolateName,
-  })
-  _tokenizeBorrowedBatch(
-    int address,
-    String? libraryPath,
-    int scanLength,
-    List<String> texts,
-  ) {
-    FushidictsFfiBindings.libraryPathOverride = libraryPath;
-    final FushidictsFfiBindings bindings = FushidictsFfiBindings();
-    final Pointer<Void> handle = Pointer<Void>.fromAddress(address);
-    return (
-      results: <({List<int> lengths, List<String> readings})?>[
-        for (final String text in texts)
-          _tokenizeWith(
-            bindings,
-            handle,
-            text,
-            scanLength: scanLength,
-            withReadings: true,
-          ),
-      ],
-      isolateName: Isolate.current.debugName ?? '',
-    );
-  }
-
-  /// 同步路径（[tokenizeLengths]）与后台路径共用的一次原生分词（同一份封送与闸门）。
-  static ({List<int> lengths, List<String> readings})? _tokenizeWith(
+  /// [tokenize] 的一次原生分词：封送，再按「各段长度之和 = 原文长度」的闸门验收。
+  static ({List<int> lengths, List<String> readings}) _tokenizeWith(
     FushidictsFfiBindings bindings,
     Pointer<Void> handle,
     String text, {
@@ -1584,13 +1348,23 @@ class FushiDicts {
         for (final int l in lengths) {
           total += l;
         }
-        // 原生闸门吞掉异常后返回 0 段：长度对不上原文就视为失败，交给调用方回落。
-        if (total != text.length) return null;
+        // 原生闸门吞掉异常后返回 0 段：长度对不上原文就是这次原生分词失败。
+        if (total != text.length) {
+          throw StateError(
+            'fushidicts tokenize returned $total code units for a '
+            '${text.length}-unit text',
+          );
+        }
         final List<String> readings = <String>[
           if (withReadings && r.readings != nullptr)
             for (int i = 0; i < r.count; i++) _utf8OrEmpty(r.readings[i]),
         ];
-        if (withReadings && readings.length != lengths.length) return null;
+        if (withReadings && readings.length != lengths.length) {
+          throw StateError(
+            'fushidicts tokenize returned ${readings.length} readings for '
+            '${lengths.length} segments',
+          );
+        }
         return (lengths: lengths, readings: readings);
       } finally {
         bindings.freeTokenizeResult(rPtr);
@@ -1604,39 +1378,18 @@ class FushiDicts {
   /// [text] 开头的最长匹配长度（UTF-16 码元；0 = 未命中）。
   ///
   /// 引擎只看前 [scanLength] + 1 个码点（见 tokenize.hpp），这里先按码点截好
-  /// 再编码——wordFromIndex 一类调用传进来的是整段余文，没必要整段转 UTF-8。
-  int matchedLength(String text) {
-    final int scanLength = FushiDicts.scanLength;
-    final tp = scanWindowOf(
+  /// 再编码——调用方传进来的可能是整段余文，没必要整段转 UTF-8。
+  int matchedLength(String text, {int? scanLength}) {
+    final int window = scanLength ?? FushiDicts.scanLength;
+    final tp = FushiDicts.scanWindowOf(
       text,
-      scanLength: scanLength,
+      scanLength: window,
     ).toNativeUtf8(allocator: calloc);
     try {
-      return _bindings!.matchLength(_handle!, tp, scanLength);
+      return _bindings!.matchLength(_handle!, tp, window);
     } finally {
       calloc.free(tp);
     }
-  }
-
-  /// [text] 的前 [scanLength] + 1 个码点（引擎结果只依赖这一段）。
-  @visibleForTesting
-  static String scanWindowOf(
-    String text, {
-    int scanLength = defaultScanLength,
-  }) {
-    int units = 0;
-    int codePoints = 0;
-    while (units < text.length && codePoints <= scanLength) {
-      final int unit = text.codeUnitAt(units);
-      final bool surrogatePair =
-          unit >= 0xD800 &&
-          unit <= 0xDBFF &&
-          units + 1 < text.length &&
-          (text.codeUnitAt(units + 1) & 0xFC00) == 0xDC00;
-      units += surrogatePair ? 2 : 1;
-      codePoints++;
-    }
-    return units == text.length ? text : text.substring(0, units);
   }
 
   // ── styles ──────────────────────────────────────────────────────
@@ -1698,28 +1451,6 @@ class FushiDicts {
       calloc.free(mp);
     }
   }
-
-  static T withPaths<T>(
-    List<String> paths,
-    T Function(FushiDicts h) action, {
-    List<String> kanjiPaths = const [],
-  }) {
-    final h = FushiDicts();
-    h._loadCachedTransforms();
-    for (final p in paths) {
-      h.addTermDict(p);
-      h.addFreqDict(p);
-      h.addPitchDict(p);
-    }
-    for (final p in kanjiPaths) {
-      h.addKanjiDict(p);
-    }
-    try {
-      return action(h);
-    } finally {
-      h.dispose();
-    }
-  }
 }
 
 /// [FushiDicts.ensureRedirectFlags] 的后台 isolate debugName。
@@ -1747,6 +1478,9 @@ class FushiRedirectFlagReport {
 
 /// [FushiDicts.upgradeDictionaryFormats] 的后台 isolate debugName。
 const String kDictUpgradeIsolateName = 'fushi-dict-format-upgrade';
+
+/// [FushiDicts.probeDictContent] / [FushiDicts.probeDictMetaType] 的后台 isolate debugName。
+const String kDictProbeIsolateName = 'fushi-dict-type-probe';
 
 /// 单本词典原地升级 / 检查的结果（原生 `fushidicts::UpgradeResult` 的五个值）。
 enum FushiDictUpgradeOutcome {
@@ -1822,25 +1556,4 @@ class FushiDictUpgradeReport {
   /// 是否有任何一本升级过。
   bool get anyUpgraded =>
       results.values.contains(FushiDictUpgradeOutcome.upgraded);
-}
-
-/// [FushiDicts.scheduleTyped] 排下的待装载词典集合（不可变快照）。
-///
-/// 分四桶而不是一张扁平表：装载时每桶走不同的 native 入口（term/freq/pitch/kanji
-/// 各有自己的索引），合成一张表就得在结算时再分一次，白丢已经算好的信息。
-class _PendingDicts {
-  const _PendingDicts({
-    required this.termPaths,
-    required this.freqPaths,
-    required this.pitchPaths,
-    required this.kanjiPaths,
-    this.termLanguages = const <String, String>{},
-  });
-
-  /// term 词典路径 → 词头语言，见 [FushiDicts.initializeTyped]。
-  final Map<String, String> termLanguages;
-  final List<String> termPaths;
-  final List<String> freqPaths;
-  final List<String> pitchPaths;
-  final List<String> kanjiPaths;
 }

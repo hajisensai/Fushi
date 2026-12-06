@@ -18,7 +18,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -71,7 +70,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow, computeWithRoots;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -1840,7 +1839,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       return;
     }
     if (photo == null) return; // 用户在相机里取消。
-    final Uint8List? bytes = await compute(normalizeCameraOcrPhoto, photo);
+    final Uint8List? bytes = await computeWithRoots(
+      normalizeCameraOcrPhoto,
+      photo,
+    );
     if (bytes == null) {
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -2009,8 +2011,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     final PreferencesRepository prefs = appModel.prefsRepo;
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || appModel.einkMode,
-      animate: !appModel.einkMode && fushiMotionEnabled(context),
+      eink: isEinkTheme(context) || appModel.themeNotifier.einkMode,
+      animate: !appModel.themeNotifier.einkMode && fushiMotionEnabled(context),
     );
     _attachPrefs(prefs);
     _flushExternalLookup();
@@ -2091,7 +2093,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               actions: actions,
               dock: ReaderFloatingBallDock.decode(prefs.floatingBallDock),
               verticalFraction: prefs.floatingBallVerticalFraction,
-              animate: !appModel.einkMode,
+              animate: !appModel.themeNotifier.einkMode,
               showLabels: prefs.floatingBallShowLabels,
               onDockChanged: (ReaderFloatingBallDock dock, double fraction) {
                 unawaited(prefs.setFloatingBallPosition(dock.id, fraction));

@@ -11,7 +11,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/lookup/apple/apple_lookup_history_row.dart';
 import 'package:fushi/src/pages/implementations/lookup_history_row.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/shortcut_scope.dart';
 
 ThemeData _theme({required bool glass}) => buildFushiThemeData(
@@ -298,8 +299,14 @@ void main() {
       'lib/src/pages/implementations/home_dictionary_page.dart',
     ).readAsStringSync();
     // 结果卡 / 空态卡走 FushiCard 的共享圆角（Apple = FushiAppleMetrics
-    // .groupBorderRadius，面是 FushiAppleGroupSurface 的连续曲率）。
-    expect(src, contains('? fushiCardBorderRadius(context)'));
+    // .groupBorderRadius，面是 FushiAppleGroupSurface 的连续曲率）。O2 后圆角是
+    // 查词页样式契约的一项，Apple 契约返回共享圆角。
+    expect(
+      DartSource.file(
+        'lib/src/pages/implementations/home_dictionary_page.dart',
+      ).bodyCode('resultCardRadius', owner: '_LookupPageAppleSkin'),
+      contains('fushiCardBorderRadius(context)'),
+    );
     // 最近搜索 / 历史分组不覆盖分组圆角。
     expect(src, isNot(contains('appleRadius')));
     final String row = File(

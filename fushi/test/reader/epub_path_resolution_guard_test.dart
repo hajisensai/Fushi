@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/epub/**
+// tests-for-changes: packages/fushi_engine/lib/media/manga/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -552,7 +558,7 @@ enum K {
     // 少一处：登记成了死条目。
     final ({List<String> offenders, List<String> dead}) synthetic =
         reconcileRegistry(
-          <String, String>{'x.dart': "bool a(String u) => u.isEmpty;"},
+          <String, String>{'x.dart': 'bool a(String u) => u.isEmpty;'},
           <String, Map<String, _Use>>{
             'x.dart': <String, _Use>{
               'a': _Use(<String>["startsWith('/epub/')"], _httpRoute),
@@ -564,15 +570,16 @@ enum K {
   });
 
   test('缓存键与反查表只收 EpubResolvedPath', () {
-    final String page = File(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
+    final String cache = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_chapter_content_cache.dart',
     ).readAsStringSync();
     // 按语法树取字段的声明类型（field_declaration_scan）：dart format 折行、
     // 注释、别处同名的类型串都不影响判据。
-    expect(declaredFieldTypes(page, '_sanitizedCssCache'), <String>[
-      'Map<EpubResolvedPath, Uint8List>',
+    expect(declaredFieldTypes(cache, '_css'), <String>[
+      'LinkedHashMap<EpubResolvedPath, Uint8List>',
     ]);
-    expect(declaredFieldTypes(page, '_sanitizedHtmlCache'), <String>[
+    expect(declaredFieldTypes(cache, '_html'), <String>[
       'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>',
     ]);
     final String index = File(
@@ -639,12 +646,6 @@ const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，
 /// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
-  '../packages/fushi_core/lib/src/database/database_content_misc.part.dart':
-      <String, _Use>{
-        '_FushiDbContentMisc._isEpisodeKeyOf': _Use(<String>[
-          r"substring(0, at)",
-        ], _truncate),
-      },
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
     'EpubBook.resolveInternalLink': _Use(<String>[
       r"startsWith('/epub/')",
@@ -658,29 +659,29 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     ], _textSearch),
   },
   '../packages/fushi_engine/lib/epub/epub_parser.dart': <String, _Use>{
-    'EpubParser._relHref': _Use(<String>[r"relative(absPath)"], _relativeKey),
+    'EpubParser._relHref': _Use(<String>[r'relative(absPath)'], _relativeKey),
     'EpubParser._resolveTocHref': _Use(<String>[
       r"replaceFirst(RegExp('^/'))",
       r"RegExp('^/')",
-      r"relative(absPath)",
+      r'relative(absPath)',
     ], _relativeKey),
   },
   '../packages/fushi_engine/lib/epub/isbn.dart': <String, _Use>{
     'normalizeIsbn13': _Use(<String>[
-      r"replaceAll(_separators)",
-      r"replaceFirst(_isbnPrefix)",
+      r'replaceAll(_separators)',
+      r'replaceFirst(_isbnPrefix)',
     ], _textRewrite),
   },
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart':
       <String, _Use>{
         'SourceLibraryScanner._remoteParentDir': _Use(<String>[
-          r"substring(0, slash)",
+          r'substring(0, slash)',
         ], _truncate),
         '_BookSourceIdentity.relOf': _Use(<String>[
-          r"relative(p.url.normalize(path))",
+          r'relative(p.url.normalize(path))',
         ], _relativeKey),
         '_MangaSourceIdentity.relOf': _Use(<String>[
-          r"relative(p.url.normalize(path))",
+          r'relative(p.url.normalize(path))',
         ], _relativeKey),
         'planScanFromFileList': _Use(<String>[
           r"contains('.$ext')",
@@ -694,7 +695,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r"RegExp(r'^/|/$')",
         ], _hrefSlash),
         'MangaArchiveImporter.looksLikeImageArchive': _Use(<String>[
-          r"name.startsWith",
+          r'name.startsWith',
         ], _keyPrefix),
       },
   '../packages/fushi_engine/lib/media/manga/manga_ruby.dart': <String, _Use>{
@@ -704,7 +705,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   '../packages/fushi_engine/lib/media/manga/manga_storage.dart': <String, _Use>{
     'MangaStorage.uniqueDestRel': _Use(<String>[
-      r"substring(0, dot)",
+      r'substring(0, dot)',
     ], _truncate),
   },
   '../packages/fushi_engine/lib/media/manga/mokuro_sidecar.dart':
@@ -716,66 +717,53 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   '../packages/fushi_engine/lib/media/source_library/book_library_prune.dart':
       <String, _Use>{
         'bookSourceRelPath': _Use(<String>[
-          r"relative(p.normalize(entryPath))",
-        ], _relativeKey),
-      },
-  '../packages/fushi_engine/lib/sync/fushi_library_host_service.dart':
-      <String, _Use>{
-        'PositionPrefKeys.idFromPositionKey': _Use(<String>[
-          r"startsWith(atPrefix)",
-          r"startsWith(positionPrefix)",
-        ], _keyPrefix),
-      },
-  '../packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
-      <String, _Use>{
-        'SyncAssetPackageService.exportDictionaryPackage': _Use(<String>[
-          r"relative(entity.path)",
+          r'relative(p.normalize(entryPath))',
         ], _relativeKey),
       },
   'lib/src/epub/book_css_repository.dart': <String, _Use>{
     'BookCssRepository._entriesFromCssPaths': _Use(<String>[
-      r"relative(path)",
+      r'relative(path)',
     ], _relativeKey),
   },
   'lib/src/media/audiobook/audiobook_bridge.dart': <String, _Use>{
     '_searchIsolate': _Use(<String>[
-      r"indexOf(needle)",
-      r"replaceAll(collapseWs)",
-      r"replaceAll(collapseWs)",
-      r"indexOf(matchWord.toLowerCase())",
+      r'indexOf(needle)',
+      r'replaceAll(collapseWs)',
+      r'replaceAll(collapseWs)',
+      r'indexOf(matchWord.toLowerCase())',
     ], _textSearch),
   },
   'lib/src/media/audiobook/book_import_dialog.dart': <String, _Use>{
     '_BookImportDialogState._pickSubtitle': _Use(<String>[
-      r"substring(0, dot)",
+      r'substring(0, dot)',
     ], _truncate),
   },
   'lib/src/media/audiobook/reader_quick_settings_sheet.dart': <String, _Use>{
     '_ReaderQuickSettingsSheetState._ensureNavTabController': _Use(<String>[
-      r"indexOf(_ReaderNavTab.favorites)",
-      r"indexOf(_ReaderNavTab.search)",
+      r'indexOf(_ReaderNavTab.favorites)',
+      r'indexOf(_ReaderNavTab.search)',
     ], _listIndex),
     '_ReaderQuickSettingsSheetState._ensureSideSheetTabController': _Use(
-      <String>[r"indexOf(initial)"],
+      <String>[r'indexOf(initial)'],
       _listIndex,
     ),
     '_ReaderQuickSettingsSheetState._recolorFavorite': _Use(<String>[
-      r"indexOf(fav)",
+      r'indexOf(fav)',
     ], _listIndex),
   },
   'lib/src/media/audiobook/tts/studio/tts_series_run.dart': <String, _Use>{
     'ttsSeriesRunStopsOn': _Use(<String>[
-      r"startsWith(kTtsSeriesRunAbortPrefix)",
+      r'startsWith(kTtsSeriesRunAbortPrefix)',
     ], _keyPrefix),
   },
   'lib/src/media/manga/audio/manga_audio_package_export.dart': <String, _Use>{
     'planMangaAudioPackageExport': _Use(<String>[
-      r"indexOf(a.bookKey)",
-      r"indexOf(b.bookKey)",
+      r'indexOf(a.bookKey)',
+      r'indexOf(b.bookKey)',
     ], _listIndex),
   },
   'lib/src/media/manga/audio/manga_audio_package_import.dart': <String, _Use>{
-    '_verifyVolumeFiles': _Use(<String>[r"relative(e.path)"], _relativeKey),
+    '_verifyVolumeFiles': _Use(<String>[r'relative(e.path)'], _relativeKey),
     'revertMangaAudioPackageImport': _Use(<String>[
       r"contains('$k')",
       r"contains('${add['bookKey']}')",
@@ -784,44 +772,48 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   'lib/src/media/manga/audio/manga_audiobook_source.dart': <String, _Use>{
     'MangaAudiobookSourceService.seriesVolumes': _Use(<String>[
-      r"startsWith(collectionPrefix)",
+      r'startsWith(collectionPrefix)',
     ], _keyPrefix),
   },
   'lib/src/media/manga/download/manga_download_service.dart': <String, _Use>{
     'mokuroMoeSeriesNameOf': _Use(<String>[
-      r"startsWith(kMokuroMoeBookKeyPrefix)",
+      r'startsWith(kMokuroMoeBookKeyPrefix)',
     ], _keyPrefix),
   },
   'lib/src/media/manga/reader/manga_companion_hook.dart': <String, _Use>{
-    '_cap': _Use(<String>[r"substring(0, max)"], _truncate),
+    '_cap': _Use(<String>[r'substring(0, max)'], _truncate),
   },
   'lib/src/media/manga/reader/manga_control_layout_editor.dart': <String, _Use>{
     'MangaControlLayoutEditor._showMoveMenu': _Use(<String>[
-      r"indexOf(item)",
+      r'indexOf(item)',
     ], _listIndex),
   },
-  'lib/src/media/manga/reader/manga_fushi_page.dart': <String, _Use>{
-    'MangaFushiPage.resolveImageUrlToFile': _Use(<String>[
-      r"startsWith('/img/')",
-    ], _httpRoute),
-    '_MangaFushiPageState._interceptRequest': _Use(<String>[
-      r"startsWith('/img/')",
-    ], _httpRoute),
-    '_MangaFushiPageState._setMangaPageAsCover': _Use(<String>[
-      r"relative(source.path)",
-    ], _relativeKey),
-  },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
-    'resolveMangaBookmarkJump': _Use(<String>[r"indexOf(key)"], _listIndex),
+    'resolveMangaBookmarkJump': _Use(<String>[r'indexOf(key)'], _listIndex),
   },
   'lib/src/media/manga/reader/manga_reader_stream_ocr.dart': <String, _Use>{
     'LocalMangaStreamPageRecognizer.recognize': _Use(<String>[
-      r"relative(pageFile.path)",
+      r'relative(pageFile.path)',
     ], _relativeKey),
   },
+  'lib/src/media/manga/reader/manga_resource_url.dart': <String, _Use>{
+    'resolveImageUrlToFile': _Use(<String>[r"startsWith('/img/')"], _httpRoute),
+  },
+  'lib/src/media/manga/reader/page/manga_page_actions_controller.dart':
+      <String, _Use>{
+        'MangaPageActionsController._setPageAsCover': _Use(<String>[
+          r'relative(source.path)',
+        ], _relativeKey),
+      },
+  'lib/src/media/manga/reader/page/manga_page_resource_server.dart':
+      <String, _Use>{
+        'MangaPageResourceServer.interceptRequest': _Use(<String>[
+          r"startsWith('/img/')",
+        ], _httpRoute),
+      },
   'lib/src/media/novel/online/lnreader_epub_assembler.dart': <String, _Use>{
     'LnReaderEpubAssembler.appendChapter': _Use(<String>[
-      r"lastIndexOf(anchor)",
+      r'lastIndexOf(anchor)',
     ], _textSearch),
     'LnReaderEpubAssembler.retitleChapter': _Use(<String>[
       r'''RegExp(' <li><a href="chapter-$number\\.xhtml">[^<]*</a></li>\n')''',
@@ -838,12 +830,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   'lib/src/media/novel/online/online_novel_chapter_loader.dart': <String, _Use>{
     'onlineNovelChapterIndexForFile': _Use(<String>[
-      r"relative(p.normalize(filePath))",
+      r'relative(p.normalize(filePath))',
     ], _relativeKey),
   },
   'lib/src/media/novel/web/web_novel_library.dart': <String, _Use>{
     'WebNovelChapterLoader._commitChapter': _Use(<String>[
-      r"relative(file.path)",
+      r'relative(file.path)',
     ], _relativeKey),
     'WebNovelLibrary.materialize': _Use(<String>[
       r'''replaceAll('src="$placeholder"')''',
@@ -851,8 +843,8 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   'lib/src/media/panorama/panorama_library.dart': <String, _Use>{
     'panoramaPlainText': _Use(<String>[
-      r"replaceAll(_htmlTag)",
-      r"replaceAll(_sound)",
+      r'replaceAll(_htmlTag)',
+      r'replaceAll(_sound)',
     ], _textRewrite),
   },
   'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String, _Use>{
@@ -863,19 +855,22 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
       <String, _Use>{
         'readerControllerCompanionLookup': _Use(<String>[
-          r"substring(0, (sentenceOffset + term.length).clamp(0, sentence.length))",
+          r'substring(0, (sentenceOffset + term.length).clamp(0, sentence.length))',
         ], _truncate),
       },
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String, _Use>{
     '_ReaderLyrics._setLyricsSentenceContextToDraft': _Use(<String>[
-      r"indexOf(anchor)",
+      r'indexOf(anchor)',
     ], _listIndex),
   },
+  'lib/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart':
+      <String, _Use>{
+        'ReaderChapterContentCache.chapterIndexOf': _Use(<String>[
+          r'indexOf(path)',
+        ], _listIndex),
+      },
   'lib/src/pages/implementations/reader_fushi/webview.part.dart':
       <String, _Use>{
-        '_ReaderWebView._chapterIndexForFilePath': _Use(<String>[
-          r"indexOf(filePath)",
-        ], _listIndex),
         '_ReaderWebView._readerResourcePayload': _Use(<String>[
           r"startsWith('/fonts/')",
           r"startsWith('/epub/')",
@@ -898,84 +893,70 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   'lib/src/reader/font_download_service.dart': <String, _Use>{
     'FontDownloadService._extractFontsFromArchive': _Use(<String>[
-      r"relative(a.path)",
-      r"relative(b.path)",
+      r'relative(a.path)',
+      r'relative(b.path)',
     ], _relativeKey),
   },
   'lib/src/reader/image_reveal_key.dart': <String, _Use>{
     'ImageRevealKey.normalize': _Use(<String>[
-      r"indexOf(_epubPrefix)",
+      r'indexOf(_epubPrefix)',
     ], _httpRoute),
   },
   'lib/src/reader/lyrics_cue_search.dart': <String, _Use>{
-    '_matchRange': _Use(<String>[r"indexOf(needle)"], _textSearch),
+    '_matchRange': _Use(<String>[r'indexOf(needle)'], _textSearch),
   },
   'lib/src/reader/reader_control_layout_editor.dart': <String, _Use>{
     'ReaderControlLayoutEditor._showMoveMenu': _Use(<String>[
-      r"indexOf(item)",
+      r'indexOf(item)',
     ], _listIndex),
   },
   'lib/src/reader/reader_gallery_page.dart': <String, _Use>{
     '_ReaderGalleryPageState._ensureCardVisible': _Use(<String>[
-      r"indexOf(ref)",
+      r'indexOf(ref)',
     ], _listIndex),
     '_ReaderGalleryPageState._openViewer': _Use(<String>[
-      r"indexOf(ref)",
+      r'indexOf(ref)',
     ], _listIndex),
     '_ReaderGalleryPageState._probeAspects': _Use(<String>[
-      r"indexOf(viewing)",
+      r'indexOf(viewing)',
     ], _listIndex),
   },
   'lib/src/reader/reader_pagination_scripts.dart': <String, _Use>{
     'ReaderPaginationScripts.resolveCueNormSpansForTesting': _Use(<String>[
-      r"indexOf(needle)",
+      r'indexOf(needle)',
     ], _textSearch),
   },
   'lib/src/reader/reader_panel_kit.dart': <String, _Use>{
-    'readerHighlightSpans': _Use(<String>[r"substring(0, s)"], _truncate),
+    'readerHighlightSpans': _Use(<String>[r'substring(0, s)'], _truncate),
   },
   'lib/src/reader/reader_settings.dart': <String, _Use>{
     '_ReaderPrefsView.detach': _Use(<String>[
-      r"startsWith(_prefix)",
+      r'startsWith(_prefix)',
     ], _keyPrefix),
   },
   'lib/src/reader/reader_settings_ia.dart': <String, _Use>{
     'ReaderSettingsSectionSpec.claims': _Use(<String>[
-      r"startsWith(prefix)",
+      r'startsWith(prefix)',
     ], _keyPrefix),
     'ReaderSettingsSectionSpec.rankOf': _Use(<String>[
-      r"indexOf(itemId)",
+      r'indexOf(itemId)',
     ], _listIndex),
-  },
-  'lib/src/storage/data_root_migrator.dart': <String, _Use>{
-    'DataRootMigrator._copyTreeVerified': _Use(<String>[
-      r"relative(entity.path)",
-    ], _relativeKey),
-    'DataRootMigrator._existingNameAt': _Use(<String>[
-      r"relative(e.path)",
-    ], _relativeKey),
-    'DataRootMigrator._isPrefsFileName': _Use(<String>[
-      r"startsWith(prefix)",
-    ], _keyPrefix),
-    'DataRootMigrator._preflightCopySource': _Use(<String>[
-      r"relative(e.path)",
-    ], _relativeKey),
   },
   'lib/src/sync/backup_service.dart': <String, _Use>{
     'BackupService._addFileRelativeToRoot': _Use(<String>[
-      r"relative(filePath)",
+      r'relative(filePath)',
     ], _relativeKey),
     'BackupService._collectDownloadMangaFiles': _Use(<String>[
-      r"relative(entity.path)",
+      r'relative(entity.path)',
     ], _relativeKey),
     'BackupService._collectReferencedFontFiles': _Use(<String>[
-      r"relative(abs)",
+      r'relative(abs)',
     ], _relativeKey),
     'BackupService._collectSrsMediaFiles': _Use(<String>[
-      r"relative(abs)",
+      r'relative(abs)',
     ], _relativeKey),
     'BackupService._collectTreeFiles': _Use(<String>[
-      r"relative(entity.path)",
+      r'relative(entity.path)',
     ], _relativeKey),
   },
   'lib/src/sync/backup_service/restore.part.dart': <String, _Use>{
@@ -986,15 +967,15 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   },
   'lib/src/sync/book_content_recovery.dart': <String, _Use>{
     'BookContentRecovery._addMissingFile': _Use(<String>[
-      r"relative(file.path)",
+      r'relative(file.path)',
     ], _relativeKey),
     'BookContentRecovery._isEntryPoint': _Use(<String>[
-      r"relative(file.path)",
+      r'relative(file.path)',
     ], _relativeKey),
   },
   'lib/src/sync/sync_orchestrator.dart': <String, _Use>{
     '_parseLocalAudioIdentityMarker': _Use(<String>[
-      r"substring(0, cut)",
+      r'substring(0, cut)',
     ], _truncate),
   },
 };

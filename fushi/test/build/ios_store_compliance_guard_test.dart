@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -193,7 +195,7 @@ void main() {
         reader,
         contains(
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))'
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.discover,',
         ),
@@ -249,7 +251,7 @@ void main() {
         contains(
           'finalbooluserServerDiscover='
           '!builtInDiscover&&ref.watch(appProvider.select((AppModelappModel)=>'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_userServerKinds,),),);',
         ),
         reason: 'iOS 的漫画发现视图只在没有内置源时、为用户服务器出现。',
@@ -340,7 +342,7 @@ void main() {
           reader,
           entry,
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))',
         );
         // 漫画：恰一处发现入口（BUG-1710），过内置发现门或用户服务器门。
@@ -412,7 +414,7 @@ void main() {
       // 判据落在建注册表的那一处，而不是各个源自己判——源是列表字面量里的元素，
       // 逐个加判据只要漏掉一个就是漏掉一整个内容索引站。
       final String appModel = compactCode(
-        read('lib/src/models/app_model.dart'),
+        read('lib/src/models/discovery_host.dart'),
       );
       expect(
         appModel,
@@ -888,7 +890,7 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'OnlineSourceKind.anime.isAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -922,7 +924,8 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use = 'manager:appModel.animeMihonManager,';
+      const String use =
+          'manager:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -1018,7 +1021,7 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -1286,7 +1289,7 @@ void main() {
         ),
         contains(
           'if(isMusicPluginSourcesUsable){'
-          'for(finalInstalledMusicPluginpinawaitapp.musicPluginManager.list()){',
+          'for(finalInstalledMusicPluginpinawaitapp.musicHost.musicPluginManager.list()){',
         ),
       );
       expect(
@@ -1300,15 +1303,18 @@ void main() {
       );
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
-      final String app = compactCode(read('lib/src/models/app_model.dart'));
+      final String music = compactCode(read('lib/src/models/music_host.dart'));
+      final String app = compactCode(
+        read('lib/src/sync/sync_host_assembly.dart'),
+      );
       expect(
-        app,
+        music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
-      expect(app, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
+      expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
       // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
       expect(
-        app,
+        music,
         contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
       );
       expect(

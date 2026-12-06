@@ -45,7 +45,7 @@ Future<void> applyBlurayDiscCollectionArtwork(
   Future<bool> filled(MediaImageKind kind) async {
     for (final MediaImageRow row in images) {
       if (row.kind == kind.dbValue) {
-        return _existingFile(row.path);
+        return _existingFile(rootRegistry.localPathOrEmpty(row.path));
       }
     }
     return false;
@@ -144,7 +144,11 @@ Future<String> applyCollectionDiscImage({
         source: File(sourcePath),
         destPath: destPath,
       );
-      await database.setCollectionDiscImage(collectionId, kind, destPath);
+      await database.setCollectionDiscImage(
+        collectionId,
+        kind,
+        rootRegistry.toStored(destPath),
+      );
       if (kind == MediaImageKind.discCover) {
         await yieldGeneratedCollectionCoverToDiscCover(database, collectionId);
       }

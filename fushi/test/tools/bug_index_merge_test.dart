@@ -200,8 +200,11 @@ void main() {
   });
 
   group('真 git 仓库：驱动接上后合并结果与 reindex 逐字节相同', () {
-    final String driver = File(
-      '../tool/bug.dart',
+    // 与 tool/git_hooks/install.sh 注册的命令同形：经入口脚本（它先清掉 git 传给
+    // 驱动的 GIT_DIR 等变量、只起 SDK 自带的 dart），不直接 `dart tool/bug.dart`
+    // （守卫 fushi/test/tools/git_entry_env_test.dart）。
+    final String entry = File(
+      '../tool/git_hooks/bugs_index_merge_driver.sh',
     ).absolute.path.replaceAll('\\', '/');
 
     /// 种子 BUG-001；feature 加 BUG-003 / BUG-004（两边计数不同），main 加 BUG-002 并把 BUG-001 标修复，各自
@@ -251,7 +254,7 @@ void main() {
       git(<String>[
         'config',
         'merge.fushi-bugs-index.driver',
-        'dart "$driver" merge-index %O %A %B',
+        'sh "$entry" %O %A %B',
       ]);
       write('.gitattributes', attributes);
       write('docs/BUGS.md', _shell);

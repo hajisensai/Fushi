@@ -23,7 +23,7 @@ typedef _NetworkDiscoveryState = ({bool dht, bool lsd, bool upnp, bool natpmp});
 
 /// 内置 libtorrent 引擎的 app 侧宿主：拥有**常驻**引擎 + 单个 session
 /// （所有内置下载共享），按需派发短命 [EmbeddedTorrentBackend] 适配器给
-/// `AnimeDownloadService` 的每 tick 用（适配器 close 不连累会话）。
+/// 下载管线等调用方用（适配器 close 不连累会话）。
 ///
 /// 生命周期：**首次真的要用下载后端时**懒建（见 `AppModel._ensureEmbeddedTorrentHost`），
 /// AppModel 释放时 `dispose`。DLL 加载失败（未构建/缺依赖）返回 null，上层回退外接
@@ -837,7 +837,7 @@ class EmbeddedTorrentHost {
   }
 
   /// 派发一个短命后端适配器（共享常驻 session；其 close 不销毁会话）。
-  /// 供 `AnimeDownloadService.backendFactory` 每 tick 调用。
+  /// 供下载管线 / 改名移动等调用方按需取用。
   ///
   /// TODO-2481：暂停状态的真相在本宿主（适配器每 tick 重建，自持状态活
   /// 不过一轮），暂停/恢复/显示查询经 [EmbeddedPauseControl] 回注宿主。
@@ -1022,7 +1022,7 @@ class EmbeddedTorrentHost {
   ///   **绝不 pause 未完成的种子**（那才是真的掐死下载）。
   ///
   /// 老 DLL 没有新原语时整体降级为不动作（宁可上传也不掐下载），只记一次日志。
-  /// 每 tick 由 `AnimeDownloadService` 调用；仅状态变化时下发 FFI。异常静默吞。
+  /// 每个维护时钟节拍（[runMaintenance]）调用一次；仅状态变化时下发 FFI。异常静默吞。
   /// 返回本轮实际改变的对象数（会话开关算 1，每个种子算 1）。
   int sweepUploadPolicy() {
     try {

@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart'
 bool discOpenMenuByDefaultOf(BuildContext context) => ProviderScope.containerOf(
   context,
   listen: false,
-).read(appProvider).videoDiscOpenMenuByDefault;
+).read(appProvider).prefsRepo.videoDiscOpenMenuByDefault;
 
 /// The platform the disc-menu capability rule is evaluated for.
 DiscMenuPlatform currentDiscMenuPlatform() {

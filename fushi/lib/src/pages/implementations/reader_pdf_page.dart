@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_compute/fushi_compute.dart' show FfcBgraEncoding;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -31,11 +32,12 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi/src/pdf/pdf_page_ready.dart';
 import 'package:fushi/src/pdf/pdf_search_sheet.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
-import 'package:fushi/src/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdf_raster.dart' show renderPdfPage;
+import 'package:fushi_engine/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
@@ -231,7 +233,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 有声书：解绑本页回调（会话可能比本页活得久，后台续播）；没开「退出后续播」
     // 时一并停掉。正常退出已在 onSourcePagePop 停过，这里是硬拆栈的兜底，二次 stop
     // 对已清空的会话是 no-op。
-    appModel.audiobookSession.detachReader(this);
+    appModel.audiobookHost.audiobookSession.detachReader(this);
     _stopAudiobookUnlessBackground('ReaderPdf.disposeStopAudiobook');
     // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
     // 是同步的，这里**一笔 DB 写都不许发起**——无人 await 的事务与随后的
@@ -284,7 +286,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   // ── 加载 / 恢复 ───────────────────────────────────────────────────────
 
   Future<_PdfBookLoad?> _load() async {
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
     final FushiDatabase db = appModel.database;
     final EpubBookRow? row = await db.getEpubBook(widget.bookKey);
     if (row == null) return null;
@@ -331,7 +333,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       mediaKey: widget.bookKey,
       title: row.title,
       format: BookFormat.pdf.dbValue,
-      idleTimeout: appModel.readingIdleTimeout,
+      idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(pdf)', e, st),
       deferWrite: ExitFlushRegistry.instance.defer,
@@ -807,10 +809,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     if (bookUid == null) return;
     List<Bookmark> bookmarks;
     try {
-      // legacyBookKey：`bookmarks_<bookKey>` 遗留偏好一次性迁进 DB（键换 uid）。
       bookmarks = await BookmarkRepository(
         appModel.database,
-      ).getBookmarks(bookUid, legacyBookKey: widget.bookKey);
+      ).getBookmarks(bookUid);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.getBookmarks', e, stack);
       return;
@@ -897,9 +898,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           .resolve(widget.bookKey);
       if (req == null || !mounted) return;
       // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
-      await appModel.initialiseAudioHandler();
+      await appModel.audioCtrl.initialiseHandler();
       if (!mounted) return;
-      final AudiobookSession session = appModel.audiobookSession;
+      final AudiobookSession session = appModel.audiobookHost.audiobookSession;
       final AudiobookPlayerController? existing = session.controller;
       AudiobookPlayerController? controller;
       if (existing != null && session.book?.bookKey == req.info.bookKey) {
@@ -921,7 +922,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       if (controller == null) return;
       if (!mounted) {
         // 会话起来时本页已经退了：按「退出后续播」偏好决定留不留。
-        if (!appModel.audiobookBackgroundPlay &&
+        if (!appModel.prefsRepo.audiobookBackgroundPlay &&
             identical(session.controller, controller)) {
           await session.stop();
         }
@@ -944,8 +945,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 没开「退出后续播」时停掉本页接管的会话（fire-and-forget，见 onSourcePagePop）。
   void _stopAudiobookUnlessBackground(String logTag) {
     final AudiobookPlayerController? controller = _audiobookController;
-    if (controller == null || appModel.audiobookBackgroundPlay) return;
-    final AudiobookSession session = appModel.audiobookSession;
+    if (controller == null || appModel.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (!identical(session.controller, controller)) return;
     unawaited(
       session.stop().catchError((Object e, StackTrace s) {
@@ -983,7 +986,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   Future<void> onCueCrossChapter(int sectionIndex) async {
     // attachReader 先于本页记下控制器（setState 在其后），回执对象以会话为准。
     final AudiobookPlayerController? controller =
-        _audiobookController ?? appModel.audiobookSession.controller;
+        _audiobookController ??
+        appModel.audiobookHost.audiobookSession.controller;
     bool landed = false;
     try {
       if (mounted &&
@@ -1030,21 +1034,21 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   /// 把控制器当前句同步成页上的高亮；需要时把句子滚进视口。
   ///
-  /// 显式跳句 / 刚打开跟随的那一次 reveal 每次通知都要读掉（一次性旗，留着会在之后
-  /// 某次通知迟到生效）；被动播放的 reveal 只在句子变了时做，不跟用户的手动滚动抢。
+  /// 这一次通知的 reveal 由状态机给出（[AudiobookPlayerController.revealDecision]）：
+  /// 显式跳句 / 强制对齐只随它发出的那一次通知生效；被动跟读只在句子变了时滚，不跟
+  /// 用户的手动滚动抢。
   void _syncCueHighlight({bool force = false}) {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return;
-    final bool forceReveal = controller.consumeForceReveal();
-    final bool navigationReveal = controller.consumeExplicitNavigationReveal();
     final AudioCue? cue = controller.currentCue;
     final bool cueChanged = !identical(cue, _highlightedCue);
-    if (!force && !cueChanged && !forceReveal && !navigationReveal) return;
+    final bool reveal = switch (controller.revealDecision) {
+      NoReveal() => false,
+      PassiveReveal() => cueChanged,
+      NavigationReveal() || ForceReveal() => true,
+    };
+    if (!force && !cueChanged && !reveal) return;
     _highlightedCue = cue;
-    final bool reveal =
-        forceReveal ||
-        navigationReveal ||
-        (cueChanged && controller.shouldRevealCurrentCue);
     final int generation = ++_cueHighlightGeneration;
     unawaited(_applyCueHighlight(cue, generation, reveal: reveal));
   }
@@ -1057,7 +1061,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     _PdfCueHighlight? next;
     try {
       next = cue == null ? null : await _cueHighlightFor(cue);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdf.cueHighlight', e, stack);
     }
     if (!mounted || generation != _cueHighlightGeneration) return;
@@ -1176,7 +1180,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                             controller: controller,
                             skipActionSeconds:
                                 ReaderFushiSource.instance.skipActionSeconds,
-                            reversed: appModel.reverseReaderBottomBar,
+                            reversed: appModel.prefsRepo.reverseReaderBottomBar,
                             invertSkip: ReaderFushiSource
                                 .instance
                                 .invertAudiobookSkipDirection,
@@ -1251,7 +1255,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         coverPath: coverPath,
         sentenceOffset: _lastSentenceOffset,
         source: AnkiMiningSource.book,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_bookRow?.title)
             : null,
       );
@@ -1330,7 +1334,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     }
   }
 
-  /// 当前页栅格化成 PNG 字节（2x 提清晰度）。纯 CPU/FFI 路径，不依赖 GPU 帧回读。
+  /// 当前页栅格化成 PNG 字节（2x 提清晰度）。PDFium 渲染 + 原生编码，不依赖 GPU 帧回读。
+  ///
+  /// 运行期失败（[Exception]）记日志、返回 null（这页没图）；[Error]（编码库 `fushi_compute`
+  /// 加载失败的 `NativeLibraryUnavailableError`、编程错误）原样上抛，与 [renderPdfPage] 同一口径。
   Future<Uint8List?> _renderCurrentPagePng() async {
     try {
       if (!_pdfController.isReady) return null;
@@ -1339,22 +1346,13 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         return null;
       }
       final PdfPage page = pages[_currentPageIndex];
-      final PdfImage? rendered = await page.render(
-        fullWidth: page.width * 2,
-        fullHeight: page.height * 2,
-        backgroundColor: 0xFFFFFFFF,
+      // 栅格化 + 编码与导入同一条引擎路径（编码在后台 isolate）。
+      return await renderPdfPage(
+        page,
+        targetWidth: page.width * 2,
+        encoding: FfcBgraEncoding.png,
       );
-      if (rendered == null) return null;
-      try {
-        return await PdfEngine.bgraToPng(
-          rendered.pixels,
-          rendered.width,
-          rendered.height,
-        );
-      } finally {
-        rendered.dispose();
-      }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.renderPage', e, stack);
       return null;
     }

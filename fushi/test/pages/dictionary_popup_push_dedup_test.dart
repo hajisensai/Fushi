@@ -13,11 +13,17 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///
@@ -54,7 +60,7 @@ void main() {
     testWidgets('in-flight same result: refreshCurrentResult returns true '
         'without a second renderPopup injection', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       await tester.pumpWidget(
         wrapPopup(
@@ -96,7 +102,7 @@ void main() {
       'to false; a stale token does not',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         int renderedCount = 0;
         await tester.pumpWidget(
@@ -147,7 +153,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       // widget.result 可变替身：换结果对象但不重建 widget → didUpdateWidget 不跑，
       // 精确复现 BUG-523「隐藏/屏外槽的结果推送被漏掉」，refreshCurrentResult 是
@@ -212,7 +218,7 @@ void main() {
       'new session with the identical result re-pushes a full render',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final GlobalKey<DictionaryPopupWebViewState> key =
             GlobalKey<DictionaryPopupWebViewState>();
@@ -250,7 +256,7 @@ void main() {
     testWidgets('placeholder in a new session is not pushed; load-more in the '
         'same session stays incremental', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       final GlobalKey<DictionaryPopupWebViewState> key =
           GlobalKey<DictionaryPopupWebViewState>();
@@ -306,7 +312,7 @@ void main() {
     ) async {
       harness.failViewportInjection = true;
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -335,7 +341,7 @@ void main() {
       (WidgetTester tester) async {
         harness.blockViewportInjection = true;
         final PushDedupAppModel hostApp = PushDedupAppModel();
-        await ensureMemoryPrefs(hostApp, tester: tester);
+        await ensureMemoryDictionaries(hostApp, tester: tester);
         wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
@@ -375,7 +381,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -429,7 +435,7 @@ void main() {
       'rendered result reload sends full entries, static and extras',
       (WidgetTester tester) async {
         final PushDedupAppModel hostApp = PushDedupAppModel();
-        await ensureMemoryPrefs(hostApp, tester: tester);
+        await ensureMemoryDictionaries(hostApp, tester: tester);
         wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
@@ -487,7 +493,7 @@ void main() {
     ) async {
       final GlobalKey<ReorderProbeState> probe = GlobalKey<ReorderProbeState>();
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -530,7 +536,7 @@ void main() {
         (WidgetTester tester) async {
           harness.blockViewportInjection = true;
           final PushDedupAppModel hostApp = PushDedupAppModel();
-          await ensureMemoryPrefs(hostApp, tester: tester);
+          await ensureMemoryDictionaries(hostApp, tester: tester);
           wireTempAppDirectory(hostApp);
           await tester.pumpWidget(
             wrapPopup(
@@ -587,7 +593,7 @@ void main() {
       'but still carries the entries + renderPopup',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
@@ -642,7 +648,7 @@ void main() {
       'omitted; a static-relevant pref flip resends BOTH static + extras',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
@@ -740,7 +746,7 @@ void main() {
             ),
           ],
         );
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final hostKey = GlobalKey<DedupHostPageState>();
         await tester.pumpWidget(
@@ -1016,7 +1022,10 @@ class _RecordingPlatformController extends PlatformInAppWebViewController {
 /// 必须全部盖掉（对照既有 base_source_page 测试 fake，只是多盖注入路径的键）。
 class PushDedupAppModel extends AppModel {
   PushDedupAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _PushDedupAppModelTheme();
+  }
 
   final List<DictionaryEntry> results;
 
@@ -1024,73 +1033,110 @@ class PushDedupAppModel extends AppModel {
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
+  @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+  // BUG-717 ③：可变，供「偏好翻转 → 静态段重发」用例驱动 memo 失效。
+  bool collapseDictionariesValue = false;
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PushDedupAppModelPrefs
+            ? prefsRepo
+            : _PushDedupAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [PushDedupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PushDedupAppModelPrefs extends PreferencesRepository {
+  _PushDedupAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final PushDedupAppModel _app;
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
   // ── _pushResults / buildPopupSettingsJs 真跑到的注入 getter ──
   @override
   double get dictionaryFontSize => 16;
+
   // BUG-1026：buildPopupStaticSettingsJs 现注入 popupWheelSpeed；本 fake 的 prefsRepo 为
   // null（记录桩不初始化偏好），须与其它注入 getter 一样直接给常量，否则真 getter 走
   // prefsRepo! 抛 Null check 使整个 _pushResults 中断（pushCount 归零）。
   @override
   double get popupWheelSpeed => 1.0;
+
   @override
   bool get popupInstantScroll => false;
+
   @override
   double get popupInstantScrollWheelStep => 0.5;
+
   @override
   double get popupInstantScrollTouchStep => 0.25;
+
   // BUG-2284：与 popupInstantScroll 同批新增的注入项；本 fake 的 prefsRepo 为 null，
   // 不覆写就会在 _pushResults 里抛 null check，pushCount 归零。
   @override
   bool get compactGlossaries => false;
-  @override
-  bool get dictionaryUnifiedStyle => true;
-  @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
-  @override
-  bool get deduplicatePitchAccents => false;
-  @override
-  bool get harmonicFrequency => false;
-  @override
-  bool get showExpressionTags => false;
-  // BUG-717 ③：可变，供「偏好翻转 → 静态段重发」用例驱动 memo 失效。
-  bool collapseDictionariesValue = false;
-  @override
-  bool get collapseDictionaries => collapseDictionariesValue;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
-  @override
-  Map<String, String> get customDictCSS => const <String, String>{};
-  @override
-  String get globalDictCSS => '';
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm, entries: results);
-  }
+  bool get dictionaryUnifiedStyle => true;
+
+  @override
+  bool get deduplicatePitchAccents => false;
+
+  @override
+  bool get harmonicFrequency => false;
+
+  @override
+  bool get showExpressionTags => false;
+
+  @override
+  bool get collapseDictionaries => _app.collapseDictionariesValue;
+
+  @override
+  Map<String, String> get customDictCSS => const <String, String>{};
+
+  @override
+  String get globalDictCSS => '';
+}
+
+/// [PushDedupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PushDedupAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 持有可变结果的盒子（配合 [MutableResultPopupWebView]）。

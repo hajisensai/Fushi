@@ -14,9 +14,18 @@
 # libraries are built here (cached per crate source and ABI); the key is a
 # throwaway one made here, so a compile check never needs the real one.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
-. fushi/tool/dist_test/worker_proc.sh
+. "$WD/worker_proc.sh"
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
@@ -208,11 +217,11 @@ if [ "$need" = android ]; then
   # The registry's non-optional Android Rust crates (native/crates.json, same list
   # as tool/native_libs.ps1 -Android); the source key folds in the registry's
   # external_sources (BUG-4988), same function as worker_prepare.sh.
-  py=python3
-  python3 -c '' >/dev/null 2>&1 || py=python
-  android_crates="$("$py" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
+  py_cmd=$(wp_python) || { echo "error: no Python 3 on this worker (tried python3, python, py -3)" >> "$log"; finish 3; }
+  read -r -a py <<< "$py_cmd"
+  android_crates="$("${py[@]}" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
   for crate in $android_crates; do
-    key="$("$py" tool/native_crates.py key "$crate")$abis" || finish 3
+    key="$("${py[@]}" tool/native_crates.py key "$crate")$abis" || finish 3
     stamp="$state/android-$crate.key"
     have=1
     for abi in $abis; do

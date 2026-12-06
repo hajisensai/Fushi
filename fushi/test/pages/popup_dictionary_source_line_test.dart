@@ -18,10 +18,17 @@ import 'package:drift/native.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show FavoriteWordRow, FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -30,7 +37,10 @@ import '../helpers/memory_prefs.dart';
 ///   - 制卡时用整行补 `{sentence}`（此前句子恒空）。
 /// 真页面 + 假词典 + 假 Anki 仓库跑，查词与制卡两段真实代码都在测试路径上。
 class _SourceLineAppModel extends AppModel {
-  _SourceLineAppModel() : super(testPlatformServices());
+  _SourceLineAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _SourceLineAppModelTheme();
+  }
 
   final List<String> searched = <String>[];
 
@@ -49,76 +59,55 @@ class _SourceLineAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshPrefCacheIfChanged() async => false;
-
-  @override
-  Future<bool> refreshForWarmDictionaryPopup() async => false;
-
-  @override
-  ThemeData get theme => ThemeData.light();
-
-  @override
-  ThemeData get darkTheme => ThemeData.dark();
-
-  @override
-  ThemeMode get themeMode => ThemeMode.light;
-
-  @override
-  bool get lowMemoryMode => false;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   int get maximumTerms => 10;
 
-  @override
-  double get popupMaxWidth => 400;
-
   // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
   @override
   LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searched.add(searchTerm);
-    final String? word = wordHits[searchTerm];
+    searched.add(query.rawTerm);
+    final String? word = wordHits[query.rawTerm];
     if (word != null) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         entries: <DictionaryEntry>[
           DictionaryEntry(word: word, reading: '', meaning: 'm'),
         ],
       );
     }
-    if (kanjiHits.contains(searchTerm)) {
+    if (kanjiHits.contains(query.rawTerm)) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         kanjiResults: <FushiKanjiResult>[
           FushiKanjiResult(
-            character: searchTerm,
+            character: query.rawTerm,
             onyomi: '',
             kunyomi: '',
             radical: '',
@@ -129,8 +118,45 @@ class _SourceLineAppModel extends AppModel {
         ],
       );
     }
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SourceLineAppModelPrefs
+            ? prefsRepo
+            : _SourceLineAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SourceLineAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SourceLineAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  ThemeData get theme => ThemeData.light();
+
+  @override
+  ThemeData get darkTheme => ThemeData.dark();
+
+  @override
+  ThemeMode get themeMode => ThemeMode.light;
+
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_SourceLineAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SourceLineAppModelPrefs extends PreferencesRepository {
+  _SourceLineAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get popupMaxWidth => 400;
+
+  @override
+  double get dictionaryFontSize => 16;
 }
 
 /// 带内存主库的桩：收藏真写 FavoriteWords 表（反馈 z26A3IZcKZ）。

@@ -40,107 +40,26 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const vm = require("vm");
+const { loadPopup: loadHost } = require("./_popup_dom_host.js");
 
-const popupJsPath = path.resolve(__dirname, "../../assets/popup/popup.js");
 const popupCssPath = path.resolve(__dirname, "../../assets/popup/popup.css");
-const jsSource = fs.readFileSync(popupJsPath, "utf8");
 const cssSource = fs.readFileSync(popupCssPath, "utf8").replace(/\r\n/g, "\n");
 
-function makeElement(tag) {
-  const el = {
-    tagName: (tag || "div").toUpperCase(),
-    nodeType: 1,
-    className: "",
-    id: "",
-    target: "",
-    rel: "",
-    textContent: "",
-    innerHTML: "",
-    style: {},
-    dataset: {},
-    children: [],
-    parentElement: null,
-    _attrs: {},
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-    },
-    appendChild(child) { if (child) child.parentElement = this; this.children.push(child); return child; },
-    append(...nodes) { for (const n of nodes) { if (n) n.parentElement = this; } this.children.push(...nodes); },
-    setAttribute(k, v) { this._attrs[k] = v; },
-    removeAttribute(k) { delete this._attrs[k]; },
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
-    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k); },
-    addEventListener() {},
-    querySelectorAll() { return []; },
-    querySelector() { return null; },
-    closest() { return null; },
-  };
-  return el;
-}
-
-function makeSandbox() {
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement("body"),
-    getElementById() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) { return makeElement(tag); },
-    createTextNode(text) { return { nodeType: 3, textContent: text }; },
-    addEventListener() {},
-  };
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    dictionaryStyles: {},
-    hiddenDictionaryNames: [],
-    collapsedDictionaryNames: [],
-    collapseDictionaries: false,
-    autoExpandRows: 1,
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ""; } }; },
-  };
-  documentObj.defaultView = windowObj;
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: makeElement("body"), querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return {}; },
-    rewriteDictionaryMediaPath(p) { return p; },
-  };
-  sandbox.globalThis = sandbox;
-  return sandbox;
-}
-
 function loadPopup() {
-  const sandbox = makeSandbox();
-  vm.createContext(sandbox);
-  const harness = [
-    "",
-    ";window.__test = {",
-    "  renderSc: function(node) {",
-    "    const parent = document.createElement('div');",
-    "    parent.classList.add('structured-content');",
-    "    renderStructuredContent(parent, node, 'ja', 'JMdict', false);",
-    "    return parent.children[0];",
-    "  },",
-    "  makeImageLink: function() {",
-    "    return createDefinitionImage({ path: 'media/x.png', width: 50, height: 50 }, 'JMdict', false);",
-    "  },",
-    "};",
-  ].join("\n");
-  vm.runInContext(jsSource + harness, sandbox, { filename: "popup.js" });
-  return sandbox;
+  return loadHost({
+    window: { collapseDictionaries: false, autoExpandRows: 1 },
+    exports: `
+      renderSc: function(node) {
+        const parent = document.createElement('div');
+        parent.classList.add('structured-content');
+        renderStructuredContent(parent, node, 'ja', 'JMdict', false);
+        return parent.children[0];
+      },
+      makeImageLink: function() {
+        return createDefinitionImage({ path: 'media/x.png', width: 50, height: 50 }, 'JMdict', false);
+      },
+    `,
+  });
 }
 
 function parseRules(text) {
@@ -226,9 +145,9 @@ function findChildByClass(root, className) {
   assert.strictEqual(textLink.tagName, "A", "text link is an <a> element");
   assert.ok(textLink.classList.contains("gloss-sc-a"),
     "text link must carry class gloss-sc-a");
-  assert.strictEqual(textLink.style.position, undefined,
+  assert.strictEqual(textLink.style.position, '',
     "ROOT FIX: dict inline position:absolute must be filtered at the source");
-  assert.strictEqual(textLink.style.float, undefined,
+  assert.strictEqual(textLink.style.float, '',
     "ROOT FIX: dict inline float must be filtered at the source");
   assert.strictEqual(textLink.style.fontWeight, "bold",
     "unrelated dict styles must still be applied");
@@ -240,9 +159,9 @@ function findChildByClass(root, className) {
   });
   assert.ok(quoteSpan.classList.contains("gloss-sc-span"),
     "quote span must carry class gloss-sc-span");
-  assert.strictEqual(quoteSpan.style.position, undefined,
+  assert.strictEqual(quoteSpan.style.position, '',
     "BUG-478: span position:absolute must be filtered at the source");
-  assert.strictEqual(quoteSpan.style.float, undefined,
+  assert.strictEqual(quoteSpan.style.float, '',
     "BUG-478: span float must be filtered at the source");
 
   const blockDiv = sb.window.__test.renderSc({
@@ -252,13 +171,13 @@ function findChildByClass(root, className) {
   });
   assert.ok(blockDiv.classList.contains("gloss-sc-div"),
     "div must carry class gloss-sc-div");
-  assert.strictEqual(blockDiv.style.position, undefined,
+  assert.strictEqual(blockDiv.style.position, '',
     "BUG-478: div position:fixed must be filtered at the source");
-  assert.strictEqual(blockDiv.style.float, undefined,
+  assert.strictEqual(blockDiv.style.float, '',
     "BUG-478: div float must be filtered at the source");
   assert.strictEqual(blockDiv.style.marginRight, "0.5em",
     "numeric margin conversion must survive the filter");
-  assert.strictEqual(blockDiv.style.display, undefined,
+  assert.strictEqual(blockDiv.style.display, '',
     "BUG-520: nothing may force a display onto a dict div -- line breaks " +
     "depend on its UA block display");
 
@@ -278,7 +197,7 @@ function findChildByClass(root, className) {
     style: { position: "sticky" },
     content: "s",
   });
-  assert.strictEqual(stickyDiv.style.position, undefined,
+  assert.strictEqual(stickyDiv.style.position, '',
     "position:sticky escapes the flow and must be filtered");
 
   // ---- (3) BUG-520 regression guard: no blanket CSS on gloss-sc div/span -
@@ -347,11 +266,11 @@ function findChildByClass(root, className) {
   });
   assert.ok(rubyRoot.classList.contains("gloss-sc-ruby"),
     "ruby node must carry class gloss-sc-ruby");
-  assert.strictEqual(rubyRoot.style.float, undefined,
+  assert.strictEqual(rubyRoot.style.float, '',
     "source filter applies uniformly: ruby float filtered");
   const rtNode = findChildByClass(rubyRoot, "gloss-sc-rt");
   assert.ok(rtNode, "ruby must contain an rt child");
-  assert.strictEqual(rtNode.style.position, undefined,
+  assert.strictEqual(rtNode.style.position, '',
     "source filter applies uniformly: rt position:absolute filtered");
   assert.strictEqual(rtNode.style.fontSize, "0.6em",
     "rt keeps its legitimate fontSize");
@@ -391,7 +310,7 @@ function findChildByClass(root, className) {
   });
   assert.strictEqual(blockNowrap.style.whiteSpace, "nowrap",
     "block-level nowrap is not rewritten");
-  assert.strictEqual(blockNowrap.style.display, undefined);
+  assert.strictEqual(blockNowrap.style.display, '');
 
   console.log("popup_glossary_link_scope_test.js: all assertions passed");
 })();

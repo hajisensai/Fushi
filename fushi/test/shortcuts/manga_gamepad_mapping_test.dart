@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// 手柄全功能重设计 P1（漫画页接手柄）的映射与迁移测试，与
 /// `video_gamepad_mapping_test.dart` 的 v4→v5 组同构。
@@ -75,7 +75,7 @@ void main() {
   group('手柄动作的上下文门控（crossPageStep 语义）', () {
     test('globalBack 两级阶梯：弹窗可见先关弹窗，否则退出漫画', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.globalBack,
           crossPageStep: true,
           dictionaryShown: true,
@@ -84,7 +84,7 @@ void main() {
         MangaReaderInputAction.dismissDictionary,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.globalBack,
           crossPageStep: true,
           dictionaryShown: false,
@@ -100,7 +100,7 @@ void main() {
       for (final bool dictionaryShown in <bool>[true, false]) {
         for (final MangaReadingMode mode in MangaReadingMode.values) {
           expect(
-            MangaFushiPage.inputActionForShortcut(
+            mangaInputActionForShortcut(
               action: ShortcutAction.mangaPageForward,
               crossPageStep: true,
               dictionaryShown: dictionaryShown,

@@ -1,3 +1,4 @@
+// tests-for-changes: native/fushi_music/tests/fixtures/library/**
 // 反馈 QAondMh4M5：SFTP / WebDAV / AList 音乐来源经来源访问层列目录、按区间取字节，
 // 分类 / CUE / 标签 / uid 在 Rust 远程游标里——经真原生库扫 native/fushi_music 的 fixture
 // 曲库（与 Rust golden 同一份样本），远程地址 `https://dav.test/m/…`。
@@ -205,7 +206,9 @@ void main() {
     // M4B 按章节拆）。
     expect(tracks, hasLength(_goldenTrackCount()));
     expect(
-      tracks.every((MusicTrackRow t) => t.path.startsWith('$_root/')),
+      tracks.every(
+        (MusicTrackRow t) => rootRegistry.resolve(t.path).startsWith('$_root/'),
+      ),
       isTrue,
     );
     expect(tracks.every((MusicTrackRow t) => t.sourceId == sourceId), isTrue);
@@ -220,7 +223,7 @@ void main() {
     final MusicAlbumRow albumA = (await db.listMusicAlbums()).singleWhere(
       (MusicAlbumRow a) => a.title == 'Album A',
     );
-    final String cover = albumA.coverPath!;
+    final String cover = rootRegistry.resolve(albumA.coverPath!);
     expect(p.isWithin(covers.path, cover), isTrue, reason: cover);
     expect(
       File(cover).readAsBytesSync(),

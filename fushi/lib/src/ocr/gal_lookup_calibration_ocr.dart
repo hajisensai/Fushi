@@ -31,12 +31,13 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateWithRoots, computeWithRoots;
 
 part 'gal_lookup_ocr_ink_geometry.dart';
 part 'gal_lookup_ocr_character_advances.dart';
 part 'gal_lookup_v24_fit.dart';
 part 'gal_lookup_v24_checks.dart';
-part 'gal_lookup_ocr_unicode.dart';
 
 /// The only model files calibration needs.  The full manga OCR pack is about
 /// 500 MB; these PP-OCRv6 small files are about 31 MB and provide exactly the
@@ -351,10 +352,33 @@ typedef _OcrLineSelection = ({
   double score,
 });
 
+/// 逐标量 NFKC（参照实现的口径：每个标量单独正规化再拼接，不跨标量合成），Unicode 版本
+/// 由 `ffc_text_nfkc_batch` 钉死在 15.0。结果按标量记忆：一次校准里会把同一批字符两两比对
+/// 成千上万次，只有第一次见到的标量才整批跨一次 FFI。
+final Map<int, String> _ocrScalarNfkc = <int, String>{};
+
+/// 把 [values] 里还没记过的标量整批正规化进 [_ocrScalarNfkc]（一次跨 FFI）。
+void _primeOcrFolds(Iterable<String> values) {
+  final Set<int> missing = <int>{
+    for (final String value in values)
+      for (final int rune in value.runes)
+        if (!_ocrScalarNfkc.containsKey(rune)) rune,
+  };
+  if (missing.isEmpty) return;
+  final List<int> runes = missing.toList(growable: false);
+  final List<String> folded = UnicodeNormalizer.nfkcBatch(<String>[
+    for (final int rune in runes) String.fromCharCode(rune),
+  ]);
+  for (int i = 0; i < runes.length; i++) {
+    _ocrScalarNfkc[runes[i]] = folded[i];
+  }
+}
+
 String _foldOcrChar(String value) {
   if (value.isEmpty) return value;
+  _primeOcrFolds(<String>[value]);
   final String folded = value.runes
-      .map((int rune) => _ocrNfkcScalars[rune] ?? String.fromCharCode(rune))
+      .map((int rune) => _ocrScalarNfkc[rune]!)
       .join()
       .toLowerCase();
   return '‐‑‒–—―−'.contains(folded) ? '-' : folded;
@@ -618,6 +642,10 @@ double _visibleSourceCount(Iterable<_SourceUnit> units) =>
   int end,
   List<_OcrUnit> tokens,
 ) {
+  _primeOcrFolds(<String>[
+    for (int i = start; i < end; i++) source[i].value,
+    for (final _OcrUnit token in tokens) token.value,
+  ]);
   final int m = end - start, n = tokens.length;
   final List<List<double>> dp = List.generate(
     m + 1,
@@ -703,6 +731,10 @@ bool _lineHasFixedTextAnchor(
 ) {
   final List<_OcrUnit> units = _lineOcrUnits(line);
   if (units.isEmpty) return false;
+  _primeOcrFolds(<String>[
+    for (final _SourceUnit unit in source) unit.value,
+    for (final _OcrUnit unit in units) unit.value,
+  ]);
   for (final _OcrUnit observed in units) {
     for (final _SourceUnit expected in source) {
       if (!expected.whitespace &&
@@ -1737,7 +1769,7 @@ List<String?> debugLastGalCalibrationOcrStageIsolates = const <String?>[];
 // only its plain-data arguments (never the engine and its sessions).
 Future<GalCalibrationOcrDetectionPlan> _prepareInBackground(
   GalCalibrationOcrPrepareRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrPrepare(request),
   debugName: kGalCalibrationOcrPrepareIsolateName,
 );
@@ -1745,14 +1777,14 @@ Future<GalCalibrationOcrDetectionPlan> _prepareInBackground(
 Future<GalCalibrationOcrLinePlans> _planInBackground(
   GalCalibrationOcrCrop crop,
   OcrTensor prob,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrPlan(crop, prob),
   debugName: kGalCalibrationOcrPlanIsolateName,
 );
 
 Future<GalCalibrationOcrDecoded> _decodeInBackground(
   GalCalibrationOcrDecodeRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrDecode(request),
   debugName: kGalCalibrationOcrDecodeIsolateName,
 );
@@ -2371,7 +2403,7 @@ class GalCalibrationOcrRunner {
             sampleIndex: i,
           );
         }
-        final GalCalibrationOcrAlignment alignment = await compute(
+        final GalCalibrationOcrAlignment alignment = await computeWithRoots(
           _alignCapturedLines,
           (text: sample.capture.sourceText, lines: lines),
         );

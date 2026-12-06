@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -37,8 +38,10 @@ bool get appIconSwitchSupported =>
 ///
 /// 图标网格里「自定义」那一格、分组脚注「…或在下方选择自定义图片」与控制通道
 /// `appearance.app_icon.cli.set_custom` 共用这一个判据，不在各自状态里另存一份
-/// （此前脚注没读它，不支持的启动器上也提示「在下方选择」）。读之前先
-/// [loadAppIconCustomSupport]；未查询前为 false。
+/// （此前脚注没读它，不支持的启动器上也提示「在下方选择」）。由启动装配
+/// （`main.dart`，runApp 之前）调 [loadAppIconCustomSupport] 探一次并发布；widget
+/// 只读不探（BUG-5869 / BUG-5870：探测挂在 initState 上，Windows 分支没有 await，
+/// 会在父级 build 期同步通知监听它的 builder）。未查询前为 false。
 final ValueNotifier<bool> appIconCustomSupported = ValueNotifier<bool>(false);
 
 Future<bool>? _appIconCustomSupportProbe;
@@ -144,5 +147,47 @@ Future<bool> requestAndroidCustomIconShortcut(Uint8List bytes) async {
   } on PlatformException catch (e) {
     debugPrint('[Fushi] createCustomShortcut failed: ${e.code} ${e.message}');
     throw AppIconApplyException(e.message ?? e.code, cause: e);
+  }
+}
+
+/// 按 [selection] 恢复 Windows 窗口 / 任务栏图标（冷启动与 `d2/layout_app` 搬完图标后各调
+/// 一次）。永不以错误结束。
+Future<void> restoreWindowsWindowIcon(AppIconSelection selection) async {
+  try {
+    final String? iconPath = selection.usesCustomFile
+        ? selection.customPath
+        : await exportPresetIconToFile(selection.presetKey);
+    if (iconPath != null && File(iconPath).existsSync()) {
+      final bool applied = await WindowCaptionChannel.setWindowIcon(iconPath);
+      if (applied) {
+        // TODO-901：安装器更新可能把桌面 / 开始菜单 / 任务栏固定项的
+        // IconLocation 重置回 exe；同一档图标又不能靠重新点选触发设置页同步。
+        // 冷启动成功恢复窗口图标后，用同一源文件字节重写 .lnk 以自愈。
+        // 不 await：这里还在 runApp 之前，.lnk 自愈是尽力而为、与首帧无关，
+        // 没有理由让每次启动都等它（编码 + 原生改写 + shell 通知）。
+        unawaited(() async {
+          try {
+            final Uint8List iconBytes = await File(iconPath).readAsBytes();
+            await syncWindowsShortcutIcons(iconBytes);
+          } catch (e) {
+            debugPrint('[Fushi] shortcut icon sync failed: $e');
+          }
+        }());
+      }
+    }
+  } catch (e) {
+    debugPrint('[Fushi] window icon restore failed: $e');
+  }
+}
+
+/// v183 宿主步骤 `d2/layout_app` 把自选窗口图标搬进 `window_icons/` 之后，按新落点重读选择
+/// 并重设窗口图标（启动早期读选择时文件还在旧处，那一次退回了默认图标）。只有 Windows 的
+/// 自选图标是文件；别的平台只重新发布选择。永不以错误结束。
+Future<void> reloadAppIconAfterLayoutMove() async {
+  try {
+    final AppIconSelection selection = await loadAppIconSelection();
+    if (Platform.isWindows) await restoreWindowsWindowIcon(selection);
+  } catch (e) {
+    debugPrint('[Fushi] app icon reload after layout move failed: $e');
   }
 }

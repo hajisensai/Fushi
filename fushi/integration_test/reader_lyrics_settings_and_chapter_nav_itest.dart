@@ -32,6 +32,7 @@ import 'helpers/media_fixtures.dart'
     show buildAudiobookEpubBytes, buildSampleCues;
 import 'support/itest_startup_guard.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 歌词模式两条用户反馈的真机门（Windows 离屏 runner）：
 ///
@@ -77,7 +78,7 @@ Future<AudiobookPlayerController> _waitForActiveAudiobook(
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
     final AudiobookPlayerController? controller =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     if (controller != null && controller.chapterCueCount > 0) {
       return controller;
     }
@@ -179,7 +180,7 @@ void main() {
           );
 
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
           }
@@ -357,7 +358,7 @@ void main() {
           await controller.skipToCueIndex(3);
           await tester.pump(const Duration(seconds: 1));
           expect(
-            controller.globalPosition.inMilliseconds - firstMs,
+            bestKnownMs(controller.globalPosition)! - firstMs,
             greaterThan(500),
             reason: '前置：跳到第 4 句后位置必须离开章首',
           );
@@ -370,7 +371,7 @@ void main() {
             isTrue,
             reason: '歌词模式下跳章不能把歌词文档换成 EPUB 章',
           );
-          final int posMs = controller.globalPosition.inMilliseconds;
+          final int posMs = bestKnownMs(controller.globalPosition)!;
           expect(
             (posMs - firstMs).abs(),
             lessThan(500),

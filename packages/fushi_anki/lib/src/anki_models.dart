@@ -1798,7 +1798,7 @@ String mimeTypeForPath(String path) {
 /// 制卡时词典媒体（gaiji 外字、词典内嵌图等）落盘缓存目录。
 ///
 /// 流程：主 app 在收到 JS `mineEntry` 负载后，把每个 [DictionaryMedia] 的字节
-/// （`FushiDicts.getMediaFile`）写到这个目录；两个 Anki repo（AnkiConnect /
+/// （`FushiDicts.mediaFiles`）写到这个目录；两个 Anki repo（AnkiConnect /
 /// AnkiDroid）再从这里 **按同一命名** 读出并 storeMediaFile。writer 与 reader
 /// 必须共用 [ankiDictionaryMediaCacheDirPath] + [ankiDictionaryMediaCacheFilename]，
 /// 否则文件名对不上 → repo 读不到 → 卡片留下未替换的 `fushi_dict_N.ext` 坏图。
@@ -2476,6 +2476,14 @@ class AnkiCardDueWriteResult {
 /// `scheduling.repositionNewCards`（见 `AnkiConnectService.supportsNativeRepositionNewCards`）。
 /// 抛出时**一张卡都没写**——不会退回去逐卡写 `due`。UI 据此给出「需要支持该接口的
 /// AnkiConnect 版本」的提示，而不是笼统的「重排失败」。
+/// 要更新的既有笔记读不出来（Anki 那边删了 / 连接中途断了）：运行期状态，不是编程错误。
+class AnkiNoteUnreadableException implements Exception {
+  const AnkiNoteUnreadableException();
+
+  @override
+  String toString() => 'Existing note could not be read';
+}
+
 class AnkiRepositionUnsupportedException implements Exception {
   const AnkiRepositionUnsupportedException();
 

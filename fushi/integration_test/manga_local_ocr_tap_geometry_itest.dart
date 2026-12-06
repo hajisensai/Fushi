@@ -128,7 +128,7 @@ void main() {
           bookKey: key,
           title: 'Tap geometry fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: beforePages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -157,14 +157,14 @@ void main() {
         ),
       );
 
-      final String engineBefore = appModel.mangaOcrEnginePreference;
-      final String spreadBefore = appModel.mangaSpreadPreference;
-      final bool floatingBefore = appModel.mangaChromeFloating;
+      final String engineBefore = appModel.prefsRepo.mangaOcrEnginePreference;
+      final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+      final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
       final NavigatorState navigator = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setMangaOcrEnginePreference('local_onnx');
-        await appModel.setMangaSpreadPreference('single');
-        await appModel.setMangaChromeFloating(false);
+        await appModel.prefsRepo.setMangaOcrEnginePreference('local_onnx');
+        await appModel.prefsRepo.setMangaSpreadPreference('single');
+        await appModel.prefsRepo.setMangaChromeFloating(false);
         final BuildContext context = navigator.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -301,9 +301,9 @@ void main() {
       } finally {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
-        await appModel.setMangaOcrEnginePreference(engineBefore);
-        await appModel.setMangaSpreadPreference(spreadBefore);
-        await appModel.setMangaChromeFloating(floatingBefore);
+        await appModel.prefsRepo.setMangaOcrEnginePreference(engineBefore);
+        await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+        await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
         if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
       }
     },

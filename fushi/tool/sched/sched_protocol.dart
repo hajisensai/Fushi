@@ -196,7 +196,65 @@ const int kSchedProtocol = 1;
 /// shows each shim worker's version, whether it is behind and whether
 /// auto-update is on; only to a node it holds no slot of and runs nothing
 /// on, and develop is read only while some node is a shim worker.
-const int kSchedGeneration = 24;
+///
+/// 25: a prepare's errno 448 on a path under .dart_tool/fushi_patched is
+/// that snapshot's failure (a pre-BUG-5805 patched_pub.dart made junctions
+/// there), no longer a machine failure that takes the node out for hours.
+///
+/// 26: a trusted worker runs develop's worker files, installed by the
+/// daemon under their version (sched_remote_ssh.dart
+/// schedTrustedInstallScript), a shim worker its installed copies; never a
+/// snapshot's own. A node whose worker_prepare.sh lacks something
+/// (`prepare_missing`) or that has no worker files yet gets no work; a
+/// remote node's limit is held to its RAM less what it keeps free
+/// (schedRemoteLimitMb), so a batch its worker turns down for memory is a
+/// rest of the node, never a "cannot"; a suite no node can ever run ends
+/// at once (`DIST TEST VERDICT: NOT RUN`, exit 72), one no node was
+/// available for during kSchedStalledFor ends with exit 75 (`unplaceable`
+/// carries `stalled`). A trusted take pins its worker-files version in
+/// the slot's lock and an install keeps every pinned version; a machine
+/// whose steps cannot start (no perl) says so in its log and --status, and
+/// its remotes are not reported unreachable.
+///
+/// 27: a suite's placement reads `Platform.operatingSystem != 'x'` outside
+/// a test's gate like `!Platform.isX`: it pins to the platform compared
+/// with, as `==` does (dist_plan.dart scanSuiteRequirement).
+///
+/// 28: a daemon made with neither injected remotes nor loaded resources is
+/// refused when it is made again (#4821 had deferred it to the first
+/// remote use), and a relative state directory before anything is read
+/// under it; a Windows step's pipes copy through package:fushi_ffi_view's
+/// out-of-line views (sched_daemon.dart, step_processes_windows.dart).
+///
+/// 29: a remote slot is this machine's, not one scheduler's: its tenure,
+/// lock state, pushed and prepared commits live in
+/// <heavyDir>/remote-slots/ (sched_remote_claims.dart), and a scheduler
+/// claims the slot (an OS lock) only from a batch's take to its end, a
+/// prefetch only for its push. Another scheduler here uses the slot under
+/// the same lock the moment the claim is let go; a slot claimed by one is
+/// placed around (SchedNode.busySlots) without a backoff, and a claim lost
+/// to a race is `taken`, never `busy`. A lock found lost is taken again
+/// under the same tenure. 2026-12-04: the shared daemon met slots held by
+/// this machine's private daemons busy 471 times.
+///
+/// 30: an inherited-stdio step of a process without a console (a detached
+/// daemon) gets CREATE_NO_WINDOW instead of a visible console window, and
+/// the WMI-started daemon's own console window is hidden (SW_HIDE) rather
+/// than a focus-taking Windows Terminal window (step_processes_windows.dart,
+/// sched_launch.dart schedSpawnViaWmi).
+///
+/// 31: a remote slot's lock is taken with consent to hand it over between
+/// batches (worker_slot.sh `take ... handover`): another machine's
+/// scheduler gets it once nobody worked on the checkout for HOLDER_GRACE
+/// seconds, instead of being turned away busy until the owner's idle
+/// release or the 15-minute stale takeover. Every step is checked against
+/// the tenure (trusted: the owner check; shim: `as <tenure> <verb>`), and
+/// a batch that finds its lock gone never started (busy, no fault of its
+/// units). Leftovers that cannot be ended are `leftovers` (the slot rests).
+/// The slot records moved to <heavyDir>/remote-slots-2/ so daemons of
+/// generation 30 and older, which send plain shim steps, never share a
+/// tenure with them. (BUG-5831, 2026-12-04.)
+const int kSchedGeneration = 31;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
@@ -281,7 +339,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'note': <String>['id', 'text'],
   'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
   'remoteLost': <String>['id', 'task', 'node', 'why'],
-  'unplaceable': <String>['id', 'units', 'why', 'noNode'],
+  'unplaceable': <String>['id', 'units', 'why', 'noNode', 'stalled'],
   'jobDone': <String>['id', 'seq'],
   'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
   'statusReply': <String>['id', 'lines'],

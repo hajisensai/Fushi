@@ -144,7 +144,10 @@ void main() {
         isFalse,
       );
       expect(
-        dolbyVisionColorsUnsupported(isApple: true, sourceDolbyVision: true),
+        dolbyVisionColorsUnsupported(
+          isApplePlatform: true,
+          sourceDolbyVision: true,
+        ),
         isFalse,
       );
       expect(
@@ -189,16 +192,22 @@ void main() {
     ).readAsStringSync();
     final String restore = methodBody(
       src,
-      'void _restorePagePlaybackPreferences()',
+      'Future<void> _restorePagePlaybackPreferences() async',
     );
     expect(
       restore,
-      contains('_videoHdrOutputMode = appModel.videoHdrOutputMode'),
+      contains('_videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode'),
     );
-    expect(restore, contains('_videoFitMode = appModel.videoFitMode'));
+    expect(
+      restore,
+      contains('_videoFitMode = appModel.prefsRepo.videoFitMode'),
+    );
     expect(
       containsIdentifierCall(
-        methodBody(src, 'Future<void> _initRemote()'),
+        methodBody(
+          src,
+          'Future<void> _initRemote(RemoteVideoPlaybackBackend remote)',
+        ),
         '_restorePagePlaybackPreferences',
       ),
       isTrue,

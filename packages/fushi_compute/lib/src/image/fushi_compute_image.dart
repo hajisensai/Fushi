@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -413,6 +414,43 @@ typedef _RgbaFitJpegDart =
       Pointer<Size>,
     );
 
+typedef _BgraEncodeC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Size,
+      Uint32,
+      Uint32,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+typedef _BgraEncodeDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+
+/// [FushiComputeImage.bgraEncode] 的输出格式（与 image.rs 的 `BGRA_ENCODE_*` 一致）。
+enum FfcBgraEncoding {
+  /// RGB JPEG（4:4:4，按 quality 有损）。
+  jpeg(0),
+
+  /// RGB PNG（无损）。
+  png(1);
+
+  const FfcBgraEncoding(this.code);
+  final int code;
+}
+
 /// 解码出的图像格式（与 image.rs 的 `FORMAT_*` 一致）。
 enum FfcImageFormat { jpeg, png, gif, webp, bmp, tiff, tga, ico, pnm, avif }
 
@@ -643,14 +681,14 @@ class FushiComputeImage {
     int height,
   ) {
     if (channels < 1 || channels > 4) {
-      throw ArgumentError.value(channels, 'channels', 'must be 1..4');
+      throw ContractError.value(channels, 'channels', 'must be 1..4');
     }
     if (width <= 0 || height <= 0 || x < 0 || y < 0) {
-      throw ArgumentError('invalid rect ${width}x$height at ($x, $y)');
+      throw ContractError('invalid rect ${width}x$height at ($x, $y)');
     }
     if ((x + width) * channels > stride ||
         (y + height - 1) * stride + (x + width) * channels > pixels.length) {
-      throw ArgumentError(
+      throw ContractError(
         'rect ${width}x$height at ($x, $y) exceeds pixel buffer '
         '(${pixels.length} bytes, stride $stride, $channels ch)',
       );
@@ -673,7 +711,7 @@ class FushiComputeImage {
   }) {
     _checkPixels(pixels, stride, channels, cropX, cropY, cropWidth, cropHeight);
     if (dstWidth <= 0 || dstHeight <= 0) {
-      throw ArgumentError('invalid target size ${dstWidth}x$dstHeight');
+      throw ContractError('invalid target size ${dstWidth}x$dstHeight');
     }
     final int outLen = dstWidth * dstHeight * channels;
     if (interpolation == FfcInterpolation.nearest &&
@@ -773,12 +811,12 @@ class FushiComputeImage {
     final int chh = canvasHeight ?? dstHeight;
     final int pw = planeWidth ?? cw;
     if (dstWidth <= 0 || dstHeight <= 0 || cw <= 0 || chh <= 0 || pw < cw) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid target ${dstWidth}x$dstHeight on ${cw}x$chh (plane $pw)',
       );
     }
     if (mean.length != 3 || std.length != 3) {
-      throw ArgumentError('mean / std must have 3 entries');
+      throw ContractError('mean / std must have 3 entries');
     }
     final int n = 3 * chh * pw;
     final Pointer<Float> outPtr = NativeScratch.output.reserve(n * 4).cast();
@@ -824,7 +862,7 @@ class FushiComputeImage {
   /// 行紧排的 3 / 4 通道像素 → RGBA8888（3 通道补 a = 255）。
   Uint8List toRgba8(Uint8List pixels, int channels, int width, int height) {
     if (channels != 3 && channels != 4) {
-      throw ArgumentError.value(channels, 'channels', 'must be 3 or 4');
+      throw ContractError.value(channels, 'channels', 'must be 3 or 4');
     }
     _checkPixels(pixels, width * channels, channels, 0, 0, width, height);
     final int outLen = width * height * 4;
@@ -854,10 +892,10 @@ class FushiComputeImage {
     int headerBytes = 0,
   }) {
     if (x < 0 || y < 0 || width <= 0 || height <= 0 || headerBytes < 0) {
-      throw ArgumentError('bad rect ($x, $y, $width, $height) / header');
+      throw ContractError('bad rect ($x, $y, $width, $height) / header');
     }
     if ((x + width) * 4 > stride) {
-      throw ArgumentError.value(stride, 'stride', 'row exceeds stride');
+      throw ContractError.value(stride, 'stride', 'row exceeds stride');
     }
     // 矩形覆盖的字节段：首行左缘到末行右缘（中间行带上 stride 余下的部分），一次 memmove
     // 拷进暂存区；Rust 在同一块上就地去掉行尾并换通道，只用一块暂存区（截帧 isolate 每次
@@ -865,7 +903,7 @@ class FushiComputeImage {
     final int start = y * stride + x * 4;
     final int span = (height - 1) * stride + width * 4;
     if (start + span > bgra.length) {
-      throw ArgumentError.value(bgra.length, 'bgra', 'shorter than the rect');
+      throw ContractError.value(bgra.length, 'bgra', 'shorter than the rect');
     }
     final NativeFn<_BgraToRgbaDart> call = _bgraToRgbaFunction;
     final Pointer<Uint8> buf = NativeScratch.input.reserve(span);
@@ -888,12 +926,12 @@ class FushiComputeImage {
     List<({int x0, int y0, int x1, int y1})> rects,
   ) {
     if (width <= 0 || height <= 0 || rgba.length != width * height * 4) {
-      throw ArgumentError(
+      throw ContractError(
         'expected ${width * height * 4} RGBA bytes for ${width}x$height, '
         'got ${rgba.length}',
       );
     }
-    if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
+    if (blockSize <= 0) throw ContractError.value(blockSize, 'blockSize');
     if (rects.isEmpty) return;
     // 只搬被碰到的块所在的矩形带：网格锚在图像原点，带的左 / 上沿取块边界，右 / 下沿取块
     // 边界或图像边，带内网格与整图一致（被图像边截断的块在带里同样被截断）。
@@ -902,10 +940,10 @@ class FushiComputeImage {
         math.min(limit, ((end - 1) ~/ blockSize + 1) * blockSize);
     for (final ({int x0, int y0, int x1, int y1}) r in rects) {
       if (r.x0 < 0 || r.y0 < 0 || r.x1 > width || r.y1 > height) {
-        throw ArgumentError('mosaic rect $r outside ${width}x$height');
+        throw ContractError('mosaic rect $r outside ${width}x$height');
       }
       if (r.x1 <= r.x0 || r.y1 <= r.y0) {
-        throw ArgumentError('empty mosaic rect $r');
+        throw ContractError('empty mosaic rect $r');
       }
       bandLeft = math.min(bandLeft, r.x0 ~/ blockSize * blockSize);
       bandTop = math.min(bandTop, r.y0 ~/ blockSize * blockSize);
@@ -1034,7 +1072,7 @@ class FushiComputeImage {
   /// 解码（转正）后编码成 JPEG（4:4:4，[quality] 1..100，忽略 alpha）；解不开返回 null。
   Uint8List? toJpeg(Uint8List bytes, {required int quality}) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
@@ -1088,7 +1126,7 @@ class FushiComputeImage {
     required int quality,
   }) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     if (width <= 0 || height <= 0) return null;
     final Pointer<Uint8> src = _copyIn(bytes);
@@ -1129,12 +1167,12 @@ class FushiComputeImage {
     Float32List? textAwareGammaBoxes,
   }) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     final Float32List? boxes = textAwareGammaBoxes;
     if (boxes != null &&
         (boxes.length % 4 != 0 || boxes.length ~/ 4 > kFitHqMaxTextBoxes)) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         boxes.length,
         'textAwareGammaBoxes',
         'must hold 4 floats per box, at most $kFitHqMaxTextBoxes boxes',
@@ -1198,6 +1236,72 @@ class FushiComputeImage {
     }
   }
 
+  NativeFn<_BgraEncodeDart>? _bgraEncode;
+
+  NativeFn<_BgraEncodeDart> get _bgraEncodeFunction {
+    try {
+      return _bgraEncode ??= NativeFn(
+        'ffc_image_bgra_encode',
+        (String s) =>
+            _lib.library.lookupFunction<_BgraEncodeC, _BgraEncodeDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image bgra encode', e.message ?? e);
+    }
+  }
+
+  /// 不透明 BGRA8888（[width]×[height]，行跨度 [stride]，缺省紧排 `width * 4`；PDFium 渲染出的
+  /// 页图就是这个布局）原尺寸编码成 [encoding]（JPEG 用 [quality] 1..100）。alpha 丢弃。
+  /// 一次跨 FFI 完成换通道与编码；整页 1600 宽约几十毫秒，调用方放后台 isolate。参数不合法抛
+  /// [ArgumentError]。
+  Uint8List bgraEncode(
+    Uint8List bgra, {
+    required int width,
+    required int height,
+    int? stride,
+    required FfcBgraEncoding encoding,
+    int quality = 90,
+  }) {
+    final int rowBytes = stride ?? width * 4;
+    if (width <= 0 ||
+        height <= 0 ||
+        width > 0xFFFF ||
+        height > 0xFFFF ||
+        rowBytes < width * 4 ||
+        bgra.length < (height - 1) * rowBytes + width * 4 ||
+        quality < 1 ||
+        quality > 100) {
+      throw ArgumentError(
+        'invalid BGRA encode: ${width}x$height stride $rowBytes '
+        '(${bgra.length} B) q$quality',
+      );
+    }
+    final NativeFn<_BgraEncodeDart> encode = _bgraEncodeFunction;
+    final Pointer<Uint8> src = _copyIn(bgra);
+    final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
+    final Pointer<Size> outLen = malloc<Size>();
+    try {
+      _check(
+        encode,
+        (f) => f(
+          src,
+          bgra.length,
+          width,
+          height,
+          rowBytes,
+          encoding.code,
+          quality,
+          outPtr,
+          outLen,
+        ),
+      );
+      return _takeBytes(outPtr, outLen);
+    } finally {
+      malloc.free(outPtr);
+      malloc.free(outLen);
+    }
+  }
+
   NativeFn<_RgbaFitJpegDart>? _rgbaFitJpeg;
 
   NativeFn<_RgbaFitJpegDart> get _rgbaFitJpegFunction {
@@ -1214,7 +1318,7 @@ class FushiComputeImage {
 
   /// 不透明 RGBA（[width]×[height]，行跨度 [stride]，缺省紧排 `width * 4`）→ 面积平均缩到
   /// [dstWidth]×[dstHeight]（与源同尺寸则不缩）→ RGB JPEG（[quality] 1..100，4:4:4，alpha
-  /// 丢弃）。不经整帧编码 / 解码；只缩不放，参数不合法抛 [ArgumentError]。
+  /// 丢弃）。不经整帧编码 / 解码；只缩不放，参数不合法抛 [ContractError]。
   Uint8List rgbaFitJpeg(
     Uint8List rgba, {
     required int width,
@@ -1235,7 +1339,7 @@ class FushiComputeImage {
         dstHeight > height ||
         quality < 1 ||
         quality > 100) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid RGBA fit: ${width}x$height stride $rowBytes '
         '(${rgba.length} B) -> ${dstWidth}x$dstHeight q$quality',
       );
@@ -1330,7 +1434,7 @@ class FushiComputeImage {
     required int sampleHeight,
   }) {
     if (stripWidth < 0 || sampleHeight <= 0) {
-      throw ArgumentError('invalid strip $stripWidth / height $sampleHeight');
+      throw ContractError('invalid strip $stripWidth / height $sampleHeight');
     }
     // 两份输入不能共用一块暂存区：右图单独 malloc。
     final Pointer<Uint8> l = _copyIn(left);
@@ -1364,7 +1468,7 @@ class FushiComputeImage {
     required double boxThresh,
   }) {
     if (width <= 0 || height <= 0 || prob.length != width * height) {
-      throw ArgumentError(
+      throw ContractError(
         'prob has ${prob.length} values, expected ${width}x$height',
       );
     }
@@ -1486,7 +1590,7 @@ class FushiComputeImage {
   ) {
     const int n = coverGrid * coverGrid;
     if (a.length != n || b.length != n) {
-      throw ArgumentError('cover signatures must have $n values');
+      throw ContractError('cover signatures must have $n values');
     }
     final Pointer<Double> pa = malloc<Double>(n * 2 + 2);
     try {
@@ -1591,7 +1695,7 @@ class FushiComputeImage {
         height <= 0 ||
         rowBytes < width * 4 ||
         rgba.length < (height - 1) * rowBytes + width * 4) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid RGBA page: ${width}x$height stride $rowBytes '
         '(${rgba.length} B)',
       );
