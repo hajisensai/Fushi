@@ -124,6 +124,8 @@ window.flutter_inappwebview = {
           // 字幕也照样是一张合法的词卡，用户报过「这也不是视频，哪来的字幕」）。
           if (!(ctx && ctx.clip && ctx.clip.mode === 'queue')) {
             var msg = { type: 'mine', fields: args[0], sentence: sentence };
+            // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
+            if (ctx && ctx.primarySubtitle) msg.primarySubtitle = ctx.primarySubtitle;
             // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
             // 照旧出纯文本卡，绝不改用截屏兜底。
             var frame = (typeof fushiCaptureCurrentFrame === 'function')

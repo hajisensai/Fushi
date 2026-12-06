@@ -97,7 +97,10 @@ void main() {
     expect(row.autoPruned, isFalse);
     await db.close();
     final sqlite.Database check = sqlite.sqlite3.open(path);
-    expect(check.select('PRAGMA user_version').single.values.single, 186);
+    expect(
+      check.select('PRAGMA user_version').single.values.single,
+      kFushiDbSchemaVersion,
+    );
     check.close();
   });
 

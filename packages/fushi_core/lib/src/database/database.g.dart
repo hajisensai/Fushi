@@ -68881,6 +68881,29 @@ class $WebMineQueueTable extends WebMineQueue
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _primarySubtitleMeta = const VerificationMeta(
+    'primarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> primarySubtitle = GeneratedColumn<String>(
+    'primary_subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _fieldsJsonMeta = const VerificationMeta(
     'fieldsJson',
   );
@@ -68952,6 +68975,8 @@ class $WebMineQueueTable extends WebMineQueue
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -69031,6 +69056,24 @@ class $WebMineQueueTable extends WebMineQueue
         cueSentence.isAcceptableOrUnknown(
           data['cue_sentence']!,
           _cueSentenceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('primary_subtitle')) {
+      context.handle(
+        _primarySubtitleMeta,
+        primarySubtitle.isAcceptableOrUnknown(
+          data['primary_subtitle']!,
+          _primarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
         ),
       );
     }
@@ -69115,6 +69158,14 @@ class $WebMineQueueTable extends WebMineQueue
         DriftSqlType.string,
         data['${effectivePrefix}cue_sentence'],
       ),
+      primarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}primary_subtitle'],
+      ),
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
       fieldsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}fields_json'],
@@ -69164,6 +69215,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
   final String sentence;
   final String? cueSentence;
 
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（v187，拍板台 `design-di6Ket2Np7-web-queue`），
+  /// 落卡时渲染 `{primary-subtitle}` / `{secondary-subtitle}`。入队那一刻冻结（与 [fieldsJson]
+  /// 同理：重放时字幕轨可能已换）。某条流没开 / 窗内无字幕 = NULL；v187 之前入队的行全 NULL。
+  final String? primarySubtitle;
+  final String? secondarySubtitle;
+
   /// 弹窗点击时的 Anki 字段映射（`Map<String,String>` JSON），重放时原样喂引擎。
   final String fieldsJson;
 
@@ -69184,6 +69241,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     required this.cueEndMs,
     required this.sentence,
     this.cueSentence,
+    this.primarySubtitle,
+    this.secondarySubtitle,
     required this.fieldsJson,
     required this.status,
     this.error,
@@ -69203,6 +69262,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     map['sentence'] = Variable<String>(sentence);
     if (!nullToAbsent || cueSentence != null) {
       map['cue_sentence'] = Variable<String>(cueSentence);
+    }
+    if (!nullToAbsent || primarySubtitle != null) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle);
+    }
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
     }
     map['fields_json'] = Variable<String>(fieldsJson);
     map['status'] = Variable<String>(status);
@@ -69231,6 +69296,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: cueSentence == null && nullToAbsent
           ? const Value.absent()
           : Value(cueSentence),
+      primarySubtitle: primarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(primarySubtitle),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
       fieldsJson: Value(fieldsJson),
       status: Value(status),
       error: error == null && nullToAbsent
@@ -69260,6 +69331,10 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueEndMs: serializer.fromJson<int>(json['cueEndMs']),
       sentence: serializer.fromJson<String>(json['sentence']),
       cueSentence: serializer.fromJson<String?>(json['cueSentence']),
+      primarySubtitle: serializer.fromJson<String?>(json['primarySubtitle']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
       fieldsJson: serializer.fromJson<String>(json['fieldsJson']),
       status: serializer.fromJson<String>(json['status']),
       error: serializer.fromJson<String?>(json['error']),
@@ -69280,6 +69355,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       'cueEndMs': serializer.toJson<int>(cueEndMs),
       'sentence': serializer.toJson<String>(sentence),
       'cueSentence': serializer.toJson<String?>(cueSentence),
+      'primarySubtitle': serializer.toJson<String?>(primarySubtitle),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
       'fieldsJson': serializer.toJson<String>(fieldsJson),
       'status': serializer.toJson<String>(status),
       'error': serializer.toJson<String?>(error),
@@ -69298,6 +69375,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     int? cueEndMs,
     String? sentence,
     Value<String?> cueSentence = const Value.absent(),
+    Value<String?> primarySubtitle = const Value.absent(),
+    Value<String?> secondarySubtitle = const Value.absent(),
     String? fieldsJson,
     String? status,
     Value<String?> error = const Value.absent(),
@@ -69313,6 +69392,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs: cueEndMs ?? this.cueEndMs,
     sentence: sentence ?? this.sentence,
     cueSentence: cueSentence.present ? cueSentence.value : this.cueSentence,
+    primarySubtitle: primarySubtitle.present
+        ? primarySubtitle.value
+        : this.primarySubtitle,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
     fieldsJson: fieldsJson ?? this.fieldsJson,
     status: status ?? this.status,
     error: error.present ? error.value : this.error,
@@ -69334,6 +69419,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: data.cueSentence.present
           ? data.cueSentence.value
           : this.cueSentence,
+      primarySubtitle: data.primarySubtitle.present
+          ? data.primarySubtitle.value
+          : this.primarySubtitle,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
       fieldsJson: data.fieldsJson.present
           ? data.fieldsJson.value
           : this.fieldsJson,
@@ -69356,6 +69447,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -69376,6 +69469,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -69395,6 +69490,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           other.cueEndMs == this.cueEndMs &&
           other.sentence == this.sentence &&
           other.cueSentence == this.cueSentence &&
+          other.primarySubtitle == this.primarySubtitle &&
+          other.secondarySubtitle == this.secondarySubtitle &&
           other.fieldsJson == this.fieldsJson &&
           other.status == this.status &&
           other.error == this.error &&
@@ -69412,6 +69509,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
   final Value<int> cueEndMs;
   final Value<String> sentence;
   final Value<String?> cueSentence;
+  final Value<String?> primarySubtitle;
+  final Value<String?> secondarySubtitle;
   final Value<String> fieldsJson;
   final Value<String> status;
   final Value<String?> error;
@@ -69427,6 +69526,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     this.cueEndMs = const Value.absent(),
     this.sentence = const Value.absent(),
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     this.fieldsJson = const Value.absent(),
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69443,6 +69544,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     required int cueEndMs,
     required String sentence,
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     required String fieldsJson,
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69466,6 +69569,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Expression<int>? cueEndMs,
     Expression<String>? sentence,
     Expression<String>? cueSentence,
+    Expression<String>? primarySubtitle,
+    Expression<String>? secondarySubtitle,
     Expression<String>? fieldsJson,
     Expression<String>? status,
     Expression<String>? error,
@@ -69482,6 +69587,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       if (cueEndMs != null) 'cue_end_ms': cueEndMs,
       if (sentence != null) 'sentence': sentence,
       if (cueSentence != null) 'cue_sentence': cueSentence,
+      if (primarySubtitle != null) 'primary_subtitle': primarySubtitle,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
       if (fieldsJson != null) 'fields_json': fieldsJson,
       if (status != null) 'status': status,
       if (error != null) 'error': error,
@@ -69500,6 +69607,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Value<int>? cueEndMs,
     Value<String>? sentence,
     Value<String?>? cueSentence,
+    Value<String?>? primarySubtitle,
+    Value<String?>? secondarySubtitle,
     Value<String>? fieldsJson,
     Value<String>? status,
     Value<String?>? error,
@@ -69516,6 +69625,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       cueEndMs: cueEndMs ?? this.cueEndMs,
       sentence: sentence ?? this.sentence,
       cueSentence: cueSentence ?? this.cueSentence,
+      primarySubtitle: primarySubtitle ?? this.primarySubtitle,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       fieldsJson: fieldsJson ?? this.fieldsJson,
       status: status ?? this.status,
       error: error ?? this.error,
@@ -69552,6 +69663,12 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     if (cueSentence.present) {
       map['cue_sentence'] = Variable<String>(cueSentence.value);
     }
+    if (primarySubtitle.present) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
     if (fieldsJson.present) {
       map['fields_json'] = Variable<String>(fieldsJson.value);
     }
@@ -69584,6 +69701,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -149429,6 +149548,8 @@ typedef $$WebMineQueueTableCreateCompanionBuilder =
       required int cueEndMs,
       required String sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       required String fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149446,6 +149567,8 @@ typedef $$WebMineQueueTableUpdateCompanionBuilder =
       Value<int> cueEndMs,
       Value<String> sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       Value<String> fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149500,6 +149623,16 @@ class $$WebMineQueueTableFilterComposer
 
   ColumnFilters<String> get cueSentence => $composableBuilder(
     column: $table.cueSentence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -149583,6 +149716,16 @@ class $$WebMineQueueTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => ColumnOrderings(column),
@@ -149651,6 +149794,16 @@ class $$WebMineQueueTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => column,
@@ -149715,6 +149868,8 @@ class $$WebMineQueueTableTableManager
                 Value<int> cueEndMs = const Value.absent(),
                 Value<String> sentence = const Value.absent(),
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 Value<String> fieldsJson = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149730,6 +149885,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,
@@ -149747,6 +149904,8 @@ class $$WebMineQueueTableTableManager
                 required int cueEndMs,
                 required String sentence,
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 required String fieldsJson,
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149762,6 +149921,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,

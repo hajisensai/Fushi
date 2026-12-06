@@ -2898,6 +2898,12 @@ class WebMineQueue extends Table {
   TextColumn get sentence => text()();
   TextColumn get cueSentence => text().nullable()();
 
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（v187，拍板台 `design-di6Ket2Np7-web-queue`），
+  /// 落卡时渲染 `{primary-subtitle}` / `{secondary-subtitle}`。入队那一刻冻结（与 [fieldsJson]
+  /// 同理：重放时字幕轨可能已换）。某条流没开 / 窗内无字幕 = NULL；v187 之前入队的行全 NULL。
+  TextColumn get primarySubtitle => text().nullable()();
+  TextColumn get secondarySubtitle => text().nullable()();
+
   /// 弹窗点击时的 Anki 字段映射（`Map<String,String>` JSON），重放时原样喂引擎。
   TextColumn get fieldsJson => text()();
 

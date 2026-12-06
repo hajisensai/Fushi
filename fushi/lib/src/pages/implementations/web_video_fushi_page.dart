@@ -1245,7 +1245,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     AudioCue cue,
     VideoBookRow row,
   ) async {
-    final ({String href, String sentence, Future<void> Function() enqueue})
+    final ({
+      String href,
+      String sentence,
+      SubtitleTrackTexts? subtitleTracks,
+      Future<void> Function() enqueue,
+    })
     frozen = _freezeMineEnqueue(fields, cue, row);
     final String? youtubeId = webVideoDirectMineVideoId(frozen.href);
     if (youtubeId == null) {
@@ -1258,6 +1263,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           fields: fields,
           sentence: frozen.sentence,
           cueSentence: cue.text,
+          subtitleTracks: frozen.subtitleTracks,
           documentTitle: _barTitle(row),
           youtubeVideoId: youtubeId,
           clipStartMs: cue.startMs,
@@ -1271,7 +1277,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 入队一句要的东西在点下这一刻冻结（字段、时间窗、所在视频与地址）：YouTube 直裁失败
   /// 退回入队时已过了几秒，用户可能换了集。返回的 `enqueue` 真正写库，可以晚些调。
-  ({String href, String sentence, Future<void> Function() enqueue})
+  ({
+    String href,
+    String sentence,
+    SubtitleTrackTexts? subtitleTracks,
+    Future<void> Function() enqueue,
+  })
   _freezeMineEnqueue(
     Map<String, String> fields,
     AudioCue cue,
@@ -1285,6 +1296,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String sentence = fieldSentence.isEmpty
         ? simultaneousCueText(_controller.cueStreamOwning(cue), cue)
         : fieldSentence;
+    // 主 / 副字幕原文（拍板台 design-di6Ket2Np7-web-queue）：锚点 cue 的未 pad 区间按所属流
+    // 调轴换到播放器轴取，与本机制卡同一实现。
+    final SubtitleTrackTexts? subtitleTracks = _controller
+        .subtitleTrackTextsForCueRange(
+          anchor: cue,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+        );
     Future<void> enqueue() async {
       await _mineQueue.enqueue(
         bookUid: widget.bookUid,
@@ -1294,12 +1313,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         cueEndMs: cue.endMs,
         sentence: sentence,
         cueSentence: cue.text,
+        subtitleTracks: subtitleTracks,
         fields: fields,
       );
       await _refreshMinePending();
     }
 
-    return (href: href, sentence: sentence, enqueue: enqueue);
+    return (
+      href: href,
+      sentence: sentence,
+      subtitleTracks: subtitleTracks,
+      enqueue: enqueue,
+    );
   }
 
   /// YouTube 后台直裁的结局只剩 toast 能告诉用户（弹窗早已收下）；拿不到媒体退回队列，与取
@@ -1913,6 +1938,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           clipEndMs: row.cueEndMs,
           sentence: row.sentence,
           cueSentence: row.cueSentence,
+          // 入队时冻结的主 / 副字幕原文（v187 列），不按重放这一刻的字幕轨重取。
+          subtitleTracks: row.subtitleTracks,
           documentTitle: title,
           source: AnkiMiningSource.video,
           bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags
@@ -2941,6 +2968,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         ? _state!.href
         : rootRegistry.localPathOrEmpty(row.videoPath);
     final String videoKey = _trackSel.videoKey;
+    // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机遥控制卡同一取法。
+    final SubtitleTrackTexts? subtitleTracks = _controller
+        .subtitleTrackTextsInWindow(
+          windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
+          windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
+        );
     Future<void> enqueue() async {
       await _mineQueue.enqueue(
         bookUid: widget.bookUid,
@@ -2950,6 +2983,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         cueEndMs: selection.endMs,
         sentence: sentence,
         cueSentence: selection.cueSentence,
+        subtitleTracks: subtitleTracks,
         fields: parsed.fields,
       );
       await _refreshMinePending();
@@ -2972,6 +3006,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
                 fields: parsed.fields,
                 sentence: sentence,
                 cueSentence: selection.cueSentence,
+                subtitleTracks: subtitleTracks,
                 documentTitle: _barTitle(row),
                 youtubeVideoId: youtubeId,
                 clipStartMs: window.clipStartMs,
