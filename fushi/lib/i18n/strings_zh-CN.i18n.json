@@ -12564,6 +12564,8 @@
   "stat_vs_prev": "较前 14 天",
   "stat_week_past": "过去一周",
   "stat_weighted_avg_speed": "加权均速",
+  "stats_wrapped_failed": "年度总结打开失败",
+  "stats_wrapped_preparing": "正在生成年度总结…",
   "status_monitor_copy": "复制最近 2 分钟的数据",
   "status_monitor_corner_bottom_left": "左下",
   "status_monitor_corner_bottom_right": "右下",

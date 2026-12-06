@@ -12564,6 +12564,8 @@
   "stat_vs_prev": "vs 14d ant.",
   "stat_week_past": "Última semana",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "Copiar los últimos 2 minutos",
   "status_monitor_corner_bottom_left": "Abajo a la izquierda",
   "status_monitor_corner_bottom_right": "Abajo a la derecha",
