@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/subscription_check_schedule.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
@@ -454,7 +455,9 @@ class VideoDownloadSubscriptionService {
           disable: stale,
         ),
       );
-    } on Object catch (error) {
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (error) {
       _ensureLeaseHeld();
       final int failedAt = _now().millisecondsSinceEpoch;
       final Duration retryDelay = _retryDelay(subscription, error);
@@ -474,7 +477,7 @@ class VideoDownloadSubscriptionService {
     VideoDownloadSubscriptionRow subscription,
   ) async {
     _ensureLeaseHeld();
-    _validateSubscription(subscription);
+    _validateSubscriptionBinding(subscription);
     final List<VideoDownloadSubscriptionItemRow> existingItems = await database
         .getVideoDownloadSubscriptionItems(subscription.subscriptionId);
     // 一次性订阅「已经下过了」的判据只能看**整包那一条**（`batch` / 电影的
@@ -527,10 +530,9 @@ class VideoDownloadSubscriptionService {
               resourceRegistry.resolveProvider(persisted, category: category),
               provider,
             ));
-    final _SubscriptionFilter filter = _SubscriptionFilter.parse(
-      subscription.filterJson,
-      providerBase: providerBase,
-    );
+    // 版本规则在来源解析之后才校验：没有可用 BT 站是「等用户加站点」的状态，优先于
+    // 规则问题报出（固定间隔重查，不指数退避）。
+    final _SubscriptionFilter filter = _parseSubscriptionFilter(subscription);
     final VideoMediaReference media = _mediaReference(subscription);
     final List<VideoResourceCandidate> providerCandidates =
         await _searchSubscriptionCandidates(
@@ -572,7 +574,10 @@ class VideoDownloadSubscriptionService {
     // BUG-1746：判「这一集还用不用管」必须看任务的真实下场，不能只看 jobId 在不在。
     final Map<String, String> lifecycleByJobId = <String, String>{
       for (final VideoDownloadJobRow job
-          in await database.getVideoDownloadJobs())
+          in await database.getVideoDownloadJobsByIds(<String>[
+            for (final VideoDownloadSubscriptionItemRow item in existingItems)
+              ?item.jobId,
+          ]))
         job.jobId: job.lifecycle,
     };
     final List<String> keys = releasesByItem.keys.toList()
@@ -764,7 +769,7 @@ class VideoDownloadSubscriptionService {
     // 这里**不再**重复写一遍 `item.jobId != null` —— 那份副本正是 BUG-1746 的
     // 第二道锁：放开上面的判定后它会照旧把重试挡在门外。判据只留一处。
     final List<VideoDownloadJobRow> jobs = await database
-        .getVideoDownloadJobs();
+        .getVideoDownloadJobsByFingerprint(subscription.fingerprint);
     _ensureLeaseHeld();
     // 认既有任务只有一套判据：同一指纹下 provider+remoteId 相同，**或** infohash
     // 相同（后者正是 pipeline 判重用的唯一索引，别的 provider / AI 下视频 / 发现页
@@ -772,7 +777,6 @@ class VideoDownloadSubscriptionService {
     // 生命周期处理，失败任务按预算恢复，不会被当成「已在队列」挂在死任务上。
     final String? candidateHash = candidate.infoHash?.trim().toLowerCase();
     for (final VideoDownloadJobRow job in jobs) {
-      if (job.fingerprint != subscription.fingerprint) continue;
       final bool sameResource =
           sameProvider(job.resourceProvider) &&
           job.selectedResourceId == candidate.remoteId;
@@ -819,6 +823,7 @@ class VideoDownloadSubscriptionService {
           ),
           targetSourceId: subscription.targetSourceId!,
           subtitlePolicy: _subtitlePolicy(subscription.subtitlePolicy),
+          subtitlePin: subscription.subtitlePin,
           coverUrl: subscription.coverUrl,
         ),
       );
@@ -974,33 +979,6 @@ class VideoDownloadSubscriptionService {
     lease.ensureHeld();
   }
 
-  void _validateSubscription(VideoDownloadSubscriptionRow subscription) {
-    if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.invalidMode,
-      );
-    }
-    if (subscription.targetSourceId == null) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
-      );
-    }
-    if (subscription.backendProfileId?.trim().isEmpty != false ||
-        subscription.category?.trim().isEmpty != false) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
-      );
-    }
-    if (subscription.organizationPolicy != 'library') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.legacyOrganization,
-      );
-    }
-    _mediaKind(subscription.mediaKind);
-    _discoveryCategory(subscription);
-    _subtitlePolicy(subscription.subtitlePolicy);
-  }
-
   /// 一次成功检查之后隔多久再查。
   ///
   /// 连载订阅按自己的历史发布时刻学出每周更新点，热窗加密、冷窗拉长；样本不足
@@ -1060,6 +1038,61 @@ class VideoDownloadSubscriptionService {
     return Duration(milliseconds: milliseconds);
   }
 }
+
+/// 订阅行在配置层面能不能被 [VideoDownloadSubscriptionService] 检查：null = 能跑，
+/// 否则是检查时会落进 `lastError` 的那个分类（[VideoDownloadSubscriptionConfigIssue.message]）。
+///
+/// 与每次检查用的是同一套校验（[_validateSubscriptionBinding] + [_parseSubscriptionFilter]），
+/// 写订阅行的一方（例如旧版订阅的最后一次导入）用它判「导进来能不能跑」，不另写一套规则。
+/// 来源站是否可用（BT 站缺失、索引器没配）是运行期状态，不在此列。
+VideoDownloadSubscriptionConfigIssue? videoDownloadSubscriptionConfigIssue(
+  VideoDownloadSubscriptionRow subscription,
+) {
+  try {
+    _validateSubscriptionBinding(subscription);
+    _parseSubscriptionFilter(subscription);
+    return null;
+  } on VideoDownloadSubscriptionConfigurationError catch (error) {
+    return error.issue;
+  }
+}
+
+/// 订阅的配置校验（模式、落地来源、后端绑定、整理策略、媒体种类、字幕策略）；不通过抛
+/// [VideoDownloadSubscriptionConfigurationError]。版本规则见 [_parseSubscriptionFilter]。
+void _validateSubscriptionBinding(VideoDownloadSubscriptionRow subscription) {
+  if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.invalidMode,
+    );
+  }
+  if (subscription.targetSourceId == null) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
+    );
+  }
+  if (subscription.backendProfileId?.trim().isEmpty != false ||
+      subscription.category?.trim().isEmpty != false) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
+    );
+  }
+  if (subscription.organization is! LibraryVideoOrganization) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.legacyOrganization,
+    );
+  }
+  _mediaKind(subscription.mediaKind);
+  _discoveryCategory(subscription);
+  _subtitlePolicy(subscription.subtitlePolicy);
+}
+
+/// 订阅的版本规则；不完整 / 写坏抛 [VideoDownloadSubscriptionConfigurationError]。
+_SubscriptionFilter _parseSubscriptionFilter(
+  VideoDownloadSubscriptionRow subscription,
+) => _SubscriptionFilter.parse(
+  subscription.filterJson,
+  providerBase: _providerBase(subscription.resourceProvider),
+);
 
 class _SubscriptionCheckOutcome {
   const _SubscriptionCheckOutcome({
@@ -1377,7 +1410,8 @@ _SubscriptionLogicalItem? _logicalItem(
     // 选中的首集（选第 1 集，卡片变成“第 1 集之后”，实际从第 2 集开始）。
     // `library` 是新版持久流水线创建的订阅，字段按“从该集开始”解释；legacy
     // 订阅是在已推送当前种子后创建，仍保持“该集之后”的历史契约。
-    final bool inclusiveStart = subscription.organizationPolicy == 'library';
+    final bool inclusiveStart =
+        subscription.organization is LibraryVideoOrganization;
     final bool beforeWindow = inclusiveStart
         ? episode < subscription.startAfterEpisode!
         : episode <= subscription.startAfterEpisode!;
@@ -1462,8 +1496,8 @@ bool _failureBelongsToProvider(
 }
 
 List<String> _filterValues(Map<String, dynamic> raw, String key) {
-  if (!raw.containsKey(key) || raw[key] == null) return const <String>[];
-  final Object value = raw[key]!;
+  final Object? value = raw[key];
+  if (value == null) return const <String>[];
   final Iterable<Object?> values = value is List<Object?>
       ? value
       : value is String

@@ -2,9 +2,11 @@
 // 类型撞车；这里只需要 LogicalKeyboardKey，把它 hide 掉。
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 /// BUG-1269：宿主要交回弹窗的 token 表怎么算出来的。
@@ -82,13 +84,13 @@ void main() {
     expect(spec.mouseButtons, <int>[3], reason: '鼠标侧同理：4 号键归弹窗，只留 3');
   });
 
-  test('注册表未装载时返回空表（空表 ≠ 用户清空了绑定，但下发空表安全）', () {
+  test('注册表未装载时抛 PrefsNotLoadedError（空表与「用户清空」分不开，不下发）', () {
     expect(
-      dictionaryPopupInputSpecFor(
+      () => dictionaryPopupInputSpecFor(
         registry: FushiShortcutRegistry(),
         actions: <ShortcutAction>{ShortcutAction.readerDismissDict},
-      ).isEmpty,
-      isTrue,
+      ),
+      throwsA(isA<PrefsNotLoadedError>()),
     );
   });
 
@@ -108,7 +110,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Escape',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       ShortcutAction.readerDismissDict,
     );
@@ -116,7 +118,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Mouse3',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       ShortcutAction.readerDismissDict,
       reason: '弹窗回传的鼠标 token 形如 Mouse<n>，须能被 MouseBinding 吃下',
@@ -125,7 +127,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Mouse1',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       isNull,
       reason: '未绑定的按钮不得解析出动作',

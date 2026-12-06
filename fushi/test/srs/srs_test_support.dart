@@ -7,8 +7,11 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform;
-import 'package:flutter_riverpod/flutter_riverpod.dart' show Override;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show Override, Ref;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_rating_guide.dart'
+    show srsRatingGuideVisibleProvider;
+import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -18,14 +21,17 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:flutter_test/flutter_test.dart' show WidgetTester, addTearDown;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
-/// 页面测试用的 AppModel（偏好层没初始化）：「首次 v2 同步」视为已确认。
+/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
 ///
-/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：偏好层没初始化时 getter 恒为 false，
-/// 有笔记就弹确认框挡住后续点按、没笔记则写偏好失败——与被测功能无关，在这里钉成已确认。
-/// 专门测这个确认框的用例自己装真偏好层。
+/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
+/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
+/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
+/// 专门测这个确认框的用例用真 AppModel。
 ///
 /// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
 /// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。
@@ -56,8 +62,23 @@ Future<void> srsSettle(
 
 class SrsTestAppModel extends AppModel {
   SrsTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     shortcutRegistry.loadDefaults(TargetPlatform.windows);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is SrsTestAppModelPrefs
+            ? prefsRepo
+            : SrsTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [SrsTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。子类替身要再覆写
+/// 偏好时继承它（覆写版不叠套：`sharing` 只共用底下那份偏好，不转调外层对象）。
+class SrsTestAppModelPrefs extends PreferencesRepository {
+  SrsTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get srsSync2MergeConfirmed => true;
@@ -66,11 +87,25 @@ class SrsTestAppModel extends AppModel {
 /// 挂复习首页（牌组列表）的 ProviderScope 都要带上：首页横幅判据
 /// [srsDonationPromptProvider] 读当前 profile 的捐赠偏好（[srsDonationPrefsProvider] → 偏好层 +
 /// Profile 视图 → 数据库），而 [SrsTestAppModel] 刻意不接偏好层与数据库，不带就在首帧抛
-/// `LateInitializationError: _database`。偏好给「从没设过」的初值，横幅出不出仍按真实统计
-/// （复习数 / 天数）判；专测横幅的用例见 test/srs/donation/。
+/// `LateInitializationError: _database`。偏好给「从没设过」的初值，服务端状态给「没捐过」
+/// （[srsDonationStatusProvider] 不走网络），横幅出不出仍按真实统计（复习数 / 天数）判；
+/// 专测横幅的用例见 test/srs/donation/。
+/// 复习页「评分按钮怎么选」首次说明已看过：偏好接的是空内存库时，首次说明按真实判据会挂在评分栏
+/// 上方（挤占底栏 / 盖住卡面下沿）。按像素位置断言底栏、卡面手势与卡面控件的用例测的是看过说明之后
+/// 的常态，带上这条；说明本身的行为见 srs_rating_guide_test.dart。
+final List<Override> srsTestRatingGuideSeenOverrides = <Override>[
+  srsRatingGuideVisibleProvider.overrideWith((Ref ref) => false),
+];
+
 final List<Override> srsTestDonationOverrides = <Override>[
   srsDonationPrefsProvider.overrideWithValue(const SrsDonationPrefsState()),
+  srsDonationStatusProvider.overrideWith(_SrsTestNoDonation.new),
 ];
+
+class _SrsTestNoDonation extends SrsDonationStatusNotifier {
+  @override
+  Future<SrsDonationStatus?> build() async => const SrsDonationStatus.none();
+}
 
 const String kSrsTestProfile = '01928c3e-0000-7000-8000-0000000000cd';
 
@@ -147,7 +182,7 @@ Future<SrsStorage> openSrsTestStorage() async {
 Future<(FushiDatabase, SrsDbStore)> openSrsTestStore({
   String profileUid = kSrsTestProfile,
   String deviceId = 'dev',
-  FsrsEngine? engine = const SrsTestEngine(),
+  FsrsEngine engine = const SrsTestEngine(),
   SrsTestClock? clock,
   SrsStyleStore? styles,
   SrsStorage? storage,

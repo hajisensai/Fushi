@@ -237,17 +237,15 @@ class _AppleSubscriptionRow extends StatelessWidget {
     BuildContext context,
   ) {
     final String id = _sub.subscriptionId;
-    final bool legacy = card._isLegacy;
     return <PopupMenuEntry<_AppleSubscriptionCommand>>[
-      if (!legacy)
-        FushiPopupMenuItem<_AppleSubscriptionCommand>(
-          key: ValueKey<String>('video-subscription-check-$id'),
-          value: _AppleSubscriptionCommand.check,
-          icon: FushiIcons.refresh,
-          label: t.download_subscription_check_now,
-          enabled: !card.busy && card.onCheck != null,
-        ),
-      if (card.onEdit != null && !legacy)
+      FushiPopupMenuItem<_AppleSubscriptionCommand>(
+        key: ValueKey<String>('video-subscription-check-$id'),
+        value: _AppleSubscriptionCommand.check,
+        icon: FushiIcons.refresh,
+        label: t.download_subscription_check_now,
+        enabled: !card.busy && card.onCheck != null,
+      ),
+      if (card.onEdit != null)
         FushiPopupMenuItem<_AppleSubscriptionCommand>(
           key: ValueKey<String>('video-subscription-edit-$id'),
           value: _AppleSubscriptionCommand.edit,
@@ -402,11 +400,6 @@ class _AppleSubscriptionRow extends StatelessWidget {
           ),
           style: TextStyle(color: apple.destructive),
         ),
-      if (card._isLegacy)
-        TextSpan(
-          text: t.subscription_legacy_badge,
-          style: TextStyle(color: apple.warning),
-        ),
       for (final String rule in rules) TextSpan(text: rule),
     ];
     final List<InlineSpan> countSpans = <InlineSpan>[
@@ -427,7 +420,7 @@ class _AppleSubscriptionRow extends StatelessWidget {
         spans[i],
       ],
     ];
-    final VoidCallback? tap = !card._isLegacy && card.onEdit != null
+    final VoidCallback? tap = card.onEdit != null
         ? (card.busy ? null : card.onEdit)
         : card.onToggleExpanded;
     final Widget content = Padding(
@@ -511,7 +504,7 @@ class _AppleSubscriptionRow extends StatelessWidget {
             ),
           ),
           SizedBox(width: 4 * k),
-          FushiSwitch.adaptive(
+          FushiSwitch(
             key: ValueKey<String>('video-subscription-toggle-$id'),
             value: _sub.enabled,
             onChanged: card.busy ? null : card.onToggle,

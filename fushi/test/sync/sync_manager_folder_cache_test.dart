@@ -186,7 +186,7 @@ void main() {
           bookKey: 'Book',
           title: 'Book',
           epubPath: '/fake/book.epub',
-          extractDir: '/fake/extract',
+          extractDir: rootRegistry.toStored('/fake/extract'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -38,7 +38,8 @@ void main() {
         await launchFushiTestApp();
         expect(await waitForHome(tester), isTrue);
         final AppModel appModel = await readyAppModel(tester);
-        final bool originalFocus = appModel.experimentalFocusNavigationEnabled;
+        final bool originalFocus =
+            appModel.prefsRepo.experimentalFocusNavigationEnabled;
         try {
           await enableFocusNavigation(tester);
           UpdateChecker.cancelActiveCheck();
@@ -228,7 +229,9 @@ void main() {
             }
           }
         } finally {
-          await appModel.setExperimentalFocusNavigationEnabled(originalFocus);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
+            originalFocus,
+          );
         }
       },
     );

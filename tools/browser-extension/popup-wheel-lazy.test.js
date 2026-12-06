@@ -152,6 +152,7 @@ function loadWorld() {
     },
   };
   sandbox.globalThis = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(POPUP, 'utf8'), sandbox,
       { filename: 'popup.js' });

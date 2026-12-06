@@ -6,7 +6,7 @@
 //  * 会话存活期间按墙钟累计成一段 media_kind='video' / media_key='web:...' 的时长；
 //  * 换 mediaKey 封上一段、开新段（同一时刻只有一条在计时）；ended 停表，之后再来
 //    样本开新 tracker；
-//  * 重看同一区间照计时长（覆盖并集按 videoWatchCoveragePrefKey 持久化，只管字幕字数）；
+//  * 重看同一区间照计时长（覆盖并集按视频身份存 media_play_coverage，只管字幕字数）；
 //  * 空闲超时没有新样本即停表落库。
 // 墙钟经 StudyClock(now:) + tracker.debugNowForTesting 全注入，不靠真实流逝。
 import 'package:drift/native.dart';
@@ -205,7 +205,7 @@ void main() {
     expect(_totalMs(rows, 'web:yt-abc'), 5000);
     // 覆盖并集已按视频身份持久化。
     expect(
-      await rig.db.getPref(videoWatchCoveragePrefKey('web:yt-abc')),
+      await rig.db.getMediaPlayCoverage(kMediaPlayCoverageVideo, 'web:yt-abc'),
       isNotNull,
     );
   });

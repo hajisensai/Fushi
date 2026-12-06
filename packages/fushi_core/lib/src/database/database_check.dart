@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -9,6 +8,7 @@ import '../utils/fushi_debug_print.dart';
 import 'database.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
+import '../storage/root_registry.dart' show runIsolateWithRoots;
 
 /// 「检查数据库」（反馈 s2fdTTmLyh，类 Anki「Check Database」）的阶段，按执行顺序。
 ///
@@ -329,7 +329,7 @@ Future<void> restoreDatabaseFromBackup({
   required final String backupPath,
   required final String dbPath,
 }) {
-  return Isolate.run(() async {
+  return runIsolateWithRoots(() async {
     // 不用 readOnly 打开：备份若带 WAL 头，只读连接在没有 -shm 时可能打不开。
     // 这条连接只读不写。
     final sqlite3.Database source = sqlite3.sqlite3.open(backupPath);

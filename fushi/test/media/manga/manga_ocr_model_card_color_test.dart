@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import '../../helpers/theme_fixture.dart';
 
 void main() {
   late FushiDatabase database;

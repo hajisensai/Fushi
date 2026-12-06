@@ -5,13 +5,15 @@ Fushi 的 **RWKV 排程**原生推理库，两个网络：
 - **大模型**（2,762,884 参数）：Anki 社区 RWKV 调度（[kuma3-anki-core](https://github.com/Pedrubik2000/kuma3-anki-core)
   的 `rslib/src/rwkv`，AGPL-3.0-or-later）的推理核心原样搬过来；来源、搬了什么 / 删了什么见
   [UPSTREAM.md](UPSTREAM.md)。
-- **小模型 sm98**（331,511 参数，d_model 64；2026-11-15 起，之前依次是 SM40、SM56、sm72e25）：**Instant-Only**
-  （只训即时头，曲线头没训练过）、按**出示时刻**的间隔训练，来自 JSchoreels/anki @ `001440b0` 的
-  `qt/aqt/rwkv_inference/sm98/`（上游 release `rwkv-family-2026-11-13` 的 Small Instant-Only，作者 Anki fork 里
-  RWKV-Instant 用的模型）。
+- **小模型**（d_model 64；2026-11-27 起，之前依次是 SM40、SM56、sm72e25、sm98 / sm101）：**Instant-Only**
+  （只训即时头，曲线头没训练过）、按**出示时刻**的间隔训练，来自 JSchoreels/anki @ `6cb16460` 的
+  `qt/aqt/rwkv_inference/`（上游 release `rwkv-family-2026-11-28` 的 Small / Tiny Instant-Only）：
+  Small **sm113**（"w64"，331,511 参数）与**默认**的六层 Tiny **sm130io**（"w64-c1-d2p1u1"，185,057 参数），见
+  「sm113 / sm130io」。
   Fushi 按 SM40（`small-model-sm40-2026-10-19`，包 sm40v2）的 INTEGRATION.md 与 NumPy 参考实现**新写**
-  （`src/rwkv/small/`，网络结构按权重文件的张量目录搭）；SM56、SM72、SM92、SM98 都是同一架构重训
-  （`architecture.json` 逐字节相同，只换权重），与上游黄金向量对拍；特征构造器与大模型共用，外加**无泄漏输入
+  （`src/rwkv/small/`，网络结构按权重文件的张量目录搭，只认已知的层数组合）；SM56、SM72、SM92、SM98、SM113 都是
+  同一 "w64" 架构重训（`architecture.json` 逐字节相同，只换权重），六层 Tiny 是同一套代码的另一种层数组合，都与上游
+  黄金向量对拍；特征构造器与大模型共用，外加**无泄漏输入
   规则**（见「sm72e25」）与回放预测的 **show-time 查询行**（见「sm98」）。
 
 外面包一层输入校验 + 作答时排程 + C ABI。权重都不入库（`fetch_model.*` 下载，见「测试」）。
@@ -47,16 +49,16 @@ Fushi 的 **RWKV 排程**原生推理库，两个网络：
 
 | 符号 | 作用 |
 |---|---|
-| `int32_t frwkv_abi_version(void)` | ABI 版本（当前 6）；Dart 侧不一致即判不可用 |
+| `int32_t frwkv_abi_version(void)` | ABI 版本（当前 6）；Dart 侧不一致即抛 `NativeLibraryUnavailableError` |
 | `size_t frwkv_review_struct_size(void)` | `sizeof(FrwkvReview)`（80），核对结构体布局 |
 | `FrwkvModel* frwkv_model_load(const uint8_t* bytes, size_t len)` | 从内存里的权重文件建模型，按内容识别大 / 小模型（`ARWKVWEIGHTS1` f32 两者皆可，`ARWKVWEIGHTS8PC1` int8 逐行仅小模型）；失败 NULL |
 | `int32_t frwkv_model_kind(const FrwkvModel*)` | 1 = 大模型，2 = 小模型；空指针 `-1` |
 | `void frwkv_model_free(FrwkvModel*)` | 释放模型；已建的 runtime 各持一份引用，不受影响 |
-| `FrwkvRuntime* frwkv_runtime_new(const FrwkvModel*, int32_t precision, uint32_t threads)` | `precision`：0 = f32、8 = int8、4 = int4（**仅小模型**，见「状态精度」）、-1 = 推荐值（大模型 int8、小模型 int4）；`threads`：0 = 全部核心，n = 专用 n 线程池（墨水屏 / 省电传 1）。失败 NULL |
+| `FrwkvRuntime* frwkv_runtime_new(const FrwkvModel*, int32_t precision, uint32_t threads)` | `precision`：0 = f32、8 = int8、-1 = 推荐值（int8）；4（曾经的 int4）自 ABI 7 起拒收（见「状态精度」）；`threads`：0 = 全部核心，n = 专用 n 线程池（墨水屏 / 省电传 1）。失败 NULL |
 | `void frwkv_runtime_free(FrwkvRuntime*)` | |
-| `int32_t frwkv_runtime_replay(FrwkvRuntime*, const FrwkvReview* reviews, size_t count, float* out_predictions)` | 按时间顺序追加一批已答复习。`out_predictions` 可空；非空则写 `count` 个 f32：每条有评分行**作答前**的 R，无评分行写 NaN。任一行不合法 → `-2`，整批不应用 |
+| `int32_t frwkv_runtime_replay(FrwkvRuntime*, const FrwkvReview* reviews, size_t count, float* out_predictions)` | 按时间顺序追加一批已答复习。`out_predictions` 可空；非空则写 `count` 个 f32：每条有评分行**作答前**的 R，无评分行写 NaN。任一行不合法 → `-3`，整批不应用 |
 | `int32_t frwkv_runtime_query(FrwkvRuntime*, const FrwkvReview* queries, size_t count, float* out)` | 批量查询当前 R，写 `count` 个 f32；不合法的行写 **NaN**（见下） |
-| `int32_t frwkv_runtime_append(FrwkvRuntime*, const FrwkvReview* reviews, const uint64_t* tags, const int64_t* ats, size_t count)` | 同 replay 追加（状态逐位相同），每行记一条撤销日志（标签 `tags[i]`，Fushi 用日志 id 的 hash；评分时刻 `ats[i]` 毫秒，不得早于日志里最后一条）；每行必须有评分；**仅小模型**（大模型 `-6`）。日志上限 32 MB（约 600 条），超出丢最早的 |
+| `int32_t frwkv_runtime_append(FrwkvRuntime*, const FrwkvReview* reviews, const uint64_t* tags, const int64_t* ats, size_t count)` | 同 replay 追加（状态逐位相同），每行记一条撤销日志（标签 `tags[i]`，Fushi 用日志 id 的 hash；评分时刻 `ats[i]` 毫秒，不得早于日志里最后一条）；每行必须有评分；**仅小模型**（大模型 `-302`）。日志上限 32 MB（约 600 条），超出丢最早的 |
 | `int32_t frwkv_runtime_unappend(FrwkvRuntime*, uint64_t tag)` | 撤回最近一条 append，仅当标签是 `tag`：返回 1，状态与没回放过它逐位相同（之后没有新抽 ID 编码时连编码一并收回）；不是它 / 日志被 replay·restore·reset 清空过返回 0、什么都不改 |
 | `int32_t frwkv_runtime_rewind_from(FrwkvRuntime*, int64_t at_ms, int64_t floor_ms, uint64_t* out_count)` | 退到 `at_ms` 之前：撤掉日志里时刻 ≥ `at_ms` 的全部条目，返回 1 并写撤了几条；状态与「只回放过时刻 < `at_ms` 的行」逐位相同，之后按时间顺序 append 从 `at_ms` 起的行 = 全量回放（Fushi 的「退回重放」）。`floor_ms` = 调用方保证最近一次 replay·restore·reset 之后不经日志进来的行的最晚时刻（reset 后 `INT64_MIN`，不知道 `INT64_MAX`）；它或超出容量丢掉的条目不早于 `at_ms` 时返回 0、什么都不改（调用方从检查点或全量回放重来） |
 | `int32_t frwkv_runtime_scores_clear(FrwkvRuntime*)` | 清空常驻分数表 |
@@ -67,7 +69,7 @@ Fushi 的 **RWKV 排程**原生推理库，两个网络：
 分数表：append / unappend / replay 作废同卡、同笔记的项（它们的卡 / 笔记状态变了），牌组 / 预设 / 全局
 状态被别的卡带动的变化由调用方定时 `scores_requery` 收敛；reset / restore 清空日志与表。契约测试
 `tests/journal.rs`（含「rewind_from + 按时间顺序 append == 全量回放」的逐字节对拍）。
-| `int32_t frwkv_runtime_next_intervals(FrwkvRuntime*, const FrwkvReview* answer, float target_retention, uint32_t max_interval_days, uint32_t* out_days, float* out_r)` | 作答时排程（见下）：写 4 个天数（Again / Hard / Good / Easy），`out_r` 可空；什么都不保存。曲线头没训练过的模型（Instant-Only 小模型）`-6` |
+| `int32_t frwkv_runtime_next_intervals(FrwkvRuntime*, const FrwkvReview* answer, float target_retention, uint32_t max_interval_days, uint32_t* out_days, float* out_r)` | 作答时排程（见下）：写 4 个天数（Again / Hard / Good / Easy），`out_r` 可空；什么都不保存。曲线头没训练过的模型（Instant-Only 小模型）`-302` |
 | `int32_t frwkv_runtime_snapshot(const FrwkvRuntime*, uint8_t** out_bytes, size_t* out_len)` | 导出无损快照（用 `frwkv_free_bytes` 释放） |
 | `int32_t frwkv_runtime_restore(FrwkvRuntime*, const uint8_t* bytes, size_t len)` | 用快照替换状态；precision 必须一致；失败时状态不变 |
 | `int32_t frwkv_runtime_snapshot_to_file(const FrwkvRuntime*, const uint8_t* path, size_t path_len)` | 将无损快照直接写文件并 flush / sync_all；路径为无 NUL 结尾的 UTF-8 字节；调用者负责临时文件成功后提升 |
@@ -92,9 +94,9 @@ Fushi 的 RWKV 排程**编排**（什么时候下载权重、恢复快照 / 检�
 是专门的后台 isolate `RwkvSchedWorker`）。测试 `src/sched/tests.rs`：脚本化宿主经 C ABI 驱动内核，最后一条
 用真权重与直接调 runtime 逐位对拍。
 
-返回码：`0` 成功；`-1` 调用错误（空指针、未知 precision）；`-2` 输入行不合法；`-3` 权重 /
-快照字节损坏或不匹配；`-4` 内部 panic（已接住，不越过 FFI）；`-5` runtime 在之前的 panic 后
-不可信（只接受 reset / restore / free）。`-6` 该模型不支持（撤销日志只有小模型；RWKV-Curve 只有曲线头训练过的大模型）。一个 runtime 不是线程安全的，调用方串行化；model 可共享。
+返回码（全库同一套，`native/fushi_ffi_core`；本库专属码在 `-300..=-399`）：`0` 成功；`-2` 调用错误（空指针、未知 precision）；`-3` 输入行不合法；`-300` 权重 /
+快照字节损坏或不匹配；`-100` 内部 panic（已接住，不越过 FFI）；`-301` runtime 在之前的 panic 后
+不可信（只接受 reset / restore / free）。`-302` 该模型不支持（撤销日志只有小模型；RWKV-Curve 只有曲线头训练过的大模型）。一个 runtime 不是线程安全的，调用方串行化；model 可共享。
 线程数不影响数值（大模型：上游的并行全是逐行 map，没有跨线程浮点归约，测试核对 0/1/3 线程逐位
 相同；小模型：每个实体 × 头是一条顺序任务，块边界与线程数都不改结果，测试核对块大小 1 / 7 / 333 /
 整批逐位相同）。
@@ -103,10 +105,14 @@ Fushi 的 RWKV 排程**编排**（什么时候下载权重、恢复快照 / 检�
 
 上游 kuma3 / JSchoreels 的 RWKV-Instant（`rslib/src/scheduler/rwkv.rs`、`queue/builder/gathering.rs`）：
 RWKV 牌组的复习卡**不看到期日**，每次排队以当前状态查每张复习卡此刻的即时 R（`frwkv_runtime_query`，
-一批一次），**R ≤ 牌组目标保留率**的才出，按 R 升序，每日复习上限照常；今天答过的卡还要满足间隔守卫
-（距上次作答 ≥ 30 秒且之后别的卡答过 ≥ 5 次，上游默认）。学习 / 重学 / 新卡照旧。每答一题后重查
-（上游默认刷新间隔 1）。别的卡的作答改变牌组 / 预设 / 全局状态，所以一张卡什么时候回来会随整体表现
-自动变化。上游的「每天最少复习数」默认 0，这里不做：R 都高于目标时队列为空，即模型认为都还记得。
+一批一次），**R ≤ 牌组目标保留率**的才出，按 R 升序，每日复习上限照常（牌组可开「忽略每日复习上限」）；
+今天答过的卡还要满足间隔守卫（距上次作答 ≥ 30 秒且之后共用同一套设置的牌组里别的卡答过 ≥ 5 次，上游默认，
+牌组设置「同日重复」可改）。学习 / 重学 / 新卡照旧。每答一题后重查（上游默认刷新间隔 1）。别的卡的作答改变
+牌组 / 预设 / 全局状态，所以一张卡什么时候回来会随整体表现自动变化。**每天最少复习数**（`SrsRwkvQueueSettings.minReviewsPerDay`，
+缺省 0 = 上游默认；新建牌组与 Anki 导入新建的牌组写 40，即默认每日复习上限 200 的 1/5）：共用同一套设置的牌组今天
+复习量加上合格卡仍不到这个数时，从只因 R 高于目标被挡的卡里按 R 升序补足；为 0 时 R 都高于目标则队列为空，
+即模型认为都还记得。排队规则（合格、间隔守卫、补足）的唯一实现在 `native/fushi_fsrs/src/store/study.rs`
+`instant_eligible`。
 
 存下的到期日（作答时由 FSRS-7 写）只在 RWKV 不可用时排队、导出给 Anki 时用；同步不需要它——
 RWKV 状态由同步来的复习日志在每台设备上回放出来（同一权重 + 跨平台逐位一致的算术：各设备的状态与 R 逐位相同，到期判定一致，见「跨平台逐位一致」）。统计页的未来到期 / 逾期 /
@@ -129,9 +135,9 @@ RWKV 状态由同步来的复习日志在每台设备上回放出来（同一权
 
 ### 作答时排程（RWKV-Curve，库里保留，app 不用）
 
-**只对曲线头训练过的模型（大模型）可用**：Fushi 的小模型是 Instant-Only（sm98，训练时 `curve_loss_weight 0.0`，
+**只对曲线头训练过的模型（大模型）可用**：Fushi 的小模型是 Instant-Only（sm113 / sm130io，训练时 `curve_loss_weight 0.0`，
 manifest 写明 curve head "was never trained and must not schedule"），`frwkv_runtime_next_intervals` /
-`RwkvRuntime::next_intervals` / `answer_curves` 对它返回 `-6` / `RwkvError::Unsupported`（`ModelKind::has_trained_curve_head`），
+`RwkvRuntime::next_intervals` / `answer_curves` 对它返回 `-302` / `RwkvError::Unsupported`（`ModelKind::has_trained_curve_head`），
 不给垃圾间隔。app 与 `fushi_server` 没有任何调用方（Dart 绑定 `RwkvNativeRuntime.nextIntervals` /
 `RwkvWorker.nextIntervals` 只在 `packages/fushi_rwkv` 自己的测试里用）。
 
@@ -171,7 +177,7 @@ typedef struct {
 ```
 
 `present` 位：`1` note_id、`2` deck_id、`4` preset_id、`8` duration_millis、`16` card_type、
-`32` day_offset、`64` elapsed_days、`128` elapsed_seconds；其余位必须为 0（回放：整批 `-2`；查询：该行 NaN）。
+`32` day_offset、`64` elapsed_days、`128` elapsed_seconds；其余位必须为 0（回放：整批 `-3`；查询：该行 NaN）。
 
 ## 字段语义（Fushi 复习日志 → ReviewInput 的依据）
 
@@ -196,7 +202,7 @@ elapsed / preset）→ `scheduler/rwkv/history.rs:67` `historical_review`（card
   只保留最后一次这样的起点及之后的行（`:958` `retain_rwkv_rows_from_latest_learning_start`）。
   该起点行就是 `is_learning_start`。
 - 卡已删除（cards 表里找不到）的 revlog 跳过（`:807`）。
-- 本库的回放额外要求：有评分行的 `day_offset` 单调不减（跨批次也查），否则整批 `-2`。
+- 本库的回放额外要求：有评分行的 `day_offset` 单调不减（跨批次也查），否则整批 `-3`。
   `ease == 0` 的行与上游一样被直接跳过（`bulk.rs:110`），不参与校验，也不影响特征。
 
 ### 逐字段
@@ -242,18 +248,29 @@ elapsed / preset）→ `scheduler/rwkv/history.rs:67` `historical_review`（card
 
 ## 两个模型与状态精度
 
-| | 大模型 | 小模型（sm98） |
+| | 大模型 | 小模型（Small sm113；六层 Tiny sm130io 见「sm113 / sm130io」） |
 |---|---|---|
 | 参数 | 2,762,884 | 331,511 |
 | 权重 | `RWKV_trained_on_5000_10000.bin`（11 MB，AGPL） | `weights.int8.bin`（436 KB，加载时反量化）或 `weights.f32.bin`；随上游 Anki fork 以 AGPL 发布 |
-| 状态精度 | f32 / **int8**（推荐） | f32 / int8 / **int4**（推荐） |
-| card + note 状态 / 卡（一卡一笔记） | int8 25,698 B | int4 2,944 B（int8 4,480 B） |
+| 状态精度 | f32 / **int8**（推荐） | f32 / **int8**（推荐） |
+| card + note 状态 / 卡（一卡一笔记） | int8 25,698 B | int8 4,480 B（Tiny sm101 3,072 B） |
 | 回放速度（下表） | ≈16k 条/s | ≈50k 条/s |
 
-card / note 状态按精度紧凑存储（每行 16 个值一个 f32 比例 + 8 / 4 位码字，shift 存 f16）；deck /
+card / note 状态按精度紧凑存储（每行 16 个值一个 f32 比例 + 8 位码字，shift 存 f16）；deck /
 preset / user 状态恒为 f32。
 
-**int4 数值稳定性（Fushi 的修复，2026-10-20）。** 上游的量化每行按 `max/limit` 定标再四舍五入：
+**int4 已删（BUG-5594，2026-11-27）。** 下面 10-20 的最小二乘修复之后，int4 在更长的单卡历史上照样发散：
+每卡 2 万次复习时，sm101（一天里连按 Again）的笔记状态到 9.4e3、4 万次左右状态坏掉、该卡预测卡死在
+0.8577；sm113 / 六层 Tiny sm130io（每天按 Again）的笔记 / 卡状态到 4e33 / 1e4，预测与 f32 差到 0.85
+（f32 的峰值都在 2～8）。上游 JSchoreels/anki 同期因同样的现象弃用 int4（2dc21da67fed）。int8 在同样的
+模式、每卡 10 万次复习上与 f32 同量级，预测最大差 ≤ 0.052，所以 card / note 状态一律 int8：int4 的码字、
+C ABI 的 4、`ModelKind::supports` 一并删除。int4 时代的快照头里精度字节是 4，读进来被拒，排程内核全量
+重放一次（文件名 `rwkv-<profile>-small-int4.snap` 冻结不改）。钉住它的测试：`tests/long_history.rs` 的
+`every_small_model_keeps_long_card_states_bounded`（每个小模型 × 5 种作答模式 × 单卡 2 万次；把精度换回
+int4 即红），诊断工具 `examples/long_card_drift.rs`。代价：card + 笔记状态每卡 2,944 → 4,480 B（Tiny
+2,048 → 3,072 B）。
+
+**int4 数值稳定性（Fushi 的修复，2026-10-20；int4 已于 11-27 删除，见上）。** 上游的量化每行按 `max/limit` 定标再四舍五入：
 落在半个台阶到一个台阶之间的分量会被抬到一个台阶（最多 ×2），每次作答都往状态里注入能量。
 card 状态第一层的递推不阻尼这种误差：在一份 121 万条复习的真实历史上，小模型 int4 有 101 张高频卡
 的状态每次复习 ×1.06（0.25 → 7,962，往 f32 溢出走）；上游大模型的 int4 笔记状态在 350 万条历史上
@@ -363,7 +380,7 @@ show-time 输入，按条加权 LogLoss，配对用户 bootstrap 95% 区间）�
   `srsRwkvReplayPredictions` 就是用它重放全部历史）：查询行是作答行的拷贝，间隔里含这条复习自己的作答用时——
   **不符合**。修在 Rust 内核唯一构造回放行的地方（`small/mod.rs` `push_replay_rows` → `show_time_query`），
   只改小模型（大模型按上游的作答间隔训练）；没有时长的行无从知道出示时刻，保持作答间隔。
-- 钉住它的测试：`tests/small_model.rs` 从 sm98 黄金向量还原回放输入，本库构造的查询行 / 更新行与训练输入逐列一致。
+- 钉住它的测试：`tests/small_model.rs` 从黄金向量还原回放输入，本库构造的查询行 / 更新行与训练输入逐列一致。
 
 **换权重的影响**：快照带权重指纹（FNV-1a），旧快照与检查点被拒，首次启动全量重放一次（`sched/machine.rs`
 `restore_snapshot` 失败即 `rebuild_all`）；状态布局（槽长）与 sm72e25 相同。旧权重文件 `sm72e25_weights.int8.bin`
@@ -373,21 +390,45 @@ show-time 输入，按条加权 LogLoss，配对用户 bootstrap 95% 区间）�
 `examples/model_compare.rs`）上没有重跑 sm98——本机没有那份数据集；作者的数字是 int8 状态、打分器自己的特征
 编码。
 
-## sm101（Tiny，设置里可选的「省内存」档）
+## sm113 / sm130io（2026-11-27 换上，默认档位改成 Tiny）
 
-同一家族的 **Tiny Instant-Only = sm101**（"w64-c1"，同一提交 `qt/aqt/rwkv_inference/sm101/`，int8 权重 409,483
-字节，哈希见 `src/lib.rs` 的 `TINY_MODEL_*_SHA256`）：card / note 流各 1 层、deck 流 4 层（deck 的第 2、3 层去掉
-channel mixer），`layer_steps` 12 步。架构由权重张量目录推出（层数、交错调度、被去掉的 channel mixer），**与 sm98
-同一套代码加载，不需要改代码**；`tests/small_model.rs` 的每个用例两套都跑。
+作者 2026-11-25 发的模型家族 release `JSchoreels/anki-rwkv` tag `rwkv-family-2026-11-28`（对应 fork main
+`6cb164606`）里的两个 **Instant-Only** 模型，钉 JSchoreels/anki 提交 `6cb164606984c14432ef5e9befdedd6cc070f539` 的
+`qt/aqt/rwkv_inference/{sm113,sm130io}/` 与 `rslib/src/rwkv/testdata/{sm113,sm130io}-vectors.json.gz`（与 release 包
+`rwkv-small-instant-only.zip` / `rwkv-tiny-instant-only.zip` 里的权重与 `architecture.json` 逐字节相同，按
+`SHA256SUMS` 校过 zip 后核对；哈希见 `src/lib.rs`）：
 
-| | sm98（Small，默认） | sm101（Tiny） |
+- **Small = sm113**（"w64"，331,511 参数，`architecture.json` 与 sm98 逐字节相同，只换权重）。
+- **Tiny = 六层 sm130io**（"w64-c1-d2p1u1"，185,057 参数）：card / deck / note / preset / user 流 1 / 2 / 1 / 1 / 1 层，
+  `layer_steps` 6 步 `(0,0)(1,0)(2,0)(3,0)(4,0)(1,1)`；带 channel mixer 的只有 card 0 / deck 0 / note 0（deck 1、
+  preset 0、user 0 去掉）。取代 "w64-c1" 的 sm101（`[1, 4, 1, 3, 3]`，12 步）。
+
+| | sm113（Small） | sm130io（Tiny，**默认**） |
 |---|---|---|
-| 即时头 LogLoss（作者打分器，722 留出用户） | 0.276191 | 0.27672 |
-| Fushi 的每卡状态（card / note 都 int4，实测槽长） | card 1,920 B + note 1,024 B = 2,944 B | card 1,024 B + note 1,024 B = 2,048 B（**约 −30%**） |
+| 即时头 LogLoss（作者打分器，722 留出用户，int8 权重 + int8 状态，show-time 输入） | 0.275933（比 sm98 −0.094%） | 0.27749（比 sm113 **+0.56%**，作者给 Tiny 的预算是 +1%） |
+| int8 权重 | 436,391 B | 238,585 B |
+| Fushi 的每卡状态（card / note 都 int8，实测槽长） | card 2,944 B + note 1,536 B = 4,480 B | card 1,536 B + note 1,536 B = 3,072 B（**约 −30%**） |
 
-（manifest 里「约 −26%」是 card int4 + note int8 的配置：3,530 → 2,622 B；Fushi 的 note 也是 int4，所以是 −30%。）
-切换 = 不同的权重指纹，旧快照被拒、全量重放一次（`tests/small_model.rs`
-`tiny_model_has_its_own_architecture_and_smaller_card_state` 钉住两边互拒、同模型照常恢复）。
+**层结构**：网络照旧由权重张量目录搭（每流的层数、哪些层有 channel mixer、层优先的交错调度），但只认两种层数
+组合（`src/rwkv/small/model.rs` 的 `LAYER_PLANS`：`[2, 4, 1, 3, 3]` 与 `[1, 2, 1, 1, 1]`，同 fork
+`engine.rs::layer_plan_for` / `architecture.rs::SMALL_LAYER_PLANS` 按权重层数选 plan）；层数对不上、或有不属于任何
+已加载层的 `rwkv_modules.*` 张量（中间断层、多余张量）一律拒绝加载，不拿没人训练 / 对拍过的调度去跑。被去掉的
+channel mixer 与第 0 层的 v-LoRA 在导出里是占位张量，加载时一并丢弃。退役的 sm101 布局不再加载（没有任何 Fushi
+下发的权重是它）。`tests/small_model.rs` 的每个用例两个模型都跑，另有改名后的布局被拒的用例。
+
+**为什么默认 Tiny**：用户拍板（2026-11-27）。准确度只差 0.56%，每卡状态小 30%、权重小一半、回放更快。
+
+**不在本次范围**：上游 SM170 的 Tiny 双模型集成（两头 sm130th + sm130io 的 logit 加权）与 answer-time 头——Fushi
+每档只跑一个 Instant-Only 模型；上游的低秩状态（T24）与 6 / 8 位因子格式也没搬，状态精度照旧（见「状态精度」）。
+
+**换模型的影响**：快照带权重指纹（FNV-1a），旧快照与检查点被拒，首次启动全量重放一次（`sched/machine.rs`
+`restore_snapshot` 失败即重建、检查点恢复失败即删）；`tests/small_model.rs`
+`tiny_model_has_its_own_architecture_and_smaller_card_state` 钉住两边互拒、同模型照常恢复。旧权重
+`sm98_weights.int8.bin` / `sm101_weights.int8.bin` 进 Dart 的退役清单；没有权重的那一档的快照目录由
+`SrsRwkvModels.deleteOrphanedStates` 清掉（没有设置文件的老用户从 Small 换到 Tiny 后，`state/` 里 sm98 的快照不再有用）。
+
+**许可**：上游 2026-11-25 起每个包带 `WEIGHTS-NOTICE.md`：权重不在 MIT 下、作者不另授许可，在应用里分发要 Anki
+许可（srs-benchmark issue #353 未决）。Fushi 镜像并分发这些权重，风险登记在拍板台（`docs/agent/decision-board.md`）。
 
 ## 跨平台逐位一致
 
@@ -510,22 +551,22 @@ cargo test --profile quick --manifest-path native/fushi_rwkv/Cargo.toml
 ```
 
 权重缺失 / SHA-256 不符时测试**失败**并提示跑 fetch_model（不跳过）；`FUSHI_RWKV_MODEL`
-可指向别处的大模型权重，`FUSHI_RWKV_SMALL_DIR` 指向放着两个小模型各四个文件（`sm98_weights.int8.bin`、
-`sm98_weights.f32.bin`、`sm98_architecture.json`、`sm98-vectors.json.gz`，sm101 同名）的目录。
+可指向别处的大模型权重，`FUSHI_RWKV_SMALL_DIR` 指向放着两个小模型各四个文件（`sm113_weights.int8.bin`、
+`sm113_weights.f32.bin`、`sm113_architecture.json`、`sm113-vectors.json.gz`，sm130io 同名）的目录。
 
 - `tests/parity.rs`：与上游对拍（夹具由 `tools/oracle` 把上游 `rslib/src/rwkv` 原样编译后产出，
   f32 / int8 各一份），上游自己测试里写死的两个数，批量回放 vs 逐条回放的状态逐位相同，
   快照中断续跑，损坏快照拒收，线程数无关，reset。
 - `tests/bitexact.rs`：跨平台逐位一致（向量 / 可移植内核摘要相同、等于 x86 黄金值；见「跨平台逐位一致」）。
 - `tests/c_abi.rs`：只走 `extern "C"` 的往返与错误路径。
-- `tests/small_model.rs`：两个小模型（sm98 / sm101）各自与上游 NumPy 参考实现的黄金向量（`<模型>-vectors.json.gz`，两位用户
-  各 500 行，无泄漏输入、show-time 查询行，f32 / int8 权重）逐行对拍 p_imm、p_rating、标签时刻与 6 个扫描时刻的
-  p_curve（曲线头没训练过，只当网络数值对拍），容差 1e-5（实测最大 7.5e-7）；**本库回放的特征构造与向量逐列一致**：
-  从向量还原回放输入，回放时每条作答构造的查询行（406 行，全部带 show-time 间隔）与更新行（593 行）的输入
+- `tests/small_model.rs`：两个小模型（sm113 / sm130io）各自与上游 NumPy 参考实现的黄金向量（`<模型>-vectors.json.gz`，两位
+  合成用户 900001 / 900002 各 500 行，无泄漏输入、show-time 查询行，f32 / int8 权重）逐行对拍 p_imm、p_rating、标签时刻与 6 个扫描时刻的
+  p_curve（曲线头没训练过，只当网络数值对拍），容差 1e-5（实测最大 7.7e-7，2026-11-27）；**本库回放的特征构造与向量逐列一致**：
+  从向量还原回放输入，回放时每条作答构造的查询行（每个模型 459 行，全部带 show-time 间隔）与更新行（539 行）的输入
   0–21、23 与训练输入相差 ≤ 1e-4（查询行改回作答间隔即红，已做变异实测）；`show_time_query` 的取整与边界；
   缺失 ID 标志（输入 13–15）置 1 时 f32 / int4 下每个输出逐位不变（去掉清零即红，已做变异实测）；块边界不改结果
-  （三种精度逐位相同）；`layer_steps` 与 `architecture.json` 一致；RWKV-Curve 对它返回 Unsupported；sm101 与 sm98
-  架构不同、每卡状态更小、快照按权重指纹互拒。
+  （三种精度逐位相同）；`layer_steps` 与 `architecture.json` 一致；RWKV-Curve 对它返回 Unsupported；sm130io 与 sm113
+  架构不同（6 步 / 13 步）、每卡状态更小、快照按权重指纹互拒；层数组合不认识或有多余流张量的权重被拒。
 - `tests/forecast.rs`：假设作答不改状态、与真的作答一致；排程读的遗忘曲线（只测大模型）随时间不增、次日 Again
   低于 Easy，天数是曲线上「当天 R ≤ 目标、前一天 > 目标」的那天；`src/curve.rs` 的单元测试用已知
   形状的曲线钉住求解器（越线点向上取整、评分顺序、上限 / 下限）。

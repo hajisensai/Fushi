@@ -6,13 +6,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show DictionaryUpdateInterval, FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show
+        kDesktopCloseToTrayPref,
+        kFloatingBallIdleOpacityPref,
+        kFloatingBallSizePref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsInterconnectLocationIds, srsInterconnectLocationOf;
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
@@ -42,7 +52,6 @@ import 'package:fushi/src/models/preference_keys.dart'
         kAiWebSearchPageFetchDeny,
         kAiWebSearchPageFetchPref,
         kLibraryManualOrderPrefKeyPrefix,
-        kVideoOrientationPrefKeyPrefix,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey;
@@ -55,6 +64,9 @@ import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart'
+    show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -62,6 +74,8 @@ import 'package:fushi/src/media/listening_reminder.dart'
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
+import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
+    show AudiobookshelfTokens;
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
@@ -75,7 +89,20 @@ import 'package:fushi/src/utils/misc/toast_severity.dart'
 import 'package:fushi/src/sync/sync_repository.dart'
     show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/sync/hidden_remote_book.dart'
-    show HiddenRemoteBook, decodeHiddenRemoteBooks, encodeHiddenRemoteBooks;
+    show
+        HiddenRemoteBook,
+        decodeHiddenRemoteBooks,
+        encodeHiddenRemoteBooks,
+        hiddenRemoteBookKey;
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteBookInfo;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show
+        kHiddenRemoteBooksPrefKey,
+        kSrsDisabledLocationsPrefKey,
+        kSrsLocationKeysPrefKey;
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
@@ -123,6 +150,22 @@ import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
+import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
+    show MusicAssRenderPreference;
+import 'package:fushi/src/models/home_dashboard_panel.dart';
+import 'package:fushi/src/models/home_widget_layout.dart'
+    show HomeWidgetLayout, decodeHomeWidgetLayout, encodeHomeWidgetLayout;
+import 'package:fushi/src/srs/srs_card_appearance.dart' show SrsCardAppearance;
+import 'package:fushi/src/srs/srs_review_gestures.dart'
+    show SrsReviewGestureMap;
+import 'package:fushi/src/srs/srs_review_layout.dart'
+    show SrsReviewImageSize, SrsReviewReplayButton;
+import 'package:fushi/src/sync/fushi_api_access_policy.dart';
+import 'package:fushi/src/updates/update_probes.dart'
+    show kMihonExtensionAutoUpdatePref;
+import 'package:fushi_engine/srs/srs_mining_target.dart'
+    show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_clip_export_preferences.dart';
@@ -172,6 +215,8 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+// 类型化读（prefOf / prefOrNull）跟着仓库走：拿到 PreferencesRepository 的地方就能类型化读。
+export 'package:fushi_engine/foundation/pref_store.dart' show TypedPrefRead;
 import 'package:fushi/src/platform/host_platform.dart';
 
 /// 视频画面缩放/比例模式（作用于 Flutter 层 [Video] widget 的 [BoxFit]，TODO-152 子B）。
@@ -273,16 +318,29 @@ enum FloatingLyricColorRole {
 
 class PreferencesRepository extends ChangeNotifier
     implements PrefStore, AiSettingsSource, AiSavedPromptStore {
-  PreferencesRepository(this._db) : _readOnly = false;
+  PreferencesRepository(this._db)
+    : _readOnly = false,
+      _core = appPrefsCore(_db) {
+    _core.addSnapshotListener(_onSnapshotReplaced);
+  }
 
   /// 反馈 biLEesNqWb：某个配置（Profile）的**只读**偏好视图——浏览器扩展选了一个不是
   /// App 当前激活的配置时，按它处理请求用。[prefs] 是「切到这个配置后会生效」的整份
   /// 偏好（由 `ProfileRepository.loadSettingsView` 从 `profile_settings` 快照合成），
   /// 全部 getter 照常可用；任何写入（[setPref] / [setPrefs] / 迁移 / 重载）一律抛
-  /// [UnsupportedError]——视图绝不能改动 App 当前生效的偏好。
+  /// [InvariantError]——视图绝不能改动 App 当前生效的偏好。
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
-    : _readOnly = true {
-    _prefCache.addAll(prefs);
+    : _readOnly = true,
+      _core = _db.fixedPrefsCore(prefs);
+
+  /// 与 [base] 同一份偏好（同一个库、同一个 [PrefsCore]、同样的可写性）的另一个仓库对象：
+  /// 测试替身继承它、只覆写个别 getter，其余读写落到 [base] 背后那份偏好上。
+  @visibleForTesting
+  PreferencesRepository.sharing(PreferencesRepository base)
+    : _db = base._db,
+      _readOnly = base._readOnly,
+      _core = base._core {
+    _core.addSnapshotListener(_onSnapshotReplaced);
   }
 
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
@@ -293,7 +351,7 @@ class PreferencesRepository extends ChangeNotifier
 
   void _ensureWritable(String operation) {
     if (_readOnly) {
-      throw UnsupportedError(
+      throw InvariantError(
         'PreferencesRepository.$operation on a read-only profile view',
       );
     }
@@ -303,8 +361,7 @@ class PreferencesRepository extends ChangeNotifier
       'video_online_services_setup_dismissed';
 
   bool get videoOnlineServicesSetupDismissed =>
-      getPref(videoOnlineServicesSetupDismissedKey, defaultValue: false)
-          as bool;
+      prefOf<bool>(videoOnlineServicesSetupDismissedKey, false);
 
   Future<void> dismissVideoOnlineServicesSetup() async {
     await setPref(videoOnlineServicesSetupDismissedKey, true);
@@ -326,27 +383,88 @@ class PreferencesRepository extends ChangeNotifier
   static const String prefsVersionKey = FushiDatabase.prefsVersionKey;
 
   final FushiDatabase _db;
-  final Map<String, String> _prefCache = {};
 
-  Future<void> loadFromDb() async {
-    _ensureWritable('loadFromDb');
-    final all = await _db.getAllPrefs();
-    _prefCache
-      ..clear()
-      ..addAll(all);
-    // 启动即把弹幕来源配置推进进程级静态，供播放页里无参构造的 DandanplayClient 读取
-    // （它在 prefs 加载后才会被构造，故此处一次推送即可覆盖首次播放）。
-    DandanplayConfig.current = DandanplayConfig.decode(
-      getPref('video_danmaku_config', defaultValue: '') as String,
+  /// 本连接唯一的偏好缓存（只读视图 = 那份快照上的固定实例）。本仓库不存任何偏好副本：
+  /// 全部 getter 现读它，写入经它落盘并按键发信号。
+  final PrefsCore _core;
+
+  /// 偏好缓存本身：按键订阅（[PrefsCore.addKeyListener]）、类型化读写、快照替换事件、
+  /// [PrefMirror] 登记都在它上面。
+  PrefsCore get core => _core;
+
+  /// 类型化读（[PrefKey] 自带类型、默认值与编解码）。
+  T get<T>(PrefKey<T> key) => _core.get(key);
+
+  /// 类型化写；只通知订阅了 [key] 的消费方，不做全局广播。
+  Future<void> set<T>(PrefKey<T> key, T value) {
+    _ensureWritable('set');
+    return _core.set(key, value);
+  }
+
+  /// [key] 生效值的精确订阅（单键写入 / 整表重载 / 作品叠加层进出，值真的变了才通知）。
+  ValueListenable<T> listenable<T>(PrefKey<T> key) =>
+      PrefValueListenable<T>(_core, key);
+
+  /// 偏好快照被整体换掉（切 Profile、设置同步导入、别的进程改过、作品叠加层进出、备份
+  /// 恢复）：每个 getter 的生效值都可能变了，通知整仓监听者重读。
+  void _onSnapshotReplaced(PrefsSnapshotReplaced event) => notifyListeners();
+
+  @override
+  void dispose() {
+    _core.removeSnapshotListener(_onSnapshotReplaced);
+    super.dispose();
+  }
+
+  /// 从偏好派生、活在进程级静态里的状态。登记一次，此后单键变化与快照替换都由
+  /// [PrefsCore] 重放，没有「切 Profile 要记得刷新谁」的名单。
+  void _ensureProcessMirrors() {
+    final Set<String> registered = _core.mirrorNames.toSet();
+    void ensure(PrefMirror mirror) {
+      if (!registered.contains(mirror.name)) _core.registerMirror(mirror);
+    }
+
+    // 统计日界与周起始日：dateKey 派生 / 「本周」窗口的唯一输入（BUG-5073）。
+    ensure(
+      PrefMirror(
+        name: 'stats.dayBoundary',
+        keys: const <String>{kStatDayResetHourPrefKey, 'stats_week_start'},
+        causes: PrefsSnapshotCause.all,
+        apply: (_) {
+          FushiDatabase.statDayResetHour = statDayResetHour;
+          StatWindow.weekStartDay = statWeekStart;
+        },
+      ),
     );
+    // 弹幕来源配置：播放页里无参构造的 DandanplayClient 读进程级静态。
+    ensure(
+      PrefMirror(
+        name: 'video.danmakuConfig',
+        keys: const <String>{'video_danmaku_config'},
+        causes: PrefsSnapshotCause.all,
+        apply: (_) => DandanplayConfig.current = videoDanmakuConfig,
+      ),
+    );
+  }
+
+  Future<void> loadFromDb() => _load(null);
+
+  Future<void> _load(PrefsSnapshotCause? cause) async {
+    _ensureWritable('loadFromDb');
+    // 先整表读进来（[cause] 非 null 走快照替换管线：顺带按登记顺序重放已有镜像、发快照
+    // 替换事件），再登记本进程的镜像（按名幂等，登记时按刚读到的偏好推导一次）。不问
+    // 「装载过没有」：第一次与之后走同一条路径，每次都整表读一遍。
+    if (cause != null) {
+      await _core.reload(cause);
+    } else {
+      await _core.load();
+    }
+    _ensureProcessMirrors();
     await _repairOpenSubtitlesEnabledOnce();
     await _migrateAiWebSearchKeyStorage();
     // 上面那次修复写会经 setPref 抬高持久化版本号，而缓存是**在它之前**读的。
     // 不把版本重读回来，loadFromDb 一结束进程内值就比 DB 少一个，
     // 「版本不同 = 别的进程改过」于是每次启动误报一次、白重载一次。
-    _prefCache[prefsVersionKey] = PrefCodec.encode(
-      await readPrefsVersionFromDb(),
-    );
+    await _core.syncVersionWatermark();
     _installAppProxyReaders();
     // 媒体服务器多版本选择的记忆落偏好表（进程级装配点，取流时由 client 读）；
     // 理由同上：挂在偏好变得可读的那一刻，所有入口都拿到同一份。
@@ -371,12 +489,13 @@ class PreferencesRepository extends ChangeNotifier
   /// 是关的。挂在 [loadFromDb]（偏好变得可读的那一刻）而不是某个 entry point 的
   /// initialise，理由同 [_installAppProxyReaders]。
   Future<void> _repairOpenSubtitlesEnabledOnce() async {
-    if (getPref(openSubtitlesEnabledRepairedKey, defaultValue: false) as bool) {
+    if (prefOf<bool>(openSubtitlesEnabledRepairedKey, false)) {
       return;
     }
-    final String raw =
-        getPref('video_subtitle_opensubtitles_config', defaultValue: '')
-            as String;
+    final String raw = prefOf<String>(
+      'video_subtitle_opensubtitles_config',
+      '',
+    );
     // 没写过配置的用户没有需要修的东西，但同样打标记：这条修复只针对存量脏数据，
     // 不该在此后每次启动都重新解析一遍。
     if (raw.trim().isNotEmpty) {
@@ -410,7 +529,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 读侧本来就兼容旧形状（[WebSearchConfig.fromJson]），这里把存量值就地重写一次，
   /// 不让明文 key 一直躺到用户下次改设置。已是新形状（或没配）时什么都不写。
   Future<void> _migrateAiWebSearchKeyStorage() async {
-    final String? raw = getPref('ai_web_search', defaultValue: null) as String?;
+    final String? raw = prefOrNull<String>('ai_web_search');
     if (!WebSearchConfig.needsStorageMigration(raw)) return;
     await setPref(
       'ai_web_search',
@@ -441,40 +560,19 @@ class PreferencesRepository extends ChangeNotifier
     FushiDicts.scanLengthReader = () => lookupScanLength;
   }
 
-  Map<String, String> get prefsSnapshot => Map<String, String>.unmodifiable(
-    _readOnly
-        ? _prefCache
-        : WorkProfileScope.instance.effectivePrefs(_prefCache),
-  );
-
-  /// 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，作品级键（阅读样式 / 悬浮字幕样式）
-  /// 的读写改走 [WorkProfileScope] 的会话覆盖层，全局偏好不动。只读视图不参与。
-  bool _workScoped(String key) =>
-      !_readOnly &&
-      _bypassWorkScope == 0 &&
-      WorkProfileScope.instance.overrides(key);
-
-  /// [withoutWorkScope] 嵌套深度；> 0 时读侧跳过作品会话覆盖层。
-  int _bypassWorkScope = 0;
+  /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
+  /// （[rawPrefAccess]）。
+  @rawPrefAccess
+  Map<String, String> get prefsSnapshot => _core.effectiveSnapshot();
 
   /// 同步执行 [read]，期间作品级键读的是**全局**（激活配置）值，不叠本机作品会话。给替别的
   /// 设备 / 浏览器扩展制卡的链路用（`hostMiningAnkiRepositoryProvider`）：主机此刻打开着哪本书
   /// 与对端无关。[read] 必须是同步的（Dart 单线程，期间不会有别的读交错进来）。
-  T withoutWorkScope<T>(T Function() read) {
-    _bypassWorkScope++;
-    try {
-      return read();
-    } finally {
-      _bypassWorkScope--;
-    }
-  }
-
-  /// 作品级配置会话装上 / 撤下后通知监听者重读（偏好值本身由 getter 动态解析）。
-  void notifyWorkProfileScopeChanged() => notifyListeners();
+  T withoutWorkScope<T>(T Function() read) => _core.withoutOverlay(read);
 
   /// 主进程发布的当前作品会话（见 [kWorkProfileSessionPrefKey]；空串 = 没有会话）。
   String get workProfileSession =>
-      getPref(kWorkProfileSessionPrefKey, defaultValue: '') as String;
+      prefOf<String>(kWorkProfileSessionPrefKey, '');
 
   /// 主进程发布作品会话；与已存值相同就不写（不白白递增 `prefs_version` 让弹窗重载）。
   Future<void> setWorkProfileSession(String value) async {
@@ -482,37 +580,43 @@ class PreferencesRepository extends ChangeNotifier
     await setPref(kWorkProfileSessionPrefKey, value);
   }
 
-  Future<void> refreshFromDb() async {
-    await loadFromDb();
-    notifyListeners();
+  /// `preferences` 表被整体换过（[cause]：切 Profile、设置同步导入、备份恢复……）：整表
+  /// 重读，生效值变了的键各自发信号，登记的 [PrefMirror] 重放，再通知整仓监听者。
+  Future<void> refreshFromDb([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) => _load(cause);
+
+  /// 别的进程改过偏好才重载（`prefs_version` 一行读门控）；返回是否重载过。
+  Future<bool> refreshFromDbIfChanged() async {
+    _ensureWritable('refreshFromDbIfChanged');
+    // 只在已装载的仓库上对账（AppModel 只交出已装载的仓库）：没装载就抛，不在这里顺手
+    // 装载、不另走一条「第一次」的路径。
+    _core.requireLoaded();
+    return _core.reloadIfVersionChanged();
   }
 
   @override
-  dynamic getPref(String key, {dynamic defaultValue}) {
-    final raw = _workScoped(key)
-        ? WorkProfileScope.instance.scopedRaw(key)
-        : _prefCache[key];
+  @rawPrefAccess
+  Object? getPref(String key, {Object? defaultValue}) {
+    final String? raw = _core.rawOf(key);
     if (raw == null) {
       return defaultValue;
     }
     return PrefCodec.decode(raw, defaultValue);
   }
 
+  /// 作品级配置会话接管的键写进会话覆盖层（[PrefsCore] 改道），全局偏好不动。
+  ///
+  /// [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
+  /// when the key's class asks for it (F5 step 1: settings and cross-process
+  /// state do, app state does not — `PrefKeyRegistry.signalsOtherProcesses`);
+  /// no explicit bump needed here. The in-memory [prefsVersion] getter intentionally does NOT track
+  /// that same-process bump — change detection is cross-process and goes
+  /// through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
   @override
-  Future<void> setPref(String key, dynamic value) async {
+  Future<void> setPref(String key, dynamic value) {
     _ensureWritable('setPref');
-    final String strVal = PrefCodec.encode(value);
-    if (_workScoped(key)) {
-      await WorkProfileScope.instance.write(key, strVal);
-      return;
-    }
-    _prefCache[key] = strVal;
-    // [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
-    // for any key other than the version key itself; no explicit bump needed
-    // here. The in-memory [prefsVersion] getter intentionally does NOT track
-    // that same-process bump — change detection is cross-process and goes
-    // through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
-    await _db.setPref(key, strVal);
+    return _core.setRaw(key, PrefCodec.encode(value));
   }
 
   /// Deletes the row of [key] (cache and database), so it reads as never set.
@@ -520,11 +624,10 @@ class PreferencesRepository extends ChangeNotifier
   /// interconnect service config snapshot (it means "never configured here").
   Future<void> removePref(String key) async {
     _ensureWritable('removePref');
-    if (_workScoped(key)) {
+    if (_core.isOverlaid(key)) {
       throw ArgumentError.value(key, 'key', 'work-scoped keys are not removed');
     }
-    _prefCache.remove(key);
-    await _db.deletePref(key);
+    await _core.remove(key);
   }
 
   /// 一个**逻辑设置**由多个 key 承载时（三态投影成两个 bool 键、值 + 判别键……）的写入
@@ -534,28 +637,18 @@ class PreferencesRepository extends ChangeNotifier
   /// 消除「半个设置已落盘」的可观察窗口——:popup 进程不会读到 blur=true / hide 尚未写入
   /// 的中间态。同样重要的是**同步段**：返回的 Future 之前，缓存里所有 key 已是新值，故
   /// 调用方可以先刷 UI 再落盘，getter 立即返回一致的完整设置。
-  Future<void> setPrefs(Map<String, dynamic> values) async {
+  Future<void> setPrefs(Map<String, dynamic> values) {
     _ensureWritable('setPrefs');
-    final Map<String, String> encoded = <String, String>{
+    return _core.setRawMany(<String, String>{
       for (final MapEntry<String, dynamic> e in values.entries)
         e.key: PrefCodec.encode(e.value),
-    };
-    final Map<String, String> scoped = <String, String>{
-      for (final MapEntry<String, String> e in encoded.entries)
-        if (_workScoped(e.key)) e.key: e.value,
-    };
-    encoded.removeWhere((String key, String _) => scoped.containsKey(key));
-    _prefCache.addAll(encoded);
-    await Future.wait(<Future<void>>[
-      if (encoded.isNotEmpty) _db.setPrefs(encoded),
-      for (final MapEntry<String, String> e in scoped.entries)
-        WorkProfileScope.instance.write(e.key, e.value),
-    ]);
+    });
   }
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
   /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
+  @rawPrefOpaqueAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
     required Map<String, dynamic> updates,
@@ -566,15 +659,19 @@ class PreferencesRepository extends ChangeNotifier
         entry.key: PrefCodec.encode(entry.value),
     };
     final bool applied = await _db.transaction(() async {
-      final Map<String, String> persisted = await _db.getAllPrefs();
       for (final MapEntry<String, String?> entry in expectedRaw.entries) {
-        if (persisted[entry.key] != entry.value) return false;
+        if (await _db.getPref(entry.key) != entry.value) return false;
       }
       await _db.setPrefs(encoded);
       return true;
     });
-    // 冲突时也刷新本进程，后续绑定必须使用赢家配置；提交前不改缓存。
-    await loadFromDb();
+    // 写成了：提交报告已经把新值推进缓存（提交前不改缓存）。冲突：后续绑定必须使用赢家
+    // 配置——参与比较 / 要写的键按行重读；赢家是别的进程时它抬过版本号，走跨进程那条快照
+    // 替换管线把它一并写下的其余键也收进来。
+    if (!applied) {
+      await _core.reloadKeys(<String>{...expectedRaw.keys, ...encoded.keys});
+      await refreshFromDbIfChanged();
+    }
     return applied;
   }
 
@@ -587,10 +684,7 @@ class PreferencesRepository extends ChangeNotifier
   /// through [readPrefsVersionFromDb]. Stored as a PrefCodec int, so
   /// [PrefCodec.decode] tolerates both the tagged (`i:N`) and legacy raw (`N`)
   /// form.
-  int get prefsVersion {
-    final String? raw = _prefCache[prefsVersionKey];
-    return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-  }
+  int get prefsVersion => _core.loadedVersion;
 
   /// Read the prefs-version straight from the DB (single indexed row lookup),
   /// bypassing this process's in-memory cache. The :popup process uses this to
@@ -614,41 +708,28 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
+  @rawPrefOpaqueAccess
   Future<bool> reloadPopupWrittenPrefs() async {
-    bool changed = false;
-    for (final String key in popupWrittenKeys) {
-      final String? raw = await _db.getPref(key);
-      if (raw == _prefCache[key]) continue;
-      if (raw == null) {
-        _prefCache.remove(key);
-      } else {
-        _prefCache[key] = raw;
-      }
-      changed = true;
-    }
+    final bool changed = (await _core.reloadKeys(popupWrittenKeys)).isNotEmpty;
     if (changed) notifyListeners();
     return changed;
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
+  @rawPrefOpaqueAccess
   Future<String?> _freshRaw(String key) async {
-    final String? raw = await _db.getPref(key);
-    if (raw == null) {
-      _prefCache.remove(key);
-    } else {
-      _prefCache[key] = raw;
-    }
-    return raw;
+    await _core.reloadKeys(<String>[key]);
+    return _core.baseRawOf(key);
   }
 
-  bool containsKey(String key) => _workScoped(key)
-      ? WorkProfileScope.instance.scopedRaw(key) != null
-      : _prefCache.containsKey(key);
+  /// [key] 有没有值：键由调用方给（[rawPrefAccess]）。
+  @rawPrefAccess
+  bool containsKey(String key) => _core.containsKey(key);
 
   // ── player preferences ───────────────────────────────────────────────
 
   bool get playerHardwareAcceleration =>
-      getPref('player_hardware_acceleration', defaultValue: true) as bool;
+      prefOf<bool>('player_hardware_acceleration', true);
 
   void setPlayerHardwareAcceleration({required bool value}) async {
     await setPref('player_hardware_acceleration', value);
@@ -662,7 +743,7 @@ class PreferencesRepository extends ChangeNotifier
   /// **不复用**旧 `player_background_play` 死 pref（其代码通道已删除，复用会把语义
   /// 搅混）。getPref 仅在 key 从未写过时返回默认 false，已切过开关的用户保留其存值。
   bool get audiobookBackgroundPlay =>
-      getPref('audiobook_background_play', defaultValue: false) as bool;
+      prefOf<bool>('audiobook_background_play', false);
 
   Future<void> setAudiobookBackgroundPlay({required bool value}) async {
     await setPref('audiobook_background_play', value);
@@ -691,8 +772,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 同一个用户对「音频要不要复制」的取向不随入口变（反馈 qLuedSmAnt：每次打开都
   /// 回到关，像被回退了）。
   bool get audiobookImportReferenceOriginal =>
-      getPref('audiobook_import_reference_original', defaultValue: false)
-          as bool;
+      prefOf<bool>('audiobook_import_reference_original', false);
 
   Future<void> setAudiobookImportReferenceOriginal({
     required bool value,
@@ -703,8 +783,7 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── search & dictionary display ──────────────────────────────────────
 
-  bool get autoSearchEnabled =>
-      getPref('auto_search', defaultValue: true) as bool;
+  bool get autoSearchEnabled => prefOf<bool>('auto_search', true);
 
   void toggleAutoSearchEnabled() async {
     await setPref('auto_search', !autoSearchEnabled);
@@ -768,8 +847,7 @@ class PreferencesRepository extends ChangeNotifier
   // TODO-861②（移植 Hoshi `07b5c09`）：是否扫描非日文文本进选区/查词。默认 true =
   // 现状（注入端原硬编码 true）。关闭时选区遇非日文码点即停（见
   // reader_selection_scripts.dart 的 isDelimiter 消费端）。
-  bool get scanNonJapaneseText =>
-      getPref('scan_non_japanese_text', defaultValue: true) as bool;
+  bool get scanNonJapaneseText => prefOf<bool>('scan_non_japanese_text', true);
 
   Future<void> setScanNonJapaneseText(bool value) async {
     await setPref('scan_non_japanese_text', value);
@@ -785,26 +863,29 @@ class PreferencesRepository extends ChangeNotifier
   // MVP 只做启动 check-due，无计费网络门控（本仓库无 connectivity 依赖）。
 
   bool get autoUpdateDictionaries =>
-      getPref('auto_update_dictionaries', defaultValue: false) as bool;
+      prefOf<bool>('auto_update_dictionaries', false);
 
   Future<void> setAutoUpdateDictionaries(bool value) async {
     await setPref('auto_update_dictionaries', value);
     notifyListeners();
   }
 
-  /// 检查周期的持久化 `.name`（daily/weekly/monthly）。默认 'weekly'。
-  String get dictionaryUpdateIntervalName =>
-      getPref('dictionary_update_interval', defaultValue: 'weekly') as String;
+  /// 词典自动更新的检查周期，持久化为 `.name`（daily/weekly/monthly）。默认 weekly。
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.fromName(
+        prefOf<String>('dictionary_update_interval', 'weekly'),
+      );
 
-  Future<void> setDictionaryUpdateIntervalName(String name) async {
-    await setPref('dictionary_update_interval', name);
+  Future<void> setDictionaryUpdateInterval(
+    DictionaryUpdateInterval interval,
+  ) async {
+    await setPref('dictionary_update_interval', interval.name);
     notifyListeners();
   }
 
   /// 上次完整成功检查时间（ISO8601）；解析失败/未设 → null（= 从未成功检查）。
   DateTime? get lastDictionaryUpdateAt {
-    final String raw =
-        getPref('last_dictionary_update_at', defaultValue: '') as String;
+    final String raw = prefOf<String>('last_dictionary_update_at', '');
     if (raw.isEmpty) return null;
     return DateTime.tryParse(raw);
   }
@@ -827,7 +908,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 决，但用户装的内容通常以某一种语言为主，给一个默认值比让他点几十次省事。
   /// 默认空串而不是 `ja`：本仓不做「内容恒为日语」这种全局假设。
   String get defaultContentLanguage =>
-      getPref('default_content_language', defaultValue: '') as String;
+      prefOf<String>('default_content_language', '');
 
   Future<void> setDefaultContentLanguage(String language) async {
     await setPref('default_content_language', language);
@@ -842,8 +923,7 @@ class PreferencesRepository extends ChangeNotifier
   // ── 库页排序方式（排序交互重设计 2026-07-12）──────────────────────────
 
   /// 书架排序方式 `.name`（recent/title/imported）。默认 recent（=历史序，现状零变化）。
-  String get shelfSortModeName =>
-      getPref('shelf_sort_mode', defaultValue: 'recent') as String;
+  String get shelfSortModeName => prefOf<String>('shelf_sort_mode', 'recent');
 
   Future<void> setShelfSortModeName(String name) async {
     await setPref('shelf_sort_mode', name);
@@ -853,8 +933,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 库页「手动」排序的顺序（`decodeShelfManualOrder` 的输入），[library] 取
   /// `book` / `manga` / `video` / `game`。
   String libraryManualOrder(String library) =>
-      getPref('$kLibraryManualOrderPrefKeyPrefix$library', defaultValue: '')
-          as String;
+      prefOf<String>('$kLibraryManualOrderPrefKeyPrefix$library', '');
 
   Future<void> setLibraryManualOrder(String library, String encoded) =>
       setPref('$kLibraryManualOrderPrefKeyPrefix$library', encoded);
@@ -862,15 +941,14 @@ class PreferencesRepository extends ChangeNotifier
   /// 书架搜索栏「阅读状态」筛选的 [ShelfReadStatus] `.name`（unread/reading/
   /// finished）；空串 = 全部。跨重启保留（与游戏库页游玩状态筛选同一决定）。
   String get shelfReadStatusFilterName =>
-      getPref('shelf_read_status_filter', defaultValue: '') as String;
+      prefOf<String>('shelf_read_status_filter', '');
 
   Future<void> setShelfReadStatusFilterName(String name) async {
     await setPref('shelf_read_status_filter', name);
   }
 
   /// 视频库排序方式 `.name`。默认 recent（最近观看，用户拍板；一键可切回导入时间）。
-  String get videoSortModeName =>
-      getPref('video_sort_mode', defaultValue: 'recent') as String;
+  String get videoSortModeName => prefOf<String>('video_sort_mode', 'recent');
 
   Future<void> setVideoSortModeName(String name) async {
     await setPref('video_sort_mode', name);
@@ -880,7 +958,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「全部视频」系列归属筛选 `.name`（all / inSeries / standalone）。默认
   /// standalone：合集里的视频在系列页折成卡片，平铺视图默认只看散片（BUG-2835）。
   String get videoAllSeriesFilterName =>
-      getPref('video_all_series_filter', defaultValue: 'standalone') as String;
+      prefOf<String>('video_all_series_filter', 'standalone');
 
   Future<void> setVideoAllSeriesFilterName(String name) async {
     await setPref('video_all_series_filter', name);
@@ -890,8 +968,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 已折叠的合集横排行 collectionId 集（书架/视频页共用；折叠 = 行只剩行头）。
   /// 逗号串存储；解析对空串/脏值宽容（tryParse 过滤）。
   Set<int> get collapsedCollectionIds {
-    final String raw =
-        getPref('collapsed_collection_ids', defaultValue: '') as String;
+    final String raw = prefOf<String>('collapsed_collection_ids', '');
     return <int>{
       for (final String part in raw.split(','))
         if (int.tryParse(part) case final int id) id,
@@ -907,8 +984,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 游戏库合集横排行的折叠集（独立命名空间：同一个合集在书架折叠不应连带游戏库
   /// 折叠，两页各记各的）。存储格式与 [collapsedCollectionIds] 相同。
   Set<int> get gamesCollapsedCollectionIds {
-    final String raw =
-        getPref('games_collapsed_collection_ids', defaultValue: '') as String;
+    final String raw = prefOf<String>('games_collapsed_collection_ids', '');
     return <int>{
       for (final String part in raw.split(','))
         if (int.tryParse(part) case final int id) id,
@@ -923,8 +999,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 游戏库是否用列表布局（`games_library_layout` == 'list'）；默认海报网格。
   bool get gamesLibraryListLayout =>
-      (getPref('games_library_layout', defaultValue: 'grid') as String) ==
-      'list';
+      (prefOf<String>('games_library_layout', 'grid')) == 'list';
 
   Future<void> setGamesLibraryListLayout(bool list) async {
     await setPref('games_library_layout', list ? 'list' : 'grid');
@@ -937,9 +1012,7 @@ class PreferencesRepository extends ChangeNotifier
     LibraryGridDomain domain,
     WindowSizeClass sizeClass,
   ) => libraryGridFixedColumnsFrom(
-    decodeLibraryGridColumns(
-      getPref(kLibraryGridColumnsPrefKey, defaultValue: null) as String?,
-    ),
+    decodeLibraryGridColumns(prefOrNull<String>(kLibraryGridColumnsPrefKey)),
     domain,
     sizeClass,
   );
@@ -952,9 +1025,7 @@ class PreferencesRepository extends ChangeNotifier
     int? columns,
   ) async {
     final Map<String, int> next = withLibraryGridColumns(
-      decodeLibraryGridColumns(
-        getPref(kLibraryGridColumnsPrefKey, defaultValue: null) as String?,
-      ),
+      decodeLibraryGridColumns(prefOrNull<String>(kLibraryGridColumnsPrefKey)),
       domain,
       sizeClass,
       columns,
@@ -967,8 +1038,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 本地无」的条目渲染成占位卡（云角标 + 远端封面，点击下载/流播）。**默认 true**——
   /// 用户拍板远端混排默认开。关闭时占位卡全部不渲染，两页只剩本地库。离线/未配对/
   /// 后端不可达时占位卡本就不出现（远端目录拉取失败态），与本开关正交。
-  bool get showRemoteEntries =>
-      getPref('show_remote_entries', defaultValue: true) as bool;
+  bool get showRemoteEntries => prefOf<bool>('show_remote_entries', true);
 
   Future<void> setShowRemoteEntries(bool value) async {
     await setPref('show_remote_entries', value);
@@ -979,13 +1049,125 @@ class PreferencesRepository extends ChangeNotifier
   /// 按「来源身份 + 远端身份键」记（[HiddenRemoteBook.key]）——同名书在另一台
   /// host / 云盘上不受牵连。找回列表在 设置 › 同步 › 已从本机移除的远端书。
   /// 设备本地（`SyncRepository.deviceLocalPrefKeys`），不随备份 / 同步带到别的设备。
-  List<HiddenRemoteBook> get hiddenRemoteBooks => decodeHiddenRemoteBooks(
-    getPref('hidden_remote_books', defaultValue: null) as String?,
-  );
+  ///
+  /// 互联来源按 host 键（`HostIdentity.key`）记，属按 host 记账的状态
+  /// （`host_keyed_state.dart`）：配对列表加载 / 写入时的键归并在配对的库事务里改这一
+  /// 行，提交报告把它推进同一份偏好缓存（`PrefsCore`），这里读到的就是规范键。写口只有
+  /// [hideRemoteBook]（新增，host 键经 [HostKeyedScope]）与
+  /// [removeHiddenRemoteBooks] / [clearHiddenRemoteBooks]（只删），都在库事务里读改写，
+  /// 不与归并交错。
+  List<HiddenRemoteBook> get hiddenRemoteBooks =>
+      decodeHiddenRemoteBooks(prefOrNull<String>(kHiddenRemoteBooksPrefKey));
 
-  Future<void> setHiddenRemoteBooks(List<HiddenRemoteBook> books) async {
-    await setPref('hidden_remote_books', encodeHiddenRemoteBooks(books));
+  /// 把来源 [sourceId] 上的远端书 [book] 记进隐藏清单（同一本已在清单里就换成新条目），
+  /// 返回记下的那一条。条目的来源 host 由这里定，调用方不传裸 host。
+  ///
+  /// 互联来源（[hostKey] 非空）属按 host 记账的状态：经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里按现读的配对账本把 [hostKey] 规范化
+  /// 后再记（[_putHiddenRemoteBook]），不把会话里可能已被配对写口并走的旧键写进清单；
+  /// 这台 host 已不在配对列表里 → 不记，返回 null。[hostKey] 为 null（云盘来源、会话
+  /// 还没解析出 host 身份）→ 条目不分 host。
+  Future<HiddenRemoteBook?> hideRemoteBook({
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
+    String? hostKey,
+  }) async {
+    _ensureWritable('hideRemoteBook');
+    Future<HiddenRemoteBook> put(HostKeyedScope? scope) => _putHiddenRemoteBook(
+      scope,
+      sourceId: sourceId,
+      book: book,
+      sourceLabel: sourceLabel,
+    );
+    final HiddenRemoteBook? hidden = hostKey == null
+        ? await _db.transaction(() => put(null))
+        : await SyncRepository(_db).updateHostKeyedState(hostKey, put);
     notifyListeners();
+    return hidden;
+  }
+
+  /// 隐藏清单唯一的新增口：条目的来源 host 只取 [scope] 规范化过的键（null = 不分
+  /// host）。调用方负责开库事务。
+  Future<HiddenRemoteBook> _putHiddenRemoteBook(
+    HostKeyedScope? scope, {
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
+  }) async {
+    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
+      sourceId: sourceId,
+      book: book,
+      sourceHost: scope?.key,
+      sourceLabel: sourceLabel,
+    );
+    await _rewriteHiddenRemoteBooks(
+      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+        for (final HiddenRemoteBook h in current)
+          if (h.key != hidden.key) h,
+        hidden,
+      ],
+    );
+    return hidden;
+  }
+
+  /// 从隐藏清单删掉 [books]（找回列表「恢复 / 清除记录」、隐藏后的「撤销」）。
+  ///
+  /// [books] 是调用方早先拿到的条目，它的来源 host 可能已被配对写口并走（例如学到了
+  /// hostId）：在同一个库事务里按现读的配对账本把每条的 host 规范化
+  /// （[HostIdentityBook.canonicalKeyOf]，与 [hideRemoteBook] 同一口径）后再比对，
+  /// 不拿调用方手里的键直接比字符串。只删不增。
+  Future<void> removeHiddenRemoteBooks(Iterable<HiddenRemoteBook> books) async {
+    _ensureWritable('removeHiddenRemoteBooks');
+    await _db.transaction(() async {
+      final HostIdentityBook<FushiClientUrl> pairing = await SyncRepository(
+        _db,
+      ).getHostIdentityBook();
+      final Set<String> drop = <String>{};
+      for (final HiddenRemoteBook b in books) {
+        drop.add(b.key);
+        final String? host = b.sourceHost;
+        if (host == null) continue;
+        final String? canonical = pairing.canonicalKeyOf(host);
+        if (canonical == null || canonical == host) continue;
+        drop.add(
+          hiddenRemoteBookKey(
+            sourceId: b.sourceId,
+            sourceHost: canonical,
+            remoteId: b.remoteId,
+          ),
+        );
+      }
+      await _rewriteHiddenRemoteBooks(
+        (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+          for (final HiddenRemoteBook h in current)
+            if (!drop.contains(h.key)) h,
+        ],
+      );
+    });
+    notifyListeners();
+  }
+
+  /// 清空隐藏清单（找回列表「全部恢复」）。
+  Future<void> clearHiddenRemoteBooks() async {
+    _ensureWritable('clearHiddenRemoteBooks');
+    await _db.transaction(
+      () => _rewriteHiddenRemoteBooks((_) => const <HiddenRemoteBook>[]),
+    );
+    notifyListeners();
+  }
+
+  /// 隐藏清单的读改写本体：调用方负责开库事务。
+  Future<void> _rewriteHiddenRemoteBooks(
+    List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
+  ) async {
+    final List<HiddenRemoteBook> current = decodeHiddenRemoteBooks(
+      await _db.getPrefTyped<String>(kHiddenRemoteBooksPrefKey, ''),
+    );
+    await _db.setPrefTyped<String>(
+      kHiddenRemoteBooksPrefKey,
+      encodeHiddenRemoteBooks(transform(current)),
+    );
   }
 
   // ── Jellyfin / Emby 媒体服务器 ───────────────────────────────────────
@@ -999,7 +1181,7 @@ class PreferencesRepository extends ChangeNotifier
   /// （手动 = 用户自己按的，风控无从抱怨）。这条开关只管 Jellyfin/Emby：互联对端与
   /// 云盘清单是自家后端，没有这种滥用检测问题，仍归 [showRemoteEntries] 管。
   bool get jellyfinAutoListVideos =>
-      getPref('jellyfin_auto_list_videos', defaultValue: true) as bool;
+      prefOf<bool>('jellyfin_auto_list_videos', true);
 
   Future<void> setJellyfinAutoListVideos(bool value) async {
     await setPref('jellyfin_auto_list_videos', value);
@@ -1009,7 +1191,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 系列详情页在宽屏上用「海报横幅」版式（与竖屏同形：fanart 横幅在顶、hero
   /// 叠在上面）而不是两栏（左栏信息、右栏选集）。默认 false = 两栏。
   bool get videoDetailPosterLayout =>
-      getPref('video_detail_poster_layout', defaultValue: false) as bool;
+      prefOf<bool>('video_detail_poster_layout', false);
 
   Future<void> setVideoDetailPosterLayout(bool value) async {
     await setPref('video_detail_poster_layout', value);
@@ -1020,7 +1202,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 媒体服务器条目只在视频页「媒体服务器」分区按服务器自己的树浏览，不再一进
   /// 视频页就整库拍平枚举；[jellyfinAutoListVideos] 只在本开关开着时才有意义。
   bool get jellyfinShowInLibrary =>
-      getPref('jellyfin_show_in_library', defaultValue: false) as bool;
+      prefOf<bool>('jellyfin_show_in_library', false);
 
   Future<void> setJellyfinShowInLibrary(bool value) async {
     await setPref('jellyfin_show_in_library', value);
@@ -1029,17 +1211,16 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Windows：点关闭按钮 / Alt+F4 时把主窗口收进托盘继续运行，而不是退出。默认关
   /// （沿用「关闭 = 退出」）；托盘图标本身始终在，菜单里有「退出 Fushi」。
-  bool get desktopCloseToTray =>
-      getPref('desktop_close_to_tray', defaultValue: false) as bool;
+  bool get desktopCloseToTray => get(kDesktopCloseToTrayPref);
 
   Future<void> setDesktopCloseToTray(bool value) async {
-    await setPref('desktop_close_to_tray', value);
+    await set(kDesktopCloseToTrayPref, value);
     notifyListeners();
   }
 
   /// 第一次收进托盘时弹过「仍在后台运行」的系统通知了（只提示一次）。
   bool get desktopTrayHintShown =>
-      getPref('desktop_tray_hint_shown', defaultValue: false) as bool;
+      prefOf<bool>('desktop_tray_hint_shown', false);
 
   Future<void> setDesktopTrayHintShown(bool value) async {
     await setPref('desktop_tray_hint_shown', value);
@@ -1048,7 +1229,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 后台为媒体库里的在线视频作品（在线视频源 / 媒体服务器的剧）补新集。默认开；
   /// 与「番剧新集提醒」是两个开关（那个只管通知）。
   bool get videoLibraryAutoUpdate =>
-      getPref('video_library_auto_update', defaultValue: true) as bool;
+      prefOf<bool>('video_library_auto_update', true);
 
   Future<void> setVideoLibraryAutoUpdate(bool value) async {
     await setPref('video_library_auto_update', value);
@@ -1058,7 +1239,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 媒体服务器（Jellyfin/Emby）串流画质档下标；-1 = 自动（服务器允许时直播放原
   /// 文件）。选档 = 向服务器声明码率 / 宽度上限，超限由服务器转码到该档。
   int get mediaServerQualityPresetIndex =>
-      getPref('video_media_server_quality_preset', defaultValue: -1) as int;
+      prefOf<int>('video_media_server_quality_preset', -1);
 
   Future<void> setMediaServerQualityPresetIndex(int index) async {
     await setPref('video_media_server_quality_preset', index);
@@ -1071,9 +1252,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 媒体服务器多版本条目「选哪个版本」的记忆（见 [MediaServerVersionMemory]）。
   /// 单一 JSON map 落 KV 表；解析失败回退空 map。
   Map<String, String> get mediaServerVersionChoices {
-    final String raw =
-        getPref('video_media_server_version_choices', defaultValue: '')
-            as String;
+    final String raw = prefOf<String>('video_media_server_version_choices', '');
     if (raw.isEmpty) return <String, String>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -1115,60 +1294,56 @@ class PreferencesRepository extends ChangeNotifier
   /// AI 多 key 轮换的冷却记录：`{指纹: AiKeyHealth.toJson()}`（指纹见
   /// `aiKeyFingerprint`，不含 key 本身）。设备本地。解析失败回退空 map——冷却
   /// 记录丢了只等于「这些 key 下次照常再试」，不能挡住请求。
-  Map<String, AiKeyHealth> get aiKeyHealth => _decodeAiKeyHealth(
-    getPref(aiKeyHealthPrefKey, defaultValue: '') as String,
-  );
-
-  /// 正在落库的 [updateAiKeyHealth] 笔数；归零时才把缓存对齐到持久值。
-  int _aiKeyHealthWritesInFlight = 0;
+  Map<String, AiKeyHealth> get aiKeyHealth =>
+      _decodeAiKeyHealth(prefOf<String>(aiKeyHealthPrefKey, ''));
 
   /// 改一条冷却记录（[AiKeyHealthStore.update] 的偏好表实现）。不 notifyListeners：
   /// 设置页在自己的探测结束时重建，没有别的界面监听它。
   ///
   /// 对同一条记录分两处各算一次 [update]（所以它必须是纯函数）：
-  /// 1. 进程内缓存**同步**生效——请求热路径上的下一次 read 立刻看得到；
+  /// 1. 进程内缓存**同步**生效（[PrefsCore.optimistic]）——请求热路径上的下一次 read 立刻
+  ///    看得到；
   /// 2. 落库在一个事务里**重读最新持久值**、只改 [fingerprint] 这一条再写回。
   ///    弹窗词典 `:popup` 进程与主进程各有一份偏好缓存，拿自己缓存里的整份 map
   ///    覆盖写回会抹掉对方刚记的冷却；按条合并则互不影响，[update] 看到的也是
   ///    别的进程写过之后的当前值。
-  /// 最后一笔在途写完成时把缓存换成持久值（顺带收进别的进程记的条目）。
+  /// 落库有结论后缓存就是持久值（顺带收进别的进程记的条目）。
   Future<void> updateAiKeyHealth(
     String fingerprint,
     AiKeyHealthUpdate update,
   ) async {
     _ensureWritable('updateAiKeyHealth');
     final Map<String, AiKeyHealth> cached = aiKeyHealth;
-    if (_applyAiKeyHealthUpdate(cached, fingerprint, update)) {
-      _prefCache[aiKeyHealthPrefKey] = PrefCodec.encode(
-        _encodeAiKeyHealth(cached),
-      );
-    }
+    final bool cacheChanged = _applyAiKeyHealthUpdate(
+      cached,
+      fingerprint,
+      update,
+    );
     // 缓存里没变也照样去持久值上算一遍：别的进程可能刚写过这一条（例如缓存里
     // 没有、持久值里有），只看缓存就跳过会漏掉该做的清除 / 合并。没变时事务里
     // 只有一次读、不写不抬版本号。
-    _aiKeyHealthWritesInFlight++;
-    final String? persistedRaw;
-    try {
-      persistedRaw = await _db.transaction(() async {
-        final String? raw = await _db.getPref(aiKeyHealthPrefKey);
-        final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
-          raw == null ? '' : PrefCodec.decode<String>(raw, ''),
-        );
-        if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
-          return raw;
-        }
-        final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
-        await _db.setPref(aiKeyHealthPrefKey, encoded);
-        return encoded;
-      });
-    } finally {
-      _aiKeyHealthWritesInFlight--;
-    }
-    if (_aiKeyHealthWritesInFlight > 0) return;
-    if (persistedRaw == null) {
-      _prefCache.remove(aiKeyHealthPrefKey);
-    } else {
-      _prefCache[aiKeyHealthPrefKey] = persistedRaw;
+    Future<String?> mergeIntoPersisted() => _db.transaction(() async {
+      final String? raw = await _db.getPref(aiKeyHealthPrefKey);
+      final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
+        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
+      );
+      if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
+        return raw;
+      }
+      final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
+      await _db.setPref(aiKeyHealthPrefKey, encoded);
+      return encoded;
+    });
+    // 乐观值盖到这次落库有结论为止；落库写下的合并结果由连接的提交报告进缓存。
+    final String? persistedRaw = cacheChanged
+        ? await _core.optimistic<String?>(<String, String?>{
+            aiKeyHealthPrefKey: PrefCodec.encode(_encodeAiKeyHealth(cached)),
+          }, mergeIntoPersisted)
+        : await mergeIntoPersisted();
+    // 事务里没写（持久值上算出来没变）而缓存与持久值不同 = 别的进程记过别的条目：按行
+    // 重读收进来。
+    if (_core.baseRawOf(aiKeyHealthPrefKey) != persistedRaw) {
+      await _core.reloadKeys(const <String>[aiKeyHealthPrefKey]);
     }
   }
 
@@ -1245,7 +1420,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 与媒体服务器那档**分开存**：两边的档位阶梯不同（互联整体更低，因为它要解决的
   /// 就是人在外面用手机网络），共用一个下标会让同一个数字在两处指向不同画质。
   int get interconnectQualityPresetIndex =>
-      getPref('video_interconnect_quality_preset', defaultValue: -1) as int;
+      prefOf<int>('video_interconnect_quality_preset', -1);
 
   Future<void> setInterconnectQualityPresetIndex(int index) async {
     await setPref('video_interconnect_quality_preset', index);
@@ -1255,23 +1430,21 @@ class PreferencesRepository extends ChangeNotifier
   // ── yomitan-api server ───────────────────────────────────────────────
 
   bool get fushiApiServerEnabled =>
-      getPref('yomitan_api_server_enabled', defaultValue: false) as bool;
+      prefOf<bool>('yomitan_api_server_enabled', false);
 
   Future<void> setFushiApiServerEnabled(bool value) async {
     await setPref('yomitan_api_server_enabled', value);
     notifyListeners();
   }
 
-  int get fushiApiPort =>
-      getPref('yomitan_api_port', defaultValue: 19633) as int;
+  int get fushiApiPort => prefOf<int>('yomitan_api_port', 19633);
 
   Future<void> setFushiApiPort(int value) async {
     await setPref('yomitan_api_port', value);
     notifyListeners();
   }
 
-  String get fushiApiKey =>
-      getPref('yomitan_api_key', defaultValue: '') as String;
+  String get fushiApiKey => prefOf<String>('yomitan_api_key', '');
 
   Future<void> setFushiApiKey(String value) async {
     await setPref('yomitan_api_key', value);
@@ -1280,17 +1453,25 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Fushi API「允许谁连」（[FushiApiAccessMode.wireName]）。缺省 = `lan`：改造前
   /// 服务恒绑 0.0.0.0，升级的老用户保持原样不断连（用户 2026-10-20 拍板）。
-  String get fushiApiAccessMode =>
-      getPref('fushi_api_access_mode', defaultValue: 'lan') as String;
+  FushiApiAccessMode get fushiApiAccessMode => FushiApiAccessMode.fromWireName(
+    prefOf<String>('fushi_api_access_mode', 'lan'),
+  );
 
-  Future<void> setFushiApiAccessMode(String value) async {
-    await setPref('fushi_api_access_mode', value);
+  Future<void> setFushiApiAccessMode(FushiApiAccessMode value) async {
+    await setPref('fushi_api_access_mode', value.wireName);
     notifyListeners();
   }
 
+  /// 由偏好拼出的网络层访问策略。白名单写入前已在设置里校验过，这里遇到非法条目
+  /// （手改偏好 / 旧数据）只丢弃该条——丢弃只会收紧放行范围，不会放宽。
+  FushiApiAccessPolicy get fushiApiAccessPolicy => FushiApiAccessPolicy(
+    mode: fushiApiAccessMode,
+    allowedNetworks: parseFushiIpNetworks(fushiApiAllowedNetworks).networks,
+  );
+
   /// 「指定网段」模式的白名单原文（每行一个 IP / CIDR）。
   String get fushiApiAllowedNetworks =>
-      getPref('fushi_api_allowed_networks', defaultValue: '') as String;
+      prefOf<String>('fushi_api_allowed_networks', '');
 
   Future<void> setFushiApiAllowedNetworks(String value) async {
     await setPref('fushi_api_allowed_networks', value);
@@ -1302,8 +1483,7 @@ class PreferencesRepository extends ChangeNotifier
   // 关闭时回退到 Flutter 原生焦点遍历。空格不再确认焦点的行为不受此开关影响。
 
   bool get experimentalFocusNavigationEnabled =>
-      getPref('experimental_focus_navigation_enabled', defaultValue: false)
-          as bool;
+      prefOf<bool>('experimental_focus_navigation_enabled', false);
 
   Future<void> setExperimentalFocusNavigationEnabled(bool value) async {
     await setPref('experimental_focus_navigation_enabled', value);
@@ -1315,8 +1495,7 @@ class PreferencesRepository extends ChangeNotifier
   static const String _texthookerDefaultUrls =
       'ws://localhost:6677\nws://localhost:9001\nws://localhost:2333';
 
-  bool get texthookerEnabled =>
-      getPref('texthooker_enabled', defaultValue: false) as bool;
+  bool get texthookerEnabled => prefOf<bool>('texthooker_enabled', false);
 
   Future<void> setTexthookerEnabled(bool value) async {
     await setPref('texthooker_enabled', value);
@@ -1324,9 +1503,10 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   List<String> get texthookerUrls {
-    final String raw =
-        getPref('texthooker_urls', defaultValue: _texthookerDefaultUrls)
-            as String;
+    final String raw = prefOf<String>(
+      'texthooker_urls',
+      _texthookerDefaultUrls,
+    );
     return raw
         .split('\n')
         .map((String s) => s.trim())
@@ -1342,7 +1522,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 捕获工作台「新句自动查词」（反馈 q9Jcu_Zr2_）：新台词到达且列表在跟随实时时，
   /// 自动从该句第一个可查字起弹查词。默认关——自动弹窗会挡画面、频繁打扰。
   bool get texthookerAutoLookupNewLines =>
-      getPref('texthooker_auto_lookup_new_lines', defaultValue: false) as bool;
+      prefOf<bool>('texthooker_auto_lookup_new_lines', false);
 
   Future<void> setTexthookerAutoLookupNewLines(bool value) async {
     await setPref('texthooker_auto_lookup_new_lines', value);
@@ -1355,9 +1535,8 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// 真相源自 v55 起是 Drift 表 `galgames`（迁移已一次性回填，见契约 §1.7），app 侧
   /// 读写走 `GalgameRepository`。这两个访问器**只**留作回滚兜底/诊断，新代码别再用。
-  List<GalgameEntry> get legacyGalgames => decodeGalgameLibrary(
-    getPref('galgame_library', defaultValue: '') as String,
-  );
+  List<GalgameEntry> get legacyGalgames =>
+      decodeGalgameLibrary(prefOf<String>('galgame_library', ''));
 
   /// 见 [legacyGalgames]。
   Future<void> setLegacyGalgames(List<GalgameEntry> games) async {
@@ -1367,8 +1546,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 游戏库页的排序/筛选视图偏好（`GalgameLibraryView.encode()` 的 JSON 串）。
   /// 空串 = 默认视图。走现有偏好体系，不为一个视图状态新建表。
-  String get galgameLibraryView =>
-      getPref('galgame_library_view', defaultValue: '') as String;
+  String get galgameLibraryView => prefOf<String>('galgame_library_view', '');
 
   Future<void> setGalgameLibraryView(String encoded) async {
     await setPref('galgame_library_view', encoded);
@@ -1381,7 +1559,7 @@ class PreferencesRepository extends ChangeNotifier
   // 抓取要读前台应用的 UIA 文本，隐私敏感，用户显式开启才启用；关闭时全局查词只用
   // 剪贴板拿到的纯选中串（现状），不接触前台应用文本。
   bool get globalContextCaptureEnabled =>
-      getPref('lookup.global_context_capture', defaultValue: false) as bool;
+      prefOf<bool>('lookup.global_context_capture', false);
 
   Future<void> setGlobalContextCaptureEnabled(bool value) async {
     await setPref('lookup.global_context_capture', value);
@@ -1394,8 +1572,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 这**不是**「查词的目标语言」：查词流水线语言无关（18 种变换表全量加载是有意
   /// 设计），`AppModel.targetLanguage` 那个恒定单值的假抽象已于 2026-07-26 删除且
   /// 有守卫钉着。本偏好只决定输入法/软键盘切到哪种语言，不进查询链路。
-  String get lookupImeLanguage =>
-      getPref('lookup.ime_language', defaultValue: '') as String;
+  String get lookupImeLanguage => prefOf<String>('lookup.ime_language', '');
 
   Future<void> setLookupImeLanguage(String value) async {
     await setPref('lookup.ime_language', value);
@@ -1417,10 +1594,37 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 展开按钮旁的可见文字；tooltip / 无障碍名称不受此偏好影响。
   bool get floatingBallShowLabels =>
-      getPref('floating_ball.show_labels', defaultValue: true);
+      prefOf<bool>('floating_ball.show_labels', true);
 
   Future<void> setFloatingBallShowLabels(bool value) async {
     await setPref('floating_ball.show_labels', value);
+    notifyListeners();
+  }
+
+  /// 应用内悬浮球球径（dp）与收起态不透明度；读出时夹进可调范围，坏值落回出厂。
+  /// 应用外原生球不读这两项（原生几何另有常量）。
+  double get floatingBallSize {
+    final double d = get(kFloatingBallSizePref);
+    if (!d.isFinite) return kReaderFloatingBallSize;
+    return d.clamp(kReaderFloatingBallMinSize, kReaderFloatingBallMaxSize);
+  }
+
+  Future<void> setFloatingBallSize(double value) async {
+    await set(kFloatingBallSizePref, value);
+    notifyListeners();
+  }
+
+  double get floatingBallIdleOpacity {
+    final double d = get(kFloatingBallIdleOpacityPref);
+    if (!d.isFinite) return kReaderFloatingBallIdleOpacity;
+    return d.clamp(
+      kReaderFloatingBallMinIdleOpacity,
+      kReaderFloatingBallMaxIdleOpacity,
+    );
+  }
+
+  Future<void> setFloatingBallIdleOpacity(double value) async {
+    await set(kFloatingBallIdleOpacityPref, value);
     notifyListeners();
   }
 
@@ -1441,8 +1645,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 截屏识字 / 拍照查词制卡时把所点文字所在文本块的截图放进卡片图片字段（与漫画卡图
   /// 同一通道，反馈 Gz7z6Y6Mbr）。默认开。
-  bool get screenOcrCardImage =>
-      getPref('screen_ocr.card_image', defaultValue: true);
+  bool get screenOcrCardImage => prefOf<bool>('screen_ocr.card_image', true);
 
   Future<void> setScreenOcrCardImage(bool value) async {
     await setPref('screen_ocr.card_image', value);
@@ -1453,7 +1656,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户想让卡图带上文字旁边的发帖人、时间等上下文）。「制卡」按框出图，「×」不制这张
   /// 卡。只在 [screenOcrCardImage] 开着时生效。默认关：一键「+」照旧自动裁到文本块。
   bool get screenOcrCardFrameOnMine =>
-      getPref('screen_ocr.card_frame_on_mine', defaultValue: false);
+      prefOf<bool>('screen_ocr.card_frame_on_mine', false);
 
   Future<void> setScreenOcrCardFrameOnMine(bool value) async {
     await setPref('screen_ocr.card_frame_on_mine', value);
@@ -1463,7 +1666,7 @@ class PreferencesRepository extends ChangeNotifier
   /// Android 截屏识字「保持截屏会话」：第一次同意后录屏会话常驻，之后截屏识字直接取
   /// 最新帧，不再弹系统确认框（反馈 9bdhVTgq3A / LHyeNKyYjH）。默认关。
   bool get screenOcrKeepCaptureSession =>
-      getPref('screen_ocr.keep_capture_session', defaultValue: false);
+      prefOf<bool>('screen_ocr.keep_capture_session', false);
 
   Future<void> setScreenOcrKeepCaptureSession(bool value) async {
     await setPref('screen_ocr.keep_capture_session', value);
@@ -1478,7 +1681,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 常驻录系统混音环（与 galgame 会话共用同一路 loopback），应用外查词制卡带查词前最后
   /// 一句语音。默认关。Android 不持久化（每次都要用户重新同意屏幕共享）。
   bool get crossAppAudioCaptureDesktop =>
-      getPref(crossAppAudioCaptureDesktopKey, defaultValue: false);
+      prefOf<bool>(crossAppAudioCaptureDesktopKey, false);
 
   Future<void> setCrossAppAudioCaptureDesktop(bool value) async {
     await setPref(crossAppAudioCaptureDesktopKey, value);
@@ -1489,9 +1692,9 @@ class PreferencesRepository extends ChangeNotifier
   /// （[mangaOcrEnginePreference]），解析见 [resolveScreenOcrEngine]。
   ScreenOcrEngineSetting get screenOcrEngine =>
       ScreenOcrEngineSetting.fromStorage(
-        getPref(
+        prefOf<String>(
           'screen_ocr.engine',
-          defaultValue: ScreenOcrEngineSetting.followGlobal.storageValue,
+          ScreenOcrEngineSetting.followGlobal.storageValue,
         ),
       );
 
@@ -1501,7 +1704,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// OCR 游戏模式上次框选的台词区域（`GalOcrRegion.toJson` 的 JSON 串）；没框过为 null。
-  String? get galOcrRegionJson => getPref('gal_ocr_region') as String?;
+  String? get galOcrRegionJson => prefOrNull<String>('gal_ocr_region');
 
   Future<void> setGalOcrRegionJson(String json) =>
       setPref('gal_ocr_region', json);
@@ -1509,7 +1712,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 应用外悬浮球菜单里有没有「打开 Fushi」。默认有；习惯切屏回 Fushi 的人可以
   /// 关掉（反馈 9bdhVTgq3A）。
   bool get floatingBallSystemOpenApp =>
-      getPref('floating_ball.system_open_app', defaultValue: true);
+      prefOf<bool>('floating_ball.system_open_app', true);
 
   Future<void> setFloatingBallSystemOpenApp(bool value) async {
     await setPref('floating_ball.system_open_app', value);
@@ -1545,11 +1748,9 @@ class PreferencesRepository extends ChangeNotifier
   /// [FloatingBallScope.defaultButtons]。旧版只有一份全局按钮勾选
   /// （`floating_ball.actions`）：没单独设过的场景沿用它对全局按钮的取舍。
   List<String> floatingBallButtons(FloatingBallScope scope) {
-    final String raw =
-        getPref(_floatingBallButtonsKey(scope), defaultValue: '') as String;
+    final String raw = prefOf<String>(_floatingBallButtonsKey(scope), '');
     if (raw.isEmpty) {
-      final String legacy =
-          getPref('floating_ball.actions', defaultValue: '') as String;
+      final String legacy = prefOf<String>('floating_ball.actions', '');
       if (legacy.isNotEmpty) {
         final Set<String> kept = legacy == '-'
             ? <String>{}
@@ -1589,10 +1790,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 桌面应用外悬浮球的停靠边与纵向比例（与应用内球分开存：两颗球可以同时在）。
   /// Android 原生球的位置存在原生偏好里，不走这里。
   String get floatingBallSystemDock =>
-      getPref('floating_ball.system_dock', defaultValue: 'right') as String;
+      prefOf<String>('floating_ball.system_dock', 'right');
 
   double get floatingBallSystemVerticalFraction =>
-      (getPref('floating_ball.system_y', defaultValue: 0.35) as num).toDouble();
+      (prefOf<num>('floating_ball.system_y', 0.35)).toDouble();
 
   Future<void> setFloatingBallSystemPosition(String dock, double fraction) =>
       // 一个逻辑位置、两个键：同一事务落盘，不会只写进一半。
@@ -1602,11 +1803,10 @@ class PreferencesRepository extends ChangeNotifier
       });
 
   /// 应用内悬浮球停靠边（`left` / `right`）与球心纵向比例。
-  String get floatingBallDock =>
-      getPref('floating_ball.dock', defaultValue: 'right') as String;
+  String get floatingBallDock => prefOf<String>('floating_ball.dock', 'right');
 
   double get floatingBallVerticalFraction =>
-      (getPref('floating_ball.y', defaultValue: 0.62) as num).toDouble();
+      (prefOf<num>('floating_ball.y', 0.62)).toDouble();
 
   Future<void> setFloatingBallPosition(String dock, double fraction) async {
     await setPref('floating_ball.dock', dock);
@@ -1621,7 +1821,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 存储键 `clipboard_panel_block_capture` 是历史名（该偏好最初随剪贴板面板引入，
   /// 面板已删；持久化键冻结不追改，避免用户已存的开关值丢失）。
   bool get lookupBlockCapture =>
-      getPref('clipboard_panel_block_capture', defaultValue: false) as bool;
+      prefOf<bool>('clipboard_panel_block_capture', false);
 
   Future<void> setLookupBlockCapture(bool value) async {
     await setPref('clipboard_panel_block_capture', value);
@@ -1632,7 +1832,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 前台时也生效的触发源是否装上。默认开；与查词页模块（`ModuleId.lookup`）
   /// 无关——维护者拍板 pr3605：热键单独一个开关。
   bool get appExternalHotkeysEnabled =>
-      getPref('app_external_hotkeys_enabled', defaultValue: true) as bool;
+      prefOf<bool>('app_external_hotkeys_enabled', true);
 
   Future<void> setAppExternalHotkeysEnabled(bool value) async {
     await setPref('app_external_hotkeys_enabled', value);
@@ -1642,11 +1842,7 @@ class PreferencesRepository extends ChangeNotifier
   final int defaultSearchDebounceDelay = 100;
 
   int get searchDebounceDelay =>
-      getPref(
-            'auto_search_debounce_delay',
-            defaultValue: defaultSearchDebounceDelay,
-          )
-          as int;
+      prefOf<int>('auto_search_debounce_delay', defaultSearchDebounceDelay);
 
   void setSearchDebounceDelay(int debounceDelay) async {
     await setPref('auto_search_debounce_delay', debounceDelay);
@@ -1656,11 +1852,7 @@ class PreferencesRepository extends ChangeNotifier
   final double defaultDictionaryFontSize = 16;
 
   double get dictionaryFontSize =>
-      getPref(
-            'dictionary_entry_font_size',
-            defaultValue: defaultDictionaryFontSize,
-          )
-          as double;
+      prefOf<double>('dictionary_entry_font_size', defaultDictionaryFontSize);
 
   void setDictionaryFontSize(double fontSize) async {
     await setPref('dictionary_entry_font_size', fontSize);
@@ -1670,8 +1862,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 查词弹窗独立缩放系数（反馈 2jGkpD-iD6），乘在界面大小之上；读写都夹进
   /// [kPopupUiScaleMin]..[kPopupUiScaleMax]，非法值回落 1.0。
   double get popupUiScale => clampPopupUiScaleFactor(
-    (getPref('popup_ui_scale', defaultValue: kPopupUiScaleDefault) as num)
-        .toDouble(),
+    (prefOf<num>('popup_ui_scale', kPopupUiScaleDefault)).toDouble(),
   );
 
   Future<void> setPopupUiScale(double factor) async {
@@ -1682,7 +1873,7 @@ class PreferencesRepository extends ChangeNotifier
   final double defaultPopupMaxWidth = kLookupPopupDefaultWidth;
 
   double get popupMaxWidth =>
-      getPref('popup_max_width', defaultValue: defaultPopupMaxWidth) as double;
+      prefOf<double>('popup_max_width', defaultPopupMaxWidth);
 
   void setPopupMaxWidth(double width) async {
     await setPref('popup_max_width', width);
@@ -1692,8 +1883,7 @@ class PreferencesRepository extends ChangeNotifier
   final double defaultPopupMaxHeight = kLookupPopupDefaultHeight;
 
   double get popupMaxHeight =>
-      getPref('popup_max_height', defaultValue: defaultPopupMaxHeight)
-          as double;
+      prefOf<double>('popup_max_height', defaultPopupMaxHeight);
 
   void setPopupMaxHeight(double height) async {
     await setPref('popup_max_height', height);
@@ -1705,7 +1895,7 @@ class PreferencesRepository extends ChangeNotifier
   // 各自宽/高默认值等于 app 内默认（400×360），保证解锁瞬间不跳尺寸。
 
   bool get overlayLookupIndependentSize =>
-      getPref('overlay_lookup_independent_size', defaultValue: false) as bool;
+      prefOf<bool>('overlay_lookup_independent_size', false);
 
   Future<void> setOverlayLookupIndependentSize(bool value) async {
     await setPref('overlay_lookup_independent_size', value);
@@ -1713,8 +1903,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get overlayLookupMaxWidth =>
-      getPref('overlay_lookup_max_width', defaultValue: defaultPopupMaxWidth)
-          as double;
+      prefOf<double>('overlay_lookup_max_width', defaultPopupMaxWidth);
 
   void setOverlayLookupMaxWidth(double width) async {
     await setPref('overlay_lookup_max_width', width);
@@ -1722,8 +1911,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get overlayLookupMaxHeight =>
-      getPref('overlay_lookup_max_height', defaultValue: defaultPopupMaxHeight)
-          as double;
+      prefOf<double>('overlay_lookup_max_height', defaultPopupMaxHeight);
 
   void setOverlayLookupMaxHeight(double height) async {
     await setPref('overlay_lookup_max_height', height);
@@ -1736,7 +1924,7 @@ class PreferencesRepository extends ChangeNotifier
   // 挤在游戏客户区里且不能遮住正文，所以给它自己的键。默认同样 independent=false，
   // 跟随 app 内共享值，解锁后才用自己的宽高（解锁瞬间不跳尺寸）。
   bool get galCardLookupIndependentSize =>
-      getPref('gal_card_lookup_independent_size', defaultValue: false) as bool;
+      prefOf<bool>('gal_card_lookup_independent_size', false);
 
   Future<void> setGalCardLookupIndependentSize(bool value) async {
     await setPref('gal_card_lookup_independent_size', value);
@@ -1744,8 +1932,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get galCardLookupMaxWidth =>
-      getPref('gal_card_lookup_max_width', defaultValue: defaultPopupMaxWidth)
-          as double;
+      prefOf<double>('gal_card_lookup_max_width', defaultPopupMaxWidth);
 
   void setGalCardLookupMaxWidth(double width) async {
     await setPref('gal_card_lookup_max_width', width);
@@ -1753,8 +1940,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get galCardLookupMaxHeight =>
-      getPref('gal_card_lookup_max_height', defaultValue: defaultPopupMaxHeight)
-          as double;
+      prefOf<double>('gal_card_lookup_max_height', defaultPopupMaxHeight);
 
   void setGalCardLookupMaxHeight(double height) async {
     await setPref('gal_card_lookup_max_height', height);
@@ -1762,7 +1948,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get extensionPopupIndependentSize =>
-      getPref('extension_popup_independent_size', defaultValue: false) as bool;
+      prefOf<bool>('extension_popup_independent_size', false);
 
   Future<void> setExtensionPopupIndependentSize(bool value) async {
     await setPref('extension_popup_independent_size', value);
@@ -1770,8 +1956,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get extensionPopupMaxWidth =>
-      getPref('extension_popup_max_width', defaultValue: defaultPopupMaxWidth)
-          as double;
+      prefOf<double>('extension_popup_max_width', defaultPopupMaxWidth);
 
   void setExtensionPopupMaxWidth(double width) async {
     await setPref('extension_popup_max_width', width);
@@ -1779,8 +1964,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get extensionPopupMaxHeight =>
-      getPref('extension_popup_max_height', defaultValue: defaultPopupMaxHeight)
-          as double;
+      prefOf<double>('extension_popup_max_height', defaultPopupMaxHeight);
 
   void setExtensionPopupMaxHeight(double height) async {
     await setPref('extension_popup_max_height', height);
@@ -1792,10 +1976,10 @@ class PreferencesRepository extends ChangeNotifier
   // column; clamped to 1..4 both on read and write so a corrupt/out-of-range
   // stored value can never reach the CSS grid as an absurd column count.
   int get popupDictionaryColumns =>
-      (getPref('popup_dictionary_columns', defaultValue: 1) as int).clamp(1, 4);
+      (prefOf<int>('popup_dictionary_columns', 1)).clamp(1, 4);
 
   /// TODO-1357: 用户是否显式设过弹窗列数。区分「从未设→用平台默认（桌面 2 / 移动 1，
-  /// 在 [AppModel.popupDictionaryColumns] 解析）」与「显式设过→遵从其值」（三态）。
+  /// 在 `PopupDictionaryEntry.popupDictionaryColumns` 解析）」与「显式设过→遵从其值」（三态）。
   bool get hasExplicitPopupDictionaryColumns =>
       containsKey('popup_dictionary_columns');
 
@@ -1818,10 +2002,7 @@ class PreferencesRepository extends ChangeNotifier
   // absurd expand threshold; the clamp range is identical to the lookup settings
   // slider min/max.
   int get popupAutoExpandDictionaries =>
-      (getPref('popup_auto_expand_dictionaries', defaultValue: 1) as int).clamp(
-        0,
-        6,
-      );
+      (prefOf<int>('popup_auto_expand_dictionaries', 1)).clamp(0, 6);
 
   /// TODO-1357: 用户是否显式设过自动展开词典数（三态，同 [hasExplicitPopupDictionaryColumns]）。
   bool get hasExplicitPopupAutoExpandDictionaries =>
@@ -1836,8 +2017,7 @@ class PreferencesRepository extends ChangeNotifier
   // jump scrolling is an e-ink opt-in enabled only by the dedicated lookup
   // setting. getPref returns this default solely when the key was never set,
   // so existing users who already toggled the switch keep their stored value.
-  bool get popupInstantScroll =>
-      getPref('popup_instant_scroll', defaultValue: false) as bool;
+  bool get popupInstantScroll => prefOf<bool>('popup_instant_scroll', false);
 
   Future<void> setPopupInstantScroll(bool value) async {
     await setPref('popup_instant_scroll', value);
@@ -1903,8 +2083,7 @@ class PreferencesRepository extends ChangeNotifier
   // 一处存储驱动全部弹窗：in-app 三种弹窗经 popup_settings_injection 注入
   // window.__fushiPopupWheelSpeed；浏览器扩展弹窗经查词响应 theme 的 --fushi-wheel-speed 下发。
   double get popupWheelSpeed {
-    final double v = (getPref('popup_wheel_speed', defaultValue: 1.0) as num)
-        .toDouble();
+    final double v = (prefOf<num>('popup_wheel_speed', 1.0)).toDouble();
     return v.isFinite ? v.clamp(0.5, 5.0) : 1.0;
   }
 
@@ -1920,8 +2099,7 @@ class PreferencesRepository extends ChangeNotifier
   //
   // BUG-4713 起它只管**不属于四个媒体模块的宿主**（查词页 / 外部弹窗 / 悬浮歌词），
   // 不再是各模块的总开关；模块各自的值见 [popupBottomDockedIn]。键名冻结不改。
-  bool get popupBottomDocked =>
-      getPref('popup_bottom_docked', defaultValue: false) as bool;
+  bool get popupBottomDocked => prefOf<bool>('popup_bottom_docked', false);
 
   Future<void> setPopupBottomDocked(bool value) async {
     await setPrefs(<String, dynamic>{
@@ -1995,9 +2173,9 @@ class PreferencesRepository extends ChangeNotifier
     final String? key = popupBottomDockedKeyFor(module);
     if (key == null) return popupBottomDocked;
     if (_popupBottomDockedPerModule) {
-      return getPref(key, defaultValue: false) as bool;
+      return prefOf<bool>(key, false);
     }
-    return popupBottomDocked && (getPref(key, defaultValue: true) as bool);
+    return popupBottomDocked && (prefOf<bool>(key, true));
   }
 
   Future<void> setPopupBottomDockedIn(ModuleId module, bool value) async {
@@ -2018,8 +2196,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 首页根路由上 globalBack 原本是 no-op，开了才把这一步接成「最小化主窗」；只对
   /// 桌面有意义（移动端没有「最小化」这回事，消费端按平台早退）。
   bool get lookupPageEscapeMinimizesWindow =>
-      getPref('lookup_page_escape_minimizes_window', defaultValue: false)
-          as bool;
+      prefOf<bool>('lookup_page_escape_minimizes_window', false);
 
   Future<void> setLookupPageEscapeMinimizesWindow(bool value) async {
     await setPref('lookup_page_escape_minimizes_window', value);
@@ -2030,7 +2207,7 @@ class PreferencesRepository extends ChangeNotifier
   /// OFF：只查原文字形；打开后查 这个 也会出按 這個 建索引的词条（反之亦然）。只在查词
   /// 按中文处理时生效，判据见 `lookupUsesChineseScriptVariants`。
   bool get lookupChineseScriptVariants =>
-      getPref(kLookupChineseScriptVariantsPrefKey, defaultValue: false) as bool;
+      prefOf<bool>(kLookupChineseScriptVariantsPrefKey, false);
 
   Future<void> setLookupChineseScriptVariants(bool value) async {
     await setPref(kLookupChineseScriptVariantsPrefKey, value);
@@ -2040,7 +2217,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 查词结果滚到顶后继续下拉 = 清空查询、回到搜索历史。默认 ON（原行为）；用户
   /// 往上翻结果时常顶到头被甩回历史（反馈 3D-JH966Kr），关掉后下拉什么都不做。
   bool get lookupPagePullToClear =>
-      getPref('lookup_page_pull_to_clear', defaultValue: true) as bool;
+      prefOf<bool>('lookup_page_pull_to_clear', true);
 
   Future<void> setLookupPagePullToClear(bool value) async {
     await setPref('lookup_page_pull_to_clear', value);
@@ -2051,15 +2228,14 @@ class PreferencesRepository extends ChangeNotifier
   /// 弹出软键盘，BUG-2687 的有意行为）。默认 ON；键盘在小屏上占掉大半屏（反馈
   /// cczhbM7ZOI），关掉后只有用户自己点搜索框才弹。显式「聚焦搜索框」热键不受影响。
   bool get lookupPageAutoShowKeyboard =>
-      getPref('lookup_page_auto_show_keyboard', defaultValue: true) as bool;
+      prefOf<bool>('lookup_page_auto_show_keyboard', true);
 
   Future<void> setLookupPageAutoShowKeyboard(bool value) async {
     await setPref('lookup_page_auto_show_keyboard', value);
     notifyListeners();
   }
 
-  bool get isFirstTimeSetup =>
-      getPref('first_time_setup', defaultValue: true) as bool;
+  bool get isFirstTimeSetup => prefOf<bool>('first_time_setup', true);
 
   void setFirstTimeSetupFlag() async {
     await setPref('first_time_setup', false);
@@ -2088,7 +2264,7 @@ class PreferencesRepository extends ChangeNotifier
         getPref(srsMiningTargetInstallDefaultKey, defaultValue: null) == null) {
       return false;
     }
-    return getPref(module.prefKey, defaultValue: module.defaultEnabled) as bool;
+    return prefOf<bool>(module.prefKey, module.defaultEnabled);
   }
 
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
@@ -2097,15 +2273,13 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 「功能模块」的用户排序（底栏 / 侧栏 tab 顺序）。与开关同为设备本地键
-  /// （[ModuleId.devicePrefKeys]）；缺省空 = 枚举顺序。
-  List<ModuleId> get moduleOrder => ModuleId.parseOrder(
-    getPref(ModuleId.orderPrefKey, defaultValue: '') as String,
-  );
+  /// （[ModuleId.prefKeyDefs]）；缺省空 = 枚举顺序。
+  List<ModuleId> get moduleOrder =>
+      ModuleId.parseOrder(prefOf<String>(ModuleId.orderPrefKey, ''));
 
   /// 「设置」tab 在用户排序里的位置（[ModuleId.parseSettingsSlot]）；null = 最后。
-  int? get moduleSettingsSlot => ModuleId.parseSettingsSlot(
-    getPref(ModuleId.orderPrefKey, defaultValue: '') as String,
-  );
+  int? get moduleSettingsSlot =>
+      ModuleId.parseSettingsSlot(prefOf<String>(ModuleId.orderPrefKey, ''));
 
   /// 写模块顺序。[settingsSlot] 必须显式给（保留现状就传 [moduleSettingsSlot]）：
   /// 顺序与设置位置存在同一个键里，漏传就会把用户排好的设置位置悄悄抹掉。
@@ -2124,8 +2298,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 全新安装在 HomePage 的 `first_time_setup` 首帧分支里显式写 false，向导
   /// 关闭后写回 true——中途杀进程下次启动值仍是 false，会重新弹出。备份合并的
   /// insert-if-absent 天然不会覆盖本键（描述本库自身状态，同 `first_time_setup`）。
-  bool get onboardingCompleted =>
-      getPref('onboarding_completed', defaultValue: true) as bool;
+  bool get onboardingCompleted => prefOf<bool>('onboarding_completed', true);
 
   Future<void> setOnboardingCompleted({required bool value}) async {
     await setPref('onboarding_completed', value);
@@ -2134,8 +2307,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 新手引导是否**走完**（最后一步点了「开始使用」）。与 [onboardingCompleted]
   /// 的区别：后者是「首启自动弹过了」，跳过 / 返回关掉向导也算；本键只认走完。
   /// 缺省 true（老安装不出首页引导卡），全新安装首帧显式写 false。
-  bool get onboardingFinished =>
-      getPref('onboarding_finished', defaultValue: true) as bool;
+  bool get onboardingFinished => prefOf<bool>('onboarding_finished', true);
 
   Future<void> setOnboardingFinished({required bool value}) async {
     await setPref('onboarding_finished', value);
@@ -2144,7 +2316,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 首页「新手引导」卡被点了「不再显示」。
   bool get onboardingHomeCardDismissed =>
-      getPref('onboarding_home_card_dismissed', defaultValue: false) as bool;
+      prefOf<bool>('onboarding_home_card_dismissed', false);
 
   Future<void> setOnboardingHomeCardDismissed({required bool value}) async {
     await setPref('onboarding_home_card_dismissed', value);
@@ -2154,11 +2326,7 @@ class PreferencesRepository extends ChangeNotifier
   final int defaultMaximumDictionaryTermsInResult = 10;
 
   int get maximumTerms =>
-      getPref(
-            'maximum_terms',
-            defaultValue: defaultMaximumDictionaryTermsInResult,
-          )
-          as int;
+      prefOf<int>('maximum_terms', defaultMaximumDictionaryTermsInResult);
 
   void setMaximumTerms(int value) async {
     await setPref('maximum_terms', value);
@@ -2169,8 +2337,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 当最长候选。int，默认 [FushiDicts.defaultScanLength]，读写都夹到
   /// [FushiDicts.minScanLength]..[FushiDicts.maxScanLength]（库里存了越界值也不外泄）。
   int get lookupScanLength => FushiDicts.clampScanLength(
-    getPref('lookup_scan_length', defaultValue: FushiDicts.defaultScanLength)
-        as int,
+    prefOf<int>('lookup_scan_length', FushiDicts.defaultScanLength),
   );
 
   Future<void> setLookupScanLength(int value) async {
@@ -2180,8 +2347,7 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── home tab ─────────────────────────────────────────────────────────
 
-  int get currentHomeTabIndex =>
-      getPref('current_home_tab_index', defaultValue: 0) as int;
+  int get currentHomeTabIndex => prefOf<int>('current_home_tab_index', 0);
 
   Future<void> setCurrentHomeTabIndex(int index) async {
     await setPref('current_home_tab_index', index);
@@ -2200,8 +2366,10 @@ class PreferencesRepository extends ChangeNotifier
   ModuleId? get startupModule {
     final Object? stored = getPref(ModuleId.startupPrefKey);
     if (stored is String) return ModuleId.tryParsePrefKey(stored);
-    final bool legacyLookup =
-        getPref(legacyStartupDictionaryTabKey, defaultValue: false) as bool;
+    final bool legacyLookup = prefOf<bool>(
+      legacyStartupDictionaryTabKey,
+      false,
+    );
     return legacyLookup ? ModuleId.lookup : null;
   }
 
@@ -2211,7 +2379,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get reverseNavigationBar =>
-      getPref('reverse_navigation_bar', defaultValue: false) as bool;
+      prefOf<bool>('reverse_navigation_bar', false);
 
   void toggleReverseNavigationBar() async {
     await setPref('reverse_navigation_bar', !reverseNavigationBar);
@@ -2222,8 +2390,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `''` = 未选过（按窗口尺寸档：expanded 档展开、medium 档收起）、
   /// `'expanded'` / `'collapsed'`。由 rail 顶部的菜单钮切换并记忆。
   bool? get navRailExpanded {
-    final String value =
-        getPref('nav_rail_expanded', defaultValue: '') as String;
+    final String value = prefOf<String>('nav_rail_expanded', '');
     if (value == 'expanded') return true;
     if (value == 'collapsed') return false;
     return null;
@@ -2236,8 +2403,7 @@ class PreferencesRepository extends ChangeNotifier
   /// MD3 悬浮底栏是否在图标下显示标签。默认关 = M3E floating toolbar 的纯图标
   /// 形态（标签进 tooltip / 语义；用户 2026-10-06「底部栏的文字砍掉」）。只有
   /// 显式打开过开关、库里存了 true 的用户才继续显示标签。
-  bool get navBarLabelsVisible =>
-      getPref('nav_bar_labels_visible', defaultValue: false) as bool;
+  bool get navBarLabelsVisible => prefOf<bool>('nav_bar_labels_visible', false);
 
   Future<void> setNavBarLabelsVisible(bool value) async {
     await setPref('nav_bar_labels_visible', value);
@@ -2247,9 +2413,8 @@ class PreferencesRepository extends ChangeNotifier
   /// 手机底栏形态（[AdaptiveNavBarStyle]）：平铺 / 分页滑动。没写过时取
   /// [AdaptiveNavBarStyle.defaultStyle]（2026-10-16 起为分页滑动）；只在用户
   /// 显式选择时落库，所以「没选过」与「选了平铺」可区分。
-  AdaptiveNavBarStyle get navBarStyle => AdaptiveNavBarStyle.fromPref(
-    getPref('nav_bar_style', defaultValue: '') as String,
-  );
+  AdaptiveNavBarStyle get navBarStyle =>
+      AdaptiveNavBarStyle.fromPref(prefOf<String>('nav_bar_style', ''));
 
   Future<void> setNavBarStyle(AdaptiveNavBarStyle value) async {
     await setPref('nav_bar_style', value.prefValue);
@@ -2257,7 +2422,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get reverseReaderBottomBar =>
-      getPref('reverse_reader_bottom_bar', defaultValue: false) as bool;
+      prefOf<bool>('reverse_reader_bottom_bar', false);
 
   void toggleReverseReaderBottomBar() async {
     await setPref('reverse_reader_bottom_bar', !reverseReaderBottomBar);
@@ -2266,8 +2431,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 启用的 mpv 着色器（JSON 字符串数组的文件名，相对着色器目录）。空串=未启用。
   /// 解析/编码见 video_shader_manager.dart 的 encode/decodeEnabledShaders。
-  String get videoShadersEnabled =>
-      getPref('video_shaders_enabled', defaultValue: '') as String;
+  String get videoShadersEnabled => prefOf<String>('video_shaders_enabled', '');
 
   Future<void> setVideoShadersEnabled(String json) async {
     await setPref('video_shaders_enabled', json);
@@ -2278,7 +2442,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 探到的结果缓存，存 [MpvLuaCapability.name]）。全局设置页没有播放器，靠这份
   /// 缓存如实说明脚本开关在本平台是否可用。默认 unknown = 从未播过视频。
   MpvLuaCapability get videoMpvLuaCapability => MpvLuaCapability.fromName(
-    getPref('video_mpv_lua_capability', defaultValue: 'unknown') as String,
+    prefOf<String>('video_mpv_lua_capability', 'unknown'),
   );
 
   Future<void> setVideoMpvLuaCapability(MpvLuaCapability value) async {
@@ -2289,8 +2453,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 用户手动指定的本机 mpv 配置/着色器目录（「从本机 mpv 导入」自动找不到时指定后
   /// 记住，下次优先扫它）。空串=未指定，走自动候选目录。
-  String get videoMpvShaderDir =>
-      getPref('video_mpv_shader_dir', defaultValue: '') as String;
+  String get videoMpvShaderDir => prefOf<String>('video_mpv_shader_dir', '');
 
   Future<void> setVideoMpvShaderDir(String dir) async {
     await setPref('video_mpv_shader_dir', dir);
@@ -2303,8 +2466,7 @@ class PreferencesRepository extends ChangeNotifier
   /// / [VideoSubtitleObscureMode.hide] 都让本 getter 返回 true（旧版本回滚读到的就是
   /// 「开着遮蔽」、退化成模糊，不丢遮蔽意图）。真正的精确三态请读
   /// [videoSubtitleObscureMode]；本 getter 只是派生兼容层。
-  bool get videoSubtitleBlur =>
-      getPref('video_subtitle_blur', defaultValue: false) as bool;
+  bool get videoSubtitleBlur => prefOf<bool>('video_subtitle_blur', false);
 
   Future<void> setVideoSubtitleBlur(bool value) async {
     await setPref('video_subtitle_blur', value);
@@ -2320,9 +2482,8 @@ class PreferencesRepository extends ChangeNotifier
   /// 使旧版本只读历史键时退化成 blur。
   VideoSubtitleObscureMode get videoSubtitleObscureMode =>
       VideoSubtitleObscureMode.fromFlags(
-        blurFlag: getPref('video_subtitle_blur', defaultValue: false) as bool,
-        hideFlag:
-            getPref('video_subtitle_obscure_hide', defaultValue: false) as bool,
+        blurFlag: prefOf<bool>('video_subtitle_blur', false),
+        hideFlag: prefOf<bool>('video_subtitle_obscure_hide', false),
       );
 
   /// 两个 key 是**同一个**三态设置，故走 [setPrefs] 单事务落盘（省一次事务提交，且
@@ -2353,15 +2514,8 @@ class PreferencesRepository extends ChangeNotifier
   /// 默认 none：副字幕历史行为=正常显示、不遮蔽。
   VideoSubtitleObscureMode get videoSecondarySubtitleObscureMode =>
       VideoSubtitleObscureMode.fromFlags(
-        blurFlag:
-            getPref('video_secondary_subtitle_blur', defaultValue: false)
-                as bool,
-        hideFlag:
-            getPref(
-                  'video_secondary_subtitle_obscure_hide',
-                  defaultValue: false,
-                )
-                as bool,
+        blurFlag: prefOf<bool>('video_secondary_subtitle_blur', false),
+        hideFlag: prefOf<bool>('video_secondary_subtitle_obscure_hide', false),
       );
 
   /// 单事务落盘 + 刻意不广播，理由与主字幕 [setVideoSubtitleObscureMode] 完全同构
@@ -2384,7 +2538,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 开关（没有快捷键路径），一次全局重建换来所有读取方（overlay、面板回显）无条件
   /// 同步，不必各自补刷新。
   bool get videoSubtitleObscureReveal =>
-      getPref('video_subtitle_obscure_reveal', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_obscure_reveal', true);
 
   Future<void> setVideoSubtitleObscureReveal(bool value) async {
     await setPref('video_subtitle_obscure_reveal', value);
@@ -2395,7 +2549,7 @@ class PreferencesRepository extends ChangeNotifier
   /// setter 照常广播：播放页遮布层与设置面板回显无条件同步。
   VideoSubtitleMaskConfig get videoSubtitleMask =>
       VideoSubtitleMaskConfig.fromJson(
-        getPref('video_subtitle_mask', defaultValue: '') as String?,
+        prefOrNull<String>('video_subtitle_mask', defaultValue: ''),
       );
 
   Future<void> setVideoSubtitleMask(VideoSubtitleMaskConfig value) async {
@@ -2413,12 +2567,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 副字幕的「临时显形」开关（用户要求主 / 副分开配置）。**未写过时继承主字幕的
   /// 值**：拆分前这是主副共用的一个总闸，关过它的老用户副字幕也得继续保持遮蔽。
-  bool get videoSecondarySubtitleObscureReveal =>
-      getPref(
-            'video_secondary_subtitle_obscure_reveal',
-            defaultValue: videoSubtitleObscureReveal,
-          )
-          as bool;
+  bool get videoSecondarySubtitleObscureReveal => prefOf<bool>(
+    'video_secondary_subtitle_obscure_reveal',
+    videoSubtitleObscureReveal,
+  );
 
   Future<void> setVideoSecondarySubtitleObscureReveal(bool value) async {
     await setPref('video_secondary_subtitle_obscure_reveal', value);
@@ -2430,7 +2582,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 每次打开都重置成开；现在落 Drift `preferences`，用户关掉后跨开关 / 跨重启都记住。
   /// getPref 仅在该 key 从未写过时返回默认 true，已切过开关的用户保留其存值。
   bool get videoSubtitleListAutoScroll =>
-      getPref('video_subtitle_list_auto_scroll', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_list_auto_scroll', true);
 
   Future<void> setVideoSubtitleListAutoScroll(bool value) async {
     await setPref('video_subtitle_list_auto_scroll', value);
@@ -2440,7 +2592,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 视频字幕列表「点字幕查词」开关：默认开（与旧行为一致）；关掉后列表行只做跳转，
   /// 与 [VideoSubtitleJumpPanel] 头部的切换钮一一对应，跨开关 / 跨重启记住。
   bool get videoSubtitleListTapLookup =>
-      getPref('video_subtitle_list_tap_lookup', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_list_tap_lookup', true);
 
   Future<void> setVideoSubtitleListTapLookup(bool value) async {
     await setPref('video_subtitle_list_tap_lookup', value);
@@ -2452,7 +2604,7 @@ class PreferencesRepository extends ChangeNotifier
   /// [VideoSubtitleJumpPanel] 的「显示特效字幕」切换钮一一对应，跨开关 / 跨重启记住；
   /// 只影响列表，不影响播放画面上的字幕。键名沿用（存量偏好键冻结）。
   bool get videoSubtitleListShowEffects =>
-      getPref('video_subtitle_list_show_effects', defaultValue: false) as bool;
+      prefOf<bool>('video_subtitle_list_show_effects', false);
 
   Future<void> setVideoSubtitleListShowEffects(bool value) async {
     await setPref('video_subtitle_list_show_effects', value);
@@ -2462,7 +2614,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 视频字幕列表上次打开的页签（xlzGuK5YmD）：`VideoSubtitleListFilter.name`
   /// （`all` / `favorites`），默认 `all`。下次打开列表恢复到它，跨开关 / 跨重启记住。
   String get videoSubtitleListFilter =>
-      getPref('video_subtitle_list_filter', defaultValue: 'all') as String;
+      prefOf<String>('video_subtitle_list_filter', 'all');
 
   Future<void> setVideoSubtitleListFilter(String value) async {
     await setPref('video_subtitle_list_filter', value);
@@ -2474,7 +2626,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 默认档；现在落 Drift `preferences`，用户放大后跨开关 / 跨重启都记住。仅在该 key 从未
   /// 写过时返回默认；越界由面板 seed 时 clamp（档位数组扩容后旧存值仍安全）。
   int get videoSubtitleListFontScaleIndex =>
-      getPref('video_subtitle_list_font_scale_index', defaultValue: 1) as int;
+      prefOf<int>('video_subtitle_list_font_scale_index', 1);
 
   Future<void> setVideoSubtitleListFontScaleIndex(int value) async {
     await setPref('video_subtitle_list_font_scale_index', value);
@@ -2486,7 +2638,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 跨重启都记住。0 语义即「跟随自适应」，故清除自定义只需存回 0。页面读取时对存值再做
   /// 一次 clamp（防跨设备屏宽差异下存值超出合理范围）。
   double get videoSubtitleListWidth =>
-      (getPref('video_subtitle_list_width', defaultValue: 0) as num).toDouble();
+      (prefOf<num>('video_subtitle_list_width', 0)).toDouble();
 
   Future<void> setVideoSubtitleListWidth(double value) async {
     await setPref('video_subtitle_list_width', value);
@@ -2496,8 +2648,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 播放列表自动连播开关（TODO-639）：默认开启。一集播完后，开则倒计时自动进下一集
   /// （倒计时期间可点「取消」按钮停在本集），关则停在本集结束不自动推进。
   /// getPref 仅在该 key 从未写过时返回默认 true，已切过开关的用户保留其存值。
-  bool get videoAutoPlayNext =>
-      getPref('video_auto_play_next', defaultValue: true) as bool;
+  bool get videoAutoPlayNext => prefOf<bool>('video_auto_play_next', true);
 
   Future<void> setVideoAutoPlayNext(bool value) async {
     await setPref('video_auto_play_next', value);
@@ -2507,8 +2658,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 视频断点续播（video_resume.dart）。默认每个视频都续播（加开关前的行为）；
   /// 关掉只影响打开时的起点，进度照常记。
   VideoResumeMode get videoResumeMode => VideoResumeMode.fromWire(
-    getPref('video_resume_mode', defaultValue: VideoResumeMode.all.wire)
-        as String?,
+    prefOrNull<String>(
+      'video_resume_mode',
+      defaultValue: VideoResumeMode.all.wire,
+    ),
   );
 
   Future<void> setVideoResumeMode(VideoResumeMode value) async {
@@ -2519,11 +2672,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 合集自动连播的选集顺序（拍板台 QHbRRctQdW）：顺序 / 随机。旧库没有该 key
   /// 时按顺序（历史行为），不需要迁移。
   VideoPlaylistOrder get videoPlaylistOrder => VideoPlaylistOrder.fromStorage(
-    getPref(
-          'video_playlist_order',
-          defaultValue: VideoPlaylistOrder.fallback.storageValue,
-        )
-        as String,
+    prefOf<String>(
+      'video_playlist_order',
+      VideoPlaylistOrder.fallback.storageValue,
+    ),
   );
 
   Future<void> setVideoPlaylistOrder(VideoPlaylistOrder order) async {
@@ -2534,7 +2686,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 原盘会话自动全屏（仅桌面端，默认开）：进原盘会话时窗口切全屏，退出时恢复进入前
   /// 的窗口状态（最大化 / 尺寸 / 位置）。
   bool get videoDiscAutoFullscreen =>
-      getPref('video_disc_auto_fullscreen', defaultValue: true) as bool;
+      prefOf<bool>('video_disc_auto_fullscreen', true);
 
   Future<void> setVideoDiscAutoFullscreen(bool value) async {
     await setPref('video_disc_auto_fullscreen', value);
@@ -2544,12 +2696,12 @@ class PreferencesRepository extends ChangeNotifier
   /// 原盘启动动画（默认开）：封面从卡片位置放大铺满再淡入盘菜单；减弱动态效果 /
   /// 墨水屏下时长本就归零。
   bool get videoDiscLaunchAnimation =>
-      getPref('video_disc_launch_animation', defaultValue: true) as bool;
+      prefOf<bool>('video_disc_launch_animation', true);
 
   /// 作品图谱 L2：进入识别出的片头 / 片尾时自动跳过（默认关：识别是推断，让用户
   /// 自己决定开不开）。
   bool get videoThemeSongAutoSkip =>
-      getPref('video_theme_song_auto_skip', defaultValue: false) as bool;
+      prefOf<bool>('video_theme_song_auto_skip', false);
 
   Future<void> setVideoThemeSongAutoSkip(bool value) async {
     await setPref('video_theme_song_auto_skip', value);
@@ -2564,7 +2716,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 原盘默认进入菜单（默认开）：原盘作品详情页的主按钮打开原盘菜单；关掉后主按钮
   /// 直接播放正片，菜单入口留在次按钮。
   bool get videoDiscOpenMenuByDefault =>
-      getPref('video_disc_open_menu_by_default', defaultValue: true) as bool;
+      prefOf<bool>('video_disc_open_menu_by_default', true);
 
   Future<void> setVideoDiscOpenMenuByDefault(bool value) async {
     await setPref('video_disc_open_menu_by_default', value);
@@ -2580,7 +2732,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 小窗档不受它管：那里完整进度条已被 theme 收起，细线是唯一的进度指示，
   /// 判据统一在 `videoSlimProgressBarVisible`（video_controls_density.dart）。
   bool get videoSlimProgressBar =>
-      getPref('video_slim_progress_bar', defaultValue: false) as bool;
+      prefOf<bool>('video_slim_progress_bar', false);
 
   Future<void> setVideoSlimProgressBar(bool value) async {
     await setPref('video_slim_progress_bar', value);
@@ -2606,8 +2758,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 顶栏显示返回 / 前进图标（默认开）。关掉照样记录跳转。
-  bool get jumpHistoryToolbar =>
-      getPref('jump_history_toolbar', defaultValue: true) as bool;
+  bool get jumpHistoryToolbar => prefOf<bool>('jump_history_toolbar', true);
 
   Future<void> setJumpHistoryToolbar(bool value) async {
     await setPref('jump_history_toolbar', value);
@@ -2616,7 +2767,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 进度条 / 页码滑块上画跳转点刻度（默认开）。
   bool get jumpHistoryProgressMarks =>
-      getPref('jump_history_progress_marks', defaultValue: true) as bool;
+      prefOf<bool>('jump_history_progress_marks', true);
 
   Future<void> setJumpHistoryProgressMarks(bool value) async {
     await setPref('jump_history_progress_marks', value);
@@ -2626,7 +2777,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 播放器底栏时间显示「剩余时长」（`-12:34 / 24:00`）而不是已播时长。
   /// 默认 false；点按底栏时间切换并记住。
   bool get videoTimeDisplayRemaining =>
-      getPref('video_time_display_remaining', defaultValue: false) as bool;
+      prefOf<bool>('video_time_display_remaining', false);
 
   Future<void> setVideoTimeDisplayRemaining(bool value) async {
     await setPref('video_time_display_remaining', value);
@@ -2636,8 +2787,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 旧本地封面补齐开关。现只控制 sidecar / 本地封面 sweep，不会发起元数据
   /// 网络请求；保留该偏好用于兼容已有设备设置。在线刮削统一由
   /// `VideoSourceScrapeCoordinator` 管理。
-  bool get videoAutoScrape =>
-      getPref('video_auto_scrape', defaultValue: true) as bool;
+  bool get videoAutoScrape => prefOf<bool>('video_auto_scrape', true);
 
   Future<void> setVideoAutoScrape(bool value) async {
     await setPref('video_auto_scrape', value);
@@ -2651,7 +2801,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 会下载 AniDB 每日标题包、并在配了客户端身份时打 AniDB/TMDB，是一项会联网的
   /// 后台行为，必须有自己的、用户可见可关的开关。
   bool get videoLibraryAutoBackfillScrape =>
-      getPref('video_library_auto_backfill_scrape', defaultValue: true) as bool;
+      prefOf<bool>('video_library_auto_backfill_scrape', true);
 
   Future<void> setVideoLibraryAutoBackfillScrape(bool value) async {
     await setPref('video_library_auto_backfill_scrape', value);
@@ -2663,11 +2813,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 仍在画质设置里）。getPref 仅在该 key 从未写过时返回默认 false。
   /// 远端原盘流式播放「反复缓冲 → 建议下载到本机」提示的「不再提示」。默认 false。
   bool get videoDiscRemoteBufferingNoticeSuppressed =>
-      getPref(
-            'video_disc_remote_buffering_notice_suppressed',
-            defaultValue: false,
-          )
-          as bool;
+      prefOf<bool>('video_disc_remote_buffering_notice_suppressed', false);
 
   Future<void> setVideoDiscRemoteBufferingNoticeSuppressed(bool value) async {
     await setPref('video_disc_remote_buffering_notice_suppressed', value);
@@ -2675,8 +2821,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get videoBlackFlickerNoticeSuppressed =>
-      getPref('video_black_flicker_notice_suppressed', defaultValue: false)
-          as bool;
+      prefOf<bool>('video_black_flicker_notice_suppressed', false);
 
   Future<void> setVideoBlackFlickerNoticeSuppressed(bool value) async {
     await setPref('video_black_flicker_notice_suppressed', value);
@@ -2684,8 +2829,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 视频弹幕 overlay 开关：**默认关闭**，用户显式开启后才显示（且需有本地/在线弹幕源）。
-  bool get videoDanmakuEnabled =>
-      getPref('video_danmaku_enabled', defaultValue: false) as bool;
+  bool get videoDanmakuEnabled => prefOf<bool>('video_danmaku_enabled', false);
 
   Future<void> setVideoDanmakuEnabled(bool value) async {
     await setPref('video_danmaku_enabled', value);
@@ -2694,7 +2838,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 是否在本地 sidecar 不可用时尝试在线 Dandanplay 精确匹配。
   bool get videoDanmakuOnlineEnabled =>
-      getPref('video_danmaku_online_enabled', defaultValue: true) as bool;
+      prefOf<bool>('video_danmaku_online_enabled', true);
 
   Future<void> setVideoDanmakuOnlineEnabled(bool value) async {
     await setPref('video_danmaku_online_enabled', value);
@@ -2702,11 +2846,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   int get videoDanmakuMaxActive => normalizeVideoDanmakuMaxActive(
-    getPref(
-          'video_danmaku_max_active',
-          defaultValue: kDefaultVideoDanmakuMaxActive,
-        )
-        as int,
+    prefOf<int>('video_danmaku_max_active', kDefaultVideoDanmakuMaxActive),
   );
 
   Future<void> setVideoDanmakuMaxActive(int value) async {
@@ -2718,31 +2858,25 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// Dandanplay 弹幕来源配置（自建服务器地址 + 可选 API 凭据，JSON；见
-  /// [DandanplayConfig]）。读时同步推送进程级 [DandanplayConfig.current]，使无参
-  /// 构造的 [DandanplayClient]（播放页里）立即吃到配置，无需改播放页的构造调用点。
-  DandanplayConfig get videoDanmakuConfig {
-    final DandanplayConfig config = DandanplayConfig.decode(
-      getPref('video_danmaku_config', defaultValue: '') as String,
-    );
-    DandanplayConfig.current = config;
-    return config;
-  }
+  /// [DandanplayConfig]）。进程级 [DandanplayConfig.current]（播放页里无参构造的
+  /// [DandanplayClient] 读它）是这个键的登记镜像（[_ensureProcessMirrors]）：写入、切
+  /// Profile、别的进程改过都自动跟上。
+  DandanplayConfig get videoDanmakuConfig =>
+      DandanplayConfig.decode(prefOf<String>('video_danmaku_config', ''));
 
   Future<void> setVideoDanmakuConfig(DandanplayConfig config) async {
-    DandanplayConfig.current = config;
     await setPref('video_danmaku_config', DandanplayConfig.encode(config));
     notifyListeners();
   }
 
   /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
   /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
-  QbConnectionConfig? get qbConnectionConfig => decodeQbConnectionConfig(
-    getPref('qb_connection_config', defaultValue: '') as String,
-  );
+  QbConnectionConfig? get qbConnectionConfig =>
+      decodeQbConnectionConfig(prefOf<String>(kQbConnectionConfigPrefKey, ''));
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await setPref(
-      'qb_connection_config',
+      kQbConnectionConfigPrefKey,
       config == null ? '' : encodeQbConnectionConfig(config),
     );
     notifyListeners();
@@ -2776,8 +2910,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 逐条容错在 [decodeOpdsServerConfigs] 里：一条记录坏掉只丢那一条，不让
   /// 整份服务器列表消失（否则用户会看到「我的书库全没了」）。
   List<OpdsServerConfig> get discoveryOpdsServers {
-    final String raw =
-        getPref('discovery_opds_servers', defaultValue: '') as String;
+    final String raw = prefOf<String>('discovery_opds_servers', '');
     if (raw.trim().isEmpty) return const <OpdsServerConfig>[];
     try {
       return decodeOpdsServerConfigs(raw);
@@ -2809,7 +2942,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户自配的 Kavita 服务器清单（设备本地；含 base64 API key）。
   /// 逐条容错同 [discoveryOpdsServers]。
   List<KavitaServerConfig> get kavitaServers {
-    final String raw = getPref(kKavitaServersPref, defaultValue: '') as String;
+    final String raw = prefOf<String>(kKavitaServersPref, '');
     if (raw.trim().isEmpty) return const <KavitaServerConfig>[];
     try {
       return decodeKavitaServerConfigs(raw);
@@ -2831,8 +2964,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户自配的 AList / OpenList 站点清单（设备本地；含 base64 密码）。
   /// 逐条容错同 [discoveryOpdsServers]。
   List<AListSiteConfig> get discoveryAListSites {
-    final String raw =
-        getPref('discovery_alist_sites', defaultValue: '') as String;
+    final String raw = prefOf<String>('discovery_alist_sites', '');
     if (raw.trim().isEmpty) return const <AListSiteConfig>[];
     try {
       return decodeAListSiteConfigs(raw);
@@ -2853,9 +2985,35 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 用户自配的 Audiobookshelf 服务器清单（设备本地；含 base64 令牌）。
   /// 逐条容错同 [discoveryOpdsServers]。
+  /// 协议层刷新令牌后的持久化：refresh token 每次刷新都轮换，不写回的话下次冷
+  /// 启动拿的是已作废的旧值，宽限期一过就只能重新登录。
+  ///
+  /// 只落偏好、**不**重建注册表：调用方就是注册表里正在跑请求的那个源实例，
+  /// 重建会把它 close 掉。它手上已经是新令牌，不需要重建来「生效」。
+  Future<void> setDiscoveryAudiobookshelfTokens(
+    String configId,
+    AudiobookshelfTokens tokens,
+  ) => setDiscoveryAudiobookshelfServers(
+    replaceAudiobookshelfTokens(
+      discoveryAudiobookshelfServers,
+      configId,
+      tokens,
+    ),
+  );
+
+  /// OPDS 地址探测（BUG-3525）打通了另一条目录地址时的写回：只改那一台服务器
+  /// 的 `catalogUrl` 并落偏好；不重建注册表（同 [setDiscoveryAudiobookshelfTokens]
+  /// 的取舍——调用方就是正在跑请求的源实例，它已在内存里记住了打通的地址）。
+  Future<void> setDiscoveryOpdsCatalogUrl(String configId, Uri catalogUrl) =>
+      setDiscoveryOpdsServers(<OpdsServerConfig>[
+        for (final OpdsServerConfig server in discoveryOpdsServers)
+          server.id == configId
+              ? server.copyWith(catalogUrl: catalogUrl)
+              : server,
+      ]);
+
   List<AudiobookshelfServerConfig> get discoveryAudiobookshelfServers {
-    final String raw =
-        getPref('discovery_audiobookshelf_servers', defaultValue: '') as String;
+    final String raw = prefOf<String>('discovery_audiobookshelf_servers', '');
     if (raw.trim().isEmpty) return const <AudiobookshelfServerConfig>[];
     try {
       return decodeAudiobookshelfServerConfigs(raw);
@@ -2873,7 +3031,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 服务器的 `jellyfin_show_in_library` 同一原则——用户自配服务器的条目混进本地
   /// 视图是显式 opt-in，关着时首页根本不去问服务器。
   bool get audiobookshelfShowInHome =>
-      getPref('audiobookshelf_show_in_home', defaultValue: false) as bool;
+      prefOf<bool>('audiobookshelf_show_in_home', false);
 
   Future<void> setAudiobookshelfShowInHome(bool value) async {
     await setPref('audiobookshelf_show_in_home', value);
@@ -2883,8 +3041,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「模糊 NSFW 封面」：标成 NSFW 的作品（`media_nsfw_flags`、NSFW 合集成员、
   /// 成人向游戏）封面在库页 / 继续卡等处打模糊。默认开——用户标 NSFW 就是为了
   /// 不露封面；想临时看清再到设置里关。
-  bool get blurNsfwCovers =>
-      getPref('blur_nsfw_covers', defaultValue: true) as bool;
+  bool get blurNsfwCovers => prefOf<bool>('blur_nsfw_covers', true);
 
   Future<void> setBlurNsfwCovers(bool value) async {
     await setPref('blur_nsfw_covers', value);
@@ -2893,8 +3050,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 「制卡图片也模糊」：从 NSFW 作品制卡时，卡上的封面 / 页图用模糊后的副本。
   /// 默认关：卡里存的是模糊图，以后取消也恢复不了已制的卡（拍板台 w04vrhUAaX 建议）。
-  bool get blurNsfwCardImages =>
-      getPref('blur_nsfw_card_images', defaultValue: false) as bool;
+  bool get blurNsfwCardImages => prefOf<bool>('blur_nsfw_card_images', false);
 
   Future<void> setBlurNsfwCardImages(bool value) async {
     await setPref('blur_nsfw_card_images', value);
@@ -2917,7 +3073,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 一条记录坏掉只丢那一条，不让整份清单消失。
   @override
   List<AiProviderConfig> get aiProviders {
-    final String raw = getPref('ai_providers', defaultValue: '') as String;
+    final String raw = prefOf<String>('ai_providers', '');
     if (raw.trim().isEmpty) return const <AiProviderConfig>[];
     try {
       return decodeAiProviderConfigs(raw);
@@ -2942,7 +3098,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 旁的按钮打不开。
   @override
   List<AiSavedPrompt> get aiSavedPrompts {
-    final String raw = getPref('ai_saved_prompts', defaultValue: '') as String;
+    final String raw = prefOf<String>('ai_saved_prompts', '');
     try {
       return decodeAiSavedPrompts(raw);
     } on FormatException catch (error, stack) {
@@ -2977,8 +3133,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户真实存的「哪个功能用哪家 AI」映射（设备本地），不看 AI 模块开关。
   /// 只给设置 › AI 编辑用；运行时解析走 [aiFeatureAssignments]。
   AiFeatureAssignments get storedAiFeatureAssignments {
-    final String raw =
-        getPref('ai_feature_providers', defaultValue: '') as String;
+    final String raw = prefOf<String>('ai_feature_providers', '');
     return AiFeatureAssignments.fromJson(raw);
   }
 
@@ -3006,8 +3161,8 @@ class PreferencesRepository extends ChangeNotifier
   AiProviderConfig? resolveAiFeatureProvider(AiFeature feature) {
     // 模块门在缓存之外判：缓存键只有两份原始串，翻模块开关不会换串。
     if (!moduleEnabled(ModuleId.ai)) return null;
-    final String? providersRaw = _prefCache['ai_providers'];
-    final String? assignmentsRaw = _prefCache['ai_feature_providers'];
+    final String? providersRaw = _core.baseRawOf('ai_providers');
+    final String? assignmentsRaw = _core.baseRawOf('ai_feature_providers');
     var cache = _aiResolveCache;
     if (cache == null ||
         cache.providersRaw != providersRaw ||
@@ -3030,9 +3185,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 设置页列表当它「已内置」（谎报可用），详情页草稿当它「开关关闭」（用户一碰字段
   /// 就把 enabled=false 落盘）。默认值收敛到一处，特殊情况随之消失。
   OpenSubtitlesConfig get videoSubtitleOpenSubtitlesConfig {
-    final String raw =
-        getPref('video_subtitle_opensubtitles_config', defaultValue: '')
-            as String;
+    final String raw = prefOf<String>(
+      'video_subtitle_opensubtitles_config',
+      '',
+    );
     if (raw.trim().isEmpty) return OpenSubtitlesConfig.unconfigured();
     try {
       final Object? decoded = jsonDecode(raw);
@@ -3067,8 +3223,7 @@ class PreferencesRepository extends ChangeNotifier
   List<VideoDownloadBackendPathMappingConfig>
   get videoDownloadBackendPathMappings =>
       decodeVideoDownloadBackendPathMappings(
-        getPref('video_download_backend_path_mappings', defaultValue: '')
-            as String,
+        prefOf<String>('video_download_backend_path_mappings', ''),
       );
 
   Future<void> setVideoDownloadBackendPathMappings(
@@ -3083,32 +3238,31 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 新任务默认使用的本机受管视频来源；0 表示尚未选择。
   int? get videoDownloadTargetSourceId {
-    final int value =
-        getPref('video_download_target_source_id', defaultValue: 0) as int;
+    final int value = prefOf<int>(kVideoDownloadTargetSourceIdPrefKey, 0);
     return value > 0 ? value : null;
   }
 
   Future<void> setVideoDownloadTargetSourceId(int? sourceId) async {
-    await setPref('video_download_target_source_id', sourceId ?? 0);
+    await setPref(kVideoDownloadTargetSourceIdPrefKey, sourceId ?? 0);
     notifyListeners();
   }
 
   /// 内置下载器的本机安装身份。第一次读取时生成并持久化，之后只读复用；旧任务据此
   /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
   Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
-    final String existing =
-        getPref('video_download_embedded_installation_id', defaultValue: '')
-            as String;
+    final String existing = prefOf<String>(
+      kVideoDownloadEmbeddedInstallationIdPrefKey,
+      '',
+    );
     if (existing.trim().isNotEmpty) return existing.trim();
     final String created = generateVideoDownloadInstallationId();
-    await setPref('video_download_embedded_installation_id', created);
+    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
     return created;
   }
 
   /// 安装统计（`updates/usage_heartbeat.dart`）：是否每天发一次心跳。关掉后反馈也不再
   /// 附带安装 id。设备本地（[SyncRepository.deviceLocalPrefKeys]）：同意只对这台设备成立。
-  bool get usageStatsEnabled =>
-      getPref('usage_stats_enabled', defaultValue: true) as bool;
+  bool get usageStatsEnabled => prefOf<bool>('usage_stats_enabled', true);
 
   Future<void> setUsageStatsEnabled(bool value) async {
     await setPref('usage_stats_enabled', value);
@@ -3121,8 +3275,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 第一次读取时生成并持久化。设备本地：不进备份 / 同步 / Profile 快照，恢复备份到另一台
   /// 设备不会克隆它（两台设备被算成一个安装）。持久化键名沿用 `usage_stats_install_id`（冻结）。
   Future<String> ensureUsageStatsInstallId() async {
-    final String existing =
-        getPref('usage_stats_install_id', defaultValue: '') as String;
+    final String existing = prefOf<String>('usage_stats_install_id', '');
     if (existing.trim().isNotEmpty) return existing.trim();
     final String created = generateVideoDownloadInstallationId();
     await setPref('usage_stats_install_id', created);
@@ -3132,8 +3285,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 安装证明的工作量证明 nonce 缓存（`<installId>:<nonce>`）。只在属于 [installId] 时返回，
   /// 否则 null（installId 变了就该重算）。设备本地。
   String? usageStatsInstallPowFor(String installId) {
-    final String raw =
-        getPref('usage_stats_install_pow', defaultValue: '') as String;
+    final String raw = prefOf<String>('usage_stats_install_pow', '');
     final String prefix = '$installId:';
     if (!raw.startsWith(prefix)) return null;
     final String nonce = raw.substring(prefix.length);
@@ -3145,8 +3297,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 上次心跳成功的时刻（毫秒；0 = 从没成功过）。设备本地。
-  int get usageStatsLastPingAt =>
-      getPref('usage_stats_last_ping_at', defaultValue: 0) as int;
+  int get usageStatsLastPingAt => prefOf<int>('usage_stats_last_ping_at', 0);
 
   Future<void> setUsageStatsLastPingAt(int at) async {
     await setPref('usage_stats_last_ping_at', at);
@@ -3155,7 +3306,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 是否已展示过「上传/做种」首用提示（默认 false = 未展示）。首次下载时弹
   /// 一次性对话框提醒上传默认关并询问是否开启（见下载对话框），之后置真不再弹。
   bool get torrentUploadIntroShown =>
-      getPref('torrent_upload_intro_shown', defaultValue: false) as bool;
+      prefOf<bool>('torrent_upload_intro_shown', false);
 
   Future<void> setTorrentUploadIntroShown() async {
     await setPref('torrent_upload_intro_shown', true);
@@ -3164,7 +3315,7 @@ class PreferencesRepository extends ChangeNotifier
   /// BT / 磁力下载前的 P2P 说明是否已被勾选「不再提示」（默认 false = 每次
   /// 发起 BT 下载前都说明一次，见 `p2p_download_notice.dart`）。
   bool get p2pDownloadNoticeDismissed =>
-      getPref('p2p_download_notice_dismissed', defaultValue: false) as bool;
+      prefOf<bool>('p2p_download_notice_dismissed', false);
 
   Future<void> setP2pDownloadNoticeDismissed() async {
     await setPref('p2p_download_notice_dismissed', true);
@@ -3173,8 +3324,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 启动期「词典格式可以升级」提示是否点过「以后再说」（默认 false = 有待升级的
   /// 词典就在启动时问一次；点过之后只在词典页留升级入口，拍板台 pr3554）。
   bool get dictFormatUpgradePromptDismissed =>
-      getPref('dict_format_upgrade_prompt_dismissed', defaultValue: false)
-          as bool;
+      prefOf<bool>('dict_format_upgrade_prompt_dismissed', false);
 
   Future<void> setDictFormatUpgradePromptDismissed() async {
     await setPref('dict_format_upgrade_prompt_dismissed', true);
@@ -3182,7 +3332,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 从第三方游戏资源站下载前的风险说明是否已勾「不再提示」（默认 false）。
   bool get gameResourceNoticeDismissed =>
-      getPref('game_resource_notice_dismissed', defaultValue: false) as bool;
+      prefOf<bool>('game_resource_notice_dismissed', false);
 
   Future<void> setGameResourceNoticeDismissed() async {
     await setPref('game_resource_notice_dismissed', true);
@@ -3191,7 +3341,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「下载」改名「浏览」（2026-09-27）的一次性搬迁提示是否已处理：弹过，或首次
   /// 启动新版时判定本安装不需要弹（全新安装 / 升级前开着下载）。默认 false。
   bool get browseMovedNoticeHandled =>
-      getPref('browse_moved_notice_handled', defaultValue: false) as bool;
+      prefOf<bool>('browse_moved_notice_handled', false);
 
   Future<void> setBrowseMovedNoticeHandled() async {
     await setPref('browse_moved_notice_handled', true);
@@ -3199,9 +3349,8 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 弹幕样式（字号/不透明度/速度/显示区域，JSON；见 [VideoDanmakuStyle]，TODO-1376）。
   /// 读盘经 [VideoDanmakuStyle.decode] 已 clamp 到合法区间。
-  VideoDanmakuStyle get videoDanmakuStyle => VideoDanmakuStyle.decode(
-    getPref('video_danmaku_style', defaultValue: '') as String,
-  );
+  VideoDanmakuStyle get videoDanmakuStyle =>
+      VideoDanmakuStyle.decode(prefOf<String>('video_danmaku_style', ''));
 
   Future<void> setVideoDanmakuStyle(VideoDanmakuStyle style) async {
     await setPref(
@@ -3214,21 +3363,11 @@ class PreferencesRepository extends ChangeNotifier
   /// 弹幕屏蔽规则原始多行文本（每行一条，`/pattern/` 为正则，其余纯文本子串；
   /// 解析见 [parseVideoDanmakuBlockRules]，TODO-1376）。原样存文本，编译在消费端做。
   String get videoDanmakuBlockRulesText =>
-      getPref('video_danmaku_block_rules', defaultValue: '') as String;
+      prefOf<String>('video_danmaku_block_rules', '');
 
   Future<void> setVideoDanmakuBlockRulesText(String value) async {
     await setPref('video_danmaku_block_rules', value);
     notifyListeners();
-  }
-
-  int? getVideoDanmakuEpisodeId(String bookUid) {
-    final int value =
-        getPref('video_danmaku_episode/$bookUid', defaultValue: 0) as int;
-    return value > 0 ? value : null;
-  }
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) async {
-    await setPref('video_danmaku_episode/$bookUid', episodeId);
   }
 
   /// 桌面视频页按视频原始比例锁定原生窗口；移动端窗口不可改尺寸，不使用此项。
@@ -3236,7 +3375,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 默认 false（回归修复）：用户没要求时不主动把 app 窗口尺寸贴成视频宽高比，
   /// 视频区适配走 [videoFitMode] 的 BoxFit；想锁窗口比例的用户可在设置里手动开启。
   bool get videoLockWindowAspectRatio =>
-      getPref('video_lock_window_aspect_ratio', defaultValue: false) as bool;
+      prefOf<bool>('video_lock_window_aspect_ratio', false);
 
   Future<void> setVideoLockWindowAspectRatio(bool value) async {
     await setPref('video_lock_window_aspect_ratio', value);
@@ -3246,7 +3385,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 手机 / 平板进入视频时的方向（拍板台 P9AS-fvjJh）：`VideoEntryOrientation`
   /// 的落库值，默认 `landscape`（老用户习惯不变）。
   String get videoEntryOrientation =>
-      getPref('video_entry_orientation', defaultValue: 'landscape') as String;
+      prefOf<String>('video_entry_orientation', 'landscape');
 
   Future<void> setVideoEntryOrientation(String value) async {
     await setPref('video_entry_orientation', value);
@@ -3255,7 +3394,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 手机竖屏看横版视频时用「视频在上、当前句 + 字幕列表在下」的学习版式（默认开）。
   bool get videoPortraitSubtitleList =>
-      getPref('video_portrait_subtitle_list', defaultValue: true) as bool;
+      prefOf<bool>('video_portrait_subtitle_list', true);
 
   Future<void> setVideoPortraitSubtitleList(bool value) async {
     await setPref('video_portrait_subtitle_list', value);
@@ -3264,7 +3403,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 拍板台 zTedU_pOQF：YouTube 直播回放带聊天回放时，开始播放就打开聊天栏（默认关）。
   bool get videoLiveChatAutoOpen =>
-      getPref('video_live_chat_auto_open', defaultValue: false) as bool;
+      prefOf<bool>('video_live_chat_auto_open', false);
 
   Future<void> setVideoLiveChatAutoOpen(bool value) async {
     await setPref('video_live_chat_auto_open', value);
@@ -3273,7 +3412,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 拍板台 zTedU_pOQF：聊天栏每条消息上方显示发送者（默认开）。
   bool get videoLiveChatShowAuthor =>
-      getPref('video_live_chat_show_author', defaultValue: true) as bool;
+      prefOf<bool>('video_live_chat_show_author', true);
 
   Future<void> setVideoLiveChatShowAuthor(bool value) async {
     await setPref('video_live_chat_show_author', value);
@@ -3282,8 +3421,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 拍板台 42UUu_kcwD：手机 / 平板切出 app 或锁屏后视频声音继续播（默认关）。
   /// 关着时进后台暂停、回前台续播（BUG-2544）。
-  bool get videoBackgroundPlay =>
-      getPref('video_background_play', defaultValue: false) as bool;
+  bool get videoBackgroundPlay => prefOf<bool>('video_background_play', false);
 
   Future<void> setVideoBackgroundPlay(bool value) async {
     await setPref('video_background_play', value);
@@ -3292,25 +3430,17 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 记住每部作品上次手动转到的方向（默认关）。
   bool get videoRememberOrientation =>
-      getPref('video_remember_orientation', defaultValue: false) as bool;
+      prefOf<bool>('video_remember_orientation', false);
 
   Future<void> setVideoRememberOrientation(bool value) async {
     await setPref('video_remember_orientation', value);
     notifyListeners();
   }
 
-  /// 某部作品记住的方向（`landscape` / `portrait`）；没记过返回空串。
-  String videoOrientationForWork(String bookUid) =>
-      getPref('$kVideoOrientationPrefKeyPrefix$bookUid', defaultValue: '')
-          as String;
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      setPref('$kVideoOrientationPrefKeyPrefix$bookUid', value);
-
   /// YouTube 显式画质目标高度（如 720/1080/2160）；0 = 自动（默认策略：编码优先、
   /// ≤1080p，见 pickPlaybackVideoStream）。消费方把 0 换算成 null 传解析器。
   int get youtubeQualityTargetHeight =>
-      getPref('video_youtube_quality_height', defaultValue: 0) as int;
+      prefOf<int>('video_youtube_quality_height', 0);
 
   Future<void> setYoutubeQualityTargetHeight(int height) async {
     await setPref('video_youtube_quality_height', height < 0 ? 0 : height);
@@ -3320,8 +3450,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 视频画面缩放/比例模式（窗口模式 + 全屏的 [Video] fit；默认 [VideoFitMode.contain]
   /// = 保持比例完整适应媒体框；已有 cover/fill 持久化值仍按原值恢复）。
   VideoFitMode get videoFitMode => VideoFitMode.fromStorage(
-    getPref('video_fit_mode', defaultValue: VideoFitMode.contain.storageValue)
-        as String,
+    prefOf<String>('video_fit_mode', VideoFitMode.contain.storageValue),
   );
 
   Future<void> setVideoFitMode(VideoFitMode mode) async {
@@ -3331,11 +3460,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Windows HDR 直通 / 10-bit 输出模式（默认 auto：显示器 HDR 开着且片源 HDR 时直通）。
   VideoHdrOutputMode get videoHdrOutputMode => VideoHdrOutputMode.fromStorage(
-    getPref(
-          kVideoHdrOutputPref,
-          defaultValue: VideoHdrOutputMode.auto.storageValue,
-        )
-        as String,
+    prefOf<String>(kVideoHdrOutputPref, VideoHdrOutputMode.auto.storageValue),
   );
 
   Future<void> setVideoHdrOutputMode(VideoHdrOutputMode mode) async {
@@ -3344,7 +3469,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get videoAsbplayerConfig =>
-      getPref('video_asbplayer_config', defaultValue: '') as String;
+      prefOf<String>('video_asbplayer_config', '');
 
   Future<void> setVideoAsbplayerConfig(String json) async {
     await setPref('video_asbplayer_config', json);
@@ -3356,7 +3481,7 @@ class PreferencesRepository extends ChangeNotifier
   /// [VideoControlLayout.decode] 自动识别 v1（旧三档 placements）并迁移成 v2 槽位，
   /// 故老用户配置无损升级、不需要新 schema。新写入一律是 v2/v3 JSON。
   VideoControlLayout get videoControlLayout => VideoControlLayout.decode(
-    getPref('video_control_customization', defaultValue: '') as String,
+    prefOf<String>('video_control_customization', ''),
   );
 
   Future<void> setVideoControlLayout(VideoControlLayout layout) async {
@@ -3368,7 +3493,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `video_remote_control_layout`，空 / 坏值回出厂布局。
   VideoRemoteControlLayout get videoRemoteControlLayout =>
       VideoRemoteControlLayout.decode(
-        getPref('video_remote_control_layout', defaultValue: '') as String,
+        prefOf<String>('video_remote_control_layout', ''),
       );
 
   Future<void> setVideoRemoteControlLayout(
@@ -3380,9 +3505,8 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 阅读器顶栏 / 底栏按钮布局（与视频页同一套泛型模型，2026-09-13）。持久化键
   /// `reader_control_layout`，空 / 坏值回出厂布局。
-  ReaderControlLayout get readerControlLayout => ReaderControlLayout.decode(
-    getPref('reader_control_layout', defaultValue: '') as String,
-  );
+  ReaderControlLayout get readerControlLayout =>
+      ReaderControlLayout.decode(prefOf<String>('reader_control_layout', ''));
 
   Future<void> setReaderControlLayout(ReaderControlLayout layout) async {
     await setPref('reader_control_layout', layout.encode());
@@ -3394,16 +3518,14 @@ class PreferencesRepository extends ChangeNotifier
   /// 布局的用户——此前一份布局两端共用——继续沿用那份自定义，不丢；两份都没有
   /// 才落窄窗出厂布局 [ReaderControlLayout.compactDefaults]。
   ReaderControlLayout get readerCompactControlLayout {
-    final String compact =
-        getPref('reader_control_layout_compact', defaultValue: '') as String;
+    final String compact = prefOf<String>('reader_control_layout_compact', '');
     if (compact.trim().isNotEmpty) {
       return ReaderControlLayout.decode(
         compact,
         fallback: ReaderControlLayout.compactDefaults,
       );
     }
-    final String wide =
-        getPref('reader_control_layout', defaultValue: '') as String;
+    final String wide = prefOf<String>('reader_control_layout', '');
     if (wide.trim().isNotEmpty) return ReaderControlLayout.decode(wide);
     return ReaderControlLayout.compactDefaults;
   }
@@ -3417,8 +3539,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 悬浮胶囊 + 底部悬浮工具栏，正文满屏）/ `docked`（贴边整宽实体条，旧形态）。
   /// 未知值按默认。
   String get readerToolbarStyle {
-    final String v =
-        getPref('reader_toolbar_style', defaultValue: 'floating') as String;
+    final String v = prefOf<String>('reader_toolbar_style', 'floating');
     return v == 'docked' ? 'docked' : 'floating';
   }
 
@@ -3471,7 +3592,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 点它就地弹动作选择器——空槽位是配置入口，不是死按钮。
   VideoCustomActionBindings get videoCustomActionBindings =>
       VideoCustomActionBindings.decode(
-        getPref('video_custom_action_bindings', defaultValue: '') as String,
+        prefOf<String>('video_custom_action_bindings', ''),
       );
 
   Future<void> setVideoCustomActionBindings(
@@ -3482,8 +3603,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 视频字幕外观（JSON；解析见 VideoSubtitleStyle.encode/decode）。空串=默认外观。
-  String get videoSubtitleStyle =>
-      getPref('video_subtitle_style', defaultValue: '') as String;
+  String get videoSubtitleStyle => prefOf<String>('video_subtitle_style', '');
 
   Future<void> setVideoSubtitleStyle(String json) async {
     await setPref('video_subtitle_style', json);
@@ -3493,7 +3613,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 是否尊重 .ass 字幕自带样式（字体 / 主色 / 描边 / 阴影，TODO-1105）。**默认 true**——
   /// 用户期望「默认尊重字幕自带样式」；关闭时字幕全走用户统一外观设置。
   bool get videoRespectAssStyle =>
-      getPref('video_respect_ass_style', defaultValue: true) as bool;
+      prefOf<bool>('video_respect_ass_style', true);
 
   Future<void> setVideoRespectAssStyle(bool value) async {
     await setPref('video_respect_ass_style', value);
@@ -3502,7 +3622,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 主 / 副字幕轨默认语言偏好原文（反馈 Fz9HXThdSW）。空串 = 不表态（旧行为）。
   String get videoSubtitlePreferredLanguages =>
-      getPref('video_subtitle_preferred_languages', defaultValue: '') as String;
+      prefOf<String>('video_subtitle_preferred_languages', '');
 
   Future<void> setVideoSubtitlePreferredLanguages(String value) async {
     await setPref('video_subtitle_preferred_languages', value.trim());
@@ -3510,8 +3630,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get videoSecondarySubtitlePreferredLanguages =>
-      getPref('video_secondary_subtitle_preferred_languages', defaultValue: '')
-          as String;
+      prefOf<String>('video_secondary_subtitle_preferred_languages', '');
 
   Future<void> setVideoSecondarySubtitlePreferredLanguages(String value) async {
     await setPref('video_secondary_subtitle_preferred_languages', value.trim());
@@ -3519,8 +3638,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 视频 mpv 配置（JSON；解析见 VideoMpvConfig.encode/decode）。空串=默认全 mpv 默认值。
-  String get videoMpvConfig =>
-      getPref('video_mpv_config', defaultValue: '') as String;
+  String get videoMpvConfig => prefOf<String>('video_mpv_config', '');
 
   Future<void> setVideoMpvConfig(String json) async {
     await setPref('video_mpv_config', json);
@@ -3529,11 +3647,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 侧边锁进入后的沉浸交互级别。旧库没有该 key 时默认仅查词，不需要迁移。
   VideoImmersiveMode get videoImmersiveMode => VideoImmersiveMode.fromStorage(
-    getPref(
-          'video_immersive_mode',
-          defaultValue: VideoImmersiveMode.fallback.storageValue,
-        )
-        as String,
+    prefOf<String>(
+      'video_immersive_mode',
+      VideoImmersiveMode.fallback.storageValue,
+    ),
   );
 
   Future<void> setVideoImmersiveMode(VideoImmersiveMode mode) async {
@@ -3544,20 +3661,31 @@ class PreferencesRepository extends ChangeNotifier
   /// 沉浸锁定 + 字幕遮蔽中「点画面任意处显示当前句」（默认开，见
   /// `videoImmersiveTapRevealsSubtitle`）。
   bool get videoImmersiveTapReveal =>
-      getPref('video_immersive_tap_reveal', defaultValue: true) as bool;
+      prefOf<bool>('video_immersive_tap_reveal', true);
 
   Future<void> setVideoImmersiveTapReveal(bool value) async {
     await setPref('video_immersive_tap_reveal', value);
     notifyListeners();
   }
 
-  /// 沉浸布局（`VideoImmersiveControlLayout`）的持久化 JSON；空串 = 没改过，按普通
-  /// 布局派生。解码要用普通布局做派生基准，放在 AppModel 那一层组合。
+  /// 沉浸布局的存值（JSON）；空串 = 没改过。播放页存这份原值而不是解码结果：「没改过」
+  /// 要跟着页面上实时变化的普通布局派生（见 [videoImmersiveControlLayout]）。
   String get videoImmersiveControlLayoutJson =>
-      getPref('video_immersive_control_layout', defaultValue: '') as String;
+      prefOf<String>('video_immersive_control_layout', '');
 
-  Future<void> setVideoImmersiveControlLayoutJson(String json) async {
-    await setPref('video_immersive_control_layout', json);
+  /// 当前生效的沉浸布局：没改过时按当前普通布局（[videoControlLayout]）派生（锁按钮
+  /// 跟着普通布局走）。
+  VideoImmersiveControlLayout get videoImmersiveControlLayout =>
+      VideoImmersiveControlLayout.decode(
+        videoImmersiveControlLayoutJson,
+        base: videoControlLayout,
+      );
+
+  /// 落盘沉浸布局；null = 恢复默认（清空存值，回到派生）。
+  Future<void> setVideoImmersiveControlLayout(
+    VideoImmersiveControlLayout? layout,
+  ) async {
+    await setPref('video_immersive_control_layout', layout?.encode() ?? '');
     notifyListeners();
   }
 
@@ -3565,11 +3693,10 @@ class PreferencesRepository extends ChangeNotifier
   /// [VideoScreenshotDestination.ask]，即这个偏好出现之前的行为，不需要迁移。
   VideoScreenshotDestination get videoScreenshotDestination =>
       VideoScreenshotDestination.fromStorage(
-        getPref(
-              kVideoScreenshotDestinationPref,
-              defaultValue: VideoScreenshotDestination.ask.storageValue,
-            )
-            as String,
+        prefOf<String>(
+          kVideoScreenshotDestinationPref,
+          VideoScreenshotDestination.ask.storageValue,
+        ),
       );
 
   Future<void> setVideoScreenshotDestination(
@@ -3581,7 +3708,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// [VideoScreenshotDestination.directory] 的目标目录；空串 = 未设置。
   String get videoScreenshotDirectory =>
-      getPref(kVideoScreenshotDirectoryPref, defaultValue: '') as String;
+      prefOf<String>(kVideoScreenshotDirectoryPref, '');
 
   Future<void> setVideoScreenshotDirectory(String path) async {
     await setPref(kVideoScreenshotDirectoryPref, path);
@@ -3590,12 +3717,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 片段导出的视频目标码率（kbps）；0 = 跟随源（默认，旧库没有该 key 时的行为，
   /// 不需要迁移）。写入前夹到 `[0, kVideoClipExportVideoBitrateMaxKbps]`。
-  int get videoClipExportVideoBitrateKbps =>
-      getPref(
-            kVideoClipExportVideoBitrateKbpsPref,
-            defaultValue: kVideoClipExportVideoBitrateFollowSource,
-          )
-          as int;
+  int get videoClipExportVideoBitrateKbps => prefOf<int>(
+    kVideoClipExportVideoBitrateKbpsPref,
+    kVideoClipExportVideoBitrateFollowSource,
+  );
 
   Future<void> setVideoClipExportVideoBitrateKbps(int kbps) async {
     await setPref(
@@ -3610,7 +3735,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Whether the first-use Anime4K recommendation prompt has been shown.
   bool get videoAnime4kPromptShown =>
-      getPref(videoAnime4kPromptShownKey, defaultValue: false) as bool;
+      prefOf<bool>(videoAnime4kPromptShownKey, false);
 
   Future<void> setVideoAnime4kPromptShown() async {
     await setPref(videoAnime4kPromptShownKey, true);
@@ -3618,8 +3743,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// Jimaku（jimaku.cc）API key：自动获取日语字幕用（用户在视频字幕菜单里填）。
-  String get jimakuApiKey =>
-      getPref('jimaku_api_key', defaultValue: '') as String;
+  String get jimakuApiKey => prefOf<String>('jimaku_api_key', '');
 
   Future<void> setJimakuApiKey(String key) async {
     await setPref('jimaku_api_key', key);
@@ -3633,8 +3757,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 默认 false 会让所有已填 key 的存量用户在升级后 Jimaku 突然失效，且他们
   /// 无从知道是新加了一个开关。默认 true + key 仍为空则不注册，语义与本键出现
   /// 之前逐字一致，不需要任何迁移写入。
-  bool get jimakuEnabled =>
-      getPref('jimaku_enabled', defaultValue: true) as bool;
+  bool get jimakuEnabled => prefOf<bool>('jimaku_enabled', true);
 
   Future<void> setJimakuEnabled(bool value) async {
     await setPref('jimaku_enabled', value);
@@ -3645,7 +3768,7 @@ class PreferencesRepository extends ChangeNotifier
   /// embedded_reference_subtitle_sync.dart）。默认开：只在证据足够时才改，
   /// 其余一律原样，关掉它等于回到此前的行为。
   bool get subtitleReferenceSyncEnabled =>
-      getPref('subtitle_reference_sync_enabled', defaultValue: true) as bool;
+      prefOf<bool>('subtitle_reference_sync_enabled', true);
 
   Future<void> setSubtitleReferenceSyncEnabled(bool value) async {
     await setPref('subtitle_reference_sync_enabled', value);
@@ -3657,7 +3780,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 单一 JSON map 落 KV 表（避免每系列一个 key 撑爆表）；解析失败回退空 map
   /// （与 [customDictCSS] 同款容错）。
   Map<String, String> get jimakuPreferredLanguages {
-    final String raw = getPref('jimaku_pref_langs', defaultValue: '') as String;
+    final String raw = prefOf<String>('jimaku_pref_langs', '');
     if (raw.isEmpty) return <String, String>{};
     try {
       final dynamic decoded = jsonDecode(raw);
@@ -3694,7 +3817,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 本项是没有系列记忆时的全局默认，设置页统一配置，字幕对话框 / 番剧下载 /
   /// 批量匹配三处共用。
   String get jimakuDefaultLanguage =>
-      getPref('jimaku_default_language', defaultValue: '') as String;
+      prefOf<String>('jimaku_default_language', '');
 
   Future<void> setJimakuDefaultLanguage(String langCode) async {
     await setPref('jimaku_default_language', langCode);
@@ -3706,7 +3829,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `480p` `any`）。
   /// 类型化读法见 `ai_video_acquisition_preferences.dart`。
   String get aiVideoDownloadQuality =>
-      getPref(kAiVideoDownloadQualityPref, defaultValue: '') as String;
+      prefOf<String>(kAiVideoDownloadQualityPref, '');
 
   Future<void> setAiVideoDownloadQuality(String value) async {
     await setPref(kAiVideoDownloadQualityPref, value);
@@ -3716,7 +3839,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「AI 下视频」的片源偏好（只排序不过滤）：`''` 不限 / `best` / `bluray` / `web`。
   /// 类型化读法 `VideoAcquisitionSourcePref.parse`。
   String get aiVideoDownloadSource =>
-      getPref(kAiVideoDownloadSourcePref, defaultValue: '') as String;
+      prefOf<String>(kAiVideoDownloadSourcePref, '');
 
   Future<void> setAiVideoDownloadSource(String value) async {
     await setPref(kAiVideoDownloadSourcePref, value);
@@ -3726,7 +3849,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「AI 下视频」的码率偏好（只排序不过滤）：`''` 不限 / `high` / `low`。
   /// 类型化读法 `VideoAcquisitionBitratePref.parse`。
   String get aiVideoDownloadBitrate =>
-      getPref(kAiVideoDownloadBitratePref, defaultValue: '') as String;
+      prefOf<String>(kAiVideoDownloadBitratePref, '');
 
   Future<void> setAiVideoDownloadBitrate(String value) async {
     await setPref(kAiVideoDownloadBitratePref, value);
@@ -3739,7 +3862,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `none` 不配字幕。与 [jimakuDefaultLanguage] 分开：那是字幕面板的全局默认，
   /// 这是 AI 对话流程自己的默认。类型化读法见 `ai_video_acquisition_preferences.dart`。
   String get aiVideoDownloadSubtitleLanguage =>
-      getPref(kAiVideoDownloadSubtitleLanguagePref, defaultValue: '') as String;
+      prefOf<String>(kAiVideoDownloadSubtitleLanguagePref, '');
 
   Future<void> setAiVideoDownloadSubtitleLanguage(String value) async {
     await setPref(kAiVideoDownloadSubtitleLanguagePref, value);
@@ -3748,9 +3871,8 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 「设置 › AI › 联网搜索」里存的后端（SearXNG / Brave）；没配或坏 JSON → null。
   /// 只给设置页读写用；AI 功能读生效值 [aiWebSearch]。
-  WebSearchConfig? get aiWebSearchConfig => WebSearchConfig.tryParse(
-    getPref('ai_web_search', defaultValue: null) as String?,
-  );
+  WebSearchConfig? get aiWebSearchConfig =>
+      WebSearchConfig.tryParse(prefOrNull<String>('ai_web_search'));
 
   /// AI 功能实际用的联网搜索后端：存了配置**且**用户同意过「抓搜索结果网页交给 AI」
   /// （[aiWebSearchPageFetchDecision] 为 [kAiWebSearchPageFetchAllow]）才生效。没答过 /
@@ -3766,7 +3888,7 @@ class PreferencesRepository extends ChangeNotifier
   /// [kAiWebSearchPageFetchDeny]。首次确认见 `ai_web_search_consent.dart`，之后在
   /// 「设置 › AI › 联网搜索」里改。
   String get aiWebSearchPageFetchDecision =>
-      getPref(kAiWebSearchPageFetchPref, defaultValue: '') as String;
+      prefOf<String>(kAiWebSearchPageFetchPref, '');
 
   Future<void> setAiWebSearchPageFetchAllowed(bool allowed) async {
     await setPref(
@@ -3779,7 +3901,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 「AI 助手自主联网搜索」的首次确认状态：`''` 还没同意 / [kAiAgentWebSearchAllow] /
   /// [kAiAgentWebSearchOff]（见 [kAiAgentWebSearchPref]）。
   String get aiAgentWebSearchConsent =>
-      getPref(kAiAgentWebSearchPref, defaultValue: '') as String;
+      prefOf<String>(kAiAgentWebSearchPref, '');
 
   /// 用户在助手的确认卡上点了同意（由 `web.search` / `web.read` 路由经表态参数写）。
   Future<void> grantAiAgentWebSearch() async {
@@ -3804,7 +3926,7 @@ class PreferencesRepository extends ChangeNotifier
   /// AI 联网资料：用户自加的 MediaWiki 站点（读时逐条校验，坏条目丢弃）。
   List<WebKnowledgeSite> get aiWebKnowledgeCustomSites =>
       parseWebKnowledgeCustomSites(
-        getPref('ai_web_knowledge_custom_sites', defaultValue: null) as String?,
+        prefOrNull<String>('ai_web_knowledge_custom_sites'),
       );
 
   Future<void> setAiWebKnowledgeCustomSites(
@@ -3832,11 +3954,11 @@ class PreferencesRepository extends ChangeNotifier
       for (final WebKnowledgeSite site in aiWebKnowledgeCustomSites) site.id,
     };
     final Set<String>? disabled = parseWebKnowledgeEnabledIds(
-      getPref('ai_web_knowledge_disabled_sites', defaultValue: null) as String?,
+      prefOrNull<String>('ai_web_knowledge_disabled_sites'),
     );
     if (disabled != null) return all.difference(disabled);
     final Set<String>? legacyEnabled = parseWebKnowledgeEnabledIds(
-      getPref('ai_web_knowledge_sources', defaultValue: null) as String?,
+      prefOrNull<String>('ai_web_knowledge_sources'),
     );
     if (legacyEnabled == null) return all;
     return all.difference(kLegacyWebKnowledgeSiteIds.difference(legacyEnabled));
@@ -3879,8 +4001,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 只在配好了在线字幕来源（Jimaku key / OpenSubtitles）时才有任何动作；
   /// 且**绝不覆盖**任何已有字幕。
   bool get videoSubtitleBackfillAfterScrape =>
-      getPref('video_subtitle_backfill_after_scrape', defaultValue: true)
-          as bool;
+      prefOf<bool>('video_subtitle_backfill_after_scrape', true);
 
   Future<void> setVideoSubtitleBackfillAfterScrape(bool enabled) async {
     await setPref('video_subtitle_backfill_after_scrape', enabled);
@@ -3891,7 +4012,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 第 7 节：**默认关**）。设备本地：开着就是「把 ASR 文本与专名表发给所选
   /// 提供商并按量计费」，这种同意只对点它的那台设备成立。
   bool get videoSubtitleAiProofread =>
-      getPref('video_subtitle_ai_proofread', defaultValue: false) as bool;
+      prefOf<bool>('video_subtitle_ai_proofread', false);
 
   Future<void> setVideoSubtitleAiProofread(bool enabled) async {
     await setPref('video_subtitle_ai_proofread', enabled);
@@ -3902,7 +4023,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 的选项）：开 = 走生成字幕管线（`<视频名>.<语言>.srt` 写在视频旁、可选专名表 AI
   /// 校对）；关 = 只在 Fushi 里转录使用（转录弹层，语言 / 引擎更多，可再导出）。默认开。
   bool get videoSubtitleSaveBesideVideo =>
-      getPref('video_subtitle_save_beside_video', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_save_beside_video', true);
 
   Future<void> setVideoSubtitleSaveBesideVideo(bool enabled) async {
     await setPref('video_subtitle_save_beside_video', enabled);
@@ -3912,7 +4033,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户是否已看过并同意「AI 校对会发送什么」的说明（首次开启 AI 校对时弹一次；
   /// CLI 用 `--consent-ai` 写同一个键）。设备本地，理由同上。
   bool get videoSubtitleAiConsented =>
-      getPref('video_subtitle_ai_consented', defaultValue: false) as bool;
+      prefOf<bool>('video_subtitle_ai_consented', false);
 
   Future<void> setVideoSubtitleAiConsented(bool consented) async {
     await setPref('video_subtitle_ai_consented', consented);
@@ -3925,7 +4046,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 真的发图还要两个条件：指派的提供商开了图片输入，且用户看过写明「会发画面」的
   /// 说明（[videoSubtitleAiFramesConsented]）。
   bool get videoSubtitleAiFrames =>
-      getPref('video_subtitle_ai_frames', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_ai_frames', true);
 
   Future<void> setVideoSubtitleAiFrames(bool enabled) async {
     await setPref('video_subtitle_ai_frames', enabled);
@@ -3935,8 +4056,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户是否已看过写明「会发画面」的说明：首次开 AI 校对的说明里就有（同意即记下）；
   /// 在旧版说明（写着「不发送画面」）下同意过的用户，第一次真要发画面前补看一次。
   bool get videoSubtitleAiFramesConsented =>
-      getPref('video_subtitle_ai_frames_consented', defaultValue: false)
-          as bool;
+      prefOf<bool>('video_subtitle_ai_frames_consented', false);
 
   Future<void> setVideoSubtitleAiFramesConsented(bool consented) async {
     await setPref('video_subtitle_ai_frames_consented', consented);
@@ -3946,8 +4066,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 生成日语字幕的分段方式（`VideoSubtitleSegmenterMode.name`：auto / moss /
   /// window）；不认识的值按 auto。设备本地：能不能跑 MOSS 取决于这台机器的显卡。
   VideoSubtitleSegmenterMode get videoSubtitleSegmenter {
-    final String raw =
-        getPref('video_subtitle_segmenter', defaultValue: 'auto') as String;
+    final String raw = prefOf<String>('video_subtitle_segmenter', 'auto');
     return VideoSubtitleSegmenterMode.values.firstWhere(
       (VideoSubtitleSegmenterMode m) => m.name == raw,
       orElse: () => VideoSubtitleSegmenterMode.auto,
@@ -3964,8 +4083,7 @@ class PreferencesRepository extends ChangeNotifier
   /// MOSS（audio.cpp）的推理后端偏好（`MossBackendPreference.name`：auto / cuda /
   /// vulkan / cpu）；不认识的值按 auto。设备本地，理由同上。
   MossBackendPreference get videoSubtitleMossBackend {
-    final String raw =
-        getPref('video_subtitle_moss_backend', defaultValue: 'auto') as String;
+    final String raw = prefOf<String>('video_subtitle_moss_backend', 'auto');
     return MossBackendPreference.values.firstWhere(
       (MossBackendPreference b) => b.name == raw,
       orElse: () => MossBackendPreference.auto,
@@ -3981,8 +4099,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 下载进受管视频来源时跳过特典（PV / CM / NCOP / NCED / 菜单…）。默认关：
   /// 整颗种子全下（旧行为）。下载管线每轮现读，改了对还没拿到文件表的任务生效。
-  bool get videoDownloadSkipExtras =>
-      getPref(kVideoDownloadSkipExtrasPref, defaultValue: false) as bool;
+  bool get videoDownloadSkipExtras => readVideoDownloadSkipExtras(this);
 
   Future<void> setVideoDownloadSkipExtras(bool enabled) async {
     await setPref(kVideoDownloadSkipExtrasPref, enabled);
@@ -3997,7 +4114,7 @@ class PreferencesRepository extends ChangeNotifier
   /// PR #1688 按此默认上传后合入；开关是 2026-09-27 所有者追加的「加开关」，没有
   /// 要求改默认。默认开让已在用的行为不因升级而静默变化。
   bool get videoSubtitleAutoUploadToHost =>
-      getPref('video_subtitle_auto_upload_to_host', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_auto_upload_to_host', true);
 
   Future<void> setVideoSubtitleAutoUploadToHost(bool enabled) async {
     await setPref('video_subtitle_auto_upload_to_host', enabled);
@@ -4009,7 +4126,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 零配置：无 API key、无配额，所以只有这一个开关（不像 Jimaku / OpenSubtitles
   /// 的 `enabled && key` 双门控）。默认 true——它是没填任何 key 的用户唯一能用的源。
   bool get videoSubtitleAjattEnabled =>
-      getPref('video_subtitle_ajatt_enabled', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_ajatt_enabled', true);
 
   Future<void> setVideoSubtitleAjattEnabled(bool enabled) async {
     await setPref('video_subtitle_ajatt_enabled', enabled);
@@ -4018,7 +4135,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 楽天ブックス书籍检索 applicationId（设备本地凭据）。
   String get bookScrapeRakutenApplicationId =>
-      getPref('book_scrape_rakuten_application_id', defaultValue: '') as String;
+      prefOf<String>('book_scrape_rakuten_application_id', '');
 
   Future<void> setBookScrapeRakutenApplicationId(String value) async {
     await setPref('book_scrape_rakuten_application_id', value.trim());
@@ -4027,7 +4144,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 楽天ブックス书籍检索 accessKey（2026 年新端点必填，设备本地凭据）。
   String get bookScrapeRakutenAccessKey =>
-      getPref('book_scrape_rakuten_access_key', defaultValue: '') as String;
+      prefOf<String>('book_scrape_rakuten_access_key', '');
 
   Future<void> setBookScrapeRakutenAccessKey(String value) async {
     await setPref('book_scrape_rakuten_access_key', value.trim());
@@ -4036,7 +4153,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// SubDL（subdl.com）API key：搜索必须带 key（站点 panel 免费生成）。
   String get videoSubtitleSubdlApiKey =>
-      getPref('video_subtitle_subdl_api_key', defaultValue: '') as String;
+      prefOf<String>('video_subtitle_subdl_api_key', '');
 
   Future<void> setVideoSubtitleSubdlApiKey(String key) async {
     await setPref('video_subtitle_subdl_api_key', key);
@@ -4047,7 +4164,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 双门控（形状对齐 Jimaku）。默认 true：key 为空即不装配，默认开不产生请求，
   /// 用户填了 key 就直接生效，不必再找一次开关。
   bool get videoSubtitleSubdlEnabled =>
-      getPref('video_subtitle_subdl_enabled', defaultValue: true) as bool;
+      prefOf<bool>('video_subtitle_subdl_enabled', true);
 
   Future<void> setVideoSubtitleSubdlEnabled(bool enabled) async {
     await setPref('video_subtitle_subdl_enabled', enabled);
@@ -4065,8 +4182,7 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// 单一 JSON map 落 KV 表；解析失败回退空 map（与 [jimakuPreferredLanguages] 同款容错）。
   Map<String, String> get remoteSubtitleSources {
-    final String raw =
-        getPref('video_remote_subtitle', defaultValue: '') as String;
+    final String raw = prefOf<String>('video_remote_subtitle', '');
     if (raw.isEmpty) return <String, String>{};
     try {
       final dynamic decoded = jsonDecode(raw);
@@ -4121,8 +4237,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 换集回来时播放页据此重建字幕轨列表里的「本机字幕」行，不再只剩当前那一条、
   /// 也不再把它挂到「服务端默认字幕」行上。
   Map<String, List<String>> get _remoteSubtitleFileLists {
-    final String raw =
-        getPref('video_remote_subtitle_files', defaultValue: '') as String;
+    final String raw = prefOf<String>('video_remote_subtitle_files', '');
     if (raw.isEmpty) return <String, List<String>>{};
     try {
       final dynamic decoded = jsonDecode(raw);
@@ -4170,8 +4285,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 反馈 0PZAhFd1RO：按系列记住的字幕文件夹（系列键见
   /// [videoSubtitleFolderSeriesKey]）。坏值记诊断后当空表。
   Map<String, VideoSubtitleFolder> get _videoSubtitleFolders {
-    final String raw =
-        getPref('video_subtitle_series_dirs', defaultValue: '') as String;
+    final String raw = prefOf<String>('video_subtitle_series_dirs', '');
     try {
       return decodeVideoSubtitleFolders(raw);
     } catch (e, stack) {
@@ -4210,14 +4324,14 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── tags & card export ───────────────────────────────────────────────
 
-  String get savedTags => getPref('saved_tags', defaultValue: '') as String;
+  String get savedTags => prefOf<String>('saved_tags', '');
 
   void setSavedTags(String value) async {
     await setPref('saved_tags', value);
   }
 
   bool get autoAddBookNameToTags =>
-      getPref('auto_add_book_name_to_tags', defaultValue: true) as bool;
+      prefOf<bool>('auto_add_book_name_to_tags', true);
 
   void toggleAutoAddBookNameToTags() async {
     await setPref('auto_add_book_name_to_tags', !autoAddBookNameToTags);
@@ -4232,7 +4346,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 持久化名：它原本的语义是「打 `chars_12345` 标签」，反馈 MhQHXQI-sB 改为写进
   /// MiscInfo 字段，键名不追改（开过的用户开关状态照旧）。
   bool get autoAddCharPositionToTags =>
-      getPref('auto_add_char_position_to_tags', defaultValue: false) as bool;
+      prefOf<bool>('auto_add_char_position_to_tags', false);
 
   void toggleAutoAddCharPositionToTags() async {
     await setPref('auto_add_char_position_to_tags', !autoAddCharPositionToTags);
@@ -4244,13 +4358,11 @@ class PreferencesRepository extends ChangeNotifier
   // 开(默认)→标准档 1（= TODO-646 现状，零行为破坏）；关→高清档 2。读写都夹到 0..3，
   // 防止损坏/越界值进到底层编码。
   int get miningImageQuality {
-    final int? explicit =
-        getPref('mining_image_quality', defaultValue: null) as int?;
+    final int? explicit = prefOrNull<int>('mining_image_quality');
     if (explicit != null) {
       return explicit.clamp(0, MiningMediaCompression.imageTierCount - 1);
     }
-    final bool oldCompress =
-        getPref('compress_mining_media', defaultValue: true) as bool;
+    final bool oldCompress = prefOf<bool>('compress_mining_media', true);
     return oldCompress
         ? MiningMediaCompression.defaultImageTier
         : 2; // 旧「关闭压缩」= 高保真档 = 图片高清档 2
@@ -4268,13 +4380,11 @@ class PreferencesRepository extends ChangeNotifier
   // 从旧「压缩」开关迁移：开(默认)→标准档 0（单声道 64k，现状）；关→高音质档 1（立体声
   // 128k）。Android 句子音频本就无损 re-mux，不受此档影响。
   int get miningAudioQuality {
-    final int? explicit =
-        getPref('mining_audio_quality', defaultValue: null) as int?;
+    final int? explicit = prefOrNull<int>('mining_audio_quality');
     if (explicit != null) {
       return explicit.clamp(0, MiningMediaCompression.audioTierCount - 1);
     }
-    final bool oldCompress =
-        getPref('compress_mining_media', defaultValue: true) as bool;
+    final bool oldCompress = prefOf<bool>('compress_mining_media', true);
     return oldCompress
         ? MiningMediaCompression.defaultAudioTier
         : 1; // 旧「关闭压缩」= 高保真档 = 音频高音质档 1
@@ -4291,8 +4401,7 @@ class PreferencesRepository extends ChangeNotifier
   // 互联「制卡到服务端」开关：开启后所有 app 内制卡（查词/阅读器/视频）不落本地 Anki，
   // 而是把制卡内容 + 全部媒体字节转发给已配对主机，用主机的 Anki 后端 + 配置落卡。
   // 默认 false=本地制卡（现状零破坏）。目标主机复用互联客户端（远程查词的同一配对目标）。
-  bool get mineToServer =>
-      getPref('mine_to_server', defaultValue: false) as bool;
+  bool get mineToServer => prefOf<bool>('mine_to_server', false);
 
   Future<void> setMineToServer(bool value) async {
     await setPref('mine_to_server', value);
@@ -4370,25 +4479,27 @@ class PreferencesRepository extends ChangeNotifier
   // 一次性判定）。判定还没跑过（标记缺失：升级后主进程尚未启动过的 :popup 进程、
   // 刚整层恢复了一份老备份）一律按 'anki'——宁可照旧发 Anki，也不把老用户的卡误送进
   // 复习。
-  String get srsMiningTarget {
+  SrsMiningTarget get srsMiningTarget {
     final Object? stored = getPref(srsMiningTargetKey, defaultValue: null);
-    if (stored is String) return stored;
+    if (stored is String) return SrsMiningTarget.fromWire(stored);
     final Object? installDefault = getPref(
       srsMiningTargetInstallDefaultKey,
       defaultValue: null,
     );
-    return installDefault is String ? installDefault : 'anki';
+    return SrsMiningTarget.fromWire(
+      installDefault is String ? installDefault : 'anki',
+    );
   }
 
-  Future<void> setSrsMiningTarget(String wire) async {
-    await setPref(srsMiningTargetKey, wire);
+  Future<void> setSrsMiningTarget(SrsMiningTarget target) async {
+    await setPref(srsMiningTargetKey, target.wire);
     notifyListeners();
   }
 
   // 复习页顶栏悬浮（不占布局、默认收起，点卡面空白 / 右键唤出），与小说、漫画阅读器
   // 同一口径。默认 true；false = 固定页头常驻。
   bool get srsReviewChromeFloating =>
-      getPref('srs_review_chrome_floating', defaultValue: true) as bool;
+      prefOf<bool>('srs_review_chrome_floating', true);
 
   Future<void> setSrsReviewChromeFloating(bool value) async {
     await setPref('srs_review_chrome_floating', value);
@@ -4397,7 +4508,7 @@ class PreferencesRepository extends ChangeNotifier
 
   // 复习页评分栏只留「重来 / 良好」（对齐 AnkiDroid hideHardAndEasy）。默认 false。
   bool get srsReviewHideHardEasy =>
-      getPref('srs_review_hide_hard_easy', defaultValue: false) as bool;
+      prefOf<bool>('srs_review_hide_hard_easy', false);
 
   Future<void> setSrsReviewHideHardEasy(bool value) async {
     await setPref('srs_review_hide_hard_easy', value);
@@ -4406,35 +4517,38 @@ class PreferencesRepository extends ChangeNotifier
 
   // 复习页卡面手势映射（SrsReviewGestureMap.encode() 的 JSON）。默认 '' = 默认映射
   // （点空白切换顶栏，其余不绑）。
-  String get srsReviewGestures =>
-      getPref('srs_review_gestures', defaultValue: '') as String;
+  SrsReviewGestureMap get srsReviewGestures =>
+      SrsReviewGestureMap.decode(prefOf<String>('srs_review_gestures', ''));
 
-  Future<void> setSrsReviewGestures(String json) async {
-    await setPref('srs_review_gestures', json);
+  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
+    await setPref('srs_review_gestures', value.encode());
     notifyListeners();
   }
 
   // 复习卡面图片大小（SrsReviewImageSize.wire）。默认 'original'。
-  String get srsReviewImageSize =>
-      getPref('srs_review_image_size', defaultValue: 'original') as String;
+  SrsReviewImageSize get srsReviewImageSize => SrsReviewImageSize.fromWire(
+    prefOf<String>('srs_review_image_size', 'original'),
+  );
 
-  Future<void> setSrsReviewImageSize(String wire) async {
-    await setPref('srs_review_image_size', wire);
+  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
+    await setPref('srs_review_image_size', value.wire);
     notifyListeners();
   }
 
   // 复习页底部重播键的位置（SrsReviewReplayButton.wire）。默认 'off'。
-  String get srsReviewReplayButton =>
-      getPref('srs_review_replay_button', defaultValue: 'off') as String;
+  SrsReviewReplayButton get srsReviewReplayButton =>
+      SrsReviewReplayButton.fromWire(
+        prefOf<String>('srs_review_replay_button', 'off'),
+      );
 
-  Future<void> setSrsReviewReplayButton(String wire) async {
-    await setPref('srs_review_replay_button', wire);
+  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
+    await setPref('srs_review_replay_button', value.wire);
     notifyListeners();
   }
 
   // 复习页评分按钮显示下次间隔。默认 true。
   bool get srsReviewShowIntervals =>
-      getPref('srs_review_show_intervals', defaultValue: true) as bool;
+      prefOf<bool>('srs_review_show_intervals', true);
 
   Future<void> setSrsReviewShowIntervals(bool value) async {
     await setPref('srs_review_show_intervals', value);
@@ -4442,8 +4556,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习页页头显示剩余卡数（新 / 学习 / 复习）。默认 true。
-  bool get srsReviewShowCounts =>
-      getPref('srs_review_show_counts', defaultValue: true) as bool;
+  bool get srsReviewShowCounts => prefOf<bool>('srs_review_show_counts', true);
 
   Future<void> setSrsReviewShowCounts(bool value) async {
     await setPref('srs_review_show_counts', value);
@@ -4451,8 +4564,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习时直接编辑（卡面选中文字 → 加粗 / 高亮 / 清除，字段 AI 改写）。默认 false。
-  bool get srsReviewInlineEdit =>
-      getPref('srs_review_inline_edit', defaultValue: false) as bool;
+  bool get srsReviewInlineEdit => prefOf<bool>('srs_review_inline_edit', false);
 
   Future<void> setSrsReviewInlineEdit(bool value) async {
     await setPref('srs_review_inline_edit', value);
@@ -4471,8 +4583,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习页卡面缩放倍率。默认 1.0。
-  double get srsReviewZoom =>
-      (getPref('srs_review_zoom', defaultValue: 1.0) as num).toDouble();
+  double get srsReviewZoom => (prefOf<num>('srs_review_zoom', 1.0)).toDouble();
 
   Future<void> setSrsReviewZoom(double value) async {
     await setPref('srs_review_zoom', value);
@@ -4564,84 +4675,167 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 复习同步 v2 里这台设备关掉的同步通道位置（JSON 字符串数组，元素是位置身份 = `srs_directory_key.dart`）。
   /// 只管复习同步：通道本身（书 / 视频等常规同步）照常跑。设备本地：是这台设备「在不在那里同步」的选择。
-  static const String srsDisabledLocationsKey = 'srs_sync2_disabled_locations';
+  static const String srsDisabledLocationsKey = kSrsDisabledLocationsPrefKey;
 
   Set<String> get srsDisabledLocations {
     final Object? raw = getPref(srsDisabledLocationsKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String>{};
+    return raw is String ? _decodeSrsDisabledLocations(raw) : <String>{};
+  }
+
+  /// 开 / 关位置 [locationId] 的复习同步。互联位置按所连 host 的键记账，经
+  /// [_updateSrsLocation] 在库事务里按现读的配对账本规范化后再读改写。
+  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
+    _ensureWritable('setSrsLocationEnabled');
+    await _updateSrsLocation(locationId, (String id) async {
+      final Set<String> disabled = _decodeSrsDisabledLocations(
+        await _db.getPrefTyped<String>(srsDisabledLocationsKey, ''),
+      );
+      final bool changed = enabled ? disabled.remove(id) : disabled.add(id);
+      if (!changed) return;
+      await _db.setPrefTyped<String>(
+        srsDisabledLocationsKey,
+        jsonEncode(disabled.toList()..sort()),
+      );
+    });
+    notifyListeners();
+  }
+
+  /// 复习同步位置偏好（[srsDisabledLocationsKey] / [srsLocationKeysKey]）唯一的读改写口
+  /// （批 3 B5 复审）。
+  ///
+  /// 互联位置（`interconnect:<host 键>`，可带混淆前缀）属按 host 记账的状态
+  /// （`host_keyed_state.dart` 的 srsLocationPrefs）：调用方（复习页、同步调度器隔了一次
+  /// 网络往返的回写）手里的位置身份可能已被配对写口并进了规范键。所以经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里现读配对账本，把位置身份规范化
+  /// （[_srsLocationIdIn]）后交给 [write]；这台 host 已不在配对列表里 → 不写，不在已消失
+  /// 的键下造孤儿。文件夹 / 云盘位置、本机作为 host 时自己的目录（键是本机设备 id，
+  /// 不是所连 host）不按 host 记账，直接在一个库事务里读改写。[write] 收到的是要读改写
+  /// 的位置身份，读改写都在库里做（提交报告把结果推进偏好缓存）。
+  Future<void> _updateSrsLocation(
+    String locationId,
+    Future<void> Function(String id) write,
+  ) async {
+    final ({String hostKey, bool obfuscated})? at = srsInterconnectLocationOf(
+      locationId,
+    );
+    final SyncRepository sync = SyncRepository(_db);
+    if (at == null || at.hostKey == await sync.getOrCreateDeviceId()) {
+      await _db.transaction(() => write(locationId));
+      return;
+    }
+    await sync.updateHostKeyedState<void>(
+      at.hostKey,
+      (HostKeyedScope scope) =>
+          write(_srsLocationIdIn(scope, obfuscated: at.obfuscated)),
+    );
+  }
+
+  /// [scope] 那台 host 的互联位置身份（规范键；[obfuscated] = 混淆后端那一个）。
+  static String _srsLocationIdIn(
+    HostKeyedScope scope, {
+    required bool obfuscated,
+  }) => srsInterconnectLocationIds(scope.key)[obfuscated ? 1 : 0];
+
+  static Set<String> _decodeSrsDisabledLocations(String raw) {
+    if (raw.isEmpty) return <String>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! List) return const <String>{};
+      if (j is! List) return <String>{};
       return <String>{
         for (final Object? e in j)
           if (e is String && e.isNotEmpty) e,
       };
     } on FormatException {
-      return const <String>{};
+      return <String>{};
     }
-  }
-
-  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
-    final Set<String> disabled = <String>{...srsDisabledLocations};
-    if (enabled) {
-      disabled.remove(locationId);
-    } else {
-      disabled.add(locationId);
-    }
-    await setPref(
-      srsDisabledLocationsKey,
-      jsonEncode(disabled.toList()..sort()),
-    );
-    notifyListeners();
   }
 
   /// 复习同步 v2 各存储位置的端到端加密密钥（JSON：位置身份 → [SrsLocationKey]）。**凭据**：设备本地，
   /// 不进备份 / 同步 / Profile 快照，不写日志。
-  static const String srsLocationKeysKey = 'srs_sync2_location_keys';
+  static const String srsLocationKeysKey = kSrsLocationKeysPrefKey;
 
   Map<String, SrsLocationKey> get srsLocationKeys {
     final Object? raw = getPref(srsLocationKeysKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String, SrsLocationKey>{};
+    return raw is String
+        ? _decodeSrsLocationKeys(raw)
+        : <String, SrsLocationKey>{};
+  }
+
+  /// 设位置 [locationId] 的密钥；[key] 为 null = 删掉。互联位置经 [_updateSrsLocation]
+  /// 按现读的配对账本规范化。
+  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) =>
+      _rewriteSrsLocationKey(locationId, (SrsLocationKey? _) => key);
+
+  /// 同步调度器回报：位置 [locationId] 上本机刚开的加密已写进 `meta.json`，把本机那把
+  /// 密钥标成已生效。只在库里现存的密钥就是 [key] 那一把（同一份密钥材料）时才改——
+  /// 调度器在一轮开头读到 [key]，隔了网络往返才回报，期间用户可能已换了口令、或这个
+  /// 位置身份已被并进规范键而那里另有一把；不拿一把过期的密钥盖掉现存的。
+  Future<void> markSrsLocationKeyEnabled(
+    String locationId,
+    SrsLocationKey key,
+  ) => _rewriteSrsLocationKey(
+    locationId,
+    (SrsLocationKey? current) => current != null && current.keyHex == key.keyHex
+        ? current.enabled()
+        : current,
+  );
+
+  Future<void> _rewriteSrsLocationKey(
+    String locationId,
+    SrsLocationKey? Function(SrsLocationKey? current) update,
+  ) async {
+    _ensureWritable('setSrsLocationKey');
+    await _updateSrsLocation(locationId, (String id) async {
+      // 只换 [id] 这一项，别的条目（含归并冲突时留下的旧位置身份的密钥）原样写回。
+      final Map<String, Object?> all = _decodeJsonObject(
+        await _db.getPrefTyped<String>(srsLocationKeysKey, ''),
+      );
+      final SrsLocationKey? before = _srsLocationKeyOf(all[id]);
+      final SrsLocationKey? after = update(before);
+      if (identical(before, after)) return;
+      if (after == null) {
+        all.remove(id);
+      } else {
+        all[id] = after.toJson();
+      }
+      await _db.setPrefTyped<String>(srsLocationKeysKey, jsonEncode(all));
+    });
+    notifyListeners();
+  }
+
+  /// JSON 对象；空串 / 坏值 / 不是对象 → 空表。
+  static Map<String, Object?> _decodeJsonObject(String raw) {
+    if (raw.isEmpty) return <String, Object?>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! Map) return const <String, SrsLocationKey>{};
-      return <String, SrsLocationKey>{
-        for (final MapEntry<Object?, Object?> e in j.entries)
-          if (e.key is String && e.value is Map)
-            e.key! as String: SrsLocationKey.fromJson(
-              (e.value! as Map).cast<String, Object?>(),
-            ),
-      };
+      return j is Map ? j.cast<String, Object?>() : <String, Object?>{};
     } on FormatException {
-      return const <String, SrsLocationKey>{};
+      return <String, Object?>{};
     }
   }
 
-  /// [key] 为 null = 删掉这个位置的密钥。
-  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) async {
-    final Map<String, SrsLocationKey> all = <String, SrsLocationKey>{
-      ...srsLocationKeys,
-    };
-    if (key == null) {
-      all.remove(locationId);
-    } else {
-      all[locationId] = key;
+  /// 逐项解码：坏的一项只丢它自己，不连累别的位置的密钥。
+  static Map<String, SrsLocationKey> _decodeSrsLocationKeys(
+    String raw,
+  ) => <String, SrsLocationKey>{
+    for (final MapEntry<String, Object?> e in _decodeJsonObject(raw).entries)
+      if (_srsLocationKeyOf(e.value) case final SrsLocationKey k) e.key: k,
+  };
+
+  static SrsLocationKey? _srsLocationKeyOf(Object? json) {
+    if (json is! Map) return null;
+    try {
+      return SrsLocationKey.fromJson(json.cast<String, Object?>());
+    } on FormatException {
+      return null;
     }
-    await setPref(
-      srsLocationKeysKey,
-      jsonEncode(<String, Object?>{
-        for (final MapEntry<String, SrsLocationKey> e in all.entries)
-          e.key: e.value.toJson(),
-      }),
-    );
-    notifyListeners();
   }
 
   /// 升级到同步 v2 后，用户确认过「首次同步把各设备的数据并到一起」（设备本地：每台设备各确认一次）。
   static const String srsSync2MergeConfirmedKey = 'srs_sync2_merge_confirmed';
 
   bool get srsSync2MergeConfirmed =>
-      getPref(srsSync2MergeConfirmedKey, defaultValue: false) as bool;
+      prefOf<bool>(srsSync2MergeConfirmedKey, false);
 
   Future<void> setSrsSync2MergeConfirmed(bool value) async {
     await setPref(srsSync2MergeConfirmedKey, value);
@@ -4744,7 +4938,9 @@ class PreferencesRepository extends ChangeNotifier
     await setPrefs(_moduleEntry(ModuleId.tracking, signedIn));
   }
 
-  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。
+  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。键由 [module] 派生，
+  /// 调用处看不出读的是哪个键（[rawPrefOpaqueAccess]）。
+  @rawPrefOpaqueAccess
   bool _moduleStored(ModuleId module) =>
       getPref(module.prefKey, defaultValue: null) != null;
 
@@ -4764,8 +4960,11 @@ class PreferencesRepository extends ChangeNotifier
 
   // 首页 dashboard 面板显示档（JSON map，见 models/home_dashboard_panel.dart）。
   // 空串 = 全部面板按各自的默认判据（auto）。
-  String get homeDashboardPanels =>
-      getPref('home_dashboard_panels', defaultValue: '') as String;
+  // 只读：首页小组件网格迁移首个布局时读（`migrateHomeWidgetLayout`），不再写。
+  Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
+      decodeHomeDashboardPanelModes(
+        prefOf<String>('home_dashboard_panels', ''),
+      );
 
   Future<void> setHomeDashboardPanels(String json) async {
     await setPref('home_dashboard_panels', json);
@@ -4773,17 +4972,17 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 首页小组件网格布局（JSON，见 models/home_widget_layout.dart）。空串 = 没编辑过。
-  String get homeWidgetLayout =>
-      getPref('home_widget_layout', defaultValue: '') as String;
+  HomeWidgetLayout get homeWidgetLayout =>
+      decodeHomeWidgetLayout(prefOf<String>('home_widget_layout', ''));
 
-  Future<void> setHomeWidgetLayout(String json) async {
-    await setPref('home_widget_layout', json);
+  Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) async {
+    await setPref('home_widget_layout', encodeHomeWidgetLayout(layout));
     notifyListeners();
   }
 
   // 复习卡片浏览器的保存视图（JSON 数组，见 SrsBrowseSavedView）。空串 = 没有。
   String get srsBrowseSavedViews =>
-      getPref('srs_browse_saved_views', defaultValue: '') as String;
+      prefOf<String>('srs_browse_saved_views', '');
 
   Future<void> setSrsBrowseSavedViews(String json) async {
     await setPref('srs_browse_saved_views', json);
@@ -4792,7 +4991,7 @@ class PreferencesRepository extends ChangeNotifier
 
   // 复习卡片浏览器表格的列（列名按显示顺序逗号连接，见 encodeSrsBrowseColumns）。空串 = 默认列。
   String get srsBrowseTableColumns =>
-      getPref('srs_browse_table_columns', defaultValue: '') as String;
+      prefOf<String>('srs_browse_table_columns', '');
 
   Future<void> setSrsBrowseTableColumns(String columns) async {
     await setPref('srs_browse_table_columns', columns);
@@ -4800,19 +4999,21 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习卡面外观（JSON，见 SrsCardAppearance）。空串 = 模板默认外观。
-  String get srsCardAppearance =>
-      getPref('srs_card_appearance', defaultValue: '') as String;
+  // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
+  // SrsCardAppearance.aggregateFrequency）。
+  SrsCardAppearance get srsCardAppearance => SrsCardAppearance.decode(
+    prefOf<String>('srs_card_appearance', ''),
+  ).copyWith(aggregateFrequency: harmonicFrequency);
 
-  Future<void> setSrsCardAppearance(String json) async {
-    await setPref('srs_card_appearance', json);
+  Future<void> setSrsCardAppearance(SrsCardAppearance appearance) async {
+    await setPref('srs_card_appearance', appearance.encode());
     notifyListeners();
   }
 
   // 挖词目标 = Fushi 复习时的「后台制卡」（反馈 Rl00Di264R）：开着时制卡请求冻结进后台
   // 写入队列立即返回，不等截图之后的媒体存盘 / 单词音频下载 / 落库。默认关：关着时制卡
   // 照旧同步返回笔记句柄（弹窗可立即覆写 / 撤销）。
-  bool get srsMiningBackground =>
-      getPref('srs_mining_background', defaultValue: false) as bool;
+  bool get srsMiningBackground => prefOf<bool>('srs_mining_background', false);
 
   Future<void> setSrsMiningBackground({required bool value}) async {
     await setPref('srs_mining_background', value);
@@ -4821,8 +5022,7 @@ class PreferencesRepository extends ChangeNotifier
 
   // 挖词目标 = Fushi 复习时，卡落进哪个 SRS 牌组 / 用哪个笔记类型（SRS 实体 id；
   // 空串 = 默认牌组 / 内置 Fushi 卡片）。id 自带 profileUid，随 Profile 快照走。
-  String get srsMiningDeckId =>
-      getPref('srs_mining_deck_id', defaultValue: '') as String;
+  String get srsMiningDeckId => prefOf<String>('srs_mining_deck_id', '');
 
   Future<void> setSrsMiningDeckId(String id) async {
     await setPref('srs_mining_deck_id', id);
@@ -4830,7 +5030,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get srsMiningNoteTypeId =>
-      getPref('srs_mining_note_type_id', defaultValue: '') as String;
+      prefOf<String>('srs_mining_note_type_id', '');
 
   Future<void> setSrsMiningNoteTypeId(String id) async {
     await setPref('srs_mining_note_type_id', id);
@@ -4840,8 +5040,7 @@ class PreferencesRepository extends ChangeNotifier
   // 非 Lapis 笔记类型的字段映射：JSON `{noteTypeId: {fieldId: 模板}}`（模板与 Anki
   // 字段映射同一套 handlebar）。坏 JSON / 形状不对的项当没映射过。
   Map<String, Map<String, String>> get srsMiningFieldMappings {
-    final String raw =
-        getPref('srs_mining_field_mappings', defaultValue: '') as String;
+    final String raw = prefOf<String>('srs_mining_field_mappings', '');
     if (raw.isEmpty) return const <String, Map<String, String>>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -4888,7 +5087,7 @@ class PreferencesRepository extends ChangeNotifier
   // 播放音轨（= 改动前）；解析不了的值同样回退默认。
   SentenceAudioSourcePick get videoMiningAudioSource =>
       SentenceAudioSourcePick.fromWireName(
-        getPref('video_mining_audio_source', defaultValue: null) as String?,
+        prefOrNull<String>('video_mining_audio_source'),
       );
 
   Future<void> setVideoMiningAudioSource(SentenceAudioSourcePick pick) async {
@@ -4899,7 +5098,7 @@ class PreferencesRepository extends ChangeNotifier
   // 在线视频点制卡后卡往哪去（见 [VideoOnlineMiningMode]）。默认 background。
   VideoOnlineMiningMode get videoOnlineMiningMode =>
       VideoOnlineMiningMode.fromWireName(
-        getPref('video_online_mining_mode', defaultValue: null) as String?,
+        prefOrNull<String>('video_online_mining_mode'),
       );
 
   Future<void> setVideoOnlineMiningMode(VideoOnlineMiningMode mode) async {
@@ -4910,7 +5109,7 @@ class PreferencesRepository extends ChangeNotifier
   // 暂停时识别画面文字的范围（见 [VideoPauseOcrScope]）。默认 off（BUG-3342：用户
   // 手动开启；存过 all / graphic_subtitles 的用户照旧）。
   VideoPauseOcrScope get videoPauseOcrScope => VideoPauseOcrScope.fromWireName(
-    getPref('video_pause_ocr_scope', defaultValue: null) as String?,
+    prefOrNull<String>('video_pause_ocr_scope'),
   );
 
   Future<void> setVideoPauseOcrScope(VideoPauseOcrScope scope) async {
@@ -4945,11 +5144,12 @@ class PreferencesRepository extends ChangeNotifier
     ('gal_mining_image_mode', 'gal_mining_clip_format'),
   ];
 
+  @rawPrefAccess
   VideoMiningImageMode _miningImageMode(
     String key, {
     VideoMiningImageMode fallback = VideoMiningImageMode.videoClip,
   }) => VideoMiningImageMode.fromWireName(
-    getPref(key, defaultValue: null) as String?,
+    prefOrNull<String>(key),
     fallback: fallback,
   );
 
@@ -4976,7 +5176,10 @@ class PreferencesRepository extends ChangeNotifier
           if (getPref(modeKey, defaultValue: null) ==
               VideoMiningImageMode.gif.wireName) ...<String, dynamic>{
             if (getPref(formatKey, defaultValue: null) == null)
-              formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+              formatKey: _miningClipFormat(
+                formatKey: formatKey,
+                modeKey: modeKey,
+              ).wireName,
             modeKey: VideoMiningImageMode.videoClip.wireName,
           },
     };
@@ -5000,7 +5203,7 @@ class PreferencesRepository extends ChangeNotifier
   // 保证解析未知历史值与「从没设过」走同一条路径。
   MiningAnimatedFormat get videoMiningAnimatedFormat =>
       MiningAnimatedFormat.fromWireName(
-        getPref('video_mining_animated_format', defaultValue: null) as String?,
+        prefOrNull<String>('video_mining_animated_format'),
       );
 
   void setVideoMiningAnimatedFormat(MiningAnimatedFormat format) async {
@@ -5015,7 +5218,7 @@ class PreferencesRepository extends ChangeNotifier
   // galgame 侧不取本项：那条链的静图来自窗口抓图（本就是 PNG），不经本格式轴。
   MiningStillFormat get videoMiningStillFormat =>
       MiningStillFormat.fromWireName(
-        getPref('video_mining_still_format', defaultValue: null) as String?,
+        prefOrNull<String>('video_mining_still_format'),
       );
 
   void setVideoMiningStillFormat(MiningStillFormat format) async {
@@ -5028,7 +5231,7 @@ class PreferencesRepository extends ChangeNotifier
   // 默认同样是 jpg：BUG-1473 已把 gal 截图接进降采样（原本 1.5~4 MB 的无压缩 PNG），
   // “小图原样返回 PNG”只是不值得重编码的捐径，不是意图。
   MiningStillFormat get galMiningStillFormat => MiningStillFormat.fromWireName(
-    getPref('gal_mining_still_format', defaultValue: null) as String?,
+    prefOrNull<String>('gal_mining_still_format'),
   );
 
   void setGalMiningStillFormat(MiningStillFormat format) async {
@@ -5072,7 +5275,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 制卡动图只播放一次（反馈 ZxyIMK-C5V）。默认 false = 无限循环（存量行为）。
   /// 两条动图链（视频 cue、galgame 窗口）共用；见 `animatedLoopArgs`。
   bool get miningAnimatedPlayOnce =>
-      getPref('mining_animated_play_once', defaultValue: false) as bool;
+      prefOf<bool>('mining_animated_play_once', false);
 
   Future<void> setMiningAnimatedPlayOnce(bool value) async {
     await setPref('mining_animated_play_once', value);
@@ -5081,7 +5284,7 @@ class PreferencesRepository extends ChangeNotifier
 
   MiningAnimatedFormat get galMiningAnimatedFormat =>
       MiningAnimatedFormat.fromWireName(
-        getPref('gal_mining_animated_format', defaultValue: null) as String?,
+        prefOrNull<String>('gal_mining_animated_format'),
       );
 
   void setGalMiningAnimatedFormat(MiningAnimatedFormat format) async {
@@ -5096,16 +5299,20 @@ class PreferencesRepository extends ChangeNotifier
   // 的老用户（多为要在 iPhone 上复习的）升级后必须仍是 MP4，否则新卡变成 AnkiMobile 放不了
   // 的 WebM（Never break userspace）。其余人（含从没设过模式、吃新默认 videoClip 的）取
   // 平台默认：iOS MP4，其余 WebM VP9。
-  MiningClipFormat get videoMiningClipFormat =>
-      _miningClipFormat('video_mining_clip_format', 'video_mining_image_mode');
+  MiningClipFormat get videoMiningClipFormat => _miningClipFormat(
+    formatKey: 'video_mining_clip_format',
+    modeKey: 'video_mining_image_mode',
+  );
 
   void setVideoMiningClipFormat(MiningClipFormat format) async {
     await setPref('video_mining_clip_format', format.wireName);
     notifyListeners();
   }
 
-  MiningClipFormat get galMiningClipFormat =>
-      _miningClipFormat('gal_mining_clip_format', 'gal_mining_image_mode');
+  MiningClipFormat get galMiningClipFormat => _miningClipFormat(
+    formatKey: 'gal_mining_clip_format',
+    modeKey: 'gal_mining_image_mode',
+  );
 
   void setGalMiningClipFormat(MiningClipFormat format) async {
     await setPref('gal_mining_clip_format', format.wireName);
@@ -5117,7 +5324,7 @@ class PreferencesRepository extends ChangeNotifier
   // （[galMiningOverrides]）。默认 auto = 现状（按捕获窗口原样入卡）。
   GalMiningAudioMode get galMiningAudioMode =>
       GalMiningAudioMode.tryParse(
-        getPref('gal_mining_audio_mode', defaultValue: null) as String?,
+        prefOrNull<String>('gal_mining_audio_mode'),
       ) ??
       GalMiningAudioMode.auto;
 
@@ -5161,10 +5368,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  MiningClipFormat _miningClipFormat(String formatKey, String modeKey) {
-    final String? legacyMode = getPref(modeKey, defaultValue: null) as String?;
+  @rawPrefAccess
+  MiningClipFormat _miningClipFormat({
+    required String formatKey,
+    required String modeKey,
+  }) {
+    final String? legacyMode = prefOrNull<String>(modeKey);
     return MiningClipFormat.fromWireName(
-      getPref(formatKey, defaultValue: null) as String?,
+      prefOrNull<String>(formatKey),
       fallback: legacyMode == VideoMiningImageMode.videoClip.wireName
           ? MiningClipFormat.mp4H264
           : MiningClipFormat.defaultFor(isIOS: hostPlatform.isIOS),
@@ -5184,7 +5395,10 @@ class PreferencesRepository extends ChangeNotifier
   ) {
     final Map<String, dynamic> values = <String, dynamic>{
       if (getPref(formatKey, defaultValue: null) == null)
-        formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+        formatKey: _miningClipFormat(
+          formatKey: formatKey,
+          modeKey: modeKey,
+        ).wireName,
       modeKey: mode.wireName,
     };
     return setPrefs(values);
@@ -5199,8 +5413,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 高级制卡句子音频起止微调步长（反馈 3_VB7kAeHj），未知值回退 250 ms。
   int get advancedMiningAudioNudgeStepMs =>
       normalizeAdvancedMiningAudioNudgeStepMs(
-        getPref('advanced_mining_audio_nudge_step_ms', defaultValue: null)
-            as int?,
+        prefOrNull<int>('advanced_mining_audio_nudge_step_ms'),
       );
 
   Future<void> setAdvancedMiningAudioNudgeStepMs(int ms) async {
@@ -5211,20 +5424,20 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  int get miningAudioHeadPadMs =>
-      (getPref('mining_audio_head_pad_ms', defaultValue: kMiningHeadPadMs)
-              as int)
-          .clamp(0, kMiningPadMaxMs);
+  int get miningAudioHeadPadMs => (prefOf<int>(
+    'mining_audio_head_pad_ms',
+    kMiningHeadPadMs,
+  )).clamp(0, kMiningPadMaxMs);
 
   void setMiningAudioHeadPadMs(int ms) async {
     await setPref('mining_audio_head_pad_ms', ms.clamp(0, kMiningPadMaxMs));
     notifyListeners();
   }
 
-  int get miningAudioTailPadMs =>
-      (getPref('mining_audio_tail_pad_ms', defaultValue: kMiningTailPadMs)
-              as int)
-          .clamp(0, kMiningPadMaxMs);
+  int get miningAudioTailPadMs => (prefOf<int>(
+    'mining_audio_tail_pad_ms',
+    kMiningTailPadMs,
+  )).clamp(0, kMiningPadMaxMs);
 
   void setMiningAudioTailPadMs(int ms) async {
     await setPref('mining_audio_tail_pad_ms', ms.clamp(0, kMiningPadMaxMs));
@@ -5235,7 +5448,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 1.5× 听书，卡片里的句子音频就是 1.5× 的，与阅读时听到的一致；关掉则一律裁原速。
   /// 只对小说有声书制卡链生效（视频链没有「播放倍速」这个制卡语境，不读它）。
   bool get miningAudioFollowPlaybackSpeed =>
-      getPref('mining_audio_follow_playback_speed', defaultValue: true) as bool;
+      prefOf<bool>('mining_audio_follow_playback_speed', true);
 
   void toggleMiningAudioFollowPlaybackSpeed() async {
     await setPref(
@@ -5249,8 +5462,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 相同的 ReplayGain + 音量滑块，有声书卡施加音量滑块，卡里的响度与当时听到的一致；
   /// 关掉则一律按源文件原始电平裁。见 `mining_playback_volume_gain.dart`。
   bool get miningAudioFollowPlaybackVolume =>
-      getPref('mining_audio_follow_playback_volume', defaultValue: true)
-          as bool;
+      prefOf<bool>('mining_audio_follow_playback_volume', true);
 
   void toggleMiningAudioFollowPlaybackVolume() async {
     await setPref(
@@ -5261,31 +5473,28 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get deduplicatePitchAccents =>
-      getPref('deduplicate_pitch_accents', defaultValue: true) as bool;
+      prefOf<bool>('deduplicate_pitch_accents', true);
 
   void toggleDeduplicatePitchAccents() async {
     await setPref('deduplicate_pitch_accents', !deduplicatePitchAccents);
     notifyListeners();
   }
 
-  bool get harmonicFrequency =>
-      getPref('harmonic_frequency', defaultValue: true) as bool;
+  bool get harmonicFrequency => prefOf<bool>('harmonic_frequency', true);
 
   void toggleHarmonicFrequency() async {
     await setPref('harmonic_frequency', !harmonicFrequency);
     notifyListeners();
   }
 
-  bool get showExpressionTags =>
-      getPref('show_expression_tags', defaultValue: false) as bool;
+  bool get showExpressionTags => prefOf<bool>('show_expression_tags', false);
 
   void toggleShowExpressionTags() async {
     await setPref('show_expression_tags', !showExpressionTags);
     notifyListeners();
   }
 
-  bool get collapseDictionaries =>
-      getPref('collapse_dictionaries', defaultValue: true) as bool;
+  bool get collapseDictionaries => prefOf<bool>('collapse_dictionaries', true);
 
   void toggleCollapseDictionaries() async {
     await setPref('collapse_dictionaries', !collapseDictionaries);
@@ -5294,8 +5503,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 制卡提示：成功 / 制卡中 / 已存入待发卡片的 toast 是否弹出（反馈 zNuGKLIhmT）。
   /// 默认开 = 存量行为。见 [mineToastShown]。
-  bool get mineNoticeSuccess =>
-      getPref('mine_notice_success', defaultValue: true) as bool;
+  bool get mineNoticeSuccess => prefOf<bool>('mine_notice_success', true);
 
   Future<void> setMineNoticeSuccess(bool value) async {
     await setPref('mine_notice_success', value);
@@ -5303,8 +5511,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 制卡提示：查重拦下时的「重复卡片」toast 是否弹出（反馈 aK5wv0CnWf）。
-  bool get mineNoticeDuplicate =>
-      getPref('mine_notice_duplicate', defaultValue: true) as bool;
+  bool get mineNoticeDuplicate => prefOf<bool>('mine_notice_duplicate', true);
 
   Future<void> setMineNoticeDuplicate(bool value) async {
     await setPref('mine_notice_duplicate', value);
@@ -5322,8 +5529,7 @@ class PreferencesRepository extends ChangeNotifier
   // inline + ` | ` 分隔的紧凑排版（popup.js createDictionaryBlock 的 compactCss）。
   // 渲染器早就支持 window.compactGlossaries，只是从来没有偏好写入它。默认 false =
   // 保持现状（Android 那边默认 true，但改默认会让所有存量用户的弹窗观感突变）。
-  bool get compactGlossaries =>
-      getPref('popup_compact_glossaries', defaultValue: false) as bool;
+  bool get compactGlossaries => prefOf<bool>('popup_compact_glossaries', false);
 
   void toggleCompactGlossaries() async {
     await setPref('popup_compact_glossaries', !compactGlossaries);
@@ -5335,7 +5541,7 @@ class PreferencesRepository extends ChangeNotifier
   // 词典自带配色，改为显式开启；存量用户写过的偏好值原样保留）；关掉 = 保留词典原样式。
   // popup.js 读 window.__fushiDictUnifiedStyle。
   bool get dictionaryUnifiedStyle =>
-      getPref('popup_dictionary_unified_style', defaultValue: false) as bool;
+      prefOf<bool>('popup_dictionary_unified_style', false);
 
   void toggleDictionaryUnifiedStyle() async {
     await setPref('popup_dictionary_unified_style', !dictionaryUnifiedStyle);
@@ -5345,7 +5551,7 @@ class PreferencesRepository extends ChangeNotifier
   // ── custom CSS ───────────────────────────────────────────────────────
 
   Map<String, String> get customDictCSS {
-    final raw = getPref('custom_dict_css', defaultValue: '') as String;
+    final raw = prefOf<String>('custom_dict_css', '');
     if (raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
@@ -5374,8 +5580,7 @@ class PreferencesRepository extends ChangeNotifier
     await setPref('custom_dict_css', jsonEncode(map));
   }
 
-  String get globalDictCSS =>
-      getPref('global_dict_css', defaultValue: '') as String;
+  String get globalDictCSS => prefOf<String>('global_dict_css', '');
 
   Future<void> setGlobalDictCSS(String css) async {
     await setPref('global_dict_css', css);
@@ -5386,8 +5591,7 @@ class PreferencesRepository extends ChangeNotifier
   // 与上面的手写 CSS **分开存**：可视化面板改规则表，手写框改 CSS 文本，注入时
   // 拼接。共用一份文本就得反向解析手写 CSS 才能回填面板，往返编辑必坏。
 
-  String get dictStyleRulesRaw =>
-      getPref(dictStyleRulesPrefKey, defaultValue: '') as String;
+  String get dictStyleRulesRaw => prefOf<String>(dictStyleRulesPrefKey, '');
 
   Future<void> setDictStyleRulesRaw(String raw) async {
     await setPref(dictStyleRulesPrefKey, raw);
@@ -5509,7 +5713,7 @@ class PreferencesRepository extends ChangeNotifier
   // ── UI visibility ────────────────────────────────────────────────────
 
   bool get showMediaNotification =>
-      getPref('show_media_notification', defaultValue: true) as bool;
+      prefOf<bool>('show_media_notification', true);
 
   void toggleShowMediaNotification() async {
     await setPref('show_media_notification', !showMediaNotification);
@@ -5546,8 +5750,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  bool get showFloatingLyric =>
-      getPref('show_floating_lyric', defaultValue: false) as bool;
+  bool get showFloatingLyric => prefOf<bool>('show_floating_lyric', false);
 
   Future<void> setShowFloatingLyric(bool value) async {
     await setPref('show_floating_lyric', value);
@@ -5555,7 +5758,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   double get floatingLyricFontSize =>
-      getPref('floating_lyric_font_size', defaultValue: 20.0) as double;
+      prefOf<double>('floating_lyric_font_size', 20.0);
 
   Future<void> setFloatingLyricFontSize(double value) async {
     await setPref('floating_lyric_font_size', value.clamp(8, 64).toDouble());
@@ -5589,6 +5792,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int galHookTextOutlineColorDefault = 0xE0000000;
   static const double galHookTextBackgroundOpacityDefault = 0.0;
 
+  @rawPrefAccess
   double _galHookDouble(
     String key, {
     required double fallback,
@@ -5600,6 +5804,7 @@ class PreferencesRepository extends ChangeNotifier
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _galHookColor(String key, int fallback) {
     final Object? stored = getPref(key, defaultValue: fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -5934,8 +6139,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 音乐逐曲断点续播（music_resume.dart）。默认只给长曲目续播。
   MusicResumeMode get musicResumeMode => MusicResumeMode.fromWire(
-    getPref('music_resume_mode', defaultValue: MusicResumeMode.longTracks.wire)
-        as String?,
+    prefOrNull<String>(
+      'music_resume_mode',
+      defaultValue: MusicResumeMode.longTracks.wire,
+    ),
   );
 
   Future<void> setMusicResumeMode(MusicResumeMode value) async {
@@ -5963,7 +6170,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 歌词插件来源列表的原始 JSON（解析 / 与已装插件求并见 `lyrics_provider_list.dart`）。
   String get musicLyricsProvidersRaw =>
-      getPref('music_lyrics_providers', defaultValue: '') as String;
+      prefOf<String>('music_lyrics_providers', '');
 
   Future<void> setMusicLyricsProvidersRaw(String value) async {
     await setPref('music_lyrics_providers', value);
@@ -5972,7 +6179,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// AcoustID 应用 API key（音乐刮削 §8.1）。本仓不内置任何 key；空 = AcoustID 不可用。
   String get musicAcoustidApiKey =>
-      (getPref('music_acoustid_api_key', defaultValue: '') as String?) ?? '';
+      (prefOrNull<String>('music_acoustid_api_key', defaultValue: '')) ?? '';
 
   Future<void> setMusicAcoustidApiKey(String value) async {
     await setPref('music_acoustid_api_key', value.trim());
@@ -5990,7 +6197,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 图示均衡器各段增益（dB，逗号分隔，与 `kMusicEqualizerBandsHz` 一一对应）；空 = 平直。
   String get musicEqGains =>
-      (getPref('music_eq_gains', defaultValue: '') as String?) ?? '';
+      (prefOrNull<String>('music_eq_gains', defaultValue: '')) ?? '';
 
   Future<void> setMusicEqGains(String value) async {
     await setPref('music_eq_gains', value);
@@ -5999,7 +6206,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 选中的均衡预设（`MusicEqPreset.wire`；空 = 没选过，按增益认）。
   String get musicEqPreset =>
-      (getPref('music_eq_preset', defaultValue: '') as String?) ?? '';
+      (prefOrNull<String>('music_eq_preset', defaultValue: '')) ?? '';
 
   Future<void> setMusicEqPreset(String value) async {
     await setPref('music_eq_preset', value);
@@ -6008,7 +6215,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 音效前级（dB，±12）。
   double get musicEqPreampDb =>
-      (getPref('music_eq_preamp_db', defaultValue: 0.0) as num).toDouble();
+      (prefOf<num>('music_eq_preamp_db', 0.0)).toDouble();
 
   Future<void> setMusicEqPreampDb(double value) async {
     await setPref('music_eq_preamp_db', value);
@@ -6017,7 +6224,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 低音搁架增益（dB，±12）。
   double get musicEffectsBassDb =>
-      (getPref('music_effects_bass_db', defaultValue: 0.0) as num).toDouble();
+      (prefOf<num>('music_effects_bass_db', 0.0)).toDouble();
 
   Future<void> setMusicEffectsBassDb(double value) async {
     await setPref('music_effects_bass_db', value);
@@ -6026,7 +6233,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 低音搁架转折频率（Hz）。
   int get musicEffectsBassHz =>
-      (getPref('music_effects_bass_hz', defaultValue: 100) as num).toInt();
+      (prefOf<num>('music_effects_bass_hz', 100)).toInt();
 
   Future<void> setMusicEffectsBassHz(int value) async {
     await setPref('music_effects_bass_hz', value);
@@ -6035,7 +6242,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 高音搁架增益（dB，±12）。
   double get musicEffectsTrebleDb =>
-      (getPref('music_effects_treble_db', defaultValue: 0.0) as num).toDouble();
+      (prefOf<num>('music_effects_treble_db', 0.0)).toDouble();
 
   Future<void> setMusicEffectsTrebleDb(double value) async {
     await setPref('music_effects_treble_db', value);
@@ -6044,7 +6251,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 高音搁架转折频率（Hz）。
   int get musicEffectsTrebleHz =>
-      (getPref('music_effects_treble_hz', defaultValue: 8000) as num).toInt();
+      (prefOf<num>('music_effects_treble_hz', 8000)).toInt();
 
   Future<void> setMusicEffectsTrebleHz(int value) async {
     await setPref('music_effects_treble_hz', value);
@@ -6053,7 +6260,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 声道平衡（−1 左 … 0 居中 … 1 右）。
   double get musicEffectsBalance =>
-      (getPref('music_effects_balance', defaultValue: 0.0) as num).toDouble();
+      (prefOf<num>('music_effects_balance', 0.0)).toDouble();
 
   Future<void> setMusicEffectsBalance(double value) async {
     await setPref('music_effects_balance', value);
@@ -6062,7 +6269,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 立体声宽度（0 … 2，1 = 原样）。
   double get musicEffectsWidth =>
-      (getPref('music_effects_width', defaultValue: 1.0) as num).toDouble();
+      (prefOf<num>('music_effects_width', 1.0)).toDouble();
 
   Future<void> setMusicEffectsWidth(double value) async {
     await setPref('music_effects_width', value);
@@ -6099,8 +6306,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户自配的 OpenSubsonic 服务器清单（服务器曲库，音乐方案 §13 P5；设备本地，条目里
   /// 带 base64 的密码 / API key）。坏条目逐条丢弃（`decodeSubsonicServerConfigs`）。
   List<SubsonicServerConfig> get musicSubsonicServers {
-    final String raw =
-        getPref('music_subsonic_servers', defaultValue: '') as String;
+    final String raw = prefOf<String>('music_subsonic_servers', '');
     if (raw.trim().isEmpty) return const <SubsonicServerConfig>[];
     try {
       return decodeSubsonicServerConfigs(raw);
@@ -6249,7 +6455,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 音乐在线来源（插件音源 + 服务器）的顺序与「推荐 / 搜索里显示」开关（JSON `[{id, enabled}]`）。
   String get musicOnlineSourcesRaw =>
-      getPref('music_online_sources', defaultValue: '') as String;
+      prefOf<String>('music_online_sources', '');
 
   Future<void> setMusicOnlineSourcesRaw(String value) async {
     await setPref('music_online_sources', value);
@@ -6348,12 +6554,17 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 卡拉 OK 字幕页里 ASS 歌词的默认显示：`auto`（按特效检测）/ `original`（libass 原样）/
   /// `structured`（逐字歌词）。默认 `auto`（音乐 P3，设计 §6.3）。
-  String get musicKaraokeAssRender =>
-      (getPref('music_karaoke_ass_render', defaultValue: 'auto') as String?) ??
-      'auto';
+  MusicAssRenderPreference get musicKaraokeAssRender =>
+      MusicAssRenderPreference.fromPref(
+        (prefOrNull<String>(
+              'music_karaoke_ass_render',
+              defaultValue: 'auto',
+            )) ??
+            'auto',
+      );
 
-  Future<void> setMusicKaraokeAssRender(String value) async {
-    await setPref('music_karaoke_ass_render', value);
+  Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) async {
+    await setPref('music_karaoke_ass_render', value.prefValue);
     notifyListeners();
   }
 
@@ -6380,8 +6591,10 @@ class PreferencesRepository extends ChangeNotifier
   /// l1ERGmWxjF）。只在用户手选时落库：没有行 = 跟着出厂默认走，所以默认从 `mesh`
   /// 改成 `pixi` 后，没手选过的老用户自动切过去，手选过 `mesh` 的保持不变。
   String get musicLyricsBackdropStyle =>
-      (getPref('music_lyrics_backdrop_style', defaultValue: 'pixi')
-          as String?) ??
+      (prefOrNull<String>(
+        'music_lyrics_backdrop_style',
+        defaultValue: 'pixi',
+      )) ??
       'pixi';
 
   Future<void> setMusicLyricsBackdropStyle(String value) async {
@@ -6402,8 +6615,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 歌词页流体背景饱和度倍数（0.5–2.0），默认 1.0。
   double get musicLyricsBackdropSaturation =>
-      (getPref('music_lyrics_backdrop_saturation', defaultValue: 1.0) as num)
-          .toDouble();
+      (prefOf<num>('music_lyrics_backdrop_saturation', 1.0)).toDouble();
 
   Future<void> setMusicLyricsBackdropSaturation(double value) async {
     await setPref('music_lyrics_backdrop_saturation', value);
@@ -6412,7 +6624,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 歌词页布局（`split` / `stage` / `disc`），默认 `split`。
   String get musicLyricsLayout =>
-      (getPref('music_lyrics_layout', defaultValue: 'split') as String?) ??
+      (prefOrNull<String>('music_lyrics_layout', defaultValue: 'split')) ??
       'split';
 
   Future<void> setMusicLyricsLayout(String value) async {
@@ -6422,7 +6634,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画样式（`LyricVisualizerMode.prefValue`），默认 `classic`（流光）。
   String get musicVisualizerMode =>
-      (getPref('music_visualizer_mode', defaultValue: 'classic') as String?) ??
+      (prefOrNull<String>('music_visualizer_mode', defaultValue: 'classic')) ??
       'classic';
 
   Future<void> setMusicVisualizerMode(String value) async {
@@ -6450,8 +6662,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画字号倍数（0.6–2.0），默认 1.0。
   double get musicVisualizerFontScale =>
-      (getPref('music_visualizer_font_scale', defaultValue: 1.0) as num)
-          .toDouble();
+      (prefOf<num>('music_visualizer_font_scale', 1.0)).toDouble();
 
   Future<void> setMusicVisualizerFontScale(double value) async {
     await setPref('music_visualizer_font_scale', value);
@@ -6460,8 +6671,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画强度（`LyricVisualizerIntensity.prefValue`），默认 `normal`。
   String get musicVisualizerIntensity =>
-      (getPref('music_visualizer_intensity', defaultValue: 'normal')
-          as String?) ??
+      (prefOrNull<String>(
+        'music_visualizer_intensity',
+        defaultValue: 'normal',
+      )) ??
       'normal';
 
   Future<void> setMusicVisualizerIntensity(String value) async {
@@ -6471,8 +6684,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画的副字幕内容（`LyricVisualizerSubtitleContent.prefValue`），默认 `translation`。
   String get musicVisualizerSubtitleContent =>
-      (getPref('music_visualizer_subtitle_content', defaultValue: 'translation')
-          as String?) ??
+      (prefOrNull<String>(
+        'music_visualizer_subtitle_content',
+        defaultValue: 'translation',
+      )) ??
       'translation';
 
   Future<void> setMusicVisualizerSubtitleContent(String value) async {
@@ -6491,9 +6706,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画副字幕字号倍数（0.6–2.0），默认 1.0。
   double get musicVisualizerSubtitleFontScale =>
-      (getPref('music_visualizer_subtitle_font_scale', defaultValue: 1.0)
-              as num)
-          .toDouble();
+      (prefOf<num>('music_visualizer_subtitle_font_scale', 1.0)).toDouble();
 
   Future<void> setMusicVisualizerSubtitleFontScale(double value) async {
     await setPref('music_visualizer_subtitle_font_scale', value);
@@ -6502,8 +6715,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画副字幕字体（`LyricVisualizerSubtitleFont.prefValue`），默认 `inherit`。
   String get musicVisualizerSubtitleFont =>
-      (getPref('music_visualizer_subtitle_font', defaultValue: 'inherit')
-          as String?) ??
+      (prefOrNull<String>(
+        'music_visualizer_subtitle_font',
+        defaultValue: 'inherit',
+      )) ??
       'inherit';
 
   Future<void> setMusicVisualizerSubtitleFont(String value) async {
@@ -6513,8 +6728,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全屏歌词动画的共享背景（`LyricVisualizerBackgroundEntry.id`），默认 `fluid`（歌词页背景）。
   String get musicVisualizerBackground =>
-      (getPref('music_visualizer_background', defaultValue: 'fluid')
-          as String?) ??
+      (prefOrNull<String>(
+        'music_visualizer_background',
+        defaultValue: 'fluid',
+      )) ??
       'fluid';
 
   Future<void> setMusicVisualizerBackground(String value) async {
@@ -6560,8 +6777,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// ReplayGain 预放大（dB，-15…+15，设计 §7.3）。默认 0。
   double get musicReplayGainPreampDb =>
-      (getPref('music_replaygain_preamp_db', defaultValue: 0.0) as num)
-          .toDouble();
+      (prefOf<num>('music_replaygain_preamp_db', 0.0)).toDouble();
 
   Future<void> setMusicReplayGainPreampDb(double value) async {
     await setPref('music_replaygain_preamp_db', value);
@@ -6587,8 +6803,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 音乐输出设备（mpv `audio-device` 名，`auto` = 系统默认）。
-  String get musicAudioDevice =>
-      getPref('music_audio_device', defaultValue: 'auto') as String;
+  String get musicAudioDevice => prefOf<String>('music_audio_device', 'auto');
 
   Future<void> setMusicAudioDevice(String value) async {
     await setPref('music_audio_device', value);
@@ -6596,8 +6811,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 音乐软件音量（0–100；100 = 不改样本，bit-perfect 的前提）。
-  double get musicVolume =>
-      (getPref('music_volume', defaultValue: 100.0) as num).toDouble();
+  double get musicVolume => (prefOf<num>('music_volume', 100.0)).toDouble();
 
   Future<void> setMusicVolume(double value) async {
     await setPref('music_volume', value);
@@ -6605,8 +6819,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 音乐播放速度（变速不变调，scaletempo2）。
-  double get musicSpeed =>
-      (getPref('music_speed', defaultValue: 1.0) as num).toDouble();
+  double get musicSpeed => (prefOf<num>('music_speed', 1.0)).toDouble();
 
   Future<void> setMusicSpeed(double value) async {
     await setPref('music_speed', value);
@@ -6614,8 +6827,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// DSD → PCM 目标采样率（Hz，176400 / 352800，设计 §7.1）。
-  int get musicDsdPcmRate =>
-      getPref('music_dsd_pcm_rate', defaultValue: 176400) as int;
+  int get musicDsdPcmRate => prefOf<int>('music_dsd_pcm_rate', 176400);
 
   Future<void> setMusicDsdPcmRate(int value) async {
     await setPref('music_dsd_pcm_rate', value);
@@ -6623,8 +6835,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 交叉淡入时长（毫秒；0 = 关，默认关，设计 §7.2）。
-  int get musicCrossfadeMs =>
-      getPref('music_crossfade_ms', defaultValue: 0) as int;
+  int get musicCrossfadeMs => prefOf<int>('music_crossfade_ms', 0);
 
   Future<void> setMusicCrossfadeMs(int value) async {
     await setPref('music_crossfade_ms', value);
@@ -6633,7 +6844,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 专辑连续曲目 / CUE 拆轨也交叉淡入（默认关：真无缝优先，设计 §7.2）。
   bool get musicCrossfadeContinuous =>
-      getPref('music_crossfade_continuous', defaultValue: false) as bool;
+      prefOf<bool>('music_crossfade_continuous', false);
 
   Future<void> setMusicCrossfadeContinuous(bool value) async {
     await setPref('music_crossfade_continuous', value);
@@ -6641,7 +6852,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get floatingLyricClickLookup =>
-      getPref('floating_lyric_click_lookup', defaultValue: true) as bool;
+      prefOf<bool>('floating_lyric_click_lookup', true);
 
   Future<void> setFloatingLyricClickLookup(bool value) async {
     await setPref('floating_lyric_click_lookup', value);
@@ -6657,7 +6868,7 @@ class PreferencesRepository extends ChangeNotifier
       value.round().clamp(0, 100).toInt();
 
   int get floatingLyricButtonBgOpacity => normalizeFloatingLyricOpacity(
-    getPref('floating_lyric_button_bg_opacity', defaultValue: 100) as int,
+    prefOf<int>('floating_lyric_button_bg_opacity', 100),
   );
 
   Future<void> setFloatingLyricButtonBgOpacity(int value) async {
@@ -6669,7 +6880,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   int get floatingLyricTextOpacity => normalizeFloatingLyricOpacity(
-    getPref('floating_lyric_text_opacity', defaultValue: 100) as int,
+    prefOf<int>('floating_lyric_text_opacity', 100),
   );
 
   Future<void> setFloatingLyricTextOpacity(int value) async {
@@ -6684,7 +6895,7 @@ class PreferencesRepository extends ChangeNotifier
   // 背景 ARGB alpha 通道。用户反馈默认背景太不透明、挡视野，故默认下调到 70（≈背景
   // 230/220 alpha ×0.7），既明显更透又保持可读；调小更透，调大更实。
   int get floatingLyricBgOpacity => normalizeFloatingLyricOpacity(
-    getPref('floating_lyric_bg_opacity', defaultValue: 70) as int,
+    prefOf<int>('floating_lyric_bg_opacity', 70),
   );
 
   Future<void> setFloatingLyricBgOpacity(int value) async {
@@ -6705,11 +6916,10 @@ class PreferencesRepository extends ChangeNotifier
       value.round().clamp(0, floatingLyricCornerRadiusMax).toInt();
 
   int get floatingLyricCornerRadius => normalizeFloatingLyricCornerRadius(
-    getPref(
-          'floating_lyric_corner_radius',
-          defaultValue: floatingLyricCornerRadiusDefault,
-        )
-        as int,
+    prefOf<int>(
+      'floating_lyric_corner_radius',
+      floatingLyricCornerRadiusDefault,
+    ),
   );
 
   Future<void> setFloatingLyricCornerRadius(int value) async {
@@ -6736,8 +6946,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   int get floatingLyricWidth => normalizeFloatingLyricWidth(
-    getPref('floating_lyric_width', defaultValue: floatingLyricWidthDefault)
-        as int,
+    prefOf<int>('floating_lyric_width', floatingLyricWidthDefault),
   );
 
   Future<void> setFloatingLyricWidth(int value) async {
@@ -6756,11 +6965,10 @@ class PreferencesRepository extends ChangeNotifier
       value.round().clamp(0, floatingLyricContextLinesMax).toInt();
 
   int get floatingLyricContextLines => normalizeFloatingLyricContextLines(
-    getPref(
-          'floating_lyric_context_lines',
-          defaultValue: floatingLyricContextLinesDefault,
-        )
-        as int,
+    prefOf<int>(
+      'floating_lyric_context_lines',
+      floatingLyricContextLinesDefault,
+    ),
   );
 
   Future<void> setFloatingLyricContextLines(int value) async {
@@ -6973,11 +7181,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 三态键未写过时沿用旧布尔开关 `network_proxy_p2p_enabled`（冻结，
   /// PR#1051 引入）的语义：true → 全代理。
   String get p2pProxyMode {
-    final String raw =
-        getPref('network_proxy_p2p_mode', defaultValue: '') as String;
+    final String raw = prefOf<String>('network_proxy_p2p_mode', '');
     if (raw == 'direct' || raw == 'proxy' || raw == 'mixed') return raw;
-    final bool legacyEnabled =
-        getPref('network_proxy_p2p_enabled', defaultValue: false) as bool;
+    final bool legacyEnabled = prefOf<bool>('network_proxy_p2p_enabled', false);
     return legacyEnabled ? 'proxy' : 'direct';
   }
 
@@ -6993,8 +7199,7 @@ class PreferencesRepository extends ChangeNotifier
   /// manual = 使用 [updateCustomProxy]。旧安装没有本键时，已有手填地址自动沿用
   /// manual，否则沿用历史 auto 语义。
   String get networkProxyMode {
-    final String? stored =
-        getPref('network_proxy_mode', defaultValue: null) as String?;
+    final String? stored = prefOrNull<String>('network_proxy_mode');
     if (stored == kProxyModeAuto ||
         stored == kProxyModeDirect ||
         stored == kProxyModeManual) {
@@ -7021,7 +7226,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 走第三方加速镜像（ghproxy 等，`kGitHubMirrorPrefixes`）。默认开；关掉后只剩
   /// GitHub 直连与 jsDelivr——给安全软件拦截代理域名、或不愿请求经第三方代理的用户。
   bool get gitHubMirrorsEnabled =>
-      getPref('network_github_mirrors_enabled', defaultValue: true) as bool;
+      prefOf<bool>('network_github_mirrors_enabled', true);
 
   Future<void> setGitHubMirrorsEnabled(bool value) async {
     await setPref('network_github_mirrors_enabled', value);
@@ -7029,7 +7234,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get networkProxyUsername =>
-      getPref('network_proxy_username', defaultValue: '') as String;
+      prefOf<String>('network_proxy_username', '');
 
   Future<void> setNetworkProxyUsername(String value) async {
     await setPref('network_proxy_username', value);
@@ -7037,39 +7242,35 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get networkProxyPassword =>
-      getPref('network_proxy_password', defaultValue: '') as String;
+      prefOf<String>('network_proxy_password', '');
 
   Future<void> setNetworkProxyPassword(String value) async {
     await setPref('network_proxy_password', value);
     notifyListeners();
   }
 
-  bool get updateNeverRemind =>
-      getPref('update_never_remind', defaultValue: false) as bool;
+  bool get updateNeverRemind => prefOf<bool>('update_never_remind', false);
 
   Future<void> setUpdateNeverRemind(bool value) async {
     await setPref('update_never_remind', value);
     notifyListeners();
   }
 
-  bool get updateAutoInstall =>
-      getPref('update_auto_install', defaultValue: false) as bool;
+  bool get updateAutoInstall => prefOf<bool>('update_auto_install', false);
 
   Future<void> setUpdateAutoInstall(bool value) async {
     await setPref('update_auto_install', value);
     notifyListeners();
   }
 
-  bool get updateBetaChannel =>
-      getPref('update_beta_channel', defaultValue: false) as bool;
+  bool get updateBetaChannel => prefOf<bool>('update_beta_channel', false);
 
   Future<void> setUpdateBetaChannel(bool value) async {
     await setPref('update_beta_channel', value);
     notifyListeners();
   }
 
-  bool get updateDebugChannel =>
-      getPref('update_debug_channel', defaultValue: false) as bool;
+  bool get updateDebugChannel => prefOf<bool>('update_debug_channel', false);
 
   Future<void> setUpdateDebugChannel(bool value) async {
     await setPref('update_debug_channel', value);
@@ -7078,11 +7279,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 「本版新内容」基线：本机最近一次看过的版本串（空串 = 还没定基线）。
   String get whatsNewSeenVersion =>
-      getPref(kWhatsNewSeenVersionPrefKey, defaultValue: '') as String;
+      prefOf<String>(kWhatsNewSeenVersionPrefKey, '');
 
   /// 与 [whatsNewSeenVersion] 配对的 release sequence（0 = 未知）。
-  int get whatsNewSeenSeq =>
-      getPref(kWhatsNewSeenSeqPrefKey, defaultValue: 0) as int;
+  int get whatsNewSeenSeq => prefOf<int>(kWhatsNewSeenSeqPrefKey, 0);
 
   Future<void> setWhatsNewSeen({
     required String version,
@@ -7094,7 +7294,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 首页「本版新内容」卡片在哪个版本上被关掉（空串 = 没关过）。
   String get whatsNewCardDismissedVersion =>
-      getPref(kWhatsNewCardDismissedVersionPrefKey, defaultValue: '') as String;
+      prefOf<String>(kWhatsNewCardDismissedVersionPrefKey, '');
 
   Future<void> setWhatsNewCardDismissedVersion(String version) =>
       setPref(kWhatsNewCardDismissedVersionPrefKey, version);
@@ -7102,8 +7302,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户手填的「自定义更新代理」（`host:port`，空串=未设）。fake-ip/TUN 模式下系统
   /// 代理只写注册表、Dart HttpClient 读不到时的兜底入口（TODO-871/862）：非空时检查/下载
   /// 直接走它，优先于 env/GUI 系统代理。空串=清除（回退默认 env>GUI>DIRECT 逻辑）。
-  String get updateCustomProxy =>
-      getPref('update_custom_proxy', defaultValue: '') as String;
+  String get updateCustomProxy => prefOf<String>('update_custom_proxy', '');
 
   Future<void> setUpdateCustomProxy(String value) async {
     await setPref('update_custom_proxy', value);
@@ -7113,7 +7312,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 更新资产首选下载源。auto = 既有智能顺序；r2 / github / proxy:<prefix>
   /// 只改变首选顺序，失败时仍保留完整回退链。
   String get updateDownloadSource =>
-      getPref('update_download_source', defaultValue: 'auto') as String;
+      prefOf<String>('update_download_source', 'auto');
 
   Future<void> setUpdateDownloadSource(String value) async {
     await setPref('update_download_source', value);
@@ -7124,7 +7323,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 或用户偏好外部工具时，OCR 导入向导据此调用系统 mokuro（见 [ExternalMokuroRunner]）。
   /// 空串=未指定，运行时退回 `FUSHI_MOKURO` 环境变量 / PATH 探测。
   String get mangaExternalMokuroPath =>
-      getPref('manga_external_mokuro_path', defaultValue: '') as String;
+      prefOf<String>('manga_external_mokuro_path', '');
 
   Future<void> setMangaExternalMokuroPath(String value) async {
     await setPref('manga_external_mokuro_path', value);
@@ -7134,11 +7333,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 0 自动；桌面可手动选择跨书 OCR 任务数。存储只按硬顶截断，本机实际上限
   /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收——偏好会随
   /// 备份 / 同步到核数更少的机器上，不能在这里按本机核数截掉。
-  int get mangaOcrParallelTasks =>
-      (getPref('manga_ocr_parallel_tasks', defaultValue: 0) as int).clamp(
-        0,
-        kMangaOcrMaxSelectableTasks,
-      );
+  int get mangaOcrParallelTasks => (prefOf<int>(
+    'manga_ocr_parallel_tasks',
+    0,
+  )).clamp(0, kMangaOcrMaxSelectableTasks);
 
   Future<void> setMangaOcrParallelTasks(int value) async {
     await setPref(
@@ -7152,7 +7350,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 注音带。默认关：裁剪是按墨迹投影判的，对没有注音的页是空操作，但它改变
   /// 识别结果与缓存目录，由用户在注音密集的作品上自己打开。
   bool get mangaOcrIgnoreFurigana =>
-      getPref('manga_ocr_ignore_furigana', defaultValue: false) as bool;
+      prefOf<bool>('manga_ocr_ignore_furigana', false);
 
   Future<void> setMangaOcrIgnoreFurigana(bool value) async {
     await setPref('manga_ocr_ignore_furigana', value);
@@ -7163,11 +7361,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 已于 2026-10 删除：存着它们的旧偏好由 [MangaOcrLocalModel.fromKey] 统一映射到
   /// 默认模型，偏好键与存量值都不改写。
   String get mangaOcrLocalModel =>
-      getPref(
-            'manga_ocr_local_model',
-            defaultValue: kDefaultMangaOcrLocalModel.key,
-          )
-          as String;
+      prefOf<String>('manga_ocr_local_model', kDefaultMangaOcrLocalModel.key);
 
   Future<void> setMangaOcrLocalModel(String value) async {
     await setPref('manga_ocr_local_model', value);
@@ -7182,8 +7376,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 空串 = 用户还没选过：默认意图是 `low_confidence`（2026-10-13 用户拍板），但
   /// 第一次真要发送时先确认一次（`ensureMangaAiOcrDefaultDecided`），确认前按
   /// `off` 处理、不发任何请求。
-  String get mangaOcrAiMode =>
-      getPref('manga_ocr_ai_mode', defaultValue: '') as String;
+  String get mangaOcrAiMode => prefOf<String>('manga_ocr_ai_mode', '');
 
   Future<void> setMangaOcrAiMode(String value) async {
     await setPref('manga_ocr_ai_mode', value);
@@ -7193,7 +7386,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 引擎选「Fushi 互联服务端」时点名服务端跑的模型（`MangaOcrLocalModel.key`）；
   /// 空串 = 服务端自己当前的选择。
   String get mangaOcrPairedHostModel =>
-      getPref('manga_ocr_paired_host_model', defaultValue: '') as String;
+      prefOf<String>('manga_ocr_paired_host_model', '');
 
   Future<void> setMangaOcrPairedHostModel(String value) async {
     await setPref('manga_ocr_paired_host_model', value);
@@ -7206,12 +7399,10 @@ class PreferencesRepository extends ChangeNotifier
   /// 出厂默认是 `local_onnx`（本机逐列 CTC 模型，2026-10-21 用户拍板从
   /// `google_lens` 改回）：离线、不上传页图；模型未下载时走「没有引擎」提示与
   /// 下载入口。选 Lens 的用户仍过 [ensureGoogleLensDisclosure] 的逐设备同意弹窗。
-  String get mangaOcrEnginePreference =>
-      getPref(
-            'manga_ocr_engine_preference',
-            defaultValue: kDefaultMangaOcrEnginePreference.key,
-          )
-          as String;
+  String get mangaOcrEnginePreference => prefOf<String>(
+    'manga_ocr_engine_preference',
+    kDefaultMangaOcrEnginePreference.key,
+  );
 
   Future<void> setMangaOcrEnginePreference(String value) async {
     await setPref('manga_ocr_engine_preference', value);
@@ -7222,7 +7413,7 @@ class PreferencesRepository extends ChangeNotifier
   /// Lens OCR 优先用源自身声明的语言，本偏好只在源语言未知时回退。存主子标签
   /// （`ja`/`en`/`zh`…），进请求前统一过 normalizeLensLanguage。
   String get mangaOcrLensLanguage =>
-      getPref('manga_ocr_lens_language', defaultValue: 'ja') as String;
+      prefOf<String>('manga_ocr_lens_language', 'ja');
 
   Future<void> setMangaOcrLensLanguage(String value) async {
     await setPref('manga_ocr_lens_language', value);
@@ -7232,7 +7423,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 有声书设备端转录上次选的语音语言（`AsrLanguage.tag`：`ja` / `en`）。
   /// 只是转录弹层的记忆值；不认识的标签由弹层自己回退日语。
   String get asrTranscribeLanguage =>
-      getPref('asr_transcribe_language', defaultValue: 'ja') as String;
+      prefOf<String>('asr_transcribe_language', 'ja');
 
   Future<void> setAsrTranscribeLanguage(String value) async {
     await setPref('asr_transcribe_language', value);
@@ -7242,7 +7433,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 总开关：没有字幕的有声书下载完成后是否自动转录入库（默认开）。关 = 一律
   /// 不自动转录（不下语音模型、不跑长时间推理），带不带正文都停在「缺字幕」。
   bool get audiobookAutoTranscribe =>
-      getPref('audiobook_auto_transcribe', defaultValue: true) as bool;
+      prefOf<bool>('audiobook_auto_transcribe', true);
 
   Future<void> setAudiobookAutoTranscribe({required bool value}) async {
     await setPref('audiobook_auto_transcribe', value);
@@ -7253,8 +7444,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 正文时字幕书质量差，正常流程是有 EPUB 后搭配转录对齐）。只在总开关
   /// [audiobookAutoTranscribe] 开时生效。
   bool get audiobookAutoTranscribeWithoutText =>
-      getPref('audiobook_auto_transcribe_without_text', defaultValue: false)
-          as bool;
+      prefOf<bool>('audiobook_auto_transcribe_without_text', false);
 
   Future<void> setAudiobookAutoTranscribeWithoutText({
     required bool value,
@@ -7271,7 +7461,7 @@ class PreferencesRepository extends ChangeNotifier
       'audiobook_folder_import_transcribe';
 
   bool get audiobookFolderImportTranscribe =>
-      getPref(audiobookFolderImportTranscribeKey, defaultValue: false) as bool;
+      prefOf<bool>(audiobookFolderImportTranscribeKey, false);
 
   Future<void> setAudiobookFolderImportTranscribe({required bool value}) async {
     await setPref(audiobookFolderImportTranscribeKey, value);
@@ -7279,7 +7469,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get mangaSpreadPreference =>
-      getPref('manga_spread_preference', defaultValue: 'auto') as String;
+      prefOf<String>('manga_spread_preference', 'auto');
 
   Future<void> setMangaSpreadPreference(String value) async {
     await setPref('manga_spread_preference', value);
@@ -7287,7 +7477,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   String get mangaReadingDirection =>
-      getPref('manga_reading_direction', defaultValue: 'rtl') as String;
+      prefOf<String>('manga_reading_direction', 'rtl');
 
   Future<void> setMangaReadingDirection(String value) async {
     await setPref('manga_reading_direction', value);
@@ -7296,12 +7486,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 在线漫画封面磁盘缓存的保留天数（BUG-2450，默认 180）。
   int get mangaCoverCacheMaxAgeDays {
-    final int days =
-        getPref(
-              'manga_cover_cache_max_age_days',
-              defaultValue: kMangaCoverCacheDefaultMaxAgeDays,
-            )
-            as int;
+    final int days = prefOf<int>(
+      'manga_cover_cache_max_age_days',
+      kMangaCoverCacheDefaultMaxAgeDays,
+    );
     return days.clamp(kMangaCoverCacheMinDays, kMangaCoverCacheMaxDays);
   }
 
@@ -7313,9 +7501,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  int get mangaZoomPercent => normalizeStoredMangaZoomPercent(
-    getPref('manga_zoom_percent', defaultValue: 100) as int,
-  );
+  int get mangaZoomPercent =>
+      normalizeStoredMangaZoomPercent(prefOf<int>('manga_zoom_percent', 100));
 
   Future<void> setMangaZoomPercent(int value) async {
     await setPref(
@@ -7327,11 +7514,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 滚轮/捏合缩放灵敏度倍率（百分比，100 = 基准）。
   int get mangaZoomSensitivity =>
-      getPref(
-            'manga_zoom_sensitivity',
-            defaultValue: kMangaZoomSensitivityDefault,
-          )
-          as int;
+      prefOf<int>('manga_zoom_sensitivity', kMangaZoomSensitivityDefault);
 
   Future<void> setMangaZoomSensitivity(int value) async {
     await setPref(
@@ -7380,7 +7563,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 翻页动画速度（[PageTurnAnimationSpeed.key]，默认 `normal`）。
   String get mangaPageAnimationSpeed => PageTurnAnimationSpeed.fromKey(
-    getPref('manga_page_animation_speed') as String?,
+    prefOrNull<String>('manga_page_animation_speed'),
   ).key;
 
   Future<void> setMangaPageAnimationSpeed(String value) async {
@@ -7392,12 +7575,10 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 单 / 双页模式滑动翻页「拖动跟手」（默认开）。
-  bool get mangaPageTurnFollowDrag =>
-      getPref(
-            'manga_page_turn_follow_drag',
-            defaultValue: kMangaPageTurnFollowDragDefault,
-          )
-          as bool;
+  bool get mangaPageTurnFollowDrag => prefOf<bool>(
+    'manga_page_turn_follow_drag',
+    kMangaPageTurnFollowDragDefault,
+  );
 
   Future<void> setMangaPageTurnFollowDrag(bool value) async {
     await setPref('manga_page_turn_follow_drag', value);
@@ -7407,7 +7588,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 漫画滑动翻页灵敏度（R721ZgWVSB，值越大越灵敏，默认 1.0）。读写都夹回值域。
   double get mangaSwipePageTurnSensitivity =>
       normalizeMangaSwipePageTurnSensitivity(
-        getPref(kMangaSwipePageTurnSensitivityKey) as num?,
+        prefOrNull<num>(kMangaSwipePageTurnSensitivityKey),
       );
 
   Future<void> setMangaSwipePageTurnSensitivity(double value) async {
@@ -7422,7 +7603,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 左右对调。与小说的 `reverse_arrow_page_turn` 分开各一个（维护者 2026-11-23 拍板，
   /// 反馈 uz_2m0E_Eu ④），手柄 D-pad 不受影响。
   bool get mangaReverseArrowPageTurn =>
-      getPref('manga_reverse_arrow_page_turn', defaultValue: false) as bool;
+      prefOf<bool>('manga_reverse_arrow_page_turn', false);
 
   Future<void> setMangaReverseArrowPageTurn(bool value) async {
     await setPref('manga_reverse_arrow_page_turn', value);
@@ -7431,7 +7612,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 音量键翻页（漫画阅读器）。默认开：与 EPUB 阅读器的音量键翻页一致。
   bool get mangaVolumeKeyPaging =>
-      getPref('manga_volume_key_paging', defaultValue: true) as bool;
+      prefOf<bool>('manga_volume_key_paging', true);
 
   Future<void> setMangaVolumeKeyPaging(bool value) async {
     await setPref('manga_volume_key_paging', value);
@@ -7442,8 +7623,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 悬浮 = 顶栏不占布局、默认收起、点页面中央 / 顶边悬停唤出并自动收起；
   /// 关 = 顶栏常驻并占 48px 布局高，页图在它下方排布。
   /// 网页漫画：章末二维码广告页剔除（`lib/src/media/manga/web/`）。默认开。
-  bool get webComicAdFilter =>
-      getPref('web_comic_ad_filter', defaultValue: true) as bool;
+  bool get webComicAdFilter => prefOf<bool>('web_comic_ad_filter', true);
 
   Future<void> setWebComicAdFilter(bool value) async {
     await setPref('web_comic_ad_filter', value);
@@ -7452,8 +7632,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// app 内浏览器的站点书签（JSON 数组，见 `web_browser_sites.dart`）。空串 =
   /// 从没改过，用预置站点。
-  String get webBrowserSitesJson =>
-      getPref('web_browser_sites', defaultValue: '') as String;
+  String get webBrowserSitesJson => prefOf<String>('web_browser_sites', '');
 
   Future<void> setWebBrowserSitesJson(String value) async {
     await setPref('web_browser_sites', value);
@@ -7463,19 +7642,17 @@ class PreferencesRepository extends ChangeNotifier
   /// 最近打开的设置一级分类（JSON 字符串数组，最近的在前；见
   /// `settings_recent_destinations.dart`）。空串 = 还没打开过。
   String get settingsRecentDestinationsJson =>
-      getPref('settings_recent_destinations', defaultValue: '') as String;
+      prefOf<String>('settings_recent_destinations', '');
 
   Future<void> setSettingsRecentDestinationsJson(String value) =>
       setPref('settings_recent_destinations', value);
 
-  bool get mangaChromeFloating =>
-      getPref('manga_chrome_floating', defaultValue: true) as bool;
+  bool get mangaChromeFloating => prefOf<bool>('manga_chrome_floating', true);
 
   /// 漫画阅读器工具栏按钮布局（宽窗）。持久化键 `manga_control_layout`，空 / 坏值
   /// 回出厂布局（与布局化之前的固定排布视觉等价）。
-  MangaControlLayout get mangaControlLayout => MangaControlLayout.decode(
-    getPref('manga_control_layout', defaultValue: '') as String,
-  );
+  MangaControlLayout get mangaControlLayout =>
+      MangaControlLayout.decode(prefOf<String>('manga_control_layout', ''));
 
   Future<void> setMangaControlLayout(MangaControlLayout layout) async {
     await setPref('manga_control_layout', layout.encode());
@@ -7485,16 +7662,14 @@ class PreferencesRepository extends ChangeNotifier
   /// 漫画阅读器窄窗（手机竖屏）按钮布局。持久化键 `manga_control_layout_compact`；
   /// 没存过窄窗布局但存过宽窗布局时沿用宽窗那份（与小说阅读器同一口径）。
   MangaControlLayout get mangaCompactControlLayout {
-    final String compact =
-        getPref('manga_control_layout_compact', defaultValue: '') as String;
+    final String compact = prefOf<String>('manga_control_layout_compact', '');
     if (compact.trim().isNotEmpty) {
       return MangaControlLayout.decode(
         compact,
         fallback: MangaControlLayout.compactDefaults,
       );
     }
-    final String wide =
-        getPref('manga_control_layout', defaultValue: '') as String;
+    final String wide = prefOf<String>('manga_control_layout', '');
     if (wide.trim().isNotEmpty) return MangaControlLayout.decode(wide);
     return MangaControlLayout.compactDefaults;
   }
@@ -7510,35 +7685,34 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 点击页面左右边缘翻页。默认开：触屏此前完全没有点击翻页手段。
-  bool get mangaTapZonePaging =>
-      getPref('manga_tap_zone_paging', defaultValue: true) as bool;
+  bool get mangaTapZonePaging => prefOf<bool>('manga_tap_zone_paging', true);
 
   Future<void> setMangaTapZonePaging(bool value) async {
     await setPref('manga_tap_zone_paging', value);
     notifyListeners();
   }
 
+  /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
+  bool get mihonExtensionAutoUpdate =>
+      getPref(kMihonExtensionAutoUpdatePref, defaultValue: false) as bool;
+
+  Future<void> setMihonExtensionAutoUpdate(bool value) async {
+    await setPref(kMihonExtensionAutoUpdatePref, value);
+  }
+
   bool get mangaPanelNavigation =>
-      getPref(
-            'manga_panel_navigation',
-            defaultValue: kMangaPanelNavigationDefault,
-          )
-          as bool;
+      prefOf<bool>('manga_panel_navigation', kMangaPanelNavigationDefault);
 
   Future<void> setMangaPanelNavigation(bool value) async {
     await setPref('manga_panel_navigation', value);
     notifyListeners();
   }
 
-  bool get mangaPanelNavigationEnabled => mangaPanelNavigation;
-
   /// 一键制卡的卡图默认裁到所在分镜（只在分镜模型可用且非条漫时生效）。
-  bool get mangaMiningCropToPanel =>
-      getPref(
-            'manga_mining_crop_to_panel',
-            defaultValue: kMangaMiningCropToPanelDefault,
-          )
-          as bool;
+  bool get mangaMiningCropToPanel => prefOf<bool>(
+    'manga_mining_crop_to_panel',
+    kMangaMiningCropToPanelDefault,
+  );
 
   Future<void> setMangaMiningCropToPanel(bool value) async {
     await setPref('manga_mining_crop_to_panel', value);
@@ -7551,8 +7725,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 点击翻页的热区布局（[MangaTapZoneLayout] 的字符串键）。默认 `left_right`
   /// = 旧行为（左右各一条 25% 竖条）。只在 [mangaTapZonePaging] 开启时有意义。
   String get mangaTapZoneLayout =>
-      getPref('manga_tap_zone_layout', defaultValue: kMangaTapZoneLayoutDefault)
-          as String;
+      prefOf<String>('manga_tap_zone_layout', kMangaTapZoneLayoutDefault);
 
   Future<void> setMangaTapZoneLayout(String value) async {
     await setPref('manga_tap_zone_layout', value);
@@ -7561,8 +7734,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 漫画阅读器底色（[MangaBackground] 的字符串键）。默认 `black` = 旧行为。
   String get mangaBackground =>
-      getPref('manga_background', defaultValue: kMangaBackgroundDefault)
-          as String;
+      prefOf<String>('manga_background', kMangaBackgroundDefault);
 
   Future<void> setMangaBackground(String value) async {
     await setPref('manga_background', value);
@@ -7573,8 +7745,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 0 = 从第一页起就配对。扫描来源不同，封面算不算「第 0 页」并不统一，选错会让
   /// 整卷左右页全反。
   int get mangaSpreadOffset =>
-      getPref('manga_spread_offset', defaultValue: kMangaSpreadOffsetDefault)
-          as int;
+      prefOf<int>('manga_spread_offset', kMangaSpreadOffsetDefault);
 
   Future<void> setMangaSpreadOffset(int value) async {
     await setPref('manga_spread_offset', value);
@@ -7649,8 +7820,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 宽页（见开き）自动独占一屏。默认开：宽页被塞进半个槽既缩成一半宽，又会把
   /// 它之后所有页的配对错开一位。
   bool get mangaWidePageSolo =>
-      getPref('manga_wide_page_solo', defaultValue: kMangaWidePageSoloDefault)
-          as bool;
+      prefOf<bool>('manga_wide_page_solo', kMangaWidePageSoloDefault);
 
   Future<void> setMangaWidePageSolo(bool value) async {
     await setPref('manga_wide_page_solo', value);
@@ -7661,8 +7831,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `furthest` = 旧行为（读完过的章算过去了，按进度往前推）；`last` = 和书一样
   /// 回到最后停下的那一页。
   String get mangaResumeTarget =>
-      getPref('manga_resume_target', defaultValue: kMangaResumeTargetDefault)
-          as String;
+      prefOf<String>('manga_resume_target', kMangaResumeTargetDefault);
 
   Future<void> setMangaResumeTarget(String value) async {
     await setPref('manga_resume_target', value);
@@ -7672,7 +7841,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 漫画章节列表（作品页 + 阅读器章节抽屉共用）的排序：true = 新→旧（源顺序，
   /// 旧行为），false = 第 1 话在前。用户切一次两处都记住。
   bool get mangaChapterListNewestFirst =>
-      getPref('manga_chapter_list_newest_first', defaultValue: true) as bool;
+      prefOf<bool>('manga_chapter_list_newest_first', true);
 
   Future<void> setMangaChapterListNewestFirst(bool value) async {
     await setPref('manga_chapter_list_newest_first', value);
@@ -7682,11 +7851,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 漫画「在线目录」站点根 URL（O1：mokuro.moe 目录源；`MokuroMoeClient` 消费，
   /// 空串/尾斜杠由 client 侧 `normalizeMokuroMoeBaseUrl` 归一回默认站点）。
   String get mangaOnlineCatalogBaseUrl =>
-      getPref(
-            'manga_online_catalog_base_url',
-            defaultValue: 'https://mokuro.moe',
-          )
-          as String;
+      prefOf<String>('manga_online_catalog_base_url', 'https://mokuro.moe');
 
   Future<void> setMangaOnlineCatalogBaseUrl(String value) async {
     await setPref('manga_online_catalog_base_url', value);
@@ -7696,13 +7861,13 @@ class PreferencesRepository extends ChangeNotifier
   /// Whether the mokuro.moe internet catalog participates in manga browsing.
   /// Defaults to true to preserve the pre-source-toggle behaviour.
   bool get mangaOnlineCatalogEnabled =>
-      getPref('manga_online_catalog_enabled', defaultValue: true) as bool;
+      prefOf<bool>('manga_online_catalog_enabled', true);
 
   /// 作品页「完成后自动识别」：章节下载任务入队时的 `auto_ocr` 取值（设计稿
   /// 2026-09-12 §5）。默认关——自动 OCR 要么占本机算力要么走已配对主机，
   /// 不该在用户没点过的情况下悄悄开始。
   bool get mangaDownloadAutoOcr =>
-      getPref('manga_download_auto_ocr', defaultValue: false) as bool;
+      prefOf<bool>('manga_download_auto_ocr', false);
 
   Future<void> setMangaDownloadAutoOcr(bool value) async {
     await setPref('manga_download_auto_ocr', value);
@@ -7712,8 +7877,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 本机当互联 host 时，是否允许已配对设备远程使用 AI 助手（`/api/assistant` 的
   /// `agent` feature）。默认关，与服务端 `ai.agent_for_peers` 同一判据：远端会话会用
   /// 本机的 AI 指派、调本机操作目录，比配对本身给的权限多，只能由用户在设置页打开。
-  bool get aiAgentForPeers =>
-      getPref('ai_agent_for_peers', defaultValue: false) as bool;
+  bool get aiAgentForPeers => prefOf<bool>('ai_agent_for_peers', false);
 
   Future<void> setAiAgentForPeers(bool value) =>
       setPref('ai_agent_for_peers', value);
@@ -7721,16 +7885,14 @@ class PreferencesRepository extends ChangeNotifier
   /// AI 助手在哪执行（AI 助手界面上的「本地 AI / 远端 AI」切换，BUG-4067）：
   /// [kAiAgentExecutorLocal] / [kAiAgentExecutorRemote]；空串 = 自动（本机配了 AI 就
   /// 本机，否则「下载执行设备」）。
-  String get aiAgentExecutor =>
-      getPref('ai_agent_executor', defaultValue: '') as String;
+  String get aiAgentExecutor => prefOf<String>('ai_agent_executor', '');
 
   Future<void> setAiAgentExecutor(String value) =>
       setPref('ai_agent_executor', value);
 
   /// 外部 AI 访问（MCP，`fushi_cli mcp` / 控制通道 `/mcp`）。默认关：打开后本机的
   /// MCP 客户端凭配对令牌能调操作目录，只能由用户在设置页亲手打开（设备本地）。
-  bool get aiMcpEnabled =>
-      getPref('ai_mcp_enabled', defaultValue: false) as bool;
+  bool get aiMcpEnabled => prefOf<bool>('ai_mcp_enabled', false);
 
   Future<void> setAiMcpEnabled(bool value) async {
     await setPref('ai_mcp_enabled', value);
@@ -7741,8 +7903,7 @@ class PreferencesRepository extends ChangeNotifier
   /// `docs/specs/2026-11-05-ai-mcp-client-design.md`；设备本地，请求头 / 环境变量值
   /// base64）。逐条容错在 [decodeMcpServerConfigs] 里；整串坏掉记日志并当空列表。
   List<McpServerConfig> get aiMcpClientServers {
-    final String raw =
-        getPref('ai_mcp_client_servers', defaultValue: '') as String;
+    final String raw = prefOf<String>('ai_mcp_client_servers', '');
     if (raw.trim().isEmpty) return const <McpServerConfig>[];
     try {
       return decodeMcpServerConfigs(raw);
@@ -7763,8 +7924,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 外部 AI 配对令牌的 SHA-256（hex）。只存摘要：令牌只在生成那一刻给用户看一次，
   /// 偏好库泄露也拿不到能用的令牌。空串 = 还没生成。
-  String get aiMcpTokenSha256 =>
-      getPref('ai_mcp_token_sha256', defaultValue: '') as String;
+  String get aiMcpTokenSha256 => prefOf<String>('ai_mcp_token_sha256', '');
 
   Future<void> setAiMcpTokenSha256(String value) async {
     await setPref('ai_mcp_token_sha256', value);
@@ -7773,8 +7933,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// AI 整理库「导入后自动整理」（spec docs/specs/2026-10-20-ai-library-organize-design.md
   /// §10.2）。默认关：按量计费，绝不静默开启。
-  bool get libraryOrganizeAuto =>
-      getPref('library_organize_auto', defaultValue: false) as bool;
+  bool get libraryOrganizeAuto => prefOf<bool>('library_organize_auto', false);
 
   /// 打开时同时记下打开时刻（自动整理只看此后新入库的条目），并记为已同意：开关
   /// 的副标题就是「会发送什么」的完整说明，用户亲手打开即同意。
@@ -7792,12 +7951,11 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 最近一次打开自动整理的时刻（毫秒；0 = 没开过）。
   int get libraryOrganizeAutoSince =>
-      getPref('library_organize_auto_since', defaultValue: 0) as int;
+      prefOf<int>('library_organize_auto_since', 0);
 
   /// 本机「允许再次建议」的被拒分组键（AI 整理记录页）。
   Set<String> get libraryOrganizeAllowedKeys {
-    final String raw =
-        getPref('library_organize_allowed_keys', defaultValue: '') as String;
+    final String raw = prefOf<String>('library_organize_allowed_keys', '');
     if (raw.isEmpty) return const <String>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -7824,7 +7982,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 用户同意过 AI 整理「会发送什么」的说明。
   bool get libraryOrganizeConsented =>
-      getPref('library_organize_consented', defaultValue: false) as bool;
+      prefOf<bool>('library_organize_consented', false);
 
   Future<void> setLibraryOrganizeConsented(bool value) async {
     await setPref('library_organize_consented', value);
@@ -7838,8 +7996,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 用户自己打开这个开关后才自动跑。没给任何一步指派 AI 提供商时不发任何 AI 请求；
   /// 开着时它取代旧的「导入后自动整理」（[libraryOrganizeAuto] 只在它关掉时生效，
   /// 两套自动任务不会重复跑）。设备本地。
-  bool get libraryCurateAuto =>
-      getPref('library_curate_auto', defaultValue: false) as bool;
+  bool get libraryCurateAuto => prefOf<bool>('library_curate_auto', false);
 
   Future<void> setLibraryCurateAuto(bool value) async {
     await setPref('library_curate_auto', value);
@@ -7848,8 +8005,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// AI 库管家的本机状态（JSON：运行记录、增量水位、进度、抑制清单，见
   /// `LibraryCurateState`）。设备本地，丢了只是下一趟当首趟全量跑。
-  String get libraryCurateState =>
-      getPref('library_curate_state', defaultValue: '') as String;
+  String get libraryCurateState => prefOf<String>('library_curate_state', '');
 
   Future<void> setLibraryCurateState(String value) =>
       setPref('library_curate_state', value);
@@ -7861,7 +8017,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 后才自动跑，默认只有手动（「整库重排」/ 助手对话）。没指派「AI 助手」提供商时
   /// 不发请求。设备本地。
   bool get libraryAgentReviewAuto =>
-      getPref('library_agent_review_auto', defaultValue: false) as bool;
+      prefOf<bool>('library_agent_review_auto', false);
 
   Future<void> setLibraryAgentReviewAuto(bool value) async {
     await setPref('library_agent_review_auto', value);
@@ -7871,7 +8027,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 自动复查的本机状态（JSON，见 `LibraryAgentReviewState`）。设备本地，丢了只是
   /// 下一次按首次（全库）复查。
   String get libraryAgentReviewState =>
-      getPref('library_agent_review_state', defaultValue: '') as String;
+      prefOf<String>('library_agent_review_state', '');
 
   Future<void> setLibraryAgentReviewState(String value) =>
       setPref('library_agent_review_state', value);
@@ -7887,7 +8043,7 @@ class PreferencesRepository extends ChangeNotifier
   //
   // ⚠️ 存量设备的 Drift `preferences` 行**不删**（没有迁移方案就别动持久化数据），
   // 而 `manga_cloud_ocr_api_key` 仍然留在
-  // `sync/pref_redaction_policy.dart` 的 `sensitiveKeys` 里 —— 老用户库里已经写
+  // 偏好键登记表里声明成凭据 —— 老用户库里已经写
   // 过的那个 key 必须继续被备份/Profile 快照/Profile 分享三条出境通道剔除。
   // 删代码不等于删数据，脱敏名单不能跟着删。
 
@@ -7906,11 +8062,11 @@ class PreferencesRepository extends ChangeNotifier
 
   /// TODO-1961：内置下载引擎的下载根（新任务落点）。空串 = 未设置 → 用默认根
   /// `<documents>/anime_downloads/content`（与本 key 出现之前逐字节一致）。
-  /// 设备本地路径，不进 Profile 快照（见 `ProfileKeys._excludedPrefKeys`）。
+  /// 设备本地路径，不进 Profile 快照（见 偏好键登记表 `kFushiPrefRegistry`）。
   /// 发现页「全部源」聚合排除的**内置**源 id（逗号分隔，默认空）。用户 BT 站
   /// 展开的发现源各自带 `enabled`，不进这里（旧版默认排除的内置成人站已不存在）。
   String get discoveryDisabledSources =>
-      getPref('discovery_disabled_sources', defaultValue: '') as String;
+      prefOf<String>('discovery_disabled_sources', '');
 
   Future<void> setDiscoveryDisabledSources(String value) async {
     await setPref('discovery_disabled_sources', value);
@@ -7920,7 +8076,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 发现页隐藏 0 做种的种子条目。**默认开**（用户 2026-09-08 拍板；调研里
   /// 交互式 UI 的通行做法是只沉底不隐藏，记录为反对意见）。
   bool get discoveryHideZeroSeeders =>
-      getPref('discovery_hide_zero_seeders', defaultValue: true) as bool;
+      prefOf<bool>('discovery_hide_zero_seeders', true);
 
   Future<void> setDiscoveryHideZeroSeeders(bool value) async {
     await setPref('discovery_hide_zero_seeders', value);
@@ -7930,7 +8086,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 发现页隐藏疑似漫画（只隐藏 `DiscoveryContentHint.manga` 档，undecided
   /// 保留）。默认开。
   bool get discoveryHideSuspectedManga =>
-      getPref('discovery_hide_suspected_manga', defaultValue: true) as bool;
+      prefOf<bool>('discovery_hide_suspected_manga', true);
 
   Future<void> setDiscoveryHideSuspectedManga(bool value) async {
     await setPref('discovery_hide_suspected_manga', value);
@@ -7940,7 +8096,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 发现页 Nyaa 过滤三态（0 全部 / 1 排除 remake / 2 仅 trusted），透传为
   /// nyaa `f`。默认 0，与 Nyaa UI / Prowlarr / Flexget 一致。
   int get discoveryNyaaQualityFilter =>
-      getPref('discovery_nyaa_quality_filter', defaultValue: 0) as int;
+      prefOf<int>('discovery_nyaa_quality_filter', 0);
 
   Future<void> setDiscoveryNyaaQualityFilter(int value) async {
     await setPref('discovery_nyaa_quality_filter', value);
@@ -7966,8 +8122,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 库里。手动添加任务 / 发现页 / 资源搜索页共用这一个默认值（各自仍可当次改）。
   /// 设备本地键：指向的是「这台设备配的 host」，随备份到别的设备只会指错。
   String get downloadExecutionHostUrl =>
-      (getPref(kDownloadExecutionHostPrefKey, defaultValue: '') as String)
-          .trim();
+      (prefOf<String>(kDownloadExecutionHostPrefKey, '')).trim();
 
   Future<void> setDownloadExecutionHostUrl(String value) async {
     await setPref(kDownloadExecutionHostPrefKey, value.trim());
@@ -7975,7 +8130,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   bool get gameStreamRemoteLaunchEnabled =>
-      getPref(kGameStreamRemoteLaunchPrefKey, defaultValue: false) as bool;
+      prefOf<bool>(kGameStreamRemoteLaunchPrefKey, false);
 
   Future<void> setGameStreamRemoteLaunchEnabled(bool value) async {
     await setPref(kGameStreamRemoteLaunchPrefKey, value);
@@ -7983,8 +8138,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   GameStreamVideoSettings get gameStreamVideoSettings {
-    final String raw =
-        getPref(kGameStreamVideoSettingsPrefKey, defaultValue: '') as String;
+    final String raw = prefOf<String>(kGameStreamVideoSettingsPrefKey, '');
     if (raw.isEmpty) return const GameStreamVideoSettings();
     try {
       return GameStreamVideoSettings.fromJson(jsonDecode(raw));
@@ -8002,8 +8156,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   GameStreamLookupLayout get gameStreamLookupLayout {
-    final String raw =
-        getPref(kGameStreamLookupLayoutPrefKey, defaultValue: '') as String;
+    final String raw = prefOf<String>(kGameStreamLookupLayoutPrefKey, '');
     if (raw.isEmpty) return const GameStreamLookupLayout();
     try {
       return GameStreamLookupLayout.fromJson(jsonDecode(raw));
@@ -8018,8 +8171,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   GameStreamButtonProfile get gameStreamButtonProfile {
-    final String raw =
-        getPref(kGameStreamButtonProfilePrefKey, defaultValue: '') as String;
+    final String raw = prefOf<String>(kGameStreamButtonProfilePrefKey, '');
     if (raw.isEmpty) return const GameStreamButtonProfile();
     try {
       return GameStreamButtonProfile.fromJson(jsonDecode(raw));
@@ -8035,7 +8187,7 @@ class PreferencesRepository extends ChangeNotifier
 
   GameStreamSecondScreen get gameStreamSecondScreen =>
       GameStreamSecondScreen.fromName(
-        getPref(kGameStreamSecondScreenPrefKey, defaultValue: '') as String,
+        prefOf<String>(kGameStreamSecondScreenPrefKey, ''),
       );
 
   Future<void> setGameStreamSecondScreen(GameStreamSecondScreen value) async {
@@ -8043,8 +8195,10 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  String get downloadSaveRoot =>
-      getPref('download_save_root', defaultValue: '') as String;
+  /// 当前是否在用默认下载根（设置页据此禁用「恢复默认」）。
+  bool get downloadSaveRootIsDefault => downloadSaveRoot.trim().isEmpty;
+
+  String get downloadSaveRoot => prefOf<String>('download_save_root', '');
 
   Future<void> setDownloadSaveRoot(String value) async {
     await setPref('download_save_root', value);
@@ -8055,7 +8209,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 下载完成后据此自动配齐「正文 + 字幕 + 音频」；解码见
   /// `decodeAudiobookMaterialDirs`。
   String get audiobookMaterialDirs =>
-      getPref('audiobook_material_dirs', defaultValue: '') as String;
+      prefOf<String>('audiobook_material_dirs', '');
 
   Future<void> setAudiobookMaterialDirs(String value) async {
     await setPref('audiobook_material_dirs', value);
@@ -8066,18 +8220,30 @@ class PreferencesRepository extends ChangeNotifier
   /// `encodeSaveRootHistory`）。**只**用于让改目录之前的旧任务在下载页仍被认出，
   /// 永不作为写入目标。旧任务不迁移是刻意的：迁移=移动几十 GB 且掐断做种。
   String get downloadSaveRootHistory =>
-      getPref('download_save_root_history', defaultValue: '') as String;
+      prefOf<String>('download_save_root_history', '');
 
   Future<void> setDownloadSaveRootHistory(String value) async {
     await setPref('download_save_root_history', value);
     notifyListeners();
   }
 
+  /// 换下载根：根与历史根一次落盘（同一事务，见 [setPrefs]）。调用方在自己的库事务里调时
+  /// （`AppModel._commitDownloadSaveRoot`：不搬内容时先改书库的行），一起提交或一起回滚。
+  Future<void> setDownloadSaveRootWithHistory({
+    required String root,
+    required String history,
+  }) async {
+    await setPrefs(<String, dynamic>{
+      'download_save_root': root,
+      'download_save_root_history': history,
+    });
+    notifyListeners();
+  }
+
   /// TODO-1024 / BUG-479：上次更新检查结果缓存（解码后；无/畸形 → null）。检查时先读它
   /// 乐观即时反馈，网络刷新在后台跑完再写回——不再每次冷查 GitHub 才知道结果（恒快）。
-  UpdateCheckCacheEntry? get updateCheckCache => UpdateCheckCacheEntry.decode(
-    getPref(updateCheckCachePrefKey, defaultValue: '') as String,
-  );
+  UpdateCheckCacheEntry? get updateCheckCache =>
+      UpdateCheckCacheEntry.decode(prefOf<String>(updateCheckCachePrefKey, ''));
 
   /// 写回更新检查结果缓存（落 `preferences` 表单 key）。不 `notifyListeners`——缓存是
   /// 后台静默刷新的产物，不驱动 UI 重建，避免无谓 rebuild。
@@ -8087,13 +8253,13 @@ class PreferencesRepository extends ChangeNotifier
   // ── anki deck/model selection ────────────────────────────────────────
 
   String get lastSelectedDeckName =>
-      getPref('last_selected_deck', defaultValue: 'Default') as String;
+      prefOf<String>('last_selected_deck', 'Default');
 
   Future<void> setLastSelectedDeck(String deckName) async {
     await setPref('last_selected_deck', deckName);
   }
 
-  String? get lastSelectedModel => getPref('last_selected_model');
+  String? get lastSelectedModel => prefOrNull<String>('last_selected_model');
 
   Future<void> setLastSelectedModelName(String modelName) async {
     await setPref('last_selected_model', modelName);
@@ -8102,8 +8268,17 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── low memory mode (raw pref only; side effect in AppModel) ─────────
 
-  bool get lowMemoryMode =>
-      getPref('low_memory_mode', defaultValue: false) as bool;
+  /// 某媒体类型（`MediaType.uniqueKey`）上次选中的来源（`MediaSource.uniqueKey`）；没选过 = null。
+  String? currentSourceKeyFor(String mediaTypeKey) =>
+      prefOrNull<String>('current_source/$mediaTypeKey');
+
+  Future<void> setCurrentSourceKey(String mediaTypeKey, String sourceKey) =>
+      setPref('current_source/$mediaTypeKey', sourceKey);
+
+  bool get lowMemoryMode => prefOf<bool>('low_memory_mode', false);
+
+  /// 查词历史最多保留几条（低内存模式下收紧）。
+  int get maximumDictionaryHistoryItems => lowMemoryMode ? 5 : 10;
 
   // ── reading goals (TODO-1046) ────────────────────────────────────────
   // Daily/weekly reading targets measured in characters. 0 = unset/off,
@@ -8118,13 +8293,13 @@ class PreferencesRepository extends ChangeNotifier
   static const int readingIdleTimeoutMinutesMin = 1;
   static const int readingIdleTimeoutMinutesMax = 120;
 
-  int get readingIdleTimeoutMinutes =>
-      (getPref(
-                kStudyIdleTimeoutPrefKey,
-                defaultValue: kDefaultReadingIdleTimeout.inMinutes,
-              )
-              as int)
-          .clamp(readingIdleTimeoutMinutesMin, readingIdleTimeoutMinutesMax);
+  int get readingIdleTimeoutMinutes => (prefOf<int>(
+    kStudyIdleTimeoutPrefKey,
+    kDefaultReadingIdleTimeout.inMinutes,
+  )).clamp(readingIdleTimeoutMinutesMin, readingIdleTimeoutMinutesMax);
+
+  Duration get readingIdleTimeout =>
+      Duration(minutes: readingIdleTimeoutMinutes);
 
   Future<void> setReadingIdleTimeoutMinutes(int value) async {
     await setPref(
@@ -8142,11 +8317,7 @@ class PreferencesRepository extends ChangeNotifier
   static const String einkFullRefreshMethodKey = 'eink_full_refresh_method';
 
   int get einkFullRefreshInterval => normalizeEinkFullRefreshInterval(
-    getPref(
-          einkFullRefreshIntervalKey,
-          defaultValue: kEinkFullRefreshIntervalDefault,
-        )
-        as int,
+    prefOf<int>(einkFullRefreshIntervalKey, kEinkFullRefreshIntervalDefault),
   );
 
   Future<void> setEinkFullRefreshInterval(int value) async {
@@ -8159,11 +8330,10 @@ class PreferencesRepository extends ChangeNotifier
 
   EinkFullRefreshMethod get einkFullRefreshMethod =>
       EinkFullRefreshMethod.fromStorageKey(
-        getPref(
-              einkFullRefreshMethodKey,
-              defaultValue: EinkFullRefreshMethod.auto.storageKey,
-            )
-            as String,
+        prefOf<String>(
+          einkFullRefreshMethodKey,
+          EinkFullRefreshMethod.auto.storageKey,
+        ),
       );
 
   Future<void> setEinkFullRefreshMethod(EinkFullRefreshMethod method) async {
@@ -8175,7 +8345,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 开始。普通偏好（随 Profile 快照）；下次打开书生效。
   ReaderStudyClockStartMode get readerStudyClockStartMode =>
       ReaderStudyClockStartMode.parse(
-        getPref(kReaderStudyClockStartModePrefKey) as String?,
+        prefOrNull<String>(kReaderStudyClockStartModePrefKey),
       );
 
   Future<void> setReaderStudyClockStartMode(
@@ -8187,16 +8357,15 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
   /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。全局唯一入口是
-  /// [FushiDatabase.statDayResetHour]，AppModel 在偏好加载后与变更时镜像过去；
+  /// [FushiDatabase.statDayResetHour]，它是这个键的登记镜像（[_ensureProcessMirrors]）；
   /// 历史段不重分桶（用户改设置只影响之后写入）。
   static const int statDayResetHourMin = 0;
   static const int statDayResetHourMax = 23;
 
-  int get statDayResetHour =>
-      (getPref(kStatDayResetHourPrefKey, defaultValue: 0) as int).clamp(
-        statDayResetHourMin,
-        statDayResetHourMax,
-      );
+  int get statDayResetHour => (prefOf<int>(
+    kStatDayResetHourPrefKey,
+    0,
+  )).clamp(statDayResetHourMin, statDayResetHourMax);
 
   Future<void> setStatDayResetHour(int value) async {
     await setPref(
@@ -8206,8 +8375,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。AppModel
-  /// 把它镜像到 `StatWindow.weekStartDay`（与日界同一种做法），窗口谓词不各自读偏好。
+  /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。
+  /// `StatWindow.weekStartDay` 是它的登记镜像（与日界同一条），窗口谓词不各自读偏好。
   int get statWeekStart {
     final Object? raw = getPref('stats_week_start', defaultValue: 1);
     final int day = raw is int ? raw : DateTime.monday;
@@ -8225,10 +8394,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   int get readingGoalDailyChars =>
-      (getPref('reading_goal_daily_chars', defaultValue: 0) as int).clamp(
-        0,
-        1000000,
-      );
+      (prefOf<int>('reading_goal_daily_chars', 0)).clamp(0, 1000000);
 
   Future<void> setReadingGoalDailyChars(int value) async {
     await setPref('reading_goal_daily_chars', value.clamp(0, 1000000));
@@ -8239,11 +8405,10 @@ class PreferencesRepository extends ChangeNotifier
   static const int readingGoalWeeklyCharsMax = 7000000;
 
   /// 每周字数目标（0 = 未设）。只在 [readingGoalPeriod] 为 weekly 时生效。
-  int get readingGoalWeeklyChars =>
-      (getPref('reading_goal_weekly_chars', defaultValue: 0) as int).clamp(
-        0,
-        readingGoalWeeklyCharsMax,
-      );
+  int get readingGoalWeeklyChars => (prefOf<int>(
+    'reading_goal_weekly_chars',
+    0,
+  )).clamp(0, readingGoalWeeklyCharsMax);
 
   Future<void> setReadingGoalWeeklyChars(int value) async {
     await setPref(
@@ -8255,7 +8420,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 字数目标周期（日 / 周二选一，反馈 CjIr9RGSCe）。缺省 / 未知值 = daily。
   StudyGoalPeriod get readingGoalPeriod => StudyGoalPeriod.fromWire(
-    getPref('reading_goal_period', defaultValue: 'daily') as String?,
+    prefOrNull<String>('reading_goal_period', defaultValue: 'daily'),
   );
 
   Future<void> setReadingGoalPeriod(StudyGoalPeriod value) async {
@@ -8272,11 +8437,11 @@ class PreferencesRepository extends ChangeNotifier
   /// 分支期偏好 `reading_goal_language`（只算某语言，'' = 全部）：2026-11 起语言
   /// 跟着每条目标走，只在迁移旧目标时读一次（[studyGoals]）。
   String get _legacyReadingGoalLanguage =>
-      getPref('reading_goal_language', defaultValue: '') as String;
+      prefOf<String>('reading_goal_language', '');
 
   /// 文字目标的单位选择（auto = 按目标语言）。全局，不分目标。
   StudyGoalUnitChoice get readingGoalTextUnit => StudyGoalUnitChoice.fromWire(
-    getPref('reading_goal_text_unit', defaultValue: 'auto') as String?,
+    prefOrNull<String>('reading_goal_text_unit', defaultValue: 'auto'),
   );
 
   Future<void> setReadingGoalTextUnit(StudyGoalUnitChoice value) async {
@@ -8289,7 +8454,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 一个都没设 = 没有目标，和改版前一样）；之后目标代码不再读旧偏好。
   List<StudyGoal> get studyGoals =>
       decodeStudyGoals(
-        getPref('study_goals', defaultValue: '') as String? ?? '',
+        prefOrNull<String>('study_goals', defaultValue: '') ?? '',
       ) ??
       _legacyStudyGoals;
 
@@ -8312,11 +8477,64 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 追加一条目标（列表末尾）。
+  Future<void> addStudyGoal(StudyGoal goal) =>
+      setStudyGoals(<StudyGoal>[...studyGoals, goal]);
+
+  /// 按 id 整条替换；id 不在列表里时什么都不做。
+  Future<void> updateStudyGoal(StudyGoal goal) async {
+    final List<StudyGoal> goals = studyGoals;
+    final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
+    if (index < 0) return;
+    await setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
+  }
+
+  /// 按 id 删除。
+  Future<void> removeStudyGoal(String id) => setStudyGoals(<StudyGoal>[
+    for (final StudyGoal g in studyGoals)
+      if (g.id != id) g,
+  ]);
+
+  /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
+  /// 什么都不做；[index] 超出范围时夹到末尾。
+  Future<void> insertStudyGoal(StudyGoal goal, int index) async {
+    final List<StudyGoal> goals = studyGoals;
+    if (goals.any((StudyGoal g) => g.id == goal.id)) return;
+    await setStudyGoals(
+      <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
+    );
+  }
+
+  /// 按 [ids] 的先后重排目标记录（设置 › 目标的组内拖动 / 上移下移）。顺序只有记录
+  /// 列表这一份真值：[ids] 里没有的记录按原先后排在末尾，不认识的 id 忽略，记录本身
+  /// 一条不增不减；顺序没变时不写偏好。
+  Future<void> reorderStudyGoals(List<String> ids) async {
+    final List<StudyGoal> goals = studyGoals;
+    final Map<String, StudyGoal> byId = <String, StudyGoal>{
+      for (final StudyGoal g in goals) g.id: g,
+    };
+    final List<StudyGoal> next = <StudyGoal>[
+      for (final String id in ids.toSet())
+        if (byId[id] case final StudyGoal g) g,
+    ];
+    final Set<String> placed = <String>{for (final StudyGoal g in next) g.id};
+    next.addAll(goals.where((StudyGoal g) => !placed.contains(g.id)));
+    bool same = true;
+    for (int i = 0; i < goals.length; i++) {
+      if (goals[i].id != next[i].id) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+    await setStudyGoals(next);
+  }
+
   /// 首页「今日」格的主目标：记录 id（[StudyGoal.id]）；'' / 指不到记录 = 第一页。
   /// 只由设置「主目标」改；左右滑动不写它（滑动位置在 [homeTodayPageGoal]），所以
   /// 周 / 月主目标在「左右滑动 = 每日」时也一直留在翻页里。
   String get homeTodayMainGoal =>
-      getPref('home_today_main_goal', defaultValue: '') as String? ?? '';
+      prefOrNull<String>('home_today_main_goal', defaultValue: '') ?? '';
 
   /// 改主目标 = 翻页跳到它：同时清掉滑动位置 [homeTodayPageGoal]。
   Future<void> setHomeTodayMainGoal(String goalId) async {
@@ -8328,7 +8546,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 首页「今日」格翻页当前停在哪条目标（记录 id，左右滑动 / 点圆点时写）；
   /// '' / 不在当前页集合里 = 回到主目标 [homeTodayMainGoal] 那页。
   String get homeTodayPageGoal =>
-      getPref('home_today_page_goal', defaultValue: '') as String? ?? '';
+      prefOrNull<String>('home_today_page_goal', defaultValue: '') ?? '';
 
   Future<void> setHomeTodayPageGoal(String goalId) async {
     await setPref('home_today_page_goal', goalId);
@@ -8337,7 +8555,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 首页「今日」格左右滑显示哪些目标（缺省只有每日目标）。
   StudyGoalSwipeScope get homeTodaySwipeGoals => StudyGoalSwipeScope.fromWire(
-    getPref('home_today_swipe_goals', defaultValue: 'daily') as String?,
+    prefOrNull<String>('home_today_swipe_goals', defaultValue: 'daily'),
   );
 
   Future<void> setHomeTodaySwipeGoals(StudyGoalSwipeScope value) async {
@@ -8347,7 +8565,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 首页「今日」格的版式：聚焦（缺省）/ 总览。
   StudyGoalTodayLayout get homeTodayLayout => StudyGoalTodayLayout.fromWire(
-    getPref('home_today_layout', defaultValue: 'focus') as String?,
+    prefOrNull<String>('home_today_layout', defaultValue: 'focus'),
   );
 
   Future<void> setHomeTodayLayout(StudyGoalTodayLayout value) async {
@@ -8360,8 +8578,8 @@ class PreferencesRepository extends ChangeNotifier
   static const int _kGoalMinutesMax = 24 * 60;
   static const int _kGoalCountMax = 1000000;
 
-  int _goal(String key, int max) =>
-      (getPref(key, defaultValue: 0) as int).clamp(0, max);
+  @rawPrefAccess
+  int _goal(String key, int max) => (prefOf<int>(key, 0)).clamp(0, max);
 
   Future<void> _setGoal(String key, int value, int max) async {
     await setPref(key, value.clamp(0, max));
@@ -8406,21 +8624,21 @@ class PreferencesRepository extends ChangeNotifier
       'widget_privacy_hide_profile';
 
   bool get widgetPrivacyHideTitles =>
-      getPref(widgetPrivacyHideTitlesKey, defaultValue: false) as bool;
+      prefOf<bool>(widgetPrivacyHideTitlesKey, false);
   Future<void> setWidgetPrivacyHideTitles(bool value) async {
     await setPref(widgetPrivacyHideTitlesKey, value);
     notifyListeners();
   }
 
   bool get widgetPrivacyHideDefinitions =>
-      getPref(widgetPrivacyHideDefinitionsKey, defaultValue: false) as bool;
+      prefOf<bool>(widgetPrivacyHideDefinitionsKey, false);
   Future<void> setWidgetPrivacyHideDefinitions(bool value) async {
     await setPref(widgetPrivacyHideDefinitionsKey, value);
     notifyListeners();
   }
 
   bool get widgetPrivacyHideProfile =>
-      getPref(widgetPrivacyHideProfileKey, defaultValue: false) as bool;
+      prefOf<bool>(widgetPrivacyHideProfileKey, false);
   Future<void> setWidgetPrivacyHideProfile(bool value) async {
     await setPref(widgetPrivacyHideProfileKey, value);
     notifyListeners();
@@ -8477,3 +8695,11 @@ class _PrefsMediaServerVersionMemory implements MediaServerVersionMemory {
         );
   }
 }
+
+/// [prefs] 里的复习制卡落点（牌组 / 笔记类型 / 字段映射）。
+SrsMiningDestination srsMiningDestinationIn(PreferencesRepository prefs) =>
+    SrsMiningDestination(
+      deckId: prefs.srsMiningDeckId,
+      noteTypeId: prefs.srsMiningNoteTypeId,
+      fieldMappingsByType: prefs.srsMiningFieldMappings,
+    );

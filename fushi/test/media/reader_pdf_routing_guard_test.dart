@@ -65,7 +65,9 @@ void main() {
     // 载体分家（漫画导入从书籍导入拆出）后，「.pdf 是什么载体」的判定从
     // _importEpubOnly 的扩展名早退挪到了 classifyImportCarrier 这个纯函数；
     // 对话框只按分类结果分派。守卫跟着锚点走，两段各守一半，强度不放宽。
-    final String carrier = read('lib/src/media/import/import_carrier.dart');
+    final String carrier = read(
+      '../packages/fushi_engine/lib/media/import/import_carrier.dart',
+    );
     expect(
       carrier.contains("ext == '.pdf'"),
       isTrue,
@@ -161,17 +163,40 @@ void main() {
     final String src = read(
       'lib/src/pages/implementations/reader_pdf_page.dart',
     );
-    expect(src.contains('ReaderPositionRepository('), isTrue);
+    expect(src.contains('ReaderProgressStore('), isTrue);
+    // 落库经进度仓会话的 commit（BUG-5655 起位置只经 ReaderProgressStore 一处写）。
+    final String persist = methodBody(
+      src,
+      'Future<void> _persistPosition(int pageIndex) async',
+    );
     expect(
-      src.contains('sectionIndex: pageIndex'),
-      isTrue,
+      persist,
+      contains('sectionIndex: pageIndex'),
       reason: 'PDF 用 sectionIndex 存 0-based 页码',
     );
-    // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式。
+    // 锚不显式给会掉进 EPUB 专用的「跨 section 精确锚失效」启发式。页面里只有一个锚
+    // 常量，落库与外部落地裁决共用它；它必须是精确锚 0，而不是 unmeasured。
     expect(
-      src.contains('charOffset: 0'),
-      isTrue,
-      reason: 'PDF 必须显式传 charOffset，不能传 null',
+      src,
+      contains(
+        'static const ReaderCharAnchor _pageAnchor = ReaderCharAnchor.exact(0);',
+      ),
+      reason: 'PDF 必须显式传精确锚，不能传 unmeasured',
+    );
+    expect(
+      persist,
+      contains('charAnchor: _pageAnchor'),
+      reason: '落库必须显式带上 PDF 的精确锚',
+    );
+    expect(
+      methodBody(src, 'void _onExternalLanding(ReaderPosition landed)'),
+      contains('charAnchor: _pageAnchor'),
+      reason: '外部落地的裁决与落库用同一个锚',
+    );
+    expect(
+      src.contains('ReaderCharAnchor.unmeasured'),
+      isFalse,
+      reason: 'PDF 没有「未测量」的章内偏移',
     );
     expect(src.contains('onPageChanged'), isTrue, reason: '翻页触发保存');
     expect(src.contains('goToPage('), isTrue, reason: '打开时恢复到已保存页');

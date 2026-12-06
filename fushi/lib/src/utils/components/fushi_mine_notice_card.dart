@@ -209,7 +209,7 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
       onAccent: eink || glass != null ? Colors.white : tone.onAccent,
       action: eink ? Colors.black : glass?.accent ?? tone.actionColor,
     );
-    final Duration morph = _motion ? FushiMotion.medium : Duration.zero;
+    final Duration morph = fushiMotionDuration(context, FushiMotion.medium);
     return TweenAnimationBuilder<Color?>(
       tween: ColorTween(end: colors.container),
       duration: morph,
@@ -585,7 +585,7 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
       // 有按钮时不能吞掉子树语义，否则读屏 / 键盘用户够不到按钮。
       excludeSemantics: !trailingButtons,
       child: FushiAnimatedSize(
-        duration: _motion ? FushiMotion.medium : Duration.zero,
+        duration: fushiMotionDuration(context, FushiMotion.medium),
         curve: FushiMotion.standard,
         alignment: Alignment.topCenter,
         child: Container(

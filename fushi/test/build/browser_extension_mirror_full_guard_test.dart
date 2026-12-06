@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/assets/browser_extension/**
+// tests-for-changes: tools/browser-extension/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

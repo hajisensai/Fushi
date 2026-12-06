@@ -4,8 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/srs/donation/srs_donation_banner.dart';
+import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
@@ -21,6 +22,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
 
+/// 服务端状态固定成给定值（不走网络）。
+class _FixedStatus extends SrsDonationStatusNotifier {
+  _FixedStatus(this.status);
+
+  final SrsDonationStatus? status;
+
+  @override
+  Future<SrsDonationStatus?> build() async => status;
+}
+
 Widget _app({
   required bool apple,
   required Widget home,
@@ -35,9 +46,6 @@ Widget _app({
       theme: buildFushiThemeData(
         scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         textTheme: Typography.material2021().black,
-        designSystem: apple
-            ? FushiDesignSystem.cupertino
-            : FushiDesignSystem.material,
         glass: FushiGlassMaterial.off,
         glassDesign: apple,
       ),
@@ -84,17 +92,25 @@ void main() {
         countsByDay: const <int, int>{10: 1500, 39: 1700},
       );
       for (final SrsDonationPromptKind kind in SrsDonationPromptKind.values) {
+        // 每种形态一个新 ProviderScope：重建时 Riverpod 不换 overrideWith 的 notifier。
+        await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(
           _app(
             apple: apple,
             overrides: <Override>[
               srsHomeStatsProvider.overrideWith((Ref ref) async => stats),
               srsDonationPrefsProvider.overrideWithValue(
-                SrsDonationPrefsState(
-                  lastAt: kind == SrsDonationPromptKind.update
-                      ? DateTime(2026)
-                      : null,
-                  lastReviews: kind == SrsDonationPromptKind.update ? 1200 : 0,
+                const SrsDonationPrefsState(),
+              ),
+              srsDonationStatusProvider.overrideWith(
+                () => _FixedStatus(
+                  kind == SrsDonationPromptKind.update
+                      ? SrsDonationStatus.donated((
+                          reviews: 1200,
+                          cards: 100,
+                          updatedAt: DateTime(2026),
+                        ))
+                      : const SrsDonationStatus.none(),
                 ),
               ),
             ],

@@ -30,7 +30,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'book.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -160,7 +160,10 @@ void main() {
     await db.setCollectionBookAlias(row.uid, 'Neko(2)');
     final AudiobookRepository audiobooks = AudiobookRepository(db);
     await audiobooks.ensureAudiobook('Neko');
-    await audiobooks.deleteAudiobook('Neko', propagateDeletion: true);
+    await audiobooks.deleteAudiobookIdentity(
+      audiobookIdForBook('Neko'),
+      propagateDeletion: true,
+    );
     Future<Set<String>> pending() async => <String>{
       for (final SyncDeletionTombstoneRow r
           in await db.getSyncDeletionTombstonesOfType(

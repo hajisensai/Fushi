@@ -4,7 +4,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.d
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_modern_shared.dart'
     show lyricsSessionText;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiExpressivePlayButton, FushiWavySeekBar;

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_book_font_aliases.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 反馈 KFtRi4FjnO：電書協书的章标题（`.gfont`，`font-family: sans-serif-ja, sans-serif`）在
@@ -22,7 +23,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     return settings;
   }
 

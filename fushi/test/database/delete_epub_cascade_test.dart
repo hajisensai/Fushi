@@ -32,7 +32,7 @@ void main() {
           bookKey: 'Book',
           title: 'Book',
           epubPath: '/x.epub',
-          extractDir: '/x',
+          extractDir: rootRegistry.toStored('/x'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

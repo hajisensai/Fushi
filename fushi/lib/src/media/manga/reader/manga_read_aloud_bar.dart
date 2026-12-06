@@ -291,7 +291,8 @@ class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar> {
     final int total = d.totalMs;
     final double live = total <= 0
         ? 0
-        : (d.positionMs / total).clamp(0.0, 1.0).toDouble();
+        // 汇点：播放条显示。
+        : (d.positionMs.sinkMs / total).clamp(0.0, 1.0).toDouble();
     final double? drag = _dragFraction;
     final double fraction = drag ?? live;
     final MangaRenderedLine? line = d.currentLine;
@@ -436,7 +437,7 @@ class _BarLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Color color = switch (tone) {
       _LabelTone.accent => colors.accent,
       _LabelTone.secondary => colors.secondaryForeground,
@@ -524,7 +525,7 @@ class _MangaPlayBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Duration motion = fushiMotionDuration(context, FushiMotion.short);
     final Widget? labelWidget = label;
     final Widget? middleWidget = middle;
@@ -659,7 +660,7 @@ class _PrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return FushiPressScale(
       enabled: action.onPressed != null,
       child: FushiIconButton(
@@ -707,7 +708,7 @@ class _ScrubLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double width = constraints.maxWidth;
@@ -925,7 +926,7 @@ class _SpeedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(
@@ -956,7 +957,7 @@ class _VolumeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(

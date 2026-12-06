@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/storage/orphan_book_recovery.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
@@ -121,7 +121,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
         _scan = scan;
         _loading = false;
       });
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('LibraryRecoveryPage.load', e, st);
       if (!mounted) return;
       setState(() {

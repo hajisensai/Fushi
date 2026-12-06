@@ -37,3 +37,5 @@
 
 - **未定性的一半**：「native abort」与「Android 低内存杀进程」在用户视角完全一样（都是无提示消失），区分需要复现时的 `adb logcat`（`libfushidicts` / SIGABRT / lowmemorykiller）。本轮修的是**能从代码上确证的**四条缺陷；若日志最终指向 LMK，第 1 条仍是必要修复（它决定了崩溃有没有日志），但内存占用本身要另开一条。
 - 未在真机复现验证（手上没有那台设备的词典集）。已验证的部分：native ctest 28/28、`flutter analyze` 干净、相关定向测试与全量套件见提交说明。
+
+- **2026-11-29 架构重构（PR #4679）**：引擎句柄归常驻 isolate 独占，宿主没有同步装载入口，`dict_engine_pending_load_test.dart` 随之删除；「排期只排不装、连续排期只装最后一份、释放 / 销毁连待装的一起丢」现由 `packages/fushi_dictionary/test/background_tokenize_native_test.dart` 守。

@@ -137,11 +137,16 @@ void main() {
   Future<void> expectExtrasBound(FushiDatabase db) async {
     final List<VideoBookRow> books = await db.allVideoBooks();
     expect(
-      books.where((VideoBookRow b) => _isExtraFile(b.videoPath)),
+      books.where(
+        (VideoBookRow b) =>
+            _isExtraFile(rootRegistry.localPathOrEmpty(b.videoPath)),
+      ),
       hasLength(13),
     );
     final VideoBookRow episode1 = books.firstWhere(
-      (VideoBookRow b) => p.basename(b.videoPath).contains('[01]'),
+      (VideoBookRow b) => p
+          .basename(rootRegistry.localPathOrEmpty(b.videoPath))
+          .contains('[01]'),
     );
     final MediaCollectionItemRow? item = (await db.getAllCollectionItems())
         .where((MediaCollectionItemRow i) => i.entryKey == episode1.bookUid)
@@ -154,14 +159,20 @@ void main() {
       final VideoMetadataExtraRow? extra = await db.getVideoMetadataExtraByBook(
         book.bookUid,
       );
-      if (_isExtraFile(book.videoPath)) {
+      if (_isExtraFile(rootRegistry.localPathOrEmpty(book.videoPath))) {
         expect(
           extra?.workId,
           work!.id,
-          reason: '${p.basename(book.videoPath)} 没挂到正片作品下',
+          reason:
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 没挂到正片作品下',
         );
       } else {
-        expect(extra, isNull, reason: '${p.basename(book.videoPath)} 不是特典');
+        expect(
+          extra,
+          isNull,
+          reason:
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 不是特典',
+        );
       }
     }
   }
@@ -180,7 +191,7 @@ void main() {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: p.dirname(show),
     );
 
@@ -248,7 +259,8 @@ void main() {
     };
     expect(episodicWorks, hasLength(2), reason: '夹具前提：两部剧集作品同根');
     final VideoBookRow extra = (await db.allVideoBooks()).firstWhere(
-      (VideoBookRow b) => p.equals(b.videoPath, ncop),
+      (VideoBookRow b) =>
+          p.equals(rootRegistry.localPathOrEmpty(b.videoPath), ncop),
     );
     expect(await db.getVideoMetadataExtraByBook(extra.bookUid), isNull);
   });

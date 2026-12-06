@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +47,12 @@ AnimatedSize(duration: motion.duration, child: x);
       _excess(<String, int>{'old.dart|Duration.zero': 1}, budget),
       hasLength(1),
     );
+    // Stale direction: a migrated / moved call leaves budget behind.
+    expect(_excess(budget, <String, int>{}), hasLength(1));
+    expect(
+      _excess(budget, <String, int>{'old.dart|motion.duration': 1}),
+      isEmpty,
+    );
   });
 
   test('raw AnimatedSize calls do not grow beyond exact existing sites', () {
@@ -74,6 +82,14 @@ AnimatedSize(duration: motion.duration, child: x);
       isEmpty,
       reason: 'Use FushiAnimatedSize for new or migrated calls.',
     );
+    expect(
+      _excess(_legacy, actual),
+      isEmpty,
+      reason:
+          'Budget entries above the current count are stale (the call was '
+          'migrated, moved or deleted); lower or remove them so the budget '
+          'cannot be spent again.',
+    );
   });
 
   test(
@@ -82,12 +98,17 @@ AnimatedSize(duration: motion.duration, child: x);
       final String source = maskCommentsAndStrings(
         File(_wrapper).readAsStringSync(),
       );
-      expect(_durations(source), <String>['widget.duration']);
+      // 门控放在消费处（2026-12 动效时长白名单）：先经 fushiMotionDuration，
+      // 归零时直接返回 child，不建 AnimatedSize。
+      expect(_durations(source), <String>['duration']);
       expect(
         source,
         matches(
           RegExp(
-            r'if\s*\(widget\.duration\s*==\s*Duration\.zero\)\s*\{\s*return child;\s*\}\s*return AnimatedSize\(',
+            r'final Duration duration = fushiMotionDuration\(\s*context,\s*'
+            r'widget\.duration,?\s*\);\s*'
+            r'if\s*\(duration\s*==\s*Duration\.zero\)\s*\{\s*'
+            r'(?:\s*//[^\n]*\n)*\s*return child;\s*\}\s*return AnimatedSize\(',
           ),
         ),
       );
@@ -137,7 +158,8 @@ List<String> _durations(String source) {
 // Baseline a9576e38506, after the five shared consumers were migrated.
 const Map<String, int> _legacy = <String, int>{
   'lib/src/anki/lapis_style_editor_page.dart|spring.duration': 1,
-  'lib/src/controls/control_layout_editor.dart|style.duration(220)': 1,
+  'lib/src/controls/control_layout_editor.dart|fushiMotionDuration(context,Durations.short4)':
+      1,
   'lib/src/media/audiobook/asr_local_model_dialog.dart|motion.spatialDefault.duration':
       1,
   'lib/src/media/audiobook/asr_transcribe_sheet.dart|motion.spatialDefault.duration':
@@ -151,17 +173,12 @@ const Map<String, int> _legacy = <String, int>{
   'lib/src/media/favorites/favorite_batch_mining.dart|context.fushiMotion.spatialDefault.duration':
       1,
   'lib/src/media/manga/manga_ocr_settings_section.dart|duration': 1,
-  'lib/src/media/manga/mihon/mihon_extensions_page.dart|spring.duration': 1,
   'lib/src/media/manga/reader/manga_reader_settings_sheet.dart|duration': 1,
   'lib/src/media/metadata/scrape_failure_view.dart|motion.spatialDefault.duration':
-      1,
-  'lib/src/media/novel/online/lnreader_extensions_section.dart|spring.duration':
       1,
   'lib/src/media/online/installed_online_source_row.dart|motion.spatialFast.duration':
       1,
   'lib/src/media/tags/tag_picker_sheet.dart|fushiMotionDuration(context,FushiMotion.medium)':
-      1,
-  'lib/src/media/video/video_import_dialog.dart|context.fushiMotion.spatialDefault.duration':
       1,
   'lib/src/media/video/video_subtitle_jump_panel.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
@@ -178,13 +195,9 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/pages/implementations/galgame_detail_page.dart|motion.spatialDefault.duration':
       1,
-  'lib/src/pages/implementations/game_stream_library_page.dart|motion.spatialDefault.duration':
-      1,
   'lib/src/pages/implementations/home_dictionary_page.dart|fushiMotionDuration(context,FushiMotion.short)':
       1,
   'lib/src/pages/implementations/home_dictionary_page.dart|fushiMotionDuration(context,FushiMotion.medium)':
-      1,
-  'lib/src/pages/implementations/home_game_page.dart|motion.spatialDefault.duration':
       1,
   'lib/src/pages/implementations/manual_download_task_dialog.dart|motion.spatialDefault.duration':
       1,
@@ -200,9 +213,7 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/pages/implementations/stat_shared.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
-  'lib/src/pages/implementations/updates_dashboard_banner.dart|einkSafeDuration(context,constDuration(milliseconds:220))':
-      1,
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart|einkSafeDuration(context,constDuration(milliseconds:200))':
+  'lib/src/pages/implementations/updates_dashboard_banner.dart|fushiMotionDuration(context,Durations.short4)':
       1,
   'lib/src/reader/reader_control_layout_editor.dart|fushiMotionDuration(context,FushiMotion.short)':
       1,

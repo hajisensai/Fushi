@@ -62,7 +62,7 @@ void main() {
         isTrue,
         reason: '所有偏好、包文件和教程收据必须位于 runner 隔离根内',
       );
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       await tester.pump(const Duration(milliseconds: 500));
       final FocusDriver driver = FocusDriver(tester);
       final RecommendedPackDownloadController controller =
@@ -149,7 +149,7 @@ void main() {
         () => find.byType(OnboardingWizardPage).evaluate().isEmpty,
       );
       expect(find.byType(OnboardingWizardPage), findsNothing);
-      expect(appModel.onboardingCompleted, isTrue);
+      expect(appModel.prefsRepo.onboardingCompleted, isTrue);
       expect(controller.hasPendingImport, isTrue);
       final Finder importAction = find.text(t.onboarding_pack_import_now);
       expect(importAction, findsOneWidget);

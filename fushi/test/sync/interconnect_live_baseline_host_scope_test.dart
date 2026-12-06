@@ -19,12 +19,20 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdIdentity, HostIdentity, materializeHostClaims;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
+import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -38,14 +46,28 @@ String _scoped(String logical, String hostId) =>
 
 /// 老条目（认不出 hostId）按配对凭据分槽的存储维度（BUG-4434 残留①）。
 String _credScoped(String logical, String token) =>
-    remoteScopedKey(logical, InterconnectScopeIdentity.credential(token).tag);
+    remoteScopedKey(logical, HostIdentity.credentialTagOf(token));
+
+/// 配对列表写口经 [materializeHostClaims] 给 [candidate] 实体化出的 hostId；
+/// 认不出（无证据 / 证据不唯一）= null。
+String? _claimedHostIdOf(FushiClientUrl candidate, List<FushiClientUrl> all) {
+  final List<FushiClientUrl> rows = materializeHostClaims(
+    all,
+    withHostId: (FushiClientUrl row, String hostId) =>
+        row.copyWith(hostId: hostId),
+  );
+  return switch (HostIdentity.of(rows[all.indexOf(candidate)], rows)) {
+    HostIdIdentity(:final String hostId) => hostId,
+    _ => null,
+  };
+}
 
 Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
   EpubBooksCompanion.insert(
     bookKey: title,
     title: title,
     epubPath: '/tmp/$title.epub',
-    extractDir: '/tmp/$title',
+    extractDir: rootRegistry.toStored('/tmp/$title'),
     chapterCount: 1,
     chaptersJson: '["ch1"]',
     importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -83,7 +105,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir, String uid) async {
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: uid,
-      videoPath: videoFile.path,
+      videoPath: rootRegistry.toStored(videoFile.path),
     ),
   );
 }
@@ -102,14 +124,13 @@ class _Host {
     String token = _token,
   }) async {
     final FushiDatabase db = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
-      db: db,
+    final LocalLibraryHostService libSvc = partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_$name'),
       port: 0,
       token: token,
@@ -138,7 +159,7 @@ class _SwitchingBackend extends InterconnectSyncBackend {
   @override
   Future<LivePosition> getLiveVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     InterconnectHostPin? pin,
   }) {
     if (++reads == switchOnRead) debugSwitchHostScope(switchTo);
@@ -151,15 +172,21 @@ final Set<String> _down = <String>{};
 
 Future<bool> _probe(String url, String token) async => !_down.contains(url);
 
+/// [pairingDb]：配对列表所在的库。生产里配对列表与同步基线同库，配对列表的键归并
+/// （`host_keyed_state.dart`）在那个库里并基线槽；测基线归并的用例传数据库本身。
 Future<T> _buildBackend<T extends InterconnectSyncBackend>(
   List<FushiClientUrl> candidates, {
   T Function()? create,
+  FushiDatabase? pairingDb,
 }) async {
-  final FushiDatabase db = _memDb();
-  addTearDown(db.close);
+  final FushiDatabase db = pairingDb ?? _memDb();
+  if (pairingDb == null) addTearDown(db.close);
   final SyncRepository repo = SyncRepository(db);
-  await repo.setFushiClientUrls(candidates);
-  await repo.setFushiClientToken(_token);
+  // 配对凭据在行上（v185 起没有全局回落凭据）：没写凭据的行按同一份配对凭据补上。
+  await repo.setFushiClientUrls(<FushiClientUrl>[
+    for (final FushiClientUrl c in candidates)
+      c.token == null ? c.withToken(_token) : c,
+  ]);
   final InterconnectSyncBackend backend =
       create?.call() ?? InterconnectSyncBackend.withProbe(_probe);
   await backend.restoreAuth(repo);
@@ -177,12 +204,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -244,7 +266,7 @@ void main() {
       Directory(p.join(work.path, 't'))..createSync(),
     );
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect(
       (await _positionOf(hostA.db, 'BookV'))!.sectionIndex,
@@ -263,7 +285,7 @@ void main() {
     expect(backend.resolvedHostBaseUrl, hostB.base);
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookV'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -291,14 +313,8 @@ void main() {
 
   test('绑定后会话换 host：live 读写在发请求前抛出，不写 host、不留待确认行', () async {
     await _seedHostVideo(hostA.db, work, 'video/p');
-    await hostA.db.setPrefTyped<int>(
-      videoRemotePositionPrefKey('video/p'),
-      100,
-    );
-    await hostA.db.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey('video/p'),
-      1000,
-    );
+    await setTestVideoPositionMs(hostA.db, 'video/p', 100);
+    await setTestVideoPositionAt(hostA.db, 'video/p', 1000);
     final FushiDatabase localDb = _memDb();
     addTearDown(localDb.close);
     final InterconnectSyncBackend backend = await _buildBackend(twoHosts());
@@ -313,7 +329,7 @@ void main() {
 
     backend.debugSwitchHostScope('b');
     await expectLater(
-      sync.remotePosition('video/p'),
+      sync.remoteValue('video/p'),
       throwsA(isA<InterconnectHostChangedException>()),
     );
     await expectLater(
@@ -325,10 +341,7 @@ void main() {
       throwsA(isA<InterconnectHostChangedException>()),
     );
     expect(
-      await hostA.db.getPrefTyped<int>(
-        videoRemotePositionPrefKey('video/p'),
-        0,
-      ),
+      await testVideoPositionMs(hostA.db, 'video/p'),
       100,
       reason: 'host 没收到写入',
     );
@@ -340,50 +353,57 @@ void main() {
     );
   });
 
-  test('sweep 第二条起会话换 host：报一条 host changed，之后不写，B 的作用域无行', () async {
-    final FushiDatabase localDb = _memDb();
-    addTearDown(localDb.close);
-    for (final String uid in <String>['video/1', 'video/2']) {
-      await _seedHostVideo(hostA.db, work, uid);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 2000);
-      // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
-      await localDb.setSyncBaseline(
-        uid,
-        _scoped(kInterconnectVideoPositionDimension, 'a'),
-        0,
+  // 换 host 是整段失败（视频进度阶段对新 host 一条都判不了）：显式选集把它原样抛给
+  // 调用方（[SyncStageFailurePolicy.propagate]），全量 sweep 里由执行器记一条、该阶段
+  // aborted。两种都不许在换 host 之后再写。
+  test(
+    '第二条起会话换 host：整段抛 InterconnectHostChangedException，之后不写，B 的作用域无行',
+    () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      for (final String uid in <String>['video/1', 'video/2']) {
+        await _seedHostVideo(hostA.db, work, uid);
+        await setTestVideoPositionMs(hostA.db, uid, 0);
+        await setTestVideoPositionAt(hostA.db, uid, 1000);
+        await setTestVideoPositionMs(localDb, uid, 5000);
+        await setTestVideoPositionAt(localDb, uid, 2000);
+        // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
+        await localDb.setSyncBaseline(
+          uid,
+          _scoped(kInterconnectVideoPositionDimension, 'a'),
+          0,
+        );
+      }
+      final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
+        twoHosts(),
+        create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
       );
-    }
-    final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
-      twoHosts(),
-      create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
-    );
-    final SyncRunReport report = SyncRunReport();
-    await _orchestrator(
-      localDb,
-      backend,
-      Directory(p.join(work.path, 't'))..createSync(),
-    ).syncVideoProgressLiveForTest(report, backend);
-
-    expect(report.errors, hasLength(1), reason: '${report.errors}');
-    expect(report.errors.single, contains('host changed'));
-    final List<int> hostPositions = <int>[
-      for (final String uid in <String>['video/1', 'video/2'])
-        await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
-    ];
-    expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
-    for (final String dim in <String>[
-      kInterconnectVideoPositionDimension,
-      '${kInterconnectVideoPositionDimension}_pending',
-    ]) {
-      expect(
-        await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
-        isEmpty,
+      final SyncRunReport report = SyncRunReport();
+      await expectLater(
+        _orchestrator(
+          localDb,
+          backend,
+          Directory(p.join(work.path, 't'))..createSync(),
+        ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress}),
+        throwsA(isA<InterconnectHostChangedException>()),
       );
-    }
-  });
+      expect(report.errors, isEmpty, reason: '整段失败不拆成条目错误');
+      final List<int> hostPositions = <int>[
+        for (final String uid in <String>['video/1', 'video/2'])
+          await testVideoPositionMs(hostA.db, uid),
+      ];
+      expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
+      for (final String dim in <String>[
+        kInterconnectVideoPositionDimension,
+        '${kInterconnectVideoPositionDimension}_pending',
+      ]) {
+        expect(
+          await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
+          isEmpty,
+        );
+      }
+    },
+  );
 
   test('老条目多地址（都无 hostId、同一份凭据）：换地址不算换 host，接着推进不冲突、用凭据作用域', () async {
     await _seedBook(hostA.db, 'BookL');
@@ -414,7 +434,9 @@ void main() {
       backend: backend,
     );
     await before.bind();
-    await orch.syncBookProgressLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.bookProgress,
+    });
 
     _down.add(hostA.base);
     await backend.probeHostReachability();
@@ -438,7 +460,7 @@ void main() {
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
     expect((await _positionOf(hostA.db, 'BookL'))!.sectionIndex, 3);
@@ -497,7 +519,7 @@ void main() {
     );
     await onA.bind();
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect((await _positionOf(legacyA.db, 'BookW'))!.sectionIndex, 2);
 
@@ -505,13 +527,13 @@ void main() {
     await backend.probeHostReachability();
     expect(backend.resolvedHostBaseUrl, legacyB.base);
     await expectLater(
-      onA.remoteProgress((await localDb.getEpubBook('BookW'))!),
+      onA.remoteValue((await localDb.getEpubBook('BookW'))!),
       throwsA(isA<InterconnectHostChangedException>()),
       reason: '钉在 A 的实例不得读 B',
     );
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookW'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -572,7 +594,7 @@ void main() {
       localDb,
       backend,
       Directory(p.join(work.path, 't'))..createSync(),
-    ).syncBookProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty, reason: '存量基线没丢');
     expect((await _positionOf(hostA.db, 'BookS'))!.sectionIndex, 4);
@@ -667,11 +689,11 @@ void main() {
         backend: backend,
       );
       final EpubBookRow book = (await db.getEpubBook('BookM'))!;
-      final BookProgressSyncStep step = await books.syncOne(
+      final RegisterSyncStep<RemoteBookProgress> step = await books.syncOne(
         book,
-        remote: await books.remoteProgress(book),
+        remote: await books.remoteValue(book),
       );
-      expect(step.action, BookProgressSyncAction.conflict);
+      expect(step.action, RegisterSyncAction.conflict);
       expect((await _positionOf(db, 'BookM'))!.sectionIndex, 2);
     });
 
@@ -698,6 +720,7 @@ void main() {
 
     // 老条目学到 hostId（https 锚点从 /api/host/addresses 学到、或带 hostId 重新
     // 配对拿到同一份凭据）后作用域从凭据换成 hostId：凭据作用域的基线并进来，不丢。
+    // 并的时机是配对事实写入（同一库事务，`host_keyed_state.dart`），不在绑定时读时归一。
     test('老条目学到 hostId 后：同一份凭据的凭据作用域基线并入 hostId 作用域', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
@@ -706,6 +729,7 @@ void main() {
       await db.setSyncBaseline('v2', _credScoped(dim, 'someone-else'), 20);
       final InterconnectSyncBackend backend = await _buildBackend(
         <FushiClientUrl>[FushiClientUrl(url: hostA.base, hostId: 'a')],
+        pairingDb: db,
       );
       final InterconnectPlaybackPositionSync sync = videoSync(db, backend);
       await sync.bind();
@@ -813,66 +837,83 @@ void main() {
     });
   });
 
-  group('interconnectScopeIdentityOf', () {
-    test('认得出 hostId → host；认不出 → 所用凭据；没有凭据 → null', () {
+  group('HostIdentity.of', () {
+    test('认得出 hostId → host；认不出 → 行内凭据；读时不认领；没有凭据 → null', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
         hostId: 'a',
         token: 't',
       );
       final FushiClientUrl linked = FushiClientUrl(url: 'http://ddns');
+      final FushiClientUrl sameToken = FushiClientUrl(
+        url: 'http://ddns2',
+        token: 't',
+      );
       final FushiClientUrl other = FushiClientUrl(
         url: 'http://other',
         token: 'u',
       );
-      final List<FushiClientUrl> all = <FushiClientUrl>[a, linked, other];
+      final List<FushiClientUrl> all = <FushiClientUrl>[
+        a,
+        linked,
+        sameToken,
+        other,
+      ];
+      expect(HostIdentity.of(a, all), const HostIdentity.hostId('a'));
+      expect(HostIdentity.of(linked, all), isNull);
+      // 与带 hostId 的地址同一份凭据也不在读时认领：认领只由写口实体化成行上 hostId。
       expect(
-        interconnectScopeIdentityOf(linked, all, fallbackToken: 't'),
-        const InterconnectScopeIdentity.host('a'),
+        HostIdentity.of(sameToken, all),
+        HostIdentity.credentialScope(
+          credential: 't',
+          addressKey: 'http://ddns2',
+        ),
       );
       expect(
-        interconnectScopeIdentityOf(other, all, fallbackToken: 't'),
-        InterconnectScopeIdentity.credential('u'),
+        HostIdentity.of(other, all),
+        HostIdentity.credentialScope(
+          credential: 'u',
+          addressKey: 'http://other',
+        ),
       );
+      expect(HostIdentity.of(linked, <FushiClientUrl>[linked]), isNull);
       expect(
-        interconnectScopeIdentityOf(linked, <FushiClientUrl>[
-          linked,
-        ], fallbackToken: null),
-        isNull,
-      );
-      expect(
-        InterconnectScopeIdentity.credential('u').tag,
-        isNot(InterconnectScopeIdentity.credential('t').tag),
+        HostIdentity.credentialTagOf('u'),
+        isNot(HostIdentity.credentialTagOf('t')),
       );
     });
   });
 
-  group('interconnectScopeHostIdOf', () {
+  group('materializeHostClaims 认领 hostId', () {
     const String fpA = 'aa:bb:cc';
     const String fpB = 'dd:ee:ff';
 
     test('自带 hostId 的候选就用它', () {
       final FushiClientUrl c = FushiClientUrl(url: 'http://x', hostId: 'h');
-      expect(
-        interconnectScopeHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'),
-        'h',
-      );
+      expect(_claimedHostIdOf(c, <FushiClientUrl>[c]), 'h');
     });
 
-    test('老条目回落全局凭据、与带 hostId 的地址同一份 → 认领那台', () {
+    test('老条目行内凭据与带 hostId 的地址同一份 → 认领那台', () {
+      final FushiClientUrl a = FushiClientUrl(
+        url: 'http://lan',
+        hostId: 'a',
+        token: 't',
+      );
+      final FushiClientUrl legacy = FushiClientUrl(
+        url: 'http://ddns',
+        token: 't',
+      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), 'a');
+    });
+
+    test('老条目没有行内凭据也没有指纹 → 无证据，认不出', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
         hostId: 'a',
         token: 't',
       );
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://ddns');
-      expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          legacy,
-        ], fallbackToken: 't'),
-        'a',
-      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), isNull);
     });
 
     test('凭据不同 → 认不出', () {
@@ -885,13 +926,7 @@ void main() {
         url: 'http://other',
         token: 'u',
       );
-      expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          legacy,
-        ], fallbackToken: 't'),
-        isNull,
-      );
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, legacy]), isNull);
     });
 
     test('两边都钉了指纹：指纹不同即使凭据相同也不认，指纹相同即使凭据不同也认', () {
@@ -911,22 +946,23 @@ void main() {
         fingerprintSha256: fpA.toUpperCase(),
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, other, same];
-      expect(interconnectScopeHostIdOf(other, all, fallbackToken: 't'), isNull);
-      expect(interconnectScopeHostIdOf(same, all, fallbackToken: 't'), 'a');
+      expect(_claimedHostIdOf(other, all), isNull);
+      expect(_claimedHostIdOf(same, all), 'a');
     });
 
     test('与两台 host 都对得上 → 来源不可考，认不出', () {
-      final FushiClientUrl a = FushiClientUrl(url: 'http://a', hostId: 'a');
-      final FushiClientUrl b = FushiClientUrl(url: 'http://b', hostId: 'b');
-      final FushiClientUrl legacy = FushiClientUrl(url: 'http://c');
-      expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
-          a,
-          b,
-          legacy,
-        ], fallbackToken: 't'),
-        isNull,
+      final FushiClientUrl a = FushiClientUrl(
+        url: 'http://a',
+        hostId: 'a',
+        token: 't',
       );
+      final FushiClientUrl b = FushiClientUrl(
+        url: 'http://b',
+        hostId: 'b',
+        token: 't',
+      );
+      final FushiClientUrl legacy = FushiClientUrl(url: 'http://c', token: 't');
+      expect(_claimedHostIdOf(legacy, <FushiClientUrl>[a, b, legacy]), isNull);
     });
   });
 }

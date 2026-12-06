@@ -78,7 +78,7 @@ void main() {
       final String epub = p.join(h.tmp.path, 'book.epub');
       writeTestEpub(epub, 'Neko');
       expect(
-        await h.run(ImportCommands(io: h.io), <String>['import', 'epub', epub]),
+        await h.run(ImportCommands(), <String>['import', 'epub', epub]),
         75,
       );
       // 提示里带持有者 pid 与 WebUI 地址，指向 ctl。

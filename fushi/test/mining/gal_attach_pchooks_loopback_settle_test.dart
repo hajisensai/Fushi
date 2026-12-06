@@ -9,6 +9,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1267 attach 路径不装 LunaHook PC hooks / BUG-2127 制卡必须等 loopback 冻结窗口到点。
 ///
@@ -24,9 +25,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> waitUntil(bool Function() done, {int ticks = 400}) async {
-    for (int i = 0; i < ticks && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   group('BUG-1267 attach 模式按 PID→exe 判定 LunaHook PC hooks', () {

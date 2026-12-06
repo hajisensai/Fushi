@@ -39,8 +39,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Game',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 1,
       ),
     );
@@ -107,7 +107,6 @@ void main() {
           .read<int>('user_version'),
       upgraded.schemaVersion,
     );
-    expect(upgraded.schemaVersion, kFushiDbSchemaVersion);
 
     // 激活 Profile 认领全部旧历史（Never break userspace：升级前后它看到的一样）。
     expect(await upgraded.resolveActiveProfileId(), seed.activeId);

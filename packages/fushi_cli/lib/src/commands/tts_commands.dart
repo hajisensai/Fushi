@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli tts …`：漫画有声——演出稿、AI 看图标注、整卷生成、导入外部做好的成品（app 侧路由见
 /// `fushi/lib/src/ops/ctl_tts_routes.dart`）。条目键用 `book:<bookKey>`（见 library ls），
@@ -240,8 +240,9 @@ const List<String> kTtsMangaLineEmotions = <String>[
 MapEntry<String, Object?>? _intensityOption(CtlCommandContext c) {
   final String? raw = c.option('intensity');
   if (raw == null) return null;
-  if (raw.trim() == 'none')
+  if (raw.trim() == 'none') {
     return const MapEntry<String, Object?>('intensity', -1);
+  }
   return MapEntry<String, Object?>('intensity', _intOption(c, 'intensity'));
 }
 

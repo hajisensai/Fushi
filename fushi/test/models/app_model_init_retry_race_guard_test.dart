@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/app_model_init_source.dart';
 import '../helpers/source_guard.dart';
 
 /// 源码守卫（BUG-815）：看门狗「重试」与在飞的首个初始化并发竞态 → 数据全空。
@@ -41,11 +42,10 @@ void main() {
             '被改回 `initialise() async { try {…}` 会失去串行化，重试可再起并发 init。',
       );
 
-      // 真正的一次性 init 体搬到 _initialiseOnce()。
-      final int onceIdx = src.indexOf('Future<void> _initialiseOnce() async {');
+      // 真正的一次性 init 体在 _initialiseOnce()：包装经 _runInitialisation 走到它，逐跳核对。
       expect(
-        onceIdx,
-        greaterThan(wrapIdx),
+        appModelInitSteps(src, AppModelInitEntry.main),
+        contains("debugPrint('[Fushi] init: DONE');"),
         reason: 'init 体必须在 _initialiseOnce() 内，由 initialise() 经守卫调用。',
       );
 
@@ -84,13 +84,13 @@ void main() {
       reason: 'retryInitialise() 必须先检查 _initInFlight（在飞 init 短路）。',
     );
     final int inFlightCheckIdx = inFlightCheck!.start;
-    final int closeIdx = retryRegion.indexOf('_database.close()');
+    final int closeIdx = retryRegion.indexOf('_closeDatabaseSession()');
 
     expect(inFlightCheckIdx, greaterThan(inFlightReadIdx));
     expect(
       closeIdx,
       greaterThanOrEqualTo(0),
-      reason: 'retryInitialise() 仍应保留 error 后的干净重起（_database.close()）。',
+      reason: 'retryInitialise() 仍应保留 error 后的干净重起（_closeDatabaseSession()）。',
     );
 
     // 关键不变量：in-flight 检查必须早于 _database.close()。否则慢启动下重试会关掉
@@ -120,7 +120,7 @@ void main() {
     final int inFlightEnd = inFlightCheckIdx + inFlightBranch.length;
     expect(inFlightEnd, lessThan(closeIdx));
     final int flushIdx = retryRegion.indexOf(
-      '_flushDictionaryWritesBeforeClose()',
+      'dictRepo.flushPendingWritesNow()',
     );
     expect(
       flushIdx,

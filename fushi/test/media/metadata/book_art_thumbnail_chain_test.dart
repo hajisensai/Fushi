@@ -95,7 +95,10 @@ void main() {
     expect(overridden, isNot(scrapedPath));
     expect(overridden, isNot(embedded));
 
-    await source.clearOverrideValues(appModel: model, item: item);
+    await source.clearOverrideValues(
+      thumbnailsDirectory: model.thumbnailsDirectory,
+      item: item,
+    );
     expect(store.hasCover('猫'), isFalse);
     expect(source.getThumbnailUri(appModel: model, item: item), embedded);
   });

@@ -202,7 +202,7 @@ void main() {
       expect(src, contains('secondaryHidden:'));
       expect(
         src.replaceAll(RegExp(r'\s+'), ''),
-        contains('appModel.videoSecondarySubtitleObscureMode'),
+        contains('appModel.prefsRepo.videoSecondarySubtitleObscureMode'),
       );
     });
   });

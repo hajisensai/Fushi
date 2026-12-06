@@ -47,7 +47,7 @@ void main() {
 
   /// 构造一次编排调用：门控结果（[gateAllowed]）可调，begin 返回值可调，commit 是否抛异常可调。
   /// TODO-718 后编排核心改由调用方注入 [gateAllowed] 布尔（门控真值表由
-  /// `readerUiScaleReanchorAllowed` / `readerRestoreReanchorAllowed` 各自的纯函数单测覆盖）。
+  /// 阅读位置机 `ReadingPositionState.mayReanchor` 的行为测覆盖）。
   /// 返回 future（编排主体）；postFrame 由 [pendingPostFrame] 收集，需测试手动 pump。
   Future<void> runOrchestration({
     bool gateAllowed = true,
@@ -155,8 +155,8 @@ void main() {
 
   group('门控抑制：gateAllowed==false 时不求值 begin/commit', () {
     // TODO-718：编排核心改由调用方注入门控结果（gateAllowed）。具体门控真值表（分页/歌词/
-    // 恢复期/未就绪/控制器释放）由 readerUiScaleReanchorAllowed / readerRestoreReanchorAllowed
-    // 各自的纯函数单测锁定（ui_scale_reanchor_continuous_test.dart）；这里只锁「门控为假
+    // 恢复期/未就绪/控制器释放）由阅读位置机 mayReanchor 的行为测锁定（fushi_engine
+    // reading_position_machine_test.dart「重锚门控」）；这里只锁「门控为假
     // 时编排整体不求值」这层运行时行为。
     test('gateAllowed==false：begin/commit 都不得求值（门控抑制）', () async {
       await runOrchestration(gateAllowed: false);

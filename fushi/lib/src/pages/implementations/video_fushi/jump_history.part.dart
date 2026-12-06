@@ -61,7 +61,7 @@ extension _VideoJumpBack on _VideoFushiPageState {
     required JumpSource source,
   }) {
     if (_videoJumpRestoring || !mounted) return;
-    final int? from = fromMs ?? _controller?.resumePositionMs;
+    final int? from = fromMs ?? _controller?.resumePositionMs?.sinkMs;
     if (!isVideoPositionJump(fromMs: from, toMs: targetMs)) return;
     _syncVideoJumpScope();
     _videoJumpHistory.recordDeparture(from!, source: source);
@@ -75,10 +75,10 @@ extension _VideoJumpBack on _VideoFushiPageState {
     required JumpSource source,
   }) async {
     final VideoPlayerController? controller = _controller;
-    final int? from = controller?.resumePositionMs;
+    final int? from = controller?.resumePositionMs?.sinkMs;
     await seek();
     if (!mounted || !identical(controller, _controller)) return;
-    final int? to = controller?.resumePositionMs;
+    final int? to = controller?.resumePositionMs?.sinkMs;
     if (from == null || to == null) return;
     _recordVideoJumpDeparture(to, fromMs: from, source: source);
   }
@@ -112,7 +112,7 @@ extension _VideoJumpBack on _VideoFushiPageState {
   /// media_kit 进度条按下（theme `onSeekStart`）。
   void _onSeekBarJumpStart(VideoPlayerController controller) {
     _seekBarJumpTracker.begin(
-      controller.resumePositionMs,
+      controller.resumePositionMs?.sinkMs,
       relativeBaseCaptureCount: controller.relativeSeekBaseCaptureCount,
     );
   }
@@ -149,7 +149,7 @@ extension _VideoJumpBack on _VideoFushiPageState {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
     _syncVideoJumpScope();
-    final int? here = controller.resumePositionMs;
+    final int? here = controller.resumePositionMs?.sinkMs;
     if (here == null) return;
     final int? target = steps > 0
         ? _videoJumpHistory.goForwardSteps(here, steps)
@@ -182,7 +182,7 @@ extension _VideoJumpBack on _VideoFushiPageState {
     _syncVideoJumpScope();
     final VideoPlayerController? controller = _controller;
     final int here =
-        controller?.resumePositionMs ?? controller?.positionMs ?? 0;
+        controller?.resumePositionMs?.sinkMs ?? controller?.positionMs ?? 0;
     final BuildContext target = from != null && from.mounted ? from : context;
     _controlsHoldJumpPanel = true;
     _syncControlsHold();

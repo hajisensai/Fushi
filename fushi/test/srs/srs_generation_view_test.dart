@@ -11,7 +11,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_generation_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_gen4_report_actions.dart';
@@ -58,9 +58,6 @@ Future<void> pumpView(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -191,12 +188,6 @@ void main() {
               t.srs_gen4_legacy_unmigrated,
               true,
             ),
-            (
-              const SrsLegacyMainDatabasePending(),
-              true,
-              t.srs_gen4_legacy_main_db,
-              true,
-            ),
           ];
       for (final (Object error, bool main, String text, bool retry) in cases) {
         int retried = 0;
@@ -222,6 +213,60 @@ void main() {
       }
     });
 
+    // design-srs-proto1-main-db-import：协议 1 的数据还在主库里不再是死路——同一块迁移面板，「开始升级」先导入（导入中
+    // 只说「导入旧复习数据」、不给取消）、再迁移。
+    testWidgets('protocol 1 data in the main database: start imports first, '
+        'then migrates ($design)', (WidgetTester tester) async {
+      final FakeGen4Backend b = FakeGen4Backend();
+      final Completer<bool> importDone = Completer<bool>();
+      final List<String> order = <String>[];
+      int committed = 0;
+      final SrsGen4MigrationController c = SrsGen4MigrationController(
+        directory: 'dir',
+        onCommitted: () async => committed++,
+        importLegacyMain: () {
+          order.add('import');
+          return importDone.future;
+        },
+        backend: b,
+        pollInterval: const Duration(milliseconds: 50),
+        nowMs: () => 1,
+      );
+      addTearDown(c.dispose);
+      await pumpView(
+        tester,
+        apple: apple,
+        controller: c,
+        child: const SrsLoadErrorView(
+          error: SrsLegacyMainDatabasePending(),
+          onRetry: null,
+        ),
+      );
+      expect(find.text(t.srs_gen4_legacy_main_db_import), findsOneWidget);
+      expect(find.text(t.srs_gen4_needs_migration), findsNothing);
+      expect(find.byKey(SrsGenerationView.retryKey), findsNothing);
+
+      await tester.tap(find.byKey(SrsGenerationView.startKey));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(order, <String>['import']);
+      expect(b.runs, isEmpty, reason: 'migration waits for the import');
+      expect(find.text(t.srs_gen4_step_import), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsNothing);
+      expect(c.canCancel, isFalse);
+
+      importDone.complete(true);
+      await tester.pump();
+      b.running = (step: SrsGen4MigrationStep.translate, done: 2, total: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(b.runs, hasLength(1));
+      expect(find.text('5/10  ${t.srs_gen4_step_translate}'), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsOneWidget);
+      b.finish(<String, Object?>{'verdict': 'committed'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(committed, 1);
+    });
+
     testWidgets(
       'migration: start, progress, cancel window, outcomes ($design)',
       (WidgetTester tester) async {
@@ -229,7 +274,6 @@ void main() {
         int committed = 0;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async => committed++,
           backend: b,
           pollInterval: const Duration(milliseconds: 50),
@@ -316,7 +360,6 @@ void main() {
         final FakeReportActions actions = FakeReportActions(desktop: apple);
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -356,7 +399,6 @@ void main() {
       // 原因读不出来（坏数据）也不空着：说笼统的「出错停止了」，没有报告可给。
       final SrsGen4MigrationController unknown = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: FakeGen4Backend(),
         nowMs: () => 1,
@@ -383,7 +425,6 @@ void main() {
       final FakeReportActions actions = FakeReportActions(desktop: apple);
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -472,7 +513,6 @@ void main() {
       final FakeReportActions actions = FakeReportActions(desktop: apple);
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: dir.path,
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -531,17 +571,10 @@ void main() {
               false,
               true,
             ),
-            // 补完之后仍不过 / 缺缓存配置：原文给出来，可以重新升级（补完每次重做能补的）。
+            // 补完之后仍不过：原文给出来，可以重新升级（补完每次重做能补的）。
             (
               'precondition',
               'p1: legacy rows are not migrated into the op log yet',
-              t.srs_gen4_blocked_unfinished,
-              true,
-              true,
-            ),
-            (
-              'missingCacheConfig',
-              'no cache configuration was given for profile(s) p9',
               t.srs_gen4_blocked_unfinished,
               true,
               true,
@@ -565,7 +598,6 @@ void main() {
         final FakeGen4Backend b = FakeGen4Backend();
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -620,7 +652,6 @@ void main() {
       bool open = true;
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         databaseOpen: () => open,
@@ -657,7 +688,6 @@ void main() {
         bool open = false;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           databaseOpen: () => open,

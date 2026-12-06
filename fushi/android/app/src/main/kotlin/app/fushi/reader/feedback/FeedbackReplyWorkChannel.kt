@@ -9,8 +9,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import app.fushi.reader.constants.ChannelNames
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.TimeUnit
@@ -25,23 +23,22 @@ import java.util.concurrent.TimeUnit
  */
 object FeedbackReplyWorkChannel {
     @JvmStatic
-    fun registerWith(engine: FlutterEngine, appContext: Context) {
-        MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.FEEDBACK_REPLY_WORK)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "schedule" -> schedule(appContext, call, result)
-                    "cancel" -> {
-                        val name: String? = call.argument("uniqueName")
-                        if (name == null) {
-                            result.error("bad_args", "cancel needs uniqueName", null)
-                        } else {
-                            WorkManager.getInstance(appContext).cancelUniqueWork(name)
-                            result.success(null)
-                        }
+    fun handler(appContext: Context): MethodChannel.MethodCallHandler {
+        return MethodChannel.MethodCallHandler { call, result ->
+            when (call.method) {
+                "schedule" -> schedule(appContext, call, result)
+                "cancel" -> {
+                    val name: String? = call.argument("uniqueName")
+                    if (name == null) {
+                        result.error("bad_args", "cancel needs uniqueName", null)
+                    } else {
+                        WorkManager.getInstance(appContext).cancelUniqueWork(name)
+                        result.success(null)
                     }
-                    else -> result.notImplemented()
                 }
+                else -> result.notImplemented()
             }
+        }
     }
 
     private fun schedule(appContext: Context, call: MethodCall, result: MethodChannel.Result) {

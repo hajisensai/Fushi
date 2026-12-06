@@ -49,16 +49,6 @@ Future<bool> dictionaryFilesComplete(String dir) async {
   return true;
 }
 
-/// [dictionaryFilesComplete] 的同步版，只给「已知有问题的那几本」复查用（同步重建路径）。
-bool dictionaryFilesCompleteSync(String dir) {
-  for (final List<String> group in kDictionaryRequiredFileGroups) {
-    if (!group.any((String name) => File(path.join(dir, name)).existsSync())) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /// 资源根此刻能不能列目录。列不出来（不存在、外部存储未挂载、没权限）时，各本目录
 /// 「不存在」的结论不可信——只能说读不到，不能说没了。
 Future<bool> dictionaryResourceRootReadable(Directory root) async {

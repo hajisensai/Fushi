@@ -29,7 +29,9 @@ Map<String, int> applyVideoFolderCollectionPolicy({
   final Set<String> folderMembers = <String>{};
   final Set<String> albumMembers = <String>{};
   for (final MediaCollectionItemRow item in items) {
-    final String? folderKey = byId[item.collectionId]?.sourceFolderPath;
+    final String? folderKey = rootRegistry.tryResolveNullable(
+      byId[item.collectionId]?.sourceFolderPath,
+    );
     if (item.mediaType != MediaKind.video.dbValue || folderKey == null) {
       continue;
     }
@@ -42,8 +44,11 @@ Map<String, int> applyVideoFolderCollectionPolicy({
     // 等于曲目所在目录**的那个目录合集，与遍历顺序无关——老库里曲目早已是一级
     // 目录合集（整个 `BD/`）的成员，重扫只补不删，按「先遇到者为主」会让旧的大
     // 合集永远压住专辑合集。
-    if (isAudioOnlyMediaPath(book.videoPath) &&
-        folderKey == videoAudioAlbumFolderPath(book.videoPath)) {
+    if (isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(book.videoPath)) &&
+        folderKey ==
+            videoAudioAlbumFolderPath(
+              rootRegistry.localPathOrEmpty(book.videoPath),
+            )) {
       albumMembers.add(key);
       result[key] = item.collectionId;
     } else if (mode == 'folder') {
@@ -82,12 +87,9 @@ Future<int?> resolveVideoPlaylistCollectionId({
 }) async {
   final VideoBookRow? book = await repo.getByBookUid(bookUid);
   if (book == null) return null;
-  final String videoType = MediaKind.video.dbValue;
-  final List<MediaCollectionItemRow> items = <MediaCollectionItemRow>[
-    for (final MediaCollectionItemRow item
-        in await repo.getAllCollectionItems())
-      if (item.mediaType == videoType && item.entryKey == bookUid) item,
-  ];
+  final List<MediaCollectionItemRow> items = await repo.memberRowsOfVideo(
+    bookUid,
+  );
   if (items.isEmpty) return null;
   final String key = MediaKind.video.compositeKey(bookUid);
   int rawPrimary = items.first.collectionId;
