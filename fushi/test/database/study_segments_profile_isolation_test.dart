@@ -242,12 +242,51 @@ void main() {
         _seg('a1', kind: kActivityMediaVideo, key: 'v1', endAt: 500),
       );
       await _activate(db, b);
-      expect(await db.getLatestStudyEndAtByMedia(kActivityMediaVideo), isEmpty);
+      expect((await loadStatRecency(db, kActivityMediaVideo)).byKey, isEmpty);
       await _activate(db, a);
       expect(
-        await db.getLatestStudyEndAtByMedia(kActivityMediaVideo),
+        (await loadStatRecency(db, kActivityMediaVideo)).byKey,
         <String, int>{'v1': 500},
       );
+    });
+
+    test('最近观看：legacy 观看行只对归属 Profile 露出（含无身份行的标题回退）', () async {
+      final FushiDatabase db = await _openDb();
+      final (int a, int b) = await _twoProfiles(db);
+      // 直插 legacy 行（setVideoWatchStatistic 是 wire 落地口，会塌成 NULL-uid）。
+      await db
+          .into(db.videoWatchStatistics)
+          .insert(
+            VideoWatchStatisticsCompanion.insert(
+              title: 'EP1',
+              bookUid: const Value('v1'),
+              dateKey: '2026-07-05',
+              subtitleChars: 0,
+              watchTimeMs: 60000,
+              lastModified: 700,
+            ),
+          );
+      await db
+          .into(db.videoWatchStatistics)
+          .insert(
+            VideoWatchStatisticsCompanion.insert(
+              title: 'Old EP',
+              dateKey: '2026-07-04',
+              subtitleChars: 0,
+              watchTimeMs: 60000,
+              lastModified: 300,
+            ),
+          );
+      await db.setPref(kStatLegacyProfileIdPrefKey, a.toString());
+
+      final StatRecency forA = await loadStatRecency(db, kActivityMediaVideo);
+      expect(forA.byKey, <String, int>{'v1': 700});
+      expect(forA.legacyByTitle, <String, int>{'Old EP': 300});
+
+      await _activate(db, b);
+      final StatRecency forB = await loadStatRecency(db, kActivityMediaVideo);
+      expect(forB.byKey, isEmpty, reason: 'legacy 观看不归 B');
+      expect(forB.legacyByTitle, isEmpty);
     });
 
     test('loadStatFacts：段与游玩会话只取当前 Profile', () async {
@@ -257,20 +296,17 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Game',
-          exePath: r'D:\g\g.exe',
-          workdir: r'D:\g',
+          exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+          workdir: rootRegistry.toStored(r'D:\g'),
           addedAt: 1,
         ),
       );
       await db.upsertStudySegment(_seg('a1', ms: 5000, chars: 100));
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 100,
-          endMs: 200,
-          durationSeconds: 90,
-          dateKey: '2026-09-01',
-        ),
+        gameId: 'g1',
+        startMs: 100,
+        endMs: 200,
+        durationSeconds: 90,
       );
       await _activate(db, b);
       await db.upsertStudySegment(_seg('b1', ms: 7000, chars: 200));
@@ -317,14 +353,12 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Old',
-        dateKey: '2026-07-05',
         timestampMs: 10,
       );
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,
         title: 'Imported',
-        dateKey: '2026-07-06',
         timestampMs: 20,
       );
 

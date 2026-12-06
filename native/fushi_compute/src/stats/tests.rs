@@ -449,7 +449,7 @@ fn ffi_status_codes() {
             .daily
             .is_empty()
     );
-    crate::ffc_free_bytes(out_ptr, out_len);
+    unsafe { crate::ffc_free_bytes(out_ptr, out_len) };
     let code = unsafe {
         ffc_stats_derive(
             std::ptr::null(),

@@ -1,9 +1,13 @@
+// 选测器自己的判定读整个仓库的目录布局（`RepoFs`）与 git 清单，仓库里改哪里都可能改变它的
+// 输出：import 它的自测随任何改动都跑（kBroadScopeGlobs 登记了理由）。
+// tests-for-changes: **
 // 由改动文件推导「必须加跑哪些测试」。
 //
 // ## 为什么要有这个工具
 //
-// `docs/agent/fast-workflow.md` 里的默认整批 35 条守卫，扫的是 Dart 源码树，
-// 目录枚举、自动纳入新文件，所以「整批跑」就够了。真正会漏的是另一半：
+// 扫 Dart 源码树的目录枚举型守卫在自己文件里用 `// tests-for-changes: <glob>` 声明
+// 扫描面（下文 [extractDeclaredTriggerGlobs]；漏声明由
+// `test/tools/scan_scope_declaration_guard_test.dart` 守）。真正会漏的是另一半：
 // **读 native / 非 Dart 树的守卫**（`fushi/windows`、`fushi/android`、
 // `packages/*/windows`、`native/`、`tools/browser-extension`、`.github/workflows`、
 // `third_party/` …）。它们的触发面不在 Dart 树里，整批清单抓不到，于是文档里
@@ -43,16 +47,18 @@
 // ## 用法
 //
 //   cd fushi
-//   dart run tool/tests_for_changes.dart --base=origin/develop
-//   dart run tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
-//   dart run tool/tests_for_changes.dart --base=origin/develop --explain
-//   dart run tool/tests_for_changes.dart --stats
+//   dart tool/tests_for_changes.dart --base=origin/develop
+//   dart tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
+//   dart tool/tests_for_changes.dart --base=origin/develop --explain
+//   dart tool/tests_for_changes.dart --stats
+//   dart tool/tests_for_changes.dart --scope-guards   # 合并后必跑的目录枚举型守卫
+//   dart tool/tests_for_changes.dart --scope-guards=all   # 声明了扫描面的全部测试
 //
 // 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
 //
-//   cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
+//   cd fushi && dart tool/flutter_test_failures.dart --no-pub \
 //     --output-dir=../.codex-test/flutter-test-trigger \
-//     $(dart run tool/tests_for_changes.dart --base=origin/develop)
+//     $(dart tool/tests_for_changes.dart --base=origin/develop)
 //
 // ignore_for_file: avoid_print
 
@@ -84,11 +90,12 @@ const Set<String> kNonSourceDirs = <String>{
   'Pods',
 };
 
-/// 默认整批 35 条 + 定向测试已经覆盖的 Dart 源码树。
+/// 路径字面量触发时默认跳过的 Dart 源码树（`--include-dart` 关掉这层过滤）。
 ///
-/// 落在这些树里的改动**不由本工具输出**：它们的守卫是目录枚举型的，
-/// 「整批跑」本来就抓得到，再输出一遍只会把结果淹掉、让人不看。
-/// `--include-dart` 可关掉这层过滤。
+/// 这些树里的路径字面量几乎每条测试都有，按字面量同目录规则输出会把结果淹掉。
+/// 扫这些树的守卫不靠字面量被选中：它们在文件里用 `// tests-for-changes:` 声明扫描面，
+/// 声明的 glob 对任何改动都生效（[selectTestsForChanges]），声明齐不齐由
+/// `test/tools/scan_scope_declaration_guard_test.dart` 守。
 const List<String> kDefaultBatchCoveredGlobs = <String>[
   'fushi/lib/',
   'fushi/test/',
@@ -361,14 +368,29 @@ Set<RepoPath> extractDeclaredIgnoredPaths(String source) {
 }
 
 /// 最小 glob：`**` 跨目录、`*` 单层、`?` 单字符，其余按字面量转义。
-RegExp globToRegExp(String glob) {
+/// glob 前缀 `:(icase)`（与 git pathspec 的同名 magic 一致）：不区分大小写匹配。
+const String kIcaseGlobMagic = ':(icase)';
+
+/// [glob] 去掉 [kIcaseGlobMagic] 前缀后的模式本身。
+String globBody(String glob) => glob.startsWith(kIcaseGlobMagic)
+    ? glob.substring(kIcaseGlobMagic.length)
+    : glob;
+
+RegExp globToRegExp(String raw) {
+  final String glob = globBody(raw);
   final StringBuffer out = StringBuffer('^');
   for (int i = 0; i < glob.length; i++) {
     final String c = glob[i];
     if (c == '*') {
       if (i + 1 < glob.length && glob[i + 1] == '*') {
-        out.write('.*');
-        i++;
+        // `**/` 是「零层或多层目录」：`**/pubspec.yaml` 也命中根下的 `pubspec.yaml`。
+        if (i + 2 < glob.length && glob[i + 2] == '/') {
+          out.write('(?:.*/)?');
+          i += 2;
+        } else {
+          out.write('.*');
+          i++;
+        }
       } else {
         out.write('[^/]*');
       }
@@ -379,7 +401,7 @@ RegExp globToRegExp(String glob) {
     }
   }
   out.write(r'$');
-  return RegExp(out.toString());
+  return RegExp(out.toString(), caseSensitive: glob == raw);
 }
 
 /// 一个测试文件的触发面：源码里提取到的路径引用 + 显式声明的 glob。
@@ -430,17 +452,110 @@ List<RepoPath> listAppTestFiles(RepoFs fs) {
 }
 
 /// 测试文件 → 它的触发面。
+///
+/// 声明的 glob 取测试文件自己的，加上它经相对 import / export / part（可传递）拉进来的
+/// 本仓文件里的：扫描写在 helper 里（`test/pages/*_source_corpus.dart` 列 part 目录、
+/// `tool/test_flow/ci_workflows.dart` 列 workflow 目录），声明就写在 helper 里，每个用它的
+/// 测试都带上，不在上百个调用方各抄一行。
 Map<RepoPath, TestTriggerFace> buildReferenceIndex(RepoFs fs) {
   final Map<RepoPath, TestTriggerFace> index = <RepoPath, TestTriggerFace>{};
+  final Map<RepoPath, String?> sources = <RepoPath, String?>{};
+  String? read(RepoPath path) => sources.putIfAbsent(path, () {
+    final File f = File('${fs.root.path}/$path');
+    return f.existsSync() ? f.readAsStringSync() : null;
+  });
   for (final RepoPath test in listAppTestFiles(fs)) {
-    final String source = File('${fs.root.path}/$test').readAsStringSync();
+    final String source = read(test)!;
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
-      declaredGlobs: extractDeclaredTriggerGlobs(source),
+      declaredGlobs: <String>{
+        for (final RepoPath f in relativeImportClosure(test, read))
+          ...extractDeclaredTriggerGlobs(read(f)!),
+      }.toList(),
       ignoredPaths: extractDeclaredIgnoredPaths(source),
     );
   }
   return index;
+}
+
+/// Dart 源码树的根：PR 往这些树里加文件，扫描面盖住它的测试就是「目录枚举型守卫」。
+const List<String> _dartSourceTrees = <String>[
+  'fushi/lib',
+  'fushi/test',
+  'fushi/integration_test',
+  'packages/__x__/lib',
+  'packages/__x__/test',
+];
+
+/// 各树里新文件可能落的位置：树根下、一层与两层子目录下的 `.dart`。
+final List<String> _dartTreeProbes = <String>[
+  for (final String t in _dartSourceTrees) ...<String>[
+    '$t/__p__.dart',
+    '$t/__d1__/__p__.dart',
+    '$t/__d1__/__d2__/__p__.dart',
+  ],
+];
+
+/// 写在 Dart 源码树里的扫描面：`fushi/{lib,test,integration_test}/…`、
+/// `packages/<包或 *>/{lib,test}/…`（整棵树或其中的子树）。
+final RegExp _dartSubtreeGlob = RegExp(
+  r'^(fushi/(lib|test|integration_test)|packages/[^/]+/(lib|test))/',
+);
+
+/// [glob] 是否盖得住 Dart 源码树里的文件：写在树里的（整棵或子树），或宽到能匹配树里
+/// 新文件的（`**`、`fushi/**`、`packages/**`、`**/*.dart` …，拿探针路径实测）。测试文件
+/// 的有效声明里有这种扫描面就是「目录枚举型守卫」：PR 往那棵树里加文件会落进它的扫描面
+/// （`docs/agent/fast-workflow.md`「合并后必跑」）。
+bool isDartSourceTreeGlob(String glob) {
+  if (_dartSubtreeGlob.hasMatch(glob)) return true;
+  final RegExp re = globToRegExp(glob);
+  return _dartTreeProbes.any(re.hasMatch);
+}
+
+/// `import` / `export` / `part` 指令里的相对 URI（`package:` / `dart:` 不算）。
+final RegExp _relativeDirective = RegExp(
+  r'''^\s*(?:import|export|part)\s+['"]([^'":]+)['"]''',
+  multiLine: true,
+);
+
+/// [file]（仓库根相对）连同它经相对指令可传递拉进来的本仓文件，含 [file] 自己。
+/// [read] 读不到的文件（被删、越出仓库）不进结果。
+List<RepoPath> relativeImportClosure(
+  RepoPath file,
+  String? Function(RepoPath) read,
+) {
+  final List<RepoPath> out = <RepoPath>[];
+  final Set<RepoPath> seen = <RepoPath>{};
+  final List<RepoPath> queue = <RepoPath>[file];
+  while (queue.isNotEmpty) {
+    final RepoPath f = queue.removeLast();
+    if (!seen.add(f)) continue;
+    final String? text = read(f);
+    if (text == null) continue;
+    out.add(f);
+    final int slash = f.lastIndexOf('/');
+    final List<String> dir = slash < 0
+        ? <String>[]
+        : f.substring(0, slash).split('/');
+    for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
+      final List<String> parts = <String>[...dir];
+      bool escaped = false;
+      for (final String seg in m.group(1)!.split('/')) {
+        if (seg.isEmpty || seg == '.') continue;
+        if (seg == '..') {
+          if (parts.isEmpty) {
+            escaped = true;
+            break;
+          }
+          parts.removeLast();
+        } else {
+          parts.add(seg);
+        }
+      }
+      if (!escaped) queue.add(parts.join('/'));
+    }
+  }
+  return out;
 }
 
 /// 这条改动是不是「默认整批 35 条 + 定向测试」已经覆盖的 Dart 源码树。
@@ -478,18 +593,18 @@ Map<RepoPath, Set<String>> selectTestsForChanges({
   required RepoFs fs,
   bool includeDartTrees = false,
 }) {
-  final List<RepoPath> effective = changedFiles
+  final List<RepoPath> all = changedFiles
       .map((RepoPath c) => c.replaceAll('\\', '/'))
-      .where(
-        (RepoPath c) => includeDartTrees || !isDefaultBatchCoveredChange(c),
-      )
       .toList();
   final Map<RepoPath, Set<String>> hits = <RepoPath, Set<String>>{};
   for (final MapEntry<RepoPath, TestTriggerFace> entry in index.entries) {
-    for (final RepoPath changed in effective) {
-      for (final RepoPath ref in entry.value.triggeringPaths) {
-        if (!changeTriggersReference(changed, ref, fs)) continue;
-        hits.putIfAbsent(entry.key, () => <String>{}).add(ref);
+    for (final RepoPath changed in all) {
+      // 路径字面量触发按 [includeDartTrees] 过滤 Dart 树；声明的扫描面一律生效。
+      if (includeDartTrees || !isDefaultBatchCoveredChange(changed)) {
+        for (final RepoPath ref in entry.value.triggeringPaths) {
+          if (!changeTriggersReference(changed, ref, fs)) continue;
+          hits.putIfAbsent(entry.key, () => <String>{}).add(ref);
+        }
       }
       for (final String glob in entry.value.declaredGlobs) {
         if (!globToRegExp(glob).hasMatch(changed)) continue;
@@ -578,6 +693,16 @@ void main(List<String> args) {
 
   final Map<RepoPath, TestTriggerFace> index = buildReferenceIndex(fs);
 
+  final bool allScoped = args.contains('--scope-guards=all');
+  if (allScoped || args.contains('--scope-guards')) {
+    stdout.write(
+      renderPathList(
+        scopeGuardTests(index, all: allScoped).map(toFlutterTestArg),
+      ),
+    );
+    return;
+  }
+
   if (stats) {
     final Map<RepoPath, Set<RepoPath>> perTree = <RepoPath, Set<RepoPath>>{};
     for (final MapEntry<RepoPath, TestTriggerFace> e in index.entries) {
@@ -647,7 +772,27 @@ void main(List<String> args) {
       );
     }
   }
-  for (final RepoPath t in selected) {
-    print(toFlutterTestArg(t));
-  }
+  stdout.write(renderPathList(selected.map(toFlutterTestArg)));
 }
+
+/// 「合并后必跑」的目录枚举型守卫清单（`--scope-guards`）：测试的**有效**声明（自己、part、
+/// 经相对 import / export 拉进来的 helper，与选测器 [buildReferenceIndex] 同一份闭包）里有
+/// 扫描 Dart 源码树的（[isDartSourceTreeGlob]）。[all]（`--scope-guards=all`）：有效声明
+/// 非空的全部测试。扫描面的唯一登记处是各文件里的 `// tests-for-changes:`，清单从它派生，
+/// 不另抄一份。
+List<RepoPath> scopeGuardTests(
+  Map<RepoPath, TestTriggerFace> index, {
+  bool all = false,
+}) => <RepoPath>[
+  for (final RepoPath t in index.keys.toList()..sort())
+    if (all
+        ? index[t]!.declaredGlobs.isNotEmpty
+        : index[t]!.declaredGlobs.any(isDartSourceTreeGlob))
+      t,
+];
+
+/// 清单输出：一行一个路径，只用 LF 断行。Windows 上 `print` 写 CRLF，Git Bash 的
+/// `$(dart tool/tests_for_changes.dart …)` 只按空白切词、不去 CR，每个路径都会拖着 CR
+/// 交给下游（`dist_test.dart` / `flutter test`）。
+String renderPathList(Iterable<String> paths) =>
+    paths.map((String p) => '$p\n').join();

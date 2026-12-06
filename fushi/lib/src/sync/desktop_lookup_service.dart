@@ -164,8 +164,10 @@ class DesktopLookupService extends ChangeNotifier {
 
   /// The activation token [runWithActivationToken] put in scope, if any.
   @visibleForTesting
-  static String? get activationTokenInScope =>
-      Zone.current[_activationTokenKey] as String?;
+  static String? get activationTokenInScope {
+    final Object? token = Zone.current[_activationTokenKey];
+    return token is String ? token : null;
+  }
 
   /// 统一的桌面主窗口显式唤起出口。Hook 台词浮窗的“打开捕获工作台”等非查词
   /// 场景也必须经过这里，复用 Windows 前台归属判断和任务栏闪烁清理。

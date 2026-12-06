@@ -39,7 +39,7 @@ class SaveTagsEnhancement extends Enhancement {
         .getFieldController(TagsField.instance)
         .text
         .trim();
-    appModel.setSavedTags(tags);
+    appModel.prefsRepo.setSavedTags(tags);
 
     FushiToast.show(
       msg: t.saved_tags,

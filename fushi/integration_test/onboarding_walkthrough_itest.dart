@@ -42,8 +42,8 @@ void main() {
       expect(find.byType(OnboardingWizardPage), findsOneWidget);
 
       final appModel = await readyAppModel(tester);
-      expect(appModel.onboardingCompleted, isFalse);
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      expect(appModel.prefsRepo.onboardingCompleted, isFalse);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       await tester.pump(const Duration(milliseconds: 500));
 
       final FocusDriver driver = FocusDriver(tester);
@@ -166,7 +166,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
       }
       expect(find.byType(OnboardingWizardPage), findsNothing);
-      expect(appModel.onboardingCompleted, isTrue);
+      expect(appModel.prefsRepo.onboardingCompleted, isTrue);
       expect(tester.takeException(), isNull);
     } finally {
       FlutterError.onError = oldHandler;

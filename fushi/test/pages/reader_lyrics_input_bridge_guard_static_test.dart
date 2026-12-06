@@ -3,6 +3,8 @@ import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-756 回归守卫：歌词模式（`LyricsModeHtml` 独立文档）唤不出隐藏底栏 + ESC 退不出。
 ///
@@ -12,7 +14,7 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 歌词 tap 路径从不 reclaim Flutter `_focusNode` → 收不到 ESC → 全局「Esc 退出整页」
 /// 处理器永不触发（正文每个手势 handler 都 reclaim，歌词此前一处都没有）。
 ///
-/// 修：① 歌词 HTML 空白点击 `callHandler('onLyricsTapEmpty')`；② reader 注册该 handler
+/// 修：① 歌词 HTML 空白点击 `fushiBridge.emit('onLyricsTapEmpty')`；② reader 注册该 handler
 /// 无条件唤/收隐藏底栏 + reclaim 阅读焦点；③ 歌词页就绪即 reclaim，让 ESC 从进入那刻起可退。
 /// 三层都是「WebView 行为，无法 widget 挂载真 InAppWebView」，最强可落地层是生成的 HTML
 /// 契约 + reader 源码扫描守卫。
@@ -32,6 +34,7 @@ void main() {
     'lyrics HTML forwards empty-space tap to onLyricsTapEmpty (BUG-756)',
     () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[cue(0), cue(1), cue(2)],
         currentIndex: 0,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -41,7 +44,7 @@ void main() {
       );
 
       // 空白点击（!cueEl）必须回 Dart 唤底栏 + reclaim 焦点，而不是旧的 no-op return。
-      expect(html, contains("callHandler('onLyricsTapEmpty')"));
+      expect(html, contains("fushiBridge.emit('onLyricsTapEmpty')"));
       // 旧码是 `if (!cueEl) return;`（无桥）——改成 !cueEl 分支后这条字面量必须消失。
       expect(html, isNot(contains('if (!cueEl) return;')));
     },
@@ -56,27 +59,21 @@ void main() {
     () {
       final String src = readReaderPageSource();
 
-      expect(src, contains("handlerName: 'onLyricsTapEmpty'"));
-      final int fn = src.indexOf('bool lyricsTapEmptyConsumed() {');
-      expect(fn, greaterThanOrEqualTo(0));
-      final String body = src.substring(fn, src.indexOf('\n        }\n', fn));
+      final String body = methodBody(src, 'bool _lyricsTapEmptyConsumed()');
       expect(body, contains('clearDictionaryResult()'));
       expect(body, contains('_closeSideSheetForWebViewPointer()'));
       // 歌词文档里的选词脚本命中空白回 onTapEmpty、歌词页自身空白回
-      // onLyricsTapEmpty，两条都必须先过同一个判据、再 reclaim 阅读焦点。
-      final int reg = src.indexOf('Widget _buildLyricsWebView() {');
-      expect(reg, greaterThanOrEqualTo(0));
-      final String lyricsWeb = src.substring(reg);
-      for (final String name in <String>['onTapEmpty', 'onLyricsTapEmpty']) {
-        final int h = lyricsWeb.indexOf("handlerName: '$name',");
-        expect(h, greaterThanOrEqualTo(0), reason: name);
-        final String cb = lyricsWeb.substring(h, h + 260);
-        expect(cb, contains('if (lyricsTapEmptyConsumed()) return;'));
-        expect(
-          cb,
-          contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)'),
-        );
-      }
+      // onLyricsTapEmpty：歌词 router 的事件 switch 里两者落在同一个分支，先过同一个
+      // 判据、再 reclaim 阅读焦点。
+      final List<String> cases = readerJsEventCaseBodies(src, 'LyricsTapEmpty');
+      expect(cases, hasLength(1));
+      final String cb = cases.single;
+      expect(cb, contains('case ReaderTapEmpty() || LyricsTapEmpty():'));
+      expect(cb, contains('if (_lyricsTapEmptyConsumed()) return null;'));
+      expect(
+        cb,
+        contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)'),
+      );
     },
   );
 
@@ -95,7 +92,7 @@ void main() {
       final int end = src.indexOf('Widget _buildLyricsWebView() {', m);
       expect(end, greaterThan(m));
       final String ready = src.substring(m, end);
-      expect(ready, contains('_lyricsPageReady = true'));
+      expect(ready, contains('_rebuild(_lyrics.markPageReady)'));
       expect(
         ready,
         isNot(contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)')),
@@ -148,18 +145,19 @@ void main() {
       expect(
         src,
         contains(
-          '_pendingLyricsRestore =\n'
-          '        _sourceReviewSession == null &&\n'
+          '_lyrics.pendingRestore =\n'
+          '        _mining.review == null &&\n'
           '        ReaderFushiSource.instance'
           '.lyricsModeForBook(widget.bookKey);',
         ),
       );
       // EPUB 内容就绪 + 有声书已挂载后再切歌词（等价手动切、规避 iOS 白屏），一次性触发。
-      final int t = src.indexOf('if (_pendingLyricsRestore) {');
+      // 它是装章流水线引擎装好之后的一步旁路（runReaderChapterInstall 的 sideSteps）。
+      final int t = src.indexOf("ReaderChapterSideStep('lyricsRestore', () {");
       expect(t, greaterThanOrEqualTo(0));
-      final String block = src.substring(t, t + 220);
-      expect(block, contains('_pendingLyricsRestore = false;'));
-      expect(block, contains('_audiobookController != null'));
+      final String block = src.substring(t, t + 320);
+      expect(block, contains('if (!_lyrics.takePendingRestore()) return;'));
+      expect(block, contains('_audiobook.controller != null'));
       expect(block, contains('_toggleLyricsMode()'));
     },
   );

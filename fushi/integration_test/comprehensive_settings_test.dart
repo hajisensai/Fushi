@@ -6,8 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -20,6 +18,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 
@@ -73,7 +72,7 @@ void main() {
         // 此前只是碰巧吃到 app_smoke 残留的持久化偏好）。与 app_smoke /
         // feature_flows 同范式先开开关；放在偏好快照之前，避免开关本身混进
         // 「控件写穿 DB」的 before/after 差异断言。
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }
@@ -209,7 +208,6 @@ Future<void> _openReadingSettingsPage(WidgetTester tester) async {
           builder: (BuildContext ctx, WidgetRef ref, _) {
             final SettingsContext sctx = SettingsContext(
               context: ctx,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

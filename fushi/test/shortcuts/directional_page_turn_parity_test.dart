@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/manga_arrow_override.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 uz_2m0E_Eu：「书籍的方向键左右翻页和漫画的翻页不太一样」。
 ///
@@ -45,15 +46,19 @@ void main() {
     required bool rtl,
   }) {
     final ShortcutAction? bound =
-        registry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.reader,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            event.logicalKey,
+            modifiers: const <ModifierKey>{},
+          ),
         ) ??
-        registry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.audiobook,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            event.logicalKey,
+            modifiers: const <ModifierKey>{},
+          ),
         );
     return resolveReaderArrowPageTurn(
           key: event.logicalKey,
@@ -70,10 +75,9 @@ void main() {
     KeyEvent event, {
     required bool rtl,
   }) {
-    final ShortcutAction? bound = registry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.manga,
+    final ShortcutAction? bound = registry.resolve(
+      ShortcutSurface.manga,
+      KeyboardShortcutInput(event.logicalKey, modifiers: const <ModifierKey>{}),
     );
     return resolveMangaArrowPageTurn(
           key: event.logicalKey,
@@ -90,8 +94,11 @@ void main() {
     required bool rtl,
   }) {
     final ShortcutAction? bound =
-        registry.resolveGamepad(button, scope: ShortcutScope.reader) ??
-        registry.resolveGamepad(button, scope: ShortcutScope.audiobook);
+        registry.resolve(
+          ShortcutSurface.reader,
+          GamepadShortcutInput(button),
+        ) ??
+        registry.resolve(ShortcutSurface.reader, GamepadShortcutInput(button));
     return resolveReaderDpadPageTurn(
           button: button,
           rtl: rtl,
@@ -105,9 +112,9 @@ void main() {
     GamepadButton button, {
     required bool rtl,
   }) {
-    final ShortcutAction? bound = registry.resolveGamepad(
-      button,
-      scope: ShortcutScope.manga,
+    final ShortcutAction? bound = registry.resolve(
+      ShortcutSurface.manga,
+      GamepadShortcutInput(button),
     );
     return resolveMangaDpadPageTurn(
           button: button,

@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 import 'dart:ui' show VoidCallback;
 
+import 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
 import 'package:just_audio/just_audio.dart';
 
 /// 一条音轨交给外部进程（ffmpeg）读取时用的输入：本机路径，或带鉴权头的 URL。
@@ -39,8 +40,9 @@ class RemotePlaybackHost {
 
   final bool Function() isPlaying;
 
-  /// 当前位置：第几个音频文件、文件内毫秒。
-  final ({int fileIndex, int positionMs}) Function() filePosition;
+  /// 当前位置：第几个音频文件、文件内毫秒（最佳已知位置，在途 seek 时就是目标；
+  /// 取毫秒在进度同步的 wire 汇点上）。
+  final BestKnownPositionMs Function() filePosition;
 
   /// 跳到（文件下标，文件内毫秒）。
   final Future<void> Function(int fileIndex, int positionMs) restoreTo;

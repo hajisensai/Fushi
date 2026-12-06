@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String kHostName = 'Study-PC';
 const String kHostId = 'device-name-host';
@@ -45,25 +46,25 @@ void main() {
         );
     fingerprint = FushiTlsIdentityStore.fingerprintOf(cert.certificatePem);
     peerTokens = <String>{};
-    server =
-        FushiSyncServer(
-            syncDataDir: dataDir.path,
-            port: 0,
-            token: kSharedToken,
-            allowLan: true,
-            deviceName: kHostName,
-            securityContext: SecurityContext()
-              ..useCertificateChainBytes(cert.certificatePem.codeUnits)
-              ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits),
-            hostFingerprint: fingerprint,
-          )
-          ..hostId = kHostId
-          ..onPairRequest = ((FushiPairRequest r) async => true)
-          ..lanRequiresPinProvider = (() async => false)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            peerTokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => peerTokens);
+    server = partialSyncServer(
+      syncDataDir: dataDir.path,
+      port: 0,
+      token: kSharedToken,
+      allowLan: true,
+      deviceName: kHostName,
+      securityContext: SecurityContext()
+        ..useCertificateChainBytes(cert.certificatePem.codeUnits)
+        ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits),
+      hostFingerprint: fingerprint,
+
+      hostId: kHostId,
+      onPairRequest: ((FushiPairRequest r) async => true),
+      lanRequiresPinProvider: (() async => false),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        peerTokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => peerTokens),
+    );
     await server.start();
     baseUrl = 'https://127.0.0.1:${server.port}';
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));

@@ -245,23 +245,10 @@ class _BackupExportWidgetState extends State<_BackupExportWidget> {
     final BackupService service = BackupService(
       db: appModel.database,
       dbDirectory: appModel.databaseDirectory.path,
-      dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
       appVersion: appModel.packageInfo.version,
-      // Full-data backup: pack the book + audiobook content trees too. Roots
-      // are derived the same way the app lays them out under the documents
-      // dir (fushi_books / audiobooks).
-      booksRootDirectory: p.join(appModel.appDirectory.path, 'fushi_books'),
-      audiobooksRootDirectory: p.join(appModel.appDirectory.path, 'audiobooks'),
-      // BUG-183: pack the imported custom fonts so they travel with their
-      // config; otherwise the restored config points at files that never
-      // crossed over and the fonts silently never apply.
-      fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
-      // Game covers travel with the `games` category (rows + cover files).
+      // 全量备份：词典、书、有声书、字体、游戏封面等内容树一起打包，目录由
+      // [BackupArchiveTree] 从存储区域登记表派生，不在这里传。
       srsStorage: appModel.srsStorageForBackup,
-      gameCoversRootDirectory: p.join(
-        appModel.appDirectory.path,
-        'game_covers',
-      ),
     );
     // TODO-1358: summarize what is on this device so the category picker shows
     // per-category counts (the database itself is always included).
@@ -826,7 +813,7 @@ Future<void> runBackupExportFlow({
   // 词典都不进包，而导出照样报「成功」——用户下次在新设备恢复才会发现词典全没了。
   List<String> skippedDictionaries = const <String>[];
   try {
-    final Directory tmpDir = await getTemporaryDirectory();
+    final Directory tmpDir = await AppPaths.tempRootDirectory();
     await _sweepStaleBackupArchives(tmpDir);
     final String filename = service.defaultFilename();
     final String tmpPath = p.join(tmpDir.path, filename);
@@ -1083,6 +1070,15 @@ Future<void> runBackupImportFlowForFile({
       await _endValidatingThenSnack(appModel, overlay, t.backup_import_invalid);
       return;
     }
+    // 格式版本比本版新（第 3 批设计 §4.1）：与 schema 更新同一类拒绝，提示写明是格式。
+    if (validated.formatVersion > kBackupFormatVersion) {
+      await _endValidatingThenSnack(
+        appModel,
+        overlay,
+        t.backup_format_newer(version: validated.formatVersion.toString()),
+      );
+      return;
+    }
     if (validated.schemaVersion > appModel.database.schemaVersion) {
       await _endValidatingThenSnack(
         appModel,
@@ -1197,18 +1193,6 @@ Future<void> runBackupImportFlowForFile({
     );
   }
 
-  final String booksRoot = p.join(appModel.appDirectory.path, 'fushi_books');
-  final String audiobooksRoot = p.join(
-    appModel.appDirectory.path,
-    'audiobooks',
-  );
-  final String fontsRoot = p.join(appModel.appDirectory.path, 'custom_fonts');
-  final String videosRoot = p.join(appModel.appDirectory.path, 'videos');
-  final String gameCoversRoot = p.join(
-    appModel.appDirectory.path,
-    'game_covers',
-  );
-
   try {
     // TODO-1151: 用户已确认 → 上屏全屏「正在导入备份，请勿关闭」遮罩（running 相位），
     // 再关库解压。beginBackupImport notifyListeners → 根 widget 切到 running 遮罩（调用
@@ -1240,13 +1224,6 @@ Future<void> runBackupImportFlowForFile({
             // Per-category merge selection (merge mode now honours the dialog's
             // toggles): an unticked category adds neither rows nor files.
             categories: choice.categories,
-            dictionaryResourceDirectory:
-                appModel.dictionaryResourceDirectory.path,
-            booksRootDirectory: booksRoot,
-            audiobooksRootDirectory: audiobooksRoot,
-            fontsRootDirectory: fontsRoot,
-            videosRootDirectory: videosRoot,
-            gameCoversRootDirectory: gameCoversRoot,
             // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
             onProgress: appModel.reportBackupImportProgress,
             mergePortableSettings: mergeSettings,
@@ -1271,16 +1248,8 @@ Future<void> runBackupImportFlowForFile({
         zipPath: filePath,
         importSettings: choice.importSettings,
         categories: choice.categories,
-        dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
-        // Full-data restore: extract the content trees and rebase the DB's
-        // absolute paths onto this device's roots.
-        booksRootDirectory: booksRoot,
-        audiobooksRootDirectory: audiobooksRoot,
-        // BUG-183: restore the custom-font files and rebase the stored font
-        // config paths onto this device's root.
-        fontsRootDirectory: fontsRoot,
-        videosRootDirectory: videosRoot,
-        gameCoversRootDirectory: gameCoversRoot,
+        // 全量恢复：内容树落回各自的存储区域（[BackupArchiveTree]），库里是逻辑路径，
+        // 落点就是值解析到的地方。
         // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
         onProgress: appModel.reportBackupImportProgress,
       );

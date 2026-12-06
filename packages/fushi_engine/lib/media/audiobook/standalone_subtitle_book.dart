@@ -15,9 +15,9 @@ import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
 
 /// 导入进行到哪一步（调用方翻译成文案）。
@@ -144,8 +144,13 @@ Future<SrtBook> importStandaloneSubtitleBook({
     final String persistedSrt = subtitlePath == null
         ? ''
         : adoptSubtitleFile
-        ? await AudiobookStorage.adoptFile(File(subtitlePath), persistDir)
+        ? await AudiobookStorage.adoptFile(
+            contentSink: ManagedLedgerContentSink(db),
+            File(subtitlePath),
+            persistDir,
+          )
         : await AudiobookStorage.persistFileWithProgress(
+            contentSink: ManagedLedgerContentSink(db),
             File(subtitlePath),
             persistDir,
             onProgress: (int copied, int total) => report(
@@ -158,6 +163,7 @@ Future<SrtBook> importStandaloneSubtitleBook({
     // 持久目录音频的唯一写入原语（同步成恰好这一组，幂等、不会先删掉自己的源）。
     final List<String> persistedAudioPaths =
         await AudiobookStorage.syncAudioFiles(
+          contentSink: ManagedLedgerContentSink(db),
           persistDir,
           audioPaths,
           copy: copyAudio,
@@ -208,10 +214,14 @@ Future<SrtBook> importStandaloneSubtitleBook({
 }
 
 /// [importStandaloneSubtitleBook] 正文落库之后失败时的回滚：删已落的 `SrtBook`
-/// （[savedBook]，连带它的持久目录）、正文 EPUB 行与解包目录、这本书的持久目录
-/// [persistDir]。每步各自记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚
-/// 失败不能盖掉导入失败的真实原因）。建书成功后外层再失败（如远端绑定写不进去）
-/// 也走这里，保证同一种回滚只有一份实现。
+/// （[savedBook]）与正文 EPUB 行，把这本书的持久目录 [persistDir] 交给回收器。每步各自
+/// 记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚失败不能盖掉导入失败的真实
+/// 原因）。建书成功后外层再失败（如远端绑定写不进去）也走这里，保证同一种回滚只有一份
+/// 实现。
+///
+/// 磁盘上不直接删任何东西（受管区域只有回收器一家删，BUG-5825）：删掉的行的解包目录与
+/// 持久目录由删行触发器释放、回收器删；行还没落就失败时持久目录没人登记，经
+/// [discardIntoManagedReclaim] 以待删交给回收器。
 Future<void> rollbackStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
@@ -229,19 +239,14 @@ Future<void> rollbackStandaloneSubtitleBook({
   }
   if (bookKey.isNotEmpty) {
     try {
-      final EpubBookRow? row = await db.getEpubBook(bookKey);
       await db.deleteEpubBook(bookKey);
-      if (row != null && row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
-        if (dir.existsSync()) await dir.delete(recursive: true);
-      }
     } catch (e, stack) {
       engineLog.log('importStandaloneSubtitleBook.rollbackEpub', e, stack);
     }
   }
   if (persistDir != null) {
     try {
-      if (persistDir.existsSync()) await persistDir.delete(recursive: true);
+      await discardIntoManagedReclaim(db, persistDir.path, isDir: true);
     } catch (e, stack) {
       engineLog.log(
         'importStandaloneSubtitleBook.rollbackPersistDir',
@@ -254,26 +259,12 @@ Future<void> rollbackStandaloneSubtitleBook({
 
 /// 字幕书的正文 EPUB 是否由 cue 生成（独立字幕书的正文）。
 ///
-/// EPUB 有声书的配对行（uid 是 [epubBackedSrtBookUid] 形态）也有 bookKey，但那本书
-/// 的正文是用户自己的 EPUB：用 cue 重新生成会直接毁掉用户的书。所以「能不能按
-/// cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里的判据。
+/// EPUB 有声书的配对行也有 bookKey，但那本书的正文是用户自己的 EPUB：用 cue 重新生成
+/// 会直接毁掉用户的书。配对行的判据与有声书身份派生同一条（[isPairedSrtBookRow]：uid 带
+/// `srtbook_epub_` 前缀即是，含 v182 `bookKeyOverride` 下载沿用对端 uid 的那种），所以
+/// 「能不能按 cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里。
 bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
-    bookKey.isNotEmpty && uid != epubBackedSrtBookUid(bookKey);
-
-/// 独立字幕书（身份 = uid）：没有 Audiobooks 行的字幕书。正文要么由 cue 生成
-/// （bookKey 指向那本生成的 EPUB），要么没有（cue 为空的旧书，bookKey 为空）。
-///
-/// [audiobookKeys] 是本库全部 `Audiobooks.bookKey`。EPUB 有声书的配对行即使
-/// Audiobooks 行丢了也不算：它的正文是用户的书，不是字幕书。
-bool isStandaloneSubtitleBook({
-  required String uid,
-  required String bookKey,
-  required Set<String> audiobookKeys,
-}) {
-  if (bookKey.isEmpty) return true;
-  if (uid == epubBackedSrtBookUid(bookKey)) return false;
-  return !audiobookKeys.contains(bookKey);
-}
+    bookKey.isNotEmpty && !isPairedSrtBookRow(uid: uid, bookKey: bookKey);
 
 /// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
 ///
@@ -291,7 +282,7 @@ Future<String> importGeneratedSubtitleBody({
   Directory? tempDir,
   void Function()? onConverted,
 }) async {
-  final Directory tmp = tempDir ?? await enginePaths.tempRootDirectory();
+  final Directory tmp = tempDir ?? scratchSessionDirectory();
   final File epub = File(p.join(tmp.path, 'cues_to_epub_$uid.epub'));
   try {
     await CuesToEpub.convert(
@@ -343,7 +334,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
 }) async {
   File? epub;
   try {
-    final Directory tmp = await enginePaths.tempRootDirectory();
+    final Directory tmp = scratchSessionDirectory();
     epub = File(p.join(tmp.path, 'cues_to_epub_${uid}_rebuild.epub'));
     await CuesToEpub.convert(
       title: title,
@@ -353,7 +344,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
     );
     final RebuiltEpubTree parsed = await EpubImporter.rebuildExtractedInPlace(
       epubFilePath: epub.path,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
     );
     // 目录随正文一起重新生成：换了树不写目录，目录 href 就指着旧章节文件。
     await db.updateEpubBookChapters(
@@ -367,7 +358,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
       'chapters=${parsed.chapterCount} cues=${cues.length}',
     );
     return true;
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('rebuildGeneratedSubtitleBody', e, stack);
     return false;
   } finally {

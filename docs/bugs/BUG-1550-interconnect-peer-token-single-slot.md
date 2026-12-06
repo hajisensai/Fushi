@@ -20,7 +20,7 @@
 - **[x] ① 已修复** — 凭据下沉到地址行：`FushiClientUrl.token`（additive wire 字段，
   `sync_hibiki_client_urls` 已在 `deviceLocalPrefKeys` 设备本地清单里，不随备份出设备）；
   新增 `interconnectTokenFor(candidate, fallbackToken)`（行内优先、回落全局）、
-  `SyncRepository.setFushiClientTokenForUrl` / `clearFushiClientUrlTokens`；
+  `SyncRepository.setFushiClientTokenForUrl` / `clearFushiClientUrlTokens`（批 3 B5 复审起并进 `overrideFushiClientToken`：全局键与清行内凭据同一次写入）；
   `resolveReachableFushiCandidate` 与 `InterconnectPostTransport.post` 改为「记下 401、
   继续问下一台，全部失败才抛 `SyncAuthError`」；`InterconnectSyncBackend` 用选中候选的
   凭据建 `WebDavOps`（新增 `_activeToken` 镜像判断换台重建）、候选 token 进
@@ -29,7 +29,7 @@
   行上没有 token 的老配置一律回落全局键，升级路径逐字不变。提交见文末。
 - **[x] ② 已加自动化测试** — `fushi/test/sync/interconnect_peer_credential_test.dart`（新增，
   wire 往返 / 选择优先级 / 「配对 B 不覆盖 A」/ 手贴 token 清行内残留）、
-  `fushi/test/sync/fushi_client_resolver_test.dart`（新增「一台被拒不挡下一台」「各用各的
+  `fushi/test/sync/fushi_client_resolver_test.dart`（2026-11-29 测试缝选路函数删除，用例迁到走生产选路的 `fushi/test/sync/interconnect_session_routing_test.dart`；新增「一台被拒不挡下一台」「各用各的
   token」「无凭据候选跳过」，并把旧的「立即 rethrow」用例改写成新语义）、
   `fushi/test/sync/interconnect_post_transport_test.dart`（同上三条）。
   变异实测：把 resolver 的 `authError = e` 改回 `rethrow`、把 `setFushiClientTokenForUrl`

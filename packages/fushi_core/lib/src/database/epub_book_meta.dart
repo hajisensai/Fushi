@@ -1,3 +1,5 @@
+import '../storage/stored_path.dart';
+
 /// `epub_books` 的瘦投影：只带身份 / 展示 / 归档元数据列，**不带**
 /// `chaptersJson` / `tocJson` / `sourceMetadata` 三个大 TEXT 列（每本几十到几百 KB）。
 ///
@@ -34,7 +36,9 @@ class EpubBookMeta {
   /// 本机开始拥有这本书的时刻（毫秒，v118，设备本地）。首页「最近添加」用它；
   /// null = 时刻未知。语义见 `EpubBooks.localAddedAt`。
   final int? localAddedAt;
-  final String extractDir;
+
+  /// 解压正文目录（逻辑路径；在线漫画没有本地正文时为 null，第 3 批 D2）。
+  final StoredPath? extractDir;
   final DateTime? completedAt;
 }
 
@@ -67,7 +71,9 @@ class EpubBookShelfRow {
   final String title;
   final String? author;
   final String? coverPath;
-  final String extractDir;
+
+  /// 解压正文目录（逻辑路径；在线漫画没有本地正文时为 null，第 3 批 D2）。
+  final StoredPath? extractDir;
   final int chapterCount;
 
   /// `'epub'` / `'pdf'` / `'manga'`（见 `BookFormat`）。

@@ -5,6 +5,7 @@
 // 保留本对话框入口的原因：视频页等处仍以「页头按钮 → 弹框管理」的既有交互暴露来源
 // 管理，逐像素不变（Never break userspace）；新的页面入口只是多一条路进同一间屋子。
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
@@ -13,12 +14,12 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
-/// 管理网络/本地来源库的对话框：按 mediaKind（'video' | 'book' | 'manga' | 'music'）过滤。
+/// 管理网络/本地来源库的对话框：按来源种类 [kind] 过滤。
 class MediaSourcesDialog extends ConsumerStatefulWidget {
-  const MediaSourcesDialog({required this.mediaKind, super.key});
+  const MediaSourcesDialog({required this.kind, super.key});
 
-  /// 'video' | 'book' | 'manga' | 'music' —— 决定统计文案与 mediaKind 过滤。
-  final String mediaKind;
+  /// 本对话框管的来源种类。
+  final SourceLibraryKind kind;
 
   @override
   ConsumerState<MediaSourcesDialog> createState() => _MediaSourcesDialogState();
@@ -74,7 +75,7 @@ class _MediaSourcesDialogState extends ConsumerState<MediaSourcesDialog> {
           // 行少时仍按内容收缩。与同款「本地音频来源」对话框
           // （local_audio_sources_dialog）一致修法——此前独漏此层。
           child: SingleChildScrollView(
-            child: MediaSourcesView(key: _viewKey, mediaKind: widget.mediaKind),
+            child: MediaSourcesView(key: _viewKey, kind: widget.kind),
           ),
         ),
         // BUG-1184：这是全仓唯一一个还用 Row 的 [FushiModalSheetFrame] 页脚（其余

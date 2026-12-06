@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/features/login_import/web_browser_login_import_feature.dart';
+import 'package:fushi/src/web_browser/features/web_browser_feature.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 
 /// 2026-10-26 用户截图的四件事：视频站点网页被页底盖住（加载不出来）、悬浮球点不到、
@@ -204,7 +205,7 @@ void main() {
               context,
               WebBrowserTab(id: 'n', url: Uri.parse('https://example.com/a')),
             )
-            .map((dynamic a) => a.id),
+            .map((WebBrowserAction a) => a.id),
         <String>['login-import'],
       );
       feature.dispose();

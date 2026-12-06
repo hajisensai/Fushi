@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -77,7 +78,7 @@ typedef _ParseMarkupDart =
 /// 行内标签剥离。
 ///
 /// 这是这些解析的**唯一**运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance] 抛
-/// [FushiComputeUnavailableError]。本类只负责把 Dart String 的 UTF-16 码元送进原生内存、
+/// [NativeLibraryUnavailableError]。本类只负责把 Dart String 的 UTF-16 码元送进原生内存、
 /// 拿回结果字节块（[SubtitleNativeResult]）；把结果解码成 `AudioCue` / `SubtitleMarkup`
 /// 的是 packages/fushi_audio（本包不依赖它）。
 ///
@@ -94,12 +95,12 @@ final class SubtitleParseNative implements Finalizable {
   );
 
   final FushiCompute _compute;
-  final _ParseDart _srt;
-  final _ParseDart _vtt;
-  final _ParseAssDart _ass;
-  final _ParseMarkupDart _markup;
-  final _ParseDart _strip;
-  final _StripBatchDart _stripBatch;
+  final NativeFn<_ParseDart> _srt;
+  final NativeFn<_ParseDart> _vtt;
+  final NativeFn<_ParseAssDart> _ass;
+  final NativeFn<_ParseMarkupDart> _markup;
+  final NativeFn<_ParseDart> _strip;
+  final NativeFn<_StripBatchDart> _stripBatch;
 
   /// 固定输出槽：outPtr（指针）+ outLen（size_t）。
   final NativeScratch _slots = NativeScratch.fixed(16);
@@ -121,29 +122,39 @@ final class SubtitleParseNative implements Finalizable {
 
   static SubtitleParseNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return SubtitleParseNative._(
         compute,
-        compute.library.lookupFunction<_ParseC, _ParseDart>(
+        NativeFn(
           'ffc_parse_subtitle_srt',
+          (String s) => compute.library.lookupFunction<_ParseC, _ParseDart>(s),
         ),
-        compute.library.lookupFunction<_ParseC, _ParseDart>(
+        NativeFn(
           'ffc_parse_subtitle_vtt',
+          (String s) => compute.library.lookupFunction<_ParseC, _ParseDart>(s),
         ),
-        compute.library.lookupFunction<_ParseAssC, _ParseAssDart>(
+        NativeFn(
           'ffc_parse_subtitle_ass',
+          (String s) =>
+              compute.library.lookupFunction<_ParseAssC, _ParseAssDart>(s),
         ),
-        compute.library.lookupFunction<_ParseMarkupC, _ParseMarkupDart>(
+        NativeFn(
           'ffc_parse_subtitle_markup',
+          (String s) => compute.library
+              .lookupFunction<_ParseMarkupC, _ParseMarkupDart>(s),
         ),
-        compute.library.lookupFunction<_ParseC, _ParseDart>(
+        NativeFn(
           'ffc_parse_subtitle_strip_html_tags',
-          isLeaf: true,
+          (String s) => compute.library.lookupFunction<_ParseC, _ParseDart>(
+            s,
+            isLeaf: true,
+          ),
         ),
-        compute.library.lookupFunction<_StripBatchC, _StripBatchDart>(
+        NativeFn(
           'ffc_parse_subtitle_strip_html_tags_batch',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_StripBatchC, _StripBatchDart>(s, isLeaf: true),
         ),
       );
     } on ArgumentError catch (e) {
@@ -154,13 +165,15 @@ final class SubtitleParseNative implements Finalizable {
   /// SRT 全文。结果数据区：cue 列表（见 subtitle.rs `write_cues`，无 ASS 字段）。
   SubtitleNativeResult parseSrt(String content) => _call(
     content,
-    (Pointer<Uint16> p, int n) => _srt(p, n, _outPtr, _outLen),
+    _srt,
+    (f, Pointer<Uint16> p, int n) => f(p, n, _outPtr, _outLen),
   );
 
   /// WebVTT 全文。数据区同 [parseSrt]。
   SubtitleNativeResult parseVtt(String content) => _call(
     content,
-    (Pointer<Uint16> p, int n) => _vtt(p, n, _outPtr, _outLen),
+    _vtt,
+    (f, Pointer<Uint16> p, int n) => f(p, n, _outPtr, _outLen),
   );
 
   /// ASS / SSA 全文。数据区：u32 丢弃条数、样式表、cue 列表（带 ASS 字段）。
@@ -169,8 +182,9 @@ final class SubtitleParseNative implements Finalizable {
     bool includeDrawings = false,
   }) => _call(
     content,
-    (Pointer<Uint16> p, int n) =>
-        _ass(p, n, includeDrawings ? 1 : 0, _outPtr, _outLen),
+    _ass,
+    (f, Pointer<Uint16> p, int n) =>
+        f(p, n, includeDrawings ? 1 : 0, _outPtr, _outLen),
   );
 
   /// 单条 cue 原文的 markup。数据区：一条 markup 记录。
@@ -183,16 +197,9 @@ final class SubtitleParseNative implements Finalizable {
     final int flags = (playResX != null ? 1 : 0) | (playResY != null ? 2 : 0);
     return _call(
       raw,
-      (Pointer<Uint16> p, int n) => _markup(
-        p,
-        n,
-        flags,
-        playResX ?? 0,
-        playResY ?? 0,
-        layer,
-        _outPtr,
-        _outLen,
-      ),
+      _markup,
+      (f, Pointer<Uint16> p, int n) =>
+          f(p, n, flags, playResX ?? 0, playResY ?? 0, layer, _outPtr, _outLen),
     );
   }
 
@@ -200,7 +207,8 @@ final class SubtitleParseNative implements Finalizable {
   String stripHtmlTags(String text) {
     final SubtitleNativeResult result = _call(
       text,
-      (Pointer<Uint16> p, int n) => _strip(p, n, _outPtr, _outLen),
+      _strip,
+      (f, Pointer<Uint16> p, int n) => f(p, n, _outPtr, _outLen),
     );
     try {
       return result.reader().string();
@@ -232,18 +240,14 @@ final class SubtitleParseNative implements Finalizable {
       at += text.length;
       endView[k] = at;
     }
-    final int status = _stripBatch(
-      buffer,
-      length,
-      ends,
-      count,
-      _outPtr,
-      _outLen,
-    );
-    if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
-    if (_ends.capacity > _retainCapacity * 2) _ends.release();
-    if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
+    try {
+      FushiCompute.require().calls.check(
+        _stripBatch,
+        (f) => f(buffer, length, ends, count, _outPtr, _outLen),
+      );
+    } finally {
+      if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
+      if (_ends.capacity > _retainCapacity * 2) _ends.release();
     }
     final SubtitleNativeResult result = SubtitleNativeResult._(
       _compute,
@@ -258,9 +262,10 @@ final class SubtitleParseNative implements Finalizable {
     }
   }
 
-  SubtitleNativeResult _call(
+  SubtitleNativeResult _call<F extends Object>(
     String text,
-    int Function(Pointer<Uint16> units, int length) invoke,
+    NativeFn<F> fn,
+    int Function(F f, Pointer<Uint16> units, int length) invoke,
   ) {
     final int length = text.length;
     final Pointer<Uint16> buffer = _buffer.reserve(length * 2).cast<Uint16>();
@@ -270,10 +275,10 @@ final class SubtitleParseNative implements Finalizable {
         units[i] = text.codeUnitAt(i);
       }
     }
-    final int status = invoke(buffer, length);
-    if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
-    if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
+    try {
+      FushiCompute.require().calls.check(fn, (f) => invoke(f, buffer, length));
+    } finally {
+      if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
     }
     return SubtitleNativeResult._(_compute, _outPtr.value, _outLen.value);
   }
@@ -290,7 +295,7 @@ final class SubtitleNativeResult {
     _data = all.buffer.asByteData(all.offsetInBytes + 16, dataLength);
     final int poolOffset = 16 + ((dataLength + 7) ~/ 8) * 8;
     if ((_ptr.address + poolOffset) % 2 != 0) {
-      throw StateError('fushi_compute returned a misaligned string pool');
+      throw InvariantError('fushi_compute returned a misaligned string pool');
     }
     _pool = Pointer<Uint16>.fromAddress(
       _ptr.address + poolOffset,

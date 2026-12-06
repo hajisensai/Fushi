@@ -72,8 +72,8 @@ Future<void> _putGame(FushiDatabase db, String id) => db.upsertGalgame(
   GalgamesCompanion.insert(
     id: id,
     name: 'G',
-    exePath: '$id.exe',
-    workdir: '.',
+    exePath: rootRegistry.toStored('$id.exe'),
+    workdir: rootRegistry.toStored('.'),
     addedAt: 0,
   ),
 );
@@ -311,13 +311,10 @@ void main() {
       final FushiDatabase db = await _openDb();
       await _putGame(db, 'g1');
       final int gid = await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
-          durationSeconds: 3600,
-          dateKey: '2026-09-08',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
+        durationSeconds: 3600,
       );
       await _putSegment(
         db,
@@ -361,13 +358,10 @@ void main() {
       final FushiDatabase db = await _openDb();
       await _putGame(db, 'g1');
       final int gid = await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
-          durationSeconds: 3600,
-          dateKey: '2026-09-08',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
+        durationSeconds: 3600,
       );
       final StudySession session = (await _sessions(db)).single;
       expect(session.segmentUids, isEmpty, reason: '一条字数段都没有：纯时长会话');
@@ -405,13 +399,10 @@ void main() {
       final FushiDatabase db = await _openDb();
       await _putGame(db, 'g1');
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
-          durationSeconds: 3600,
-          dateKey: '2026-09-08',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
+        durationSeconds: 3600,
       );
       final StudySession session = (await _sessions(db)).single;
 
@@ -482,13 +473,10 @@ void main() {
       final FushiDatabase db = await _openDb();
       await _putGame(db, 'g1');
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
-          durationSeconds: 3600,
-          dateKey: '2026-09-08',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 9, 8, 20, 0).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 9, 8, 21, 0).millisecondsSinceEpoch,
+        durationSeconds: 3600,
       );
       await _putSegment(
         db,

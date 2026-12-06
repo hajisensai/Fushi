@@ -327,7 +327,7 @@ class _ActiveSession {
 /// 不是新表；`docs/agent/statistics.md`「写入面」）。
 ///
 /// 每个 `mediaKey` 一个 [VideoWatchTracker]（墙钟时钟，2026-11-07 取代「只计首次覆盖」：
-/// 时长 = 会话存活期间的实际时间；覆盖并集仍按 [videoWatchCoveragePrefKey] 偏好持久化，
+/// 时长 = 会话存活期间的实际时间；覆盖并集仍按视频身份存 `media_play_coverage`，
 /// 只给字幕字数去重——与本地 / 网页档视频页同一装配，统计语义不因播放宿主是浏览器而
 /// 分叉）。
 ///
@@ -527,9 +527,9 @@ class BrowserVideoStudyBridge {
           st,
         ),
       ),
-      loadCoverage: () => db.getPref(videoWatchCoveragePrefKey(key)),
+      loadCoverage: () => db.getMediaPlayCoverage(kMediaPlayCoverageVideo, key),
       saveCoverage: (String json) =>
-          db.setPref(videoWatchCoveragePrefKey(key), json),
+          db.setMediaPlayCoverage(kMediaPlayCoverageVideo, key, json),
     );
     created = tracker;
     debugOnTrackerCreated?.call(tracker);
