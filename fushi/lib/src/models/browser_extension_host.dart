@@ -25,8 +25,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
-import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupWordAudioEntries;
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
