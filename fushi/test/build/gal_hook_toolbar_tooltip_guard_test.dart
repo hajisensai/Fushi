@@ -230,7 +230,8 @@ void main() {
       );
 
       final Match? tooltips = RegExp(
-        'List<String> get ${RegExp.escape(getter)} => <String>\[([\s\S]*?)\];',
+        'List<String> get ${RegExp.escape(getter)} => <String>'
+        r'\[([\s\S]*?)\];',
       ).firstMatch(tooltipSource);
       expect(tooltips, isNotNull, reason: '$getter 必须存在');
       final List<String> keys = RegExp('t\\.($keyPrefix[a-z_]+)')

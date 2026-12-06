@@ -129,6 +129,10 @@ Windows 自带 OCR。识别器不可用（缺语言包 / 本机模型未下载�
   `updateMeasuredText`），点击查词不推进、输入屏蔽与 DOM 源完全相同；查词扫描面仍不 import OCR 包
   （`gal_attached_no_ocr_guard_test`）。画面在变（settling）/ 台词框清空 / 换区域 / 会话结束都先撤掉命中框。
   真机未验。
+- **OCR 浮条（已做，同一拍板）**：OCR 会话时台词浮窗的工具条换成 `kGalOcr` 槽表（hook 键原序 +
+  「暂停识别」「调整识别区域」，会话中换模式由 `setToolbarMode` 就地换表）。暂停 = 泵不截窗、撤命中框，
+  恢复时 tracker 忘帧重读当前框（同一句不重复出句）；状态只属于本局。工作台同一开关，AI / CLI 走
+  `game.ocr.pause`（可撤销）。
 - 安卓模拟器以外的平台（macOS / Linux 窗口截取）不在范围内，除非用户改平台边界。
 
 ## 7. 测试

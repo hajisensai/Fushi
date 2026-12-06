@@ -21,12 +21,26 @@
     发布到 `GalOcrLineSource.measuredFeed` → 会话 `measuredTextFeed` → attached surface 的实测排版路线
     （与 TyranoScript DOM 源同一条：`GalMeasuredTextFeed` 中立接口在 mining 层，查词扫描面不 import OCR 包），
     runner 白名单加 `screen_ocr`。画面在变（settling）/ 台词框清空 / 换区域 / 停会话时撤掉命中框。
+  - 设计图 b 的 OCR 浮条（同一拍板）已做：OCR 会话时台词浮窗切到 `kGalOcr` 槽表
+    （`fushi/windows/runner/hook_toolbar_window.h`，hook 12 键原序 +「暂停识别」「调整识别区域」），
+    会话中换入 / 换出 OCR 模式由 `setToolbarMode` 就地换表；浮窗下限按当前槽表的真实行宽现算
+    （`FloatingLyricWindow::MinStripWidthDip`）。暂停是会话能力：`GalOcrLineSource.setPaused`
+    （不截窗、撤命中框；恢复时让 tracker 忘帧，同一句只交回命中框不重复出句）→
+    `GalHookSessionController.setOcrPaused`（本局状态，不进捕获记忆）；台词工作台两套设计系统
+    同一个 `_SessionTool` 开关 + 状态提示；AI / CLI 走新声明的 `game.ocr.pause`
+    （`packages/fushi_cli/lib/src/ops/specs/game_ocr_ops.dart`，可撤销；`game ocr-pause` /
+    `game ocr-resume`）。框选流程收成 `gal_ocr_region_flow.dart` 一份，工作台与浮条共用。
   - 第 1 项（持续 WGC 直出框内 BGRA）未做：要真机 + Magpie 超分窗口验，不能只靠单测。
 - **[x] ② 已加自动化测试**（第 2 项）— Rust `ocrline` 7 条（规范化 / UTF-16 下标、框数校验、放大与裁框原点
   撤回、续写对齐、重复句对齐与对不齐、空框丢弃、FFI 往返）；`packages/fushi_compute/test/ocr_line_test.dart`
   真 FFI 往返；`fushi/test/mining/gal_ocr_line_source_test.dart`（新句发布客户区框、换句撤框、元数据缺失不猜、
   Magpie 源视口换算、逐字框估法）；`gal_ocr_session_test.dart`（会话发布 / 撤回 feed）；
   `gal_attached_measured_route_test.dart`（OCR feed 走实测路线、`screen_ocr` 身份、清空与 detach）。
+  OCR 浮条 / 暂停：`gal_ocr_line_source_test.dart`（暂停不截窗、撤框，恢复同一句不重复出句）、
+  `gal_ocr_session_test.dart`（暂停只属于本局）、`ctl_game_routes_test.dart` /
+  `op_undo_games_dictionary_test.dart`（`game.ocr.pause` 409 / 400 / 撤销 / superseded）、
+  `gal_hook_text_overlay_channel_test.dart`（槽表字段、OCR 两键转发），槽表对齐守卫三处
+  （`gal_hook_toolbar_tooltip_guard_test` / `gal_hook_overlay_buttons_guard_test` /
+  `gal_overlay_passthrough_dual_window_guard_test`）与下限守卫（`gal_overlay_shift_hover_pin_guard_test`）。
 - **备注**：真机（联网游戏 / 模拟器窗口）未验：游戏内悬停 / 点击弹卡、点击查词不推进、触摸输入都要在真实
-  非 Hook 游戏窗口上复测。设计图 b 里右上角的 OCR 状态 / 调整区域 / 暂停小浮条未做（台词工作台里已有
-  「调整识别区域」；暂停是新能力）。
+  非 Hook 游戏窗口上复测。OCR 浮条（暂停 / 调整区域）同样真机未验（按用户规则取消真机验证）。
