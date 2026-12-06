@@ -29,7 +29,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(url: 'http://192.168.1.10:8384'),
     ]);
-    await repo.setFushiClientToken('token-a');
+    await repo.applyManualFushiClientToken('token-a');
   });
 
   tearDown(() async => db.close());
@@ -73,7 +73,7 @@ void main() {
     await backend.authenticate(repo: repo);
     expect(probes, 1);
 
-    await repo.setFushiClientToken('token-b');
+    await repo.applyManualFushiClientToken('token-b');
     await backend.restoreAuth(repo);
     await backend.authenticate(repo: repo);
     expect(probes, 2, reason: '令牌变了必须重探，否则会拿旧凭据打新会话');
@@ -93,7 +93,7 @@ void main() {
     expect(probes, 1);
 
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'http://192.168.1.99:8384'),
+      const FushiClientUrl(url: 'http://192.168.1.99:8384', token: 'token-a'),
     ]);
     await backend.restoreAuth(repo);
     await backend.authenticate(repo: repo);
@@ -117,6 +117,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(
         url: 'http://192.168.1.10:8384',
+        token: 'token-a',
         fingerprintSha256: 'aa:bb:cc',
       ),
     ]);
@@ -148,6 +149,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(
         url: 'http://192.168.1.10:8384',
+        token: 'token-a',
         deviceName: '书房台式机',
       ),
     ]);
@@ -164,8 +166,14 @@ void main() {
 
   test('BUG-1559: restoreAuth 保留已解析的可达地址，不打回候选[0]', () async {
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'http://192.168.1.10:8384'), // 不可达
-      const FushiClientUrl(url: 'http://192.168.1.20:8384'), // 可达
+      const FushiClientUrl(
+        url: 'http://192.168.1.10:8384',
+        token: 'token-a',
+      ), // 不可达
+      const FushiClientUrl(
+        url: 'http://192.168.1.20:8384',
+        token: 'token-a',
+      ), // 可达
     ]);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe((
       String url,
@@ -198,8 +206,8 @@ void main() {
 
   test('BUG-1559: 配置真变了仍旧重建句柄（不能把修复做成「永不更新」）', () async {
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'http://192.168.1.10:8384'),
-      const FushiClientUrl(url: 'http://192.168.1.20:8384'),
+      const FushiClientUrl(url: 'http://192.168.1.10:8384', token: 'token-a'),
+      const FushiClientUrl(url: 'http://192.168.1.20:8384', token: 'token-a'),
     ]);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe((
       String url,
@@ -212,7 +220,7 @@ void main() {
 
     // 换到另一台对端（地址集合变了 → 会话身份变了）。
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'http://192.168.1.30:8384'),
+      const FushiClientUrl(url: 'http://192.168.1.30:8384', token: 'token-a'),
     ]);
     expect(await backend.restoreAuth(repo), isTrue);
     expect(
@@ -241,7 +249,7 @@ void main() {
     final int before = backend.sessionIdentityRevision.value;
 
     await repo.setFushiClientUrls(<FushiClientUrl>[
-      const FushiClientUrl(url: 'http://192.168.1.99:8384'),
+      const FushiClientUrl(url: 'http://192.168.1.99:8384', token: 'token-a'),
     ]);
     await backend.restoreAuth(repo);
 
@@ -262,7 +270,7 @@ void main() {
     await backend.restoreAuth(repo);
     final int before = backend.sessionIdentityRevision.value;
 
-    await repo.setFushiClientToken('token-b');
+    await repo.applyManualFushiClientToken('token-b');
     await backend.restoreAuth(repo);
 
     expect(
@@ -309,7 +317,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(url: 'http://192.168.1.10:8384'),
     ]);
-    await repo.setFushiClientToken('token-a');
+    await repo.applyManualFushiClientToken('token-a');
     await backend.restoreAuth(repo);
     await backend.authenticate(repo: repo);
     expect(probes, 2, reason: '登出抹掉会话身份，重新配上同样的地址也要重探一次');
@@ -477,7 +485,7 @@ void main() {
       await expectUnreachable();
       expect(probes, 1);
       await repo.setFushiClientUrls(<FushiClientUrl>[
-        const FushiClientUrl(url: 'http://192.168.1.11:8384'),
+        const FushiClientUrl(url: 'http://192.168.1.11:8384', token: 'token-a'),
       ]);
       await backend.restoreAuth(repo);
       reachable = true;

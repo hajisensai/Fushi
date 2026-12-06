@@ -21,7 +21,7 @@ import '../support/app_host_test_assembly.dart';
 
 /// 扫码 / 深链 / NFC 配对（docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
 HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
-    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+    HostIdentityBook<FushiClientUrl>(rows);
 
 void main() {
   group('FushiPairLink', () {
@@ -487,6 +487,7 @@ class _FakePairClient extends FushiPairV2Client {
     String? clientDeviceId,
     String? ticketId,
     InterconnectDeviceKey? deviceKey,
+    String? previousCredential,
   }) async {
     _onPair();
     return const FushiPairV2Success(token: 'b-token');

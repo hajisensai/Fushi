@@ -22,7 +22,7 @@ import '../support/app_host_test_assembly.dart';
 /// 互联「对端 = 同一 hostId 的一组地址」（docs/specs/2026-09-28-interconnect-remote-reach.md
 /// §1/§2）：分组、组内并发裁决、学习合并、身份核对。
 HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
-    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+    HostIdentityBook<FushiClientUrl>(rows);
 
 void main() {
   FushiClientUrl url(String u, {String? host, bool learned = false}) =>

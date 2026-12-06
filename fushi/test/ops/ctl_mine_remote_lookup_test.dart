@@ -133,7 +133,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     // 远端查词总闸由各配对 host 的「用这台服务器查词典」派生（默认开），不再有全局开关。

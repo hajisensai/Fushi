@@ -321,7 +321,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
@@ -509,7 +509,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
@@ -660,7 +660,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: tlsBase, enabled: true, fingerprintSha256: fp),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async => true,
       );

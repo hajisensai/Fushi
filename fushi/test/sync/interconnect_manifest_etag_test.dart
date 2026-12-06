@@ -44,7 +44,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -259,7 +259,7 @@ void main() {
       expect(seenA, <String?>[null, etag]);
 
       await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: baseB, enabled: true),
+        FushiClientUrl(url: baseB, enabled: true, token: 't2'),
       ]);
       await backend.restoreAuth(repo);
       await _hostManifest(backend, kCollectionsManifestKind);

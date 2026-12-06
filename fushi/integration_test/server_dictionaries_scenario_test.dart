@@ -2182,10 +2182,7 @@ void main() {
               await appModel.setRemoteDictionaryHidden(gen, true);
             }
             final FushiClientUrl url = (await _pairedUrl(appModel, hostId))!;
-            final String token =
-                url.token ??
-                await SyncRepository(appModel.database).getFushiClientToken() ??
-                '';
+            final String token = url.token ?? '';
             _log(
               '7 peer token=${token.isEmpty ? '(none)' : '${token.substring(0, 3)}…(${token.length})'} url=${url.url}',
             );

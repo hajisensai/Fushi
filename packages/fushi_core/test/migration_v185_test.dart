@@ -520,6 +520,13 @@ void main() {
       'G',
       'S1',
     ]);
+    // 认领实体化的行打上旧口径别名待归并标记（app 启动归并消费），其余行不打。
+    expect(
+      after.map(
+        (Map<String, Object?> r) => r[kV185PairingAliasMergePendingField],
+      ),
+      <Object?>[null, null, true, true, null, null],
+    );
     // 其余字段原样。
     expect(after[2]['lookupEnabled'], isFalse);
     expect(after[0]['fingerprintSha256'], 'AA:BB');

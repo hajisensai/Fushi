@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
 import '../support/app_host_test_assembly.dart';
@@ -491,5 +492,31 @@ void main() {
         jsonDecode(resp.body) as Map<String, dynamic>;
     expect((body['pairing'] as Map)['v2'], isTrue);
     expect((body['tls'] as Map)['enabled'], isFalse);
+  });
+
+  // design-b5-host-repair-evidence (b)：真实 host 宣告能力、校验应答、回执。
+  test('start 宣告 previousCredentialProof 能力', () async {
+    await startServer(lanRequiresPin: false);
+    final Map<String, dynamic> body = await startSession('cn-pcp');
+    expect(
+      body[FushiPairingProtocol.previousCredentialProofCapability],
+      isTrue,
+    );
+  });
+
+  test('真实 host：旧凭据是它签发的 → 回执证实；不是 → 无回执', () async {
+    await startServer(lanRequiresPin: false);
+    final String base = 'http://127.0.0.1:${server.port}';
+    final FushiPairV2Outcome same = await FushiPairV2Client(
+      baseUrl: base,
+      expectedFingerprint: '',
+    ).pair(deviceName: 'p', previousCredential: 'super-secret-token');
+    expect((same as FushiPairV2Success).previousCredentialProven, isTrue);
+
+    final FushiPairV2Outcome other = await FushiPairV2Client(
+      baseUrl: base,
+      expectedFingerprint: '',
+    ).pair(deviceName: 'p', previousCredential: 'not-issued-here');
+    expect((other as FushiPairV2Success).previousCredentialProven, isFalse);
   });
 }

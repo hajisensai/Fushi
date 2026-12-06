@@ -273,7 +273,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 
   // fake probe：直接返回 true，不做真实探测（server 已在运行）。
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
@@ -386,7 +386,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
@@ -499,7 +499,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,

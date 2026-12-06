@@ -291,7 +291,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return server;
   }
 
@@ -334,7 +334,7 @@ void main() {
     expect(target.capability.modelsMissing, isTrue);
 
     // token 清空 → 隐藏。
-    await repo.setFushiClientToken(null);
+    await repo.applyManualFushiClientToken(null);
     expect(await client.probe(), isNull);
   });
 

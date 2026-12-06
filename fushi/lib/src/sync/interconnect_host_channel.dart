@@ -375,13 +375,12 @@ Uri? interconnectRequestUri(
 }
 
 /// [interconnectRankedCandidates] 的结局：[members] 是筛出的已启用成员（选路前），
-/// [ranked] / [withheld] 同 [InterconnectRankedCandidates]，[fallbackToken] 是
-/// 全局回落凭据（取 per-peer token 用）。
+/// [ranked] / [withheld] 同 [InterconnectRankedCandidates]。凭据取各行的行内凭据
+/// （[interconnectTokenFor]）。
 typedef InterconnectCandidateSelection = ({
   List<FushiClientUrl> members,
   List<FushiClientUrl> ranked,
   int withheld,
-  String? fallbackToken,
 });
 
 /// 互联 client 的**唯一**候选来源：已启用地址 → 成员筛选 → 组内选路
@@ -402,7 +401,6 @@ Future<InterconnectCandidateSelection> interconnectRankedCandidates(
 }) async {
   final HostIdentityBook<FushiClientUrl> book = await repo
       .getHostIdentityBook();
-  final String? fallback = book.fallbackToken;
   final HostIdentity? onlyHost = onlyCandidate == null
       ? null
       : book.identityOf(onlyCandidate);
@@ -413,7 +411,7 @@ Future<InterconnectCandidateSelection> interconnectRankedCandidates(
     // 「只发给这台」认的是 host（[HostIdentity.of]，凭据仍须一致）：同一台 host 的
     // 任一地址都行，出门后不会因为当初那条 LAN 地址不通就失败。
     final bool sameHost = onlyHost != null && book.identityOf(u) == onlyHost;
-    return sameHost && interconnectTokenFor(u, fallback) == onlyCandidate.token;
+    return sameHost && interconnectTokenFor(u) == onlyCandidate.token;
   }
 
   final List<FushiClientUrl> members = book.rows.where(keep).toList();
@@ -422,12 +420,7 @@ Future<InterconnectCandidateSelection> interconnectRankedCandidates(
         members,
         probe: probe ?? defaultInterconnectAddressProbe,
       );
-  return (
-    members: members,
-    ranked: ranked.ranked,
-    withheld: ranked.withheld,
-    fallbackToken: fallback,
-  );
+  return (members: members, ranked: ranked.ranked, withheld: ranked.withheld);
 }
 
 /// 一台 host（+ 会话绑定）的能力表缓存槽（[InterconnectHostChannel.capabilities]）：
@@ -703,13 +696,13 @@ class InterconnectHostChannel {
     return response;
   }
 
-  /// 这台 host 当前配对配置的签名：成员行的地址 / 启用 / 凭据 / 指纹 / 设备名 +
-  /// 全局回落凭据。任一变化 = 取消配对 / 重新配对 / 换地址 / 换身份，能力表缓存作废。
+  /// 这台 host 当前配对配置的签名：成员行的地址 / 启用 / 凭据 / 指纹 / 设备名。
+  /// 任一变化 = 取消配对 / 重新配对 / 换地址 / 换身份，能力表缓存作废。
   Future<String> _capabilitiesSignature() async {
     final HostIdentityBook<FushiClientUrl> book = await _repo
         .getHostIdentityBook();
     // 换行做分隔符：URL / 指纹 / token 里都不会出现裸换行，拼不出歧义签名。
-    final StringBuffer buffer = StringBuffer(book.fallbackToken ?? '');
+    final StringBuffer buffer = StringBuffer();
     for (final FushiClientUrl u in book.rows) {
       if (!host.matches(u, book)) continue;
       buffer
@@ -904,7 +897,6 @@ class InterconnectHostChannel {
         );
     if (_closed) throw _cancelled;
     final List<FushiClientUrl> members = ranked.members;
-    final String? fallback = ranked.fallbackToken;
     if (members.isEmpty) {
       throw const InterconnectChannelException(
         InterconnectChannelFailure.notPaired,
@@ -974,7 +966,7 @@ class InterconnectHostChannel {
         break;
       }
       final Uri? uri = interconnectRequestUri(c.url, path, query);
-      final String? token = interconnectTokenFor(c, fallback);
+      final String? token = interconnectTokenFor(c);
       if (uri == null || token == null) continue;
       hadCredential = true;
 

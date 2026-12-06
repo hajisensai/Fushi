@@ -352,7 +352,7 @@ void main() {
     }) async {
       final SyncRepository repo = SyncRepository(db);
       await repo.setFushiClientUrls(urls);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
       return RemoteDictionaryCatalogService(
         syncRepository: repo,
         transport: InterconnectHostFanout(
@@ -441,7 +441,7 @@ void main() {
       // start 记下初始（空）集合。
       await catalog.refresh();
       await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://h3:8765', hostId: 'host-3'),
+        FushiClientUrl(url: 'http://h3:8765', hostId: 'host-3', token: 'tok'),
       ]);
       // 监听回调排在刷新串行链上：再排一次刷新即等到它跑完。
       await catalog.refreshHost('host-3');
@@ -543,7 +543,7 @@ void main() {
       // 同一台 host 换了地址（单地址，避开组内选路的真网络探测）。
       responses['h1b'] = () => http.Response('[]', 200);
       await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://h1b:8765', hostId: 'host-1'),
+        FushiClientUrl(url: 'http://h1b:8765', hostId: 'host-1', token: 'tok'),
       ]);
       // 监听回调排在串行链上：再排一个空任务等它跑完。
       await catalog.refreshOnResume();

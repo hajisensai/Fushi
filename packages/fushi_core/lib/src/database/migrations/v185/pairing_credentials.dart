@@ -16,7 +16,10 @@
 ///    hostId 的 host 对得上时，把那个 hostId 写到行上。对得上 = 两边都钉了证书指纹时指纹
 ///    相等（指纹 = host 私钥），否则两边的**行内**凭据相等（凭据是那台 host 签发的随机值）。
 ///    借全局回落凭据得来的「相等」不算证据（见上），所以这一步在第 2 步之前、只看行内凭据。
-///    与多台都对得上（来源不可考）不认领。
+///    与多台都对得上（来源不可考）不认领。写上 hostId 的行同时打 `aliasMergePending: true`：
+///    它升级前按自己的地址伪 id 记账的状态（旧口径别名）要并进这台 host 的规范键，而实体化
+///    之后它已不在「没有 hostId 的行」里、别名推不出来了；app 启动归并
+///    （`SyncRepository.settleHostKeys`）按标记把这些键并进行上 hostId，同一事务清掉标记。
 /// 2. **全局回落凭据 → 行内凭据**：行内凭据为空的行写入全局凭据（它此刻实际用的就是这份，
 ///    鉴权与凭据作用域身份都不变），然后删掉全局键。
 /// 3. 旧单地址键 `sync_hibiki_client_url`（地址列表键不存在时读侧拿它当种子）一并实体化成
@@ -33,6 +36,9 @@ import 'dart:convert';
 
 import '../../../utils/cert_fingerprint.dart';
 import '../../database.dart';
+
+/// 认领实体化行的「旧口径别名待归并」标记（行 JSON 字段；app `FushiClientUrl.aliasMergePending`）。
+const String kV185PairingAliasMergePendingField = 'aliasMergePending';
 
 /// 配对地址列表键（冻结）。
 const String kV185PairingUrlsPrefKey = 'sync_hibiki_client_urls';
@@ -141,6 +147,7 @@ Future<V185PairingReport> materializeInterconnectPairing(
     final String? claimed = claims[i];
     if (claimed == null) continue;
     rows[i]['hostId'] = claimed;
+    rows[i][kV185PairingAliasMergePendingField] = true;
     report.hostIdsMaterialized++;
     changed = true;
   }

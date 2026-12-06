@@ -169,10 +169,17 @@ void main() {
   tearDown(() => db.close());
 
   group('升级当下（启动时归并 settleHostKeys）', () {
-    test('(a) 被认领到 hostId 的 DDNS 老地址：旧键并进 hostId', () async {
+    test('(a) v185 认领实体化的 DDNS 老地址：旧键并进 hostId，标记清掉', () async {
+      // v185 把认领写成行上 hostId 并打 aliasMergePending：它按地址伪 id 记账的旧状态
+      // 由启动归并并进 hostId。
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765/', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765/',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await seedAll('http://ddns:8765', raw: 'http://ddns:8765/');
       await db.setSyncBaseline('book-1', credSlot, 5);
@@ -186,6 +193,12 @@ void main() {
         'book-1': 5,
       });
       expect(await db.getSyncBaselinesForDimension(credSlot), isEmpty);
+      expect(
+        (await sync.getFushiClientUrls()).map(
+          (FushiClientUrl u) => u.aliasMergePending,
+        ),
+        everyElement(isFalse),
+      );
     });
 
     test('(b) 同一份凭据的第 2 条老地址：并进字典序最小那条', () async {
@@ -322,13 +335,13 @@ void main() {
       expect(await ledgerHosts(), <String>{'http://a:8765'});
     });
 
-    test('全局凭据的写入走同一条路径：换凭据后状态跟到新作用域', () async {
+    test('手贴凭据的写入走同一条路径：换凭据后状态跟到新作用域', () async {
       await sync.setFushiClientUrls(const <FushiClientUrl>[
         FushiClientUrl(url: 'http://g:8765'),
       ]);
-      await sync.setFushiClientToken('g1');
+      await sync.applyManualFushiClientToken('g1');
       await seedAll('http://g:8765');
-      await sync.setFushiClientToken('g2');
+      await sync.applyManualFushiClientToken('g2');
       await sync.updateFushiClientUrls(
         (List<FushiClientUrl> current) => <FushiClientUrl>[
           for (final FushiClientUrl u in current) u.copyWith(hostId: hostId),
@@ -338,7 +351,7 @@ void main() {
     });
   });
 
-  group('链接配对（全局凭据随之改变）', () {
+  group('链接配对', () {
     const String m1Lan = 'http://192.168.1.10:8765';
     const String m1Wan = 'http://m1.ddns.net:8765';
     const String xUrl = 'https://192.168.1.20:8766';
@@ -348,12 +361,11 @@ void main() {
     );
 
     test('老 host 的状态与基线槽不并进新 host，老行仍用原凭据', () async {
-      // 老配置：M1 两条明文老地址，行内没有凭据，靠全局键 T1 鉴权。
+      // 老配置：M1 两条明文老地址，都带 T1（v185 前借全局键的已实体化成行内凭据）。
       await sync.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: m1Lan),
-        FushiClientUrl(url: m1Wan),
+        FushiClientUrl(url: m1Lan, token: 'T1'),
+        FushiClientUrl(url: m1Wan, token: 'T1'),
       ]);
-      await sync.setFushiClientToken('T1');
       await seedAll(m1Lan);
       await db.setSyncBaseline('book-1', t1Slot, 5);
 
@@ -366,7 +378,6 @@ void main() {
         <String, String?>{for (final FushiClientUrl u in rows) u.url: u.token},
         <String, String?>{m1Lan: 'T1', m1Wan: 'T1', xUrl: 'T2'},
       );
-      expect(await sync.getFushiClientToken(), 'T2');
       final HostIdentityBook<FushiClientUrl> book = await sync
           .getHostIdentityBook();
       expect(book.identityOf(rows[0])!.key, m1Lan, reason: '老 host 身份不变');
@@ -384,7 +395,8 @@ void main() {
     });
 
     test('重配同一台 host：被认领的备用地址换上新凭据，身份仍是这台', () async {
-      // S1：LAN 行带 hostId、行内 T1；WAN 是手填地址、行内凭据为空、靠全局键 T1。
+      // S1：LAN 行带 hostId、行内 T1；WAN 是手填地址、带同一份 T1（v185 前借全局键）：
+      // 写口按行内凭据相等把它的认领实体化成 hostId。
       const String lan = 'https://192.168.1.10:8766';
       const String wan = 'http://m1.ddns.net:8765';
       await sync.setFushiClientUrls(const <FushiClientUrl>[
@@ -394,9 +406,8 @@ void main() {
           fingerprintSha256: 'aa:bb',
           token: 'T1',
         ),
-        FushiClientUrl(url: wan),
+        FushiClientUrl(url: wan, token: 'T1'),
       ]);
-      await sync.setFushiClientToken('T1');
       await seedAll(hostId);
       expect(
         (await sync.getHostIdentityBook()).identityOf(
@@ -420,34 +431,35 @@ void main() {
       await expectAllUnder(hostId);
     });
 
-    for (final bool ownCredential in <bool>[false, true]) {
+    for (final bool proven in <bool>[false, true]) {
       test(
-        ownCredential
-            ? '经带行内凭据的老地址配对：锚点归新身份，同作用域的其余老地址与状态不跟过去'
-            : '经只借全局键的老地址重配：只有这一条归新身份，其余老行与状态留在原作用域',
+        proven
+            ? 'host 证明了自己是 S 的签发者：其余老地址换新凭据、写上 hostId，S 名下状态并进来'
+            : '没有 host 一侧的证据：锚点归新身份，同作用域的其余老地址与状态不跟过去',
         () async {
-          // 两条老地址都靠 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
-          // ownCredential = false：两条都只借全局键 S（BUG-1550 之前配对的老配置）——这份
-          // 数据与「先记下新 host 的地址再配对」一模一样，判不出 WAN 是不是同一台。
-          // ownCredential = true：锚点带行内凭据 S，只说明这条地址当初连的是 S 的签发者；
-          // DHCP 改分给另一台后照样带着，说明不了此刻在它上面应答的还是那台（T6）。
-          // 两种都没有 host 一侧的证据，其余老地址与 S 名下的状态留在 S 作用域
-          // （BUG-5758，拍板台 design-b5-host-repair-evidence）。
+          // 两条老地址都带行内凭据 S（一个凭据作用域，规范键是字典序最小那条）。行内凭据只
+          // 说明这条地址当初连的是 S 的签发者；DHCP 改分给另一台后照样带着，说明不了此刻
+          // 在它上面应答的还是那台（T6）。只有配对时取到 host 一侧的证据才并组（BUG-5758，
+          // 拍板台 design-b5-host-repair-evidence）。
           const String lan = 'http://a-lan:8765';
           const String wan = 'http://b-wan:8765';
           final String sSlot = remoteScopedKey(
             logical,
             HostIdentity.credentialTagOf('S'),
           );
-          await sync.setFushiClientUrls(<FushiClientUrl>[
-            FushiClientUrl(url: lan, token: ownCredential ? 'S' : null),
-            const FushiClientUrl(url: wan),
+          await sync.setFushiClientUrls(const <FushiClientUrl>[
+            FushiClientUrl(url: lan, token: 'S'),
+            FushiClientUrl(url: wan, token: 'S'),
           ]);
-          await sync.setFushiClientToken('S');
           await seedAll(lan);
           await db.setSyncBaseline('book-1', sSlot, 7);
 
-          await sync.setFushiClientTokenForUrl(lan, 'T2', hostId: hostId);
+          await sync.setFushiClientTokenForUrl(
+            lan,
+            'T2',
+            hostId: hostId,
+            evidence: proven ? const IssuedCredentialEvidence('S') : null,
+          );
 
           final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
           final HostIdentityBook<FushiClientUrl> book = await sync
@@ -456,26 +468,36 @@ void main() {
             <String, String?>{
               for (final FushiClientUrl u in rows) u.url: u.token,
             },
-            <String, String?>{lan: 'T2', wan: 'S'},
+            <String, String?>{lan: 'T2', wan: proven ? 'T2' : 'S'},
           );
           expect(book.identityOf(rows[0]), const HostIdentity.hostId(hostId));
-          expect(book.identityOf(rows[1])!.key, wan);
-          await expectAllUnder(wan);
-          expect(await db.getSyncBaselinesForDimension(sSlot), <String, int>{
-            'book-1': 7,
-          });
-          expect(await db.getSyncBaselinesForDimension(hostSlot), isEmpty);
+          if (proven) {
+            expect(book.identityOf(rows[1]), const HostIdentity.hostId(hostId));
+            await expectAllUnder(hostId);
+            expect(
+              await db.getSyncBaselinesForDimension(hostSlot),
+              <String, int>{'book-1': 7},
+            );
+            expect(await db.getSyncBaselinesForDimension(sSlot), isEmpty);
+          } else {
+            expect(book.identityOf(rows[1])!.key, wan);
+            await expectAllUnder(wan);
+            expect(await db.getSyncBaselinesForDimension(sSlot), <String, int>{
+              'book-1': 7,
+            });
+            expect(await db.getSyncBaselinesForDimension(hostSlot), isEmpty);
+          }
         },
       );
     }
 
-    test('手贴全局凭据是显式覆盖：同一次写入清掉行内凭据', () async {
+    test('手贴凭据是显式覆盖：同一次写入写到每一行', () async {
       await sync.setFushiClientUrls(const <FushiClientUrl>[
         FushiClientUrl(url: m1Lan, token: 'row'),
       ]);
-      await sync.overrideFushiClientToken('pasted');
-      expect((await sync.getFushiClientUrls()).single.token, isNull);
-      expect(await sync.getFushiClientToken(), 'pasted');
+      await sync.applyManualFushiClientToken('pasted');
+      expect((await sync.getFushiClientUrls()).single.token, 'pasted');
+      expect(await db.getPref('sync_hibiki_client_token'), isNull);
     });
   });
 
@@ -523,7 +545,12 @@ void main() {
     test('被认领的老地址：关掉的位置与加密密钥跟到 hostId 的位置身份', () async {
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await db.setPrefTyped<String>(
         kSrsDisabledLocationsPrefKey,
@@ -551,7 +578,12 @@ void main() {
     test('新旧位置身份并存且密钥不同：不搬也不删，旧条目原样留着', () async {
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await db.setPrefTyped<String>(
         kSrsLocationKeysPrefKey,
@@ -572,7 +604,12 @@ void main() {
     test('新旧位置身份下是同一把密钥：旧条目并掉', () async {
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await db.setPrefTyped<String>(
         kSrsLocationKeysPrefKey,
@@ -633,7 +670,12 @@ void main() {
       await prefs.loadFromDb();
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await sync.settleHostKeys();
 
@@ -659,7 +701,12 @@ void main() {
       await prefs.loadFromDb();
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+        FushiClientUrl(
+          url: 'http://ddns:8765',
+          hostId: hostId,
+          token: 'tk',
+          aliasMergePending: true,
+        ),
       ]);
       await prefs.setSrsLocationKey('interconnect:$hostId', key('bb'));
 
@@ -740,7 +787,12 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await rawPairing(const <FushiClientUrl>[
       FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
-      FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+      FushiClientUrl(
+        url: 'http://ddns:8765',
+        hostId: hostId,
+        token: 'tk',
+        aliasMergePending: true,
+      ),
     ]);
     await hidden(<String>['http://ddns:8765']);
     await prefs.loadFromDb();
