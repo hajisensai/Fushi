@@ -22,7 +22,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// - contentBlockers 平台（iOS / macOS）：每个**新**规则集只交原生一次（[ContentRuleListInstaller]，
 ///   见 `web_content_rule_list.dart`），这里只记它的 identifier，不持有规则本身（BUG-4013）。
 ///
-/// 原生库是硬依赖：缺库时第一次用到就抛 `FushiWebCoreLibraryMissing`（打包错误），没有
+/// 原生库是硬依赖：缺库时第一次用到就抛 `NativeLibraryUnavailableError`（打包错误），没有
 /// 「判不可用」的降级分支。
 class WebAdblockService extends ChangeNotifier
     implements WebAdblockPolicy, WebAdblockWarmup {
@@ -42,11 +42,9 @@ class WebAdblockService extends ChangeNotifier
 
   /// 用 [AppModel] 的目录装配；列表下载走全应用代理（`createAppHttpClient`）。
   factory WebAdblockService.forApp(AppModel appModel) => WebAdblockService(
-    dataDir: () => appModel.isInitialised
-        ? Directory(
-            AppStorageArea.webAdblock.pathUnder(appModel.appDirectory.path),
-          )
-        : null,
+    dataDir: () => Directory(
+      AppStorageArea.webAdblock.pathUnder(appModel.appDirectory.path),
+    ),
     fetcher: httpClientAdblockFetcher(clientFactory: createAppHttpClient),
   );
 

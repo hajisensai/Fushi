@@ -1,5 +1,9 @@
 import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart'
+    show EnumConstantDeclaration, EnumDeclaration;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// Source-scan guard: the lyrics-mode focus caret stays wired into the reader
@@ -22,20 +26,22 @@ void main() {
     // video 面时当场红，可语义一点没坏——锚点把「值域快照」误当成了不变量。
     // 改成解析值集合后做 containsAll：新增面不再误伤，删掉 lyrics /
     // 把枚举搬走仍然当场红。
-    final Match? decl = RegExp(
-      r'enum\s+CaretSurface\s*\{([^}]*)\}',
-    ).firstMatch(controller);
+    // 按语法树找枚举声明（注释里的同名文本不算），取它的全部取值名。
+    final List<EnumDeclaration> decls = <EnumDeclaration>[
+      for (final EnumDeclaration e in nodesOf<EnumDeclaration>(
+        DartSource(controller).unit,
+      ))
+        if (e.namePart.typeName.lexeme == 'CaretSurface') e,
+    ];
     expect(
-      decl,
-      isNotNull,
+      decls,
+      hasLength(1),
       reason: 'CaretSurface 枚举必须声明在共享的 dictionary_caret_controller.dart 里',
     );
-    final Set<String> values = decl!
-        .group(1)!
-        .split(',')
-        .map((String v) => v.trim())
-        .where((String v) => v.isNotEmpty)
-        .toSet();
+    final Set<String> values = <String>{
+      for (final EnumConstantDeclaration c in decls.single.body.constants)
+        c.name.lexeme,
+    };
     expect(
       values,
       containsAll(<String>['none', 'reader', 'popup', 'lyrics']),

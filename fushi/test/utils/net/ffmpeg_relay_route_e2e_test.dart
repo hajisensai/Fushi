@@ -178,6 +178,9 @@ void main() {
       expect(File(out!).lengthSync(), greaterThan(0));
       expect(seen, containsAllInOrder(<String>['/hls/index', '/hls/seg0.jpg']));
     },
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+    testOn: 'windows || mac-os',
     skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );
@@ -338,6 +341,9 @@ void main() {
         containsAll(<String>['/m/lo/index', '/m/mid/index', '/m/hi/index']),
       );
     },
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+    testOn: 'windows || mac-os',
     skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );

@@ -29,7 +29,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -126,7 +125,7 @@ class MusicKaraokeTrack {
   factory MusicKaraokeTrack.fromRow(MusicTrackRow row, {String? coverPath}) =>
       MusicKaraokeTrack(
         trackUid: row.trackUid,
-        path: row.path,
+        path: rootRegistry.localPathOrEmpty(row.path),
         title: row.title,
         artist: row.artistCredit,
         durationMs: row.durationMs,
@@ -352,7 +351,7 @@ Future<void> openMusicOnlineMvPage({
     context,
     listen: false,
   ).read(appProvider);
-  unawaited(app.musicSession.engine.pause());
+  unawaited(app.musicHost.musicSession.engine.pause());
   final MusicOnlineMvVideoClient client = MusicOnlineMvVideoClient(
     resolve: source.resolve,
     describeError: source.describeError,
@@ -408,19 +407,22 @@ Future<void> openMusicTrackVideo({
     );
     return;
   }
-  if (!await File(track.path).exists()) {
+  if (!await File(rootRegistry.localPathOrEmpty(track.path)).exists()) {
     FushiToast.show(msg: t.video_file_not_found, severity: ToastSeverity.error);
     return;
   }
   final String bookUid;
   try {
-    bookUid = await ensureMusicVideoInVideoLibrary(app.database, track.path);
+    bookUid = await ensureMusicVideoInVideoLibrary(
+      app.database,
+      rootRegistry.localPathOrEmpty(track.path),
+    );
   } on Object catch (e, st) {
     ErrorLogService.instance.log('openMusicTrackVideo', e, st);
     FushiToast.show(msg: t.music_mv_open_failed, severity: ToastSeverity.error);
     return;
   }
-  unawaited(app.musicSession.engine.pause());
+  unawaited(app.musicHost.musicSession.engine.pause());
   if (!context.mounted) return;
   await Navigator.of(context).push<void>(
     adaptivePageRoute<void>(
@@ -524,7 +526,7 @@ Future<String> _canvasFor({
       cover = null;
     }
   }
-  final Uint8List png = await Isolate.run(
+  final Uint8List png = await runIsolateWithRoots(
     () => renderMusicKaraokeCanvasPng(
       width: size.width,
       height: size.height,
@@ -555,16 +557,20 @@ class MusicKaraokeStageLyrics extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bool blurInactive = ref.watch(
-      appProvider.select((AppModel m) => m.musicLyricsBlurInactive),
+      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsBlurInactive),
     );
     final bool showTranslation = ref.watch(
-      appProvider.select((AppModel m) => m.musicLyricsShowTranslation),
+      appProvider.select(
+        (AppModel m) => m.prefsRepo.musicLyricsShowTranslation,
+      ),
     );
     final bool showRomanization = ref.watch(
-      appProvider.select((AppModel m) => m.musicLyricsShowRomanization),
+      appProvider.select(
+        (AppModel m) => m.prefsRepo.musicLyricsShowRomanization,
+      ),
     );
     final bool showRuby = ref.watch(
-      appProvider.select((AppModel m) => m.musicLyricsShowRuby),
+      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsShowRuby),
     );
     return KaraokeLyricsView(
       timeline: timeline,
@@ -675,15 +681,16 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
   Future<String>? _libraryAudio;
 
   Future<void> _start() async {
-    final Duration enginePosition = _app.musicSession.engine.position;
+    final Duration enginePosition = _app.musicHost.musicSession.engine.position;
     final bool sameTrackInEngine =
-        _app.musicSession.engine.current?.trackUid == widget.track.trackUid;
-    unawaited(_app.musicSession.engine.pause());
+        _app.musicHost.musicSession.engine.current?.trackUid ==
+        widget.track.trackUid;
+    unawaited(_app.musicHost.musicSession.engine.pause());
 
     // 歌词与 ASS 原文先就位：画布比例取 ASS 的 PlayRes，默认叠加看特效检测。
     MusicLyricsResolution? lyrics;
     try {
-      lyrics = await _app.musicLyrics.resolve(widget.track.lyricsRef);
+      lyrics = await _app.musicHost.musicLyrics.resolve(widget.track.lyricsRef);
     } on Object catch (e, st) {
       // 在线歌词查不到不影响画面与 ASS（本地来源已先于在线返回）。
       ErrorLogService.instance.log('MusicKaraokeStage.lyrics', e, st);
@@ -734,7 +741,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
         hasRawAss: assPath != null,
         hasEffects: timeline?.hasEffects ?? false,
         hasTimeline: timeline?.isSynced ?? false,
-        preference: _app.musicKaraokeAssRender,
+        preference: _app.prefsRepo.musicKaraokeAssRender,
         picture: widget.picture,
       );
     });
@@ -864,9 +871,10 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
     // 画布 / CD+G 放的就是这首歌：把引擎拨到这里的位置，回到歌词页接着唱。
     if (!_isMv) {
       final AppModel app = _app;
-      if (app.musicSession.engine.current?.trackUid == widget.track.trackUid &&
+      if (app.musicHost.musicSession.engine.current?.trackUid ==
+              widget.track.trackUid &&
           _position > Duration.zero) {
-        unawaited(app.musicSession.engine.seek(_position));
+        unawaited(app.musicHost.musicSession.engine.seek(_position));
       }
     }
     unawaited(_source?.release?.call());

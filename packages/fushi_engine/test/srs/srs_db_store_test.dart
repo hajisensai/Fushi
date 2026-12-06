@@ -10,8 +10,9 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
-import 'support/srs_test_storage.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+
+import 'support/srs_test_storage.dart';
 
 /// 协议测试用的确定性假引擎（真实数值见 packages/fushi_srs 的 FFI 测试）。
 class _FakeEngine implements FsrsEngine {

@@ -3,7 +3,6 @@
 /// 文件保留、大小写不同的同一个文件仍被护栏挡住、目录绝不删。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -13,7 +12,11 @@ import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdTitlePath;
 import 'package:fushi_engine/media/video/video_local_files.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show LocalFileDeleteReport, platformPathKey;
+    show
+        LocalFileDeleteReport,
+        StoredPath,
+        StoredPlaylistEntry,
+        platformPathKey;
 import 'package:path/path.dart' as p;
 
 /// 把路径里的字母大小写整体翻转，用来构造「同一个文件的另一种写法」。
@@ -65,32 +68,29 @@ void main() {
   });
 
   group('playlistEntryPaths', () {
-    test('解出各集路径；坏 JSON / 非列表 → 空', () {
-      final String json = jsonEncode(<Map<String, Object>>[
-        <String, Object>{'title': 'e1', 'path': r'D:\v\e1.mkv'},
-        <String, Object>{
-          'title': 'e2',
-          'path': r'D:\v\e2.mkv',
-          'positionMs': 3,
-        },
-      ]);
-      expect(playlistEntryPaths(json), <String>[
+    test('各集在本机的路径，下标不变；本机解析不了的那一集是空串；没有播放列表 → 空', () {
+      final List<StoredPlaylistEntry> playlist = <StoredPlaylistEntry>[
+        _entry('e1', StoredPath.external(r'D:\v\e1.mkv')),
+        _entry('gone', StoredPath.inSource(999, 'e2.mkv')),
+        _entry('e3', StoredPath.external(r'D:\v\e3.mkv')),
+      ];
+      expect(playlistEntryPaths(playlist), <String>[
         r'D:\v\e1.mkv',
-        r'D:\v\e2.mkv',
+        '',
+        r'D:\v\e3.mkv',
       ]);
       expect(playlistEntryPaths(null), isEmpty);
-      expect(playlistEntryPaths(''), isEmpty);
-      expect(playlistEntryPaths('{not json'), isEmpty);
-      expect(playlistEntryPaths('{"a":1}'), isEmpty);
+      expect(playlistEntryPaths(const <StoredPlaylistEntry>[]), isEmpty);
     });
   });
 
   group('videoBookEpisodePath（host 按集取文件）', () {
-    final String json = jsonEncode(<Map<String, Object>>[
-      <String, Object>{'title': 'e1', 'path': '/v/e1.mkv'},
-      <String, Object>{'title': 'e2', 'path': '/v/e2.mkv'},
-      <String, Object>{'title': 'e3', 'path': ''},
-    ]);
+    final List<StoredPlaylistEntry> json = <StoredPlaylistEntry>[
+      _entry('e1', StoredPath.external('/v/e1.mkv')),
+      _entry('e2', StoredPath.external('/v/e2.mkv')),
+      // 另一台设备来源里的一集：本机解析不了。
+      _entry('e3', StoredPath.inSource(999, 'e3.mkv')),
+    ];
 
     test('第 0 集用 videoPath；其余按播放列表下标', () {
       expect(
@@ -111,14 +111,14 @@ void main() {
       );
     });
 
-    test('越界 / 负数 / 空路径 / 没有播放列表 / 坏 JSON 的第 N 集 → null', () {
-      for (final (String? playlist, int index) in <(String?, int)>[
-        (json, 3),
-        (json, -1),
-        (json, 2),
-        (null, 1),
-        ('{not json', 1),
-      ]) {
+    test('越界 / 负数 / 本机解析不了 / 没有播放列表的第 N 集 → null', () {
+      for (final (List<StoredPlaylistEntry>? playlist, int index)
+          in <(List<StoredPlaylistEntry>?, int)>[
+            (json, 3),
+            (json, -1),
+            (json, 2),
+            (null, 1),
+          ]) {
         expect(
           videoBookEpisodePath(
             videoPath: '/v/current.mkv',
@@ -257,11 +257,11 @@ void main() {
       final String root = Platform.isWindows ? r'D:\v' : '/v';
       final String list = p.join(root, 'list.m3u8');
       final String e1 = p.join(root, 'e1.mkv');
-      final String json = jsonEncode(<Map<String, Object>>[
-        <String, Object>{'title': 'e1', 'path': e1},
-        <String, Object>{'title': 'e1-dup', 'path': e1},
-        <String, Object>{'title': 'remote', 'path': 'https://h/e2.mkv'},
-      ]);
+      final List<StoredPlaylistEntry> json = <StoredPlaylistEntry>[
+        _entry('e1', StoredPath.external(e1)),
+        _entry('e1-dup', StoredPath.external(e1)),
+        _entry('remote', StoredPath.uri('https://h/e2.mkv')),
+      ];
       expect(
         localVideoFileCandidates(videoPath: list, playlistJson: json),
         <String>[list, e1],
@@ -271,11 +271,11 @@ void main() {
     test('Windows：分隔符写法不同的同一集只留一条', () {
       // 分隔符等价（`D:/v/e1.mkv` ≡ `D:\v\e1.mkv`）是 Windows 独有的；posix 下
       // 反斜杠是合法文件名字符，那真是两个文件。
-      final String json = jsonEncode(<Map<String, Object>>[
-        <String, Object>{'title': 'e1', 'path': 'D:/v/e1.mkv'},
-        <String, Object>{'title': 'e1-dup', 'path': r'D:\v\e1.mkv'},
-        <String, Object>{'title': 'remote', 'path': 'https://h/e2.mkv'},
-      ]);
+      final List<StoredPlaylistEntry> json = <StoredPlaylistEntry>[
+        _entry('e1', StoredPath.external('D:/v/e1.mkv')),
+        _entry('e1-dup', StoredPath.external(r'D:\v\e1.mkv')),
+        _entry('remote', StoredPath.uri('https://h/e2.mkv')),
+      ];
       expect(
         localVideoFileCandidates(
           videoPath: r'D:\v\list.m3u8',
@@ -488,3 +488,6 @@ void main() {
     });
   });
 }
+
+StoredPlaylistEntry _entry(String title, StoredPath path) =>
+    StoredPlaylistEntry(title: title, path: path);

@@ -490,12 +490,41 @@ class SrsAnkiLogAt {
   final bool visible;
 }
 
+/// 副本已作废（[SrsDbStore.isUsable] 为 false）之后，排着的与以后再来的写入抛它：写失败后重读本机状态也失败时是它
+/// 本身，被 [SrsDbStore.retire] 作废时是子类 [SrsStoreRetiredError]。控制通道按类型把它映射成 409（稍后重试），不靠文案。
+class SrsStoreUnusableError extends StateError {
+  SrsStoreUnusableError(super.message);
+}
+
 /// 副本被 [SrsDbStore.retire] 作废之后，排着的与以后再来的写入抛它。[store] 是被作废的那份副本：在跑的同步 / 维护
-/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种仍是普通 [StateError]）。
-class SrsStoreRetiredError extends StateError {
-  SrsStoreRetiredError(this.store, super.message);
+/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种是 [SrsStoreUnusableError] 本身）。
+class SrsStoreRetiredError extends SrsStoreUnusableError {
+  SrsStoreRetiredError(this.store, String message) : super(message);
 
   final SrsDbStore store;
+}
+
+/// 合并重复笔记被内核拒绝（`merge_notes`）：点名的笔记不在，或几条笔记的类型不同。是请求本身不成立，调用方按
+/// [reason] 分支（控制通道：不在 → 404，类型不同 → 400），不认文案。
+final class SrsMergeRejected implements Exception {
+  const SrsMergeRejected(this.reason, this.message);
+
+  final SrsMergeRejectReason reason;
+
+  /// 内核的原文（去掉 `merge_notes: ` 前缀）。
+  final String message;
+
+  @override
+  String toString() => 'SrsMergeRejected(${reason.name}): $message';
+}
+
+/// [SrsMergeRejected] 的原因。
+enum SrsMergeRejectReason {
+  /// 点名的笔记不在（`merge_notes: note … not found`）。
+  noteMissing,
+
+  /// 几条笔记的笔记类型不同。
+  differentNoteTypes,
 }
 
 /// 辅助进程（查词弹窗等只读打开的库）里，这个 profile 还没有本机身份：集合、绑定与身份只由主进程在打开 profile 时
@@ -670,15 +699,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     } on SrsCoreReadOnlyException catch (_, stack) {
       Error.throwWithStackTrace(SrsProfileIdentityPending(profileUid), stack);
     }
-    final String collection = id['collection']! as String;
-    final String dir = id['dir']! as String;
+    final (String collection, String dir, String device) = parseContract(
+      'sync2 identity',
+      id,
+      (reply) => (
+        reply['collection']! as String,
+        reply['dir']! as String,
+        reply['device']! as String,
+      ),
+    );
     // 盐集合不在 identity 回包里：补盐不换集合也不换目录，却会改别名表（规范 ID 可能变），所以绑定代号要带上它。
-    final List<String> salts =
-        ((await _sync2(SrsKernelOp.collectionInfo))['salts']! as List<Object?>)
-            .cast<String>()
-            .toList()
-          ..sort();
-    _sync2Device = id['device']! as String;
+    final Map<String, Object?> info = await _sync2(SrsKernelOp.collectionInfo);
+    final List<String> salts = parseContract(
+      'sync2 collection_info',
+      info,
+      (reply) => (reply['salts']! as List<Object?>).cast<String>().toList(),
+    )..sort();
+    _sync2Device = device;
     _sync2Collection = collection;
     _sync2Dir = dir;
     _bindingKey = srsBindingKey(collection: collection, dir: dir, salts: salts);
@@ -1192,7 +1229,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 共用的写连接，别的副本的语句会落进那笔事务；Drift 只读、没有跨调用的事务之后那把锁没有要保护的东西，删了。
   @override
   Future<T> runExclusive<T>(Future<T> Function() body) async {
-    final StateError? unusable = _unusable;
+    final SrsStoreUnusableError? unusable = _unusable;
     if (unusable != null) throw unusable;
     if (identical(Zone.current[_writeZoneKey], this)) return body();
     return _runExclusiveOwn(body);
@@ -1205,7 +1242,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     try {
       if (prev != null) await prev;
       // 排队期间前面那位把副本作废了（写失败重读也失败 / [retire]）：排着的也不再写。
-      final StateError? retired = _unusable;
+      final SrsStoreUnusableError? retired = _unusable;
       if (retired != null) throw retired;
       return await runZoned(
         body,
@@ -1796,7 +1833,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         in (reply['foreign'] as List<Object?>?) ?? const <Object?>[]) {
       final int i = at! as int;
       if (i < 0 || i >= drafts.length) {
-        throw StateError(
+        throw InvariantError(
           'srs: the `apply` reply has foreign index $i outside the '
           '${drafts.length} drafts (the native core and Dart do not match)',
         );
@@ -1838,7 +1875,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       if (w.superseded) continue;
       final String? row = w.row;
       if (row == null) {
-        throw StateError(
+        throw InvariantError(
           'srs: ${w.tags ? 'the tags of ${w.entity}' : 'edit ${w.writer}/${w.seq}'} '
           'from the `apply` reply carries no stored row and is not marked '
           'superseded (the native core and Dart do not match)',
@@ -2003,7 +2040,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (existed != null) {
       final Object? ids = r['existed'];
       if (ids is! List) {
-        throw StateError(
+        throw InvariantError(
           'srs: `import_drafts` reply has no `existed` (the native core and '
           'Dart do not match)',
         );
@@ -2198,14 +2235,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         final List<Uint8List> back = srsIngestRequeued(rest, r['requeue']);
         if (done >= rest.length && back.isNotEmpty) {
           // 内核只在截断时交回；整片交完还交回 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest requeued without truncating: $r');
+          throw InvariantError('sync2 ingest requeued without truncating: $r');
         }
         if (done >= rest.length) {
           // 段都交完了，但收尾投等待缓冲时这一片的预算用完、还有接得上的（`drainMore`）：不带段再收一片接着投。
           // 投递片必有进展（内核只在确有一项接得上却没投时才报 drainMore）；没有就是契约坏了。
           if (r['drainMore'] != true) break;
           if (rest.isEmpty && spent == 0) {
-            throw StateError('sync2 ingest drain made no progress: $r');
+            throw InvariantError('sync2 ingest drain made no progress: $r');
           }
           rest = const <Uint8List>[];
           continue;
@@ -2213,7 +2250,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (done == 0 && spent == 0) {
           // 进展只认内核报的 `spent`（落库 + 新进等待缓冲的项）：依赖方的段排在前面时一片可能全停进等待缓冲、
           // `landed` 为 0，那也是进展。交完的段与新工作都是 0 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest slice made no progress: $r');
+          throw InvariantError('sync2 ingest slice made no progress: $r');
         }
         rest = <Uint8List>[...rest.sublist(done), ...back];
       }
@@ -2233,7 +2270,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (i is int && i >= 0 && i < slice.length)
           slice[i]
         else
-          throw StateError('sync2 ingest requeue index out of range: $i'),
+          throw InvariantError('sync2 ingest requeue index out of range: $i'),
     ];
   }
 
@@ -2331,12 +2368,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   });
 
   /// 冲突中心（设计 §5.3）：待用户定的破坏性并发。
-  Future<List<Map<String, Object?>>> sync2Conflicts() async =>
-      <Map<String, Object?>>[
-        for (final Object? c
-            in (await _sync2Raw(SrsKernelOp.conflicts)).json! as List<Object?>)
+  /// 内核回包是契约数据：整份经 [parseContract] 解，形状不符是编程错误（[InvariantError]）。
+  Future<List<Map<String, Object?>>> sync2Conflicts() async {
+    final Object? json = (await _sync2Raw(SrsKernelOp.conflicts)).json;
+    return parseContract(
+      'srs sync2 conflicts',
+      json,
+      (Object? list) => <Map<String, Object?>>[
+        for (final Object? c in list! as List<Object?>)
           (c! as Map).cast<String, Object?>(),
-      ];
+      ],
+    );
+  }
 
   /// 解决一项冲突：[delete] = 以删除为准，否则保留。在 [undoable] 里时把写下的删除 / 恢复记进撤销凭据。
   Future<void> sync2Resolve(String conflictId, {required bool delete}) =>
@@ -2678,13 +2721,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 测试用：非空时下一次 [_reloadBinding] 一开始就抛它（只抛一次），模拟「命令已提交、重读身份 / 根上 ID 失败」。
   @visibleForTesting
-  StateError? debugBindingReloadFailure;
+  Exception? debugBindingReloadFailure;
 
   /// 绑定变了：身份（设备号 / 集合 / 目录 / 绑定代号，[_sync2Open]）与根上 ID 的规范形（[_loadRootIds]）整份重读。
   /// 走完才清 [_bindingStale]。
   Future<void> _reloadBinding() async {
     _bindingStale = true;
-    final StateError? injected = debugBindingReloadFailure;
+    final Exception? injected = debugBindingReloadFailure;
     if (injected != null) {
       debugBindingReloadFailure = null;
       throw injected;
@@ -2805,7 +2848,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     final List<String> out = (r['ids']! as List<Object?>).cast<String>();
     if (out.length != ids.length) {
-      throw StateError(
+      throw InvariantError(
         'canonical_ids answered ${out.length} ids for ${ids.length}',
       );
     }
@@ -2829,7 +2872,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   ({String defaultDeck, String lapis, String fushiCard}) get _roots =>
       _rootIds ??
-      (throw StateError('SrsDbStore: root ids are read when the store opens'));
+      (throw InvariantError(
+        'SrsDbStore: root ids are read when the store opens',
+      ));
 
   /// 本 profile 的根上 ID（向内核要，见 [SrsKernelIds]；规范 ID，不带盐）。绑定变了（[onBindingChanged]）作废重取。
   SrsKernelIds get kernelIds => _kernelIds ??= SrsKernelIds(profileUid);
@@ -2893,7 +2938,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsReadResult res = await _read(q, args);
     final SrsColumns t = res.table;
     final SrsColumns? e = res.tables['e'];
-    if (e == null) throw StateError('$q: reply has no edit table');
+    if (e == null) throw InvariantError('$q: reply has no edit table');
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
     final SrsIntColumn n = t.ints('n');
@@ -2910,7 +2955,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
         ),
       );
       at = end;
@@ -3011,7 +3060,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsColumns? e = res.tables['e'];
     final SrsColumns? f = res.tables['f'];
     if (e == null || f == null) {
-      throw StateError('note_views: reply has no edit / field table');
+      throw InvariantError('note_views: reply has no edit / field table');
     }
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
@@ -3034,7 +3083,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
           fields: <String, String>{
             for (int k = fAt; k < fEnd; k++) fk[k]: fs[k],
           },
@@ -3120,7 +3173,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
               min(at + kSrsEntityViewsBatchMax, wanted.length),
             ),
           })).tables['t'];
-      if (t == null) throw StateError('entity_views: reply has no view table');
+      if (t == null) {
+        throw InvariantError('entity_views: reply has no view table');
+      }
       final SrsStringColumn id = t.strings('id');
       final SrsStringColumn tag = t.strings('tag');
       final SrsStringColumn json = t.strings('v');
@@ -3272,7 +3327,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         return Hlc.decode(hlc);
       }
     }
-    throw StateError(
+    throw InvariantError(
       'srs: the `apply` reply has no HLC for the answered log $logId '
       '(the native core and Dart do not match)',
     );
@@ -3858,7 +3913,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [srsEntityWritesByInput] 的第 [at] 项：身份记录草稿必定落一条（已有的实体也照样追加），缺了是内核与 Dart 对不上。
   static String _landedEntity(List<String?> entities, int at) =>
       entities[at] ??
-      (throw StateError(
+      (throw InvariantError(
         'srs: the `apply` reply has no entityWrites item for input $at '
         '(the native core and Dart do not match)',
       ));
@@ -4126,12 +4181,20 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         'deletedAt': now().$1,
       });
     } on SrsCoreException catch (e) {
-      // 调用方（冲突页、控制通道）按 StateError 的文案区分「笔记不存在」。
-      if (e.message.contains('merge_notes: note') ||
-          e.message.contains('different note types')) {
-        throw StateError(e.message.replaceFirst('merge_notes: ', ''));
-      }
-      rethrow;
+      // 内核只有文案（gen4 `merge_notes`）：这里是唯一认文案的地方，往上交类型化的 [SrsMergeRejected]。
+      // 文案见 native/fushi_fsrs/src/store/gen4/cmd/writes_intent.rs `merge_notes`：
+      // `merge_notes: note <id> not found` / `merge_notes: notes of different note types …`。
+      final String m = e.message;
+      final SrsMergeRejectReason? reason = m.contains('different note types')
+          ? SrsMergeRejectReason.differentNoteTypes
+          : m.startsWith('merge_notes: note ') && m.endsWith(' not found')
+          ? SrsMergeRejectReason.noteMissing
+          : null;
+      if (reason == null) rethrow;
+      throw SrsMergeRejected(
+        reason,
+        e.message.replaceFirst('merge_notes: ', ''),
+      );
     }
     onEdits?.call((r['edits'] as List<Object?>?) ?? const <Object?>[]);
     return (linked: r['linked']! as int, unmatched: r['unmatched']! as int);
@@ -4954,8 +5017,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     String cardId,
     int rating, {
     int durationMs = 0,
-  }) async =>
-      (await answerAndStudy(cardId, rating, durationMs: durationMs)).log;
+    int? questionMs,
+  }) async => (await answerAndStudy(
+    cardId,
+    rating,
+    durationMs: durationMs,
+    questionMs: questionMs,
+  )).log;
 
   /// 评分并排出下一张（复习页的一次作答）：预览（一次命令）→ 写日志、刷新缓存、按 [studyDeckId] 排队（同一次
   /// `apply` 命令，见 native/fushi_fsrs/src/store/study.rs）。[studyDeckId] 为 null 只评分。
@@ -4966,11 +5034,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [expectBase]（远程作答）：调用方出题时看到的这张卡最后一条生效日志（null = 还没有日志）。核对与落库是内核的
   /// 同一条 `apply`（`expectLast`）：卡已经不在、或它的最后一条日志不是这一条（出题之后又被作答 / 撤销过）就什么都
   /// 不落，抛 [SrsStaleCardError]。
+  ///
+  /// [durationMs] 是出题到评分的总用时，[questionMs] 是其中翻面前的部分（[SrsReviewLog.questionMs]；null = 没记）。
+  /// 两者都只去掉负数、不封顶；[questionMs] 不会超过总用时。
   @override
   Future<SrsAnswerOutcome> answerAndStudy(
     String cardId,
     int rating, {
     int durationMs = 0,
+    int? questionMs,
     String? studyDeckId,
     SrsCustomStudy? custom,
     ({String? lastLogId})? expectBase,
@@ -5009,6 +5081,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         origin: SrsLogOrigin.fushi,
         reviewType: SrsReviewType.ofQueue(before.queue),
         durationMs: durationMs,
+        questionMs: srsQuestionMsWithin(questionMs, durationMs),
         paramsHash: srsParamsHash(p.algorithm, p.params),
         algorithm: p.algorithm.wire,
         utcOffsetMin: raw.day.utcOffsetMin,
@@ -5153,11 +5226,29 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Set<String> rwkvPendingDecks = const <String>{},
     Set<String> rwkvDecks = const <String>{},
   }) {
-    final List<Object?> c = (row as List?) ?? const <Object?>[];
+    // 内核 `study` 回包 `counts` 的一行（契约数据：形状不符是编程错误）。
+    final List<Object?> c = parseContract(
+      'study counts row',
+      row,
+      (Object? r) => (r as List?) ?? const <Object?>[],
+    );
     int at(int i, int fallback) =>
-        (c.length > i ? c[i] as int? : null) ?? fallback;
-    final String? reason = c.length > 7 ? c[7] as String? : null;
-    final int? minutesLeft = c.length > 8 ? c[8] as int? : null;
+        parseContract(
+          'study counts row',
+          c,
+          (reply) => reply.length > i ? reply[i] as int? : null,
+        ) ??
+        fallback;
+    final String? reason = parseContract(
+      'study counts row',
+      c,
+      (reply) => reply.length > 7 ? reply[7] as String? : null,
+    );
+    final int? minutesLeft = parseContract(
+      'study counts row',
+      c,
+      (reply) => reply.length > 8 ? reply[8] as int? : null,
+    );
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
@@ -5185,30 +5276,30 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 排队请求（[_studyRequest]）里按 RWKV-Instant 排队的牌组（[_instantInput] 的 `decks`，就绪与否都有）。
-  static Set<String> _rwkvDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
+  static Set<String> _rwkvDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: false);
+
+  /// 本进程自己拼的排队请求（[_studyRequest] / [_instantInput]）里 `rwkv.decks` 的牌组 ID：形状由这里的代码定，
+  /// 按型取、不强转。
+  static Set<String> _requestRwkvDecks(
+    Map<String, Object?> request, {
+    required bool pendingOnly,
+  }) {
+    if (request['rwkv'] case final Map<Object?, Object?> rw) {
+      if (pendingOnly && rw['pending'] != true) return const <String>{};
+      if (rw['decks'] case final Map<Object?, Object?> decks) {
+        return <String>{
+          for (final Object? d in decks.keys)
+            if (d is String) d,
+        };
+      }
+    }
+    return const <String>{};
   }
 
   /// 排队请求（[_studyRequest]）里因 RWKV 没准备好而一张复习卡都没交的 RWKV 牌组（[_instantInput] 的 `pending`）。
-  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null || rw['pending'] != true) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
-  }
+  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: true);
 
   SrsStudyState? _studyStateOf(
     Map<String, Object?> r,
@@ -5274,9 +5365,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<String, Object?> request = await _studyRequest(tree, null);
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
-    final Map<Object?, Object?> counts =
-        ((await _sync2(SrsKernelOp.study, request))['counts'] as Map?) ??
-        const <Object?, Object?>{};
+    final Map<String, Object?> studied = await _sync2(
+      SrsKernelOp.study,
+      request,
+    );
+    final Map<Object?, Object?> counts = parseContract(
+      'sync2 study',
+      studied,
+      (reply) => (reply['counts'] as Map?) ?? const <Object?, Object?>{},
+    );
     final Map<String?, List<SrsDeckView>> children =
         <String?, List<SrsDeckView>>{};
     for (final SrsDeckView d in tree.decks) {
@@ -5674,6 +5771,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (source == null) return pending;
     if (!source.ready) {
       // 不读候选卡：没准备好时 [SrsRwkvScheduling.instantRetrievability] 只触发准备并返回 null。
+      // 它按契约不以错误结束（内核起不来 / 出错只走状态事件），不等它不会把错误漏进 zone。
       unawaited(
         source.instantRetrievability(const <SrsRwkvCandidate>[], atMs: nowMs),
       );
@@ -5710,7 +5808,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (dayEnd.length != rows.length || current.length != answered.length) {
       // 违反 [SrsRwkvScheduling] 的契约（与候选同序同长）：不是「没准备好」，当成 pending 的话复习页会一直等
       // 一个已经来过的「就绪」。
-      throw StateError(
+      throw InvariantError(
         'SrsDbStore: RWKV returned ${dayEnd.length} + ${current.length} scores '
         'for ${rows.length} + ${answered.length} cards',
       );
@@ -6185,12 +6283,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       noteRows(const <String, Object?>{'pending': true});
 
   /// 一批卡 / 笔记的人读名：笔记缓存的 `sort_field`（笔记类型的排序字段——缺省第一个字段——去标签、去首尾空白，与浏览页的排序字段同口径；
-  /// 卡片按所属笔记）。固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
+  /// 卡片按所属笔记）。排序字段都非空时固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
   ///
   /// 冲突中心以前逐条 `cardDetail` / `note`（每条三次读 + 一次字段寄存器物化）：6950 条冲突的库上一次整页
   /// 重读要 2 万次读、63 s，常驻内存翻倍到 3.3 GB（BUG-4948）。
   ///
-  /// 没有缓存行、或排序字段为空的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
+  /// 排序字段为空的笔记（拍板 d6njR3G6zE：冲突中心「一台删除、一台修改」的待裁决笔记整列标题都是「—」，看不出是
+  /// 哪条）退到笔记内容：按笔记类型的字段顺序取第一个去标签后非空的字段（[_contentLabelsOf]，只读这些笔记的视图，
+  /// 一块一条命令）。内容也全空、或根本不存在的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
   Future<({Map<String, String> cards, Map<String, String> notes})>
   sortLabelsOf({
     Iterable<String> cardIds = const <String>[],
@@ -6218,10 +6318,17 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       );
       final SrsStringColumn id = n.strings('id');
       final SrsStringColumn sort = n.strings('sort_field');
+      // 只有缓存里有这条笔记、排序字段却为空的才退到内容；不存在的 ID 不多读一次。
+      final List<String> blank = <String>[];
       for (int i = 0; i < n.rows; i++) {
         final String text = sort[i].trim();
-        if (text.isNotEmpty) sortOf[id[i]] = text;
+        if (text.isNotEmpty) {
+          sortOf[id[i]] = text;
+        } else {
+          blank.add(id[i]);
+        }
       }
+      sortOf.addAll(await _contentLabelsOf(blank));
     }
     return (
       cards: <String, String>{
@@ -6233,6 +6340,37 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           if (sortOf[id] case final String text) id: text,
       },
     );
+  }
+
+  /// [sortLabelsOf] 的兜底：排序字段为空的笔记按笔记类型的字段顺序取第一个非空字段（与 `sort_field` 同口径：
+  /// [ankiStripHtml] 后去首尾空白、至多 200 个 UTF-16 码元），类型里没有的字段排在后面。读的是物化视图（含已删除的），
+  /// 不按条读。
+  Future<Map<String, String>> _contentLabelsOf(List<String> noteIds) async {
+    if (noteIds.isEmpty) return const <String, String>{};
+    final Map<String, String> out = <String, String>{};
+    for (final SrsNoteView? n in (await notes(noteIds)).values) {
+      if (n == null) continue;
+      final SrsNoteTypeView? type = await noteType(n.noteTypeId);
+      final List<String> order = <String>[
+        ...?type?.fields.map((SrsFieldDef f) => f.id),
+        for (final String id in n.fields.keys)
+          if (type == null || !type.fields.any((SrsFieldDef f) => f.id == id))
+            id,
+      ];
+      for (final String fieldId in order) {
+        final String text = ankiStripHtml(n.field(fieldId)).trim();
+        if (text.isEmpty) continue;
+        // 截断不劈开代理对。
+        final int cut = text.length <= 200
+            ? text.length
+            : (text.codeUnitAt(199) & 0xFC00) == 0xD800
+            ? 199
+            : 200;
+        out[n.id] = text.substring(0, cut);
+        break;
+      }
+    }
+    return out;
   }
 
   /// 标志类 / 设置类的同步冲突（被覆盖的候选），不含机器产出（第六轮审查第 10 条）与界面状态（折叠）。
@@ -6429,7 +6567,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       try {
         await _loadLocal();
       } on Object catch (reloadError) {
-        _unusable = StateError(
+        _unusable = SrsStoreUnusableError(
           'SRS store is unusable: reloading local state after a failed '
           'write failed ($reloadError); original error: $error',
         );
@@ -6439,7 +6577,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 写失败后重读本机状态也失败时置上（见 [_commandOrReload]）；之后进独占区的写入都抛它。
-  StateError? _unusable;
+  SrsStoreUnusableError? _unusable;
 
   /// 改投影的命令的回包：先核对内核写下的修订号与纪元（`localRevision` / `localEpoch`）在，再把投影变化接进内存
   /// （[_absorbProjection]）。修订号与纪元以内核写下的为准——内核在命令的同一笔事务里从**库里的值**推进
@@ -6456,7 +6594,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Object? revision = r['localRevision'];
     final Object? epoch = r['localEpoch'];
     if (revision is! int || epoch is! String) {
-      throw StateError(
+      throw InvariantError(
         'srs: a projecting command reply lacks `localRevision` / `localEpoch` '
         '(the native core did not write the local state row)',
       );
@@ -6735,6 +6873,14 @@ class SrsStudyState {
 /// `time` 时同样封顶；只有复习历史捐赠包写原值。
 const int kSrsMaxAnswerDurationMs = 60000;
 
+/// 翻面前用时落进日志前的规整：null 照旧（没记）；负数按 0；不超过总用时 [durationMs]（负数按 0）。
+int? srsQuestionMsWithin(int? questionMs, int durationMs) {
+  if (questionMs == null) return null;
+  final int total = durationMs < 0 ? 0 : durationMs;
+  if (questionMs < 0) return 0;
+  return questionMs > total ? total : questionMs;
+}
+
 /// [log] 计入学习用时的作答用时（与内核 `history::counted_answer_ms` 同一条规则）：负数按 0；Fushi 记的封到
 /// [kSrsMaxAnswerDurationMs]；Anki 导入的照 Anki 记的值（它已按那份集合的 `maxTaken` 封过）。
 int srsCountedAnswerMs(SrsReviewLog log) {
@@ -6808,8 +6954,10 @@ final Converter<List<int>, Object?> _utf8Json = utf8.decoder.fuse(json.decoder);
 class _RefreshPrefetch {
   static final Object zoneKey = Object();
 
-  static _RefreshPrefetch? get current =>
-      Zone.current[zoneKey] as _RefreshPrefetch?;
+  static _RefreshPrefetch? get current => switch (Zone.current[zoneKey]) {
+    final _RefreshPrefetch p => p,
+    _ => null,
+  };
 
   /// `<kind>/<entityId>` → 修改记录原文 + 服务器时刻（[SrsDbStore._prefetchEdits]）。
   final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};
@@ -7266,7 +7414,7 @@ List<String?> srsEntityWritesByInput(int inputs, Map<String, Object?> reply) {
     final Object? at = e[0];
     if (at == null) continue;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims entity input $at twice or out of range '
         '(the native core and Dart do not match)',
       );
@@ -7311,7 +7459,7 @@ List<SrsWrittenItem?> srsWrittenByInput(
   void claim(Object? at, SrsWrittenItem item) {
     if (at == null) return;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims input $at twice or out of range '
         '(the native core and Dart do not match)',
       );

@@ -19,9 +19,11 @@
    分支调度一次性 post-frame callback → `_openExternalVideo(path)`（去重 / 封面 / 落库
    在 `lib/src/media/video/external_video_ingest.dart` 的 `upsertExternalVideoBook`，
    音乐库本地 MV「在视频播放器中观看」也走它，见 `music_local_video.dart`）：
-   - bookUid 用 `externalVideoBookUid(path)`（规范化路径的 sha1 前 12 位，前缀
-     `video/ext/`）——**幂等**：同一文件重复打开复用同条记录、保留进度。
-   - 不存在则 `saveVideoBook`（title=文件名，videoPath=外部绝对路径，**不复制**）。
+   - 经视频入库单一入口 `VideoLibraryIntake.admitLocalFiles`（`packages/fushi_engine/lib/media/video/video_library_intake.dart`）
+     按路径认：同一文件已在库（任何 bookUid）复用同条记录、保留进度；认得出搬了家的
+     库内行就改指它。
+   - 新建时 bookUid 用 `externalVideoBookUid(path)`（规范化路径的 sha1 前 12 位，前缀
+     `video/ext/`），title=文件名，videoPath=外部绝对路径，**不复制**。
    - 用全局 `navigatorKey` push `VideoFushiPage(bookUid, repo)` 播放。
    - 字幕**无需预解析**：`VideoFushiPage._init` 在 `subtitleSource` 为空时自动
      探测同名 sidecar 字幕（`findSidecarSubtitle`：`.ja.srt > .ja.ass > .srt >

@@ -156,8 +156,11 @@ void main() {
     await captureFlutterFrame(tester, 'jf_album_downloaded', settle: false);
     for (final String uid in uids) {
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(File(row.filePath).existsSync(), isTrue);
-      expect(row.filePath, isNot(contains('api_key')));
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isTrue);
+      expect(
+        rootRegistry.resolveNullable(row.filePath),
+        isNot(contains('api_key')),
+      );
       // ignore: avoid_print
       print('[itest] downloaded $uid -> ${row.filePath} (${row.sizeBytes} B)');
     }
@@ -166,7 +169,10 @@ void main() {
     final List<MusicPlayItem> items = <MusicPlayItem>[
       for (final MusicServerTrack t in tracks) musicServerPlayItem(client, t),
     ];
-    expect(items.first.path, index.rowOf(uids.first)!.filePath);
+    expect(
+      items.first.path,
+      rootRegistry.resolveNullable(index.rowOf(uids.first)!.filePath),
+    );
 
     // 4b. 同身份、地址不可达的客户端（等同服务器离线）：照样放本地文件。
     final JellyfinServerConfig dead = JellyfinServerConfig(
@@ -189,21 +195,24 @@ void main() {
       for (final MusicServerTrack t in tracks) musicServerPlayItem(offline, t),
     ];
     await tester.runAsync(
-      () => app.musicSession.engine.playQueue(offlineItems),
+      () => app.musicHost.musicSession.engine.playQueue(offlineItems),
     );
     Duration pos = Duration.zero;
     for (int i = 0; i < 60 && pos < const Duration(milliseconds: 500); i++) {
       await settleFrames(1);
-      pos = app.musicSession.engine.position;
+      pos = app.musicHost.musicSession.engine.position;
     }
-    final MusicPlayItem? current = app.musicSession.engine.current;
+    final MusicPlayItem? current = app.musicHost.musicSession.engine.current;
     // ignore: avoid_print
     print('[itest] offline playing ${current?.path} at $pos');
-    expect(current?.path, index.rowOf(uids.first)!.filePath);
+    expect(
+      current?.path,
+      rootRegistry.resolveNullable(index.rowOf(uids.first)!.filePath),
+    );
     expect(File(current!.path).existsSync(), isTrue);
     expect(pos, greaterThan(Duration.zero), reason: '本地文件应在播放');
     await captureFlutterFrame(tester, 'jf_offline_playing', settle: false);
-    await tester.runAsync(() => app.musicSession.engine.stop());
+    await tester.runAsync(() => app.musicHost.musicSession.engine.stop());
 
     // 4c. 删掉服务器配置：曲库里这几首仍可用（离线副本）。
     await tester.runAsync(
@@ -221,11 +230,13 @@ void main() {
     expect(mine.every((MusicRemoteEntry e) => e.server == null), isTrue);
     expect(
       mine.first.playItem(const <String, MusicAlbumRow>{})?.path,
-      index.rowOf(mine.first.trackUid)!.filePath,
+      rootRegistry.resolveNullable(index.rowOf(mine.first.trackUid)!.filePath),
     );
 
     // 收尾：移出曲库 → 离线副本连文件删掉（下载 ⊂ 音乐库）。
-    final String anyFile = index.rowOf(uids.first)!.filePath;
+    final String anyFile = rootRegistry.resolve(
+      index.rowOf(uids.first)!.filePath,
+    );
     await tester.runAsync(() async {
       await db.removeMusicRemoteTracksFromLibrary(uids, at: 1);
       await index.dropDownloadsOutsideLibrary(uids);

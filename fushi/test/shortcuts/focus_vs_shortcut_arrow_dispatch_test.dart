@@ -5,6 +5,7 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-263 — 焦点遍历与方向键快捷键互抢的根因修复回归测试。
 ///
@@ -68,6 +69,7 @@ void main() {
           child: FushiFocusRoot(
             child: FushiFocusRing(
               child: wrapWithGlobalNavigation(
+                registry: defaultShortcutRegistry(),
                 navigatorKey: navKey,
                 focusNavigationEnabled: focusNavigationEnabled,
                 child: Builder(

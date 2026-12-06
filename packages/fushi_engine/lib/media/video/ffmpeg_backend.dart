@@ -154,13 +154,13 @@ String extractFfmpegFailureReason(String stderr) {
   const String genericTrailer = 'conversion failed!';
   String? tail;
   String? trailer;
-  for (int i = lines.length - 1; i >= 0; i--) {
-    if (!isErrorLine(lines[i])) continue;
-    if (lines[i].toLowerCase() == genericTrailer) {
-      trailer ??= lines[i];
+  for (final String line in lines.reversed) {
+    if (!isErrorLine(line)) continue;
+    if (line.toLowerCase() == genericTrailer) {
+      trailer ??= line;
       continue;
     }
-    tail = lines[i];
+    tail = line;
     break;
   }
   if (tail != null) {
@@ -168,12 +168,11 @@ String extractFfmpegFailureReason(String stderr) {
       (String l) => l.toLowerCase().startsWith('stream mapping:'),
     );
     if (mapping >= 0) {
-      for (int i = mapping + 1; i < lines.length; i++) {
-        if (!isErrorLine(lines[i]) ||
-            lines[i].toLowerCase() == genericTrailer) {
+      for (final String line in lines.skip(mapping + 1)) {
+        if (!isErrorLine(line) || line.toLowerCase() == genericTrailer) {
           continue;
         }
-        return lines[i] == tail ? tail : '${lines[i]} | $tail';
+        return line == tail ? tail : '$line | $tail';
       }
     }
     return tail;
@@ -197,8 +196,8 @@ String extractFfmpegFailureReason(String stderr) {
         lower.startsWith('lib');
   }
 
-  for (int i = lines.length - 1; i >= 0; i--) {
-    if (!isNoise(lines[i])) return lines[i];
+  for (final String line in lines.reversed) {
+    if (!isNoise(line)) return line;
   }
   return lines.last;
 }

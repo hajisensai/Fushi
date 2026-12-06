@@ -46,10 +46,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
-    show
-        FushiSpring,
-        fushiExpressiveDefaultSpatial,
-        fushiExpressiveMotionEnabled;
+    show FushiSpring, fushiExpressiveDefaultSpatial;
 import 'package:fushi/src/utils/misc/platform_utils.dart' show WindowSizeClass;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
@@ -333,34 +330,74 @@ double adaptiveNavRailWidthFor(BuildContext context, {required bool extended}) {
       kMaterialNavRailFloatingInset;
 }
 
+/// 宽屏主导航（非 compact 尺寸档）此刻的形态。首页外壳画哪一种、桌面自绘
+/// 标题栏缩进多少，都从 [resolveAdaptiveNavLayout] 这一份结果派生，两边不会
+/// 各算一套。
+enum AdaptiveNavLayout {
+  /// 只有图标的窄条 rail（MD3 收起 rail / Apple 窄窗口窄条）。
+  railCollapsed,
+
+  /// MD3 的 M3E 展开 rail（220）。
+  railExpanded,
+
+  /// Apple 设计系统宽窗口的贴边侧栏（[AppleSidebarTabsShell] 侧栏态）。
+  appleSidebar,
+
+  /// Apple 设计系统宽窗口收成顶部标签栏（[AppleSidebarTabsShell] 标签栏态，
+  /// 左边没有侧栏）。
+  appleTabBar,
+}
+
 /// 窗口本身该不该给展开的侧栏（不看用户手动收展）：expanded 档且不是横屏矮
-/// 窗口。Apple 设计系统据此决定画贴边侧栏还是窄条（`home_page.dart`）。
-bool adaptiveNavSidebarByWindow(
+/// 窗口。
+bool _navSidebarByWindow(
   BuildContext context, {
   required WindowSizeClass sizeClass,
 }) =>
     sizeClass == WindowSizeClass.expanded &&
     !isFushiCompactLandscapeWindow(context);
 
-/// 宽屏主导航此刻是否展开。默认按 [adaptiveNavSidebarByWindow]：expanded
-/// （≥840）展开、medium 收起；横屏矮窗口（横屏手机，见
-/// [isFushiCompactLandscapeWindow]）虽宽到 expanded 档也默认收起——展开侧栏占掉
-/// 四分之一宽，竖向只摆得下四个目的地，顶部菜单钮 + 品牌位又吃掉三分之一高。
-/// MD3 下用户可以用 rail 顶部的菜单钮手动切换并记忆（[userExpanded]，null = 没
-/// 切过）；Apple 设计系统的侧栏没有这颗钮，恒按窗口。首页 rail 与桌面标题栏的
-/// 缩进都经这里，两边不会各算一套。
-bool adaptiveNavRailExtended(
+/// 宽屏主导航此刻的形态（单一判据）。窗口默认：expanded（≥840）给展开侧栏、
+/// medium 收起；横屏矮窗口（横屏手机，见 [isFushiCompactLandscapeWindow]）虽宽到
+/// expanded 档也默认收起——展开侧栏占掉四分之一宽，竖向只摆得下四个目的地，
+/// 顶部菜单钮 + 品牌位又吃掉三分之一高。
+///
+/// [userExpanded] 是用户手动选的展开 / 收起记忆（null = 没切过）：
+/// - MD3：rail 顶部菜单钮切换，展开 / 收起 rail 跟着它；
+/// - Apple：窗口给侧栏时，侧栏右上的按钮切成顶部标签栏（[userExpanded] ==
+///   false → [AdaptiveNavLayout.appleTabBar]），与 MD3 同一个偏好；窗口不给侧栏
+///   时恒是窄条，不看记忆。
+AdaptiveNavLayout resolveAdaptiveNavLayout(
   BuildContext context, {
   required WindowSizeClass sizeClass,
   bool? userExpanded,
 }) {
-  final bool byWindow = adaptiveNavSidebarByWindow(
-    context,
-    sizeClass: sizeClass,
-  );
-  if (isGlassDesign(context)) return byWindow;
-  return userExpanded ?? byWindow;
+  final bool byWindow = _navSidebarByWindow(context, sizeClass: sizeClass);
+  if (isGlassDesign(context)) {
+    if (!byWindow) return AdaptiveNavLayout.railCollapsed;
+    return userExpanded == false
+        ? AdaptiveNavLayout.appleTabBar
+        : AdaptiveNavLayout.appleSidebar;
+  }
+  return (userExpanded ?? byWindow)
+      ? AdaptiveNavLayout.railExpanded
+      : AdaptiveNavLayout.railCollapsed;
 }
+
+/// 宽屏主导航在内容左边占掉的宽（桌面自绘标题栏据此缩进）：标签栏态左边
+/// 没有侧栏为 0，其余按 [adaptiveNavRailWidthFor]。
+double adaptiveNavLeadingWidth(
+  BuildContext context,
+  AdaptiveNavLayout layout,
+) => switch (layout) {
+  AdaptiveNavLayout.appleTabBar => 0,
+  AdaptiveNavLayout.railCollapsed => adaptiveNavRailWidthFor(
+    context,
+    extended: false,
+  ),
+  AdaptiveNavLayout.railExpanded || AdaptiveNavLayout.appleSidebar =>
+    adaptiveNavRailWidthFor(context, extended: true),
+};
 
 /// 胶囊离屏幕底边的距离。iOS 26 的标签栏浮在 home indicator 之上、并不让出
 /// 整条手势区（演示同样忽略 safe area），所以只吃掉手势区的一部分，最少 16。
@@ -1771,7 +1808,7 @@ class _MaterialFloatingBarState extends State<_MaterialFloatingBar>
     if (oldWidget.minimized != widget.minimized) {
       _min.animateTo(
         widget.minimized ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -2348,7 +2385,7 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
   /// 「按住不动、想好了再拖」的路径，并给一下拎起触感）。
   void _beginDrag(Offset localPosition, {required bool lift}) {
     if (widget.dragTargets == null || _dragging) return;
-    _dragFollows = fushiExpressiveMotionEnabled(context);
+    _dragFollows = fushiMotionEnabled(context);
     if (lift) fushiLiftHaptic(context);
     _lift.animateTo(1, animate: _dragFollows);
     setState(() {
@@ -2474,7 +2511,7 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
     if (oldWidget.selectedId != widget.selectedId) {
       final Rect? from = _painted ?? _rectOf(oldWidget.selectedId);
       final bool animate =
-          fushiExpressiveMotionEnabled(context) &&
+          fushiMotionEnabled(context) &&
           from != null &&
           oldWidget.selectedId != null;
       _progress.animateTo(0, animate: false);
@@ -3169,10 +3206,7 @@ class _AnimatedRailWidthState extends State<_AnimatedRailWidth>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.width != widget.width) {
       _narrowEnd = math.min(_width.value, widget.width);
-      _width.animateTo(
-        widget.width,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _width.animateTo(widget.width, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -3455,7 +3489,8 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
     final bool dark =
         Theme.of(context).colorScheme.brightness == Brightness.dark;
     final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-    final bool reduceMotion = widget.duration == Duration.zero;
+    final Duration duration = fushiMotionDuration(context, widget.duration);
+    final bool reduceMotion = duration == Duration.zero;
     final bool morph = !solid && !reduceMotion;
     final GlassQuality quality = fushiGlassQuality(context, prominent: true);
     const double radius = kGlassNavBarCapsuleHeight / 2;
@@ -3536,15 +3571,13 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
         onHorizontalDragCancel: widget.swipeSelect ? _onDragEnd : null,
         child: SpringBuilder(
           value: morph && _down ? 1.04 : 1.0,
-          spring: GlassSpring.snappy(
-            duration: const Duration(milliseconds: 300),
-          ),
+          spring: GlassSpring.snappy(duration: Durations.medium2),
           builder: (BuildContext context, double scale, Widget? _) {
             return Transform.scale(
               scale: scale,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: widget.width),
-                duration: widget.duration,
+                duration: duration,
                 curve: widget.curve,
                 builder: (BuildContext context, double w, Widget? _) {
                   // 宽度动画中 / 最小化时裁到胶囊内（隐藏层是定宽溢出盒）；
@@ -3574,7 +3607,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
                             value: align,
                             springWhenActive: GlassSpring.interactive(),
                             springWhenReleased: GlassSpring.snappy(
-                              duration: const Duration(milliseconds: 350),
+                              duration: Durations.medium3,
                             ),
                             active: _dragging,
                             builder:
@@ -3594,9 +3627,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
                                         ? 1.0
                                         : 0.0,
                                     spring: GlassSpring.snappy(
-                                      duration: const Duration(
-                                        milliseconds: 300,
-                                      ),
+                                      duration: Durations.medium2,
                                     ),
                                     builder:
                                         (
@@ -4549,7 +4580,7 @@ Widget adaptiveNavRail({
 }) {
   // [extended]：玻璃设计系统是图标 + 文字的悬浮侧栏 / 窄条；MD3 是 M3E 的
   // 展开 rail（220）/ 收起 rail（96）。[onToggleExtended] 非空时 MD3 rail 顶部
-  // 画菜单钮切换两态（调用方负责记住，见 [adaptiveNavRailExtended]）。
+  // 画菜单钮切换两态（调用方负责记住，见 [resolveAdaptiveNavLayout]）。
   return _MaterialNavCluster(
     axis: Axis.vertical,
     currentIndex: currentIndex,

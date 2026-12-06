@@ -22,7 +22,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_anki/fushi_anki.dart' show CardSourceKind, CardSourceLink;
 import 'package:fushi_core/fushi_core.dart';
@@ -199,7 +198,7 @@ typedef CardSourceBookRelocator =
 Future<List<ReaderSourceRelocation>> relocateInBackgroundIsolate(
   String extractDir,
   List<ReaderSourceRelocationRequest> requests,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => relocateReaderSourceSpansInExtractedBook((
     extractDir: extractDir,
     requests: requests,

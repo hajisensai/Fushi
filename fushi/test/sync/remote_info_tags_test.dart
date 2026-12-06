@@ -92,7 +92,7 @@ void main() {
           bookKey: 'BookA',
           title: 'BookA',
           epubPath: '/tmp/BookA.epub',
-          extractDir: '/tmp/BookA',
+          extractDir: rootRegistry.toStored('/tmp/BookA'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -115,7 +115,7 @@ void main() {
           bookKey: 'Bare',
           title: 'Bare',
           epubPath: '/tmp/Bare.epub',
-          extractDir: '/tmp/Bare',
+          extractDir: rootRegistry.toStored('/tmp/Bare'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -131,7 +131,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'vid-uid',
           title: 'MyVideo',
-          videoPath: '/tmp/v.mp4',
+          videoPath: rootRegistry.toStored('/tmp/v.mp4'),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );

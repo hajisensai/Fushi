@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
@@ -33,17 +34,31 @@ FushiDatabase _memDb() =>
 const String _peerKey = 'mihon-573c-peer-series';
 const String _token = 'interconnect-manga-chapter-progress';
 
+/// host 上的章节式作品：Mihon 书架条目（带描述符，`BookProgressShape` 判章节式），
+/// 按章下载的页图在 `<extractDir>/chapters/` 下（BUG-2474 的 hasMangaChapters）。
 Future<EpubBookRow> _seedHostSeries(FushiDatabase db) async {
+  const OnlineMangaLibraryEntry entry = OnlineMangaLibraryEntry(
+    runtime: OnlineMangaRuntimeKind.mihon,
+    extensionPackage: 'eu.kanade.tachiyomi.extension.test',
+    sourceId: '1',
+    series: OnlineMangaSeries(
+      key: '/series/peer',
+      title: 'Peer series',
+      raw: <String, Object?>{},
+    ),
+    chapters: <OnlineMangaChapter>[],
+  );
   await db.insertEpubBook(
     EpubBooksCompanion.insert(
       bookKey: _peerKey,
       title: 'Peer series',
       epubPath: '',
-      extractDir: '/tmp/$_peerKey',
+      extractDir: rootRegistry.toStored('/tmp/$_peerKey'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
       format: const Value<String>('manga'),
+      sourceMetadata: Value<String?>(entry.encode()),
     ),
   );
   return (await db.getEpubBook(_peerKey))!;
@@ -66,7 +81,7 @@ Future<EpubBookRow> _seedClientShelfRow(FushiDatabase db) async {
       bookKey: localKey,
       title: 'Peer series',
       epubPath: '',
-      extractDir: '',
+      extractDir: null,
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -135,7 +150,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(_token);
+    await repo.applyManualFushiClientToken(_token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -162,19 +177,15 @@ void main() {
     dictionaryResourceRoot: work,
     audioDatabaseRoot: work,
     tempDir: work,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   test('只有章节式互联漫画走章级同步', () async {
     await startServer(withLibrary: true);
     final EpubBookRow book = await _seedClientShelfRow(clientDb);
     expect(InterconnectMangaChapterSync.hostBookKeyOf(book), _peerKey);
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
+    expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
+    expect(book.progressShape.hasBookLevel, isFalse);
     final EpubBookRow host = await _seedHostSeries(hostDb);
     expect(InterconnectMangaChapterSync.syncsChapterProgress(host), isFalse);
   });
@@ -196,7 +207,9 @@ void main() {
     final EpubBookRow book = await _seedClientShelfRow(clientDb);
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.localBookProgressPulled, 1);
 
@@ -209,8 +222,9 @@ void main() {
     expect(ch1.updatedAt, now - 9000);
 
     // 「继续阅读」按 updatedAt 选章：两端选到同一话。
-    final OnlineMangaLibraryEntry entry =
-        InterconnectBookProgressSync.interconnectMangaEntryOf(book)!;
+    final OnlineMangaLibraryEntry entry = OnlineMangaLibraryEntry.tryParse(
+      book.sourceMetadata,
+    )!;
     final OnlineMangaLibraryEntry withChapters = entry.copyWith(
       chapters: <OnlineMangaChapter>[
         const OnlineMangaChapter(
@@ -236,7 +250,9 @@ void main() {
 
     // 再跑一轮：两端已一致，什么都不写。
     final SyncRunReport again = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(again, backend);
+    await orchestrator().runKinds(again, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(again.localBookProgressPulled, 0);
     expect(again.bookProgressSent, 0);
   });
@@ -271,7 +287,9 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.bookProgressSent, 1);
     expect(report.localBookProgressPulled, 1);
@@ -325,7 +343,9 @@ void main() {
     await _putChapter(clientDb, book, 'ch-1', page: 3, at: 1000);
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.bookProgressSent, 0);
 

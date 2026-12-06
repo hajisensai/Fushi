@@ -4,7 +4,7 @@ import 'reader_history_source_corpus.dart';
 /// 守卫（TODO-160子d / BUG-227 / TODO-291 阶段2）：书架长按 EPUB 书籍菜单的 extraActions
 /// 含悬浮字幕入口。TODO-291 阶段2 把该入口从「只切 setShowFloatingLyric 偏好」升级为
 /// 「启动该书的后台听书会话」（无正在播用该书启动 + 拉悬浮窗；该书已是活动会话则停止），
-/// 走 AppModel.startBackgroundListening / stopBackgroundListening。host 跑不到 dialog
+/// 走 AudiobookSessionHost.startBackgroundListening / stopBackgroundListening。host 跑不到 dialog
 /// 渲染与 Platform 分支，故源码扫描钉接线。
 void main() {
   late String src;

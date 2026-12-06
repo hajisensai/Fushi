@@ -25,6 +25,8 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 void main() {
@@ -88,21 +90,15 @@ void main() {
     });
 
     test('showSyncCompareDialog 遍历所有启用通道取第一条已认证后端', () {
-      final String source = _readSource(
+      final DartSource source = DartSource.library(
         'lib/src/sync/sync_compare_dialog.dart',
       );
       // 后端解析抽成 resolveSyncCompareBackend（对话框与控制通道 `sync compare`
       // 共用），守卫跟着钉在它身上，对话框只许经它解析。
-      final String resolver = _functionSource(
-        source,
-        'Future<SyncBackend?> resolveSyncCompareBackend(',
-        '/// 拉一次对比数据',
+      final String resolver = source.declarationCode(
+        'resolveSyncCompareBackend',
       );
-      final String body = _functionSource(
-        source,
-        'Future<void> showSyncCompareDialog(',
-        '/// 同步对比对话框：',
-      );
+      final String body = source.declarationCode('showSyncCompareDialog');
 
       expect(
         resolver,
@@ -137,14 +133,4 @@ String _readSource(String relativePath) {
   final File file = File(relativePath);
   expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
   return file.readAsStringSync().replaceAll('\r\n', '\n');
-}
-
-/// 切出 [start] 到 [end] 之间的函数体（同 `reader_paginate_lyrics_guard_static_test`
-/// 的范式）。两个标记都必须存在，否则守卫会静默扫空区间、负向断言真空通过。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '缺起始标记：$start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: '缺结束标记：$end');
-  return source.substring(startIndex, endIndex);
 }

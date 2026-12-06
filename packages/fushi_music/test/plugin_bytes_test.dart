@@ -41,6 +41,7 @@ module.exports = {
 
   test('请求体以字节交给宿主，响应体原样交回插件', () async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

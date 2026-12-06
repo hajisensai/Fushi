@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2466：连续模式听书跟随滚动跨过一个视口以上必须瞬时落地（smooth 补间会把途中
 /// 所有页 arrive 进阅读账本 = 字数虚增 / 字/时爆表）；一个视口之内保持 TODO-825 的
@@ -8,9 +9,9 @@ import 'package:test/test.dart';
 /// （node vm 原样执行 `scrollToTarget`），这里驱动它并钉源码形状。
 void main() {
   test('scrollToTarget：followBehavior 按位移 vs 视口选 smooth / auto（源码）', () {
-    final String src = File(
-      'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    final String src = readReaderSources(
+      engine: const <String>['mode_paginated', 'mode_continuous'],
+    );
     final int s = src.indexOf('  scrollToTarget: function(target) {');
     final int e = src.indexOf('  revealElement: function(element) {', s);
     expect(s, greaterThanOrEqualTo(0));

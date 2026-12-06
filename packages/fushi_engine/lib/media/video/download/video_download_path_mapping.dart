@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 
 /// 某个下载后端配置档的路径映射快照。
 ///
@@ -92,7 +93,7 @@ class VideoDownloadPathMapping {
        localRoot = p.normalize(p.absolute(localRoot)),
        localCaseSensitive = localCaseSensitive ?? !Platform.isWindows {
     if (this.remoteRoot.isEmpty || this.localRoot.isEmpty) {
-      throw ArgumentError('download path mapping roots must not be empty');
+      throw ContractError('download path mapping roots must not be empty');
     }
   }
 

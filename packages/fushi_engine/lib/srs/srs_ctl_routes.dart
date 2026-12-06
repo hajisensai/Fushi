@@ -105,8 +105,36 @@ Future<SrsCtlTarget> srsCtlOpen(SrsCtlHost host, CtlCall call) async =>
 /// [call] 这次调用作用的 profile（多 profile 宿主）；单库宿主、或这次调用没取过库时 null。
 String? srsCtlProfileOf(CtlCall call) => _targetByCall[call]?.profile;
 
-/// 路由表本体：宿主依赖按 [host] 注入。
-List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
+/// 路由表：宿主依赖按 [host] 注入，已包关库映射（[srsCtlMapClosedStore]）。
+List<CtlRoute> srsCtlRoutes(SrsCtlHost host) =>
+    srsCtlMapClosedStore(_srsCtlRouteTable(host));
+
+/// 复习控制路由（[kSrsCtlRoot] 下）的关库映射：执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：
+/// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
+/// 路由按别的异常顺手接成别的码。[kSrsCtlRoot] 下的每张路由表都在装配处套这一次（engine 的 [srsCtlRoutes]、
+/// app 的制卡历史导入）；装配点有守卫按 [srsCtlMapsClosedStore] 查，漏套就红。
+///
+/// 映射接在路由的唯一入口上（[CtlRoute.bindFailureTranslator]，与宿主的存储翻译并列），
+/// 不重建路由：路由上声明的可用性门、参数整理、操作描述原样保留。
+List<CtlRoute> srsCtlMapClosedStore(Iterable<CtlRoute> routes) => <CtlRoute>[
+  for (final CtlRoute route in routes)
+    route..bindFailureTranslator(srsCtlClosedStoreFailure),
+];
+
+/// [route] 是否经过 [srsCtlMapClosedStore]。
+bool srsCtlMapsClosedStore(CtlRoute route) =>
+    route.translatesWith(srsCtlClosedStoreFailure);
+
+/// 关库映射本体：执行途中库被关、副本已作废 → 409 conflict；其余不认（null）。
+CtlFailure? srsCtlClosedStoreFailure(Object error) => switch (error) {
+  SrsCoreClosedException(:final String message) => CtlFailure.conflict(message),
+  // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
+  SrsStoreUnusableError(:final String message) => CtlFailure.conflict(message),
+  _ => null,
+};
+
+/// 路由表本体（未包关库映射，见 [srsCtlRoutes]）。
+List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
   // 旧版本保留副本（D32）：到期状态。
   CtlRoute.get('$kSrsCtlRoot/retained', (CtlCall call) async {
     final String dir = _retainedDir(host);
@@ -427,11 +455,13 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
       );
       report = r;
       srsCtlUndo[call] = undo;
-    } on StateError catch (e) {
-      final String message = e.message;
-      throw message.contains('not found')
-          ? CtlFailure.notFound(message)
-          : CtlFailure.badRequest(message);
+    } on SrsMergeRejected catch (e) {
+      throw switch (e.reason) {
+        SrsMergeRejectReason.noteMissing => CtlFailure.notFound(e.message),
+        SrsMergeRejectReason.differentNoteTypes => CtlFailure.badRequest(
+          e.message,
+        ),
+      };
     }
     final SrsNoteView? kept = await store.note(keep);
     return <String, Object?>{

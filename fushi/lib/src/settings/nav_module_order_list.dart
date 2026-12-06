@@ -193,9 +193,8 @@ class _NavModuleOrderListState extends State<NavModuleOrderList> {
         final ({String label, IconData icon}) identity = widget.identityOf(
           module,
         );
-        final bool enabled = widget.settingsContext.appModel.moduleEnabled(
-          module,
-        );
+        final bool enabled = widget.settingsContext.appModel.prefsRepo
+            .moduleEnabled(module);
         final String? hint = widget.hintOf?.call(module);
         return Semantics(
           key: ValueKey<String>('nav-module-semantics-${module.name}'),

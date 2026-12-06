@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import '../../helpers/engine_storage_sandbox.dart';
 
@@ -34,10 +35,12 @@ void main() {
     useEngineStorageSandbox();
 
     late HttpServer server;
+    late ModelAssetManager assets;
     final List<HttpResponse> held = <HttpResponse>[];
 
     setUp(() async {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      assets = ModelAssetManager();
     });
     tearDown(() async {
       for (final HttpResponse response in held) {
@@ -68,6 +71,7 @@ void main() {
         await for (final int received in downloadMangaPanelModel(
           clientFactory: () => client = _LoopbackClient(server.port),
           stallTimeout: const Duration(milliseconds: 300),
+          assets: assets,
         )) {
           progress.add(received);
         }
@@ -79,6 +83,38 @@ void main() {
       expect(client.closed, isTrue);
       expect((await partFile()).existsSync(), isFalse);
       expect((await mangaPanelModelFile()).existsSync(), isFalse);
+    }, timeout: const Timeout(Duration(seconds: 30)));
+
+    // 离开页面（监听方取消订阅）不停下载：下载归进程，回到页面接得回来。
+    test('a listener leaving does not stop the download; it can be attached '
+        'again', () async {
+      int requests = 0;
+      server.listen((HttpRequest request) async {
+        requests++;
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..bufferOutput = false
+          ..add(List<int>.filled(4096, 7));
+        await request.response.flush();
+        held.add(request.response);
+      });
+      final Completer<void> firstChunk = Completer<void>();
+      final StreamSubscription<int> page =
+          downloadMangaPanelModel(
+            clientFactory: () => _LoopbackClient(server.port),
+            stallTimeout: const Duration(seconds: 20),
+            assets: assets,
+          ).listen((int _) {
+            if (!firstChunk.isCompleted) firstChunk.complete();
+          }, onError: (Object _) {});
+      await firstChunk.future;
+      await page.cancel();
+      expect(assets.isInstalling(kMangaPanelModelAssetId), isTrue);
+      final Stream<int>? again = attachMangaPanelModelDownload(assets: assets);
+      expect(again, isNotNull);
+      expect(await again!.first, 4096);
+      expect(requests, 1);
+      await cancelMangaPanelModelDownload(assets: assets);
     }, timeout: const Timeout(Duration(seconds: 30)));
 
     // 路线图 #3722 c12 遗留：设置页、高级制卡、制卡对话框三个入口共用一个 `.part`，
@@ -102,6 +138,7 @@ void main() {
           downloadMangaPanelModel(
                 clientFactory: () => _LoopbackClient(server.port),
                 stallTimeout: const Duration(milliseconds: 500),
+                assets: assets,
               )
               .forEach((int received) {
                 firstProgress.add(received);
@@ -114,6 +151,7 @@ void main() {
       Object? secondError;
       await downloadMangaPanelModel(
         clientFactory: () => _LoopbackClient(server.port),
+        assets: assets,
       ).forEach(secondProgress.add).catchError((Object e) => secondError = e);
       await first;
 
@@ -125,9 +163,9 @@ void main() {
       expect((await partFile()).existsSync(), isFalse);
     }, timeout: const Timeout(Duration(seconds: 30)));
 
-    // 取消只在下载体产出下一块时生效：卡在等数据的旧下载要到超时才走到 finally 删
-    // `.part`。取消后马上再点下载，新那次不能在旧那次清理完之前就开写同一个 `.part`
-    // （否则旧那次的清理删掉新那次正在写的暂存文件）。
+    // 取消后马上再点下载，新那次不能在旧那次清理完之前就开写同一个 `.part`
+    // （否则旧那次的清理删掉新那次正在写的暂存文件）；也不能挂到那份注定以取消
+    // 结束的下载上白白收到「已取消」。
     test('a download started right after a cancel waits for the cancelled '
         'one to clean up its .part', () async {
       final File part = await partFile();
@@ -142,23 +180,28 @@ void main() {
         held.add(request.response);
       });
       final Completer<void> firstChunk = Completer<void>();
-      final StreamSubscription<int> first =
-          downloadMangaPanelModel(
-            clientFactory: () => _LoopbackClient(server.port),
-            stallTimeout: const Duration(milliseconds: 500),
-          ).listen((int _) {
-            if (!firstChunk.isCompleted) firstChunk.complete();
-          }, onError: (Object _) {});
+      Object? firstError;
+      downloadMangaPanelModel(
+        clientFactory: () => _LoopbackClient(server.port),
+        stallTimeout: const Duration(milliseconds: 500),
+        assets: assets,
+      ).listen((int _) {
+        if (!firstChunk.isCompleted) firstChunk.complete();
+      }, onError: (Object e) => firstError = e);
       await firstChunk.future;
       expect(part.existsSync(), isTrue, reason: 'the first one is writing');
-      final Future<void> cancelled = first.cancel().catchError((Object _) {});
+      final Future<void> cancelled = cancelMangaPanelModelDownload(
+        assets: assets,
+      );
 
       Object? secondError;
       await downloadMangaPanelModel(
         clientFactory: () => _LoopbackClient(server.port),
         stallTimeout: const Duration(milliseconds: 300),
+        assets: assets,
       ).forEach((int _) {}).catchError((Object e) => secondError = e);
       await cancelled;
+      expect(firstError, isA<ModelAssetCancelled>());
 
       expect(partExistedAtRequest, <bool>[false, false]);
       expect(secondError, isA<TimeoutException>());
@@ -180,19 +223,20 @@ void main() {
       });
       late _LoopbackClient client;
       final Completer<void> firstChunk = Completer<void>();
-      final StreamSubscription<int> download =
-          downloadMangaPanelModel(
-            clientFactory: () => client = _LoopbackClient(server.port),
-            stallTimeout: const Duration(seconds: 20),
-          ).listen((int _) {
-            if (!firstChunk.isCompleted) firstChunk.complete();
-          }, onError: (Object _) {});
+      downloadMangaPanelModel(
+        clientFactory: () => client = _LoopbackClient(server.port),
+        stallTimeout: const Duration(seconds: 20),
+        assets: assets,
+      ).listen((int _) {
+        if (!firstChunk.isCompleted) firstChunk.complete();
+      }, onError: (Object _) {});
       await firstChunk.future;
       expect(part.existsSync(), isTrue);
 
       final Stopwatch watch = Stopwatch()..start();
-      await download.cancel().catchError((Object _) {});
+      await cancelMangaPanelModelDownload(assets: assets);
       watch.stop();
+      expect(assets.isInstalling(kMangaPanelModelAssetId), isFalse);
 
       expect(client.closed, isTrue);
       expect(
@@ -217,6 +261,7 @@ void main() {
       await expectLater(
         downloadMangaPanelModel(
           clientFactory: () => _LoopbackClient(server.port),
+          assets: assets,
         ).drain<void>(),
         throwsA(isA<StateError>()),
       );

@@ -44,8 +44,8 @@ Each file is a legacy Anki `.apkg`: a zip archive that contains two entries.
 | `media` | always `{}`: the file contains no media |
 
 There is no `fushi-ext` entry and there are no other files. Anki can import the file as an ordinary package.
-The collection also contains two extra tables, `fushi_revlog_origin` and `fushi_donation_meta`, described in
-sections 4 and 5.
+The collection also contains three extra tables, `fushi_revlog_origin`, `fushi_revlog_timing` and
+`fushi_donation_meta`, described in sections 4 to 6.
 
 Scope: the file covers all decks of one Fushi profile. A note is included only if at least one of its cards has
 at least one review log. Cards hidden in Fushi and deleted notes are left out. Unreviewed sibling cards of an
@@ -66,7 +66,7 @@ blank, so please ignore it.
 | `ivl` | derived | The interval that Fushi's scheduler chose after this answer. A positive value is days. A negative value is seconds until the next learning or relearning step. `0` means no state (only on `type = 3` rows). |
 | `lastIvl` | derived | The `ivl` of the **previous exported row for the same card**, or 0 for the card's first row. Fushi recomputes it, so it does not come from Anki. |
 | `factor` | placeholder | Fushi does not use SM-2 ease. For native Fushi reviews this is always `2500` (or `0` if the card was still new after the answer). For logs imported from Anki it is the original Anki `factor`. Do not use it. |
-| `time` | real | The answer duration in ms, not capped. Only reviews that older Fushi versions recorded are capped at **60 000 ms** (see section 6.4). |
+| `time` | real | The answer duration in ms (front + back, the same meaning as in Anki), not capped. The time before the card was flipped is in `fushi_revlog_timing` (section 5). Only reviews that older Fushi versions recorded are capped at **60 000 ms** (see section 7.4). |
 | `type` | real | The queue the card was in **before** the answer. It uses Anki's codes: 0 = learn (also used for a new card's first answer), 1 = review, 2 = relearn, 3 = filtered (only on rows imported from Anki). Rows of types 4 and 5 (manual and rescheduled) are never written. |
 | `usn` | placeholder | `-1` |
 
@@ -94,7 +94,7 @@ Only Fushi logs of kind `review` are exported. These are left out:
 | `id` | real | A stable id. |
 | `guid` | derived | The first 10 hex characters of `sha256(original guid)`. It is the same for the same note across re-uploads, but it is not the guid of any shared deck. |
 | `mid` | real | The note-type id. |
-| `flds` | redacted | Every field is `''` except the optional headword and reading fields (section 7). |
+| `flds` | redacted | Every field is `''` except the optional headword and reading fields (section 8). |
 | `sfld`, `csum` | derived | Recomputed from the first field after redaction. |
 | `tags` | placeholder | Always `''`. |
 | `mod`, `usn`, `flags`, `data` | placeholder | |
@@ -103,7 +103,7 @@ Only Fushi logs of kind `review` are exported. These are left out:
 
 - `crt` is the start of the day before the earliest review-card due day. It is not the real collection creation
   time.
-- `conf` holds `rollover`, `creationOffset`, `localOffset` (section 6.1), `schedVer: 2`, and `fsrs: true`.
+- `conf` holds `rollover`, `creationOffset`, `localOffset` (section 7.1), `schedVer: 2`, and `fsrs: true`.
 - `models`:
   - Note-type names are `NoteType <n>`.
   - Field names are `Headword`, `Reading`, or `Field <n>`, where `n` is the field's position starting from 1.
@@ -144,7 +144,24 @@ Each `revlog` row has exactly one row here (`id` = `revlog.id`):
 
 The whole file is Fushi data, but you may want to separate the `anki` rows.
 
-## 5. `fushi_donation_meta`
+## 5. `fushi_revlog_timing`
+
+```sql
+CREATE TABLE fushi_revlog_timing (id INTEGER PRIMARY KEY, question_ms INTEGER NOT NULL);
+```
+
+Added in version 2. `id` = `revlog.id`. `question_ms` is the time in ms from showing the card until the answer side
+was shown (the "answer time" before flipping). It is part of `revlog.time`, so `revlog.time - question_ms` is the
+time spent on the back side, and `question_ms <= revlog.time` always holds.
+
+Only reviews that recorded it have a row. These have no row:
+
+- reviews answered in Fushi builds older than this table (December 2026);
+- reviews imported from Anki (Anki does not record it).
+
+So a missing row means "unknown", not zero. Like `revlog.time`, the value is not capped.
+
+## 6. `fushi_donation_meta`
 
 ```sql
 CREATE TABLE fushi_donation_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -153,17 +170,17 @@ CREATE TABLE fushi_donation_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 | key | value |
 |---|---|
 | `format` | `fushi-srs-donation` |
-| `version` | `1` |
+| `version` | `2` (version 1 files have no `fushi_revlog_timing` table) |
 | `donor_id` | the anonymous donor id (same as the file name) |
 | `exported_at` | export time in epoch ms |
 | `app_version` | Fushi app version |
-| `scheduler` | `fushi-fsrs` (constant; see section 6.2) |
+| `scheduler` | `fushi-fsrs` (constant; see section 7.2) |
 | `utc_offset_min` | UTC offset in minutes, east positive (for example `540` for JST) |
 | `rollover_hour` | the hour (0–23, local time) when a new review day starts |
 
-## 6. Differences from native Anki
+## 7. Differences from native Anki
 
-### 6.1 Review days
+### 7.1 Review days
 
 Fushi uses the same day model as Anki: a day starts at `rollover_hour` local time. To compute the review day for
 a review:
@@ -179,7 +196,7 @@ Limitation: the file contains one fixed offset, the device's offset at export ti
 adjustment and no per-review offset. Reviews from before a donor moved time zones, or from the other side of a
 daylight-saving change, can be off by the difference.
 
-### 6.2 Scheduler
+### 7.2 Scheduler
 
 Fushi schedules with its own FSRS implementation, based on fsrs-rs. Each deck uses one of these algorithms:
 
@@ -197,14 +214,14 @@ Fushi does not use SM-2. As a result:
 Reviews imported from Anki were scheduled by Anki. Their `ivl` is Anki's value, rounded to whole days for
 review-queue answers.
 
-### 6.3 Learning steps
+### 7.3 Learning steps
 
 - Default steps are 1 m and 10 m. They are in `dconf.new.delays` and `dconf.lapse.delays`.
 - RWKV decks without explicit steps have **no** learning steps. New cards and lapsed cards go straight to the
   review queue, so you will see `type = 0` or `type = 2` rows followed directly by day intervals.
 - Native Fushi reviews never have `type = 3`: their type is always derived from the queue the card was in before the answer.
 
-### 6.4 Durations
+### 7.4 Durations
 
 - The exporter writes the stored duration as-is, with no 60 s cap.
 - `fushi` rows recorded by Fushi builds that can export donation files (this format, version 1) or later carry the
@@ -215,13 +232,16 @@ review-queue answers.
   with `time = 60000` may be a capped value. A value above 60 000 is always real.
 - Rows imported from Anki carry whatever Anki recorded, so they were capped by that collection's `maxTaken`.
 - The timer starts when the card is shown and stops when it is answered.
+- Since version 2, the timer pauses while the review screen is not in front of the user: the app is in the
+  background or minimized, its window has lost focus, the browser tab is hidden, or another screen or dialog
+  covers the review screen. It continues when the user comes back. Older rows include that time.
 
-### 6.5 Dropped data
+### 7.5 Dropped data
 
 The file contains no manual reschedules, no tags, no deck, preset, or note-type names, no card text other than
-section 7, no media, no FSRS memory states, and no Fushi-only metadata.
+section 8, no media, no FSRS memory states, and no Fushi-only metadata.
 
-## 7. Headword and reading
+## 8. Headword and reading
 
 These are optional. The donor can switch them off or exclude individual words.
 
@@ -239,7 +259,7 @@ These are optional. The donor can switch them off or exclude individual words.
 - **A blank value means "unknown"**, not "no word". The value may have failed validation, the donor may have
   excluded the note or disabled words, or the note type may have no matching field.
 
-## 8. Deduplication
+## 9. Deduplication
 
 Use `revlog.id`:
 

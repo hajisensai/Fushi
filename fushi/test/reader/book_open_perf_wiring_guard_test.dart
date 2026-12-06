@@ -43,21 +43,27 @@ void main() {
 
   test('开书优先复用 DB 已存的 per-chapter 字符数（跳过整本 html_parser 计数）', () {
     expect(
-      containsCodeLine(src, 'parseBookOnly'),
+      containsCodeLine(src, 'await OpenedEpubBook.open('),
       isTrue,
-      reason: '冷开首屏走 parseBookOnly（不在 isolate 里整本计数）',
+      reason: '冷开首屏走 OpenedEpubBook.open（只解析，不在 isolate 里整本计数）',
     );
     expect(
-      containsCodeLine(src, 'charCountsFromChaptersJson('),
+      containsCodeLine(src, 'opened.storedCharCounts'),
       isTrue,
-      reason: '必须从 chaptersJson 复用 DB 计数',
+      reason: '必须从书行 chaptersJson 复用 DB 计数',
     );
-    // 整本「解析+计数」入口 parseAndCountChapters 不应再出现在开书路径
-    // （只保留给等价性测试/旧路径），否则等于没省下计数。
+    // 整本重算只许出现在后台补算一处，否则等于没省下计数。
     expect(
-      containsCodeLine(src, 'compute(parseAndCountChapters'),
-      isFalse,
-      reason: '_initBook 不应再 compute(parseAndCountChapters)——那会整本计数',
+      'recountChapters('.allMatches(src).length,
+      1,
+      reason: '整本重算只能由 _recomputeCharCountsInBackground 发起',
+    );
+    expect(
+      containsCodeLine(
+        methodBody(src, 'void _recomputeCharCountsInBackground()'),
+        '.recountChapters(',
+      ),
+      isTrue,
     );
   });
 
@@ -76,7 +82,7 @@ void main() {
       reason: '补算落定后必须清账本（并集 + 当前单元），杜绝统计 spike / 旧坐标残留',
     );
     expect(
-      containsCodeLine(body, 'identical(_book, book)'),
+      containsCodeLine(body, 'identical(_session.book, book)'),
       isTrue,
       reason: '只在仍是同一本书时采用补算结果（防换书竞态）',
     );
@@ -92,18 +98,23 @@ void main() {
   });
 
   test('跨章收藏高亮复用书内缓存并按 section 过滤', () {
+    // 书内收藏缓存归 ReaderMiningController（`src` 是页面合并语料，含 controllers/）。
     expect(
-      containsCodeLine(src, '_favoriteSentencesForBookCache'),
+      containsCodeLine(src, 'List<FavoriteSentence>? _favoritesCache;'),
       isTrue,
       reason: 'reader 应缓存当前书收藏，跨章只做内存过滤，避免每章全量 getAll/decode/sort',
     );
-    expect(containsCodeLine(src, '_favoriteSentencesForSection'), isTrue);
+    expect(
+      containsCodeLine(src, 's.bookKey == widget.bookKey'),
+      isTrue,
+      reason: '读库时按本书过滤',
+    );
 
     final String helperBody = methodBody(
       src,
-      'Future<List<FavoriteSentence>> _favoriteSentencesForSection(',
+      'Future<List<FavoriteSentence>> favoritesForSection(int section)',
     );
-    expect(containsCodeLine(helperBody, 's.bookKey == widget.bookKey'), isTrue);
+    expect(containsCodeLine(helperBody, 'favoritesForBook()'), isTrue);
     expect(
       containsCodeLine(helperBody, 's.sectionIndex == section'),
       isTrue,
@@ -127,14 +138,11 @@ void main() {
       'Future<void> _refreshSectionHighlights(int section, {String? freshId})',
     );
     expect(
-      containsCodeLine(
-        applyBody,
-        '_favoriteSentencesForSection(_currentChapter)',
-      ),
+      containsCodeLine(applyBody, '.favoritesForSection(_currentChapter)'),
       isTrue,
     );
     expect(
-      containsCodeLine(refreshBody, '_favoriteSentencesForSection(section)'),
+      containsCodeLine(refreshBody, '.favoritesForSection(section)'),
       isTrue,
     );
     expect(
@@ -150,10 +158,7 @@ void main() {
   });
 
   test('收藏新增删除会失效缓存再刷新高亮', () {
-    expect(
-      containsCodeLine(src, 'void _invalidateFavoriteSentenceCache()'),
-      isTrue,
-    );
+    expect(containsCodeLine(src, 'void invalidateFavorites() {'), isTrue);
 
     // TODO-589 batch7: 这些方法搬进了 reader_fushi/chrome.part.dart（合并语料末尾）。
     // 旧写法用「下一个方法名」当右边界，方法一被搬走/改名窗口就整段错位；改成花括号
@@ -179,7 +184,7 @@ void main() {
     expect(
       settingsBody,
       contains(
-        'await favRepo.removeById(fav.id);\n        _invalidateFavoriteSentenceCache();',
+        'await favRepo.removeById(fav.id);\n        _mining.invalidateFavorites();',
       ),
       reason: '设置面板删除收藏后，当前 reader 缓存必须失效',
     );
@@ -187,7 +192,7 @@ void main() {
     expect(toggleBody, contains('await repo.matchedFavoriteId('));
     expect(toggleBody, contains('await repo.removeById(matchedId);'));
     expect(
-      containsCodeLine(toggleBody, '_invalidateFavoriteSentenceCache();'),
+      containsCodeLine(toggleBody, '_mining.invalidateFavorites();'),
       isTrue,
     );
     // 精确删除后必失效缓存。
@@ -195,7 +200,7 @@ void main() {
       'await repo.removeById(matchedId);',
     );
     final int removeInvalidateIdx = toggleBody.indexOf(
-      '_invalidateFavoriteSentenceCache();',
+      '_mining.invalidateFavorites();',
       removeIdx,
     );
     expect(
@@ -208,7 +213,7 @@ void main() {
     final int addIdx = toggleBody.indexOf('await repo.add(fav);');
     expect(addIdx, greaterThan(0), reason: '新增收藏必须 repo.add(fav)');
     final int rebuildAfterAddIdx = toggleBody.indexOf(
-      '_rebuild(() => _currentSentenceIsFavorited = true)',
+      '_rebuild(() => _mining.currentSentenceFavorited = true)',
       addIdx,
     );
     expect(
@@ -224,7 +229,7 @@ void main() {
     expect(matchBody, contains('sectionIndex: section,'));
     expect(matchBody, contains('if (matchedId != null)'));
     expect(
-      containsCodeLine(addBody, '_invalidateFavoriteSentenceCache();'),
+      containsCodeLine(addBody, '_mining.invalidateFavorites();'),
       isTrue,
       reason: '新增收藏后必须失效缓存重新拉取/过滤，保证高亮和星标状态准确',
     );

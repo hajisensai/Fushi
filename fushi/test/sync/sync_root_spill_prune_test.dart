@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -123,12 +124,7 @@ void main() {
           dictionaryResourceRoot: tmp,
           audioDatabaseRoot: tmp,
           tempDir: tmp,
-          syncStats: false,
-          syncAudioBookPosition: false,
-          syncContent: false,
-          syncMangaContent: false,
-          syncAudioBookFiles: false,
-          syncDictionary: false,
+          enabled: const <SyncToggle>{SyncToggle.favorites},
         );
 
         final SyncRunReport report = SyncRunReport();
@@ -192,12 +188,7 @@ void main() {
           dictionaryResourceRoot: tmp,
           audioDatabaseRoot: tmp,
           tempDir: tmp,
-          syncStats: false,
-          syncAudioBookPosition: false,
-          syncContent: false,
-          syncMangaContent: false,
-          syncAudioBookFiles: false,
-          syncDictionary: false,
+          enabled: const <SyncToggle>{SyncToggle.favorites},
         );
 
         final SyncRunReport report = SyncRunReport();
@@ -238,12 +229,7 @@ void main() {
         dictionaryResourceRoot: tmp,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       final SyncRunReport report = SyncRunReport();
@@ -281,13 +267,18 @@ void main() {
           ),
         );
         await db.upsertVideoBook(
-          const VideoBooksCompanion(
+          VideoBooksCompanion(
             bookUid: Value('video/playlist/K-ON! 全集列表'),
             title: Value('K-ON!'),
-            videoPath: Value(''),
+            videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
-            playlistJson: Value(
-              '[{"title":"ep47","path":"/ep47.mp4","positionMs":633174}]',
+            // 库内原文带 v182 写下的逐集 positionMs：本地库的播放列表经清理一字不动。
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              StoredPlaylistConverter.decode(
+                '[{"title":"ep47",'
+                '"path":"${rootRegistry.toStored('/ep47.mp4').encode()}",'
+                '"positionMs":633174}]',
+              ),
             ),
           ),
         );
@@ -308,12 +299,7 @@ void main() {
           dictionaryResourceRoot: tmp,
           audioDatabaseRoot: tmp,
           tempDir: tmp,
-          syncStats: false,
-          syncAudioBookPosition: false,
-          syncContent: false,
-          syncMangaContent: false,
-          syncAudioBookFiles: false,
-          syncDictionary: false,
+          enabled: const <SyncToggle>{SyncToggle.favorites},
         );
 
         final SyncRunReport report = SyncRunReport();
@@ -352,7 +338,10 @@ void main() {
         );
         expect(vb, isNotNull);
         expect(vb!.currentEpisode, 47);
-        expect(vb.playlistJson, contains('633174'));
+        expect(
+          StoredPlaylistConverter.encode(vb.playlistJson!),
+          contains('"positionMs":633174'),
+        );
       },
     );
   });

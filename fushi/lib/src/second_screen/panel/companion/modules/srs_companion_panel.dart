@@ -10,7 +10,6 @@ import 'package:fushi/src/second_screen/panel/companion/companion_now_tab.dart'
     show kCompanionReviewLink;
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/companion_module_widgets.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -344,9 +343,8 @@ class _AnswerButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       tone,
-      theme.colorScheme,
-      apple: isGlassDesign(context),
     );
     final String semantics = interval.isEmpty ? label : '$label, $interval';
     return FushiPressScale(

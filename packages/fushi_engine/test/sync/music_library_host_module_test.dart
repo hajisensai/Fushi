@@ -91,7 +91,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Title $uid',
           albumUid: Value<String?>(albumUid),
           trackNo: Value<int?>(trackNo),
@@ -128,7 +128,9 @@ void main() {
             albumUid: 'alb1',
             title: 'First Album',
             albumArtistCredit: const Value<String?>('Aimer'),
-            coverPath: Value<String?>(cover.path),
+            coverPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(cover.path),
+            ),
             addedAt: 1,
             updatedAt: 5,
           ),

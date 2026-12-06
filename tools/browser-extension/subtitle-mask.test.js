@@ -384,7 +384,7 @@ test('入口：播放器菜单有开关与「调整遮布」；快捷键动作�
   assert.deepStrictEqual(VS.decide({ code: 'KeyB', key: 'B', shift: true }, { enabled: true, hasVideo: true, hasTrack: false }),
     { action: 'toggle-subtitle-mask' }, '不需要字幕轨');
   const opts = fs.readFileSync(path.join(__dirname, 'options.js'), 'utf8');
-  assert.match(opts, /videoShortcutToggleSubtitleMask: true,/);
+  assert.strictEqual(require('./settings-manifest.js').toggles.videoShortcutToggleSubtitleMask.default, true);
   const zh = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales/zh-CN.json'), 'utf8'));
   assert.strictEqual(zh.opt_subtitleMask_title, '字幕遮布');
   assert.strictEqual(zh.pc_mask_edit, '调整字幕遮布');

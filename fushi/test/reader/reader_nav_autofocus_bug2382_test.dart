@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -15,6 +16,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2382：移动端打开导航抽屉不再 autofocus 书内搜索框——软键盘一顶起来就把
 /// 抽屉里本来是主角的章节目录压掉半屏，用户得先收键盘才能点章节。桌面端（有物理
@@ -113,6 +115,13 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              platformServicesProvider.overrideWithValue(
+                testPlatformServices(),
+              ),
+              appProvider.overrideWith((Ref ref) => model),
+            ],
+
             child: MaterialApp(
               theme: ThemeData(useMaterial3: true),
               home: Scaffold(
@@ -129,7 +138,6 @@ void main() {
                         readerProgress: const (1, 3),
                         onJumpSection: (_, __) async {},
                         onExitReader: () {},
-                        appModel: model,
                         ref: ref,
                         isFushiReader: true,
                         presentation:

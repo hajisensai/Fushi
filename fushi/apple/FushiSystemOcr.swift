@@ -54,7 +54,7 @@ import FlutterMacOS
 /// 运行期用 `#available` 分流——与 `FushiSpeechTranscriber.swift` 同一个套路。
 enum FushiSystemOcr {
   /// 与 Dart 的 `kSystemOcrChannel`、Android 的 `ChannelNames.SYSTEM_OCR` 同名。
-  static let channelName = "app.fushi.reader/system_ocr"
+  static let channelName = FushiChannelName.systemOcr
 
   /// Vision 跑 `.accurate` 是几百毫秒级的活，不能占着主线程；回调统一切回主线程。
   private static let queue = DispatchQueue(

@@ -34,7 +34,7 @@ void main() {
         isCurrent: () => current,
         loadAudioEnergy: () async {
           await Future<void>.delayed(Duration.zero);
-          // 远端合集原地换到下一集：页面的 _episodeLoadSeq 已 +1。
+          // 远端合集原地换到下一集：页面已开了新一程起播（_episodeSlot.open）。
           current = false;
           return List<double>.filled(10, 1.0);
         },

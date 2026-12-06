@@ -134,7 +134,7 @@ String linuxScratchRootPath(Map<String, String> environment) {
       (home == null ? null : p.posix.join(home, '.cache')) ??
       absolute('XDG_RUNTIME_DIR');
   if (cache == null) {
-    throw StateError(
+    throw const FileSystemException(
       'cannot place the Fushi scratch root: none of XDG_CACHE_HOME, HOME, '
       'XDG_RUNTIME_DIR is an absolute path',
     );

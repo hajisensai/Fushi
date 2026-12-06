@@ -1,6 +1,7 @@
 package app.fushi.reader.mihon
 
 import android.app.Application
+import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
@@ -15,8 +16,25 @@ import androidx.preference.TwoStatePreference
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import mextensionserver.impl.HostPreferenceSnapshot
 
+/**
+ * Android 原生宿主这一侧的源偏好桥。
+ *
+ * 源偏好的唯一真值是 Fushi 的 Drift `manga_source_preferences`，每次桥请求带整份快照；源自己的
+ * SharedPreferences（`source_<id>`）只是扩展读写的缓存。快照写进缓存的规则与桌面 sidecar 是
+ * **同一份代码**：`HostPreferenceSnapshot`（vendored overlay，`build.gradle`
+ * `prepareAniyomiSourceApi` 共编进来）——库里的值相对台账变了才写，扩展在上次库变化之后自己写的
+ * 值（规范化、刷新 token、缓存）保留；同一份快照随每次请求（含逐张页图）重复到达时只做比较、不落盘。
+ */
 internal object MihonPreferenceBridge {
+    /**
+     * 偏好屏：读回全部偏好；`setPreference*` 时先让这次改的那一项经偏好对象落地。
+     *
+     * 前置条件：快照已由 [applySnapshot] 写好（`MihonChannelHandler.invoke` 在分派任何方法之前做）。
+     * 偏好对象挂进 screen 时读一次持久值，快照必须先于 `setupPreferenceScreen` 落进 store
+     * （反馈 Njruv6JSaL，旧顺序 setup 在前，回传的永远是上一拍的值）。
+     */
     fun applyAndRead(
         app: Application,
         source: ConfigurableSource,
@@ -25,7 +43,6 @@ internal object MihonPreferenceBridge {
         app,
         sourceId = source.id,
         setup = source::setupPreferenceScreen,
-        shared = source.getSourcePreferences(),
         values = values,
     )
 
@@ -38,7 +55,6 @@ internal object MihonPreferenceBridge {
         app,
         sourceId = (source as AnimeSource).id,
         setup = source::setupPreferenceScreen,
-        shared = source.getSourcePreferences(),
         values = values,
     )
 
@@ -46,18 +62,9 @@ internal object MihonPreferenceBridge {
         app: Application,
         sourceId: Long,
         setup: (PreferenceScreen) -> Unit,
-        shared: SharedPreferences,
         values: List<Map<String, Any?>>,
     ): List<Map<String, Any?>> {
-        val plan = MihonPreferencePlan.of(values)
-        // 快照先落 store，再建 screen：偏好对象挂进 screen 时读一次持久值（反馈 Njruv6JSaL，
-        // 旧顺序 setup 在前，回传的永远是上一拍的值）。
-        if (plan.snapshot.isNotEmpty()) {
-            val editor = shared.edit()
-            plan.snapshot.forEach { (key, value) -> put(editor, key, value) }
-            editor.commit()
-        }
-        val changed = plan.changed ?: return readScreen(app, sourceId, setup)
+        val changed = MihonPreferencePlan.of(values).changed ?: return readScreen(app, sourceId, setup)
         val screen = buildScreen(app, sourceId, setup)
         screen.findPreference<Preference>(changed.first)?.let { preference ->
             applyChange(preference, changed.second)
@@ -66,6 +73,51 @@ internal object MihonPreferenceBridge {
         // 读回的只认 store 里的真值。
         return readScreen(app, sourceId, setup)
     }
+
+    /** 每个带源上下文的请求（列表 / 搜索 / 取流 / 页图 / 偏好屏…）先让源读到库里的快照。 */
+    fun applySnapshot(
+        app: Application,
+        source: ConfigurableSource,
+        values: List<Map<String, Any?>>,
+    ) {
+        applySnapshot(source.getSourcePreferences(), ledger(app, source.id), values)
+    }
+
+    fun applySnapshot(
+        app: Application,
+        source: ConfigurableAnimeSource,
+        values: List<Map<String, Any?>>,
+    ) {
+        applySnapshot(source.getSourcePreferences(), ledger(app, (source as AnimeSource).id), values)
+    }
+
+    /**
+     * 快照按台账写进 [store]。「这次改的那一项」不在快照里（[MihonPreferencePlan.snapshot]），
+     * 它只经偏好对象落地，与桌面 `MihonInvoker.applyPreferences(skipPreferenceKey)` 同一语义。
+     */
+    internal fun applySnapshot(
+        store: SharedPreferences,
+        ledger: SharedPreferences,
+        values: List<Map<String, Any?>>,
+    ) {
+        val plan = MihonPreferencePlan.of(values)
+        if (plan.snapshot.isEmpty()) return
+        val snapshot = HostPreferenceSnapshot(preferences = store, ledger = ledger)
+        plan.snapshot.forEach { (key, value) -> snapshot.offer(key, value) }
+        snapshot.commit()
+    }
+
+    /**
+     * 清除来源数据：源的 store 与台账一起清。只清 store 的话，之后库里恰好重复清除前的值时
+     * 台账会当它「已写过」而跳过，扩展就读不到（与桌面 `SourceDataHandler` 同一理由）。
+     */
+    fun clear(app: Application, sourceId: Long, store: SharedPreferences) {
+        store.edit().clear().commit()
+        ledger(app, sourceId).edit().clear().commit()
+    }
+
+    private fun ledger(app: Application, sourceId: Long): SharedPreferences =
+        app.getSharedPreferences(HostPreferenceSnapshot.ledgerName(sourceId), Context.MODE_PRIVATE)
 
     private fun buildScreen(
         app: Application,
@@ -86,39 +138,6 @@ internal object MihonPreferenceBridge {
         setup: (PreferenceScreen) -> Unit,
     ): List<Map<String, Any?>> = flatten(buildScreen(app, sourceId, setup)).map { preference ->
         serialize(preference)
-    }
-
-    fun apply(
-        app: Application,
-        source: ConfigurableSource,
-        values: List<Map<String, Any?>>,
-    ) {
-        writeSnapshot(source.getSourcePreferences(), values)
-    }
-
-    fun apply(
-        app: Application,
-        source: ConfigurableAnimeSource,
-        values: List<Map<String, Any?>>,
-    ) {
-        writeSnapshot(source.getSourcePreferences(), values)
-    }
-
-    /** 非偏好请求（列表 / 搜索 / 取流…）只需要让源读到快照，不建偏好屏。 */
-    private fun writeSnapshot(shared: SharedPreferences, values: List<Map<String, Any?>>) {
-        val plan = MihonPreferencePlan.of(values)
-        if (plan.snapshot.isEmpty()) return
-        val editor = shared.edit()
-        plan.snapshot.forEach { (key, value) -> put(editor, key, value) }
-        editor.commit()
-    }
-
-    private fun put(editor: SharedPreferences.Editor, key: String, value: Any) {
-        when (value) {
-            is Boolean -> editor.putBoolean(key, value)
-            is String -> editor.putString(key, value)
-            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-        }
     }
 
     /**

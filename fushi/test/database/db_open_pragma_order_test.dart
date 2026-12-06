@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-772 Task 3 源码守卫：DB probe-open 的 busy 超时必须先于 `journal_mode=WAL`。
 ///
@@ -8,24 +9,17 @@ import 'package:test/test.dart';
 /// `_applyOpenPragmas` 里不许再出现 `PRAGMA busy_timeout`——它会覆盖该 handler，退回
 /// 按次数计时、在 Linux debug / 测试里被 SIGPROF 压成几十毫秒的内置实现。
 ///
-/// 与主 raster 根因并存的独立同步冻结隐患：视频硬崩（native UAF）留脏 `-wal`/`-shm`
-/// 时，`_openWithRecovery` Layer 0 的同步 probe-open（`sqlite3.open` + PRAGMA）里
-/// `journal_mode=WAL` 切换可能因锁争用在 UI isolate 上长阻塞。把 `busy_timeout` 提到
-/// **第一条**，让 WAL 切换本身也受 5s busy 超时约束，避免无限同步阻塞。
+/// 视频硬崩（native UAF）留脏 `-wal`/`-shm` 时，`journal_mode=WAL` 切换可能因锁争用长阻塞；
+/// 把 busy 超时提到**第一条**，让 WAL 切换本身也受 5s busy 超时约束，开库 future 不会无限等。
 ///
-/// BUG-4954 起这组 PRAGMA 收成顶层私有函数 `_applyOpenPragmas`（Layer 0 探测连接与
-/// drift 后台连接的 `setup` 共用），库外调不到，故源码层钉死顺序。
+/// 这组 PRAGMA 是顶层私有函数 `_applyOpenPragmas`（F8 起只在后台开库 isolate 里每次打开
+/// 连接时调用），库外调不到，故源码层钉死顺序。
 void main() {
   test('_applyOpenPragmas 把 busy 超时置于 journal_mode=WAL 之前', () {
     final String src = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
-    final RegExpMatch? body = RegExp(
-      r'\nvoid _applyOpenPragmas\(CommonDatabase db\) \{(.*?)\n\}',
-      dotAll: true,
-    ).firstMatch(src);
-    expect(body, isNotNull, reason: '找不到 _applyOpenPragmas 函数体');
-    final String b = body!.group(1)!;
+    final String b = DartSource(src).bodyCode('_applyOpenPragmas');
     final int busyAt = b.indexOf('installWallClockBusyTimeout(db)');
     // 只认真正执行的语句，注释里提到的 journal_mode=WAL 不算。
     final int walAt = b.indexOf("db.execute('PRAGMA journal_mode=WAL')");

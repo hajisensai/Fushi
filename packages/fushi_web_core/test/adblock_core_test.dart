@@ -6,7 +6,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_web_core/fushi_web_core.dart';
-import 'package:fushi_web_core/testing.dart';
 import 'package:test/test.dart';
 
 const String _list = '''
@@ -20,8 +19,6 @@ example.com#@#.generic-ad
 ''';
 
 void main() {
-  setUpAll(useDevFushiWebCoreLibrary);
-
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('fwc_core_'));
   tearDown(() => tmp.deleteSync(recursive: true));
@@ -40,63 +37,7 @@ void main() {
   test('library is a hard dependency and reports its version', () {
     final FushiWebCoreLibrary lib = FushiWebCoreLibrary.instance;
     expect(lib.version(), matches(RegExp(r'^\d+\.\d+\.\d+$')));
-    final String sep = Platform.pathSeparator;
-    final List<String> c = FushiWebCoreLibrary.libraryCandidates(
-      libraryPath: 'explicit',
-      environment: <String, String>{kFushiWebCoreLibEnv: 'from-env'},
-      executablePath: '${tmp.path}${sep}bin${sep}app',
-    );
-    final String name = FushiWebCoreLibrary.defaultLibraryName();
-    expect(c.first, 'explicit');
-    expect(c[1], 'from-env');
-    expect(c[2], '${tmp.path}${sep}bin$sep$name');
-    expect(c.last, name);
-    expect(
-      FushiWebCoreLibraryMissing(const <String>['a', 'b']).message,
-      allOf(contains('a, b'), contains(kFushiWebCoreLibEnv)),
-    );
   });
-
-  test(
-    'test hosts find the repository prebuilt; shipped executables do not',
-    () {
-      final String sep = Platform.pathSeparator;
-      final String name = FushiWebCoreLibrary.defaultLibraryName();
-      final String platformDir = Platform.isWindows
-          ? 'windows-x64'
-          : Platform.isMacOS
-          ? 'macos'
-          : 'linux-x64';
-      final Directory repo = Directory.systemTemp.createTempSync('fwc_repo_');
-      addTearDown(() => repo.deleteSync(recursive: true));
-      final File lib = File(
-        '${repo.path}${sep}native${sep}fushi_web_core${sep}prebuilt'
-        '$sep$platformDir$sep$name',
-      )..createSync(recursive: true);
-      final Directory cwd = Directory('${repo.path}${sep}fushi${sep}test')
-        ..createSync(recursive: true);
-
-      final List<String> asTest = FushiWebCoreLibrary.libraryCandidates(
-        environment: const <String, String>{},
-        executablePath: '${sep}sdk${sep}bin${sep}dart',
-        currentDirectory: cwd.path,
-      );
-      expect(asTest[asTest.length - 2], lib.path);
-      expect(asTest.last, name);
-
-      final List<String> asApp = FushiWebCoreLibrary.libraryCandidates(
-        environment: const <String, String>{},
-        executablePath: '${sep}opt${sep}fushi${sep}bin${sep}fushi_server',
-        currentDirectory: cwd.path,
-      );
-      expect(asApp, isNot(contains(lib.path)));
-      expect(
-        FushiWebCoreLibrary.isTestHost(r'C:\sdk\bin\flutter_tester.exe'),
-        isTrue,
-      );
-      expect(FushiWebCoreLibrary.isTestHost(r'C:\app\fushi.exe'), isFalse);
-    },
-  );
 
   test('catalog lists the four built-in filter lists', () {
     final List<AdblockCatalogEntry> c = AdblockCore.catalog();

@@ -21,7 +21,7 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
     String reqPath,
     VideoMetadataHost host,
   ) async {
-    if (reqPath == '/api/library/metadata') {
+    if (reqPath == syncLiveEndpointPath(SyncKindId.videoMetadata)) {
       switch (method) {
         case 'GET':
           final int? since = int.tryParse(

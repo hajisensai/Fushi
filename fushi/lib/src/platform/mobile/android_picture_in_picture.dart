@@ -32,7 +32,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Android PiP 允许的最小宽高比（1:2.39，竖向极限）。
 const double kPictureInPictureMinAspectRatio = 1 / 2.39;

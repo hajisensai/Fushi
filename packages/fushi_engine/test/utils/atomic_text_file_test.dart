@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 目录里残留的临时文件（任何以 `.tmp` 结尾的）。
 List<String> _leftoverTemporaries(Directory dir) => <String>[
@@ -84,7 +84,7 @@ void main() {
       final String second = temporaryFileForAtomicWrite(target).path;
       // 序号是顶层变量，每个 isolate 各从 0 数起：跨 isolate 不重名靠的是标签。
       final String targetPath = target.path;
-      final List<String> other = await Isolate.run<List<String>>(
+      final List<String> other = await runIsolateWithRoots<List<String>>(
         () => <String>[
           temporaryFileForAtomicWrite(File(targetPath)).path,
           temporaryFileForAtomicWrite(File(targetPath)).path,
@@ -146,7 +146,11 @@ void main() {
             isA<FileSystemException>().having(
               (FileSystemException e) => e.message,
               'message',
-              'rename denied',
+              // Windows 上替换不经 File.rename（POSIX 语义的改名，BUG-5651）：
+              // 替身没落盘，打开它改名就失败；要的是那次改名的错误，不是清理的。
+              Platform.isWindows
+                  ? startsWith('Cannot rename file to')
+                  : 'rename denied',
             ),
           ),
         ),
@@ -164,6 +168,20 @@ void main() {
     });
   });
 
+  // 原生改名是同步调用，网络盘上会阻塞很久；只许在后台 isolate 里调，不卡调用方的
+  // 事件循环（BUG-5651 返修）。
+  test('Windows 的原生改名只在一次性的后台 isolate 里调', () {
+    final String source = File(
+      'lib/utils/misc/atomic_text_file.dart',
+    ).readAsStringSync();
+    const String callee = 'renameReplacingWithPosixSemantics(';
+    expect(callee.allMatches(source), hasLength(1));
+    final int call = source.indexOf(callee);
+    final int run = source.lastIndexOf('runIsolateWithRoots<bool>(', call);
+    expect(run, isNonNegative);
+    expect(source.substring(run, call), isNot(contains(';')));
+  });
+
   // Windows 上同一目标的替换靠锁文件上的一个字节互斥（BUG-4801）：这个字节得在
   // 各 isolate / 各进程里算出同一个，不同目标各算各的。
   test('替换锁的字节偏移：同一目标处处相同（含另一个 isolate），不同目标不同', () async {
@@ -171,7 +189,9 @@ void main() {
     final int here = replaceLockOffsetForTarget(File(path));
     expect(replaceLockOffsetForTarget(File(path)), here);
     expect(
-      await Isolate.run<int>(() => replaceLockOffsetForTarget(File(path))),
+      await runIsolateWithRoots<int>(
+        () => replaceLockOffsetForTarget(File(path)),
+      ),
       here,
     );
     expect(

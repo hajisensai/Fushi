@@ -336,7 +336,7 @@ Future<VideoFranchise?> expandVideoFranchiseFromWeb({
             truncated: true,
           ),
     ]);
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     engineLog.logDiagnostic(
       'VideoAcquisition.franchiseWeb',
       '$franchise: $error\n$stack',
