@@ -476,7 +476,14 @@ void main() {
         'interconnect.upload.section',
         'interconnect.related.section',
         'interconnect.delegate.section',
+        // 限时远程调试（拍板台 Q-VhIhw-1v）：本机窗口开关 + 看别的设备日志的入口。
+        'interconnect.remote_debug.section',
       ]);
+      expect(idsOf(dest.sections[7]), <String>[
+        'interconnect.remote_debug',
+        'interconnect.remote_debug_viewer',
+      ]);
+      expect(dest.sections[7].visible, isNotNull, reason: '跟互联总开关走');
     });
 
     test(

@@ -49,6 +49,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -158,6 +159,7 @@ FushiHostAssembly partialHostAssembly({
   VideoSubtitleBackfillRunner? videoSubtitleBackfill,
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
   HostSelfUpdater? hostSelfUpdater,
+  RemoteDebugHost? remoteDebug,
   HostPublicUrls? publicUrlsProvider,
   HostExtraAddresses? extraAddressesProvider,
   bool loopbackPeerIsLan = true,
@@ -226,6 +228,7 @@ FushiHostAssembly partialHostAssembly({
     graphicSubtitleTrackExporter,
   ),
   hostSelfUpdater: testSlot<HostSelfUpdater>(hostSelfUpdater),
+  remoteDebug: testSlot<RemoteDebugHost>(remoteDebug),
   publicUrlsProvider: testSlot<HostPublicUrls>(publicUrlsProvider),
   extraAddressesProvider: testSlot<HostExtraAddresses>(extraAddressesProvider),
   loopbackPeerIsLan: loopbackPeerIsLan,
@@ -280,6 +283,7 @@ FushiSyncServer partialSyncServer({
   VideoSubtitleBackfillRunner? videoSubtitleBackfill,
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
   HostSelfUpdater? hostSelfUpdater,
+  RemoteDebugHost? remoteDebug,
   HostPublicUrls? publicUrlsProvider,
   HostExtraAddresses? extraAddressesProvider,
   bool loopbackPeerIsLan = true,
@@ -343,6 +347,7 @@ FushiSyncServer partialSyncServer({
     videoSubtitleBackfill: videoSubtitleBackfill,
     graphicSubtitleTrackExporter: graphicSubtitleTrackExporter,
     hostSelfUpdater: hostSelfUpdater,
+    remoteDebug: remoteDebug,
     publicUrlsProvider: publicUrlsProvider,
     extraAddressesProvider: extraAddressesProvider,
     loopbackPeerIsLan: loopbackPeerIsLan,

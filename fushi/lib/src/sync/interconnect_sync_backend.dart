@@ -60,6 +60,12 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart'
     show SrsChangePoll, kSrsSyncStatusPath;
+import 'package:fushi_cli/fushi_cli.dart'
+    show InterconnectRemoteDebugOps, RemoteDebugOps;
+import 'package:fushi_engine/sync/remote_debug/remote_debug_inbox.dart'
+    show RemoteDebugPushBatch;
+import 'package:fushi_engine/sync/remote_debug/remote_debug_protocol.dart'
+    show RemoteDebugLogPage;
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -78,6 +84,7 @@ part 'interconnect_sync_backend/video_metadata.part.dart';
 part 'interconnect_sync_backend/audio.part.dart';
 part 'interconnect_sync_backend/videos.part.dart';
 part 'interconnect_sync_backend/live_push.part.dart';
+part 'interconnect_sync_backend/remote_debug.part.dart';
 
 // 各种类 live 端点的路径：唯一来源是同步种类登记表（`kinds/sync_kind.dart`），host 的路由
 // 分派读的是同一张表。这里不写路径字面量（`sync_remote_channel_guard_test.dart`）。
@@ -1708,7 +1715,8 @@ class InterconnectSyncBackend extends _InterconnectSession
         _VideoMetadataEndpoints,
         _AudioEndpoints,
         _VideoEndpoints,
-        _LivePushEndpoints
+        _LivePushEndpoints,
+        _RemoteDebugEndpoints
     implements
         RemoteBookClient,
         RemoteVideoClient,

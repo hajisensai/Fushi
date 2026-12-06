@@ -476,6 +476,13 @@
     "POST /api/admin/feedback",
     "GET /api/admin/leaderboard",
     "POST /api/admin/leaderboard/recovery-code",
+    "GET /api/admin/debug/remote",
+    "POST /api/admin/debug/remote/open",
+    "POST /api/admin/debug/remote/close",
+    "GET /api/admin/debug/remote/host/status",
+    "GET /api/admin/debug/remote/host/logs",
+    "GET /api/admin/debug/remote/peers",
+    "GET /api/admin/debug/remote/peers/:peer/logs",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -1637,6 +1644,203 @@
           "source",
           "id"
         ]
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.close": {
+      "describe": {
+        "id": "debug.remote.close",
+        "summary": "Close the remote debug window now. User only.",
+        "method": "POST",
+        "path": "/api/admin/debug/remote/close",
+        "risk": "irreversible",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "debug.remote.host-logs": {
+      "describe": {
+        "id": "debug.remote.host-logs",
+        "summary": "One page of the connected host's log, if its remote debug window is open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/host/logs",
+        "risk": "read",
+        "params": [
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.host-status": {
+      "describe": {
+        "id": "debug.remote.host-status",
+        "summary": "Read-only status of the connected interconnect host, if its remote debug window is open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/host/status",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.open": {
+      "describe": {
+        "id": "debug.remote.open",
+        "summary": "Open the remote debug window for N hours: paired devices may read this device's logs until it closes by itself. User only.",
+        "method": "POST",
+        "path": "/api/admin/debug/remote/open",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "hours",
+            "type": "integer",
+            "description": "How long the window stays open (1-24 hours).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "description": "How long the window stays open (1-24 hours)."
+          }
+        },
+        "required": [
+          "hours"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "debug.remote.peer-logs": {
+      "describe": {
+        "id": "debug.remote.peer-logs",
+        "summary": "One page of the log a paired device pushed to this host.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/peers/:peer/logs",
+        "risk": "read",
+        "params": [
+          {
+            "name": "peer",
+            "type": "string",
+            "description": "Device id from the peers list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "peer": {
+            "type": "string",
+            "description": "Device id from the peers list."
+          },
+          "after": {
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        },
+        "required": [
+          "peer"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.peers": {
+      "describe": {
+        "id": "debug.remote.peers",
+        "summary": "Paired devices that pushed their logs to this host while their remote debug window was open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/peers",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.status": {
+      "describe": {
+        "id": "debug.remote.status",
+        "summary": "This device's remote debug window (open or not, expiry), whether it is pushing to the connected host, and how many devices pushed logs here.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
       },
       "needsConfirmation": false
     },

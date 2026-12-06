@@ -53,6 +53,7 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 | `sourceShareHost` | 未接 | 服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：docs/specs/2026-11-16-interconnect-source-share.md |
 | `pluginRelayHost` | 未接 | 服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5 |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `remoteDebug` | 不适用 | 无头服务端的日志走 stderr + 滚动文件与 admin API，不开限时调试窗 |
 <!-- END GENERATED: server-interconnect-host-slots -->
 
 Engine bindings (`EngineHostBindings`, installed once per isolate with `installEngine`; the
