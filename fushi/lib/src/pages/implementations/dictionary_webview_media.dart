@@ -439,44 +439,21 @@ Future<CustomSchemeResponse?> dictionaryMediaCustomSchemeResponse(
 }
 
 Future<_DictionaryMediaResponse?> _dictionaryMediaResponse(Uri url) async {
-  if (url.scheme == 'image') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      url.queryParameters['path'] ?? '',
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
-    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
-    if (data == null) return _DictionaryMediaResponse.notFound();
-    final String mime = dictionaryMediaMimeType(mediaPath);
-    return _DictionaryMediaResponse.ok(
-      data: data,
-      contentType: mime,
-      contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
-    );
-  }
-
-  if (url.scheme == 'dictmedia') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      Uri.decodeComponent(url.host),
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
-    if (data == null) return _DictionaryMediaResponse.notFound();
-
-    return _DictionaryMediaResponse.ok(
-      data: data,
-      contentType: 'text/css',
-      contentEncoding: 'utf-8',
-    );
-  }
-
-  return null;
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
+  // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
+  final Uint8List? data = await FushiDicts.mediaFile(
+    request.dictionary,
+    request.path,
+  );
+  if (data == null) return _DictionaryMediaResponse.notFound();
+  final String mime = request.contentType;
+  return _DictionaryMediaResponse.ok(
+    data: request.finish(data),
+    contentType: mime,
+    contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
+  );
 }
 
 /// 结果来自别的设备时的词典媒体拦截（[DictionaryPopupResourceSource]）：URL 形状与
@@ -517,27 +494,21 @@ Future<_DictionaryMediaResponse?> _remoteDictionaryMediaResponse(
   Uri url,
   DictionaryPopupResourceSource source,
 ) async {
-  final bool stylesheet = url.scheme == 'dictmedia';
-  if (url.scheme != 'image' && !stylesheet) return null;
-  final String dictName = url.queryParameters['dictionary'] ?? '';
-  final String mediaPath = normalizeDictionaryMediaPath(
-    stylesheet
-        ? Uri.decodeComponent(url.host)
-        : url.queryParameters['path'] ?? '',
-  );
-  if (dictName.isEmpty || mediaPath.isEmpty) {
-    return _DictionaryMediaResponse.notFound();
-  }
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
   try {
     final DictionaryPopupMedia? media = await source.mediaFile(
-      dictName,
-      mediaPath,
+      request.dictionary,
+      request.path,
     );
     if (media == null) return _DictionaryMediaResponse.notFound();
     // dictmedia:// 只承载词典样式表（与本机路径同口径强制 text/css）。
-    final String mime = stylesheet ? 'text/css' : media.contentType;
+    final String mime = request.isStylesheet ? 'text/css' : media.contentType;
+    // 着色在本机做：对端只给原始字节（POST /api/lookup/dictionary/media 不带 ink），
+    // 由这里与本机路径走同一个 finish 出口，旧版对端也能着色。
     return _DictionaryMediaResponse.ok(
-      data: media.bytes,
+      data: request.finish(media.bytes),
       contentType: mime,
       contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
     );

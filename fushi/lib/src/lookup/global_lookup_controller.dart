@@ -71,8 +71,10 @@ import 'package:fushi/src/storage/legacy_support_dir_migration.dart'
     show kFushiLinuxApplicationId;
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame, mimeTypeForFilePath;
+    show kStatSourceBook, kStatSourceGame;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
+    show DictionaryMediaRequest, parseDictionaryMediaUrl;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/lookup_query.dart';
 
@@ -2064,7 +2066,8 @@ class GlobalLookupController {
   /// path in different positions, so parsing is scheme-aware (see
   /// [resolveGlobalLookupMedia]). The Content-Type is derived natively from the
   /// URL (see global_lookup_window.cpp MediaContentTypeHeader); this side only
-  /// supplies the bytes.
+  /// supplies the bytes (monochrome SVGs recoloured to the URL's `ink`, the
+  /// same [DictionaryMediaRequest.finish] exit the in-app WebView uses).
   Future<Uint8List> _resolveMedia(String url) async {
     // 大结果词条的取回（同一条拦截通道，见 [GlobalLookupEntriesStore]）。地址里带宿主键，
     // 只有登记它的那个宿主的 store 认得。
@@ -2072,19 +2075,15 @@ class GlobalLookupController {
       final Uint8List? entries = store.bytesFor(url);
       if (entries != null) return entries;
     }
-    final GlobalLookupMediaRequest? request;
-    try {
-      request = resolveGlobalLookupMedia(url);
-    } catch (_) {
-      return Uint8List(0);
-    }
+    final DictionaryMediaRequest? request = resolveGlobalLookupMedia(url);
     if (request == null) return Uint8List(0);
     // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
     final Uint8List? bytes = await FushiDicts.mediaFile(
       request.dictionary,
       request.path,
     );
-    return bytes ?? Uint8List(0);
+    // 与 app 内同一个出口：单色 SVG 按 URL 上的 ink 重涂。
+    return bytes == null ? Uint8List(0) : request.finish(bytes);
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {
@@ -3616,91 +3615,28 @@ bool globalLookupGeometryChanged({
     dy != lastDy ||
     geometryEpoch != lastGeometryEpoch;
 
-/// A parsed dictionary-media request from the overlay WebView2.
+/// Parses an overlay media [url] (`image://` / `dictmedia://`) into a
+/// [DictionaryMediaRequest].
 ///
 /// The overlay (app-external global lookup) registers the SAME two custom
-/// schemes the in-app InAppWebView does (see
-/// `dictionary_webview_media.dart` `dictionaryMediaCustomSchemes`):
-///   - `image://?dictionary=<name>&path=<path>` — gaiji / <img> bytes; the
-///     Content-Type is the image type for the path's extension.
-///   - `dictmedia://<encoded-path>?dictionary=<name>` — a dictionary's <link>
-///     stylesheet (and its relative font/bg resources); the path lives in the
-///     URL **host** (percent-encoded) and the Content-Type is `text/css`.
-///
-/// This is a pure, dependency-free parse so it can be unit-tested directly.
-class GlobalLookupMediaRequest {
-  const GlobalLookupMediaRequest({
-    required this.dictionary,
-    required this.path,
-    required this.contentType,
-  });
-
-  final String dictionary;
-  final String path;
-
-  /// The HTTP Content-Type the resource should be served as. Mirrors the in-app
-  /// `dictionary_webview_media.dart` MIME logic and the native overlay's
-  /// `MediaContentTypeHeader`, so the same bytes get the same type on every
-  /// surface.
-  final String contentType;
-}
-
-/// Normalises a dictionary media path the same way the in-app
-/// `dictionary_webview_media.dart` `_normalizeMediaPath` does: trims, converts
-/// back-slashes to forward, and strips any leading slashes.
-String _normalizeGlobalLookupMediaPath(String path) {
-  return path.trim().replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-}
-
-/// Returns the image MIME type for [path]'s extension.
-///
-/// 命名统一轮 G8：查 fushi_core 单一 MIME 映射表 [mimeTypeForFilePath]（旧本地
-/// switch 副本之一），与 app 内 `dictionary_media_types.dart` 自动同源。
-String _globalLookupImageMime(String path) => mimeTypeForFilePath(path);
-
-/// Parses an overlay media [url] into (dictionary, path, contentType),
-/// scheme-aware, matching the in-app `dictionary_webview_media.dart` parsing
-/// exactly. Returns null when the scheme is unsupported or the required fields
-/// are missing/empty (the caller then serves a 404 by returning no bytes).
-GlobalLookupMediaRequest? resolveGlobalLookupMedia(String url) {
+/// schemes the in-app InAppWebView does (see `dictionary_webview_media.dart`
+/// `dictionaryMediaCustomSchemes`), so it parses them through the SAME single
+/// parser [parseDictionaryMediaUrl] — scheme-aware path position (query for
+/// image://, host for dictmedia://), MIME and the monochrome-SVG `ink`
+/// parameter can never drift between surfaces. Returns null when the scheme is
+/// unsupported, the URL is malformed, or required fields are missing/empty
+/// (the caller then serves a 404 by returning no bytes).
+DictionaryMediaRequest? resolveGlobalLookupMedia(String url) {
   final Uri uri;
   try {
     uri = Uri.parse(url);
-  } catch (_) {
+  } on FormatException {
     return null;
   }
-
-  if (uri.scheme == 'image') {
-    final String dictionary = uri.queryParameters['dictionary'] ?? '';
-    final String path = _normalizeGlobalLookupMediaPath(
-      uri.queryParameters['path'] ?? '',
-    );
-    if (dictionary.isEmpty || path.isEmpty) {
-      return null;
-    }
-    return GlobalLookupMediaRequest(
-      dictionary: dictionary,
-      path: path,
-      contentType: _globalLookupImageMime(path),
-    );
+  try {
+    return parseDictionaryMediaUrl(uri);
+  } on ArgumentError {
+    // Malformed percent-encoding in the dictmedia:// host.
+    return null;
   }
-
-  if (uri.scheme == 'dictmedia') {
-    final String dictionary = uri.queryParameters['dictionary'] ?? '';
-    // The path is the percent-encoded URL host (matching the in-app
-    // `Uri.decodeComponent(url.host)` parse).
-    final String path = _normalizeGlobalLookupMediaPath(
-      Uri.decodeComponent(uri.host),
-    );
-    if (dictionary.isEmpty || path.isEmpty) {
-      return null;
-    }
-    return GlobalLookupMediaRequest(
-      dictionary: dictionary,
-      path: path,
-      contentType: 'text/css',
-    );
-  }
-
-  return null;
 }
