@@ -1,7 +1,7 @@
 /// `i2/state`：有声书播放状态搬出偏好表（第 3 批设计 §3.8 I2、§3.5 F5 第二步）。
 ///
-/// v182 的形态是 `audiobook_<kind>_<progressKey>` 一族偏好键（键名冻结，见
-/// [kI2RetiredPrefixes]）。本段在一个事务里：
+/// v182 的形态是 `audiobook_<kind>_<progressKey>` 一族偏好键（键名冻结，9 种键形只在
+/// [V182AudiobookStateKey] 登记一次，与 `i1/identity` 共用）。本段在一个事务里：
 ///
 /// 1. 位置 `audiobook_pos_` / 戳 `audiobook_pos_at_` → `audiobook_progress`；
 /// 2. 调轴与戳、倍速、音量、正文跟随、插图停留 → `audiobook_playback_settings`。正文
@@ -24,8 +24,10 @@
 ///
 /// 段的输出只由库内容决定（不读墙钟），重入判据「崩溃重跑与一次跑完逐字节相同」才成立。
 ///
-/// 段与 `i1/identity` 在数据上互不依赖（两张表按 progress key 键控，不经
-/// `audiobook_identities`，也不读 `follow_audio` 列）。
+/// 段序依赖 `i1/identity`（拍板台 `design-b3-i1-i2-order`）：EPUB / 漫画有声书只剩配对行
+/// 时，v182 的状态键挂在配对行 uid（`srtbook_epub_<K>`）上，i1 已把它们换到正文 bookKey
+/// `K`（单一身份的 progress_key）并删掉驱动会话以外的那份。所以本段只按键名尾部的
+/// progressKey 搬，不做 uid / bookKey 二选一；两段认的键形同为 [V182AudiobookStateKey]。
 library;
 
 import 'dart:convert';
@@ -34,22 +36,8 @@ import 'package:drift/drift.dart';
 
 import '../../database.dart';
 import '../../pref_codec.dart';
+import 'retired_pref_families.dart' show V182AudiobookStateKey;
 import 'segment.dart';
-
-/// 本段搬走的 v182 偏好键前缀（冻结名），**长前缀在前**：`audiobook_pos_at_` 必须先于
-/// `audiobook_pos_` 判定（v182 `PositionPrefKeys.idFromPositionKey` 同口径），否则戳键会
-/// 被当成 id 以 `at_` 开头的位置键。
-const List<String> kI2RetiredPrefixes = <String>[
-  'audiobook_pos_at_',
-  'audiobook_pos_',
-  'audiobook_delay_at_',
-  'audiobook_delay_',
-  'audiobook_speed_',
-  'audiobook_volume_',
-  'audiobook_follow_',
-  'audiobook_image_pause_',
-  'audiobook_health_overlay_',
-];
 
 /// 一本书在 v182 偏好里的全部状态（解码后）。
 final class _I2Bucket {
@@ -92,10 +80,10 @@ Future<void> runI2State(V183SegmentContext ctx) async {
       .get();
   for (final QueryRow row in rows) {
     final String key = row.read<String>('k');
-    final String? prefix = _retiredPrefixOf(key);
-    if (prefix == null) continue;
+    final V182AudiobookStateKey? kind = V182AudiobookStateKey.ofKey(key);
+    if (kind == null) continue;
     movedKeys.add(key);
-    final String progressKey = key.substring(prefix.length);
+    final String progressKey = key.substring(kind.keyPrefix.length);
     if (progressKey.isEmpty) {
       decodeFailed++;
       continue;
@@ -104,34 +92,31 @@ Future<void> runI2State(V183SegmentContext ctx) async {
     final int updatedAt = row.read<int>('u');
     final _I2Bucket b = buckets.putIfAbsent(progressKey, _I2Bucket.new);
     bool ok = true;
-    switch (prefix) {
-      case 'audiobook_pos_at_':
+    switch (kind) {
+      case V182AudiobookStateKey.positionAt:
         ok = (b.positionAt = _decodeInt(raw)) != null;
-      case 'audiobook_pos_':
+      case V182AudiobookStateKey.position:
         ok = (b.positionMs = _decodeInt(raw)) != null;
-      case 'audiobook_delay_at_':
+      case V182AudiobookStateKey.delayAt:
         ok = (b.delayAt = _decodeInt(raw)) != null;
-      case 'audiobook_delay_':
+      case V182AudiobookStateKey.delay:
         ok = (b.delayMs = _decodeInt(raw)) != null;
-      case 'audiobook_speed_':
+      case V182AudiobookStateKey.speed:
         ok = (b.speed = _decodeDouble(raw)) != null;
-      case 'audiobook_volume_':
+      case V182AudiobookStateKey.volume:
         ok = (b.volume = _decodeDouble(raw)) != null;
-      case 'audiobook_follow_':
+      case V182AudiobookStateKey.follow:
         ok = (b.followAudio = _decodeBool(raw)) != null;
-      case 'audiobook_image_pause_':
+      case V182AudiobookStateKey.imagePause:
         ok = (b.imagePauseSec = _decodeInt(raw)) != null;
-      case 'audiobook_health_overlay_':
+      case V182AudiobookStateKey.healthOverlay:
         ok = (b.healthOverlay = _decodeHealthOverlay(raw)) != null;
     }
     if (!ok) {
       decodeFailed++;
       continue;
     }
-    if (prefix != 'audiobook_pos_' &&
-        prefix != 'audiobook_pos_at_' &&
-        prefix != 'audiobook_health_overlay_' &&
-        updatedAt > b.settingsUpdatedAt) {
+    if (_isPlaybackSetting(kind) && updatedAt > b.settingsUpdatedAt) {
       b.settingsUpdatedAt = updatedAt;
     }
   }
@@ -210,7 +195,7 @@ Future<void> runI2State(V183SegmentContext ctx) async {
       .get();
   int profileDeleted = 0;
   for (final QueryRow row in profileRows) {
-    if (_retiredPrefixOf(row.read<String>('k')) == null) continue;
+    if (V182AudiobookStateKey.ofKey(row.read<String>('k')) == null) continue;
     await db.customStatement(
       'DELETE FROM profile_settings WHERE id = ?',
       <Object>[row.read<int>('id')],
@@ -231,12 +216,18 @@ Future<void> runI2State(V183SegmentContext ctx) async {
     ..['profileSettingsDeleted'] = profileDeleted;
 }
 
-String? _retiredPrefixOf(String key) {
-  for (final String prefix in kI2RetiredPrefixes) {
-    if (key.startsWith(prefix)) return prefix;
-  }
-  return null;
-}
+/// 落进 `audiobook_playback_settings` 的键形（它们的 `updated_at` 构成设置行的时刻）。
+bool _isPlaybackSetting(V182AudiobookStateKey kind) => switch (kind) {
+  V182AudiobookStateKey.positionAt ||
+  V182AudiobookStateKey.position ||
+  V182AudiobookStateKey.healthOverlay => false,
+  V182AudiobookStateKey.delayAt ||
+  V182AudiobookStateKey.delay ||
+  V182AudiobookStateKey.speed ||
+  V182AudiobookStateKey.volume ||
+  V182AudiobookStateKey.follow ||
+  V182AudiobookStateKey.imagePause => true,
+};
 
 /// `getPrefTyped<int>` 的口径：`i:` 标签，或不带标签的裸整数。
 int? _decodeInt(String raw) {

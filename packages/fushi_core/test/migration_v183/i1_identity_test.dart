@@ -421,6 +421,13 @@ INSERT INTO preferences (key, value, updated_at) VALUES
   ('audiobook_pos_srtbook_epub_P1', 'i:5000', 1),
   ('audiobook_pos_P1', 'i:1', 1),
   ('audiobook_speed_srtbook_epub_P1', '1.5', 1),
+  ('audiobook_pos_at_srtbook_epub_P1', 'i:41', 1),
+  ('audiobook_delay_srtbook_epub_P1', 'i:-250', 1),
+  ('audiobook_delay_at_srtbook_epub_P1', 'i:42', 1),
+  ('audiobook_volume_srtbook_epub_P1', '0.5', 1),
+  ('audiobook_follow_srtbook_epub_P1', 'b:false', 1),
+  ('audiobook_image_pause_srtbook_epub_P1', 'i:3', 1),
+  ('audiobook_health_overlay_srtbook_epub_P3', '{"kind":"ok","pct":88,"reason":"shell","at":7}', 1),
   ('audiobook_pos_srtbook_epub_P2', 'i:7000', 1),
   ('audiobook_pos_P2', 'i:2', 1);
 ''');
@@ -481,6 +488,61 @@ INSERT INTO preferences (key, value, updated_at) VALUES
       expect(progressOf('srtbook_epub_P1'), isNull);
       expect(speedOf('srtbook_epub_P1'), isNull);
       expect(prefsLike('audiobook_%P1'), isEmpty);
+    });
+
+    // 拍板台 design-b3-i1-i2-order：i1 换过来的 9 种键形 i2 全部按 progressKey 搬走，
+    // 没有哪一种留在退役键上（两段同取 V182AudiobookStateKey）。
+    test('只有配对行：9 种状态键都经 i1 换到正文 bookKey、再由 i2 搬进表', () {
+      final Map<String, Object?> progress = readDatabase(
+        dbPath,
+        (sqlite3.Database db) => db
+            .select(
+              "SELECT * FROM audiobook_progress WHERE progress_key = 'P1'",
+            )
+            .single,
+      );
+      expect(progress['position_ms'], 5000);
+      expect(progress['position_at'], 41);
+      final Map<String, Object?> settings = readDatabase(
+        dbPath,
+        (sqlite3.Database db) => db
+            .select(
+              'SELECT * FROM audiobook_playback_settings '
+              "WHERE progress_key = 'P1'",
+            )
+            .single,
+      );
+      expect(settings['delay_ms'], -250);
+      expect(settings['delay_at'], 42);
+      expect(settings['speed'], 1.5);
+      expect(settings['volume'], 0.5);
+      expect(settings['follow_audio'], 0);
+      expect(settings['image_pause_sec'], 3);
+      // 健康度覆盖并回正文 bookKey 的 audiobooks 行（P3 是不带对齐的脏行，配对行驱动）。
+      final Map<String, Object?> health = readDatabase(
+        dbPath,
+        (sqlite3.Database db) => db
+            .select(
+              'SELECT health_kind_raw, match_rate_pct, health_reason '
+              "FROM audiobooks WHERE book_key = 'P3'",
+            )
+            .single,
+      );
+      expect(health, <String, Object?>{
+        'health_kind_raw': 'ok',
+        'match_rate_pct': 88,
+        'health_reason': 'shell',
+      });
+      expect(prefsLike('audiobook_%P1'), isEmpty);
+      expect(prefsLike('audiobook_%P3'), isEmpty);
+    });
+
+    test('段序：i1/identity 排在 i2/state 之前', () {
+      final List<String> ids = <String>[
+        for (final V183Step step in kV183Steps) step.id,
+      ];
+      expect(ids.indexOf('i1/identity'), greaterThanOrEqualTo(0));
+      expect(ids.indexOf('i1/identity'), lessThan(ids.indexOf('i2/state')));
     });
 
     test('有带对齐的 audiobooks 行：正文 bookKey 原样，配对行 uid 命名空间删掉', () {
