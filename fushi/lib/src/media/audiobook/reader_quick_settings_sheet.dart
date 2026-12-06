@@ -886,33 +886,30 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                     tokens.spacing.page,
                     tokens.spacing.gap / 2,
                   ),
-                  // 页签按值受控：选中段跟随 TabController（横滑翻页回写），
-                  // 点段 animateTo，页面仍由下方 TabBarView 跟手切换。
+                  // 页签按值受控（值 = 页序号）：选中段跟随 TabController（横滑
+                  // 翻页回写），点段 animateTo，页面仍由下方 TabBarView 跟手切换。
                   child: ListenableBuilder(
                     listenable: controller,
-                    builder: (BuildContext context, _) =>
-                        ReaderPanelTabs<_ReaderNavTab>(
-                          key: const ValueKey<String>('fushi_nav_tabs'),
-                          padding: EdgeInsets.zero,
-                          selected: _navTabs[controller.index],
-                          onChanged: (_ReaderNavTab tab) =>
-                              controller.animateTo(_navTabs.indexOf(tab)),
-                          tabs: <ReaderPanelTab<_ReaderNavTab>>[
-                            for (final _ReaderNavTab tab in _navTabs)
-                              ReaderPanelTab<_ReaderNavTab>(
-                                value: tab,
-                                key: ValueKey<String>(
-                                  'reader-nav-tab-${tab.name}',
-                                ),
-                                label: _navTabLabel(tab),
-                                icon: switch (tab) {
-                                  _ReaderNavTab.contents => FushiIcons.toc,
-                                  _ReaderNavTab.favorites => FushiIcons.star,
-                                  _ReaderNavTab.search => FushiIcons.search,
-                                },
-                              ),
-                          ],
-                        ),
+                    builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+                      key: const ValueKey<String>('fushi_nav_tabs'),
+                      padding: EdgeInsets.zero,
+                      selected: controller.index,
+                      onChanged: controller.animateTo,
+                      tabs: <ReaderPanelTab<int>>[
+                        for (final (int i, _ReaderNavTab tab)
+                            in _navTabs.indexed)
+                          ReaderPanelTab<int>(
+                            value: i,
+                            key: ValueKey<String>('reader-nav-tab-${tab.name}'),
+                            label: _navTabLabel(tab),
+                            icon: switch (tab) {
+                              _ReaderNavTab.contents => FushiIcons.toc,
+                              _ReaderNavTab.favorites => FushiIcons.star,
+                              _ReaderNavTab.search => FushiIcons.search,
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
             ],

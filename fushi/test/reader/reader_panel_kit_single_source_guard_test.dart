@@ -22,7 +22,8 @@ final RegExp _typeDecl = RegExp(
 
 /// 顶层函数 / 常量 / getter（行首无缩进、非 import / export / part）。
 final RegExp _topLevelValue = RegExp(
-  r'^(?!import |export |part |library|class |enum |mixin |typedef |abstract |'
+  r'^(?!\s)'
+  r'(?!import |export |part |library|class |enum |mixin |typedef |abstract |'
   r'final class |sealed |base |interface |extension )'
   r'(?:const\s+|final\s+)?[\w<>?, ]+?\s+((?:reader|kReader)\w*)\s*(?:\(|=)',
   multiLine: true,
