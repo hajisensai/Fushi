@@ -20,6 +20,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'test_flow/step_processes.dart';
+
 import 'worktree_seed/hook_downloads.dart';
 import 'worktree_seed/test_kernel_seed.dart';
 import 'worktree_seed/worktree_env.dart';
@@ -148,24 +150,27 @@ Future<int> _generate(
     'test kernel seed: generating $keyDir from ${libs.length} third-party '
     'libraries (one flutter test through tool/heavy.dart)',
   );
-  final Process proc = await Process.start(
-    Platform.resolvedExecutable,
-    <String>[
-      'tool/heavy.dart',
-      '--',
-      'flutter',
-      'test',
-      kTestSeedEntryRel,
-      '--no-pub',
-    ],
-    workingDirectory: app,
-    // The seed must be compiled on this machine: an offloaded run leaves its
-    // compile cache on the other one. (heavy only offloads test/ paths; this
-    // keeps it that way if that rule widens.)
-    environment: <String, String>{'FUSHI_HEAVY_OFFLOAD': 'off'},
-    mode: ProcessStartMode.inheritStdio,
-  );
-  final int code = await proc.exitCode;
+  // Tied to all it starts (test_flow/step_processes.dart).
+  final int code = await inStepProcesses((StepProcesses steps) async {
+    final Process proc = await steps.start(
+      Platform.resolvedExecutable,
+      <String>[
+        'tool/heavy.dart',
+        '--',
+        'flutter',
+        'test',
+        kTestSeedEntryRel,
+        '--no-pub',
+      ],
+      workingDirectory: app,
+      // The seed must be compiled on this machine: an offloaded run leaves its
+      // compile cache on the other one. (heavy only offloads test/ paths; this
+      // keeps it that way if that rule widens.)
+      environment: <String, String>{'FUSHI_HEAVY_OFFLOAD': 'off'},
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return proc.exitCode;
+  });
   entry.parent.deleteSync(recursive: true);
   if (code != 0) {
     stdout.writeln('test kernel seed: flutter test exited $code; not stored');

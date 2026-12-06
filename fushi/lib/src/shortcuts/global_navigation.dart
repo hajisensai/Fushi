@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
-import 'package:macos_ui/macos_ui.dart' show WindowManipulator;
+import 'package:macos_window_utils/macos_window_utils.dart'
+    show WindowManipulator;
 import 'package:window_manager/window_manager.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -18,6 +19,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -116,7 +118,7 @@ bool _topRouteIsPopup(GlobalKey<NavigatorState> navigatorKey) {
 ///    既有判据，不再自己读硬编码的方向表。
 KeyEventResult _handleGlobalArrowFocus(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event,
   TraversalDirection dir,
 ) {
@@ -169,7 +171,7 @@ KeyEventResult _handleGlobalArrowFocus(
 /// 文本框仍持焦，此时不滚：文本框聚焦下六个滚动键一律不接管。
 KeyEventResult _moveFocusForArrow(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event,
   TraversalDirection dir,
 ) {
@@ -181,11 +183,11 @@ KeyEventResult _moveFocusForArrow(
       navigatorKey.currentContext;
   if (context == null) return KeyEventResult.ignored;
   if (!gamepadMoveFocusInDirection(context, dir) &&
-      registry != null &&
       focusedEditableText() == null) {
-    final PageScrollRequest? request = pageScrollRequestFor(
-      _resolveGlobalKeyboardAction(registry, event),
-    );
+    final PageScrollRequest? request = _appRootActions(
+      registry,
+      event,
+    ).map(pageScrollRequestFor).whereType<PageScrollRequest>().firstOrNull;
     if (request != null) {
       executePageScroll(
         request,
@@ -232,10 +234,13 @@ bool _caretKeepsArrow(EditableText editable, TraversalDirection dir) {
 ///   3. **确认**（[ShortcutAction.focusActivate]）——只接管用户另加的确认键：框架
 ///      本来就会把裸 Enter / 手柄 A 映射成 `ActivateIntent`（[isFrameworkActivateKey]），
 ///      这里再激活一次就是双重确认。文本框持焦时放行。
+///
+/// [action] 是 app 根分派计划在焦点导航层上的命中（null = 这个键没绑焦点动作）。
 KeyEventResult _handleGlobalFocusNavigation(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event, {
+  required ShortcutAction? action,
   required bool focusNavigationEnabled,
 }) {
   if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -243,12 +248,6 @@ KeyEventResult _handleGlobalFocusNavigation(
   }
   final Set<ModifierKey> modifiers = _pressedModifiers();
   final EditableText? editable = focusedEditableText();
-  final ShortcutAction? action = _resolveFocusNavigationAction(
-    registry,
-    event,
-    modifiers,
-    imeFallbackPhysicalKey: editable == null ? event.physicalKey : null,
-  );
   final bool bareArrow = isBareArrowKey(event.logicalKey, modifiers);
   TraversalDirection? dir = focusNavigationDirectionOf(action);
   if (bareArrow && action == null) {
@@ -282,28 +281,6 @@ KeyEventResult _handleGlobalFocusNavigation(
       FocusHighlightStrategy.alwaysTraditional;
   gamepadMoveFocusInDirection(context, dir);
   return KeyEventResult.handled;
-}
-
-/// 按焦点导航 scope 解析一次键事件：先按键盘绑定，再按手柄键（Android 的手柄按钮
-/// 以 `gameButton*` 键事件到达这里，桌面轮询走 `GamepadService`）。dpad 在 Android
-/// 上是方向键事件，已由键盘那一侧覆盖，故手柄侧只看非 dpad 按钮。
-ShortcutAction? _resolveFocusNavigationAction(
-  FushiShortcutRegistry? registry,
-  KeyEvent event,
-  Set<ModifierKey> modifiers, {
-  required PhysicalKeyboardKey? imeFallbackPhysicalKey,
-}) {
-  if (registry == null) return null;
-  final ShortcutAction? keyboard = registry.resolveKeyboard(
-    event.logicalKey,
-    modifiers: modifiers,
-    scope: ShortcutScope.gamepad,
-    physicalKey: imeFallbackPhysicalKey,
-  );
-  if (keyboard != null) return keyboard;
-  final GamepadButton? button = GamepadButton.fromKeyEvent(event);
-  if (button == null || button.isDpad) return null;
-  return registry.resolveGamepad(button, scope: ShortcutScope.gamepad);
 }
 
 /// 对当前主焦点调用 `ActivateIntent`（与框架 Enter / 手柄 A 同一个 intent，同一套
@@ -360,46 +337,41 @@ Set<ModifierKey> _pressedModifiers() {
   return modifiers;
 }
 
-/// 按 [ShortcutScope.global] 解析一次键盘事件。
+/// 一次键事件在 app 根分派计划（[ShortcutSurface.appRoot]）上的逐层命中：先按键盘
+/// 绑定，再按手柄绑定补上（Android 的手柄按钮以 `gameButton*` 键事件到达这里，桌面
+/// 轮询走 `GamepadService`，同一张表）。
 ///
 /// TODO-847: IME 激活时 logicalKey 被改写成 process，传 physicalKey 让 registry
 /// 走物理键回退；文本框 composing 时传 null 关闭回退。
-ShortcutAction? _resolveGlobalKeyboardAction(
+List<ShortcutAction> _appRootActions(
   FushiShortcutRegistry registry,
   KeyEvent event,
 ) {
-  return registry.resolveKeyboard(
-    event.logicalKey,
-    modifiers: _pressedModifiers(),
-    scope: ShortcutScope.global,
-    physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+  final List<ShortcutAction> actions = registry.resolveAll(
+    ShortcutSurface.appRoot,
+    KeyboardShortcutInput(
+      event.logicalKey,
+      modifiers: _pressedModifiers(),
+      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+    ),
   );
+  final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
+  if (gamepad == null) return actions;
+  return <ShortcutAction>{
+    ...actions,
+    ...registry.resolveAll(
+      ShortcutSurface.appRoot,
+      GamepadShortcutInput(gamepad),
+    ),
+  }.toList(growable: false);
 }
 
+/// [event] 已由 app 根分派计划解析成 [ShortcutAction.globalBack]。
 KeyEventResult _handleGlobalBack(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry registry,
   KeyEvent event,
 ) {
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
-  final Set<ModifierKey> modifiers = _pressedModifiers();
-  // TODO-847: IME 激活时 logicalKey 被改写成 process，传 physicalKey 让 registry
-  // 走物理键回退还原 globalBack（默认 Esc）；文本框 composing 时传 null 关闭回退。
-  final PhysicalKeyboardKey? imeFallbackPhysicalKey =
-      focusedEditableText() == null ? event.physicalKey : null;
-  ShortcutAction? action = registry.resolveKeyboard(
-    event.logicalKey,
-    modifiers: modifiers,
-    scope: ShortcutScope.universal,
-    physicalKey: imeFallbackPhysicalKey,
-  );
-  if (action == null) {
-    final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
-    if (gamepad != null) {
-      action = registry.resolveGamepad(gamepad, scope: ShortcutScope.universal);
-    }
-  }
-  if (action != ShortcutAction.globalBack) return KeyEventResult.ignored;
   // BUG-2953：查词浮层自带导航层里开着菜单时，「返回」只关这一层菜单——它在根
   // Navigator 之外，根 maybePop 会落到页面 PopScope、把浮层连同菜单一起关掉。
   if (LookupOverlayNavigator.popActiveMenu()) return KeyEventResult.handled;
@@ -430,28 +402,6 @@ KeyEventResult _backOnRootRoute(NavigatorState nav) {
   if (route == null || route.popDisposition != RoutePopDisposition.doNotPop) {
     return KeyEventResult.ignored;
   }
-  nav.maybePop();
-  return KeyEventResult.handled;
-}
-
-/// 注册表缺席时的键盘退出降级：裸 Escape 退一层整页路由，弹层仍让给框架。
-///
-/// 只在 [wrapWithGlobalNavigation] 拿不到 [FushiShortcutRegistry] 时使用（widget
-/// 测试直接调 wrapper）。生产路径一律走可改键的 [_handleGlobalBack]，故这不是
-/// 「第二条硬编码 Escape」——它与注册表路径互斥，永远不会两条同时活着。
-KeyEventResult _handleEscapeWithoutRegistry(
-  GlobalKey<NavigatorState> navigatorKey,
-  KeyEvent event,
-) {
-  if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
-    return KeyEventResult.ignored;
-  }
-  // BUG-2953：查词浮层菜单先关（同 [_handleGlobalBack]）。
-  if (LookupOverlayNavigator.popActiveMenu()) return KeyEventResult.handled;
-  final NavigatorState? nav = navigatorKey.currentState;
-  if (nav == null) return KeyEventResult.ignored;
-  if (!nav.canPop()) return _backOnRootRoute(nav);
-  if (_topRouteIsPopup(navigatorKey)) return KeyEventResult.ignored;
   nav.maybePop();
   return KeyEventResult.handled;
 }
@@ -517,21 +467,8 @@ bool gamepadSystemFallbackMustBeSwallowed(KeyEvent event) {
 /// Resolution is synchronous so [Focus.onKeyEvent] can return a [KeyEventResult]
 /// immediately; the actual (async) [WindowManager] round-trip is fired
 /// unawaited only after the key is confirmed bound to globalToggleFullscreen.
-KeyEventResult _handleGlobalToggleFullscreen(
-  FushiShortcutRegistry registry,
-  KeyEvent event,
-) {
+KeyEventResult _handleGlobalToggleFullscreen(KeyEvent event) {
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
-  ShortcutAction? action = _resolveGlobalKeyboardAction(registry, event);
-  if (action == null) {
-    final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
-    if (gamepad != null) {
-      action = registry.resolveGamepad(gamepad, scope: ShortcutScope.global);
-    }
-  }
-  if (action != ShortcutAction.globalToggleFullscreen) {
-    return KeyEventResult.ignored;
-  }
   // Bound but no desktop window (mobile): consume the key (it is intentionally
   // assigned) but do nothing — there is no window to toggle.
   if (desktopWindowFullscreenSupported) {
@@ -546,27 +483,61 @@ KeyEventResult _handleGlobalToggleFullscreen(
 /// （`openAiAgentFromShortcut`）；测试直接注入。
 typedef GlobalOpenAiAssistant = bool Function();
 
-/// 键盘 / 手柄键事件解析到 [ShortcutAction.globalOpenAiAssistant] 时交给
-/// [open]。只认按下沿（重复沿不重开浮层）；解析不到或 [open] 不认领时 ignored。
-KeyEventResult _handleGlobalOpenAiAssistant(
-  FushiShortcutRegistry registry,
-  KeyEvent event,
-  GlobalOpenAiAssistant? open,
-) {
-  if (open == null || event is! KeyDownEvent) return KeyEventResult.ignored;
-  // 改绑成裸字母时，在输入框里打这个字母是打字，不是呼出 AI。
-  if (keyTypesIntoFocusedTextField(event)) return KeyEventResult.ignored;
-  ShortcutAction? action = _resolveGlobalKeyboardAction(registry, event);
-  if (action == null) {
-    final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
-    if (gamepad != null) {
-      action = registry.resolveGamepad(gamepad, scope: ShortcutScope.global);
-    }
+/// 「打开待发卡片」（[ShortcutAction.globalOpenPendingCards]，应用内反馈 OElRvCndxk）的
+/// 执行面：在主导航器上推待发卡片列表，返回「这次按键是否被认领」（导航还没起来时
+/// false，按键照常冒泡）。装配在 `main.dart`，与「已加入待发队列」提示上的「查看队列」
+/// 同一个落点；测试直接注入。
+typedef GlobalOpenPendingCards = bool Function();
+
+/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的唯一
+/// 执行体，键盘 / Android 手柄键事件（[_handleGlobalCommand]）、鼠标
+/// （[_executeGlobalMouseAction]）、桌面手柄（`GamepadService.runGlobalCommand`，main.dart
+/// 装上）三条入口共用。返回是否认领：执行面没装 / 不认领（AI 模块关着）时 false，调用方
+/// 让按键照常往下走；不是这类动作也 false。全屏在没有桌面窗口的平台照样认领、只是不做事
+/// （键是用户有意分配的，与 [_handleGlobalToggleFullscreen] 同口径）。
+bool runGlobalCommandAction(
+  ShortcutAction? action, {
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+}) {
+  switch (action) {
+    case ShortcutAction.globalToggleFullscreen:
+      if (desktopWindowFullscreenSupported) {
+        unawaited(_toggleWindowFullscreen());
+      }
+      return true;
+    case ShortcutAction.globalOpenAiAssistant:
+      return openAiAssistant?.call() ?? false;
+    case ShortcutAction.globalOpenPendingCards:
+      return openPendingCards?.call() ?? false;
+    default:
+      return false;
   }
-  if (action != ShortcutAction.globalOpenAiAssistant) {
+}
+
+/// 键盘 / 手柄键事件解析到「呼出 AI 助手」/「打开待发卡片」时交给对应执行面
+/// （[runGlobalCommandAction]）。只认按下沿（重复沿不重开）；解析不到或执行面不认领时
+/// ignored。
+KeyEventResult _handleGlobalCommand(
+  KeyEvent event,
+  ShortcutAction action, {
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+}) {
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  // 改绑成裸字母时，在输入框里打这个字母是打字，不是呼出 AI / 打开列表。
+  if (keyTypesIntoFocusedTextField(event)) return KeyEventResult.ignored;
+  if (action != ShortcutAction.globalOpenAiAssistant &&
+      action != ShortcutAction.globalOpenPendingCards) {
     return KeyEventResult.ignored;
   }
-  return open() ? KeyEventResult.handled : KeyEventResult.ignored;
+  return runGlobalCommandAction(
+        action,
+        openAiAssistant: openAiAssistant,
+        openPendingCards: openPendingCards,
+      )
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
 }
 
 /// Whether the running platform has a desktop window whose fullscreen state can
@@ -598,24 +569,13 @@ bool get desktopWindowFullscreenSupported =>
 ///      handled：纯展示页到底之后方向键也不变成黑洞。
 KeyEventResult _handleGlobalScroll(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry registry,
   KeyEvent event,
+  ShortcutAction action,
 ) {
   if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
     return KeyEventResult.ignored;
   }
   if (focusedEditableText() != null) return KeyEventResult.ignored;
-  ShortcutAction? action = _resolveGlobalKeyboardAction(registry, event);
-  if (action == null) {
-    // 手柄键事件链（Android：引擎把手柄按钮送成 gameButton* KeyEvent）。桌面轮询
-    // 路径的同一兜底在 GamepadService._tryScrollPage；这里补齐 Android 那半边，
-    // 否则默认绑在 LB/RB 上的整屏滚动在 Android 上根本没有执行体——首页 / 设置 /
-    // 统计页按 LB/RB 一律无反应。同一个 [executePageScroll]，同一份目标解析。
-    final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
-    if (gamepad != null) {
-      action = registry.resolveGamepad(gamepad, scope: ShortcutScope.global);
-    }
-  }
   final PageScrollRequest? request = pageScrollRequestFor(action);
   if (request == null) return KeyEventResult.ignored;
   final BuildContext? focusContext =
@@ -655,24 +615,29 @@ void _handleGlobalPointerDown(
   FushiShortcutRegistry registry,
   PointerDownEvent event,
   GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
 ) {
   final ShortcutAction? action = resolveMouseBindingAction(
     registry: registry,
     buttons: event.buttons,
-    ladder: const <ShortcutScope>[
-      ShortcutScope.universal,
-      ShortcutScope.global,
-    ],
+    surface: ShortcutSurface.appRoot,
   );
   if (action == null) return;
+  bool run() => _executeGlobalMouseAction(
+    context,
+    navigatorKey,
+    action,
+    openAiAssistant,
+    openPendingCards,
+  );
   dispatchClaimedMouseAction(
     event,
-    () => _executeGlobalMouseAction(
-      context,
-      navigatorKey,
-      action,
-      openAiAssistant,
-    ),
+    run,
+    // 按住连发：只有逐行 / 整屏滚动（[mouseBindingRepeatsWhileHeld]），与键盘长按
+    // 方向键 / PageDown 连续滚动对齐。
+    onHeldRepeat: mouseBindingRepeatsWhileHeld(action)
+        ? () => context.mounted && run()
+        : null,
   );
 }
 
@@ -682,8 +647,8 @@ void _handleGlobalPointerDown(
 ///   · [ShortcutAction.globalBack] → [Navigator.maybePop]（与 [_handleGlobalBack] 同）；
 ///   · [ShortcutAction.globalToggleFullscreen] → [_toggleWindowFullscreen]（与
 ///     [_handleGlobalToggleFullscreen] 同，移动端无窗口时有意 no-op）；
-///   · [ShortcutAction.globalOpenAiAssistant] → 注入的 [GlobalOpenAiAssistant]（与
-///     [_handleGlobalOpenAiAssistant] 同）；
+///   · [ShortcutAction.globalOpenAiAssistant] / [ShortcutAction.globalOpenPendingCards]
+///     → 注入的执行面（与 [_handleGlobalCommand] 同一个 [runGlobalCommandAction]）；
 ///   · 页面滚动六件套（[ShortcutAction.globalScrollPageUp] 等）→ 与键盘 / 手柄
 ///     LB/RB 完全同一个执行体 [executePageScroll]（目标解析在
 ///     `FushiFocusScroll.resolveActivePageScrollable`）。
@@ -702,6 +667,7 @@ bool _executeGlobalMouseAction(
   GlobalKey<NavigatorState> navigatorKey,
   ShortcutAction action,
   GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
 ) {
   switch (action) {
     case ShortcutAction.globalBack:
@@ -721,8 +687,14 @@ bool _executeGlobalMouseAction(
       }
       return true;
     case ShortcutAction.globalOpenAiAssistant:
-      // 与键盘同一个执行面；AI 模块关着时不认领，同一按钮上其它层的绑定照常。
-      return openAiAssistant?.call() ?? false;
+    case ShortcutAction.globalOpenPendingCards:
+      // 与键盘同一个执行面；不认领（AI 模块关着 / 导航还没起来）时同一按钮上其它层的
+      // 绑定照常。
+      return runGlobalCommandAction(
+        action,
+        openAiAssistant: openAiAssistant,
+        openPendingCards: openPendingCards,
+      );
     case ShortcutAction.globalScrollPageUp:
     case ShortcutAction.globalScrollPageDown:
     case ShortcutAction.globalScrollLineUp:
@@ -940,8 +912,9 @@ Widget wrapWithGlobalNavigation({
   required GlobalKey<NavigatorState> navigatorKey,
   required Widget child,
   bool focusNavigationEnabled = true,
-  FushiShortcutRegistry? registry,
+  required FushiShortcutRegistry registry,
   GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
 }) {
   final Map<ShortcutActivator, Intent> shortcuts = <ShortcutActivator, Intent>{
     // 焦点导航总开关关闭时，把 Tab / Shift+Tab 中和成 DoNothingIntent，使 Flutter
@@ -991,58 +964,59 @@ Widget wrapWithGlobalNavigation({
           return KeyEventResult.handled;
         }
       }
-      // TODO-700 T1：注册表驱动的全局返回回退（Esc / Alt+← / B，或用户改键后的
-      // 「返回」键）。仅对未自解析 globalBack 的页面（设置/对话框）生效；
-      // home/reader/manga/video 已在更近的处理器消费。
-      if (registry != null) {
-        final KeyEventResult backResult = _handleGlobalBack(
+      // app 根兜底：按分派计划 [ShortcutSurface.appRoot] 逐层解析（返回上一级 →
+      // 焦点导航 → 整页滚动 → global 命令），与桌面手柄 `GamepadService` 同一张表、
+      // 同一个顺序。某层的执行体让路（ignored）就问下一层——焦点导航的裸方向键在
+      // 没有移焦目标时就是这样把键让给整页滚动的。
+      //   · 返回上一级（TODO-700 T1）：仅对未自解析 globalBack 的页面（设置/对话框）
+      //     生效，home/reader/manga/video 已在更近的处理器消费；
+      //   · 焦点导航（反馈 bjPjRHsaUy）：裸方向键仍受 [focusNavigationEnabled] 门控
+      //     （既有契约），用户另加的移焦键不受（与手柄 dpad 同档）；没绑焦点动作的裸
+      //     方向键在焦点导航层的位置按物理方向兜底（Never break userspace）；
+      //   · 全屏（TODO-1093 / BUG-1886）、AI 助手 / 待发卡片（D4 ②）、整页滚动：
+      //     **不受 [focusNavigationEnabled] 门控**（BUG-1266 同理），执行面不认领时
+      //     按键继续往下走。
+      bool focusTried = false;
+      KeyEventResult focusWith(ShortcutAction? action) {
+        focusTried = true;
+        return _handleGlobalFocusNavigation(
           navigatorKey,
           registry,
           event,
+          action: action,
+          focusNavigationEnabled: focusNavigationEnabled,
         );
-        if (backResult == KeyEventResult.handled) return backResult;
       }
-      // 焦点导航（反馈 bjPjRHsaUy）：注册表驱动的上 / 下 / 左 / 右移焦 + 确认。排在
-      // 「返回上一级」之后——媒体页在自己的处理器里也是先页面 scope、再 universal，
-      // 焦点导航作为最后一层兜底，同序。裸方向键仍受 [focusNavigationEnabled] 门控
-      // （既有契约），用户另加的移焦键不受（与手柄 dpad 同档），见该函数文档。
-      final KeyEventResult focusResult = _handleGlobalFocusNavigation(
-        navigatorKey,
-        registry,
-        event,
-        focusNavigationEnabled: focusNavigationEnabled,
-      );
-      if (focusResult == KeyEventResult.handled) return focusResult;
-      if (registry != null) {
-        // TODO-1093 / BUG-1886：注册表驱动的窗口级全屏切换（默认 F11）。放在 globalBack
-        // 之后、Escape 之前；仅桌面有窗口时真正 toggle，移动端 no-op（见下）。
-        // **不受 [focusNavigationEnabled] 门控**——理由同 globalBack 与手柄分发
-        // （BUG-1266）：全屏改键是正式功能（快捷键设置里有完整 UI 与默认绑定 F11），把它
-        // 挂在一个默认关闭的实验开关上，等于在默认安装上「配了 F11 却永不解析」。
-        final KeyEventResult fullscreenResult = _handleGlobalToggleFullscreen(
-          registry,
-          event,
-        );
-        if (fullscreenResult == KeyEventResult.handled) {
-          return fullscreenResult;
+
+      for (final ShortcutAction action in _appRootActions(registry, event)) {
+        if (!focusTried && action.scope == ShortcutScope.global) {
+          if (focusWith(null) == KeyEventResult.handled) {
+            return KeyEventResult.handled;
+          }
         }
-        // 呼出 AI 助手（默认 Ctrl+J / ⌘J，D4 ②）。同样不受焦点导航开关门控；AI 模块
-        // 关着时 [openAiAssistant] 不认领，按键继续往下走。
-        final KeyEventResult aiResult = _handleGlobalOpenAiAssistant(
-          registry,
-          event,
-          openAiAssistant,
-        );
-        if (aiResult == KeyEventResult.handled) return aiResult;
-        // 页面滚动六件套（默认 PageUp/PageDown、↑/↓、Home/End）。同样**不受**
-        // [focusNavigationEnabled] 门控——「用键盘滚页面」与实验性焦点导航无关，
-        // 默认安装就得能用；方向键与焦点导航的让位规则见 [_handleGlobalScroll]。
-        final KeyEventResult scrollResult = _handleGlobalScroll(
-          navigatorKey,
-          registry,
-          event,
-        );
-        if (scrollResult == KeyEventResult.handled) return scrollResult;
+        final KeyEventResult result = switch (action) {
+          ShortcutAction.globalBack => _handleGlobalBack(navigatorKey, event),
+          ShortcutAction.globalToggleFullscreen =>
+            _handleGlobalToggleFullscreen(event),
+          ShortcutAction.globalOpenAiAssistant ||
+          ShortcutAction.globalOpenPendingCards => _handleGlobalCommand(
+            event,
+            action,
+            openAiAssistant: openAiAssistant,
+            openPendingCards: openPendingCards,
+          ),
+          _ when action.scope == ShortcutScope.gamepad => focusWith(action),
+          _ when pageScrollRequestFor(action) != null => _handleGlobalScroll(
+            navigatorKey,
+            event,
+            action,
+          ),
+          _ => KeyEventResult.ignored,
+        };
+        if (result == KeyEventResult.handled) return result;
+      }
+      if (!focusTried && focusWith(null) == KeyEventResult.handled) {
+        return KeyEventResult.handled;
       }
       // BUG-1266：走到这里说明**没有任何**处理器认领这次手柄按键。带系统兜底的键
       // （B → BACK、X → DEL、Y → SPACE、Start/L3/R3 → DPAD_CENTER、Select → MENU）
@@ -1050,19 +1024,11 @@ Widget wrapWithGlobalNavigation({
       if (gamepadSystemFallbackMustBeSwallowed(event)) {
         return KeyEventResult.handled;
       }
-      // 注册表未注入（widget 测试直接调本 wrapper，不带 registry）时的降级：按裸
-      // Escape 退一层。生产路径永远带 registry，走上面那条可改键的 globalBack；
-      // 这里只是让「不关心快捷键」的测试宿主仍有键盘退出能力，不是第二条产品路径。
-      if (registry == null) {
-        return _handleEscapeWithoutRegistry(navigatorKey, event);
-      }
       return KeyEventResult.ignored;
     },
     child: Shortcuts(
       shortcuts: shortcuts,
-      // 鼠标绑定的兜底派发层（见 [_handleGlobalPointerDown]）。注册表缺席时（widget
-      // 测试直接调本 wrapper）整层不挂，与键盘侧「无 registry 只留裸 Escape 降级」
-      // 同口径：没有绑定表就没有可派发的动作，挂个空监听只会白白进命中路径。
+      // 鼠标绑定的兜底派发层（见 [_handleGlobalPointerDown]）。
       //
       // `translucent`：本层不画任何东西，默认的 deferToChild 会让它在子树没命中时
       // 也收不到事件（例如页面空白区）。旁听式监听必须自己占住命中，但它既不进手势
@@ -1070,27 +1036,24 @@ Widget wrapWithGlobalNavigation({
       // [ShortcutBindingScope] 把注册表递给子树里所有 [ContextMenuTrigger]
       // （二十余处右键菜单的唯一触发口）。它只在指针按下的那一瞬间被读一次
       // （`getInheritedWidgetOfExactType`，不建立依赖），故改键不会引发任何重建。
-      // 与下面的 Listener 同一个 `registry == null` 门：没有绑定表就回退到硬绑
-      // 右键的历史行为（见 kContextMenuFallbackButton），测试宿主无需搭注册表。
-      child: registry == null
-          ? child
-          : ShortcutBindingScope(
-              registry: registry,
-              child: Builder(
-                builder: (BuildContext context) => Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (PointerDownEvent event) =>
-                      _handleGlobalPointerDown(
-                        context,
-                        navigatorKey,
-                        registry,
-                        event,
-                        openAiAssistant,
-                      ),
-                  child: child,
-                ),
-              ),
+      // 注册表必传（BUG-5644）：宿主恒在，没有「缺席回落硬绑键」的第二条路径。
+      child: ShortcutBindingScope(
+        registry: registry,
+        child: Builder(
+          builder: (BuildContext context) => Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (PointerDownEvent event) => _handleGlobalPointerDown(
+              context,
+              navigatorKey,
+              registry,
+              event,
+              openAiAssistant,
+              openPendingCards,
             ),
+            child: child,
+          ),
+        ),
+      ),
     ),
   );
 }

@@ -18,13 +18,14 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart'
@@ -383,8 +384,8 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
         children: <Widget>[
           // Apple：Apple Music 队列头的循环 / 随机是裸字形开关（开 = 实心 + label，
           // 关 = secondaryLabel 描边），不画玻璃选中圆钮。
-          if (isGlassDesign(context))
-            FushiAppleGlyphButton(
+          FushiSkinSwitch(
+            apple: (BuildContext context) => FushiAppleGlyphButton(
               key: const ValueKey<String>('music_queue_repeat'),
               icon: glyph,
               selected: repeat != MusicRepeatMode.off,
@@ -392,9 +393,8 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
               onPressed: modes
                   ? () => unawaited(_engine.setRepeatMode(nextRepeat))
                   : null,
-            )
-          else
-            FushiPressScale(
+            ),
+            material: (BuildContext context) => FushiPressScale(
               child: FushiIconButtonControl(
                 key: const ValueKey<String>('music_queue_repeat'),
                 isSelected: repeat != MusicRepeatMode.off,
@@ -408,6 +408,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
                 ),
               ),
             ),
+          ),
           Flexible(
             child: Text(
               label,
@@ -417,8 +418,8 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
             ),
           ),
           const SizedBox(width: 4),
-          if (isGlassDesign(context))
-            FushiAppleGlyphButton(
+          FushiSkinSwitch(
+            apple: (BuildContext context) => FushiAppleGlyphButton(
               key: const ValueKey<String>('music_queue_shuffle'),
               icon: FushiIcons.shuffle,
               selected: _engine.shuffled,
@@ -426,9 +427,8 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
               onPressed: modes
                   ? () => unawaited(_engine.setShuffle(!_engine.shuffled))
                   : null,
-            )
-          else
-            FushiPressScale(
+            ),
+            material: (BuildContext context) => FushiPressScale(
               child: FushiIconButtonControl(
                 key: const ValueKey<String>('music_queue_shuffle'),
                 isSelected: _engine.shuffled,
@@ -439,6 +439,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
                 icon: const FushiIcon(FushiIcons.shuffle),
               ),
             ),
+          ),
           const Spacer(),
           FushiPressScale(
             child: FushiTextButton(
@@ -655,6 +656,7 @@ class _CurrentRow extends StatelessWidget {
         children: <Widget>[
           MusicCover(
             coverPath: item.coverPath,
+            embeddedFromPath: item.embeddedCoverPath,
             size: 48,
             borderRadius: FushiM3eShape.smallRadius,
           ),
@@ -872,6 +874,7 @@ class _QueueRowState extends State<_QueueRow> {
         children: <Widget>[
           MusicCover(
             coverPath: widget.item.coverPath,
+            embeddedFromPath: widget.item.embeddedCoverPath,
             size: 44,
             borderRadius: FushiM3eShape.smallRadius,
           ),

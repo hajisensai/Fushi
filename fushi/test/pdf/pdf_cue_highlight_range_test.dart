@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdf_text_sections.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 /// PDF 有声书字幕句高亮：匹配器给的是页文本层**归一化后**的区间，阅读器要换回

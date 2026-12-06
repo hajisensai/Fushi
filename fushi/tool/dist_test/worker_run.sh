@@ -28,7 +28,19 @@
 # into events; drive's own output goes to stderr. worker_shim.sh only ever
 # passes a number here, so this mode is out of reach through the shim.
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
+cd fushi || exit 2
+# shellcheck source=worker_proc.sh
+. "$WD/worker_proc.sh"
 state="$(cd .. && pwd)/.git/fushi-dist"
 mkdir -p "$state"
 
@@ -61,7 +73,7 @@ path_re='^test/[A-Za-z0-9_./-]+_test\.dart$'
 [ -n "$itest" ] && path_re='^integration_test/[A-Za-z0-9_./-]+_test\.dart$'
 runner=flutter
 if [ -n "$pkg" ]; then
-  if [ -n "$itest" ] || ! printf '%s\n' "$pkg" | grep -Eq '^[a-z0-9_]+$' ||
+  if [ -n "$itest" ] || ! grep -Eq '^[a-z0-9_]+$' <<< "$pkg" ||
      [ ! -f "../packages/$pkg/pubspec.yaml" ]; then
     echo "error: rejected package '$pkg'" >&2
     exit 2
@@ -81,7 +93,7 @@ while IFS= read -r f || [ -n "$f" ]; do
   case "$f" in
     *..*) echo "error: rejected test path '$f'" >&2; exit 2 ;;
   esac
-  if ! printf '%s\n' "$f" | grep -Eq "$path_re"; then
+  if ! grep -Eq "$path_re" <<< "$f"; then
     echo "error: rejected test path '$f'" >&2
     exit 2
   fi
@@ -99,27 +111,6 @@ fi
 windows=
 case "$(uname -s)" in MINGW*|MSYS*) windows=1 ;; esac
 
-kill_tree() {
-  if [ -n "$windows" ]; then
-    # Git Bash: $! is an msys pid; the Windows tree (dart, flutter_tester)
-    # hangs off its Windows pid.
-    local winpid
-    winpid=$(cat "/proc/$1/winpid" 2>/dev/null) &&
-      taskkill //F //T //PID "$winpid" > /dev/null 2>&1
-    kill -TERM "$1" 2>/dev/null || true
-    return
-  fi
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do
-    kill_tree "$child"
-  done
-  kill -TERM "$1" 2>/dev/null || true
-}
-
-# Heartbeat of the checkout lock (see kDistLockStaleMinutes); fds detached
-# so it can never hold the ssh channel open.
-(while sleep 60; do touch -c "$state/lock"; done) > /dev/null 2>&1 < /dev/null &
-heartbeat=$!
 pid=
 # Per-batch temp root, removed whichever way the batch ends: every
 # `flutter test` leaves a ~1 GB flutter_tools.* behind and suites leak their
@@ -136,19 +127,23 @@ if [ -n "$windows" ]; then
   TMP=$TEMP
   export TEMP TMP
 fi
-trap 'kill "$heartbeat" 2>/dev/null; [ -n "$pid" ] && kill_tree "$pid"; rm -f "$state/run.pid" "$state/runner.pid"; rm -rf "$tmp"; exit 143' TERM INT HUP
-touch -c "$state/lock" 2>/dev/null
+# worker_kill.sh, or the heartbeat once the ssh session is gone, stops this
+# script; its trap takes the test tree down, so no further chunk / file
+# starts (worker_proc.sh: the holder record and the lock's heartbeat).
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
+wp_work_begin "$state" run
 
-# worker_kill.sh stops this script (whose trap takes the test tree down) so
-# no further chunk / file starts.
-echo "$$" > "$state/runner.pid"
-
-# Runs "$@" in the background as the killable child and waits for it.
+# Runs "$@" in the background as the killable child (a process group of its
+# own: wp_spawn) and waits for it; then ends whatever it left running.
 run_child() {
-  "$@" < /dev/null &
-  pid=$!
-  echo "$pid" > "$state/run.pid"
-  wait "$pid"
+  local status
+  wp_spawn "$@" < /dev/null
+  pid=$wp_child
+  wp_holder "$state" run "$pid"
+  wp_wait "$pid"
+  status=$?
+  wp_reap "$pid"
+  return "$status"
 }
 
 rc=0
@@ -249,7 +244,6 @@ else
     fi
   done
 fi
-kill "$heartbeat" 2>/dev/null
-rm -f "$state/run.pid" "$state/runner.pid"
+wp_work_end "$state" "$rc"
 rm -rf "$tmp"
 exit "$rc"

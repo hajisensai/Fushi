@@ -2,14 +2,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1488：母设备（host）改过名的书，同步到子设备（peer）后仍显示原书名。
 ///
@@ -42,7 +44,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '/fake/$bookKey.epub',
-        extractDir: '/fake/$bookKey',
+        extractDir: rootRegistry.toStored('/fake/$bookKey'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -56,14 +58,12 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildHost(FushiDatabase db) =>
-      LocalLibraryHostService(
-        db: db,
-        dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
-      );
+  LocalLibraryHostService buildHost(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
+    dictionaryResourceRoot: Directory.systemTemp,
+    refreshDictionaryCache: () async {},
+    runExclusive: (Future<void> Function() body) => body(),
+  );
 
   // ── wire DTO：additive 且只在真改过名时占字节 ──────────────────────────────
 
@@ -180,7 +180,10 @@ void main() {
         .join(srcDir.path, 'fushi.db')
         .replaceAll(r'\', '/');
     await target.customStatement("ATTACH DATABASE '$srcDbPath' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final Map<String, String> prefs = await target.getAllPrefs();

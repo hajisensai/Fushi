@@ -22,6 +22,8 @@ import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 /// host 端 OCR：报一页进度后等 [gate]（null 则直接完成）再写 manga.json。
 class _GatedOcrService implements MangaOcrService {
@@ -129,7 +131,7 @@ void main() {
       service: service,
       jobRoot: Directory(p.join(tmpRoot.path, 'jobs')),
     );
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',
@@ -140,7 +142,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
   });
 
   tearDown(() async {
@@ -236,9 +238,10 @@ void main() {
       events.where((MangaOcrRemoteEvent e) => e.reconnecting),
       hasLength(1),
     );
-    for (int i = 0; i < 150 && manager.jobCount > 0; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilReal(
+      () => !(manager.jobCount > 0),
+      what: '!(manager.jobCount > 0)',
+    );
     expect(manager.jobCount, 0);
     expect(wire.deletesAfterStatusGets, <int>[4]);
   });

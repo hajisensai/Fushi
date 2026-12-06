@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_archive_extractor.
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
     show ZipExtractionCap, ZipExtractionLimitException;
@@ -477,7 +478,7 @@ abstract final class MangaArchiveImporter {
       // to the modern `.mokuro` payload. The manifest is a stronger manga
       // signal than those compatibility files are a text-book signal.
       return hasImage && (hasMokuro || !hasMarkup);
-    } catch (e) {
+    } on Exception catch (e) {
       // 打不开的包在导入框里表现为「不支持的文件格式 .zip」——此前这里静默 false，
       // 反馈日志里没有任何导入相关条目（Shift_JIS 文件名的包就是这样无声失败的）。
       engineLog.logDiagnostic(
@@ -500,6 +501,7 @@ abstract final class MangaArchiveImporter {
     int? sourceId,
     MangaSevenZipExtractor? sevenZipExtractor,
     MangaArchiveExtractionLimits limits = const MangaArchiveExtractionLimits(),
+    MangaRebuildTarget? rebuildInto,
   }) async {
     final String extension = p.extension(archivePath).toLowerCase();
     // 入库标题在任何解压之前就定得下来（调用方给的标题，缺省为文件名）；mokuro 与
@@ -511,7 +513,8 @@ abstract final class MangaArchiveImporter {
             .trim();
     // 跳过策略先判重再解压（manga-10）：重导一个大半已入库的文件夹时，已有的卷
     // 不再整包解压、读完每页才被跳过。
-    if (volumeTitle.isNotEmpty) {
+    // 就地重建（[rebuildInto]，BUG-5569）不判重：标题本来就是库里那一行的。
+    if (rebuildInto == null && volumeTitle.isNotEmpty) {
       await MangaImporter.precheckSkippedDuplicate(
         db: db,
         proposedTitle: volumeTitle,
@@ -615,6 +618,7 @@ abstract final class MangaArchiveImporter {
             sourceId: sourceId,
             // staging 是本函数自己建、finally 里整个删掉的目录。
             pageSource: MangaPageSource.disposable,
+            rebuildInto: rebuildInto,
           );
         }
 
@@ -664,6 +668,7 @@ abstract final class MangaArchiveImporter {
         sourceId: sourceId,
         sourceMetadata: epubSeriesMetadata,
         pageSource: MangaPageSource.disposable,
+        rebuildInto: rebuildInto,
       );
     } finally {
       // 先关源包句柄（中途抛出时正在写的页文件句柄已在
@@ -717,7 +722,7 @@ abstract final class MangaArchiveImporter {
       extraction = EpubParser.openStagedFromPath(
         archivePath,
         extractionPath,
-        includeSvgSpineDocuments: true,
+        includeImageSpineItems: true,
         cap: cap,
         deferEntry: _isPageImageEntry,
         onEntryExtracted: onEntryExtracted,
@@ -801,7 +806,7 @@ abstract final class MangaArchiveImporter {
     required int maxTotalBytes,
     required int maxEntryBytes,
     required SendPort progress,
-  }) => Isolate.run(() async {
+  }) => runIsolateWithRoots(() async {
     try {
       return await stageImageEpub(
         archivePath: archivePath,
@@ -1123,9 +1128,7 @@ abstract final class MangaArchiveImporter {
 
   /// `img_path` 是否含 `..` 段（与 [MangaStorage.sanitizeRelSegments] 同判据，
   /// 拆段规则与 [MangaImporter.mokuroPageFile] 保持一致）。
-  static bool _hasTraversalSegment(String rawUrl) => rawUrl
-      .split(RegExp(r'[\\/]+'))
-      .any((String segment) => segment.trim() == '..');
+  static bool _hasTraversalSegment(String rawUrl) => hasParentSegment(rawUrl);
 
   static String _normalizeArchiveName(String raw) {
     String normalized = normalizeMangaUrl(raw).replaceAll(RegExp(r'^\./+'), '');
@@ -1201,7 +1204,7 @@ abstract final class MangaArchiveImporter {
       opened = null;
       final String extractionPath =
           probeDir ??
-          (ownedExtraction = Directory.systemTemp.createTempSync(
+          (ownedExtraction = createScratchTempSync(
             'fushi_manga_epub_probe_',
           )).path;
       // BUG-3845：spine 直接是 SVG 内容文档（每页 `<svg><image>`）的漫画，默认
@@ -1214,11 +1217,11 @@ abstract final class MangaArchiveImporter {
       final EpubBook book = EpubParser.parseSyncFromPath(
         archivePath,
         extractionPath,
-        includeSvgSpineDocuments: true,
+        includeImageSpineItems: true,
         extractEntry: _isNotPageImageEntry,
       );
       return _pureImageEpubRejection(book);
-    } catch (e) {
+    } on Exception catch (e) {
       // OjZ-K53WBY：此前这里静默 false，用户只看到「不是漫画」，反馈里没有任何
       // 可定位的线索（解析失败？哪一页有文字？哪张图扩展名不认？）。
       return 'probe failed: $e';
@@ -1364,7 +1367,8 @@ abstract final class MangaArchiveImporter {
       // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
       // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
       final String? path =
-          book.resources[normalized]?.filePath ?? book.rootFilePath(normalized);
+          book.resources[normalized]?.filePath ??
+          book.rootFilePath(normalized)?.path;
       if (path == null) continue;
       final String key = p.canonicalize(path);
       final File? earlier = moved[key];
@@ -1572,11 +1576,9 @@ abstract final class MangaArchiveImporter {
 
   static void _validateEntry(ArchiveFile entry) {
     final String normalized = entry.name.replaceAll('\\', '/');
-    final List<String> segments = normalized.split('/');
     if (entry.isSymbolicLink ||
-        normalized.startsWith('/') ||
-        RegExp(r'^[A-Za-z]:').hasMatch(normalized) ||
-        segments.any((String part) => part == '..')) {
+        isRootedPath(normalized) ||
+        hasParentSegment(normalized)) {
       throw MangaImportException('Unsafe manga archive entry: ${entry.name}');
     }
   }

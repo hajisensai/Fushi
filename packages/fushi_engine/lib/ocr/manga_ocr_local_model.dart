@@ -23,10 +23,10 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/charspot_ocr_recognizer.dart'
     show kCharspotNanoCellBudget, kCharspotSmallCellBudget;
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show kLocalOnnxSignaturePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
-import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart'
-    show resolveCustomMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_model_fingerprint.dart' as model_fp;
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart'
     show PpOcrCharacterDictFormat;
@@ -279,38 +279,6 @@ MangaOcrModelGeneration? mangaOcrGenerationForRecFile(String recFileName) {
   return null;
 }
 
-/// 按 [model] 的模型目录 / 清单 / 缓存签名解析本机已安装模型的逐页缓存签名
-/// （只读缓存的消费方：向导探测 / 重开恢复；BUG-1173）。
-///
-/// 数据根解析在没有 platform channel 的纯 Dart 测试环境会抛，这里退回该模型的
-/// 基线签名 [MangaOcrLocalModel.cacheSignature]——含义明确：「拿不到已安装模型
-/// 身份」，此时只会命中修复前的旧缓存目录，绝不会把新旧模型的结果混起来。
-Future<String> resolveInstalledLocalMangaOcrEngineSignature({
-  MangaOcrLocalModel model = kDefaultMangaOcrLocalModel,
-}) async {
-  try {
-    final Directory dir = await model.modelsDirectory();
-    if (model.isUserImported) {
-      return await resolveCustomMangaOcrEngineSignature(dir);
-    }
-    // 当前一代没下齐而上一代还在时，实际在读（也在写缓存）的是上一代。
-    final MangaOcrModelGeneration generation =
-        installedMangaOcrGeneration(
-          dir,
-          current: model.generation,
-          superseded: model.supersededGeneration,
-        ) ??
-        model.generation;
-    return await model_fp.resolveLocalMangaOcrEngineSignature(
-      dir,
-      manifest: generation.manifest,
-      baseSignature: generation.cacheSignature,
-    );
-  } catch (_) {
-    return model.cacheSignature;
-  }
-}
-
 /// 已删除模型留在 `<support>/ocr_models/` 下的兄弟目录名。
 ///
 /// `manga-cuda`：2026-10 删除的 Windows 本地 Python + torch cu128 档，一套
@@ -354,19 +322,17 @@ const String kCustomMangaOcrRecFileName = 'custom_rec.onnx';
 /// ([customMangaOcrGeneration]); nothing may resolve model paths from this
 /// constant, and its signature is never written to because OCR cannot run
 /// while the slot is empty.
-const MangaOcrModelGeneration kCustomMangaOcrSlotGeneration =
-    MangaOcrModelGeneration(
-      manifest: <MangaOcrModelFile>[
-        _kComicTextDetectorFile,
-        _kPpOcrSmallDetFile,
-      ],
-      cacheSignature: 'local-onnx-ctc-custom-empty-$kMangaOcrPipelineRevision',
-      recFileName: kCustomMangaOcrRecFileName,
-      recDictFileName: '',
-      recognizer: MangaOcrCtcColumnSpec(
-        dictFormat: PpOcrCharacterDictFormat.plainText,
-      ),
-    );
+const MangaOcrModelGeneration
+kCustomMangaOcrSlotGeneration = MangaOcrModelGeneration(
+  manifest: <MangaOcrModelFile>[_kComicTextDetectorFile, _kPpOcrSmallDetFile],
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}ctc-custom-empty-$kMangaOcrPipelineRevision',
+  recFileName: kCustomMangaOcrRecFileName,
+  recDictFileName: '',
+  recognizer: MangaOcrCtcColumnSpec(
+    dictFormat: PpOcrCharacterDictFormat.plainText,
+  ),
+);
 
 /// 逐列 CTC 目录名（[MangaOcrLocalModel.modelsDirectory] 的 basename）。
 const String kMangaCtcModelDirName = 'manga-ctc';
@@ -537,7 +503,8 @@ const List<MangaOcrModelFile> kMangaCtcOcrModelManifest = <MangaOcrModelFile>[
 /// （BUG-2813 的升级路径）。
 const MangaOcrModelGeneration kMangaCtcGeneration = MangaOcrModelGeneration(
   manifest: kMangaCtcOcrModelManifest,
-  cacheSignature: 'local-onnx-ctc-kellenok-v0.3-$kMangaOcrPipelineRevision',
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}ctc-kellenok-v0.3-$kMangaOcrPipelineRevision',
   recFileName: kMangaCtcRecFileName,
   recDictFileName: kMangaCtcRecDictFileName,
   recognizer: MangaOcrCtcColumnSpec(
@@ -554,50 +521,51 @@ const String kMangaCtcSupersededRecFileName = 'kellenok_manga_rec_v0.2.onnx';
 ///
 /// 清理条件：新装机不会有这一代的文件，老用户下齐 v0.3 后文件即被删
 /// （[deleteSupersededMangaCtcFiles]）；下一次换代时把这里换成那时的「上一代」。
-const MangaOcrModelGeneration kMangaCtcSupersededGeneration =
-    MangaOcrModelGeneration(
-      manifest: <MangaOcrModelFile>[
-        MangaOcrModelFile(
-          fileName: 'detector-v4-s_int8.onnx',
-          url:
-              'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/'
-              'resolve/main/detector-v4-s_int8.onnx',
-          expectedBytes: 11120765,
-          role: MangaOcrModelRole.detector,
-        ),
-        MangaOcrModelFile(
-          fileName: kPpOcrDetFileName,
-          url:
-              'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/'
-              'resolve/$kPpOcrDetRevision/inference.onnx',
-          expectedBytes: 9880512,
-          role: MangaOcrModelRole.recognizer,
-        ),
-        MangaOcrModelFile(
-          fileName: kPpOcrRecDictFileName,
-          url:
-              'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/'
-              'resolve/$kPpOcrRecRevision/inference.yml',
-          expectedBytes: 150579,
-          role: MangaOcrModelRole.recognizer,
-        ),
-        MangaOcrModelFile(
-          fileName: kMangaCtcSupersededRecFileName,
-          url:
-              'https://huggingface.co/Kellenok/PP-OCRv6_manga/'
-              'resolve/d090c421598eadd2e179ad62c29ff0767492072c/'
-              'rec/manga_rec_v0.2.onnx',
-          expectedBytes: 21167540,
-          role: MangaOcrModelRole.recognizer,
-        ),
-      ],
-      cacheSignature: 'local-onnx-ctc-kellenok-v0.2-$kMangaOcrPipelineRevision',
-      recFileName: kMangaCtcSupersededRecFileName,
-      recDictFileName: kPpOcrRecDictFileName,
-      recognizer: MangaOcrCtcColumnSpec(
-        dictFormat: PpOcrCharacterDictFormat.paddleYaml,
-      ),
-    );
+const MangaOcrModelGeneration
+kMangaCtcSupersededGeneration = MangaOcrModelGeneration(
+  manifest: <MangaOcrModelFile>[
+    MangaOcrModelFile(
+      fileName: 'detector-v4-s_int8.onnx',
+      url:
+          'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/'
+          'resolve/main/detector-v4-s_int8.onnx',
+      expectedBytes: 11120765,
+      role: MangaOcrModelRole.detector,
+    ),
+    MangaOcrModelFile(
+      fileName: kPpOcrDetFileName,
+      url:
+          'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/'
+          'resolve/$kPpOcrDetRevision/inference.onnx',
+      expectedBytes: 9880512,
+      role: MangaOcrModelRole.recognizer,
+    ),
+    MangaOcrModelFile(
+      fileName: kPpOcrRecDictFileName,
+      url:
+          'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/'
+          'resolve/$kPpOcrRecRevision/inference.yml',
+      expectedBytes: 150579,
+      role: MangaOcrModelRole.recognizer,
+    ),
+    MangaOcrModelFile(
+      fileName: kMangaCtcSupersededRecFileName,
+      url:
+          'https://huggingface.co/Kellenok/PP-OCRv6_manga/'
+          'resolve/d090c421598eadd2e179ad62c29ff0767492072c/'
+          'rec/manga_rec_v0.2.onnx',
+      expectedBytes: 21167540,
+      role: MangaOcrModelRole.recognizer,
+    ),
+  ],
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}ctc-kellenok-v0.2-$kMangaOcrPipelineRevision',
+  recFileName: kMangaCtcSupersededRecFileName,
+  recDictFileName: kPpOcrRecDictFileName,
+  recognizer: MangaOcrCtcColumnSpec(
+    dictFormat: PpOcrCharacterDictFormat.paddleYaml,
+  ),
+);
 
 /// 各模型共用的两份检测权重（每个模型目录各存一份，删一个模型不波及另一个）：
 /// 文字块检测器与 PP-OCRv6 small det（块内列 / 行检测）。与
@@ -634,36 +602,36 @@ const String kPpOcrV6MediumModelDirName = 'ppocrv6-medium';
 const String kPpOcrV6MediumRecFileName = 'ppocrv6_medium_rec.onnx';
 const String kPpOcrV6MediumRecDictFileName = 'ppocrv6_medium_rec.yml';
 
-const MangaOcrModelGeneration kPpOcrV6MediumGeneration =
-    MangaOcrModelGeneration(
-      manifest: <MangaOcrModelFile>[
-        _kComicTextDetectorFile,
-        _kPpOcrSmallDetFile,
-        MangaOcrModelFile(
-          fileName: kPpOcrV6MediumRecFileName,
-          url:
-              'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/'
-              'resolve/$kPpOcrV6MediumRecRevision/inference.onnx',
-          expectedBytes: 76554979,
-          role: MangaOcrModelRole.recognizer,
-        ),
-        MangaOcrModelFile(
-          fileName: kPpOcrV6MediumRecDictFileName,
-          url:
-              'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/'
-              'resolve/$kPpOcrV6MediumRecRevision/inference.yml',
-          expectedBytes: 150580,
-          role: MangaOcrModelRole.recognizer,
-        ),
-      ],
-      cacheSignature:
-          'local-onnx-ctc-ppocrv6-medium-$kMangaOcrPipelineRevision',
-      recFileName: kPpOcrV6MediumRecFileName,
-      recDictFileName: kPpOcrV6MediumRecDictFileName,
-      recognizer: MangaOcrCtcColumnSpec(
-        dictFormat: PpOcrCharacterDictFormat.paddleYaml,
-      ),
-    );
+const MangaOcrModelGeneration
+kPpOcrV6MediumGeneration = MangaOcrModelGeneration(
+  manifest: <MangaOcrModelFile>[
+    _kComicTextDetectorFile,
+    _kPpOcrSmallDetFile,
+    MangaOcrModelFile(
+      fileName: kPpOcrV6MediumRecFileName,
+      url:
+          'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/'
+          'resolve/$kPpOcrV6MediumRecRevision/inference.onnx',
+      expectedBytes: 76554979,
+      role: MangaOcrModelRole.recognizer,
+    ),
+    MangaOcrModelFile(
+      fileName: kPpOcrV6MediumRecDictFileName,
+      url:
+          'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/'
+          'resolve/$kPpOcrV6MediumRecRevision/inference.yml',
+      expectedBytes: 150580,
+      role: MangaOcrModelRole.recognizer,
+    ),
+  ],
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}ctc-ppocrv6-medium-$kMangaOcrPipelineRevision',
+  recFileName: kPpOcrV6MediumRecFileName,
+  recDictFileName: kPpOcrV6MediumRecDictFileName,
+  recognizer: MangaOcrCtcColumnSpec(
+    dictFormat: PpOcrCharacterDictFormat.paddleYaml,
+  ),
+);
 
 /// PP-OCRv5 韩文 rec（PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx，Apache-2.0）。
 /// 输入契约同 PP-OCRv6 rec（[1,3,48,W]、BGR），字典是它自己的 `inference.yml`
@@ -701,7 +669,8 @@ kPpOcrV5KoreanGeneration = MangaOcrModelGeneration(
       role: MangaOcrModelRole.recognizer,
     ),
   ],
-  cacheSignature: 'local-onnx-ctc-ppocrv5-korean-$kMangaOcrPipelineRevision',
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}ctc-ppocrv5-korean-$kMangaOcrPipelineRevision',
   recFileName: kPpOcrV5KoreanRecFileName,
   recDictFileName: kPpOcrV5KoreanRecDictFileName,
   recognizer: MangaOcrCtcColumnSpec(
@@ -759,7 +728,8 @@ kCharspotSmallGeneration = MangaOcrModelGeneration(
           '9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5',
     ),
   ],
-  cacheSignature: 'local-onnx-charspot-small-v1.0.0-$kMangaOcrPipelineRevision',
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}charspot-small-v1.0.0-$kMangaOcrPipelineRevision',
   recFileName: kCharspotSmallRecFileName,
   recDictFileName: kCharspotSmallVocabFileName,
   recognizer: MangaOcrCharspotSpec(cellBudget: kCharspotSmallCellBudget),
@@ -799,7 +769,8 @@ const MangaOcrModelGeneration kCharspotNanoGeneration = MangaOcrModelGeneration(
           '9f1059427b54216c869dbf1244157f86bef74b1a0061c46a6001402c6f0c1dbf',
     ),
   ],
-  cacheSignature: 'local-onnx-charspot-nano-v1.1.1-$kMangaOcrPipelineRevision',
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}charspot-nano-v1.1.1-$kMangaOcrPipelineRevision',
   recFileName: kCharspotNanoRecFileName,
   recDictFileName: kCharspotNanoVocabFileName,
   recognizer: MangaOcrCharspotSpec(cellBudget: kCharspotNanoCellBudget),
@@ -849,7 +820,8 @@ const MangaOcrModelGeneration kNarSmallGeneration = MangaOcrModelGeneration(
           '9f1059427b54216c869dbf1244157f86bef74b1a0061c46a6001402c6f0c1dbf',
     ),
   ],
-  cacheSignature: 'local-onnx-nar-small-v1.1.0-$kMangaOcrPipelineRevision',
+  cacheSignature:
+      '${kLocalOnnxSignaturePrefix}nar-small-v1.1.0-$kMangaOcrPipelineRevision',
   recFileName: kNarSmallRecFileName,
   recDictFileName: kNarSmallVocabFileName,
   recognizer: MangaOcrNarSpec(),

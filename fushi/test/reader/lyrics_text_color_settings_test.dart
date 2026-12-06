@@ -13,8 +13,9 @@ FushiDatabase _testDb() {
 void main() {
   late FushiDatabase db;
 
-  setUp(() {
+  setUp(() async {
     db = _testDb();
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     ReaderFushiSource.readerSettings = null;
   });

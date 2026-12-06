@@ -79,7 +79,7 @@ void main() {
     final ({int ran, List<Object> errors}) result =
         await runOnAuthenticatedSyncChannels(
           db: db,
-          body: (SyncBackend _) async => calls++,
+          body: (SyncRemote _) async => calls++,
         );
     expect(result.ran, 0);
     expect(result.errors, isEmpty);
@@ -118,6 +118,9 @@ void main() {
   });
 
   test('开关设备本地：不随备份 / 设置同步漂到别的设备', () {
-    expect(SyncRepository.deviceLocalPrefKeys, contains('sync_cloud_enabled'));
+    expect(
+      SyncRepository.deviceLocalPrefKeys.keys,
+      contains('sync_cloud_enabled'),
+    );
   });
 }

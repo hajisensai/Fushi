@@ -61,7 +61,7 @@ void main() {
     expect(
       RegExp(
         r'popupVerticalWriting\s*=>\s*readerPopupVerticalWriting\('
-        r'[\s\S]{0,80}lyricsMode:\s*_lyricsMode'
+        r'[\s\S]{0,80}lyricsMode:\s*_lyrics\.mode'
         r'[\s\S]{0,120}lyricsVerticalWriting',
       ).hasMatch(src),
       isTrue,

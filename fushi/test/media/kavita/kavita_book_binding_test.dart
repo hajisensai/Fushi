@@ -26,7 +26,7 @@ Future<void> _insertBook(FushiDatabase db, String key, {String? meta}) =>
         bookKey: key,
         title: key,
         epubPath: '/x/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -144,7 +144,7 @@ void main() {
       );
       expect(key, 'Book');
       expect(imported, <String>['Book.epub']);
-      final KavitaBookBinding? b = await svc.bindingFor('Book');
+      final KavitaBookBinding? b = await svc.bindings.bindingFor('Book');
       expect(b!.chapterId, 43011);
       expect(b.volumeId, 4146);
       expect(b.libraryId, 5);
@@ -209,7 +209,7 @@ void main() {
       );
       expect(await svc.cachedBookKeys(), <String>['Have']);
       expect(await svc.pin('Have'), isTrue);
-      expect((await svc.bindingFor('Have'))!.cachedOnly, isFalse);
+      expect((await svc.bindings.bindingFor('Have'))!.cachedOnly, isFalse);
       expect(await svc.cachedBookKeys(), isEmpty);
       expect(await svc.unpin('Have'), isTrue);
       expect(await svc.pin('Plain'), isFalse);
@@ -223,15 +223,20 @@ void main() {
         tempRoot: tmp,
         nowMs: () => 1234,
       );
-      await svc.recordSync('Have', pushed: true, page: 7, bookScrollId: 'a');
-      final KavitaBookBinding b = (await svc.bindingFor('Have'))!;
+      await svc.bindings.recordSync(
+        'Have',
+        pushed: true,
+        page: 7,
+        bookScrollId: 'a',
+      );
+      final KavitaBookBinding b = (await svc.bindings.bindingFor('Have'))!;
       expect(b.lastPushedAt, 1234);
       expect(b.lastPushedPage, 7);
       expect(b.lastPulledAt, isNull);
       expect(b.bookScrollId, 'a');
       expect(b.chapterId, 43011);
-      await svc.recordSync('Have', pulled: true);
-      expect((await svc.bindingFor('Have'))!.lastPulledAt, 1234);
+      await svc.bindings.recordSync('Have', pulled: true);
+      expect((await svc.bindings.bindingFor('Have'))!.lastPulledAt, 1234);
     });
   });
 }

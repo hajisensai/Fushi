@@ -4,6 +4,8 @@ import 'package:fushi_audio/src/audiobook/audiobook_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'managed_content_sink_fake.dart';
+
 /// BUG-3312 延伸：普通 AIFF 文件能直接导入有声书。
 ///
 /// AIFF 是无损 PCM，但 Android 的有声书播放器（ExoPlayer）没有 AIFF 解析器。所以
@@ -56,6 +58,7 @@ void main() {
       final List<(int, int)> progress = <(int, int)>[];
 
       final List<String> got = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[aiff.path, aif.path, mp3.path],
         onProgress: (int copied, int total) => progress.add((copied, total)),
@@ -105,12 +108,14 @@ void main() {
     () async {
       final Directory dir = persistDir();
       final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[source('a.aiff').path],
       );
       calls.clear();
 
       final List<String> again = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         first,
       );
@@ -128,6 +133,7 @@ void main() {
     final File b = File(p.join(disc2.path, '01.aif'))..writeAsStringSync('B');
 
     final List<String> got = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[a.path, b.path],
     );
@@ -143,7 +149,11 @@ void main() {
       final Directory dir = persistDir();
 
       await expectLater(
-        AudiobookStorage.syncAudioFiles(dir, <String>[source('a.aiff').path]),
+        AudiobookStorage.syncAudioFiles(
+          contentSink: testContentSink,
+          dir,
+          <String>[source('a.aiff').path],
+        ),
         throwsA(isA<StateError>()),
       );
       expect(dir.listSync(), isEmpty);
@@ -158,7 +168,11 @@ void main() {
       final Directory dir = persistDir();
 
       await expectLater(
-        AudiobookStorage.syncAudioFiles(dir, <String>[source('a.aiff').path]),
+        AudiobookStorage.syncAudioFiles(
+          contentSink: testContentSink,
+          dir,
+          <String>[source('a.aiff').path],
+        ),
         throwsA(isA<StateError>()),
       );
     },
@@ -168,6 +182,7 @@ void main() {
     final File aiff = source('a.aiff');
 
     final List<String> got = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       persistDir(),
       <String>[aiff.path],
       copy: false,

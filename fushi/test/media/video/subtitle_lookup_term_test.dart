@@ -181,7 +181,7 @@ void main() {
 
   // 反馈 jjurI3uaT0：点「（茜）記事 ちっちゃ！」的「（」，引擎查的是剥掉句首「（」后的
   // 「茜）…」，matchedRunes 以它为坐标；高亮起点若停在「（」上，亮出来的是「（」本身、
-  // 漏掉真正查到的「茜」。起点必须与 normalizeSearchTerm 的句首剥离同源。
+  // 漏掉真正查到的「茜」。起点必须与 normalizeLookupTerm 的句首剥离同源。
   group('subtitleLookupSpan — 起点跳过句首标点（与查词清洗同源）', () {
     const String cue = '（茜）記事 ちっちゃ！';
 
@@ -197,7 +197,7 @@ void main() {
       );
     });
 
-    test('查询串与 normalizeSearchTerm 的句首剥离结果逐字对齐', () {
+    test('查询串与 normalizeLookupTerm 的句首剥离结果逐字对齐', () {
       for (int i = 0; i < cue.characters.length; i++) {
         final ({int start, String term}) r = subtitleLookupSpan(cue, i);
         if (r.start < 0) continue;

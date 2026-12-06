@@ -17,6 +17,8 @@ runs:
   using: composite
   steps:
     - name: Install pinned Rust toolchain
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail
@@ -30,6 +32,9 @@ runs:
         rustup run "$channel" rustc --version
         rustup run "$channel" cargo --version
     - name: Install pinned protoc (v31.1)
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail

@@ -434,6 +434,8 @@ class Agent:
         if not new_exe.is_file():
             raise FileNotFoundError(new_exe)
         cur = Path(sys.executable).resolve()
+        # DETACHED_PROCESS：这个 powershell 没有控制台、不出窗口，只跑 cmdlet，不起控制台子进程；
+        # 最后 Start-Process 重启的 agent 带着自己的可见控制台窗口，那是有意的（志愿者本来就看得到 agent）。
         subprocess.Popen(
             ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand",
              self_update_command(os.getpid(), new_exe, cur)],

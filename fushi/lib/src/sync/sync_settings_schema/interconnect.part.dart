@@ -4,23 +4,6 @@ part of '../sync_settings_schema.dart';
 // Fushi P2P interconnect: client config, host server mode, LAN discovery.
 // Shares the parent library's imports + private scope (_syncSettings / _showSnackBar / _SyncSettingsState); moved verbatim.
 
-/// 互联自绘块里的小节标题（「已保存的连接」「局域网设备」）：MD3 = titleSmall；
-/// Apple = 13 号 semibold secondaryLabel（与玻璃设置渲染器的分组标题同一口径），
-/// 不在 Apple 实色分组卡里冒出一行 MD3 标题字。
-TextStyle? _interconnectSubheadStyle(BuildContext context) =>
-    isGlassDesign(context)
-    ? FushiAppleMetrics.of(
-        context,
-      ).footnoteStyle(context).copyWith(fontWeight: FontWeight.w600)
-    : Theme.of(context).textTheme.titleSmall;
-
-/// 互联自绘块里字段上方的小标签（「令牌」「已配对设备」）：MD3 = labelSmall；
-/// Apple = footnote secondaryLabel。
-TextStyle? _interconnectFieldLabelStyle(BuildContext context) =>
-    isGlassDesign(context)
-    ? FushiAppleMetrics.of(context).footnoteStyle(context)
-    : Theme.of(context).textTheme.labelSmall;
-
 /// 互联状态色块（M3E tonal 胶囊）：成功 = tertiary、进行中 = primary、错误 =
 /// error、中性 = secondary。Apple 设计系统走 [fushiCardToneColors] 的淡染底；
 /// 墨水屏描边无底。换色走 effects 弹簧（不过冲）。
@@ -187,6 +170,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   late final TextEditingController _tokenController;
   late final FocusNode _tokenFocus;
   List<FushiClientUrl> _urls = <FushiClientUrl>[];
+
+  /// [_urls] 的身份账本（[HostIdentity.of]）。
+  HostIdentityBook<FushiClientUrl> get _book =>
+      HostIdentityBook<FushiClientUrl>(_urls);
   // url -> last test-connection result (null = not tested this session).
   final Map<String, bool> _reachable = <String, bool>{};
   // 53NT7G_tSO：url -> 上一次测试失败的**原因**（凭据被拒 / 证书未记录 / 超时 / 连不上）。
@@ -263,19 +250,24 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// 意义，而 [_load] / [_reloadFromStore] 在自己的 setState 里已同步过
   /// [_tokenPresent]，所以那两条路径进到这里时值相同、直接 no-op，不会嵌套 setState。
   void _onTokenTextChanged() {
-    final bool present = _tokenController.text.trim().isNotEmpty;
+    final bool present = _credentialPresent;
     if (present == _tokenPresent || !mounted) return;
     setState(() => _tokenPresent = present);
   }
 
+  /// 「已连接」的判据：输入框里有凭据，或配对列表里有地址带着行内凭据（各行凭据不同
+  /// 时输入框为空，但照样是已配对）。
+  bool get _credentialPresent =>
+      _tokenController.text.trim().isNotEmpty ||
+      _urls.any((FushiClientUrl u) => interconnectTokenFor(u) != null);
+
   Future<void> _load() async {
     final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-    final String? token = await _repo.getFushiClientToken();
     if (!mounted) return;
     setState(() {
       _urls = urls;
-      _tokenController.text = token ?? '';
-      _tokenPresent = _tokenController.text.trim().isNotEmpty;
+      _tokenController.text = interconnectSharedToken(urls) ?? '';
+      _tokenPresent = _credentialPresent;
       _loaded = true;
     });
     _syncSettings(
@@ -313,6 +305,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
+
       mutateUrls: _mutateUrls,
     );
     if (mounted) setState(() {});
@@ -350,8 +343,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     );
     if (!forget || !mounted) return;
     try {
-      await widget.settingsContext.appModel.forgetRemoteDictionaryHost(hostId);
-    } catch (e, stack) {
+      await widget.settingsContext.appModel.dictRepo.forgetRemoteDictionaryHost(
+        hostId,
+      );
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.forgetDictionaries', e, stack);
     }
     await _loadDictionarySummaries();
@@ -362,18 +357,17 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// it has no focus, so we never clobber text the user is actively typing.
   Future<void> _reloadFromStore() async {
     final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-    final String? token = await _repo.getFushiClientToken();
     if (!mounted) return;
     setState(() {
       _urls = urls;
       if (!_tokenFocus.hasFocus) {
-        _tokenController.text = token ?? '';
+        _tokenController.text = interconnectSharedToken(urls) ?? '';
       }
-      _tokenPresent = _tokenController.text.trim().isNotEmpty;
+      _tokenPresent = _credentialPresent;
     });
     _syncSettings(widget.settingsContext)
       // 按 host 计数：同一台机器的多条地址（LAN / IPv6 / 组网）只算一台。
-      ..peerCount = interconnectPeerRepresentatives(urls).length
+      ..peerCount = interconnectPeerRepresentatives(_book).length
       ..setHasClientConnection(urls.isNotEmpty);
   }
 
@@ -398,9 +392,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
 
   /// 把某台已配对 host 的地址（不含票据）写进 NFC 贴纸。多台时让用户挑。
   Future<void> _writeNfcSticker() async {
-    final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(
-      _urls,
-    ).where((FushiClientUrl u) => u.hostId != null).toList(growable: false);
+    final HostIdentityBook<FushiClientUrl> book = _book;
+    final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(book)
+        .where((FushiClientUrl u) => book.identityOf(u) is HostIdIdentity)
+        .toList(growable: false);
     if (hosts.isEmpty) return;
     FushiClientUrl? host = hosts.length == 1 ? hosts.single : null;
     host ??= await showAppDialog<FushiClientUrl>(
@@ -417,7 +412,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       ),
     );
     if (host == null || !mounted) return;
-    final FushiPairLink? link = interconnectStickerLinkFor(_urls, host);
+    final FushiPairLink? link = interconnectStickerLinkFor(book, host);
     if (link == null) return;
     await writeInterconnectPairNfcTag(context, link);
   }
@@ -522,17 +517,16 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     // toggle; adding one must lock it. Every URL mutation routes through here.
     // 主页「配对与设备」入口行的已配对数也从这里刷新（C2）。
     _syncSettings(widget.settingsContext)
-      ..peerCount = interconnectPeerRepresentatives(stored).length
+      ..peerCount = interconnectPeerRepresentatives(_book).length
       ..setHasClientConnection(stored.isNotEmpty);
   }
 
   Future<void> _saveToken() async {
     try {
       final String token = _tokenController.text.trim();
-      await _repo.setFushiClientToken(token.isEmpty ? null : token);
-      // BUG-1550：手贴 token 是用户的显式覆盖动作，必须压过各地址行上残留的
-      // per-peer token（否则那些行仍用旧凭据，用户贴了也不生效、还查不出为什么）。
-      await _repo.clearFushiClientUrlTokens();
+      // BUG-1550：手贴 token 是用户的显式覆盖动作，写到每一行（压过各行原有的
+      // per-peer token；v185 起没有全局回落键）。
+      await _repo.applyManualFushiClientToken(token.isEmpty ? null : token);
     } catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.saveFushiToken', e, stack);
     }
@@ -562,14 +556,25 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     // 是现成范式。
     if (!mounted) return;
     if (result == null || result.isEmpty) return;
-    final String normalizedResult;
+    final FushiInterconnectManualAddress address;
     try {
-      normalizedResult = normalizeFushiInterconnectManualUrl(result);
+      address = parseFushiInterconnectManualAddress(result);
     } catch (e, stack) {
       // BUG-1741：这里根本没发起过连接——normalize 只是解析字符串。说「连接失败」
       // 会把用户支去查网络/防火墙，而真正要改的是他刚敲错的那行地址。
       ErrorLogService.instance.log('SyncConfig.addFushiUrl', e, stack);
       if (mounted) _showSnackBar(context, t.sync_pair_invalid_url);
+      return;
+    }
+    final String normalizedResult = address.url;
+
+    // BUG-5519：新增的地址没写 scheme 时，`http://` 只是占位，不是对端的事实。
+    // 先探明对端讲 https 还是 http，再按探明的 scheme 落库 + 配对。
+    final List<FushiPairingCandidate>? schemelessCandidates = editingUrl == null
+        ? fushiInterconnectManualPairingCandidates(address)
+        : null;
+    if (schemelessCandidates != null) {
+      await _attemptSchemelessManualPair(schemelessCandidates);
       return;
     }
 
@@ -628,6 +633,69 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     }
   }
 
+  /// BUG-5519：不带 scheme 的手动地址——按 [candidates]（https 先、http 后）依次
+  /// 探测，与 LAN 发现共用 [probeFushiPairingCandidates]；探明的那个 scheme 才
+  /// 落库、才拿去配对。
+  ///
+  /// 旧实现把裸地址一律补成 `http://` 再探测。TLS host 只 `bindSecure`、不 bind
+  /// 明文端口，明文 ping 打上去要么被立刻断开，要么（隔着容器 / NAT 端口转发时）
+  /// 转发器不把断开传回来、一直挂到超时——后者让 UI 说「对端没在时限内应答」，
+  /// 可网络和对端都好好的，真相只是 scheme 猜错了；落库的还是那条永远连不上的
+  /// http:// 地址。https 先试：TLS host 一次握手就认出来，明文 host 对 TLS 握手
+  /// 立刻回 400 / 断开，几乎零成本。
+  Future<void> _attemptSchemelessManualPair(
+    List<FushiPairingCandidate> candidates,
+  ) async {
+    // 与 [_attemptManualPair] 同一把忙态锁（BUG-1562）：探测本身就是秒级往返。
+    if (_pairingManual) return;
+    _setPairV2Busy(true);
+    try {
+      final DiscoveredPairingProbeOutcome outcome =
+          await probeFushiPairingCandidates(candidates);
+      if (!mounted) return;
+      final DiscoveredPairingProbeResult? probe = outcome.result;
+      // 探测失败也落库（与写了 scheme 的手动路径一致：保留地址，用户仍可手填
+      // token）。对端确证讲 TLS 时存 https 那条——存 http 就是存一条注定连不上的
+      // 地址。
+      final String saved =
+          probe?.baseUrl ??
+          candidates
+              .firstWhere(
+                (FushiPairingCandidate c) =>
+                    c.baseUrl.startsWith('https://') == outcome.peerSpeaksTls,
+                orElse: () => candidates.last,
+              )
+              .baseUrl;
+      await _mutateUrls((List<FushiClientUrl> current) {
+        if (current.any((FushiClientUrl u) => u.url == saved)) return current;
+        return <FushiClientUrl>[...current, FushiClientUrl(url: saved)];
+      });
+      if (!mounted) return;
+      if (probe == null) {
+        // 失败原因按严重度取最重的一条（证书 > 超时 > 连不上 > 不是 Fushi）；
+        // 地址已在上面落库，「已保存该地址」成立。
+        _showSnackBar(
+          context,
+          _pingFailureMessage(outcome.failure, addressSaved: true),
+        );
+        return;
+      }
+      if (!probe.ping.supportsPairV2) {
+        _showSnackBar(context, t.sync_pair_unavailable);
+        return;
+      }
+      // https 端点的指纹由探测保证非空（TOFU 捕获，ping 回传优先）；http 为 null。
+      await _runPairingV2(
+        baseUrl: probe.baseUrl,
+        fingerprint: probe.fingerprint,
+        deviceName: probe.ping.deviceName,
+        hostId: probe.ping.hostId,
+      );
+    } finally {
+      _setPairV2Busy(false);
+    }
+  }
+
   /// TODO-963 M2: 手动 IP 配对编排（与 LAN 发现共用 [_runPairingV2]）。
   /// 流程：normalize URL → /api/ping 探测（https 先 TOFU 捕获指纹核对）→ host 支持
   /// v2 配对则双确认（确认身份 + 输 PIN）→ pair/v2 → 落 token + 指纹（TOFU 记录）。
@@ -677,7 +745,14 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
         // BUG-1741：明文地址打不通时回头确认对端是不是 TLS-only。那不是「这里没有
         // 设备」，是「地址的 scheme 写错了」——两句话指向完全相反的排查方向，而旧
         // 实现把它们说成同一句。
-        if (!isHttps && outcome.failure == FushiPingFailure.unreachable) {
+        //
+        // BUG-5519：超时也要回头确认。明文请求打在 TLS-only 端口上，直连时是立刻
+        // 断开（unreachable），隔着端口转发时转发器可能不把断开传回来，客户端只能
+        // 等到超时——同一个「scheme 写错了」，不能因为中间多了一跳就说成「对端没
+        // 应答」。
+        if (!isHttps &&
+            (outcome.failure == FushiPingFailure.unreachable ||
+                outcome.failure == FushiPingFailure.timeout)) {
           final FushiTofuOutcome tofu = await FushiTofuProbe.probeFingerprint(
             parsed.host,
             port,
@@ -750,15 +825,13 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// 用户只会看到「删一行、整片消失」。
   Future<void> _deleteUrl(int index) async {
     final String url = _urls[index].url;
-    final String? hostId = _urls[index].hostId;
-    final String dictionaryHostId = remoteDictionaryHostIdOf(_urls[index]);
+    final HostIdentity? identity = _book.identityOf(_urls[index]);
     final String hostName =
         (_urls[index].deviceName?.trim().isNotEmpty ?? false)
         ? _urls[index].deviceName!.trim()
         : url;
     final int removed =
-        _urls.length -
-        withoutInterconnectHost(_urls, url: url, hostId: hostId).length;
+        _urls.length - withoutInterconnectHost(_urls, url: url).length;
     if (removed > 1) {
       final bool confirmed = await showFushiConfirmDialog(
         context: context,
@@ -773,13 +846,15 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     }
     await _mutateUrls(
       (List<FushiClientUrl> current) =>
-          withoutInterconnectHost(current, url: url, hostId: hostId),
+          withoutInterconnectHost(current, url: url),
     );
     // 这台 host 的地址删光了（真解除配对）才问服务器词典设置要不要一起忘掉。
-    if (!_urls.any(
-      (FushiClientUrl u) => remoteDictionaryHostIdOf(u) == dictionaryHostId,
-    )) {
-      await _offerForgetHostDictionaries(dictionaryHostId, hostName);
+    // 按身份（[HostIdentity] 的相等：hostId，或同一份配对凭据）判这台 host 还有没有地址。
+    if (identity != null &&
+        !_book.rows.any(
+          (FushiClientUrl u) => _book.identityOf(u) == identity,
+        )) {
+      await _offerForgetHostDictionaries(identity.key, hostName);
     }
   }
 
@@ -806,8 +881,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
 
   Future<void> _testAll() async {
     // BUG-1693：这里不再先调 [_saveToken]——它带着 BUG-1550 的显式覆盖语义
-    // （落全局键 + **清掉全部地址行的 per-peer token**），让「测试连接」变成一次
-    // 静默的凭据改写。手动输入路径的 onChanged 已逐次落库，此处没有要补存的东西。
+    // （把手贴凭据写进**全部地址行**、顶掉各行配对签发的 per-peer token），让「测试
+    // 连接」变成一次静默的凭据改写。手动输入路径的 onChanged 已逐次落库，此处没有要补存的东西。
     if (_urls.isEmpty) {
       if (mounted) _showSnackBar(context, t.sync_connection_failed);
       return;
@@ -820,14 +895,12 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       }
       return;
     }
-    final String globalToken = _tokenController.text.trim();
     setState(() => _isTesting = true);
     for (final FushiClientUrl u in targets) {
-      // BUG-1693：凭据逐地址取（行上 per-peer token 优先、回落全局键），与全部
-      // 真实同步消费点的 BUG-1550 规则一致。旧实现拿全局键测每一台：配对第二台
-      // 后全局键被覆写，第一台恒被误报失败；全局键为空时更是整体早退，哪怕各
-      // 地址行都带着自己的有效凭据。
-      final String? token = interconnectTokenFor(u, globalToken);
+      // BUG-1693：凭据逐地址取（行内 per-peer token；v185 起没有全局回落键），与
+      // 全部真实同步消费点的 BUG-1550 规则一致。旧实现拿全局键测每一台：配对第二台
+      // 后全局键被覆写，第一台恒被误报失败。
+      final String? token = interconnectTokenFor(u);
       bool ok = false;
       String? reason = token == null ? t.sync_err_not_paired : null;
       if (token != null) {
@@ -886,7 +959,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 孤零零的「添加」按钮，用户不知道这块是什么、该怎么连。
           Text(
             t.interconnect_peer_list_title,
-            style: _interconnectSubheadStyle(context),
+            style: settingsInlineSubheadStyle(context),
           ),
           const SizedBox(height: 8),
           if (_urls.isEmpty)
@@ -917,7 +990,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 final bool? ok = u.enabled ? _reachable[u.url] : null;
                 // 标题优先显示对端设备名（同 host 的备用地址借组内的名字），URL
                 // 退到副标题；没有名字的老条目 / 手输地址照旧以 URL 为标题。
-                final String? peerName = interconnectPeerRowName(_urls, u);
+                final String? peerName = interconnectPeerRowName(_book, u);
                 // 53NT7G_tSO：窄屏（手机竖屏 ~360dp）上一排五个控件把标题挤到 0 宽，
                 // 地址整行看不见、认不出是哪台。放不下时把次要动作挪到地址下方一行，
                 // 只有开关留在行尾；宽屏照旧平铺在行尾。
@@ -979,7 +1052,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                           u.url,
                           ok,
                           address: peerName == null ? null : u.url,
-                          note: interconnectPeerAddressNote(_urls, u),
+                          note: interconnectPeerAddressNote(_book, u),
                         );
                         return FushiListItem(
                           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1047,11 +1120,11 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
             const SizedBox(height: 12),
             Text(
               t.interconnect_lookup_section_title,
-              style: _interconnectSubheadStyle(context),
+              style: settingsInlineSubheadStyle(context),
             ),
             const SizedBox(height: 8),
             InterconnectDictionaryLookupSection(
-              urls: _urls,
+              book: _book,
               summaries: _dictionarySummaries,
               refreshingHosts: _refreshingDictionaryHosts,
               onLookupChanged: (String hostId, bool enabled) =>
@@ -1105,7 +1178,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 label: Text(t.sync_pair_link_paste),
               ),
               if (interconnectPairNfcWriteSupported &&
-                  _urls.any((FushiClientUrl u) => u.hostId != null))
+                  _book.hosts.any((HostIdentity h) => h is HostIdIdentity))
                 FushiTextButton.icon(
                   onPressed: _writeNfcSticker,
                   icon: const FushiIcon(FushiIcons.touch, size: 18),
@@ -1120,7 +1193,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 现在改为：已连接就只显示状态，原始令牌收进「手动填写」折叠项——手动粘贴对端令牌
           // 连接的回退路径仍在，只是不再和 host 端令牌摆成两个对不上的数字。per-peer 签发/
           // 鉴权/按设备吊销等后端安全机制一概不动。
-          // 全局 token 是回退凭据，删光对端不会清它；没有任何对端时谈不上「已连接」。
+          // 输入框里可能还留着手贴的凭据；没有任何对端时谈不上「已连接」。
           if (_tokenPresent && _urls.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -1249,6 +1322,13 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
       );
       // TODO-961 M1b: 上报本机稳定 deviceId，host 据此发 per-peer token 并落库。
       final String clientDeviceId = await _pairRepo.getOrCreateDeviceId();
+      // 重配一条已带凭据的地址：向 host 取证「它是不是旧凭据的签发者」，有证据才把
+      // 只有凭据作用域的老 host 的其余地址一起换新（design-b5-host-repair-evidence）。
+      final String? previous = await interconnectPreviousCredential(
+        _pairRepo,
+        baseUrl,
+        reassignOwner: owner.reassign,
+      );
       final FushiPairV2Outcome outcome = await client.pair(
         deviceName: await _localDeviceName(),
         // 仅当 host 回报 pinRequired 时才被调用；LAN 免 PIN 全程不弹 PIN 框。
@@ -1256,10 +1336,14 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
         clientDeviceId: clientDeviceId,
         // 证明 deviceId 真是本机：host 只给证明过设备钥匙的 peer「我的设备」资格。
         deviceKey: await _pairRepo.getOrCreateInterconnectDeviceKey(),
+        previousCredential: previous,
       );
       if (!mounted) return;
       switch (outcome) {
-        case FushiPairV2Success(:final String token):
+        case FushiPairV2Success(
+          :final String token,
+          :final bool previousCredentialProven,
+        ):
           message = await _onPairSuccess(
             baseUrl,
             token,
@@ -1267,6 +1351,10 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
             hostId: hostId,
             owner: owner,
             deviceName: deviceName,
+            evidence: interconnectIssueEvidence(
+              previous,
+              proven: previousCredentialProven,
+            ),
           );
         case FushiPairV2Failure(:final String reason):
           // 'cancelled' = 用户在 PIN 输入框点了取消，静默收场不弹提示。
@@ -1274,7 +1362,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
               ? null
               : _pairV2FailureMessage(reason);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('PairV2:$baseUrl', e, stack);
       message = t.sync_pair_failed;
     } finally {
@@ -1304,11 +1392,15 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
       incomingHostId: hostId,
     );
     if (owner == null) return const _AddressOwnerDecision.keep();
+    final String ownerLabel = interconnectAddressOwnerLabel(
+      await _pairRepo.getHostIdentityBook(),
+      owner,
+    );
     if (!mounted) return null;
     final bool ok = await confirmInterconnectAddressReassign(
       context,
       address: baseUrl,
-      ownerLabel: interconnectAddressOwnerLabel(rows, owner),
+      ownerLabel: ownerLabel,
     );
     if (!ok) return null;
     return _AddressOwnerDecision.reassignFrom(owner.hostId!);
@@ -1323,7 +1415,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
     if (previous == null) return;
     await reconcileDownloadExecutionHostAfterReassign(
       _pairSettingsContext.appModel.prefsRepo,
-      await _pairRepo.getFushiClientUrls(),
+      await _pairRepo.getHostIdentityBook(),
       url: baseUrl,
       previousHostId: previous,
     );
@@ -1446,10 +1538,11 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
     String? hostId,
     _AddressOwnerDecision owner = const _AddressOwnerDecision.keep(),
     String? deviceName,
+    IssuedCredentialEvidence? evidence,
   }) async {
     // 与扫码 / 深链配对同一份落库（[recordInterconnectPairing]）：
-    // BUG-1550：per-peer token 落在**这条地址**上（同时写全局键作老配置回落）。
-    // 只写全局键会让「配对第二台对端」把第一台的凭据覆盖掉，而第一台地址仍排在
+    // BUG-1550：per-peer token 落在**这条地址**上（v185 起没有全局键）。共用一份
+    // 全局键会让「配对第二台对端」把第一台的凭据覆盖掉，而第一台地址仍排在
     // 候选前列且可达 → 拿着别人的 token 撞 401 → 整个互联瘫痪。
     // 53NT7G_tSO：重新配对会作废本机在这台 host 上的旧 token，新 token 要落到这台
     // host 的全部地址（内网 / 外网 / IPv6 …），否则其余地址一律 401。
@@ -1462,6 +1555,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
         deviceName: deviceName,
         hostId: hostId,
         reassignOwner: owner.reassign,
+        evidence: evidence,
       );
     } on FushiFingerprintMismatchException catch (e, stack) {
       ErrorLogService.instance.log('PairV2.fingerprintChanged', e, stack);
@@ -1597,7 +1691,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   // appModel.syncServerController now, NOT by this page (BUG-085). This widget
   // is a thin view that drives start/stop and reflects its running state.
   FushiSyncServerController get _serverController =>
-      widget.settingsContext.appModel.syncServerController;
+      widget.settingsContext.appModel.syncHost.syncServerController;
 
   @override
   void initState() {
@@ -1625,6 +1719,14 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     // NOTE: do NOT stop the server here. It is owned app-wide by AppModel now
     // (BUG-085); leaving this settings page must not kill the running host.
     super.dispose();
+  }
+
+  /// P2P 开关 / 中继保存之后：隧道没挂上就把原因报出来（与启动失败同一条提示通道）。
+  void _reportP2pFailure() {
+    final String? error = _serverController.p2pLastError;
+    if (error != null && mounted) {
+      _showSnackBar(context, t.sync_error(message: error));
+    }
   }
 
   void _onRoleRevision() {
@@ -1912,45 +2014,51 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               minLines: 1,
               onChanged: _setPublicUrls,
             ),
-            // P2P 隧道：原生库随包的平台才出现（缺库时整个能力不可用）。
-            if (InterconnectP2pRuntime.isAvailable) ...<Widget>[
-              const SizedBox(height: 8),
-              AdaptiveSettingsSwitchRow(
-                title: t.sync_p2p_enable,
-                subtitle: t.sync_p2p_enable_hint,
-                value: _p2pEnabled,
-                onChanged: (bool v) async {
-                  setState(() => _p2pEnabled = v);
-                  await _serverController.setP2pEnabled(v);
-                },
+            // P2P 隧道（fushi_p2p 是硬依赖，每个平台都随包）。
+            const SizedBox(height: 8),
+            AdaptiveSettingsSwitchRow(
+              title: t.sync_p2p_enable,
+              // 隧道没挂上（含原生库加载不了）时这一行直接显示原因：开关表示的是用户的
+              // 选择，不能让它在失败时看起来和成功一样。
+              subtitle: switch (_serverController.p2pLastError) {
+                final String error when _p2pEnabled => t.sync_error(
+                  message: error,
+                ),
+                _ => t.sync_p2p_enable_hint,
+              },
+              value: _p2pEnabled,
+              onChanged: (bool v) async {
+                setState(() => _p2pEnabled = v);
+                await _serverController.setP2pEnabled(v);
+                _reportP2pFailure();
+              },
+            ),
+            if (_p2pEnabled) ...<Widget>[
+              FushiTextField(
+                controller: _p2pRelayController,
+                labelText: t.sync_p2p_relay_urls,
+                hintText: t.sync_p2p_relay_urls_hint,
+                keyboardType: TextInputType.multiline,
+                maxLines: 3,
+                minLines: 1,
               ),
-              if (_p2pEnabled) ...<Widget>[
-                FushiTextField(
-                  controller: _p2pRelayController,
-                  labelText: t.sync_p2p_relay_urls,
-                  hintText: t.sync_p2p_relay_urls_hint,
-                  keyboardType: TextInputType.multiline,
-                  maxLines: 3,
-                  minLines: 1,
-                ),
-                // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
-                // 地址上反复断连。
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FushiTextButton(
-                    onPressed: () => _serverController.setP2pRelayUrls(
+              // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
+              // 地址上反复断连。
+              Align(
+                alignment: Alignment.centerRight,
+                child: FushiTextButton(
+                  onPressed: () async {
+                    await _serverController.setP2pRelayUrls(
                       _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
-                    ),
-                    child: Text(t.dialog_save),
-                  ),
+                    );
+                    _reportP2pFailure();
+                  },
+                  child: Text(t.dialog_save),
                 ),
-              ],
+              ),
             ],
             const SizedBox(height: 12),
-            Text(
-              t.sync_server_token,
-              style: _interconnectFieldLabelStyle(context),
-            ),
+            Text(t.sync_server_token, style: settingsFieldLabelStyle(context)),
             const SizedBox(height: 4),
             // BUG-1184：令牌是等宽长串，原先硬钳 2 行且无 ellipsis —— 窄屏上尾部被
             // 直接切掉且毫无提示。令牌必须整串可见（用户要照着输/核对），去掉行数上限。
@@ -1989,7 +2097,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
             const SizedBox(height: 16),
             Text(
               t.sync_paired_peers_title,
-              style: _interconnectFieldLabelStyle(context),
+              style: settingsFieldLabelStyle(context),
             ),
             const SizedBox(height: 4),
             if (_pairedPeers.isEmpty)
@@ -2132,9 +2240,8 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
       // Register with the app-level controller so the app-exit hook can stop
       // this Bonsoir browser before the engine is torn down (TODO-036). The
       // widget still owns dispose()/unregister for the normal page-close path.
-      widget.settingsContext.appModel.syncServerController.registerDiscovery(
-        discovery,
-      );
+      widget.settingsContext.appModel.syncHost.syncServerController
+          .registerDiscovery(discovery);
       await _startScan();
     } catch (e, stack) {
       // Loading the device id (a DB read) can throw; surface it as a scan
@@ -2154,9 +2261,8 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     if (discovery != null) {
       // Drop it from the exit-teardown set first (idempotent) so the controller
       // never double-disposes an already-disposed browser.
-      widget.settingsContext.appModel.syncServerController.unregisterDiscovery(
-        discovery,
-      );
+      widget.settingsContext.appModel.syncHost.syncServerController
+          .unregisterDiscovery(discovery);
       discovery.dispose();
     }
     super.dispose();
@@ -2295,6 +2401,19 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
 
     String message;
     try {
+      // v1 只有老 host：签发前用这条地址的旧凭据做一次带鉴权请求取证（a）——POST
+      // /api/pair 一旦签发，同一台 host 上的旧凭据可能已作废，事后就问不出来了。
+      final String? previous = await interconnectPreviousCredential(
+        repo,
+        baseUrl,
+        reassignOwner: owner.reassign,
+      );
+      // v1 只走明文：没有钉扎指纹。
+      final bool proven =
+          previous != null &&
+          await probeInterconnectRouteCredential(
+            InterconnectRoute(baseUrl: baseUrl, token: previous),
+          );
       final http.Response resp = await http
           .post(
             Uri.parse('$baseUrl/api/pair'),
@@ -2307,10 +2426,13 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
           // us instead of us timing out first.
           .timeout(const Duration(seconds: 65));
       if (resp.statusCode == 200) {
-        final dynamic body = jsonDecode(resp.body);
-        final String? token = body is Map<String, dynamic>
-            ? body['token'] as String?
-            : null;
+        // host 的配对回包过网络（不可信数据）：形状不符经 parseUntrusted 抛 FormatException，
+        // 由下面的 on Exception 按配对失败处理。
+        final String? token = parseUntrusted(
+          'pair reply',
+          jsonDecode(resp.body),
+          (Object? body) => (body! as Map<String, Object?>)['token'] as String?,
+        );
         if (token != null && token.isNotEmpty) {
           // BUG-1550：v1 老路径同样把凭据落在这条地址上（理由见 _onPairSuccess）。
           await repo.setFushiClientTokenForUrl(
@@ -2318,6 +2440,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             token,
             hostId: hostId,
             reassignOwner: owner.reassign,
+            evidence: interconnectIssueEvidence(previous, proven: proven),
           );
           await _reconcileAfterAddressReassign(baseUrl, owner);
           // BUG-1693：与 v2 路径一致——拿到 token（配对成功）才落「互联已启用」。
@@ -2334,7 +2457,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     } on InterconnectAddressOwnerConflict catch (e, stack) {
       ErrorLogService.instance.log('LanDiscovery.pair:$baseUrl', e, stack);
       message = t.sync_pair_address_owner_conflict;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // Pairing probe failed (no server/timeout/declined). Keep the URL; record
       // why instead of swallowing.
       ErrorLogService.instance.log('LanDiscovery.pair:$baseUrl', e, stack);
@@ -2380,7 +2503,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             children: <Widget>[
               Text(
                 t.sync_lan_discovery,
-                style: _interconnectSubheadStyle(context),
+                style: settingsInlineSubheadStyle(context),
               ),
               const Spacer(),
               if (_scanning)
@@ -2550,7 +2673,9 @@ class _InterconnectProfileTransferWidgetState
     final String json = await repo.exportProfileToJson(
       activeId,
       // 与「配置管理」页导出同参：剥掉指向本机 custom_fonts/ 的绝对路径。
-      fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
+      fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+        appModel.appDirectory.path,
+      ),
     );
     return InterconnectSyncBackend.instance.putRemoteProfileJson(
       json,

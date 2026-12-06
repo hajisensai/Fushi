@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 查词音量滑条粒度（飞书 row57「查词音量的滑条也改成和有声书音量一样的」）：
 /// 旧实现 divisions: 20（0–100% 共 20 档）= 拖动和方向键都是 5% 一跳，标题无读数。
@@ -65,11 +66,16 @@ void main() {
   Widget buildHarness(AppModel appModel) {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     return ProviderScope(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
       child: MaterialApp(
         navigatorKey: navKey,
         theme: ThemeData.light(useMaterial3: true),
         builder: (BuildContext context, Widget? child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+            wrapWithGlobalNavigation(
+              registry: defaultShortcutRegistry(),
+              navigatorKey: navKey,
+              child: child!,
+            ),
         home: Scaffold(
           body: FushiFocusRoot(
             child: Consumer(
@@ -78,7 +84,6 @@ void main() {
                   builder: (BuildContext context, StateSetter setState) {
                     final SettingsContext live = SettingsContext(
                       context: context,
-                      appModel: appModel,
                       ref: ref,
                       readerSource: ReaderFushiSource.instance,
                       refresh: () => setState(() {}),

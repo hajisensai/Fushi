@@ -10,25 +10,26 @@
 /// 这里把两件事收成可单测的纯逻辑：
 /// - **在途所有权按令牌**：每程载入领一个令牌，只有最新那程结束才清在途；旧程迟到的
 ///   结束不影响新程。
-/// - **回退按集序号作废**：回退开始时记下当时的集序号，await 前后都校验「页面还活着且集
-///   序号没变」，过期就静默放弃（不弹 OSD、不改状态）。
+/// - **回退按集作废**：回退开始时记下当时那一程起播（页面的 `VideoEpisodeSession`；本类
+///   只按相等比较，不关心它是什么），await 前后都校验「页面还活着且仍是那一程」，过期
+///   就静默放弃（不弹 OSD、不改状态）。
 ///
 /// 另记「本集分离音轨已被拒」：被拒之后再切到别的分离画质档只会把同一条被拒的音频流
 /// 再挂一次、再回退一次，所以页面据 [separatedAudioRefused] 禁用分离画质档并说明原因。
 /// 被拒按集序号记，换集（集序号前进）自动失效。
 class SeparatedAudioLoadGuard {
   SeparatedAudioLoadGuard({
-    required int Function() currentEpisodeSeq,
+    required Object Function() currentEpisodeSeq,
     required bool Function() isAlive,
   }) : _currentEpisodeSeq = currentEpisodeSeq,
        _isAlive = isAlive;
 
-  final int Function() _currentEpisodeSeq;
+  final Object Function() _currentEpisodeSeq;
   final bool Function() _isAlive;
 
   int _lastLoadToken = 0;
   int? _activeLoadToken;
-  int? _refusedEpisodeSeq;
+  Object? _refusedEpisodeSeq;
 
   /// 有一程会挂分离音轨的载入在途（以最新开始的那程为准）。在途期间控制器报的音轨失败
   /// 只记账，等这程收尾再处理（[recover]）。
@@ -51,7 +52,7 @@ class SeparatedAudioLoadGuard {
   }
 
   /// [seq] 是否仍是当前集且页面还活着。
-  bool isCurrent(int seq) => _isAlive() && seq == _currentEpisodeSeq();
+  bool isCurrent(Object seq) => _isAlive() && seq == _currentEpisodeSeq();
 
   /// 分离音轨被拒后的收尾：有 muxed 回退流就原位换过去，没有就提示无声。
   ///
@@ -65,7 +66,7 @@ class SeparatedAudioLoadGuard {
     required void Function() onNoFallback,
     required void Function() onFellBack,
   }) async {
-    final int seq = _currentEpisodeSeq();
+    final Object seq = _currentEpisodeSeq();
     if (!isCurrent(seq) || loadInFlight) return SeparatedAudioRecovery.none;
     if (!externalAudioFailed()) return SeparatedAudioRecovery.none;
     _refusedEpisodeSeq = seq;

@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
+import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/override_title_db.dart';
 
 /// 书架 / 漫画库分卷按系列自动收进合集（用户漫画库「志乃と恋」1–4 卷散成四张卡；
@@ -479,7 +481,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/m/$title',
-          extractDir: '/m/$title',
+          extractDir: rootRegistry.toStored('/m/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: importedAt,
@@ -496,7 +498,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: title,
-          srtPath: '/s/$title.srt',
+          srtPath: rootRegistry.toStored('/s/$title.srt'),
           importedAt: 1000,
           bookKey: Value<String>(bookKey),
         ),
@@ -526,7 +528,7 @@ void main() {
             bookKey: bookKey,
             title: title,
             epubPath: '/m/$bookKey',
-            extractDir: '/m/$bookKey',
+            extractDir: rootRegistry.toStored('/m/$bookKey'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1000,
@@ -1231,6 +1233,48 @@ void main() {
       final after = await grouper.groupAll();
       expect(after.createdCollectionIds, isEmpty, reason: '合集级删除墓碑挡住重建');
     });
+
+    // BUG-5715 复审：归组器以前先建行、再把每一卷都当作已移出跳过，留下一行空的
+    // 规则合集；它的 created_at 新于全部移出墓碑，清单带上「用户建的空合集」标记，
+    // 对端照着建出空 playlist，host 每次出书单还会重建它。
+    test('用户把系列合集移空后再归组：不建空行，清单不带空合集标记，对端不建', () async {
+      final String v1 = await addBook('志乃と恋 1');
+      final String v2 = await addBook('志乃と恋 2');
+      final int id = (await grouper.groupAll()).createdCollectionIds.single;
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await db.removeFromCollection(id, MediaKind.epub, v1);
+      await db.removeFromCollection(id, MediaKind.epub, v2);
+      expect(await db.getAllMediaCollections(), isEmpty, reason: '移空自删');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+
+      final again = await grouper.groupAll();
+      expect(again.createdCollectionIds, isEmpty);
+      expect(await db.getAllMediaCollections(), isEmpty, reason: '不建空的规则合集行');
+
+      final CollectionManifest local = await loadLocalCollectionManifest(db);
+      final CollectionManifestEntry entry = local.collections.single;
+      expect(entry.members, isEmpty);
+      expect(entry.memberTombstones, hasLength(2));
+      expect(entry.createdEmptyAt, isNull);
+
+      final FushiDatabase peer = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(peer.close);
+      final CollectionSyncOutcome outcome = CollectionSyncEngine.merge(
+        local: await loadLocalCollectionManifest(peer),
+        remote: local,
+        lastSyncedAtMs: 0,
+      );
+      expect(
+        outcome.merged.collections.where(
+          (CollectionManifestEntry e) => e.createdEmptyAt != null,
+        ),
+        isEmpty,
+      );
+      await applyCollectionLocalChanges(peer, outcome.changes);
+      expect(await peer.getAllMediaCollections(), isEmpty, reason: '对端不建出空合集');
+    });
   });
 
   group('存量脱离的配对有声书自愈', () {
@@ -1250,7 +1294,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/b/$title.epub',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -1266,7 +1310,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: bookKey,
-          srtPath: '/s/$bookKey.srt',
+          srtPath: rootRegistry.toStored('/s/$bookKey.srt'),
           importedAt: 2000,
           bookKey: Value<String>(bookKey),
         ),
@@ -1371,6 +1415,45 @@ void main() {
         'srt:志乃と恋 3',
       ]);
       expect(await members(otherCid), <String>['srt:志乃と恋 3']);
+    });
+
+    test('存量滞留 bookKey 行与双行重复成员在 groupAll 后收敛成单条 uid，不再翻倍', () async {
+      final String uid1 = await addEpub('夏目漱石電子全集１');
+      final String uid2 = await addEpub('夏目漱石電子全集２');
+      final int cid = await db.createMediaCollection(
+        '夏目漱石電子全集',
+        collectionType: 'playlist',
+      );
+      // 模拟升级前存量脏态：第 1 卷滞留 bookKey，第 2 卷既有 bookKey 又有 uid。
+      await db.addToCollection(
+        cid,
+        MediaKind.epub,
+        '夏目漱石電子全集１',
+        userIntent: false,
+      );
+      await db.addToCollection(
+        cid,
+        MediaKind.epub,
+        '夏目漱石電子全集２',
+        userIntent: false,
+      );
+      await db.addToCollection(cid, MediaKind.epub, uid2, userIntent: false);
+
+      final BookSeriesGroupSummary summary = await grouper.groupAll();
+      expect(summary.createdCollectionIds, isEmpty);
+
+      final List<MediaCollectionItemRow> rawItems = await db.getCollectionItems(
+        cid,
+      );
+      expect(rawItems, hasLength(2));
+      expect(
+        rawItems.map((MediaCollectionItemRow m) => m.entryKey).toList(),
+        <String>[uid1, uid2],
+      );
+
+      final BookSeriesGroupSummary again = await grouper.groupAll();
+      expect(again.createdCollectionIds, isEmpty);
+      expect(again.updatedCollectionIds, isEmpty);
     });
   });
 }

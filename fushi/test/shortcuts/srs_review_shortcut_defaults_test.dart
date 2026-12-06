@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 itlb0djDq6：SRS 复习页的按键接入快捷键注册表（[ShortcutScope.srsReview]）。
 ///
@@ -20,7 +21,10 @@ void main() {
     FushiShortcutRegistry r,
     LogicalKeyboardKey key, [
     Set<ModifierKey> mods = const <ModifierKey>{},
-  ]) => r.resolveKeyboard(key, modifiers: mods, scope: ShortcutScope.srsReview);
+  ]) => r.resolve(
+    ShortcutSurface.srsReview,
+    KeyboardShortcutInput(key, modifiers: mods),
+  );
 
   /// 改造前写死的键 → 现在应解析到的动作（Ctrl 组合在桌面默认里是 Ctrl）。
   final Map<(LogicalKeyboardKey, Set<ModifierKey>), ShortcutAction>
@@ -75,18 +79,24 @@ void main() {
         expect(kb(r, k.$1, k.$2), expected, reason: '${k.$1.keyLabel} ${k.$2}');
       });
       expect(
-        r.resolveGamepad(GamepadButton.a, scope: ShortcutScope.srsReview),
+        r.resolve(
+          ShortcutSurface.srsReview,
+          GamepadShortcutInput(GamepadButton.a),
+        ),
         ShortcutAction.srsReviewPrimary,
       );
-      // Esc / Alt+← 不归本页：冒泡给 universal 的「返回上一级」。
-      expect(kb(r, LogicalKeyboardKey.escape), isNull);
+      // Esc / Alt+← / 手柄 B 不归本页：复习界面的 universal 层解析成「返回上一级」。
+      expect(kb(r, LogicalKeyboardKey.escape), ShortcutAction.globalBack);
       expect(
         kb(r, LogicalKeyboardKey.arrowLeft, <ModifierKey>{ModifierKey.alt}),
-        isNull,
+        ShortcutAction.globalBack,
       );
       expect(
-        r.resolveGamepad(GamepadButton.b, scope: ShortcutScope.srsReview),
-        isNull,
+        r.resolve(
+          ShortcutSurface.srsReview,
+          GamepadShortcutInput(GamepadButton.b),
+        ),
+        ShortcutAction.globalBack,
       );
       // 改造前带 Shift / Alt 的裸键一律放行，现在精确匹配同样不中。
       expect(
@@ -175,14 +185,42 @@ void main() {
     expect(kb(r, LogicalKeyboardKey.digit3), isNull);
   });
 
+  // 反馈 wJmcCQBVn1：复习页的「关闭词典」与阅读器 / 漫画 / 视频的同名动作同形——默认空绑定，
+  // 只给用户自绑的键 / 手柄键一个没有副作用的落点。
+  test('「关闭词典」默认无绑定（各平台），绑了键后进桥表', () {
+    for (final TargetPlatform platform in TargetPlatform.values) {
+      final ShortcutBindingSet set = registryFor(
+        platform,
+      ).bindingsFor(ShortcutAction.srsReviewDismissDict);
+      expect(set.keyboardBindings, isEmpty, reason: '$platform');
+      expect(set.gamepadBindings, isEmpty, reason: '$platform');
+    }
+    expect(
+      ShortcutAction.actionsForScope(ShortcutScope.srsReview),
+      contains(ShortcutAction.srsReviewDismissDict),
+    );
+    final FushiShortcutRegistry r = registryFor(TargetPlatform.windows)
+      ..updateBinding(
+        ShortcutAction.srsReviewDismissDict,
+        const ShortcutBindingSet(
+          keyboardBindings: <InputBinding>[
+            InputBinding(key: LogicalKeyboardKey.keyQ),
+          ],
+        ),
+      );
+    expect(srsReviewBridgeTokens(r), contains('KeyQ'));
+    expect(kb(r, LogicalKeyboardKey.keyQ), ShortcutAction.srsReviewDismissDict);
+  });
+
   test('快捷键设置页的「SRS 复习」卡片跟着复习模块开关走', () {
     expect(moduleOfShortcutScope(ShortcutScope.srsReview), ModuleId.srs);
     expect(ShortcutScope.srsReview.channels, <ShortcutChannel>{
       ShortcutChannel.keyboard,
       ShortcutChannel.gamepad,
     });
-    expect(ShortcutScope.srsReview.coactiveScopes, <ShortcutScope>[
+    expect(ShortcutSurface.srsReview.resolvedScopes, <ShortcutScope>[
       ShortcutScope.srsReview,
+      ShortcutScope.universal,
     ]);
   });
 }

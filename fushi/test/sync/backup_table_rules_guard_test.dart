@@ -167,6 +167,37 @@ void main() {
     }
   });
 
+  test('local-reapply tables FK-ing into package-restored tables register a '
+      'rebinder (and only they do)', () async {
+    // 覆盖导入后，回灌面里的表从本机快照整表拷回；被它外键指着的表若随包恢复，自增
+    // id 已换成备份包里的，原样拷回要么撞外键（整个回灌事务回滚）、要么挂到别的行上。
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final Set<String> surface = backupLocalReapplySurfaceForTesting;
+    final Map<String, List<String>> outward = <String, List<String>>{};
+    for (final String table in surface) {
+      final rows = await db
+          .customSelect('PRAGMA foreign_key_list($table)')
+          .get();
+      for (final row in rows) {
+        final String target = row.read<String>('table');
+        if (!surface.contains(target)) {
+          (outward[table] ??= <String>[]).add(
+            '${row.read<String>('from')} -> $target',
+          );
+        }
+      }
+    }
+    expect(
+      outward.keys.toSet(),
+      backupSnapshotRebinderTablesForTesting,
+      reason:
+          '回灌面表的出界外键：$outward。有出界外键的表必须在 '
+          'BackupRestoreService._snapshotRebinders 登记按语义身份改指的回灌法；'
+          '没有出界外键的表不该登记',
+    );
+  });
+
   test('dictionary + local-audio export carries no row of any category-owned, '
       'device-local or private-trace table', () async {
     final built = await buildSource('PRIVATE');
@@ -246,6 +277,82 @@ void main() {
         .get();
     expect(clips.map((r) => r.read<String>('content')), <String>[
       'MINE_content',
+    ]);
+  });
+
+  test('keeping local settings rebinds per-collection playback settings by '
+      'collection identity instead of copying stale collection ids', () async {
+    // 逐系列播放设置的键是 media_collections 的本机自增 id；覆盖导入后合集是备份包里
+    // 的 id。原样回灌：本机 id 3 在恢复后的库里不存在 → 撞外键、整个回灌事务回滚；
+    // id 1 存在却是另一个合集 → 设置挂错。
+    final built = await buildSource('SRC');
+    for (final String name in <String>['Show A', 'Show B']) {
+      await built.db.customStatement(
+        'INSERT INTO media_collections (name, created_at) VALUES (?, 0)',
+        <Object>[name],
+      );
+    }
+    final String zip = p.join(work.path, 'nosettings_collections.zip');
+    await built.service.createBackup(
+      zip,
+      categories: BackupCategory.values.toSet()
+        ..remove(BackupCategory.settings),
+    );
+    await built.db.close();
+
+    final String curDir = p.join(work.path, 'cur_collections', 'support');
+    Directory(curDir).createSync(recursive: true);
+    final FushiDatabase cur0 = FushiDatabase(curDir);
+    for (final String name in <String>['Filler', 'Show B', 'Show A']) {
+      await cur0.customStatement(
+        'INSERT INTO media_collections (name, created_at) VALUES (?, 0)',
+        <Object>[name],
+      );
+    }
+    await cur0.customStatement(
+      'INSERT INTO video_collection_playback_settings '
+      '(collection_id, volume, speed, updated_at) VALUES '
+      '(1, 0.2, NULL, 10), (3, 0.5, 1.25, 20)',
+    );
+    await insertMarkedRow(cur0, 'anki_mappings', 'MINE');
+    await cur0.close();
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: curDir,
+      zipPath: zip,
+      importSettings: true,
+      categories: BackupCategory.values.toSet(),
+    );
+    final FushiDatabase cur = FushiDatabase(curDir);
+    addTearDown(cur.close);
+    final rows = await cur
+        .customSelect(
+          'SELECT c.name AS name, s.volume AS volume, s.speed AS speed '
+          'FROM video_collection_playback_settings AS s '
+          'JOIN media_collections AS c ON c.id = s.collection_id',
+        )
+        .get();
+    expect(
+      rows
+          .map(
+            (r) => <String, Object?>{
+              'name': r.read<String>('name'),
+              'volume': r.read<double?>('volume'),
+              'speed': r.read<double?>('speed'),
+            },
+          )
+          .toList(),
+      <Map<String, Object?>>[
+        <String, Object?>{'name': 'Show A', 'volume': 0.5, 'speed': 1.25},
+      ],
+      reason: 'Show A 的设置改指到恢复后同名合集；Filler 不在恢复后的库里，丢弃',
+    );
+    // 「保留本机设置」的其余部分没被这张表拖累回滚。
+    final mappings = await cur
+        .customSelect('SELECT label FROM anki_mappings')
+        .get();
+    expect(mappings.map((r) => r.read<String>('label')), <String>[
+      'MINE_label',
     ]);
   });
 }

@@ -16,7 +16,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -450,27 +449,17 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
 
   /// 句子卡右侧的小图标按钮：视觉取 M3E 图标按钮 XS 档（32），命中区补足到 48
   /// （命中区 ≥48dp 硬规则；× 是删整句的唯一入口，点不中就只能去清空文字）。
-  ///
-  /// 两套设计的命中区参数不同，分开传：
-  /// * MD3：`tapTargetSize: padded` 只扩命中区、不改视觉；不能传 `constraints`——
-  ///   那会让尺寸档退回主题 density、并被折成 minimumSize 把视觉也撑到 48。
-  /// * Apple 玻璃：只读 `constraints.minWidth` 定按钮边长，不认 `tapTargetSize`。
+  /// 两套设计的命中区差异由 [FushiIconButtonControl.paddedTapTarget] 收着。
   Widget _iconAction(
     BuildContext context, {
     required String tooltip,
     required IconData icon,
     required VoidCallback? onPressed,
   }) {
-    final bool glass = isGlassDesign(context);
     return FushiIconButtonControl(
       tooltip: tooltip,
       size: ButtonSizeVariant.xSmall,
-      style: glass
-          ? null
-          : const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded),
-      constraints: glass
-          ? const BoxConstraints.tightFor(width: 48, height: 48)
-          : null,
+      paddedTapTarget: true,
       onPressed: onPressed,
       icon: FushiIcon(icon, size: 18),
     );

@@ -322,7 +322,13 @@ void main() {
       final EpubBookRow row = (await db.getEpubBook(key))!;
       for (final String name in <String>['1.png', '2.png']) {
         expect(
-          File(p.join(row.extractDir, 'images', name)).readAsBytesSync(),
+          File(
+            p.join(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+              'images',
+              name,
+            ),
+          ).readAsBytesSync(),
           png,
           reason: '$name must be written byte-for-byte',
         );
@@ -487,11 +493,23 @@ void main() {
         );
         final EpubBookRow row = (await db.getEpubBook(key))!;
         expect(
-          File(p.join(row.extractDir, 'images', '001.png')).readAsBytesSync(),
+          File(
+            p.join(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+              'images',
+              '001.png',
+            ),
+          ).readAsBytesSync(),
           first,
         );
         expect(
-          File(p.join(row.extractDir, 'images', '002.png')).readAsBytesSync(),
+          File(
+            p.join(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+              'images',
+              '002.png',
+            ),
+          ).readAsBytesSync(),
           second,
         );
       },
@@ -625,7 +643,9 @@ void main() {
       final EpubBookRow row = (await db.getEpubBook(key))!;
       for (final MokuroImage image in payload.images) {
         expect(
-          File(p.join(row.extractDir, image.url)).existsSync(),
+          File(
+            p.join(rootRegistry.localPathOrEmpty(row.extractDir), image.url),
+          ).existsSync(),
           isTrue,
           reason: image.url,
         );
@@ -648,7 +668,10 @@ void main() {
     );
     final EpubBookRow row = (await db.getEpubBook(key))!;
     final String json = File(
-      p.join(row.extractDir, MangaStorage.kMangaJsonFileName),
+      p.join(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        MangaStorage.kMangaJsonFileName,
+      ),
     ).readAsStringSync();
     expect(
       json.indexOf('images/1.png'),
@@ -988,7 +1011,11 @@ Attributes = A
     final EpubBookRow row = (await db.getEpubBook(key))!;
     final img.Image importedFirst = img.decodeImage(
       File(
-        p.join(row.extractDir, 'images', 'page_000000.png'),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          'page_000000.png',
+        ),
       ).readAsBytesSync(),
     )!;
     expect(importedFirst.width, 30);
@@ -1027,13 +1054,17 @@ Attributes = A
     final EpubBookRow row = (await db.getEpubBook(key))!;
     final List<String> pages =
         Directory(
-            p.join(row.extractDir, 'images'),
+            p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'images'),
           ).listSync().map((FileSystemEntity e) => p.basename(e.path)).toList()
           ..sort();
     expect(pages, <String>['page_000000.png', 'page_000001.png']);
     final img.Image importedSecond = img.decodeImage(
       File(
-        p.join(row.extractDir, 'images', 'page_000001.png'),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          'page_000001.png',
+        ),
       ).readAsBytesSync(),
     )!;
     expect(importedSecond.width, 30);
@@ -1235,7 +1266,10 @@ String _mokuroJson(String imagePath, String text, {int width = 40}) {
 Future<MokuroPayload> _readImportedPayload(FushiDatabase db, String key) async {
   final EpubBookRow row = (await db.getEpubBook(key))!;
   final String json = File(
-    p.join(row.extractDir, MangaStorage.kMangaJsonFileName),
+    p.join(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      MangaStorage.kMangaJsonFileName,
+    ),
   ).readAsStringSync();
   return parseMangaJson(json);
 }

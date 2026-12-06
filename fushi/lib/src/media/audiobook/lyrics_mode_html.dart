@@ -5,12 +5,15 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi/src/focus/webview_key_bridge.dart'
+    show webViewMouseHoldRepeatScript;
 import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// 歌词层「手动滚动脱离跟随」诊断（JS `onLyricsBrowseDiag`，反馈 0rvPl6s6tR）的一行文字。[args] =
 /// `[kind, 距上次程序化滚动 ms, 距上次用户输入 ms, 已在浏览态, 在播放]`；同时记下此刻常规同步 / 复习同步
@@ -258,6 +261,9 @@ class LyricsModeHtml {
     required int currentIndex,
     EpubBook? book,
     int loadGeneration = 0,
+    // 这份文档的 id（`ReaderJsRouter.beginDocument`）：装进带信封的事件发送口，router
+    // 只放行当前文档的事件。
+    required int documentId,
     bool hasCuesBefore = false,
     bool hasCuesAfter = false,
     required String backgroundColor,
@@ -747,6 +753,7 @@ $cueHtml
 </div>
 <button id="ly-follow" type="button" tabindex="-1">&#8634;&nbsp;$followLabelHtml</button>
 <script>
+${webViewEventBridgeScript(envelope: (doc: documentId, gen: loadGeneration))}
 $selectionJs
 
 // ── 滚动动画 ──
@@ -934,11 +941,7 @@ function _lySetBrowsing(on) {
     clearTimeout(_lyResumeTimer);
     document.body.classList.remove('ly-browsing');
   }
-  var bridge = window.flutter_inappwebview;
-  if (!bridge || typeof bridge.callHandler !== 'function') return;
-  try {
-    bridge.callHandler('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);
-  } catch (e) {}
+  window.fushiBridge.emit('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);
 }
 function _lyEnterBrowse() {
   if (!_lyThemed() || window.__lyricsCaretActive) return;
@@ -1064,13 +1067,9 @@ var _lyDiagAt = {};
 function _lyBrowseDiag(kind, now) {
   if (_lyDiagAt[kind] !== undefined && now - _lyDiagAt[kind] < 30000) return;
   _lyDiagAt[kind] = now;
-  var bridge = window.flutter_inappwebview;
-  if (!bridge || typeof bridge.callHandler !== 'function') return;
-  try {
-    bridge.callHandler('onLyricsBrowseDiag', kind,
-      Math.round(now - _lyProgUntil), Math.round(now - _lyUserInputAt),
-      _lyBrowsing, _lyPlaying);
-  } catch (e) {}
+  window.fushiBridge.emit('onLyricsBrowseDiag', kind,
+    Math.round(now - _lyProgUntil), Math.round(now - _lyUserInputAt),
+    _lyBrowsing, _lyPlaying);
 }
 document.addEventListener('scroll', function() {
   var now = performance.now();
@@ -1120,13 +1119,10 @@ function _lyRequestEdge(dir) {
   if (dir > 0 ? !_lyHasAfter : !_lyHasBefore) return;
   var bit = dir > 0 ? 2 : 1;
   if (_lyEdgeWant & bit) return;
-  var bridge = window.flutter_inappwebview;
-  if (!bridge || typeof bridge.callHandler !== 'function') return;
+  if (!window.fushiBridge.available()) return;
   _lyEdgeWant |= bit;
-  try {
-    bridge.callHandler('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,
-        _lyViewAnchorIndex());
-  } catch (e) { _lyEdgeWant &= ~bit; }
+  window.fushiBridge.emit('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,
+      _lyViewAnchorIndex()).then(null, function() { _lyEdgeWant &= ~bit; });
 }
 // Dart 这次没有拼接（窗口已到上限且锚点离这一端太远 / 文档未就绪）：复位同向请求位，
 // 下一次首 / 末句进入范围时还能再请求。
@@ -1426,17 +1422,14 @@ window.__lyricsScrollToCue = function(index) {
   var fired = false;
   function notifyLyricsReady() {
     if (fired) return;
-    var bridge = window.flutter_inappwebview;
-    if (!bridge || typeof bridge.callHandler !== 'function') return;
+    if (!window.fushiBridge.available()) return;
     fired = true;
-    try {
-      bridge.callHandler('onLyricsReady', $loadGeneration);
-    } catch (err) {
-      // Do not let a bridge failure kill the interaction wiring below; keep the
-      // event belt armed and leave the reason readable for a device probe.
+    window.fushiBridge.emit('onLyricsReady', $loadGeneration).then(null, function(err) {
+      // A bridge failure must not kill the interaction wiring; keep the event
+      // belt armed and leave the reason readable for a device probe.
       fired = false;
       window.__fushiLyricsReadyError = String(err);
-    }
+    });
   }
   notifyLyricsReady();
   if (!fired) {
@@ -1448,11 +1441,7 @@ window.__lyricsScrollToCue = function(index) {
 // 不能指望下一句才纠正。
 document.addEventListener('visibilitychange', function() {
   if (document.visibilityState !== 'visible') return;
-  var bridge = window.flutter_inappwebview;
-  if (!bridge || typeof bridge.callHandler !== 'function') return;
-  try {
-    bridge.callHandler('onLyricsVisible');
-  } catch (err) {}
+  window.fushiBridge.emit('onLyricsVisible');
 });
 
 // ── 逐字扫过（Niratan line progress）──
@@ -1743,10 +1732,7 @@ window.__lyricsApplyTheme = function(vars, classes) {
   function resume(e) {
     if (e) e.preventDefault();
     _lyResume();
-    var bridge = window.flutter_inappwebview;
-    if (bridge && typeof bridge.callHandler === 'function') {
-      bridge.callHandler('onLyricsFollowResume');
-    }
+    window.fushiBridge.emit('onLyricsFollowResume');
   }
   pill.addEventListener('pointerup', function(e) {
     if (e.pointerType === 'touch') return;
@@ -1784,9 +1770,7 @@ function _lyTapEnd(x, y) {
     // WebView2 在本次 pointer 手势里抢走了 OS 焦点，不夺回 Flutter _focusNode 就永远
     // 收不到 ESC，全局「Esc 退出整页」处理器再不触发（正文每个手势 handler 都 reclaim，
     // 歌词 tap 路径此前一处都没有 → esc 退不出）。与正文 onTapEmpty 同款语义。
-    if (window.flutter_inappwebview) {
-      window.flutter_inappwebview.callHandler('onLyricsTapEmpty');
-    }
+    window.fushiBridge.emit('onLyricsTapEmpty');
     return;
   }
   // TODO-908: 模糊态下点句显形（同视频「点击显形」语义）；非模糊态无影响。
@@ -1798,11 +1782,11 @@ function _lyTapEnd(x, y) {
       window.fushiSelection.getCharacterAtPoint &&
       !window.fushiSelection.getCharacterAtPoint(x, y)) {
     var seekIdx = parseInt(cueEl.getAttribute('data-cue-index'), 10);
-    if (!isNaN(seekIdx) && window.flutter_inappwebview) {
+    if (!isNaN(seekIdx)) {
       // 先回传点句、后退出浏览：Dart 的 onLyricsCueTap 自己回到跟随（以被点的句为
       // 播放目标），随后的 onLyricsBrowse(false) 就不会抢先按旧播放句重开窗口、让这里
       // 的窗口内下标失效。
-      window.flutter_inappwebview.callHandler('onLyricsCueTap', seekIdx);
+      window.fushiBridge.emit('onLyricsCueTap', seekIdx);
       _lySetBrowsing(false);
     }
     return;
@@ -1835,37 +1819,31 @@ _lc.addEventListener('pointerup', function(e) {
 }, {passive: false});
 
 // ── BUG-844: 桌面 Shift-悬停 / 纯悬停查词 ──
-// 歌词是独立文档，正文 setup 脚本（含 mousemove→onShiftHover 与 window.__hoverAutoLookup）
-// 不注入到这里，导致歌词模式此前完全不支持悬停查词（只有点击查词）。这里镜像正文
-// webview.part.dart 的 mousemove 监听：Shift 按住或开了「悬停即查词」开关时，鼠标越过
-// 8px 门限即回 Dart onShiftHover（→ _selectTextAt(fromHover:true)，命中被重写的
-// selectText 写入 cue 元数据、同源查词管线）。命中空白/同词由 selectText 的 fromHover
-// 短路处理，不闪不叠层。__hoverAutoLookup 初值由 Dart 在歌词页就绪时下发。
-var _shiftHoverLastX = -1, _shiftHoverLastY = -1;
-document.addEventListener('mousemove', function(e) {
-  // BUG-2508：宿主（Flutter）侧接管悬停查词的平台上本腿让路（开关由 Dart 与
-  // __hoverAutoLookup 一起在歌词页就绪时下发）。
-  if (window.__fushiHostHoverLookup) return;
-  if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
-  var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
-  if (dx * dx + dy * dy < 64) return;
-  _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
-  if (window.flutter_inappwebview) {
-    window.flutter_inappwebview.callHandler('onShiftHover', e.clientX, e.clientY);
-  }
-}, {passive: true});
+// 与正文同一份页内循环（selection.js `__fushiInstallHoverLookup`：rAF 合并 + 背压，命中
+// 被下面重写的 selectText 写入 cue 元数据，同源查词管线）。背压的宿主侧释放同样只有一份
+// （Dart `ReaderJsRouter`）。宿主腿开关 / __hoverAutoLookup 初值由 Dart 在歌词页就绪时下发。
+window.__fushiInstallHoverLookup();
 
 // ── 非左键（中键 / 侧键）→ 回 Dart 按鼠标绑定派发（标准 click 不触发中键，单列 mousedown）──
 // 「seek 到点击句」要知道点在哪行：带上行号，行外为 -1。其余动作（关词典……）
 // 与行无关，行外按下也要回传（HBK-AUDIT-221，与正文 onPointerSeek 同口径）。
 // preventDefault 压掉中键自动滚动。
+// 按住连发（与正文同一份 window.__fushiMouseHold）：连发走 onReaderMouseHoldRepeat
+// （与正文同一个 Dart 回调），Dart 回 false 即停。
+$webViewMouseHoldRepeatScript
+function _lyMouseHoldStart(b) {
+  window.__fushiMouseHold.start(b, function() {
+    return window.fushiBridge.emit('onReaderMouseHoldRepeat', b);
+  });
+}
 _lc.addEventListener('mousedown', function(e) {
   if (e.button === 0) return;
   e.preventDefault();
   var el = e.target && e.target.closest ? e.target.closest('.cue') : null;
   var idx = el ? parseInt(el.getAttribute('data-cue-index'), 10) : -1;
   if (isNaN(idx)) idx = -1;
-  window.flutter_inappwebview.callHandler('onLyricsPointerSeek', e.button, idx);
+  window.fushiBridge.emit('onLyricsPointerSeek', e.button, idx);
+  _lyMouseHoldStart(e.button);
 });
 
 // ── 歌词模式：覆写 selection 回调，附加 cue 元数据 ──

@@ -1,11 +1,18 @@
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show pickSubtitleSourceByPreference;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show
         SubtitleSource,
+        SubtitleTrackEmbedded,
+        SubtitleTrackFile,
+        SubtitleTrackHostSidecar,
+        SubtitleTrackOff,
+        SubtitleTrackRef,
+        SubtitleTrackUnrecognized,
         sameExternalSubtitlePathForMenu,
         sameSubtitleFilePath,
         subtitleSourceMatchesPersistedForMenu;
@@ -33,13 +40,9 @@ enum RemoteSubtitleFileKind {
 
   /// 互联 host 上这一集的另一条外挂字幕（`sidecarSubtitles`，反馈 -CaVsioFhG）：
   /// 选中时才按文件名下载，不可删。[RemoteSubtitleFileEntry.path] 是它的选择编码
-  /// （[remoteHostSidecarSubtitleSource]），不是本机文件路径。
+  /// （[SubtitleTrackHostSidecar]），不是本机文件路径。
   hostSidecar,
 }
-
-/// host 外挂字幕 [fileName] 的远端选择编码（持久化 / 选中态比对用）。
-String remoteHostSidecarSubtitleSource(String fileName) =>
-    '${SubtitleSource.hostSidecarPrefix}$fileName';
 
 /// 按选择编码 [source] 在 [sidecars] 里找回那一条 host 外挂字幕；不是该编码 /
 /// host 这一集已没有它时返回 null。
@@ -47,10 +50,17 @@ RemoteVideoSidecarSubtitle? remoteHostSidecarForSource(
   String? source,
   List<RemoteVideoSidecarSubtitle> sidecars,
 ) {
-  if (!SubtitleSource.isHostSidecarPersisted(source)) return null;
-  final String name = source!.substring(
-    SubtitleSource.hostSidecarPrefix.length,
-  );
+  final String name;
+  switch (SubtitleTrackRef.parse(source)) {
+    case SubtitleTrackHostSidecar(:final String fileName):
+      name = fileName;
+    case SubtitleTrackOff() ||
+        SubtitleTrackEmbedded() ||
+        SubtitleTrackFile() ||
+        SubtitleTrackUnrecognized() ||
+        null:
+      return null;
+  }
   for (final RemoteVideoSidecarSubtitle sidecar in sidecars) {
     if (sidecar.fileName == name) return sidecar;
   }
@@ -69,7 +79,7 @@ class RemoteSubtitleFileEntry {
   });
 
   /// 文件行是本机文件路径；[RemoteSubtitleFileKind.hostSidecar] 行是选择编码
-  /// （[remoteHostSidecarSubtitleSource]），选中态与持久化都按它比对。
+  /// （[SubtitleTrackHostSidecar]），选中态与持久化都按它比对。
   final String path;
 
   /// 文件名（行副标题 / 遥控列表标签）。
@@ -99,7 +109,7 @@ class RemoteSubtitleFileEntry {
     final RemoteVideoSidecarSubtitle? merged = hostSidecar;
     return kind == RemoteSubtitleFileKind.backendDefault &&
         merged != null &&
-        current == remoteHostSidecarSubtitleSource(merged.fileName);
+        current == SubtitleTrackHostSidecar(merged.fileName).persisted;
   }
 
   /// 这一行来自后端（互联 host 的默认字幕或其它外挂字幕），按后端来源标注。
@@ -151,7 +161,7 @@ List<RemoteSubtitleFileEntry> remoteSubtitleFileEntries({
     if (sidecar.isDefault && backend != null) continue;
     entries.add(
       RemoteSubtitleFileEntry._(
-        path: remoteHostSidecarSubtitleSource(sidecar.fileName),
+        path: SubtitleTrackHostSidecar(sidecar.fileName).persisted,
         label: sidecar.fileName,
         kind: RemoteSubtitleFileKind.hostSidecar,
         hostSidecar: sidecar,
@@ -211,7 +221,10 @@ RemoteBackendDefaultSubtitlePlan planRemoteBackendDefaultSubtitle({
 /// 1. **app 的主字幕语言偏好**（[preferences]，`parseSubtitleLanguagePreferences`
 ///    解析过的条目）——与本地视频自动抽内封轨同一套判据
 ///    （[pickSubtitleSourceByPreference]），按条目顺序找第一条命中的轨；
-/// 2. **服务器的默认标记**（[RemoteVideoEmbeddedSubtitleTrack.isDefault]，Jellyfin /
+/// 2. **本视频的目标语言**（[languageTag]，`ja` / `zh-Hant` …，见
+///    `subtitle_language_target.dart`）最匹配的轨——与本地内封轨自动挑选同一判据，
+///    中文先挑繁 / 简对上的；
+/// 3. **服务器的默认标记**（[RemoteVideoEmbeddedSubtitleTrack.isDefault]，Jellyfin /
 ///    Emby `IsDefault`）——此前远端完全不看它，服务器标了默认的内嵌字幕起播也不显示。
 ///
 /// 只考虑能转文本的轨（[RemoteVideoEmbeddedSubtitleTrack.isText]）：与本地自动抽取
@@ -219,6 +232,7 @@ RemoteBackendDefaultSubtitlePlan planRemoteBackendDefaultSubtitle({
 RemoteVideoEmbeddedSubtitleTrack? pickRemoteStartupSubtitleTrack(
   List<RemoteVideoEmbeddedSubtitleTrack> tracks, {
   required List<String> preferences,
+  String languageTag = '',
 }) {
   final List<RemoteVideoEmbeddedSubtitleTrack> text =
       <RemoteVideoEmbeddedSubtitleTrack>[
@@ -226,24 +240,24 @@ RemoteVideoEmbeddedSubtitleTrack? pickRemoteStartupSubtitleTrack(
           if (t.isText) t,
       ];
   if (text.isEmpty) return null;
-  if (preferences.isNotEmpty) {
-    // 轨序号作 streamIndex 编码进 SubtitleSource，命中后按序号取回原轨（各后端的
-    // streamIndex 语义不同、不保证唯一，不拿它反查）。
-    final List<SubtitleSource> sources = <SubtitleSource>[
-      for (int i = 0; i < text.length; i++)
-        SubtitleSource.embedded(
-          streamIndex: i,
-          label: remoteSubtitleTrackPreferenceLabel(text[i]),
-          language: text[i].language,
-          codec: text[i].codec,
-        ),
-    ];
-    final SubtitleSource? hit = pickSubtitleSourceByPreference(
-      sources,
-      preferences,
-    );
-    if (hit != null) return text[hit.streamIndex!];
-  }
+  // 轨序号作 streamIndex 编码进 SubtitleSource，命中后按序号取回原轨（各后端的
+  // streamIndex 语义不同、不保证唯一，不拿它反查）。
+  final List<SubtitleSource> sources = <SubtitleSource>[
+    for (int i = 0; i < text.length; i++)
+      SubtitleSource.embedded(
+        streamIndex: i,
+        label: remoteSubtitleTrackPreferenceLabel(text[i]),
+        language: text[i].language,
+        codec: text[i].codec,
+      ),
+  ];
+  final SubtitleSource? hit =
+      pickSubtitleSourceByPreference(sources, preferences) ??
+      pickSubtitleSourceForTarget(
+        sources,
+        SubtitleLanguageTarget.parse(languageTag),
+      );
+  if (hit != null) return text[hit.streamIndex!];
   for (final RemoteVideoEmbeddedSubtitleTrack t in text) {
     if (t.isDefault) return t;
   }

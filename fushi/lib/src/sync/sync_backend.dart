@@ -5,6 +5,7 @@ import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/google_drive_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/onedrive_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
@@ -199,7 +200,18 @@ String ensureFolderIdTrailingSlash(String folderId) =>
 /// `coverData == null` 完全同义。
 typedef SyncCoverDataProvider = Future<Uint8List?> Function();
 
-abstract class SyncBackend implements SyncAssetStore {
+/// 一条同步通道的远端：鉴权 + 同步根 + 资产层（[SyncAssetStore]）。两种通道形态的
+/// 公共部分只有这些——
+///
+/// - 文件箱（云盘 / WebDAV / FTP…）是 [SyncBackend]：在这之上还有「每本书一个文件夹 +
+///   三件套文件」的全套操作；
+/// - 互联 host 是 `InterconnectSyncBackend`：只到这一层，各数据种类走它自己的 live 端点。
+///
+/// 手上是「任意一条通道」的代码拿 [SyncRemote]；要按形态分叉对
+/// `SyncRemoteChannel.of(remote)` 做穷尽 `switch`，文件箱操作只在
+/// `FileStoreChannel.store` 上才有（架构重构 B1：互联后端在类型上就没有文件箱那一半，
+/// 不靠运行时的「这条路永远走不到」）。
+abstract class SyncRemote implements SyncAssetStore {
   // ── Auth ──────────────────────────────────────────────────────────
 
   Future<bool> get isAuthenticated;
@@ -209,9 +221,17 @@ abstract class SyncBackend implements SyncAssetStore {
   Future<bool> restoreAuth(SyncRepository repo);
   Future<void> refreshAuth();
 
+  /// 确保同步根（资产命名空间的父目录）存在并返回它的定位符。
+  Future<String> findOrCreateRootFolder();
+
+  /// 丢掉本进程缓存的远端定位：文件箱是文件夹 id，互联是已解析的 host 会话。
+  void clearCache();
+}
+
+/// 文件箱后端：[SyncRemote] 之上的「每本书一个文件夹 + 三件套文件 + 内容文件」操作。
+abstract class SyncBackend extends SyncRemote {
   // ── Folder operations ─────────────────────────────────────────────
 
-  Future<String> findOrCreateRootFolder();
   Future<List<SyncFileRef>> listBooks(String rootFolderId);
 
   /// [readCoverData] 只在实现真的要上传封面时才调用（见 [SyncCoverDataProvider]）；
@@ -262,7 +282,6 @@ abstract class SyncBackend implements SyncAssetStore {
 
   // ── Cache ─────────────────────────────────────────────────────────
 
-  void clearCache();
   void restoreCache({
     String? rootFolderId,
     Map<String, String>? titleToFolderId,
@@ -350,7 +369,7 @@ mixin SyncAssetStoreDefaults on SyncBackend {
 // HBK-AUDIT-091: resolver lives next to SyncBackendType (its switch subject)
 // instead of inside the concrete GoogleDrive backend, so no single concrete
 // backend is forced to import all of its siblings.
-SyncBackend resolveSyncBackend(SyncBackendType type) {
+SyncRemote resolveSyncBackend(SyncBackendType type) {
   final SyncBackend raw;
   switch (type) {
     case SyncBackendType.googleDrive:
@@ -378,7 +397,7 @@ SyncBackend resolveSyncBackend(SyncBackendType type) {
 /// [resolveSyncBackend] 的逆：一个后端实例属于哪条通道的持久化槽位
 /// （BUG-1576 / BUG-1578 / BUG-1579 / BUG-1580）。
 ///
-/// 为什么是「按实例反查」而不是在 [SyncBackend] 上加一个抽象成员：消费方
+/// 为什么是「按实例反查」而不是在 [SyncRemote] 上加一个抽象成员：消费方
 /// （SyncManager / SyncOrchestrator / 对比对话框）手上已经只有后端实例，加抽象成员
 /// 会让二十多个 `implements SyncBackend` 的测试 fake 全部编译失败，却一点信息也没
 /// 多出来。反查表就放在 [resolveSyncBackend] 旁边，两者是同一张表的两个方向；
@@ -388,17 +407,21 @@ SyncBackend resolveSyncBackend(SyncBackendType type) {
 ///
 /// 认不出来的实例（只可能是测试 fake）落 [SyncChannelScope.unscoped]——一格独立
 /// 的槽位，不与任何真实通道共用，绝不会把测试状态写进用户通道的账上。
-SyncChannelScope syncChannelScopeOf(SyncBackend backend) {
+SyncChannelScope syncChannelScopeOf(SyncRemote backend) {
+  final SyncBackend store;
+  switch (SyncRemoteChannel.of(backend)) {
+    case LiveHostChannel():
+      return SyncChannelScope.forBackendType(SyncBackendType.fushiServer);
+    case FileStoreChannel(store: final SyncBackend s):
+      store = s;
+  }
   // 混淆装饰器是纯包装：槽位属于被它包着的那个真后端。
-  final SyncBackend inner = backend is ObfuscatingSyncBackend
-      ? backend.inner
-      : backend;
+  final SyncBackend inner = store is ObfuscatingSyncBackend
+      ? store.inner
+      : store;
   return switch (inner) {
     GoogleDriveSyncBackend() => SyncChannelScope.forBackendType(
       SyncBackendType.googleDrive,
-    ),
-    InterconnectSyncBackend() => SyncChannelScope.forBackendType(
-      SyncBackendType.fushiServer,
     ),
     WebDavSyncBackend() => SyncChannelScope.forBackendType(
       SyncBackendType.webDav,

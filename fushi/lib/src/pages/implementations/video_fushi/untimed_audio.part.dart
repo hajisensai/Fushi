@@ -35,14 +35,15 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
     VideoPlayerController controller,
     String sentence,
   ) {
-    final UntimedSentenceAudioMode mode = appModel.miningUntimedAudioMode;
+    final UntimedSentenceAudioMode mode =
+        appModel.prefsRepo.miningUntimedAudioMode;
     if (mode == UntimedSentenceAudioMode.off) return null;
     if (controller.miningCues.isNotEmpty || controller.currentCue != null) {
       return null;
     }
     final int? positionMs = controller.positionMs;
     if (positionMs == null) return null;
-    final int windowMs = appModel.miningUntimedAudioWindowMs;
+    final int windowMs = appModel.prefsRepo.miningUntimedAudioWindowMs;
     final bool voice = mode == UntimedSentenceAudioMode.voiceDetection;
     final UntimedSentenceAudioWindow fixed = untimedFixedWindow(
       positionMs: positionMs,
@@ -142,8 +143,8 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
         segments: segments,
         positionMs: anchor.lookupPositionMs,
         maxMs: maxMs,
-        headPadMs: appModel.miningAudioHeadPadMs,
-        tailPadMs: appModel.miningAudioTailPadMs,
+        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
       );
       if (picked == null) return;
       // 检测期间换集 / 关页 / 又查了别的词：结果作废，不碰新的锚点。

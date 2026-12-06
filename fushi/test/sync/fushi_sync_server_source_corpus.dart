@@ -1,3 +1,5 @@
+// tests-for-changes: packages/fushi_engine/lib/sync/fushi_sync_server/**
+
 import '../helpers/part_corpus.dart';
 
 /// B3（2026-09 同步/互联重构）：`fushi_sync_server.dart` 被拆成主库 +

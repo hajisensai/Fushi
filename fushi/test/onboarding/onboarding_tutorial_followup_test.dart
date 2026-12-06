@@ -14,7 +14,7 @@ void main() {
         'if (await tutorialState.shouldPrompt)',
       );
       final int completed = source.indexOf(
-        'await appModelNoUpdate.setOnboardingCompleted(value: true)',
+        'await appModelNoUpdate.prefsRepo.setOnboardingCompleted(value: true)',
         pending,
       );
       final int prompt = source.indexOf(

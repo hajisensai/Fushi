@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryLookupProvider, dictionaryMaintenanceProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show
@@ -12,6 +15,8 @@ import 'package:flutter/services.dart'
         KeyRepeatEvent,
         LogicalKeyboardKey,
         PlatformException;
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as path;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -35,6 +40,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/models/dictionary_import_manager.dart';
+import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/pages/implementations/activity_feed.dart'
     show ActivityRelativeTime, ActivityRelativeUnit, activityRelativeTime;
@@ -43,9 +49,7 @@ import 'package:fushi/src/pages/implementations/dictionary_manager_panels.dart';
 import 'package:fushi/src/pages/implementations/name_input_dialog.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -57,10 +61,12 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -394,6 +400,10 @@ class DictionaryDialogPage extends BasePage {
 }
 
 class _DictionaryDialogPageState extends BasePageState {
+  DictionaryMaintenanceService get _maintenance =>
+      ref.read(dictionaryMaintenanceProvider);
+  DictionaryLookupService get _lookup => ref.read(dictionaryLookupProvider);
+
   DictionaryType _selectedType = DictionaryType.term;
 
   /// 多选态：行首换成复选框，底部钉批量操作栏（启用 / 停用 / 删除）。
@@ -461,6 +471,7 @@ class _DictionaryDialogPageState extends BasePageState {
     RemoteDictionaryCatalogService.reachabilityRevision.removeListener(
       _onReachabilityChanged,
     );
+    DictionaryFileHealthMonitor.instance.removeListener(_onFileHealthChanged);
     _revision.dispose();
     for (final FocusNode node in _rowFocusNodes.values) {
       node.dispose();
@@ -470,7 +481,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// BUG-1500：判「是否已有下载在跑」的唯一真相源是 app 级 controller，不再是页面
   /// 私有的 bool——页面 bool 挡不住启动时的静默自动更新，两条流程能并发写同一本词典。
-  bool get _isDownloading => appModel.dictionaryDownloadController.isBusy;
+  bool get _isDownloading => _maintenance.dictionaryDownloadController.isBusy;
 
   @override
   void initState() {
@@ -490,6 +501,9 @@ class _DictionaryDialogPageState extends BasePageState {
     RemoteDictionaryCatalogService.reachabilityRevision.addListener(
       _onReachabilityChanged,
     );
+    // BUG-5489：词典文件状态（不在 / 读不到）由 AppModel 的装载路径判定，变了就重建
+    // 行标签、顶部横幅与详情（sheet 经 [_revision] 跟着刷新）。
+    DictionaryFileHealthMonitor.instance.addListener(_onFileHealthChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_loadServerSources());
@@ -515,6 +529,22 @@ class _DictionaryDialogPageState extends BasePageState {
       }
     }
   }
+
+  void _onFileHealthChanged() {
+    if (mounted) setState(() {});
+  }
+
+  DictionaryFileIssue? _fileIssueOf(Dictionary dictionary) =>
+      DictionaryFileHealthMonitor.instance.value.issueOf(dictionary.name);
+
+  /// BUG-5489：文件不在的词典的「重新导入」：在线来源强制重下（不比版本——本机版本号
+  /// 还在库里，比了只会得到「已是最新」）；本地导入的选文件覆盖。都以它为显式替换
+  /// 目标，保住顺序 / 开关 / 改名。
+  void _reimportDictionary(Dictionary dictionary) => unawaited(
+    dictionary.isUpdatable
+        ? _updateSingleDictionary(dictionary, force: true)
+        : _updateDictionaryFromFile(dictionary),
+  );
 
   void _onRemoteDictionariesChanged() {
     if (!mounted) return;
@@ -596,10 +626,11 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 有参与查词的服务器词典（来源标签、筛选条、host 提示只在这时出现——没配服务器
   /// 的用户看到的列表与改造前一致）。
-  bool get _hasServerRows => appModel.remoteDictionaries.isNotEmpty;
+  bool get _hasServerRows => appModel.dictRepo.remoteDictionaries.isNotEmpty;
 
   /// 列表里至少有一行（本机或服务器）。
-  bool get _hasAnyRows => appModel.dictionaries.isNotEmpty || _hasServerRows;
+  bool get _hasAnyRows =>
+      appModel.dictRepo.dictionaries.isNotEmpty || _hasServerRows;
 
   String _hostName(String hostId) => _hostNames[hostId] ?? hostId;
 
@@ -607,17 +638,18 @@ class _DictionaryDialogPageState extends BasePageState {
   int get _lookupHostCount => <String>{
     for (final RemoteDictionaryHostSource h in _hostSources)
       if (h.lookupEnabled) h.hostId,
-    for (final RemoteDictionary r in appModel.remoteDictionaries) r.hostId,
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
+      r.hostId,
   }.length;
 
   /// [hostId] 上次查词没有套用本端发去的词典选择（老版本 host）。
   bool _olderHost(String hostId) =>
-      appModel.remoteDictionaryConfigAppliedByHost[hostId] == false;
+      _lookup.remoteDictionaryConfigAppliedByHost[hostId] == false;
 
   /// 参与查词、目录里也有 [name]（没缺席）的服务器词典，按管理页顺序。「两者」行
   /// 详情与版本对比用排在最前的那份（查词名单里同名只认一份）。
   List<RemoteDictionary> _serverCopiesOf(String name) => <RemoteDictionary>[
-    for (final RemoteDictionary r in appModel.remoteDictionaries)
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
       if (r.name == name && !r.isMissing) r,
   ];
 
@@ -649,7 +681,8 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 参与查词的服务器词典所在的 host（按列表里首次出现排）。
   List<String> get _serverHostIds => <String>{
-    for (final RemoteDictionary r in appModel.remoteDictionaries) r.hostId,
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
+      r.hostId,
   }.toList();
 
   /// 生效的来源筛选：选中的服务器已不在（解除配对 / 关掉查词）或已没有服务器词典时
@@ -701,7 +734,7 @@ class _DictionaryDialogPageState extends BasePageState {
     final List<Dictionary> local = _dictionariesForType(type);
     final List<RemoteDictionary> serverRows = type == DictionaryType.kanji
         ? const <RemoteDictionary>[]
-        : appModel.remoteDictionaries;
+        : appModel.dictRepo.remoteDictionaries;
     if (serverRows.isEmpty) {
       return <DictionaryManagerRow>[
         for (final Dictionary d in local) DictionaryManagerRow.local(d),
@@ -709,7 +742,7 @@ class _DictionaryDialogPageState extends BasePageState {
     }
     return mixDictionaryManagerRows(
       localSection: local,
-      allLocal: appModel.dictionaries,
+      allLocal: appModel.dictRepo.dictionaries,
       remote: serverRows,
       sectionType: type,
       localOrder: (Dictionary d) => d.order,
@@ -736,7 +769,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   RemoteDictionary? _findRemote(String key) {
     if (!key.startsWith(kDictionaryManagerServerKeyPrefix)) return null;
-    for (final RemoteDictionary r in appModel.remoteDictionaries) {
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries) {
       if (DictionaryManagerRow.remote(r).key == key) return r;
     }
     return null;
@@ -798,7 +831,7 @@ class _DictionaryDialogPageState extends BasePageState {
     RemoteDictionaryHostSource host,
   ) {
     final RemoteDictionaryHostReachability? reach =
-        appModel.remoteDictionaryHostReachability[host.hostId];
+        _lookup.remoteDictionaryHostReachability[host.hostId];
     final int? failing = reach?.failingSince;
     if (failing != null) {
       return (
@@ -957,25 +990,28 @@ class _DictionaryDialogPageState extends BasePageState {
 
   @override
   Widget build(BuildContext context) {
-    // Apple 设计系统（iOS 26 / macOS 26）与 Cupertino 渲染一样把导入 / 更新 / 清空
-    // 放进标题栏动作（桌面一排玻璃圆钮、窄屏「…」溢出菜单），不再在内容层铺一排
-    // MD3 tonal 按钮——iOS 的「添加」类动作住在导航栏，内容层只放列表。
-    final bool cupertino =
-        isCupertinoPlatform(context) || isGlassDesign(context);
+    // Apple（玻璃）设计系统（iOS 26 / macOS 26）把导入 / 更新 / 清空
+    // 放进标题栏动作，不再在内容层铺一排 MD3 tonal 按钮——iOS 的「添加」类动作
+    // 住在导航栏，内容层只放列表。各宽度给同一份平铺动作，放不下由导航栏统一
+    // 收进「⋯」；以前窄屏自带一个「⋮」菜单，被导航栏再收一层就成了「⋮」「⋯」
+    // 两颗溢出钮并排。
+    final _DictionaryManagerLayout layout = _DictionaryManagerLayout.of(
+      context,
+    );
     final double width = MediaQuery.sizeOf(context).width;
     final bool compact = MediaQuery.sizeOf(context).width < 480;
     // 宽屏（PC）= 列表 + 右侧详情侧板两栏；窄屏 = 单列卡片列表 + 底部 sheet。
     final bool split = dictionaryManagerUsesSplitLayout(width);
-    final List<Widget> actions = cupertino
-        ? (compact ? _buildMobilePageActions() : _buildDesktopPageActions())
-        : const <Widget>[];
+    final List<Widget> actions = layout.navBarActions(_buildApplePageActions);
     final List<Widget> listChildren = <Widget>[
-      if (!cupertino) _buildActionBar(compact: compact),
+      ?layout.contentActionBar(() => _buildActionBar(compact: compact)),
       // 收进后台的下载/更新任务的回程入口（BUG-1499）；无任务时是零高度。
       _buildDownloadStatusRow(),
       // 还停在旧磁盘格式的词典的升级入口（拍板台 pr3554：升级前先问；启动期点了
       // 「以后再说」之后只剩这里）。没有待升级的、或有写任务在跑时是零高度。
       _buildFormatUpgradeRow(),
+      // BUG-5489：有已登记却找不到 / 读不到文件的词典时的横幅；全都正常时零高度。
+      _buildFileHealthBanner(),
       if (_hasAnyRows) _buildCategorySelector(),
       // 「来源」条：每台有目录的服务器一张卡片（状态 / 本数 / 用于查词 / 刷新），
       // 取代以前列表底部的按 host 提示。
@@ -1002,8 +1038,8 @@ class _DictionaryDialogPageState extends BasePageState {
               actions: actions,
               body: _buildSplitBody(listChildren),
             )
-          : AdaptiveSettingsScaffold(
-              title: Text(t.dictionaries),
+          : SettingsKitScaffold.list(
+              title: t.dictionaries,
               subtitle: _buildProfileSubtitle(),
               // Cupertino (iOS/macOS) keeps its native nav-bar icon actions.
               // Material (Android/Windows/Linux) empties the app bar and
@@ -1054,14 +1090,15 @@ class _DictionaryDialogPageState extends BasePageState {
   /// TODO-1075 修正原「默认 true」误注释）。
   Widget _buildAutoUpdateCard() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool autoUpdate = appModel.autoUpdateDictionaries;
-    final DictionaryUpdateInterval interval = appModel.dictionaryUpdateInterval;
-    final DateTime? lastUpdate = appModel.lastDictionaryUpdateAt;
+    final bool autoUpdate = appModel.prefsRepo.autoUpdateDictionaries;
+    final DictionaryUpdateInterval interval =
+        appModel.prefsRepo.dictionaryUpdateInterval;
+    final DateTime? lastUpdate = appModel.prefsRepo.lastDictionaryUpdateAt;
     final String lastUpdateText = lastUpdate == null
         ? t.dict_auto_update_never
         : lastUpdate.toLocal().toString().split('.').first;
     // TODO-1343：自动更新设置卡与上方词典列表之间补一段顶部间距。
-    // AdaptiveSettingsScaffold 的 children 之间不插任何间隔，靠每个子块自带
+    // SettingsKitScaffold.list 的 children 之间不插任何间隔，靠每个子块自带
     // 分隔（action bar / 分类选择器都用 gap+gap/2 的底部间距分隔下一块）；
     // 而 buildContent()（词典列表）没有底部间距、本卡原来又只有底部间距，
     // 于是列表最后一张词典卡与本卡直接贴在一起（用户报「自动更新和词典粘一
@@ -1084,14 +1121,13 @@ class _DictionaryDialogPageState extends BasePageState {
             showIcon: true,
             value: autoUpdate,
             onChanged: (bool value) async {
-              await appModel.setAutoUpdateDictionaries(value);
+              await appModel.prefsRepo.setAutoUpdateDictionaries(value);
               if (mounted) setState(() {});
             },
           ),
           if (autoUpdate)
             AdaptiveSettingsSegmentedRow<DictionaryUpdateInterval>(
               title: t.dict_auto_update_hint,
-              controlBelow: false,
               segments: <ButtonSegment<DictionaryUpdateInterval>>[
                 ButtonSegment<DictionaryUpdateInterval>(
                   value: DictionaryUpdateInterval.daily,
@@ -1108,7 +1144,7 @@ class _DictionaryDialogPageState extends BasePageState {
               ],
               selected: interval,
               onChanged: (DictionaryUpdateInterval value) async {
-                await appModel.setDictionaryUpdateInterval(value);
+                await appModel.prefsRepo.setDictionaryUpdateInterval(value);
                 if (mounted) setState(() {});
               },
             ),
@@ -1160,7 +1196,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 onTap: _showDownloadSelectionDialog,
               ),
             ),
-            if (appModel.dictionaries.isEmpty)
+            if (appModel.dictRepo.dictionaries.isEmpty)
               _buildOverflowMenu(compact: true),
           ],
         ),
@@ -1194,7 +1230,7 @@ class _DictionaryDialogPageState extends BasePageState {
                   // Folder import is unavailable on iOS. This bar only renders
                   // on Material, so the guard is a no-op on a normal iOS device;
                   // it stays live only for a forced Material design-system
-                  // override on iOS, mirroring _buildDesktopPageActions.
+                  // override on iOS, mirroring _buildApplePageActions.
                   if (!Platform.isIOS)
                     _buildActionButton(
                       focusPrefix: 'dict-action-folder',
@@ -1268,6 +1304,8 @@ class _DictionaryDialogPageState extends BasePageState {
       tooltip: _selecting ? t.dict_selection_exit : t.batch_select,
       selected: _selecting,
       enabled: _selecting || hasRows,
+      // Apple 导航栏放不下时，多选与「导入词典」最后才收进「⋯」。
+      overflowPriority: 10,
       onTap: _toggleSelecting,
     );
   }
@@ -1308,7 +1346,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
-  List<Widget> _buildDesktopPageActions() {
+  List<Widget> _buildApplePageActions() {
     return [
       FushiIconButton(
         tooltip: t.dict_update_all,
@@ -1329,6 +1367,7 @@ class _DictionaryDialogPageState extends BasePageState {
       FushiIconButton(
         tooltip: t.dialog_import_dictionary,
         icon: Icons.upload_file_outlined,
+        overflowPriority: 20,
         onTap: _importDictionaryFiles,
       ),
       _buildSelectionToggle(),
@@ -1341,36 +1380,12 @@ class _DictionaryDialogPageState extends BasePageState {
     ];
   }
 
-  List<Widget> _buildMobilePageActions() {
-    return [
-      FushiIconButton(
-        tooltip: t.dialog_import_dictionary,
-        icon: Icons.upload_file_outlined,
-        onTap: _importDictionaryFiles,
-      ),
-      _buildSelectionToggle(),
-      FushiOverflowMenu<VoidCallback>(
-        tooltip: t.show_options,
-        icon: Icons.more_vert,
-        onSelected: (VoidCallback action) => action(),
-        items: [
-          buildPopupItem(
-            label: t.dict_download_browse,
-            icon: Icons.cloud_download_outlined,
-            action: _showDownloadSelectionDialog,
-          ),
-          ..._buildOverflowItems(includeSecondaryImports: true),
-        ],
-      ),
-    ];
-  }
-
   Future<void> showDictionaryClearDialog() {
     return _showDictionaryActionConfirmDialog(
       title: t.dialog_title_dictionary_clear,
       content: t.dialog_content_dictionary_clear,
       confirmLabel: t.dialog_clear,
-      run: () => appModel.deleteDictionaries(),
+      run: () => _maintenance.deleteDictionaries(),
     );
   }
 
@@ -1385,7 +1400,7 @@ class _DictionaryDialogPageState extends BasePageState {
       // 自动值 = 词典 index.json 声明的词头语言。旧包/本地包为空串。
       autoDetected: dictionary.sourceLanguage,
       onSelected: (String? tag) => _saveDictionaryChange(
-        () => appModel.setDictionaryLanguageOverride(dictionary, tag),
+        () => appModel.dictRepo.setDictionaryLanguageOverride(dictionary, tag),
       ),
     );
   }
@@ -1409,7 +1424,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
     if (!mounted || name == null || name == current) return;
     await _saveDictionaryChange(
-      () => appModel.setDictionaryDisplayName(dictionary, name),
+      () => appModel.dictRepo.setDictionaryDisplayName(dictionary, name),
     );
   }
 
@@ -1445,7 +1460,7 @@ class _DictionaryDialogPageState extends BasePageState {
       ),
       content: _deleteConfirmContent(<Dictionary>[dictionary]),
       confirmLabel: t.dialog_delete,
-      run: () => appModel.deleteDictionary(dictionary),
+      run: () => _maintenance.deleteDictionary(dictionary),
       progressName: dictionary.effectiveDisplayName,
     );
   }
@@ -1554,7 +1569,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 把一组词典文件路径导入。文件选择器与桌面拖放共用这一条路径（与「导入词典」
   /// 按钮完全同源，不另起炉灶）：把 `.css` 拆成随词典的样式附件，其余按词典包逐个
-  /// 经 [AppModel.importDictionary] 导入，复用同一进度对话框 / 失败汇总 / 内存不足
+  /// 经 [DictionaryMaintenanceService.importDictionary] 导入，复用同一进度对话框 / 失败汇总 / 内存不足
   /// 提示。无任何可导入的词典包时直接返回（不弹空进度框）。
   Future<void> _importDictionaryPaths(List<String> paths) async {
     final List<File> cssFiles = paths
@@ -1600,20 +1615,20 @@ class _DictionaryDialogPageState extends BasePageState {
       // BUG-082: collect per-file failures (no 3s block each) and show one
       // summary after the loop instead of dwelling on every failed import.
       try {
-        await appModel.importDictionary(
+        await _maintenance.importDictionary(
           progressNotifier: progressNotifier,
           file: file,
           cssFiles: cssFiles,
           onImportSuccess: () {
             if (!mounted) return;
-            _selectedType = appModel.dictionaries.last.type;
+            _selectedType = appModel.dictRepo.dictionaries.last.type;
             setState(() {});
           },
           onMemoryError: () {
             hadMemoryError = true;
           },
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('DictionaryDialog.fileImport', e, stack);
         failures.add(
           DictionaryTaskFailure(
@@ -1695,7 +1710,11 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   bool _isDictInstalled(RecommendedDictionary rec) =>
-      isRecommendedDictionaryInstalled(appModel.dictionaries, rec);
+      isRecommendedDictionaryInstalled(
+        appModel.dictRepo.dictionaries,
+        rec,
+        fileHealth: DictionaryFileHealthMonitor.instance.value,
+      );
 
   Set<int> _computeInstalledIndices(List<RecommendedDictionary> cat) {
     final Set<int> indices = {};
@@ -1944,7 +1963,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 },
               );
               successCount++;
-            } catch (e, st) {
+            } on Exception catch (e, st) {
               // 取消不是失败：不记错误日志、不计进失败汇总，只停整批。
               if (DictionaryDownloadController.isCancellation(e)) {
                 cancelled = true;
@@ -2043,7 +2062,7 @@ class _DictionaryDialogPageState extends BasePageState {
     body,
   }) async {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     if (controller.isBusy) {
       // 忙的原因可能是启动时的静默自动更新（BUG-1500），不是只有本页会占用它，
       // 所以要明确告诉用户「已有下载在跑」而不是静默 return。
@@ -2059,7 +2078,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 同一份进度。
   void _showDownloadProgressDialog() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     showAppDialog<void>(
       barrierDismissible: false,
       context: context,
@@ -2095,7 +2114,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 用户收起来就再也看不到进度了。任务结束（phase 回 idle）自动消失。
   Widget _buildDownloadStatusRow() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return ValueListenableBuilder<DictionaryDownloadPhase>(
       valueListenable: controller.phase,
@@ -2159,13 +2178,13 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   /// 「N 本词典可以升级到新格式」+「升级」。点按钮本身就是同意（说明见启动期确认框），
-  /// 升级经 [AppModel.upgradeDictionaryFormatsNow]，进度走上面那条状态行。
+  /// 升级经 [DictionaryMaintenanceService.upgradeDictionaryFormatsNow]，进度走上面那条状态行。
   Widget _buildFormatUpgradeRow() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return ValueListenableBuilder<int>(
-      valueListenable: appModel.dictFormatUpgradePending,
+      valueListenable: _maintenance.dictFormatUpgradePending,
       builder: (_, int pending, __) =>
           ValueListenableBuilder<DictionaryDownloadPhase>(
             valueListenable: controller.phase,
@@ -2197,7 +2216,7 @@ class _DictionaryDialogPageState extends BasePageState {
                             titleMaxLines: 2,
                             trailing: FushiTextButton(
                               onPressed: () => unawaited(
-                                appModel.upgradeDictionaryFormatsNow(),
+                                _maintenance.upgradeDictionaryFormatsNow(),
                               ),
                               child: Text(t.dict_upgrade_format_prompt_confirm),
                             ),
@@ -2207,6 +2226,52 @@ class _DictionaryDialogPageState extends BasePageState {
               );
             },
           ),
+    );
+  }
+
+  /// BUG-5489：列表顶部的词典文件状态横幅。文件不在优先说（要用户处理），只有读不到
+  /// 时说「没删任何东西」。逐本的出路在各自详情里（行上有标签）。
+  Widget _buildFileHealthBanner() {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final DictionaryFileHealth health =
+        DictionaryFileHealthMonitor.instance.value;
+    final int missing = health.missingCount;
+    final int unreadable = health.unreadableCount;
+    final bool show = missing > 0 || unreadable > 0;
+    final int restorable = missing > 0 ? _restorableFromHosts().length : 0;
+    return FushiAnimatedSize(
+      duration: context.fushiMotion.spatialDefault.duration,
+      curve: context.fushiMotion.spatialDefault.curve,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: tokens.spacing.gap + tokens.spacing.gap / 2,
+              ),
+              child: FushiInlineNotice(
+                key: const ValueKey<String>('dict-file-health-banner'),
+                severity: missing > 0
+                    ? FushiNoticeSeverity.error
+                    : FushiNoticeSeverity.warning,
+                icon: missing > 0 ? FushiIcons.warning : FushiIcons.sdStorage,
+                message: missing > 0
+                    ? t.dictionary_files_list_banner_missing(n: missing)
+                    : t.dictionary_files_list_banner_unreadable(n: unreadable),
+                actions: <Widget>[
+                  if (restorable > 0)
+                    FushiTextButton(
+                      key: const ValueKey<String>(
+                        'dict-file-health-restore-all',
+                      ),
+                      onPressed: () => unawaited(_restoreAllFromHosts()),
+                      child: Text(
+                        t.dictionary_files_restore_all(n: restorable),
+                      ),
+                    ),
+                ],
+              ),
+            ),
     );
   }
 
@@ -2277,21 +2342,21 @@ class _DictionaryDialogPageState extends BasePageState {
     String? folderImportError;
 
     try {
-      await appModel.importDictionaryFromDirectory(
+      await _maintenance.importDictionaryFromDirectory(
         directory: pickedDirectory.directory,
         progressNotifier: progressNotifier,
         countNotifier: countNotifier,
         totalNotifier: totalNotifier,
         onImportSuccess: () {
           if (!mounted) return;
-          _selectedType = appModel.dictionaries.last.type;
+          _selectedType = appModel.dictRepo.dictionaries.last.type;
           setState(() {});
         },
         onMemoryError: () {
           hadMemoryError = true;
         },
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('DictionaryDialog.folderImport', e, stack);
       debugPrint('[Dictionary Import] folder import error: $e');
       // BUG-082: don't block 3s here either — capture and toast after the
@@ -2396,8 +2461,15 @@ class _DictionaryDialogPageState extends BasePageState {
         platform == TargetPlatform.macOS;
     final bool compact = MediaQuery.sizeOf(context).width < 480;
     // Material 手机：多选开关与溢出菜单住在这一行右侧（动作条只放两个主入口）。
-    final bool headerActions =
-        compact && !(isCupertinoPlatform(context) || isGlassDesign(context));
+    final List<Widget> headerTrailing = _DictionaryManagerLayout.of(context)
+        .headerTrailing(
+          compact: compact,
+          build: () => <Widget>[
+            _buildSelectionToggle(),
+            _buildOverflowMenu(compact: true),
+          ],
+        );
+    final bool headerActions = headerTrailing.isNotEmpty;
     final Widget? hint = dictionaries.length > 1
         ? Text(
             desktop ? t.dict_reorder_hint_desktop : t.dict_reorder_hint_touch,
@@ -2438,11 +2510,7 @@ class _DictionaryDialogPageState extends BasePageState {
               ],
             ),
           ),
-          if (headerActions) ...<Widget>[
-            _buildSelectionToggle(),
-            _buildOverflowMenu(compact: true),
-          ] else if (hint != null)
-            hint,
+          if (headerActions) ...headerTrailing else if (hint != null) hint,
         ],
       ),
     );
@@ -2681,7 +2749,11 @@ class _DictionaryDialogPageState extends BasePageState {
     // 语言标签：分区里有两种及以上语言时，标了语言的行挂一枚语言 tag（与上方语言
     // 筛选同一套名字）；语言不影响排序，tag 只是告诉用户这本是什么语言。
     final String? language = _showLanguageTags ? row.languageTag : null;
-    if (!_hasServerRows && language == null) return label;
+    final Dictionary? local = row.local;
+    final DictionaryFileIssue? fileIssue = local == null
+        ? null
+        : _fileIssueOf(local);
+    if (!_hasServerRows && language == null && fileIssue == null) return label;
     final RemoteDictionary? remote = row.remote;
     final bool older = remote != null && _olderHost(remote.hostId);
     final bool showsChip =
@@ -2706,6 +2778,13 @@ class _DictionaryDialogPageState extends BasePageState {
             olderHost: older,
           ),
         if (showsChip) SizedBox(width: gap),
+        if (fileIssue != null) ...<Widget>[
+          DictionaryFileIssueTag(
+            key: ValueKey<String>('dict-row-file-issue-${row.key}'),
+            issue: fileIssue,
+          ),
+          SizedBox(width: gap),
+        ],
         Flexible(child: label),
       ],
     );
@@ -2850,7 +2929,8 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!confirmed || !mounted) return;
     if (_detailName == row.key) _detailName = null;
     await _saveDictionaryChange(
-      () => appModel.forgetRemoteDictionary(remote.hostId, remote.name),
+      () =>
+          appModel.dictRepo.forgetRemoteDictionary(remote.hostId, remote.name),
     );
   }
 
@@ -2941,7 +3021,10 @@ class _DictionaryDialogPageState extends BasePageState {
                 dictionary,
                 _nextCollapseState(state),
               )
-            : appModel.cycleDictionaryCollapseState(dictionary),
+            : appModel.dictRepo.cycleDictionaryCollapseState(
+                dictionary,
+                JapaneseLanguage.instance.languageCode,
+              ),
       ),
     );
   }
@@ -3443,7 +3526,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
     if (!mounted || name == null || name == current) return;
     await _saveDictionaryChange(
-      () => appModel.setRemoteDictionaryLocalDisplayName(remote, name),
+      () => appModel.dictRepo.setRemoteDictionaryLocalDisplayName(remote, name),
     );
   }
 
@@ -3526,7 +3609,7 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   Dictionary? _findDictionary(String name) {
-    for (final Dictionary d in appModel.dictionaries) {
+    for (final Dictionary d in appModel.dictRepo.dictionaries) {
       if (d.name == name) return d;
     }
     return null;
@@ -3593,7 +3676,122 @@ class _DictionaryDialogPageState extends BasePageState {
             ],
       serverCopySection: _buildServerCopySection(dictionary),
       transferSection: _buildTransferSection(dictionary),
+      fileIssue: _fileIssueOf(dictionary),
+      onReimport: () => _reimportDictionary(dictionary),
+      restoreHosts: _restoreHostsFor(dictionary),
+      onRestore: (String hostId) =>
+          unawaited(_restoreDictionaryFromHost(dictionary, hostId)),
     );
+  }
+
+  /// 文件不在的本机词典可以从哪些 host 拉回来（hostId → 展示名）：目录上有同名副本（没缺席）
+  /// 的 host（反馈 ujt4V8GdT8：此前只能在线重下或手选文件，host 上明明有却拉不回来）。弹窗
+  /// 进程没有传输服务，不给。
+  Map<String, String> _restoreHostsFor(Dictionary dictionary) {
+    if (appModel.dictionaryTransferService == null) {
+      return const <String, String>{};
+    }
+    return <String, String>{
+      for (final RemoteDictionary r in _serverCopiesOf(dictionary.name))
+        r.hostId: _hostName(r.hostId),
+    };
+  }
+
+  /// 文件不在、且有 host 副本可以恢复的本机词典，配上从哪台拉（排最前的那份，与「两者」
+  /// 行详情同一口径），按管理页顺序。
+  List<({Dictionary dictionary, String hostId})> _restorableFromHosts() {
+    if (appModel.dictionaryTransferService == null) {
+      return const <({Dictionary dictionary, String hostId})>[];
+    }
+    final DictionaryFileHealth health =
+        DictionaryFileHealthMonitor.instance.value;
+    return <({Dictionary dictionary, String hostId})>[
+      for (final Dictionary d in appModel.dictRepo.dictionaries)
+        if (health.issueOf(d.name) == DictionaryFileIssue.missing)
+          if (_serverCopiesOf(d.name).firstOrNull case final RemoteDictionary r)
+            (dictionary: d, hostId: r.hostId),
+    ];
+  }
+
+  /// 「从 <host> 恢复」：与「下载到本机」同一条单本传输（[DictionaryTransferService
+  /// .downloadFromHost] 认得文件丢了的那本，照拉并保住本机的顺序 / 开关 / 改名）。
+  Future<void> _restoreDictionaryFromHost(
+    Dictionary dictionary,
+    String hostId,
+  ) => _runDictionaryTransfer(
+    push: false,
+    hostId: hostId,
+    name: dictionary.name,
+    displayName: dictionary.effectiveDisplayName,
+  );
+
+  /// 横幅上的「从服务器恢复 n 本」：同一个进度框里逐本拉回（每本一次单本传输，与详情里的
+  /// 「从 <host> 恢复」同一条路），结束后一条汇总。
+  Future<void> _restoreAllFromHosts() async {
+    final DictionaryTransferService? service =
+        appModel.dictionaryTransferService;
+    final List<({Dictionary dictionary, String hostId})> plan =
+        _restorableFromHosts();
+    if (service == null || plan.isEmpty) return;
+    await _runWithDownloadProgressDialog(
+      initialMessage: t.dict_downloading(
+        name: plan.first.dictionary.effectiveDisplayName,
+      ),
+      body: (DictionaryDownloadJob job) async {
+        job.markImportPhase();
+        int restored = 0;
+        final List<String> failed = <String>[];
+        for (final ({Dictionary dictionary, String hostId}) item in plan) {
+          final String displayName = item.dictionary.effectiveDisplayName;
+          job.message.value = t.dict_downloading(name: displayName);
+          job.progress.value = 0;
+          final DictionaryTransferResult result = await service
+              .downloadFromHost(
+                item.hostId,
+                item.dictionary.name,
+                onProgress: (DictionaryTransferProgress progress) {
+                  if (progress.stage == DictionaryTransferStage.importing) {
+                    enterDictionaryImportStage(
+                      name: displayName,
+                      progressNotifier: job.message,
+                      downloadProgress: job.progress,
+                      job: job,
+                    );
+                    return;
+                  }
+                  job.progress.value = progress.fraction ?? 0;
+                },
+              );
+          switch (result) {
+            case DictionaryTransferDone():
+            case DictionaryTransferAlreadyPresent():
+              restored++;
+            case DictionaryTransferFailed():
+              failed.add(displayName);
+              ErrorLogService.instance.log(
+                'DictionaryDialog.restoreAll',
+                '${result.kind.name} ${item.dictionary.name}@${item.hostId}: '
+                    '${result.error ?? ''}',
+                StackTrace.current,
+              );
+          }
+        }
+        return DictionaryDownloadOutcome(
+          message: failed.isEmpty
+              ? t.dictionary_files_restore_all_done(n: restored)
+              : t.dictionary_files_restore_all_partial(
+                  ok: restored,
+                  failed: failed.length,
+                  names: failed.join(', '),
+                ),
+          severity: failed.isEmpty
+              ? ToastSeverity.success
+              : ToastSeverity.error,
+          toastLength: Toast.LENGTH_LONG,
+        );
+      },
+    );
+    await _loadServerSources();
   }
 
   /// 「推送到 <服务器>」分组；没有还缺这本的查词 host 时不画。
@@ -3617,7 +3815,11 @@ class _DictionaryDialogPageState extends BasePageState {
   ) => _saveDictionaryChange(
     () => _sectionTypeOf(dictionary) == DictionaryType.kanji
         ? appModel.setDictionaryKanjiCardCollapseState(dictionary, target)
-        : appModel.setDictionaryCollapseState(dictionary, target),
+        : appModel.dictRepo.setDictionaryCollapseState(
+            dictionary,
+            JapaneseLanguage.instance.languageCode,
+            target,
+          ),
   );
 
   /// 宽屏右侧侧板：选中了词典 = 它的详情；没选 = 概览（四类计数 + 自动更新）。
@@ -3652,10 +3854,11 @@ class _DictionaryDialogPageState extends BasePageState {
         key: const ValueKey<String>('dict-overview'),
         counts: _typeCounts(),
         // 总数 = 本机词典 + 只在服务器上的词典（与列表里的行一一对应）。
-        totalDictionaries: appModel.dictionaries.length + serverOnly.length,
+        totalDictionaries:
+            appModel.dictRepo.dictionaries.length + serverOnly.length,
         enabledDictionaries:
-            appModel.dictionaries
-                .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+            appModel.dictRepo.dictionaries
+                .where((Dictionary d) => !d.isTermHidden)
                 .length +
             serverOnly.where((RemoteDictionary r) => !r.hidden).length,
         selectedType: _selectedType,
@@ -3705,7 +3908,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 .where(
                   (Dictionary d) => type == DictionaryType.kanji
                       ? d.isKanjiSectionEnabled(JapaneseLanguage.instance)
-                      : !d.isHidden(JapaneseLanguage.instance),
+                      : !d.isTermHidden,
                 )
                 .length +
             serverOnly.where((RemoteDictionary r) => !r.hidden).length,
@@ -3848,7 +4051,7 @@ class _DictionaryDialogPageState extends BasePageState {
             '${t.dict_mixed_kanji_part_delete_note}'
       : t.dialog_content_dictionary_delete;
 
-  /// 批量删除：一次确认，逐本走与单本删除同一条 [AppModel.deleteDictionary]
+  /// 批量删除：一次确认，逐本走与单本删除同一条 [DictionaryMaintenanceService.deleteDictionary]
   /// （同一进度页 / 失败提示），删完退出多选。
   Future<void> _batchDelete() {
     final List<Dictionary> targets = _selectedDictionaries;
@@ -3859,7 +4062,7 @@ class _DictionaryDialogPageState extends BasePageState {
       confirmLabel: t.dialog_delete,
       run: () async {
         for (final Dictionary dictionary in targets) {
-          await appModel.deleteDictionary(dictionary);
+          await _maintenance.deleteDictionary(dictionary);
         }
         _selectedNames.clear();
         _selecting = false;
@@ -3885,10 +4088,10 @@ class _DictionaryDialogPageState extends BasePageState {
 
   List<Dictionary> _dictionariesForType(DictionaryType type) {
     return switch (type) {
-      DictionaryType.term => appModel.termDictionaries,
-      DictionaryType.kanji => appModel.kanjiSectionDictionaries,
-      DictionaryType.frequency => appModel.freqDictionaries,
-      DictionaryType.pitch => appModel.pitchDictionaries,
+      DictionaryType.term => appModel.dictRepo.termDictionaries,
+      DictionaryType.kanji => appModel.dictRepo.kanjiSectionDictionaries,
+      DictionaryType.frequency => appModel.dictRepo.freqDictionaries,
+      DictionaryType.pitch => appModel.dictRepo.pitchDictionaries,
     };
   }
 
@@ -3915,22 +4118,32 @@ class _DictionaryDialogPageState extends BasePageState {
 
   bool _enabledInSection(Dictionary dictionary) => _isKanjiPart(dictionary)
       ? !dictionary.isKanjiPartHidden
-      : !dictionary.isHidden(JapaneseLanguage.instance);
+      : !dictionary.isTermHidden;
 
   Future<void> _writeEnabledInSection(
     Dictionary dictionary,
     bool enabled,
   ) async {
     if (_isKanjiPart(dictionary)) {
-      await appModel.setDictionaryKanjiPartHidden(dictionary, !enabled);
+      await appModel.dictRepo.setDictionaryKanjiPartHidden(
+        dictionary,
+        !enabled,
+      );
       return;
     }
-    await appModel.setDictionaryHidden(dictionary, !enabled);
+    await appModel.dictRepo.setDictionaryHidden(
+      dictionary,
+      JapaneseLanguage.instance.languageCode,
+      !enabled,
+    );
     // 「两者」行只有一个开关：服务器上同名的目录行跟着走，否则删掉本机那份之后
     // 目录行会带着旧开关冒出来（推送时关着，之后打开了，回来还是关的）。各 host 都跟，
     // 含没开「用于查词」的——它们不在 remoteDictionaries 里，但那台 host 重新打开查词
     // 时同样会带着旧开关出现。
-    await appModel.setCatalogRowsHiddenNamed(dictionary.name, !enabled);
+    await appModel.dictRepo.setCatalogRowsHiddenNamed(
+      dictionary.name,
+      !enabled,
+    );
   }
 
   String _labelForType(DictionaryType type) {
@@ -4014,7 +4227,7 @@ class _DictionaryDialogPageState extends BasePageState {
         downloadProgress: downloadProgress,
         job: job,
       );
-      await appModel.importDictionary(
+      await _maintenance.importDictionary(
         file: zipFile,
         progressNotifier: progressNotifier,
         onImportSuccess: () {},
@@ -4029,7 +4242,12 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 单本词典「更新」按钮：拉远端 index.json 比 revision，有新版才下载重导。无新版
   /// 提示「已是最新」。任何失败提示 [t.dict_update_failed]，不崩。
-  Future<void> _updateSingleDictionary(Dictionary dictionary) async {
+  ///
+  /// [force]：不比版本直接重下（BUG-5489 文件不在时的「重新导入」）。
+  Future<void> _updateSingleDictionary(
+    Dictionary dictionary, {
+    bool force = false,
+  }) async {
     if (_isDownloading) return;
     if (!dictionary.isUpdatable) return;
 
@@ -4051,10 +4269,11 @@ class _DictionaryDialogPageState extends BasePageState {
               severity: ToastSeverity.error,
             );
           }
-          if (!DictionaryUpdateService.needsUpdate(
-            dictionary.revision,
-            remote.revision,
-          )) {
+          if (!force &&
+              !DictionaryUpdateService.needsUpdate(
+                dictionary.revision,
+                remote.revision,
+              )) {
             return DictionaryDownloadOutcome(
               message: t.dict_update_latest,
               severity: ToastSeverity.info,
@@ -4069,7 +4288,7 @@ class _DictionaryDialogPageState extends BasePageState {
             message: t.dict_update_done(name: dictionary.effectiveDisplayName),
             severity: ToastSeverity.success,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           // 取消不是失败：不写错误日志，只回一条中性提示。此刻词典库与取消前一致——
           // 取消只可能落在下载传输中，导入一旦开始就到底（BUG-1499）。
           if (DictionaryDownloadController.isCancellation(e)) {
@@ -4152,7 +4371,7 @@ class _DictionaryDialogPageState extends BasePageState {
         // 进入 body 就切 importing，取消按钮从头到尾是灰的（BUG-1499）。
         job.markImportPhase();
         try {
-          await appModel.importDictionary(
+          await _maintenance.importDictionary(
             file: file,
             progressNotifier: job.message,
             onImportSuccess: () {},
@@ -4164,7 +4383,7 @@ class _DictionaryDialogPageState extends BasePageState {
             message: t.dict_update_done(name: dictionary.effectiveDisplayName),
             severity: ToastSeverity.success,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'DictionaryDialog.updateFromFile',
             e,
@@ -4219,7 +4438,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 汇总 N 更新 / M 最新 / K 失败。复用现有下载进度 UI。
   Future<void> _checkForUpdates() async {
     if (_isDownloading) return;
-    final List<Dictionary> updatable = appModel.dictionaries
+    final List<Dictionary> updatable = appModel.dictRepo.dictionaries
         .where((Dictionary d) => d.isUpdatable)
         .toList();
     if (updatable.isEmpty) {
@@ -4267,7 +4486,7 @@ class _DictionaryDialogPageState extends BasePageState {
               job: job,
             );
             updated++;
-          } catch (e, stack) {
+          } on Exception catch (e, stack) {
             if (DictionaryDownloadController.isCancellation(e)) break;
             ErrorLogService.instance.log(
               'DictionaryDialog.checkUpdates',
@@ -4613,4 +4832,37 @@ class DictionaryLowMemoryDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 词典管理页动作的摆放（样式契约）：Apple（iOS 26 / macOS 26）把导入 / 更新 /
+/// 清空放进导航栏动作（内容层只放列表）；M3E 在内容层铺一排动作条，手机宽度下
+/// 多选开关与溢出菜单住在列表头那一行右侧。
+@immutable
+class _DictionaryManagerLayout implements FushiSkinStyle {
+  const _DictionaryManagerLayout({required bool actionsInNavBar})
+    : _navBar = actionsInNavBar;
+
+  factory _DictionaryManagerLayout.of(BuildContext context) =>
+      fushiStyleBySkin<_DictionaryManagerLayout>(
+        context,
+        material: () => const _DictionaryManagerLayout(actionsInNavBar: false),
+        apple: () => const _DictionaryManagerLayout(actionsInNavBar: true),
+      );
+
+  /// 页面动作在导航栏（否则在内容层动作条）。只在契约内部决定摆放。
+  final bool _navBar;
+
+  /// 导航栏里的页面动作（动作在内容层时为空）。
+  List<Widget> navBarActions(List<Widget> Function() build) =>
+      _navBar ? build() : const <Widget>[];
+
+  /// 内容层的动作条（动作在导航栏时为 null）。
+  Widget? contentActionBar(Widget Function() build) => _navBar ? null : build();
+
+  /// 列表头那一行右侧的多选开关与溢出菜单：只在内容层摆动作、且手机宽度
+  /// （[compact]）时有；否则为空。
+  List<Widget> headerTrailing({
+    required bool compact,
+    required List<Widget> Function() build,
+  }) => compact && !_navBar ? build() : const <Widget>[];
 }

@@ -1664,7 +1664,9 @@ void main() {
 
 /// 会把目标文件真的落到磁盘的假后端 —— 只有这样第二条 job 的 `exists()` 才看得
 /// 到第一条的结果。普通的 [_FakeBackend] 只记操作、不碰文件系统。
-class _MaterializingBackend implements TorrentBackend {
+class _MaterializingBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _MaterializingBackend(this.localRoot);
 
   /// 本机侧根：真后端把文件搬到 `savePath/<targetRelativePath>`，这里照做，
@@ -1728,17 +1730,22 @@ class _MaterializingBackend implements TorrentBackend {
   void close() {}
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 }
 
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeBackend(this.files);
 
   final List<TorrentFileEntry> files;
@@ -1760,8 +1767,10 @@ class _FakeBackend implements TorrentBackend {
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async => files;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<TorrentStorageResult> moveStorage(
@@ -1776,7 +1785,8 @@ class _FakeBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

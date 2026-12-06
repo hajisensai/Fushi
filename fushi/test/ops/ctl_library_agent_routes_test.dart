@@ -8,6 +8,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_library_skill.dart';
 import 'package:fushi/src/ops/ctl_library_agent_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -49,11 +50,17 @@ void main() {
   bool readonly = false;
 
   setUp(() {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     readonly = false;
     routes = buildLibraryAgentCtlRoutesFor(
       database: () => db,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(readonly: () => readonly),
     );
   });
   tearDown(() => db.close());
@@ -67,7 +74,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
@@ -80,7 +87,7 @@ void main() {
         bookKey: title,
         title: title,
         epubPath: '/m/$title',
-        extractDir: '/m/$title',
+        extractDir: rootRegistry.toStored('/m/$title'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -159,7 +166,11 @@ void main() {
     readonly = true;
     await expectLater(
       call('POST', '$kLibraryAgentCtlRoot/changes', body: changes),
-      throwsA(isA<CtlFailure>()),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     readonly = false;
 

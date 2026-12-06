@@ -149,9 +149,9 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
           label: t.srs_mining_target_srs,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.srsMiningTarget,
+      selected: (SettingsContext c) => c.appModel.prefsRepo.srsMiningTarget,
       onChanged: (SettingsContext c, SrsMiningTarget v) =>
-          c.appModel.setSrsMiningTarget(v),
+          c.appModel.prefsRepo.setSrsMiningTarget(v),
       // 复习模块（默认关）开着时才出现，与页面一致。
       visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
     ),
@@ -160,9 +160,9 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
       id: _id('srs_mining_background'),
       title: t.srs_mining_background_title,
       subtitle: t.srs_mining_background_hint,
-      value: (SettingsContext c) => c.appModel.srsMiningBackground,
+      value: (SettingsContext c) => c.appModel.prefsRepo.srsMiningBackground,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setSrsMiningBackground(v),
+          c.appModel.prefsRepo.setSrsMiningBackground(value: v),
       visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
     ),
   ],
@@ -395,10 +395,11 @@ CtlBodyPage _deckPage() => CtlBodyPage(
       id: _id('tag_char_position'),
       title: t.anki_char_position_misc_info,
       subtitle: t.anki_char_position_misc_info_hint,
-      value: (SettingsContext c) => c.appModel.autoAddCharPositionToTags,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.autoAddCharPositionToTags,
       onChanged: (SettingsContext c, bool v) {
-        if (c.appModel.autoAddCharPositionToTags != v) {
-          c.appModel.toggleAutoAddCharPositionToTags();
+        if (c.appModel.prefsRepo.autoAddCharPositionToTags != v) {
+          c.appModel.prefsRepo.toggleAutoAddCharPositionToTags();
         }
       },
     ),
@@ -406,17 +407,17 @@ CtlBodyPage _deckPage() => CtlBodyPage(
       id: _id('notice_success'),
       title: t.card_creation_notice_success,
       subtitle: t.card_creation_notice_success_hint,
-      value: (SettingsContext c) => c.appModel.mineNoticeSuccess,
+      value: (SettingsContext c) => c.appModel.prefsRepo.mineNoticeSuccess,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setMineNoticeSuccess(v),
+          c.appModel.prefsRepo.setMineNoticeSuccess(v),
     ),
     SettingsSwitchItem(
       id: _id('notice_duplicate'),
       title: t.card_creation_notice_duplicate,
       subtitle: t.card_creation_notice_duplicate_hint,
-      value: (SettingsContext c) => c.appModel.mineNoticeDuplicate,
+      value: (SettingsContext c) => c.appModel.prefsRepo.mineNoticeDuplicate,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setMineNoticeDuplicate(v),
+          c.appModel.prefsRepo.setMineNoticeDuplicate(v),
     ),
     _action(
       id: 'backup_import',
@@ -475,10 +476,10 @@ CtlBodyPage _tagsPage() => CtlBodyPage(
     SettingsSwitchItem(
       id: _id('tag_book_name'),
       title: t.auto_add_book_name_to_tags,
-      value: (SettingsContext c) => c.appModel.autoAddBookNameToTags,
+      value: (SettingsContext c) => c.appModel.prefsRepo.autoAddBookNameToTags,
       onChanged: (SettingsContext c, bool v) {
-        if (c.appModel.autoAddBookNameToTags != v) {
-          c.appModel.toggleAutoAddBookNameToTags();
+        if (c.appModel.prefsRepo.autoAddBookNameToTags != v) {
+          c.appModel.prefsRepo.toggleAutoAddBookNameToTags();
         }
       },
     ),
@@ -602,11 +603,11 @@ CtlBodyPage _mediaPage() {
           final int tier = v.round().clamp(0, imageTiers.length - 1);
           return '${imageTiers[tier]} · ${miningImageQualityTierDetail(tier)}';
         },
-        value: (SettingsContext c) => c.appModel.miningImageQuality
+        value: (SettingsContext c) => c.appModel.prefsRepo.miningImageQuality
             .clamp(0, imageTiers.length - 1)
             .toDouble(),
         onChanged: (SettingsContext c, double v) =>
-            c.appModel.setMiningImageQuality(v.round()),
+            c.appModel.prefsRepo.setMiningImageQuality(v.round()),
       ),
       SettingsSliderItem(
         id: _id('mining_audio_quality'),
@@ -620,27 +621,27 @@ CtlBodyPage _mediaPage() {
           final int tier = v.round().clamp(0, audioTiers.length - 1);
           return '${audioTiers[tier]} · ${miningAudioQualityTierDetail(tier)}';
         },
-        value: (SettingsContext c) => c.appModel.miningAudioQuality
+        value: (SettingsContext c) => c.appModel.prefsRepo.miningAudioQuality
             .clamp(0, audioTiers.length - 1)
             .toDouble(),
         onChanged: (SettingsContext c, double v) =>
-            c.appModel.setMiningAudioQuality(v.round()),
+            c.appModel.prefsRepo.setMiningAudioQuality(v.round()),
       ),
       _padSlider(
         id: 'mining_audio_head_pad',
         title: t.mining_audio_head_pad,
         subtitle: t.mining_audio_head_pad_hint,
-        read: (SettingsContext c) => c.appModel.miningAudioHeadPadMs,
+        read: (SettingsContext c) => c.appModel.prefsRepo.miningAudioHeadPadMs,
         write: (SettingsContext c, int ms) =>
-            c.appModel.setMiningAudioHeadPadMs(ms),
+            c.appModel.prefsRepo.setMiningAudioHeadPadMs(ms),
       ),
       _padSlider(
         id: 'mining_audio_tail_pad',
         title: t.mining_audio_tail_pad,
         subtitle: t.mining_audio_tail_pad_hint,
-        read: (SettingsContext c) => c.appModel.miningAudioTailPadMs,
+        read: (SettingsContext c) => c.appModel.prefsRepo.miningAudioTailPadMs,
         write: (SettingsContext c, int ms) =>
-            c.appModel.setMiningAudioTailPadMs(ms),
+            c.appModel.prefsRepo.setMiningAudioTailPadMs(ms),
       ),
       // 拍板台 lmJyeqpCaO：无字幕轨视频画面 OCR 制卡时的句子音频。
       _choice<UntimedSentenceAudioMode>(
@@ -661,9 +662,10 @@ CtlBodyPage _mediaPage() {
             label: t.mining_untimed_audio_voice,
           ),
         ],
-        selected: (SettingsContext c) => c.appModel.miningUntimedAudioMode,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningUntimedAudioMode,
         onChanged: (SettingsContext c, UntimedSentenceAudioMode v) =>
-            c.appModel.setMiningUntimedAudioMode(v),
+            c.appModel.prefsRepo.setMiningUntimedAudioMode(v),
       ),
       SettingsSliderItem(
         id: _id('mining_untimed_audio_window'),
@@ -679,20 +681,22 @@ CtlBodyPage _mediaPage() {
         label: (double v) =>
             t.mining_untimed_audio_seconds(seconds: v.round() ~/ 1000),
         value: (SettingsContext c) =>
-            c.appModel.miningUntimedAudioWindowMs.toDouble(),
+            c.appModel.prefsRepo.miningUntimedAudioWindowMs.toDouble(),
         onChanged: (SettingsContext c, double v) =>
-            c.appModel.setMiningUntimedAudioWindowMs(v.round()),
+            c.appModel.prefsRepo.setMiningUntimedAudioWindowMs(v.round()),
         visible: (SettingsContext c) =>
-            c.appModel.miningUntimedAudioMode != UntimedSentenceAudioMode.off,
+            c.appModel.prefsRepo.miningUntimedAudioMode !=
+            UntimedSentenceAudioMode.off,
       ),
       SettingsSwitchItem(
         id: _id('mining_audio_follow_playback_speed'),
         title: t.mining_audio_follow_playback_speed,
         subtitle: t.mining_audio_follow_playback_speed_hint,
-        value: (SettingsContext c) => c.appModel.miningAudioFollowPlaybackSpeed,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningAudioFollowPlaybackSpeed,
         onChanged: (SettingsContext c, bool v) {
-          if (c.appModel.miningAudioFollowPlaybackSpeed != v) {
-            c.appModel.toggleMiningAudioFollowPlaybackSpeed();
+          if (c.appModel.prefsRepo.miningAudioFollowPlaybackSpeed != v) {
+            c.appModel.prefsRepo.toggleMiningAudioFollowPlaybackSpeed();
           }
         },
       ),
@@ -701,10 +705,10 @@ CtlBodyPage _mediaPage() {
         title: t.mining_audio_follow_playback_volume,
         subtitle: t.mining_audio_follow_playback_volume_hint,
         value: (SettingsContext c) =>
-            c.appModel.miningAudioFollowPlaybackVolume,
+            c.appModel.prefsRepo.miningAudioFollowPlaybackVolume,
         onChanged: (SettingsContext c, bool v) {
-          if (c.appModel.miningAudioFollowPlaybackVolume != v) {
-            c.appModel.toggleMiningAudioFollowPlaybackVolume();
+          if (c.appModel.prefsRepo.miningAudioFollowPlaybackVolume != v) {
+            c.appModel.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
           }
         },
       ),
@@ -720,9 +724,10 @@ CtlBodyPage _mediaPage() {
               label: sentenceAudioSourceLabel(pick),
             ),
         ],
-        selected: (SettingsContext c) => c.appModel.videoMiningAudioSource,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.videoMiningAudioSource,
         onChanged: (SettingsContext c, SentenceAudioSourcePick v) =>
-            c.appModel.setVideoMiningAudioSource(v),
+            c.appModel.prefsRepo.setVideoMiningAudioSource(v),
       ),
       _choice<VideoMiningImageMode>(
         id: 'video_mining_image_mode',
@@ -745,39 +750,43 @@ CtlBodyPage _mediaPage() {
             label: t.video_mining_image_mode_subtitle_start,
           ),
         ],
-        selected: (SettingsContext c) => c.appModel.videoMiningImageMode,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.videoMiningImageMode,
         onChanged: (SettingsContext c, VideoMiningImageMode v) =>
-            c.appModel.setVideoMiningImageMode(v),
+            c.appModel.prefsRepo.setVideoMiningImageMode(v),
       ),
       _clipFormatChoice(
         id: 'video_mining_clip_format',
         title: t.video_mining_clip_format,
-        read: (SettingsContext c) => c.appModel.videoMiningClipFormat,
+        read: (SettingsContext c) => c.appModel.prefsRepo.videoMiningClipFormat,
         write: (SettingsContext c, MiningClipFormat v) =>
-            c.appModel.setVideoMiningClipFormat(v),
+            c.appModel.prefsRepo.setVideoMiningClipFormat(v),
       ),
       _animatedFormatChoice(
         id: 'video_mining_animated_format',
         title: t.video_mining_animated_format,
-        read: (SettingsContext c) => c.appModel.videoMiningAnimatedFormat,
+        read: (SettingsContext c) =>
+            c.appModel.prefsRepo.videoMiningAnimatedFormat,
         write: (SettingsContext c, MiningAnimatedFormat v) =>
-            c.appModel.setVideoMiningAnimatedFormat(v),
+            c.appModel.prefsRepo.setVideoMiningAnimatedFormat(v),
       ),
       SettingsSwitchItem(
         id: _id('mining_animated_play_once'),
         title: t.mining_animated_play_once,
         subtitle: t.mining_animated_play_once_hint,
-        value: (SettingsContext c) => c.appModel.miningAnimatedPlayOnce,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningAnimatedPlayOnce,
         onChanged: (SettingsContext c, bool v) =>
-            c.appModel.setMiningAnimatedPlayOnce(v),
+            c.appModel.prefsRepo.setMiningAnimatedPlayOnce(v),
       ),
       _stillFormatChoice(
         id: 'video_mining_still_format',
         title: t.video_mining_still_format,
         subtitle: t.video_mining_still_format_hint,
-        read: (SettingsContext c) => c.appModel.videoMiningStillFormat,
+        read: (SettingsContext c) =>
+            c.appModel.prefsRepo.videoMiningStillFormat,
         write: (SettingsContext c, MiningStillFormat v) =>
-            c.appModel.setVideoMiningStillFormat(v),
+            c.appModel.prefsRepo.setVideoMiningStillFormat(v),
       ),
       _choice<VideoOnlineMiningMode>(
         id: 'video_online_mining_mode',
@@ -792,9 +801,10 @@ CtlBodyPage _mediaPage() {
             label: t.video_online_mining_mode_deferred,
           ),
         ],
-        selected: (SettingsContext c) => c.appModel.videoOnlineMiningMode,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.videoOnlineMiningMode,
         onChanged: (SettingsContext c, VideoOnlineMiningMode v) =>
-            c.appModel.setVideoOnlineMiningMode(v),
+            c.appModel.prefsRepo.setVideoOnlineMiningMode(v),
       ),
       // galgame 制卡（页面里只在 Windows 出现）。
       _choice<VideoMiningImageMode>(
@@ -818,7 +828,8 @@ CtlBodyPage _mediaPage() {
         // 历史值可能是 subtitleStart（与视频项共用枚举）：与页面一致，按 isStill
         // 归到静态截图。
         selected: (SettingsContext c) {
-          final VideoMiningImageMode current = c.appModel.galMiningImageMode;
+          final VideoMiningImageMode current =
+              c.appModel.prefsRepo.galMiningImageMode;
           return current.isVideoClip
               ? VideoMiningImageMode.videoClip
               : current.isStill
@@ -826,31 +837,32 @@ CtlBodyPage _mediaPage() {
               : VideoMiningImageMode.gif;
         },
         onChanged: (SettingsContext c, VideoMiningImageMode v) =>
-            c.appModel.setGalMiningImageMode(v),
+            c.appModel.prefsRepo.setGalMiningImageMode(v),
       ),
       _clipFormatChoice(
         id: 'gal_mining_clip_format',
         title: t.gal_mining_clip_format,
         visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningClipFormat,
+        read: (SettingsContext c) => c.appModel.prefsRepo.galMiningClipFormat,
         write: (SettingsContext c, MiningClipFormat v) =>
-            c.appModel.setGalMiningClipFormat(v),
+            c.appModel.prefsRepo.setGalMiningClipFormat(v),
       ),
       _animatedFormatChoice(
         id: 'gal_mining_animated_format',
         title: t.gal_mining_animated_format,
         visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningAnimatedFormat,
+        read: (SettingsContext c) =>
+            c.appModel.prefsRepo.galMiningAnimatedFormat,
         write: (SettingsContext c, MiningAnimatedFormat v) =>
-            c.appModel.setGalMiningAnimatedFormat(v),
+            c.appModel.prefsRepo.setGalMiningAnimatedFormat(v),
       ),
       _stillFormatChoice(
         id: 'gal_mining_still_format',
         title: t.gal_mining_still_format,
         visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningStillFormat,
+        read: (SettingsContext c) => c.appModel.prefsRepo.galMiningStillFormat,
         write: (SettingsContext c, MiningStillFormat v) =>
-            c.appModel.setGalMiningStillFormat(v),
+            c.appModel.prefsRepo.setGalMiningStillFormat(v),
       ),
       _choice<GalMiningAudioMode>(
         id: 'gal_mining_audio_mode',
@@ -864,9 +876,10 @@ CtlBodyPage _mediaPage() {
               label: galMiningAudioModeLabel(mode),
             ),
         ],
-        selected: (SettingsContext c) => c.appModel.galMiningAudioMode,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.galMiningAudioMode,
         onChanged: (SettingsContext c, GalMiningAudioMode v) =>
-            c.appModel.setGalMiningAudioMode(v),
+            c.appModel.prefsRepo.setGalMiningAudioMode(v),
       ),
       SettingsSliderItem(
         id: _id('gal_mining_audio_seconds'),
@@ -880,9 +893,9 @@ CtlBodyPage _mediaPage() {
         label: (double v) =>
             t.gal_mining_audio_seconds_readout(seconds: v.round()),
         value: (SettingsContext c) =>
-            c.appModel.galMiningAudioSeconds.toDouble(),
+            c.appModel.prefsRepo.galMiningAudioSeconds.toDouble(),
         onChanged: (SettingsContext c, double v) =>
-            c.appModel.setGalMiningAudioSeconds(v.round()),
+            c.appModel.prefsRepo.setGalMiningAudioSeconds(v.round()),
       ),
     ],
   );

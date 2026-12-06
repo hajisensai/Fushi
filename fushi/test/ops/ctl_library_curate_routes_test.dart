@@ -4,6 +4,7 @@
 // AI 助手技能 skill.curate_library 已登记。
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/ai/agent/ai_agent_skills.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
@@ -59,7 +60,7 @@ void main() {
       curator: () => curator,
       database: () => db,
       prefs: () => prefs,
-      aiModuleEnabled: () => true,
+      gates: OpGates.fake(),
       linkDeps: (_, _) => (
         deps: LibraryCurateLinkDeps(
           fetchMalSourceMaterial: (String id) async => const <Never>[],
@@ -85,15 +86,18 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
     throw StateError('没有路由 $method $path');
   }
 
-  test('偏好：自动路径默认开', () {
-    expect(prefs.libraryCurateAuto, isTrue);
+  // 用户 2026-11-26：「不要自动开，要问了用户才开」——两条自动路径默认都关，
+  // 默认只有手动触发。
+  test('偏好：库管家自动路径与 AI 助手自动复查默认关', () {
+    expect(prefs.libraryCurateAuto, isFalse);
+    expect(prefs.libraryAgentReviewAuto, isFalse);
   });
 
   test('run → runs / status / undo / pending；没指派 AI 不要求同意', () async {
@@ -122,7 +126,7 @@ void main() {
             as Map<String, Object?>;
     expect(status['running'], isFalse);
     expect((status['last']! as Map)['id'], run['id']);
-    expect(status['auto'], isTrue);
+    expect(status['auto'], isFalse, reason: '自动路径默认关');
 
     final Map<String, Object?> undo =
         await call('POST', '$kLibraryCurateCtlRoot/runs/${run['id']}/undo')
@@ -252,7 +256,7 @@ void main() {
     expect(await revertLibraryCurateLinkWrites(db, back), 0);
   });
 
-  test('自动路径：开关开着就接管旧自动整理的触发点；没指派任何 AI 不调度', () {
+  test('自动路径：开关开着就接管旧自动整理的触发点；没指派任何 AI 不调度', () async {
     installLibraryCurateAutomatic(
       LibraryCurateAutoHost(
         settings: prefs,
@@ -261,6 +265,8 @@ void main() {
         curator: () => curator,
       ),
     );
+    expect(libraryCurateAutoOwnsTriggers(), isFalse, reason: '默认关：不接管');
+    await prefs.setLibraryCurateAuto(true);
     expect(libraryCurateAutoOwnsTriggers(), isTrue);
     scheduleAutomaticLibraryCurate();
     expect(debugLibraryCurateAutoScheduled, isFalse);

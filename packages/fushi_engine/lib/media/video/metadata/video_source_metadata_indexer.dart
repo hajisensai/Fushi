@@ -44,7 +44,7 @@ class VideoSourceMetadataIndexer {
   /// 都删一次插一次，调用方再无条件整页刷新视频库——每次打开 app 都像在重新
   /// 加载资料。
   Future<bool> index(SourceLibraryRow source) {
-    if (source.mediaKind != 'video' ||
+    if (source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local' ||
         source.videoGroupingMode == 'folder' ||
         // 一次性导入的临时行扫完即删：在它上面建的绑定没有意义，行删掉后由无来源
@@ -71,7 +71,10 @@ class VideoSourceMetadataIndexer {
       for (final VideoSourceScrapeWork work in allWorks)
         if (work.members.any(
           (VideoBookRow member) =>
-              classifyLocalVideoExtra(member.videoPath) == null,
+              classifyLocalVideoExtra(
+                rootRegistry.localPathOrEmpty(member.videoPath),
+              ) ==
+              null,
         ))
           work,
     ];
@@ -93,7 +96,8 @@ class VideoSourceMetadataIndexer {
               work.collection!.id,
             );
       final List<String> videoPaths = <String>[
-        for (final VideoBookRow member in work.members) member.videoPath,
+        for (final VideoBookRow member in work.members)
+          rootRegistry.localPathOrEmpty(member.videoPath),
       ];
       final String scopeRoot = videoScrapeRootFor(source, videoPaths);
       if (existing != null) {
@@ -110,6 +114,7 @@ class VideoSourceMetadataIndexer {
             workId: existing.id,
             root: _workRoot(work.members, scopeRoot),
             memberPaths: _memberPaths(work),
+            episodic: work.isEpisodic,
           );
           continue;
         }
@@ -148,6 +153,7 @@ class VideoSourceMetadataIndexer {
         workId: workId,
         root: _workRoot(work.members, scopeRoot),
         memberPaths: _memberPaths(work),
+        episodic: work.isEpisodic,
       );
     }
 
@@ -155,16 +161,24 @@ class VideoSourceMetadataIndexer {
         .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
         .toList(growable: false);
     final Map<String, String> discExtras = await discMemberExtras(
-      books.map((VideoBookRow row) => row.videoPath),
+      books.map(
+        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
+      ),
     );
     for (final VideoBookRow book in books) {
       final VideoLocalExtraMatch? match = classifyLocalVideoExtra(
-        book.videoPath,
+        rootRegistry.localPathOrEmpty(book.videoPath),
       );
-      final String? discMain = discExtras[normalizeVideoPath(book.videoPath)];
-      final List<_IndexedWorkRoot> candidates;
+      final String? discMain =
+          discExtras[normalizeVideoPath(
+            rootRegistry.localPathOrEmpty(book.videoPath),
+          )];
+      final _IndexedWorkRoot? owner;
       if (match != null) {
-        candidates = _candidatesByDirectory(indexed.values, book.videoPath);
+        owner = _ownerByDirectory(
+          indexed.values,
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        );
       } else if (discMain != null) {
         if (await _dropStaleDiscExtraEpisode(book)) changed = true;
         // 蓝光特典挂在同盘父标题的作品下：同一个 PLAYLIST 目录里可能并排着几条
@@ -172,18 +186,15 @@ class VideoSourceMetadataIndexer {
         // 正片不在库时父标题是顶上来的最长特典，它自己进了计划、有作品
         // （[discMemberExtras]）。
         final String main = normalizeVideoPath(discMain);
-        candidates = <_IndexedWorkRoot>[
+        final List<_IndexedWorkRoot> candidates = <_IndexedWorkRoot>[
           for (final _IndexedWorkRoot value in indexed.values)
             if (value.memberPaths.contains(main)) value,
         ];
+        owner = candidates.length == 1 ? candidates.single : null;
       } else {
         continue;
       }
-      if (candidates.isEmpty ||
-          (candidates.length > 1 &&
-              candidates[0].root.length == candidates[1].root.length)) {
-        continue;
-      }
+      if (owner == null) continue;
       // 旧版本把 NCOP/NCED 当独立电影建立过 book-owned work。现在已能唯一绑定
       // 父作品时原地清掉这份错误规范实体；VideoBook 本身不删，仍留在“全部视频”。
       final int removed = await (database.delete(
@@ -197,7 +208,7 @@ class VideoSourceMetadataIndexer {
           .getVideoMetadataExtraByBook(book.bookUid);
       if (current != null &&
           current.extraKey == 'local:${book.bookUid}' &&
-          current.workId == candidates.first.workId &&
+          current.workId == owner.workId &&
           current.kind == kind &&
           current.sourceKind == 'local' &&
           current.title == book.title &&
@@ -211,12 +222,12 @@ class VideoSourceMetadataIndexer {
       await database.upsertVideoMetadataExtra(
         VideoMetadataExtrasCompanion.insert(
           extraKey: 'local:${book.bookUid}',
-          workId: candidates.first.workId,
+          workId: owner.workId,
           bookUid: Value<String?>(book.bookUid),
           kind: kind,
           sourceKind: 'local',
           title: book.title,
-          thumbnailPath: Value<String?>(book.coverPath),
+          thumbnailPath: Value<StoredPath?>(book.coverPath),
           sortOrder: const Value<int>(0),
           updatedAt: now,
         ),
@@ -271,15 +282,25 @@ class VideoSourceMetadataIndexer {
     final Map<String, List<String>> orphansByDisc = <String, List<String>>{};
     final Map<String, String> discRootOf = <String, String>{};
     for (final VideoBookRow row in await database.allVideoBooks()) {
-      if (row.sourceId != null || !isBlurayPlaylistPath(row.videoPath)) {
+      if (row.sourceId != null ||
+          !isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
         continue;
       }
-      if (!p.isWithin(root, p.normalize(p.absolute(row.videoPath)))) continue;
-      final String? discRoot = blurayDiscRootForPlaylistPath(row.videoPath);
+      if (!p.isWithin(
+        root,
+        p.normalize(p.absolute(rootRegistry.localPathOrEmpty(row.videoPath))),
+      )) {
+        continue;
+      }
+      final String? discRoot = blurayDiscRootForPlaylistPath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (discRoot == null) continue;
       final String key = normalizeVideoPath(discRoot);
       discRootOf.putIfAbsent(key, () => discRoot);
-      orphansByDisc.putIfAbsent(key, () => <String>[]).add(row.videoPath);
+      orphansByDisc
+          .putIfAbsent(key, () => <String>[])
+          .add(rootRegistry.localPathOrEmpty(row.videoPath));
     }
     bool changed = false;
     for (final MapEntry<String, List<String>> entry in orphansByDisc.entries) {
@@ -301,7 +322,7 @@ class VideoSourceMetadataIndexer {
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(member.videoPath),
+        p.basename(storedPathNamingText(member.videoPath)),
       );
       if (parsed.episode == null) continue;
       final int season = parsed.season ?? 1;
@@ -339,35 +360,60 @@ class VideoSourceMetadataIndexer {
 
   static Set<String> _memberPaths(VideoSourceScrapeWork work) => <String>{
     for (final VideoBookRow member in work.members)
-      normalizeVideoPath(member.videoPath),
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(member.videoPath)),
   };
 
-  /// 路径型特典（NCOP / 预告 / Kodi extras 目录）的父作品：目录最近、且唯一。
-  static List<_IndexedWorkRoot> _candidatesByDirectory(
+  /// 路径型特典（NCOP / 预告 / Kodi extras 目录）的父作品：根目录离它最近的那一层
+  /// 作品里唯一的一部；那一层有好几部时，其中**唯一的剧集作品**（多集合集）认领。
+  ///
+  /// 反馈 yMd0aT-fLN：BD 发布目录里正片 26 集旁并排着 `[OVA01]`～`[OVA06]`。OVA 解不出
+  /// 集号，计划器把它们各自立成单部作品（它们在资料源上本就常是独立条目），作品根与
+  /// 正片相同；修前同根即判二义、一个都不绑，`SPs\` 里的 NCOP / NCED / Menu 于是在系列
+  /// 墙上各自成卡。发布目录的特典属于那部剧集：同一层只有一部剧集作品时由它认领；
+  /// 有两部以上剧集作品（或一部都没有、只有几部单片）仍判二义不绑，不随便挑一个。
+  static _IndexedWorkRoot? _ownerByDirectory(
     Iterable<_IndexedWorkRoot> indexed,
     String videoPath,
   ) {
     final String directory = p.dirname(p.normalize(p.absolute(videoPath)));
-    return indexed
+    final List<_IndexedWorkRoot> enclosing = indexed
         .where(
           (_IndexedWorkRoot value) =>
               p.equals(value.root, directory) ||
               p.isWithin(value.root, directory),
         )
-        .toList()
-      ..sort(
-        (_IndexedWorkRoot a, _IndexedWorkRoot b) =>
-            b.root.length.compareTo(a.root.length),
-      );
+        .toList(growable: false);
+    if (enclosing.isEmpty) return null;
+    final int nearest = enclosing
+        .map((_IndexedWorkRoot value) => value.root.length)
+        .reduce((int a, int b) => a > b ? a : b);
+    final List<_IndexedWorkRoot> tier = <_IndexedWorkRoot>[
+      for (final _IndexedWorkRoot value in enclosing)
+        if (value.root.length == nearest) value,
+    ];
+    if (tier.length == 1) return tier.single;
+    final List<_IndexedWorkRoot> series = <_IndexedWorkRoot>[
+      for (final _IndexedWorkRoot value in tier)
+        if (value.episodic) value,
+    ];
+    return series.length == 1 ? series.single : null;
   }
 
   static String _workRoot(List<VideoBookRow> members, String sourceRoot) {
     List<String> parts = p.split(
-      p.dirname(p.normalize(p.absolute(members.first.videoPath))),
+      p.dirname(
+        p.normalize(
+          p.absolute(rootRegistry.localPathOrEmpty(members.first.videoPath)),
+        ),
+      ),
     );
     for (final VideoBookRow member in members.skip(1)) {
       final List<String> other = p.split(
-        p.dirname(p.normalize(p.absolute(member.videoPath))),
+        p.dirname(
+          p.normalize(
+            p.absolute(rootRegistry.localPathOrEmpty(member.videoPath)),
+          ),
+        ),
       );
       int length = 0;
       while (length < parts.length &&
@@ -400,9 +446,14 @@ class _IndexedWorkRoot {
     required this.workId,
     required this.root,
     required this.memberPaths,
+    required this.episodic,
   });
   final int workId;
   final String root;
+
+  /// 剧集作品（多集合集，[VideoSourceScrapeWork.isEpisodic]）。同一层根目录上并排
+  /// 几部作品时，路径型特典归其中唯一的剧集作品（[VideoSourceMetadataIndexer._ownerByDirectory]）。
+  final bool episodic;
 
   /// 作品成员的归一路径（蓝光特典按「含同盘正片」认父作品）。
   final Set<String> memberPaths;

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -11,8 +12,14 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 拍板台 Um72dWD9Cz（方案 B）：查词浮层「查不到」时把查询词拆成可点的词块 +
 /// 「修改」输入框，点词块 / 改词后在同一层原地重查。
@@ -41,56 +48,99 @@ Future<List<List<String>>> _throwingTokenizer(List<String> texts) async =>
     throw StateError('engine retired');
 
 class _LayerAppModel extends AppModel {
-  _LayerAppModel() : super(testPlatformServices());
+  _LayerAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LayerAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LayerAppModelPrefs
+            ? prefsRepo
+            : _LayerAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _LayerAppModelDict();
+}
+
+/// [_LayerAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LayerAppModelPrefs extends PreferencesRepository {
+  _LayerAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupWheelSpeed => 1.0;
+
   @override
   bool get popupInstantScroll => false;
+
   @override
   double get popupInstantScrollWheelStep => 0.5;
+
   @override
   double get popupInstantScrollTouchStep => 0.25;
+
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
-  @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_LayerAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LayerAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_LayerAppModel] 覆写的 [DictionaryRepository] 成员。
+class _LayerAppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 Widget _host(Widget layer) {
@@ -139,6 +189,8 @@ DictionarySearchResult _found(String term) => DictionarySearchResult(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   group('lookupRefineChips 切分', () {
@@ -176,10 +228,20 @@ void main() {
       ], reason: '所有 CJK 片段一次批量切（后台 isolate 一次往返）');
     });
 
-    test('切分器失败：CJK 片段整段当一块，不丢词块', () async {
-      expect(
-        await lookupRefineChips('食べ物 case', tokenizer: _throwingTokenizer),
-        ['食べ物', 'case'],
+    test('切分器失败不吞：以那个错误结束，不把 CJK 片段整段当一块', () async {
+      await expectLater(
+        lookupRefineChips('食べ物 case', tokenizer: _throwingTokenizer),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('切分器交回的段数对不上是违约：StateError', () async {
+      await expectLater(
+        lookupRefineChips(
+          '食べ物 case',
+          tokenizer: (List<String> _) async => const <List<String>>[],
+        ),
+        throwsA(isA<StateError>()),
       );
     });
 
@@ -270,6 +332,48 @@ void main() {
       expect(_chip('case'), findsOneWidget);
       expect(tester.widget<FushiChoiceChip>(_chip('vnusual')).selected, isTrue);
       expect(tester.widget<FushiChoiceChip>(_chip('case')).selected, isFalse);
+    });
+
+    testWidgets('切词失败：交给 FlutterError、显示重试词块；重试成功后出词块', (
+      WidgetTester tester,
+    ) async {
+      final List<FlutterErrorDetails> reports = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? previous = FlutterError.onError;
+      FlutterError.onError = reports.add;
+      bool fail = true;
+      Future<List<List<String>>> flaky(List<String> texts) async {
+        if (fail) throw StateError('engine retired');
+        return <List<String>>[for (final String text in texts) text.split('')];
+      }
+
+      try {
+        await tester.pumpWidget(
+          _host(
+            _layer(
+              result: DictionarySearchResult(searchTerm: '猫だ'),
+              onRefineQuery: (String _, String __) {},
+              tokenizer: flaky,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder retry = find.byKey(
+          const ValueKey<String>('lookup-refine-retry'),
+        );
+        expect(retry, findsOneWidget);
+        expect(_chip('猫だ'), findsNothing, reason: '不把整段当一块冒充切好的词');
+        expect(reports.single.exception, isA<StateError>());
+
+        fail = false;
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(retry, findsNothing);
+        expect(_chip('猫'), findsOneWidget);
+        expect(_chip('だ'), findsOneWidget);
+        expect(reports, hasLength(1));
+      } finally {
+        FlutterError.onError = previous;
+      }
     });
 
     testWidgets('宿主不支持换词（onRefineQuery 为 null）：空态与旧行为一致', (

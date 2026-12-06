@@ -10,6 +10,8 @@ import 'package:drift/drift.dart'
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart'
     show CorpusHit, CorpusSourceKind;
@@ -28,8 +30,6 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -77,6 +77,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/pages/implementations/music/music_sources_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_sources_recommend.dart';
@@ -533,10 +534,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     unawaited(_reloadServerAlbums());
     unawaited(_reloadOnlineSources());
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
-    if (widget.snapshotLoader == null &&
-        _app.isPreferencesReady &&
-        isMusicPluginSourcesUsable) {
-      _pluginSub = _app.musicPluginManager.changes.listen(
+    if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
+      _pluginSub = _app.musicHost.musicPluginManager.changes.listen(
         (_) => unawaited(_reloadOnlineSources()),
       );
     }
@@ -619,7 +618,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     for (final MusicTrackRow t in snap.tracks) {
       final String? album = t.albumUid;
       if (album == null) continue;
-      tracksByAlbum.putIfAbsent(album, () => <String>[]).add(t.path);
+      tracksByAlbum
+          .putIfAbsent(album, () => <String>[])
+          .add(rootRegistry.localPathOrEmpty(t.path));
     }
     final Map<String, String> resolved = tracksByAlbum.isEmpty
         ? const <String, String>{}
@@ -641,9 +642,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   /// 不重建队列、不从头重播，暂停着就接着放；否则从它所在专辑、那一首起播（散曲只播
   /// 它自己）。两种情况都进播放页，与专辑页「播放全部」、迷你条点按一致。
   void _continueListening(MusicTrackRow track, MusicLibrarySnapshot snap) {
-    final MusicPlayerEngine engine = _app.musicSession.engine;
+    final MusicPlayerEngine engine = _app.musicHost.musicSession.engine;
     if (engine.current?.trackUid == track.trackUid) {
-      if (!engine.isPlaying) unawaited(engine.play());
+      if (!engine.playIntent) unawaited(engine.play());
     } else {
       final MusicAlbumRow? album = track.albumUid == null
           ? null
@@ -658,7 +659,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         engine.playQueue(
           <MusicPlayItem>[
             for (final MusicTrackRow t in tracks)
-              musicPlayItemOf(t, album: album),
+              musicPlayItemOf(t, album: album, trackPathOf: snap.trackPathOf),
           ],
           startIndex: start < 0 ? 0 : start,
           context: album == null
@@ -681,9 +682,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     Widget coverOf(MusicTrackRow track) {
       final MusicAlbumRow? album = albumOf(track);
       return MusicCover(
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
         embeddedFromPath: album == null
-            ? track.path
+            ? rootRegistry.localPathOrEmpty(track.path)
             : snap.embeddedCoverPathOf(album),
       );
     }
@@ -697,16 +698,18 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     Widget blockCoverOf(MusicTrackRow track) {
       final MusicAlbumRow? album = albumOf(track);
       return MusicCover(
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
         embeddedFromPath: album == null
-            ? track.path
+            ? rootRegistry.localPathOrEmpty(track.path)
             : snap.embeddedCoverPathOf(album),
         borderRadius: BorderRadius.zero,
       );
     }
 
-    ImageProvider? tintOf(MusicTrackRow track) =>
-        musicCoverImageProvider(albumOf(track)?.coverPath, size: 128);
+    ImageProvider? tintOf(MusicTrackRow track) => musicCoverImageProvider(
+      rootRegistry.tryResolveNullable(albumOf(track)?.coverPath),
+      size: 128,
+    );
 
     // 有盘面扫描图的专辑在色块版式下画成「封面 + 唱片」（W 原型）；没有就不画。
     Widget? discOf(MusicTrackRow track) {
@@ -804,7 +807,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         db: _app.database,
         // 音乐来源不扫书，没有有声书要转录。
         transcribeAudiobook: null,
-        mediaKind: SourceLibraryKind.music.dbValue,
+        kind: SourceLibraryKind.music,
         path: path,
       );
       if (result.outcome == AddLocalFolderOutcome.duplicate) {
@@ -884,7 +887,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
           db: _app.database,
           // 音乐来源不扫书，没有有声书要转录。
           transcribeAudiobook: null,
-          mediaKind: SourceLibraryKind.music.dbValue,
+          kind: SourceLibraryKind.music,
           path: folder,
         );
         if (result.outcome == AddLocalFolderOutcome.duplicate) {
@@ -930,14 +933,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       this,
       visible: true,
       actions: FushiShellHeaderActions(
-        actions: <Widget>[
-          // Apple macOS 档（方案 A 拍板 Q7）：推荐页的刷新在工具栏（iOS 是下拉
-          // 刷新，M3E 在各来源段头）。刷新中 / 没有插件推荐列表（单个服务器来源）
-          // 时禁用。
-          if (!_importOpen &&
-              _section == MusicLibrarySection.recommend &&
-              isGlassDesign(context) &&
-              fushiAppleUsesMacMetrics(context))
+        // Apple macOS 档（方案 A 拍板 Q7）：推荐页的刷新在工具栏（iOS 是下拉
+        // 刷新，M3E 在各来源段头）。刷新中 / 没有插件推荐列表（单个服务器来源）
+        // 时禁用。
+        appleDesktopActions: <Widget>[
+          if (!_importOpen && _section == MusicLibrarySection.recommend)
             ListenableBuilder(
               listenable: _recommendRefresh,
               builder: (BuildContext context, Widget? _) => FushiIconButton(
@@ -950,6 +950,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                     : null,
               ),
             ),
+        ],
+        actions: <Widget>[
           FushiIconButton(
             key: const ValueKey<String>('music_open_search'),
             icon: FushiIcons.search,
@@ -1206,9 +1208,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       handleMusicShortcutKey(
         event,
         registry: _app.shortcutRegistry,
-        engine: _app.musicSession.engine,
+        engine: _app.musicHost.musicSession.engine,
         // 曲库：裸方向键留给网格焦点移动（播放页才有裸 ←/→ ±5 秒）。
-        surface: MusicShortcutSurface.library,
+        surface: ShortcutSurface.musicLibrary,
       );
 
   /// 打开专辑：有盘面扫描图的 CD 专辑从被点的色块原位（[origin]，全局矩形）放大成
@@ -1585,7 +1587,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   );
 
   Future<void> _reloadOnlineSources() async {
-    if (widget.snapshotLoader != null || !_app.isPreferencesReady) return;
+    if (widget.snapshotLoader != null) return;
     final List<MusicOrderedSource> ordered =
         await loadOrderedMusicOnlineSources(_app);
     if (!mounted) return;
@@ -1675,33 +1677,40 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         ),
       );
     }
-    if (_section == MusicLibrarySection.playlists && isGlassDesign(context)) {
-      return _ApplePlaylists(
-        accounts: accountLists,
-        playlists: snap.playlists,
-        counts: snap.playlistTrackCounts,
-        style: _libraryStyle(context, MusicLibrarySection.playlists),
-      );
+    Widget buildMaterial(BuildContext context) {
+      if (accountPlaylists) {
+        return _playlistsWithAccounts(
+          context,
+          accountLists,
+          snap.playlists,
+          snap.playlistTrackCounts,
+        );
+      }
+      return _localSection(context, _section, snap);
     }
-    if (accountPlaylists) {
-      return _playlistsWithAccounts(
-        context,
-        accountLists,
-        snap.playlists,
-        snap.playlistTrackCounts,
-      );
+
+    if (_section != MusicLibrarySection.playlists) {
+      return buildMaterial(context);
     }
-    return _localSection(context, _section, snap);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        return _ApplePlaylists(
+          accounts: accountLists,
+          playlists: snap.playlists,
+          counts: snap.playlistTrackCounts,
+          style: _libraryStyle(context, MusicLibrarySection.playlists),
+        );
+      },
+      material: buildMaterial,
+    );
   }
 
-  /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。偏好还没装好时
-  /// （与 [_reloadOnlineSources] 同一前提：本页允许先于偏好出现）按自动排。
-  int? _gridFixedColumns(BuildContext context) => _app.isPreferencesReady
-      ? _app.prefsRepo.libraryGridColumns(
-          LibraryGridDomain.music,
-          libraryGridSizeClassOf(context),
-        )
-      : null;
+  /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。
+  int? _gridFixedColumns(BuildContext context) =>
+      _app.prefsRepo.libraryGridColumns(
+        LibraryGridDomain.music,
+        libraryGridSizeClassOf(context),
+      );
 
   /// 写回「每行数量」（null = 自动）。偏好没装好时不给（[_gridColumnsWriter]）。
   void _setGridColumns(int? columns) {
@@ -1715,9 +1724,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     setState(() {});
   }
 
-  /// 网格缩放口的写回：偏好没装好时无处可写，不登记缩放口。
-  ValueChanged<int?>? get _gridColumnsWriter =>
-      _app.isPreferencesReady ? _setGridColumns : null;
+  /// 网格缩放口的写回。
+  ValueChanged<int?> get _gridColumnsWriter => _setGridColumns;
 
   /// 本地（含混排服务器专辑）分区内容。
   Widget _localSection(
@@ -2073,12 +2081,12 @@ class _AlbumCard extends ConsumerWidget {
   /// 色块按标题生成封面（设计稿 M2）。
   Widget _block(FushiCoverBlockSize size, String badge, Widget? discBadge) {
     final bool hasCover = musicHasCoverSource(
-      album.coverPath,
+      rootRegistry.tryResolveNullable(album.coverPath),
       embeddedCoverPath,
     );
     final String? discArt = discArtPath;
     return MusicCoverTintSource(
-      coverPath: album.coverPath,
+      coverPath: rootRegistry.tryResolveNullable(album.coverPath),
       embeddedFromPath: embeddedCoverPath,
       builder: (BuildContext context, ImageProvider? tint) => FushiCoverBlock(
         size: size,
@@ -2088,7 +2096,7 @@ class _AlbumCard extends ConsumerWidget {
         covers: <Widget>[
           if (hasCover)
             MusicCover(
-              coverPath: album.coverPath,
+              coverPath: rootRegistry.tryResolveNullable(album.coverPath),
               embeddedFromPath: embeddedCoverPath,
               borderRadius: BorderRadius.zero,
               title: album.title,
@@ -2142,7 +2150,7 @@ class _AlbumCard extends ConsumerWidget {
             if (badge.isNotEmpty) badge,
             if (disc != null && tracks.isEmpty) t.music_disc_not_imported,
           ].join(' · '),
-          coverPath: album.coverPath,
+          coverPath: rootRegistry.tryResolveNullable(album.coverPath),
           embeddedFromPath: embeddedCoverPath,
           badges: <Widget>[?discBadge],
           onTap: () => onTap(_originOf(context)),
@@ -2172,7 +2180,9 @@ class _AlbumCard extends ConsumerWidget {
                     aspectRatio: kShelfAlbumAspectRatio,
                     child: ShelfCoverFrame(
                       child: MusicCover(
-                        coverPath: album.coverPath,
+                        coverPath: rootRegistry.tryResolveNullable(
+                          album.coverPath,
+                        ),
                         embeddedFromPath: embeddedCoverPath,
                         title: album.title,
                       ),
@@ -2259,7 +2269,7 @@ class _ArtistList extends StatelessWidget {
             size: size,
             title: a.name,
             subtitle: countOf(a),
-            coverPath: cover?.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(cover?.coverPath),
             embeddedFromPath: cover == null
                 ? null
                 : snapshot.embeddedCoverPathOf(cover),
@@ -2274,7 +2284,7 @@ class _ArtistList extends StatelessWidget {
             key: keyOf(a),
             title: a.name,
             subtitle: countOf(a),
-            coverPath: cover?.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(cover?.coverPath),
             embeddedFromPath: cover == null
                 ? null
                 : snapshot.embeddedCoverPathOf(cover),

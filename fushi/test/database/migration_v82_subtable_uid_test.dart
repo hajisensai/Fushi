@@ -3,6 +3,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
+
 /// v82 迁移（P3 Stage 1b）定向测试：四张子表（reader_positions / bookmarks /
 /// book_custom_css / revealed_images）书键从 book_key(=sanitize(title)) 切到
 /// 本机稳定 uid（v81 地基），create-copy-drop-rename。
@@ -25,60 +27,35 @@ void main() {
   /// 四子表仍是 book_key 键形。user_version=81 → 只走 from<82 步。
   Future<FushiDatabase> openV81Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 82),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          rawDb.execute('''
-CREATE TABLE epub_books (
-  book_key TEXT NOT NULL PRIMARY KEY,
-  uid TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL
-)''');
+          // v81 真实形状：五张表照 v75 定义（v76–v80 没动过它们），再按 v81 台阶
+          // 给 epub_books 加 uid 列与 partial 唯一索引。
+          seedRealV75Schema(
+            rawDb,
+            tables: <String>[
+              'epub_books',
+              'reader_positions',
+              'bookmarks',
+              'book_custom_css',
+              'revealed_images',
+            ],
+          );
+          rawDb.execute(
+            "ALTER TABLE epub_books ADD COLUMN uid TEXT NOT NULL DEFAULT ''",
+          );
           rawDb.execute(
             'CREATE UNIQUE INDEX idx_epub_books_uid '
             "ON epub_books (uid) WHERE uid != ''",
           );
-          rawDb.execute('''
-CREATE TABLE reader_positions (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  book_key TEXT NOT NULL UNIQUE,
-  section_index INTEGER NOT NULL,
-  norm_char_offset INTEGER NOT NULL,
-  char_offset INTEGER NOT NULL DEFAULT -1,
-  updated_at INTEGER NOT NULL
-)''');
-          rawDb.execute('''
-CREATE TABLE bookmarks (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  book_key TEXT NOT NULL,
-  section_index INTEGER NOT NULL,
-  norm_char_offset INTEGER NOT NULL,
-  label TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  book_title TEXT,
-  page_in_chapter INTEGER,
-  total_pages_in_chapter INTEGER
-)''');
-          rawDb.execute('''
-CREATE TABLE book_custom_css (
-  book_key TEXT NOT NULL,
-  relative_path TEXT NOT NULL,
-  content TEXT NOT NULL DEFAULT '',
-  deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (book_key, relative_path)
-)''');
-          rawDb.execute('''
-CREATE TABLE revealed_images (
-  book_key TEXT NOT NULL,
-  image_key TEXT NOT NULL,
-  revealed_at INTEGER NOT NULL,
-  PRIMARY KEY (book_key, image_key)
-)''');
 
           rawDb.execute(
-            'INSERT INTO epub_books (book_key, uid, title) '
-            "VALUES ('book-a', 'uid-a-stable', '书A')",
+            'INSERT INTO epub_books (book_key, uid, title, epub_path, '
+            'extract_dir, chapter_count, chapters_json, imported_at) '
+            "VALUES ('book-a', 'uid-a-stable', '书A', '/a.epub', '/books/a', "
+            "1, '[]', 1)",
           );
           // epub 行 + SRT 域行（键不在 epub_books——sanitize 派生键，照抄）。
           rawDb.execute(
@@ -152,7 +129,6 @@ CREATE TABLE revealed_images (
         .customSelect('PRAGMA user_version')
         .getSingle();
     expect(version.read<int>('user_version'), db.schemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion, reason: 'v82 = 四子表书键切 uid');
 
     // ── reader_positions：跨书族，epub 命中换 uid，SRT 照抄 ──
     expect(await count(db, 'reader_positions'), 2, reason: '迁移零丢行');
@@ -250,26 +226,19 @@ CREATE TABLE revealed_images (
     // v81 uid 回填此前无定向断言（plan 第 9④ 条点名的缺口）：造 pre-v81 库
     // （epub_books 无 uid 列），一次升级连走 v81 回填 + v82 换键。
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 82),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          rawDb.execute('''
-CREATE TABLE epub_books (
-  book_key TEXT NOT NULL PRIMARY KEY,
-  title TEXT NOT NULL
-)''');
-          rawDb.execute('''
-CREATE TABLE reader_positions (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  book_key TEXT NOT NULL UNIQUE,
-  section_index INTEGER NOT NULL,
-  norm_char_offset INTEGER NOT NULL,
-  char_offset INTEGER NOT NULL DEFAULT -1,
-  updated_at INTEGER NOT NULL
-)''');
+          // v80 真实形状：两张表照 v75 定义（v76–v80 没动过它们）。
+          seedRealV75Schema(
+            rawDb,
+            tables: <String>['epub_books', 'reader_positions'],
+          );
           rawDb.execute(
-            'INSERT INTO epub_books (book_key, title) '
-            "VALUES ('book-old', '旧书')",
+            'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+            'chapter_count, chapters_json, imported_at) '
+            "VALUES ('book-old', '旧书', '/o.epub', '/books/o', 1, '[]', 1)",
           );
           rawDb.execute(
             'INSERT INTO reader_positions (book_key, section_index, '

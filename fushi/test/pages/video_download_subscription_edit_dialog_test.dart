@@ -57,6 +57,7 @@ MediaSourceRow _source({required int id, required String label}) =>
       videoGroupingMode: 'series',
       isPrivate: false,
       autoScan: false,
+      lastScanId: 0,
       id: id,
       label: label,
       mediaKind: 'video',

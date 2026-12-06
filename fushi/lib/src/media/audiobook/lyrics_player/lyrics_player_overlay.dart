@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_apple.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_md3.dart';
@@ -15,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show FushiMotion, fushiMotionDuration;
 import 'package:fushi/src/utils/misc/fushi_toast.dart'
     show FushiToast, FushiToastCornerAnchor;
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_page_skin.dart';
 
 /// 新版宽屏播放中：鼠标指针静止多久后隐藏。
 const Duration kLyricsCursorIdleHideDelay = Duration(seconds: 3);
@@ -188,9 +188,9 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay> {
   /// Apple Music 歌词页恒为深底）。异步取色期间先用应用主题，取到后换色。
   void _resolveCoverScheme() {
     final ImageProvider? cover = widget.data.cover;
-    final Brightness brightness = isGlassDesign(context)
-        ? Brightness.dark
-        : Theme.of(context).brightness;
+    final Brightness brightness = LyricsPageSkin.of(
+      context,
+    ).coverBrightness(Theme.of(context));
     // ImageProvider 按值比较（FileImage 比路径），每次重建新建的同一封面不重取色。
     if (cover == _schemeSource && brightness == _schemeBrightness) {
       return;
@@ -244,7 +244,7 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay> {
     // 建立对 TickerMode 的依赖：被不透明路由盖住 / 揭开时重建并刷新可见性。
     _onstage = TickerMode.valuesOf(context).enabled;
     _host?.attach(this, _coverScheme);
-    final bool apple = isGlassDesign(context);
+    final LyricsPageSkin skin = LyricsPageSkin.of(context);
     // 左右互换带换位动画：进度 0↔1 按 M3E 时长补间，外观按进度插值两端几何，
     // 歌词 WebView / 底板 / 面板一起滑到对侧（WebView 仍是同一个孩子，只换矩形）。
     // 墨水屏与系统「减弱动态效果」下 fushiMotionDuration 归零 = 直接跳到终值。
@@ -253,7 +253,7 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay> {
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiMotion.standard,
       builder: (BuildContext context, double mirror, Widget? _) =>
-          _buildWithMirror(context, apple: apple, mirror: mirror),
+          _buildWithMirror(context, skin: skin, mirror: mirror),
     );
   }
 
@@ -271,36 +271,22 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay> {
 
   Widget _buildWithMirror(
     BuildContext context, {
-    required bool apple,
+    required LyricsPageSkin skin,
     required double mirror,
   }) {
     // 两套设计系统都按偏好选新版 / 经典布局（`lyrics_controls_style`）。
-    final bool classic =
-        widget.data.controlsStyle == LyricsControlsStyle.classic;
-    final LyricsPlayerDesign design = apple
-        ? classic
-              ? AppleLyricsPlayerDesign(mirrorProgress: mirror)
-              : AppleModernLyricsPlayerDesign(
-                  compactExpanded: widget.data.compactControlsExpanded,
-                )
-        : classic
-        ? Md3LyricsPlayerDesign(mirrorProgress: mirror)
-        : Md3ModernLyricsPlayerDesign(
-            compactExpanded: widget.data.compactControlsExpanded,
-          );
+    final LyricsPlayerDesign design = skin.design(
+      classic: widget.data.controlsStyle == LyricsControlsStyle.classic,
+      mirrorProgress: mirror,
+      compactExpanded: widget.data.compactControlsExpanded,
+    );
     final ThemeData base = Theme.of(context);
-    final ColorScheme? coverScheme = apple ? null : _coverScheme;
-    // 顶边底色：桌面自绘标题栏在 Navigator 外，只认页面上报的颜色。它只是兜底
-    // （背景尚未画出的一帧）；真正铺在标题栏里的是同一张背景的最上面一截。
-    //  * MD3：动态取色后的 surface（背景的渐变团是叠在 surface 上的）；
-    //  * Apple：封面深色方案里的 surfaceContainerHigh（带封面色相的深灰）；无
-    //    封面时退回 iOS 深色分组底。
-    // 前景（窗口按钮）：MD3 用 onSurface，Apple 歌词页恒深底用白。
+    final ColorScheme? coverScheme = skin.subtreeScheme(_coverScheme);
+    // 顶边底色只是兜底（背景尚未画出的一帧）；真正铺在标题栏里的是同一张背景的
+    // 最上面一截（见 [LyricsPageSkin.topEdge]）。
     final ColorScheme scheme = coverScheme ?? base.colorScheme;
-    final Color topEdge = apple
-        ? (_coverScheme?.surfaceContainerHigh ?? const Color(0xFF1C1C1E))
-        : scheme.surface;
-    final Color topEdgeForeground = apple ? Colors.white : scheme.onSurface;
+    final Color topEdge = skin.topEdge(_coverScheme, scheme);
+    final Color topEdgeForeground = skin.topEdgeForeground(scheme);
     final ThemeData themed = coverScheme == null
         ? base
         : _themeFor(base, coverScheme);

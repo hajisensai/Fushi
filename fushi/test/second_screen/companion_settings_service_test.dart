@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel() : super(testPlatformServices());
@@ -226,12 +227,14 @@ Future<_Fixture> _pump(WidgetTester tester) async {
   late SettingsContext ctx;
   await tester.pumpWidget(
     ProviderScope(
+      overrides: <Override>[
+        appProvider.overrideWith((Ref ref) => _TestAppModel()),
+      ],
       child: MaterialApp(
         home: Consumer(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: _TestAppModel(),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -569,8 +572,7 @@ void main() {
       );
       final SecondScreenHost host = SecondScreenHost(platform);
       final SecondScreenController controller = SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: host,
       );
       final CompanionContextRegistry contexts = CompanionContextRegistry();
