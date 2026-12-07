@@ -1,3 +1,4 @@
+// tests-for-changes: tools/browser-extension/*
 // The local merge gate: the stable part of the PR fast gate, run on this
 // machine's scheduler (tool/sched/, dist_test.dart: the local / self-linux /
 // self-mac / wight-win nodes) instead of the GitHub-hosted runners, and

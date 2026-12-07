@@ -339,7 +339,7 @@ void main() {
       expect(
         g,
         contains(
-          r"if: ${{ success() && github.event.pull_request.head.repo.fork != true }}",
+          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
         ),
       );
       expect(g, contains('statuses: write'));
