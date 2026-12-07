@@ -22,7 +22,7 @@
 
 ## 测试与质量
 
-- `test/flutter_inappwebview_windows_test.dart` -- 基础测试。
+- `test/*_test.dart` -- 本 fork 各项补丁的单测（`flutter test`，在 packages/flutter_inappwebview_windows 下跑）。
 
 ## 相关文件清单
 
