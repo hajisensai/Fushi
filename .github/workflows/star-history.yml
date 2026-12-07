@@ -6,8 +6,9 @@
 #
 # Release-channel safety: this workflow ONLY commits docs/assets/star-history.svg.
 # It never creates releases, tags, or touches any release channel. Commits are
-# pushed with GITHUB_TOKEN, which by GitHub design does NOT trigger downstream
-# workflows (no debug/prerelease build is kicked); [skip ci] is added as well.
+# pushed with the develop-push deploy key (the develop ruleset only accepts pull
+# requests and bypasses nothing but deploy keys); such a push would trigger the
+# push workflows, so the commit carries [skip ci] (no debug/prerelease build).
 #
 # Scheduled runs use the default branch, `develop` since 2026-11-25 (it used to be
 # `main`); the chart is committed there. develop takes merges all day, so the push
@@ -26,18 +27,19 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   update-star-history:
     runs-on: ubuntu-latest
+    environment: develop-push
     steps:
       - name: Checkout
         env:
           FUSHI_CI_EFFECT: none
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          # 推送不用 token（用部署密钥），token 也不留在 .git/config。
           persist-credentials: false
 
       - name: Generate star history SVG
@@ -54,7 +56,7 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: publish
-          GH_TOKEN: ${{ github.token }}
+          DEVELOP_PUSH_KEY: ${{ secrets.DEVELOP_PUSH_KEY }}
           REPO: ${{ github.repository }}
         shell: bash
         run: |
@@ -74,8 +76,16 @@ jobs:
           git add docs/assets/star-history.svg
           git commit -m 'chore(readme): refresh star history chart (TODO-1294) [skip ci]'
           branch="$(git rev-parse --abbrev-ref HEAD)"
-          # checkout 不留 token（persist-credentials: false），只有这一步拿它推送。
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          # develop 有 ruleset「develop: CI 红就不能合」（只收 PR）。它的 bypass 名单里只有部署密钥：
+          # 用户仓库的 ruleset 不许把 GitHub Actions 集成列进 bypass，GITHUB_TOKEN 推不进去。密钥是
+          # develop-push 环境的密钥，环境只放行 develop 上的 run（PR / 别的分支上的 workflow 拿不到）。
+          # GitHub 的 SSH 主机公钥写死（gh api meta 的 ssh_keys），不在运行时 keyscan。
+          key="$RUNNER_TEMP/develop-push-key"
+          known="$RUNNER_TEMP/github-known-hosts"
+          ( umask 077 && printf '%s\n' "$DEVELOP_PUSH_KEY" > "$key" )
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known -o StrictHostKeyChecking=yes"
+          remote="git@github.com:${REPO}.git"
           for attempt in 1 2 3; do
             if git push "$remote" "HEAD:$branch"; then
               exit 0
