@@ -339,6 +339,10 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'main.yml/ci-required':
       'folds the results of the other main.yml jobs into the one check the '
       'develop ruleset requires; it checks nothing itself',
+  'main.yml/gate-status':
+      'marks the pull request head commit `gate` = success once ci-required '
+      'is green (the hosted side of the develop ruleset gate); locally '
+      'tool/local_gate.dart sets the same status',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',

@@ -7,7 +7,7 @@
 #
 # 这里在参考平台 Windows 上只跑 `--tags golden`：每个 PR 与 develop push 都跑，不挑路径
 # （golden 覆盖的是共享组件 / 设置页 / 同步对话框，改动面散在 lib/ 各处，路径过滤必漏）。
-# 红了只显示、不拦合并：develop 的必过检查只有 main.yml 的 ci-required 与 history-guard 四项
+# 红了只显示、不拦合并：develop 的必过检查只有 commit status gate（托管快门 / 本机门 local_gate.dart 谁先绿算谁）
 # （docs/agent/rules-detail.md「合并走集成 PR」），平台渲染类的这条不在里面。失败时 test/goldens/failures/ 的对比图作为 artifact 上传。
 #
 # 有意改界面导致变红时：本机（Windows）对**确认是有意变化的那几张** 跑

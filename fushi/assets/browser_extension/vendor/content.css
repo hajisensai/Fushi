@@ -4560,35 +4560,6 @@
     line-height: 0;
 }
 
-/* 拍板台 b1JDe8McbS：Apple 设计系统下的额外制卡按钮（覆盖上面统一的 44pt 圆形图标按钮）。
-   html.fushi-glass-host 开头，生成器整条丢弃（扩展没有 Apple 设计系统）。 */
-:where(#entries-container).fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button {
-    width: auto;
-    min-width: 44px;
-    padding: 6px 10px;
-    border-radius: 22px;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--md-primary, var(--primary-color));
-}
-
-:where(#entries-container).fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
-    border-radius: 22px;
-}
-
-/* 方案按钮的制卡态在 Apple 下与「+」同口径：✓ 回前景色，最新可改 ✓↩ 用系统绿。 */
-:where(#entries-container).fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
-    color: var(--text-color);
-}
-
-:where(#entries-container).fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.latest {
-    color: #34c759;
-}
-
-:where(#entries-container).fushi-glass-host.fushi-apple[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
-    color: #30d158;
-}
-
 /* ── theme.css tokens, re-rooted to the in-page hosts (generated; edit theme.css) ── */
 /* ── ① 调色板 ── */
 :where(#fushi-drawer, #fushi-subtitle-overlay, #fushi-subtitle-mask, #fushi-subtitle-drop-hint, #fushi-queue-chip, #fushi-toast, #fushi-player-btn, #fushi-player-controls, #fushi-ctx-modal-host) {
