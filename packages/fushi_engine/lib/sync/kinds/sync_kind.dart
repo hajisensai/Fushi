@@ -566,7 +566,7 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
     ),
     fileStore: SyncBound(SyncStageId.mediaLinksCloud),
   ),
-  // 书的读完标记（BUG-5878）：逐书带戳的 LWW 清单，只落本机有的书——排在书内容（推本机
+  // 书的读完标记（BUG-5948）：逐书带戳的 LWW 清单，只落本机有的书——排在书内容（推本机
   // 独有书 / 补回丢失的书）与在线源条目（对端的在线书行先落到本机）之后，同一轮刚到的书
   // 就能接上标记。与阅读位置是两只独立的戳，不进书进度阶段。
   SyncKind(

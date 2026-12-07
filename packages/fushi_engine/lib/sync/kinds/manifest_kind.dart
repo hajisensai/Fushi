@@ -231,7 +231,7 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
       mediaLinkManifestCovers(remote, local);
 }
 
-/// 书的读完标记（`book_finish_mark_sync.dart`，BUG-5878）：每本书一对（标记，戳），逐书
+/// 书的读完标记（`book_finish_mark_sync.dart`，BUG-5948）：每本书一对（标记，戳），逐书
 /// 「严格较新的戳胜」，取消同样收敛。漫画卷、PDF 是同一张表的行，一并覆盖。
 final class BookFinishMarksManifestKind
     extends LwwManifestKind<BookFinishMarkManifest> {

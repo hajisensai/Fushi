@@ -4,7 +4,7 @@ import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
-/// 书「读完」标记的跨设备同步（BUG-5878）。
+/// 书「读完」标记的跨设备同步（BUG-5948）。
 ///
 /// 书的读完标记是 `epub_books.completed_at`（漫画卷、PDF 也是 `epub_books` 行，同一列）。
 /// 它此前纯本机：互联只同步阅读位置（`RemoteBookProgress`），云盘文件箱也不带它，于是桌面
@@ -17,8 +17,9 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 /// 标记读完不是一次阅读，读一页也不该改标记。
 ///
 /// 载体是清单类种类（`BookFinishMarksManifestKind`，登记表 `SyncKindId.bookFinishMarks`）：
-/// - 互联：`GET /api/library/book-finish-marks` 一次拿 host 全部书的标记，client 落地较新的，
-///   本机还有 host 没覆盖的（[bookFinishMarkManifestCovers]）才 `POST` 一次；host 用同一个
+/// - 互联：`GET /api/library/book-finish-marks` 一次拿 host 全部书的标记与 host 库里有哪些书
+///   （[BookFinishMarkManifest.heldKeys]），client 落地较新的，本机还有 host 没覆盖、且 host 库里
+///   有这本书的标记（[bookFinishMarkManifestCovers]）才 `POST` 一次；host 用同一个
 ///   落地函数（[applyBookFinishMarkManifest]）并入，与本机出站同步同一把窄锁。老 host 没有这条
 ///   路由（404）→ 同步报告记一条「对端版本过旧」，这一项跳过。
 /// - 云盘 / WebDAV 文件箱：各设备在清单命名空间里写自己的 `book-finish-marks-<deviceId>.json`，
@@ -30,6 +31,7 @@ class BookFinishMarkManifest implements CanonicalJsonManifest {
   const BookFinishMarkManifest({
     this.version = currentVersion,
     this.marks = const <BookFinishMarkEntry>[],
+    this.heldKeys,
   });
 
   static const int currentVersion = 1;
@@ -39,6 +41,14 @@ class BookFinishMarkManifest implements CanonicalJsonManifest {
 
   /// 按 [BookFinishMarkEntry.key] 排序、键唯一。
   final List<BookFinishMarkEntry> marks;
+
+  /// 产出方库里**有**的全部书的 wire 书键（不论标没标过）；null = 产出方没说。只有 host 的
+  /// GET 带它（[loadLocalBookFinishMarkManifest] 的 `withHeldBooks`）：client 据此判断一条
+  /// 标记 host 落不落得了地——host 只在它库里的书上存标记，库里没有的书推过去永远落不了地，
+  /// 不带这份清单时 [bookFinishMarkManifestCovers] 只能判「没覆盖」，每轮多 POST 一次。
+  /// 文件箱文件与 client 的 POST 不带（文件箱没有「落不了地」的问题，带了只会让每次导入
+  /// 都改写文件）。
+  final Set<String>? heldKeys;
 
   /// 严格解码：结构非法 / 版本过新抛 [FormatException]（调用方把这份当损坏跳过）。
   /// 戳不为正的条目没有意义，丢弃；同一个键出现多次取较新的戳。
@@ -50,12 +60,25 @@ class BookFinishMarkManifest implements CanonicalJsonManifest {
       currentVersion: currentVersion,
       label: _label,
     );
+    final Object? books = map['books'];
+    if (books != null && books is! List) {
+      throw const FormatException('$_label: "books" is not a list');
+    }
     return BookFinishMarkManifest(
       version: version,
       marks: _normalized(<BookFinishMarkEntry>[
         for (final Object? e in requireManifestList(map, 'marks', _label))
           BookFinishMarkEntry.fromJson(e),
       ]),
+      heldKeys: books == null
+          ? null
+          : <String>{
+              for (final Object? k in books as List<Object?>)
+                if (k is String && k.isNotEmpty)
+                  k
+                else
+                  throw const FormatException('$_label: bad "books" entry'),
+            },
     );
   }
 
@@ -65,6 +88,7 @@ class BookFinishMarkManifest implements CanonicalJsonManifest {
     'marks': <Map<String, dynamic>>[
       for (final BookFinishMarkEntry e in marks) e.toJson(),
     ],
+    if (heldKeys != null) 'books': heldKeys!.toList()..sort(),
   };
 
   @override
@@ -161,16 +185,25 @@ class BookFinishMarkEntry {
 }
 
 /// 本机的读完标记清单：写过标记（戳 > 0，含显式取消过的）的书，键换成 wire 书键。
-/// host 的 GET 与 client 的推送 / 文件箱本端文件用同一份。
+/// host 的 GET 与 client 的推送 / 文件箱本端文件用同一份；host 的 GET 另带
+/// [withHeldBooks]（库里全部书的 wire 书键，[BookFinishMarkManifest.heldKeys]）。
 Future<BookFinishMarkManifest> loadLocalBookFinishMarkManifest(
-  FushiDatabase db,
-) async {
+  FushiDatabase db, {
+  bool withHeldBooks = false,
+}) async {
   final Map<String, ({int? completedAtMs, int stampAt})> marks = await db
       .getEpubBookFinishMarks();
-  if (marks.isEmpty) return const BookFinishMarkManifest();
+  if (marks.isEmpty && !withHeldBooks) return const BookFinishMarkManifest();
   final CollectionBookIdentityIndex identities =
       await CollectionBookIdentityIndex.load(db, withGames: false);
   return BookFinishMarkManifest(
+    heldKeys: withHeldBooks
+        ? <String>{
+            for (final EpubBookRow b in await db.getAllEpubBooks())
+              if (b.bookKey.isNotEmpty)
+                identities.wireKey(MediaKind.epub.dbValue, b.bookKey),
+          }
+        : null,
     marks: BookFinishMarkManifest._normalized(<BookFinishMarkEntry>[
       for (final MapEntry<String, ({int? completedAtMs, int stampAt})> e
           in marks.entries)
@@ -216,13 +249,13 @@ Future<int> applyBookFinishMarkManifest(
   return changed;
 }
 
-/// [remote] 是否已包含 [local] 的全部标记知识：本机每一条，对端都有同键、戳不比它旧的一条
-/// （[syncStampCovers]，与落地同一口径：对端存着毒戳时判「没覆盖」，推过去让它自愈）。
-/// true ⇒ client 不必 POST。
+/// [remote] 是否已包含 [local] 的全部**能落地的**标记知识：本机每一条，对端要么库里没有这本
+/// 书（[BookFinishMarkManifest.heldKeys] 不含它——host 只在它库里的书上存标记，推过去也落不
+/// 了地），要么有同键、戳不比它旧的一条（[syncStampCovers]，与落地同一口径：对端存着毒戳时
+/// 判「没覆盖」，推过去让它自愈）。true ⇒ client 不必 POST。
 ///
-/// 对端没有这本书的条目同样判「没覆盖」：对端可能有这本书、只是从没标过（host 只存它库里
-/// 的书，库里没有的书推过去也落不了地——这种书每轮会多推一次，直到 host 能替不在库的书存
-/// 状态）。
+/// 对端没说库里有哪些书（[BookFinishMarkManifest.heldKeys] 为 null）时，没有条目的书只能判
+/// 「没覆盖」：对端可能有这本书、只是从没标过。
 bool bookFinishMarkManifestCovers(
   BookFinishMarkManifest remote,
   BookFinishMarkManifest local, {
@@ -232,7 +265,9 @@ bool bookFinishMarkManifestCovers(
   final Map<String, int> remoteStamps = <String, int>{
     for (final BookFinishMarkEntry e in remote.marks) e.key: e.markedAtMs,
   };
+  final Set<String>? held = remote.heldKeys;
   for (final BookFinishMarkEntry e in local.marks) {
+    if (held != null && !held.contains(e.key)) continue;
     if (!syncStampCovers(remoteStamps[e.key], e.markedAtMs, nowMs: now)) {
       return false;
     }

@@ -146,7 +146,7 @@ final class LibraryHostModules {
   /// 作品图谱清单。
   final HostSlot<MediaLinkSyncHost> mediaLinks;
 
-  /// 书的读完标记清单（BUG-5878）。
+  /// 书的读完标记清单（BUG-5948）。
   final HostSlot<BookFinishMarkSyncHost> bookFinishMarks;
 
   /// 清单体的引擎侧整包编码。

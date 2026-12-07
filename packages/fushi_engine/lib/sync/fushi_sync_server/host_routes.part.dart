@@ -1043,7 +1043,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
       ),
-      // 书的读完标记清单（BUG-5878）。老 host 没有这条路由 → client 记「对端版本过旧」。
+      // 书的读完标记清单（BUG-5948）。老 host 没有这条路由 → client 记「对端版本过旧」。
       _HostModule(
         'libraryBookFinishMarks',
         capabilities: <InterconnectCapability>[

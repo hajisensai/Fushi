@@ -1,17 +1,17 @@
-## BUG-5878 · 书的读完标记不跨设备同步：桌面标了读完，手机只拿到阅读位置
+## BUG-5948 · 书的读完标记不跨设备同步：桌面标了读完，手机只拿到阅读位置
 - **报告**：2026-12-06（用户：桌面把一本书标了「读完」，手机上同一本书只同步到了阅读位置——最后一章开头，书架显示 0%，不是「读完」）
 - **真实性**：✅ 真 bug。根因（基线 89dd18ba3c）：书的读完标记 `EpubBooks.completedAt`（`packages/fushi_core/lib/src/database/tables.dart:788`）纯本机——唯一的写口 `setEpubBookCompleted`（`packages/fushi_core/lib/src/database/database_content_misc.part.dart:444`，书架 / 批量 / CLI·AI 经 `fushi/lib/src/media/library_finish_marks.dart:56` 调）只写这一列，没有戳；而互联书进度的线上形状 `RemoteBookProgress`（`packages/fushi_engine/lib/sync/fushi_library_host_service.dart:1362`）只有位置，云盘文件箱的每书进度文件也只带位置，没有任何同步路径带这一列。书架本来就让读完标记压过位置（`classifyShelfReadStatus`），所以手机只看到位置。漫画卷、PDF 都是 `epub_books` 行、同一列，同一类问题。视频的看完标记早就是「标记 + 戳 + 逐字段严格较新者胜」（`video_progress.completed_at` + `completed_stamp_at`），书没有对应的东西。
 - **[x] ① 已修复** — 按视频的模型给书补齐，且做成登记表上的一个清单类种类，两条通道、host 与 app 当 host 都从同一个登记派生：
-  - schema v185：`epub_books.completed_stamp_at`（LWW 戳），迁移按 `completed_at` 秒 ×1000 回填存量（`migrations/v185_book_finish_stamp.dart`）。
+  - schema v187 段 4：`epub_books.completed_stamp_at`（LWW 戳），迁移按 `completed_at` 秒 ×1000 回填存量（`migrations/v187/runner.dart`；PR #4958 原写成 v185 台阶，集成时并进未发版的 v187）。
   - 数据库层单一写口：本机写（`setEpubBookCompleted` / `markEpubBookCompletedIfUnset`，值不变的取消也盖戳）盖 `localSyncStampAfter`；落地对端标记 `landEpubBookCompleted` 走 `syncStampToLand`（严格较新才写、取消同样落地、毒戳纪律）；`insertEpubBook` 收到带标记的行时盖戳。
-  - 线上：`BookFinishMarksManifestKind`（`SyncKindId.bookFinishMarks`，`packages/fushi_engine/lib/sync/book_finish_mark_sync.dart`），与阅读位置是两只独立的戳。互联 `GET/POST /api/library/book-finish-marks`（能力位 `bookFinishMarks`，host 在引擎里、同步状态窄锁内并入，fushi_server 与 app 当 host 共用）；老 host 404 → 同步报告记「对端版本过旧」（peer gap `bookFinishMarks`）。云盘 / WebDAV：各设备 `book-finish-marks-<deviceId>.json`。
+  - 线上：`BookFinishMarksManifestKind`（`SyncKindId.bookFinishMarks`，`packages/fushi_engine/lib/sync/book_finish_mark_sync.dart`），与阅读位置是两只独立的戳。互联 `GET/POST /api/library/book-finish-marks`（GET 另带 host 库里全部书的 wire 书键 `books`，client 只推 host 落得了地的标记；能力位 `bookFinishMarks`，host 在引擎里、同步状态窄锁内并入，fushi_server 与 app 当 host 共用）；老 host 404 → 同步报告记「对端版本过旧」（peer gap `bookFinishMarks`）。云盘 / WebDAV：各设备 `book-finish-marks-<deviceId>.json`。
   - 触发与刷新：读完标记的戳一变就排一轮轻量同步（`installCollectionsSyncWatcher`，`SyncOrchestrator.collectionsOnlyKinds` 含这一种类）；落地计入 `SyncRunReport.bookFinishMarksApplied` → 书架 tab 刷新；`completedEpubBookKeysProvider` 改为订阅读完标记流（当 host 时被别的设备写进来的标记也即时生效）。落地不报给追番。
 - **[x] ② 已加自动化测试** —
-  - `packages/fushi_core/test/migration_v185_book_finish_stamp_test.dart`：184 → 185 回填；本机写盖戳 / 时钟回拨仍严格前进；落地严格较新、相等 / 较旧不写；对端取消落地；毒戳不落；监听流随每个写口重发。
-  - `packages/fushi_engine/test/sync/book_finish_mark_sync_test.dart`：清单编解码 / 规范化 / covers / apply；真实 server + `LocalLibraryHostService` 的 GET/POST 往返（较旧戳不覆盖、较新取消清掉、host 库外的书跳过），POST 并入等同步状态窄锁。
-  - `fushi/test/sync/manifest_sync_kernel_test.dart`：清单内核契约自动覆盖新种类；「书的读完标记（BUG-5878）」组按报告复现（桌面标记 → 手机变「读完」并触发书架刷新），再反向取消、收敛后零落地、手机再标回到桌面，互联与云盘两条通道各跑一遍。
+  - `packages/fushi_core/test/migration_v187_book_finish_stamp_test.dart`：186 → 187 回填；本机写盖戳 / 时钟回拨仍严格前进；落地严格较新、相等 / 较旧不写；对端取消落地；毒戳不落；监听流随每个写口重发。
+  - `packages/fushi_engine/test/sync/book_finish_mark_sync_test.dart`：清单编解码 / 规范化 / covers（含 host 库外的书不算「没覆盖」）/ apply；真实 server + `LocalLibraryHostService` 的 GET/POST 往返（较旧戳不覆盖、较新取消清掉、host 库外的书跳过），POST 并入等同步状态窄锁。
+  - `fushi/test/sync/manifest_sync_kernel_test.dart`：清单内核契约自动覆盖新种类；「书的读完标记（BUG-5948）」组按报告复现（桌面标记 → 手机变「读完」并触发书架刷新），再反向取消、收敛后零落地、手机再标回到桌面，互联与云盘两条通道各跑一遍。
   - `fushi/test/database/epub_book_finish_mark_single_writer_test.dart`：守卫——读完标记的两列只由数据库层写口写。
 - **备注**：
   - 备份合并（`backupMergeCoverageOf`）把这一种类记为 Excluded：标记随 `bookContent` 为本机没有的书整行拷贝；两边都有的书保留本机标记（清单内核落地进 `epub_books`，正是 bookContent 直写的表，违反落地表互斥）。要合并需要给 bookContent 那一步补戳比较，另立。
-  - 对端库里没有的书：host 只存它库里的书，这种书的标记每轮会多推一次（落不了地）。PR #4665（host 替不在库的书存状态）合入后，它的存储要带上这对（标记，戳），`bookFinishMarkManifestCovers` 才能收敛。
+  - 对端库里没有的书：host 只存它库里的书，标记推过去落不了地。集成时（PR #4958）host 的 GET 带上库里全部书的 wire 书键（`BookFinishMarkManifest.heldKeys`），`bookFinishMarkManifestCovers` 跳过 host 库里没有的书，不再每轮多推一次；书到了 host 之后下一轮自然补上。
   - 「同步对比」对话框（SyncCompareDialog）只比较阅读位置，不涉及读完标记，未改。

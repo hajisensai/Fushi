@@ -3698,7 +3698,7 @@ abstract interface class MediaLinkSyncHost {
   Future<MediaLinkManifest> mergeMediaLinkManifest(MediaLinkManifest incoming);
 }
 
-/// host 端「书读完标记清单」的**可选**能力（BUG-5878，`book_finish_mark_sync.dart`）。
+/// host 端「书读完标记清单」的**可选**能力（BUG-5948，`book_finish_mark_sync.dart`）。
 ///
 /// 与 [MediaLinkSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 →
 /// `/api/library/book-finish-marks` 404，能力位 `liveLibrary.bookFinishMarks=false`，client 记

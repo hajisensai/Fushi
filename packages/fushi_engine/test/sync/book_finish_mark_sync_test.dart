@@ -1,4 +1,4 @@
-/// 书的读完标记同步（BUG-5878，`book_finish_mark_sync.dart`）：清单的编解码 / 合并判据，与
+/// 书的读完标记同步（BUG-5948，`book_finish_mark_sync.dart`）：清单的编解码 / 合并判据，与
 /// host 端点 `/api/library/book-finish-marks` 经真实 server + [LocalLibraryHostService] 的往返
 /// （落地按戳、取消也落地、本机没有的书跳过、并入在同步状态窄锁里）。
 library;
@@ -128,6 +128,70 @@ void main() {
           nowMs: now,
         ),
         isTrue,
+      );
+    });
+
+    test('covers：对端说了库里有哪些书时，对端没有的书不算「没覆盖」', () {
+      const int now = 1000000;
+      final BookFinishMarkManifest local = BookFinishMarkManifest(
+        marks: <BookFinishMarkEntry>[_entry('a', 100), _entry('gone', 200)],
+      );
+      // host 库里只有 a、c：gone 推过去落不了地，不触发 POST。
+      expect(
+        bookFinishMarkManifestCovers(
+          BookFinishMarkManifest(
+            marks: <BookFinishMarkEntry>[_entry('a', 100)],
+            heldKeys: const <String>{'a', 'c'},
+          ),
+          local,
+          nowMs: now,
+        ),
+        isTrue,
+      );
+      // host 有 a 但戳更旧 / 有这本书但从没标过：照样要推。
+      expect(
+        bookFinishMarkManifestCovers(
+          BookFinishMarkManifest(
+            marks: <BookFinishMarkEntry>[_entry('a', 50)],
+            heldKeys: const <String>{'a'},
+          ),
+          local,
+          nowMs: now,
+        ),
+        isFalse,
+      );
+      expect(
+        bookFinishMarkManifestCovers(
+          const BookFinishMarkManifest(heldKeys: <String>{'a'}),
+          local,
+          nowMs: now,
+        ),
+        isFalse,
+      );
+    });
+
+    test('books 字段往返：带了就解析成 heldKeys，不带 = null；坏条目报 FormatException', () {
+      final BookFinishMarkManifest m = BookFinishMarkManifest.fromJson(
+        jsonDecode(
+          const BookFinishMarkManifest(
+            heldKeys: <String>{'b', 'a'},
+          ).canonicalJson(),
+        ),
+      );
+      expect(m.heldKeys, <String>{'a', 'b'});
+      expect(
+        BookFinishMarkManifest.fromJson(
+          const BookFinishMarkManifest().toJson(),
+        ).heldKeys,
+        isNull,
+      );
+      expect(
+        () => BookFinishMarkManifest.fromJson(<String, Object?>{
+          'version': 1,
+          'marks': <Object?>[],
+          'books': <Object?>[1],
+        }),
+        throwsFormatException,
       );
     });
 
@@ -270,7 +334,25 @@ void main() {
         ],
       );
       final r2 = await call('GET');
-      expect(r2.json, r1.json);
+      final BookFinishMarkManifest got = BookFinishMarkManifest.fromJson(
+        r2.json,
+      );
+      expect(got.marks, BookFinishMarkManifest.fromJson(r1.json).marks);
+      // GET 带 host 库里有哪些书：client 据此不再推 host 落不了地的标记。
+      expect(got.heldKeys, contains('novel'));
+      expect(got.heldKeys, isNot(contains('not-on-host')));
+      expect(
+        bookFinishMarkManifestCovers(
+          got,
+          BookFinishMarkManifest(
+            marks: <BookFinishMarkEntry>[
+              _entry('not-on-host', now - 2000, completedAt: now - 2000),
+            ],
+          ),
+        ),
+        isTrue,
+        reason: 'host 库里没有的书：推过去也落不了地，不该每轮再 POST',
+      );
 
       // 另一台设备更早写下的取消：戳更旧，不落。
       await call(

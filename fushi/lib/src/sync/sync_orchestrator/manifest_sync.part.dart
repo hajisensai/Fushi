@@ -78,7 +78,7 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
       ),
       live: live,
     ),
-    // 书的读完标记（BUG-5878）：落地经数据库层的落地写口，不报给追番；落了标记要刷新
+    // 书的读完标记（BUG-5948）：落地经数据库层的落地写口，不报给追番；落了标记要刷新
     // 书架 / 首页（[SyncRunReport.bookFinishMarksApplied] 是刷新信号）。
     final BookFinishMarksManifestKind marks => _runManifest(
       report,

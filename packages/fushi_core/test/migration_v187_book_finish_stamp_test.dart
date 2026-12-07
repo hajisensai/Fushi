@@ -37,7 +37,9 @@ void main() {
   group('v186 → v187 迁移（段 4）', () {
     late Directory tmp;
 
-    setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v187_finish_'));
+    setUp(
+      () => tmp = Directory.systemTemp.createTempSync('fushi_v187_finish_'),
+    );
     tearDown(() => tmp.deleteSync(recursive: true));
 
     test('已读完的书回填戳 = 标记时刻毫秒，没读完的保持 0', () async {

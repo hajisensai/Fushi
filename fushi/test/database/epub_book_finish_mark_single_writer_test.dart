@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// BUG-5878：书的读完标记 `epub_books.completed_at` 与它的 LWW 戳 `completed_stamp_at`（v187 段 4）
+/// BUG-5948：书的读完标记 `epub_books.completed_at` 与它的 LWW 戳 `completed_stamp_at`（v187 段 4）
 /// 只经数据库层的写口写（`database_content_misc.part.dart`：`setEpubBookCompleted` /
 /// `markEpubBookCompletedIfUnset` 盖本机写的戳，`landEpubBookCompleted` 落地对端标记，
 /// `insertEpubBook` 收到带标记的行时盖戳）。

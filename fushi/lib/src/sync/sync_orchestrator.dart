@@ -439,7 +439,7 @@ class SyncRunReport {
   /// [needsLocalLibraryRefresh]。
   int onlineLibraryItemsApplied = 0;
 
-  /// 本轮从对端落到本机的书「读完标记」数（标记或取消标记，BUG-5878，
+  /// 本轮从对端落到本机的书「读完标记」数（标记或取消标记，BUG-5948，
   /// `book_finish_mark_sync.dart`）。书架的「已读完」角标 / 筛选与首页要刷新，计入
   /// [needsLocalLibraryRefresh]。落地不报给追番（那是对端标记时已报过的事）。
   int bookFinishMarksApplied = 0;

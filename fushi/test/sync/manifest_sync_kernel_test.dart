@@ -7,7 +7,7 @@
 /// 造数与基线探针对 sealed 的 `ManifestKind` 穷举，漏写编不过）。
 ///
 /// 外加云通道标签同步的端到端（拍板 cloud-tags：云盘通道同步标签），与书的读完标记两条通道的
-/// 端到端（BUG-5878：桌面标了读完，手机只拿到位置）。
+/// 端到端（BUG-5948：桌面标了读完，手机只拿到位置）。
 library;
 
 import 'dart:io';
@@ -557,7 +557,7 @@ void main() {
     });
   });
 
-  group('书的读完标记（BUG-5878）', () {
+  group('书的读完标记（BUG-5948）', () {
     const Set<SyncKindId> marks = <SyncKindId>{SyncKindId.bookFinishMarks};
 
     Future<void> tick() =>
