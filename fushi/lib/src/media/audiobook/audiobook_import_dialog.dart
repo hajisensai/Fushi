@@ -1025,10 +1025,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           health = healthWithCueFileSplit(health, split);
         }
         await widget.repo.saveCues(bookKey: widget.bookKey, cues: cues);
-        await widget.repo.writeHealth(
-          bookKey: widget.bookKey,
-          health: health,
-        );
+        await widget.repo.writeHealth(bookKey: widget.bookKey, health: health);
       }
       reportProgress(1, t.import_step_done);
 

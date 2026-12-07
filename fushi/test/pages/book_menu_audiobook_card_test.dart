@@ -223,9 +223,7 @@ void main() {
       .evaluate()
       .isNotEmpty;
 
-  testWidgets('从对端下载的配对行（uid 仍是对端键）：照样能进有声书工作室', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('从对端下载的配对行（uid 仍是对端键）：照样能进有声书工作室', (WidgetTester tester) async {
     // I1 的配对行判据只看 `srtbook_epub_` 前缀（isPairedSrtBookRow），不比
     // uid == srtbook_epub_<本机 bookKey>：下载来的书落地键与对端不同，uid 保留对端键。
     await seedEpub('localKey', 'Downloaded');
@@ -239,9 +237,7 @@ void main() {
     expect(inWorkbenchRow(t.srt_book_reimport), isTrue);
   });
 
-  testWidgets('独立字幕书的「重新导入」留在快捷位，不进有声工作台', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('独立字幕书的「重新导入」留在快捷位，不进有声工作台', (WidgetTester tester) async {
     await seedEpub('genKey2', 'Generated 2');
     final SrtBook generated = seedSrt(
       uid: 'srtbook_1700000000002',

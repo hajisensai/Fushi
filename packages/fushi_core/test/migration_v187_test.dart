@@ -7,6 +7,10 @@
 //   同样；撞键时唯一键列（`video_file_specs`）按清单留最近探测的那行，非唯一列
 //   （`video_books`）两行都留、一条不删；`idx_video_books_video_path` 建好、按路径查走索引；
 //   再跑一遍不改任何值（幂等）。
+// - 段 4（BUG-5828 同类，#4880）：删有声书漏下的配对行——没有 audiobooks 行、名下全是配对行、
+//   登记的音频都在这个身份的派生持久目录里且都不在了的身份整个删掉（含从对端下载、uid 是对端
+//   键的配对行）；音频还在的愈合态、还有 audiobooks 行的、引用导入（音频在目录外）的、独立
+//   字幕书一律不动；宿主没登记有声书区域时什么都不删；再跑一遍不再删。
 import 'dart:convert';
 import 'dart:io';
 
@@ -49,6 +53,7 @@ void main() {
   group('段 1：网页档制卡队列字幕原文', _webMineQueueSubtitleColumns);
   group('段 2：游戏封面来源', _galgameCoverOrigin);
   group('段 3：根外路径规范形 + video_books(video_path) 索引', _externalPathCanonical);
+  group('段 4：删有声书漏下的配对行', _orphanedPairedSrtRows);
 }
 
 void _webMineQueueSubtitleColumns() {
@@ -343,5 +348,199 @@ void _externalPathCanonical() {
       1,
     );
     check.close();
+  });
+}
+
+void _orphanedPairedSrtRows() {
+  late Directory tmp;
+  late String docs;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('fushi_v187_orphan_');
+    docs = p.join(tmp.path, 'docs');
+    Directory(docs).createSync(recursive: true);
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  StorageRootTable roots({bool withArea = true}) => StorageRootTable(
+    <StorageRootId, String>{StorageRootId.documents: docs},
+    managedAreas: withArea
+        ? ManagedAreaTable(const <ManagedArea>[
+            ManagedArea(
+              kAudiobookPersistArea,
+              StorageRootId.documents,
+              kAudiobookPersistArea,
+            ),
+          ])
+        : null,
+  );
+
+  DatabaseHostContext host({bool withArea = true}) =>
+      DatabaseHostContext.forTests(
+        resolveRoots: () async => roots(withArea: withArea),
+      );
+
+  /// 持久目录 `audiobooks/<hash(key)>/<name>` 的逻辑路径；[exists] 时在盘上落一个文件。
+  StoredPath persisted(String key, String name, {bool exists = false}) {
+    final String rel =
+        '$kAudiobookPersistArea/${audiobookPersistDirName(key)}/$name';
+    if (exists) {
+      File(p.joinAll(<String>[docs, ...rel.split('/')]))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('AUDIO');
+    }
+    return StoredPath.inRoot(StorageRootId.documents, rel);
+  }
+
+  Future<void> srt(
+    FushiDatabase db, {
+    required String uid,
+    required String bookKey,
+    StoredPath? audioRoot,
+    List<StoredPathElement>? audio,
+  }) => db
+      .into(db.srtBooks)
+      .insert(
+        SrtBooksCompanion.insert(
+          uid: uid,
+          title: uid,
+          srtPath: null,
+          importedAt: 1,
+          bookKey: Value<String>(bookKey),
+          audioRoot: Value<StoredPath?>(audioRoot),
+          audioPathsJson: Value<List<StoredPathElement>?>(audio),
+        ),
+      );
+
+  Future<Set<String>> srtUids(FushiDatabase db) async => <String>{
+    for (final SrtBookRow r in await db.select(db.srtBooks).get()) r.uid,
+  };
+
+  Future<void> reopenAt186(String dbDir, {bool withArea = true}) async {
+    final FushiDatabase seed = FushiDatabase(
+      dbDir,
+      hostContext: host(withArea: withArea),
+    );
+    await seed.customStatement('PRAGMA user_version = 186');
+    await seed.close();
+  }
+
+  test('收掉删有声书漏下的配对行，其余一律不动；再跑不再删', () async {
+    final String dbDir = p.join(tmp.path, 'db');
+    final FushiDatabase seed = FushiDatabase(dbDir, hostContext: host());
+    // 卡住的书：配对行的音频在已被删的持久目录里。
+    await srt(
+      seed,
+      uid: 'srtbook_epub_A',
+      bookKey: 'A',
+      audio: <StoredPathElement>[persisted('A', 'tts_0.m4a')],
+    );
+    // 从对端下载的配对行：uid 保留对端键，音频在按 uid 派生的目录里，也都不在了。
+    await srt(
+      seed,
+      uid: 'srtbook_epub_peerKey',
+      bookKey: 'F',
+      audioRoot: StoredPath.inRoot(
+        StorageRootId.documents,
+        '$kAudiobookPersistArea/'
+        '${audiobookPersistDirName('srtbook_epub_peerKey')}',
+      ),
+    );
+    // 愈合态：只剩配对行，音频还在 → 合法，不动。
+    await srt(
+      seed,
+      uid: 'srtbook_epub_B',
+      bookKey: 'B',
+      audio: <StoredPathElement>[persisted('B', 'a.m4a', exists: true)],
+    );
+    // 还有 audiobooks 行 → 不是孤儿。
+    await seed
+        .into(seed.audiobooks)
+        .insert(
+          AudiobooksCompanion.insert(
+            bookKey: 'C',
+            alignmentFormat: 'srt',
+            alignmentPath: null,
+          ),
+        );
+    await srt(
+      seed,
+      uid: 'srtbook_epub_C',
+      bookKey: 'C',
+      audio: <StoredPathElement>[persisted('C', 'gone.m4a')],
+    );
+    // 引用导入：音频是用户自己的目录（不在派生持久目录里），即使不在了也不收。
+    await srt(
+      seed,
+      uid: 'srtbook_epub_D',
+      bookKey: 'D',
+      audio: <StoredPathElement>[
+        StoredPath.external(p.join(tmp.path, 'user', 'gone.mp3')),
+      ],
+    );
+    // 独立字幕书：永不命中。
+    await srt(
+      seed,
+      uid: 'srtbook_1',
+      bookKey: '',
+      audio: <StoredPathElement>[persisted('srtbook_1', 'gone.mp3')],
+    );
+    // 正文由字幕生成的字幕书（有 bookKey、不是配对行）：不动。
+    await srt(
+      seed,
+      uid: 'srtbook_2',
+      bookKey: 'G',
+      audio: <StoredPathElement>[persisted('G', 'gone.mp3')],
+    );
+    await seed.customStatement('PRAGMA user_version = 186');
+    await seed.close();
+
+    FushiDatabase db = FushiDatabase(dbDir, hostContext: host());
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    expect(await srtUids(db), <String>{
+      'srtbook_epub_B',
+      'srtbook_epub_C',
+      'srtbook_epub_D',
+      'srtbook_1',
+      'srtbook_2',
+    });
+    expect(await db.getAudiobookByBookKey('C'), isNotNull);
+    expect(
+      await (db.select(
+        db.audiobookIdentities,
+      )..where((t) => t.audiobookId.equals(audiobookIdForBook('A')))).get(),
+      isEmpty,
+      reason: '最后一行删掉时身份行由触发器删',
+    );
+    await db.close();
+
+    // 再跑一遍（台阶中途崩溃后下次开库从头跑）：不再删任何行。
+    await reopenAt186(dbDir);
+    db = FushiDatabase(dbDir, hostContext: host());
+    expect(await srtUids(db), hasLength(5));
+    await db.close();
+  });
+
+  test('宿主没登记有声书区域（判不了）：什么都不删', () async {
+    final String dbDir = p.join(tmp.path, 'db');
+    final FushiDatabase seed = FushiDatabase(
+      dbDir,
+      hostContext: host(withArea: false),
+    );
+    await srt(
+      seed,
+      uid: 'srtbook_epub_A',
+      bookKey: 'A',
+      audio: <StoredPathElement>[persisted('A', 'tts_0.m4a')],
+    );
+    await seed.customStatement('PRAGMA user_version = 186');
+    await seed.close();
+
+    final FushiDatabase db = FushiDatabase(
+      dbDir,
+      hostContext: host(withArea: false),
+    );
+    addTearDown(db.close);
+    expect(await srtUids(db), <String>{'srtbook_epub_A'});
   });
 }

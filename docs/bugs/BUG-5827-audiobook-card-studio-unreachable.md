@@ -38,3 +38,4 @@
   `test/pages/book_card_audio_actions_test.dart`（重新导入 + 制作的顺序）。
 - **备注**：阅读器 / 书架类修复，需在真实 app 上复测原始失败路径（配好音频的 EPUB：书架有声书卡右键 →
   「制作有声书」；开书按 B / 顶栏耳机 → 有声书面板「工具」卡 →「有声书工作室」），待补。
+- **集成 #4881 时的修正**：工作室判据 `audiobookStudioAvailable` 改按 I1 单一判据 `isPairedSrtBookRow`（`srtbook_epub_` 前缀）认配对行，不再比 `uid == epubBackedSrtBookUid(bookKey)`（从对端下载、uid 保留对端键的书原来会被判成不能开工作室）；书格式随 develop 的 `ReaderBookSession.format`。PR 附带行为变化第 3 项（独立字幕书的「重新导入」变成高亮工作台入口）拆出未做，独立字幕书保持原快捷按钮，登记拍板台 `pr4881c`。

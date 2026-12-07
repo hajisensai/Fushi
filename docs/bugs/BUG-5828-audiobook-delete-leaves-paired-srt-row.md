@@ -1,0 +1,11 @@
+## BUG-5828 · 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删）
+- **报告**：2026-12-04（外部 PR #4880：在有声书工作室给一本 EPUB 生成 TTS 有声书，再在有声书弹窗「删除有声书」，书架仍是那张字幕书卡，菜单显示「音频文件丢失」，没有「有声书工作室」入口）
+- **真实性**：✅ 真 bug（沿代码路径定位）。
+  - 书架 `ReaderFushiSource.audiobookShadowedBookKeys`（`fushi/lib/src/media/sources/reader_fushi_source.dart:411`）按「有同 bookKey 的 srt_books 行」藏原书卡；EPUB 有声书有一条配对行 `srtbook_epub_*`。
+  - 旧版删除只删 `audiobooks` 半边（`FushiDatabase.deleteAudiobookByBookKey`：cue / srt shelf_entry / `audiobooks` 行），配对行留下来继续顶替原书卡。
+  - 集成时核对：删除弹窗、消费远端墓碑、互联 host 删除在 develop 上已改走 I1 单一身份删除 `AudiobookRepository.deleteAudiobookIdentity`（6926731078），不再漏删。仍有两处同类缺口：① 备份按类目剥离有声书 `_retainAudiobooks`（`fushi/lib/src/sync/backup_service.dart:1239`）仍调 `deleteAudiobookByBookKey`，筛掉有声书的备份恢复后留下配对行 = 幽灵卡；② 已经卡住的库没有修复（v183 I1 第 3 步把「没有 audiobooks 行的配对行」当合法的配对行驱动状态保留）。
+- **[x] ① 已修复**（集成 #4880，丢掉 PR 自带的 `deleteAudiobookAndPairedSrtBooks` / `deleteAudiobookRowOnly` 重复 API 与启动期修复）：
+  - 删除的行部分下沉成 fushi_core 唯一实现 `FushiDatabase.deleteAudiobookIdentityRows`（`packages/fushi_core/lib/src/database/database_prefs_media.part.dart`）：身份名下全部 `srt_books` 行 + 正文书绑定的 `audiobooks` 行 / cue / 书架登记。`AudiobookRepository.deleteAudiobookIdentity` 只在它外面加墓碑与本地文件；备份 `_retainAudiobooks` 改按身份调 `deleteAudiobookIdentity`（裸库，不写墓碑、不删文件）。
+  - 存量修复进 v187 段 4（`packages/fushi_core/lib/src/database/migrations/v187/orphan_paired_srt_rows.dart`）：没有 `audiobooks` 行、名下全是配对行、登记的音频全部落在这个身份的派生持久目录（`audiobooks/<hash(bookKey 或 uid)>`）里且全都不在本机的身份，按身份删掉；宿主没登记有声书区域时不判、不删；可重跑。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/backup_audiobook_import_selectable_test.dart`（筛掉有声书的备份恢复后不剩配对行，独立字幕书留下）、`packages/fushi_core/test/migration_v187_test.dart` 段 4（收孤儿含对端键配对行；愈合态 / 有 audiobooks 行 / 引用导入 / 独立字幕书 / 生成正文字幕书不动；没登记区域不删；重跑不再删）、`fushi/test/media/audiobook/audiobook_delete_unshadows_book_test.dart`（两种 propagate 与对端键配对行删除后原书卡回来）、`fushi/test/sync/fushi_library_host_service_audio_test.dart`（host 删除连配对行、只写一条 audiobook 墓碑；脏行旁的独立字幕书留下）。
+- **备注**：引用导入的有声书被旧版删掉后，残留配对行指着用户自己仍在的文件，与愈合态分不开，存量修复不收；PR 建议的有声书卡「移除有声书」是新增可见菜单项，已登记拍板台 `pr4880b`。设备上未复测原始失败路径。

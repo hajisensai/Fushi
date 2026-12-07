@@ -1037,6 +1037,31 @@ mixin _FushiDbPrefsMedia
   Future<int> patchSrtBook(String uid, SrtBooksCompanion patch) =>
       (update(srtBooks)..where((t) => t.uid.equals(uid))).write(patch);
 
+  /// 有声书身份 [audiobookId]（I1）名下**全部行**的删除——单一身份删除的行部分，一个事务：
+  /// 身份名下全部 `srt_books` 行（配对行，含旧版误落的多条；独立字幕书就是它那一行，各自
+  /// 级联 uid 命名空间的 cue / 书架 / 合集 / 标签……，见 [deleteSrtBookByUid]），正文书绑定
+  /// 再删 `audiobooks` 行与正文 bookKey 命名空间的 cue / 书架登记（[deleteAudiobookByBookKey]；
+  /// 只剩配对行、没有 `audiobooks` 行时 cue 也在那里）。最后一行删掉时身份行由触发器删。
+  /// 返回删掉的 `srt_books` + `audiobooks` 行数；身份不存在时 0（幂等）。
+  ///
+  /// 不写墓碑、不碰磁盘：墓碑与「同时删除本地文件」是 app 删除口
+  /// （`AudiobookRepository.deleteAudiobookIdentity`）的事；持久目录由删行触发器释放引用、
+  /// 唯一回收器删。裸库上的调用方（备份筛选、v187 段 4 存量修复）与 app 删除口共用这一份，
+  /// 「删有声书」不再各写各的级联（只删 `audiobooks` 半边会留下配对行顶替书卡，BUG-5828）。
+  Future<int> deleteAudiobookIdentityRows(String audiobookId) =>
+      transaction(() async {
+        int rows = 0;
+        final List<SrtBookRow> srtRows = await (select(
+          srtBooks,
+        )..where((t) => t.audiobookId.equals(audiobookId))).get();
+        for (final SrtBookRow srt in srtRows) {
+          rows += await deleteSrtBookByUid(srt.uid);
+        }
+        final String? bookKey = bookKeyOfAudiobookId(audiobookId);
+        if (bookKey != null) rows += await deleteAudiobookByBookKey(bookKey);
+        return rows;
+      });
+
   Future<int> deleteAudiobookByBookKey(String bookKey) => transaction(() async {
     await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
     // TODO-616：纯有声书 shelf_entry 以 mediaType='srt'、entryKey=bookKey 登记
