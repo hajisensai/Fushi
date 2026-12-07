@@ -24,7 +24,10 @@ enum ReaderSessionVerdict {
 /// [currentAtSession] = 现行行是不是会话要写的位置，[baseAtSession] = 会话要写的位置是不是
 /// 它最后看见的位置（会话里用户没动过）。
 ///
-/// - 现行行仍是会话最后看见的那一行：没有别人写过，写。
+/// - 现行行仍是会话最后看见的那一行、会话也没动过（例如开书不翻页就关的 flush）：位置
+///   在位，不写、保留现行行的戳（BUG-5630）。戳同时是跨设备的新者胜判据与「最近阅读」
+///   排序键，原样再存换新戳会让只打开过的设备盖掉别的设备更远的进度。
+/// - 现行行仍是会话最后看见的那一行、会话动过：没有别人写过，写。
 /// - 别人写过，库里已经是会话的位置：已在位，不写，基线挪到现行行。
 /// - 别人写过、会话没动过（例如关书 flush 一个打开后没翻过的位置）：外部落地是更新的
 ///   事实，不写。
@@ -39,7 +42,12 @@ ReaderSessionVerdict decideSessionWrite({
   required bool Function() currentAtSession,
   required bool Function() baseAtSession,
 }) {
-  if ((currentStamp ?? 0) == baseStamp) return ReaderSessionVerdict.keepSession;
+  if ((currentStamp ?? 0) == baseStamp) {
+    // 没有行（首次打开）时 base 是空标记，照常落库。
+    return currentStamp != null && baseAtSession()
+        ? ReaderSessionVerdict.aligned
+        : ReaderSessionVerdict.keepSession;
+  }
   if (currentStamp != null && currentAtSession()) {
     return ReaderSessionVerdict.aligned;
   }

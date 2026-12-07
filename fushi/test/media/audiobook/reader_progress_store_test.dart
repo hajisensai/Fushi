@@ -417,6 +417,101 @@ void main() {
         ? ReaderCharAnchor.unmeasured
         : ReaderCharAnchor.exact(row.charOffset!);
 
+    // BUG-5630：没有别的写者时，开书不翻页就关的 flush 不写、不换戳。戳同时是跨设备
+    // 新者胜判据与「最近阅读」排序键，原样再存换新戳会让只打开过的设备盖掉别的设备
+    // 更远的进度。首次打开（没有行）照常落库；真的动了照常写并换戳。
+    test(
+      'unmoved flush with no other writer keeps the row and its stamp',
+      () async {
+        final ReaderPosition opened = await seed('p', 3, 1000);
+        final ReaderProgressSession session = repo.openSession(
+          'p',
+          opened: opened,
+          anchorOf: novelAnchor,
+        );
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(7),
+        );
+        expect(flush, isA<ReaderProgressAligned>());
+        expect(flush.written, isFalse);
+        final ReaderPosition kept = (await repo.findByBookUid('p'))!;
+        expect(kept.updatedAt, 1000);
+        expect(kept.charOffset, 7);
+        expect(session.base.updatedAt, 1000);
+
+        final ReaderProgressOutcome moved = await session.commit(
+          sectionIndex: 4,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(7),
+        );
+        expect(moved.written, isTrue);
+        expect((await repo.findByBookUid('p'))!.updatedAt, greaterThan(1000));
+        await session.close();
+      },
+    );
+
+    test('first open without a row still lands', () async {
+      final ReaderProgressSession session = repo.openSession(
+        'n',
+        opened: null,
+        anchorOf: novelAnchor,
+      );
+      final ReaderProgressOutcome first = await session.commit(
+        sectionIndex: 0,
+        normCharOffset: 0,
+        charAnchor: const ReaderCharAnchor.exact(0),
+      );
+      expect(first.written, isTrue);
+      expect(await repo.findByBookUid('n'), isNotNull);
+      await session.close();
+    });
+
+    test(
+      'measured anchor on an unanchored row fills only the anchor',
+      () async {
+        // 别的写者（同步 / Kavita）只给了分数，开书量出了精确锚：同一个位置多一项坐标，
+        // 补上锚，戳原样。
+        await repo.commit(
+          const AdoptedProgressWrite(
+            bookUid: 'u',
+            sectionIndex: 3,
+            normCharOffset: 500,
+            charAnchor: ReaderCharAnchor.none,
+            sourceStamp: 1000,
+            guard: SourceNewer(),
+          ),
+        );
+        final ReaderPosition opened = (await repo.findByBookUid('u'))!;
+        expect(opened.charOffset, isNull);
+        final ReaderProgressSession session = repo.openSession(
+          'u',
+          opened: opened,
+          anchorOf: novelAnchor,
+        );
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 500,
+          charAnchor: const ReaderCharAnchor.exact(1234),
+        );
+        expect(flush, isA<ReaderProgressAligned>());
+        final ReaderPosition filled = (await repo.findByBookUid('u'))!;
+        expect(filled.charOffset, 1234);
+        expect(filled.updatedAt, 1000);
+        expect(session.base.charOffset, 1234);
+        // 再关一次：锚已在，原样不写。
+        final ReaderProgressOutcome again = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 500,
+          charAnchor: const ReaderCharAnchor.exact(1234),
+        );
+        expect(again, isA<ReaderProgressAligned>());
+        expect((await repo.findByBookUid('u'))!.updatedAt, 1000);
+        await session.close();
+      },
+    );
+
     test('unmoved flush never overwrites a newer external landing', () async {
       final ReaderPosition opened = await seed('s', 3, 1000);
       final ReaderProgressSession session = repo.openSession(
@@ -628,6 +723,57 @@ void main() {
   // 精确偏移）。不换到阅读器坐标就拿库里的列比，开在无锚行上、一页没翻的会话会被判成
   // 「动过」：不跟外部落地，关书 flush 还把它盖回去。会话经 anchorOf 统一坐标后，四种
   // 阅读器在这种行上没动过都判 keepCurrent。
+  // BUG-5630：裁决规则本身（纯函数）。
+  group('decideSessionWrite', () {
+    ReaderSessionVerdict decide({
+      required int base,
+      required int? current,
+      required bool atBase,
+      bool atCurrent = false,
+    }) => decideSessionWrite(
+      baseStamp: base,
+      currentStamp: current,
+      currentAtSession: () => atCurrent,
+      baseAtSession: () => atBase,
+    );
+
+    test('no other writer, session unmoved: aligned (no write)', () {
+      expect(
+        decide(base: 1000, current: 1000, atBase: true, atCurrent: true),
+        ReaderSessionVerdict.aligned,
+      );
+    });
+
+    test('no other writer, session moved: keepSession', () {
+      expect(
+        decide(base: 1000, current: 1000, atBase: false),
+        ReaderSessionVerdict.keepSession,
+      );
+    });
+
+    test('no row yet (first open): keepSession even at the empty base', () {
+      expect(
+        decide(base: 0, current: null, atBase: true),
+        ReaderSessionVerdict.keepSession,
+      );
+    });
+
+    test('other writer: unchanged rules', () {
+      expect(
+        decide(base: 1000, current: 2000, atBase: true),
+        ReaderSessionVerdict.keepCurrent,
+      );
+      expect(
+        decide(base: 1000, current: 2000, atBase: false),
+        ReaderSessionVerdict.keepSession,
+      );
+      expect(
+        decide(base: 1000, current: 2000, atBase: true, atCurrent: true),
+        ReaderSessionVerdict.aligned,
+      );
+    });
+  });
+
   group('reader-domain anchors on an unanchored base row', () {
     int webtoonOffset(int? stored) =>
         stored == null || stored <= 0 ? 0 : stored.clamp(0, 1000);

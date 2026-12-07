@@ -1,0 +1,13 @@
+## BUG-5630 · 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度
+- **报告**：2026-11-28（修 BUG-5623 时顺查到同类问题，用户确认单独立项；拍板「在落库口统一做『没变不写』，覆盖所有阅读器」）
+- **真实性**：✅ 真 bug。阅读位置（`reader_positions`）跨设备按 `updatedAt` 新者胜（互联实时进度 `resolveLiveBookProgressWrite`、云同步 `sync_manager.dart` 的三方判定），书架 / 首页「最近阅读」也按它排；所以「内容没变、戳换新」的写入会让只开过书的设备盖掉别的设备更远的（离线）进度，并把书顶到最近阅读前面（用户口径：「打开不翻页不算读」）。新加的真 DB 测试在修复前复现：同一位置原样再存，`updatedAt` 从 1000 变成当前时刻。根因两层（upstream/develop `01b256937e` 行号）：
+  - 落库口不区分「变了」与「原样再存」：`ReaderPositionRepository.save` 每次都整行 upsert、`updatedAt: now`（`packages/fushi_audio/lib/src/audiobook/reader_position_repository.dart:64`）。所有本机阅读器（EPUB、PDF、漫画书级位置）和 Kavita 采用都走它。
+  - 小说阅读器把「开书时的落点」当成未落盘：落库基线 `_lastSavedSection` 开书时恒为 -1（`fushi/lib/src/pages/implementations/reader_fushi_page.dart:2705`），从存档恢复（`:3855`）也不改它，于是恢复落定后首个进度刷新的防抖保存（`fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart:1651`）必写一次；关书 / 退后台 / 进程退出的 `_flushPosition`（`:1906`）更是不比任何基线，直接 `_persistPosition` → `repo.save`（`:1695`）。恢复后实时量出的位置还会因重排 / 缩放 settle 与存档差一点，单靠库层「三列全同」挡不住这层漂移。
+- **[x] ① 已修复** — 集成时按 develop 的新结构重做（原 PR 的实现对着已删除的 `ReaderPositionRepository`，连同 `ReaderSavedPositionBaseline` 与真机探针一并弃用）。develop 已用单一进度仓 `ReaderProgressStore`（#4761）取代旧仓储，阅读器会话写入统一由 `decideSessionWrite`（`packages/fushi_core/lib/src/database/session_write_verdict.dart`）裁决；它在 `currentStamp == baseStamp`（没有别人写过）时直接 `keepSession`，不看会话动没动，进度仓随后盖上新本机戳，退出 flush（`reading_position_driver.dart` 每次都提交）照样换戳——bug 换了形态仍在。
+  - 根因修在单一裁决处，不在阅读器调用点加比较：没有别人写过且会话没动过（`baseAtSession()`）时返回 `aligned`，不写、保留现行行的戳；没有行（首次打开）照常落库。这一处同时覆盖小说 / PDF / 单章漫画的书级进度（`ReaderProgressStore`）和章节式漫画的章级进度（`MangaProgressStore`）。
+  - 精确锚从无到有（别的写者只给了分数，开书量出锚；按 `ReaderCharAnchor.sameAs` 口径 `unmeasured` 与 `exact` 同位，判 `aligned`）：`ReaderProgressStore._anchorFill` 只补上锚，`updatedAt` 原样。
+- **[x] ② 已加自动化测试** — `fushi/test/media/audiobook/reader_progress_store_test.dart`：`decideSessionWrite` 纯函数用例（没别人写过 + 没动 → aligned；动了 → keepSession；没有行 → keepSession；别人写过的三条规则不变）；真库用例（开书不动就 flush：`ReaderProgressAligned`、`updatedAt` 不变，再动一下写并换戳；首次打开没有行照常落库；无锚行开书量出锚只补锚、戳不变）。`packages/fushi_engine/test/media/manga/manga_progress_store_test.dart`：章会话没别的写者、没翻过，关章 flush 不写、戳原样，翻一页照常写。
+- **备注**：
+  - 用户可见的连带变化：小说 / PDF / 漫画开书不翻页就关，书架与首页「最近阅读」不再把这本书往前挪；这台设备的阅读位置不再因单纯打开就压过别的设备。第一次打开（还没有存档）照旧建位置行。
+  - 残余（原 PR 在旧结构上的实测，判据仍是同一类）：恢复落点与存档不同位（换了设备 / 字号后分页首字不同，跨设备采用来的位置常见）时仍算一次移动、照常落盘。实机验证（2026-11-29）：关着书时改了排版（如双页改单页），存档锚点落在新一屏的后半，阅读器报这一屏的首字，偷看一眼会把进度**往回挪最多一屏**（实测约 480 字）并换新戳，同步时这个更新的戳会胜出。修复前同样会写，不是回归；根治做法（落点屏内能看见存档位置就视为没动、保留存档锚点）会改变写入内容，留给维护者决定。
+  - 阅读器类修复按规矩应在真机复测原始失败路径（三种 view mode 开书即关、`reader_positions.updatedAt` 不变；两台设备互联），本轮未做，交给单独的实机测试。
