@@ -129,20 +129,46 @@ pid=
 # hit flutter's 30 s timeout; its /tmp is tmpfs (2026-12-08, BUG-5971). The
 # system temp dir is where the machine's owner chose to put scratch data.
 #
-# One directory per checkout (keyed by its path), private to this account;
-# the checkout lock keeps one batch per checkout, so any older tmp-* in it --
-# or under .git/fushi-dist, where batches kept it before -- belongs to a batch
-# that was killed before its cleanup ran.
+# One directory per checkout (keyed by its path), private to this account
+# and kept across batches. The shared /tmp is world-writable and the name is
+# predictable, so a name found there is used only when it is a real directory
+# (never a symlink: `find -P` reports a link as type l), owned by this uid,
+# mode 700 -- in a sticky /tmp nobody else can then rename or replace it. If
+# another account took the name first, a fresh mktemp directory is used and
+# its path kept in <state>/batch-tmp-root for the next batches (checked the same
+# way). Windows: TMPDIR is the user's own %TEMP%, which msys reports without
+# POSIX modes, so only the type and the absence of a link are checked there.
+tmp_root_ok() {
+  [ -n "$1" ] && [ ! -L "$1" ] || return 1
+  if [ -n "$windows" ]; then
+    [ -d "$1" ]
+  else
+    [ -n "$(find "$1" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2> /dev/null)" ]
+  fi
+}
 sys_tmp=${TMPDIR:-/tmp}
 sys_tmp=${sys_tmp%/}
-tmp_root="$sys_tmp/fushi-dist-$(id -u)-$(printf '%s' "$DIST_CHECKOUT" | cksum | cut -d' ' -f1)"
-mkdir -p -m 700 "$tmp_root" 2> /dev/null
-if [ ! -d "$tmp_root" ] || [ ! -O "$tmp_root" ]; then
-  echo "error: temp root $tmp_root is missing or not this account's" >&2
-  exit 2
+tmp_root=$(cat "$state/batch-tmp-root" 2> /dev/null)
+if ! tmp_root_ok "$tmp_root"; then
+  tmp_root="$sys_tmp/fushi-dist-$(id -u)-$(printf '%s' "$DIST_CHECKOUT" | cksum | cut -d' ' -f1)"
+  mkdir -m 700 "$tmp_root" 2> /dev/null
+  if ! tmp_root_ok "$tmp_root"; then
+    tmp_root=$(mktemp -d "$sys_tmp/fushi-dist-$(id -u)-XXXXXXXX") &&
+      tmp_root_ok "$tmp_root" ||
+      { echo "error: no private temp root under $sys_tmp" >&2; exit 2; }
+  fi
+  echo "$tmp_root" > "$state/batch-tmp-root"
 fi
-rm -rf "$state"/tmp-* "$tmp_root"/tmp-*
 tmp="$tmp_root/tmp-$$"
+# worker_kill.sh, or the heartbeat once the ssh session is gone, stops this
+# script; its trap takes the test tree down, so no further chunk / file
+# starts (worker_proc.sh: the holder record and the lock's heartbeat).
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
+wp_work_begin "$state" run
+# Only now, holding the checkout, may another batch's temp dirs go: an
+# invocation that is turned away (lock lost, memory short) must not remove
+# the temp root of the batch that does hold it.
+rm -rf "$state"/tmp-* "$tmp_root"/tmp-*
 mkdir -p "$tmp"
 export TMPDIR="$tmp"
 if [ -n "$windows" ]; then
@@ -151,11 +177,6 @@ if [ -n "$windows" ]; then
   TMP=$TEMP
   export TEMP TMP
 fi
-# worker_kill.sh, or the heartbeat once the ssh session is gone, stops this
-# script; its trap takes the test tree down, so no further chunk / file
-# starts (worker_proc.sh: the holder record and the lock's heartbeat).
-trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
-wp_work_begin "$state" run
 
 # This worker's own controls (DIST_CHECKOUT, DIST_TENURE, DIST_MEM_*, ...)
 # stay out of the work: a suite that runs the worker scripts on a fake

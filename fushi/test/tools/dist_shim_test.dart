@@ -660,6 +660,104 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test(
+    'worker_run.sh never uses a temp root that is a link or not its own, '
+    'and a refused batch sweeps nothing',
+    () async {
+      // The temp root's name in the shared /tmp is predictable: another
+      // account could plant a symlink there to make the sweep
+      // (`rm -rf <root>/tmp-*`) delete inside the link's target. And the
+      // sweep may only run once the batch holds the checkout: one turned
+      // away must not remove the temp root of the batch that holds it.
+      final Directory co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      Directory('${co.path}/fushi/test').createSync(recursive: true);
+      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+      final Directory state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      final File owner = File('${state.path}/lock/owner')
+        ..writeAsStringSync('$_runA\n');
+      final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+      final Directory bin = Directory('${co.path}/bin')..createSync();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\nmkdir "\$TMPDIR/flutter_tools.leak"\n',
+      );
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+      Future<ProcessResult> runBatch() => Process.run(
+        bash,
+        <String>[
+          '-c',
+          r'PATH="$1:$PATH" exec bash "$0" 0 < "$2"',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh',
+          bin.path,
+          (File(
+            '${home.path}/files',
+          )..writeAsStringSync('test/a_test.dart\n')).path,
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'TMPDIR': sysTmp.path,
+        }),
+      );
+
+      // Another account's link sits at the predictable name.
+      final String checkout =
+          '${Process.runSync(bash, <String>['-c', r'cd "$0" && pwd', co.path]).stdout}'
+              .trim();
+      final String uid = '${Process.runSync('id', <String>['-u']).stdout}'
+          .trim();
+      final String sum =
+          '${Process.runSync(bash, <String>['-c', r'printf %s "$0" | cksum', checkout]).stdout}'
+              .trim()
+              .split(' ')
+              .first;
+      final Directory victim = Directory('${home.path}/victim')..createSync();
+      File('${victim.path}/tmp-1')
+        ..createSync()
+        ..writeAsStringSync('keep');
+      Link('${sysTmp.path}/fushi-dist-$uid-$sum').createSync(victim.path);
+
+      ProcessResult r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${victim.path}/tmp-1').existsSync(),
+        isTrue,
+        reason: 'the sweep must not follow a planted link',
+      );
+      final String root = File(
+        '${state.path}/batch-tmp-root',
+      ).readAsStringSync().trim();
+      expect(root, isNot('${sysTmp.path}/fushi-dist-$uid-$sum'));
+      expect(FileSystemEntity.isLinkSync(root), isFalse);
+      expect(Directory(root).existsSync(), isTrue);
+
+      // Another run holds the checkout now: this batch is turned away and
+      // the holder's temp dirs stay.
+      final Directory live = Directory('$root/tmp-99')..createSync();
+      final Directory liveOld = Directory('${state.path}/tmp-98')..createSync();
+      owner.writeAsStringSync('$_runB\n');
+      r = await runBatch();
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(live.existsSync(), isTrue, reason: 'refused: swept nothing');
+      expect(liveOld.existsSync(), isTrue, reason: 'refused: swept nothing');
+
+      // Back on its own lock, the next batch reuses the recorded root.
+      owner.writeAsStringSync('$_runA\n');
+      r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${state.path}/batch-tmp-root').readAsStringSync().trim(),
+        root,
+      );
+      expect(Directory(root).listSync(), isEmpty);
+    },
+    skip: Platform.isWindows
+        ? 'POSIX: the shared /tmp and its symlinks (Windows uses %TEMP%)'
+        : false,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
     'worker_kill.sh takes down a batch whose processes ignore TERM',
     () async {
       // The flutter tool merging coverage handles TERM only minutes later; a
