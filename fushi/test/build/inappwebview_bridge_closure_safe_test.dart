@@ -112,7 +112,7 @@ String _evalConcat(
       continue;
     }
     final Match? ident = RegExp(
-      r'[A-Za-z_][A-Za-z0-9_.]*(\(\))?',
+      r'[A-Za-z_][A-Za-z0-9_.]*(?:\(\))?',
     ).matchAsPrefix(source, i);
     expect(ident, isNotNull, reason: 'unexpected token at $i: $c');
     out.write(resolve(ident!.group(0)!));
@@ -178,8 +178,10 @@ String _appleBridgeJs(String platform) {
   expect(start, isNonNegative);
   final int end = swift.indexOf('\n"""', start + open.length);
   final String literal = swift.substring(start + open.length, end);
-  final String js = literal.replaceAllMapped(RegExp(r'\\\((\w+)\)'), (Match m) {
-    return switch (m.group(1)) {
+  // `\(NAME)` -> NAME without a capture group: the whole match minus `\(` and `)`.
+  final String js = literal.replaceAllMapped(RegExp(r'\\\(\w+\)'), (Match m) {
+    final String interpolation = m.group(0)!;
+    return switch (interpolation.substring(2, interpolation.length - 1)) {
       'JAVASCRIPT_BRIDGE_NAME' => _bridgeName,
       // Upstream WebMessageChannelJS.swift / WindowIdJS.swift constants.
       'WEB_MESSAGE_CHANNELS_VARIABLE_NAME' =>
