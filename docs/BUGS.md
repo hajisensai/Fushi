@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5193 条。点号进各自文件。
+> 共 5194 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -51,6 +51,7 @@
 | [BUG-5912](bugs/BUG-5912-overlay-image-scheme-content-type.md) | 🚧 | 🚧 | 三端桌面查词浮窗的 image:// 媒体一律按 application/octet-stream 下发，SVG 外字 / 声调图不显示 |
 | [BUG-5911](bugs/BUG-5911-game-cover-writer-deletes-managed-files.md) | ✅ | ✅ | 换游戏封面的写口绕过账本直接删受管封面文件，新图写失败时指针指着已删的文件 |
 | [BUG-5910](bugs/BUG-5910-engine-rss-assert-process-wide.md) | ✅ | ✅ | 引擎测试用整个测试进程的 maxRss / currentRss 断言单次操作的峰值内存，并发伪红、早有高峰时假绿 |
+| [BUG-5910](bugs/BUG-5910-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5909](bugs/BUG-5909-libwebrtc-zero-byte-zip-cached.md) | 🚧 | 🚧 | 下载失败留下的 0 字节 / 半截 libwebrtc zip 被下次构建当成已下载 |
 | [BUG-5907](bugs/BUG-5907-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5906](bugs/BUG-5906-ext-action-popup-i18n-race.md) | ✅ | ✅ | ext-action-popup-i18n-race |

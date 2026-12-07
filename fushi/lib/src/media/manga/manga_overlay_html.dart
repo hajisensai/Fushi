@@ -680,9 +680,11 @@ bool _mangaRegionsHaveWordGap(
 /// 留白），故 div getBoundingClientRect 与页图像素是纯线性映射。
 ///
 /// [geometryPending]（只在 [fitToDisplay] 时有意义）：本页的 `data-pw` / `data-ph` 还是
-/// 占位值（在线直读章没取到的页）。按占位尺寸算不出该要多宽的降采样图，所以这页先直接
-/// 挂原图（`src` 与 `data-src` 同值）并打 `data-fit-pending`；原图到了、真实尺寸回填后
-/// 页面脚本摘掉标记，再按显示宽度换成降采样 / 画质缩放的图。
+/// 占位值（在线直读章没取到的页）。按占位尺寸算不出该要多宽的降采样图，所以这页打
+/// `data-fit-pending`，脚本先给它挂原图（`data-src`）；原图到了、真实尺寸回填后页面脚本
+/// 摘掉标记，再按显示宽度换成降采样 / 画质缩放的图。
+///
+/// 页图的 src 一律不写进 HTML（只写 `data-src`），由文档脚本在视口可用后挂（BUG-5910）。
 String mangaPageDivHtml(
   MokuroImage page,
   String imgSrc, {
@@ -755,12 +757,12 @@ String mangaPageDivHtml(
       '$sizingCss'
       'aspect-ratio:${_num(w)}/${_num(h)};">'
       '<div class="manga-source" style="position:absolute;inset:0;container-type:inline-size;">'
-      // fitToDisplay（BUG-4704）：不在 HTML 里写 src，只留 data-src；文档脚本按本页排版
-      // 宽度 × devicePixelRatio 算出需要的像素宽，再把带 `fit=` 的 src 挂上去（_refitPage），
-      // 浏览器就不会先把整张原图取来解码一遍。
-      // 尺寸未知的页（fitPending）先挂原图：src 照写，data-src 留给回填尺寸后的 _refitPage。
-      '<img ${fitPending ? 'src="${_escapeAttr(imgSrc)}" ' : ''}'
-      '${fitToDisplay ? 'data-src' : 'src'}="${_escapeAttr(imgSrc)}" loading="$loading" '
+      // 页图一律不在 HTML 里写 src，只留 data-src，由文档脚本在视口有了真实尺寸之后挂上
+      // （_refitPage）：降采样时按本页排版宽度 × devicePixelRatio 要带 `fit=` 的图（BUG-4704，
+      // 浏览器不会先把整张原图取来解码一遍）；不降采样 / 尺寸未知（fitPending）的页挂原图。
+      // BUG-5910：新建的 WebView 可能先按 0×0 解析文档——此刻写在 HTML 里的 src 全部「在视口
+      // 里」，loading="lazy" 拦不住，整卷原图一次全取；src 只能等脚本确认视口可用再挂。
+      '<img data-src="${_escapeAttr(imgSrc)}" loading="$loading" '
       'fetchpriority="$fetchPriority" decoding="async" '
       'style="pointer-events:none;object-fit:${scaleType == MangaScaleType.stretch ? 'fill' : 'contain'};">'
       '${mangaOcrBoxesHtml(page)}'
@@ -1436,6 +1438,13 @@ String _mangaGestureJs({
   // 缩放档只给屏上那一页（跨页模式的当前跨页 / 条漫里与视口相交的页），1 / 2 / 4 / 8：
   // 放大看细节时换更高的档，清晰度不降；屏外的页恒取 1 档，预热的邻页不跟着放大。
   var FIT_IMAGES = $fitImagesToDisplay;
+  // 视口可用（BUG-5910）：新建的 WebView 常在 Flutter 给它尺寸之前就解析文档，收起时也会
+  // 缩成 0×0。0×0 下排版缩放 ≤ 0、每个跨页 0 宽叠在一处——此刻挂 src，loading="lazy" 认为
+  // 整卷每页都在视口里，原图一次全取；等真实尺寸到了再按显示宽度把每页重取一遍。排版与挂图
+  // 一律以它为闸：不可用时什么都不做，等第一次可用的 resize 再排（_layoutPagesWhenReady）。
+  function _viewportReady(){
+    return window.innerWidth > 0 && window.innerHeight > 0;
+  }
   // 画质缩放（FIT_EXACT）：不取整档，按屏上**精确的物理像素宽**要图（屏上的页连 ZOOM 一起算），
   // 拿到的图与屏幕像素一一对应，再由 _updateCrisp 点对点上屏——画面只经过内核一次重采样。
   // URL 上带画质档（`fq=1` / `fq=g`）——响应由 URL 完全决定，切开关后 WebView 的 max-age 缓存
@@ -1457,6 +1466,20 @@ String _mangaGestureJs({
     if (!IS_WEBTOON) return Number(page.getAttribute('data-spread')) === CURRENT;
     var r = page.getBoundingClientRect();
     return r.bottom > 0 && r.top < window.innerHeight;
+  }
+  // 预热窗口（BUG-5910 同族）：分页模式下当前跨页 ±WARM_RADIUS（_warmNeighbours 提成
+  // eager 的那几页），长条模式下视口上下各一屏。窗口外已有画面的页转屏 / 改窗口大小后不换档，
+  // 记成过期（__fitStale，计数 _staleFitPages），回到窗口里再换——不然转屏时
+  // _scheduleRefit 给每张读过的页各发一张新档图，又是一波在途回复堆在 Java 堆里。
+  var WARM_RADIUS = 2;
+  var _staleFitPages = 0;
+  function _pageInWarmWindow(page){
+    if (IS_WEBTOON) {
+      var r = page.getBoundingClientRect();
+      var h = window.innerHeight;
+      return r.bottom > -h && r.top < 2 * h;
+    }
+    return Math.abs(Number(page.getAttribute('data-spread')) - CURRENT) <= WARM_RADIUS;
   }
   function _fitWidthFor(page){
     var pw = Number(page.dataset.pw) || 0;
@@ -1506,18 +1529,34 @@ String _mangaGestureJs({
   function _isFittedImage(img){
     return (img.getAttribute('src') || '').indexOf('$kMangaFitQueryParam=') >= 0;
   }
+  // 给页图挂 src（页图的 src 只由这里挂，HTML 里只有 data-src）。原图只在「没有可适配的
+  // 宽度」时取：不降采样、尺寸还是占位值（在线直读没取到的页：按占位尺寸算的档是错的，先取
+  // 原图、回填真实尺寸后再换档）、manga.json 没给尺寸。排版缩放还不知道（视口不可用 / 还没
+  // 排版）不是取原图的理由——那正是 BUG-5910 整卷原图齐取的来路；这时什么都不挂，排版后
+  // _layoutSource 会再调到这里。
   function _refitPage(page){
-    if (!FIT_IMAGES || page.getAttribute('data-nofit') === '1') return;
-    // 尺寸还是占位值（在线直读没取到的页）：按占位尺寸算的档是错的，等原图回填尺寸。
-    if (page.getAttribute('data-fit-pending') === '1') return;
+    if (!_viewportReady()) return;
     var img = page.querySelector('img');
     var base = img && img.getAttribute('data-src');
-    if (!base) return;
-    var width = _fitWidthFor(page);
-    var next = width > 0
-        ? base + (base.indexOf('?') < 0 ? '?' : '&') + '$kMangaFitQueryParam=' + width + FIT_HQ +
-            (FIT_TEXT_GAMMA ? '&$kMangaFitTextBoxQueryParam=' + (page.getAttribute('data-tb') || '0') : '')
-        : base;
+    if (!base || page.getAttribute('data-nofit') === '1') return;
+    var next = base;
+    if (FIT_IMAGES && page.getAttribute('data-fit-pending') !== '1' &&
+        Number(page.dataset.pw) > 0) {
+      var width = _fitWidthFor(page);
+      if (!(width > 0)) return;
+      next = base + (base.indexOf('?') < 0 ? '?' : '&') + '$kMangaFitQueryParam=' + width + FIT_HQ +
+          (FIT_TEXT_GAMMA ? '&$kMangaFitTextBoxQueryParam=' + (page.getAttribute('data-tb') || '0') : '');
+    }
+    // 预热窗口外、已经有画面的页不换档（BUG-5910 同族）：只记一笔过期，等它回到窗口里
+    // （翻页的 _warmNeighbours / 长条滚动）再换。浏览器对显示过的页图不再懒加载，改它的
+    // src 会立刻去取：读过一百页后转屏，每张读过的页都会各取一张新档图。
+    var stale = !_pageInWarmWindow(page) && img.naturalWidth > 0 &&
+        !!img.getAttribute('src') && img.getAttribute('src') !== next;
+    if (stale !== !!page.__fitStale) {
+      page.__fitStale = stale;
+      _staleFitPages += stale ? 1 : -1;
+    }
+    if (stale) return;
     _swapPageSrc(img, next);
   }
   // 换掉正在显示的页图（BUG-5351）：缩放档变了（双击放大 / 缩回后 200ms 的 _scheduleRefit）
@@ -1566,6 +1605,8 @@ String _mangaGestureJs({
   // 让已加载的页每跨过一个 128 px 档就排一次整张转码，旧档请求也不会被丢弃。
   // resize 路径只重排盒子，换图交给 200 ms 合并的 _scheduleRefit，停手后只取最终档。
   function _layoutSourceBox(page){
+    // 0×0 视口排出来的盒子是 0 宽（BUG-5910）：不排，保留上一次可用视口下的排版。
+    if (!_viewportReady()) return;
     var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
     var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
     var rotated = ROTATE_WIDE && crop.width > crop.height * 1.15;
@@ -1682,10 +1723,24 @@ String _mangaGestureJs({
       document.documentElement.style.background=page.__background;
     }
   }
-  document.querySelectorAll('.manga-page').forEach(function(page){
-    _layoutSource(page);
-  });
+  // 首次排版 + 挂图（BUG-5910）：视口可用才做；文档按 0×0 解析时推迟到第一次可用的
+  // resize，届时立刻排、立刻挂当前页的图（不走 200 ms 合并），loading="lazy" 也才按真实
+  // 视口判远近。返回是否刚做了首排。
+  var _pagesLaidOut = false;
+  function _layoutPagesWhenReady(){
+    if (_pagesLaidOut || !_viewportReady()) return false;
+    _pagesLaidOut = true;
+    document.querySelectorAll('.manga-page').forEach(_layoutSource);
+    return true;
+  }
+  _layoutPagesWhenReady();
   window.addEventListener('resize',function(){
+    // 缩成 0×0（WebView 被收起 / 还没给尺寸）：保留现有排版与页图，不按 0 宽换档。
+    if (!_viewportReady()) return;
+    if (_layoutPagesWhenReady()) {
+      _applyWidePolicy();
+      return;
+    }
     document.querySelectorAll('.manga-page').forEach(_layoutSourceBox);
     _applyWidePolicy();
     _scheduleRefit();
@@ -2111,9 +2166,10 @@ String _mangaGestureJs({
   // 一块空白，松手动画里再补解码掉帧。每次落位都把 ±2 跨页提成 eager 并请求
   // 异步解码（decode() 只排队、不阻塞主线程）。
   function _warmNeighbours(target){
-    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图。
+    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图；转屏后积下的
+    // 过期页（_refitPage 的 __fitStale）进了预热窗口也在这一轮换档。
     _scheduleRefit();
-    for (var d = -2; d <= 2; d++) {
+    for (var d = -WARM_RADIUS; d <= WARM_RADIUS; d++) {
       var imgs = document.querySelectorAll(
         '.manga-page[data-spread="'+(target + d)+'"] img');
       for (var i = 0; i < imgs.length; i++) {
@@ -4041,8 +4097,9 @@ String _mangaGestureJs({
               LAST_VISIBLE_PAGES.indexOf(index) < 0;
         });
         LAST_VISIBLE_PAGES = visiblePages;
-        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）。
-        if (ZOOM > 1.01) _scheduleRefit();
+        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）；转屏后积下的
+        // 过期页滚回预热窗口时换成新档（BUG-5910 同族）。
+        if (ZOOM > 1.01 || _staleFitPages > 0) _scheduleRefit();
         b.callHandler('onMangaScroll', JSON.stringify({ fraction: fraction, topPage: topPage, visiblePages: visiblePages }));
       }, 120);
     }, {passive: true});
