@@ -75,3 +75,13 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   }
   return actions;
 }
+
+/// 独立字幕书卡（正文由字幕生成 / 没有书行，非配对行）的「重新导入」：它没有有声书工作室
+/// 同组，不进有声工作台，仍是原来那一项（内容组，落在「更多」里）。有声入口的文案只在
+/// 本文件排（守卫 `test/pages/book_card_audio_actions_test.dart`），所以它也在这里建。
+DialogQuickAction standaloneSrtReimportAction(VoidCallback onPressed) =>
+    DialogQuickAction(
+      label: t.srt_book_reimport,
+      icon: Icons.headphones_outlined,
+      onPressed: onPressed,
+    );

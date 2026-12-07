@@ -359,6 +359,7 @@ void _orphanedPairedSrtRows() {
     tmp = Directory.systemTemp.createTempSync('fushi_v187_orphan_');
     docs = p.join(tmp.path, 'docs');
     Directory(docs).createSync(recursive: true);
+    Directory(p.join(tmp.path, 'db')).createSync(recursive: true);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 

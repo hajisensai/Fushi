@@ -165,6 +165,15 @@ void main() {
 
   Finder srtCard(String uid) => find.byKey(ValueKey<String>('srt_entry_$uid'));
 
+  /// 独立字幕书的「重新导入」与 develop 一样在「更多 ›」里，不在顶层工作台：把它改成
+  /// 高亮的工作台入口是未拍板的 UI 变化（集成 #4881 时拆出，拍板台 pr4881c）。
+  Future<void> expectReimportInMore(WidgetTester tester) async {
+    expect(find.text(t.srt_book_reimport), findsNothing);
+    await tester.tap(find.byKey(const ValueKey<String>('item_menu_more')));
+    await tester.pumpAndSettle();
+    expect(find.text(t.srt_book_reimport), findsOneWidget);
+  }
+
   testWidgets('EPUB 有声书卡：工作台是「重新导入」在上、「制作有声书」紧随', (WidgetTester tester) async {
     await seedEpub('abKey', 'Audio Book');
     final SrtBook paired = seedSrt(uid: 'srtbook_epub_abKey', bookKey: 'abKey');
@@ -194,12 +203,12 @@ void main() {
     );
     await openMenu(tester, srtCard(generated.uid));
 
-    expect(find.text(t.srt_book_reimport), findsOneWidget);
     expect(
       find.text(t.audiobook_studio_title),
       findsNothing,
       reason: '拿 TTS 给转写稿配音再换掉真实录音没有意义',
     );
+    await expectReimportInMore(tester);
   });
 
   testWidgets('没有书行的纯字幕书卡：没有有声书工作室', (WidgetTester tester) async {
@@ -209,8 +218,8 @@ void main() {
     );
     await openMenu(tester, srtCard(standalone.uid));
 
-    expect(find.text(t.srt_book_reimport), findsOneWidget);
     expect(find.text(t.audiobook_studio_title), findsNothing);
+    await expectReimportInMore(tester);
   });
 
   /// [label] 是不是渲染在有声工作台行里（而不是快捷位）。
@@ -238,7 +247,7 @@ void main() {
     expect(inWorkbenchRow(t.srt_book_reimport), isTrue);
   });
 
-  testWidgets('独立字幕书的「重新导入」留在快捷位，不进有声工作台', (WidgetTester tester) async {
+  testWidgets('独立字幕书的「重新导入」留在「更多」里，不进有声工作台', (WidgetTester tester) async {
     await seedEpub('genKey2', 'Generated 2');
     final SrtBook generated = seedSrt(
       uid: 'srtbook_1700000000002',
@@ -246,12 +255,12 @@ void main() {
     );
     await openMenu(tester, srtCard(generated.uid));
 
-    expect(find.text(t.srt_book_reimport), findsOneWidget);
     expect(
-      inWorkbenchRow(t.srt_book_reimport),
-      isFalse,
-      reason: '把它改成高亮的工作台入口是未拍板的 UI 变化（集成 #4881 时拆出）',
+      find.byKey(const ValueKey<String>('item_menu_workbench')),
+      findsNothing,
     );
+    await expectReimportInMore(tester);
+    expect(inWorkbenchRow(t.srt_book_reimport), isFalse);
   });
 
   testWidgets('书卡：导入有声书在上、制作有声书紧随（与有声书卡同一构建点）', (WidgetTester tester) async {

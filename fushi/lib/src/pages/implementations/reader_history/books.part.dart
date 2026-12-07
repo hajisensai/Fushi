@@ -448,14 +448,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // 换字幕的一类（首次导入 cue 解析失败才会落成孤儿）。
         if (!listening) return const <DialogAction>[];
         return <DialogAction>[
-          DialogQuickAction(
-            label: t.srt_book_reimport,
-            icon: Icons.headphones_outlined,
-            onPressed: () async {
-              Navigator.pop(menu);
-              await _openSrtBookReimport(book);
-            },
-          ),
+          standaloneSrtReimportAction(() async {
+            Navigator.pop(menu);
+            await _openSrtBookReimport(book);
+          }),
         ];
       case BookMenuAction.importAudiobook ||
           BookMenuAction.reimportAudiobook ||
