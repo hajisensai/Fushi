@@ -168,11 +168,8 @@ final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
 /// FutureProvider，书架菜单 / 批量 / 关书各自失效，ctl / AI ops 的
 /// `setBooksFinished` 调用方根本不失效，合集页与首页就停在旧值）。
 final completedEpubBookKeysProvider = StreamProvider<Set<String>>((ref) {
-  return ref
-      .watch(appProvider)
-      .database
-      .watchCompletedEpubBookKeys()
-      .distinct(setEquals);
+  final FushiDatabase db = ref.watch(appProvider).database;
+  return db.watchCompletedEpubBookKeys().distinct(setEquals);
 });
 
 /// bookKey → `EpubBooks.uid` 换算表（v82）。书架/首页的通货是 MediaItem
