@@ -1627,6 +1627,8 @@ class AnotherPopupPart {
           <String>{'fontSize:'},
       'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_text.dart':
           <String>{'fontSize:'},
+      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_echo.dart':
+          <String>{'fontSize:'},
       'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_glyph_atlas.dart':
           <String>{'fontSize:'},
       'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart':

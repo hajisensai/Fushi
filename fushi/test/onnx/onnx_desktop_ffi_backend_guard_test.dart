@@ -18,11 +18,17 @@
 // - 服务端 OCR 与 app 用同一个 resolveInputs 挂点，不再另包会话装饰器。
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/onnx/onnx_backend.dart';
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
     show FfiOnnxSessionFactory;
 import 'package:path/path.dart' as p;
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart' show maskComments;
 
 /// 仓库根（测试 cwd 是 fushi/）。
 Directory _repoRoot() {
@@ -54,14 +60,32 @@ Map<String, String> _libSources(Directory root) {
   };
 }
 
-/// 去掉 `//` 行注释（含 `///` 文档注释），只看代码。
-String _code(String source) => source
-    .split('\n')
-    .map((String line) {
-      final int i = line.indexOf('//');
-      return i < 0 ? line : line.substring(0, i);
-    })
-    .join('\n');
+/// 后端工厂类名。
+const Set<String> _factoryNames = <String>{
+  'OrtOnnxSessionFactory',
+  'FfiOnnxSessionFactory',
+  'OrtOcrSessionFactory',
+};
+
+/// [source] 里构造 [_factoryNames] 之一的类名（按语法树：注释与字符串里的同名文本不算；
+/// 未解析的语法树里不带 `new` / `const` 的构造是裸 [MethodInvocation]）。
+List<String> _factoryConstructions(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  return <String>[
+    for (final Expression e in nodesOf<Expression>(unit))
+      if (e case InstanceCreationExpression(
+        :final ConstructorName constructorName,
+      ) when _factoryNames.contains(constructorName.type.name.lexeme))
+        constructorName.type.name.lexeme
+      else if (e case MethodInvocation(
+        :final SimpleIdentifier methodName,
+      ) when isBareCall(e) && _factoryNames.contains(methodName.name))
+        methodName.name,
+  ];
+}
 
 /// 移动端插件后端的两个文件：只有它们可以 import 插件。
 const Set<String> _pluginBackendFiles = <String>{
@@ -87,7 +111,7 @@ void main() {
     final List<String> offenders = <String>[
       for (final MapEntry<String, String> e in _libSources(root).entries)
         if (!_pluginBackendFiles.contains(e.key) &&
-            _code(e.value).contains('package:flutter_onnxruntime/'))
+            maskComments(e.value).contains('package:flutter_onnxruntime/'))
           e.key,
     ];
     expect(
@@ -100,14 +124,10 @@ void main() {
   });
 
   test('后端工厂只在 onnx_backend.dart 构造（OCR 的移动端工厂只在其定义文件）', () {
-    final RegExp construct = RegExp(
-      r'(?<![A-Za-z_])(OrtOnnxSessionFactory|FfiOnnxSessionFactory|OrtOcrSessionFactory)\(',
-    );
     final List<String> offenders = <String>[];
     for (final MapEntry<String, String> e in _libSources(root).entries) {
       if (e.key == _backendSelector) continue;
-      for (final RegExpMatch m in construct.allMatches(_code(e.value))) {
-        final String name = m.group(1)!;
+      for (final String name in _factoryConstructions(e.value)) {
         // 定义处的构造器声明 / super 调用不算。
         if (e.key == 'fushi/lib/src/ocr/ocr_inference_ort.dart' &&
             name == 'OrtOcrSessionFactory') {
@@ -230,7 +250,7 @@ void main() {
   });
 
   test('服务端 OCR 用共享工厂的 resolveInputs 挂点，不另包会话装饰器', () {
-    final String server = _code(
+    final String server = maskComments(
       _read(root, 'packages/fushi_server/lib/src/ocr_session_factory.dart'),
     );
     expect(server, contains('resolveInputs:'));

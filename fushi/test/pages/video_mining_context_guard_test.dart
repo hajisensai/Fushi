@@ -575,7 +575,9 @@ void main() {
       compactCode(resolve),
       contains(
         compactCode(
-          'stillFrameAtMs: mergedRange == null ? (controller.positionMs ?? 0)',
+          // 无字幕时间时猜的区间（untimed）以查词那一刻为封面；其余同上。
+          'stillFrameAtMs: untimed != null ? untimed.lookupPositionMs : '
+          'mergedRange == null ? (controller.positionMs ?? 0)',
         ),
       ),
     );

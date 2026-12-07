@@ -332,19 +332,16 @@ runs:
       final String prepare = read('fushi/tool/dist_test/worker_prepare.sh');
       // pub_key=$(git ls-files -s -- … | git hash-object --stdin)：取这条命令
       // 本身（可跨行续写），看它把两套补丁机制的实现都算进去。
-      final int keyAt = prepare.indexOf(r'pub_key=$(git ls-files');
+      final RegExpMatch? keyMatch = RegExp(
+        r'pub_key=\$\(git ls-files(?:(?!git hash-object).)*git hash-object',
+        dotAll: true,
+      ).firstMatch(prepare);
       expect(
-        keyAt,
-        greaterThanOrEqualTo(0),
-        reason: 'worker_prepare.sh 找不到 pub_key',
+        keyMatch,
+        isNotNull,
+        reason: 'worker_prepare.sh 的 pub_key 要经 git hash-object 算',
       );
-      final int keyEnd = prepare.indexOf('git hash-object', keyAt);
-      expect(
-        keyEnd,
-        greaterThan(keyAt),
-        reason: 'pub_key 要经 git hash-object 算',
-      );
-      final String keyCmd = prepare.substring(keyAt, keyEnd);
+      final String keyCmd = keyMatch![0]!;
       for (final String mechanism in <String>[
         'fushi/tool/patched_pub.dart',
         'fushi/tool/flutter_sdk_store.dart',
