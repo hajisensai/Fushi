@@ -34,6 +34,9 @@ void main() {
     const Set<String> perRunLogs = <String>{
       // .codex-test/dist/<runId>/run.log, batches.jsonl, <what>.<node>.log
       'tool/sched/sched_dist_job.dart',
+      // GitHub Actions' $GITHUB_ENV / $GITHUB_PATH command files (one line
+      // each per `ensure`), owned and discarded by the runner per job.
+      'tool/flutter_sdk_store.dart',
     };
     final List<String> offenders = <String>[];
     int seen = 0;

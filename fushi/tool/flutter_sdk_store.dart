@@ -701,13 +701,16 @@ Future<String> ensureCheckoutSdk(FlutterSdkStoreEnv env, {String? base}) async {
       '${sdk.engineVersion}',
     );
   }
-  final String entry = await _withStoreShared(
-    env,
-    () => ensureEntry(env, sdk, inputs),
-  );
-  _writeRecord(env.repoRoot, entry);
-  _registerCheckout(env, inputs.key);
-  return entry;
+  // The record and the registration are written while the GC lock is still
+  // held shared: an entry reused here may be idle past kEntryMaxIdle with no
+  // checkout recording it yet, and a gc between "built / found" and
+  // "recorded" would delete it under this checkout.
+  return _withStoreShared(env, () async {
+    final String entry = await ensureEntry(env, sdk, inputs);
+    _writeRecord(env.repoRoot, entry);
+    _registerCheckout(env, inputs.key);
+    return entry;
+  });
 }
 
 /// Makes sure a complete `<store>/<key>` exists for [inputs] made from [sdk]
@@ -868,7 +871,12 @@ void applySdkPatchSet(
             final File f = File('$root/${fp.path}');
             if (!f.existsSync()) return null;
             final String text = utf8.decode(f.readAsBytesSync());
-            crlf[fp.path] = text.contains('\r\n');
+            // Batch files are always written CR LF, whatever the file has
+            // now (BUG-5824: a launcher that went LF made cmd.exe miss
+            // `:do_ensure_engine_version` and `flutter --version` spin
+            // forever; taking the line ending from the file itself kept it
+            // LF). Others keep their own.
+            crlf[fp.path] = _isBatchFile(fp.path) || text.contains('\r\n');
             return _splitLines(text.replaceAll('\r\n', '\n'));
           }();
       if (lines == null) {
@@ -886,6 +894,12 @@ void applySdkPatchSet(
     final String out = crlf[e.key]! ? text.replaceAll('\n', '\r\n') : text;
     _writeAtomic(f, out, keepModeOf: f);
   }
+}
+
+/// Whether [path] is a Windows batch file (`.bat` / `.cmd`, any case).
+bool _isBatchFile(String path) {
+  final String p = path.toLowerCase();
+  return p.endsWith('.bat') || p.endsWith('.cmd');
 }
 
 /// [text] split into lines; a final newline yields a trailing empty element,
@@ -1129,9 +1143,14 @@ void _linkTree(
 }) {
   final String base = from.path.replaceAll(r'\', '/');
   to.createSync(recursive: true);
+  // Windows: links are followed and their targets copied, never recreated
+  // (a directory link there is a junction / symlink that RedirectionGuard
+  // processes refuse to traverse, BUG-5805; windows_junction_sites_guard).
+  // macOS / Linux keep them as links (framework bundles in bin/cache rely on
+  // Versions/Current-style symlinks).
   for (final FileSystemEntity e in from.listSync(
     recursive: true,
-    followLinks: false,
+    followLinks: Platform.isWindows,
   )) {
     final String rel = e.path.replaceAll(r'\', '/').substring(base.length + 1);
     if (skip != null && skip(rel)) continue;
@@ -1144,7 +1163,7 @@ void _linkTree(
         e.copySync(dest);
         _copyMode(e, File(dest));
       }
-    } else if (e is Link) {
+    } else if (e is Link && !Platform.isWindows) {
       Link(dest).createSync(e.targetSync());
     }
   }
@@ -1157,9 +1176,14 @@ void _copyTree(
 }) {
   final String base = from.path.replaceAll(r'\', '/');
   to.createSync(recursive: true);
+  // Windows: links are followed and their targets copied, never recreated
+  // (a directory link there is a junction / symlink that RedirectionGuard
+  // processes refuse to traverse, BUG-5805; windows_junction_sites_guard).
+  // macOS / Linux keep them as links (framework bundles in bin/cache rely on
+  // Versions/Current-style symlinks).
   for (final FileSystemEntity e in from.listSync(
     recursive: true,
-    followLinks: false,
+    followLinks: Platform.isWindows,
   )) {
     final String rel = e.path.replaceAll(r'\', '/').substring(base.length + 1);
     if (skip(rel)) continue;
@@ -1170,7 +1194,7 @@ void _copyTree(
       File(dest).parent.createSync(recursive: true);
       e.copySync(dest);
       _copyMode(e, File(dest));
-    } else if (e is Link) {
+    } else if (e is Link && !Platform.isWindows) {
       Link(dest).createSync(e.targetSync());
     }
   }

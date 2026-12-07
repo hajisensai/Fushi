@@ -45,8 +45,11 @@ select_dart() {
   local record entry
   record="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.dart_tool/fushi_flutter_root"
   if [[ -f "$record" ]]; then
-    entry="$(head -n 1 "$record" | tr -d '\r')"
-    if [[ -x "$entry/bin/dart" ]]; then
+    entry="$(sed -n 1p "$record" | tr -d '\r')"
+    # Only a complete entry (its manifest is written last), as
+    # tool/flutter_sdk_env.sh judges it; anything else falls through.
+    if [[ -n "$entry" && -f "$entry/bin/cache/fushi-sdk-entry.json" &&
+          -x "$entry/bin/dart" ]]; then
       printf '%s\n' "$entry/bin/dart"
       return
     fi

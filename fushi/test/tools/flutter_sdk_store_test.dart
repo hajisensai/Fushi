@@ -441,5 +441,31 @@ void main() {
         throwsA(isA<FlutterSdkStoreException>()),
       );
     });
+
+    test('LF 的批处理打完补丁一律写成 CR LF；别的文件保持原行尾（BUG-5824）', () {
+      // 2026-12-03 dist worker：shared.bat 变成 LF 后 cmd 找不到
+      // `:do_ensure_engine_version`，flutter --version 无限重试。以被替换的文件
+      // 自己为行尾参照，LF 的启动脚本就永远是 LF。
+      final String root = '${tmp.path.replaceAll(r'\', '/')}/lf_tree';
+      write('$root/bin/x.bat', lf(xBat));
+      write('$root/packages/flutter/lib/a.dart', aDart);
+      write('$root/p/0001-a.patch', patchA);
+      write('$root/p/0002-bat.patch', patchBat);
+      applySdkPatchSet(root, <File>[
+        File('$root/p/0001-a.patch'),
+        File('$root/p/0002-bat.patch'),
+      ]);
+      final String bat = File('$root/bin/x.bat').readAsStringSync();
+      expect(bat, contains('SET patched=1\r\n'));
+      expect(
+        RegExp(r'(?<!\r)\n').hasMatch(bat),
+        isFalse,
+        reason: 'LF 的批处理打完补丁必须是 CR LF',
+      );
+      expect(
+        File('$root/packages/flutter/lib/a.dart').readAsStringSync(),
+        'line 1\nline 2\npatched A\nline 3\nline 4\n',
+      );
+    });
   });
 }
