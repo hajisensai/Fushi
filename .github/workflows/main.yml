@@ -1045,6 +1045,49 @@ jobs:
         if-no-files-found: warn
         retention-days: 14
 
+  # 合并许可（拍板 infra-pr-merge-gate-prt-policy，与本机门 local_gate.dart 同一规则）：PR 作者在合并
+  # 白名单里（pr-merge-gate.yml 的 ALLOWED_AUTHORS，从 PR 的 base 分支读，不读 PR 自己的版本），或 PR
+  # 现在带 merge-approved 标签，才绿；否则红 -> ci-required 红 -> gate-status 不写 gate，ruleset 拦住
+  # 合并。白名单因此是合并前必然被检查的东西，不必另设必过项。单独成 job、只读 token：判定步骤
+  # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
+  # push 之后才打的，重跑本 run 或跑本机门即可。
+  merge-permission:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    # 两次 API 调用；上限只兜卡死。
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+    - name: PR author is on the merge allowlist or the PR is approved
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+      run: |
+        set -euo pipefail
+        merge_gate="$(gh api -H 'Accept: application/vnd.github.raw' \
+          "repos/$GITHUB_REPOSITORY/contents/.github/workflows/pr-merge-gate.yml?ref=$BASE_REF")"
+        allowed_authors="$(printf '%s\n' "$merge_gate" | sed -n "s/^ *ALLOWED_AUTHORS: *'\([^']*\)'.*/\1/p")"
+        # 标签读现值而不是事件快照：许可可能在 push 之后才打。
+        pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+        author="$(printf '%s' "$pr_json" | jq -r '.user.login')"
+        approved="$(printf '%s' "$pr_json" | jq -r '[.labels[].name] | index("merge-approved") != null')"
+        author_lc="$(printf '%s' "$author" | tr '[:upper:]' '[:lower:]')"
+        for a in $allowed_authors; do
+          if [ "$author_lc" = "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" ]; then
+            echo "PR author '$author' is on the merge allowlist ($allowed_authors)."
+            exit 0
+          fi
+        done
+        if [ "$approved" = "true" ]; then
+          echo "PR author '$author' is not on the allowlist, but the 'merge-approved' label grants permission."
+          exit 0
+        fi
+        echo "::error title=Merge not permitted::PR author '$author' is not on the merge allowlist ($allowed_authors) and the PR has no 'merge-approved' label; gate is not set."
+        exit 1
+
   # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。它绿了由下面的 gate-status 给
   # PR 头提交挂 develop ruleset 必过的 gate（本机门 local_gate.dart 也能挂，谁先绿算谁）；
   # 设计成可直接设为必过的形状——按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/4)…，被 plan
@@ -1055,7 +1098,7 @@ jobs:
   # 不能是 skipped（skipped 在必过检查里算通过）。新加 job 必须加进 needs（守卫
   # fushi/test/build/pr_tiered_gate_guard_test.dart）。
   ci-required:
-    needs: [plan, host-test-libs, browser-extension, build, unit-tests, affected-tests]
+    needs: [plan, host-test-libs, browser-extension, build, unit-tests, affected-tests, merge-permission]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     # 只读 needs 的结论，秒级；上限只兜卡死。

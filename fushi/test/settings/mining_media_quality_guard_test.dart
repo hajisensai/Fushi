@@ -26,7 +26,7 @@ import '../helpers/prefs_access.dart';
 /// 2. [MiningMediaCompression.resolve] 据两档组装参数、越界夹取、原片档用 0 哨兵；
 /// 3. 三条媒体链路调用点（video / reader 句子音频 / texthooker）都读 miningImageQuality
 ///    /miningAudioQuality 经 resolve 选档并把档喂进底层；
-/// 4. Anki 设置页有这两个滑块行，wire 到 AppModel.miningImageQuality / miningAudioQuality。
+/// 4. 「卡片媒体」页（schema）有这两个滑块行，wire 到偏好 miningImageQuality / miningAudioQuality。
 
 /// [src] 里由 [pref] 初始化的 `final <type> x = …;` 局部变量名（按语法树取初值：注释掉的
 /// 诱饵声明不算，初值里的分号也不会把它截断）。
@@ -256,9 +256,9 @@ void main() {
       );
     });
 
-    test('Anki 设置页有两滑块行 wire 到 AppModel 两档', () {
+    test('卡片媒体页有两滑块行 wire 到偏好两档', () {
       final String src = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
+        'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
       expect(
         src.contains('t.mining_image_quality'),
@@ -281,7 +281,7 @@ void main() {
       // 档名表已收进 mining_media_quality_labels.dart（设置页与控制通道共用一份，
       // 反馈 28v5dFPrr0 加档位参数说明时抽出）；设置页必须经它取档名。
       final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
+        'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
       expect(page.contains('miningImageQualityTierNames()'), isTrue);
       expect(page.contains('miningAudioQualityTierNames()'), isTrue);
