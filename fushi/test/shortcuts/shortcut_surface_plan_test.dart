@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' as ast;
+
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
@@ -10,6 +12,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_mask.dart';
 
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
@@ -369,8 +372,6 @@ void main() {
       bool hasOverlay(ShortcutSurface s) =>
           s.resolutionLayers(dictionaryPopupVisible: true).length !=
           s.resolutionLayers(dictionaryPopupVisible: false).length;
-      final RegExp construct = RegExp(r'GamepadShortcutInput\(');
-      final RegExp surfaceLiteral = RegExp(r'ShortcutSurface\.(\w+)');
       const Set<String> sharedEntries = <String>{
         'resolveSurfaceShortcut',
         'resolveSurfaceShortcutAction',
@@ -378,33 +379,51 @@ void main() {
       };
       const String entryFile =
           'lib/src/shortcuts/surface_shortcut_dispatch.dart';
-      // 顶层函数声明：顶格的返回类型 + 名字 + `(`（调用点都有缩进，表达式体的
-      // `) => f(` 也不以标识符顶格开头）。
-      final RegExp entryDecl = RegExp(
-        r'^[A-Za-z_][\w<>?, ]*\s(' + sharedEntries.join('|') + r')\(',
-        multiLine: true,
-      );
+      // 构造点、外层调用、所在语句与界面字面量都按语法树取（注释里的同名文本不是
+      // AST 节点），不用正则从原文捕获（regex_declaration_body_guard_test）。
 
-      /// [at] 处那个表达式的**直接**外层调用名（向前配平圆括号，取第一个未闭合的
-      /// `(` 前面的标识符）；不在任何调用的实参里返回 null。
-      String? enclosingCall(String src, int at) {
-        int depth = 0;
-        for (int i = at - 1; i >= 0; i--) {
-          final String c = src[i];
-          if (c == ')') {
-            depth++;
-          } else if (c == '(') {
-            if (depth == 0) {
-              return RegExp(
-                r'(\w+)\s*$',
-              ).firstMatch(src.substring(0, i))?.group(1);
-            }
-            depth--;
-          } else if (depth == 0 && (c == ';' || c == '{' || c == '}')) {
-            return null;
+      /// [e] 是不是一处 `GamepadShortcutInput(...)` 构造（未解析 AST 里不带 `const` 的
+      /// 构造是无 target 的方法调用）。构造函数声明本身不是表达式，不算。
+      bool isConstruction(ast.Expression e) => switch (e) {
+        ast.InstanceCreationExpression(
+          :final ast.ConstructorName constructorName,
+        ) =>
+          constructorName.name == null &&
+              constructorName.type.name.lexeme == 'GamepadShortcutInput',
+        ast.MethodInvocation(
+          :final ast.Expression? target,
+          :final ast.SimpleIdentifier methodName,
+        ) =>
+          target == null && methodName.name == 'GamepadShortcutInput',
+        _ => false,
+      };
+
+      /// [e] 作为实参**直接**交给的那个调用的名字；不是实参返回 null。
+      String? enclosingCall(ast.Expression e) {
+        ast.AstNode? node = e.parent;
+        if (node is ast.NamedExpression) node = node.parent;
+        if (node is! ast.ArgumentList) return null;
+        return switch (node.parent) {
+          ast.MethodInvocation(:final ast.SimpleIdentifier methodName) =>
+            methodName.name,
+          ast.InstanceCreationExpression(
+            :final ast.ConstructorName constructorName,
+          ) =>
+            constructorName.type.name.lexeme,
+          _ => null,
+        };
+      }
+
+      /// [e] 所在的语句（表达式体函数取整个函数体）。
+      ast.AstNode statementOf(ast.Expression e) {
+        for (ast.AstNode? n = e.parent; n != null; n = n.parent) {
+          if ((n is ast.Statement && n is! ast.Block) ||
+              n is ast.ExpressionFunctionBody ||
+              n is ast.VariableDeclaration) {
+            return n;
           }
         }
-        return null;
+        return e;
       }
 
       final List<String> offenders = <String>[];
@@ -417,33 +436,33 @@ void main() {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String src = maskComments(f.readAsStringSync());
         final String path = f.path.replaceAll(r'\', '/');
-        for (final RegExpMatch d in entryDecl.allMatches(src)) {
-          entryDeclarations.add('$path: ${d.group(1)}');
+        final bool declaresEntry = sharedEntries.any(src.contains);
+        if (!src.contains('GamepadShortcutInput(') && !declaresEntry) continue;
+        final ast.CompilationUnit unit = DartSource.file(path).unit;
+        for (final ast.CompilationUnitMember d in unit.declarations) {
+          if (d is ast.FunctionDeclaration &&
+              sharedEntries.contains(d.name.lexeme)) {
+            entryDeclarations.add('$path: ${d.name.lexeme}');
+          }
         }
-        for (final RegExpMatch m in construct.allMatches(src)) {
-          // 类自身的构造函数声明。
-          if (src.startsWith('GamepadShortcutInput(this.', m.start)) continue;
+        for (final ast.Expression m in nodesOf<ast.Expression>(unit)) {
+          if (!isConstruction(m)) continue;
           checked++;
-          if (sharedEntries.contains(enclosingCall(src, m.start))) {
+          if (sharedEntries.contains(enclosingCall(m))) {
             viaSharedEntry++;
             continue;
           }
-          final int stmtStart =
-              <int>[
-                src.lastIndexOf(';', m.start),
-                src.lastIndexOf('{', m.start),
-                src.lastIndexOf('}', m.start),
-              ].reduce((int a, int b) => a > b ? a : b) +
-              1;
-          final int stmtEnd = src.indexOf(';', m.end);
-          final String stmt = src.substring(
-            stmtStart,
-            stmtEnd < 0 ? src.length : stmtEnd,
-          );
-          if (stmt.contains('.triggers(')) continue;
+          final ast.AstNode stmt = statementOf(m);
+          if (nodesOf<ast.MethodInvocation>(
+            stmt,
+          ).any((ast.MethodInvocation i) => i.methodName.name == 'triggers')) {
+            continue;
+          }
           final List<ShortcutSurface> surfaces = <ShortcutSurface>[
-            for (final RegExpMatch s in surfaceLiteral.allMatches(stmt))
-              ShortcutSurface.values.byName(s.group(1)!),
+            for (final ast.PrefixedIdentifier s
+                in nodesOf<ast.PrefixedIdentifier>(stmt))
+              if (s.prefix.name == 'ShortcutSurface')
+                ShortcutSurface.values.byName(s.identifier.name),
           ];
           final bool ok =
               surfaces.isNotEmpty &&
@@ -454,8 +473,8 @@ void main() {
                         src.contains('tryDictionaryPopupGamepadButton(')),
               );
           if (!ok) {
-            final int line = '\n'.allMatches(src.substring(0, m.start)).length;
-            offenders.add('${f.path}:${line + 1}');
+            final int line = unit.lineInfo.getLocation(m.offset).lineNumber;
+            offenders.add('$path:$line');
           }
         }
       }

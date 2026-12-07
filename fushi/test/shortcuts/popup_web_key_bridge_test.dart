@@ -22,6 +22,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/motion_gate_scan.dart' show libraryOf;
 import '../helpers/source_guard.dart';
 
 /// 一座键桥的两张键表：恒截获的 [keys] 与只在弹窗可见时截获的 [popupKeys]。
@@ -197,17 +198,9 @@ void main() {
           if (f is File && f.path.endsWith('.dart'))
             f.path.replaceAll(r'\', '/'): f.readAsStringSync(),
       };
-      String libraryOf(String path) {
-        final RegExpMatch? partOf = RegExp(
-          r"part of '([^']+)';",
-        ).firstMatch(files[path]!);
-        if (partOf == null) return path;
-        return Uri.parse(path).resolve(partOf.group(1)!).path;
-      }
-
       final Map<String, StringBuffer> out = <String, StringBuffer>{};
       for (final MapEntry<String, String> e in files.entries) {
-        (out[libraryOf(e.key)] ??= StringBuffer()).write(
+        (out[libraryOf(e.key, e.value)] ??= StringBuffer()).write(
           maskCommentsAndStrings(e.value),
         );
       }

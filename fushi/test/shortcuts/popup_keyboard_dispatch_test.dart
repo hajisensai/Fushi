@@ -22,6 +22,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
+import '../helpers/motion_gate_scan.dart' show libraryOf;
 import '../helpers/source_guard.dart';
 
 /// BUG-5968：查词弹窗的键盘绑定（上 / 下一个词条、制卡、发音）在每个 app 内宿主上都要
@@ -477,17 +478,10 @@ void main() {
       final Map<String, String> sources = <String, String>{
         for (final ({String path, String src}) f in libSources()) f.path: f.src,
       };
-      String libraryOf(String path) {
-        final RegExpMatch? partOf = RegExp(
-          r"part of '([^']+)';",
-        ).firstMatch(File(path).readAsStringSync());
-        if (partOf == null) return path;
-        return Uri.parse(path).resolve(partOf.group(1)!).path;
-      }
-
       final Map<String, StringBuffer> libraries = <String, StringBuffer>{};
       for (final MapEntry<String, String> e in sources.entries) {
-        (libraries[libraryOf(e.key)] ??= StringBuffer()).write(e.value);
+        final String library = libraryOf(e.key, File(e.key).readAsStringSync());
+        (libraries[library] ??= StringBuffer()).write(e.value);
       }
       final List<String> offenders = <String>[];
       for (final MapEntry<String, StringBuffer> e in libraries.entries) {
