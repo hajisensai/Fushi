@@ -286,7 +286,7 @@ class _ProfileManagementBodyState extends ConsumerState<ProfileManagementBody> {
                 SizedBox(width: tokens.spacing.gap / 2),
                 _ProfileActionButton(
                   key: ValueKey<String>('profile_merge_srs_${profile.id}'),
-                  materialIcon: Icons.merge_type,
+                  materialIcon: FushiIcons.merge,
                   cupertinoIcon: CupertinoIcons.arrow_merge,
                   tooltip: t.srs_library_merge_action,
                   onPressed: () => _mergeSrsLibrary(vm, profile.id),
