@@ -1,11 +1,17 @@
 // AI 管库 v3 §3.2 `library.map`（docs/specs/2026-11-22-ai-library-agent-design.md）：
 // 真 schema 的内存库上验 summary / 域视图 / links 三种视图、分页、标题过滤、墓碑连接
 // 不出现、上锁的作品（自身上锁 / 在上锁合集里）不交给模型。
+import 'dart:io' show Platform;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_map.dart';
 import 'package:test/test.dart';
+
+/// 视频所在目录的绝对路径。`D:/...` 在 POSIX 上不是绝对路径，登记成存储路径后取不回本地路径、
+/// 「文件夹」就成了空（self-linux / self-mac 节点上这条一直红）。
+final String _animeRoot = Platform.isWindows ? 'D:/Anime' : '/Anime';
 
 void main() {
   late FushiDatabase db;
@@ -126,7 +132,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: v,
           title: 'Episode $v',
-          videoPath: rootRegistry.toStored('D:/Anime/Kimetsu S1/$v.mkv'),
+          videoPath: rootRegistry.toStored('$_animeRoot/Kimetsu S1/$v.mkv'),
         ),
       );
     }
@@ -262,7 +268,7 @@ void main() {
     expect(rowOf(items, 0)['ref'], 'video:v1');
     expect(rowOf(items, 0)['folder'], 'Kimetsu S1');
     expect(rowOf(items, 0)['endpoint'], 'video_episode:v1');
-    expect(r.toString(), isNot(contains('D:/Anime')));
+    expect(r.toString(), isNot(contains(_animeRoot)));
   });
 
   test('分页：合集行在前、条目行在后，total / nextOffset', () async {
