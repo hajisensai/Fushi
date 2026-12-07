@@ -9,8 +9,10 @@
 /// - 寿命：随一次导入（[_importOpened] 的 finally 里 [close]），第一次 [load] 时才起 worker（没媒体的包
 ///   不起）。worker 用 [spawnOwnedIsolate] 起，起池的 isolate 退出时跟着退出。
 /// - 分派：交给在途最少的 worker，各 worker 按收到的顺序逐个处理。
-/// - 出错：worker 里的异常（包损坏 [SrsImportException]、读文件 [FileSystemException]……）原样在
-///   [load] 的调用方抛出；worker 意外退出时它在途的请求报 [StateError]，池子作废，之后的 [load] 都报错。
+/// - 出错：回信走 `package:fushi_isolate_reply` 的信封——worker 里的异常（包损坏
+///   [SrsImportException]、读文件 [FileSystemException]、原生库加载失败……）以**原错误对象**在 [load]
+///   的调用方抛出（发不过去时退成保留类型名的 [RemoteError]）；worker 起不来（[IsolateFailure]）或意外
+///   退出（[isolateDeath]）时在途请求以那个错误结束，池子作废，之后的 [load] 都报错。
 library;
 
 import 'dart:async';
@@ -21,6 +23,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart';
 import 'package:fushi_engine/srs/apkg/srs_media_source.dart';
@@ -46,12 +49,11 @@ final class SrsMediaLoader {
   final SrsZstdDecoder zstd;
   final int workers;
 
-  final Map<int, Completer<SrsLoadedMedia?>> _pending =
-      <int, Completer<SrsLoadedMedia?>>{};
+  final PendingIsolateReplies<SrsLoadedMedia?> _pending =
+      PendingIsolateReplies<SrsLoadedMedia?>(decode: _decodeLoaded);
 
-  /// 请求 id → 处理它的 worker 下标（worker 意外退出时找出它在途的请求）。
-  final Map<int, int> _owner = <int, int>{};
-  int _nextId = 0;
+  /// 请求编号 → 处理它的 worker 下标（回信到了给那个 worker 的在途数减一）。
+  final Map<IsolateRequestId, int> _owner = <IsolateRequestId, int>{};
 
   Future<List<_Worker>>? _pool;
   ReceivePort? _replies;
@@ -68,14 +70,20 @@ final class SrsMediaLoader {
     for (final _Worker c in pool) {
       if (c.inFlight < w.inFlight) w = c;
     }
-    final int id = _nextId++;
-    final Completer<SrsLoadedMedia?> done = Completer<SrsLoadedMedia?>();
-    _pending[id] = done;
-    _owner[id] = w.index;
+    final ({IsolateRequestId id, Future<SrsLoadedMedia?> result}) request =
+        _pending.open();
+    _owner[request.id] = w.index;
     w.inFlight++;
-    w.port.send(_MediaRequest(id, name, entry));
-    return done.future;
+    w.port.send(_MediaRequest(request.id, name, entry));
+    return request.result;
   }
+
+  static SrsLoadedMedia? _decodeLoaded(Object? value) => switch (value) {
+    null => null,
+    _MediaPayload(:final TransferableTypedData data, :final String sha1) =>
+      SrsLoadedMedia(data.materialize().asUint8List(), sha1),
+    _ => throw StateError('unexpected media reply: ${value.runtimeType}'),
+  };
 
   Future<List<_Worker>> _start() async {
     final ReceivePort replies = ReceivePort('srs-media-replies');
@@ -94,11 +102,16 @@ final class SrsMediaLoader {
         case _WorkerReady(:final int index, :final SendPort port):
           ports[index] = port;
           ready[index].complete(port);
-        case _MediaReply():
+        case IsolateReply():
           _reply(msg, pool);
+        case IsolateFailure():
+          // worker 起不来（开不了包的读取器）：原错误对象。
+          final (Object error, StackTrace stack) = msg.failure;
+          _workerGone(error, stack, ready);
         default:
           // onExit 的 null / onError 的 [错误, 栈]：有 worker 退出了。
-          _workerGone(msg, ready);
+          final RemoteError death = isolateDeath(msg, 'srs media worker');
+          _workerGone(death, death.stackTrace, ready);
       }
     });
     try {
@@ -126,38 +139,27 @@ final class SrsMediaLoader {
     return pool;
   }
 
-  void _reply(_MediaReply msg, List<_Worker> pool) {
-    final Completer<SrsLoadedMedia?>? done = _pending.remove(msg.id);
+  void _reply(IsolateReply msg, List<_Worker> pool) {
     final int? owner = _owner.remove(msg.id);
     if (owner != null && owner < pool.length) pool[owner].inFlight--;
-    if (done == null) return;
-    switch (msg) {
-      case _MediaLoaded(:final TransferableTypedData data, :final String sha1):
-        done.complete(SrsLoadedMedia(data.materialize().asUint8List(), sha1));
-      case _MediaMissing():
-        done.complete(null);
-      case _MediaFailed(:final Object error, :final String stack):
-        done.completeError(error, StackTrace.fromString(stack));
-    }
+    _pending.deliver(msg);
   }
 
-  /// 有 worker 退出（[why] 是 onExit 的 null 或 onError 的 [错误, 栈]）：正常关闭（[close] 之后）
-  /// 不管；意外退出时池子作废，所有在途请求报错（分不出是哪个 worker，一律按池子坏了处理）。
-  void _workerGone(Object? why, List<Completer<SendPort>> ready) {
+  /// 有 worker 起不来或退出了（[error] 是 [IsolateFailure] 带回的原错误，或 [isolateDeath] 的
+  /// [RemoteError]）：正常关闭（[close] 之后）不管；意外时池子作废，握手中与在途的请求都以它结束
+  /// （分不出是哪个 worker 的，一律按池子坏了处理）。
+  void _workerGone(
+    Object error,
+    StackTrace stack,
+    List<Completer<SendPort>> ready,
+  ) {
     if (_closed) return;
-    final StateError err = StateError(
-      'media worker exited unexpectedly${why == null ? '' : ': $why'}',
-    );
-    _broken ??= err;
+    _broken ??= error;
     for (final Completer<SendPort> r in ready) {
-      if (!r.isCompleted) r.completeError(err);
+      if (!r.isCompleted) r.completeError(error, stack);
     }
     _owner.clear();
-    final List<Completer<SrsLoadedMedia?>> pending = _pending.values.toList();
-    _pending.clear();
-    for (final Completer<SrsLoadedMedia?> c in pending) {
-      c.completeError(err);
-    }
+    _pending.failAll(error, stack);
   }
 
   /// 关掉 worker（各自处理完手上的一个文件后退出）。还在途的请求不再有结果。
@@ -207,39 +209,30 @@ final class _WorkerReady {
 final class _MediaRequest {
   const _MediaRequest(this.id, this.name, this.entry);
 
-  final int id;
+  final IsolateRequestId id;
   final String name;
   final String entry;
 }
 
-sealed class _MediaReply {
-  const _MediaReply(this.id);
-
-  final int id;
-}
-
-final class _MediaLoaded extends _MediaReply {
-  const _MediaLoaded(super.id, this.data, this.sha1);
+/// 成功回信的内容（条目不存在时回信的值是 null）。
+final class _MediaPayload {
+  const _MediaPayload(this.data, this.sha1);
 
   final TransferableTypedData data;
   final String sha1;
 }
 
-final class _MediaMissing extends _MediaReply {
-  const _MediaMissing(super.id);
-}
-
-final class _MediaFailed extends _MediaReply {
-  const _MediaFailed(super.id, this.error, this.stack);
-
-  final Object error;
-  final String stack;
-}
-
 // ------------------------------------------------------------------ worker
 
 void _mediaWorkerMain(_WorkerBoot boot) {
-  final SrsMediaReader reader = boot.source.openReader();
+  final SrsMediaReader reader;
+  try {
+    reader = boot.source.openReader();
+  } catch (error, stack) {
+    // 不属于任何一条请求的失败：整个 worker 起不来，原错误对象交回起池的一方。
+    IsolateFailure.send(boot.replies, error, stack);
+    return;
+  }
   final RawReceivePort requests = RawReceivePort();
   requests.handler = (Object? msg) {
     if (msg is! _MediaRequest) {
@@ -247,33 +240,31 @@ void _mediaWorkerMain(_WorkerBoot boot) {
       requests.close();
       return;
     }
-    final _MediaReply reply = _handle(msg, reader, boot.zstd);
     try {
-      boot.replies.send(reply);
-    } on ArgumentError {
-      // 异常对象带着不可发送的东西：退成文字。
-      final _MediaFailed f = reply as _MediaFailed;
-      boot.replies.send(_MediaFailed(f.id, '${f.error}', f.stack));
+      IsolateReply.sendValue(
+        boot.replies,
+        msg.id,
+        _handle(msg, reader, boot.zstd),
+      );
+    } catch (error, stack) {
+      // 失败以原错误对象回到 [SrsMediaLoader.load] 的调用方；发不过去时信封退成 RemoteError。
+      IsolateReply.sendError(boot.replies, msg.id, error, stack);
     }
   };
   boot.replies.send(_WorkerReady(boot.index, requests.sendPort));
 }
 
-_MediaReply _handle(
+/// 读出、解开、算哈希；来源里没有这个条目返回 null。
+_MediaPayload? _handle(
   _MediaRequest req,
   SrsMediaReader reader,
   SrsZstdDecoder zstd,
 ) {
-  try {
-    final Uint8List? raw = reader.readSync(req.entry);
-    if (raw == null) return _MediaMissing(req.id);
-    final Uint8List bytes = srsDecodeMediaEntry(req.name, raw, zstd);
-    return _MediaLoaded(
-      req.id,
-      TransferableTypedData.fromList(<TypedData>[bytes]),
-      sha1.convert(bytes).toString(),
-    );
-  } on Object catch (e, st) {
-    return _MediaFailed(req.id, e, st.toString());
-  }
+  final Uint8List? raw = reader.readSync(req.entry);
+  if (raw == null) return null;
+  final Uint8List bytes = srsDecodeMediaEntry(req.name, raw, zstd);
+  return _MediaPayload(
+    TransferableTypedData.fromList(<TypedData>[bytes]),
+    sha1.convert(bytes).toString(),
+  );
 }

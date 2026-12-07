@@ -13,7 +13,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, createScratchTemp;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
@@ -316,6 +317,10 @@ class SrsAnkiPackage {
     } on SrsZipFormatException catch (e) {
       throw SrsImportException(SrsImportException.corrupt, e.message);
     } on FileSystemException {
+      rethrow;
+    } on NativeLibraryUnavailableError {
+      // 扫 fushi-ext 时派生 Anki 卡 id 走 fushi_fsrs（[SrsIds.ankiNumericIds]，硬依赖）：缺库是
+      // 安装问题，原样传出去，不能被下面的兜底说成「包坏了」。
       rethrow;
     } on Object catch (e) {
       throw SrsImportException(SrsImportException.corrupt, '$e');
