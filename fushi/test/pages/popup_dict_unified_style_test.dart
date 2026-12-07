@@ -268,7 +268,7 @@ void main() {
         matches(
           RegExp(
             r'cached\.dictionaryUnifiedStyle\s*==\s*'
-            r'appModel\.prefsRepo\.dictionaryUnifiedStyle\b',
+            r'prefs\.dictionaryUnifiedStyle\b',
           ),
         ),
         reason:
