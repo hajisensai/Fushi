@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5190 条。点号进各自文件。
+> 共 5191 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -97,6 +97,7 @@
 | [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |
 | [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | ✅ | ✅ | download-op-delete-files-not-deleted |
 | [BUG-5863](bugs/BUG-5863-step-processes-posix-grace-test-red-on-mac-worker.md) | 🚧 | 🚧 | step-processes-posix-grace-test-red-on-mac-worker |
+| [BUG-5862](bugs/BUG-5862-dict-sandbox-dark-canvas-blank-swap.md) | ✅ | ✅ | 深色主题下带脚本的词典词条换入沙箱后白底、换入时整块空白 |
 | [BUG-5862](bugs/BUG-5862-local-analyze-job-ceiling-crash.md) | ✅ | ✅ | local-analyze-job-ceiling-crash |
 | [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | ✅ | ✅ | subtitle-source-shape-own-codec |
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |

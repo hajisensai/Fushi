@@ -12,6 +12,7 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { decodePng, pngPixel } from '../../../tool/reader_pitch_headless/png.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -21,6 +22,12 @@ if (!resolveChrome()) {
 const scripts = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));  // NOSONAR: path comes from the Dart test harness
 
 const LOCKED = 'fushi-bridge-locked-v1';
+
+// 场景 14 的像素级断言：截 clip（client 坐标）中心那个像素的 RGB。
+async function centrePixel(clip) {
+  const image = decodePng(Buffer.from(await driver.capture(clip), 'base64'));
+  return pngPixel(image, Math.floor(clip.width / 2), Math.floor(clip.height / 2));
+}
 
 // 「攻击者服务器」：记录收到的每个请求（`/page` 除外——那是下面 evalOnServedPage 供测试页
 // 用的）。外联场景的测试页从 http://localhost 供、攻击者地址用 127.0.0.1：两者不同源，
@@ -551,6 +558,97 @@ try {
     assert.equal(r.afterScroll, 1200, `sandbox scroll message scrolls the popup (${JSON.stringify(r)})`);
     assert.equal(r.farTop, 0, `static #id jump scrolls to the target (${JSON.stringify(r)})`);
     assert.equal(r.lookups, 0, 'in-page jump must not look up the link text');
+    passed++;
+  }
+
+  step('14');
+  // 14. 沙箱 frame 不带走宿主的 color-scheme：深色主题下沙箱画布透明。color-scheme 是继承
+  //     属性，frame 元素原本从 <html data-theme="dark"> 继承到 color-scheme: dark，而沙箱文档
+  //     根是 normal；两者不一致时 Chromium 给子 frame 画一层**不透明**画布（白色），词典内容
+  //     衬在白底上成了「浅色界面」。像素级断言：截 frame 里没有内容的一角，必须与 frame 外
+  //     的页面底色逐通道相同。浅色主题、宿主热切换主题之后同样必须透明。
+  {
+    // 释义内容是一块 60px 的空白 + 一句空脚本（只为进沙箱）：frame 整块都不画东西。
+    const blank = '<div style="height:60px"></div><script>0;</script>';
+    const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const style = document.createElement('style');
+      style.textContent = 'html[data-theme="dark"]{color-scheme:dark}' +
+        'html[data-theme="light"]{color-scheme:light}body{margin:0;background:rgb(10,200,90)}';
+      document.head.appendChild(style);
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(blank)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const box = document.querySelector('iframe').getBoundingClientRect();
+      return { x: box.left, y: box.top, width: box.width, height: box.height };
+    })()`);
+    // 参照点取 frame 正下方的页面底色，与 frame 内取样点出自同一张截图：不押具体色值，
+    // 颜色管理 / 压缩怎么处理两边都一样。
+    const inside = { x: rect.x + rect.width - 40, y: rect.y + 10, width: 40, height: 20 };
+    const below = { x: rect.x + rect.width - 40, y: rect.y + rect.height + 20, width: 40, height: 20 };
+    const pageColour = await centrePixel(below);
+    const dark = await centrePixel(inside);
+    assert.deepEqual(dark, pageColour,
+      `dark theme: the sandbox canvas must stay transparent (inside rgb(${dark}), page rgb(${pageColour}))`);
+    // 宿主热切换到浅色：frame 元素不能因为跟着主题变成 color-scheme: light 而重新错配。
+    await driver.evalHere(`(document.documentElement.setAttribute('data-theme', 'light'),
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))`);
+    const light = await centrePixel(inside);
+    assert.deepEqual(light, pageColour,
+      `light theme after a host theme switch: still transparent (inside rgb(${light}), page rgb(${pageColour}))`);
+    passed++;
+  }
+
+  step('15');
+  // 15. 沙箱报出第一个高度之前，净化后的静态副本留在词典块里。此前挂 frame 时就换掉静态
+  //     内容，而 frame 以 0 高挂入、要等沙箱文档加载、词典脚本跑完、辅助脚本报出高度才撑开，
+  //     这期间整块空白；沙箱迟迟不报高度就一直空白。
+  {
+    // ① 沙箱报不出高度：静态副本必须还在（它是这条释义的兜底），frame 保持 0 高。
+    //    「报不出」在父页面这边确定性地模拟——先于 popup.js 注册 message 监听，把沙箱的
+    //    height 消息截在这里（真实浏览器里 document.open() 不会抹掉辅助脚本挂在 window 上的
+    //    load 监听，沙箱照样报高度，拿它造不出「不报」）。
+    const silent = await driver.evalOnPage(page(LOCKED), `(async () => {
+      window.addEventListener('message', (event) => {
+        if (event.data && event.data.__fushiDictSandbox === 1 && event.data.type === 'height') event.stopImmediatePropagation();
+      });
+      return await ${renderExpr('<div id="t">static</div><script>document.getElementById("t").textContent = "ran";</script>', { observeMs: 300 })};
+    })()`);
+    assert.equal(silent.frames.length, 1, `sandbox frame stays mounted (${JSON.stringify(silent.frames)})`);
+    assert.equal(silent.frames[0].height, '0px', 'a sandbox that never reports its height takes no space');
+    assert.ok(silent.text.includes('static'), `static copy kept while the sandbox is silent (${JSON.stringify(silent.text)})`);
+    assert.ok(!silent.text.includes('ran'), 'the script output lives in the sandbox only');
+
+    // ② 正常沙箱：frame 挂入那一刻静态副本还在（同一回调里量），报出第一个高度后撤掉。
+    const ran = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const content = ${JSON.stringify('<div id="t">static</div><script>document.getElementById("t").textContent = "ran";</script>')};
+      const details = createGlossarySection('D', [{ content, definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1);
+      document.body.appendChild(details);
+      const atInsert = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.tagName === 'IFRAME') atInsert.push({ siblings: node.parentNode.childNodes.length, height: node.style.height });
+          }
+        }
+      }).observe(details, { childList: true, subtree: true });
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const frame = document.querySelector('iframe');
+      return { atInsert, after: { siblings: frame.parentNode.childNodes.length,
+        staticInDom: !!document.getElementById('t') } };
+    })()`);
+    assert.deepEqual(ran.atInsert, [{ siblings: 2, height: '0px' }],
+      `the static copy must sit next to the 0-height frame when it is inserted (${JSON.stringify(ran.atInsert)})`);
+    assert.deepEqual(ran.after, { siblings: 1, staticInDom: false },
+      `the first height report swaps the static copy for the sandbox (${JSON.stringify(ran.after)})`);
     passed++;
   }
   step('done');
