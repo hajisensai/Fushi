@@ -4206,7 +4206,8 @@ base class FushiDatabase extends _$FushiDatabase
         // v187：本批尚未发版的持久化变化的唯一台阶——网页档 / 本地「看完再制卡」队列的
         // 主 / 副字幕原文列（拍板台 design-di6Ket2Np7-web-queue）与游戏封面来源列
         // `galgames.cover_origin`（拍板台 design-arch-b1-cover-anime4k；存量 NULL = 来源没
-        // 记录，只读）。见 migrations/v187/runner.dart；各段可重跑。
+        // 记录，只读）、根外路径收成规范形 + `video_books(video_path)` 索引（拍板台
+        // design-bug5878-video-path-index）。见 migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
           migrator: m,

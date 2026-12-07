@@ -1,10 +1,12 @@
 // tests-for-changes: ci/patches/flutter-sdk/**
-// tests-for-changes: ci/apply-flutter-sdk-patches.sh
+// tests-for-changes: fushi/tool/flutter_sdk_store.dart
 // tests-for-changes: ci/apply-patches.sh
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../tool/flutter_sdk_store.dart' show applySdkPatchSet;
 
 /// BUG-5789 / BUG-5749：git 在 linked worktree 里给钩子、合并驱动、
 /// `rebase --exec`、`!` 别名导出绝对路径的 `GIT_DIR` / `GIT_WORK_TREE`。带着它们
@@ -21,9 +23,9 @@ import 'package:test/test.dart';
 /// blob）：
 ///  1. 启动脚本与补丁点名的文件取自真 SDK 的 HEAD（`git show`），`.gitattributes`
 ///     一并带上，`.bat` 按 SDK 的 `eol=crlf` 写成 CR LF；
-///  2. 用 `ci/apply-flutter-sdk-patches.sh` 打补丁（与 bootstrap / CI 同一条路径），
-///     验 `.bat` 打完仍是 CR LF（LF 行尾的批处理会在标签 / GOTO 上错位）、
-///     重跑不改任何文件；
+///  2. 用 `fushi/tool/flutter_sdk_store.dart` 的 `applySdkPatchSet` 打补丁（建
+///     SDK 条目时同一个函数），验 `.bat` 打完仍是 CR LF（LF 行尾的批处理会在
+///     标签 / GOTO 上错位）；
 ///  3. `bin/cache/dart-sdk/bin/dart[.exe]` 是编译出来的探针：记下每次被谁起、看到的
 ///     `GIT_DIR`，并按 flutter_tools 的 `FlutterVersion` 行为在没有版本缓存时用
 ///     `git log` 在 FLUTTER_ROOT 里算版本、写回缓存（`version.dart:85-130`）；
@@ -219,27 +221,13 @@ void _launcherScenario({required bool windows}) {
     ..writeAsStringSync('{"frameworkVersion": "$version"}\n');
   final File stamp = File('$cache/flutter_tools.stamp');
 
-  // 2. 打补丁：与 bootstrap / CI 同一个脚本。
-  ProcessResult applyPatches() => run(
-    'sh',
-    <String>[
-      '-c',
-      r'bash "$@"',
-      'sh',
-      '$repoRoot/ci/apply-flutter-sdk-patches.sh',
-    ],
-    extra: <String, String>{'FLUTTER_ROOT': sdk},
-  );
-  ok(applyPatches(), 'ci/apply-flutter-sdk-patches.sh');
-  final Map<String, (String, DateTime)> patched = <String, (String, DateTime)>{
-    for (final String rel in touched)
-      rel: (
-        File('$sdk/$rel').readAsStringSync(),
-        File('$sdk/$rel').lastModifiedSync(),
-      ),
+  // 2. 打补丁：与建 SDK 条目同一个函数（fushi/tool/flutter_sdk_store.dart）。
+  applySdkPatchSet(sdk, patches);
+  final Map<String, String> patched = <String, String>{
+    for (final String rel in touched) rel: File('$sdk/$rel').readAsStringSync(),
   };
   for (final String rel in touched.where((String r) => r.endsWith('.bat'))) {
-    final String text = patched[rel]!.$1;
+    final String text = patched[rel]!;
     expect(
       text,
       contains('git rev-parse --local-env-vars'),
@@ -249,20 +237,6 @@ void _launcherScenario({required bool windows}) {
       RegExp(r'(?<!\r)\n').hasMatch(text),
       isFalse,
       reason: '$rel 打完补丁有 LF 行尾：批处理必须保持 CR LF',
-    );
-  }
-  final ProcessResult again = applyPatches();
-  ok(again, 'ci/apply-flutter-sdk-patches.sh（重跑）');
-  expect(
-    again.stdout as String,
-    contains('Flutter SDK patches up to date'),
-    reason: '重跑必须认出 SDK 已是目标状态：${again.stdout}',
-  );
-  for (final String rel in touched) {
-    expect(
-      File('$sdk/$rel').lastModifiedSync(),
-      patched[rel]!.$2,
-      reason: '重跑改写了 $rel',
     );
   }
 

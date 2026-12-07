@@ -8,7 +8,16 @@
   `OcrInputResolvingSessionFactory` 装饰器）、provider 回退、DirectML 错误码各补一遍；
   BUG-5508（Android 张量经 StandardMessageCodec 在 Java 堆存多份 OOM）的修法是在插件里
   手工补一条 JNI 地址通路。
-- **[ ] ① 未修复** — 架构重构 arch/ocr-pipeline 这一轮只做完 L2（OCR 整卷流水线 / 引擎登记
+- **[x] ① 已修复（桌面三端；待上游 fushi-subtitles PR 合入后升 sha）** — 分支 `arch/onnx-ffi-backend`：
+  上游 `packages/asr_onnx_ffi` 补齐 DXGI 适配器 / 显存预算（`queryGpuDeviceMemory`，CUDA 注册时按
+  LUID 再按厂商号挑卡）、`nvcuda` 探测（`CudaDriver`）、CUDA 插件 EP 注册（`CudaPluginEp`：
+  `RegisterExecutionProviderLibrary` / `GetEpDevices` / `SessionOptionsAppendExecutionProvider_V2`）、
+  进程级 core 选择（`OrtRuntime.selectCore` / `runtimeInfo`，Windows 上经命名映射跨 isolate 共享）、
+  空闲显存回收（`ASR_ORT_CUDA_IDLE_MS`）与 `RunAsync` 推理（替代插件 delta 9/11 的工作队列），各有
+  等价测试；本仓桌面三端经 `fushi/lib/src/onnx/onnx_backend.dart` 切到 FFI，OCR 输入名对齐收进共享
+  工厂的 `resolveInputs`（服务端装饰器已删），插件删桌面平台与 delta 3/6–13/16–18，app CMake
+  （`fushi/{windows,linux}/onnxruntime.cmake`）接手随包 ORT。移动端仍走插件（下面第 2 期）。
+  原记录：架构重构 arch/ocr-pipeline 这一轮只做完 L2（OCR 整卷流水线 / 引擎登记
   源），L3 未动。按审计「修正后的方案」分两期：
   1. 桌面（Windows / Linux / macOS）app 切到 `fushi_asr_onnx_ffi`：workspace 已经整体解析到
      它（根 pubspec 的 archive override 已在），Dart 侧可直接依赖；要做的是 `asr_host.dart` /
@@ -21,8 +30,14 @@
      真机验证，macOS / Linux 构建本机做不了。
   2. 移动端（Android NNAPI / iOS CoreML）先实测包体、App Store 合规与 EP 可用性，再决定迁不迁；
      验证通过前保留插件。
-- **[ ] ② 未加自动化测试** — 迁移时加「app 不再 import flutter_onnxruntime（桌面）」的守卫，
-  以及 FFI 后端的 provider 回退等价测试。
+- **[x] ② 已加自动化测试** — `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`（桌面
+  工厂是 FFI、lib/ 只有移动端后端文件能 import 插件、后端工厂只在 `onnx_backend.dart` 构造、插件不声明
+  桌面平台且桌面注册表里没有它、Windows / Linux CMake 随包 ORT 落在 FFI 候选路径、macOS pod、服务端 OCR
+  用同一挂点）；`fushi/test/tools/onnxruntime_apple_gate_guard_test.dart` 改为钉「插件只服务移动端」；
+  上游 `gpu_adapter_selection_test` / `cuda_driver_test` / `cuda_plugin_ep_test` /
+  `ort_process_state_test` / `ffi_onnx_session_async_test` / `ffi_onnx_session_test` 覆盖补上的能力。
+  真机 DirectML / CUDA 验证按规则取消（缺口：本轮未在 N 卡 / 非 N 卡 Windows 与 macOS / Linux 上跑
+  `onnx_cuda_plugin_ep_itest` / `asr_cuda_vram_release_itest`）。
 - **备注**：涉及上游 fushi-subtitles 的改动（如 FFI 层要补的回退语义）按规则去上游改再升 sha。
 - **2026-12-01 第 1 轮返修复核（为什么不在 arch/ocr-pipeline 里顺手切）**：真机验证取消后，
   阻塞点仍不在「验证」，而在 FFI 层本身缺 app 桌面端正在用的能力，切过去会静默退化，

@@ -953,7 +953,12 @@ class SyncBaselines extends Table {
 /// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
 /// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
 /// [VideoBookRecord] 只在写口与迁移里出现。
+///
+/// `video_path` 上的索引（v187，BUG-5878）：入库判重 / 认搬家 / 按路径反查都是库内形态的
+/// 等值查（`FushiDatabase.videoBooksAtStoredPaths`），路径写法唯一（根外路径存规范形，
+/// `ExternalPath`），一条索引查就够，不整表扫。
 @DataClassName('VideoBookRecord')
+@TableIndex(name: 'idx_video_books_video_path', columns: {#videoPath})
 class VideoBooks extends Table {
   /// 最近一次导入的分组选择（schema v98）；来源删除后仍保留目录/作品模式。
   /// NULL 是旧视频，按作品模式处理；存在来源时以来源当前设置为准。

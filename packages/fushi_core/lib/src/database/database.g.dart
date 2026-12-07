@@ -101253,6 +101253,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_language_profiles_profile',
     'CREATE INDEX idx_language_profiles_profile ON language_profiles (profile_id)',
   );
+  late final Index idxVideoBooksVideoPath = Index(
+    'idx_video_books_video_path',
+    'CREATE INDEX idx_video_books_video_path ON video_books (video_path)',
+  );
   late final Index idxFavoriteWordsSourceType = Index(
     'idx_favorite_words_source_type',
     'CREATE INDEX idx_favorite_words_source_type ON favorite_words (source_type)',
@@ -101638,6 +101642,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxMediaTypeProfilesProfile,
     idxBookProfilesProfile,
     idxLanguageProfilesProfile,
+    idxVideoBooksVideoPath,
     idxFavoriteWordsSourceType,
     idxLookupMiningCountersBookTitle,
     idxVideoMetadataEpisodesBook,

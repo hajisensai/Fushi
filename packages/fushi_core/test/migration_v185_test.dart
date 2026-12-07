@@ -318,7 +318,8 @@ void main() {
     expect(rows['v1']!.$1, aTarget);
     expect(rows['v2']!.$1, gone);
     expect(rows['v3']!.$1, 'fushi-root://support/imported_videos/v3/b.mp4');
-    expect(rows['v4']!.$1, 'fushi-ext:E:/v/own2.mp4');
+    // 根外路径升到当前版时经 v187 段 3 收成规范形（Windows 形用反斜杠，BUG-5878）。
+    expect(rows['v4']!.$1, r'fushi-ext:E:\v\own2.mp4');
     final List<String> members = <String>[
       for (final Object? e in jsonDecode(rows['video/playlist/p']!.$2!) as List)
         (e! as Map)['path']! as String,
@@ -326,7 +327,7 @@ void main() {
     expect(members, <String>[
       target('video/playlist/p', 'fushi-root://temp/file_picker/1/ep.mp4'),
       target('video/playlist/p', 'fushi-root://temp/file_picker/2/ep.mp4'),
-      'fushi-ext:E:/v/own.mp4',
+      r'fushi-ext:E:\v\own.mp4',
     ]);
     expect(members[0], isNot(members[1]));
     // 文件真的挪了过去、内容不串。
