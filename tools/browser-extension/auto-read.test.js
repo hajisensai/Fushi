@@ -14,7 +14,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const AUTO_READ = fs.readFileSync(path.join(__dirname, 'auto-read.js'), 'utf8');
-// 请求构造点在 popup.js（wordAudioRequestOf，BUG-5749）；三个表面都先加载 popup.js 再加载
+// 请求构造点在 popup.js（wordAudioRequestOf，BUG-5946）；三个表面都先加载 popup.js 再加载
 // auto-read.js。这里切出那一个函数原样装进沙箱，测的就是真构造点。
 const POPUP = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
 const REQUEST_OF = (() => {
@@ -107,7 +107,7 @@ test('没有词条 / 首条没有词形：不发起', async () => {
   assert.strictEqual(h.resolved.length, 0);
 });
 
-test('请求带上首条词的词典（首个未隐藏释义）与命中原文：TTS 兜底按词典语言念（BUG-5749）', async () => {
+test('请求带上首条词的词典（首个未隐藏释义）与命中原文：TTS 兜底按词典语言念（BUG-5946）', async () => {
   const h = load();
   h.window.hiddenDictionaryNames = ['隐藏的'];
   h.read([{

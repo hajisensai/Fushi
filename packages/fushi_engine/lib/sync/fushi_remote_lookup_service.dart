@@ -17,7 +17,7 @@ abstract class FushiRemoteLookupService {
   /// 查一个词。无命中返回 [LookupOutcome.isEmpty] 的结果（不返回 null）。
   Future<LookupOutcome> lookup(LookupQuery query);
 
-  /// [request]：整个词条上下文原样转交（BUG-5749），TTS 兜底要用里面的词典名。
+  /// [request]：整个词条上下文原样转交（BUG-5946），TTS 兜底要用里面的词典名。
   Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request);
 }
 

@@ -843,7 +843,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// 查词自动发音：解析启用的音频源（[autoReadWordUnified]），优先交给**本次查词
   /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[request] 是整个词条上下文
-  /// （BUG-5749）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
+  /// （BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
   Future<void> _autoReadWord(
     DictionaryPopupEntry item,
     WordAudioRequest request,

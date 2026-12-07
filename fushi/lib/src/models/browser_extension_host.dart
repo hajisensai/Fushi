@@ -608,7 +608,7 @@ class BrowserExtensionHost {
       historyService: _context.syncHost.createRemoteHistoryService(),
       // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
       themeColorsProvider: browserExtensionThemeColors,
-      // 单词音频（1139②）：能播的来源（已启用音频源 + 选过的 TTS 兜底声音，BUG-5747）
+      // 单词音频（1139②）：能播的来源（已启用音频源 + 选过的 TTS 兜底声音，BUG-5944）
       // 随查词响应下发，扩展弹窗据此渲染 ♪ 按钮（点击 → /api/lookup/audio 解析 →
       // HTML5 Audio 播放）。
       audioSourcesProvider: () => lookupWordAudioEntries(

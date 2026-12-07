@@ -289,7 +289,7 @@ class FushiRemoteLookupClient {
   /// - 抛 [RemoteLookupUnreachableError]：所有已启用候选全部传输层失败
   ///   （连接拒绝/超时/DNS）——「配对设备死了」，供上层计入失败冷却。
   ///
-  /// [request] 整个上送（BUG-5749）：词条来自对端时，词典名是对端的词典，对端的 TTS
+  /// [request] 整个上送（BUG-5946）：词条来自对端时，词典名是对端的词典，对端的 TTS
   /// 兜底据此选语言。
   Future<String?> lookupAudioUrl(WordAudioRequest request) async {
     final InterconnectPostOutcome outcome = await _postLookup(

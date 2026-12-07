@@ -347,7 +347,7 @@ window.flutter_inappwebview = {
         try { window.open(args[0], '_blank'); } catch (_) { /* no-op */ }
         return Promise.resolve(null);
       case 'resolveWordAudio':
-        // 单词音频①解析：popup.js 点 ♪ → 传 wordAudioRequestOf(entry)（BUG-5749），整个请求
+        // 单词音频①解析：popup.js 点 ♪ → 传 wordAudioRequestOf(entry)（BUG-5946），整个请求
         // 原样转交 background（不挑字段：挑字段正是词典名 / 命中原文丢失的原因）。经 background 向 server
         // POST /api/lookup/audio（Basic auth，与 lookup/mine 同链路），拿回可直接播放的
         // /api/lookup/audio/file?id= 短命 URL（不新协议，复用 sync server 既有音频端点）。

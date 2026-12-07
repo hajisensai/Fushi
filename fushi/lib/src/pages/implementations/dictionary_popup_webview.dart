@@ -398,7 +398,7 @@ Map<String, String> applyConfirmMineChoices(
 /// * [matched]：查到的词在句中的表现形（对话框里当前句高亮用）。
 /// * [expression]：词条原形（对话框标题行用；老 popup.js 不传时为空串）。
 /// * [wordAudio]：单词音频分区的请求——popup.js 用 `wordAudioRequestOf(entry)` 构造、
-///   宿主用 [WordAudioRequest.fromJson] 解析（BUG-5749），与 ♪ 同一组音源、同一个 TTS
+///   宿主用 [WordAudioRequest.fromJson] 解析（BUG-5946），与 ♪ 同一组音源、同一个 TTS
 ///   兜底口径（含词条的词典）。
 typedef OpenAdvancedMiningCallback =
     Future<void> Function(
@@ -1792,7 +1792,7 @@ JSON.stringify((function(){
 
   /// 「选择音频源」的候选 `[{name, variant, url}]`：弹窗 ♪ 菜单（`listWordAudioSources`
   /// 桥）与「高级制卡」的单词音频分区共用这一处，两边列出来的永远是同一份。
-  /// [request] 是整个词条上下文（BUG-5749），TTS 兜底按它念。
+  /// [request] 是整个词条上下文（BUG-5946），TTS 兜底按它念。
   Future<List<Map<String, String>>> listWordAudioChoices(
     WordAudioRequest request,
   ) async {
@@ -3944,7 +3944,7 @@ JSON.stringify((function(){
                   (data?['entryIndex'] as num?)?.toInt() ?? 0,
                   data?['matched']?.toString() ?? '',
                   data?['expression']?.toString() ?? '',
-                  // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                  // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
                   WordAudioRequest.fromJson(data?['wordAudio']),
                 );
                 return null;
@@ -4070,7 +4070,7 @@ JSON.stringify((function(){
               null,
               ErrorLogService.instance,
               () async => _resolveWordAudio(
-                // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
                 WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
               ),
             );
@@ -4085,7 +4085,7 @@ JSON.stringify((function(){
               null,
               ErrorLogService.instance,
               () async => _resolveWordAudio(
-                // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
                 WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
               ),
             );

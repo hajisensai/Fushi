@@ -2870,7 +2870,7 @@ class AppModel
 
   /// 已装词典（[DictionaryRepository.dictionaries]）。单词音频 TTS 兜底定语言用：按词条
   /// 所在那本的词头语言，其次各本声明的词头语言（`wordAudioTtsLanguageTagFor`，
-  /// BUG-3669 / BUG-5749）；词典仓库没装载就抛（不当成「没装词典」）。
+  /// BUG-3669 / BUG-5946）；词典仓库没装载就抛（不当成「没装词典」）。
   @override
   List<Dictionary> get installedDictionaries => dictRepo.dictionaries;
 

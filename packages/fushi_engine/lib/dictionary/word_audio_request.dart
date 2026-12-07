@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show DictionaryEntry;
 
-/// 「这段单词音频是给哪个词条的」——单词音频解析的唯一请求值（BUG-5749）。
+/// 「这段单词音频是给哪个词条的」——单词音频解析的唯一请求值（BUG-5946）。
 ///
 /// 音频源只按 [expression] / [reading] 查；其余字段只给 TTS 兜底用：
 /// - [matched]：查词命中的原文（反馈 WJFhjUGaTn），词头带替换写法时念它；

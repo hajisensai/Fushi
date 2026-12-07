@@ -1,6 +1,6 @@
-## BUG-5747 · 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响
+## BUG-5944 · 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响
 - **报告**：2026-12-01（用户反馈：中文配置选了 Edge TTS 兜底声音、两个音频源都关着，查「搶」弹窗没有 ♪，自动朗读也没声音）
 - **真实性**：✅ 真 bug。popup.js 只在 `window.audioSources` 非空时渲染 ♪（`fushi/assets/popup/popup.js:6766`）、从弹窗制卡时取单词音频（`popup.js:3082`）；浏览器扩展的自动朗读同样以它非空为前提（`fushi/assets/browser_extension/auto-read.js:33`）。而这份列表只装了**已启用音频源**：app 内弹窗 / app 外查词窗共用的注入点 `fushi/lib/src/pages/implementations/popup_settings_injection.dart:1110`（旧行，`jsonEncode(appModel.enabledAudioSources)`），浏览器扩展的两处装配 `fushi/lib/src/models/app_model.dart` `audioSourcesProvider`（当前配置 / 扩展所选配置）。单击 ♪ 走的 `resolveLookupAudioUrl`（`fushi/lib/src/lookup/lookup_audio_playback.dart:96-108`）在源都落空后会用用户选过的兜底声音合成——渲染判据与解析能力分叉，源全关时兜底永远够不着。同类第二处：扩展「选择音频源」菜单（`/api/lookup/audio/list` → `listAudio`）在已配置源一条都没给出时不补兜底项，而 app 内菜单（`listWordAudioWebViewChoices`）会补。
 - **[x] ① 已修复** — `lookup_audio_playback.dart` 新增 `lookupWordAudioEntries`：已启用音频源 + 用户显式选过的兜底声音（标记项 `kLookupTtsFallbackAudioEntry`），顺序与 `resolveLookupAudioUrl` 一致。弹窗注入与扩展两处 `audioSourcesProvider` 都改由它派生，JS 侧判据不变（「能播什么」非空才渲染）。扩展 `listAudio` 在已配置源全空时与 app 内菜单一样补上兜底项（`synthesizeLookupTtsFallback` 公开为两边共用的同一实现）。wire key `audioSources` 不改名（冻结）。
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/lookup_word_audio_entries_test.dart`（派生规则 + 守卫：`lib/` 下每个 `audioSourcesProvider` 与弹窗注入都必须经 `lookupWordAudioEntries`）；`fushi/test/pages/popup_settings_injection_memo_test.dart` 新增「window.audioSources 含 TTS 兜底声音」组（注入串内容 + 改兜底声音后 memo 失效）。
-- **备注**：同报告的另一半是 BUG-5748（中文 TTS 念拼音）。headless `fushi_server` 本来就不下发 `audioSources`（扩展连服务端时无 ♪），属服务端能力缺口，不在本条范围。
+- **备注**：同报告的另一半是 BUG-5945（中文 TTS 念拼音）。headless `fushi_server` 本来就不下发 `audioSources`（扩展连服务端时无 ♪），属服务端能力缺口，不在本条范围。

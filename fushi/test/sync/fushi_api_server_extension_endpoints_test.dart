@@ -883,7 +883,7 @@ void main() {
       final Map<String, dynamic> j = await _json(resp);
       expect(j['type'], 'audioResult');
       expect(j['contentType'], 'audio/mpeg');
-      // BUG-5749：词条上下文整个原样交给 lookupAudio（TTS 兜底按词典语言念）。
+      // BUG-5946：词条上下文整个原样交给 lookupAudio（TTS 兜底按词典语言念）。
       expect(
         lookup.lastAudio,
         const WordAudioRequest(

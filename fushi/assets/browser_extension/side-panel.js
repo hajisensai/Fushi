@@ -938,7 +938,7 @@
           return false;
         });
       }
-      // 单词音频请求（popup.js 的 wordAudioRequestOf(entry)，BUG-5749）原样转交 background。
+      // 单词音频请求（popup.js 的 wordAudioRequestOf(entry)，BUG-5946）原样转交 background。
       if (name === 'resolveWordAudio') {
         return sendRuntime({
           type: 'lookupAudio', request: args[0] || {},

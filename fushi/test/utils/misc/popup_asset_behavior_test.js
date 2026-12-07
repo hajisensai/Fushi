@@ -1605,7 +1605,7 @@ async function testMiningResolvesFreshAudioEvenWhenCacheHoldsSameWord() {
 // 反馈 WJFhjUGaTn：词头带替换写法（`quite a/the something`）时 TTS 兜底要念查词命中的
 // 原文，所以 ♪ 单击、「选择音频源」菜单与制卡取音频三条路都要把 matched 交给宿主；
 // 同一下标同一词头换了命中原文时不能复用播放缓存（TTS 念的字不同）。
-// BUG-5749：三条路的请求都由 wordAudioRequestOf(entry) 构造，词条的词典一并上送（系统
+// BUG-5946：三条路的请求都由 wordAudioRequestOf(entry) 构造，词条的词典一并上送（系统
 // 语音按它的语言念）；换了词典同样不能复用播放缓存。
 async function testWordAudioBridgesCarryMatchedSource() {
   const context = loadPopup();
@@ -1655,7 +1655,7 @@ async function testWordAudioBridgesCarryMatchedSource() {
   assert.equal(resolved[0].matched, 'quite some',
     'the play path must hand the matched source text to the host');
   assert.equal(resolved[0].dictionary, 'dict',
-    'the play path must hand the entry dictionary to the host (BUG-5749)');
+    'the play path must hand the entry dictionary to the host (BUG-5946)');
   assert.equal(first, 'audio://quite some#1');
 
   assert.equal(
@@ -4734,7 +4734,7 @@ async function testAdvancedMiningButtonOpensHostDialog() {
     JSON.parse(JSON.stringify(opened[0][1])),
     {
       entryIndex: 1, matched: '事典', expression: '事典', reading: '事典',
-      // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5749）。
+      // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5946）。
       wordAudio: { expression: '事典', reading: '事典', matched: '事典', dictionary: '' },
     });
   assert.equal(calls.some(([name]) => name === 'openSentenceContextModal'), false,

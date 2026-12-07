@@ -1795,7 +1795,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         maybeSelfReload(data);
       } else if (msg.type === 'lookupAudio') {
         // 单词音频：POST /api/lookup/audio，请求体 = popup.js 的 wordAudioRequestOf(entry)
-        // （msg.request，原样转发，BUG-5749；app 侧由 WordAudioRequest.fromJson 解析）→ server 用
+        // （msg.request，原样转发，BUG-5946；app 侧由 WordAudioRequest.fromJson 解析）→ server 用
         // 与 app 同一 lookupAudio 解析出音频字节，回 {url,contentType}，url 是
         // 免鉴权短命 /api/lookup/audio/file?id=。content-script 的 HTML5 Audio 直接播该 url。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio', {

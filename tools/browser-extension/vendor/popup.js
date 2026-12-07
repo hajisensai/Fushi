@@ -191,7 +191,7 @@ const NUMERIC_TAG = /^\d+$/;
 const POS_TAGS = new Set(['n', 'adj-i', 'adj-na', 'adj-no', 'v1', 'vk', 'vs', 'vs-i', 'vs-s', 'vz', 'vi', 'vt']);
 const audioUrls = {};
 
-// 单词音频请求（BUG-5749）：「这段音频是给哪个词条的」。每一个单词音频桥调用
+// 单词音频请求（BUG-5946）：「这段音频是给哪个词条的」。每一个单词音频桥调用
 // （resolveWordAudio / listWordAudioSources / openAdvancedMining，以及浏览器扩展
 // auto-read.js 的自动朗读）的 payload 都只由这里从词条构造，宿主一律由 Dart 的
 // WordAudioRequest.fromJson 一处解析——以前 expression / reading / matched 在各个调用点
@@ -7593,7 +7593,7 @@ function createEntryHeader(entry, idx) {
                 // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
                 // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
                 // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
-                // 同样只由 wordAudioRequestOf 构造（BUG-5749）。
+                // 同样只由 wordAudioRequestOf 构造（BUG-5946）。
                 if (advancedMining) {
                     window.flutter_inappwebview.callHandler(
                         'openAdvancedMining',

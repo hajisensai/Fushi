@@ -1012,9 +1012,9 @@ void main() {
     });
   });
 
-  // BUG-5747：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入
+  // BUG-5944：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入
   // 已启用音频源——源全关、只选了 TTS 兜底声音时 ♪ 整颗消失，兜底永远够不着。
-  group('window.audioSources 含 TTS 兜底声音（BUG-5747）', () {
+  group('window.audioSources 含 TTS 兜底声音（BUG-5944）', () {
     test('没有启用的音频源、也没选兜底声音 → 空列表（不渲染 ♪）', () {
       final MemoAppModel appModel = MemoAppModel();
       expect(build(appModel).combined, contains('window.audioSources = []'));

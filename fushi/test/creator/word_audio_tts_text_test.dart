@@ -91,9 +91,9 @@ void main() {
     });
   });
 
-  // BUG-5748：读音只有是假名 / 谚文时才念；中文词典的拼音 / 注音 / 粤拼、IPA、罗马字
+  // BUG-5945：读音只有是假名 / 谚文时才念；中文词典的拼音 / 注音 / 粤拼、IPA、罗马字
   // 是给人看的转写，TTS 拿到会照拉丁字母念（搶 → 「qiǎng」），一律改念词头。
-  group('wordAudioTtsText：读音是转写时念词头（BUG-5748）', () {
+  group('wordAudioTtsText：读音是转写时念词头（BUG-5945）', () {
     test('中文：拼音 / 注音 / 粤拼读音 → 念汉字词头', () {
       expect(wordAudioTtsText(expression: '搶', reading: 'qiǎng'), '搶');
       expect(wordAudioTtsText(expression: '抢劫', reading: 'qiǎng jié'), '抢劫');

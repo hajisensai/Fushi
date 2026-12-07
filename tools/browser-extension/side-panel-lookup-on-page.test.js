@@ -25,7 +25,7 @@ const SIDE_PANEL = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8'
 const DICT_MEDIA = fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8');
 // manifest / side-panel.html 里 auto-read.js 与两侧脚本同世界加载（查词后自动朗读）。
 const AUTO_READ = fs.readFileSync(path.join(__dirname, 'auto-read.js'), 'utf8');
-// auto-read.js 的请求由 vendor/popup.js 的 wordAudioRequestOf 构造（BUG-5749，运行时 popup.js
+// auto-read.js 的请求由 vendor/popup.js 的 wordAudioRequestOf 构造（BUG-5946，运行时 popup.js
 // 先于 auto-read.js 加载）。本沙箱不加载整份 popup.js（见下方 renderPopup 缺席的用例），只切出
 // 这一个函数。
 const WORD_AUDIO_REQUEST_OF = (() => {

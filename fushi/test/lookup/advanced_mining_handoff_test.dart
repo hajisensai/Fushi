@@ -46,7 +46,7 @@ void main() {
               },
             },
           ]);
-      // 单词音频请求随转交原样带到主窗（BUG-5749）。
+      // 单词音频请求随转交原样带到主窗（BUG-5946）。
       expect(
         handoff,
         const AdvancedMiningHandoff(

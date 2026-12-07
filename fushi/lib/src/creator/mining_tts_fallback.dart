@@ -278,7 +278,7 @@ MiningTtsVoiceSource miningTtsVoiceSourceOf(TtsServices services) =>
 /// 日语 / 韩语词典的读音是给汉字 / 汉字词标的表音写法，念它能避开 TTS 把汉字读错
 /// （生 = せい / なま）；而中文词典的读音是拼音 / 注音 / 粤拼、别的语言是 IPA / 罗马字，
 /// 那是给人看的转写，TTS 拿到 `qiǎng` 只会照拉丁字母念，必须念词头（搶）才对
-/// （BUG-5748）。读音空时同样念词头。
+/// （BUG-5945）。读音空时同样念词头。
 ///
 /// 词头 / 读音里带替换写法（斜杠：英语习惯表达词典的
 /// `quite a/the something`、`instead of somebody/something`）时，TTS 会把斜杠连同

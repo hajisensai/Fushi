@@ -62,7 +62,7 @@ class OverlayAutoRead {
     if (result.entries.isEmpty) {
       return;
     }
-    // 整个词条上下文（BUG-5749）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
+    // 整个词条上下文（BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
     final WordAudioRequest request = WordAudioRequest.fromEntry(
       result.entries.first,
     );

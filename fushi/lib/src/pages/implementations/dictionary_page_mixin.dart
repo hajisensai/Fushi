@@ -708,7 +708,7 @@ mixin DictionaryPageMixin {
   /// 真的开始播放（去重窗口靠它，BUG-1127）。
   @protected
   ///
-  /// [request] 是整个词条上下文（BUG-5749）：命中原文与词典名决定本机 TTS 兜底念什么、
+  /// [request] 是整个词条上下文（BUG-5946）：命中原文与词典名决定本机 TTS 兜底念什么、
   /// 用什么语言念。
   Future<bool> playPopupWordAudio(
     WordAudioRequest request,

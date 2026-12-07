@@ -186,7 +186,7 @@ void main() {
                 ),
               )
               as GameStreamCompanionAudioRequest;
-      // 整个词条上下文过链路不丢字段（BUG-5749）。
+      // 整个词条上下文过链路不丢字段（BUG-5946）。
       expect(
         (audio.id, audio.request),
         (

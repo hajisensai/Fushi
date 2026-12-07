@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-5749 守卫：「这段单词音频是给哪个词条的」是**一个值**，只有一个构造点与一个
+/// BUG-5946 守卫：「这段单词音频是给哪个词条的」是**一个值**，只有一个构造点与一个
 /// 解析点，中间原样转交。
 ///
 /// 起因：词条上下文以前逐字段手传。反馈 WJFhjUGaTn 为了 `matched` 一个字段改了十来处
@@ -71,7 +71,7 @@ void main() {
             'request',
             reason:
                 '$bridge 的 payload 必须是 wordAudioRequestOf 构造的请求值，'
-                '实际是「${m.group(1)!.trim()}」——手拼对象漏字段会静默退化（BUG-5749）',
+                '实际是「${m.group(1)!.trim()}」——手拼对象漏字段会静默退化（BUG-5946）',
           );
         }
       }
@@ -226,7 +226,7 @@ void main() {
         expect(
           block.contains(key),
           isFalse,
-          reason: '$what 手读了 $key：手拼解析正是字段静默丢失的来源（BUG-5749）',
+          reason: '$what 手读了 $key：手拼解析正是字段静默丢失的来源（BUG-5946）',
         );
       }
     }

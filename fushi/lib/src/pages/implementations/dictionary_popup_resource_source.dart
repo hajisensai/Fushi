@@ -24,7 +24,7 @@ abstract interface class DictionaryPopupResourceSource {
   Future<DictionaryPopupMedia?> mediaFile(String dictionary, String path);
 
   /// 单词发音的可播放引用（URL / 本地文件路径）；没有返回 null。[request] 是整个
-  /// 词条上下文（BUG-5749），原样交给结果所在的那台设备。
+  /// 词条上下文（BUG-5946），原样交给结果所在的那台设备。
   Future<String?> wordAudioRef(WordAudioRequest request);
 }
 

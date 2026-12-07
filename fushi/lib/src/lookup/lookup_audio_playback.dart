@@ -102,7 +102,7 @@ Future<void> playLookupAudio(
 /// [profileView]（反馈 biLEesNqWb）：浏览器扩展所选的非激活配置——音频源配置、TTS 兜底
 /// 声音与系统语音的语言判据都取它；null = App 当前生效的设置。
 ///
-/// [request] 的其余字段只影响 TTS 兜底（BUG-5749：整个词条上下文是一个值，见
+/// [request] 的其余字段只影响 TTS 兜底（BUG-5946：整个词条上下文是一个值，见
 /// [WordAudioRequest]）：命中原文决定念什么（反馈 WJFhjUGaTn，[wordAudioTtsText]），
 /// 词典名决定系统语音用什么语言念（[wordAudioTtsLanguageTag]）。
 Future<String?> resolveLookupAudioUrl(
@@ -180,7 +180,7 @@ Future<String?> synthesizeLookupTtsFallback(
   }
 }
 
-/// 单词音频 TTS 兜底的系统语音语言（BUG-3669 / BUG-5749，判据见
+/// 单词音频 TTS 兜底的系统语音语言（BUG-3669 / BUG-5946，判据见
 /// [resolveSystemTtsLanguageTag]）：查词兜底与制卡兜底（`LocalAudioEnhancement`）
 /// 共用这一个决定。词典按 [profileView]（浏览器扩展所选的非激活配置）或 App 当前
 /// 的已装词典取。

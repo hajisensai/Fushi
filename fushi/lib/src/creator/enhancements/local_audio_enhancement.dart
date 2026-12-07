@@ -147,7 +147,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
         .trim();
 
     // 制卡器只有各字段的文本（CreatorModel 不记来源词条），不知道词条出自哪本词典：
-    // 词典名留空，系统语音按文字与已装词典判语言（BUG-5749）。
+    // 词典名留空，系统语音按文字与已装词典判语言（BUG-5946）。
     await audioField.setAudio(
       cause: cause,
       appModel: appModel,
@@ -287,7 +287,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
   );
 
   /// [fetchAudio] 的带词条版本：[request] 带着词条出自的词典（系统语音兜底按它声明的
-  /// 词头语言念，BUG-3669 / BUG-5749）与查词命中的原文（词头带替换写法时 TTS 兜底
+  /// 词头语言念，BUG-3669 / BUG-5946）与查词命中的原文（词头带替换写法时 TTS 兜底
   /// 念它，[wordAudioTtsText]）。
   Future<File?> fetchEntryAudio({
     required AppModel appModel,

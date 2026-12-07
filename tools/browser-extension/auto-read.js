@@ -31,7 +31,7 @@
     if (opts.enabled !== true) return false;
     if (!Array.isArray(entries) || !entries.length) return false;
     if (!Array.isArray(opts.audioSources) || !opts.audioSources.length) return false;
-    // 请求由 popup.js 的 wordAudioRequestOf(entry) 构造（与点 ♪ 同一个构造点，BUG-5749）：
+    // 请求由 popup.js 的 wordAudioRequestOf(entry) 构造（与点 ♪ 同一个构造点，BUG-5946）：
     // 词条的词典随请求上送，app 的 TTS 兜底按它的语言念。popup.js 在三个表面都先于本文件加载。
     var requestOf = window.fushiWordAudioRequestOf;
     if (typeof requestOf !== 'function') return false;

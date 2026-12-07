@@ -60,7 +60,7 @@ class PlayAudioAction extends QuickAction {
       field: AudioField.instance,
     );
 
-    // 整个词条交给音频解析（BUG-5749）：词典决定系统语音兜底的语言（BUG-3669），
+    // 整个词条交给音频解析（BUG-5946）：词典决定系统语音兜底的语言（BUG-3669），
     // 命中原文决定词头带替换写法时念什么（反馈 WJFhjUGaTn）。
     final File? file = await enhancement.fetchEntryAudio(
       appModel: appModel,

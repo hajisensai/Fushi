@@ -1359,7 +1359,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     WordAudioRequest request,
     DictionaryPopupWebViewState? Function()? popupState,
   ) async {
-    // 发音问那台设备要：整个词条上下文上送（BUG-5749），远端解析 / TTS 兜底由它按
+    // 发音问那台设备要：整个词条上下文上送（BUG-5946），远端解析 / TTS 兜底由它按
     // 自己的词典与配置做。
     final String? ref;
     try {

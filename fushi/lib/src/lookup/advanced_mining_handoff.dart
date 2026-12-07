@@ -35,7 +35,7 @@ class AdvancedMiningHandoff {
   /// 查询串里命中这个词条的那一段（对话框标题与句子高亮用）。
   final String matched;
 
-  /// 对话框单词音频分区的请求（popup.js `wordAudioRequestOf(entry)`，BUG-5749）：随转交
+  /// 对话框单词音频分区的请求（popup.js `wordAudioRequestOf(entry)`，BUG-5946）：随转交
   /// 一起交给主窗，主窗的对话框按它列音源、做 TTS 兜底（含词条的词典）。两边是同一个
   /// app、同一套词典，词典名在主窗同样有效。
   final WordAudioRequest wordAudio;

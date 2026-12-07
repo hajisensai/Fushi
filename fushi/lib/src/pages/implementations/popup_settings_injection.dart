@@ -1077,7 +1077,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     options.mineShortcutAction,
   );
   final PreferencesRepository prefs = appModel.prefsRepo;
-  // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5747）。
+  // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
   final String audioSourcesJson = jsonEncode(
     lookupWordAudioEntries(
       enabledSources: appModel.enabledAudioSources,

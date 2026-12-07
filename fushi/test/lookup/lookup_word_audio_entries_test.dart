@@ -7,7 +7,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/memory_prefs.dart';
 
-/// BUG-5747：查词表面（app 内弹窗 / app 外查词窗 / 浏览器扩展）只在下发的
+/// BUG-5944：查词表面（app 内弹窗 / app 外查词窗 / 浏览器扩展）只在下发的
 /// `audioSources` 非空时渲染 ♪、触发自动朗读。以前下发的只有已启用音频源，源全关、
 /// 只选了 TTS 兜底声音时兜底永远够不着。[lookupWordAudioEntries] 是这份列表的唯一
 /// 来源，和单击 ♪ 走的 resolveLookupAudioUrl 同一个解析顺序。

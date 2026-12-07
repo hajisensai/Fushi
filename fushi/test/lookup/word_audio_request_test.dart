@@ -6,7 +6,7 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry;
 
-/// BUG-5749：单词音频请求（[WordAudioRequest]）的唯一解析点，与 TTS 兜底按词条词典
+/// BUG-5946：单词音频请求（[WordAudioRequest]）的唯一解析点，与 TTS 兜底按词条词典
 /// 选系统语音语言（[wordAudioTtsLanguageTagFor]）。
 void main() {
   group('WordAudioRequest.fromJson（桥 / HTTP / 副屏消息的唯一解析点）', () {

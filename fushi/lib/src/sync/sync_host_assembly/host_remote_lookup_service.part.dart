@@ -888,7 +888,7 @@ class _HostRemoteLookupService
     // URL，remoteAudioLookupFromResolvedUrl 统一归一成字节（远程下载、本地读文件），仍经
     // 本地短命 token 播放。
     // 词条上下文（含词典名）原样交给解析：扩展所选配置的词典决定 TTS 兜底的语言
-    // （BUG-5749）。
+    // （BUG-5946）。
     final String? resolved = await resolveLookupAudioUrl(
       _host,
       request,
@@ -934,7 +934,7 @@ class _HostRemoteLookupService
     if (choices.isNotEmpty) return choices;
     // 与单击 ♪（[lookupAudio] → resolveLookupAudioUrl）同一兜底：已配置源一条都没
     // 给出时补上 TTS 兜底声音，与 app 内弹窗菜单（listWordAudioWebViewChoices）一致
-    // （BUG-5747）。
+    // （BUG-5944）。
     final RemoteAudioLookup? tts = await remoteAudioLookupFromResolvedUrl(
       await synthesizeLookupTtsFallback(_host, request, profileView: _view),
       downloadRemote: _downloadRemoteAudioBytes,

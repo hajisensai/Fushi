@@ -142,7 +142,7 @@ void main() {
       ),
       'https://desk/api/lookup/audio/file?id=x',
     );
-    // 整个词条上下文原样交给远端（BUG-5749）：词典名是那台设备的词典。
+    // 整个词条上下文原样交给远端（BUG-5946）：词典名是那台设备的词典。
     expect(asked, <String>['猫/ねこ/D']);
   });
 }

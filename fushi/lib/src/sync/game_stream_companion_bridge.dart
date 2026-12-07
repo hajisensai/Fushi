@@ -483,7 +483,7 @@ class GameStreamCompanionMediaRequest extends GameStreamCompanionRequest {
 
 /// A playable reference for a word's audio. Reply value: a string or null.
 ///
-/// [request] 整个词条上下文（BUG-5749）随消息原样转交，字段与查词 ♪ 同一组 wire key。
+/// [request] 整个词条上下文（BUG-5946）随消息原样转交，字段与查词 ♪ 同一组 wire key。
 class GameStreamCompanionAudioRequest extends GameStreamCompanionRequest {
   const GameStreamCompanionAudioRequest({
     required super.id,

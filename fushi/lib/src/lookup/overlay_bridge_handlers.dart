@@ -363,7 +363,7 @@ Future<void> _handleAudioBridge(
       reply = null;
     } else {
       // resolveWordAudio / queryLocalAudio -> the configured-source URL.
-      // popup.js 的 wordAudioRequestOf(entry)：整个词条上下文（BUG-5749）。
+      // popup.js 的 wordAudioRequestOf(entry)：整个词条上下文（BUG-5946）。
       final WordAudioRequest request = WordAudioRequest.fromJson(data);
       // Diagnostic: which audio sources are configured/enabled? A null reply
       // with 0 enabled sources = nothing to query (config), not a wiring bug.
