@@ -83,14 +83,8 @@ class SrsAnkiPackage {
   factory SrsAnkiPackage.fromCollectionFolder({
     required Map<String, String> mediaIndex,
     required SrsFolderMediaSource source,
-  }) => SrsAnkiPackage._(
-    source,
-    _noZstd,
-    Uint8List(0),
-    false,
-    mediaIndex,
-    null,
-  );
+  }) =>
+      SrsAnkiPackage._(source, _noZstd, Uint8List(0), false, mediaIndex, null);
 
   static Uint8List? _noZstd(Uint8List data) => null;
 
