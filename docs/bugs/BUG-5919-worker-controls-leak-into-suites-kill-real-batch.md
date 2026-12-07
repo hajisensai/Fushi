@@ -5,4 +5,5 @@
   - worker 端（根治）：`worker_run.sh` 在起子进程（`run_child`）时用 `env -u` 去掉启动时环境里所有 `DIST_*`，被测 suite 看不到 worker 自己的控制变量。worker 脚本装的是 develop 的副本，合入 develop、节点自动更新后才生效。
   - 测试端（立即生效，也防老 worker）：`test/helpers/dist_worker_scripts.dart` 新增 `workerScriptEnv`，把继承来的 `DIST_*` 置空（脚本里 `${X:-default}` 把空值当未设）；测试自己显式给的值保留，原样复制父环境的不算。`dist_shim_test`、`dist_worker_watch_test` 里所有用 bash 起的进程都走它。
 - **[x] ② 已加自动化测试** — `dist_shim_test`「worker_run.sh gives each batch its own TMPDIR」里的替身 flutter 记录 `DIST_TENURE` / `DIST_CHECKOUT`，断言两者都是 unset。另外实测：在环境里设 `DIST_CHECKOUT=D:/nonexistent_checkout DIST_TENURE=bogus-run DIST_MEM_NEED_MB=999999` 后跑 `dist_shim_test` + `dist_worker_watch_test` + `sched_worker_scripts_test` + `dist_slot_test`，93 个全过（旧版在同样环境下变红）。
+- 同一处测试还有个只在 worker 上才露的断言错：「没有 tmp-* 残留」按完整路径匹配 `tmp-`，而在 worker 上测试自己的临时目录就在批次的 `tmp-<pid>` 下面，路径里必然带 `tmp-`。已改为按文件名匹配（本机把 TMP 设到 `…/tmp-999` 下跑，通过）。
 - **备注**：其余会起 worker 脚本的测试（`dist_slot_test`、`dist_cache_test` 等）还没改用 `workerScriptEnv`。worker 端修复生效后它们不会再继承这些变量；在那之前，它们是在 linux 节点上跑的，目前没有观察到破坏。

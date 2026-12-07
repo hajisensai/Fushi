@@ -598,7 +598,13 @@ void main() {
             'on the real checkout (2026-12-07, self-mac batch exit 143)',
       );
       expect(
-        state.listSync().where((FileSystemEntity e) => e.path.contains('tmp-')),
+        // By name: the test's own temp dir sits under a batch's tmp-<pid>
+        // when it runs on a worker (self-mac, 2026-12-07).
+        state.listSync().where(
+          (FileSystemEntity e) => e.uri.pathSegments
+              .lastWhere((String s) => s.isNotEmpty)
+              .startsWith('tmp-'),
+        ),
         isEmpty,
         reason: 'the batch and the stale temp roots must both be gone',
       );
