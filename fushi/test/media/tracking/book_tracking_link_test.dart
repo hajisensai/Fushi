@@ -313,6 +313,7 @@ void main() {
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1,
+      completedStampAt: 0,
       format: format,
       sourceMetadata: sourceMetadata,
     );

@@ -11,7 +11,6 @@ import 'package:fushi/src/pages/implementations/media_collection_grid_detail_pag
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/source_mask.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// BUG-2969：合集详情页成员的右键 / 长按菜单曾是详情页自绘的「打开 / 移出」两项，
