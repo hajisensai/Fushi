@@ -22,7 +22,7 @@
 
 ## 合并 PR 看作者
 
-- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧有一条会变红的门 `.github/workflows/pr-merge-gate.yml`（白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死）；它**不在** develop 的必过检查里：它靠 `pull_request_target` 触发，GitHub 自 2026-12-02 起对公开仓库默认拦这个事件，每次都是 `startup_failure`、在 PR 上不出结论（放开要改仓库的 Actions 事件策略，见拍板项 infra-pr-merge-gate-prt-policy），所以作者白名单仍由合并任务人工判。要改白名单必须用户点头。
+- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧由 develop 唯一的必过项 `gate` 兜住（拍板 infra-pr-merge-gate-prt-policy，2026-12-07）：本机门 `local_gate.dart --pr` 与 main.yml 的 `gate-status`（经 `ci-required` 依赖 `merge-permission` job）写 `gate` 前都按 `.github/workflows/pr-merge-gate.yml` 的 `ALLOWED_AUTHORS`（从 base 分支读）与 `merge-approved` 标签判作者，名单外又没许可就不写 `gate`（本机门退出 77、连 PR 代码都不在本机跑），PR 就合不进去；白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死。`pr-merge-gate.yml` 自身靠 `pull_request_target` 触发，GitHub 自 2026-12-02 起对公开仓库默认拦这个事件，要仓库配一条只对该文件放开的 Actions 事件策略才会在 PR 上出可见的 check。要改白名单必须用户点头。
 
 ## 合并走集成 PR（develop 有必过检查）
 

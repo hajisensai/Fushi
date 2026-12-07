@@ -267,24 +267,9 @@ void main() {
       expect(src, readsPrefs('miningAudioTailPadMs', prefix: 'tailPadMs: '));
     });
 
-    test('Anki 设置页：两个滑块行 + 搜索条目，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(page, contains("id: 'card_creation.anki.mining_audio_head_pad'"));
-      expect(page, contains("id: 'card_creation.anki.mining_audio_tail_pad'"));
-      expect(page, readsPrefs('miningAudioHeadPadMs', prefix: 'value: '));
-      expect(
-        page,
-        readsPrefs('setMiningAudioHeadPadMs', prefix: 'onChanged: '),
-      );
-      expect(page, readsPrefs('miningAudioTailPadMs', prefix: 'value: '));
-      expect(
-        page,
-        readsPrefs('setMiningAudioTailPadMs', prefix: 'onChanged: '),
-      );
-      expect(page, contains('max: kMiningPadMaxMs.toDouble()'));
-
+    // 「卡片媒体」页整页是 schema（拍板项 design-card-media-panel-to-schema）：两行只在
+    // settings_schema_card_creation.dart 声明一次，渲染 / 搜索 / ctl 都从那里派生。
+    test('卡片媒体页：两个 schema 滑条行，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
@@ -296,6 +281,11 @@ void main() {
         schema,
         contains("id: 'card_creation.anki.mining_audio_tail_pad'"),
       );
+      expect(schema, readsPrefs('miningAudioHeadPadMs'));
+      expect(schema, readsPrefs('setMiningAudioHeadPadMs'));
+      expect(schema, readsPrefs('miningAudioTailPadMs'));
+      expect(schema, readsPrefs('setMiningAudioTailPadMs'));
+      expect(schema, contains('max: kMiningPadMaxMs.toDouble()'));
 
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',
