@@ -553,7 +553,9 @@ public class AnkiChannelHandler {
                 handleCall.accept(reply);
             } catch (Throwable t) {
                 // 后台线程上未捕获的异常会直接杀进程；且 Dart 侧 Future 必须完成。
-                reply.error("ANKI_PROVIDER_ERROR", String.valueOf(t.getMessage()), null);
+                // 分类与各分支自己的 catch 同一个函数：addNote 只接 IllegalStateException，
+                // 「collection is not available」落到这里时也得是可本地化的那个码。
+                reply.error(providerErrorCode(t), String.valueOf(t.getMessage()), null);
             }
         });
     }
@@ -584,7 +586,7 @@ public class AnkiChannelHandler {
      * localized, actionable hint instead of the raw English text. All other
      * failures keep the generic {@code ANKI_PROVIDER_ERROR} code.
      */
-    private String providerErrorCode(Exception e) {
+    static String providerErrorCode(Throwable e) {
         final String message = e.getMessage();
         if (message != null
                 && message.toLowerCase().contains("collection is not available")) {
