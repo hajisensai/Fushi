@@ -274,6 +274,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '已知后缀只有 native 一段，判据不拿一段后缀猜根；这是改写 Cargo.toml 的命令行入口 '
         'main，测试只 import 它的纯函数、不跑 main',
   ),
+  'fushi/tool/flutter_sdk_store.dart': (
+    sites: 5,
+    reason:
+        '列的是安装版 Flutter SDK、它的 bin/cache、全机 SDK store（条目 / 缓存快照 / 引擎 / refs）与'
+        '引擎 stage 目录，都在仓库外、路径运行时给；读的仓库树只有 ci/patches/flutter-sdk 与 '
+        'flutter-engine，由本文件头的声明覆盖',
+  ),
   'fushi/tool/native_licenses.dart': (
     sites: 2,
     reason:
@@ -351,6 +358,13 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/test/build/ffi_status_parity_guard_test.dart': (
     globs: <String>{'packages/**'},
     reason: '「Dart 侧没有别的返回码镜像」递归列整个 packages/：镜像类写在包的 test / tool / bin 里同样要红',
+  ),
+  'fushi/test/build/flutter_sdk_store_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '「没有脚本 / workflow 再原地改安装版 Flutter SDK」与「跑 ci/apply-patches.sh 的脚本随后切到条目」'
+        '扫全仓库已跟踪的 *.sh / *.ps1 / *.dart / *.yml / *.yaml / *.mjs / *.py：复活原地打补丁的脚本'
+        '写在哪棵树里都要红',
   ),
   'fushi/test/build/lib_test_reference_guard_test.dart': (
     globs: <String>{'fushi/**', 'packages/**'},

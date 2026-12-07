@@ -266,7 +266,13 @@ const int kSchedProtocol = 1;
 /// holds is journaled once per holder in <heavyDir>/sched-transition.jsonl
 /// (kSchedTransitionJournal): the transition layer's clean-up condition
 /// (BUG-5648) reads 7 days of it, which daemon.log does not keep.
-const int kSchedGeneration = 32;
+///
+/// 33: local batches run on the checkout's Flutter SDK entry
+/// (fushi/tool/flutter_sdk_store.dart, recorded in
+/// .dart_tool/fushi_flutter_root): the installed SDK is no longer patched in
+/// place, so an older daemon would build on an unpatched framework. A
+/// checkout that has the store but no entry yet is refused instead.
+const int kSchedGeneration = 33;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

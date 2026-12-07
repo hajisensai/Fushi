@@ -7,3 +7,5 @@
   - 真机验证（RTX 4070 Ti 台式机，单 N 卡，2026-11-13）：注册 CUDA 前 `selection=default`，注册后 `selection=cuda-luid`、适配器名是 N 卡——说明驱动给的 LUID 确实对得上 DXGI 适配器（对不上会落到 `cuda-vendor`）；显式 `deviceId: 0 / 1` 仍各回各的（1 是 Microsoft Basic Render Driver，`isSoftware=true`）。
   - **未验**：混合显卡笔记本（适配器 0 是核显）上的实际数字。本机做不了；逻辑上该场景走的就是上面验过的 LUID 分支。
   - 多块 N 卡时按 CUDA 设备 0 取（应用建会话从不传 CUDA `deviceId`，用的就是设备 0）。
+
+- **2026-12 后续（BUG-5667 / 拍板台 design-arch-L3）**：桌面三端 ONNX 已切到 dart:ffi 后端 `fushi_asr_onnx_ffi`，vendored `flutter_onnxruntime` 的 Windows / Linux / macOS 原生树与对应 delta、本条引用的插件源码守卫 / 原生门已删；同一能力在上游 `packages/asr_onnx_ffi` 由等价单测覆盖，桌面后端不变式见 `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`。

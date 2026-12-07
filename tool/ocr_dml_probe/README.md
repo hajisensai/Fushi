@@ -17,16 +17,17 @@
 | ② `D3D12CreateDevice` | 这台机器**此刻**建得出 D3D12 设备吗 | 本机 GPU 客户端饱和时任何新进程都建不出（`E_OUTOFMEMORY 0x8007000E`），会伪装成模型问题，且会自行波动 |
 | ③ `Ort::Session(DML)` / `(CPU)` | 这个**模型**在 DML 上成立吗，快多少 | 只有 ①② 都过了，③ 的失败才能归因到模型 |
 
-DML 会话选项严格复刻
-`third_party/flutter_onnxruntime/windows/src/dml_provider.cc`：
+DML 会话选项严格复刻 app 桌面 ONNX 后端（`fushi_asr_onnx_ffi` 的
+`ffi_onnx_session_factory.dart`，上游 hajisensai/fushi-subtitles；2026-12 前是已删的
+`flutter_onnxruntime` Windows 插件 `dml_provider.cc`）：
 `ORT_SEQUENTIAL` + `DisableMemPattern` +
 `OrtDmlApi::SessionOptionsAppendExecutionProvider_DML(0)`。改了那边，这边要跟着改。
 
 ## 跑法
 
-运行时用与 `third_party/flutter_onnxruntime/windows/CMakeLists.txt` **同一组
-SHA-256 钉死的 nupkg**，所以探针里的字节和 app 构建产出的完全一致。版本号和
-哈希以那个 CMakeLists 为准，下面的值是 2026-09-02 的快照。
+运行时用与 app 随包 ORT（`fushi/windows/onnxruntime.cmake`；2026-12 前在已删的
+插件 `CMakeLists.txt`）**同一组 SHA-256 钉死的 nupkg**。版本号和哈希以那个
+cmake 文件为准，下面的值是 2026-09-02 的快照（当时随包的是 DirectML 版）。
 
 ```bash
 # 1) 取运行时

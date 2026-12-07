@@ -392,19 +392,48 @@ void main() {
       final String path = Platform.isWindows
           ? File(bash).parent.path
           : '/usr/bin:/bin';
-      // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
-      // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
-      final ProcessResult printed = Process.runSync(
-        bash,
-        <String>[_script, '--print-dart'],
-        workingDirectory: '..',
-        environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
-      );
-      expect(printed.exitCode, 0, reason: '${printed.stderr}');
-      expect(
-        (printed.stdout as String).trim(),
-        '${sdk.path.replaceAll(r'\', '/')}/bin/dart',
-      );
+      // 脚本先认本 checkout 的 SDK 条目记录（<脚本>/../.dart_tool/fushi_flutter_root，
+      // flutter_sdk_store.dart 写）：跑一份放在临时「仓库」里的副本，记录由本用例控制，
+      // 不受真 checkout 的条目影响。
+      final String repo = '${sdk.path}/repo';
+      File(
+        '../$_script',
+      ).copySync((File('$repo/$_script')..createSync(recursive: true)).path);
+      String printDart() {
+        // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
+        // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
+        final ProcessResult printed = Process.runSync(
+          bash,
+          <String>['$repo/$_script'.replaceAll(r'\', '/'), '--print-dart'],
+          workingDirectory: repo,
+          environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
+        );
+        expect(printed.exitCode, 0, reason: '${printed.stderr}');
+        return (printed.stdout as String).trim();
+      }
+
+      final String fromRoot = '${sdk.path.replaceAll(r'\', '/')}/bin/dart';
+      expect(printDart(), fromRoot, reason: '没有条目记录：选 FLUTTER_ROOT 的 dart');
+
+      // 记录指向完整条目（清单最后写）：条目的 dart 胜过 FLUTTER_ROOT。
+      final String entry = '${sdk.path.replaceAll(r'\', '/')}/entry';
+      final File entryDart = File('$entry/bin/dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      if (!Platform.isWindows) {
+        expect(
+          Process.runSync('chmod', <String>['+x', entryDart.path]).exitCode,
+          0,
+        );
+      }
+      File('$repo/.dart_tool/fushi_flutter_root')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('$entry\n');
+      expect(printDart(), fromRoot, reason: '条目没有清单（没建完）：不认，落回 FLUTTER_ROOT');
+      File('$entry/bin/cache/fushi-sdk-entry.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      expect(printDart(), '$entry/bin/dart', reason: '完整条目优先于 FLUTTER_ROOT');
 
       final String analyze = read('tool/analyze_standalone.sh');
       expect(

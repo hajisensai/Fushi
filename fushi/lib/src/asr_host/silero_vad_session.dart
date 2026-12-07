@@ -11,7 +11,7 @@ import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import 'package:fushi/src/asr_host/silero_vad_model_asset.dart';
 import 'package:fushi/src/model_assets/app_model_assets.dart' show modelAssets;
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi/src/onnx/onnx_backend.dart';
 
 /// 盘上可用的 `silero_vad.onnx`；没有就经 [assets]（缺省全应用 [modelAssets]）装上
 /// [SileroVadModelAsset] 再取。装失败 / 被取消时抛出管理器给的错误。
@@ -50,7 +50,7 @@ class SileroVadSessions {
 
   Future<asr.OnnxSession> _create() async {
     final File model = await ensureSileroVadModel();
-    return OrtOnnxSessionFactory().createSession(
+    return buildAppOnnxSessionFactory().createSession(
       model.path,
       providers: const <asr.OnnxExecutionProvider>[
         asr.OnnxExecutionProvider.cpu,

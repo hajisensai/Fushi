@@ -6,7 +6,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
   desktop_drop
   dynamic_color
   flutter_inappwebview_linux
-  flutter_onnxruntime
   flutter_secure_storage_linux
   flutter_webrtc
   gamepads_linux

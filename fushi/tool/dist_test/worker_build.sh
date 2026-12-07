@@ -26,6 +26,7 @@ DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
 . "$WD/worker_proc.sh"
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
