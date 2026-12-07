@@ -3683,7 +3683,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     ) {
       final CollectionMemberInfo? info = _slotContinueInfo(it.payload);
       return info != null &&
-          (info.completed ||
+          (info.finished ||
               info.lastReadAt != null ||
               (info.progress ?? 0) > 0);
     });
