@@ -54,8 +54,9 @@
 // .github/workflows/pr-merge-gate.yml, read from the base ref) or the PR must
 // carry the `merge-approved` label; otherwise nothing runs and the exit is 77.
 // --ref only takes a commit already on an origin branch. main.yml's
-// merge-permission job applies the same rule before ci-required / gate-status, so `gate` -- the one required status -- is never set
-// for a PR that may not be merged.
+// merge-permission job applies the same rule before ci-required /
+// gate-status, so `gate` -- the one required status -- is never set for a PR
+// that may not be merged.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

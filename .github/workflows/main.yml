@@ -1067,9 +1067,9 @@ jobs:
         BASE_REF: ${{ github.event.pull_request.base.ref }}
       run: |
         set -euo pipefail
-        allowed_authors="$(gh api -H 'Accept: application/vnd.github.raw' \
-          "repos/$GITHUB_REPOSITORY/contents/.github/workflows/pr-merge-gate.yml?ref=$BASE_REF" \
-          | sed -n "s/^ *ALLOWED_AUTHORS: *'\([^']*\)'.*/\1/p" | head -n 1)"
+        merge_gate="$(gh api -H 'Accept: application/vnd.github.raw' \
+          "repos/$GITHUB_REPOSITORY/contents/.github/workflows/pr-merge-gate.yml?ref=$BASE_REF")"
+        allowed_authors="$(printf '%s\n' "$merge_gate" | sed -n "s/^ *ALLOWED_AUTHORS: *'\([^']*\)'.*/\1/p")"
         # 标签读现值而不是事件快照：许可可能在 push 之后才打。
         pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
         author="$(printf '%s' "$pr_json" | jq -r '.user.login')"

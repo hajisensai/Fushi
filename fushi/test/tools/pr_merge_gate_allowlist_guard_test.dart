@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/test_flow/ci_workflows.dart';
 
 /// PR 合并白名单守卫。
 ///
@@ -137,32 +138,35 @@ void main() {
     );
     expect(local, contains('return kLocalGateNotPermitted;'));
 
-    final String main = File(
-      '../.github/workflows/main.yml',
-    ).readAsStringSync();
-    String job(String name) {
-      final int at = main.indexOf('\n  $name:\n');
-      expect(at, greaterThan(-1), reason: 'main.yml 的 $name job 不见了');
-      final int next = main.indexOf(RegExp(r'\n  [a-z][\w-]*:\n'), at + 1);
-      return main.substring(at, next < 0 ? main.length : next);
+    final CiWorkflow main = parseCiWorkflow(
+      'main.yml',
+      File('../.github/workflows/main.yml').readAsStringSync(),
+    );
+    CiJob job(String id) {
+      final Iterable<CiJob> hits = main.jobs.where((CiJob j) => j.id == id);
+      expect(hits, hasLength(1), reason: 'main.yml 的 $id job 不见了');
+      return hits.single;
     }
 
-    final String permission = job('merge-permission');
+    final CiJob permission = job('merge-permission');
+    final String script = <String>[
+      for (final CiStep s in permission.sequence) ...s.script,
+    ].join('\n');
     expect(
-      permission,
+      script,
       contains('contents/.github/workflows/pr-merge-gate.yml?ref=\$BASE_REF'),
       reason: '托管侧必须从 base 分支读 pr-merge-gate.yml 的白名单，不读 PR 自己的版本',
     );
-    expect(permission, contains('index("merge-approved")'));
-    expect(permission, contains('::error title=Merge not permitted::'));
-    expect(permission, isNot(contains('write')), reason: '判定 job 只拿只读 token');
+    expect(script, contains('index("merge-approved")'));
+    expect(script, contains('::error title=Merge not permitted::'));
+    expect(permission.tokenWrites, isFalse, reason: '判定 job 只拿只读 token');
     // 判不过 -> ci-required 红 -> gate-status（needs ci-required）不写 gate。
     expect(
-      job('ci-required'),
-      matches(RegExp(r'needs: \[[^\]]*\bmerge-permission\b[^\]]*\]')),
+      job('ci-required').needs,
+      contains('merge-permission'),
       reason: 'merge-permission 不进 ci-required 的 needs，名单外的 PR 照样拿到 gate',
     );
-    expect(job('gate-status'), contains('    needs: [ci-required]'));
+    expect(job('gate-status').needs, <String>['ci-required']);
   });
 
   test('只在 main / develop 的 PR 上生效', () {
