@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
@@ -37,14 +38,27 @@ void main() {
               'matched': '晴れた',
               'expression': '晴れる',
               'reading': 'はれる',
+              'wordAudio': <String, Object?>{
+                'expression': '晴れる',
+                'reading': 'はれる',
+                'matched': '晴れた',
+                'dictionary': 'JMdict',
+              },
             },
           ]);
+      // 单词音频请求随转交原样带到主窗（BUG-5749）。
       expect(
         handoff,
         const AdvancedMiningHandoff(
           expression: '晴れる',
           reading: 'はれる',
           matched: '晴れた',
+          wordAudio: WordAudioRequest(
+            expression: '晴れる',
+            reading: 'はれる',
+            matched: '晴れた',
+            dictionaryName: 'JMdict',
+          ),
         ),
       );
     });
@@ -302,7 +316,7 @@ void main() {
       expect(
         home,
         contains(
-          'sentenceSection:_capturedSentenceSection,)?.call(index,handoff.matched,handoff.expression,handoff.reading);',
+          'sentenceSection:_capturedSentenceSection,)?.call(index,handoff.matched,handoff.expression,handoff.wordAudio);',
         ),
       );
     });

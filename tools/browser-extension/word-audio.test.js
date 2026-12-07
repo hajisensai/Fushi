@@ -53,8 +53,19 @@ test('resolveWordAudio: 发 lookupAudio 消息并返回 server 给的 url', asyn
   assert.strictEqual(url, 'http://127.0.0.1:19633/api/lookup/audio/file?id=abc');
   const audioMsg = sent.find((m) => m.type === 'lookupAudio');
   assert.ok(audioMsg, 'expected a lookupAudio message');
-  assert.strictEqual(audioMsg.expression, '走る');
-  assert.strictEqual(audioMsg.reading, 'はしる');
+  assert.strictEqual(audioMsg.request.expression, '走る');
+  assert.strictEqual(audioMsg.request.reading, 'はしる');
+});
+
+// BUG-5749：popup.js 的 wordAudioRequestOf(entry) 整个转交 background（含词典名与命中原文），
+// 不在 shim 里挑字段——挑字段正是词典名一路丢失、TTS 兜底拿不到词典语言的原因。
+test('resolveWordAudio / listWordAudioSources: 请求原样转交（含 dictionary / matched）', async () => {
+  const { call, sent } = load({ responder: () => ({ ok: true, url: 'u', audioSources: [] }) });
+  const request = { expression: '搶', reading: 'qiǎng', matched: '搶', dictionary: '萌典' };
+  await call('resolveWordAudio', request);
+  await call('listWordAudioSources', request);
+  assert.deepStrictEqual(sent.find((m) => m.type === 'lookupAudio').request, request);
+  assert.deepStrictEqual(sent.find((m) => m.type === 'lookupAudioList').request, request);
 });
 
 test('resolveWordAudio: server 未命中 (url null) → 返回 null', async () => {

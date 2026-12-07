@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/second_screen/second_screen_pipe.dart';
 
 export 'package:fushi/src/second_screen/second_screen_pipe.dart'
@@ -338,8 +339,7 @@ sealed class GameStreamCompanionMessage {
       ),
       GameStreamCompanionAudioRequest.type => GameStreamCompanionAudioRequest(
         id: _requireInt(json, 'id'),
-        expression: _requireString(json, 'expression'),
-        reading: _requireString(json, 'reading'),
+        request: WordAudioRequest.fromJson(json),
       ),
       final Object? other => throw FormatException(
         'unknown companion message "$other"',
@@ -482,24 +482,23 @@ class GameStreamCompanionMediaRequest extends GameStreamCompanionRequest {
 }
 
 /// A playable reference for a word's audio. Reply value: a string or null.
+///
+/// [request] 整个词条上下文（BUG-5749）随消息原样转交，字段与查词 ♪ 同一组 wire key。
 class GameStreamCompanionAudioRequest extends GameStreamCompanionRequest {
   const GameStreamCompanionAudioRequest({
     required super.id,
-    required this.expression,
-    required this.reading,
+    required this.request,
   });
 
   static const String type = 'wordAudio';
 
-  final String expression;
-  final String reading;
+  final WordAudioRequest request;
 
   @override
   Map<String, Object?> toJson() => <String, Object?>{
+    ...request.toJson(),
     _typeKey: type,
     'id': id,
-    'expression': expression,
-    'reading': reading,
   };
 }
 
@@ -662,13 +661,9 @@ class GameStreamCompanionResources implements DictionaryPopupResourceSource {
   );
 
   @override
-  Future<String?> wordAudioRef(String expression, String reading) async {
+  Future<String?> wordAudioRef(WordAudioRequest request) async {
     final Object? value = await _link.request(
-      (int id) => GameStreamCompanionAudioRequest(
-        id: id,
-        expression: expression,
-        reading: reading,
-      ),
+      (int id) => GameStreamCompanionAudioRequest(id: id, request: request),
     );
     return value is String ? value : null;
   }

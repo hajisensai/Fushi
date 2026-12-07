@@ -2864,20 +2864,15 @@ class AppModel
   /// 已装词典声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。系统语音兜底定语言用（`resolveSystemTtsLanguageTag` 第 3 级，
   /// BUG-3669）；词典仓库没装载就抛（不当成「没装词典」）。
-  @override
   List<String?> get installedDictionarySourceLanguages => <String?>[
-    for (final Dictionary d in dictRepo.dictionaries) d.effectiveSourceLanguage,
+    for (final Dictionary d in installedDictionaries) d.effectiveSourceLanguage,
   ];
 
-  /// 名为 [dictionaryName] 的已装词典声明的词头语言；名字为空、没装这本或它没
-  /// 声明时为 null。
-  String? dictionarySourceLanguageOf(String? dictionaryName) {
-    if (dictionaryName == null || dictionaryName.isEmpty) return null;
-    for (final Dictionary d in dictRepo.dictionaries) {
-      if (d.name == dictionaryName) return d.effectiveSourceLanguage;
-    }
-    return null;
-  }
+  /// 已装词典（[DictionaryRepository.dictionaries]）。单词音频 TTS 兜底定语言用：按词条
+  /// 所在那本的词头语言，其次各本声明的词头语言（`wordAudioTtsLanguageTagFor`，
+  /// BUG-3669 / BUG-5749）；词典仓库没装载就抛（不当成「没装词典」）。
+  @override
+  List<Dictionary> get installedDictionaries => dictRepo.dictionaries;
 
   /// 宿主交给渲染方的词典可见性：此刻生效的词典选择（关掉的词典、汉字部分关掉的
   /// 词典），与本机查词同一份（[DictionaryRepository.lookupFilters]）。
@@ -6880,7 +6875,9 @@ class AppModel
     try {
       return await FushiRemoteLookupClient(
         repo: SyncRepository(_database),
-      ).lookupAudioUrl(expression: expression, reading: reading);
+      ).lookupAudioUrl(
+        WordAudioRequest(expression: expression, reading: reading),
+      );
     } on RemoteLookupUnreachableError catch (e, stack) {
       // 全部配对候选传输层不可达：记一次日志后 rethrow，让 WordAudioResolver 把
       // fushi-remote 源计入 45s 失败冷却（冷却窗内短路，不再重入、不刷屏）。

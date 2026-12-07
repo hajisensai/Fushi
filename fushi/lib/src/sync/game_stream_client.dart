@@ -451,8 +451,7 @@ class InterconnectGameStreamDictionaryLookup
                   contentType: media.contentType,
                 );
         },
-        fetchWordAudio: (String expression, String reading) =>
-            _lookup.lookupAudioUrl(expression: expression, reading: reading),
+        fetchWordAudio: _lookup.lookupAudioUrl,
       );
 
   @override

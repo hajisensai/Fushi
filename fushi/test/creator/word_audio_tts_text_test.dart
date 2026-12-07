@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show DictionaryEntry;
 
 /// 反馈 WJFhjUGaTn：英语习惯表达词头带替换写法（`quite a/the something`）时，单词
@@ -123,27 +123,31 @@ void main() {
     });
   });
 
-  group('lookupEntryMatchedText', () {
+  group('WordAudioRequest.matchedTextOf', () {
     test('取 extra JSON 里的 matched', () {
       final DictionaryEntry entry = DictionaryEntry(
         word: 'quite a/the something',
         extra: jsonEncode(<String, Object?>{'matched': 'quite some'}),
       );
-      expect(lookupEntryMatchedText(entry), 'quite some');
+      expect(WordAudioRequest.matchedTextOf(entry), 'quite some');
     });
 
     test('extra 为空 / 不是对象 / 不是 JSON / 没有 matched 时为空串', () {
-      expect(lookupEntryMatchedText(DictionaryEntry(word: 'x')), '');
+      expect(WordAudioRequest.matchedTextOf(DictionaryEntry(word: 'x')), '');
       expect(
-        lookupEntryMatchedText(DictionaryEntry(word: 'x', extra: '[1]')),
+        WordAudioRequest.matchedTextOf(
+          DictionaryEntry(word: 'x', extra: '[1]'),
+        ),
         '',
       );
       expect(
-        lookupEntryMatchedText(DictionaryEntry(word: 'x', extra: '{oops')),
+        WordAudioRequest.matchedTextOf(
+          DictionaryEntry(word: 'x', extra: '{oops'),
+        ),
         '',
       );
       expect(
-        lookupEntryMatchedText(
+        WordAudioRequest.matchedTextOf(
           DictionaryEntry(word: 'x', extra: jsonEncode(<String, Object?>{})),
         ),
         '',

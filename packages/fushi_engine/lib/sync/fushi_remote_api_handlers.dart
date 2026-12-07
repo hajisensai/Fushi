@@ -258,12 +258,11 @@ Future<Map<String, dynamic>> buildRemoteDictionaryLookupResponse(
 ///
 /// 只处理本机 token 端点的引用（[remoteAudioTokenIdFromRef] 非 null）；其余（外部 http、
 /// data:、本地路径）不是短命的，原样透传。
+///
+/// 重走 `lookupAudio` 时的请求由 `fields` 经 [WordAudioRequest.fromJson] 解析（词头 /
+/// 读音 / 命中原文都在制卡字段里），与查词 ♪ 同一个解析点。
 typedef RemoteMineWordAudioResolver =
-    Future<String?> Function(
-      String tokenId, {
-      required String expression,
-      required String reading,
-    });
+    Future<String?> Function(String tokenId, WordAudioRequest request);
 
 /// 若 [audioRef] 是本机 server 签发的单词音频 token URL（`/api/lookup/audio/file?id=…`），
 /// 返回其 token id；否则 null。只看路径与 `id` 查询参数，不看 host/port——扩展配的可能是
@@ -296,8 +295,7 @@ Future<Map<String, dynamic>> resolveRemoteMineWordAudio(
   if (tokenId == null) return body;
   final String? durable = await wordAudio(
     tokenId,
-    expression: rawFields['expression']?.toString() ?? '',
-    reading: rawFields['reading']?.toString() ?? '',
+    WordAudioRequest.fromJson(rawFields),
   );
   if (durable == null || durable.isEmpty) return body;
   return <String, dynamic>{

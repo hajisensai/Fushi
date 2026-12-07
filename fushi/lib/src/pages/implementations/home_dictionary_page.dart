@@ -30,7 +30,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
@@ -601,7 +601,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _resultWebViewKey,
       lookupContext: () => _resultLookupContext,
       sentenceSection: _capturedSentenceSection,
-    )?.call(index, handoff.matched, handoff.expression, handoff.reading);
+    )?.call(index, handoff.matched, handoff.expression, handoff.wordAudio);
   }
 
   /// 主窗结果里没有这个词条（两边词典配置不同步、读音对不上之类）。结果已经摆在
@@ -1997,10 +1997,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final entry = result.entries.first;
           if (entry.word.isNotEmpty) {
             autoReadWord(
-              entry.word,
-              entry.reading,
+              WordAudioRequest.fromEntry(entry),
               popupState: () => _resultWebViewKey.currentState,
-              matched: lookupEntryMatchedText(entry),
             );
           }
         }

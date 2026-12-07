@@ -51,7 +51,7 @@ import 'package:fushi/src/utils/app_ui_scale.dart'
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show playResolvedLookupAudio;
+    show WordAudioRequest, playResolvedLookupAudio;
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
 import 'package:fushi_anki/fushi_anki.dart'
@@ -200,8 +200,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
                   contentType: media.contentType,
                 );
         },
-        fetchWordAudio: (String expression, String reading) =>
-            _lookup.lookupAudioUrl(expression: expression, reading: reading),
+        fetchWordAudio: _lookup.lookupAudioUrl,
       );
 
   /// 弹框挂在根 Overlay（盖过 AppBar / 底栏，与视频页、首页词典同范式）。
@@ -1357,22 +1356,21 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   @override
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    // 发音问那台设备要：远端解析 / TTS 兜底由它按自己的口径做，命中原文不上送。
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) async {
+    // 发音问那台设备要：整个词条上下文上送（BUG-5749），远端解析 / TTS 兜底由它按
+    // 自己的词典与配置做。
     final String? ref;
     try {
-      ref = await _resources.wordAudioRef(expression, reading);
+      ref = await _resources.wordAudioRef(request);
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoRemote.wordAudio', e, stack);
       return false;
     }
     return playResolvedLookupAudio(
       ref,
-      label: expression,
+      label: request.expression,
       playInWebView: popupState == null
           ? null
           : DictionaryPopupWebViewState.lazyWordAudioPlayer(popupState),

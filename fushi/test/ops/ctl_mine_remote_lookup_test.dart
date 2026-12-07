@@ -62,10 +62,8 @@ class _HostLookup implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 记下 `anki mine` 交给制卡链路的字段（真正落卡不在本测试范围）。
