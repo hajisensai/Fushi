@@ -24,6 +24,7 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
@@ -607,9 +608,13 @@ class BrowserExtensionHost {
       historyService: _context.syncHost.createRemoteHistoryService(),
       // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
       themeColorsProvider: browserExtensionThemeColors,
-      // 单词音频（1139②）：已启用音频源随查词响应下发，扩展弹窗据此渲染 ♪ 按钮
-      // （点击 → /api/lookup/audio 解析 → HTML5 Audio 播放）。
-      audioSourcesProvider: () => _context.enabledAudioSources,
+      // 单词音频（1139②）：能播的来源（已启用音频源 + 选过的 TTS 兜底声音，BUG-5747）
+      // 随查词响应下发，扩展弹窗据此渲染 ♪ 按钮（点击 → /api/lookup/audio 解析 →
+      // HTML5 Audio 播放）。
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: _context.enabledAudioSources,
+        prefs: _prefs,
+      ),
       // 查词后自动朗读：与 app 内弹窗/app 外浮窗/剪贴板面板同一个全局偏好（读同一个
       // ReaderFushiSource 真相源），扩展弹窗渲染后自动播首条词发音，不再只能手动点 ♪。
       autoReadOnLookupProvider: () => _context.autoReadOnLookup,

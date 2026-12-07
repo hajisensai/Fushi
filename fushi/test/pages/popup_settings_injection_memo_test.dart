@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show MiningTtsFallbackVoice, setMiningTtsFallbackVoice;
+import 'package:fushi/src/lookup/lookup_audio_playback.dart'
+    show kLookupTtsFallbackAudioEntry;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
@@ -1005,6 +1009,53 @@ void main() {
         reason: '字体键失效必须传导到静态设置产物（换 revision → in-app 重发）',
       );
       expect(staticAfter.head, contains('CQkJCQ=='));
+    });
+  });
+
+  // BUG-5747：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入
+  // 已启用音频源——源全关、只选了 TTS 兜底声音时 ♪ 整颗消失，兜底永远够不着。
+  group('window.audioSources 含 TTS 兜底声音（BUG-5747）', () {
+    test('没有启用的音频源、也没选兜底声音 → 空列表（不渲染 ♪）', () {
+      final MemoAppModel appModel = MemoAppModel();
+      expect(build(appModel).combined, contains('window.audioSources = []'));
+    });
+
+    test('没有启用的音频源但选了兜底声音 → 带兜底项（渲染 ♪），memo 随之失效', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs before = build(appModel);
+      expect(before.combined, contains('window.audioSources = []'));
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.preset('edge-zh'),
+      );
+      expect(
+        build(appModel).combined,
+        contains('window.audioSources = ["$kLookupTtsFallbackAudioEntry"]'),
+      );
+    });
+
+    test('兜底项排在已启用音频源之后（与解析顺序一致）', () async {
+      final MemoAppModel appModel = MemoAppModel()
+        ..enabledAudioSourcesValue = const <String>['jpod101'];
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.system(),
+      );
+      expect(
+        build(appModel).combined,
+        contains(
+          'window.audioSources = ["jpod101","$kLookupTtsFallbackAudioEntry"]',
+        ),
+      );
+    });
+
+    test('选了「不使用」→ 不带兜底项', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.none(),
+      );
+      expect(build(appModel).combined, contains('window.audioSources = []'));
     });
   });
 }

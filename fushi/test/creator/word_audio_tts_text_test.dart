@@ -91,6 +91,41 @@ void main() {
     });
   });
 
+  // BUG-5748：读音只有是假名 / 谚文时才念；中文词典的拼音 / 注音 / 粤拼、IPA、罗马字
+  // 是给人看的转写，TTS 拿到会照拉丁字母念（搶 → 「qiǎng」），一律改念词头。
+  group('wordAudioTtsText：读音是转写时念词头（BUG-5748）', () {
+    test('中文：拼音 / 注音 / 粤拼读音 → 念汉字词头', () {
+      expect(wordAudioTtsText(expression: '搶', reading: 'qiǎng'), '搶');
+      expect(wordAudioTtsText(expression: '抢劫', reading: 'qiǎng jié'), '抢劫');
+      expect(wordAudioTtsText(expression: '搶', reading: 'ㄑㄧㄤˇ'), '搶');
+      expect(wordAudioTtsText(expression: '搶', reading: 'coeng2'), '搶');
+    });
+
+    test('中文：弹窗把空读音补成词头时念词头', () {
+      expect(wordAudioTtsText(expression: '搶', reading: '搶'), '搶');
+    });
+
+    test('日语：假名读音照旧念读音（含片假名、长音）', () {
+      expect(wordAudioTtsText(expression: '漢字', reading: 'かんじ'), 'かんじ');
+      expect(
+        wordAudioTtsText(expression: '珈琲', reading: 'コーヒー'),
+        'コーヒー',
+      );
+      expect(wordAudioTtsText(expression: 'かな', reading: 'かな'), 'かな');
+    });
+
+    test('韩语：谚文读音念读音（汉字词头），谚文词头无读音念词头', () {
+      expect(wordAudioTtsText(expression: '漢字', reading: '한자'), '한자');
+      expect(wordAudioTtsText(expression: '사랑', reading: ''), '사랑');
+      // 读音若是罗马字（romaja）同样是转写，念谚文词头。
+      expect(wordAudioTtsText(expression: '사랑', reading: 'sarang'), '사랑');
+    });
+
+    test('IPA 读音念词头', () {
+      expect(wordAudioTtsText(expression: 'run', reading: '/rʌn/'), 'run');
+    });
+  });
+
   group('lookupEntryMatchedText', () {
     test('取 extra JSON 里的 matched', () {
       final DictionaryEntry entry = DictionaryEntry(
