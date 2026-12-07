@@ -19,40 +19,43 @@ class _Recall extends Fake implements SrsCollection {
   }
 }
 
-SrsBrowseRow _row({required SrsBrowseDue due, int? lastReviewAt}) =>
-    SrsBrowseRow(
-      cardId: 'c1',
-      noteId: 'n1',
-      sortText: '猫',
-      deckName: 'Default',
-      deckId: 'deck',
-      noteTypeName: 'Fushi',
-      templateName: 'Card 1',
-      templateCount: 1,
-      queue: SrsQueue.review,
-      due: due,
-      flag: 0,
-      isSuspended: false,
-      isBuried: false,
-      hasPendingDecision: false,
-      cardCount: 1,
-      tags: const <String>[],
-      reps: 6,
-      lapses: 0,
-      intervalDays: 12,
-      difficulty: 5,
-      retention: 0.9,
-      addedAt: 0,
-      modifiedAt: 0,
-      lastReviewAt: lastReviewAt,
-      fieldPreview: const <String>[],
-      fieldPreviewNames: const <String>[],
-      imageRef: null,
-      audioRef: null,
-      sourceKey: null,
-      sourceKind: null,
-      sourceData: null,
-    );
+SrsBrowseRow _row({
+  required SrsBrowseDue due,
+  int? lastReviewAt,
+  int? intervalDays = 12,
+}) => SrsBrowseRow(
+  cardId: 'c1',
+  noteId: 'n1',
+  sortText: '猫',
+  deckName: 'Default',
+  deckId: 'deck',
+  noteTypeName: 'Fushi',
+  templateName: 'Card 1',
+  templateCount: 1,
+  queue: SrsQueue.review,
+  due: due,
+  flag: 0,
+  isSuspended: false,
+  isBuried: false,
+  hasPendingDecision: false,
+  cardCount: 1,
+  tags: const <String>[],
+  reps: 6,
+  lapses: 0,
+  intervalDays: intervalDays,
+  difficulty: 5,
+  retention: 0.9,
+  addedAt: 0,
+  modifiedAt: 0,
+  lastReviewAt: lastReviewAt,
+  fieldPreview: const <String>[],
+  fieldPreviewNames: const <String>[],
+  imageRef: null,
+  audioRef: null,
+  sourceKey: null,
+  sourceKind: null,
+  sourceData: null,
+);
 
 const int _day = Duration.millisecondsPerDay;
 
@@ -125,6 +128,42 @@ void main() {
       ),
       isNull,
       reason: 'RWKV 打不了分：回落到 FSRS 曲线',
+    );
+  });
+
+  test('曲线往后画几天：间隔 ×1.5（至少 7）；RWKV 卡没有间隔时按离上次作答的天数', () {
+    expect(
+      srsBrowseCurveFutureDays(
+        row: _row(due: const SrsBrowseDueInDays(3), intervalDays: 20),
+        nowMs: 0,
+      ),
+      30,
+    );
+    expect(
+      srsBrowseCurveFutureDays(
+        row: _row(due: const SrsBrowseDueInDays(3), intervalDays: 2),
+        nowMs: 0,
+      ),
+      7,
+    );
+    expect(
+      srsBrowseCurveFutureDays(
+        row: _row(
+          due: const SrsBrowseDueByRecall(dueNow: false),
+          intervalDays: null,
+          lastReviewAt: 10 * _day,
+        ),
+        nowMs: 50 * _day,
+      ),
+      60,
+      reason: '40 days since the last answer',
+    );
+    expect(
+      srsBrowseCurveFutureDays(
+        row: _row(due: const SrsBrowseDueNone(), intervalDays: null),
+        nowMs: _day,
+      ),
+      7,
     );
   });
 }

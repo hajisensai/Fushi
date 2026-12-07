@@ -236,7 +236,8 @@ class SrsBrowseRow {
   final int reps;
   final int lapses;
 
-  /// 主卡当前间隔（天）；新卡 null（学习中的卡为 0）。
+  /// 主卡当前间隔（天）；新卡 null（学习中的卡为 0）。按 RWKV 回忆率排队的复习卡也是 null：存下的间隔是 FSRS
+  /// 排的，RWKV 不按它出卡（[SrsBrowseDueByRecall]）。
   final int? intervalDays;
 
   /// 主卡的 FSRS 难度（内核口径 1..10；显示成百分比用 `(d - 1) / 9`）；没有记忆状态 null。

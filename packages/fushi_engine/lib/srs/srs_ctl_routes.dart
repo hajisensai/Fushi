@@ -741,7 +741,8 @@ Map<String, Object?> _cardJson(
   if (byRecall && recallDue != null) 'dueNow': recallDue,
   if (c.dueDay != null && !byRecall) 'dueDay': c.dueDay,
   if (c.dueAt != null) 'dueAt': c.dueAt,
-  'intervalDays': c.scheduledDays,
+  // 按回忆率排队的卡没有间隔：存下的 scheduledDays 是 FSRS 排的，RWKV 不按它出卡。
+  if (!byRecall) 'intervalDays': c.scheduledDays,
   'reps': c.reps,
   'lapses': c.lapses,
   if (c.suspended) 'suspended': true,

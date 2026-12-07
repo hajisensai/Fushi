@@ -2485,6 +2485,11 @@ void main() {
           expect(json, containsPair('byRecall', true));
           expect(json, containsPair('dueNow', due));
           expect(json.containsKey('dueDay'), isFalse, reason: '存下的到期日不排队，不给');
+          expect(
+            json.containsKey('intervalDays'),
+            isFalse,
+            reason: '存下的间隔是 FSRS 排的，RWKV 不按它出卡',
+          );
         }
 
         // 保持率：按回忆率排队的卡给 RWKV 此刻的回忆率（与统计页同一来源），不是 FSRS 曲线。
@@ -2496,6 +2501,9 @@ void main() {
         await browse.close();
         expect(rows[cards[0]]!.retention, closeTo(0.42, 1e-6));
         expect(rows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        // 间隔：同理没有（显示「—」），不给存下的 FSRS 间隔。
+        expect(rows[cards[0]]!.intervalDays, isNull);
+        expect(rows[cards[1]]!.intervalDays, isNull);
         // 检查器「历史」页的曲线：同一张卡在各个时刻的 RWKV 回忆率，与请求的时刻同序。
         final int nowMs = f.store.now().$1;
         expect(
@@ -2516,6 +2524,7 @@ void main() {
                 as Map<String, Object?>;
         expect(fallback.containsKey('byRecall'), isFalse);
         expect(fallback['dueDay'], isA<int>());
+        expect(fallback['intervalDays'], isA<int>());
         final SrsBrowseSession fallbackBrowse = SrsBrowseSession(f.store);
         for (final SrsBrowseRow r
             in await (await fallbackBrowse.query()).all()) {
@@ -2524,6 +2533,7 @@ void main() {
             isA<SrsBrowseDueInDays>(),
             reason: 'RWKV 用不了：浏览也按存下的到期日',
           );
+          expect(r.intervalDays, isNotNull, reason: '也照旧给存下的间隔');
         }
         await fallbackBrowse.close();
       },

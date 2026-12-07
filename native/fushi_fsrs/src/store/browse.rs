@@ -863,6 +863,16 @@ impl Ctx {
     }
 
     /// Dart `dueInDays`（None = 没有到期日）。
+    /// 间隔天数：新卡 / 学习中为 0；按 RWKV 回忆率排队的复习卡没有间隔（None）——存下的 `sched` 是 FSRS 排的，
+    /// RWKV 不按它出卡，显示它会让人以为这张卡隔这么多天才出。
+    fn interval_days(&self, c: &Card) -> Option<i64> {
+        match c.queue {
+            Q_NEW | Q_LEARNING => Some(0),
+            Q_REVIEW if self.by_recall(c) => None,
+            _ => Some(c.sched),
+        }
+    }
+
     fn due_in_days(&self, c: &Card) -> Option<i64> {
         match c.queue {
             Q_NEW => None,
@@ -922,13 +932,6 @@ impl Retention<'_> {
         let elapsed = (self.ctx.now - last).max(0) as f64 / DAY_MS as f64;
         let r = model.current_retrievability(memory.to_fsrs(), elapsed as f32);
         r.is_finite().then_some(f64::from(r))
-    }
-}
-
-fn interval_days(c: &Card) -> i64 {
-    match c.queue {
-        Q_NEW | Q_LEARNING => 0,
-        _ => c.sched,
     }
 }
 
@@ -2358,7 +2361,7 @@ impl Session {
                     5 => ctx.today,
                     6 => c.flag,
                     7 => ty.ordinal(c),
-                    8 => interval_days(c),
+                    8 => ctx.interval_days(c).unwrap_or(DUE_NONE),
                     9 => ctx.due_in_days(c).unwrap_or(DUE_NONE),
                     10 => c.reps,
                     _ => c.lapses,
@@ -2448,9 +2451,13 @@ impl Session {
             }
             Column::Interval => {
                 if notes {
-                    avg(cards().map(|c| interval_days(c) as f64).collect())
+                    avg(cards()
+                        .filter_map(|c| ctx.interval_days(c))
+                        .map(|d| d as f64)
+                        .collect())
                 } else {
-                    Key::Num(interval_days(p) as f64)
+                    ctx.interval_days(p)
+                        .map_or(Key::None, |d| Key::Num(d as f64))
                 }
             }
             Column::Difficulty => {
@@ -2631,7 +2638,7 @@ impl Session {
                 if c.queue == Q_NEW {
                     DUE_NONE
                 } else {
-                    interval_days(c)
+                    r.ctx.interval_days(c).unwrap_or(DUE_NONE)
                 },
                 n.created,
                 modified,
@@ -4193,7 +4200,7 @@ mod tests {
             .writer()
             .unwrap()
             .execute(
-                "UPDATE srs_cards_cache SET queue = 'review', stability = 300.0, difficulty = 5.0, scheduled_days = 600,                  due_day = 0, reps = 9, last_reviewed_at = ?1 WHERE id = srs_id(?2)",
+                "UPDATE srs_cards_cache SET queue = 'review', stability = 300.0, difficulty = 5.0, scheduled_days = 600, \n                 due_day = 0, reps = 9, last_reviewed_at = ?1 WHERE id = srs_id(?2)",
                 rusqlite::params![NOW - DAY, card2],
             )
             .unwrap();
@@ -4249,6 +4256,56 @@ mod tests {
                 "{}",
                 rows.float(a, 1)
             );
+        }
+    }
+
+    /// 按 RWKV 回忆率排队的复习卡没有间隔：存下的 `scheduled_days` 是 FSRS 排的，RWKV 不按它出卡。列给 [DUE_NONE]
+    /// （显示「—」），`prop:ivl` 不命中，按间隔排序时排在没有值的那头；RWKV 用不了或牌组按 FSRS 排时照旧给存下的间隔。
+    #[test]
+    fn recall_queued_reviews_have_no_interval() {
+        use crate::search::DUE_NONE;
+
+        let (d, _, deck) = rich_library();
+        let n1 = review_n1(&d);
+        let card2 = card_of_note(&d, N2);
+        d.core
+            .writer()
+            .unwrap()
+            .execute(
+                "UPDATE srs_cards_cache SET queue = 'review', stability = 300.0, difficulty = 5.0, scheduled_days = 600,                  due_day = 0, reps = 9, last_reviewed_at = ?1 WHERE id = srs_id(?2)",
+                rusqlite::params![NOW - DAY, card2],
+            )
+            .unwrap();
+        let rwkv = || json!({"decks": {&deck: ["Default", true]}, "instant": [n1]});
+        let mut req = rwkv();
+        req["sort"] = json!({"col": "interval", "asc": false});
+        let (_, rows) = query_rows(&d, &deck, req);
+        assert_eq!(rows.int(rows.by_note(N1), 7), DUE_NONE, "no FSRS interval");
+        assert_eq!(rows.int(rows.by_note(N2), 7), DUE_NONE, "no FSRS interval");
+        assert_ne!(
+            rows.s[0][1],
+            json!(N2),
+            "the stored 600 days does not sort first"
+        );
+
+        let mut req = rwkv();
+        req["node"] = json!({"t": "prop", "p": "ivl", "op": "ge", "v": 1.0, "iv": 1});
+        let (_, long) = query_rows(&d, &deck, req);
+        assert!(long.s.is_empty(), "prop:ivl skips recall-queued cards");
+
+        // RWKV 用不了 / 牌组按 FSRS：照旧存下的间隔。
+        for extra in [
+            json!({"decks": {&deck: ["Default", true]}}),
+            json!({"instant": [n1]}),
+        ] {
+            let (_, rows) = query_rows(&d, &deck, extra.clone());
+            assert_eq!(rows.int(rows.by_note(N1), 7), 10, "{extra}");
+            assert_eq!(rows.int(rows.by_note(N2), 7), 600, "{extra}");
+            let mut req = extra;
+            req["node"] = json!({"t": "prop", "p": "ivl", "op": "ge", "v": 100.0, "iv": 100});
+            let (_, long) = query_rows(&d, &deck, req);
+            assert_eq!(long.s.len(), 1);
+            assert_eq!(long.s[0][1], json!(N2));
         }
     }
 
