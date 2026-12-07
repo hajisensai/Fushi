@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Khi bản tải xuống không có EPUB hay tệp văn bản, thêm bản phiên âm thành sách phụ đề. Không có văn bản sách thì phụ đề kém chính xác hơn.",
   "audiobook_background_play": "Tiếp tục phát sau khi thoát",
   "audiobook_background_play_hint": "Khi tắt, sách nói sẽ dừng phát khi bạn rời trình đọc. Bật để tiếp tục phát ở chế độ nền.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Xóa sách nói",
   "audiobook_delete_confirm": "Xóa sách nói đính kèm? Các tệp âm thanh sẽ bị xóa khỏi thiết bị này.",
   "audiobook_export_clip": "Xuất clip video",

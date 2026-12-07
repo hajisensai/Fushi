@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Als een download geen EPUB- of tekstbestand heeft, wordt het transcript als ondertitelboek toegevoegd. Zonder boektekst zijn de ondertitels minder nauwkeurig.",
   "audiobook_background_play": "Blijven afspelen na afsluiten",
   "audiobook_background_play_hint": "Indien uit, stopt het luisterboek wanneer je de lezer verlaat. Schakel in om op de achtergrond door te spelen.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Luisterboek verwijderen",
   "audiobook_delete_confirm": "Het bijgevoegde luisterboek verwijderen? De audiobestanden worden van dit apparaat verwijderd.",
   "audiobook_export_clip": "Clipvideo exporteren",

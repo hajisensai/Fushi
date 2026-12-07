@@ -24,6 +24,8 @@ import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show
         BookAudiobookPairing,
@@ -66,6 +68,20 @@ class AudiobookSourceTally {
   final List<String> discovered = <String>[];
   final List<String> failedPaths = <String>[];
   Object? firstError;
+
+  /// 导入 / 更新成功了、但单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
+  /// cue 留在第 0 个文件，BUG-5829）的书（目录 / 散放音频文件路径）。扫描结果按
+  /// 部分失败报出来：书能打开，但第 2 个文件起的句子对不上。
+  final List<String> cuesNotSplitPaths = <String>[];
+
+  /// 第一本 cue 没分成的书的原因（[CueFileSplitFailed.reason]）。
+  String? firstCuesNotSplitReason;
+
+  void _noteCuesNotSplit(String path, CueFileSplitFailed? failure) {
+    if (failure == null) return;
+    cuesNotSplitPaths.add(path);
+    firstCuesNotSplitReason ??= failure.reason;
+  }
 
   void _fail(String path, Object error, StackTrace stack) {
     failedPaths.add(path);
@@ -134,6 +150,7 @@ Future<AudiobookSourceTally> importAudiobookSource({
             trackedUid,
             index,
             subtitleLanguage,
+            tally,
           );
           if (updated) {
             tally.updated++;
@@ -224,7 +241,7 @@ Future<String?> _importAudiobookFolder(
       }
       try {
         final EpubBookRow? row = await db.getEpubBook(bookKey);
-        await alignAndPersistAudiobook(
+        final AudiobookAlignmentResult aligned = await alignAndPersistAudiobook(
           db: db,
           audiobookRepo: AudiobookRepository(db),
           bookKey: bookKey,
@@ -234,6 +251,7 @@ Future<String?> _importAudiobookFolder(
           audioPaths: plan.audioPaths,
           copyAudio: false,
         );
+        tally._noteCuesNotSplit(folder.path, aligned.cuesNotSplit);
       } catch (_) {
         // 对齐没落成：撤掉刚导入的正文，别留一本没有音频的「有声书」，下轮扫描再试。
         await _rollBackBook(db, bookKey);
@@ -243,15 +261,18 @@ Future<String?> _importAudiobookFolder(
     case SubtitleAudiobookPlan():
       final SrtBook book;
       try {
-        book = await importStandaloneSubtitleBook(
-          db: db,
-          repo: SrtBookRepository(db),
-          title: folder.title,
-          subtitlePath: plan.subtitlePath,
-          audioPaths: plan.audioPaths,
-          copyAudio: false,
-          policy: const DuplicatePolicy.skip(),
-        );
+        final StandaloneSubtitleBookImport imported =
+            await importStandaloneSubtitleBook(
+              db: db,
+              repo: SrtBookRepository(db),
+              title: folder.title,
+              subtitlePath: plan.subtitlePath,
+              audioPaths: plan.audioPaths,
+              copyAudio: false,
+              policy: const DuplicatePolicy.skip(),
+            );
+        book = imported.book;
+        tally._noteCuesNotSplit(folder.path, imported.cuesNotSplit);
       } on DuplicateImportCancelledException {
         tally.skipped++;
         return null;
@@ -314,6 +335,7 @@ Future<bool> _refreshAudiobookFolder(
   String uid,
   SourceEntryIndex index,
   String subtitleLanguage,
+  AudiobookSourceTally tally,
 ) async {
   final _AudiobookFolderState state = _AudiobookFolderState.of(
     rootPath,
@@ -377,7 +399,7 @@ Future<bool> _refreshAudiobookFolder(
       // 写入口按正文 bookKey：只剩配对行时由 `ensureAudiobook` 接过配对行登记补回
       // audiobooks 行，cue 走 EPUB 对齐，持久目录按 bookKey。
       if (subtitleChanged) {
-        await alignAndPersistAudiobook(
+        final AudiobookAlignmentResult aligned = await alignAndPersistAudiobook(
           db: db,
           audiobookRepo: audiobookRepo,
           bookKey: textBookKey,
@@ -387,17 +409,19 @@ Future<bool> _refreshAudiobookFolder(
           audioPaths: state.audioPaths,
           copyAudio: false,
         );
+        tally._noteCuesNotSplit(folder.path, aligned.cuesNotSplit);
       } else if (audioChanged) {
-        await replaceAudiobookAudio(
+        final AudiobookAudioReplacement replaced = await replaceAudiobookAudio(
           db: db,
           bookKey: textBookKey,
           audioPaths: state.audioPaths,
           copyAudio: false,
         );
+        tally._noteCuesNotSplit(folder.path, replaced.cuesNotSplit);
       }
     case StandaloneSrtTextBinding(:final String srtUid):
       if (audioChanged || subtitleChanged) {
-        await reimportSrtBook(
+        final SrtBookReimportOutcome reimported = await reimportSrtBook(
           db: db,
           repo: srtRepo,
           uid: srtUid,
@@ -405,6 +429,7 @@ Future<bool> _refreshAudiobookFolder(
           subtitlePath: subtitleChanged ? subtitle : null,
           copyAudio: false,
         );
+        tally._noteCuesNotSplit(folder.path, reimported.cuesNotSplit);
       }
   }
   index.putSignature(rel, state.signature);

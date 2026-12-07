@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Wenn ein Download keine EPUB- oder Textdatei hat, das Transkript als Untertitelbuch hinzufügen. Ohne Buchtext sind die Untertitel ungenauer.",
   "audiobook_background_play": "Nach Verlassen weiterspielen",
   "audiobook_background_play_hint": "Wenn deaktiviert, stoppt das Hörbuch beim Verlassen des Lesers. Aktiviere die Option, um im Hintergrund weiterzuspielen.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Hörbuch löschen",
   "audiobook_delete_confirm": "Angehängtes Hörbuch löschen? Die Audiodateien werden von diesem Gerät entfernt.",
   "audiobook_export_clip": "Clip-Video exportieren",

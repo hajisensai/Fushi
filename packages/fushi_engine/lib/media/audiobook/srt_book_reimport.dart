@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
         throwIfAlignmentCancelled;
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 字幕书重新导入的进度回调（与 [AudiobookAlignmentProgress] 同形）。
 typedef SrtBookReimportProgress =
@@ -75,6 +76,7 @@ class SrtBookReimportOutcome {
     required this.subtitleReplaced,
     required this.bodyRebuilt,
     required this.cueCount,
+    required this.cuesNotSplit,
   });
 
   final bool audioReplaced;
@@ -85,6 +87,11 @@ class SrtBookReimportOutcome {
 
   /// 换字幕后落库的 cue 条数；没换字幕时为 0。
   final int cueCount;
+
+  /// 单时间轴字幕 + 多个本机音频文件、却有文件探不出时长：落库的 cue 留在第 0 个
+  /// 文件、全书时间（BUG-5829）。null = cue 已正确归文件或不需要归。字幕书没有
+  /// 健康度列，调用方必须把它报给用户 / 写进任务结果。
+  final CueFileSplitFailed? cuesNotSplit;
 }
 
 /// 字幕书（`srt_books`）的**重新导入**唯一写入路径：换音频、换字幕，或两者一起换。
@@ -141,6 +148,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       subtitleReplaced: false,
       bodyRebuilt: false,
       cueCount: 0,
+      cuesNotSplit: null,
     );
   }
 
@@ -153,6 +161,21 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
 
   bool bodyRebuilt = false;
   int cueCount = 0;
+  CueFileSplitFailed? cuesNotSplit;
+
+  /// 穷举 cue 归文件的结果：取 cue，切不了的记进 [cuesNotSplit]。
+  List<AudioCue> takeSplit(CueFileSplitOutcome split) {
+    switch (split) {
+      case CueFileSplitNotNeeded(cues: final List<AudioCue> kept):
+        return kept;
+      case CueFileSplitDone(cues: final List<AudioCue> placed):
+        return placed;
+      case CueFileSplitFailed(cues: final List<AudioCue> kept):
+        cuesNotSplit = split;
+        engineLog.logDiagnostic('SrtBookReimport', '$uid: ${split.reason}');
+        return kept;
+    }
+  }
 
   if (wantSubtitle) {
     report(0.05, messages.parsing);
@@ -184,18 +207,20 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     } else {
       // 本机音频：单时间轴字幕按各文件实测时长切（BUG-4279）。这次一并换音频就按
       // 新音频切，否则按书现有的音频。
-      cues = await splitSingleTimelineCuesAcrossAudioFiles(
-        cues: cues,
-        subtitlePath: subtitlePath,
-        audioPaths: wantAudio
-            ? audioPaths
-            : <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: book.audioPaths,
-                  audioRoot: book.audioRoot,
-                ))
-                  f.path,
-              ],
+      cues = takeSplit(
+        await splitSingleTimelineCuesAcrossAudioFiles(
+          cues: cues,
+          subtitlePath: subtitlePath,
+          audioPaths: wantAudio
+              ? audioPaths
+              : <String>[
+                  for (final File f in await resolveAudiobookPlaybackFiles(
+                    audioPaths: book.audioPaths,
+                    audioRoot: book.audioRoot,
+                  ))
+                    f.path,
+                ],
+        ),
       );
     }
     cueCount = cues.length;
@@ -304,18 +329,19 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
         0,
       );
       if (updated != null && parsed.isNotEmpty) {
-        final List<AudioCue> split =
-            await splitSingleTimelineCuesAcrossAudioFiles(
-              cues: parsed,
-              subtitlePath: book.srtPath,
-              audioPaths: <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: updated.audioPaths,
-                  audioRoot: updated.audioRoot,
-                ))
-                  f.path,
-              ],
-            );
+        final List<AudioCue> split = takeSplit(
+          await splitSingleTimelineCuesAcrossAudioFiles(
+            cues: parsed,
+            subtitlePath: book.srtPath,
+            audioPaths: <String>[
+              for (final File f in await resolveAudiobookPlaybackFiles(
+                audioPaths: updated.audioPaths,
+                audioRoot: updated.audioRoot,
+              ))
+                f.path,
+            ],
+          ),
+        );
         await repo.saveCues(uid: uid, cues: split);
       }
     }
@@ -327,6 +353,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     subtitleReplaced: wantSubtitle,
     bodyRebuilt: bodyRebuilt,
     cueCount: cueCount,
+    cuesNotSplit: cuesNotSplit,
   );
 }
 

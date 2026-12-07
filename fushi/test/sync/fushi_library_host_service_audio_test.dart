@@ -324,7 +324,7 @@ void main() {
       }
       final File subs = File(p.join(src.path, '$title.srt'))
         ..writeAsStringSync(srt.toString());
-      final SrtBook book = await importStandaloneSubtitleBook(
+      final SrtBook book = (await importStandaloneSubtitleBook(
         db: into,
         repo: SrtBookRepository(into),
         title: title,
@@ -332,7 +332,7 @@ void main() {
         audioPaths: <String>[audio.path],
         copyAudio: false,
         policy: const DuplicatePolicy.suffix(),
-      );
+      )).book;
       return (await into.getSrtBookByUid(book.uid))!;
     }
 
