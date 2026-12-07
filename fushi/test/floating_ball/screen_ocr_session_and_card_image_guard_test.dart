@@ -225,7 +225,10 @@ void main() {
       final String overlay = File(
         'lib/src/lookup/overlay_bridge_handlers.dart',
       ).readAsStringSync();
-      expect(overlay, contains('model.prefsRepo.screenOcrCardImage'));
+      expect(
+        overlay,
+        contains('final bool cardImageEnabled = prefs.screenOcrCardImage;'),
+      );
       expect(
         overlay,
         contains('recordStats: false,'),
