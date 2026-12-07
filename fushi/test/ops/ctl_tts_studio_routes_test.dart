@@ -24,6 +24,8 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/real_until.dart';
+
 /// 有声书制作台（小说）的操作：`tts.studio.*`（声明 [TtsStudioOps]，实现
 /// `ctl_tts_studio_routes.dart`，判据与发起入口和制作台页面共用
 /// `tts_studio_actions.dart`）。
@@ -187,12 +189,9 @@ Matcher _failure(int status, [String? code]) => throwsA(
 String _path(String bookKey, [String tail = '']) =>
     '${TtsStudioOps.book.replaceFirst(':key', Uri.encodeComponent('book:$bookKey'))}$tail';
 
-Future<void> _until(bool Function() done) async {
-  for (int i = 0; i < 400 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: '等待超时');
-}
+/// 渲染队列在另一条异步链上推进：只看状态，不按轮数封顶（real_async_wait_ratchet）。
+Future<void> _until(bool Function() done) =>
+    untilReal(done, what: '渲染队列推进到预期状态');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

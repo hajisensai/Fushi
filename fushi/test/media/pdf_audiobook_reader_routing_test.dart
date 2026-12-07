@@ -184,19 +184,20 @@ void main() {
       isFalse,
       reason: '_openSrtBook 按卡上派生的源打开，不写死 ReaderFushiSource',
     );
+    // 书卡菜单收成一张登记表后（#4881）有声入口在 books.part 里建。
     expect(
-      shelf.contains(
+      books.contains(
         compactCode('ReaderFushiSource.mediaItemSupportsAudiobook(item)'),
       ),
       isTrue,
       reason: '书卡「导入有声书」入口按共享判据门控',
     );
     expect(
-      shelf.contains(
-        compactCode('ReaderFushiSource.mediaItemSupportsAudiobookStudio(item)'),
-      ),
+      books.contains(compactCode('audiobookStudioAvailable(')),
       isTrue,
-      reason: '书卡「有声书工作室」入口按工作室判据门控（PDF 不出）',
+      reason:
+          '书卡「有声书工作室」入口按工作室判据门控（PDF 不出；'
+          'audiobookStudioAvailable 里按 BookFormat.supportsAudiobookStudio）',
     );
     expect(
       shelf.contains(
