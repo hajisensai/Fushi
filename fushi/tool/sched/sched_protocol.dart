@@ -277,7 +277,22 @@ const int kSchedProtocol = 1;
 /// (kDistHostExecutables in tool/test_flow/dist_plan.dart), and a suite that
 /// launches them asks for them, so an older daemon would place it on a node
 /// without them.
-const int kSchedGeneration = 34;
+///
+/// 35: a `Platform.isX` check that names every worker platform (windows,
+/// macos, linux) joined by `||` -- the same value on every node -- no longer
+/// pins its suite (dist_plan.dart `_platformInvariantChecks`, BUG-5917), so
+/// an older daemon would still hold such a suite for a macOS node.
+/// And a remote test batch's need (DIST_MEM_NEED_MB) is what batches of its
+/// size took on that node (sched_model.dart schedBatchMeasuredMb, sizes in
+/// <heavyDir>/remote_peaks_v2.jsonl), so an older daemon would still send a
+/// 2-suite batch at its key's fattest batches' 7680 MB.
+/// A node whose worker refused a batch for memory gets, at once, the most
+/// units whose need fits the room the worker reported, units only some
+/// nodes may run first (sched_daemon.dart _unitsThatFit, sched_policy.dart
+/// _cut, SchedNode.memShortUnits); it rests only when not one unit fits:
+/// an older daemon would rest it and offer the same fat batch until the
+/// Mac-only suites in it stalled out.
+const int kSchedGeneration = 35;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

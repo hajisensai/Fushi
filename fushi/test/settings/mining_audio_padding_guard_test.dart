@@ -10,6 +10,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show ImmersionMiningRequest;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 制卡句子音频头/尾 padding 设置（对齐 asbplayer 的 audio padding）守卫。
 ///
@@ -162,14 +163,8 @@ void main() {
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
       ).readAsStringSync();
       expect(src, contains('padSentenceRange('));
-      expect(
-        src,
-        contains('headPadMs: appModel.prefsRepo.miningAudioHeadPadMs'),
-      );
-      expect(
-        src,
-        contains('tailPadMs: appModel.prefsRepo.miningAudioTailPadMs'),
-      );
+      expect(src, readsPrefs('miningAudioHeadPadMs', prefix: 'headPadMs: '));
+      expect(src, readsPrefs('miningAudioTailPadMs', prefix: 'tailPadMs: '));
       expect(
         src,
         contains('controller.cueStreamOwning(cue)'),
@@ -197,10 +192,12 @@ void main() {
         reason: '锚点 = 未 pad 的合并区间起点，经同一 A/V 逆变换',
       );
       // BUG-3319：无区间时锚在当前播放位置（播放器轴），不再落 0 抽片头黑帧。
+      // b227b01e0e 起「无字幕时间」的句子音频（untimed）先行：锚在查词那一刻的位置。
       expect(
         src.replaceAll(RegExp(r'\s+'), ' '),
         contains(
-          'stillFrameAtMs: mergedRange == null ? (controller.positionMs ?? 0)',
+          'stillFrameAtMs: untimed != null ? untimed.lookupPositionMs '
+          ': mergedRange == null ? (controller.positionMs ?? 0)',
         ),
         reason: '无 cue 无草稿时封面锚点 = 当前播放位置',
       );
@@ -266,14 +263,8 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
-      expect(
-        src,
-        contains('headPadMs: appModel.prefsRepo.miningAudioHeadPadMs'),
-      );
-      expect(
-        src,
-        contains('tailPadMs: appModel.prefsRepo.miningAudioTailPadMs'),
-      );
+      expect(src, readsPrefs('miningAudioHeadPadMs', prefix: 'headPadMs: '));
+      expect(src, readsPrefs('miningAudioTailPadMs', prefix: 'tailPadMs: '));
     });
 
     test('Anki 设置页：两个滑块行 + 搜索条目，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
@@ -282,15 +273,15 @@ void main() {
       ).readAsStringSync();
       expect(page, contains("id: 'card_creation.anki.mining_audio_head_pad'"));
       expect(page, contains("id: 'card_creation.anki.mining_audio_tail_pad'"));
-      expect(page, contains('value: appModel.prefsRepo.miningAudioHeadPadMs'));
+      expect(page, readsPrefs('miningAudioHeadPadMs', prefix: 'value: '));
       expect(
         page,
-        contains('onChanged: appModel.prefsRepo.setMiningAudioHeadPadMs'),
+        readsPrefs('setMiningAudioHeadPadMs', prefix: 'onChanged: '),
       );
-      expect(page, contains('value: appModel.prefsRepo.miningAudioTailPadMs'));
+      expect(page, readsPrefs('miningAudioTailPadMs', prefix: 'value: '));
       expect(
         page,
-        contains('onChanged: appModel.prefsRepo.setMiningAudioTailPadMs'),
+        readsPrefs('setMiningAudioTailPadMs', prefix: 'onChanged: '),
       );
       expect(page, contains('max: kMiningPadMaxMs.toDouble()'));
 

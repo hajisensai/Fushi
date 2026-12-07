@@ -235,6 +235,9 @@ SuiteRequirement scanSuiteRequirement(String source) {
   final Set<int> gated = <int>{
     for (final _Gate g in gates)
       if (g.admits != null) ...g.used,
+    // A check whose value is the same on every worker platform cannot tell
+    // the platforms apart, so it pins to none of them (BUG-5917).
+    ..._platformInvariantChecks(toks),
   };
   for (int i = 0; i + 2 < toks.length; i++) {
     if (gated.contains(i)) continue;
@@ -432,6 +435,91 @@ bool _isPlatformCheck(List<_Tok> toks, int i) =>
     );
   }
   return null;
+}
+
+/// The token indices (of the `Platform` word) of platform checks whose value
+/// is the same on every [DistPlatform]: a `||` chain of `Platform.isX` that
+/// names every worker platform (`isWindows || isLinux || isMacOS`, maybe with
+/// mobile ones: true on every worker), and its negation, an `&&` chain of
+/// `!Platform.isX` naming all of them (false on every worker).
+///
+/// BUG-5917 (2026-12-07): onnx_desktop_ffi_backend_guard_test's
+/// `desktop = isWindows || isLinux || isMacOS` pinned the file to macOS,
+/// where the result is the same as on Windows / Linux; with no Mac free,
+/// every PR's local gate stalled on it and went red with 597 / 598 run.
+Set<int> _platformInvariantChecks(List<_Tok> toks) {
+  // `Platform.isX` at [i] (after an optional `!` when [negated]): the
+  // platform named and the index after it, or null.
+  ({String name, int from, int next})? term(int i, {required bool negated}) {
+    int j = i;
+    if (negated) {
+      if (j >= toks.length || !toks[j].isPunct('!')) return null;
+      j++;
+    }
+    if (j + 2 >= toks.length ||
+        !toks[j].isWord('Platform') ||
+        !toks[j + 1].isPunct('.')) {
+      return null;
+    }
+    final String name = toks[j + 2].text;
+    if (!name.startsWith('is') || toks[j + 2].punct) return null;
+    return (name: name, from: j, next: j + 3);
+  }
+
+  bool joiner(int i, String c) =>
+      i + 1 < toks.length && toks[i].isPunct(c) && toks[i + 1].isPunct(c);
+
+  const Map<String, DistPlatform> named = <String, DistPlatform>{
+    'isWindows': DistPlatform.windows,
+    'isMacOS': DistPlatform.macos,
+    'isLinux': DistPlatform.linux,
+  };
+  final Set<int> out = <int>{};
+  for (final (bool negated, String op) in <(bool, String)>[
+    (false, '|'),
+    (true, '&'),
+  ]) {
+    int i = 0;
+    while (i < toks.length) {
+      final ({String name, int from, int next})? first = term(
+        i,
+        negated: negated,
+      );
+      if (first == null) {
+        i++;
+        continue;
+      }
+      final List<int> words = <int>[first.from];
+      final Set<DistPlatform> covered = <DistPlatform>{
+        if (named[first.name] != null) named[first.name]!,
+      };
+      int k = first.next;
+      while (joiner(k, op)) {
+        final ({String name, int from, int next})? more = term(
+          k + 2,
+          negated: negated,
+        );
+        if (more == null) break;
+        words.add(more.from);
+        final DistPlatform? p = named[more.name];
+        if (p != null) covered.add(p);
+        k = more.next;
+      }
+      // `&&` binds tighter than `||`: an `||` chain with an `&&` (or a `!`)
+      // against either end only has part of a term (`a && isW || isL ...`
+      // is `(a && isW) || ...`, not the same everywhere).
+      final bool bound =
+          !negated &&
+          ((first.from > 0 && toks[first.from - 1].isPunct('!')) ||
+              (first.from > 1 && joiner(first.from - 2, '&')) ||
+              joiner(k, '&'));
+      if (!bound && covered.length == DistPlatform.values.length) {
+        out.addAll(words);
+      }
+      i = k > i ? k : i + 1;
+    }
+  }
+  return out;
 }
 
 /// The host [os] names (`Platform.operatingSystem`).

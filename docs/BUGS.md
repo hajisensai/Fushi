@@ -37,11 +37,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5186 条。点号进各自文件。
+> 共 5190 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5915](bugs/BUG-5915-settings-card-media-search-ratchet-red.md) | 🚧 | 🚧 | develop 红：settings_single_declaration_ratchet 的 Card media 手工搜索登记 19→22 |
+| [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
+| [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
+| [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
+| [BUG-5916](bugs/BUG-5916-settings-flatten-and-media-quality-guard-red.md) | ✅ | ✅ | develop 既有红：settings_flatten_anki_profile_test 4 条与 mining_media_quality_guard_test 5 条 |
+| [BUG-5915](bugs/BUG-5915-settings-card-media-search-ratchet-red.md) | ✅ | ✅ | develop 红：settings_single_declaration_ratchet 的 Card media 手工搜索登记 19→22 |
 | [BUG-5914](bugs/BUG-5914-heavy-dart-test-outside-repo-crash.md) | 🚧 | 🚧 | heavy-dart-test-outside-repo-crash |
 | [BUG-5913](bugs/BUG-5913-widget-test-pending-file-writes-teardown.md) | ✅ | ✅ | 反馈页 / 排行榜 widget 测试偶发 tearDown 删临时目录 errno 32（落盘写到一半就收尾） |
 | [BUG-5912](bugs/BUG-5912-overlay-image-scheme-content-type.md) | 🚧 | 🚧 | 三端桌面查词浮窗的 image:// 媒体一律按 application/octet-stream 下发，SVG 外字 / 声调图不显示 |

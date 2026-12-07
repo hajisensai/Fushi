@@ -11,9 +11,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -28,7 +26,6 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
-import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
@@ -63,7 +60,6 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/gal_mining_settings_text.dart';
 import 'package:fushi/src/mining/video_online_mining_mode.dart';
-import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
     show SentenceAudioSourcePick;
@@ -1179,10 +1175,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           child: _buildMiningAudioQualityRow(),
         ),
         SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_format',
-          child: _buildMiningAudioFormatRow(),
-        ),
-        SettingsSearchTarget(
           id: 'card_creation.anki.mining_audio_head_pad',
           child: _buildMiningAudioPadRow(
             title: t.mining_audio_head_pad,
@@ -1201,15 +1193,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
             value: _prefs.miningAudioTailPadMs,
             onChanged: _prefs.setMiningAudioTailPadMs,
           ),
-        ),
-        // 拍板台 lmJyeqpCaO：无字幕轨视频画面 OCR 制卡时的句子音频，紧挨首尾余量。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_untimed_audio',
-          child: _buildUntimedSentenceAudioModeRow(),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_untimed_audio_window',
-          child: _buildUntimedSentenceAudioWindowRow(),
         ),
         // 有声书倍速制卡：句子音频跟随播放倍速（变速不变调）。只有小说有声书链读它，
         // 但与其余句子音频设置同区——用户找「卡片音频长什么样」只会来这里找。
@@ -1366,42 +1349,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
     );
   }
 
-  /// 句子音频格式分段条（拍板 KVaud-OVEf：AAC 默认 / MP3）。本进程 ffmpeg 探明没有 LAME
-  /// 时整行置灰、显示生效的 AAC 并说明原因；还没探明时先探（结果到了刷新这一行）。
-  Widget _buildMiningAudioFormatRow() {
-    final SentenceAudioEncoderSupport support =
-        SentenceAudioEncoderSupport.instance;
-    if (support.available == null) {
-      unawaited(
-        support.ensureProbed().then((_) {
-          if (mounted) setState(() {});
-        }),
-      );
-    }
-    final bool selectable = miningAudioFormatSelectable();
-    final PreferencesRepository prefs = _prefs;
-    return AdaptiveSettingsSegmentedRow<SentenceAudioFormat>(
-      title: t.mining_audio_format,
-      subtitle: miningAudioFormatSubtitle(),
-      icon: FushiIcons.audio,
-      segments: <ButtonSegment<SentenceAudioFormat>>[
-        for (final SentenceAudioFormat format in SentenceAudioFormat.values)
-          ButtonSegment<SentenceAudioFormat>(
-            value: format,
-            enabled: selectable,
-            label: Text(miningAudioFormatLabel(format)),
-          ),
-      ],
-      selected: selectable
-          ? prefs.miningAudioFormatChoice
-          : prefs.miningAudioFormat,
-      onChanged: (SentenceAudioFormat format) {
-        prefs.setMiningAudioFormat(format);
-        setState(() {});
-      },
-    );
-  }
-
   /// 制卡句子音频头/尾 padding 滑块（对齐 asbplayer 的 audio padding）。0..[kMiningPadMaxMs]
   /// 毫秒、步进 50；透传 [AppModel.miningAudioHeadPadMs] / [miningAudioTailPadMs]，视频字幕与
   /// 有声书两条制卡链共用。实际裁剪时还会夹在相邻 cue 边界内（[padSentenceRange]），所以填
@@ -1431,80 +1378,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
         onChanged((v / step).round() * step);
         setState(() {});
       },
-    );
-  }
-
-  /// 无字幕时间时的句子音频（拍板台 lmJyeqpCaO）：不截取（默认）/ 固定窗口 / 人声检测。
-  /// 透传 [PreferencesRepository.miningUntimedAudioMode]，只有无字幕轨视频的画面 OCR 制卡读它。
-  Widget _buildUntimedSentenceAudioModeRow() {
-    return AdaptiveSettingsSegmentedRow<UntimedSentenceAudioMode>(
-      title: t.mining_untimed_audio,
-      subtitle: t.mining_untimed_audio_hint,
-      icon: FushiIcons.subtitlesOff,
-      selected: _prefs.miningUntimedAudioMode,
-      segments: <ButtonSegment<UntimedSentenceAudioMode>>[
-        ButtonSegment<UntimedSentenceAudioMode>(
-          value: UntimedSentenceAudioMode.off,
-          label: Text(t.mining_untimed_audio_off),
-        ),
-        ButtonSegment<UntimedSentenceAudioMode>(
-          value: UntimedSentenceAudioMode.fixedWindow,
-          label: Text(t.mining_untimed_audio_fixed),
-        ),
-        ButtonSegment<UntimedSentenceAudioMode>(
-          value: UntimedSentenceAudioMode.voiceDetection,
-          label: Text(t.mining_untimed_audio_voice),
-        ),
-      ],
-      onChanged: (UntimedSentenceAudioMode mode) async {
-        await _prefs.setMiningUntimedAudioMode(mode);
-        if (mounted) setState(() {});
-      },
-    );
-  }
-
-  /// 上一项的滑条：固定窗口时是「窗口长度」，人声检测时是「最长」上限（2–15 秒）；
-  /// 不截取时收起（带尺寸动效，不跳）。
-  Widget _buildUntimedSentenceAudioWindowRow() {
-    final UntimedSentenceAudioMode mode = _prefs.miningUntimedAudioMode;
-    final Widget child;
-    if (mode == UntimedSentenceAudioMode.off) {
-      child = const SizedBox(width: double.infinity);
-    } else {
-      final int ms = _prefs.miningUntimedAudioWindowMs;
-      final String readout = t.mining_untimed_audio_seconds(
-        seconds: ms ~/ 1000,
-      );
-      final bool voice = mode == UntimedSentenceAudioMode.voiceDetection;
-      child = AdaptiveSettingsSliderRow(
-        title: voice
-            ? t.mining_untimed_audio_max
-            : t.mining_untimed_audio_window,
-        subtitle: voice
-            ? t.mining_untimed_audio_voice_hint
-            : t.mining_untimed_audio_window_hint,
-        icon: FushiIcons.timer,
-        value: ms.toDouble(),
-        min: kUntimedSentenceAudioWindowMinMs.toDouble(),
-        max: kUntimedSentenceAudioWindowMaxMs.toDouble(),
-        divisions:
-            (kUntimedSentenceAudioWindowMaxMs -
-                kUntimedSentenceAudioWindowMinMs) ~/
-            kUntimedSentenceAudioWindowStepMs,
-        step: kUntimedSentenceAudioWindowStepMs.toDouble(),
-        label: readout,
-        readout: readout,
-        onChanged: (double v) {
-          unawaited(_prefs.setMiningUntimedAudioWindowMs(v.round()));
-          setState(() {});
-        },
-      );
-    }
-    return FushiAnimatedSize(
-      duration: context.fushiMotion.spatialDefault.duration,
-      curve: context.fushiMotion.spatialDefault.curve,
-      alignment: Alignment.topCenter,
-      child: child,
     );
   }
 

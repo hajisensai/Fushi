@@ -651,6 +651,13 @@ bool settingsIndexRunnable(SettingsIndexEntry entry) {
 const Map<String, String> kSettingsIndexKeyAliases = <String, String>{
   'appearance.content_language.cli.value': 'appearance.content_language',
   'lookup.ime_language.cli.value': 'lookup.ime_language',
+  // BUG-5915：「卡片媒体」页的句子音频三行从 ctl 正文页搬回 schema 行。
+  'card_creation.anki.cli.mining_audio_format':
+      'card_creation.anki.mining_audio_format',
+  'card_creation.anki.cli.mining_untimed_audio':
+      'card_creation.anki.mining_untimed_audio',
+  'card_creation.anki.cli.mining_untimed_audio_window':
+      'card_creation.anki.mining_untimed_audio_window',
 };
 
 SettingsIndexEntry requireSettingsIndexEntry(
