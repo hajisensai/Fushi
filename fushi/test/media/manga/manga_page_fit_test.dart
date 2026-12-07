@@ -821,32 +821,10 @@ void main() {
         () async {
           // BUG-5938 同族：浏览器对显示过的页图不再懒加载，转屏 / 改窗口大小后给每张读过的页
           // 换档，等于读过几页就立刻发几张新档图。窗口外的页只记过期，回到窗口里再换。
-          final String document = doc(fit: true);
-          final int from = document.indexOf('  var FIT_IMAGES = ');
-          final int to = document.indexOf('  function _layoutSource(page){');
-          expect(from, greaterThan(0));
-          expect(to, greaterThan(from));
-          final String section = document.substring(from, to);
-          final String script = _staleHarness
-              .replaceFirst('/*WEBTOON*/', '$webtoon')
-              .replaceFirst('/*SECTION*/', section);
-          final Directory dir = Directory.systemTemp.createTempSync(
-            'manga-fit-',
+          await runHarness(
+            doc(fit: true),
+            _staleHarness.replaceFirst('/*WEBTOON*/', '$webtoon'),
           );
-          try {
-            final File file = File('${dir.path}/verify.js')
-              ..writeAsStringSync(script);
-            final ProcessResult result = await Process.run('node', <String>[
-              file.path,
-            ], runInShell: Platform.isWindows);
-            expect(
-              result.exitCode,
-              0,
-              reason: '${result.stdout}\n${result.stderr}',
-            );
-          } finally {
-            dir.deleteSync(recursive: true);
-          }
         },
       );
     }
