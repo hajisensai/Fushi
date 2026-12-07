@@ -3,8 +3,8 @@
 /// `MangaOcrServiceImpl` 把整卷任务下放到后台 isolate；isolate 里要做两件宿主
 /// 相关的事：(1) 可选的引导（Flutter app 要 `BackgroundIsolateBinaryMessenger.
 /// ensureInitialized(RootIsolateToken)` 才能从后台 isolate 发 MethodChannel）；
-/// (2) 构造 ONNX 会话工厂（app 是 flutter_onnxruntime 插件后端，服务端是
-/// `asr_onnx_ffi` 的 FFI 后端）。两者都是**顶层函数**——只有顶层/静态函数能穿过
+/// (2) 构造 ONNX 会话工厂（app 桌面与服务端是 `asr_onnx_ffi` 的 FFI 后端，app
+/// 移动端是 flutter_onnxruntime 插件后端）。两者都是**顶层函数**——只有顶层/静态函数能穿过
 /// `Isolate.spawn` 的消息边界，闭包不行。
 ///
 /// 与 `asr_host.dart` 里 `AsrIsolateBackend(buildFactory, bootstrap, bootstrapArg)`

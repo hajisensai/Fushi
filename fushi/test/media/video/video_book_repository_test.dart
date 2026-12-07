@@ -295,9 +295,10 @@ void main() {
     expect(cleared.secondarySubtitleAt, greaterThan(0));
   });
 
-  // video-36k：循环判重的调用方读一次整表建查表，口径与 findByVideoPath 相同。
-  test('videoPathIndex matches findByVideoPath for every spelling, keeps the '
-      'first row for a path, and never matches the empty path', () async {
+  // BUG-5878：按路径找行是索引等值查（库内形态只有一种写法），各种写法命中同一行；
+  // 同一路径多行取表序第一条，excludeBookUid 跳过自己，空路径不匹配。
+  test('findByVideoPath matches every spelling through the stored form, keeps '
+      'the first row for a path, and never matches the empty path', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
@@ -308,34 +309,36 @@ void main() {
         videoPath: rootRegistry.toStored(path),
       ),
     );
-    // 旧库行存的是未归一路径（反斜杠 / 冗余段）。
     await add('video/a', r'D:\Anime\Show\ep01.mkv');
     await add('video/b', 'D:/Anime/Show/./ep02.mkv');
     await add('video/a-dup', 'D:/Anime/Show/ep01.mkv');
 
-    final VideoPathIndex index = await repo.videoPathIndex();
-    for (final String query in <String>[
-      'D:/Anime/Show/ep01.mkv',
-      r'D:\Anime\Show\ep01.mkv',
-      'D:/Anime/Show/ep02.mkv',
-      r'D:\Anime\Show\ep02.mkv',
-      'D:/Anime/Show/ep03.mkv',
-      '',
+    for (final (String query, String? uid) in <(String, String?)>[
+      ('D:/Anime/Show/ep01.mkv', 'video/a'),
+      (r'D:\Anime\Show\ep01.mkv', 'video/a'),
+      (r'D:\Anime\Show\x\..\ep01.mkv', 'video/a'),
+      ('D:/Anime/Show/ep02.mkv', 'video/b'),
+      (r'D:\Anime\Show\ep02.mkv', 'video/b'),
+      ('D:/Anime/Show/ep03.mkv', null),
+      ('', null),
     ]) {
-      expect(
-        index.find(query)?.bookUid,
-        (await repo.findByVideoPath(query))?.bookUid,
-        reason: query,
-      );
+      expect((await repo.findByVideoPath(query))?.bookUid, uid, reason: query);
+      expect(await repo.isDuplicateVideoPath(query), uid != null);
     }
-    expect(index.find('D:/Anime/Show/ep01.mkv')?.bookUid, 'video/a');
-    expect(index.find('D:/Anime/Show/ep03.mkv'), isNull);
+    expect(
+      (await repo.findByVideoPath(
+        'D:/Anime/Show/ep01.mkv',
+        excludeBookUid: 'video/a',
+      ))?.bookUid,
+      'video/a-dup',
+    );
 
-    // 快照之后新建的行由调用方补进去。
+    // 刚建的行立刻查得到（不是快照）。
     await add('video/c', 'D:/Anime/Show/ep03.mkv');
-    expect(index.find('D:/Anime/Show/ep03.mkv'), isNull);
-    index.add((await repo.getByBookUid('video/c'))!);
-    expect(index.find(r'D:\Anime\Show\ep03.mkv')?.bookUid, 'video/c');
+    expect(
+      (await repo.findByVideoPath(r'D:\Anime\Show\ep03.mkv'))?.bookUid,
+      'video/c',
+    );
   });
 
   test('listAll returns all video books', () async {

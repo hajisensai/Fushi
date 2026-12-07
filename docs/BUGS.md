@@ -76,7 +76,7 @@
 | [BUG-5881](bugs/BUG-5881-srs-deleted-note-field-conflict-stuck.md) | ✅ | ✅ | 带字段冲突的已删笔记点「确认删除」消不掉 |
 | [BUG-5880](bugs/BUG-5880-srs-conflict-pending-title-dash.md) | ✅ | ✅ | 冲突中心待裁决笔记标题显示「—」 |
 | [BUG-5879](bugs/BUG-5879-server-srs-proto1-main-tables-hidden.md) | 🚧 | 🚧 | server-srs-proto1-main-tables-hidden |
-| [BUG-5878](bugs/BUG-5878-video-path-lookup-no-index.md) | 🚧 | 🚧 | 视频按路径查行没有索引，根外路径按原样存、写法不唯一 |
+| [BUG-5878](bugs/BUG-5878-video-path-lookup-no-index.md) | ✅ | ✅ | 视频按路径查行没有索引，根外路径按原样存、写法不唯一 |
 | [BUG-5877](bugs/BUG-5877-heavy-tool-starved-in-own-job-ceiling.md) | ✅ | ✅ | heavy-tool-starved-in-own-job-ceiling |
 | [BUG-5876](bugs/BUG-5876-source-guard-literal-slice-anchors.md) | 🚧 | ✅ | 源码守卫按字面量 indexOf / 相邻成员切片钉旧文件位置，拆一次红一片 |
 | [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | ✅ | ✅ | surface-scope-form-probe-skin-branch |
@@ -284,7 +284,7 @@
 | [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | 🚧 | 🚧 | dead-platform-channels-no-native |
 | [BUG-5669](bugs/BUG-5669-platform-channel-method-contract-remaining.md) | 🚧 | 🚧 | platform-channel-method-contract-remaining |
 | [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |
-| [BUG-5667](bugs/BUG-5667-app-onnx-plugin-backend-not-ffi.md) | 🚧 | 🚧 | app 的 ONNX 推理仍走带补丁栈的 MethodChannel 插件，与服务端的 dart:ffi 后端两套并存 |
+| [BUG-5667](bugs/BUG-5667-app-onnx-plugin-backend-not-ffi.md) | ✅ | ✅ | app 的 ONNX 推理仍走带补丁栈的 MethodChannel 插件，与服务端的 dart:ffi 后端两套并存 |
 | [BUG-5666](bugs/BUG-5666-mining-cardsink-split.md) | 🚧 | 🚧 | mining-cardsink-split |
 | [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
 | [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |

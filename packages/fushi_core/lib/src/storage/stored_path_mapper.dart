@@ -19,7 +19,9 @@
 ///    （[LegacyRootHints.aliases]，最长前缀；与某个当前宿主根同一处的别名不算），再按 iOS
 ///    应用容器模式不论 UUID（升级本身就会换 UUID）。旧根不与当前根同轮排序：当前根与来源
 ///    永远先认。
-/// 5. 仍不匹配 → [ExternalPath]（`fushi-ext:<原值>`，无损）。
+/// 5. 仍不匹配 → [ExternalPath]（`fushi-ext:<规范形>`，`canonicalExternalPath`：只归一分隔符 /
+///    `.` 段等不改变指向的写法，v187 起；同一个根外文件只有一种库内文本，按路径的等值查
+///    只查一种写法，BUG-5878）。
 ///
 /// 纯 Dart、不碰文件系统（只做字符串换算），app 与无头服务端共用。
 library;

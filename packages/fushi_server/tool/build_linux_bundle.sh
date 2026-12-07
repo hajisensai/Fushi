@@ -73,7 +73,17 @@ cmd_prepare() {
   # ^3.6.1; without the ci/patches/ readBytes->content patch `dart build cli`
   # does not compile.
   bash ci/apply-patches.sh
+  use_sdk_entry
   (cd fushi && flutter pub get)
+}
+
+# The checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart, built by
+# ci/apply-patches.sh in `prepare`) first on PATH: the SDK pub get resolved
+# with, never the installed one.
+use_sdk_entry() {
+  # shellcheck source=../../../tool/flutter_sdk_env.sh
+  . tool/flutter_sdk_env.sh
+  fushi_use_sdk_entry "$ROOT"
 }
 
 cmd_torrent() {
@@ -100,6 +110,7 @@ cmd_rust() {
 
 cmd_cli() {
   step "dart build cli + native libraries + onnxruntime $ORT_VERSION"
+  use_sdk_entry
   rm -rf "$OUT"
   dart build cli --target packages/fushi_server/bin/fushi_server.dart --output "$OUT"
   mkdir -p "$BUNDLE/lib"

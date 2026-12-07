@@ -278,10 +278,16 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     'subtitleFontFallback',
     'app.fushi.reader/subtitle_font_fallback',
     doc:
-        '字幕缺字体回退：按 libass `get_fallback`（DirectWrite、Arial 基底、MEDIUM 字重、\n'
-        '空 locale）向系统查每个字符落到的回退字体与字重（拍板台\n'
-        'design-ass-missing-font-fallback）。实现：`windows/runner/subtitle_font_fallback*.cpp`。',
-    platforms: _windows,
+        '字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的\n'
+        '回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。\n'
+        '实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText\n'
+        '`macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig\n'
+        '`linux/runner/subtitle_font_fallback*.cc`。',
+    platforms: <ChannelPlatform>[
+      ChannelPlatform.macos,
+      ChannelPlatform.windows,
+      ChannelPlatform.linux,
+    ],
     methods: <ChannelMethod>[ChannelMethod('resolveFallbackFaces')],
   ),
   ChannelSpec(

@@ -408,8 +408,9 @@ void main() {
   // video_books。按路径是库内形态等值查，按名防撞是同名族的主键范围查——跨来源 / 无来源
   // 的旧行照样认得出，不会重复入库成 X (2)。
   test('按需查：根外旧行换一种写法也认同一行；同名族接着编号', () async {
-    // 根外路径（不落在任何受管根 / 来源根下）按写入方给的原样存：这一行存的是正斜杠归一
-    // 形，请求给的是本机原样写法（Windows 上是反斜杠）。复用不碰文件，路径不必存在。
+    // 根外路径（不落在任何受管根 / 来源根下）存规范形（BUG-5878）：这一行写入方给的是正斜杠
+    // 归一形，请求给的是本机原样写法（Windows 上是反斜杠），两者收成同一个库内值，一条等值查
+    // 就认回。复用不碰文件，路径不必存在。
     final String a = Platform.isWindows
         ? r'Q:\fushi-nowhere\Show\02.mkv'
         : '/fushi-nowhere/Show/02.mkv';
@@ -456,6 +457,21 @@ void main() {
     expect(reused.kind, VideoAdmissionKind.reused);
     expect(reused.bookUid, 'video/old-02');
 
+    // 混写分隔符、带 `.` 段的 Windows 形旧写法（v187 前列举写法查不到的那种）：按形态归一，
+    // 不看本机平台，任何宿主上都认回同一行。
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'video/old-03',
+        title: '03',
+        videoPath: ExternalPath(r'Q:/fushi-nowhere\Show/./03.mkv'),
+      ),
+    );
+    final VideoAdmitted mixed = (await intake.admitLocalFiles(
+      <LocalVideoFileAdmission>[_local(r'Q:\fushi-nowhere\Show\03.mkv')],
+    )).single.admittedOrThrow;
+    expect(mixed.kind, VideoAdmissionKind.reused);
+    expect(mixed.bookUid, 'video/old-03');
+
     final String b = _touch(p.join(temp.path, 'Other', '02.mkv')).path;
     final VideoAdmitted created = (await intake.admitLocalFiles(
       <LocalVideoFileAdmission>[_local(b)],
@@ -465,7 +481,8 @@ void main() {
   });
 
   // 复审（verify-landed）：重扫时本来源已入库的文件经成员表 `source_entries` 主键认回，
-  // 不逐条按路径扫 `video_books`（video_path 没有索引，逐条等值查是 O(N²)，BUG-5878）。
+  // 不逐条按路径查 `video_books`（成员表主键一步到位；按路径查是 `video_path` 索引查，
+  // BUG-5878）。
   test('重扫：本来源已入库的文件经成员表主键认回，不按路径查 video_books', () async {
     final _PathLookupRecorder recorder = _PathLookupRecorder();
     final FushiDatabase sdb = FushiDatabase.forTesting(

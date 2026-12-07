@@ -9,10 +9,10 @@ import 'package:fushi_platform/fushi_channels.dart';
 /// ASS 作者字体缺失时，系统（libass 同款）给某个字符挑的回退字体面
 /// （拍板台 design-ass-missing-font-fallback）。
 ///
-/// [family] 是 Skia 能直接匹配的族名（DirectWrite 的 WWS 族名），配上
-/// [weightFor] 给出的字重，Flutter 落到的就是 libass 在 Win32 族 [win32Family]
-/// 里选中的那个面（例如 `Yu Gothic UI` + w600 = libass 的
-/// `Yu Gothic UI Semibold`）。
+/// [family] 是 Skia 能直接匹配的族名（Windows 为 DirectWrite 的 WWS 族名，macOS 为
+/// CoreText 族名，Linux 为 FC_FAMILY 首值），配上 [weightFor] 给出的字重，Flutter
+/// 落到的就是 libass 在族 [win32Family] 里选中的那个面（例如 Windows 上
+/// `Yu Gothic UI` + w600 = libass 的 `Yu Gothic UI Semibold`）。
 @immutable
 class SubtitleFallbackFace {
   const SubtitleFallbackFace({
@@ -22,13 +22,14 @@ class SubtitleFallbackFace {
     required this.boldWeight,
   });
 
-  /// Skia / DirectWrite 匹配用的族名（TextStyle.fontFamily）。
+  /// Skia 匹配用的族名（TextStyle.fontFamily）。
   final String family;
 
-  /// libass `get_fallback` 返回的 Win32 族名（与 mpv 日志对照用）。
+  /// libass `get_fallback` 返回的族名（与 mpv 日志对照用）。名字沿用 Windows：
+  /// 那里是 Win32（GDI）族名、可与 [family] 不同；macOS / Linux 上与 [family] 相同。
   final String win32Family;
 
-  /// libass 对 ASS `Bold=0`（请求 400）在该 Win32 族里选中的面的字重。
+  /// libass 对 ASS `Bold=0`（请求 400）在该族里选中的面的字重。
   final int regularWeight;
 
   /// libass 对 ASS `Bold=1`（请求 700）选中的面的字重。
@@ -59,7 +60,7 @@ class SubtitleFallbackFace {
 }
 
 FontWeight _fontWeightOf(int value) {
-  // FontWeight 只有 100 的整数倍档：DirectWrite 字重（如 350 / 950）就近取档。
+  // FontWeight 只有 100 的整数倍档：系统字重（如 350 / 950）就近取档。
   final int clamped = value.clamp(100, 900).toInt();
   final int index = ((clamped + 50) ~/ 100) - 1;
   return FontWeight.values[index
@@ -121,14 +122,17 @@ Future<SubtitleFallbackBatch?> _resolveViaChannel(Int32List codepoints) async {
 
 /// ASS 缺字体回退的**单一真相源**：码位 → 系统回退面。
 ///
-/// 系统回退是平台给的答案，不由 Fushi 猜：Windows 上原生侧照 libass
-/// `get_fallback`（Arial 基底、MEDIUM、空 locale）向 DirectWrite 查，并保留
-/// libass 的「face 按加入顺序、先查已有 face」语义（见
-/// `windows/runner/subtitle_font_fallback.h`）。字幕 overlay 的字形渲染、ASS
-/// cell/em 字号换算与 strut 行盒都只读这里，三者永远落在同一个面上。
+/// 系统回退是平台给的答案，不由 Fushi 猜：原生侧照 libass 该平台字体提供者的
+/// `get_fallback` 向系统查——Windows 走 DirectWrite（Arial 基底、MEDIUM、空
+/// locale，`windows/runner/subtitle_font_fallback.h`），macOS 走 CoreText
+/// （`CTFontCreateForString`，`macos/Runner/FushiSubtitleFontFallback.swift`），
+/// Linux 走 fontconfig（`FcFontSort` 排好的 sans-serif 回退列表，
+/// `linux/runner/subtitle_font_fallback.h`）——并保留 libass 的「face 按加入顺序、
+/// 先查已有 face」语义。字幕 overlay 的字形渲染、ASS cell/em 字号换算与 strut
+/// 行盒都只读这里，三者永远落在同一个面上。
 ///
-/// 只有原生侧实现了查询的平台 [isActive]（目前 Windows）；其余平台 overlay 走
-/// 既有回退链。查询是异步的：字幕加载时 [prefetchText] 整轨预取；渲染时遇到
+/// 只有原生侧实现了查询的平台 [isActive]（有 mpv 的三个桌面端）；其余平台 overlay
+/// 走既有回退链。查询是异步的：字幕加载时 [prefetchText] 整轨预取；渲染时遇到
 /// 还没解析的码位 [request] 补查，到货后 [revision] +1，overlay 监听它重绘。
 class SubtitleSystemFontFallback {
   SubtitleSystemFontFallback({SubtitleFallbackResolver? resolver})
@@ -180,7 +184,7 @@ class SubtitleSystemFontFallback {
   }
 
   /// 一行字幕的**行盒基准面**：文本里第一个落到非基底面（下标 > 0，即不是
-  /// libass 的 Arial 基底）的字所用的面；全是基底面就用基底面；一个都没解析
+  /// libass 的基底 face——Windows 上是 Arial）的字所用的面；全是基底面就用基底面；一个都没解析
   /// 返回 null。同一行的所有字形共用它定 strut（基线一致，与 libass 整行共用
   /// 基线同语义）。
   SubtitleFallbackFace? lineFaceFor(String text) {

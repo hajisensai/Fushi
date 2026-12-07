@@ -8,7 +8,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 
 /// 拍板台 design-ass-missing-font-fallback（原 BUG-929 守卫）：ASS 点名的字体本机
 /// 没装时，Fushi 自绘字幕的字形、字重、字号换算与行盒必须全部取系统回退面
-/// （Windows 上由 runner 照 libass `get_fallback` 向 DirectWrite 查），不再读写死
+/// （有 mpv 的三个桌面端由 runner 照 libass `get_fallback` 向 DirectWrite /
+/// CoreText / fontconfig 查），不再读写死
 /// 的回退链、不再乘手调补偿系数。
 const String _reportedAss = r'''
 [Script Info]
@@ -96,16 +97,15 @@ Future<VideoPlayerController> _pumpReported(WidgetTester tester) async {
 }
 
 void main() {
-  test('legacy chains unchanged; the hard-coded compensation is gone', () {
-    // 语言未知的非 ASS 字幕仍走历史链（不在本拍板范围，渲染逐像素不变）。
-    expect(subtitleCjkFontFallbacks(TargetPlatform.windows).take(2), <String>[
-      'Microsoft YaHei UI',
-      'Microsoft YaHei',
-    ]);
-    expect(subtitleCjkFontFallbacks(TargetPlatform.linux).take(2), <String>[
+  test('generic chain is one list for every platform, Japanese first', () {
+    // 语言未知的非 ASS 字幕走通用链；Windows 的 Microsoft YaHei UI 专用链已删
+    // （拍板台 design-sub-generic-chain-windows）。
+    expect(kSubtitleCjkFontFallbacks.take(2), <String>[
       'Yu Gothic',
       'Yu Gothic UI',
     ]);
+    expect(kSubtitleCjkFontFallbacks, isNot(contains('Microsoft YaHei UI')));
+    expect(kSubtitleCjkFontFallbacks, isNot(contains('Microsoft YaHei')));
   });
 
   test('face weights follow libass Win32-family picks', () {

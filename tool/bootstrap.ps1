@@ -375,12 +375,12 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
 # 打过补丁的第三方包（单一真值 ci/apply-patches.sh → fushi/tool/patched_pub.dart）必须在
 # pub get **之前**备好：根 pubspec 用 path override 把它们指到 .dart_tool/fushi_patched/<包>，
 # 这一步把这些链接指向全机共用、按内容寻址的不可变副本（全局 pub cache 永远不改），顺带
-# 打 Flutter SDK 补丁、修复旧分支留在 pub cache 里的补丁残留。用 Git Bash 跑
-# （见 Resolve-GitBash；绝不用 WSL bash）。
+# 建好本 checkout 的 Flutter SDK 条目（fushi/tool/flutter_sdk_store.dart）、修复旧分支留在
+# pub cache 里的补丁残留。用 Git Bash 跑（见 Resolve-GitBash；绝不用 WSL bash）。
 $gitBash = Resolve-GitBash
 Write-Host "Patched packages + Flutter SDK patches... (bash: $gitBash)" -ForegroundColor Cyan
-# apply-patches.sh 选 dart、找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
-# flutter —— 必须钉成下面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
+# apply-patches.sh 选 dart、找建 SDK 条目的来源 SDK 时优先认 FLUTTER_ROOT、否则取 PATH 上的
+# flutter —— 钉成上面选中的那份，否则条目从 PATH 上的旧版本建（版本不符会直接报错）。
 # 用正斜杠：交给 Git Bash 的路径别带反斜杠。
 $flutterSdkRoot = (Split-Path -Parent (Split-Path -Parent $flutter)) -replace '\\', '/'
 $previousFlutterRoot = $env:FLUTTER_ROOT
@@ -400,6 +400,15 @@ if ($patchExit -ne 0) {
     if ($cacheProblem) { throw "ci/apply-patches.sh failed (exit $patchExit)。`n$cacheProblem" }
     throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)，原因见上方输出。"
 }
+
+# 之后的 pub get / 生成 / 构建一律用本 checkout 的 Flutter SDK 条目（apply-patches 刚建好、记在
+# .dart_tool/fushi_flutter_root）：全机 store 里按「SDK revision + flutter-sdk 补丁集 + 引擎 artifacts」
+# 内容寻址的打好补丁的 SDK。上面选中的安装版 SDK 只当条目的来源，永远不被改写
+# （fushi/tool/flutter_sdk_store.dart；IDE 的 Flutter SDK 路径也指这里，见 docs/agent/build.md）。
+. (Join-Path $PSScriptRoot 'flutter_sdk_env.ps1')
+$flutter = Use-FushiFlutterSdk -RepoRoot $root
+$flutterSdkRoot = (Split-Path -Parent (Split-Path -Parent $flutter)) -replace '\\', '/'
+Write-Host "Flutter SDK entry: $flutterSdkRoot" -ForegroundColor DarkGray
 
 # Pub workspace：解析只在根发生一次，产出唯一的 pubspec.lock 和唯一的
 # .dart_tool/package_config.json，所有成员共用。

@@ -857,8 +857,8 @@ class VideoSubtitleOverlay extends StatefulWidget {
   /// 字幕的内容语言（BCP-47）。真值优先级由视频页解析后传入：
   /// 用户对本视频手动指定（VideoBooks.language）> 当前字幕轨的 language。
   ///
-  /// 决定 [_subtitleCjkFallback] 用哪条链。null = 语言未知 → 退回历史兜底链
-  /// （[subtitleCjkFontFallbacks]），渲染逐像素不变。
+  /// 决定 [_subtitleCjkFallback] 用哪条链。null = 语言未知 → 退回通用兜底链
+  /// （[kSubtitleCjkFontFallbacks]）。
   final String? contentLanguage;
 
   /// 是否尊重 .ass 字幕自带样式（TODO-1105）。为 true 时，字体名 / 主色 / 字号 / 描边色 /
@@ -894,28 +894,23 @@ class VideoSubtitleOverlay extends StatefulWidget {
 /// 回退链就会让每个字符各自落到「引擎默认 fallback」——相邻字符可能挑到不同字体，
 /// 单字（典型如假名「の」）字形与周围突兀不一致。
 ///
-/// 这里给出覆盖五个出包平台主流系统日文字体的有序列表。Flutter 引擎按顺序解析、
-/// 自动跳过当前平台不存在的字体名：
-/// - Windows：`Microsoft YaHei UI` 打头（历史链，语言未知的非 ASS 字幕沿用它，渲染
-///   逐像素不变），再走 `Yu Gothic` / `Yu Gothic UI` / `Meiryo` / `MS Gothic`。
-///   **ASS 作者字体缺失**不再读这条链：那条路径的字形、字重与字号换算一律取系统
-///   给的回退面（[SubtitleSystemFontFallback]，照 libass `get_fallback` 向
-///   DirectWrite 查，拍板台 design-ass-missing-font-fallback）；这里只在系统答案
-///   未到货 / 系统也画不了该字时兜底。
+/// 这里给出覆盖五个出包平台主流系统日文字体的有序列表（五端同一条，Flutter 引擎
+/// 按顺序解析、自动跳过当前平台不存在的字体名）：
+/// - Windows：`Yu Gothic` / `Yu Gothic UI` / `Meiryo` / `MS Gothic`
 /// - macOS / iOS：`Hiragino Sans` / `Hiragino Kaku Gothic ProN`
 /// - Android / Linux：`Noto Sans CJK JP` / `Noto Sans JP`
-const List<String> _kWindowsSubtitleCjkFallback = <String>[
-  'Microsoft YaHei UI',
-  'Microsoft YaHei',
-  'Yu Gothic',
-  'Yu Gothic UI',
-  'Meiryo',
-  'MS Gothic',
-  'Noto Sans CJK JP',
-  'Noto Sans JP',
-];
-
-const List<String> _kDefaultSubtitleCjkFallback = <String>[
+///
+/// 只服务「语言未知的外挂 / 非 ASS 字幕、关闭尊重 ASS 样式、用户字体缺字」。
+/// **ASS 作者字体缺失**不读这条链：那条路径的字形、字重与字号换算一律取系统给的
+/// 回退面（[SubtitleSystemFontFallback]，有 mpv 的三个桌面端照 libass
+/// `get_fallback` 向 DirectWrite / CoreText / fontconfig 查），这里只在系统答案未
+/// 到货 / 系统也画不了该字时兜底。
+///
+/// Windows 曾有一条 `Microsoft YaHei UI` 打头的专用链（BUG-929 为让缺字体 ASS 对齐
+/// mpv 写死的）；那条路径改走系统回退后它失去依据，只剩副作用——日文汉字以中文
+/// 字形渲染——已删（拍板台 design-sub-generic-chain-windows）。
+@visibleForTesting
+const List<String> kSubtitleCjkFontFallbacks = <String>[
   'Yu Gothic',
   'Yu Gothic UI',
   'Hiragino Sans',
@@ -925,12 +920,6 @@ const List<String> _kDefaultSubtitleCjkFallback = <String>[
   'Meiryo',
   'MS Gothic',
 ];
-
-@visibleForTesting
-List<String> subtitleCjkFontFallbacks(TargetPlatform platform) =>
-    platform == TargetPlatform.windows
-    ? _kWindowsSubtitleCjkFallback
-    : _kDefaultSubtitleCjkFallback;
 
 /// 字幕逐字 [Text] 的**强制行盒**（反馈 qMZ00M6ESi：「字幕假名和文字没对齐」）。
 ///
@@ -972,17 +961,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
 
   /// 字幕缺字回退链，**按字幕的内容语言解析**。
   ///
-  /// 为什么必须按语言：历史链是一条写死的常量，而 Windows 那条的第一项是
-  /// `Microsoft YaHei UI`——一个**中文**字体，Windows 上日文字幕的汉字会以中文
-  /// 字形渲染（`練` 的糸旁三点变三横那类），而这正是用户报的问题。
+  /// 为什么必须按语言：通用链是一条写死的常量、日文字体打头；中文字幕的汉字要以
+  /// 中文字形渲染、日文字幕要以日文字形渲染（`練` 的糸旁三点 / 三横那类），只有
+  /// 知道语言才能各取所需。
   ///
   /// ASS cell/em 字号换算（[_cellPerEmFor]）与实际渲染（[_styleForGrapheme] 的
   /// fontFamilyFallback）**读的是同一个 getter**，两者永远选到同一套字体，不会
   /// 出现「按 A 度量、用 B 渲染」。ASS 作者字体缺失且系统回退已解析时两者都改读
   /// [SubtitleSystemFontFallback] 的同一个面（[_withSystemFallback]）。
   ///
-  /// 语言未知时原样返回历史链：这条路径上的渲染与本改动前逐像素一致（外挂 SRT
-  /// 基本不带语言标记，量很大，不能让它们跟着变）。
+  /// 语言未知时返回通用链 [kSubtitleCjkFontFallbacks]（五端同一条，日文字形优先）。
   List<String> get _subtitleCjkFallback {
     final String? language = widget.contentLanguage;
     if (_cjkFallbackChain != null && _cjkFallbackLanguage == language) {
@@ -994,7 +982,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
     _cjkFallbackLanguage = language;
     _cjkFallbackChain = byLanguage.isEmpty
-        ? subtitleCjkFontFallbacks(defaultTargetPlatform)
+        ? kSubtitleCjkFontFallbacks
         : byLanguage;
     return _cjkFallbackChain!;
   }

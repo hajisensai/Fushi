@@ -25,8 +25,8 @@ library;
 import 'dart:io';
 
 import 'package:fushi/src/asr_host/asr_host.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart'
-    show probeCuda, registerCudaRuntime, selectOrtRuntime;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show CudaDriver, CudaPluginEp, OrtRuntime;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -225,7 +225,7 @@ void main() {
     final String dmlCore = _param('ASR_DML_CORE');
     if (dmlCore.isNotEmpty) {
       // ignore: avoid_print
-      print('[asr-e2e][dml] select=${await selectOrtRuntime(dmlCore)}');
+      print('[asr-e2e][dml] select=${OrtRuntime.selectCore(dmlCore)}');
     }
     // ASR_CUDA_RT_DIR=<目录>：先把 CUDA 插件 EP 注册进本进程（生产里由
     // GpuAwareOnnxSessionFactory 在探测前做；本测试自建服务，手动注册）。
@@ -233,8 +233,8 @@ void main() {
     if (cudaDir.isNotEmpty) {
       // ignore: avoid_print
       print(
-        '[asr-e2e][cuda] probe=${await probeCuda()} '
-        'register=${await registerCudaRuntime(cudaDir)}',
+        '[asr-e2e][cuda] probe=${CudaDriver.probe()} '
+        'register=${CudaPluginEp.register(cudaDir)}',
       );
     }
     expect(

@@ -39,6 +39,14 @@ enum FushiChannelName {
   static let lookupIme = "app.fushi.reader/lookup_ime"
   /// 系统字体列表。
   static let fonts = "app.fushi.reader/fonts"
+  /// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+  /// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+  /// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+  /// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+  /// `linux/runner/subtitle_font_fallback*.cc`。
+  #if os(macOS)
+  static let subtitleFontFallback = "app.fushi.reader/subtitle_font_fallback"
+  #endif
   /// Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。
   #if os(iOS)
   static let saf = "app.fushi.reader/saf"
@@ -165,6 +173,18 @@ enum FushiChannelMethod {
     static let setLanguage = "setLanguage"
     static let probe = "probe"
   }
+  /// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+  /// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+  /// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+  /// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+  /// `linux/runner/subtitle_font_fallback*.cc`。
+  #if os(macOS)
+  enum SubtitleFontFallback {
+    #if os(macOS)
+    static let resolveFallbackFaces = "resolveFallbackFaces"
+    #endif
+  }
+  #endif
   /// 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
   #if os(macOS)
   enum Window {
@@ -231,6 +251,31 @@ extension FushiChannelMethod.LookupIme {
     }
   }
 }
+
+#if os(macOS)
+/// `app.fushi.reader/subtitle_font_fallback` 在本系统上的方法实现（清单登记的每个方法一个）。
+protocol FushiSubtitleFontFallbackMethodHandler: AnyObject {
+  #if os(macOS)
+  func subtitleFontFallbackResolveFallbackFaces(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+}
+
+extension FushiChannelMethod.SubtitleFontFallback {
+  /// 按清单分发 `app.fushi.reader/subtitle_font_fallback`；清单外的方法一律 FlutterMethodNotImplemented。
+  static func dispatch(to handler: FushiSubtitleFontFallbackMethodHandler) -> FlutterMethodCallHandler {
+    return { call, result in
+      switch call.method {
+      #if os(macOS)
+      case FushiChannelMethod.SubtitleFontFallback.resolveFallbackFaces:
+        handler.subtitleFontFallbackResolveFallbackFaces(call, result: result)
+      #endif
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+#endif
 
 #if os(macOS)
 /// `app.fushi/window` 在本系统上的方法实现（清单登记的每个方法一个）。

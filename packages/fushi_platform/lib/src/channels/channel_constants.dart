@@ -141,13 +141,19 @@ abstract final class FushiChannels {
     androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
-  /// 字幕缺字体回退：按 libass `get_fallback`（DirectWrite、Arial 基底、MEDIUM 字重、
-  /// 空 locale）向系统查每个字符落到的回退字体与字重（拍板台
-  /// design-ass-missing-font-fallback）。实现：`windows/runner/subtitle_font_fallback*.cpp`。
+  /// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+  /// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+  /// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+  /// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+  /// `linux/runner/subtitle_font_fallback*.cc`。
   static const FushiContractChannel<FushiSubtitleFontFallbackMethod>
   subtitleFontFallback = FushiContractChannel<FushiSubtitleFontFallbackMethod>(
     'app.fushi.reader/subtitle_font_fallback',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.macos,
+      FushiChannelPlatform.windows,
+      FushiChannelPlatform.linux,
+    },
     methods: FushiSubtitleFontFallbackMethods.values,
   );
 
@@ -885,7 +891,11 @@ abstract final class FushiSubtitleFontFallbackMethods {
   static const FushiSubtitleFontFallbackMethod resolveFallbackFaces =
       FushiSubtitleFontFallbackMethod._(
         'resolveFallbackFaces',
-        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.macos,
+          FushiChannelPlatform.windows,
+          FushiChannelPlatform.linux,
+        },
       );
 
   static const List<FushiSubtitleFontFallbackMethod> values =

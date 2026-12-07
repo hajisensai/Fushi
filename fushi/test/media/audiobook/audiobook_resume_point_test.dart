@@ -81,8 +81,9 @@ void main() {
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 999, reason: '同一本书的进度只在正文 bookKey 上');
         expect(request.isSrtBookSource, isFalse);
+        // 根外路径存规范形（BUG-5878）：读回的是同一文件的规范写法。
         expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
-          audioFile('paired-b.mp3').path,
+          canonicalExternalPath(audioFile('paired-b.mp3').path),
         ]);
       },
     );

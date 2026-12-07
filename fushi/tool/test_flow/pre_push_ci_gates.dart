@@ -354,8 +354,6 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'full Windows release build (15+ min); `dart tool/heavy.dart '
       '--check-only -- flutter build windows` on demand',
   'native-compute-gate.yml/subtitle-parity-arm64': 'runs on an arm64 runner',
-  'native-onnx-plugin-gate.yml/teardown-msvc':
-      'builds the plugin teardown test with MSVC',
   'native-torrent-gate.yml/bridge-linux':
       'builds libtorrent and the bridge on Linux and checks its exported ABI',
   'pr-merge-gate.yml/author-allowlist':
