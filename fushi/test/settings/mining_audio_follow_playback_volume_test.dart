@@ -347,7 +347,9 @@ void main() {
       ).readAsStringSync();
       expect(
         index,
-        contains("'card_creation.anki.cli.mining_audio_follow_playback_volume'"),
+        contains(
+          "'card_creation.anki.cli.mining_audio_follow_playback_volume'",
+        ),
       );
     });
 
