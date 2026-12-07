@@ -138,7 +138,7 @@ void main() {
       );
       final int suspend = body.indexOf('suspendVideoForBackground()');
       final int mark = body.indexOf(
-        '_playbackHolds.acquire(PlaybackHoldReason.background)',
+        '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
       );
       expect(takeover, greaterThanOrEqualTo(0));
       // 只有「正在播」才谈得上后台继续放；用户自己暂停后切走的仍是暂停。
@@ -184,7 +184,7 @@ void main() {
       final int suspend = pauseBody.indexOf('suspendVideoForBackground()');
       final int enter = pauseBody.indexOf('_enterBackgroundAudio(controller)');
       final int mark = pauseBody.indexOf(
-        '_playbackHolds.acquire(PlaybackHoldReason.background)',
+        '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
       );
       expect(enter, greaterThan(suspend));
       expect(mark, greaterThan(enter), reason: '只在后台放声音分支里认领会话');

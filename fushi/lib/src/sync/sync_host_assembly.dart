@@ -350,6 +350,8 @@ class SyncHostAssembly extends ChangeNotifier
 
   VideoRemoteHost _buildVideoRemoteHost() => VideoRemoteHost(
     favorites: () => FavoriteSentenceRepository(_context.database),
+    // 手机点字幕行查词：电脑是否暂停跟「查词时暂停」走（BUG-5824）。
+    pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup,
     favoriteChanges: () =>
         FavoriteSentenceRepository(_context.database).watchChanges(),
     // 点播：手机遥控从电脑视频库里选片、让电脑播放（不必先在电脑上开视频）。

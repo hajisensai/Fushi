@@ -144,7 +144,9 @@ void main() {
     final String host = code['lib/src/sync/video_remote_host.dart']!;
     expect(
       host.contains(
-        'binding.lookupHolds.acquire(PlaybackHoldReason.remoteLookup)',
+        'binding.lookupHolds.acquire(\n'
+        '            PlaybackHoldReason.remoteLookup,\n'
+        '            pause: pause,',
       ),
       isTrue,
     );
@@ -288,5 +290,63 @@ void main() {
       code['lib/src/sync/video_remote_host.dart'],
       contains('PlaybackHoldSet('),
     );
+  });
+
+  // BUG-5824：视频页 / 网页视频页 / 手机遥控查词不看「查词时暂停」，关了照停。
+  // `acquire` 的 `pause` 已改成必填（漏传编不过）；这里再守两件编译器管不到的事。
+  group('查词类持有跟「查词时暂停」设置走', () {
+    test('查词类来源不把 pause 写死成 true', () {
+      final RegExp hardcoded = RegExp(
+        r'acquire\(\s*PlaybackHoldReason\.'
+        r'(lookup|companionLookup|remoteLookup|desktopLyricsLookup)\s*,\s*'
+        r'pause:\s*true',
+      );
+      // 路径 → 写死的次数 + 为什么这里本就该停。
+      const Map<String, (int, String)> allowed = <String, (int, String)>{
+        'lib/src/sync/video_remote_host.dart': (
+          1,
+          '_borrowPlayback：手机试听借走电脑播放器（seek / 播 / 停），开关关着开的'
+              '查词在第一次试听时才真正按住，关查词时回到原位续播',
+        ),
+      };
+      final Map<String, int> hits = <String, int>{};
+      masked().forEach((String path, String code) {
+        final int n = hardcoded.allMatches(code).length;
+        if (n > 0) hits[path] = n;
+      });
+      expect(hits, <String, int>{
+        for (final MapEntry<String, (int, String)> e in allowed.entries)
+          e.key: e.value.$1,
+      });
+    });
+
+    test('每个查词入口把设置传进 acquire', () {
+      final Map<String, String> code = masked();
+      // 路径 → 该处 acquire 必须带的 `pause:` 实参。
+      const Map<String, String> sites = <String, String>{
+        'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/pages/implementations/web_video_fushi_page.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/pages/implementations/reader_fushi/lookup.part.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/media/manga/reader/manga_lookup_pause.dart': 'pause: enabled',
+        'lib/src/pages/implementations/music/music_lyrics_page.dart':
+            'pause: appModel.musicLyricsLookupPause',
+        'lib/src/models/app_model.dart':
+            'pause: prefsRepo.musicLyricsLookupPause',
+        'lib/src/sync/video_remote_host.dart': 'pause: pause',
+      };
+      sites.forEach((String path, String arg) {
+        expect(code[path], contains(arg), reason: path);
+      });
+      // 手机遥控查词的开关由 app 注入宿主。
+      expect(
+        code['lib/src/models/app_model.dart'],
+        contains(
+          'pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup',
+        ),
+      );
+    });
   });
 }

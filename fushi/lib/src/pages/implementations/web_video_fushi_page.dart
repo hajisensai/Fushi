@@ -2203,7 +2203,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    _playbackHolds.acquire(PlaybackHoldReason.lookup);
+    // 「查词时暂停」与视频页 / 阅读器共用（BUG-5824）。
+    _playbackHolds.acquire(
+      PlaybackHoldReason.lookup,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,
