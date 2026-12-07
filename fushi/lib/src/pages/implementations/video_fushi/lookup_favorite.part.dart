@@ -211,7 +211,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 没有锚点 cue（无查词命中的收藏）时为 null。
   SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue? cue) => cue == null
       ? null
-      : controller.subtitleTrackTextsForCueRange(
+      : _controller?.subtitleTrackTextsForCueRange(
           anchor: cue,
           startMs: cue.startMs,
           endMs: cue.endMs,
@@ -220,7 +220,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 遥控（手机）收藏的那一行 [cue] 的主 / 副字幕原文：遥控行只带自己的字幕时基区间与所属流
   /// 调轴（[VideoRemoteCue.delayMs]），换到播放器轴后与 [_favoriteSubtitleTracksFor] 同一取法。
   SubtitleTrackTexts? _remoteFavoriteSubtitleTracksFor(VideoRemoteCue cue) =>
-      controller.subtitleTrackTextsInWindow(
+      _controller?.subtitleTrackTextsInWindow(
         windowStartMs: miningClipTimeMs(cue.startMs, cue.delayMs),
         windowEndMs: miningClipTimeMs(cue.endMs, cue.delayMs),
       );
