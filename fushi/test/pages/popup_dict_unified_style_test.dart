@@ -259,7 +259,7 @@ void main() {
       expect(
         inj,
         contains(
-          'window.__fushiDictUnifiedStyle = \${appModel.prefsRepo.dictionaryUnifiedStyle};',
+          'window.__fushiDictUnifiedStyle = \${prefs.dictionaryUnifiedStyle};',
         ),
       );
       expect(inj, contains('window.__fushiApplyDictUnifiedStyle?.();'));
