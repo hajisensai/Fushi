@@ -673,3 +673,102 @@ fn d2_field(d: &super::super::sync_tests::Dev, note: &str, key: &str) -> Option<
     c.close();
     v
 }
+
+/// 几台设备在同一个位置 [loc] 上各跑三轮（每轮同步之后转发，同 Dart 的一轮），全部收敛。
+fn converge(devs: &[&super::super::sync_tests::Dev], loc: &mut super::super::sync_tests::Loc, now: i64) {
+    use super::super::sync_relay_tests::relay;
+    use super::super::sync_tests::round;
+    for _ in 0..3 {
+        for d in devs {
+            round(d, loc, "loc", now, Default::default());
+            relay(d, loc, "loc", None, now);
+        }
+    }
+}
+
+/// 设备 1 上的独立库 A：与共享库同 guid 的笔记（值「鯨」，比共享库的晚）、A 独有的笔记（「猫」）、一次复习。
+fn own_library(h: *mut SrsCoreHandle, i: &Ids, at: i64) {
+    ready(h, A);
+    let mut a = content(A, i, "鯨");
+    a.push(entity(
+        A,
+        "note",
+        &i.a_only,
+        json!({"guid": A_ONLY_GUID, "noteTypeId": i.nt, "createdAt": 6}),
+    ));
+    a.push(edit(
+        A,
+        "note",
+        &i.a_only,
+        &format!("f/{}", i.field),
+        json!("猫"),
+    ));
+    run(h, A, "apply", at, json!({}), &a);
+    run(
+        h,
+        A,
+        "apply",
+        at + 1,
+        json!({}),
+        &[review(
+            A,
+            "0193a1b2-0000-7000-8000-0000000003a1",
+            &i.card,
+            &i.note,
+            at + 1,
+        )],
+    );
+}
+
+/// BUG-5908：合并进共享库之后，被并入独立库的操作发布到共享库的位置。设备 1 有共享库 P 与独立库 A，设备 3 只同步 P。
+/// 设备 1 合并（默认保留共享库：合并时刻写回「鳥」）之后两台同步、转发：设备 3 收到 A 独有的笔记、A 里的复习与设备 1
+/// 的裁决，设备 1 在它那里不再被扣住（`behind` 0、没冻结）；设备 1 之后在 P 里写的也到了；两台派生状态相同。
+#[test]
+fn a_merge_reaches_devices_that_only_sync_the_shared_library() {
+    use super::super::sync_tests::{Dev, Loc, status_row};
+    use crate::store::sync2::tests::P;
+
+    let i = ids();
+    let mut d1 = Dev::new("cm-pub-1");
+    run(d1.h, P, "apply", T1, json!({}), &content(P, &i, "鳥"));
+    own_library(d1.h, &i, T1 + 60_000);
+    let mut d3 = Dev::new("cm-pub-3");
+    let mut loc = Loc::new();
+    converge(&[&d1, &d3], &mut loc, T1 + 100_000);
+    assert_eq!(reviews(d3.h, P), 0);
+
+    let v = run(
+        d1.h,
+        P,
+        "collection_merge",
+        T1 + 120_000,
+        json!({"from": A, "into": P, "resolutions": {}}),
+        &[],
+    );
+    assert_eq!(v["rewritten"], json!(1), "{v}");
+    converge(&[&d1, &d3], &mut loc, T1 + 130_000);
+
+    let row = status_row(&d3, &d1.device());
+    assert_eq!(
+        (row["behind"].clone(), row["frozen"].clone()),
+        (json!(0), json!(false)),
+        "设备 1 的操作在设备 3 上不再被扣住：{row}"
+    );
+    let field = format!("f/{}", i.field);
+    assert_eq!(
+        d2_field(&d3, &i.a_only, &field).as_deref(),
+        Some("\"猫\""),
+        "A 独有的笔记到了设备 3"
+    );
+    assert_eq!(
+        d2_field(&d3, &i.note, &field).as_deref(),
+        Some("\"鳥\""),
+        "设备 1 的裁决"
+    );
+    assert_eq!(reviews(d3.h, P), 1, "A 里的复习到了设备 3");
+
+    d1.write(T1 + 140_000, super::super::tests::N1, "犬");
+    converge(&[&d1, &d3], &mut loc, T1 + 150_000);
+    assert_eq!(d3.field(super::super::tests::N1), Some(json!("犬")));
+    assert_eq!(d1.derived(), d3.derived());
+}
