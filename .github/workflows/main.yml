@@ -10,10 +10,10 @@ name: Build Android APK
 on:
   pull_request:
     branches: ['main', 'develop']
-    # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：develop 的
-    # ruleset 把下面的 ci-required 设为必过检查，而被 paths 过滤掉的 workflow 根本不建 run，
-    # 必过检查永远停在「等待上报」，只改 docs / 服务端 / 别的 workflow 的 PR 会永远合不进去
-    # （GitHub 对此零提示）。所以每个 PR 都触发本 workflow，「改动碰没碰本 workflow 的输入」
+    # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
+    # ci-required 汇总要每个 PR 都上报（develop ruleset 必过的是本机门 local-gate/* status，
+    # 托管 CI 作参考；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
+    # 必过检查永远停在「等待上报」，GitHub 对此零提示）。所以每个 PR 都触发本 workflow，「改动碰没碰本 workflow 的输入」
     # 改由 plan job 的 relevant 一步按同一份清单（FUSHI_PATH_FILTER，GitHub paths 语义）判，
     # 没碰就让各 job 跳过、ci-required 照样上报。
   workflow_dispatch:
@@ -1045,10 +1045,11 @@ jobs:
         if-no-files-found: warn
         retention-days: 14
 
-  # develop 的必过检查（ruleset「develop: CI 红就不能合」，拍板 infra-develop-required-checks，
-  # 2026-12-07）。ruleset 按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/4)…，被 plan
+  # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。develop ruleset 必过的是
+  # 本机门 local_gate.dart 挂的 local-gate/* status（托管 runner 积压时排队几个小时），这里作参考；
+  # 设计成可直接设为必过的形状——按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/4)…，被 plan
   # 跳过时叫字面量 unit-tests (${{ matrix.shard }}/4)），affected-tests 与它互斥，改动不碰本
-  # workflow 时全都跳过——没有哪个名字每个 PR 都上报同一个结论。所以 ruleset 只要求这一个汇总：
+  # workflow 时全都跳过——没有哪个名字每个 PR 都上报同一个结论。所以只认这一个汇总：
   # 本 workflow 每个 job 不是 success 就是被 plan 有意跳过（skipped）才算过；failure / cancelled
   # 一律红（被手动取消的 run 不许冒充通过）。always()：run 被取消时它也要跑出一个红结论，
   # 不能是 skipped（skipped 在必过检查里算通过）。新加 job 必须加进 needs（守卫

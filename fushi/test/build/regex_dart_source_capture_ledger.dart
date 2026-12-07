@@ -30,8 +30,8 @@
 ///    release.yml 的「Sync main to develop after formal release」用 GITHUB_TOKEN 直推 main，
 ///    这种推送不触发 workflow，所以自动同步本身不红；红在之后第一次由人推 main 的时候（手工
 ///    同步、热修）。history-guard.yml 对 main 的 PR 与 push 一样触发。
-/// 这几次红**挡不住发版**：ruleset 只管 develop（regex-ledger-monotonic 是它的必过检查，
-/// 见 docs/agent/rules-detail.md「合并走集成 PR」），main 与直推 main 的发布同步不受它管，没有
+/// 这几次红**挡不住发版**：ruleset 只管 develop，必过的是本机门的 local-gate/* status（见
+/// docs/agent/rules-detail.md「合并走集成 PR」），history-guard 只作参考；没有
 /// workflow 用 `workflow_run` 等 history-guard，发布 workflow
 /// （release.yml / release-desktop.yml）不读它的结论；main 同步排在 GitHub Release 与更新清单
 /// 发布之后。发版人不用处理：确认红的只有

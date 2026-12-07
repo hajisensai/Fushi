@@ -236,8 +236,9 @@ void main() {
     );
   });
 
-  // develop 的 ruleset 只要求 main.yml 的 ci-required 这一个汇总检查（拍板
-  // infra-develop-required-checks，2026-12-07；docs/agent/rules-detail.md「合并走集成 PR」）。
+  // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
+  // ruleset 必过的是本机门 local-gate/* status，docs/agent/rules-detail.md「合并走集成 PR」）。
+  // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
   group('必过检查 ci-required', () {
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
       final String on = mainWorkflow.substring(
