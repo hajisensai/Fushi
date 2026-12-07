@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -452,7 +454,10 @@ void main() {
         while (at >= 0) {
           final String text = callText(f.src, f.src.indexOf('(', at));
           if (!text.contains('resolutionLayers(')) {
-            final int line = '\n'.allMatches(f.src.substring(0, at)).length;
+            final int line = '\n'
+                .allMatches(f.src)
+                .takeWhile((Match m) => m.start < at)
+                .length;
             offenders.add('${f.path}:${line + 1}');
           }
           at = f.src.indexOf('.resolveInLayers(', at + 1);

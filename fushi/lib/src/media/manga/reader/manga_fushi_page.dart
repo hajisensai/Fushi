@@ -109,8 +109,6 @@ import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
-import 'package:fushi/src/focus/webview_key_bridge.dart'
-    show DictionaryPopupKeyBridgeSync;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
@@ -597,22 +595,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _frameProbeRelease;
 
-  /// 命令键桥里弹窗动作的键只在有可见查词弹窗时截获（BUG-5968）：开关跟随登记处推进
-  /// 当前正文文档（[mangaPopupKeyBridgeTokens]），没有活 WebView 时不推。它挂在进程级的
-  /// 弹窗登记处上，initState 里建并经 [onTeardown] 登记撤销（BUG-5604）；新文档的命令键桥
-  /// 装好后由窗口装载器经 [navHostCommandKeyBridgeReady] 补推。
-  late final DictionaryPopupKeyBridgeSync _popupKeySync;
-
   @override
   void initState() {
     super.initState();
     _frameProbe.start();
     _frameProbeRelease = onTeardown(_frameProbe.stop);
-    _popupKeySync = DictionaryPopupKeyBridgeSync(
-      evaluate: (String source) async =>
-          _controller?.evaluateJavascript(source: source),
-    );
-    onTeardown(_popupKeySync.dispose);
     // 装配点：各子对象共用同一份偏好仓库（经 Provider 取一次，不直取 AppModel）。
     final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     _ocr = MangaReaderOcrController(
@@ -1414,9 +1401,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   String get navHostHoverLookupKeyFlag =>
       ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag;
-
-  @override
-  void navHostCommandKeyBridgeReady() => _popupKeySync.documentReady();
 
   // ── 来源回看 / 统计侧栏 / barrier 宿主口 ─────────────────────────────
 

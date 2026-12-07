@@ -1,13 +1,39 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, namedArgumentOf, nodesOf;
 import '../helpers/source_guard.dart';
 
-/// 一个弹窗构造点：所在文件、行号、实参原文（已掩码注释与字符串）、路由。
-typedef _Site = ({String path, int line, String args, String routing});
+/// 一个弹窗构造点：所在文件、行号、有没有接回传桥（`onHostInputToken:`）、路由。
+typedef _Site = ({String path, int line, bool bridged, String routing});
+
+/// 被守的两个弹窗类型。
+const Set<String> _popupTypes = <String>{
+  'DictionaryPopupLayer',
+  'DictionaryPopupWebView',
+};
+
+/// [e] 是不是一处弹窗构造（`DictionaryPopupLayer(...)` / `const DictionaryPopupWebView(...)`；
+/// 未解析 AST 里不带 `new` / `const` 的构造是无 target 的方法调用）。构造函数声明本身
+/// 不是表达式，不算。
+bool _isPopupConstruction(Expression e) => switch (e) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.name == null &&
+        _popupTypes.contains(constructorName.type.name.lexeme),
+  MethodInvocation(
+    :final Expression? target,
+    :final SimpleIdentifier methodName,
+  ) =>
+    target == null && _popupTypes.contains(methodName.name),
+  _ => false,
+};
 
 /// 一份 lib 源文件：路径、原文、掩码注释与字符串后的代码。
 typedef _Source = ({String path, String src, String code});
@@ -125,18 +151,6 @@ void main() {
     const String layerFile =
         'lib/src/pages/implementations/dictionary_popup_layer.dart';
 
-    String callText(String src, int openParen) {
-      int depth = 0;
-      for (int i = openParen; i < src.length; i++) {
-        if (src[i] == '(') depth++;
-        if (src[i] == ')') {
-          depth--;
-          if (depth == 0) return src.substring(openParen, i + 1);
-        }
-      }
-      return src.substring(openParen);
-    }
-
     _Source read(File f) {
       final String src = f.readAsStringSync();
       return (
@@ -153,28 +167,21 @@ void main() {
         if (f is File && f.path.endsWith('.dart')) read(f),
     ];
 
+    // 构造点与实参按语法树取（注释 / 字符串里的同名文本不是 AST 节点），不用正则从
+    // 原文捕获（regex_declaration_body_guard_test）。
     final List<_Site> sites = <_Site>[];
-    final RegExp ctor = RegExp(
-      r'(?<![A-Za-z0-9_$])(DictionaryPopupLayer|DictionaryPopupWebView)\(',
-    );
-    final RegExp routingArg = RegExp(r'shortcutRouting:\s*([\w.]+)');
     for (final _Source f in files) {
-      for (final RegExpMatch m in ctor.allMatches(f.code)) {
-        final String before = f.code.substring(0, m.start).trimRight();
-        // 构造函数声明本身（`const DictionaryPopupLayer({`）。
-        if (before.endsWith('const') &&
-            f.code.substring(m.end).trimLeft().startsWith('{')) {
-          continue;
-        }
-        final String args = callText(f.code, m.end - 1);
-        final String routing =
-            routingArg.firstMatch(args)?.group(1) ??
-            'DictionaryPopupShortcutRouting.webView';
+      if (!_popupTypes.any((String t) => f.code.contains('$t('))) continue;
+      final CompilationUnit unit = DartSource.file(f.path).unit;
+      for (final Expression call in nodesOf<Expression>(unit)) {
+        if (!_isPopupConstruction(call)) continue;
         sites.add((
           path: f.path,
-          line: '\n'.allMatches(before).length + 1,
-          args: args,
-          routing: routing,
+          line: unit.lineInfo.getLocation(call.offset).lineNumber,
+          bridged: namedArgumentOf(call, 'onHostInputToken') != null,
+          routing:
+              namedArgumentOf(call, 'shortcutRouting')?.toSource() ??
+              'DictionaryPopupShortcutRouting.webView',
         ));
       }
     }
@@ -218,7 +225,7 @@ void main() {
             if (!ownsStack(code) && s.path != layerFile) {
               offenders.add('$at 标成 stack，但所在文件不持有弹窗栈 controller');
             }
-            if (!s.args.contains('onHostInputToken:') &&
+            if (!s.bridged &&
                 !stackWithoutBridgeAllowlist.containsKey(s.path)) {
               offenders.add(
                 '$at 是 controller 栈的层却没接 onHostInputToken：弹窗持焦时它自己'
@@ -259,7 +266,7 @@ void main() {
             (_Site s) =>
                 s.path == path &&
                 s.routing == 'DictionaryPopupShortcutRouting.stack' &&
-                !s.args.contains('onHostInputToken:'),
+                !s.bridged,
           ),
           isTrue,
           reason: '$path 已没有不接回传桥的 stack 构造点，删掉这条理由',

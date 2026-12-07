@@ -133,10 +133,6 @@ abstract interface class MangaReaderNavigatorHost {
   /// 悬停查词按住的键在 `MouseEvent` 上的字段名（`HoverLookupModifier.jsEventFlag`），
   /// 写进窗口文档。
   String get navHostHoverLookupKeyFlag;
-
-  /// 新窗口文档的命令键桥已装好：补推「有没有可见查词弹窗」的开关（BUG-5968，弹窗动作
-  /// 的键只在弹窗可见时截获，见 `mangaPopupKeyBridgeTokens`）。
-  void navHostCommandKeyBridgeReady();
 }
 
 /// 漫画阅读页翻页导航的唯一持有者。

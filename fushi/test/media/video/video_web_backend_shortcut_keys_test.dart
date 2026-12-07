@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.da
     show resolveDictionaryPopupInputToken;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show videoWebBackendSupportsShortcutAction;
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
@@ -172,10 +173,36 @@ void main() {
       }
     }
     expect(checked, greaterThan(0));
-    expect(
-      _resolveWebToken(registry, 'Ctrl+Enter'),
-      ShortcutAction.popupMineEntry,
+  });
+
+  // 制卡键 Ctrl+Enter 属于查词弹窗覆盖层（BUG-5968）：不在视频页自解析层里，桥只在有可见
+  // 弹窗时截获它（popupKeys），回传后按同一份层表落到弹窗上就地制卡；没有弹窗时不认领，
+  // 网站照常收到这个组合键。
+  test('制卡键只在有可见弹窗时由回传端认领，并在弹窗上执行', () {
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    expect(webVideoKeyBridgeScript(registry), contains("'Ctrl+Enter'"));
+    expect(_resolveWebToken(registry, 'Ctrl+Enter'), isNull);
+
+    final List<String> calls = <String>[];
+    final DictionaryPopupGamepadHooks hooks = DictionaryPopupGamepadHooks(
+      hasVisiblePopup: () => true,
+      entryMove: (bool forward) async => calls.add('entry'),
+      mineFirstEntry: () async => calls.add('mine'),
+      playFirstAudio: () async => calls.add('audio'),
+      scrollBy: (double dy) async => calls.add('scroll'),
     );
+    DictionaryPopupGamepadRegistry.push(hooks);
+    addTearDown(() => DictionaryPopupGamepadRegistry.pop(hooks));
+    expect(
+      resolveDictionaryPopupInputToken(
+        registry: registry,
+        token: 'Ctrl+Enter',
+        surface: ShortcutSurface.video,
+      ),
+      (action: ShortcutAction.popupMineEntry, ranOnPopup: true),
+    );
+    expect(calls, <String>['mine']);
   });
 
   test('改绑全屏键后桥跟着换 token，旧键不再回传', () {

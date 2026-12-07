@@ -1,8 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, namedArgumentNodes;
 
 /// BUG-797 / BUG-1040 守卫：任何盖在查词弹窗之上的 Flutter 对话框（「制卡·选择句子
 /// 上下文」→「高级制卡」对话框 `AdvancedMiningDialog`、「卡片已在 Anki 中」动作对话框、「打开卡片」多卡
@@ -170,19 +171,20 @@ void main() {
   // 浮层栈就没了（连带清空制卡草稿），而屏幕上什么都看不出来——随后「确认制卡」
   // 回点必然扑空，长成「点了没反应」。这条通道必须与 barrier
   // （[shouldShowLookupDismissBarrier]）和浮层 `visible:` 共用同一道门。
-  void assertInputTokenGated(String src, String gate, String label) {
-    final int at = src.indexOf('onHostInputToken:');
-    expect(at, greaterThan(0), reason: '$label 必须接 onHostInputToken');
-    // 取接线点之后的一小段：门必须就写在这条接线里，而不是散落在别处。接线是方法
-    // 撕取（`onHostInputToken: routeXxx,`，几个弹窗层共用一个落地入口）时，门写在那个
-    // 方法体里。
-    String wiring = src.substring(at, at + 420);
-    final RegExpMatch? tearOff = RegExp(
-      r'^onHostInputToken:\s*([A-Za-z_]\w*)\s*,',
-    ).firstMatch(wiring);
-    if (tearOff != null) {
-      wiring = methodBody(src, '  void ${tearOff.group(1)}(String token)');
-    }
+  void assertInputTokenGated(String path, String gate, String label) {
+    final DartSource source = DartSource.file(path);
+    final List<Expression> wirings = namedArgumentNodes(
+      source.unit,
+      'onHostInputToken',
+    );
+    expect(wirings, isNotEmpty, reason: '$label 必须接 onHostInputToken');
+    // 门必须就写在这条接线里，而不是散落在别处。接线是方法撕取
+    // （`onHostInputToken: routeXxx,`，几个弹窗层共用一个落地入口）时，门写在那个
+    // 方法体里。按语法树取（注释掉的门不算）。
+    final Expression first = wirings.first;
+    final String wiring = first is SimpleIdentifier
+        ? source.bodyCode(first.name)
+        : source.code(first);
     expect(
       wiring.contains(gate),
       isTrue,
@@ -192,7 +194,7 @@ void main() {
 
   test('BUG-2627 reader 车道：对话框期间弹窗输入 token 不得关栈', () {
     assertInputTokenGated(
-      read('lib/src/pages/base_source_page.dart'),
+      'lib/src/pages/base_source_page.dart',
       '_popupHidingDialogDepth != 0',
       'base_source_page',
     );
@@ -200,7 +202,7 @@ void main() {
 
   test('BUG-2627 video/首页车道：对话框期间弹窗输入 token 不得关栈', () {
     assertInputTokenGated(
-      read('lib/src/pages/implementations/dictionary_page_mixin.dart'),
+      'lib/src/pages/implementations/dictionary_page_mixin.dart',
       'lookupPopupHiddenByDialog',
       'dictionary_page_mixin',
     );
