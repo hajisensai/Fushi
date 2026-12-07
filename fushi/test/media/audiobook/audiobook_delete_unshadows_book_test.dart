@@ -5,7 +5,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// BUG-5828 同类（外部 PR #4880）：删掉有声书后，书架必须把原书卡还回来。
+/// BUG-5955 同类（外部 PR #4880）：删掉有声书后，书架必须把原书卡还回来。
 ///
 /// 书架顶替规则 [ReaderFushiSource.audiobookShadowedBookKeys] 按「有没有同 bookKey 的
 /// srt_books 行」藏原书卡。旧版删除只删 `audiobooks` 半边，配对行留下来，原书卡永远回不来。

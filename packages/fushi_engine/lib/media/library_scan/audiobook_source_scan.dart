@@ -70,7 +70,7 @@ class AudiobookSourceTally {
   Object? firstError;
 
   /// 导入 / 更新成功了、但单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
-  /// cue 留在第 0 个文件，BUG-5829）的书（目录 / 散放音频文件路径）。扫描结果按
+  /// cue 留在第 0 个文件，BUG-5957）的书（目录 / 散放音频文件路径）。扫描结果按
   /// 部分失败报出来：书能打开，但第 2 个文件起的句子对不上。
   final List<String> cuesNotSplitPaths = <String>[];
 

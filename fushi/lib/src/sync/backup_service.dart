@@ -1235,7 +1235,7 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
 /// `srtbook_epub_*` rows), the cues and the `srt` shelf entry. Deleting only the
 /// `audiobooks` half left the paired row behind, and on restore it kept
 /// shadowing the book card as an audiobook card whose audio never travelled
-/// (BUG-5828 class). No tombstone (bare backup copy), no file deletion.
+/// (BUG-5955 class). No tombstone (bare backup copy), no file deletion.
 /// [keep] empty strips every audiobook (the audiobooks category was unticked). Same root fix as books/videos: an audiobook whose
 /// audio never travelled must not survive as a "ghost audiobook" (a shelf entry
 /// + alignment rows pointing at audio files that are not on this device). Does

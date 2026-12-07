@@ -41,6 +41,8 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5957](bugs/BUG-5957-audiobook-cue-split-silent-failure.md) | ✅ | ✅ | Multi-file audiobook subtitle sync breaks silently when a file length cannot be read |
+| [BUG-5955](bugs/BUG-5955-audiobook-delete-leaves-paired-srt-row.md) | ✅ | ✅ | 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删） |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
 | [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
@@ -128,9 +130,7 @@
 | [BUG-5832](bugs/BUG-5832-engine-video-tests-red-on-windows.md) | ✅ | ✅ | fushi_engine 两条视频用例只在 Windows 上红（integration/batch3 基线即红） |
 | [BUG-5831](bugs/BUG-5831-sched-remote-lock-held-idle.md) | ✅ | ✅ | 跨机器：批与批之间远端槽锁仍被本机守护进程持着，别的机器只能 busy |
 | [BUG-5830](bugs/BUG-5830-playlist-entry-position-dead-field.md) | ✅ | ✅ | 播放列表条目的逐集 positionMs 是没有写入方的死字段，video_position_restore 集成测试按它断言必红 |
-| [BUG-5829](bugs/BUG-5829-audiobook-cue-split-silent-failure.md) | ✅ | ✅ | Multi-file audiobook subtitle sync breaks silently when a file length cannot be read |
 | [BUG-5829](bugs/BUG-5829-server-book-prune-test-keeper.md) | ✅ | ✅ | server-book-prune-test-keeper |
-| [BUG-5828](bugs/BUG-5828-audiobook-delete-leaves-paired-srt-row.md) | ✅ | ✅ | 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删） |
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | ✅ | ✅ | v183-pending-segment-gate-test-premise-gone |
 | [BUG-5827](bugs/BUG-5827-audiobook-card-studio-unreachable.md) | ✅ | ✅ | audiobook-card-studio-unreachable |
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |

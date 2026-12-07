@@ -1,4 +1,4 @@
-## BUG-5829 · Multi-file audiobook subtitle sync breaks silently when a file length cannot be read
+## BUG-5957 · Multi-file audiobook subtitle sync breaks silently when a file length cannot be read
 - **报告**：2026-12-04（用户：审查多文件有声书导入时发现，BUG-4279 的余项）
 - **真实性**：✅ 真 bug（沿代码路径确认，app 内未复现）。根因 `packages/fushi_engine/lib/media/audiobook/audiobook_cue_file_split.dart:32`（修前）`splitSingleTimelineCuesAcrossAudioFiles`：任一音频文件探不出时长（返回 0）就原样返回 cue、只记一行诊断日志；「切好了 / 不需要切 / 切不了」返回的是同一个 `List<AudioCue>`，五个调用点（`fushi/lib/src/media/audiobook/audiobook_import_dialog.dart:1004`、`audiobook_alignment_service.dart:650`、`srt_book_reimport.dart:187` 与 `:300`、`standalone_subtitle_book.dart:96`）都分不出来，导入照样报成功、健康度照样是 ok，第 2 个文件起的句子全部错位。app 的时长探测只有 just_audio 一种（`fushi/lib/src/media/audiobook/audiobook_storage_platform.dart:15`，任何异常 → 0），而 M4B 导出另有一套 ffmpeg 时长判据（`tts_audiobook_export.dart` `_probeAudioFile`），导入从不用它。
 - **[x] ① 已修复** —

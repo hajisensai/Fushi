@@ -233,7 +233,7 @@ class AudiobookCommands extends CliModule {
           'health': health.kind.name,
           'matchRatePct': health.ratePct,
           if (health.reason != null) 'reason': health.reason,
-          // BUG-5829：cue 没能分到各音频文件（健康度已降成 partial，reason 里有说明）。
+          // BUG-5957：cue 没能分到各音频文件（健康度已降成 partial，reason 里有说明）。
           if (result.cuesNotSplit case final CueFileSplitFailed notSplit)
             'cuesNotSplitFiles': notSplit.unprobedFileNames,
         });

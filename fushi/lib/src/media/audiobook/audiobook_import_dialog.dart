@@ -1002,7 +1002,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         // every cue on file 0; with several audio files the shared engine helper
         // (same one the server, discovery and book imports use) probes the file
         // durations and rebinds each cue to its real file + local time.
-        // BUG-5829: when a file's duration can't be read the cues stay on file 0;
+        // BUG-5957: when a file's duration can't be read the cues stay on file 0;
         // the health is downgraded and the toast says so instead of "success".
         List<AudioCue> cues = parsed.cues;
         health = parsed.health;

@@ -6,7 +6,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// app 里读有声书音频文件时长的唯一实现（BUG-5829）：导入时给 cue 归文件
+/// app 里读有声书音频文件时长的唯一实现（BUG-5957）：导入时给 cue 归文件
 /// （[AudiobookStorage.audioDurationProbeMs]，见 [probeAudiobookAudioDurationMs]）与
 /// M4B / 字幕导出（`tts_audiobook_export.dart`）共用同一套 ffmpeg 时长判据
 /// （[audioDurationMsFromFfmpegProbe]），不再各写一份。

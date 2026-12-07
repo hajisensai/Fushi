@@ -995,7 +995,7 @@ void main() {
     });
 
     test('deleteAudiobook 走共享级联：配对 srt 行一并删、独立字幕书留下、'
-        '只写 audiobook 墓碑（BUG-5828）', () async {
+        '只写 audiobook 墓碑（BUG-5955）', () async {
       final Directory audioDir = Directory(
         p.join(tmp.path, 'docs', 'audiobooks', 'pair-audio'),
       );

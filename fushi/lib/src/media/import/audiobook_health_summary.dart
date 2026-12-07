@@ -21,6 +21,6 @@ String? summarizeAudiobookHealth(AudiobookHealth h) {
 }
 
 /// 导入 / 重新导入时单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
-/// BUG-5829）给用户看的一句提示：书照常入库，但第 2 个文件起的句子对不上。
+/// BUG-5957）给用户看的一句提示：书照常入库，但第 2 个文件起的句子对不上。
 String summarizeCuesNotSplit(CueFileSplitFailed failure) =>
     t.audiobook_cue_split_failed(files: failure.unprobedFileNames.join(', '));

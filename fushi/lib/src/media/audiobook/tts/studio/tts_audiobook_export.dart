@@ -320,7 +320,7 @@ Future<AudiobookProbedAudio> _probeAudioFile(
   ]);
   final ({int? durationMs, String? codec, int? sampleRate, String? channels})
   info = parseFfmpegInputInfo(probe.output);
-  // 时长判据与导入时的 cue 归文件同一份（BUG-5829）。
+  // 时长判据与导入时的 cue 归文件同一份（BUG-5957）。
   final int? duration = await audioDurationMsFromFfmpegProbe(
     path,
     probe.output,

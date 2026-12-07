@@ -73,7 +73,7 @@ class AudiobookAlignmentResult {
   });
 
   /// 对齐健康度（matcher 命中率 / notApplicable / failed）；cue 没能分到各音频文件
-  /// 时已按 [healthWithCueFileSplit] 降级（BUG-5829）。
+  /// 时已按 [healthWithCueFileSplit] 降级（BUG-5957）。
   final AudiobookHealth health;
 
   /// 单时间轴字幕 + 多个音频文件、却有文件探不出时长：cue 留在第 0 个文件（已落库、

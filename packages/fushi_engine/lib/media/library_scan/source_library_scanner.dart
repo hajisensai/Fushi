@@ -1555,7 +1555,7 @@ class _BookImportTally {
   final List<String> repairedFromChangedPaths = <String>[];
 
   /// 挂上 / 补回了有声书、但单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
-  /// BUG-5829）的书（来源路径）与第一个原因。健康度已降级，扫描结果里也要报出来。
+  /// BUG-5957）的书（来源路径）与第一个原因。健康度已降级，扫描结果里也要报出来。
   final List<String> cuesNotSplitPaths = <String>[];
   String? firstCuesNotSplitReason;
 
@@ -2576,7 +2576,7 @@ class SourceLibraryScanner {
         '${audiobooks.firstError}',
       );
     }
-    // BUG-5829：书进了库，但 cue 没能分到各音频文件（有文件探不出时长），第 2 个文件
+    // BUG-5957：书进了库，但 cue 没能分到各音频文件（有文件探不出时长），第 2 个文件
     // 起的句子对不上。不算导入失败，也不能当作成功不提。
     if (audiobooks.cuesNotSplitPaths.isNotEmpty) {
       out.notePartial(

@@ -215,7 +215,7 @@ void main() {
     );
 
     test('unticking audiobooks also strips their paired srt_books rows, '
-        'standalone subtitle books stay (BUG-5828)', () async {
+        'standalone subtitle books stay (BUG-5955)', () async {
       final String dbDir = p.join(src.path, 'db');
       Directory(dbDir).createSync(recursive: true);
       final FushiDatabase db = FushiDatabase.forTesting(

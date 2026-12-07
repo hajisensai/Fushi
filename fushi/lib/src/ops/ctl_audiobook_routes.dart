@@ -422,7 +422,7 @@ class _AudiobookHandlers {
     );
   }
 
-  /// BUG-5829：cue 没能分到各音频文件（有文件探不出时长）时，任务结果里带上探不出
+  /// BUG-5957：cue 没能分到各音频文件（有文件探不出时长）时，任务结果里带上探不出
   /// 的文件名，调用方（CLI / AI 助手）据此告诉用户第 2 个文件起的句子对不上。
   static Map<String, Object?> _cuesNotSplitFields(
     CueFileSplitFailed? failure,

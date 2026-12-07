@@ -1363,7 +1363,7 @@ class _BookImportDialogState extends State<BookImportDialog>
           '[fushi-import] route: epub=$_epubPath sub=$_subtitlePath audio=${_audioPaths.length} files',
         );
         String? tail;
-        // BUG-5829：cue 没能分到各音频文件时书照常入库，但提示不能只说成功。
+        // BUG-5957：cue 没能分到各音频文件时书照常入库，但提示不能只说成功。
         CueFileSplitFailed? cuesNotSplit;
         if (_epubPath != null && _hasSubtitles) {
           final AudiobookAlignmentResult aligned =

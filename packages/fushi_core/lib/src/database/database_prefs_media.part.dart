@@ -1047,7 +1047,7 @@ mixin _FushiDbPrefsMedia
   /// 不写墓碑、不碰磁盘：墓碑与「同时删除本地文件」是 app 删除口
   /// （`AudiobookRepository.deleteAudiobookIdentity`）的事；持久目录由删行触发器释放引用、
   /// 唯一回收器删。裸库上的调用方（备份筛选、v187 段 4 存量修复）与 app 删除口共用这一份，
-  /// 「删有声书」不再各写各的级联（只删 `audiobooks` 半边会留下配对行顶替书卡，BUG-5828）。
+  /// 「删有声书」不再各写各的级联（只删 `audiobooks` 半边会留下配对行顶替书卡，BUG-5955）。
   Future<int> deleteAudiobookIdentityRows(String audiobookId) =>
       transaction(() async {
         int rows = 0;

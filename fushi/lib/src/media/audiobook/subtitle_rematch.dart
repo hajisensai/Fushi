@@ -345,7 +345,7 @@ class SubtitleRematchOutcome {
   final int searchWindow;
   final double similarityThreshold;
 
-  /// 匹配率分档后的健康度；cue 仍没能分到各音频文件时已降级（BUG-5829）。
+  /// 匹配率分档后的健康度；cue 仍没能分到各音频文件时已降级（BUG-5957）。
   final AudiobookHealth health;
 
   /// 单时间轴字幕 + 多个音频文件、cue 仍在第 0 个文件且这次也探不出时长；null =
@@ -412,7 +412,7 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
   throwIfAlignmentCancelled(isCancelled);
   onPhase?.call('saving');
   SubtitleRematchCodec.applyToCues(cues: cues, result: result);
-  // BUG-5829：重新匹配重写健康度，不能把「cue 没能分到各音频文件」洗成健康。库里的
+  // BUG-5957：重新匹配重写健康度，不能把「cue 没能分到各音频文件」洗成健康。库里的
   // cue 还全在第 0 个文件时，按这本书的音频与字幕再走一次共享的归文件入口：这次探得
   // 出时长就顺手切好（已分过文件的 cue 原样返回），仍探不出就降级健康度并报出来。
   final Audiobook? ab = await repo.registrationForBook(bookKey);

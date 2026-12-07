@@ -117,7 +117,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     BackupCategory.books,
   }),
   // 独立字幕书无类别、恒随包；EPUB 有声书的配对行与它的 audiobooks 行同一身份，
-  // 由 `_retainAudiobooks` 按身份一起删（BUG-5828 同类）。
+  // 由 `_retainAudiobooks` 按身份一起删（BUG-5955 同类）。
   'srt_books': BackupTableRule.rowLevel('无类别：独立字幕书架条目恒随包'),
 
   // ── 有声书 ──

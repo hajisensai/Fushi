@@ -50,7 +50,7 @@ class StandaloneSubtitleBookImport {
   final SrtBook book;
 
   /// 单时间轴字幕 + 多个音频文件、却有文件探不出时长：落库的 cue 留在第 0 个文件、
-  /// 全书时间（BUG-5829）。null = cue 已正确归文件或不需要归。字幕书没有健康度列，
+  /// 全书时间（BUG-5957）。null = cue 已正确归文件或不需要归。字幕书没有健康度列，
   /// 调用方必须把它报给用户 / 写进任务结果。
   final CueFileSplitFailed? cuesNotSplit;
 }

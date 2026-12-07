@@ -290,7 +290,7 @@ void main() {
   test('独立字幕书目录补分段 → 重扫按自然序就地加进清单，进度与身份不变；删断点之后的分段'
       '跟着删、进度保留，删掉断点所在的分段进度归零', () async {
     // 测试里的 mp3 是假字节，ffprobe 探不出时长（会被报成 cue 没分到各文件，
-    // BUG-5829）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
+    // BUG-5957）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
     // cue 全落在第 1 段、时间不变。
     AudiobookStorage.audioDurationProbeMs = (String path) async => 3600000;
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
@@ -374,7 +374,7 @@ void main() {
 
   test('EPUB 有声书目录补分段、再换字幕 → 有声书行与配对字幕书一起更新，旧字幕副本回收', () async {
     // 测试里的 mp3 是假字节，ffprobe 探不出时长（会被报成 cue 没分到各文件，
-    // BUG-5829）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
+    // BUG-5957）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
     // cue 全落在第 1 段、时间不变。
     AudiobookStorage.audioDurationProbeMs = (String path) async => 3600000;
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
@@ -691,7 +691,7 @@ void main() {
     expect(await persistedSubtitles(bookKey), hasLength(1));
   });
 
-  // BUG-5829：探不出时长时不猜、cue 留在第 0 个文件，但这本书不能报成导入成功不提：
+  // BUG-5957：探不出时长时不猜、cue 留在第 0 个文件，但这本书不能报成导入成功不提：
   // 扫描结果按部分失败报出来（书照常入库），EPUB 有声书的健康度降成 partial。
   test('独立字幕书：探不出时长时 cue 留在第 0 个文件，扫描结果报出来', () async {
     fakeDurations(<String, int>{'01.mp3': 2000});

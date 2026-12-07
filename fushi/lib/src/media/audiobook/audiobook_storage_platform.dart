@@ -15,7 +15,7 @@ import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 /// 解析器（也不覆盖测试预先注入的临时目录）。
 ///
 /// 时长探测装 [probeAudiobookAudioDurationMs]：just_audio 探不出再用 ffmpeg
-/// （BUG-5829），两者都探不出才是 0（引擎据此报「cue 没能分到各文件」）。
+/// （BUG-5957），两者都探不出才是 0（引擎据此报「cue 没能分到各文件」）。
 void installAudiobookStoragePlatform() {
   AudiobookStorage.documentsRootResolver ??= getApplicationDocumentsDirectory;
   AudiobookStorage.audioDurationProbeMs = probeAudiobookAudioDurationMs;

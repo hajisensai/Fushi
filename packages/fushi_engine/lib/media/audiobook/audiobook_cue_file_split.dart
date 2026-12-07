@@ -8,7 +8,7 @@
 /// 这一步，服务端库根、发现页下载、转录入库、书 + 字幕 + 音频一起导入、独立字幕书
 /// 都没做。
 ///
-/// BUG-5829：结果是显式的 [CueFileSplitOutcome]（不需要切 / 切好了 / 切不了），切不了
+/// BUG-5957：结果是显式的 [CueFileSplitOutcome]（不需要切 / 切好了 / 切不了），切不了
 /// 时 cue 原样留在第 0 个文件。cue 只能从各分支取，调用方必须穷举 switch，不能把
 /// 「切不了」当成功落库；EPUB 有声书经 [healthWithCueFileSplit] 把它记进健康度。
 library;

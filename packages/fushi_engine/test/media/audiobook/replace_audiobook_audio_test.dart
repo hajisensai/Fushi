@@ -351,7 +351,7 @@ void main() {
     expect(after.audioPaths!.map(p.basename), <String>['01.mp3']);
   });
 
-  group('BUG-5829: cues that cannot be split across the audio files', () {
+  group('BUG-5957: cues that cannot be split across the audio files', () {
     setUp(() {
       AudiobookStorage.audioDurationProbeMs = (String path) async =>
           p.basename(path) == 'bad.mp3' ? 0 : 5000;

@@ -6,7 +6,7 @@ import 'package:fushi/src/media/import/audiobook_health_summary.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 
-/// BUG-5829：导入时的音频时长探测先用 just_audio，探不出再用与导出同一份的 ffmpeg
+/// BUG-5957：导入时的音频时长探测先用 just_audio，探不出再用与导出同一份的 ffmpeg
 /// 判据；两个都探不出才是 0（引擎据此报「cue 没能分到各文件」）。
 void main() {
   group('probeAudiobookAudioDurationMs', () {

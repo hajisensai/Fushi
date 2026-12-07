@@ -422,7 +422,7 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
           ),
         );
         if (mounted) {
-          // BUG-5829：cue 没能分到各音频文件时书照常更新，但提示不能只说成功。
+          // BUG-5957：cue 没能分到各音频文件时书照常更新，但提示不能只说成功。
           final CueFileSplitFailed? cuesNotSplit = outcome.cuesNotSplit;
           if (cuesNotSplit != null) {
             FushiToast.show(

@@ -1,4 +1,4 @@
-## BUG-5828 · 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删）
+## BUG-5955 · 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删）
 - **报告**：2026-12-04（外部 PR #4880：在有声书工作室给一本 EPUB 生成 TTS 有声书，再在有声书弹窗「删除有声书」，书架仍是那张字幕书卡，菜单显示「音频文件丢失」，没有「有声书工作室」入口）
 - **真实性**：✅ 真 bug（沿代码路径定位）。
   - 书架 `ReaderFushiSource.audiobookShadowedBookKeys`（`fushi/lib/src/media/sources/reader_fushi_source.dart:411`）按「有同 bookKey 的 srt_books 行」藏原书卡；EPUB 有声书有一条配对行 `srtbook_epub_*`。
