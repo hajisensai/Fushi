@@ -126,6 +126,14 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     helpers: <String>{'helpers/native_registry.dart'},
   ),
   DistHostExecutable(
+    capability: 'dbus-daemon',
+    programs: <String>{'dbus-daemon'},
+  ),
+  DistHostExecutable(
+    capability: 'xdg-dbus-proxy',
+    programs: <String>{'xdg-dbus-proxy'},
+  ),
+  DistHostExecutable(
     capability: 'chrome',
     programs: <String>{'chrome', 'chrome.exe', 'chromium', 'google-chrome'},
     probe: DistExeProbe.headlessChrome,

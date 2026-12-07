@@ -32,6 +32,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import 'video_fushi_page_source_corpus.dart';
@@ -250,13 +251,13 @@ void main() {
     );
     final VideoFushiTestHooks hooks =
         tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-    for (int round = 0; round < 40; round++) {
-      if (hooks.debugLastLoadSubtitle != null) break;
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLastLoadSubtitle != null,
+      what: '载入链走到 _applyLoad',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     expect(hooks.debugLastLoadSubtitle, isNotNull, reason: '载入链应走到 _applyLoad');
     return hooks;
   }

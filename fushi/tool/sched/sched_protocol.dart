@@ -266,7 +266,7 @@ const int kSchedProtocol = 1;
 /// holds is journaled once per holder in <heavyDir>/sched-transition.jsonl
 /// (kSchedTransitionJournal): the transition layer's clean-up condition
 /// (BUG-5648) reads 7 days of it, which daemon.log does not keep.
-const int kSchedGeneration = 32;
+const int kSchedGeneration = 33;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

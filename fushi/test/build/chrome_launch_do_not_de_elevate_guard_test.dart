@@ -20,7 +20,7 @@ void main() {
   // 拼出来，避免本文件自己被扫到。
   final RegExp headlessArg = RegExp(
     '[\'"]--head'
-    r'less(=\w+)?['
+    r'less(?:=\w+)?['
     "'\"]",
   );
   final RegExp optOutArg = RegExp(
