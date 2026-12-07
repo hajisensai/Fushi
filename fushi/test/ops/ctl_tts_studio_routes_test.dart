@@ -358,6 +358,7 @@ void main() {
     expect(job.title, 'Stored b1');
     expect(r['taskId'], 'book:b1@${job.id}');
     expect(r['replacesAudiobook'], isTrue);
+    // 屏障：渲染器已接手这个任务（runs == 1），随后查的是「在跑」时的任务状态。
     await _until(() => runner.runs == 1);
 
     final OpTaskStatus running = await opOf(TtsStudioOps.render).taskStatus!(
@@ -470,6 +471,7 @@ void main() {
       'id': id,
     };
     expect((await undo.revert(payload)).status, OpUndoStatus.done);
+    // 屏障：撤销取消后渲染器重新接手了原任务（第 2 次 run），队列里最新的就是它。
     await _until(() => runner.runs == 2);
     expect(queue.latestFor('b1')!.id, id);
 
@@ -498,6 +500,7 @@ void main() {
       _failure(404),
     );
     await _call(routes, 'POST', _path('b1', '/render/cancel'));
+    // 屏障：任务已停在「已取消」，retry 才收；随后读的是 retry 新排进队列的任务。
     await _until(
       () => queue.latestFor('b1')!.status == TtsRenderJobStatus.cancelled,
     );
