@@ -116,10 +116,33 @@ pid=
 # Per-batch temp root, removed whichever way the batch ends: every
 # `flutter test` leaves a ~1 GB flutter_tools.* behind and suites leak their
 # own temp dirs, which piled up to 30 GB under a worker account's system
-# TMPDIR. The checkout lock keeps one batch per checkout, so any older tmp-*
-# here belongs to a batch that was killed before its cleanup ran.
-rm -rf "$state"/tmp-*
-tmp="$state/tmp-$$"
+# TMPDIR.
+#
+# It sits in the account's own temp directory (TMPDIR, else /tmp), never in
+# the checkout: flutter_tools writes each test file's whole-program kernel
+# there twice (output.dill, then its copy listener.dart.dill, ~420 MB each),
+# so a batch of 200 files streams some 170 GB of throwaway data through it,
+# and the suites' own SQLite files and fsyncs live there too. On self-linux,
+# whose checkout disk is a virtual disk mounted with online discard, that
+# stream held the disk at ~400 MB/s with ~150 ms per write, and fsync-heavy
+# suites (backup_*, srs_*, stat_facts_service) went from 4-6 s to 12-30 s and
+# hit flutter's 30 s timeout; its /tmp is tmpfs (2026-12-08, BUG-5971). The
+# system temp dir is where the machine's owner chose to put scratch data.
+#
+# One directory per checkout (keyed by its path), private to this account;
+# the checkout lock keeps one batch per checkout, so any older tmp-* in it --
+# or under .git/fushi-dist, where batches kept it before -- belongs to a batch
+# that was killed before its cleanup ran.
+sys_tmp=${TMPDIR:-/tmp}
+sys_tmp=${sys_tmp%/}
+tmp_root="$sys_tmp/fushi-dist-$(id -u)-$(printf '%s' "$DIST_CHECKOUT" | cksum | cut -d' ' -f1)"
+mkdir -p -m 700 "$tmp_root" 2> /dev/null
+if [ ! -d "$tmp_root" ] || [ ! -O "$tmp_root" ]; then
+  echo "error: temp root $tmp_root is missing or not this account's" >&2
+  exit 2
+fi
+rm -rf "$state"/tmp-* "$tmp_root"/tmp-*
+tmp="$tmp_root/tmp-$$"
 mkdir -p "$tmp"
 export TMPDIR="$tmp"
 if [ -n "$windows" ]; then
