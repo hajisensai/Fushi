@@ -11,13 +11,15 @@ name: PR merge gate
 # 红，合并前必然看得到。要放行，仓库有写权限的人给这条 PR 打上 `merge-approved`
 # 标签（打标签这个动作本身就是「许可」，且留在 PR 时间线上可追溯）。
 #
-# 注意这条 check **不在** develop 的必过检查里（2026-12-07 起 develop 有 ruleset
-# 「develop: CI 红就不能合」，必过项见 docs/agent/rules-detail.md「合并走集成 PR」）：
-# GitHub 自 2026-12-02 起对公开仓库默认拦 `pull_request_target`，本 workflow 每次都是
-# startup_failure，在 PR 头上不出 check，设成必过会让每个 PR 永远等。放开要给仓库配一条
-# 显式允许 pull_request_target 的 Actions 事件策略（安全取舍，拍板项
-# infra-pr-merge-gate-prt-policy）；放开并确认它在 PR 头上稳定上报后，再把 author-allowlist
-# 加进 ruleset 的必过检查。
+# 合并前真正拦人的是 develop ruleset 唯一的必过项 `gate`（拍板 infra-pr-merge-gate-prt-policy）：
+# 它的两个写入方——本机门 fushi/tool/local_gate.dart 与 main.yml 的 gate-status job（它 needs 的
+# ci-required 汇总了 merge-permission job）——写 `gate` 之前都按本文件的 ALLOWED_AUTHORS（从 PR 的 base 分支读）与 `merge-approved` 标签判作者，名单外
+# 又没许可就不写，PR 就合不进去。所以白名单的单一真相源仍是下面这一行。
+#
+# 本 workflow 自身只是 PR 页上的可见提示：GitHub 自 2026-12-02 起对公开仓库默认拦
+# `pull_request_target`，要仓库配一条只对本文件显式放开的 Actions 事件策略
+# （POST /repos/{owner}/{repo}/actions/policies，workflow_path 限定本文件）它才会跑。本 workflow
+# 不 checkout PR 代码、不用密钥、只读权限，放开它的风险很小。
 #
 # 白名单只放两个人：仓库所有者，以及长期协作者 W1ght。改名单请连同下面的
 # 守卫测试 fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart 一起改。
