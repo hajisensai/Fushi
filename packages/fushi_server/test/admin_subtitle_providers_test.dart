@@ -587,6 +587,8 @@ void main() {
         targetSourceId: Value<int?>(sourceId),
         organizationPolicy: const Value<String>('library'),
         subtitlePolicy: const Value<String>('bestEffort'),
+        // 发布载荷（v184）：字幕阶段按它判有没有散装视频，缺了任务直接 needsAttention。
+        releasePayload: const Value<String?>('loose'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
         createdAt: now,
