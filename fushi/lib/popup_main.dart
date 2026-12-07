@@ -41,7 +41,6 @@ void popupMain() {
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
       installTopLevelErrorHooks(
-        onFlutterError: FlutterError.presentError,
         onPlatformError: (Object error, StackTrace stack) => false,
       );
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS

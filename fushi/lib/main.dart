@@ -1106,12 +1106,12 @@ void main([List<String> args = const <String>[]]) {
       // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
-      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收
-      /// （[installTopLevelErrorHooks]，四个入口同一份）。
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
+      /// 再交宿主原有处理器展示（BUG-5601，[installTopLevelErrorHooks]，入口共用同一份），
+      /// 这里只管落盘。
       installTopLevelErrorHooks(
         onFlutterError: (FlutterErrorDetails details) {
           final msg = details.exceptionAsString();
-          FlutterError.presentError(details);
           // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
           // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
           // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
