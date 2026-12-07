@@ -61,7 +61,28 @@ const Set<String> _wrappers = <String>{
   'listenTo',
   'ownTimer',
 };
-final RegExp _addCallback = RegExp(r'^add(\w*)(Listener|Observer|Handler)$');
+
+/// `addXxxListener` / `addXxxObserver` / `addXxxHandler` 拆成（`Xxx`, 后缀）；不是这个
+/// 形状返回 null。用字符串前后缀判，不拿正则抠方法名。
+(String, String)? _addCallbackParts(String name) {
+  const String prefix = 'add';
+  for (final String suffix in const <String>[
+    'Listener',
+    'Observer',
+    'Handler',
+  ]) {
+    if (name.length >= prefix.length + suffix.length &&
+        name.startsWith(prefix) &&
+        name.endsWith(suffix)) {
+      return (
+        name.substring(prefix.length, name.length - suffix.length),
+        suffix,
+      );
+    }
+  }
+  return null;
+}
+
 final RegExp _ctorName = RegExp(r'^[A-Z]');
 
 /// `lib/` 下所有裸挂资源（登记器本身除外）。
@@ -350,7 +371,7 @@ class _Walker extends RecursiveAstVisitor<void> {
     }
     super.visitMethodInvocation(node);
     if (_wrapped > 0) return;
-    final Match? add = _addCallback.firstMatch(name);
+    final (String, String)? add = _addCallbackParts(name);
     if (add != null && target != null) {
       if (_isOwnObject(target)) return;
       final String arg = node.argumentList.arguments.isEmpty
@@ -364,7 +385,7 @@ class _Walker extends RecursiveAstVisitor<void> {
             target.toSource(),
             if (_cascadeHolder(node) case final String holder) holder,
           ]),
-          'remove${add.group(1)}${add.group(2)}(',
+          'remove${add.$1}${add.$2}(',
           arg,
         ]),
       );

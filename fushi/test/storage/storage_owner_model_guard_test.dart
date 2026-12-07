@@ -4,6 +4,7 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -12,6 +13,7 @@ import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/storage_test_owners.dart';
 
@@ -233,23 +235,28 @@ void main() {
   test('封面岛只给来源与删除原语，不自己写可删性、不自己列条目', () {
     // 可删性只由来源推出（CoverStorageOwner.enumerate 写死）：岛覆写 enumerate 或写
     // 可删性字面量，就能绕过「用户定的 / 来源没记录的只读」。
-    final String code = codeOf('lib/src/settings/storage_owners.dart');
-    final Iterable<RegExpMatch> islands = RegExp(
-      r'class (\w+) extends CoverStorageOwner \{',
-    ).allMatches(code);
+    final DartSource owners = DartSource.library(
+      'lib/src/settings/storage_owners.dart',
+    );
+    final List<ClassDeclaration> islands = <ClassDeclaration>[
+      for (final CompilationUnit unit in owners.units)
+        for (final CompilationUnitMember m in unit.declarations)
+          if (m is ClassDeclaration &&
+              m.extendsClause?.superclass.name.lexeme == 'CoverStorageOwner')
+            m,
+    ];
     expect(islands, isNotEmpty);
-    for (final RegExpMatch island in islands) {
-      final int end = code.indexOf('\n}\n', island.end);
-      final String body = code.substring(island.end, end);
+    for (final ClassDeclaration island in islands) {
+      final String body = owners.code(island);
       expect(
         body.contains('enumerate('),
         isFalse,
-        reason: '${island.group(1)} 不许覆写 enumerate',
+        reason: '${island.namePart.typeName.lexeme} 不许覆写 enumerate',
       );
       expect(
         body.contains('StorageEntryDeletability.'),
         isFalse,
-        reason: '${island.group(1)} 不许自己给可删性',
+        reason: '${island.namePart.typeName.lexeme} 不许自己给可删性',
       );
     }
   });

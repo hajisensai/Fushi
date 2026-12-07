@@ -740,6 +740,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
       'upstream origin + pinned certificate',
   'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
+  // 页面状态的撤销清单：键是调用方给的槽位键（Symbol / 对象），只在页面状态内换挂用。
+  'lib/src/utils/state_resource_scope.dart#StateResourceScope._slots':
+      'caller-supplied slot key (in-process, widget state)',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._surfaces':
       'browser tab id (time-based)',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._tabs':
@@ -800,6 +803,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 随机串（`newAgentAskId`），host 不发号。
   '../packages/fushi_engine/lib/ai/agent/agent_session.dart#AgentAskLedger._states':
       'ask id chosen by the caller (random)',
+  // 远端调试收件箱：键是推送方的配对身份（凭据哈希），端点表的门认出来的，host 不发号。
+  '../packages/fushi_engine/lib/sync/remote_debug/remote_debug_inbox.dart#RemoteDebugInbox._byIdentity':
+      'paired device identity (credential hash)',
   '../packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart#_UnitIndex._units':
       'audiobook unit key (title / file path / disc)',
   '../packages/fushi_engine/lib/media/library_agent/library_changeset.dart#_Executor._colls':

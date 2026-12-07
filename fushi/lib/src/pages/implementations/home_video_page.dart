@@ -1085,7 +1085,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 「initState 完成前依赖 InheritedWidget」断言。
     // （门控基线由 initState 末尾 _startBackgroundWork 里的 _loadRemoteVideos()
     // 首帧取数写入 _remoteGateAtLastLoad；监听不会同步触发，先挂后取不丢变化。）
-    listenTo(appModelNoUpdate.prefsRepo, _onPrefsChangedForRemoteGate);
+    listenTo(
+      ref.read(preferencesRepositoryProvider),
+      _onPrefsChangedForRemoteGate,
+    );
     // 页头遥控按钮：进页面、回前台、配对清单 / 互联开关变化时重探，build 不探。
     listenTo(
       SyncRepository.fushiClientUrlsRevision,
