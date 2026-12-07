@@ -378,7 +378,6 @@ const Set<String> _schemaBodyPages = <String>{
   'cardCreation/card_creation.fields.open',
   'cardCreation/card_creation.lapis.open',
   'cardCreation/card_creation.maintenance.open',
-  'cardCreation/card_creation.media.open',
   'downloads',
   'downloads/downloads.advanced',
   'downloads/downloads.connection',
@@ -417,7 +416,6 @@ const Map<String, int> _schemaBodySearchEntries = <String, int>{
   'cardCreation/card_creation.fields.open': 1,
   'cardCreation/card_creation.lapis.open': 6,
   'cardCreation/card_creation.maintenance.open': 4,
-  'cardCreation/card_creation.media.open': 19,
   'downloads': 9,
   'downloads/downloads.advanced': 18,
   'downloads/downloads.connection': 3,
@@ -439,7 +437,6 @@ const Map<String, int> _ctlBodyPages = <String, int>{
   'Card creation › Anki › Deck': 14,
   'Card creation › Anki › Default tags': 6,
   'Card creation › Anki › Lapis card style': 9,
-  'Card creation › Anki › Card media': 19,
   'Card creation › Anki › Anki media storage optimization': 4,
   'Card creation › Anki › Field mappings': 3,
   'Anki sync (no Anki needed)': 7,
@@ -551,7 +548,7 @@ const Set<String> _flowOpValueWhitelist = <String>{
 
 /// lib/ 下 `CtlBodyPage(` 构造点（含类本身的构造器声明）。
 const Map<String, int> _ctlBodyPageCalls = <String, int>{
-  'ops/ctl_settings_body_anki.dart': 8,
+  'ops/ctl_settings_body_anki.dart': 7,
   'ops/ctl_settings_body_anki_sync.dart': 1,
   'ops/ctl_settings_body_downloads.dart': 4,
   'ops/ctl_settings_body_items.dart': 1,
