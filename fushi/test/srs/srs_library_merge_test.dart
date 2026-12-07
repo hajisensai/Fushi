@@ -32,6 +32,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/real_until.dart';
 import 'srs_test_support.dart';
 
 void main() {
@@ -283,11 +284,12 @@ void main() {
     );
     addTearDown(vm.dispose);
     await vm.loaded;
-    for (int i = 0; i < 200; i++) {
-      if ((await srsCollectionMergeState(storage.core)).isEmpty) break;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect((await srsCollectionMergeState(storage.core)).isEmpty, isTrue);
+    await untilRealAsync(
+      () async =>
+          (await srsCollectionMergeState(storage.core)).isEmpty &&
+          await resolveSrsLibraryUid(db, baseProfileId: mangaId) == sharedUid,
+      what: '启动续做把半截合并做完、组合改指共享库',
+    );
     expect(await resolveSrsLibraryUid(db, baseProfileId: mangaId), sharedUid);
   });
 

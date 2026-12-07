@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 跑合并（调用方给：经配置视图模型在配置变更锁里做）。
@@ -100,7 +101,7 @@ class _SrsLibraryMergeDialogState extends State<SrsLibraryMergeDialog> {
       canPop: !_running,
       child: FushiAlertDialog(
         key: const ValueKey<String>('srs_library_merge_dialog'),
-        icon: const FushiIcon(Icons.merge_type),
+        icon: const FushiIcon(FushiIcons.merge),
         title: Text(t.srs_library_merge_title(name: widget.plan.profileName)),
         content: SizedBox(
           width: 560,
