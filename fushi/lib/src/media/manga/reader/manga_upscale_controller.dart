@@ -21,7 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show mangaTextBoxSignature;
 import 'package:fushi/src/model_assets/app_model_assets.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart' show ortRuntimeInfo;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show OrtRuntime;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_asr_core/asr_core.dart'
@@ -142,11 +142,12 @@ class MangaUpscaleRuntime {
   final FfcUpscaleBackend? gpuBackend;
 }
 
-/// 挑 onnxruntime 与后端。Windows：flutter_onnxruntime 插件绑定的那份（下载的 DirectML core 被选中时
-/// 是它，否则随包 CPU core——同一个文件，进程里只有一份 ORT）；DirectML 只在那份 core 里有。
+/// 挑 onnxruntime 与后端。Windows：本进程 ONNX 后端（`fushi_asr_onnx_ffi`）选中的那份（下载的
+/// DirectML core 被选中时是它，否则随包 CPU core——同一个文件，进程里只有一份 ORT）；DirectML
+/// 只在那份 core 里有。
 Future<MangaUpscaleRuntime?> resolveMangaUpscaleRuntime() async {
   if (Platform.isWindows) {
-    final String selected = (await ortRuntimeInfo()).selectedPath;
+    final String selected = OrtRuntime.runtimeInfo().selectedPath;
     if (selected.isNotEmpty) {
       return MangaUpscaleRuntime(
         ortPath: selected,

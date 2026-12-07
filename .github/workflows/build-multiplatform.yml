@@ -709,7 +709,7 @@ jobs:
       #     目标机零运行库依赖——此前动态链发行版 libtorrent-rasterbar，等于逼用户
       #     `apt install` 或退到外接 qBittorrent。冷编约 40 min，二进制缓存命中后 ~3 min；
       #     缓存 key 带 runner ImageVersion（TODO-2668 同款理由）。
-      # (b) onnxruntime CPU 版：与 third_party/flutter_onnxruntime/linux 钉同一版本
+      # (b) onnxruntime CPU 版：与 app 的 fushi/linux/onnxruntime.cmake 钉同一版本
       #     1.22.0（asr_onnx_ffi 的 kOrtApiVersion=22 要求 ≥1.22）。要 CUDA 的用户
       #     自行换成 GPU 包并在配置 onnxruntime_library 指过去（README「GPU」一节）。
       #

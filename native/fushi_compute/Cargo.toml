@@ -52,7 +52,7 @@ regex = "1"
 # fushi_asr_subtitles 的 AsrCuePostLibrary.fromDynamicLibrary 取用，app 不多带一个原生文件。
 # rev 必须与 ci/patches/git/fushi-subtitles-<sha>/ 的 sha 一致（Dart 绑定与 C ABI 同版本）；
 # 别手改，升级跑 `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`。
-fushi_asr_cue_post = { git = "https://github.com/hajisensai/fushi-subtitles", rev = "5284dbf0f607a0b4a7b8f4f7733072795d2233fb" }
+fushi_asr_cue_post = { git = "https://github.com/hajisensai/fushi-subtitles", rev = "1a3b15e4559324c8faaa1c52a0eeef74636c51a1" }
 
 # upscale：漫画页超分推理（ONNX）。**不链接 ORT**：运行时按路径 dlopen 本进程已有的那份 onnxruntime
 # （flutter_onnxruntime 插件随包的 CPU core / 下载的 DirectML core；Apple 上是静态链进 app 的那份），

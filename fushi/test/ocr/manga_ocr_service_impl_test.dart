@@ -1225,10 +1225,9 @@ void main() {
     test('BUG-2050 Windows：运行时报告 CUDA+DirectML 也照样纯 CPU', () {
       // Windows 偏好表是空的，所以「可用性」再全也选不出加速 EP。
       // DirectML 是实测排除（int8 检测器建不出会话 / 自回归解码负优化）；CUDA
-      // 则是**我们出的包里根本没有**——`third_party/flutter_onnxruntime/windows/
-      // CMakeLists.txt` 钉死 DirectML 版 NuGet，随包只有 onnxruntime.dll /
-      // onnxruntime_providers_shared.dll / DirectML.dll，没有
-      // onnxruntime_providers_cuda.dll。这条同时钉住「别把恒不可满足的 CUDA
+      // 则是**我们出的包里根本没有**——`fushi/windows/onnxruntime.cmake` 随包
+      // 只有 ORT CPU core（onnxruntime.dll / onnxruntime_providers_shared.dll），
+      // 没有 onnxruntime_providers_cuda.dll（CUDA 插件 EP 是转录按需下载的环境）。这条同时钉住「别把恒不可满足的 CUDA
       // 塞回偏好表」——那只会让每卷多两条用户消不掉的假告警。
       for (final OcrModelKind kind in OcrModelKind.values) {
         final List<OcrExecutionProvider> got = selectOcrExecutionProviders(

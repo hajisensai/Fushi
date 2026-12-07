@@ -19,7 +19,7 @@ on:
     #   排在 `packages/**` 之后才生效。
     # * **故意不排除 `*.md`**：本 workflow 是 PR 上唯一跑 fushi/test 全量的门，而
     #   fushi_rename_guard（扫 CLAUDE.md / docs/agent / native 下的 .md）、
-    #   onnxruntime_*_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
+    #   onnxruntime_*_guard / onnx_desktop_ffi_backend_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
     #   popup_mine_key_binding（读浏览器扩展 README）等守卫把 .md 当语料；排掉 .md
     #   等于让只改 .md 的 PR 绕过这些守卫。docs/ 与仓库根的 .md 本就不在清单里。
     paths:
