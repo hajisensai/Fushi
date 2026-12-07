@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-5960：Windows fork 的 NewWindowRequested deferral 必须有确定的完成者。
 ///
@@ -16,12 +18,12 @@ String _read(String rel) {
   return f.readAsStringSync();
 }
 
-String _between(String src, String start, String end) {
-  final int a = src.indexOf(start);
-  expect(a, greaterThanOrEqualTo(0), reason: '$start not found');
-  final int b = src.indexOf(end, a + start.length);
-  expect(b, greaterThan(a), reason: '$start must be bounded by $end');
-  return src.substring(a, b);
+/// The brace block that follows [anchor] (a lambda / branch body), bounded by
+/// brace matching rather than by whatever text happens to come next.
+String _blockAfter(String src, String anchor) {
+  final int at = src.indexOf(anchor);
+  expect(at, greaterThanOrEqualTo(0), reason: '$anchor not found');
+  return balancedBlockFrom(src, at, what: anchor);
 }
 
 void main() {
@@ -31,16 +33,14 @@ void main() {
     expect(h, contains('void complete(ICoreWebView2* newWindow);'));
     expect(h, contains('~NewWindowRequestedArgs();'));
     expect(h, isNot(contains('~NewWindowRequestedArgs() = default;')));
-    final String dtor = _between(
+    final String dtor = methodBody(
       cpp,
       'NewWindowRequestedArgs::~NewWindowRequestedArgs()',
-      '}',
     );
     expect(dtor, contains('complete(nullptr);'));
-    final String complete = _between(
+    final String complete = methodBody(
       cpp,
       'void NewWindowRequestedArgs::complete(ICoreWebView2* newWindow)',
-      'deferral = nullptr;',
     );
     expect(complete, contains('if (!deferral) {'));
     expect(complete, contains('put_Handled(TRUE)'));
@@ -51,20 +51,13 @@ void main() {
     final String h = _read('in_app_webview/in_app_webview.h');
     final String cpp = _read('in_app_webview/in_app_webview.cpp');
     expect(h, contains('std::vector<int64_t> pendingNewWindowIds_;'));
-    final String handler = _between(
-      cpp,
-      'add_NewWindowRequested(',
-      'channelDelegate->onCreateWindow(',
-    );
+    final String handler = _blockAfter(cpp, 'add_NewWindowRequested(');
+    expect(handler, contains('channelDelegate->onCreateWindow('));
     expect(handler, contains('trackPendingNewWindow(windowId);'));
     // 缺省行为经表项完成，lambda 不再自己攥着 deferral / args。
     expect(handler, contains('completePendingNewWindow(windowId);'));
     expect(handler, isNot(contains('deferral->Complete()')));
-    final String dtor = _between(
-      cpp,
-      'InAppWebView::~InAppWebView()',
-      'remove_WebResourceRequested',
-    );
+    final String dtor = methodBody(cpp, 'InAppWebView::~InAppWebView()');
     expect(dtor, contains('completePendingNewWindow(windowId);'));
     expect(dtor, contains('pendingNewWindowIds_.clear();'));
   });
@@ -81,20 +74,18 @@ void main() {
     final String h = _read('in_app_webview/in_app_webview.h');
     expect(h, contains('void declineNewWindow(const int64_t windowId);'));
     final String cpp = _read('in_app_webview/in_app_webview.cpp');
-    final String decline = _between(
+    final String decline = methodBody(
       cpp,
       'void InAppWebView::declineNewWindow(',
-      'void InAppWebView::completePendingNewWindow(',
     );
     expect(decline, contains('completePendingNewWindow(windowId);'));
     expect(decline, contains('pendingNewWindowIds_.erase('));
     final String delegate = _read(
       'in_app_webview/webview_channel_delegate.cpp',
     );
-    final String method = _between(
+    final String method = _blockAfter(
       delegate,
       'string_equals(methodName, "declineNewWindow")',
-      'else if',
     );
     expect(method, contains('webView->declineNewWindow('));
     expect(method, contains('"windowId"'));

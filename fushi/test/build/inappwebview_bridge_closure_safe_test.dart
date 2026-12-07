@@ -77,7 +77,15 @@ String _evalConcat(
       final int open = source.indexOf('(', i);
       final String delimiter = source.substring(i + 2, open);
       final String close = ')$delimiter"';
-      final int end = source.indexOf(close, open);
+      // The raw string runs to the first `)delimiter"` (C++ raw strings have no
+      // escapes), found by a forward scan of the token.
+      int end = -1;
+      for (int j = open + 1; j <= source.length - close.length; j++) {
+        if (source.startsWith(close, j)) {
+          end = j;
+          break;
+        }
+      }
       expect(end, isNonNegative, reason: 'unterminated raw string at $i');
       out.write(source.substring(open + 1, end));
       i = end + close.length;
@@ -174,10 +182,11 @@ String _appleBridgeJs(String platform) {
   );
   expect(swift, contains('let JAVASCRIPT_BRIDGE_NAME = "$_bridgeName"'));
   const String open = 'let JAVASCRIPT_BRIDGE_JS_SOURCE = """\n';
-  final int start = swift.indexOf(open);
-  expect(start, isNonNegative);
-  final int end = swift.indexOf('\n"""', start + open.length);
-  final String literal = swift.substring(start + open.length, end);
+  // The multi-line literal runs from its opening line to the first closing
+  // delimiter line (the bridge source itself contains no `"""`).
+  final List<String> afterOpen = swift.split(open);
+  expect(afterOpen, hasLength(2), reason: 'exactly one $open');
+  final String literal = afterOpen[1].split('\n"""').first;
   // `\(NAME)` -> NAME without a capture group: the whole match minus `\(` and `)`.
   final String js = literal.replaceAllMapped(RegExp(r'\\\(\w+\)'), (Match m) {
     final String interpolation = m.group(0)!;

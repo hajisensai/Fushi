@@ -31,10 +31,12 @@ loadGlyph(glyphUrl(c, 0));
 </script>
 ''';
 
+/// The body of the fixture's script element: the text after the last literal
+/// `<script>` (the header comment also spells one) up to its `</script>`.
 String _scriptOf(String html) {
-  final int a = html.lastIndexOf('<script>');
-  final int b = html.indexOf('</script>');
-  return html.substring(a, b);
+  final List<String> afterOpen = html.split('<script>');
+  expect(afterOpen, hasLength(3), reason: 'comment <script> + the element');
+  return afterOpen.last.split('</script>').first;
 }
 
 void main() {
