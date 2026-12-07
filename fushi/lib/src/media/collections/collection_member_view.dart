@@ -49,8 +49,13 @@ class CollectionMemberInfo {
   /// 用户标了读完。
   final bool completed;
 
+  /// 是否视为已读完：显式标了读完，或阅读进度已满（≥ 1.0，与
+  /// `classifyShelfReadStatus` / `remoteBookMemberInfo` 同口径）。
+  bool get isFinished =>
+      completed || (progress != null && progress!.isFinite && progress! >= 1.0);
+
   ShelfReadStatus get readStatus {
-    if (completed) return ShelfReadStatus.finished;
+    if (isFinished) return ShelfReadStatus.finished;
     if ((progress ?? 0) > 0 || lastReadAt != null) {
       return ShelfReadStatus.reading;
     }
@@ -204,7 +209,7 @@ int? pickContinueIndex<T>(
       recentAny = i;
       recentAnyAt = at;
     }
-    if (info.completed) continue;
+    if (info.isFinished) continue;
     firstUnfinished ??= i;
     if (at != null && (recentUnfinished == null || at > recentUnfinishedAt)) {
       recentUnfinished = i;
@@ -217,7 +222,7 @@ int? pickContinueIndex<T>(
     // 第 3 卷已下载未读 → 第 3 卷）；后面都没有信息时才停在读完的那本上。
     for (int i = recentAny + 1; i < items.length; i++) {
       final CollectionMemberInfo? info = infoOf(items[i]);
-      if (info != null && !info.completed) return i;
+      if (info != null && !info.isFinished) return i;
     }
     return recentAny;
   }
@@ -238,7 +243,7 @@ int? pickContinueIndex<T>(
     final CollectionMemberInfo? info = e.info;
     if (info == null) continue;
     counted++;
-    if (info.completed) {
+    if (info.isFinished) {
       finished++;
       sum += 1;
     } else if (info.progress != null) {
