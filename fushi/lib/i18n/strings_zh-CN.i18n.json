@@ -3618,6 +3618,7 @@
   "feedback_video_unsupported": "这个文件不是支持的视频格式（MP4 / WebM / MOV），也无法转换。",
   "field_fallback_used": "$field 字段使用 $secondField 作为备选搜索词。",
   "file_count": "$count 个文件",
+  "file_picker_copy_in_progress": "正在准备所选文件…",
   "floating_ball_action_ai": "AI",
   "floating_ball_action_camera_ocr": "拍照查词",
   "floating_ball_action_clipboard": "剪贴板查词",
