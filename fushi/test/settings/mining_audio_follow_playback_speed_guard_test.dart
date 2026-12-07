@@ -117,20 +117,7 @@ void main() {
       expect(src, isNot(contains('miningAudioFollowPlaybackSpeed')));
     });
 
-    test('Anki 设置页：开关行 + 搜索条目，wire 到 AppModel', () {
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(
-        page,
-        contains("id: 'card_creation.anki.mining_audio_follow_playback_speed'"),
-      );
-      expect(
-        page,
-        readsPrefs('miningAudioFollowPlaybackSpeed', prefix: 'value: '),
-      );
-      expect(page, readsPrefs('toggleMiningAudioFollowPlaybackSpeed'));
-
+    test('卡片媒体页：schema 开关行，wire 到偏好', () {
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
@@ -138,6 +125,8 @@ void main() {
         schema,
         contains("id: 'card_creation.anki.mining_audio_follow_playback_speed'"),
       );
+      expect(schema, readsPrefs('miningAudioFollowPlaybackSpeed'));
+      expect(schema, readsPrefs('toggleMiningAudioFollowPlaybackSpeed'));
     });
 
     test('统一 FFmpeg 能力清单编入 atempo', () {

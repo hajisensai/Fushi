@@ -142,6 +142,18 @@ const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
 /// (waiting for a slot of this scheduler's own work) does not count.
 const Duration kSchedStalledFor = Duration(minutes: 10);
 
+/// The [kSchedStalledFor] of congestion (sched_policy.dart
+/// SchedOutlet.congested): every node that could run the unit is healthy
+/// and kept from it only by other work there -- its slots held by other
+/// runs, or its worker short of memory for the job while other admitted or
+/// running work held the memory. That work ends, so the unit queues for
+/// its turn up to this long in total (counted apart from its stalled time)
+/// before it is handed back, rather than being ended NOT RUN after 10
+/// minutes of other pull requests' gates (BUG-5969). An hour: longer than
+/// any one batch on the slowest node (a 60-suite batch on self-mac), short
+/// of a queue that would never drain.
+const Duration kSchedCongestedFor = Duration(minutes: 60);
+
 /// How often the daemon looks at slot files it does not hold (transition
 /// layer) and runs its housekeeping.
 const Duration kSchedForeignScanEvery = Duration(seconds: 2);
@@ -226,6 +238,22 @@ class _PlaceableAsk {
   /// [kSchedPlaceableProbeWait] passed: answered with what is known.
   bool due = false;
   Timer? timer;
+}
+
+/// A node's worker turned a batch of a job down for memory
+/// (SchedRemoteFailureKind.memory): what it said, until when (microseconds)
+/// the job sends nothing there, how many such answers in a row (doubling the
+/// wait like a busy slot's), and the most units its next batch there takes
+/// (0: no limit). One per job and node (_Job.memShort, BUG-5969).
+class _MemShort {
+  String why = '';
+
+  /// Other work held the machine's memory when it refused
+  /// (SchedJob.memShortCongested).
+  bool congested = false;
+  int untilUs = 0;
+  int streak = 0;
+  int units = 0;
 }
 
 class _Job {
@@ -324,16 +352,28 @@ class _Job {
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
 
+  /// Node name -> its worker's last memory refusal of a batch of this job
+  /// (SchedJob.memShortWhy / memShortUnits); dropped once a batch of it
+  /// runs there.
+  final Map<String, _MemShort> memShort = <String, _MemShort>{};
+
   /// Unit id -> how long it has been stalled since it last started running
   /// ([kSchedStalledFor]), and when the last round saw it stalled.
   final Map<int, int> stalledUs = <int, int>{};
   final Map<int, int> stalledSeenUs = <int, int>{};
+
+  /// The same for time congested ([kSchedCongestedFor],
+  /// SchedOutlet.congested), counted apart.
+  final Map<int, int> congestedUs = <int, int>{};
+  final Map<int, int> congestedSeenUs = <int, int>{};
 
   /// [units] started running somewhere: their stall clocks start over.
   void ran(Iterable<int> units) {
     for (final int id in units) {
       stalledUs.remove(id);
       stalledSeenUs.remove(id);
+      congestedUs.remove(id);
+      congestedSeenUs.remove(id);
     }
   }
 
@@ -471,16 +511,6 @@ class _RemoteNode {
   String? machineWhyAt(int nowUs) =>
       nowUs < _state.machineUntilUs ? _state.machineWhy : null;
 
-  /// Set when its worker found the machine short of memory for a batch
-  /// (SchedRemoteFailureKind.memory): what it said while the node takes
-  /// nothing ([SchedRemoteNodeState.memShortUntilUs]); the streak of such
-  /// answers doubles the wait like a busy slot's (reset by a batch that
-  /// ran).
-  String? memShortWhyAt(int nowUs) =>
-      nowUs < _state.memShortUntilUs ? _state.memShortWhy : null;
-  int get memShortStreak => _state.memShortStreak;
-  int get memShortUnits => _state.memShortUnits;
-
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
     for (final MapEntry<String, int> e in _state.cannotPrepareUntilUs.entries)
@@ -611,6 +641,7 @@ class SchedDaemon {
     this.scanEvery = kSchedForeignScanEvery,
     this.busyBackoff = kSchedBusyBackoff,
     this.stalledFor = kSchedStalledFor,
+    this.congestedFor = kSchedCongestedFor,
     this.onLog,
     String? Function()? stepProcessesWhy,
   }) : // Checked first, before any initializer below reads under it (the
@@ -737,6 +768,7 @@ class SchedDaemon {
   final Duration scanEvery;
   final Duration busyBackoff;
   final Duration stalledFor;
+  final Duration congestedFor;
 
   /// Also gets every daemon.log line (tests).
   final void Function(String line)? onLog;
@@ -1895,8 +1927,6 @@ class SchedDaemon {
           slots: n.remote.slots,
           memBudgetMb: n.memBudgetMb,
           measuredMb: _measuredOn(n.name),
-          memShortWhy: n.memShortWhyAt(now),
-          memShortUnits: n.memShortUnits > 0 ? n.memShortUnits : null,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2015,6 +2045,18 @@ class SchedDaemon {
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
+      memShortWhy: <String, String>{
+        for (final MapEntry<String, _MemShort> e in j.memShort.entries)
+          if (_nowUs < e.value.untilUs) e.key: e.value.why,
+      },
+      memShortUnits: <String, int>{
+        for (final MapEntry<String, _MemShort> e in j.memShort.entries)
+          if (e.value.units > 0) e.key: e.value.units,
+      },
+      memShortCongested: <String>{
+        for (final MapEntry<String, _MemShort> e in j.memShort.entries)
+          if (e.value.congested) e.key,
+      },
     );
   }
 
@@ -2080,6 +2122,7 @@ class SchedDaemon {
     for (final _Job j in _jobs.values.toList()) {
       if (j.ended || j.doneSent || j.pending.isEmpty) {
         j.stalledSeenUs.clear();
+        j.congestedSeenUs.clear();
         continue;
       }
       nodes ??= _nodes(now);
@@ -2105,16 +2148,27 @@ class SchedDaemon {
         }
         if (stalled == null) {
           j.stalledSeenUs.remove(u.id);
+          j.congestedSeenUs.remove(u.id);
           continue;
         }
-        final int? seen = j.stalledSeenUs[u.id];
-        final int total =
-            (j.stalledUs[u.id] ?? 0) + (seen == null ? 0 : now - seen);
-        j.stalledUs[u.id] = total;
-        j.stalledSeenUs[u.id] = now;
-        if (total >= stalledFor.inMicroseconds) {
+        // Congestion and a node that is down are timed apart, each with
+        // its own bound: waiting for other work to end is a turn in the
+        // queue, not a way out lost.
+        final bool congested = o.congested;
+        final Map<int, int> clock = congested ? j.congestedUs : j.stalledUs;
+        final Map<int, int> seenAt = congested
+            ? j.congestedSeenUs
+            : j.stalledSeenUs;
+        (congested ? j.stalledSeenUs : j.congestedSeenUs).remove(u.id);
+        final Duration bound = congested ? congestedFor : stalledFor;
+        final int? seen = seenAt[u.id];
+        final int total = (clock[u.id] ?? 0) + (seen == null ? 0 : now - seen);
+        clock[u.id] = total;
+        seenAt[u.id] = now;
+        if (total >= bound.inMicroseconds) {
           final String why =
-              '$stalled, stalled for ${stalledFor.inSeconds} s in total';
+              '$stalled, ${congested ? 'congested' : 'stalled'} for '
+              '${bound.inSeconds} s in total';
           (gone[why] ??= (
             ids: <int>[],
             noNode: false,
@@ -2124,6 +2178,9 @@ class SchedDaemon {
       }
       // Not pending (in flight): not stalled now.
       j.stalledSeenUs.removeWhere((int id, int _) => !pendingIds.contains(id));
+      j.congestedSeenUs.removeWhere(
+        (int id, int _) => !pendingIds.contains(id),
+      );
       if (gone.isEmpty) continue;
       for (final MapEntry<String, ({List<int> ids, bool noNode, bool stalled})>
           g
@@ -2885,13 +2942,8 @@ class SchedDaemon {
       }
       // It ran (to whatever end): the units' stall clocks start over.
       j.ran(t.units);
-      if (n.memShortStreak != 0 || n.memShortUnits != 0) {
-        n.update(
-          (SchedRemoteNodeState s) => s
-            ..memShortStreak = 0
-            ..memShortUnits = 0,
-        );
-      }
+      // A batch of it ran there: its memory rest there is over.
+      j.memShort.remove(n.name);
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
@@ -2958,6 +3010,19 @@ class SchedDaemon {
       _maybeDone(j);
       _kick();
     });
+  }
+
+  /// The jobs [node] is resting for after a memory refusal of theirs, for
+  /// its status line ('' when none).
+  String _memShortText(String node, int now) {
+    final List<String> resting = <String>[
+      for (final _Job j in _jobs.values)
+        if (!j.ended && now < (j.memShort[node]?.untilUs ?? 0))
+          '${j.label}: ${j.memShort[node]!.why}',
+    ];
+    return resting.isEmpty
+        ? ''
+        : ', short of memory for ${resting.length} job(s) (${resting.join('; ')})';
   }
 
   /// Tells [t]'s client that the remote batch it was told started is over
@@ -3032,20 +3097,35 @@ class SchedDaemon {
                 below: t.units.length,
                 roomMb: memShort.availMb - memShort.heldMb - memShort.floorMb,
               );
-        n.update((SchedRemoteNodeState s) {
-          s
-            ..memShortWhy = message
-            ..memShortUnits =
-                fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
-          if (fits == null) {
-            s
-              ..memShortStreak += 1
-              ..memShortUntilUs =
-                  now +
-                  busyBackoff.inMicroseconds *
-                      schedBusyBackoffFactor(s.memShortStreak);
-          }
-        });
+        // What was refused is this job's need against the room the
+        // machine had: only this job rests there (SchedJob.memShortWhy,
+        // BUG-5969). Kept in this daemon's job, not in the node's record
+        // that every scheduler here shares: another job's batches -- this
+        // daemon's or another's -- need what they need and go on to be
+        // admitted or refused by the worker on their own.
+        final _MemShort m = j.memShort[n.name] ??= _MemShort();
+        m
+          ..why = message
+          // Congestion: other admitted work held part of the memory, or
+          // other runs were on the machine (theirs taken memory is out of
+          // its available, not in held). Nothing else there and still no
+          // room: the machine has none for it even idle.
+          ..congested =
+              memShort != null &&
+              (memShort.heldMb > 0 ||
+                  n.elsewhere.isNotEmpty ||
+                  _tasks.values.any(
+                    (_Task o) => o.node == n.name && o.id != t.id,
+                  ))
+          ..units =
+              fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
+        if (fits == null) {
+          m
+            ..streak += 1
+            ..untilUs =
+                now +
+                busyBackoff.inMicroseconds * schedBusyBackoffFactor(m.streak);
+        }
       // Whatever its numbers say, the node is only unavailable for now:
       // what it was asked for is held to what it could ever admit
       // (schedRemoteLimitMb), so its available memory is short only
@@ -3673,7 +3753,7 @@ class SchedDaemon {
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'
-        '${n.memShortWhyAt(now) == null ? '' : ', short of memory (${n.memShortWhyAt(now)})'}'
+        '${_memShortText(n.name, now)}'
         '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }
