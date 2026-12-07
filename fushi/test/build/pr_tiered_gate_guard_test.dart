@@ -237,7 +237,7 @@ void main() {
   });
 
   // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
-  // ruleset 必过的是本机门 local-gate/* status，docs/agent/rules-detail.md「合并走集成 PR」）。
+  // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
   // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
   group('必过检查 ci-required', () {
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
@@ -325,7 +325,9 @@ void main() {
             .toSet();
         expect(
           needed,
-          <String>{...ids}..remove('ci-required'),
+          <String>{...ids}
+            ..remove('ci-required')
+            ..remove('gate-status'),
           reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
         );
         expect(gate, contains(r'if: ${{ always() }}'));
@@ -333,5 +335,29 @@ void main() {
         expect(gate, contains('sys.exit(1)'));
       },
     );
+    test('gate-status：ci-required 绿了才跑、只给 PR 头提交写 gate=success，fork 跳过', () {
+      final String g = job('gate-status');
+      expect(g, contains('    needs: [ci-required]'));
+      expect(
+        g,
+        contains(
+          r"if: ${{ success() && github.event.pull_request.head.repo.fork != true }}",
+        ),
+      );
+      expect(g, contains('statuses: write'));
+      expect(
+        g,
+        contains(
+          r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}',
+        ),
+      );
+      expect(g, contains('-f state=success -f context=gate'));
+      // gate 只写 success：写 pending / failure 会盖掉本机门先到的绿。
+      expect(
+        RegExp(r'state=(?!success)').hasMatch(g),
+        isFalse,
+        reason: 'gate-status 只许写 state=success',
+      );
+    });
   });
 }

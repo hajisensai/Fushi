@@ -12,7 +12,18 @@
 //   dart tool/local_gate.dart --pr=5002 --only=analyze,tests
 //   options: --repo=owner/name (hajisensai/Fushi), --workdir=DIR (the throwaway
 //   worktree; default <checkout parent>/fushi-wt/local-gate-<sha>), --keep
-//   (leave it), --no-status (run, report nothing to GitHub)
+//   (leave it), --no-status (run, report nothing to GitHub), --keep-hosted
+//   (do not cancel the hosted runs once green)
+//
+// The develop ruleset requires one status, `gate`, and either side may set it:
+// this tool when every item is green, or main.yml's `gate-status` job when the
+// hosted fast gate is green -- whichever finishes first (a ruleset cannot say
+// "A or B", so both write the same context). Both only ever write `gate` =
+// success: a pending or failure from the slower side would overwrite the
+// faster side's green. The per-item detail lives in `local-gate/<item>` (and
+// in the hosted jobs). Once green here, the commit's hosted runs still queued
+// or running on that branch (older pushes included) are cancelled to free the
+// hosted queue.
 //
 // Why local (2026-12-07): the hosted runners queued PR jobs for hours (median
 // ~6 h that day) and "CI red cannot merge" would have waited on that queue.
@@ -45,6 +56,9 @@ import 'test_flow/git_bash.dart';
 const String kLocalGateDefaultRepo = 'hajisensai/Fushi';
 const String kLocalGateContextPrefix = 'local-gate/';
 
+/// The one status the develop ruleset requires (see the file header).
+const String kGateContext = 'gate';
+
 /// Every item, in the order they report. The ruleset requires all of them.
 const List<String> kLocalGateItems = <String>[
   'format',
@@ -61,7 +75,7 @@ const int kStatusDescriptionMax = 140;
 const String _usage =
     'usage: dart tool/local_gate.dart (--pr=<N> | --ref=<ref>) [--base=<ref>] '
     '[--repo=owner/name] [--only=format,browser-extension,analyze,tests,packages] '
-    '[--workdir=DIR] [--keep] [--dry-run] [--no-status]';
+    '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted]';
 
 /// The command line.
 class LocalGateOptions {
@@ -75,6 +89,7 @@ class LocalGateOptions {
     this.keep = false,
     this.dryRun = false,
     this.postStatus = true,
+    this.cancelHosted = true,
   });
 
   /// Throws [FormatException] for anything it does not take.
@@ -88,6 +103,7 @@ class LocalGateOptions {
     bool keep = false;
     bool dryRun = false;
     bool postStatus = true;
+    bool cancelHosted = true;
     for (int i = 0; i < args.length; i++) {
       final String a = args[i];
       String value(String name) {
@@ -139,6 +155,8 @@ class LocalGateOptions {
         dryRun = true;
       } else if (a == '--no-status') {
         postStatus = false;
+      } else if (a == '--keep-hosted') {
+        cancelHosted = false;
       } else {
         throw FormatException('unknown argument "$a"');
       }
@@ -156,6 +174,7 @@ class LocalGateOptions {
       keep: keep,
       dryRun: dryRun,
       postStatus: postStatus,
+      cancelHosted: cancelHosted,
     );
   }
 
@@ -168,6 +187,9 @@ class LocalGateOptions {
   final bool keep;
   final bool dryRun;
   final bool postStatus;
+
+  /// Cancel the hosted runs of the branch once every item is green.
+  final bool cancelHosted;
 }
 
 /// A commit status state (the subset this tool posts).
@@ -209,6 +231,41 @@ List<String> statusCommand({
     if (targetUrl != null) ...<String>['-f', 'target_url=$targetUrl'],
   ];
 }
+
+/// The `gh` arguments that set the ruleset's `gate` status of [sha] to
+/// success. There is deliberately no state parameter: `gate` is only ever
+/// written green (see the file header).
+List<String> gateStatusCommand({
+  required String repo,
+  required String sha,
+  required String description,
+}) {
+  if (!RegExp(r'^[0-9a-f]{40}$').hasMatch(sha)) {
+    throw ArgumentError.value(sha, 'sha', 'a full 40-hex commit id');
+  }
+  return <String>[
+    'api',
+    '--method',
+    'POST',
+    'repos/$repo/statuses/$sha',
+    '-f',
+    'state=success',
+    '-f',
+    'context=$kGateContext',
+    '-f',
+    'description=${clipStatusDescription('local: $description')}',
+  ];
+}
+
+/// The hosted runs to cancel once the local gate is green: every run of
+/// [branch] (any commit: older pushes are stale anyway) that has not completed.
+/// [runs] is `gh run list --json databaseId,status,headBranch`.
+List<int> hostedRunsToCancel(List<Map<String, dynamic>> runs, String branch) =>
+    <int>[
+      for (final Map<String, dynamic> r in runs)
+        if (r['headBranch'] == branch && r['status'] != 'completed')
+          r['databaseId'] as int,
+    ];
 
 /// One item's verdict.
 class GateVerdict {
@@ -393,6 +450,7 @@ Future<int> _gate(LocalGateOptions o) async {
   // ---- which commit, against what --------------------------------------
   String sha;
   String base;
+  String? branch;
   if (o.pr != null) {
     final ProcessResult view = Process.runSync('gh', <String>[
       'pr',
@@ -401,7 +459,7 @@ Future<int> _gate(LocalGateOptions o) async {
       '--repo',
       o.repo,
       '--json',
-      'headRefOid,baseRefName,state',
+      'headRefOid,baseRefName,headRefName,state',
     ]);
     if (view.exitCode != 0) {
       stderr.writeln('local_gate: gh pr view ${o.pr}: ${view.stderr}');
@@ -410,6 +468,7 @@ Future<int> _gate(LocalGateOptions o) async {
     final Map<String, dynamic> pr =
         jsonDecode('${view.stdout}') as Map<String, dynamic>;
     sha = pr['headRefOid'] as String;
+    branch = pr['headRefName'] as String?;
     base = o.base ?? 'origin/${pr['baseRefName']}';
     _git(root, <String>[
       'fetch',
@@ -428,6 +487,19 @@ Future<int> _gate(LocalGateOptions o) async {
   } else {
     _git(root, <String>['fetch', '--quiet', 'origin']);
     sha = _git(root, <String>['rev-parse', '${o.ref}^{commit}']);
+    final String ref = o.ref!.replaceFirst(
+      RegExp(r'^(refs/heads/|origin/)'),
+      '',
+    );
+    if (Process.runSync('git', <String>[
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          'refs/remotes/origin/$ref',
+        ], workingDirectory: root).exitCode ==
+        0) {
+      branch = ref;
+    }
     base = o.base ?? 'origin/develop';
   }
   final String mergeBase = _git(root, <String>['merge-base', base, sha]);
@@ -694,6 +766,58 @@ Future<int> _gate(LocalGateOptions o) async {
     ], workingDirectory: root);
   }
   final bool green = o.items.every((String i) => verdicts[i]?.ok ?? false);
+  // `gate` only when the whole gate ran: an --only subset is not the gate.
+  final bool whole = o.items.length == kLocalGateItems.length;
+  if (green && whole && o.postStatus) {
+    final ProcessResult r = await Process.run(
+      'gh',
+      gateStatusCommand(
+        repo: o.repo,
+        sha: sha,
+        description:
+            'every local-gate item green in '
+            '${wall.elapsed.inMinutes}m${wall.elapsed.inSeconds % 60}s',
+      ),
+    );
+    stdout.writeln(
+      r.exitCode == 0
+          ? '  [gate] success (local)'
+          : '  [gate] could not post: ${r.stderr}',
+    );
+    if (o.cancelHosted && branch != null) {
+      final ProcessResult list = await Process.run('gh', <String>[
+        'run',
+        'list',
+        '--repo',
+        o.repo,
+        '--branch',
+        branch,
+        '--limit',
+        '200',
+        '--json',
+        'databaseId,status,headBranch',
+      ]);
+      if (list.exitCode == 0) {
+        final List<int> ids = hostedRunsToCancel(
+          (jsonDecode('${list.stdout}') as List<dynamic>)
+              .cast<Map<String, dynamic>>(),
+          branch,
+        );
+        for (final int id in ids) {
+          await Process.run('gh', <String>[
+            'run',
+            'cancel',
+            '$id',
+            '--repo',
+            o.repo,
+          ]);
+        }
+        stdout.writeln(
+          '  cancelled ${ids.length} hosted run(s) of $branch still queued / running',
+        );
+      }
+    }
+  }
   stdout.writeln(
     'LOCAL GATE: ${green ? 'PASSED' : 'FAILED'} - $sha in '
     '${wall.elapsed.inMinutes}m${wall.elapsed.inSeconds % 60}s; '

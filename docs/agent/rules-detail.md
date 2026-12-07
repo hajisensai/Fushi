@@ -27,25 +27,26 @@
 ## 合并走集成 PR（develop 有必过检查）
 
 - **2026-12-07 起 `develop` 有 ruleset「develop: CI 红就不能合」**（拍板 infra-develop-required-checks，2026-11-30 用户拍「做」；起因 #4661 带着单元测试的红合进 develop，develop 的 APK 构建红了好几个小时）。规则：改动只能经 PR 进 `develop`（0 个审批即可，只许 merge commit），PR 头提交上的必过检查全绿才能合；不许强推、不许删 `develop`。**人和 agent 没有绕过权**（仓库所有者也不在 bypass 名单里），直推 `develop` 一律被拒。
-- **必过检查是本机门挂的 commit status，不是 GitHub 托管的 CI**（用户 2026-12-07：托管 runner 太慢，积压时 PR 上的 job 排队中位约 6 小时）。`fushi/tool/local_gate.dart` 在一个临时 worktree 里对指定提交跑快门里稳定的几项，调度全走本机调度器（`tool/sched` + `dist_test`，节点 local / self-linux / self-mac / wight-win，`dart tool/dist_test.dart --status` 可看），每项结论挂成该提交的 `local-gate/<项>` status：
+- **必过检查只有一个 commit status `gate`，托管 CI 与本机门任选其一、谁先绿谁算**（用户 2026-12-07：托管 runner 太慢，积压时 PR 上的 job 排队中位约 6 小时）。ruleset 表达不了「或」，所以两边写同一个 `gate`：main.yml 的 `gate-status` job 在托管快门汇总 `ci-required` 绿了后挂 `gate`=success（描述 `hosted: …`）；本机门 `local_gate.dart` 全部项绿了挂 `gate`=success（描述 `local: …`）。**两边都只写 success，绝不往 `gate` 写 pending / failure**（后到的一方会把先到的绿盖掉）；红的细节各看自己的：托管 job 本身、本机门的 `local-gate/<项>`。本机门绿了顺手取消该分支上还在排队 / 运行的托管 run（含旧提交），给托管队列腾位置，`--keep-hosted` 可不取消。
+- 本机门 `fushi/tool/local_gate.dart` 在一个临时 worktree 里对指定提交跑快门里稳定的几项，调度全走本机调度器（`tool/sched` + `dist_test`，节点 local / self-linux / self-mac / wight-win，`dart tool/dist_test.dart --status` 可看），每项结论挂成该提交的 `local-gate/<项>` status：
   - `local-gate/format`：`bash tool/dart_format.sh check`（dart-format.yml 那一步）；
   - `local-gate/browser-extension`：扩展镜像一致性 + `node --test`（main.yml browser-extension）；
   - `local-gate/analyze`：fushi/ 全量 `flutter analyze`（`dist_test --analyze`）；
   - `local-gate/tests`：快门的选测（`pre_push_check --list --app-tests-only`，与 main.yml affected-tests 同一套）并上目录枚举型守卫（`tests_for_changes --scope-guards`），经 `dist_test` 分机跑，`--exclude-tags golden`；
   - `local-gate/packages`：改到的工作区包（不含 fushi_server）各跑 `dist_test --package=`。
-  判绿只认**退出码 + 实际执行数**：测试项一个都没跑算红。开跑先挂 pending。托管 CI（main.yml 及其汇总 job `ci-required`、history-guard、平台构建、goldens 等）照跑作参考，红了照常按根因修，但不挡合并。没进必过的：fushi_lints 门、挂载点 / 独立包 analyze、jsdom 的 JS 测试、R8 / JVM、history-guard 四项——要加就给 local_gate 加一项并同步 ruleset。
+  判绿只认**退出码 + 实际执行数**：测试项一个都没跑算红。`local-gate/<项>` 开跑先挂 pending；`--only` 只跑一部分时不挂 `gate`。托管侧算数的只有 main.yml 的快门（`ci-required`）；history-guard、平台构建、goldens 等照跑作参考，红了照常按根因修，但不挡合并。本机门没覆盖、托管快门有的：fushi_lints 门、挂载点 / 独立包 analyze、jsdom 的 JS 测试、R8 / JVM、history-guard 四项——要加就给 local_gate 加一项并同步 ruleset。
 - **不注册 self-hosted Actions runner**：仓库是公开的，fork PR 的 workflow 能在本机执行任意代码；本机门只跑有推送权限的人点名的提交。
-- **外部 fork PR**：没有 `local-gate/*` status 就合不了，与「其他人的 PR 先问用户拿许可」一致——许可后由仓主 / 合并任务对它的头提交跑 `dart tool/local_gate.dart --pr=<N>`。`pr-merge-gate` 的 `author-allowlist` 本该一起必过，但它靠 `pull_request_target`，被 GitHub 2026-12-02 起的默认策略拦成 startup_failure、在 PR 头上不出结论，放开前不能设必过（拍板项 infra-pr-merge-gate-prt-policy）。
+- **外部 fork PR**：fork PR 的 `pull_request` run 拿到的 `GITHUB_TOKEN` 只读，写不了 status，`gate-status` 对 fork 直接跳过；所以外部 PR 只能靠本机门拿到 `gate`，与「其他人的 PR 先问用户拿许可」一致——许可后由仓主 / 合并任务对它的头提交跑 `dart tool/local_gate.dart --pr=<N>`。`pr-merge-gate` 的 `author-allowlist` 本该一起必过，但它靠 `pull_request_target`，被 GitHub 2026-12-02 起的默认策略拦成 startup_failure、在 PR 头上不出结论，放开前不能设必过（拍板项 infra-pr-merge-gate-prt-policy）。
 - **合并任务的流程**（取代以前的「合完 `git push origin HEAD:develop`」）：
   1. 从 `origin/develop` 建干净 worktree 与集成分支 `integ/<日期-序号>`，`git merge --no-ff` 逐条合入要合的 PR 分支，解冲突。
   2. `git push origin HEAD:refs/heads/integ/<日期-序号>`，`gh pr create --base develop --head integ/<日期-序号>`，正文逐行列出被集成的 PR（`#N`）。
-  3. 在 `fushi/` 下 `dart tool/local_gate.dart --pr=<集成PR>`（后台跑，日志在系统临时目录 `fushi-local-gate/<sha>/`）。它代替以前合并时那一次全量 analyze。红了按根因修，修复提交推到同一集成分支，再对新的头提交跑一次（status 挂在提交上，旧提交的绿不算新提交的）。
-  4. `gh pr checks <集成PR> --required` 全绿后 `gh pr merge <集成PR> --merge`。**必须是 merge commit**：不 `--squash` / `--rebase`，否则被集成 PR 的头提交在 `develop` 上不可达，GitHub 不会把它们标成 MERGED（2026-12-07 #5001 合入后 #5000 自动标 MERGED，已实测）。合完逐条 `gh pr view <N> --json state` 核对。
-  5. 单条 PR：直接对它跑 `local_gate.dart --pr=<N>`，绿了 `gh pr merge <N> --merge`。
+  3. 在 `fushi/` 下 `dart tool/local_gate.dart --pr=<集成PR>`（后台跑，日志在系统临时目录 `fushi-local-gate/<sha>/`）；托管快门先绿也行，`gate` 谁先绿算谁。本机门代替以前合并时那一次全量 analyze。红了按根因修，修复提交推到同一集成分支，再对新的头提交跑一次（status 挂在提交上，旧提交的绿不算新提交的）。
+  4. `gh pr checks <集成PR> --required`（只有 `gate`）绿了后 `gh pr merge <集成PR> --merge`。**必须是 merge commit**：不 `--squash` / `--rebase`，否则被集成 PR 的头提交在 `develop` 上不可达，GitHub 不会把它们标成 MERGED（2026-12-07 #5001 合入后 #5000 自动标 MERGED，已实测）。合完逐条 `gh pr view <N> --json state` 核对。
+  5. 单条 PR：它的 `gate` 已绿（托管或本机）就直接 `gh pr merge <N> --merge`，没绿就对它跑 `local_gate.dart --pr=<N>`。
 - **自动化的 bypass**：用户仓库的 ruleset 不许把 GitHub Actions 集成列进 bypass（API 报 `Actor GitHub Actions integration must be part of the ruleset source or owner organization`），bypass 名单里只有部署密钥。推回 `develop` 的三条自动化（`bug-number-settle.yml`、`dev-activity.yml`、`star-history.yml`）改用 `develop-push` 环境的密钥 `DEVELOP_PUSH_KEY`（可写部署密钥，私钥只存在这个环境密钥里）；环境的部署分支策略只放行 `develop`，PR 和别的分支上的 workflow 拿不到它。部署密钥的推送会触发 workflow，这三条的提交都带跳过 CI 的标记。
-- **`develop` 自身红时**所有 PR 的 `local-gate/tests` / `browser-extension` 等都会红（它们在 PR 头上跑，目录枚举守卫、扩展测试都看整棵树），合并会整体卡住：先开 PR 修 `develop` 的红，修复 PR 绿了合进去，其余 PR 合一次 develop 或重跑后再合。不靠关 ruleset 绕过；确实要临时停用 ruleset 属于用户决策，先问。
-- **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`；`gh pr merge` 报 `Required status check "local-gate/tests" is expected` / `... is failing`。改走上面的流程或去修红，不找绕过。
-- **PR 头提交的信息里不许出现 `[skip ci]` 一类字样**（`[ci skip]`、`[no ci]`、`[skip actions]`、`[actions skip]`，连在正文里提一句也算）：GitHub 见到就不给这个提交建 pull_request 的 run（2026-12-07 #5002 实测：整条 PR 只剩 pr-merge-gate 一个 run）。本机门不受它影响，但托管的参考 CI 会整条没有。只有推回 `develop` 的自动化提交才该带它。
+- **`develop` 自身红时**所有 PR 两边的门都会红（`local-gate/tests` / `format` / `browser-extension`、托管 `ci-required`（它们在 PR 头上跑，目录枚举守卫、扩展测试都看整棵树），合并会整体卡住：先开 PR 修 `develop` 的红，修复 PR 绿了合进去，其余 PR 合一次 develop 或重跑后再合。不靠关 ruleset 绕过；确实要临时停用 ruleset 属于用户决策，先问。
+- **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`；`gh pr merge` 报 `Required status check "gate" is expected`（两边都还没绿）。改走上面的流程或去修红，不找绕过。
+- **PR 头提交的信息里不许出现 `[skip ci]` 一类字样**（`[ci skip]`、`[no ci]`、`[skip actions]`、`[actions skip]`，连在正文里提一句也算）：GitHub 见到就不给这个提交建 pull_request 的 run（2026-12-07 #5002 实测：整条 PR 只剩 pr-merge-gate 一个 run）。本机门不受它影响，但托管那一边整条没有。只有推回 `develop` 的自动化提交才该带它。
 
 ## 集成分支不追 develop
 

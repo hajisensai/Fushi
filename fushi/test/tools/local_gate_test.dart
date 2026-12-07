@@ -176,6 +176,70 @@ void main() {
     });
   });
 
+  group('gate status', () {
+    test('only ever success on the gate context, marked local', () {
+      final List<String> cmd = gateStatusCommand(
+        repo: 'hajisensai/Fushi',
+        sha: sha,
+        description: 'every item green',
+      );
+      expect(cmd, contains('state=success'));
+      expect(cmd, contains('context=gate'));
+      expect(cmd, contains('description=local: every item green'));
+      expect(cmd.where((String a) => a.startsWith('state=')), <String>[
+        'state=success',
+      ]);
+      expect(
+        () => gateStatusCommand(repo: 'o/r', sha: 'HEAD', description: 'x'),
+        throwsArgumentError,
+      );
+    });
+
+    test('--keep-hosted keeps the hosted runs', () {
+      expect(LocalGateOptions.parse(<String>['--pr=1']).cancelHosted, isTrue);
+      expect(
+        LocalGateOptions.parse(<String>[
+          '--pr=1',
+          '--keep-hosted',
+        ]).cancelHosted,
+        isFalse,
+      );
+    });
+
+    test('cancels the unfinished runs of that branch only', () {
+      expect(
+        hostedRunsToCancel(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'databaseId': 1,
+            'status': 'queued',
+            'headBranch': 'b',
+          },
+          <String, dynamic>{
+            'databaseId': 2,
+            'status': 'in_progress',
+            'headBranch': 'b',
+          },
+          <String, dynamic>{
+            'databaseId': 3,
+            'status': 'completed',
+            'headBranch': 'b',
+          },
+          <String, dynamic>{
+            'databaseId': 4,
+            'status': 'queued',
+            'headBranch': 'other',
+          },
+          <String, dynamic>{
+            'databaseId': 5,
+            'status': 'waiting',
+            'headBranch': 'b',
+          },
+        ], 'b'),
+        <int>[1, 2, 5],
+      );
+    });
+  });
+
   group('judgeDistTest', () {
     test('passed with tests ran is green', () {
       final GateVerdict v = judgeDistTest(
