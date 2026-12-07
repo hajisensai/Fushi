@@ -1216,16 +1216,7 @@ class GlobalLookupController {
       if (overlay) {
         await GlobalLookupChannel.hide(notify: false);
       } else {
-        try {
-          await DesktopLookupService.instance.bringMainWindowToFront();
-        } on Object catch (error, stack) {
-          ErrorLogService.instance.log(
-            'GlobalLookupController.bringMainWindowToFront',
-            error,
-            stack,
-          );
-          return;
-        }
+        await DesktopLookupService.instance.bringMainWindowToFront();
       }
       if (!_isCurrentRoute) return;
       // TODO-1030 M0 — when the user opted into context capture, try UI

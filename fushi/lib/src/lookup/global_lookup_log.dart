@@ -18,7 +18,7 @@
 //   * 单行超过 [kGlookupLogMaxLineChars] 截断：制卡时整张卡的词典内容会被原样带进
 //     日志，一行几十 KB 既拖慢写入又淹没诊断信息。
 //   * 写盘必须离开 UI isolate。即使 `flush: false`，Windows 上的文件打开 / 关闭也可能
-//     被安全软件或瞬时文件锁拖到数秒；BUG-5802 的 hang dump 就抓到了这里的同步写。
+//     被安全软件或瞬时文件锁拖到数秒；BUG-5947 的 hang dump 就抓到了这里的同步写。
 
 import 'dart:async';
 import 'dart:collection';

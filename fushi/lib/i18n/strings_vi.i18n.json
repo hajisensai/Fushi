@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "Không gian thu thập",
   "game_capture_workbench_tab": "Không gian chụp",
   "game_captured_lines": "Dòng đã thu thập",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Lời thoại này không còn khả dụng (đã rời phiên hiện tại, hoặc ảnh chụp màn hình không còn khớp); chưa tạo thẻ",
   "game_card_mapping_missing": "Ánh xạ trường Anki thiếu token thẻ trò chơi",
   "game_card_mining_failed": "Tạo thẻ thất bại: $reason",

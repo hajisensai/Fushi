@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "พื้นที่ทำงานจับภาพ",
   "game_capture_workbench_tab": "พื้นที่ทำงานจับภาพ",
   "game_captured_lines": "บรรทัดที่จับได้",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "บรรทัดนี้ไม่พร้อมใช้งานแล้ว (ออกจากเซสชันปัจจุบัน หรือภาพหน้าจอไม่ตรงกับบรรทัดแล้ว) จึงไม่ได้สร้างการ์ด",
   "game_card_mapping_missing": "การแมปฟิลด์ Anki ขาดโทเค็นการ์ดเกม",
   "game_card_mining_failed": "สร้างการ์ดล้มเหลว: $reason",

@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "Yakalama çalışma alanı",
   "game_capture_workbench_tab": "Yakalama çalışma alanı",
   "game_captured_lines": "Yakalanan satırlar",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Bu replik artık mevcut değil (geçerli oturumdan çıktı veya ekran görüntüsü artık eşleşmiyor); kart oluşturulmadı",
   "game_card_mapping_missing": "Anki alan eşlemelerinde oyun kartı belirteçleri eksik",
   "game_card_mining_failed": "Kart oluşturma başarısız oldu: $reason",

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -31,11 +30,6 @@ String? _readBoundedCaptureReason(Object? value) {
 /// [MissingPluginException] / [PlatformException] 收敛为空列表 / error 结果——
 /// 调用方据此降级（不崩、不静默假成功）。
 abstract final class WindowCaptureChannel {
-  /// Native may fail to deliver a frame even though its own per-frame wait is
-  /// bounded. Keep the platform-channel call itself bounded so one lost reply
-  /// cannot permanently occupy the mining capture queue.
-  static const Duration captureCallTimeout = Duration(milliseconds: 2500);
-
   static const MethodChannel _channel = FushiChannels.windowCapture;
 
   /// 枚举当前可捕获的顶层窗口（有标题、可见、非本 app 自身）。native 不可用或无窗口
@@ -68,23 +62,14 @@ abstract final class WindowCaptureChannel {
   /// 对 [hwnd] 指向的窗口抓一帧静态截图（PNG 字节）。成功返回带 [WindowCaptureResult.pngBytes]，
   /// 失败（窗口已关 / DRM 黑帧 / WGC 不支持 / native 缺失）返回带 [WindowCaptureResult.error]
   /// 的结果（fail-open，绝不抛给调用方）。
-  static Future<WindowCaptureResult> captureWindow(
-    int hwnd, {
-    Duration timeout = captureCallTimeout,
-  }) async {
+  static Future<WindowCaptureResult> captureWindow(int hwnd) async {
     try {
       final Map<Object?, Object?>? r = await _channel
           .invokeMethod<Map<Object?, Object?>>(
             'captureWindow',
             <String, Object?>{'hwnd': hwnd},
-          )
-          .timeout(timeout);
+          );
       return WindowCaptureResult.fromMap(r ?? const <Object?, Object?>{});
-    } on TimeoutException {
-      return const WindowCaptureResult(
-        error: 'window capture timeout',
-        captureReason: 'capture_timeout',
-      );
     } on PlatformException catch (e) {
       return WindowCaptureResult(error: e.message ?? 'capture failed');
     } on MissingPluginException {

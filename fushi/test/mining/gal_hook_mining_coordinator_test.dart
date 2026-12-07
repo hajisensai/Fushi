@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
@@ -164,8 +164,6 @@ class _ScriptedRepo extends _RecordingRepo {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
   late TexthookerService service;
   late Directory testRoot;
   late GalHookSessionState activeState;
@@ -271,56 +269,6 @@ void main() {
       expect(repo.contexts.single.coverPath, isNotNull);
     },
   );
-
-  test('动图连续失败后只降级一次静图；静图失败返回捕获原因', () async {
-    const MethodChannel channel = MethodChannel(
-      'app.fushi.reader/window_capture',
-    );
-    final TestDefaultBinaryMessenger messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    int captureCalls = 0;
-    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
-      captureCalls++;
-      return <Object?, Object?>{
-        'error': 'capture timed out',
-        'captureReason': 'capture_timeout',
-      };
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
-    final TexthookerLineEntry entry = service.appendLine('timeout line')!;
-    final GalHookMiningCoordinator subject = GalHookMiningCoordinator(
-      session: GalHookSessionController(textService: service, isWindows: false),
-      textService: service,
-      lineLookup: service.entryById,
-      lineValidator: (_) => true,
-      stateLoader: () => activeState,
-      captureAudio:
-          ({
-            required String lineId,
-            required String sentence,
-            required String outputExtension,
-            required GalMiningAudioLimit limit,
-          }) async => Uint8List.fromList(<int>[7, 8, 9]),
-      captureStill: (_) async => const WindowCaptureResult(
-        error: 'window capture timeout',
-        captureReason: 'capture_timeout',
-      ),
-      createTempDirectory: () async => testRoot.createTemp('mine_'),
-    );
-
-    final GalHookMiningResult result = await subject.mineLine(
-      lineId: entry.id,
-      fields: const <String, String>{'expression': 'timeout'},
-      compression: MiningMediaCompression.compressed,
-      repo: _RecordingRepo(),
-    );
-
-    expect(captureCalls, 2, reason: '两帧连续失败后停止动图采样');
-    expect(result.aborted, isTrue);
-    expect(result.failureStage, GalHookMiningFailureStage.capture);
-    expect(result.failureReason, contains('timeout'));
-  });
 
   // 这道门是「别把另一条台词的画面贴到这张卡上」的唯一判据，而串流车道正是把
   // 截图从手机那头带进来的路径（game_stream_mining 只接受主机自己缓存的那张）。

@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "Espacio de captura",
   "game_capture_workbench_tab": "Espacio de captura",
   "game_captured_lines": "Líneas capturadas",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Esta línea ya no está disponible (salió de la sesión actual o su captura ya no coincide); no se creó ninguna tarjeta",
   "game_card_mapping_missing": "Los mapeos de campos de Anki no tienen tokens de tarjeta de juego",
   "game_card_mining_failed": "Error al crear la tarjeta: $reason",

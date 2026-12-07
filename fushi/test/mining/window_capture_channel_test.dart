@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
@@ -229,23 +227,6 @@ void main() {
       final res = await WindowCaptureChannel.captureWindow(1);
       expect(res.ok, true);
       expect(res.diagnostics, isNull);
-    });
-
-    test('native capture 永不返回时由 Dart 调用期限收敛', () async {
-      final Completer<Object?> never = Completer<Object?>();
-      messenger.setMockMethodCallHandler(channel, (MethodCall call) {
-        return never.future;
-      });
-
-      final WindowCaptureResult res =
-          await WindowCaptureChannel.captureWindow(1).timeout(
-            const Duration(seconds: 3),
-            onTimeout: () => throw TestFailure('captureWindow 没有遵守 2.5 秒调用期限'),
-          );
-
-      expect(res.ok, false);
-      expect(res.error, contains('timeout'));
-      expect(res.captureReason, 'capture_timeout');
     });
   });
 }

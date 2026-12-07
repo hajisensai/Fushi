@@ -67,10 +67,6 @@ class GalHookCaptureSuppressionException implements Exception {
 /// 动图撑到 8 s 还没播完就截断，卡片体积（AVIF 约 3 KB/帧）和抓帧时间都不该无界。
 const Duration kGalAnimatedMaxDuration = Duration(seconds: 8);
 
-/// 连续两帧都失败时继续抓只会在同一故障上累积等待。留一次重试是为了吸收
-/// WGC 启动首帧偶发超时，第二帧仍失败就直接交给调用方降级静图。
-const int kGalAnimatedMaxConsecutiveCaptureFailures = 2;
-
 Future<Directory> _createGalAnimationTempDirectory() =>
     createScratchTemp('fushi_gal_gif_');
 
@@ -195,22 +191,9 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
     tempDir = await createTempDirectory();
     // 连续抓帧：任一帧失败跳过该帧；帧间 sleep [intervalMs]（捕获本身还有 WGC 延迟）。
     int captured = 0;
-    GalHookCaptureLease? captureLease;
-    if (captureLeaseFactory != null) {
-      final Duration remaining = wallClockLimit - wallClock.elapsed;
-      if (remaining <= Duration.zero) {
-        throw const GalHookCaptureSuppressionException(
-          'capture lease deadline expired',
-        );
-      }
-      try {
-        captureLease = await captureLeaseFactory().timeout(remaining);
-      } on TimeoutException {
-        throw const GalHookCaptureSuppressionException(
-          'capture lease timed out',
-        );
-      }
-    }
+    final GalHookCaptureLease? captureLease = captureLeaseFactory == null
+        ? null
+        : await captureLeaseFactory();
     // 整句时长的到达状态：未到达期间维持采样（语音还在播，画面正是这句的画面），
     // 到达后按 [galAnimatedFrameBudget] 收口；永不到达则由上限兜底。
     bool targetResolved = targetDuration == null;
@@ -237,7 +220,6 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
       // BUG-1096：native 的成功路径诊断（光标抑制是否真的生效 / 捕获目标是否被从
       // Magpie 缩放窗重定向）。每轮只记一次，逐帧刷会把日志淹掉。
       String? loggedDiagnostics;
-      int consecutiveCaptureFailures = 0;
       for (int i = 0; ; i++) {
         if (i >= frames) {
           frameBudget = galAnimatedFrameBudget(
@@ -248,6 +230,10 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
           );
           if (i >= frameBudget) break;
         }
+        // [kGalAnimatedMaxDuration] 是整段采样的墙钟上限（含 WGC 每帧延迟与失败帧），
+        // 不只是帧数换算出的回放时长：每开一帧前核一次，到点就收口。只决定「还开
+        // 不开下一帧」，不给在途的抓帧调用加 Dart 侧超时（那会在原生仍在抓时把
+        // 结果判失败，见 BUG-5636）。
         Duration remaining = wallClockLimit - wallClock.elapsed;
         if (remaining <= Duration.zero) {
           ErrorLogService.instance.logDiagnostic(
@@ -274,15 +260,7 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
             break;
           }
         }
-        WindowCaptureResult cap;
-        try {
-          cap = await capture(hwnd).timeout(remaining);
-        } on TimeoutException {
-          cap = const WindowCaptureResult(
-            error: 'window capture timeout',
-            captureReason: 'capture_timeout',
-          );
-        }
+        final WindowCaptureResult cap = await capture(hwnd);
         final String? diagnostics = cap.diagnostics;
         if (diagnostics != null &&
             diagnostics.isNotEmpty &&
@@ -295,19 +273,8 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
           );
         }
         if (!cap.ok) {
-          consecutiveCaptureFailures++;
-          if (consecutiveCaptureFailures >=
-              kGalAnimatedMaxConsecutiveCaptureFailures) {
-            ErrorLogService.instance.logDiagnostic(
-              'captureWindowGifBytes',
-              'sample:fast-fallback consecutiveFailures=$consecutiveCaptureFailures '
-                  'reason=${cap.captureReason ?? '-'}',
-            );
-            break;
-          }
-          continue;
+          continue; // 该帧失败：跳过，尽力而为（墙钟上限兜住总时长）。
         }
-        consecutiveCaptureFailures = 0;
         final Uint8List png = cap.pngBytes!;
         final String frameName = galAnimationFrameName(captured);
         try {

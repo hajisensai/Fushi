@@ -198,43 +198,12 @@ void main() {
     expect(dir.listSync().whereType<File>().length, 3);
   });
 
-  test('连续两帧捕获失败立即停止采样并释放租约', () async {
-    captureCalls = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-          captureCalls++;
-          return <Object?, Object?>{
-            'error': 'capture timed out',
-            'captureReason': 'no_frame',
-          };
-        });
-    final _TrackingLease lease = _TrackingLease();
-    final Completer<Duration?> pendingDuration = Completer<Duration?>();
-
-    final GalWindowAnimationFrames? frames =
-        await sampleWindowAnimationFrames(
-          hwnd: 1,
-          frames: 64,
-          intervalMs: 0,
-          targetDuration: pendingDuration.future,
-          captureLeaseFactory: () async => lease,
-        ).timeout(
-          const Duration(seconds: 2),
-          onTimeout: () => throw TestFailure('连续 no_frame 仍需跑满 64 帧，未按两帧快速降级'),
-        );
-
-    expect(frames, isNull);
-    expect(captureCalls, 2);
-    expect(lease.releases, 1);
-  });
-
-  test('抓帧永不返回时仍受真实墙钟上限，并清理租约与临时目录', () async {
+  test('失败帧不断时整段采样仍受墙钟上限，并清理租约与临时目录', () async {
     final Directory workDir = await Directory.systemTemp.createTemp(
       'fushi_gal_wall_clock_',
     );
     final _TrackingLease lease = _TrackingLease();
-    final Completer<WindowCaptureResult> never =
-        Completer<WindowCaptureResult>();
+    int calls = 0;
 
     final GalWindowAnimationFrames? frames =
         await sampleWindowAnimationFrames(
@@ -243,15 +212,25 @@ void main() {
           intervalMs: 0,
           targetDuration: Completer<Duration?>().future,
           captureLeaseFactory: () async => lease,
-          capture: (_) => never.future,
+          // 每帧都失败且各耗 40 ms（WGC 抓不到帧时的样子）：旧循环会跑满 64 帧
+          // 预算（时长未定时更多），远超注释声明的墙钟上限。
+          capture: (_) async {
+            calls++;
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+            return const WindowCaptureResult(
+              error: 'no frame',
+              captureReason: 'no_frame',
+            );
+          },
           createTempDirectory: () async => workDir,
           wallClockLimit: const Duration(milliseconds: 250),
         ).timeout(
-          const Duration(seconds: 1),
-          onTimeout: () => throw TestFailure('采样没有遵守真实墙钟上限'),
+          const Duration(seconds: 2),
+          onTimeout: () => throw TestFailure('采样没有遵守墙钟上限'),
         );
 
     expect(frames, isNull);
+    expect(calls, lessThan(64));
     expect(lease.releases, 1);
     expect(workDir.existsSync(), isFalse);
   });

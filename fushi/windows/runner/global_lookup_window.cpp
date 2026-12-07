@@ -902,11 +902,7 @@ void GlobalLookupWindow::HandleGlobalClick(POINT screen_pt,
   // to keep (hit a card) or dismiss the root (gap between cards). C++ only
   // feeds coordinates; the host hit-tests (no shell geometry duplicated here).
   if (!inside_window) {
-    NativeGlog("global click outside -> Hide begin tick=" +
-               std::to_string(GetTickCount64()));
     Hide();  // Click outside the whole stack window -> dismiss.
-    NativeGlog("global click outside -> Hide returned tick=" +
-               std::to_string(GetTickCount64()));
   } else {
     ForwardGlobalClickToHost(screen_pt.x, screen_pt.y);
   }
@@ -1196,10 +1192,10 @@ int GlobalLookupWindow::OffscreenX() const {
 }
 
 void GlobalLookupWindow::ReparkOffscreenIfParked() {
-  // 运行时隐藏也保留 HWND 的 visible bit，只把窗口停到虚拟桌面外；拓扑变化后
-  // 必须把这类窗重新停远。PrewarmWebView / ShowAt 的离屏测量 / ResizeOffscreen
-  // 的 gal 采集面同理。不带 SWP_SHOWWINDOW、不改尺寸与 Z 序：只换位置。
-  if (!OwnsLiveWindow() || revealed_) {
+  // SW_HIDE 的窗不在屏上，挪不挪无所谓；只有「显示着但没 Reveal」的停放窗
+  // （PrewarmWebView / ShowAt 的离屏测量 / ResizeOffscreen 的 gal 采集面）会被
+  // 变宽的桌面吞进来。不带 SWP_SHOWWINDOW、不改尺寸与 Z 序：只换位置。
+  if (!OwnsLiveWindow() || revealed_ || !IsWindowVisible(hwnd_)) {
     return;
   }
   RECT rc;
@@ -2016,8 +2012,7 @@ void GlobalLookupWindow::Hide(bool notify) {
   // Capture BEFORE clearing: the HiddenCallback must only fire on a transition
   // FROM on-screen (was_showing) so a double dismiss (mouse hook then foreground
   // hook, both fire on one click-outside) does not double-notify Dart.
-  const bool was_showing =
-      visible_ || offscreen_active_ || capture_was_window_visible_;
+  const bool was_showing = visible_ || offscreen_active_;
   const RouteContext hidden_route = route_context_;
   NativeGlog("lookup hide tick=" + std::to_string(GetTickCount64()) +
              " notify=" + std::to_string(notify ? 1 : 0) +
@@ -2051,22 +2046,11 @@ void GlobalLookupWindow::Hide(bool notify) {
     EndMenu();
   }
   expected_foreground_return_ = nullptr;
-  // 运行时隐藏不再调用 ShowWindow(SW_HIDE)：该调用会同步跨进 WebView2 /
-  // DWM 的窗口状态机，卡死时连全局鼠标点击都会一起阻塞。先清逻辑状态，再把
-  // 锚窗与投影窗停到虚拟桌面外；Reveal 会直接移回目标位置。
-  NativeGlog("lookup hide shadow-park before tick=" +
-             std::to_string(GetTickCount64()));
+  // 投影窗随卡片同步隐藏（WM_WINDOWPOSCHANGED 也会兜到，这里显式先藏，
+  // 避免"卡没了影子晚一拍"）。
   shadow_.Hide();
-  NativeGlog("lookup hide shadow-park after tick=" +
-             std::to_string(GetTickCount64()));
   if (OwnsLiveWindow()) {
-    NativeGlog("lookup hide window-park before tick=" +
-               std::to_string(GetTickCount64()));
-    SetWindowPos(hwnd_, nullptr, OffscreenX(), 0, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                     SWP_NOOWNERZORDER);
-    NativeGlog("lookup hide window-park after tick=" +
-               std::to_string(GetTickCount64()));
+    ShowWindow(hwnd_, SW_HIDE);
     // Clearing the C++ vectors does not remove the HRGN that user32 took
     // ownership of. Remove it while hidden so a same-size fresh lookup cannot
     // inherit a deep-stack clip when no WM_SIZE is generated.
@@ -2090,8 +2074,7 @@ bool GlobalLookupWindow::IsShowing() const {
   // OwnsLiveWindow() (not a bare hwnd_ != nullptr) so a dangling/recycled handle
   // can never report the overlay as showing — otherwise Dart's re-check skips
   // the rebuild and renders into a window that no longer exists.
-  return visible_ && revealed_ && !capture_suppressed_ &&
-         OwnsLiveWindow() && IsWindowVisible(hwnd_);
+  return visible_ && OwnsLiveWindow() && IsWindowVisible(hwnd_);
 }
 
 HWND GlobalLookupWindow::TopmostCeilingHandle() const {
@@ -2111,7 +2094,6 @@ bool GlobalLookupWindow::CaptureRouteIsCurrent() const {
 void GlobalLookupWindow::CancelCaptureSuppression() {
   capture_suppressed_ = false;
   capture_was_window_visible_ = false;
-  capture_restore_rect_ = {};
   capture_generation_ = 0;
   capture_route_ = RouteContext{};
 }
@@ -2128,47 +2110,24 @@ bool GlobalLookupWindow::SuspendForCapture(int64_t capture_generation) {
   capture_generation_ = capture_generation;
   capture_route_ = route_context_;
   capture_was_window_visible_ =
-      visible_ && revealed_ && OwnsLiveWindow() &&
-      IsWindowVisible(hwnd_) != FALSE &&
-      GetWindowRect(hwnd_, &capture_restore_rect_) != FALSE;
+      OwnsLiveWindow() && IsWindowVisible(hwnd_) != FALSE;
   capture_suppressed_ = true;
-  visible_ = false;
-  revealed_ = false;
 
   // The shadow is a separate top-level HWND and must leave the compositor in
   // the same transaction as the card, otherwise a captured frame can retain a
   // one-frame outline even though the WebView itself is gone.
-  NativeGlog("lookup capture-suspend shadow-park before tick=" +
-             std::to_string(GetTickCount64()));
   shadow_.Hide();
-  NativeGlog("lookup capture-suspend shadow-park after tick=" +
-             std::to_string(GetTickCount64()));
   if (OwnsLiveWindow()) {
-    NativeGlog("lookup capture-suspend window-park before tick=" +
-               std::to_string(GetTickCount64()));
-    SetWindowPos(hwnd_, nullptr, OffscreenX(), 0, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                     SWP_NOOWNERZORDER);
-    NativeGlog("lookup capture-suspend window-park after tick=" +
-               std::to_string(GetTickCount64()));
+    ShowWindow(hwnd_, SW_HIDE);
   }
   const HRESULT barrier = DwmFlush();
   if (FAILED(barrier)) {
     // A failed barrier cannot prove screenshot cleanliness.  Restore the exact
     // card immediately and make the mining caller fail closed.
     if (capture_was_window_visible_ && CaptureRouteIsCurrent() &&
-        OwnsLiveWindow()) {
-      const int width = capture_restore_rect_.right - capture_restore_rect_.left;
-      const int height =
-          capture_restore_rect_.bottom - capture_restore_rect_.top;
-      if (width > 0 && height > 0 &&
-          SetWindowPos(hwnd_, HWND_TOPMOST, capture_restore_rect_.left,
-                       capture_restore_rect_.top, width, height,
-                       SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW)) {
-        visible_ = true;
-        revealed_ = true;
-        SyncShadow();
-      }
+        OwnsLiveWindow() && visible_ && revealed_) {
+      ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+      SyncShadow();
     }
     CancelCaptureSuppression();
     return false;
@@ -2182,8 +2141,8 @@ bool GlobalLookupWindow::RestoreAfterCapture(int64_t capture_generation,
       capture_generation_ != capture_generation || !CaptureRouteIsCurrent()) {
     return false;
   }
-  const bool restore = capture_was_window_visible_ && OwnsLiveWindow();
-  const RECT restore_rect = capture_restore_rect_;
+  const bool restore = capture_was_window_visible_ && OwnsLiveWindow() &&
+                       visible_ && revealed_;
   CancelCaptureSuppression();
   // 反馈 6RETmKY1TH：先交还前台、再放回卡片（SW_SHOWNOACTIVATE 不改前台）。前台
   // 已经是它（主窗收起时系统已按 Z 序交给它）就不再调，免得登记一个等不来的放行。
@@ -2195,17 +2154,9 @@ bool GlobalLookupWindow::RestoreAfterCapture(int64_t capture_generation,
     }
   }
   if (restore) {
-    const int width = restore_rect.right - restore_rect.left;
-    const int height = restore_rect.bottom - restore_rect.top;
-    if (width > 0 && height > 0 &&
-        SetWindowPos(hwnd_, HWND_TOPMOST, restore_rect.left, restore_rect.top,
-                     width, height,
-                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW)) {
-      visible_ = true;
-      revealed_ = true;
-      ReassertTopmost();
-      SyncShadow();
-    }
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    ReassertTopmost();
+    SyncShadow();
   }
   return SUCCEEDED(DwmFlush());
 }
@@ -4513,13 +4464,7 @@ LRESULT GlobalLookupWindow::HandleMessage(UINT message, WPARAM wparam,
       // （守卫 global_lookup_dpi_scale_guard_test.dart ③ 就是盯这一点）。
       const RECT* suggested = reinterpret_cast<const RECT*>(lparam);
       if (suggested != nullptr && hwnd_ != nullptr) {
-        // A parked window still has its HWND visible-bit set by design. The
-        // suggested rect is derived from its old off-screen origin and can put
-        // it back on the desktop after a monitor/DPI change, so park first.
-        const bool parked_offscreen = !revealed_;
-        const int target_x = parked_offscreen ? OffscreenX() : suggested->left;
-        const int target_y = parked_offscreen ? 0 : suggested->top;
-        SetWindowPos(hwnd_, nullptr, target_x, target_y,
+        SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
                      suggested->right - suggested->left,
                      suggested->bottom - suggested->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);

@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "Area di cattura",
   "game_capture_workbench_tab": "Area di cattura",
   "game_captured_lines": "Righe catturate",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Questa battuta non è più disponibile (ha lasciato la sessione corrente, o il suo screenshot non corrisponde più); nessuna carta creata",
   "game_card_mapping_missing": "Le mappature dei campi Anki mancano dei token per carte da gioco",
   "game_card_mining_failed": "Mining della carta non riuscito: $reason",

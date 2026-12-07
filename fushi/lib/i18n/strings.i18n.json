@@ -4015,7 +4015,6 @@
   "game_capture_workbench": "Capture workspace",
   "game_capture_workbench_tab": "Capture workspace",
   "game_captured_lines": "Captured lines",
-  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "This line is no longer available (it left the current session, or its screenshot no longer matches it); no card was made",
   "game_card_mapping_missing": "Anki field mappings are missing game-card tokens",
   "game_card_mining_failed": "Card mining failed: $reason",

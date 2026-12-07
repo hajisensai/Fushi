@@ -138,13 +138,7 @@ void LookupShadowWindow::SetBlockCapture(bool block) {
 
 void LookupShadowWindow::Hide() {
   if (hwnd_ != nullptr && IsWindow(hwnd_)) {
-    // Match the anchor's runtime hide: preserve the window and move it outside
-    // the virtual desktop instead of synchronously crossing ShowWindow.
-    const int offscreen_x = GetSystemMetrics(SM_XVIRTUALSCREEN) +
-                            GetSystemMetrics(SM_CXVIRTUALSCREEN) + 200;
-    SetWindowPos(hwnd_, nullptr, offscreen_x, 0, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                     SWP_NOOWNERZORDER);
+    ShowWindow(hwnd_, SW_HIDE);
   }
 }
 
