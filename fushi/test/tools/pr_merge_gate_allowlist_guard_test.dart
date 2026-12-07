@@ -17,8 +17,8 @@ import 'package:test/test.dart';
 /// 3. 名单外作者且没有该标签时，job 必须以非零退出——check 得真的红，不能只打印
 ///    一句警告就 exit 0。
 ///
-/// 不断言「这条 check 是 required」：仓库当前刻意不设分支保护（日常大量直推
-/// develop），把它变成硬门是用户决策，见 workflow 文件头的说明。
+/// 不断言「这条 check 是 required」：它靠 pull_request_target 触发，GitHub 2026-12-02 起默认
+/// 拦这个事件，目前不在 develop ruleset 的必过检查里，见 workflow 文件头的说明。
 File _workflowFile() {
   // 测试的 cwd 是 fushi/，workflow 在仓库根。
   final File file = File('../.github/workflows/pr-merge-gate.yml');

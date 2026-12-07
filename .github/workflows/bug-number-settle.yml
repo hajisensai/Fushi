@@ -19,7 +19,9 @@
 # 推送用乐观并发：push 被拒（develop 在本轮期间又前进了）就丢掉本轮结果，重新 fetch 尖端、
 # 整轮 settle 重算后再推——不 rebase 旧结果（旧结果的号是按旧尖端算的，rebase 过去就是错号）。
 #
-# 用 GITHUB_TOKEN 推回 develop：本仓刻意不设分支保护（日常直推 develop），所以推得进去；
+# 用 GITHUB_TOKEN 推回 develop：develop 有 ruleset「develop: CI 红就不能合」（只收 PR），
+# GitHub Actions 集成（app 15368）在它的 bypass 名单里，所以推得进去（见 docs/agent/rules-detail.md
+# 「合并走集成 PR」）；
 # GITHUB_TOKEN 推送不会再触发 workflow，不会自我循环。
 name: Settle BUG numbers
 

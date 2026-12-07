@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
+import '../helpers/native_registry.dart'
+    show githubPathFilterMatches, workflowInJobPathFilters;
 
 /// Guard: prebuilt third-party binaries stay OUT of git (2026-11-01).
 ///
@@ -557,6 +559,16 @@ void main() {
                 globs.any((String g) => globMatches(g, path)),
                 isTrue,
                 reason: '$name: the paths filter at line ${i + 1} misses $path',
+              );
+            }
+          }
+          // 挪进 job 里判定的路径门（FUSHI_PATH_FILTER，见 main.yml 的 plan job）。
+          for (final List<String> filter in workflowInJobPathFilters(text)) {
+            for (final String path in changed) {
+              expect(
+                githubPathFilterMatches(filter, path),
+                isTrue,
+                reason: '$name: the FUSHI_PATH_FILTER list misses $path',
               );
             }
           }

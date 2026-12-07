@@ -336,6 +336,9 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',
+  'main.yml/ci-required':
+      'folds the results of the other main.yml jobs into the one check the '
+      'develop ruleset requires; it checks nothing itself',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',
