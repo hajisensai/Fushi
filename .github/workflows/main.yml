@@ -10,59 +10,12 @@ name: Build Android APK
 on:
   pull_request:
     branches: ['main', 'develop']
-    # 路径清单 = 本 workflow 真正读到的东西，不多不少（2026-09-30 精简 CI）：
-    # * 只列**自己**的 workflow 文件和自己 `uses:` / `bash` 到的共享件。以前挂整个
-    #   `.github/workflows/**`，改任何一条别的 workflow 都会白跑这 ~90 分钟；workflow
-    #   与发布脚本的守卫测试改由轻量的 ci-config-gate.yml 专门跑。
-    # * 无头服务端 packages/fushi_server/** 不进 app：app 不依赖它，它的
-    #   analyze / 包测试 / `dart build cli` 冒烟由 server-gate.yml 负责。负向模式必须
-    #   排在 `packages/**` 之后才生效。
-    # * **故意不排除 `*.md`**：本 workflow 是 PR 上唯一跑 fushi/test 全量的门，而
-    #   fushi_rename_guard（扫 CLAUDE.md / docs/agent / native 下的 .md）、
-    #   onnxruntime_*_guard / onnx_desktop_ffi_backend_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
-    #   popup_mine_key_binding（读浏览器扩展 README）等守卫把 .md 当语料；排掉 .md
-    #   等于让只改 .md 的 PR 绕过这些守卫。docs/ 与仓库根的 .md 本就不在清单里。
-    paths:
-      - 'fushi/**'
-      - 'packages/**'
-      # C ABI bridge 源码：只改 native/ 的 PR 以前触发不了任何构建，
-      # 编译挂了要等下一个不相关改动才暴露。
-      - 'native/**'
-      - 'ci/**'
-      # 根 pubspec.yaml 的 dependency_overrides 把一批插件 path 指向 third_party/
-      # （ffmpeg_kit_next_flutter / flutter_inappwebview_android / media_kit_* /
-      # flutter_onnxruntime …），改它们直接改变 Android 构建产物，以前却不触发本门。
-      - 'third_party/**'
-      # tools/：浏览器扩展真源（随包镜像、上面的 browser-extension job、fushi/test 里一批
-      # 按路径读扩展源码的守卫）、Decky 插件、音乐 / 追踪插件 SDK 都被本门读到。以前不在
-      # 清单里，只改扩展真源的 PR 一个门都不触发。不拆成只认 tools/browser-extension/** 的
-      # 轻量 workflow：tools/ 下其余每个子目录 / 脚本也都有 fushi/test 守卫按路径读
-      # （music_plugin_sdk_sync_guard / tracking_plugin_sdk_sync_guard /
-      # linux_gamescope_overlay_guard_static 读 decky-fushi-lens / magpie_bundled_install /
-      # native_license_registry_guard 读 build_magpie_slim.ps1、bundle_7za.ps1），拆了它们就漏跑。
-      - 'tools/**'
-      - 'tool/vendored_binaries.json'
-      - 'tool/vendored_binaries.py'
-      - '.github/actions/fetch-vendored-binaries/**'
-      # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
-      - 'tool/ffmpeg-unified/**'
-      - 'tool/release_sequence.sh'
-      - '.github/workflows/main.yml'
-      - '.github/actions/provide-baked-secrets/**'
-      # strings.g.dart 不入库：analyze / test / build 前由它生成（生成器在 fushi/** 里）。
-      - '.github/actions/gen-i18n/**'
-      # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
-      - '.github/actions/gen-shader-bundles/**'
-      - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/host-test-libs/**'
-      - '.github/actions/android-native-libs/**'
-      # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
-      - '.github/actions/native-store-names/names.sh'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
-      - 'tool/native_crates.py'
-      - '!packages/fushi_server/**'
+    # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：develop 的
+    # ruleset 把下面的 ci-required 设为必过检查，而被 paths 过滤掉的 workflow 根本不建 run，
+    # 必过检查永远停在「等待上报」，只改 docs / 服务端 / 别的 workflow 的 PR 会永远合不进去
+    # （GitHub 对此零提示）。所以每个 PR 都触发本 workflow，「改动碰没碰本 workflow 的输入」
+    # 改由 plan job 的 relevant 一步按同一份清单（FUSHI_PATH_FILTER，GitHub paths 语义）判，
+    # 没碰就让各 job 跳过、ci-required 照样上报。
   workflow_dispatch:
 
 permissions:
@@ -103,11 +56,128 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      relevant: ${{ steps.relevant.outputs.relevant }}
       full: ${{ steps.decide.outputs.full }}
       packages: ${{ steps.decide.outputs.packages }}
       gpu: ${{ steps.gpu.outputs.run }}
     steps:
+    # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
+    # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
+    # `!` 取反、`**` 跨目录、`*` 不跨 `/`；只要有一个改动文件最终被放行就跑。守卫测试按
+    # FUSHI_PATH_FILTER 读这份清单（fushi/test/helpers/native_registry.dart 的 workflowPathFilters），
+    # 与以前读 paths: 一样。非 PR 事件、清单取不到 / 可能被截断、匹配脚本出错一律判相关（fail safe）。
+    # 路径清单 = 本 workflow 真正读到的东西，不多不少（2026-09-30 精简 CI）：
+    # * 只列**自己**的 workflow 文件和自己 `uses:` / `bash` 到的共享件。以前挂整个
+    #   `.github/workflows/**`，改任何一条别的 workflow 都会白跑这 ~90 分钟；workflow
+    #   与发布脚本的守卫测试改由轻量的 ci-config-gate.yml 专门跑。
+    # * 无头服务端 packages/fushi_server/** 不进 app：app 不依赖它，它的
+    #   analyze / 包测试 / `dart build cli` 冒烟由 server-gate.yml 负责。负向模式必须
+    #   排在 `packages/**` 之后才生效。
+    # * **故意不排除 `*.md`**：本 workflow 是 PR 上唯一跑 fushi/test 全量的门，而
+    #   fushi_rename_guard（扫 CLAUDE.md / docs/agent / native 下的 .md）、
+    #   onnxruntime_*_guard / onnx_desktop_ffi_backend_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
+    #   popup_mine_key_binding（读浏览器扩展 README）等守卫把 .md 当语料；排掉 .md
+    #   等于让只改 .md 的 PR 绕过这些守卫。docs/ 与仓库根的 .md 本就不在清单里。
+    - name: Decide whether this PR touches this workflow's inputs
+      id: relevant
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        FUSHI_PATH_FILTER: |
+          fushi/**
+          packages/**
+          # C ABI bridge 源码：只改 native/ 的 PR 以前触发不了任何构建，
+          # 编译挂了要等下一个不相关改动才暴露。
+          native/**
+          ci/**
+          # 根 pubspec.yaml 的 dependency_overrides 把一批插件 path 指向 third_party/
+          # （ffmpeg_kit_next_flutter / flutter_inappwebview_android / media_kit_* /
+          # flutter_onnxruntime …），改它们直接改变 Android 构建产物，以前却不触发本门。
+          third_party/**
+          # tools/：浏览器扩展真源（随包镜像、下面的 browser-extension job、fushi/test 里一批
+          # 按路径读扩展源码的守卫）、Decky 插件、音乐 / 追踪插件 SDK 都被本门读到。以前不在
+          # 清单里，只改扩展真源的 PR 一个门都不触发。不拆成只认 tools/browser-extension/** 的
+          # 轻量 workflow：tools/ 下其余每个子目录 / 脚本也都有 fushi/test 守卫按路径读
+          # （music_plugin_sdk_sync_guard / tracking_plugin_sdk_sync_guard /
+          # linux_gamescope_overlay_guard_static 读 decky-fushi-lens / magpie_bundled_install /
+          # native_license_registry_guard 读 build_magpie_slim.ps1、bundle_7za.ps1），拆了它们就漏跑。
+          tools/**
+          tool/vendored_binaries.json
+          tool/vendored_binaries.py
+          .github/actions/fetch-vendored-binaries/**
+          # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
+          tool/ffmpeg-unified/**
+          tool/release_sequence.sh
+          .github/workflows/main.yml
+          .github/actions/provide-baked-secrets/**
+          # strings.g.dart 不入库：analyze / test / build 前由它生成（生成器在 fushi/** 里）。
+          .github/actions/gen-i18n/**
+          # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
+          .github/actions/gen-shader-bundles/**
+          .github/actions/pdfium-hook-cache/**
+          .github/actions/host-test-libs/**
+          .github/actions/android-native-libs/**
+          # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
+          .github/actions/native-store-names/names.sh
+          pubspec.yaml
+          pubspec.lock
+          # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+          tool/native_crates.py
+          !packages/fushi_server/**
+      run: |
+        set -euo pipefail
+        relevant() {
+          echo "relevant=$1" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Inputs of this workflow::relevant=$1 ($2)"
+          exit 0
+        }
+        [ "$EVENT_NAME" = "pull_request" ] || relevant true "not a pull_request event ($EVENT_NAME)"
+        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')"; then
+          relevant true "could not list the changed files of this PR"
+        fi
+        [ -n "$changed" ] || relevant true "empty changed-file list"
+        [ "$(wc -l <<< "$changed")" -lt 3000 ] || relevant true "changed-file list may be truncated"
+        # 退出码：0 = 有文件被放行（stdout 是第一个），1 = 一个都没有，其他 = 脚本自己出错。
+        rc=0
+        hit="$(python3 -c '
+        import os, re, sys
+        pats = [l.strip() for l in os.environ["FUSHI_PATH_FILTER"].splitlines()]
+        pats = [p for p in pats if p and not p.startswith("#")]
+        def rx(glob):
+            out = ""
+            i = 0
+            while i < len(glob):
+                if glob.startswith("**", i):
+                    out += ".*"
+                    i += 2
+                elif glob[i] == "*":
+                    out += "[^/]*"
+                    i += 1
+                else:
+                    out += re.escape(glob[i])
+                    i += 1
+            return re.compile(out + r"\Z")
+        compiled = [(p.startswith("!"), rx(p.lstrip("!"))) for p in pats]
+        for path in sys.stdin.read().splitlines():
+            included = False
+            for negate, r in compiled:
+                if r.match(path):
+                    included = not negate
+            if included:
+                print(path)
+                sys.exit(0)
+        sys.exit(1)
+        ' <<< "$changed")" || rc=$?
+        case "$rc" in
+          0) relevant true "changed $hit" ;;
+          1) relevant false "no changed file is an input of this workflow; every job skips and ci-required passes" ;;
+          *) relevant true "path matcher failed (exit $rc)" ;;
+        esac
+
     - name: Decide fast gate vs full suite
+      if: ${{ success() }}
       id: decide
       shell: bash
       env:
@@ -230,6 +300,7 @@ jobs:
 
   build:
     needs: [plan, host-test-libs]
+    if: needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     # 2026-11-29 实测（最近 40 次 run）：带包测试的全量形态不含 Android 验证构建就要
     # 44～53 分钟（analyze 5 + fushi_lints 门 6 + 包测试 17～24 + 挂载点 analyze
@@ -670,7 +741,7 @@ jobs:
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   unit-tests:
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full == 'true'
+    if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -867,7 +938,7 @@ jobs:
   # 环境与 unit-tests 同一口径（同一批原生库 artifact、同一份密钥桩），改那边时这里一起改。
   affected-tests:
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full != 'true'
+    if: needs.plan.outputs.full != 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -973,3 +1044,38 @@ jobs:
         path: .codex-test/pre-push
         if-no-files-found: warn
         retention-days: 14
+
+  # develop 的必过检查（ruleset「develop: CI 红就不能合」，拍板 infra-develop-required-checks，
+  # 2026-12-07）。ruleset 按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/4)…，被 plan
+  # 跳过时叫字面量 unit-tests (${{ matrix.shard }}/4)），affected-tests 与它互斥，改动不碰本
+  # workflow 时全都跳过——没有哪个名字每个 PR 都上报同一个结论。所以 ruleset 只要求这一个汇总：
+  # 本 workflow 每个 job 不是 success 就是被 plan 有意跳过（skipped）才算过；failure / cancelled
+  # 一律红（被手动取消的 run 不许冒充通过）。always()：run 被取消时它也要跑出一个红结论，
+  # 不能是 skipped（skipped 在必过检查里算通过）。新加 job 必须加进 needs（守卫
+  # fushi/test/build/pr_tiered_gate_guard_test.dart）。
+  ci-required:
+    needs: [plan, host-test-libs, browser-extension, build, unit-tests, affected-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    # 只读 needs 的结论，秒级；上限只兜卡死。
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+    - name: Every job of this workflow passed or was skipped by plan
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+      run: |
+        set -euo pipefail
+        python3 -c '
+        import json, os, sys
+        needs = json.loads(os.environ["NEEDS_JSON"])
+        bad = []
+        for job, info in sorted(needs.items()):
+            result = info.get("result")
+            print(f"{job}: {result}")
+            if result not in ("success", "skipped"):
+                bad.append(f"{job}={result}")
+        if not needs or bad:
+            print("::error title=Required CI failed::" + (" ".join(bad) or "no needs results"))
+            sys.exit(1)
+        '
