@@ -2522,7 +2522,7 @@ void main() {
       expect(
         placed.first.units.length,
         greaterThan(1),
-        reason: 'the cut to what fits was the refused job's, not its own',
+        reason: "the cut to what fits was the refused job's, not its own",
       );
       expect(
         schedWaits(

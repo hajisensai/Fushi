@@ -1530,7 +1530,7 @@ void main() {
           schedRemoteReserveMb(16384),
         ),
       );
-      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(r1.running, isEmpty, reason: 'nothing ran');
       expect(ev.whereType<SchedJobDone>(), isEmpty);
       // The backoff over, the same node takes the unit: no avoid.
@@ -1538,7 +1538,7 @@ void main() {
         () => r1.running.containsKey(0) || r1.running.containsKey(1),
       );
       expect(r1.runCount, 2);
-      expect(d.debugWorld().jobs.single.memShortWhy['r1'], isNull);
+      expect(_memRest(d, 'r1'), isNull);
       r1.finish(r1.running.keys.single, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
       expect(ev.whereType<SchedRemoteDone>(), hasLength(1));
@@ -1565,7 +1565,7 @@ void main() {
       final List<SchedJobEvent> first = collect(
         c.submit(jobReq(1, localAllowed: false)),
       );
-      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(r1.runCount, 1);
       expect(r1.running, isEmpty, reason: 'the refused batch did not run');
       final List<SchedJobEvent> second = collect(
@@ -1603,7 +1603,7 @@ void main() {
       final List<SchedJobEvent> ev = collect(
         c.submit(jobReq(1, localAllowed: false)),
       );
-      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(r1.runCount, 1);
       final SchedNodeWait w = schedWaits(
         d.debugWorld(),
@@ -1766,12 +1766,9 @@ void main() {
         peakMb: 11900,
         oomKills: 1,
       );
-      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(
-        d.debugWorld().jobs.single.memShortWhy['r1'],
-        contains('OOM killer'),
-      );
+      expect(_memRest(d, 'r1'), contains('OOM killer'));
       final Map<String, Object?> first =
           jsonDecode(
                 File('${tmp.path}/sched/tasks.jsonl').readAsLinesSync().first,
@@ -1802,9 +1799,9 @@ void main() {
       );
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
-      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(d.debugWorld().jobs.single.memShortWhy['r1'], contains('SIGKILL'));
+      expect(_memRest(d, 'r1'), contains('SIGKILL'));
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 1, oomKills: 1);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
@@ -3048,3 +3045,13 @@ void main(List<String> args) {
   f.closeSync();
 }
 ''';
+
+/// Why some job of [d] rests on [node] after a memory refusal of its batch
+/// (SchedJob.memShortWhy), or null when none does.
+String? _memRest(SchedDaemon d, String node) {
+  for (final SchedJob j in d.debugWorld().jobs) {
+    final String? why = j.memShortWhy[node];
+    if (why != null) return why;
+  }
+  return null;
+}
