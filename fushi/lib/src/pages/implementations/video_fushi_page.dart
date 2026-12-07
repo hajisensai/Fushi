@@ -6347,15 +6347,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }) async {
     final VideoSubtitleStore store = _subtitleStore;
     final String? source = ref?.persisted;
-    final RemoteSubtitleChoiceDescriptor? descriptor =
-        store is RemoteVideoSubtitleStore && source != null
-        ? describeRemoteSubtitleChoice(
-            source: source,
-            embeddedTracks:
-                _episodeSlot.current.state.remoteEmbeddedSubtitleTracks,
-            videoFileName: _remoteCurrentVideoFileName,
-          )
-        : null;
+    final RemoteSubtitleChoiceDescriptor? descriptor = source == null
+        ? null
+        : _driver.subtitleRoute.describePrimaryChoice(source);
     await _saveReviewableChoice(
       _ReviewChoiceKind.primarySubtitle,
       () => store.savePrimary(
@@ -6366,18 +6360,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         descriptor: descriptor,
       ),
     );
-  }
-
-  /// 当前远端集的视频文件名（host 外挂字幕的尾巴按它切，BUG-5464）：合集成员 / 单视频
-  /// 取 [RemoteVideoInfo.fileName]；host-playlist（一个 info 多集）的文件名不是这一集的，
-  /// 不给。
-  String? get _remoteCurrentVideoFileName {
-    final RemoteVideoPlaybackBackend? remote = _backend.remote;
-    if (remote == null) return null;
-    if (remote.isCollection) return remote.info.fileName;
-    final RemoteVideoInfo info = remote.info;
-    if (info.isPlaylist || _streamBookEpisodes) return null;
-    return info.fileName;
   }
 
   /// 远端合集里本成员（[member]）自己没有字幕选择时，沿用兄弟成员最近一次的选择

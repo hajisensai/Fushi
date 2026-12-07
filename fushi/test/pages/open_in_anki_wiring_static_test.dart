@@ -274,13 +274,10 @@ void main() {
   });
 
   test('BUG-2051 没有第二处自制的「按词 → note id → 打开」拼装', () {
-    // 白名单两处都是**按 note id** 的既有车道，不是按词打开：
-    // - action sheet：已经知道是哪张卡，查候选是为了列面板给用户挑；
-    // - overlay bridge：note id 那条 handler 与 openWordInAnki 那条并列，各管各的。
+    // 只减不增。action sheet 与 overlay bridge 原先在白名单里（按 note id 的既有车道），
+    // 它们已不再在同一文件里反查候选，随之移出。剩下的一处：
     const Set<String> idLanes = <String>{
-      'lib/src/anki/anki_mined_card_action_sheet.dart',
-      'lib/src/lookup/overlay_bridge_handlers.dart',
-      // 同上：纯委派层两个方法都要转发，凑巧落进「既反查又打开」的形状，
+      // 纯委派层两个方法都要转发，凑巧落进「既反查又打开」的形状，
       // 但它自己不拼装任何链路——两处都只是 `=> inner.xxx(...)` 一行。
       'lib/src/anki/delegating_anki_repository.dart',
     };

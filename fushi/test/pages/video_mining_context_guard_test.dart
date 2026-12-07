@@ -544,9 +544,20 @@ void main() {
       reason: '锚点必须来自 mpv sub-start / sub-end（currentGraphicSubtitleCue）。',
     );
     expect(lookupIdx, greaterThan(anchorIdx));
+    // mpv 真实时间窗优先；画面上没有字幕时间时才退到「无字幕时间时的句子音频」猜的
+    // 区间（拍板台 lmJyeqpCaO，untimed_audio.part.dart），两者都没有才是 null。
+    expect(
+      compactCode(tap),
+      contains(
+        compactCode(
+          'effectiveAnchor = anchor ?? _beginUntimedSentenceAudio(controller, sentence);',
+        ),
+      ),
+      reason: 'mpv 锚点优先，猜的区间只在 mpv 无在屏字幕时兜底。',
+    );
     expect(
       compactCode(tap.substring(lookupIdx)),
-      contains(compactCode('globalRect, anchor)')),
+      contains(compactCode('globalRect, effectiveAnchor,)')),
       reason: '锚点作为 overrideCue 透传，经 _lastLookupCue 进制卡区间。',
     );
     expect(

@@ -28,6 +28,10 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 /// 固定显示的署名（许可要求注明 KanjiVG 并链接其网站；许可名不翻译）。
 const String kKanjiVgAttribution = 'KanjiVG · CC BY-SA 3.0';
 
+/// 笔顺数字的字号，单位是 KanjiVG 画布坐标（[kKanjiVgCanvas] 见方，画时整体按格宽缩放），
+/// 不是逻辑像素：KanjiVG 原图的笔顺数字就是 8。它是字形图的一部分（随格子缩放），不走 UI 字阶。
+const double _kKanjiVgStrokeNumberSize = 8;
+
 /// 笔顺格的配色与尺寸（由卡面按当前外观 / 设计系统给出）。
 @immutable
 class SrsKanjiStrokeStyle {
@@ -361,7 +365,7 @@ class _KanjiStrokePainter extends CustomPainter {
           text: TextSpan(
             text: '${num.number}',
             style: TextStyle(
-              fontSize: 8,
+              fontSize: _kKanjiVgStrokeNumberSize,
               color: style.number.withValues(
                 alpha: style.number.a * (f * 4).clamp(0.0, 1.0),
               ),

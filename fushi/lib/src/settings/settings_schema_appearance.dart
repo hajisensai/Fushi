@@ -1285,7 +1285,7 @@ SettingsSection _pageTitleSection() {
         id: 'appearance.page_title_size',
         title: t.appearance_page_title_size,
         subtitle: t.appearance_page_title_size_hint,
-        icon: Icons.format_size_outlined,
+        icon: FushiIcons.fontSize,
         min: FushiPageTitleStyle.minFontScale,
         max: FushiPageTitleStyle.maxFontScale,
         divisions: FushiPageTitleStyle.fontScaleDivisions,
@@ -1303,7 +1303,7 @@ SettingsSection _pageTitleSection() {
       SettingsSegmentedItem<PageTitleWeight>(
         id: 'appearance.page_title_weight',
         title: t.appearance_page_title_weight,
-        icon: Icons.format_bold_outlined,
+        icon: FushiIcons.bold,
         options: <SettingsSegmentOption<PageTitleWeight>>[
           SettingsSegmentOption<PageTitleWeight>(
             value: PageTitleWeight.regular,
@@ -1334,7 +1334,7 @@ SettingsSection _pageTitleSection() {
       SettingsSegmentedItem<PageTitleColor>(
         id: 'appearance.page_title_color',
         title: t.appearance_page_title_color,
-        icon: Icons.format_color_text_outlined,
+        icon: FushiIcons.appearance,
         options: <SettingsSegmentOption<PageTitleColor>>[
           SettingsSegmentOption<PageTitleColor>(
             value: PageTitleColor.accent,

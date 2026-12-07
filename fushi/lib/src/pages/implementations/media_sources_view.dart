@@ -1131,7 +1131,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Future<String?> _removalBlockReason(SourceLibraryRow row) async {
     final String? own = _rowMutationBlockReason(row);
     if (own != null) return own;
-    if (row.mediaKind == 'video') {
+    // 自动登记的音乐来源只挂在「纯音频交给音乐库」的种类名下（种类能力表）。
+    if (_uiOf(row).pureAudioToMusic) {
       final List<SourceLibraryRow> owned = await _db.listAutoMusicSourcesOf(
         row.id,
       );
