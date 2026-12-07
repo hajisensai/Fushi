@@ -13,7 +13,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, PhysicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +24,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebView, DictionaryPopupWebViewState;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show StoredPath, VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -81,7 +81,9 @@ Future<String> _seedVideoWithSrt(VideoBookRepository repo) async {
     VideoBooksCompanion(
       bookUid: Value<String>(bookUid),
       title: const Value<String>(title),
-      videoPath: Value<String>(videoFile.absolute.path),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored(videoFile.absolute.path),
+      ),
     ),
   );
   return bookUid;
