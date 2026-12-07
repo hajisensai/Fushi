@@ -91,14 +91,12 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final int fullAt = plan.indexOf('full() {');
-    expect(fullAt, greaterThanOrEqualTo(0), reason: 'plan 缺 full() 函数');
-    final String fullFn = plan.substring(
-      fullAt,
-      plan.indexOf('exit 0', fullAt),
-    );
-    expect(fullFn, contains('echo "full=true"'));
-    expect(fullFn, contains('echo "packages=true"'));
+    final RegExpMatch? fullFn = RegExp(
+      r'full\(\) \{[\s\S]*?exit 0',
+    ).firstMatch(plan);
+    expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
+    expect(fullFn![0], contains('echo "full=true"'));
+    expect(fullFn[0], contains('echo "packages=true"'));
   });
 
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {

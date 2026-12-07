@@ -318,20 +318,20 @@ void main() {
     });
 
     test('placed here (no DIST ANALYZE line): the analyzer summary + exit', () {
-      expect(judgeDistAnalyze(0, 'Analyzing fushi...
-No issues found! (ran in 400s)
-').ok, isTrue);
+      expect(
+        judgeDistAnalyze(
+          0,
+          'Analyzing fushi...\nNo issues found! (ran in 400s)\n',
+        ).ok,
+        isTrue,
+      );
       final GateVerdict v = judgeDistAnalyze(
         1,
-        'warning - asset_does_not_exist
-
-1 issue found. (ran in 515.7s)
-',
+        'warning - asset_does_not_exist\n\n1 issue found. (ran in 515.7s)\n',
       );
       expect(v.ok, isFalse);
       expect(v.summary, contains('1 issue(s)'));
-      expect(judgeDistAnalyze(1, 'No issues found!
-').ok, isFalse);
+      expect(judgeDistAnalyze(1, 'No issues found!\n').ok, isFalse);
     });
   });
 
