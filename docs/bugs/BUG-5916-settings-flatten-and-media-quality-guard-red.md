@@ -1,0 +1,11 @@
+## BUG-5916 · develop 既有红：settings_flatten_anki_profile_test 4 条与 mining_media_quality_guard_test 5 条
+- **报告**：2026-12-07（修 BUG-5915 时定向跑设置测试顺带查出；把 BUG-5915 的改动换回 `origin/develop`（694be5c7ce）的 lib 再跑，红的还是同样 9 条，所以不是 BUG-5915 引入的。这两个 suite 不在 local_gate 的选测里，所以 develop 的 `gate` 看不到它们）
+- **真实性**：✅ 真红（`dist_test` 在 local 和 self-linux 两台机器上都红，判为 real red），根因还没查。
+  - `fushi/test/settings/settings_flatten_anki_profile_test.dart`：
+    - 「card creation keeps common settings inline and persists tags」：制卡页分组顺序第 [4] 位实际是 `card_creation.popup_buttons`，断言期望 `card_creation.notices`（测试清单没跟上查词弹窗按钮分组）。
+    - 「media child exposes quality controls without common settings」：测试结束时还有一个 20 s 的 Timer 没走完，来源是句子音频编码器探测（`SentenceAudioEncoderSupport.ensureProbed` → `ffmpeg_backend.dart` `_collectToolProcess`），测试没有替换 `SentenceAudioEncoderSupport.instance`。
+    - 「挖词目标 = Fushi 复习…」与「当前发往 Fushi 复习：Anki 分组整组不显示…」：找不到 key 为 `srs-mining-deck` 的 widget。
+  - `fushi/test/settings/mining_media_quality_guard_test.dart`：5 条调用点源码守卫红，原因是 `lookup_mining.part.dart` 等调用点改用 `_prefs.*` 或局部变量传参，守卫仍然要求字面量 `appModel.prefsRepo.*`（F7 棘轮把偏好读写迁到 prefs 之后，守卫没跟上）。
+- **[ ] ① 未修复** —
+- **[ ] ② 未加自动化测试** — 守卫本身就在，修好后转绿即可。
+- **备注**：与 BUG-5915 无关；那次修复之后它们照样红。
