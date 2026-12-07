@@ -15,6 +15,16 @@ namespace fushi_channels {
 // 悬浮歌词窗。
 constexpr char kFloatingLyric[] = "app.fushi.reader/floating_lyric";
 
+// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+// `linux/runner/subtitle_font_fallback*.cc`。
+constexpr char kSubtitleFontFallback[] = "app.fushi.reader/subtitle_font_fallback";
+namespace subtitle_font_fallback_methods {
+constexpr char kResolveFallbackFaces[] = "resolveFallbackFaces";
+}  // namespace subtitle_font_fallback_methods
+
 // 复制图片到系统剪贴板（视频截图 / 阅读器内联图）。
 constexpr char kClipboardImage[] = "app.fushi.reader/clipboard_image";
 
@@ -42,6 +52,23 @@ constexpr char kDartHeartbeat[] = "dartHeartbeat";
 
 // 集成测试：读悬浮歌词窗的原生状态。
 constexpr char kTestFloatingLyric[] = "app.fushi.test/floating_lyric";
+
+// app.fushi.reader/subtitle_font_fallback 在 linux 上的方法实现：清单登记的每个方法一个纯虚函数。
+class SubtitleFontFallbackMethodHandler {
+ public:
+  virtual ~SubtitleFontFallbackMethodHandler() = default;
+  virtual void SubtitleFontFallbackResolveFallbackFaces(FlMethodCall* call) = 0;
+};
+
+// 按清单分发 app.fushi.reader/subtitle_font_fallback；清单外的方法一律 NotImplemented。
+inline void DispatchSubtitleFontFallback(SubtitleFontFallbackMethodHandler& handler, FlMethodCall* call) {
+  const gchar* method = fl_method_call_get_name(call);
+  if (std::strcmp(method, subtitle_font_fallback_methods::kResolveFallbackFaces) == 0) {
+    handler.SubtitleFontFallbackResolveFallbackFaces(call);
+    return;
+  }
+  fl_method_call_respond_not_implemented(call, nullptr);
+}
 
 // app.fushi/window 在 linux 上的方法实现：清单登记的每个方法一个纯虚函数。
 class WindowMethodHandler {
