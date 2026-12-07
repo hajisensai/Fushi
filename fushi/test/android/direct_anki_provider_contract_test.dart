@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// BUG-5766: runs the production [DirectAnkiProvider] (the path used for
+/// BUG-5928: runs the production [DirectAnkiProvider] (the path used for
 /// parallel AnkiDroid builds and the kuma3 fork) on the JVM against a fake
 /// flashcards provider that reproduces the real `CardContentProvider`
 /// semantics (AnkiDroid `provider/CardContentProvider.kt`, identical in

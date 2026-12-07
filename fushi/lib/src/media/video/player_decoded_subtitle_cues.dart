@@ -174,7 +174,7 @@ mergeGraphicSubtitleLiveTiming(
 ///
 /// 「与抽取结果重叠」= 起点相同，或时间区间相交（单趟扫描，[overlappingSubtitleSpans]）。
 /// 边播边记的句子随播放增长、每记一句都重算一次，逐句扫整张抽取表会越播越慢
-/// （BUG-5826 同类）。
+/// （BUG-5935 同类）。
 List<AudioCue> mergeGraphicSubtitleTimingTables({
   required List<AudioCue> extracted,
   required List<AudioCue> live,

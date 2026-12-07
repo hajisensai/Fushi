@@ -1,5 +1,5 @@
-## BUG-5752 · Anki import inflates and SHA-1 hashes every media file on the UI isolate
-- **报告**：2026-12-01（同 BUG-5750 的实测包：用户反馈导入时应用一直卡顿）
+## BUG-5927 · Anki import inflates and SHA-1 hashes every media file on the UI isolate
+- **报告**：2026-12-01（同 BUG-5925 的实测包：用户反馈导入时应用一直卡顿）
 - **真实性**：✅ 真 bug。导入流程跑在 UI isolate，每个媒体文件的 CPU 活都在它上面：
   - `packages/fushi_engine/lib/srs/apkg/srs_zip_file_reader.dart` `srsReadZipEntry`：异步读出压缩数据后在调用方 isolate 上同步 `ZLibDecoder` 解压；
   - `packages/fushi_engine/lib/srs/srs_media_store.dart` `store`：同步 `sha1.convert(bytes)` 定内容寻址名；目标已存在时 `_write` 再读出旧文件整份重算一遍 SHA-1 核对（重导入时同样的 CPU 再来一次）。

@@ -151,8 +151,8 @@ void main() {
       expect(ep.coverUrl, 'http://x/e.jpg');
     });
 
-    // BUG-5608：服务器条目要带上服务器自己的背景图 / logo，首页才能画系列色块。
-    group('系列色块的图（BUG-5608）', () {
+    // BUG-5921：服务器条目要带上服务器自己的背景图 / logo，首页才能画系列色块。
+    group('系列色块的图（BUG-5921）', () {
       final _ArtBrowser browser = _ArtBrowser();
       List<ServerContinueCandidate> run(List<MediaServerItem> resume) =>
           mediaServerContinueCandidates(
@@ -257,7 +257,7 @@ void main() {
     });
   });
 
-  group('serverContinueSeriesMeta（BUG-5608）', () {
+  group('serverContinueSeriesMeta（BUG-5921）', () {
     final ImageProvider backdrop = MemoryImage(Uint8List.fromList(<int>[1]));
     final ImageProvider logo = MemoryImage(Uint8List.fromList(<int>[2]));
     final ImageProvider cover = MemoryImage(Uint8List.fromList(<int>[3]));

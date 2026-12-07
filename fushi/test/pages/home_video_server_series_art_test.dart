@@ -28,7 +28,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
 
-/// BUG-5614：视频页里不在本机库的媒体服务器剧（远端占位折成的合集）色块要画
+/// BUG-5924：视频页里不在本机库的媒体服务器剧（远端占位折成的合集）色块要画
 /// 服务器上的作品背景图与 logo（[RemoteVideoInfo.workBackdropItemId] /
 /// [RemoteVideoInfo.workLogoItemId]，经服务器自己的取图器取），不能只剩封面取色
 /// + 大字水印。系列墙与首页「继续观看」两处都要。

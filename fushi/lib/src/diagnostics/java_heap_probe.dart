@@ -1,6 +1,6 @@
 // 内存采样探针（[PreviousExitLog.startMemorySampling]）：Android Java 堆用量 `java=已用/上限MB`。
 //
-// BUG-5910：漫画阅读器 WebView 拦截响应的页图字节经平台通道在 Java 堆里各拷一份（每张一两 MB），
+// BUG-5938：漫画阅读器 WebView 拦截响应的页图字节经平台通道在 Java 堆里各拷一份（每张一两 MB），
 // 堆顶到 `maxMemory`（常见 256 MB）就 `OutOfMemoryError` 闪退。采样里只有进程 RSS / anon / malloc，
 // Java 堆涨不涨看不出来，闪退报告分不清「Java 堆到顶」与「原生 / 图形内存」。
 //

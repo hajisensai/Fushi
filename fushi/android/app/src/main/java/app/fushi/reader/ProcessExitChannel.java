@@ -50,7 +50,7 @@ public final class ProcessExitChannel {
     private static final String METHOD_CONSUME = "consumeExitReports";
     /**
      * Java 堆当前用量（Dart 门面 {@code lib/src/diagnostics/java_heap_probe.dart}）：内存采样的
-     * {@code java=…MB} 项。BUG-5910：WebView 拦截响应的页图字节经平台通道在 Java 堆里各拷一份，
+     * {@code java=…MB} 项。BUG-5938：WebView 拦截响应的页图字节经平台通道在 Java 堆里各拷一份，
      * 堆顶到 256 MB 就 OutOfMemoryError，而采样里只有 RSS / malloc，看不出涨的是 Java 堆。
      */
     private static final String METHOD_JAVA_HEAP = "javaHeap";

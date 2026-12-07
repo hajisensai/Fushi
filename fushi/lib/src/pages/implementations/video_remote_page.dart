@@ -149,7 +149,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 触控板模式（整屏手势遥控）是否打开。
   bool _touchpad = false;
 
-  /// [_transcript] 的记忆：同一份 [_cues] 只配对一次（BUG-5826）。
+  /// [_transcript] 的记忆：同一份 [_cues] 只配对一次（BUG-5935）。
   _RemoteTranscriptIndex? _transcriptIndex;
 
   /// [_transcriptLines] 的记忆：索引与收藏集都没换时交回同一个列表，字幕列表组件
@@ -2200,7 +2200,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   /// [_cues] 的展示索引（主轨行、配好的副轨译文、cue 下标 ↔ 行号）。只在 [_cues]
   /// 换成新列表时重算：以前每次 build 都把每句主轨与整条副轨比一遍（O(主 × 副)），
-  /// 双语字幕下遥控手机每秒多次重建、卡到不能操作（BUG-5826）。
+  /// 双语字幕下遥控手机每秒多次重建、卡到不能操作（BUG-5935）。
   _RemoteTranscriptIndex get _transcript {
     final _RemoteTranscriptIndex? cached = _transcriptIndex;
     if (cached != null && identical(cached.cues, _cues)) return cached;

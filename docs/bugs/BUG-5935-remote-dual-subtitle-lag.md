@@ -1,4 +1,4 @@
-## BUG-5826 · remote-dual-subtitle-lag
+## BUG-5935 · remote-dual-subtitle-lag
 - **报告**：2026-12-03（用户：GitHub issue #4861，Android 遥控 Mac 播放，Interconnect）
 - **真实性**：✅ 真 bug。电脑端开了副字幕后，手机遥控页卡到 2～5 秒一帧（YouTube fr-auto + en、本地电影 fr + en 都必现），关副字幕立刻恢复；电脑端播放不受影响。
   根因：遥控页每次 `build` 都调 `_projectTranscript()`（`fushi/lib/src/pages/implementations/video_remote_page.dart:2170`，修复前），
@@ -13,6 +13,6 @@
   （`_cues` / `_starred` 改为只整体替换的不可变值，按身份记忆），字幕与收藏都没变时交回同一个 `lines` 列表；当前句查找改扫索引里的整型起止数组；
   收藏回认改为先建 (正文, 起点) 集合。提交见 PR。
 - **[x] ② 已加自动化测试** — `fushi/test/media/video/subtitle/subtitle_span_overlap_test.dart`（与逐对定义在随机轨上逐项一致、首尾相接 / 零长 / 长句跨多句 / 顺序、
-  2 万 × 2 万句单趟）；`fushi/test/pages/video_remote_phone_lifecycle_test.dart`「BUG-5826: dual subtitles pair once per subtitle load…」（真遥控页 + 假电脑：
+  2 万 × 2 万句单趟）；`fushi/test/pages/video_remote_phone_lifecycle_test.dart`「BUG-5935: dual subtitles pair once per subtitle load…」（真遥控页 + 假电脑：
   副轨挂到重叠主句下、同一会话的状态推送后字幕列表拿到的是同一个列表）。字幕工作台、图形字幕合并沿用既有测试回归。
 - **备注**：未在真机（Android 遥控 + Mac 主机）复测原始卡顿路径；修复是纯计算 / 重建频率层面的，测试覆盖了配对结果与「推送不重算」。

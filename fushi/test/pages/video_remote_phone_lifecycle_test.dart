@@ -747,7 +747,7 @@ void main() {
   );
 
   testWidgets(
-    'BUG-5826: dual subtitles pair once per subtitle load, not on every host '
+    'BUG-5935: dual subtitles pair once per subtitle load, not on every host '
     'state push',
     (WidgetTester tester) async {
       host.dualTrack = true;

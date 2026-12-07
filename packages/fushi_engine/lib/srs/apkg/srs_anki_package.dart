@@ -259,7 +259,7 @@ class SrsAnkiPackage {
   ///   调用流式解完；以前整段读进内存解码再写回，峰值是压缩后 + 解压后的集合大小）；
   /// - 媒体清单很小，一次读出；
   /// - fushi-ext 可能有几百 MB（几十万条日志）：同集合一样流式解到 [workDir]，只扫结构、解小部分（[SrsFushiExt.parse]）；
-  ///   [extLogs] 为 true（导入含学习进度）才建日志索引，之后按卡从这个文件读日志；否则日志一字节不解（BUG-5750）；
+  ///   [extLogs] 为 true（导入含学习进度）才建日志索引，之后按卡从这个文件读日志；否则日志一字节不解（BUG-5925）；
   /// - 媒体文件不在这里读：导入时由媒体 worker 按需从文件里逐个取（[mediaSource]），峰值 ≈ 在途的几个媒体文件。
   ///
   /// [workDir] 由调用方建、调用方删（集合用完后 [SrsAnkiCollection.openExtracted] 关闭时删）；要了日志索引的，
@@ -388,7 +388,7 @@ class SrsAnkiPackage {
 
   /// 包里的媒体文件（zstd 压缩的自动解压；没有返回 null），在调用方 isolate 上读、解。
   ///
-  /// 只给少量小文件用（共享样式、测试检查包内容）；导入时成批的媒体走 [SrsMediaLoader]（BUG-5752）。
+  /// 只给少量小文件用（共享样式、测试检查包内容）；导入时成批的媒体走 [SrsMediaLoader]（BUG-5927）。
   Future<Uint8List?> mediaBytes(String name) async {
     final String? entry = mediaIndex[name];
     if (entry == null) return null;

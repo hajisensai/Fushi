@@ -39,7 +39,7 @@ class RemoteVideoListStore {
   RemoteVideoListStore._();
 
   /// 文件格式版本。改了信封或条目的序列化方式就 +1，旧文件随之被忽略并覆盖。
-  /// 2：条目加作品级背景图 / logo 的条目 id（BUG-5614）。
+  /// 2：条目加作品级背景图 / logo 的条目 id（BUG-5924）。
   static const int formatVersion = 2;
 
   static String get directoryName =>

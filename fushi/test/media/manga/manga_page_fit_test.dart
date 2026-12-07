@@ -695,7 +695,7 @@ void main() {
       );
       expect(fitted.contains('<img src='), isFalse);
       expect(fitted, contains('var FIT_IMAGES = true;'));
-      // BUG-5910：不降采样也不在 HTML 里写 src——按 0×0 解析的文档里 HTML 的 src 全在
+      // BUG-5938：不降采样也不在 HTML 里写 src——按 0×0 解析的文档里 HTML 的 src 全在
       // 「视口」里，lazy 拦不住；src 一律由脚本在视口可用后挂。
       final String plain = doc(fit: false);
       expect(
@@ -819,7 +819,7 @@ void main() {
       test(
         'a rotation re-requests only pages near the view (webtoon=$webtoon)',
         () async {
-          // BUG-5910 同族：浏览器对显示过的页图不再懒加载，转屏 / 改窗口大小后给每张读过的页
+          // BUG-5938 同族：浏览器对显示过的页图不再懒加载，转屏 / 改窗口大小后给每张读过的页
           // 换档，等于读过几页就立刻发几张新档图。窗口外的页只记过期，回到窗口里再换。
           final String document = doc(fit: true);
           final int from = document.indexOf('  var FIT_IMAGES = ');
@@ -900,7 +900,7 @@ void main() {
             document,
             contains('<img data-src="https://manga.local/img/p0.jpg?v=1"'),
           );
-          // BUG-5910：尺寸未知的页也只写 data-src，原图由脚本在视口可用后挂（_pendingHarness）。
+          // BUG-5938：尺寸未知的页也只写 data-src，原图由脚本在视口可用后挂（_pendingHarness）。
           expect(
             document,
             contains('<img data-src="https://manga.local/img/p1.jpg?v=1"'),
@@ -981,7 +981,7 @@ void main() {
       await runLayoutHarness(doc(fit: true), _resizeHarness);
     });
 
-    // BUG-5910：新建的 WebView 在 Flutter 给它尺寸之前就解析了文档（0×0）。旧实现照常
+    // BUG-5938：新建的 WebView 在 Flutter 给它尺寸之前就解析了文档（0×0）。旧实现照常
     // 排版、挂图：排版缩放 ≤ 0 → 每页都退回原图，跨页 0 宽叠在一处 → lazy 认为整卷都在
     // 视口里，一百多张原图齐取；真实尺寸一到又按显示宽度把每页重取一遍，Java 堆被拦截
     // 响应的字节撑爆（OutOfMemoryError），当前页排在队尾，屏幕一直黑着。
@@ -1265,7 +1265,7 @@ assert.equal(cur.img.a.src, base+'&fit=8064','超过 2 倍取 4 档');
 ZOOM=1; CURRENT=1;
 pages.forEach(_refitPage);
 assert.equal(cur.img.a.src, base+'&fit=2048','离开屏幕退回 1 档');
-// BUG-5910：缩放未知（还没排版）不是取原图的理由——0×0 视口下每页都是这个状态，旧实现
+// BUG-5938：缩放未知（还没排版）不是取原图的理由——0×0 视口下每页都是这个状态，旧实现
 // 因此整卷原图齐取。什么都不挂，等排版（_layoutSource → _refitPage）。
 const unknown=mkPage(0,3840,0,'https://manga.local/img/p3.jpg');
 _refitPage(unknown);
@@ -1289,7 +1289,7 @@ const assert=require('node:assert/strict');
 var ZOOM=1, CURRENT=0, IS_WEBTOON=false;
 const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2};
 const orig='https://manga.local/img/p1.jpg?v=1';
-// HTML 里只有 data-src（BUG-5910），原图由 _refitPage 在视口可用时挂。
+// HTML 里只有 data-src（BUG-5938），原图由 _refitPage 在视口可用时挂。
 const img={a:{'data-src':orig}, sets:0,
   getAttribute(k){ return k in this.a ? this.a[k] : null; },
   setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};

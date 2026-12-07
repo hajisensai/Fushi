@@ -356,7 +356,7 @@ void main() {
   late SrsMemoryLocationStore dir;
   late List<String> stored;
 
-  // 哈希由媒体 worker 算好交来（BUG-5752）：每个导入测试都顺带核对它确实是这份字节的 SHA-1。
+  // 哈希由媒体 worker 算好交来（BUG-5927）：每个导入测试都顺带核对它确实是这份字节的 SHA-1。
   Future<String> storeMedia(String name, Uint8List bytes, String digest) async {
     expect(digest, sha1.convert(bytes).toString(), reason: name);
     stored.add(name);
@@ -770,7 +770,7 @@ void main() {
     expect((await other.note(noteId2))!.noteTypeId, other.lapisNoteTypeId);
     final SrsCardHistory h2 = await other.history(cardId2);
     expect(h2.all.single.id, SrsIds.remappedLog(cardId2, review.id));
-    // 原 ID 随日志落库（BUG-5768）：内核别名层按 remappedLog(卡, 原 ID) 验这条 ID，不再每次收尾整表重算。
+    // 原 ID 随日志落库（BUG-5930）：内核别名层按 remappedLog(卡, 原 ID) 验这条 ID，不再每次收尾整表重算。
     expect(h2.all.single.extra[srsRemapOfKey], review.id);
     expect((await other.cardRow(cardId2))!.queue, before.queue);
   });
@@ -2790,7 +2790,7 @@ void main() {
     expect(rep.cardsAdded, 5 + 59);
   });
 
-  test('进度按工作量分段：媒体少、笔记多的包，媒体段不再占掉半条进度（BUG-5751）', () async {
+  test('进度按工作量分段：媒体少、笔记多的包，媒体段不再占掉半条进度（BUG-5926）', () async {
     final SrsDbStore s = await openTestStore(
       profileUid: kProfile,
       deviceId: 'a',

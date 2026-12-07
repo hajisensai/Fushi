@@ -263,9 +263,9 @@ void main() {
       expect(_m(pos: ep - 1000, duration: ep).isFinished, isTrue);
     });
   });
-  // BUG-5613：看完第 2 集（最后真正播放的一集），再把第 3～9 集标已看（标记不写
+  // BUG-5923：看完第 2 集（最后真正播放的一集），再把第 3～9 集标已看（标记不写
   // lastPlayedAt）——此前锚点 +1 落在已打勾的第 3 集。用户实报数据的形状。
-  group('锚点看完后跳过已标看完的集 (BUG-5613)', () {
+  group('锚点看完后跳过已标看完的集 (BUG-5923)', () {
     test('第 3～9 集已标看完、没有播放时刻 → 继续看第 10 集', () {
       final List<CollectionMemberProgress> members = <CollectionMemberProgress>[
         _m(done: true, at: 100),

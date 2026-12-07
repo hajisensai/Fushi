@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 
-/// BUG-5826：主轨每句与副轨重叠句的配对。单趟扫描必须与「逐句比整条副轨」的定义
+/// BUG-5935：主轨每句与副轨重叠句的配对。单趟扫描必须与「逐句比整条副轨」的定义
 /// 逐项一致（含顺序），只是不再 O(主 × 副)。
 void main() {
   SubtitleTimeSpan span(int startMs, int endMs) =>

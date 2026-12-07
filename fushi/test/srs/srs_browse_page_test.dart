@@ -425,7 +425,7 @@ void main() {
       await _unmount(tester);
     });
 
-    testWidgets('[$ds] BUG-5549：宽屏检查器编辑页签的字段坐在卡上，不直接压在页底（背景图）上', (
+    testWidgets('[$ds] BUG-5920：宽屏检查器编辑页签的字段坐在卡上，不直接压在页底（背景图）上', (
       WidgetTester tester,
     ) async {
       final SrsDbStore store = await _openStore(tester);
@@ -479,7 +479,7 @@ void main() {
       await _unmount(tester);
     });
 
-    testWidgets('[$ds] BUG-5549：自定义背景图下检查器三个页签直接压在页底上的说明字与按钮行都垫毛玻璃，评分记录成组', (
+    testWidgets('[$ds] BUG-5920：自定义背景图下检查器三个页签直接压在页底上的说明字与按钮行都垫毛玻璃，评分记录成组', (
       WidgetTester tester,
     ) async {
       final SrsDbStore store = await _openStore(tester);

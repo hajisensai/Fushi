@@ -223,7 +223,7 @@ class VideoSubtitleStudioRow {
 ///
 /// 副字幕按 [secondaryShiftMs]（= 副等效位置 − 主等效位置）把主句的时间窗平移到副字幕
 /// 轴上再找重叠，两条轨各自的调轴偏移因此都算进去了。渲染专用 cue（ASS 矢量绘图）和
-/// 空文本 cue 不进表。重叠按单趟扫描配对（[overlappingSubtitleSpans]，BUG-5826）。
+/// 空文本 cue 不进表。重叠按单趟扫描配对（[overlappingSubtitleSpans]，BUG-5935）。
 List<VideoSubtitleStudioRow> videoSubtitleStudioTable({
   required List<AudioCue> primary,
   required List<AudioCue> secondary,

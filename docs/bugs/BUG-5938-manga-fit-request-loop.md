@@ -1,4 +1,4 @@
-## BUG-5910 · 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆
+## BUG-5938 · 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆
 - **报告**：2026-12-06（用户：Android 旗舰机上 3.4.2-debug 打开互联漫画黑屏很久；再开 TTS 后 `OutOfMemoryError`，
   1.1～1.2 MB 的分配死在 `StandardMessageCodec.readBytes` ← `MethodChannel$IncomingResultHandler.reply`，Java 堆满 256 MB；
   关掉「画质增强」后好转）

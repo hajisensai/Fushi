@@ -96,7 +96,7 @@ class SrsMediaStore {
 
   /// 同 [store]，内容哈希由调用方给（[digest] = [bytes] 的 SHA-1，40 位小写十六进制）。
   ///
-  /// 成批导入（Anki 包 / 迁移）在后台 worker 里读文件时顺手算好哈希（BUG-5752），这里不在调用方
+  /// 成批导入（Anki 包 / 迁移）在后台 worker 里读文件时顺手算好哈希（BUG-5927），这里不在调用方
   /// isolate 上再算：14.5 万个媒体光 SHA-1 就是十几秒 CPU。
   Future<String> storeHashed(String name, Uint8List bytes, String digest) {
     final String ext = extensionOf(name);
@@ -156,7 +156,7 @@ class SrsMediaStore {
   }
 
   /// [a] 与 [b] 内容相同。核对已存在的内容寻址文件用：与重算一遍哈希等价（名字已经是 [b] 的哈希），
-  /// 但不在调用方 isolate 上跑哈希（BUG-5752）；两边都按 8 字节对齐时一次比 8 字节。
+  /// 但不在调用方 isolate 上跑哈希（BUG-5927）；两边都按 8 字节对齐时一次比 8 字节。
   static bool _sameBytes(Uint8List a, Uint8List b) {
     final int n = a.length;
     if (n != b.length) return false;

@@ -1,4 +1,4 @@
-## BUG-5766 · ankidroid-parallel-build-deck-ignored
+## BUG-5928 · ankidroid-parallel-build-deck-ignored
 - **报告**：2026-12-01（用户：社区反馈——kuma3 Anki 制卡成功，但卡总进「Default」，Fushi 里选的「Mining」等卡组都不生效；笔记类型正确）
 - **真实性**：✅ 真 bug，在 Fushi，不在 kuma3；影响所有走 `DirectAnkiProvider` 的安装（kuma3 与全部 AnkiDroid 并行版 `com.ichi2.anki.a`…），主包 `com.ichi2.anki` 不受影响。
   根因 `fushi/android/app/src/main/java/app/fushi/reader/DirectAnkiProvider.java` `addNote`（修复前）：把卡组当 `?deckId=`

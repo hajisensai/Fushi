@@ -499,7 +499,7 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
     assert_rebuild_is_identity(&w.t(), w.p.col);
 }
 
-/// 带学习进度导入别的 profile 导出的 fushi-ext（BUG-5768）：日志 ID 重映射成 `remapped_log(新卡, 原 ID)`、带着
+/// 带学习进度导入别的 profile 导出的 fushi-ext（BUG-5930）：日志 ID 重映射成 `remapped_log(新卡, 原 ID)`、带着
 /// `remapOf`。别名层按公式验得上它们，增量证明成立：每批 0 次别名表整表重算、缓存层只重建这一批的笔记（以前每次
 /// 收尾都整表重算、缓存层整层重建，导入随库大小变成 O(N²)）。末尾与从头重建逐字相同。
 #[test]

@@ -360,7 +360,7 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
             ),
           ),
         ),
-        // 三个页签共用的底栏直接坐在页底上：自定义背景图时垫毛玻璃底（BUG-5549，
+        // 三个页签共用的底栏直接坐在页底上：自定义背景图时垫毛玻璃底（BUG-5920，
         // 只画不占位；没有背景图时原样），图标与停用的「回到出处」不糊进图里。
         FushiBackdropFrost(
           key: const ValueKey<String>('srs-browse-inspector-actions'),
@@ -689,7 +689,7 @@ class _EditTabState extends ConsumerState<_EditTab> {
     final SrsNoteTypeView type = widget.detail.noteType;
     final bool builtin = type.builtinKey == kSrsBuiltinFushiCardKey;
     final List<SrsFieldDef> fields = type.fields;
-    // 字段坐在一张卡上（BUG-5549），与完整编辑页（字段在 FushiCard 里）、预览页签（卡面）、
+    // 字段坐在一张卡上（BUG-5920），与完整编辑页（字段在 FushiCard 里）、预览页签（卡面）、
     // 历史页签（卡片）同一层级：直接压在页底上时，字段名、提示小字与半透明输入框底
     // 都透出用户的自定义背景图，看不清。卡底走 FushiCard（MD3 分组色 / Apple 分组面），
     // 裁圆角，滚动内容不越出卡边。
@@ -1090,7 +1090,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
             ],
           ),
         ),
-      // 直接压在页底上的说明小字：自定义背景图时垫毛玻璃底（BUG-5549）。
+      // 直接压在页底上的说明小字：自定义背景图时垫毛玻璃底（BUG-5920）。
       Align(
         alignment: AlignmentDirectional.centerStart,
         child: FushiBackdropFrost(
@@ -1112,7 +1112,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
         ),
     ];
     // 逐次评分记录读作一个分组列表（MD3 分段卡 / Apple inset grouped），与上面
-    // 四格、曲线同为卡面，不再是直接压在页底（背景图）上的裸行（BUG-5549）；仍按行懒建。
+    // 四格、曲线同为卡面，不再是直接压在页底（背景图）上的裸行（BUG-5920）；仍按行懒建。
     final List<SrsReviewLog> logs = data?.logs ?? const <SrsReviewLog>[];
     return FushiEntranceScope(
       replayKey: widget.detail.card.id,

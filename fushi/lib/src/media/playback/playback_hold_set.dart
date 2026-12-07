@@ -148,7 +148,7 @@ class PlaybackHoldSet {
   /// 持有者续播。此刻在播就暂停并记一次欠的续播；本来停着就不动。返回这次调用有
   /// 没有暂停播放。
   ///
-  /// [pause] 必填（BUG-5824）：原先默认 true，视频页、网页视频页、手机遥控查词都
+  /// [pause] 必填（BUG-5934）：原先默认 true，视频页、网页视频页、手机遥控查词都
   /// 没传「查词时暂停」，开关关着也照停。查词类来源传各自的设置；进后台、编辑对话框、
   /// 选词光标这类本就必须停的来源明写 `pause: true`。
   bool acquire(PlaybackHoldReason reason, {required bool pause}) {

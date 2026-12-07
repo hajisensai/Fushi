@@ -41,6 +41,25 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5938](bugs/BUG-5938-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
+| [BUG-5937](bugs/BUG-5937-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |
+| [BUG-5936](bugs/BUG-5936-dict-sandbox-dark-canvas-blank-swap.md) | ✅ | ✅ | 深色主题下带脚本的词典词条换入沙箱后白底、换入时整块空白 |
+| [BUG-5935](bugs/BUG-5935-remote-dual-subtitle-lag.md) | ✅ | ✅ | remote-dual-subtitle-lag |
+| [BUG-5934](bugs/BUG-5934-video-pause-on-lookup-ignored.md) | ✅ | ✅ | 视频查词不遵守「查词时暂停」：开关关着也照停 |
+| [BUG-5933](bugs/BUG-5933-musicbrainz-recording-labels.md) | ✅ | ✅ | MusicBrainz 录音详情请求因 labels 返回 HTTP 400 |
+| [BUG-5932](bugs/BUG-5932-android-native-build-hidden-libclang.md) | ✅ | ✅ | Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」 |
+| [BUG-5931](bugs/BUG-5931-srs-deleted-card-alias-rebuild.md) | ✅ | ✅ | 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算 |
+| [BUG-5930](bugs/BUG-5930-srs-remapped-log-alias-rebuild.md) | ✅ | ✅ | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
+| [BUG-5929](bugs/BUG-5929-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
+| [BUG-5928](bugs/BUG-5928-ankidroid-parallel-build-deck-ignored.md) | ✅ | ✅ | ankidroid-parallel-build-deck-ignored |
+| [BUG-5927](bugs/BUG-5927-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
+| [BUG-5926](bugs/BUG-5926-apkg-import-progress-weights.md) | ✅ | ✅ | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
+| [BUG-5925](bugs/BUG-5925-apkg-fushi-ext-whole-heap.md) | ✅ | ✅ | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
+| [BUG-5924](bugs/BUG-5924-video-page-server-series-art.md) | ✅ | ✅ | 视频页里不在本机库的媒体服务器剧没有背景图 / 艺术字 |
+| [BUG-5923](bugs/BUG-5923-continue-skips-marked-watched.md) | ✅ | ✅ | 「继续看」落在已标看完的集上（锚点看完只取 +1，不跳过之后已看的集） |
+| [BUG-5922](bugs/BUG-5922-masthead-title-descender-clip.md) | ✅ | ✅ | 二级页页头大字页名下伸部被裁掉（「Page background」的 g） |
+| [BUG-5921](bugs/BUG-5921-home-server-continue-art.md) | ✅ | ✅ | 首页「继续」里的服务器条目没有背景图 / 艺术字 |
+| [BUG-5920](bugs/BUG-5920-srs-browse-edit-tab-backdrop.md) | ✅ | ✅ | 复习浏览页检查器「编辑」页签的字段直接压在自定义背景图上，字看不清 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
 | [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
@@ -51,9 +70,7 @@
 | [BUG-5912](bugs/BUG-5912-overlay-image-scheme-content-type.md) | 🚧 | 🚧 | 三端桌面查词浮窗的 image:// 媒体一律按 application/octet-stream 下发，SVG 外字 / 声调图不显示 |
 | [BUG-5911](bugs/BUG-5911-game-cover-writer-deletes-managed-files.md) | ✅ | ✅ | 换游戏封面的写口绕过账本直接删受管封面文件，新图写失败时指针指着已删的文件 |
 | [BUG-5910](bugs/BUG-5910-engine-rss-assert-process-wide.md) | ✅ | ✅ | 引擎测试用整个测试进程的 maxRss / currentRss 断言单次操作的峰值内存，并发伪红、早有高峰时假绿 |
-| [BUG-5910](bugs/BUG-5910-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5909](bugs/BUG-5909-libwebrtc-zero-byte-zip-cached.md) | 🚧 | 🚧 | 下载失败留下的 0 字节 / 半截 libwebrtc zip 被下次构建当成已下载 |
-| [BUG-5909](bugs/BUG-5909-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |
 | [BUG-5908](bugs/BUG-5908-profile-switch-resets-device-channels.md) | ✅ | ✅ | 切 Profile 把本机同步 / 互联开关剪回默认 |
 | [BUG-5907](bugs/BUG-5907-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5906](bugs/BUG-5906-ext-action-popup-i18n-race.md) | ✅ | ✅ | ext-action-popup-i18n-race |
@@ -100,7 +117,6 @@
 | [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |
 | [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | ✅ | ✅ | download-op-delete-files-not-deleted |
 | [BUG-5863](bugs/BUG-5863-step-processes-posix-grace-test-red-on-mac-worker.md) | 🚧 | 🚧 | step-processes-posix-grace-test-red-on-mac-worker |
-| [BUG-5862](bugs/BUG-5862-dict-sandbox-dark-canvas-blank-swap.md) | ✅ | ✅ | 深色主题下带脚本的词典词条换入沙箱后白底、换入时整块空白 |
 | [BUG-5862](bugs/BUG-5862-local-analyze-job-ceiling-crash.md) | ✅ | ✅ | local-analyze-job-ceiling-crash |
 | [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | ✅ | ✅ | subtitle-source-shape-own-codec |
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
@@ -135,11 +151,8 @@
 | [BUG-5829](bugs/BUG-5829-server-book-prune-test-keeper.md) | ✅ | ✅ | server-book-prune-test-keeper |
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | ✅ | ✅ | v183-pending-segment-gate-test-premise-gone |
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
-| [BUG-5826](bugs/BUG-5826-remote-dual-subtitle-lag.md) | ✅ | ✅ | remote-dual-subtitle-lag |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |
-| [BUG-5824](bugs/BUG-5824-musicbrainz-recording-labels.md) | ✅ | ✅ | MusicBrainz 录音详情请求因 labels 返回 HTTP 400 |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
-| [BUG-5824](bugs/BUG-5824-video-pause-on-lookup-ignored.md) | ✅ | ✅ | 视频查词不遵守「查词时暂停」：开关关着也照停 |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
 | [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
@@ -149,7 +162,6 @@
 | [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | ✅ | ✅ | channel-unsupported-error-escapes-boundary |
 | [BUG-5816](bugs/BUG-5816-native-load-rethrow-boundaries-narrow.md) | 🚧 | 🚧 | native-load-rethrow-boundaries-narrow |
 | [BUG-5815](bugs/BUG-5815-git-list-default-param-and-list-program-launch.md) | 🚧 | 🚧 | git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见 |
-| [BUG-5814](bugs/BUG-5814-android-native-build-hidden-libclang.md) | ✅ | ✅ | Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」 |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | ✅ | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
 | [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | ✅ | ✅ | native-always-rule4-cross-package-exits |
 | [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | ✅ | ✅ | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
@@ -195,13 +207,9 @@
 | [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
 | [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5770](bugs/BUG-5770-dist-worker-flutter-cache-growth.md) | ✅ | ✅ | dist worker 上 Flutter 的按配置构建缓存只增不减，吃掉十几 GB |
-| [BUG-5769](bugs/BUG-5769-srs-deleted-card-alias-rebuild.md) | ✅ | ✅ | 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算 |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
 | [BUG-5768](bugs/BUG-5768-fushi-database-not-final.md) | ✅ | ✅ | fushi-database-not-final |
-| [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | ✅ | ✅ | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
 | [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
-| [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
-| [BUG-5766](bugs/BUG-5766-ankidroid-parallel-build-deck-ignored.md) | ✅ | ✅ | ankidroid-parallel-build-deck-ignored |
 | [BUG-5766](bugs/BUG-5766-regex-capture-dart-source-ledger.md) | 🚧 | ✅ | 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量 136 个测试文件 244 处 |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | ✅ | ✅ | lints-dynamic-calls-invisible |
 | [BUG-5764](bugs/BUG-5764-source-guard-indexof-body-slices.md) | 🚧 | 🚧 | 源码守卫在原文上 `indexOf` 截方法体再 `contains`，注释掉要求的那一行照样绿 |
@@ -216,11 +224,8 @@
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |
 | [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
 | [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
-| [BUG-5752](bugs/BUG-5752-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | ✅ | ✅ | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
-| [BUG-5751](bugs/BUG-5751-apkg-import-progress-weights.md) | ✅ | ✅ | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
 | [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
-| [BUG-5750](bugs/BUG-5750-apkg-fushi-ext-whole-heap.md) | ✅ | ✅ | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
 | [BUG-5749](bugs/BUG-5749-git-hook-flutter-launcher-corrupts-sdk.md) | ✅ | ✅ | worktree 里 checkout / merge 触发的 git 钩子经 Flutter 启动脚本起 Dart，把共用 SDK 的版本缓存写坏 |
 | [BUG-5748](bugs/BUG-5748-boundary-repo-callback-closures.md) | ✅ | ✅ | 边界规则不派生交给本仓库函数、在调用处同步执行的闭包 |
@@ -357,15 +362,11 @@
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
 | [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |
 | [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
-| [BUG-5614](bugs/BUG-5614-video-page-server-series-art.md) | ✅ | ✅ | 视频页里不在本机库的媒体服务器剧没有背景图 / 艺术字 |
-| [BUG-5613](bugs/BUG-5613-continue-skips-marked-watched.md) | ✅ | ✅ | 「继续看」落在已标看完的集上（锚点看完只取 +1，不跳过之后已看的集） |
 | [BUG-5613](bugs/BUG-5613-storage-page-deletes-manual-covers.md) | ✅ | ✅ | storage-page-deletes-manual-covers |
 | [BUG-5612](bugs/BUG-5612-backup-merge-reader-positions-poison-stamp.md) | ✅ | ✅ | 备份合并的 LWW 没有毒戳防护：备份里的未来时间戳永久压住本机真实进度 |
-| [BUG-5611](bugs/BUG-5611-masthead-title-descender-clip.md) | ✅ | ✅ | 二级页页头大字页名下伸部被裁掉（「Page background」的 g） |
 | [BUG-5611](bugs/BUG-5611-music-scrape-http-cache-bypassed.md) | ✅ | ✅ | music-scrape-http-cache-bypassed |
 | [BUG-5610](bugs/BUG-5610-audiobook-delay-write-not-atomic.md) | ✅ | ✅ | audiobook-delay-write-not-atomic |
 | [BUG-5609](bugs/BUG-5609-texthooker-fold-lines-profile-switch.md) | ✅ | ✅ | texthooker-fold-lines-profile-switch |
-| [BUG-5608](bugs/BUG-5608-home-server-continue-art.md) | ✅ | ✅ | 首页「继续」里的服务器条目没有背景图 / 艺术字 |
 | [BUG-5608](bugs/BUG-5608-library-missing-content-reimport-skipped.md) | ✅ | ✅ | 书文件丢了之后重新导入恢复不了：同名判重复只认原来源 |
 | [BUG-5607](bugs/BUG-5607-torrent-dht-test-default-timeout.md) | ✅ | ✅ | torrent-dht-test-default-timeout |
 | [BUG-5606](bugs/BUG-5606-host-isolate-offload.md) | ✅ | ✅ | 电脑当互联 host，iPhone 连过来同步时电脑界面一卡一卡 |
@@ -422,7 +423,6 @@
 | [BUG-5551](bugs/BUG-5551-srs-import-media-pseudo-conflict.md) | ✅ | ✅ | srs-import-media-pseudo-conflict |
 | [BUG-5550](bugs/BUG-5550-gal-tts-loopback-slice-not-voice-evidence.md) | ✅ | ✅ | galgame 自动朗读「仅无原声的句子」在系统 loopback 会话里一句都不读 |
 | [BUG-5549](bugs/BUG-5549-leaderboard-deeplink.md) | ✅ | ✅ | leaderboard-deeplink |
-| [BUG-5549](bugs/BUG-5549-srs-browse-edit-tab-backdrop.md) | ✅ | ✅ | 复习浏览页检查器「编辑」页签的字段直接压在自定义背景图上，字看不清 |
 | [BUG-5548](bugs/BUG-5548-apple-sidebar-scope-rebuilds-hidden-library-pages.md) | ✅ | ✅ | Apple 宽窗侧栏外壳切 tab 后紧跟一帧：所有访问过的保活库页（含藏起的）整页重建 |
 | [BUG-5547](bugs/BUG-5547-srs-rules7-full-rebuild-killed-loop.md) | ✅ | ✅ | 升级到缓存口径 7 后复习一直在加载：开库整层重建几分钟、切后台被杀就回滚重来 |
 | [BUG-5546](bugs/BUG-5546-curator-auto-retries-ai-failures.md) | ✅ | ✅ | AI 库管家默认开、书架每次重载就跑一趟，额度用完还逐个单元问 AI、下一趟再问一遍 |

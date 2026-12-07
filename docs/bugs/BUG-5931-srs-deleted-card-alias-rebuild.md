@@ -1,4 +1,4 @@
-## BUG-5769 · 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算
+## BUG-5931 · 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算
 - **报告**：2026-12-02（BUG-5768 按类盘点时发现的同类问题）
 - **真实性**：✅ 真 bug，Rust 层复现：只含已删除卡 revlog 的一批 `import_drafts`，`settled.aliasRebuilds == 1`（别名表整表
   重算）。

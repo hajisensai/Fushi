@@ -2,7 +2,7 @@
 /// 或（只有测试用的 [SrsAnkiPackage.open]）内存里解开的包。
 ///
 /// 可发送：只带路径 / 条目表 / 字节，不带打开的文件句柄。导入时媒体的读、解压、zstd、哈希在
-/// 后台 worker 里做（[SrsMediaLoader]，BUG-5752），worker 自己 [openReader] 开一个同步读取器；
+/// 后台 worker 里做（[SrsMediaLoader]，BUG-5927），worker 自己 [openReader] 开一个同步读取器；
 /// 调用方 isolate 上只剩 [read] 这条异步路径，给少量小文件（共享样式）用。
 library;
 

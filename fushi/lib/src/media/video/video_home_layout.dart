@@ -305,7 +305,7 @@ int? latestPlayedSeriesIndex(List<VideoSeriesPlaybackState> members) =>
 /// 「下一集」行的目标集（Next-Up）：
 ///
 /// * 锚点（[latestPlayedSeriesIndex]）**已开始看**（看完或有进度）→ 它之后第一个
-///   还没看完的集（[firstUnfinishedMemberFrom]，已标看完的跳过，BUG-5613）；之后
+///   还没看完的集（[firstUnfinishedMemberFrom]，已标看完的跳过，BUG-5923）；之后
 ///   全看完 → null；
 /// * 锚点**只打开过**（有时刻、进度 0、未完成）→ 停在它自己——它就是还没看的
 ///   下一集。此前一律取锚点 +1：看完第 7 集自动连播第 8 集几秒退出，「下一集」
@@ -323,7 +323,7 @@ int? nextEpisodeAfterLatestPlayed(List<VideoSeriesPlaybackState> members) {
 ///
 /// * 最近实际播放的那集**没看完**（有进度，或只打开过、进度 0）→ 停在它；
 /// * 它**已看完** → 它之后第一个还没看完的集（[firstUnfinishedMemberFrom]：之后已
-///   标看完的集跳过，BUG-5613；之后全看完 → null，不再占继续行）；
+///   标看完的集跳过，BUG-5923；之后全看完 → null，不再占继续行）；
 ///   已打勾但**重看到一半**退出不算看完，停在它（BUG-3491）；
 /// * 整部合集没有任何播放痕迹 → null。
 ///

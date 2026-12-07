@@ -318,7 +318,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
                       bottom: caption.isEmpty ? 0 : tokens.spacing.gap,
                     ),
                     // 卡面上方的说明行直接压在页底上：自定义背景图时垫毛玻璃底
-                    // （BUG-5549，只画不占位）；底板贴着文字宽度，不铺满整行。
+                    // （BUG-5920，只画不占位）；底板贴着文字宽度，不铺满整行。
                     child: Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: FushiBackdropFrost(
@@ -347,7 +347,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
                 key: const ValueKey<String>('srs-browse-preview-rail'),
                 width: 136,
                 // 按钮组贴底（同原来的 MainAxisAlignment.end），自定义背景图时
-                // 只在按钮组背后垫毛玻璃底（BUG-5549）。
+                // 只在按钮组背后垫毛玻璃底（BUG-5920）。
                 child: Align(
                   alignment: Alignment.bottomCenter,
                   child: FushiBackdropFrost(
@@ -371,7 +371,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
                 ),
               )
             else
-              // 卡面下的按钮行直接压在页底上：自定义背景图时垫毛玻璃底（BUG-5549）。
+              // 卡面下的按钮行直接压在页底上：自定义背景图时垫毛玻璃底（BUG-5920）。
               FushiBackdropFrost(
                 key: const ValueKey<String>('srs-browse-preview-controls'),
                 outset: const EdgeInsets.all(4),

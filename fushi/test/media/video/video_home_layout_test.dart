@@ -699,7 +699,7 @@ void main() {
       });
     });
 
-    // BUG-5613：首页「继续观看」「下一集」与详情大卡同样跳过锚点之后已标看完的集。
+    // BUG-5923：首页「继续观看」「下一集」与详情大卡同样跳过锚点之后已标看完的集。
     test('看完第 2 集、第 3～9 集只标了已看 → 三处都落在第 10 集', () {
       final List<VideoSeriesPlaybackState> members = <VideoSeriesPlaybackState>[
         const VideoSeriesPlaybackState(

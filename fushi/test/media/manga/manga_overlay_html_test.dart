@@ -651,7 +651,7 @@ void main() {
         isTrue,
         reason: '.manga-page 必须声明 container-type:inline-size 供 cqi 参照',
       );
-      // 页图只写 data-src，src 由文档脚本在视口可用后挂（BUG-5910）。
+      // 页图只写 data-src，src 由文档脚本在视口可用后挂（BUG-5938）。
       expect(html.contains('<img data-src="manga.local/0/p001.jpg"'), isTrue);
       expect(html.contains('<img src='), isFalse);
       // 底图必须 pointer-events:none（点裸图→放大，点框→查词，互斥命中）

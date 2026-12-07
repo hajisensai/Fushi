@@ -19,7 +19,7 @@ void main() {
   late DateTime now;
   late Map<String, Object?> snapshot;
   int serial = 0;
-  // The desktop's "Pause on lookup" setting (BUG-5824).
+  // The desktop's "Pause on lookup" setting (BUG-5934).
   bool pauseOnLookupSetting = true;
 
   Future<Map<String, Object?>> call(
@@ -78,7 +78,7 @@ void main() {
   });
 
   test('with "Pause on lookup" off a lookup leaves playback running '
-      '(BUG-5824)', () async {
+      '(BUG-5934)', () async {
     pauseOnLookupSetting = false;
     final Map<String, Object?> lookup = await call(
       'lookupBegin',
@@ -488,7 +488,7 @@ void main() {
     );
 
     test('with "Pause on lookup" off the first audition takes the player and '
-        'closing puts it back where the audition took it (BUG-5824)', () async {
+        'closing puts it back where the audition took it (BUG-5934)', () async {
       pauseOnLookupSetting = false;
       player.seekMs = 1500;
       final String id = await begin('p1');

@@ -1525,7 +1525,7 @@ void main() {
       expect(noTag.parentLogoItemId, isNull);
     });
 
-    test('远端占位带作品级背景 / logo 的条目 id：集取剧的、电影取自身、没有为 null（BUG-5614）', () {
+    test('远端占位带作品级背景 / logo 的条目 id：集取剧的、电影取自身、没有为 null（BUG-5924）', () {
       final JellyfinVideoClient c = _client(
         MockClient((_) async => http.Response('', 404)),
       );

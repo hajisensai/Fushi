@@ -1,4 +1,4 @@
-﻿# 用 cargo-ndk 构建 Android 版 libfushi_music.so。
+# 用 cargo-ndk 构建 Android 版 libfushi_music.so。
 #
 # 前提：rustup target add aarch64-linux-android x86_64-linux-android；cargo install cargo-ndk。
 # 默认只编 arm64-v8a / x86_64（本机调试够用）；要与 split-per-abi APK 对齐时加
@@ -61,7 +61,7 @@ foreach ($abi in $Abis) {
 
 # bindgen 要一份本机 libclang（上面说的：Windows 版 NDK 不带）。clang-sys 自己会查 LIBCLANG_PATH、PATH 与
 # 「Program Files\LLVM」，但查不到时要等 cargo 先编完一长串依赖、死在 rquickjs-sys 的 build script 里，报错又被
-# Gradle 那一层吞掉（BUG-5814）。这里先找一遍：找到 VS 自带的那份（clang-sys 不查）就交给它，一份都没有就在编译前
+# Gradle 那一层吞掉（BUG-5932）。这里先找一遍：找到 VS 自带的那份（clang-sys 不查）就交给它，一份都没有就在编译前
 # 直接说缺什么、怎么装。
 function Find-Libclang {
     [OutputType([string])]

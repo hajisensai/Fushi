@@ -1,4 +1,4 @@
-/// 导入时媒体文件的读取、解压、zstd、SHA-1 放在后台 worker 里做（BUG-5752）。
+/// 导入时媒体文件的读取、解压、zstd、SHA-1 放在后台 worker 里做（BUG-5927）。
 ///
 /// 以前导入流程（跑在 UI isolate）每个媒体文件 `await` 读出压缩数据后，在 UI isolate 上同步 inflate，
 /// 再由媒体库同步算 SHA-1 定存储名。实测 14.5 万个媒体（2.4 GB）：inflate 10.5 s + SHA-1 15.8 s 的

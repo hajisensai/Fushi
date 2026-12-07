@@ -117,7 +117,7 @@ void main() {
           back.seriesCoverUrl,
           'https://jf.example:8920/Items/s1/Images/Primary?maxWidth=400&quality=90&api_key=SECRET-TOKEN-2',
         );
-        // Work-level art ids (client-only, BUG-5614) survive as-is.
+        // Work-level art ids (client-only, BUG-5924) survive as-is.
         expect(back.workBackdropItemId, 's1');
         expect(back.workLogoItemId, 's1-logo');
         // Every other field survives unchanged.

@@ -47,7 +47,7 @@ void main() {
       expect(lookupAt, contains('_pauseForLookup(PlaybackHoldReason.lookup);'));
       // 「只在播放时暂停并欠一次续播」是 PlaybackHoldSet.acquire 的行为，页面不另判。
       expect(lookup, contains('_playbackHolds.acquire('));
-      // BUG-5824：开关关着只登记、不暂停；漏传就是「关了照停」。
+      // BUG-5934：开关关着只登记、不暂停；漏传就是「关了照停」。
       expect(
         lookup,
         contains('pause: ReaderFushiSource.instance.pauseOnLookup'),

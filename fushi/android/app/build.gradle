@@ -564,7 +564,7 @@ def ensureFushiAndroidNative = tasks.register("ensureFushiAndroidNative") {
         Process p = pb.start()
         // `flutter build apk` 不显示 Gradle 的 lifecycle 日志，脚本说出的失败原因（缺哪个工具、
         // 哪个 crate 编不过）只在 -v 下看得见。失败时把最后一段输出放进异常消息，原因随报错一起出来，
-        // 不再只剩一句笼统的「要 Rust + cargo-ndk + NDK」（BUG-5814）。
+        // 不再只剩一句笼统的「要 Rust + cargo-ndk + NDK」（BUG-5932）。
         final int tailLines = 40
         ArrayDeque<String> tail = new ArrayDeque<String>(tailLines)
         p.inputStream.eachLine('UTF-8') { String line ->

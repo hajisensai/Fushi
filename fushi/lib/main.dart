@@ -826,7 +826,7 @@ void main([List<String> args = const <String>[]]) {
         probes: const <MemoryProbe>[
           processRssBreakdownProbe,
           nativeHeapProbe,
-          // Java 堆（BUG-5910）：WebView 拦截响应的页图在 Java 堆各拷一份，堆顶满即 OOM 闪退。
+          // Java 堆（BUG-5938）：WebView 拦截响应的页图在 Java 堆各拷一份，堆顶满即 OOM 闪退。
           JavaHeapProbe.probe,
           processThreadCountProbe,
           // Windows 没有 anon/file/malloc 分项：私有提交 + 系统内存 / 提交余量；解码图缓存各平台都记。

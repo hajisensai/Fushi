@@ -264,7 +264,7 @@ class _MastheadTitleBoxState extends State<_MastheadTitleBox> {
           // 版面高按理论行盒（字号 × 行高 × 行数），段落本身不限高、贴顶排：
           // 引擎把段落高取整（52 × 1.05 = 54.6 排出来是 55），若再用理论行盒
           // 卡住段落，RenderParagraph 判溢出、按自身边界裁切，0.98 / 1.05 紧
-          // 行高下伸出行盒的下伸部（g / p / y）被切掉（BUG-5611）。贴顶与
+          // 行高下伸出行盒的下伸部（g / p / y）被切掉（BUG-5922）。贴顶与
           // [_titleInkFromTop]（从段落顶量的字面中心）同一参照。
           child: OverflowBox(
             alignment: AlignmentDirectional.topStart,

@@ -101,7 +101,7 @@ void main() {
         greaterThan(lookupAt.indexOf('routeCompanionLookup(')),
       );
       // The caret pauses whatever "Pause on lookup" says: subtitles moving on
-      // under it would lose its anchor (BUG-5824 keeps it out of the setting).
+      // under it would lose its anchor (BUG-5934 keeps it out of the setting).
       final String caret = methodBody(
         src,
         'void _enterSubtitleCaret(VideoPlayerController controller) {',

@@ -5,7 +5,7 @@ import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleTier;
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-5611：二级页页头大字（设置子页、音乐 / 媒体服务器二级页）的页名不能被
+/// BUG-5922：二级页页头大字（设置子页、音乐 / 媒体服务器二级页）的页名不能被
 /// 自己的段落边界裁掉下伸部（「Page background」的 g）。
 ///
 /// RenderParagraph 只在「排版尺寸超出自身尺寸」或「超出 maxLines」时按自身边界

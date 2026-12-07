@@ -1,4 +1,4 @@
-## BUG-5814 · Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」
+## BUG-5932 · Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」
 - **报告**：2026-12-02（在模拟器上实测大牌组导入、本机出 x86_64 debug APK 时撞上）
 - **真实性**：✅ 真 bug，本机复现：没装 LLVM 的 Windows 开发机上 `flutter build apk --target-platform android-x64`
   死在 `:app:ensureFushiAndroidNative`，报错只有「tool/native_libs.ps1 -Android failed (exit 1)… needs Rust + cargo-ndk +

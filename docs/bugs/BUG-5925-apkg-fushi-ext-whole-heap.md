@@ -1,4 +1,4 @@
-## BUG-5750 · Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off
+## BUG-5925 · Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off
 - **报告**：2026-12-01（用户转来的第三方反馈：导入一个 2.6 GB 的 Fushi 导出包时电脑卡死 / 应用无响应）
 - **真实性**：✅ 真 bug。实测包：24,664 笔记、145,239 媒体、fushi-ext 378 MB（logs 349 MB / 663,713 条，logCards 37 MB，revlogIds 18 MB）。根因两处：
   - `packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart` `_parseFushiExt`：注释写「媒体清单 / fushi-ext 很小，一次读出」，整条 `jsonDecode(utf8.decode(raw))` 成对象图。只打开包这一步进程峰值就 3.3～4.0 GB。

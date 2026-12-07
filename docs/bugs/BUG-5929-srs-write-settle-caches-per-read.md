@@ -1,5 +1,5 @@
-## BUG-5767 · Anki import rebuilds the SRS cache tables for every read inside a write batch
-- **报告**：2026-12-02（同 BUG-5750 的实测包：用户反馈 14 万笔记的 apkg 导入要 11 分钟以上）
+## BUG-5929 · Anki import rebuilds the SRS cache tables for every read inside a write batch
+- **报告**：2026-12-02（同 BUG-5925 的实测包：用户反馈 14 万笔记的 apkg 导入要 11 分钟以上）
 - **真实性**：✅ 真 bug。写命令里每次「读派生索引」都走 `Session::settled()`，它在有脏记录时调 `Index::settle()`，而 `settle()` 每次都以 `refresh_caches` 收尾（`native/fushi_fsrs/src/store/gen4/derive.rs:1459`，改前），把攒下的脏笔记 / 卡片的 `notes` / `cards` / `stats` 缓存行整份重算、重写。导入一批里每条笔记要读两次：`import_drafts` → `apply_in` 的实体存在性检查（`cmd/writes.rs:952`，改前）和 `expand_tags` 读当前标签（`cmd/writes.rs:1061`，改前），两次之间都有新写入，于是一批 ~1000 条要 settle 约 58 次，每次都把这批到此为止碰过的笔记缓存重算一遍。
   - 实测（计时插桩，导入到 30% 停）：Rust 侧 630 µs/条，其中 settle 495 µs/条（78.5%），settle 里 `refresh_caches` 432 µs/条（68.5%），而 `refresh_caches` 里一半是每趟重解析笔记类型的 `type_info`。这些读只要派生索引（`ent_ix` / `reg_ix` / `tag_ix` / 别名），根本不读缓存表。
 - **[x] ① 已修复**（提交 `8112b513a6`）— 把 settle 拆成两层：`Index::settle_derived()` 只判派生索引、脏记录留给缓存层；`Index::settle_caches()` 只刷缓存层；`settle()` = 两者相接（外部调用方语义不变）。`Session` 加 `caches_stale`：`settled_derived()` 供只读派生索引的读用，派生判完置脏；`settled()` 仍保证缓存新鲜（派生层干净但缓存陈旧时只补 `settle_caches`）；`finish()` 永远整套收尾，所以命令结束时缓存与改前逐字相同。改用 `settled_derived()` 的读：`purge_class`、`lines`、`note_info`、`deck_tree`、`card_deck`、`apply_in` 存在性检查、`tags_unchanged`、`expand_tags`、`import_drafts` 的 `existed`、`writes_owner.rs` 的 `definition` 读；读 `cards` 表的 `note_cards`、`expect_last_holds`、`resolve`、`OURS_SQL` 仍走 `settled()`。

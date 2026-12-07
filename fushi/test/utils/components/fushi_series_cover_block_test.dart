@@ -74,7 +74,7 @@ void main() {
     expect(fushiScrapeYear('unknown'), isNull);
   });
 
-  group('withMissingArt（BUG-5614：服务器图只补空位）', () {
+  group('withMissingArt（BUG-5924：服务器图只补空位）', () {
     final ImageProvider scrapedBackdrop = MemoryImage(Uint8List(1));
     final ImageProvider scrapedLogo = MemoryImage(Uint8List(2));
     final ImageProvider serverBackdrop = MemoryImage(Uint8List(3));

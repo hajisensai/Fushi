@@ -2462,9 +2462,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    // BUG-5608：不在本机库里的服务器条目，从前首页查不到本机刮削就只剩封面取色的
+    // BUG-5921：不在本机库里的服务器条目，从前首页查不到本机刮削就只剩封面取色的
     // 平铺色块；现在用服务器自己的背景图 / 艺术字画系列色块（与本地视频同一摆法）。
-    testWidgets('色块「继续」：服务器条目带背景图 / logo 时画系列色块（BUG-5608）', (
+    testWidgets('色块「继续」：服务器条目带背景图 / logo 时画系列色块（BUG-5921）', (
       WidgetTester tester,
     ) async {
       dashboardLayout = ShellContentLayout.collage;

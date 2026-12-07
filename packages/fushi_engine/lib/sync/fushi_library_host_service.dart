@@ -2744,7 +2744,7 @@ class RemoteVideoInfo {
   /// 作品级背景图 / 标题 logo 所在的服务器条目 id（仅媒体服务器填写；其余来源恒
   /// null）：集取所属剧的、剧没有才取集自己的，电影取自身的（与服务器页、首页
   /// 「继续」同一判据 `mediaServerWorkImageItemId`）。存 id 不存地址——地址带
-  /// 访问令牌、换线路就变，展示时经服务器自己的取图器现拼（BUG-5614）。只在
+  /// 访问令牌、换线路就变，展示时经服务器自己的取图器现拼（BUG-5924）。只在
   /// client 本地由服务器条目派生，不进 wire。
   final String? workBackdropItemId;
   final String? workLogoItemId;

@@ -46,7 +46,7 @@ class SrsImportStopped implements Exception {
 
 /// 媒体落盘回调：返回存储后的文件名（例如按内容哈希改名），字段里的引用按它改写。
 ///
-/// [sha1] 是 [bytes] 的 SHA-1（40 位小写十六进制），已在媒体 worker 里算好（BUG-5752）：落盘方
+/// [sha1] 是 [bytes] 的 SHA-1（40 位小写十六进制），已在媒体 worker 里算好（BUG-5927）：落盘方
 /// 直接拿它定内容寻址名（[SrsMediaStore.storeHashed]），不在调用方 isolate 上再算一遍。
 typedef SrsImportMediaSink =
     Future<String> Function(String name, Uint8List bytes, String sha1);
@@ -121,7 +121,7 @@ Future<SrsImportReport> importAnkiPackageFile({
         zstd: zstd,
         zstdFile: zstdFile,
         workDir: workPath,
-        // fushi-ext 的日志只有含学习进度的导入才用（BUG-5750）。
+        // fushi-ext 的日志只有含学习进度的导入才用（BUG-5925）。
         extLogs: options.withScheduling,
       ),
       debugName: 'srs-apkg-open',
@@ -190,7 +190,7 @@ Future<SrsImportReport> _importOpened({
   required void Function(double progress)? onProgress,
   bool Function()? shouldStop,
 }) async {
-  // 媒体的读 / 解压 / 哈希在后台 worker 里做（BUG-5752），worker 随这次导入起停。
+  // 媒体的读 / 解压 / 哈希在后台 worker 里做（BUG-5927），worker 随这次导入起停。
   final SrsMediaLoader media = SrsMediaLoader(pkg.mediaSource, pkg.zstd);
   try {
     final _Importer imp = _Importer(
@@ -400,7 +400,7 @@ class _Importer {
   final SrsAnkiPackage pkg;
   final SrsAnkiCollection col;
 
-  /// 媒体文件的读 / 解压 / 哈希（后台 worker，BUG-5752）。
+  /// 媒体文件的读 / 解压 / 哈希（后台 worker，BUG-5927）。
   final SrsMediaLoader media;
   final SrsImportMediaSink storeMedia;
   final SrsAnkiImportOptions options;
@@ -435,7 +435,7 @@ class _Importer {
 
   /// 进度条分段：扫描引用 0 → [_scanShare]，预存媒体 → [_mediaShare]，其余归笔记导入。
   ///
-  /// 媒体段与笔记段按「工作量」分（BUG-5751；以前固定 5% / 45% / 50%，笔记重的包进度条两分钟冲到一半、
+  /// 媒体段与笔记段按「工作量」分（BUG-5926；以前固定 5% / 45% / 50%，笔记重的包进度条两分钟冲到一半、
   /// 再爬十分钟，看着像卡死）：存一个媒体文件与落一条修改记录（一个非空字段 / 一张卡 / 一条日志）实测耗时相当
   /// （真实包 14.5 万媒体 104 s、约 78 万条修改记录 550 s，都约 0.7 ms 一项），所以各记一个单位，见 [_noteUnits]。
   /// 扫描只占约 1%。
@@ -2366,7 +2366,7 @@ class _Importer {
       );
       return SrsReviewLog.fromJson(j);
     }
-    // 原 ID 随日志带着（[srsRemapOfKey]）：新代别名层按 `remappedLog(卡, 原 ID)` 验得上这条 ID（BUG-5768）。
+    // 原 ID 随日志带着（[srsRemapOfKey]）：新代别名层按 `remappedLog(卡, 原 ID)` 验得上这条 ID（BUG-5930）。
     j['id'] = SrsIds.remappedLog(cardId, l.id);
     j[srsRemapOfKey] = l.id;
     if (l.revokesId != null) {

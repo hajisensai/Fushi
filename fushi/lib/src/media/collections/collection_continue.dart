@@ -2,7 +2,7 @@
 ///
 /// 不给合集加 currentEpisode 类指针列（消灭状态同步问题）——继续位置纯从成员进度
 /// 数据推导。锚点规则（BUG-1542）：取**最近一次播放**的成员（`lastPlayedAt` 最大）；
-/// 它已完成 → 它之后第一个还没看完的成员（BUG-5613；之后全看完就最后一个）；否则
+/// 它已完成 → 它之后第一个还没看完的成员（BUG-5923；之后全看完就最后一个）；否则
 /// 停在它。
 ///
 /// 为什么锚点是时刻而不是位置：`lastPlayedAt` 落库前（schema v85）这里只有「有没有
@@ -109,7 +109,7 @@ class CollectionMemberProgress {
 /// - 锚点没看完 → 停在锚点。**重看已打勾的集到一半退出**不算看完：停在它
 ///   （BUG-3491）。
 /// - 锚点已看完（[CollectionMemberProgress.isFinished]）→ 它之后第一个还没看完的
-///   成员（[firstUnfinishedMemberFrom]，BUG-5613）；之后全都看完（含锚点就是最后
+///   成员（[firstUnfinishedMemberFrom]，BUG-5923）；之后全都看完（含锚点就是最后
 ///   一个）→ 最后一个成员。
 int continueMemberIndex(List<CollectionMemberProgress> members) {
   final int? anchor = latestPlayedMemberIndex(members);
@@ -121,7 +121,7 @@ int continueMemberIndex(List<CollectionMemberProgress> members) {
 /// 从 [start] 起（含）第一个还没看完（非 [CollectionMemberProgress.isFinished]）
 /// 的成员下标；[start] 起全都看完或越界 → null。
 ///
-/// 「锚点看完 → 下一集」的**唯一**推进判据（BUG-5613）：详情大卡
+/// 「锚点看完 → 下一集」的**唯一**推进判据（BUG-5923）：详情大卡
 /// [continueMemberIndex]、视频首页「继续观看」与「下一集」（`video_home_layout.dart`）
 /// 都经这里，不许各写一份 `anchor + 1`。与 Jellyfin Next-Up 同一语义——锚点之后
 /// 已标记看完（在本机、媒体服务器或互联对端标的）或进度到片尾区的集要跳过。标记

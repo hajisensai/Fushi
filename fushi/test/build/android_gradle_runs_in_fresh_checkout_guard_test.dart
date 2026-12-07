@@ -106,7 +106,7 @@ void main() {
     expect(script, contains('[switch]\$Android'));
   });
 
-  // BUG-5814：`flutter build apk` 不显示 Gradle 的 lifecycle 日志，native_libs.ps1 说出的失败原因
+  // BUG-5932：`flutter build apk` 不显示 Gradle 的 lifecycle 日志，native_libs.ps1 说出的失败原因
   // （缺哪个工具、哪个 crate 编不过）以前只剩一句笼统的「要 Rust + cargo-ndk + NDK」。
   test('备库失败时，报错里带着 native_libs.ps1 的最后一段输出', () {
     final String gradle = read('android/app/build.gradle');
@@ -125,7 +125,7 @@ void main() {
     expect(ensureBody.substring(thrown), contains("tail.join('\\n')"));
   });
 
-  // BUG-5814：fushi_music 的 Android 构建要本机 libclang（bindgen；Windows 版 NDK 不带）。缺了要在
+  // BUG-5932：fushi_music 的 Android 构建要本机 libclang（bindgen；Windows 版 NDK 不带）。缺了要在
   // 编译前就说清楚，而不是让 cargo 编完一长串依赖后死在 rquickjs-sys 的 build script 里。
   test('fushi_music 的 Android 构建在调 cargo 之前先找 libclang', () {
     final String script = read('../native/fushi_music/build_android_so.ps1');

@@ -1,4 +1,4 @@
-// fushi-ext 读取端（BUG-5750）：只扫结构、按需建日志索引、按卡懒解码。
+// fushi-ext 读取端（BUG-5925）：只扫结构、按需建日志索引、按卡懒解码。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

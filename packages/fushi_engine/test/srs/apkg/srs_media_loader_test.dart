@@ -1,4 +1,4 @@
-// 导入时媒体的读 / 解压 / zstd / SHA-1 在后台 worker 里做（BUG-5752）。
+// 导入时媒体的读 / 解压 / zstd / SHA-1 在后台 worker 里做（BUG-5927）。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

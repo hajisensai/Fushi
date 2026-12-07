@@ -1183,7 +1183,7 @@ final class VideoRemoteHost implements VideoRemoteService {
       final Map<String, Object?> before = binding.state();
       // The lookup holds playback in the player's hold set (pausing it when it
       // is playing and "Pause on lookup" is on; with it off only a passive
-      // hold, BUG-5824). A handed-over lookup already holds it.
+      // hold, BUG-5934). A handed-over lookup already holds it.
       final bool pause = handedOver?.holdsPlayback ?? _pauseOnLookup();
       if (handedOver == null &&
           binding.lookupHolds.acquire(

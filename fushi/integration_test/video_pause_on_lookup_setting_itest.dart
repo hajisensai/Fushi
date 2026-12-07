@@ -1,4 +1,4 @@
-// BUG-5824 真机取证：视频页查词遵守「查词时暂停」。
+// BUG-5934 真机取证：视频页查词遵守「查词时暂停」。
 //
 // 这一跑证明什么：在真 Windows runner 上（真 media_kit 播放器、真 WebView2 弹窗）
 // seed 带 sidecar 字幕的视频 + 生成词典 → 开播放页 → 起播 →
@@ -109,7 +109,7 @@ Future<bool> _popupHasEntries(WidgetTester tester) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('视频查词遵守「查词时暂停」（BUG-5824）', (WidgetTester tester) async {
+  testWidgets('视频查词遵守「查词时暂停」（BUG-5934）', (WidgetTester tester) async {
     final ReaderFushiSource source = ReaderFushiSource.instance;
     bool? original;
     try {

@@ -7833,7 +7833,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final String safeKey = _safeRemoteKey(video.id);
     final ImageProvider? cover = _remoteCoverProvider(video);
     // 媒体服务器上的电影 / 散集：主卡大图先用服务器的无字背景图并叠 logo
-    // （BUG-5614），没有再用封面。
+    // （BUG-5924），没有再用封面。
     final _HeroCleanArt clean = _heroCleanArt(
       null,
       _videoBlockMeta(remoteArt: video),
@@ -12971,7 +12971,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// [remoteArt]：这一条（合集的远端成员 / 远端散片）在媒体服务器上的作品
   /// （[_remoteArtSourceOf]）。本机没刮削到的背景图 / logo 由服务器补上
-  /// （[FushiSeriesMeta.withMissingArt]，BUG-5614）——不在本机库里的 Jellyfin /
+  /// （[FushiSeriesMeta.withMissingArt]，BUG-5924）——不在本机库里的 Jellyfin /
   /// Emby / Plex 剧此前只剩封面取色 + 大字水印。[collectionId] / [bookUid] 都没有时
   /// 只用服务器的图。
   FushiSeriesMeta _videoBlockMeta({
@@ -13315,7 +13315,7 @@ class _HomeHeroData {
   final bool cloud;
 
   /// 媒体服务器上的作品图来源（远端成员 / 远端散片，见 `_remoteArtSourceOf`）：
-  /// 色块版式据此补背景图 / logo（BUG-5614）。
+  /// 色块版式据此补背景图 / logo（BUG-5924）。
   final RemoteVideoInfo? remoteArt;
 }
 
@@ -13412,7 +13412,7 @@ class _RowCardSpec {
   final String? bookUid;
 
   /// 媒体服务器上的作品图来源（`_remoteArtSourceOf`）：本机没刮削到的背景图 /
-  /// logo 由服务器补（BUG-5614）。
+  /// logo 由服务器补（BUG-5924）。
   final RemoteVideoInfo? remoteArt;
 }
 
