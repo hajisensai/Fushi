@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -47,6 +48,15 @@ void main() {
               played.add(path);
               return true;
             }),
+            // 朗读键的合成器（真的那份要 appProvider）；这里播的都是媒体库文件名，走不到合成。
+            srsCardTtsAudioProvider.overrideWithValue(
+              SrsCardTtsAudio(
+                plan: (SrsTtsSound sound) => fail('不该规划朗读：$sound'),
+                synthesize: (SrsTtsPlan plan, Directory out) =>
+                    fail('不该合成朗读：${plan.text}'),
+                scratch: () async => tmp,
+              ),
+            ),
           ],
           child: Consumer(
             builder: (BuildContext context, WidgetRef r, Widget? child) {
