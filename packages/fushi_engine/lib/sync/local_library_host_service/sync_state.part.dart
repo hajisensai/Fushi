@@ -317,11 +317,11 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
 
   // ── 书读完标记清单（BUG-5948，book_finish_mark_sync.dart）────────────────────
 
-  /// host 的 GET 额外带库里全部书的 wire 书键（[BookFinishMarkManifest.heldKeys]）：client
-  /// 只推 host 落得了地的标记，host 库里没有的书不会每轮被白推一次。
+  /// host 的回包额外带库里全部书的 wire 书键（[BookFinishMarkManifest.heldKeys]，
+  /// [BookFinishMarksManifestKind.loadHostView]）：client 只推 host 落得了地的标记。
   @override
   Future<BookFinishMarkManifest> getBookFinishMarkManifest() =>
-      loadLocalBookFinishMarkManifest(_db, withHeldBooks: true);
+      kBookFinishMarksManifestKind.loadHostView(_db);
 
   /// 把 client 上报的读完标记逐书按戳并入 host 的 `epub_books`（数据库层的同一个落地写口
   /// `landEpubBookCompleted`），返回并入后的 host 清单。与标签清单同一把窄锁
@@ -340,7 +340,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
     late M merged;
     await _runSyncStateExclusive(() async {
       await kind.apply(_db, incoming);
-      merged = await kind.loadLocal(_db);
+      merged = await kind.loadHostView(_db);
     });
     return merged;
   }

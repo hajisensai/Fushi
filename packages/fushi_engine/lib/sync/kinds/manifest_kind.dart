@@ -105,6 +105,11 @@ sealed class HostedManifestKind<M extends CanonicalJsonManifest>
   /// 本机此刻的清单（host GET 与 client 推送用同一份）。
   Future<M> loadLocal(FushiDatabase db);
 
+  /// host 回给 client 的那份（GET 与 POST 并入后的读回）。默认就是 [loadLocal]；
+  /// 需要额外告诉 client「host 这边的事实」的种类覆写（读完标记带 host 库里有哪些书，
+  /// [BookFinishMarksManifestKind]）。host 的对象接口与后台报文体两条路径都只从这里取。
+  Future<M> loadHostView(FushiDatabase db) => loadLocal(db);
+
   /// 本种类的落地函数写的表（SQL 名）——同步内核的表。全仓只在这里写一次：备份合并的
   /// 门面（app 的 `BackupMergeTarget`）可直写的表与它们不相交（测试守），这些表只经落地
   /// 函数写。
@@ -255,6 +260,12 @@ final class BookFinishMarksManifestKind
   @override
   Future<BookFinishMarkManifest> loadLocal(FushiDatabase db) =>
       loadLocalBookFinishMarkManifest(db);
+
+  /// host 的回包另带库里全部书的 wire 书键（[BookFinishMarkManifest.heldKeys]）：client
+  /// 只推 host 落得了地的标记（[bookFinishMarkManifestCovers]）。
+  @override
+  Future<BookFinishMarkManifest> loadHostView(FushiDatabase db) =>
+      loadLocalBookFinishMarkManifest(db, withHeldBooks: true);
 
   /// 只写 `epub_books` 的读完标记那一对列（经 `landEpubBookCompleted`）。
   @override
