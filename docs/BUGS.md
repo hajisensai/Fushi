@@ -41,8 +41,8 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | 🚧 | 🚧 | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
-| [BUG-5916](bugs/BUG-5916-settings-flatten-and-media-quality-guard-red.md) | 🚧 | 🚧 | develop 既有红：settings_flatten_anki_profile_test 4 条与 mining_media_quality_guard_test 5 条 |
+| [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
+| [BUG-5916](bugs/BUG-5916-settings-flatten-and-media-quality-guard-red.md) | ✅ | ✅ | develop 既有红：settings_flatten_anki_profile_test 4 条与 mining_media_quality_guard_test 5 条 |
 | [BUG-5915](bugs/BUG-5915-settings-card-media-search-ratchet-red.md) | ✅ | ✅ | develop 红：settings_single_declaration_ratchet 的 Card media 手工搜索登记 19→22 |
 | [BUG-5914](bugs/BUG-5914-heavy-dart-test-outside-repo-crash.md) | 🚧 | 🚧 | heavy-dart-test-outside-repo-crash |
 | [BUG-5913](bugs/BUG-5913-widget-test-pending-file-writes-teardown.md) | ✅ | ✅ | 反馈页 / 排行榜 widget 测试偶发 tearDown 删临时目录 errno 32（落盘写到一半就收尾） |

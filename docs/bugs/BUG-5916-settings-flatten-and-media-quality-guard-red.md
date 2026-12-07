@@ -7,6 +7,12 @@
     - 「挖词目标 = Fushi 复习…」与「当前发往 Fushi 复习：Anki 分组整组不显示…」：找不到 key 为 `srs-mining-deck` 的 widget。
   - `fushi/test/settings/mining_media_quality_guard_test.dart`：5 条调用点源码守卫红，原因是 `lookup_mining.part.dart` 等调用点改用 `_prefs.*` 或局部变量传参，守卫仍然要求字面量 `appModel.prefsRepo.*`（F7 棘轮把偏好读写迁到 prefs 之后，守卫没跟上）。
   - 托管快门 `affected-tests`（PR #5003，run 47777192560）另有同一类红：`mining_audio_follow_playback_speed_guard_test.dart`（2 条）、`mining_audio_follow_playback_volume_test.dart`（3 条）、`mining_audio_padding_guard_test.dart`（2 条）。这些守卫仍然要求字面量 `appModel.prefsRepo.*` / `value: appModel.prefsRepo.*`，而 reader / video 的 part 文件和 anki_settings_page 早已改成 `_prefs.*`，与 PR 无关。另有 `magpie_per_game_upscaling_test.dart` 30 s 超时一次（未分型）。所以托管那一侧的 `gate` 现在写不出来，只有本机门能写。
-- **[ ] ① 未修复** —
-- **[ ] ② 未加自动化测试** — 守卫本身就在，修好后转绿即可。
+- **[x] ① 已修复** — 分支 `fix/bug5915-card-media-schema`（6f2a3d7a21、a0c7521b84）。四类根因：
+  - 源码守卫逐字匹配 `appModel.prefsRepo.x`，3f0cff6520（AppModel 直取棘轮）把页面改成 `_prefs` / `prefs` 后全部失效。新增 `fushi/test/helpers/prefs_access.dart`（接收者无关的 `<形参>: <偏好仓库>.<成员>` 匹配），speed / volume / padding / media_quality 四个守卫改用它；视频入口格式透传的 owner 改成 `_prefs`，另锁 `_prefs` 就是 `_appModel.prefsRepo`。padding 守卫的封面锚点断言跟上 b227b01e0e 新加的 untimed 分支。
+  - flatten 测试分组清单没跟上 d97362b75a 的 `card_creation.popup_buttons`。
+  - 两条 `srs-mining-deck`：089095f903 起制卡落点先按激活配置解析复习库，`srsStoreProvider` 给的 store 不是那份库就经 `srsProfileStoresProvider` 另开，测试 AppModel 没开 SRS 存储，抛 `SRS storage requested before the database was opened`，复习行整组不渲染。测试改为同时覆写 `srsLibrariesProvider`，让激活库就是测试 store。
+  - 20 s pending timer：媒体子页挂上就探 ffmpeg 编码器。改为套件级 `installNoSentenceAudioEncoderProbe`（`flutter_test_config.dart` 第 14 项，与第 4 项视频规格探测同一治法）：测试进程不起 ffmpeg，探测立即按「无 ffmpeg」降级。
+  - local_gate 看不见它们：`parsePrePushList` 的正则不认 `fushi/` 前缀，pre_push 选出的测试全被丢掉，tests.txt 只剩目录枚举型守卫（597 个）。正则改认前缀，并与 pre_push 公布的 `app tests: N` 对账，数目对不上 tests 项直接红。
+  - `magpie_per_game_upscaling_test` 本机定向跑通过（与其余 11 个 suite 同批，206 条全过），托管那次 30 s 超时未复现。
+- **[x] ② 已加自动化测试** — 原守卫与 flatten 测试转绿；`fushi/test/tools/local_gate_test.dart` 加 `fushi/` 前缀解析、计数对账（对不上判红、nothing-to-check 放行）与 pre_push 输出格式的源码锁。
 - **备注**：与 BUG-5915 无关；那次修复之后它们照样红。
