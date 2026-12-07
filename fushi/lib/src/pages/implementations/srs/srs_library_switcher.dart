@@ -16,6 +16,7 @@ import 'package:fushi/src/srs/srs_library.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 复习库分段的显示名：共享库写「共享复习库」，独立库写拆出它的组合名（组合已不在时退回 uid）。
 String srsLibraryEntryLabel(SrsLibraryEntry entry) =>
@@ -52,24 +53,26 @@ class SrsLibrarySwitcher extends StatelessWidget {
           Expanded(
             // 组合名可能很长、库可能不止两三份：横向滚动，分段按内容取宽（无界宽，见
             // [adaptiveSegmentedButton]）。
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: adaptiveSegmentedButton<String>(
-                context: context,
-                segments: <ButtonSegment<String>>[
-                  for (final SrsLibraryEntry e in libraries.entries)
-                    ButtonSegment<String>(
-                      value: e.uid,
-                      label: Text(srsLibraryEntryLabel(e)),
-                    ),
-                ],
-                selected: <String>{libraries.viewedUid},
-                onSelectionChanged: (Set<String> next) {
-                  if (next.isEmpty) return;
-                  final String uid = next.first;
-                  // 选回激活配置的库 = 跟着激活配置走（切配置时随之换库）。
-                  onChoiceChanged(uid == libraries.activeUid ? null : uid);
-                },
+            child: HorizontalDragScrollable(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: adaptiveSegmentedButton<String>(
+                  context: context,
+                  segments: <ButtonSegment<String>>[
+                    for (final SrsLibraryEntry e in libraries.entries)
+                      ButtonSegment<String>(
+                        value: e.uid,
+                        label: Text(srsLibraryEntryLabel(e)),
+                      ),
+                  ],
+                  selected: <String>{libraries.viewedUid},
+                  onSelectionChanged: (Set<String> next) {
+                    if (next.isEmpty) return;
+                    final String uid = next.first;
+                    // 选回激活配置的库 = 跟着激活配置走（切配置时随之换库）。
+                    onChoiceChanged(uid == libraries.activeUid ? null : uid);
+                  },
+                ),
               ),
             ),
           ),

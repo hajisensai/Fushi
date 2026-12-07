@@ -3,6 +3,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/design_predicate_scan.dart';
 
@@ -47,12 +48,12 @@ const Set<String> _sdkTextWidgets = <String>{
           _sdkTextWidgets.contains(type)) {
         return (type, e.argumentList);
       }
-    case MethodInvocation(:final Expression? target):
+    case MethodInvocation():
       final String name = e.methodName.name;
-      if (target == null && _sdkTextWidgets.contains(name)) {
+      if (isBareCall(e) && _sdkTextWidgets.contains(name)) {
         return (name, e.argumentList);
       }
-      if (target case SimpleIdentifier(
+      if (receiverOf(e) case SimpleIdentifier(
         :final String name,
       ) when _sdkTextWidgets.contains(name)) {
         return (name, e.argumentList);
