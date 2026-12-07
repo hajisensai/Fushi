@@ -29,6 +29,7 @@ import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 互联有声书「对端有更新」：本机整包下载时记下**包 manifest** 里的
 /// `contentRevision`，之后 host 清单里的值不同（host 上换过音频 / 字幕）→ 书卡副行
@@ -148,6 +149,7 @@ void main() {
     container = ProviderContainer(
       overrides: <Override>[
         appProvider.overrideWith((ref) => appModel),
+        completedEpubBookKeysOneShotOverride(),
         fushiBooksProvider.overrideWith(
           (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
         ),

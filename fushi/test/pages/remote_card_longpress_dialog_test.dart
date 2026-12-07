@@ -34,6 +34,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 // TODO-768 / BUG-416: long-press on a remote book/video card must open the
 // options dialog (like local cards) instead of downloading (book card) or doing
@@ -97,6 +98,7 @@ void main() {
   }) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
