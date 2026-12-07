@@ -11,8 +11,6 @@ import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
     show VideoContentFullHashUpgrader;
-import 'package:fushi_engine/media/video/external_video.dart'
-    show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
@@ -1468,43 +1466,29 @@ class VideoBookRepository {
 
   /// 按 `videoPath` 匹配返回第一条引用该物理文件的视频书行；无则 null。
   ///
-  /// 比对前两侧都经 [normalizeVideoPath] 归一（统一分隔符 / 去冗余路径段，与
-  /// [externalVideoBookUid] 同款语义），因此 Windows 上 `D:\Foo\bar.mkv` 与
-  /// `D:/Foo/bar.mkv`（file_picker 原始路径 vs argv 路径分隔符不一致）视为同一
-  /// 文件命中同一行——既覆盖新写入行也覆盖存的是未归一路径的旧库内导入行。
-  /// 与 [isDuplicateVideoPath] 同一比对语义（后者即据此实现），是「同一物理
-  /// 文件是否已入库」的单一真相源。外部「打开方式」入库前用它复用库内已导入的
-  /// 同文件 bookUid，避免派生 `video/ext/<sha1>` 第二身份重复插行（TODO-903）。
+  /// [videoPath] 经 `rootRegistry.toStored` 换成库内形态后按 `video_books(video_path)`
+  /// 索引等值查（[FushiDatabase.videoBooksAtStoredPaths]），不整表读。库内形态只有一种写法
+  /// （根下的是规范的 `fushi-root://` / `fushi-src://`，根外的是规范形 `fushi-ext:`，v187，
+  /// BUG-5878），所以 Windows 上 `D:\Foo\bar.mkv` 与 `D:/Foo/bar.mkv`（file_picker 原始路径
+  /// vs argv 路径分隔符不一致）、带 `.` / `..` 段的写法都命中同一行。与
+  /// [isDuplicateVideoPath] 同一比对语义（后者即据此实现），是「同一物理文件是否已入库」的
+  /// 单一真相源。外部「打开方式」入库前用它复用库内已导入的同文件 bookUid，避免派生
+  /// `video/ext/<sha1>` 第二身份重复插行（TODO-903）。
   ///
-  /// [excludeBookUid] 非 null 时跳过该 book 自己（与其余方法一致）。
-  ///
-  /// 循环里对多个路径逐个判重的调用方改用 [videoPathIndex]：这里每次调用都整表
-  /// 读一遍。
+  /// 同一路径多行时取表序第一条；[excludeBookUid] 非 null 时跳过该 book 自己（与其余方法
+  /// 一致）。一次索引查，循环里逐个调用也不随表大小退化。
   Future<VideoBookRow?> findByVideoPath(
     String videoPath, {
     String? excludeBookUid,
   }) async {
     if (videoPath.isEmpty) return null;
-    final String target = normalizeVideoPath(videoPath);
-    final List<VideoBookRow> all = await listAll();
-    for (final VideoBookRow row in all) {
-      if (excludeBookUid != null && row.bookUid == excludeBookUid) continue;
-      if (normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
-          target) {
-        return row;
-      }
+    for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
+      <StoredPath>{rootRegistry.toStored(videoPath)},
+    )) {
+      if (row.bookUid != excludeBookUid) return row;
     }
     return null;
   }
-
-  /// 整表读一次，建「归一路径 → 行」的查表，给要对一批路径判重 / 反查的调用方
-  /// 用（逐个 [findByVideoPath] 是 N 次整表读 + N×M 次归一）。口径与
-  /// [findByVideoPath] 相同：两侧都归一、同一路径多行时取表序第一条。
-  ///
-  /// 是调用那一刻的快照：调用方在循环里自己新建了行的，要用
-  /// [VideoPathIndex.add] 补进去。
-  Future<VideoPathIndex> videoPathIndex() async =>
-      VideoPathIndex(await listAll());
 
   Future<bool> isDuplicateVideoPath(
     String videoPath, {
@@ -1542,26 +1526,6 @@ class VideoBookRepository {
     await _db.replaceCuesForBook(bookUid, _persistableCues(cues));
     await _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
   });
-}
-
-/// [VideoBookRepository.videoPathIndex] 的结果：归一路径 → 视频行。
-class VideoPathIndex {
-  VideoPathIndex(Iterable<VideoBookRow> rows) {
-    rows.forEach(add);
-  }
-
-  final Map<String, VideoBookRow> _byPath = <String, VideoBookRow>{};
-
-  /// 同一归一路径已有行时保留先到的那条（与 [VideoBookRepository.findByVideoPath]
-  /// 「表序第一条」一致）。
-  void add(VideoBookRow row) => _byPath.putIfAbsent(
-    normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
-    () => row,
-  );
-
-  /// 空路径不匹配任何行。
-  VideoBookRow? find(String videoPath) =>
-      videoPath.isEmpty ? null : _byPath[normalizeVideoPath(videoPath)];
 }
 
 /// 书库读路径看到的「封面指针还在、文件却没了」的行（进程内信号）。

@@ -12,13 +12,23 @@
 ///    存储页要按来源放开删除生成的那些，来源只能记在行上。存量全部 NULL = 来源没有记录，
 ///    按用户资产只读——v187 之前的封面分不清是谁定的，不猜。
 ///
-/// 新列没有新索引；台阶收尾的 `_createDeclaredIndexes` 照常按声明建齐。
+/// 3. 数据 + 索引（拍板台 `design-bug5878-video-path-index`，BUG-5878）：库里每一处根外路径
+///    （`fushi-ext:`）收成规范形（`canonicalExternalPath`，[canonicalizeExternalStoredPaths]）——
+///    此前按写入方给的原样存，同一个文件有反斜杠 / 正斜杠 / 带 `.` 段几种写法，按路径找行
+///    只能列举写法或整表读出来逐行归一。收成一种后 `video_books(video_path)` 的新索引
+///    （`idx_video_books_video_path`，`@TableIndex` 声明）一条等值查就够。撞键规则见
+///    [canonicalizeExternalStoredPaths]：唯一键列按清单的留行顺序并掉重复缓存，其余列（含
+///    `video_books`）两行都留、不删任何条目。改写幂等（规范形再收一次不变）。
+///
+/// 段 1 / 2 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的 `_createDeclaredIndexes`
+/// 建齐。
 library;
 
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
 import '../../galgame_cover_origin.dart';
+import '../../stored_path_rewrite.dart';
 
 /// 跑 v187（见库文档）。[columnExists] 是库的列存在性探测：同一趟阶梯里更早的台阶按当前
 /// 表定义建过 / 重建过这张表时已带着新列（如从 v93 以前升上来的库在 v93 用当前表定义建
@@ -42,4 +52,6 @@ Future<void> runV187Upgrade({
   if (!await columnExists('galgames', 'cover_origin')) {
     await migrator.addColumn(db.galgames, db.galgames.coverOrigin);
   }
+  // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
+  await db.transaction(() => canonicalizeExternalStoredPaths(db));
 }

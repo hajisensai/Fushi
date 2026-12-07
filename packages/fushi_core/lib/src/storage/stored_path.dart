@@ -7,7 +7,7 @@
 /// |---|---|---|
 /// | [RootedPath] | `fushi-root://<根 id>/<rel>` | 受管根（[StorageRootId]）下的相对路径 |
 /// | [SourcePath] | `fushi-src://<media_sources.id>/<rel>` | 用户来源根下的相对路径 |
-/// | [ExternalPath] | `fushi-ext:<绝对路径原样>` | 落不进任何根的外部路径（无损保留） |
+/// | [ExternalPath] | `fushi-ext:<绝对路径规范形>` | 落不进任何根的外部路径（[canonicalExternalPath]） |
 /// | [UriPath] | `content://…`、`http(s)://…`、`smb://…` 原样 | 不是本机文件系统路径 |
 ///
 /// 编码 / JSON 路径值（路径清单、播放列表、打开历史快照、字幕来源）的**元素**是
@@ -29,6 +29,7 @@ import 'dart:convert' show jsonEncode;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_failures/fushi_failures.dart' show ContractError;
+import 'package:path/path.dart' as p;
 
 import 'storage_root_id.dart';
 
@@ -60,7 +61,7 @@ sealed class StoredPath extends StoredPathElement {
   /// 用户来源（`media_sources.id` = [sourceId]）根下的 [rel]。
   factory StoredPath.inSource(int sourceId, String rel) = SourcePath;
 
-  /// 落不进任何根的外部路径 [absolute]（原样保留）。
+  /// 落不进任何根的外部路径 [absolute]（收成规范形，[canonicalExternalPath]）。
   factory StoredPath.external(String absolute) = ExternalPath;
 
   /// 不是本机文件系统路径的 URI [uri]（`content://`、`http(s)://` 等，原样）。
@@ -254,16 +255,24 @@ final class SourcePath extends StoredPath {
   int get hashCode => Object.hash(SourcePath, sourceId, rel);
 }
 
-/// 外部路径：`fushi-ext:<原样>`。同一台设备照常能打开，换根后不自动跟随。
+/// 外部路径：`fushi-ext:<规范形>`。同一台设备照常能打开，换根后不自动跟随。
+///
+/// 路径文本在构造时一律收成**规范形**（[canonicalExternalPath]，v187，BUG-5878）：同一个
+/// 文件不论写入方给的是反斜杠 / 正斜杠 / 带 `.` 段哪种写法，都只有一个 [ExternalPath]、
+/// 一种库内文本——按路径认身份的等值查（`video_books(video_path)` 索引）只查一种写法。
+/// 从库里读回的旧写法（v187 之前、或旧版对端发来的）在 [StoredPath.parse] 时同样收成规范形；
+/// v187 把库里存量的值整体改写过一次。
 final class ExternalPath extends StoredPath {
   /// 见 [StoredPath.external]。
-  ExternalPath(this.absolute) : super._() {
+  ExternalPath(String absolute)
+    : absolute = canonicalExternalPath(absolute),
+      super._() {
     if (absolute.isEmpty) {
       throw ContractError.value(absolute, 'absolute', 'must not be empty');
     }
   }
 
-  /// 原样保留的路径文本。
+  /// 规范形的路径文本（[canonicalExternalPath]）。
   final String absolute;
 
   @override
@@ -371,4 +380,39 @@ final class OptionalStoredPathConverter
 
   @override
   String toSql(StoredPath? value) => value == null ? '' : value.encode();
+}
+
+final RegExp _windowsDriveAbsolute = RegExp(r'^[A-Za-z]:[\\/]');
+
+/// 根外路径 [raw] 的规范形（[ExternalPath] 的库内文本，持久化格式，v187 冻结）。
+///
+/// 只做**不改变指向**的字符串归一，按路径自己的形态判、不看本机平台（备份 / 同步带来的
+/// 可能是别的平台的路径），幂等：
+///
+/// - Windows 形（盘符 `X:\` / `X:/`，或 UNC `\\server\share`、`//server/share`）：
+///   [p.windows.normalize]——分隔符统一成反斜杠（Windows 的原生写法，选择器 / 目录枚举 /
+///   `p.join` 在 Windows 上给的就是它，`resolve(classify(x)) == x` 对原生写法成立）、去
+///   `.` / `..` 段与重复分隔符、去尾分隔符。**不折大小写**：与 `normalizeVideoPath` /
+///   `externalVideoBookUid` 的身份口径一致（大小写不同的两种写法历来算两个文件）。
+///   扩展长度前缀（`\\?\`、`\\.\`）原样：那是 Win32 的字面路径，归一会改变含义。
+/// - POSIX 绝对路径（`/` 开头）：[p.posix.normalize]，再把 iOS / macOS 的
+///   `/private/var/…` 收成 `/var/…`（`/var` 是指向 `/private/var` 的链接，与
+///   `StoredPathMapper` 判根同一归一）。
+/// - 其余（相对路径、裸文件名）：原样——不是绝对路径，没有可归一的形态。
+///
+/// `//server/share` 按 UNC 处理而不按 POSIX：POSIX 归一会把开头的 `//` 并成 `/`，把一个
+/// Windows 网络路径改成本机根下的另一条路径。
+String canonicalExternalPath(String raw) {
+  if (raw.startsWith(r'\\?\') || raw.startsWith(r'\\.\')) return raw;
+  final bool unc =
+      raw.startsWith(r'\\') ||
+      (raw.length > 2 && raw.startsWith('//') && raw[2] != '/');
+  if (unc || _windowsDriveAbsolute.hasMatch(raw)) {
+    return p.windows.normalize(raw);
+  }
+  if (!raw.startsWith('/')) return raw;
+  final String text = p.posix.normalize(raw);
+  return text.startsWith('/private/var/')
+      ? text.substring('/private'.length)
+      : text;
 }

@@ -3,6 +3,11 @@
 //   新列可写可读；
 // - 段 2 `galgames.cover_origin`：存量封面原样、来源是 NULL（来源没记录，fail closed）；再开一次
 //   不出错（台阶按列存在性守卫，可重跑）；新列经类型化写口与指针成对往返。
+// - 段 3（BUG-5878）：库里各种写法的根外路径（`fushi-ext:`）收成规范形，JSON 形态列里的元素
+//   同样；撞键时唯一键列（`video_file_specs`）按清单留最近探测的那行，非唯一列
+//   （`video_books`）两行都留、一条不删；`idx_video_books_video_path` 建好、按路径查走索引；
+//   再跑一遍不改任何值（幂等）。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -43,6 +48,7 @@ Future<void> _queueRow(FushiDatabase db, String sentence) => db.customStatement(
 void main() {
   group('段 1：网页档制卡队列字幕原文', _webMineQueueSubtitleColumns);
   group('段 2：游戏封面来源', _galgameCoverOrigin);
+  group('段 3：根外路径规范形 + video_books(video_path) 索引', _externalPathCanonical);
 }
 
 void _webMineQueueSubtitleColumns() {
@@ -184,5 +190,158 @@ void _galgameCoverOrigin() {
     row = (await db.getGalgame('g1'))!;
     expect(row.coverOrigin, isNull);
     await db.close();
+  });
+}
+
+void _externalPathCanonical() {
+  late Directory dir;
+  late String path;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('migration_v187_ext_');
+    path = p.join(dir.path, 'test.db');
+  });
+
+  tearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄延迟释放：留给系统临时目录清理。
+    }
+  });
+
+  /// 库里的 `video_books`（book_uid → 原始文本，按 rowid）。
+  Map<String, String> videoPaths(raw.Database db) => <String, String>{
+    for (final raw.Row r in db.select(
+      'SELECT book_uid, video_path FROM video_books ORDER BY rowid',
+    ))
+      r['book_uid'] as String: r['video_path'] as String,
+  };
+
+  /// 把库退回「v186 + 存量写法各异」：删掉新索引，user_version 回拨。
+  void downgrade() {
+    final raw.Database db = raw.sqlite3.open(path);
+    db.execute('DROP INDEX IF EXISTS idx_video_books_video_path');
+    db.execute('PRAGMA user_version = 186');
+    db.close();
+  }
+
+  test('存量根外路径收成规范形；撞键按清单合并、video_books 一行不删；索引建好且被用上；'
+      '重跑幂等', () async {
+    // 种子：新装库（当前形状）里用裸 SQL 写下 v187 之前各种写法的值——同一个文件的正斜杠 /
+    // 反斜杠两种写法各成一行视频（BUG-5878 的症状：后来的写法认不出旧行，又入了一行）。
+    final FushiDatabase seed = FushiDatabase.atFile(path);
+    Future<void> video(
+      String uid,
+      String stored, {
+      String? list,
+    }) => seed.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path, playlist_json) '
+      'VALUES (?, ?, ?, ?)',
+      <Object?>[uid, uid, stored, list],
+    );
+    await video('a', 'fushi-ext:D:/Anime/ep01.mkv');
+    await video('b', r'fushi-ext:D:\Anime\ep01.mkv');
+    await video('c', r'fushi-ext:D:\Anime\.\x\..\ep02.mkv');
+    await video('d', 'fushi-ext:/private/var/mobile/x.mp4');
+    await video('e', 'fushi-ext://nas/share/ep03.mkv');
+    await video('f', 'fushi-root://documents/a.mkv');
+    await video(
+      'p',
+      '',
+      list: jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{'path': 'fushi-ext:E:/v/./own.mp4'},
+        <String, Object?>{'path': 'fushi-root://documents/b.mkv'},
+      ]),
+    );
+    // 唯一键列：同一文件两种写法各一条探测缓存，留最近探测的那条。
+    Future<void> spec(String stored, int probedAt) => seed.customStatement(
+      'INSERT INTO video_file_specs (file_path, file_size_bytes, '
+      'file_modified_at, probed_at, probe_version) VALUES (?, 1, 1, ?, 1)',
+      <Object?>[stored, probedAt],
+    );
+    await spec('fushi-ext:D:/Anime/ep01.mkv', 1);
+    await spec(r'fushi-ext:D:\Anime\ep01.mkv', 2);
+    await seed.close();
+    downgrade();
+
+    FushiDatabase db = FushiDatabase.atFile(path);
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    // 走类型化读口：按规范形等值查，两行都在、表序第一条在前。
+    final List<VideoBookRow> hits = await db.videoBooksAtStoredPaths(
+      <StoredPath>{StoredPath.external('D:/Anime/ep01.mkv')},
+    );
+    expect(hits.map((VideoBookRow r) => r.bookUid).toList(), <String>[
+      'a',
+      'b',
+    ]);
+    await db.close();
+
+    raw.Database check = raw.sqlite3.open(path);
+    final Map<String, String> after = videoPaths(check);
+    expect(after, <String, String>{
+      'a': r'fushi-ext:D:\Anime\ep01.mkv',
+      'b': r'fushi-ext:D:\Anime\ep01.mkv',
+      'c': r'fushi-ext:D:\Anime\ep02.mkv',
+      'd': 'fushi-ext:/var/mobile/x.mp4',
+      'e': r'fushi-ext:\\nas\share\ep03.mkv',
+      'f': 'fushi-root://documents/a.mkv',
+      'p': '',
+    }, reason: 'video_books 没有唯一键：撞写法的两行（各自带进度 / 卡片）都留');
+    final String playlist =
+        check
+                .select(
+                  "SELECT playlist_json FROM video_books WHERE book_uid = 'p'",
+                )
+                .single
+                .values
+                .single!
+            as String;
+    expect(
+      <String>[
+        for (final Object? e in jsonDecode(playlist) as List)
+          (e! as Map)['path']! as String,
+      ],
+      <String>[r'fushi-ext:E:\v\own.mp4', 'fushi-root://documents/b.mkv'],
+    );
+    final List<raw.Row> specs = check.select(
+      'SELECT file_path, probed_at FROM video_file_specs',
+    );
+    expect(specs.length, 1, reason: '唯一键撞了：同一文件的旧探测缓存并掉');
+    expect(specs.single['file_path'], r'fushi-ext:D:\Anime\ep01.mkv');
+    expect(specs.single['probed_at'], 2, reason: '清单声明：留最近探测的那条');
+
+    expect(
+      check
+          .select(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' "
+            "AND name = 'idx_video_books_video_path'",
+          )
+          .length,
+      1,
+    );
+    final String plan = check
+        .select(
+          'EXPLAIN QUERY PLAN SELECT * FROM video_book_entries '
+          'WHERE video_path IN (?)',
+          <Object?>[r'fushi-ext:D:\Anime\ep01.mkv'],
+        )
+        .map((raw.Row r) => r['detail'] as String)
+        .join('\n');
+    expect(plan, contains('idx_video_books_video_path'));
+    check.close();
+
+    // 重跑一遍（台阶中途崩溃后下次开库从头跑）：一个值都不变。
+    downgrade();
+    db = FushiDatabase.atFile(path);
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    await db.close();
+    check = raw.sqlite3.open(path);
+    expect(videoPaths(check), after);
+    expect(
+      check.select('SELECT count(*) AS n FROM video_file_specs').single['n'],
+      1,
+    );
+    check.close();
   });
 }
