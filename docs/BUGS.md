@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5195 条。点号进各自文件。
+> 共 5196 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -53,6 +53,7 @@
 | [BUG-5910](bugs/BUG-5910-engine-rss-assert-process-wide.md) | ✅ | ✅ | 引擎测试用整个测试进程的 maxRss / currentRss 断言单次操作的峰值内存，并发伪红、早有高峰时假绿 |
 | [BUG-5910](bugs/BUG-5910-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5909](bugs/BUG-5909-libwebrtc-zero-byte-zip-cached.md) | 🚧 | 🚧 | 下载失败留下的 0 字节 / 半截 libwebrtc zip 被下次构建当成已下载 |
+| [BUG-5909](bugs/BUG-5909-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |
 | [BUG-5907](bugs/BUG-5907-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5906](bugs/BUG-5906-ext-action-popup-i18n-race.md) | ✅ | ✅ | ext-action-popup-i18n-race |
 | [BUG-5905](bugs/BUG-5905-server-ext-popup-theme.md) | ✅ | ✅ | 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405 |
