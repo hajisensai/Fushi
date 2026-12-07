@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show MiningClipFormat;
@@ -85,3 +88,28 @@ bool miningAudioFormatSelectable() {
 String miningAudioFormatSubtitle() => miningAudioFormatSelectable()
     ? t.mining_audio_format_hint
     : t.mining_audio_format_mp3_unavailable;
+
+/// 「句子音频格式」所在设置分组的 `SettingsSection.liveListenable`：有分组订阅（页面
+/// 开着）而本进程 ffmpeg 还没探过时探一次，探明后通知分组重建——没有 LAME 的设备一打开
+/// 页面就看到 MP3 置灰，不必先选一次 MP3 才发现（与原先手写行在 build 里先探再刷新同义）。
+Listenable sentenceAudioEncoderProbeListenable() =>
+    _SentenceAudioEncoderProbe.instance;
+
+class _SentenceAudioEncoderProbe extends ChangeNotifier {
+  static final _SentenceAudioEncoderProbe instance =
+      _SentenceAudioEncoderProbe();
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    // 每次读 [SentenceAudioEncoderSupport.instance]：测试会换掉这个进程级实例。
+    final SentenceAudioEncoderSupport support =
+        SentenceAudioEncoderSupport.instance;
+    if (support.available != null) return;
+    unawaited(
+      support.ensureProbed().then((_) {
+        if (hasListeners) notifyListeners();
+      }),
+    );
+  }
+}
