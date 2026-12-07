@@ -1,6 +1,8 @@
 // tool/local_gate.dart: the command line, the commit status it posts and the
 // verdicts it reads (a test item in which nothing ran is red, never green).
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
@@ -358,6 +360,53 @@ void main() {
         ),
         <String>['test/a/b_test.dart', 'test/c_test.dart'],
       );
+    });
+
+    // BUG-5916: pre_push_check prints repo-relative `fushi/test/...` lines
+    // (pre_push_check.dart `'  $t  [${why.join(',')}]'`); matching only
+    // `test/...` dropped every listed test and the tests item ran the scope
+    // guards alone.
+    test('pre_push_check --list as it really prints (fushi/ prefix)', () {
+      const String out =
+          'pre-push: 2 changed file(s), budget selection (--wide for everything)\n'
+          '  app tests: 2 = 1 scan-scope + 1 path-literal + 0 via-helper'
+          ' + 0 import-impact + 0 ci-config guards (deduplicated)\n'
+          '  fushi/test/a/b_test.dart  [scope]\n'
+          '  fushi/test/settings/c_test.dart  [path,import]\n';
+      expect(parsePrePushList(out), <String>[
+        'test/a/b_test.dart',
+        'test/settings/c_test.dart',
+      ]);
+      expect(prePushListCount(out), 2);
+      expect(prePushListMismatch(out), isNull);
+    });
+
+    test('a count the parse does not reach turns the selection red', () {
+      expect(
+        prePushListMismatch(
+          '  app tests: 3 = 3 scan-scope\n  fushi/test/a_test.dart  [scope]\n',
+        ),
+        contains('announced 3'),
+      );
+      expect(
+        prePushListMismatch('  fushi/test/a_test.dart  [scope]\n'),
+        isNotNull,
+      );
+      expect(
+        prePushListMismatch(
+          'pre-push: no changed files against the merge base; '
+          'nothing to check.\n',
+        ),
+        isNull,
+      );
+    });
+
+    // The fixture above copies pre_push_check's print format; this keeps the
+    // two from drifting apart again.
+    test('pre_push_check still prints its list in that format', () {
+      final String src = File('tool/pre_push_check.dart').readAsStringSync();
+      expect(src, contains("'  app tests: \${appTests.length} = '"));
+      expect(src, contains("stdout.writeln('  \$t  [\${why.join(',')}]');"));
     });
 
     test('path lists skip blanks and comments', () {

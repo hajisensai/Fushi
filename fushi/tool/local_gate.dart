@@ -355,14 +355,48 @@ GateVerdict judgeNodeTests(int exitCode, String output) {
   return GateVerdict.pass('$n node tests passed');
 }
 
-/// The test files of `pre_push_check.dart --list` (`  test/x_test.dart  [why]`).
+/// The test files of `pre_push_check.dart --list`, relative to `fushi/`. It
+/// prints them repo-relative (`  fushi/test/x_test.dart  [why]`); a bare
+/// `test/...` is taken as already relative.
+///
+/// BUG-5916 (2026-12-07): this only matched the bare form, so every listed
+/// test was dropped and the tests item ran the scope guards alone -- the
+/// path / import-selected tests the hosted affected-tests runs (and that were
+/// red on develop) never ran here. [prePushListCount] cross-checks the count.
 List<String> parsePrePushList(String output) => <String>[
   for (final RegExpMatch m in RegExp(
-    r'^\s+(test/\S+_test\.dart)\s+\[',
+    r'^\s+(?:fushi/)?(test/\S+_test\.dart)\s+\[',
     multiLine: true,
   ).allMatches(output))
     m.group(1)!,
 ];
+
+/// The count `pre_push_check.dart --list` announces (`  app tests: N = ...`),
+/// or null when the line is missing.
+int? prePushListCount(String output) {
+  final RegExpMatch? m = RegExp(
+    r'^\s*app tests: (\d+)',
+    multiLine: true,
+  ).firstMatch(output);
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
+/// The selection is only trusted when every announced test was parsed: a
+/// format drift must turn the item red, not silently shrink what it runs.
+String? prePushListMismatch(String output) {
+  final int? announced = prePushListCount(output);
+  final int parsed = parsePrePushList(output).toSet().length;
+  if (announced == null) {
+    // Its one legitimate count-less output: no change against the base.
+    if (parsed == 0 && output.contains('nothing to check')) return null;
+    return 'pre_push_check --list printed no app tests count';
+  }
+  if (announced != parsed) {
+    return 'pre_push_check --list announced $announced app tests, '
+        'parsed $parsed';
+  }
+  return null;
+}
 
 /// A plain path list (one per line, as tests_for_changes prints it).
 List<String> parsePathList(String output) => <String>[
@@ -716,6 +750,8 @@ Future<int> _gate(LocalGateOptions o) async {
           'pre_push_check --list exit ${selected.exitCode}',
         );
       }
+      final String? mismatch = prePushListMismatch(selected.output);
+      if (mismatch != null) return GateVerdict.fail(mismatch);
       final _Ran scoped = await _run(
         dart,
         <String>['tool/tests_for_changes.dart', '--scope-guards'],

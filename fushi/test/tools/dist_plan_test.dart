@@ -138,6 +138,80 @@ void main() {
       expect(scanSuiteRequirement('${_platform}isLinux').platforms, isEmpty);
     });
 
+    // BUG-5917: onnx_desktop_ffi_backend_guard_test's
+    // `isWindows || isLinux || isMacOS` pinned it to macOS, though the value
+    // is the same on every worker -- with no Mac free, the local gate stalled.
+    test(
+      'a check with the same value on every worker platform pins nowhere',
+      () {
+        Set<DistPlatform> pins(String src) =>
+            scanSuiteRequirement(src).platforms;
+        expect(
+          pins(
+            'final bool desktop = ${_platform}isWindows || '
+            '${_platform}isLinux || ${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // Mobile names in the chain do not change that.
+        expect(
+          pins(
+            'x = ${_platform}isAndroid || ${_platform}isMacOS || '
+            '${_platform}isWindows || ${_platform}isLinux;',
+          ),
+          isEmpty,
+        );
+        // The negation: false on every worker.
+        expect(
+          pins(
+            'x = !${_platform}isWindows && !${_platform}isLinux && '
+            '!${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // A chain that leaves a worker platform out still tells them apart.
+        expect(
+          pins('x = ${_platform}isWindows || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.windows},
+        );
+        expect(
+          pins('x = ${_platform}isMacOS || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.macos},
+        );
+        // Mixed operators are not an invariant chain.
+        expect(
+          pins(
+            'x = ${_platform}isWindows && ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // `&&` / `!` against an end takes part of the chain's term.
+        expect(
+          pins(
+            'x = a && ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        expect(
+          pins(
+            'x = !${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // An invariant chain elsewhere does not hide a real check.
+        expect(
+          pins(
+            'a = ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS; if (${_platform}isMacOS) {}',
+          ),
+          <DistPlatform>{DistPlatform.macos},
+        );
+      },
+    );
+
     test('test-on selectors', () {
       expect(
         scanSuiteRequirement("$_testOn('windows')").platforms,
