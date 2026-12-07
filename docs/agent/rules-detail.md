@@ -22,7 +22,25 @@
 
 ## 合并 PR 看作者
 
-- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧有一条会变红的门 `.github/workflows/pr-merge-gate.yml`（白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死）；它默认是建议性的——本仓刻意不设分支保护，因为日常大量直推 develop，加 required check 会把直推一起挡掉。要改白名单必须用户点头。
+- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧有一条会变红的门 `.github/workflows/pr-merge-gate.yml`（白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死）；它**不在** develop 的必过检查里：它靠 `pull_request_target` 触发，GitHub 自 2026-12-02 起对公开仓库默认拦这个事件，每次都是 `startup_failure`、在 PR 上不出结论（放开要改仓库的 Actions 事件策略，见拍板项 infra-pr-merge-gate-prt-policy），所以作者白名单仍由合并任务人工判。要改白名单必须用户点头。
+
+## 合并走集成 PR（develop 有必过检查）
+
+- **2026-12-07 起 `develop` 有 ruleset「develop: CI 红就不能合」**（拍板 infra-develop-required-checks，2026-11-30 用户拍「做」；起因 #4661 带着单元测试的红合进 develop，develop 的 APK 构建红了好几个小时）。规则：改动只能经 PR 进 `develop`（0 个审批即可），PR 头上的必过检查全绿才能合；不许强推、不许删 `develop`。**人和 agent 没有绕过权**（仓库所有者也不在 bypass 名单里）；只有 GitHub Actions 集成（app 15368）能绕过，给的是用 `GITHUB_TOKEN` 推回 `develop` 的自动化：`bug-number-settle.yml`、`dev-activity.yml`、`star-history.yml`。
+- **必过检查只有 5 项**：`ci-required`（`main.yml` 的汇总 job：plan / host-test-libs / browser-extension / build（analyze + 包测试）/ unit-tests 4 片或 affected-tests 全部 success 或被 plan 有意跳过）与 history-guard 的 `no-old-history`、`no-shallow-fetch`、`no-tracked-secrets`、`regex-ledger-monotonic`。挑选标准是「每个 PR 必定上报、近期伪红少」：
+  - 被 workflow 级 `paths:` 过滤掉的 workflow 根本不建 run，必过检查会永远等上报、PR 永远合不进去（GitHub 零提示）。所以 `main.yml` 不再挂 workflow 级 `paths:`，输入清单挪进 plan 的 `FUSHI_PATH_FILTER`，改动不碰它时各 job 跳过、`ci-required` 照样上报；守卫 `fushi/test/build/pr_tiered_gate_guard_test.dart`「必过检查 ci-required」。
+  - `unit-tests` 是矩阵（跑时叫 `unit-tests (0/4)`…，被跳过时叫字面量 `unit-tests (${{ matrix.shard }}/4)`），与 `affected-tests` 互斥，单列哪个名字都会让另一种 PR 永远等，所以只认汇总。
+  - 不放平台构建类（`build-multiplatform.yml`、`native-*-gate`、`golden-tests`、`server-gate`、`dart-format` / `rust-format` 等）：有 `paths:` 过滤或偶发掉线，红了照常按根因修，但不挡合并。`pr-merge-gate` 的 `author-allowlist` 也不放（`pull_request_target` 被 GitHub 默认策略拦，见上一节）。
+  - 要加新必过项：先确认它每个 PR 都上报（无 workflow 级 `paths:`、不是矩阵名、不是 `pull_request_target`），再改 ruleset（`gh api repos/hajisensai/Fushi/rulesets/<id>`）并同步本节。
+- **合并任务的流程**（取代以前的「合完 `git push origin HEAD:develop`」）：
+  1. 从 `origin/develop` 建干净 worktree 与集成分支 `integ/<日期-序号>`，`git merge --no-ff` 逐条合入要合的 PR 分支，解冲突、跑那一次全量 analyze（见下文「全量 analyze 只在合并时跑」）。
+  2. `git push origin HEAD:refs/heads/integ/<日期-序号>`，`gh pr create --base develop --head integ/<日期-序号>`，正文逐行列出被集成的 PR（`#N`）。
+  3. 等集成 PR 的必过检查出结论：`gh pr checks <集成PR> --required`；要等就后台跑 `wait-ci` / `run_in_background`，不 `--watch` 空等。红了按根因修，修复提交推到同一集成分支（伪红先分型，确属掉线再 `gh run rerun <run> --failed`）。
+  4. 绿了 `gh pr merge <集成PR> --merge`。**必须是 merge commit**：不 `--squash` / `--rebase`，否则被集成 PR 的头提交在 `develop` 上不可达，GitHub 不会把它们标成 MERGED。合完逐条 `gh pr view <N> --json state` 核对是 `MERGED`，不是的再查。
+  5. 单条 PR 且它自己的必过检查已绿：直接 `gh pr merge <N> --merge`，不必另开集成 PR。
+- **`develop` 自身红时**所有 PR 的 `ci-required` 都会红（快门的目录枚举守卫、全量单测都在合并结果上跑），合并会整体卡住：先开 PR 修 `develop` 的红，修复 PR 绿了合进去，其余 PR 重跑后再合。不靠关 ruleset 绕过；确实要临时停用 ruleset 属于用户决策，先问。
+- **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`；`gh pr merge` 报 `Required status check "ci-required" is expected` / `... is failing`。改走上面的流程或去修红，不找绕过。
+- **排队代价**：2026-12-07 实测 CI 积压时 PR 上的 job 排队中位约 6 小时（main.yml 近 60 次 PR run：plan 排队中位 354 分钟），`ci-required` 还要在最后一个 job 结束后再排一次队；平时 Linux job 排队 p75 约 29 分钟。合并任务按这个节奏排，不为它空等。
 
 ## 集成分支不追 develop
 
@@ -94,7 +112,7 @@
 
 ## 全量 analyze 只在合并时跑
 
-- **开 PR 不跑全量 analyze，合并时跑一次（2026-11-24 用户拍板，取代 2026-10-02 的「推送前只跑 analyze」）**：开发分支 push / 开 PR 前本机**不跑**全量 analyze，PR 上的 analyze 由 CI 快门跑。起因：开发会话开 PR 前跑全量 analyze，本机分不到 CPU 卡住，`TaskStop` 又只结束外层 bash、analyze 进程树残留，维护者手动结束（反馈 SBuUIb9dYT，原话「pr之前也不用全量测试了，合并审查的完毕提交跑一次就行了」）。全量 `dart tool/heavy.dart -- flutter analyze --no-pub`（与 CI 同版本 3.50.0，含 test 目录，CI 把 warning 当致命）只在两处各跑一次：合并任务审查完、合并结果提交后推 `develop` 前；不经 PR 直推 `develop` 的改动推前。过了就推；单测、源码扫描守卫与全量套件一律交给 PR / develop CI，红了按 CI 日志修。**全量 analyze 只在最后跑一次（2026-10-25 用户拍板）**：开发中改完一处不跑全量 analyze（要早看就 `dart tool/heavy.dart -- dart analyze <改动文件>`）；开发分支开 PR 前也不跑；批量合并只在集成后的结果上跑一次，**不逐分支各跑一遍**——每次是 2–3 分钟加一个 3.4–4 GB 的 dart 进程，CI 本来就跑 analyze 且不在关键路径上。`tool/pre_push_check.dart`（analyze + 目录枚举守卫 + 按改动点名的守卫与测试）**不再是推送门**，也不要主动跑（2026-11-18 起它的选测就是 PR CI 的快门 `affected-tests`，PR 上默认不再跑全量，见 [build.md](build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）：完整模式一次 3–15 分钟、多会话并发时还要在本机调度器里排队，用户判断不值。工具保留，只在你自己想先在本地筛一遍守卫时用（`--quick` 只跑守卫类、`--list` 只看会跑什么）。**已知代价**：9/20–30 上游 36 个 PR 的 CI 红里有 18 个红在源码扫描守卫上、analyze 只抓得到 1 个——这类回归现在会到 PR CI 才暴露，不能把「analyze 过了」说成「CI 会绿」。**PR CI 的结论由合并任务读（2026-11-20）**：开发会话推完即停，不留下来等 CI、不开 Auto-fix / PR 监视——近 10 天各会话被 CI 事件唤醒 966 轮，真改了代码的只有 17%，每次唤醒都要重读整段主上下文；合并任务在合并前对每条 PR 读一次现成结论，红了在那里按根因修（[fast-workflow.md](fast-workflow.md#等待与缓存)）。
+- **开 PR 不跑全量 analyze，合并时跑一次（2026-11-24 用户拍板，取代 2026-10-02 的「推送前只跑 analyze」）**：开发分支 push / 开 PR 前本机**不跑**全量 analyze，PR 上的 analyze 由 CI 快门跑。起因：开发会话开 PR 前跑全量 analyze，本机分不到 CPU 卡住，`TaskStop` 又只结束外层 bash、analyze 进程树残留，维护者手动结束（反馈 SBuUIb9dYT，原话「pr之前也不用全量测试了，合并审查的完毕提交跑一次就行了」）。全量 `dart tool/heavy.dart -- flutter analyze --no-pub`（与 CI 同版本 3.50.0，含 test 目录，CI 把 warning 当致命）只在一处跑一次：合并任务审查完、合并结果提交后，推集成分支开集成 PR 前（`develop` 不再接受直推，见「合并走集成 PR」）。过了就推；单测、源码扫描守卫与全量套件一律交给 PR / develop CI，红了按 CI 日志修。**全量 analyze 只在最后跑一次（2026-10-25 用户拍板）**：开发中改完一处不跑全量 analyze（要早看就 `dart tool/heavy.dart -- dart analyze <改动文件>`）；开发分支开 PR 前也不跑；批量合并只在集成后的结果上跑一次，**不逐分支各跑一遍**——每次是 2–3 分钟加一个 3.4–4 GB 的 dart 进程，CI 本来就跑 analyze 且不在关键路径上。`tool/pre_push_check.dart`（analyze + 目录枚举守卫 + 按改动点名的守卫与测试）**不再是推送门**，也不要主动跑（2026-11-18 起它的选测就是 PR CI 的快门 `affected-tests`，PR 上默认不再跑全量，见 [build.md](build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）：完整模式一次 3–15 分钟、多会话并发时还要在本机调度器里排队，用户判断不值。工具保留，只在你自己想先在本地筛一遍守卫时用（`--quick` 只跑守卫类、`--list` 只看会跑什么）。**已知代价**：9/20–30 上游 36 个 PR 的 CI 红里有 18 个红在源码扫描守卫上、analyze 只抓得到 1 个——这类回归现在会到 PR CI 才暴露，不能把「analyze 过了」说成「CI 会绿」。**PR CI 的结论由合并任务读（2026-11-20）**：开发会话推完即停，不留下来等 CI、不开 Auto-fix / PR 监视——近 10 天各会话被 CI 事件唤醒 966 轮，真改了代码的只有 17%，每次唤醒都要重读整段主上下文；合并任务在合并前对每条 PR 读一次现成结论，红了在那里按根因修（[fast-workflow.md](fast-workflow.md#等待与缓存)）。
 
 ## Dart/Flutter 改动的测试纪律
 
