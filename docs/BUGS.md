@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5210 条。点号进各自文件。
+> 共 5211 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5939](bugs/BUG-5939-windows-webview-texture-half-pixel.md) | ✅ | ✅ | Windows 分数 DPI 下 WebView 纹理原点落在半像素，弹窗偶发发糊错位 |
 | [BUG-5938](bugs/BUG-5938-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5937](bugs/BUG-5937-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |
 | [BUG-5936](bugs/BUG-5936-dict-sandbox-dark-canvas-blank-swap.md) | ✅ | ✅ | 深色主题下带脚本的词典词条换入沙箱后白底、换入时整块空白 |
