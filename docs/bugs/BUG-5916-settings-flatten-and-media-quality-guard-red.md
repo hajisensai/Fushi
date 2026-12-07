@@ -13,6 +13,7 @@
   - 两条 `srs-mining-deck`：089095f903 起制卡落点先按激活配置解析复习库，`srsStoreProvider` 给的 store 不是那份库就经 `srsProfileStoresProvider` 另开，测试 AppModel 没开 SRS 存储，抛 `SRS storage requested before the database was opened`，复习行整组不渲染。测试改为同时覆写 `srsLibrariesProvider`，让激活库就是测试 store。
   - 20 s pending timer：媒体子页挂上就探 ffmpeg 编码器。改为套件级 `installNoSentenceAudioEncoderProbe`（`flutter_test_config.dart` 第 14 项，与第 4 项视频规格探测同一治法）：测试进程不起 ffmpeg，探测立即按「无 ffmpeg」降级。
   - local_gate 看不见它们：`parsePrePushList` 的正则不认 `fushi/` 前缀，pre_push 选出的测试全被丢掉，tests.txt 只剩目录枚举型守卫（597 个）。正则改认前缀，并与 pre_push 公布的 `app tests: N` 对账，数目对不上 tests 项直接红。
+  - 选择补全后又露出两处 develop 既有红：① `dist_shim_test` 的夹具自检——5efd9cb089 给 `worker_proc.sh` 加了 `. "$1/tool/flutter_sdk_env.sh"`（source 被跑快照自带的文件），自检的「任意引入」正则把它算进去而同伴正则不认，两边处数对不上；改为不把 `$1/tool/` 下 dist_test 以外的 source 算作要装的同伴（`test/helpers/dist_worker_scripts.dart`）。② `sync_settings_layout_golden_test` 的互联页 golden：页面内容已长过视口高度（wide 2400、narrow 3800），底部被裁；视口加到 2500 / 4200 并重生成两张基线。
   - `magpie_per_game_upscaling_test` 本机定向跑通过（与其余 11 个 suite 同批，206 条全过），托管那次 30 s 超时未复现。
 - **[x] ② 已加自动化测试** — 原守卫与 flatten 测试转绿；`fushi/test/tools/local_gate_test.dart` 加 `fushi/` 前缀解析、计数对账（对不上判红、nothing-to-check 放行）与 pre_push 输出格式的源码锁。
 - **备注**：与 BUG-5915 无关；那次修复之后它们照样红。

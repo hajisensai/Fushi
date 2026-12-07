@@ -72,6 +72,7 @@ class SchedNode {
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
     this.memShortWhy,
+    this.memShortUnits,
   });
 
   final String name;
@@ -151,6 +152,16 @@ class SchedNode {
   /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
   /// until the backoff ends.
   final String? memShortWhy;
+
+  /// How many units the batch its worker last refused for memory had,
+  /// until a batch runs there again; null: none. Its next batch is cut to
+  /// at most half of it, units only some nodes may run first
+  /// (sched_policy.dart _cut): a batch's need follows its size
+  /// (schedBatchMeasuredMb), so a machine short for one batch fits a
+  /// smaller one -- the suites only it may run (BUG-5917: a 16 GB Mac
+  /// refused every 40-suite batch, and the 5 Mac-only suites always rode in
+  /// one, until they stalled out as not run).
+  final int? memShortUnits;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest

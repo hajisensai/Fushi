@@ -53,6 +53,7 @@ SchedNode _remote(
   int? memBudgetMb,
   Map<String, int> measuredMb = const <String, int>{},
   String? memShortWhy,
+  int? memShortUnits,
 }) => SchedNode(
   name: name,
   platform: platform,
@@ -68,6 +69,7 @@ SchedNode _remote(
   warm: warm,
   busySlots: busySlots,
   memShortWhy: memShortWhy,
+  memShortUnits: memShortUnits,
 );
 
 SchedUnit _u(
@@ -2450,6 +2452,44 @@ void main() {
       );
       expect(schedLeastMeasured(all, null), all);
       expect(schedLeastMeasured(null, two), two);
+    });
+
+    test('a node that refused a batch for memory is cut half that, the units '
+        'only it may run first', () {
+      final List<SchedUnit> pending = <SchedUnit>[
+        for (int i = 1; i <= 30; i++) _u(i, 10000),
+        for (int i = 31; i <= 33; i++)
+          _u(i, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
+      ];
+      List<int> cut(int? refused) => schedPlace(
+        _world(
+          <SchedNode>[
+            _remote(
+              'mac',
+              platform: DistPlatform.macos,
+              slots: 1,
+              memShortUnits: refused,
+            ),
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              pending: pending,
+            ),
+          ],
+        ),
+      ).single.units;
+      expect(
+        cut(null).length,
+        greaterThan(5),
+        reason: 'no refusal: the usual cut',
+      );
+      expect(cut(10).length, 5);
+      expect(cut(10).take(3), <int>[31, 32, 33]);
+      expect(cut(4), <int>[31, 32], reason: 'half of 4, Mac-only first');
+      expect(cut(1).length, 1);
     });
 
     test('too few batches of the class, or sizes not recorded: none, and the '

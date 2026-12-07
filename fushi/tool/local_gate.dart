@@ -53,7 +53,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'test_flow/git_bash.dart';
-import 'test_flow/step_processes.dart';
 
 const String kLocalGateDefaultRepo = 'hajisensai/Fushi';
 const String kLocalGateContextPrefix = 'local-gate/';
@@ -432,23 +431,25 @@ class _Ran {
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
-/// Started through [StepProcesses] (a Job Object / process group of its
-/// own): what the command leaves behind -- a `flutter test` child, a stray
-/// `dart` -- ends with it instead of outliving the gate (the scheduler
-/// daemon heavy starts is spawned outside every job, sched_launch.dart).
+/// A plain `Process.start`, not a StepProcesses job: the commands here are
+/// supervisors of their own (dist_test / heavy put themselves in a Job
+/// Object and spawn the scheduler daemon outside every job), and inside a
+/// step job both dist_test clients of a gate run died mid-run (BUG-5918;
+/// step_processes_guard_test.dart lists this site).
 Future<_Ran> _run(
   String exe,
   List<String> args, {
   required String cwd,
   required File log,
   String? stdinText,
-}) => inStepProcesses((StepProcesses steps) async {
+}) async {
   final IOSink sink = log.openWrite(mode: FileMode.append);
   sink.writeln('\$ $exe ${args.join(' ')}   (in $cwd)');
   final StringBuffer out = StringBuffer();
   final Process p;
   try {
-    p = await steps.start(exe, args, workingDirectory: cwd);
+    // BUG-5918: not a step job (see above).
+    p = await Process.start(exe, args, workingDirectory: cwd);
   } on ProcessException catch (e) {
     sink.writeln('could not start: $e');
     await sink.close();
@@ -465,11 +466,10 @@ Future<_Ran> _run(
   await p.stdin.close();
   final int code = await p.exitCode;
   await Future.wait(<Future<void>>[a, b]);
-  await steps.end(p);
   sink.writeln('-> exit $code');
   await sink.close();
   return _Ran(code, out.toString());
-});
+}
 
 String _git(String cwd, List<String> args) {
   final ProcessResult r = Process.runSync('git', args, workingDirectory: cwd);

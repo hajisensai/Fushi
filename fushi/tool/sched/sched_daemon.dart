@@ -479,6 +479,7 @@ class _RemoteNode {
   String? memShortWhyAt(int nowUs) =>
       nowUs < _state.memShortUntilUs ? _state.memShortWhy : null;
   int get memShortStreak => _state.memShortStreak;
+  int get memShortUnits => _state.memShortUnits;
 
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
@@ -1895,6 +1896,7 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           measuredMb: _measuredOn(n.name),
           memShortWhy: n.memShortWhyAt(now),
+          memShortUnits: n.memShortUnits > 0 ? n.memShortUnits : null,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2865,8 +2867,12 @@ class SchedDaemon {
       }
       // It ran (to whatever end): the units' stall clocks start over.
       j.ran(t.units);
-      if (n.memShortStreak != 0) {
-        n.update((SchedRemoteNodeState s) => s.memShortStreak = 0);
+      if (n.memShortStreak != 0 || n.memShortUnits != 0) {
+        n.update(
+          (SchedRemoteNodeState s) => s
+            ..memShortStreak = 0
+            ..memShortUnits = 0,
+        );
       }
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
@@ -3001,7 +3007,8 @@ class SchedDaemon {
                 now +
                 busyBackoff.inMicroseconds *
                     schedBusyBackoffFactor(s.memShortStreak)
-            ..memShortWhy = message;
+            ..memShortWhy = message
+            ..memShortUnits = t.units.length;
         });
       // Whatever its numbers say, the node is only unavailable for now:
       // what it was asked for is held to what it could ever admit

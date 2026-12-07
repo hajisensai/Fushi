@@ -48,8 +48,13 @@ final RegExp _siblingReference = RegExp(
 /// 任意一处引入（不论写法）：行首 source，或 `bash` 执行 dist_test 目录 /
 /// 脚本目录变量下的东西，或 `installed_script`。自检要求它与
 /// [_siblingReference] 处数相等。
+///
+/// 不算：source 被跑的快照（checkout 参数 `$1`）里 dist_test 以外的文件，如
+/// `worker_proc.sh` 的 `. "$1/tool/flutter_sdk_env.sh"`——那是快照自带的、
+/// 有 `[ -f ]` 保护，不是要随脚本装的同伴（5efd9cb089 起；夹具自检因它在
+/// develop 上一直红，BUG-5916 跑 local_gate 时查出）。
 final RegExp _anyReference = RegExp(
-  r'^[ \t]*(?:\.|source)[ \t]+\S'
+  r'^[ \t]*(?:\.|source)[ \t]+(?!"?\$1/tool/(?!dist_test/))\S'
   r'|\bbash[ \t]+"?(?:\S*dist_test/|\$(?:here|WD|SCRIPTS)/|\$W/worker_)'
   r'|\binstalled_script[ \t]+\S',
   multiLine: true,
