@@ -469,6 +469,7 @@ fn load(c: &Connection) -> (Evidence, Census) {
                 anchor_at: (kind == "importAnchor").then_some(at),
                 revokes,
                 remap_of: None,
+                deleted_anki_card: None,
             });
         }
     }

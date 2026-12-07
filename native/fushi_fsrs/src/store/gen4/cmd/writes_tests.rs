@@ -579,6 +579,47 @@ fn importing_remapped_logs_keeps_the_alias_table_incremental() {
     assert_rebuild_is_identity(&w.t(), w.p.col);
 }
 
+/// 来源包里已删除的 Anki 卡的 revlog（BUG-4657）挂在 `deleted_anki_card(默认牌组, 来源卡 id)` 上，日志带着来源卡 id
+/// （`ankiDeletedCard`）。别名层按公式验得上这张卡，增量证明成立：每块 0 次别名表整表重算；末尾与从头重建逐字相同
+/// （以前来源卡 id 不随日志带、这张卡验不上，每次收尾都整表重算）。
+#[test]
+fn importing_deleted_card_revlogs_keeps_the_alias_table_incremental() {
+    let lib = library();
+    let w = W::new(&lib);
+    let default_deck = rules::builtin_default_deck(CANONICAL);
+    const CARDS: i64 = 6;
+    const LOGS: i64 = 3;
+    let mut cid: i64 = 1_500_000_000_000;
+    for batch in 0..3 {
+        let mut items = Vec::new();
+        for _ in 0..CARDS {
+            cid += 1;
+            let card = rules::deleted_anki_card(&default_deck, cid);
+            for k in 0..LOGS {
+                let revlog = 1_600_000_000_000 + cid % 1_000_000 * 1_000 + k * 86_400_000;
+                items.push(json!({"e": {"t": "log", "x": {
+                    "id": rules::imported_revlog(&card, revlog).text(), "p": P, "card": card.text(),
+                    "kind": "review", "rating": 3, "at": revlog, "ts": "wall", "origin": "anki",
+                    "rtype": if k == 0 { "learn" } else { "review" }, "dur": 1_000, "alg": "anki",
+                    "utcOff": 0, "rollover": 4, "fv": 1, "ankiId": revlog,
+                    "res": {"queue": "review", "ivl": k + 1, "step": 0, "reps": k + 1, "lapses": 0,
+                        "scheduler": "fushi"},
+                    "ankiDeletedCard": cid
+                }}}));
+            }
+        }
+        let v =
+            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        assert_eq!(
+            v["settled"]["aliasRebuilds"],
+            json!(0),
+            "batch {batch}: {}",
+            v["settled"]
+        );
+    }
+    assert_rebuild_is_identity(&w.t(), w.p.col);
+}
+
 /// `purge` 与 `checkpoint`：状态相同；清除的实体进 `purged`。
 #[test]
 fn purge_and_checkpoint_match_protocol_3() {

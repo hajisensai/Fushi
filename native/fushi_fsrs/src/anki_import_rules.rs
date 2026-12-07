@@ -44,14 +44,29 @@ pub const REMAP_OF_KEY: &str = "remapOf";
 /// [extra]（日志 JSON 里不认识的键，对象原文）里 [REMAP_OF_KEY] 的文本值；没有、不是文本 = None。只是验算的输入：
 /// 值是导入文件给的、不可信，别名层只在 `remapped_log(卡, 值) == 日志 ID` 时才认。先按子串筛，绝大多数日志不必解析。
 pub fn remap_origin(extra: &str) -> Option<String> {
-    if !extra.contains(REMAP_OF_KEY) {
+    match extra_value(extra, REMAP_OF_KEY)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// 已删除 Anki 卡的来源卡 id 的键（日志 JSON 顶层键，落在 `Log4.extra`）：来源包里卡已删、revlog 还在的复习挂在
+/// `gen4_ids::rules::deleted_anki_card(默认牌组, 来源卡 id)` 上（Dart `_importDeletedCardChunk`，BUG-4657），来源卡 id
+/// 随日志带着，别名层才能按公式验这张卡（`gen4_ids/alias.rs` `deleted_cards`）。Dart 的对应常量是 `srsAnkiDeletedCardKey`。
+pub const ANKI_DELETED_CARD_KEY: &str = "ankiDeletedCard";
+
+/// [extra] 里 [ANKI_DELETED_CARD_KEY] 的整数值；没有、不是整数 = None。同 [remap_origin]：只是验算的输入，不可信。
+pub fn deleted_card_origin(extra: &str) -> Option<i64> {
+    extra_value(extra, ANKI_DELETED_CARD_KEY)?.as_i64()
+}
+
+/// [extra]（日志 JSON 里不认识的键，对象原文）里键 [key] 的值。先按子串筛，绝大多数日志不必解析。
+fn extra_value(extra: &str, key: &str) -> Option<serde_json::Value> {
+    if !extra.contains(key) {
         return None;
     }
-    match serde_json::from_str::<serde_json::Value>(extra)
-        .ok()?
-        .get(REMAP_OF_KEY)?
-    {
-        serde_json::Value::String(s) => Some(s.clone()),
+    match serde_json::from_str::<serde_json::Value>(extra).ok()? {
+        serde_json::Value::Object(mut m) => m.remove(key),
         _ => None,
     }
 }
@@ -174,6 +189,23 @@ mod tests {
             "not json remapOf",
         ] {
             assert_eq!(remap_origin(extra), None, "{extra}");
+        }
+    }
+
+    /// 已删除卡的来源卡 id 只认整数值。
+    #[test]
+    fn deleted_card_origin_reads_only_an_integer() {
+        assert_eq!(
+            deleted_card_origin(r#"{"ankiDeletedCard":1500000000001}"#),
+            Some(1_500_000_000_001)
+        );
+        for extra in [
+            "{}",
+            r#"{"ankiDeletedCard":"1500000000001"}"#,
+            r#"{"ankiDeletedCard":1.5}"#,
+            r#"{"note":"ankiDeletedCard"}"#,
+        ] {
+            assert_eq!(deleted_card_origin(extra), None, "{extra}");
         }
     }
 

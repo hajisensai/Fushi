@@ -1694,6 +1694,7 @@ class _Importer {
             reps: reps,
             lapses: lapses,
             lastRated: lastRated,
+            deletedAnkiCard: cid,
           ),
         );
         nearby.add(<SrsReviewLog>[
@@ -2376,6 +2377,8 @@ class _Importer {
     return SrsReviewLog.fromJson(j);
   }
 
+  /// [deletedAnkiCard]：挂在已删除 Anki 卡上的日志（[_importDeletedCardChunk]）给来源卡 id，随日志带着
+  /// （[srsAnkiDeletedCardKey]），内核别名层才验得上 [cardId]。
   SrsReviewLog _revlogLog(
     String cardId,
     _SrcRevlog r, {
@@ -2383,6 +2386,7 @@ class _Importer {
     required int reps,
     required int lapses,
     required int? lastRated,
+    int? deletedAnkiCard,
   }) {
     final bool manual = !r.isFiltered && !r.isRating;
     return SrsReviewLog(
@@ -2404,6 +2408,9 @@ class _Importer {
           ? null
           : _revlogResult(r, reps: reps, lapses: lapses, lastRated: lastRated),
       ankiRevlogId: r.id,
+      extra: deletedAnkiCard == null
+          ? const <String, Object?>{}
+          : <String, Object?>{srsAnkiDeletedCardKey: deletedAnkiCard},
     );
   }
 
