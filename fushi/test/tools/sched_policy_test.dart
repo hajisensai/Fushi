@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
+import '../../tool/test_flow/heavy_history.dart' show heavyBookFromPeaks;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, distAnalyzeScopeParent;
@@ -2402,6 +2403,70 @@ void main() {
       expect(_nodesOf(ps), <String>{'mac', 'linux'});
       // The local-only job waits for the earliest local slot.
       expect(schedEta(w, 'L', extras: extras), const Duration(minutes: 10));
+    });
+  });
+
+  group('a test batch books by the batches of its size (BUG-5917)', () {
+    test('size classes are powers of two', () {
+      expect(<int>[1, 2, 3, 4, 5, 8, 9, 44].map(schedUnitsClass), <int>[
+        1,
+        2,
+        4,
+        4,
+        8,
+        8,
+        16,
+        64,
+      ]);
+    });
+
+    test('a small batch is booked by small batches, not by the key\'s '
+        'fattest ones', () {
+      // self-mac's test key, shaped like its 14 days: small batches ~1-5 GB,
+      // big ones up to 7.3 GB, so the key over every size books 7680 MB.
+      final List<SchedPeakSample> samples = <SchedPeakSample>[
+        for (int i = 0; i < 20; i++) (mb: 1200 + i * 200, units: 1 + i % 2),
+        for (int i = 0; i < 20; i++) (mb: 5000 + i * 120, units: 40),
+      ];
+      final int all = heavyBookFromPeaks(<int>[
+        for (final SchedPeakSample s in samples) s.mb,
+      ])!;
+      final int two = schedBatchMeasuredMb(samples, 2)!;
+      expect(all, greaterThanOrEqualTo(7680));
+      expect(
+        two,
+        heavyBookFromPeaks(<int>[for (int i = 0; i < 20; i++) 1200 + i * 200]),
+      );
+      expect(two, lessThan(6452), reason: '16 GB Mac: 8.5 GB less 2 GB kept');
+      expect(
+        schedBatchMeasuredMb(samples, 44),
+        all,
+        reason: 'a batch of the biggest class takes every size in',
+      );
+      expect(
+        schedLeastMeasured(all, two),
+        two,
+        reason: 'the size class lowers the key\'s booking, never raises it',
+      );
+      expect(schedLeastMeasured(all, null), all);
+      expect(schedLeastMeasured(null, two), two);
+    });
+
+    test('too few batches of the class, or sizes not recorded: none, and the '
+        'key\'s measurement over every size stands', () {
+      expect(
+        schedBatchMeasuredMb(<SchedPeakSample>[
+          for (int i = 0; i < 4; i++) (mb: 1000, units: 1),
+          for (int i = 0; i < 20; i++) (mb: 7000, units: 40),
+        ], 1),
+        isNull,
+      );
+      expect(
+        schedBatchMeasuredMb(<SchedPeakSample>[
+          for (int i = 0; i < 20; i++) (mb: 1000, units: null),
+        ], 1),
+        isNull,
+      );
     });
   });
 }

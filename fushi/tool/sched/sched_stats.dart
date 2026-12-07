@@ -105,6 +105,7 @@ class SchedTaskRecord {
     this.peakNone,
     String? memKey,
     this.overCapMb,
+    this.units,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -120,6 +121,10 @@ class SchedTaskRecord {
   final int? exitCode;
   final String? infra;
   final bool speculative;
+
+  /// How many units (suites, for a test) the batch ran (journal `units`);
+  /// null on lines that do not say.
+  final int? units;
 
   /// The batch's peak memory: this machine's Job peak, or what a remote
   /// worker's sampler saw its process group take (worker_proc.sh
@@ -188,6 +193,9 @@ class SchedTaskRecord {
       peakNone: j['peakNone'] is String ? j['peakNone']! as String : null,
       memKey: j['memKey'] is String ? j['memKey']! as String : null,
       overCapMb: j['overCapMb'] is int ? j['overCapMb']! as int : null,
+      units: j['units'] is int && (j['units']! as int) > 0
+          ? j['units']! as int
+          : null,
     );
   }
 

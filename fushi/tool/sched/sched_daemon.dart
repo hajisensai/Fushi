@@ -78,11 +78,7 @@ import 'sched_remote_nodes.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
 import 'sched_stats.dart'
-    show
-        SchedTaskOutcome,
-        kSchedMeasuredMaxSamples,
-        kSchedMeasuredWindow,
-        schedMeasuredBookMb;
+    show SchedTaskOutcome, kSchedMeasuredWindow, schedMeasuredBookMb;
 import 'sched_work.dart';
 import 'sched_worker_scripts.dart';
 
@@ -905,10 +901,13 @@ class SchedDaemon {
   late final SchedPeakStore _peakStore = SchedPeakStore(heavyDir);
 
   /// Remote node -> memory key (SchedJob.memKey) -> peaks its worker
-  /// reported, oldest first ([_peakStore]): what a batch under that key
-  /// books there ([SchedNode.measuredMb], schedMeasuredBookMb).
-  final Map<String, Map<String, List<int>>> _peaks =
-      <String, Map<String, List<int>>>{};
+  /// reported with each batch's size, oldest first ([_peakStore]): what a
+  /// batch under that key books there ([SchedNode.measuredMb],
+  /// schedMeasuredBookMb over the newest of all sizes), and what a test
+  /// batch of a given size needs there ([_batchMeasuredOn]). Kept to
+  /// [kSchedPeakSamplesKept], so a size class has samples of its own.
+  final Map<String, Map<String, List<SchedPeakSample>>> _peaks =
+      <String, Map<String, List<SchedPeakSample>>>{};
 
   /// Remote node -> memory key -> the most a batch under that key had
   /// reached when its worker ended it at its ceiling there (DIST_MEM_CAP_MB,
@@ -954,15 +953,28 @@ class SchedDaemon {
     _peaks.clear();
     _pastCap.clear();
     for (final SchedPeak p in all) {
-      _notePeak(p.node, p.memKey, p.peakMb, overCap: p.overCapMb != null);
+      _notePeak(
+        p.node,
+        p.memKey,
+        p.peakMb,
+        units: p.units,
+        overCap: p.overCapMb != null,
+      );
     }
   }
 
-  void _notePeak(String node, String key, int peakMb, {bool overCap = false}) {
-    final List<int> peaks = (_peaks[node] ??= <String, List<int>>{})[key] ??=
-        <int>[];
-    peaks.add(peakMb);
-    if (peaks.length > kSchedMeasuredMaxSamples) peaks.removeAt(0);
+  void _notePeak(
+    String node,
+    String key,
+    int peakMb, {
+    int? units,
+    bool overCap = false,
+  }) {
+    final List<SchedPeakSample> peaks =
+        (_peaks[node] ??= <String, List<SchedPeakSample>>{})[key] ??=
+            <SchedPeakSample>[];
+    peaks.add((mb: peakMb, units: units));
+    if (peaks.length > kSchedPeakSamplesKept) peaks.removeAt(0);
     if (overCap && schedMemKeyFixedShape(key)) {
       final Map<String, int> past = _pastCap[node] ??= <String, int>{};
       if (peakMb > (past[key] ?? 0)) past[key] = peakMb;
@@ -978,9 +990,13 @@ class SchedDaemon {
   Map<String, int> _measuredOn(String node) {
     _refreshPeaks();
     final Map<String, int> out = <String, int>{
-      for (final MapEntry<String, List<int>> e
-          in (_peaks[node] ?? const <String, List<int>>{}).entries)
-        if (schedMeasuredBookMb(e.value) case final int mb) e.key: mb,
+      for (final MapEntry<String, List<SchedPeakSample>> e
+          in (_peaks[node] ?? const <String, List<SchedPeakSample>>{}).entries)
+        if (schedMeasuredBookMb(<int>[
+              for (final SchedPeakSample s in e.value) s.mb,
+            ])
+            case final int mb)
+          e.key: mb,
     };
     for (final MapEntry<String, int> e
         in (_pastCap[node] ?? const <String, int>{}).entries) {
@@ -1907,7 +1923,12 @@ class SchedDaemon {
   /// numbers sent with a remote batch are made. The need is held to the
   /// node's limit (schedRemoteCapMb, schedRemoteLimitMb), so its worker can
   /// always admit it once the machine's memory is free enough.
-  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n) {
+  ///
+  /// A test batch of [units] suites needs what batches of its size took
+  /// there ([_batchMeasuredOn]) when that is less than the key's
+  /// measurement over every size (BUG-5917): the latter is its fattest
+  /// batches' and kept a 16 GB Mac from ever admitting 2 suites.
+  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n, {int? units}) {
     _refreshPeaks();
     final int capMb = schedRemoteCapMb(
       j.localCapMb,
@@ -1918,12 +1939,31 @@ class SchedDaemon {
     return SchedRemoteMemory(
       capMb: capMb,
       needMb: schedRemoteNeedMb(
-        measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+        measuredMb: schedLeastMeasured(
+          schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+          units == null ? null : _batchMeasuredOn(n.name, j.memKeys, units),
+        ),
         memMb: j.memMb,
         capMb: capMb,
       ),
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
+  }
+
+  /// What a batch of [units] under the first of [keys] measured on [node]
+  /// needs there by the batches of its size class (schedBatchMeasuredMb);
+  /// null for a key of a fixed shape (an analyze, a build: one size) or
+  /// with too few such batches.
+  int? _batchMeasuredOn(String node, List<String> keys, int units) {
+    final Map<String, List<SchedPeakSample>>? byKey = _peaks[node];
+    if (byKey == null) return null;
+    for (final String k in keys) {
+      final List<SchedPeakSample>? samples = byKey[k];
+      if (samples == null) continue;
+      if (schedMemKeyFixedShape(k)) return null;
+      return schedBatchMeasuredMb(samples, units);
+    }
+    return null;
   }
 
   SchedJob _jobView(_Job j) {
@@ -2757,7 +2797,7 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: _remoteMemory(j, n),
+        memory: _remoteMemory(j, n, units: t.units.length),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -2795,6 +2835,7 @@ class SchedDaemon {
           memKey: j.memKey,
           peakMb: sample,
           overCapMb: over?.capMb,
+          units: t.units.length,
           endedUs: _nowUs,
         ));
         _refreshPeaks();

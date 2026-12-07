@@ -625,6 +625,38 @@ wp_work_end "\$state"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    test('macOS available memory counts file-backed and purgeable pages '
+        '(the kernel\'s own count), not only free + inactive + speculative '
+        '(BUG-5917: a 16 GB self-mac read 8.5 GB while memory_pressure said '
+        '81% free)', () async {
+      String vmStat({required int inactive, required int file}) =>
+          'Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
+          'Pages free:                               20000.\n'
+          'Pages active:                            300000.\n'
+          'Pages inactive:                          $inactive.\n'
+          'Pages speculative:                        10000.\n'
+          'Pages wired down:                        150000.\n'
+          'Pages purgeable:                          30000.\n'
+          'File-backed pages:                       $file.\n'
+          'Anonymous pages:                         200000.\n'
+          'Pages stored in compressor:              100000.\n';
+      Future<String> avail(String text) async {
+        File('$checkout/vm.txt').writeAsStringSync(text);
+        final ProcessResult r = await Process.run(bash, <String>[
+          '-c',
+          '. "$tool/worker_proc.sh"; wp_vm_stat_avail_mb < "$checkout/vm.txt"',
+        ]);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return '${r.stdout}'.trim();
+      }
+
+      // Page cache warm: free + speculative + file-backed + purgeable =
+      // 560000 pages of 16 KB.
+      expect(await avail(vmStat(inactive: 290000, file: 500000)), '8750');
+      // Mostly inactive anonymous memory: free + inactive + speculative.
+      expect(await avail(vmStat(inactive: 600000, file: 100000)), '9843');
+    });
+
     group('memory admission (worker_proc.sh wp_mem_admit; 2026-12-02: '
         'self-mac / self-linux took nothing for 40 min beside another '
         'coordinator\'s slot)', () {

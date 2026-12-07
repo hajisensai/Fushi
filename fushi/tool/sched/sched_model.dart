@@ -13,6 +13,8 @@
 import '../test_flow/dist_plan.dart' show DistPlatform, distAnalyzeScopeParent;
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
+import '../test_flow/heavy_history.dart'
+    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
 import '../test_flow/heavy_worktree_key.dart';
 
 /// The name of this machine's node. Every other node is a dist worker slot
@@ -342,6 +344,52 @@ int schedRemoteNeedMb({
 }) {
   final int need = measuredMb ?? memMb;
   return need < capMb ? need : capMb;
+}
+
+/// The smaller of two measurements; either alone when the other is null.
+int? schedLeastMeasured(int? a, int? b) =>
+    a == null ? b : (b == null || a <= b ? a : b);
+
+/// How many peaks per node and memory key a daemon keeps: the newest
+/// kHeavyMeasuredMaxSamples of every size book the key, and each size class
+/// ([schedBatchMeasuredMb]) needs enough of its own among them.
+const int kSchedPeakSamplesKept = 4 * kHeavyMeasuredMaxSamples;
+
+/// One remote batch's measured peak and how many units it ran (null: not
+/// recorded, sched_peaks.dart before units were).
+typedef SchedPeakSample = ({int mb, int? units});
+
+/// The size class of a batch of [units]: the next power of two (1, 2, 4,
+/// 8, ...). A batch is booked by the batches of its class and the smaller
+/// ones ([schedBatchMeasuredMb]).
+int schedUnitsClass(int units) {
+  int c = 1;
+  while (c < units) {
+    c *= 2;
+  }
+  return c;
+}
+
+/// What a test batch of [units] needs on a node by what batches of no more
+/// than its size class ([schedUnitsClass]) took there ([samples], oldest
+/// first): p95 + 10% of their peaks (heavyBookFromPeaks, as
+/// sched_stats.dart schedMeasuredBookMb), null with too
+/// few of them -- then the key's measurement over every size stands.
+///
+/// Why by size (BUG-5917, 2026-12-07): a key's p95 is set by its fattest
+/// batches. self-mac's `test` key booked 7680 MB, so with a 16 GB machine's
+/// 8.5 GB available and 2 GB kept free, no batch was ever admitted there --
+/// not even the 2 suites only a Mac may run, so every PR selecting them
+/// stalled. Measured over 14 days (8141 test batches on 4 nodes) a batch's
+/// peak grows with its size: self-mac p95 5.3 GB for 1-2 suites against
+/// 7.3-9.2 GB for 32+, local 5.8 against 9.5 GB. Peaks do not shrink with
+/// size below one suite's, so the class takes the smaller batches in too.
+int? schedBatchMeasuredMb(List<SchedPeakSample> samples, int units) {
+  final int c = schedUnitsClass(units);
+  return heavyBookFromPeaks(<int>[
+    for (final SchedPeakSample s in samples)
+      if (s.units != null && s.units! <= c) s.mb,
+  ]);
 }
 
 /// A job as the policy sees it.

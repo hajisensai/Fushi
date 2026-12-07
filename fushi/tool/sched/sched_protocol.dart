@@ -282,6 +282,10 @@ const int kSchedProtocol = 1;
 /// macos, linux) joined by `||` -- the same value on every node -- no longer
 /// pins its suite (dist_plan.dart `_platformInvariantChecks`, BUG-5917), so
 /// an older daemon would still hold such a suite for a macOS node.
+/// And a remote test batch's need (DIST_MEM_NEED_MB) is what batches of its
+/// size took on that node (sched_model.dart schedBatchMeasuredMb, sizes in
+/// <heavyDir>/remote_peaks_v2.jsonl), so an older daemon would still send a
+/// 2-suite batch at its key's fattest batches' 7680 MB.
 const int kSchedGeneration = 35;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the

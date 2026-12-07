@@ -14,7 +14,14 @@
 //
 // The file is <heavyDir>/remote_peaks.jsonl, next to the slots and grants
 // every daemon of the machine shares. One line per measured remote batch:
-// `{"node", "memKey", "peakMb", "overCapMb"?, "endedUs"}`. Writers append
+// `{"node", "memKey", "peakMb", "overCapMb"?, "units"?, "endedUs"}`.
+//
+// `units` (2026-12-07, BUG-5917): how many suites the batch ran. A test
+// batch's need is booked by the batches of its own size and smaller
+// (sched_model.dart schedBatchMeasuredMb), not by the key's fattest ones:
+// self-mac (16 GB) never admitted a 2-suite batch booked at the 7680 MB of
+// its 40-suite batches. The first file (remote_peaks.jsonl) had no units;
+// this one starts again from the journals, which always had them. Writers append
 // under remote_peaks.lock (an exclusive file lock: the same for every daemon
 // and account of the machine) and halve the file past
 // [kSchedPeaksMaxBytes]; readers re-read the whole file whenever its size or
@@ -28,7 +35,7 @@ import '../test_flow/bounded_log.dart';
 import 'sched_stats.dart' show SchedTaskRecord, readSchedTasks;
 
 /// The shared file, under the heavy state directory.
-const String kSchedPeaksFile = 'remote_peaks.jsonl';
+const String kSchedPeaksFile = 'remote_peaks_v2.jsonl';
 
 /// Past this the oldest half of the file goes (about 20 000 lines).
 const int kSchedPeaksMaxBytes = 2 * 1024 * 1024;
@@ -40,6 +47,7 @@ typedef SchedPeak = ({
   String memKey,
   int peakMb,
   int? overCapMb,
+  int? units,
   int endedUs,
 });
 
@@ -48,6 +56,7 @@ Map<String, Object?> _toJson(SchedPeak p) => <String, Object?>{
   'memKey': p.memKey,
   'peakMb': p.peakMb,
   if (p.overCapMb != null) 'overCapMb': p.overCapMb,
+  if (p.units != null) 'units': p.units,
   'endedUs': p.endedUs,
 };
 
@@ -63,11 +72,13 @@ SchedPeak? _fromJson(Object? j) {
   // A peak of 0 or less measured nothing (sched_stats.dart).
   if (peak <= 0) return null;
   final Object? over = j['overCapMb'];
+  final Object? units = j['units'];
   return (
     node: node,
     memKey: key,
     peakMb: peak,
     overCapMb: over is int ? over : null,
+    units: units is int && units > 0 ? units : null,
     endedUs: ended,
   );
 }
@@ -125,6 +136,7 @@ class SchedPeakStore {
                 memKey: r.memKey,
                 peakMb: peak,
                 overCapMb: r.overCapMb,
+                units: r.units,
                 endedUs: r.endedUs,
               )),
             ),
