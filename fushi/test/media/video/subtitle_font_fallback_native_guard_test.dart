@@ -16,6 +16,15 @@ const Map<String, String> _impls = <String, String>{
   'linux': 'linux/runner/subtitle_font_fallback.cc',
 };
 
+/// C++ 两端的实现头（经它们 include 共用的选面头）。
+const Map<String, String> _headers = <String, String>{
+  'windows': 'windows/runner/subtitle_font_fallback.h',
+  'linux': 'linux/runner/subtitle_font_fallback.h',
+};
+
+/// Windows 与 Linux 共用的 libass 族内选面头。
+const String _sharedMatch = 'windows/runner/subtitle_libass_match.h';
+
 const Map<String, String> _channels = <String, String>{
   'windows': 'windows/runner/subtitle_font_fallback_channel.cpp',
   'macos': 'macos/Runner/FushiSubtitleFontFallback.swift',
@@ -58,9 +67,25 @@ void main() {
         expect(source, contains(primitive), reason: '$platform: $primitive');
       }
       // libass font_attributes_similarity：斜体罚 1 / 4，合成加粗阈值 150、
-      // 偏移 120，字重距离 73/256。
+      // 偏移 120，字重距离 73/256。Windows / Linux 共用一份 C++ 头，macOS 是
+      // Swift 逐字同式。
+      final String similarity = platform == 'macos'
+          ? source
+          : _read(_sharedMatch);
+      final String? header = _headers[platform];
+      if (header != null) {
+        expect(
+          _read(header),
+          contains('subtitle_libass_match.h'),
+          reason: platform,
+        );
+      }
       for (final String term in <String>['150', '120', '73 *', '/ 256']) {
-        expect(source, contains(term), reason: '$platform similarity: $term');
+        expect(
+          similarity,
+          contains(term),
+          reason: '$platform similarity: $term',
+        );
       }
     });
 

@@ -31,26 +31,11 @@
 #include <string>
 #include <vector>
 
+// libass 族内选面（FaceTraits / LibassSimilarity / PickLibassFace）与 Windows 共用。
+#include "../../windows/runner/subtitle_libass_match.h"
+
 namespace fushi {
 namespace subtitle_font_fallback {
-
-// 一个候选面在 libass 匹配里需要的属性。
-struct FaceTraits {
-  int weight = 400;
-  bool italic = false;
-  // FreeType 的 FT_STYLE_FLAG_BOLD。fontconfig 提供者的元数据里恒为 false。
-  bool flagged_bold = false;
-};
-
-// libass `font_attributes_similarity`（越小越像；只含字重与斜体两项，族名已在
-// 调用前筛过）。与 Windows / macOS 实现逐字同式。
-int LibassSimilarity(const FaceTraits& face, int requested_weight,
-                     bool requested_italic);
-
-// 在 [faces] 里按 [LibassSimilarity] 选最像的一个，返回下标；同分取先出现的。
-// [faces] 为空返回 -1。
-int PickLibassFace(const std::vector<FaceTraits>& faces, int requested_weight,
-                   bool requested_italic);
 
 // FC_WEIGHT → libass 用的 OpenType 字重（FcWeightToOpenTypeDouble + 0.5 取整）。
 int OpenTypeWeightOf(double fc_weight);

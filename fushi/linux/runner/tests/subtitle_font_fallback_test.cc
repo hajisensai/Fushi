@@ -12,39 +12,15 @@
 namespace {
 namespace fallback = fushi::subtitle_font_fallback;
 
-void TestLibassSimilarity() {
-  // 只有一个面的族：400 / 700 请求都只能落到它（libass 不会跨族换面）。
-  const std::vector<fallback::FaceTraits> single = {{600, false, false}};
-  assert(fallback::PickLibassFace(single, 400, false) == 0);
-  assert(fallback::PickLibassFace(single, 700, false) == 0);
-
-  // 常规 + 粗体：400 → 常规，700 → 粗体（fontconfig 不给粗体标志，700 面
-  // 照样按字重距离胜出）。
-  const std::vector<fallback::FaceTraits> regular_bold = {
-      {400, false, false}, {700, false, false}};
-  assert(fallback::PickLibassFace(regular_bold, 400, false) == 0);
-  assert(fallback::PickLibassFace(regular_bold, 700, false) == 1);
-
-  // 斜体面对非斜体请求罚 4，对斜体请求的非斜体面罚 1。
-  const std::vector<fallback::FaceTraits> italic_first = {
-      {400, true, false}, {400, false, false}};
-  assert(fallback::PickLibassFace(italic_first, 400, false) == 1);
-  assert(fallback::LibassSimilarity({400, false, false}, 400, true) == 1);
-  assert(fallback::LibassSimilarity({400, true, false}, 400, false) == 4);
-
-  // 合成加粗偏移：700 请求遇到没标粗体的 400 面，按 520 计距离。
-  assert(fallback::LibassSimilarity({400, false, false}, 700, false) ==
-         (73 * 180) / 256);
-
-  // 同分取先出现的。
-  const std::vector<fallback::FaceTraits> tie = {{300, false, false},
-                                                 {500, false, false}};
-  assert(fallback::PickLibassFace(tie, 400, false) == 0);
-  assert(fallback::PickLibassFace({}, 400, false) == -1);
-
+// 族内选面（LibassSimilarity / PickLibassFace）与 Windows 共用
+// windows/runner/subtitle_libass_match.h，由 Windows 的闸门测试覆盖；这里只测
+// fontconfig 侧自己的换算。
+void TestOpenTypeWeight() {
   // FC_WEIGHT → OpenType 字重（libass scan_fonts 同式）。
   assert(fallback::OpenTypeWeightOf(FC_WEIGHT_REGULAR) == 400);
   assert(fallback::OpenTypeWeightOf(FC_WEIGHT_BOLD) == 700);
+  assert(fallback::IsQueryableCodepoint(0x3042));
+  assert(!fallback::IsQueryableCodepoint(0xDC00));
 }
 
 void TestResolverAgainstSystemFonts() {
@@ -94,7 +70,7 @@ void TestResolverAgainstSystemFonts() {
 }  // namespace
 
 int main() {
-  TestLibassSimilarity();
+  TestOpenTypeWeight();
   TestResolverAgainstSystemFonts();
   std::cout << "subtitle_font_fallback_test: ok" << std::endl;
   return 0;

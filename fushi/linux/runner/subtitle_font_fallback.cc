@@ -2,7 +2,6 @@
 
 #include <strings.h>
 
-#include <cstdlib>
 #include <utility>
 
 namespace fushi {
@@ -40,39 +39,6 @@ std::string FirstFamily(FcPattern* pattern) {
 }
 
 }  // namespace
-
-int LibassSimilarity(const FaceTraits& face, int requested_weight,
-                     bool requested_italic) {
-  int score = 0;
-  if (requested_italic && !face.italic) {
-    score += 1;
-  } else if (!requested_italic && face.italic) {
-    score += 4;
-  }
-  int face_weight = face.weight;
-  // 作者要的比面粗出 150 以上、面又没标粗体：libass 会合成加粗，按加粗后的
-  // 视觉字重（+120）计距离。
-  if (requested_weight > face_weight + 150 && !face.flagged_bold) {
-    face_weight += 120;
-  }
-  score += (73 * std::abs(face_weight - requested_weight)) / 256;
-  return score;
-}
-
-int PickLibassFace(const std::vector<FaceTraits>& faces, int requested_weight,
-                   bool requested_italic) {
-  int best = -1;
-  int best_score = 0;
-  for (size_t index = 0; index < faces.size(); ++index) {
-    const int score =
-        LibassSimilarity(faces[index], requested_weight, requested_italic);
-    if (best < 0 || score < best_score) {
-      best = static_cast<int>(index);
-      best_score = score;
-    }
-  }
-  return best;
-}
 
 int OpenTypeWeightOf(double fc_weight) {
 #if FC_VERSION >= 21292
@@ -267,12 +233,9 @@ std::vector<int> Resolver::Resolve(const std::vector<uint32_t>& codepoints) {
     AddFace(GetFallback(0));
   }
   for (size_t index = 0; index < codepoints.size(); ++index) {
-    const uint32_t codepoint = codepoints[index];
-    if (codepoint == 0 || codepoint > 0x10FFFF ||
-        (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
-      continue;
+    if (IsQueryableCodepoint(codepoints[index])) {
+      out[index] = ResolveOne(codepoints[index]);
     }
-    out[index] = ResolveOne(codepoint);
   }
   return out;
 }

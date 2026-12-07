@@ -32,27 +32,10 @@
 #include <string>
 #include <vector>
 
+#include "subtitle_libass_match.h"
+
 namespace fushi {
 namespace subtitle_font_fallback {
-
-// 一个候选面在 libass 匹配里需要的属性。
-struct FaceTraits {
-  int weight = 400;
-  bool italic = false;
-  // FreeType 的 FT_STYLE_FLAG_BOLD：有 OS/2 表时取 fsSelection bit 5，
-  // 否则取 head.macStyle bit 0。
-  bool flagged_bold = false;
-};
-
-// libass `font_attributes_similarity`（越小越像；只含字重与斜体两项，族名已在
-// 调用前筛过）。
-int LibassSimilarity(const FaceTraits& face, int requested_weight,
-                     bool requested_italic);
-
-// 在 [faces] 里按 [LibassSimilarity] 选最像的一个，返回下标；同分取先出现的
-// （libass 按数据库顺序遍历、严格小于才替换）。[faces] 为空返回 -1。
-int PickLibassFace(const std::vector<FaceTraits>& faces, int requested_weight,
-                   bool requested_italic);
 
 // 一个回退 face（libass faces[] 里的一项）。
 struct FallbackFace {
