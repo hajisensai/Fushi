@@ -107,10 +107,7 @@ void main() {
 
     test('日语：假名读音照旧念读音（含片假名、长音）', () {
       expect(wordAudioTtsText(expression: '漢字', reading: 'かんじ'), 'かんじ');
-      expect(
-        wordAudioTtsText(expression: '珈琲', reading: 'コーヒー'),
-        'コーヒー',
-      );
+      expect(wordAudioTtsText(expression: '珈琲', reading: 'コーヒー'), 'コーヒー');
       expect(wordAudioTtsText(expression: 'かな', reading: 'かな'), 'かな');
     });
 

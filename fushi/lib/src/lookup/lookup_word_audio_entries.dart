@@ -24,10 +24,23 @@ const String kLookupTtsFallbackAudioEntry = 'fushi://tts-fallback';
 /// `resolveLookupAudioUrl` 明明能合成。两边从同一份「能播什么」派生，就不会再分叉。
 ///
 /// [prefs]：兜底声音按哪份配置读（App 当前配置，或浏览器扩展所选配置的偏好）。
-List<String> lookupWordAudioEntries({
+LookupWordAudioEntries lookupWordAudioEntries({
   required List<String> enabledSources,
   required PrefStore prefs,
-}) => <String>[
-  ...enabledSources,
-  if (lookupTtsFallbackVoiceOf(prefs) != null) kLookupTtsFallbackAudioEntry,
-];
+}) => LookupWordAudioEntries._(
+  List<String>.unmodifiable(<String>[
+    ...enabledSources,
+    if (lookupTtsFallbackVoiceOf(prefs) != null) kLookupTtsFallbackAudioEntry,
+  ]),
+);
+
+/// 查词表面「能播什么」的值类型：构造函数私有，**只能**经 [lookupWordAudioEntries]
+/// 得到。浏览器扩展装配的 `audioSourcesProvider` 签名收的就是它
+/// （`LookupWordAudioEntries Function()`），所以任何装配点想绕过兜底声音、直接下发
+/// 已启用音频源（BUG-5747 的写法）在类型上就编不过，不靠扫源码文本的守卫。
+final class LookupWordAudioEntries {
+  const LookupWordAudioEntries._(this.entries);
+
+  /// 下发给弹窗 / 扩展的 `audioSources` 线上值（冻结名，JS 侧只看是否非空）。
+  final List<String> entries;
+}

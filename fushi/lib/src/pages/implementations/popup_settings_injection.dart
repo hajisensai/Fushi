@@ -1076,12 +1076,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     theme.platform,
     options.mineShortcutAction,
   );
+  final PreferencesRepository prefs = appModel.prefsRepo;
   // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5747）。
   final String audioSourcesJson = jsonEncode(
     lookupWordAudioEntries(
       enabledSources: appModel.enabledAudioSources,
-      prefs: appModel.prefsRepo,
-    ),
+      prefs: prefs,
+    ).entries,
   );
   final String lookupAudioVolume = ReaderFushiSource
       .instance
@@ -1151,7 +1152,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 
   // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
   // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
-  final PreferencesRepository prefs = appModel.prefsRepo;
   final String headerButtonsJson = jsonEncode(
     prefs.popupHeaderButtons.toPopupJson(),
   );

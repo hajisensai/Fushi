@@ -16,9 +16,12 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+
+import '../helpers/memory_pref_store.dart';
 
 class _FakeLookup implements FushiRemoteLookupService {
   String? lastTerm;
@@ -225,7 +228,7 @@ void main() {
     Future<void> startServer({
       String? apiKey,
       RemoteThemeColorsProvider? themeColorsProvider,
-      List<String> Function()? audioSourcesProvider,
+      LookupWordAudioEntries Function()? audioSourcesProvider,
       String? Function()? extensionBuildProvider,
       String Function()? appLocaleProvider,
       void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
@@ -962,7 +965,10 @@ void main() {
     test('查词响应带 audioSources（provider 非空 → 渲染 ♪ 按钮）', () async {
       await startServer(
         apiKey: 'k123',
-        audioSourcesProvider: () => <String>['hibiki://audio'],
+        audioSourcesProvider: () => lookupWordAudioEntries(
+          enabledSources: const <String>['hibiki://audio'],
+          prefs: MemoryPrefStore(),
+        ),
       );
       final HttpClientResponse resp = await _post(
         server.port,
