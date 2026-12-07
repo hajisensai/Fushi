@@ -113,16 +113,22 @@ void main() {
     final int ensure = gradle.indexOf(
       'tasks.register("ensureFushiAndroidNative")',
     );
-    final String ensureBody = gradle.substring(
-      ensure,
-      gradle.indexOf('\n}\n', ensure),
-    );
+    final int end = gradle.indexOf('\n}\n', ensure);
+    expect(ensure, greaterThan(0));
+    expect(end, greaterThan(ensure));
+    // 下面几处都按位置落在 ensureFushiAndroidNative 这个任务块里（不切片）。
     // 每行既照常打日志，也进尾部缓冲……
-    expect(ensureBody, contains('tail.addLast(line)'));
+    expect(
+      gradle.indexOf('tail.addLast(line)', ensure),
+      inExclusiveRange(ensure, end),
+    );
     // ……失败时缓冲进异常消息。
-    final int thrown = ensureBody.indexOf('throw new GradleException(');
-    expect(thrown, greaterThan(0));
-    expect(ensureBody.substring(thrown), contains("tail.join('\\n')"));
+    final int thrown = gradle.indexOf('throw new GradleException(', ensure);
+    expect(thrown, inExclusiveRange(ensure, end));
+    expect(
+      gradle.indexOf("tail.join('\\n')", thrown),
+      inExclusiveRange(thrown, end),
+    );
   });
 
   // BUG-5932：fushi_music 的 Android 构建要本机 libclang（bindgen；Windows 版 NDK 不带）。缺了要在

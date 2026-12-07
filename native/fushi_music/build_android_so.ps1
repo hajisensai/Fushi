@@ -1,4 +1,4 @@
-# 用 cargo-ndk 构建 Android 版 libfushi_music.so。
+﻿# 用 cargo-ndk 构建 Android 版 libfushi_music.so。
 #
 # 前提：rustup target add aarch64-linux-android x86_64-linux-android；cargo install cargo-ndk。
 # 默认只编 arm64-v8a / x86_64（本机调试够用）；要与 split-per-abi APK 对齐时加
