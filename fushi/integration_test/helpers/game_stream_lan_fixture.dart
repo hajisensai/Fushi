@@ -19,6 +19,8 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:html/parser.dart' show parseFragment;
@@ -27,7 +29,11 @@ import 'package:path/path.dart' as p;
 const String gameStreamTestDeck = 'Fushi Game Stream E2E';
 const String gameStreamTestDictionary = 'FushiGameStreamE2E';
 MiningMediaCompression gameStreamFixtureCompression() =>
-    MiningMediaCompression.resolve(imageTier: 3, audioTier: 2);
+    MiningMediaCompression.resolve(
+      imageTier: 3,
+      audioTier: 2,
+      audioFormat: SentenceAudioFormat.aac,
+    );
 
 // The isolated receiver has no morphology dictionary and displays individual
 // characters. Cover kana so a different voiced sentence does not require the

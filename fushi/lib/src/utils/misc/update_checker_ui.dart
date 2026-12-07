@@ -247,7 +247,7 @@ class UpdateHandoffResultDialog extends StatelessWidget {
                     : tokens.spacing.gap / 2,
               ),
               if (note.selectable)
-                SelectableText(
+                FushiSelectableText(
                   note.text,
                   style: note.prominent
                       ? tokens.type.listSubtitle

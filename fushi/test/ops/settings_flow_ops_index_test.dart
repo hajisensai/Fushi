@@ -84,7 +84,6 @@ void main() {
     // 正文是数据视图的分类：挂在分类上。
     'storage.cli.categories',
     'storage.cli.entries',
-    'storage.cli.anime4k_delete',
     'media_tracking.cli.status',
     'media_tracking.cli.connect',
   ];

@@ -19,6 +19,8 @@ packages/flutter_inappwebview_linux/** -whitespace
 # 第三方许可原文逐字保留（上游文件自带行尾空白 / 末尾空行 / 形似冲突标记的 ==== 下划线），见 native/third_party_licenses/manifest.json。
 native/third_party_licenses/** -whitespace conflict-marker-size=200
 fushi/assets/licenses/native/** -whitespace conflict-marker-size=200
+# FFmpegKitNext 随 xcframework 附带的上游许可原文（如 LICENSE.LAME，lame 3.100 COPYING 原样）同理逐字保留。
+third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/**/LICENSE* -whitespace conflict-marker-size=200
 
 # 二进制文件不做行尾转换
 *.bmp   binary

@@ -25,8 +25,10 @@
 //! `from` 的导出流整份在内存里——拆成多个事务会出现「`from` 已丢、`into` 只导入了一部分」的中间态（取舍同
 //! `profile_merge_commit`，`cmd/profile_data.rs` 文件头）。所以没有逐步的进度事件：Dart 侧显示不定进度。
 //!
-//! **同步**：`Join` 与导入的操作都在 `into` 的集合里，按普通的同步轮次发布到 `into` 的位置；对端收段后按操作重放（并集
-//! 收敛、与到达顺序无关），不靠整库覆盖。写回冲突的修改是本机身份在 `into` 里的普通修改，同样随同步走。
+//! **同步**：`Join` 与写回冲突的修改是本机身份在 `into` 里的普通操作，随同步走。导入的操作在 `into` 里是外来作者的，
+//! `into` 的发件不发它们：丢 `from` 之前把本机在 `from` 里写过的日志用 `from` 的身份私钥切成转发件、导入之后存进
+//! `into` 的转发缓存，由转发补到 `into` 的位置上（BUG-5908，`cmd/sync_absorb.rs`，同一个事务）。对端收段后按操作重放
+//! （并集收敛、与到达顺序无关），不靠整库覆盖。
 //!
 //! # 同 guid 的笔记怎么合（设计 §4.3）
 //!
@@ -528,6 +530,9 @@ pub fn collection_merge(t: &Truth<'_>, req: &Value) -> Result<Emitting, String> 
     }
     let (bytes, _) = export_ops(t, src.col, Vec::new())?;
     let peers = super::profile_data::peers_of(t, src.col)?;
+    // 丢之前切好本机在 `from` 里写过的段（私钥随集合一起丢），导入之后存进 `into` 的转发缓存（BUG-5908，
+    // `cmd/sync_absorb.rs`）。手动合并与跟随合并都走这里：跟随的设备补发它自己在 `from` 里写的。
+    let absorbed = super::sync_absorb::collect(t, src.col, Some(dst.col), now)?;
     discard_collection(t, src.col)?;
     let foreign = Foreign {
         collection: src.collection,
@@ -537,6 +542,7 @@ pub fn collection_merge(t: &Truth<'_>, req: &Value) -> Result<Emitting, String> 
     let out = absorb_foreign(t, into, &foreign, now)?;
     import_peers(t, dst.col, peers)?;
     let got = import_ops(t, dst.col, &bytes)?;
+    super::sync_absorb::stash(t, dst.col, absorbed)?;
     let (rewritten, kept_from) = reassert(t, dst.col, now, &chosen)?;
     let mark = json!({"into": into, "at": now, "collection": src.collection.text()});
     t.conn()

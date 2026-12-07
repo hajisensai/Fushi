@@ -280,11 +280,14 @@ void main() {
     ).readAsStringSync();
 
     // 库页必须跟着下载队列刷新，否则占位卡不会随进度更新/消失。
-    expect(page.contains('discoveryDownloadQueue.addListener'), isTrue);
+    // 经 StateResourceScope 的 listenTo 登记（BUG-5604）：dispose 与挂载失败共用
+    // 一份撤销，页面销毁后队列不再持有回调。
     expect(
-      page.contains('discoveryDownloadQueue.removeListener'),
+      RegExp(
+        r'listenTo\(\s*EngineListenable\(\s*_appModel\.discoveryHost\.discoveryDownloadQueue\s*\),\s*_refresh,',
+      ).hasMatch(page),
       isTrue,
-      reason: '监听必须解绑，否则页面销毁后队列还持有回调',
+      reason: '监听必须登记解绑，否则页面销毁后队列还持有回调',
     );
 
     // 占位路径绝不能碰写库原语 —— 那正是本条刻意避开的设计。

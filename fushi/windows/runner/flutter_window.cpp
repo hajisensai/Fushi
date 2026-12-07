@@ -40,6 +40,7 @@
 #include "hang_watchdog.h"
 #include "low_level_mouse_hook.h"
 #include "startup_reveal_policy.h"
+#include "subtitle_font_fallback_channel.h"
 #include "system_font_list.h"
 #include "system_transparency_channel.h"
 #include "utils.h"
@@ -610,6 +611,8 @@ bool FlutterWindow::OnCreate() {
   RegisterMagpieChannel();
   RegisterGameStreamInputChannel();
   RegisterSystemFontListChannel(flutter_controller_->engine()->messenger());
+  RegisterSubtitleFontFallbackChannel(
+      flutter_controller_->engine()->messenger());
   RegisterTrayChannel();
   RegisterSystemTransparencyChannel(flutter_controller_->engine()->messenger());
   ::fushi::RegisterStartupTraceChannel(
@@ -2461,6 +2464,23 @@ void FlutterWindow::RegisterLookupImeChannel() {
       });
 }
 
+// hook 台词浮窗的槽表与它的文案 / 状态（show 载荷与 setToolbarMode 共用）。
+// `toolbarProfile`: "ocr" = OCR 游戏模式槽表（多 toggleOcrPause / adjustOcrRegion），
+// 其余 = galgame hook 槽表。`slotTooltips` / `slotLabels` 与该槽表同下标，由 Dart 按
+// locale 下发（native 不持有 i18n）；缺键 = 无提示 / 不画文字。文案先落表、再切槽表，
+// 切过去的第一帧就有字。
+void FlutterWindow::ApplyGalHookToolbarMode(const flutter::EncodableMap* args) {
+  const hook_toolbar::Profile profile =
+      StringFromValue(args, "toolbarProfile", "") == "ocr"
+          ? hook_toolbar::Profile::kGalOcr
+          : hook_toolbar::Profile::kGalHook;
+  hook_toolbar::SetSlotTooltips(profile,
+                                WideListFromValue(args, "slotTooltips"));
+  hook_toolbar::SetSlotLabels(profile, WideListFromValue(args, "slotLabels"));
+  gal_hook_text_window_->SetOcrPaused(BoolFromValue(args, "ocrPaused", false));
+  gal_hook_text_window_->SetToolbarProfile(profile);
+}
+
 void FlutterWindow::RegisterGalHookTextChannel() {
   // BUG-2613 — 在任何覆盖窗口可能上屏之前装好游戏窗口解析器（正文窗 / 工具条 /
   // 查词卡的登记都问它）。
@@ -2691,6 +2711,16 @@ void FlutterWindow::RegisterGalHookTextChannel() {
         gal_hook_text_channel_->InvokeMethod(
             action, std::make_unique<flutter::EncodableValue>());
       });
+  // 拍板台 pr4413-mine-fail-closed-card：点了带 id 的提示胶囊（失败胶囊上的
+  // 「点按重试」），回报 Dart 认领。
+  gal_hook_text_window_->SetNoticeTapCallback([this](int64_t notice_id) {
+    flutter::EncodableMap map{
+        {flutter::EncodableValue("id"), flutter::EncodableValue(notice_id)},
+    };
+    gal_hook_text_channel_->InvokeMethod(
+        "noticeTapped",
+        std::make_unique<flutter::EncodableValue>(std::move(map)));
+  });
   gal_hook_text_window_->SetLockCallback([this](bool locked) {
     flutter::EncodableMap map{
         {flutter::EncodableValue("locked"), flutter::EncodableValue(locked)},
@@ -2973,16 +3003,9 @@ void FlutterWindow::RegisterGalHookTextChannel() {
         } else if (method == "canDrawOverlays") {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "show") {
-          // 工具条 9 槽悬停提示文案（与 hook_toolbar::kSlotActions 同下标）。
-          // 按 locale 由 Dart 在 show 载荷里下发：native 不持有 i18n，正文内
-          // 工具条与穿透工具条窗读的是这同一张表。缺键 = 无提示，老 payload
-          // 不受影响。
-          hook_toolbar::SetSlotTooltips(
-              hook_toolbar::Profile::kGalHook,
-              WideListFromValue(args, "slotTooltips"));
-          // 图标下方短标签（同下标）。缺键 = 空表 = 不画文字。
-          hook_toolbar::SetSlotLabels(hook_toolbar::Profile::kGalHook,
-                                      WideListFromValue(args, "slotLabels"));
+          // 槽表（hook / OCR 游戏模式）+ 该表的悬停提示与图标下短标签 + OCR 暂停态，
+          // 与会话中切模式的 setToolbarMode 同一组字段、同一个落地函数。
+          ApplyGalHookToolbarMode(args);
           gal_hook_text_window_->UpdateStyle(StyleFromArgs(args));
           gal_hook_text_window_->SetClickLookupEnabled(
               BoolFromValue(args, "clickLookupEnabled", true));
@@ -3070,12 +3093,29 @@ void FlutterWindow::RegisterGalHookTextChannel() {
           gal_hook_text_window_->SetPlaybackState(
               BoolFromValue(args, "following", true));
           result->Success();
+        } else if (method == "setToolbarMode") {
+          // 会话在 hook 与 OCR 游戏模式之间换了（浮窗一直开着），或 OCR 识别被
+          // 暂停 / 恢复：换槽表与对应的提示 / 标签，推暂停态。
+          ApplyGalHookToolbarMode(args);
+          result->Success();
         } else if (method == "setVoiceState") {
           gal_hook_text_window_->SetVoiceState(
               BoolFromValue(args, "replaying", false),
               BoolFromValue(args, "recapturing", false),
               BoolFromValue(args, "speaking", false),
               BoolFromValue(args, "autoSpeak", false));
+          result->Success();
+        } else if (method == "flashNotice") {
+          // 拍板台 pr4413-mine-fail-closed-card：查词卡已关时后台写卡失败，在台词
+          // 浮窗上闪一条（颜色 / 时长由 Dart 按主题与动效 token 算好）。
+          gal_hook_text_window_->FlashNotice(
+              WideFromValue(args, "text", L""),
+              ArgbFromValue(args, "bgColor", 0xFFB3261E),
+              ArgbFromValue(args, "textColor", 0xFFFFFFFF),
+              IntFromValue(args, "enterMs", 0),
+              IntFromValue(args, "holdMs", 0),
+              IntFromValue(args, "exitMs", 0),
+              static_cast<int64_t>(IntFromValue(args, "id", 0)));
           result->Success();
         } else {
           result->NotImplemented();

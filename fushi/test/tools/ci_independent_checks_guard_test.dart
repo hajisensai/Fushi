@@ -51,7 +51,6 @@ import '../../tool/test_flow/pre_push_ci_gates.dart';
 /// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
 const Set<String> kDeclaredRoleSnapshot = <String>{
   r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
-  'dev-activity.yml/update-dev-activity: Generate development activity SVG [read]',
   'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
   'mirror-releases.yml/mirror: Read current R2 ledger [read]',
   'release-desktop.yml/macos: Notarize and staple macOS app [sign]',
@@ -65,7 +64,6 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'release.yml/build: Debug pulse (run start) [report]',
   'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   'release.yml/publish-android: Debug pulse (publish result) [report]',
-  'star-history.yml/update-star-history: Generate star history SVG [read]',
 };
 
 /// [kCiTokenFreeActions] 的键与「会不会执行调用方给的脚本」标记（棘轮）：往免 token 名单里

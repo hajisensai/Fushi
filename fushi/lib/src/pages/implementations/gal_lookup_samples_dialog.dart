@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 bool _sameSourceViewport(WindowCaptureMetadata? a, WindowCaptureMetadata? b) {
   List<double>? normalizedViewport(WindowCaptureMetadata? value) {
@@ -1098,7 +1099,7 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
               // bodySmall 自带 onSurface 色，要显式取色块的前景（横幅给正文挂的
               // DefaultTextStyle）。
               Builder(
-                builder: (BuildContext context) => SelectableText(
+                builder: (BuildContext context) => FushiSelectableText(
                   t.game_lookup_samples_diagnostic(
                     reason: _diagnosticDetail!,
                     detail: '',

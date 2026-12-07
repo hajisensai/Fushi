@@ -15,8 +15,8 @@ library;
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -341,13 +341,17 @@ Future<String?> _ffmpegRetempo({
 ///   [WordAudioUnavailable]，**不回退系统语音**。
 ///
 /// [tempo]：倍速（变速不变调）。null / 1.0 原样返回合成产物；否则经 [retempo]
-/// （ffmpeg atempo）另写一份 `<原名>_x<倍速>.<制卡音频扩展名>` 返回——三条播放
+/// （ffmpeg atempo）另写一份 `<原名>_x<倍速>.<[audioFormat] 的扩展名>` 返回——三条播放
 /// 后端（弹窗 `<audio>` / Android 原生 / 桌面 just_audio）与 Anki 卡片因此拿到同一份
 /// 已变速的文件，不必各自实现倍速。变速失败（ffmpeg 缺失 / 编码失败，已记日志）时
 /// 退回原速产物：发音照常可用，只是没变速。
+///
+/// [audioFormat]：变速产物的编码格式——它会进卡片，与句子音频同一个用户选择（AAC /
+/// MP3，拍板 KVaud-OVEf），调用方传 `prefs.miningAudioFormat`（已按本机编码器落实）。
 Future<File?> synthesizeMiningTtsFallback({
   required String text,
   required MiningTtsFallbackVoice choice,
+  required SentenceAudioFormat audioFormat,
   required Directory outputDir,
   required SystemTtsToFile systemTts,
   required MiningTtsVoiceSource Function() voices,
@@ -370,7 +374,7 @@ Future<File?> synthesizeMiningTtsFallback({
     p.join(
       p.dirname(source.path),
       '${name}_x${tempo.toStringAsFixed(2)}.'
-      '${immersionMiningAudioExtension()}',
+      '${audioFormat.extension}',
     ),
   );
   // 预设产物按缓存键命名（同名 = 同词同音色），已变速过的直接复用；系统语音沿用

@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-5893：「制卡优先」档（composition 宿主 + WGC 离屏截取）的 WebView2 环境带了
@@ -39,19 +38,11 @@ void main() {
   });
 
   test('环境单例用的就是这份参数，不在调用处另写字面量', () {
-    final String code = compactCode(
-      File('lib/src/media/video/web_video_session.dart').readAsStringSync(),
+    final String body = compactCode(
+      DartSource.library(
+        'lib/src/media/video/web_video_session.dart',
+      ).bodyCode('webVideoCapturableEnvironment'),
     );
-    final int start = code.indexOf(
-      'Future<WebViewEnvironment>webVideoCapturableEnvironment()',
-    );
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = code.indexOf(
-      'voiddiscardWebVideoCapturableEnvironment',
-      start,
-    );
-    expect(end, greaterThan(start));
-    final String body = code.substring(start, end);
     expect(
       body,
       contains(

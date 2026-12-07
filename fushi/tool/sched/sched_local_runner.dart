@@ -153,6 +153,14 @@ class SchedLocalRunner implements SchedLocalExecutor {
       return 'local checkout has no pub get yet; run '
           'tool/setup_worktree.ps1 first';
     }
+    // The batches run on the checkout's Flutter SDK entry (the patched SDK
+    // heavy.dart built / reused for it); without one they would silently
+    // build on an unpatched SDK.
+    if (File('$repoRoot/fushi/tool/flutter_sdk_store.dart').existsSync() &&
+        recordedSdkEntry(repoRoot) == null) {
+      return 'local checkout has no Flutter SDK entry (.dart_tool/'
+          'fushi_flutter_root); run bash ci/apply-patches.sh first';
+    }
     // Without process groups (POSIX: no perl) what a batch leaves behind
     // would outlive it: not one batch here.
     final String? noGroups = stepProcessesUnavailable();
@@ -272,8 +280,8 @@ class SchedLocalRunner implements SchedLocalExecutor {
             : null;
         final Process process = await batch.start(
           dart
-              ? FlutterSdkExecutables.current().dart()
-              : FlutterSdkExecutables.current().flutter(),
+              ? FlutterSdkExecutables.current(checkout: repoRoot).dart()
+              : FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
           <String>[
             'test',
             if (!dart) '--no-pub',
@@ -350,7 +358,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
         r.stderrLog.writeln('== building the integration test app');
         final _Drive build = await batch.drive(
           await batch.start(
-            FlutterSdkExecutables.current().flutter(),
+            FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
             <String>[
               'build',
               Platform.isWindows ? 'windows' : 'macos',
@@ -487,7 +495,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
     }
     final Directory root = Directory.systemTemp.createTempSync('sched_itest_');
     return batch.start(
-      FlutterSdkExecutables.current().flutter(),
+      FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
       <String>[
         'drive',
         '--no-pub',

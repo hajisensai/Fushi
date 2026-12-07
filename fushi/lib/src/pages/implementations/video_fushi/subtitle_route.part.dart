@@ -65,6 +65,10 @@ sealed class _VideoSubtitleRoute {
   /// 在线下载的字幕档 [path] 应用成主字幕（已登记进字幕轨列表的其余几条之外）。
   Future<void> applyDownloaded(VideoPlayerController controller, String path);
 
+  /// 保存主字幕选择 [source]（持久化编码）时一并落的描述：远端合集换成员时按它沿用兄弟
+  /// 成员的选择（BUG-5464）。本机路线的选择按书落库、不沿用，null。
+  RemoteSubtitleChoiceDescriptor? describePrimaryChoice(String source);
+
   // ── 在线字幕检索 ─────────────────────────────────────────────────────────
 
   /// Jimaku 等在线字幕检索的番名；算不出返回 null（= 不显示入口）。
@@ -81,10 +85,12 @@ sealed class _VideoSubtitleRoute {
 
   // ── 生成字幕 / 整集音频 ───────────────────────────────────────────────────
 
-  /// 字幕工作台里嵌的「生成字幕」面板；这一集跑不了管线时 null。
+  /// 字幕工作台里嵌的「生成字幕」面板；这一集跑不了管线时 null。[autoFetchAudio] 见
+  /// [_VideoPlaybackDriver.subtitleStudioPanel]（本机文件不用拉，忽略它）。
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   });
 
   /// 打开「生成字幕」管线。
@@ -111,6 +117,14 @@ sealed class _VideoSubtitleRoute {
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
     VideoEpisodeSession session,
+  );
+
+  /// [remoteControlTracks] 的同步读法：此刻已经知道的轨表（同一份行模型，不触发枚举；
+  /// 本机路线在字幕面板 / 遥控还没枚举过时可能为空）。竖屏工具栏「⋯ → 副字幕」按它
+  /// 显示当前副字幕轨名（[_VideoFushiPageState._secondarySubtitleTrackLabel]）。
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
   );
 
   /// 遥控选字幕（[source] 是轨表里的持久化值）。
@@ -221,6 +235,7 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   }) => _state._librarySubtitleStudioPanel(controller, inApp: inApp);
 
   @override
@@ -245,6 +260,15 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
     VideoPlayerController controller,
     VideoEpisodeSession session,
   ) => remoteControl._libraryTracks(controller, session);
+
+  @override
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
+  ) => remoteControl._libraryTracksLoaded(
+    controller,
+    _state._episodeSlot.current,
+  );
 
   @override
   Future<void> remoteControlSelect(
@@ -280,6 +304,9 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
   ) => remoteControl._libraryOcrRun(controller, source);
 
   @override
+  RemoteSubtitleChoiceDescriptor? describePrimaryChoice(String source) => null;
+
+  @override
   Future<void> debugApplyRemoteEmbeddedTrack(
     VideoPlayerController controller,
     int streamIndex, {
@@ -295,6 +322,25 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
 
   /// 后端的字幕来源端点（内嵌轨抽取、外挂下载、图形轨计时、整集音频）。
   VideoSubtitleSourceProvider get sources => backend.subtitleSources;
+
+  @override
+  RemoteSubtitleChoiceDescriptor? describePrimaryChoice(String source) =>
+      describeRemoteSubtitleChoice(
+        source: source,
+        embeddedTracks:
+            _state._episodeSlot.current.state.remoteEmbeddedSubtitleTracks,
+        videoFileName: _currentVideoFileName,
+      );
+
+  /// 当前远端集的视频文件名（host 外挂字幕的尾巴按它切，BUG-5464）：合集成员 / 单视频
+  /// 取 [RemoteVideoInfo.fileName]；host-playlist（一个 info 多集）的文件名不是这一集的，
+  /// 不给。
+  String? get _currentVideoFileName {
+    if (backend.isCollection) return backend.info.fileName;
+    final RemoteVideoInfo info = backend.info;
+    if (info.isPlaylist || _state._streamBookEpisodes) return null;
+    return info.fileName;
+  }
 
   @override
   bool get unsetPrimaryMeansOff => true;
@@ -364,7 +410,13 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
   Future<WidgetBuilder?> studioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
-  }) => _state._remoteSubtitleStudioPanel(backend, controller, inApp: inApp);
+    bool autoFetchAudio = false,
+  }) => _state._remoteSubtitleStudioPanel(
+    backend,
+    controller,
+    inApp: inApp,
+    autoFetchAudio: autoFetchAudio,
+  );
 
   @override
   Future<void> openPipeline(
@@ -398,7 +450,13 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
     VideoEpisodeSession session,
-  ) async => <VideoRemoteSubtitleTrack>[
+  ) async => loadedTracks(remoteControl, controller);
+
+  @override
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
+  ) => <VideoRemoteSubtitleTrack>[
     for (final _RemoteSubtitleRow row in remoteControl._remoteRows(
       sources,
       controller,

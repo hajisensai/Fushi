@@ -149,6 +149,11 @@ abstract final class SrsFieldKeys {
   /// skip_question_when_replaying_answer 取反）。随参数继承走 own 祖先。
   static const String deckReplayQuestion = 'replayQuestion';
 
+  /// 复习时这些音频字段没有音频就出朗读键（List<String>，字段规范名：`TermAudio` /
+  /// `SentenceAudio`；缺省 / 空 = 不出）。Fushi 自有、Anki 没有对应项（拍板台 YmWT1x57XV）。
+  /// 随参数继承走 own 祖先。
+  static const String deckTtsFill = 'ttsFill';
+
   /// RWKV-Instant 排队设置（Map，三项一起写、一起合并，见 [SrsRwkvQueueSettings]）：
   /// `minReviews` 每天最少复习数、`repeatReviews` / `repeatSeconds` 同日重复的间隔守卫。
   /// 对应上游 kuma3 的 RWKV 牌组选项；缺省 = 上游默认。随参数继承走 own 祖先。

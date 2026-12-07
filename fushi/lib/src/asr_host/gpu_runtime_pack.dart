@@ -5,15 +5,15 @@
 /// 资产（`MangaOcrModelAsset`）不带 GPU 运行时随行、老用户补下判据也不看 OCR 模型。哪天 OCR
 /// 重新要 GPU，要先改那张偏好表，再把这两处一起接上。
 ///
-/// 随包的只有最新 ORT **CPU** core（`flutter_onnxruntime` 插件，见其 PATCHES.md
-/// 第 13 条）。两种环境：
+/// 随包的只有最新 ORT **CPU** core（`fushi/windows/onnxruntime.cmake`；运行时绑定由
+/// dart:ffi 后端 `fushi_asr_onnx_ffi` 负责）。两种环境：
 /// - [GpuRuntimeKind.cuda]：ORT 官方 CUDA plugin EP（与随包 core 同一 revision）+
-///   cuBLAS + cuDNN，约 0.9 GB 下载。插件 `registerCudaRuntime` 在运行时注册，
+///   cuBLAS + cuDNN，约 0.9 GB 下载。`CudaPluginEp.register` 在运行时注册，
 ///   随包 core 不换。N 卡（驱动 ≥ R580、sm_75+）上比 DirectML 快约 3 倍。
 /// - [GpuRuntimeKind.directml]：`Microsoft.ML.OnnxRuntime.DirectML` 的
 ///   onnxruntime.dll（DirectML 只在这个包里，最后一版 1.24.4）+ DirectML.dll，约
 ///   15 MB 下载。它**替换**本进程的 core：启动时、任何 ORT 调用之前
-///   `selectOrtRuntime` 选中它（一个进程只能有一份 onnxruntime.dll）。
+///   `OrtRuntime.selectCore` 选中它（一个进程只能有一份 onnxruntime.dll）。
 ///
 /// 来源是官方发行物（PyPI wheel / NuGet nupkg，都是 zip）；CUDA 插件 EP 的官方
 /// GitHub release 下线后暂走本仓 `vendored-binaries` 镜像（见该条注释）。
@@ -330,10 +330,10 @@ class GpuRuntimeStore {
   Directory get _kindRoot =>
       Directory(p.join(root.path, environment.kind.name));
 
-  /// 本版本的环境目录（CUDA 交给 `registerCudaRuntime`）。
+  /// 本版本的环境目录（CUDA 交给 `CudaPluginEp.register`）。
   Directory get dir => Directory(p.join(_kindRoot.path, environment.version));
 
-  /// DirectML 环境里要 `selectOrtRuntime` 的 core 路径。
+  /// DirectML 环境里要 `OrtRuntime.selectCore` 的 core 路径。
   String get ortCorePath => p.join(dir.path, 'onnxruntime.dll');
 
   /// 还要下载的字节数（已落位的成员不算；`.deflate.part` 残留按全量估）。

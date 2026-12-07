@@ -110,7 +110,13 @@ void main() {
       expect(extractCalls, 2, reason: '显式 scan = 重新获取：失败作业放回队列');
       state = await readBack();
       expect(state.cover, isNotNull);
-      expect(File(state.cover!).existsSync(), isTrue);
+      // cover_path 列存的是逻辑路径（StoredPath 文本），先经根注册表还原成本机路径再看文件在不在。
+      expect(
+        File(
+          rootRegistry.localPathOrEmpty(StoredPath.parse(state.cover!)),
+        ).existsSync(),
+        isTrue,
+      );
       expect(state.coverJobs, isEmpty, reason: '做完即删行');
       expect(video.existsSync(), isTrue);
     },

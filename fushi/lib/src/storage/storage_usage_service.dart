@@ -168,9 +168,6 @@ class StorageUsageService {
   /// [paths] 在盘上变了（存储页之外的删除 / 写入）：失效受影响的区域。
   void invalidate(final Iterable<String> paths) => _snapshots.invalidate(paths);
 
-  /// 整份快照作废（一键清缓存、专用按钮删着色器这类不经明细的改动之后）。
-  void invalidateAll() => _snapshots.invalidateAll();
-
   /// 随包组件占用（桌面端安装目录内、随安装包携带；**只展示不可删**——
   /// 更新 = 安装器整体重写安装目录，删掉的必然回来）。移动端返回空。
   Future<List<BundledComponentUsage>> scanBundledComponents() async {

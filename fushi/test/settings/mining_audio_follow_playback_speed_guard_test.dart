@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 有声书倍速制卡：「句子音频跟随播放倍速」开关守卫。
 ///
@@ -90,10 +91,7 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/mining.part.dart',
       ).readAsStringSync();
-      expect(
-        src,
-        contains('appModel.prefsRepo.miningAudioFollowPlaybackSpeed'),
-      );
+      expect(src, readsPrefs('miningAudioFollowPlaybackSpeed'));
       expect(
         src,
         contains('? _audiobook.controller?.speed'),
@@ -129,12 +127,9 @@ void main() {
       );
       expect(
         page,
-        contains('value: appModel.prefsRepo.miningAudioFollowPlaybackSpeed'),
+        readsPrefs('miningAudioFollowPlaybackSpeed', prefix: 'value: '),
       );
-      expect(
-        page,
-        contains('appModel.prefsRepo.toggleMiningAudioFollowPlaybackSpeed()'),
-      );
+      expect(page, readsPrefs('toggleMiningAudioFollowPlaybackSpeed'));
 
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',

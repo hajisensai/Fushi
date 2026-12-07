@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
@@ -209,6 +210,10 @@ final class MangaReaderOcrController {
   /// 直读识别失败只提示一次（离线 / 源坏了时逐页失败会刷屏）。
   bool _streamFailureNotified = false;
 
+  /// 诊断（CL9cgrzfJ1）：已到达、还没处理完的整卷进度事件数。只在诊断开着时接线
+  /// 计数（[_observeVolumeJob]），关着恒为 0。
+  int _diagBacklog = 0;
+
   /// 本次打开阅读器已弹过系统 OCR 引导（BUG-4705）：直读逐页 / 整卷两条路径都
   /// 可能报同一个设备级原因，弹一次就够。
   bool _systemOcrSetupShown = false;
@@ -326,8 +331,37 @@ final class MangaReaderOcrController {
   /// 一次，而手机上本地模型一页几十秒、读者翻得比识别快，不改道的话翻到的页永远
   /// 还没轮到，体感就是「要等整卷识别完才能查词」。
   void onReaderPageChanged(int pageIndex) {
+    if (mangaOcrDiagEnabled()) _diagTurn(pageIndex);
     focusVolumeOn(pageIndex);
     _stream?.focus(pageIndex);
+  }
+
+  /// 诊断：每次翻页一行队列 / 缓存快照（CL9cgrzfJ1「翻页越来越慢」要看的就是这几个
+  /// 数是不是随页数一路涨）。
+  void _diagTurn(int pageIndex) {
+    final MokuroPayload? payload = _host.ocrHostPayload;
+    final int pages = payload?.images.length ?? 0;
+    final int ocrPages =
+        payload?.images.where((MokuroImage i) => i.blocks.isNotEmpty).length ??
+        0;
+    final MangaStreamPageOcr? stream = _stream;
+    mangaOcrDiag(
+      'reader turn page=$pageIndex '
+      'volume=${_volumeRunning ? 'running' : 'idle'} '
+      'done=$_volumeDone/$_volumeTotal backlog=$_diagBacklog '
+      'ocr-pages=$ocrPages/$pages '
+      'stream=${stream == null ? '-' : stream.diagSnapshot} '
+      '${mangaImageCacheSnapshot()}',
+    );
+  }
+
+  /// 诊断：一次热替换（写 payload + 换覆盖层）的耗时。[watch] 在写 payload 前起表，
+  /// [setMs] 是写 payload 那段。
+  void _diagApplied(String path, int pageIndex, Stopwatch watch, int setMs) {
+    mangaOcrDiag(
+      'reader apply path=$path page=$pageIndex set=${setMs}ms '
+      'overlay=${watch.elapsedMilliseconds - setMs}ms backlog=$_diagBacklog',
+    );
   }
 
   /// 伴屏「识别这一页」：已有在跑的整卷任务或直读识别器时改道给它，返回 true；
@@ -706,7 +740,15 @@ final class MangaReaderOcrController {
     _volumeAcceleration = null;
     _volumeDegradeNotified = false;
     _host.ocrHostChanged();
-    _volumeSubscription = running.events
+    _diagBacklog = 0;
+    Stream<MangaOcrBackgroundEvent> events = running.events;
+    if (mangaOcrDiagEnabled()) {
+      events = events.map((MangaOcrBackgroundEvent event) {
+        _diagBacklog++;
+        return event;
+      });
+    }
+    _volumeSubscription = events
         .asyncMap(_handleVolumeEvent)
         .listen(
           (_) {},
@@ -741,6 +783,7 @@ final class MangaReaderOcrController {
   }
 
   Future<void> _handleVolumeEvent(MangaOcrBackgroundEvent event) async {
+    if (_diagBacklog > 0) _diagBacklog--;
     if (!_host.ocrHostAlive) return;
     _observeAcceleration(event.acceleration);
     if (event.finished) {
@@ -769,9 +812,14 @@ final class MangaReaderOcrController {
       page,
     );
     images[pageIndex] = merged;
+    final Stopwatch? watch = mangaOcrDiagEnabled()
+        ? (Stopwatch()..start())
+        : null;
     _host.ocrHostApplyPayload(MokuroPayload(images: images, ocr: current.ocr));
     _host.ocrPageTextArrived(pageIndex, merged);
+    final int setMs = watch?.elapsedMilliseconds ?? 0;
     await _host.ocrHostReplacePageOverlay(pageIndex, merged);
+    if (watch != null) _diagApplied('volume', pageIndex, watch, setMs);
   }
 
   /// 记录并（首次）提示本次任务真正生效的执行后端。
@@ -972,9 +1020,23 @@ final class MangaReaderOcrController {
     );
     final List<MokuroImage> images = List<MokuroImage>.of(current.images);
     images[pageIndex] = merged;
+    final Stopwatch? watch = mangaOcrDiagEnabled()
+        ? (Stopwatch()..start())
+        : null;
     _host.ocrHostApplyPayload(MokuroPayload(images: images, ocr: current.ocr));
     _host.ocrPageTextArrived(pageIndex, merged);
-    unawaited(_host.ocrHostReplacePageOverlay(pageIndex, merged));
+    final int setMs = watch?.elapsedMilliseconds ?? 0;
+    final Future<void> overlay = _host.ocrHostReplacePageOverlay(
+      pageIndex,
+      merged,
+    );
+    unawaited(
+      watch == null
+          ? overlay
+          : overlay.whenComplete(
+              () => _diagApplied('page', pageIndex, watch, setMs),
+            ),
+    );
     _host.ocrHostPageRecognized();
   }
 

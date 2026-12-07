@@ -5,9 +5,9 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/src/pages/implementations/srs/srs_browse_query.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -25,7 +25,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 积木种类的文字。
@@ -335,7 +334,8 @@ class _SrsChipEditor extends StatefulWidget {
   State<_SrsChipEditor> createState() => _SrsChipEditorState();
 }
 
-class _SrsChipEditorState extends State<_SrsChipEditor> {
+class _SrsChipEditorState extends State<_SrsChipEditor>
+    with StateResourceScope<_SrsChipEditor> {
   late bool _negated = widget.chip.negated;
   late final List<String> _values = <String>[...widget.chip.values];
   late final TextEditingController _raw = TextEditingController(
@@ -383,16 +383,19 @@ class _SrsChipEditorState extends State<_SrsChipEditor> {
   void _recount() {
     final int seq = ++_seq;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 150), () async {
-      final int n;
-      try {
-        n = await widget.count(_candidate);
-      } catch (e, stack) {
-        ErrorLogService.instance.log('SrsBrowse.chipCount', e, stack);
-        return;
-      }
-      if (mounted && seq == _seq) setState(() => _count = n);
-    });
+    _debounce = ownTimer(
+      Timer(const Duration(milliseconds: 150), () async {
+        final int n;
+        try {
+          n = await widget.count(_candidate);
+        } catch (e, stack) {
+          ErrorLogService.instance.log('SrsBrowse.chipCount', e, stack);
+          return;
+        }
+        if (mounted && seq == _seq) setState(() => _count = n);
+      }),
+      slot: #debounce,
+    );
   }
 
   void _toggle(String value) {

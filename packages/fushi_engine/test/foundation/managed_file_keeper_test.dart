@@ -19,6 +19,7 @@ final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
   ManagedArea('epub_books', StorageRootId.documents, 'fushi_books'),
   ManagedArea(kPickedVideoCopiesArea, StorageRootId.support, 'imported_videos'),
   ManagedArea(kInboxImportsArea, StorageRootId.documents, 'inbox_imports'),
+  ManagedArea('game_covers', StorageRootId.documents, 'game_covers'),
 ]);
 
 void main() {
@@ -449,6 +450,68 @@ void main() {
       reason: '没登记的书目录不当孤儿（孤儿书找回列给用户）',
     );
     await sweeper.stop();
+  });
+
+  group('游戏封面（换封面的写口不删旧图）', () {
+    Future<void> game(String id) => db.upsertGalgame(
+      GalgamesCompanion.insert(
+        id: id,
+        name: id,
+        exePath: null,
+        workdir: null,
+        addedAt: 1,
+      ),
+    );
+
+    StoredPath cover(String rel) =>
+        StoredPath.inRoot(StorageRootId.documents, rel);
+
+    test('换扩展名：指针改写释放旧图，由回收器删；新图留着', () async {
+      final File oldCover = await write(documents, 'game_covers/g1.jpg');
+      await game('g1');
+      await db.setGalgameCover(
+        'g1',
+        path: cover('game_covers/g1.jpg'),
+        origin: GalgameCoverOrigin.userFile,
+      );
+      await keeper.runPass();
+      expect(await state('game_covers/g1.jpg'), 'live');
+
+      // 写口只落新图（galgame_cover_resolver 不再先删旧图），再成对改写指针。
+      final File newCover = await write(documents, 'game_covers/g1.png');
+      await db.setGalgameCover(
+        'g1',
+        path: cover('game_covers/g1.png'),
+        origin: GalgameCoverOrigin.userFile,
+      );
+      await keeper.runPass();
+
+      expect(oldCover.existsSync(), isFalse);
+      expect(await state('game_covers/g1.jpg'), isNull);
+      expect(newCover.existsSync(), isTrue);
+      expect(await state('game_covers/g1.png'), 'live');
+    });
+
+    test('落盘后指针没写成的新图没人引用：对账扫描当孤儿收走，指着的不动', () async {
+      final ManagedFileKeeper sweeper = ManagedFileKeeper(
+        db,
+        now: () => clock,
+        orphanMinAge: Duration.zero,
+      );
+      final File kept = await write(documents, 'game_covers/g2.png');
+      await game('g2');
+      await db.setGalgameCover(
+        'g2',
+        path: cover('game_covers/g2.png'),
+        origin: GalgameCoverOrigin.exeIcon,
+      );
+      final File orphan = await write(documents, 'game_covers/g3.png');
+      final ManagedReconcileReport report = await sweeper.reconcile();
+      expect(report.orphans, 1);
+      expect(orphan.existsSync(), isFalse);
+      expect(kept.existsSync(), isTrue);
+      await sweeper.stop();
+    });
   });
 
   group('有声书持久目录（BUG-5825）', () {

@@ -10,6 +10,7 @@ import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -66,6 +67,9 @@ class FavoriteBatchMiningRunner {
   final AppModel appModel;
   final BaseAnkiRepository repo;
   final DateTime Function() _now;
+
+  /// 偏好的唯一取用口（本类只经它读偏好）。
+  PreferencesRepository get _prefs => appModel.prefsRepo;
 
   final Map<String, Future<_AudiobookSource?>> _audiobookCache =
       <String, Future<_AudiobookSource?>>{};
@@ -158,7 +162,7 @@ class FavoriteBatchMiningRunner {
     Map<String, String> fields,
     FavoriteVideoClipPlan plan,
   ) async {
-    final bool tagTitles = appModel.prefsRepo.autoAddBookNameToTags;
+    final bool tagTitles = _prefs.autoAddBookNameToTags;
     String? audioFailure;
     final ImmersionMiningResult res = await ImmersionMiningEngine().mine(
       ImmersionMiningRequest(
@@ -174,9 +178,9 @@ class FavoriteBatchMiningRunner {
         bookTitleTag: tagTitles
             ? BaseAnkiRepository.sanitizeTitleTag(plan.titleTag)
             : null,
-        imageMode: appModel.prefsRepo.videoMiningImageMode,
-        animatedFormat: appModel.prefsRepo.videoMiningAnimatedFormat,
-        stillFormat: appModel.prefsRepo.videoMiningStillFormat,
+        imageMode: _prefs.videoMiningImageMode,
+        animatedFormat: _prefs.videoMiningAnimatedFormat,
+        stillFormat: _prefs.videoMiningStillFormat,
       ),
       compression: _compression(),
       tempDir: AppPaths.sessionTempDirectory().then((Directory d) => d.path),
@@ -239,7 +243,7 @@ class FavoriteBatchMiningRunner {
         endMs: plan.endMs,
         outputPath: p.join(
           tempDir.path,
-          'sentence.${immersionMiningAudioExtension()}',
+          'sentence.${compression.audioFormat.extension}',
         ),
         audioChannels: compression.audioChannels,
         audioBitrate: compression.audioBitrate,
@@ -310,7 +314,7 @@ class FavoriteBatchMiningRunner {
         documentTitle: rawTitle,
         statTitle: rawTitle,
         titleTag: rawTitle,
-        tagTitle: appModel.prefsRepo.autoAddBookNameToTags,
+        tagTitle: _prefs.autoAddBookNameToTags,
       );
     }
     if (!item.isVideo &&
@@ -328,7 +332,7 @@ class FavoriteBatchMiningRunner {
         coverPath = await resolveNsfwCardImagePath(
           db: appModel.database,
           path: coverPath,
-          blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
+          blurCardImages: _prefs.blurNsfwCardImages,
           kind: TagHostKind.epub,
           entryKey: bookKey,
         );
@@ -343,7 +347,7 @@ class FavoriteBatchMiningRunner {
       documentTitle: documentTitle,
       statTitle: rawTitle,
       titleTag: documentTitle,
-      tagTitle: appModel.prefsRepo.autoAddBookNameToTags,
+      tagTitle: _prefs.autoAddBookNameToTags,
       coverPath: coverPath,
     );
   }
@@ -481,9 +485,10 @@ class FavoriteBatchMiningRunner {
   }
 
   MiningMediaCompression _compression() => MiningMediaCompression.resolve(
-    imageTier: appModel.prefsRepo.miningImageQuality,
-    audioTier: appModel.prefsRepo.miningAudioQuality,
-    format: appModel.prefsRepo.videoMiningAnimatedFormat,
+    imageTier: _prefs.miningImageQuality,
+    audioTier: _prefs.miningAudioQuality,
+    audioFormat: _prefs.miningAudioFormat,
+    format: _prefs.videoMiningAnimatedFormat,
   );
 
   // ── 按 bookKey 缓存的查库 ─────────────────────────────────────────────────

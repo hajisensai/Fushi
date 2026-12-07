@@ -635,9 +635,111 @@ html {
 }
 
 /* 制卡目标 = Fushi 复习：复习徽标（同样画 ↗、去同一张笔记）可见时让它独占入口；
-   徽标没状态（srs-status-hidden）时 ↗ 兜底，已制卡条目不至于没有跳转。 */
-.srs-status-badge:not(.srs-status-hidden) ~ .open-anki-button.open-anki-srs-owned {
+   徽标没状态（srs-status-hidden）时 ↗ 兜底，已制卡条目不至于没有跳转。
+   用 :has 而不是兄弟选择器：词条头按钮可由用户排序（拍板台 b1JDe8McbS），↗ 排到徽标
+   前面时 `~` 就失效了。 */
+.header-buttons:has(> .srs-status-badge:not(.srs-status-hidden):not(.fushi-user-hidden)) > .open-anki-button.open-anki-srs-owned {
     display: none;
+}
+
+/* 拍板台 b1JDe8McbS：用户在「查词弹窗按钮」里隐藏的按钮。只是不显示——「+」仍在 DOM 里，
+   快捷键与「高级制卡」确认回点照常能找到它。 */
+.header-buttons > .fushi-user-hidden {
+    display: none !important;
+}
+
+/* 拍板台 b1JDe8McbS：额外的制卡按钮（每颗绑一套制卡方案），「+名字」文字按钮。
+   M3 Expressive 小号 tonal 按钮：主色 14% 淡染底 + 主色文字，与「高级制卡」入口同一强调
+   色口径；静息整圆角，按下收成 10px 圆角并缩到 0.94，松手带轻过冲弹回（FushiMotion.micro
+   90ms 按下 / short 180ms 松手）。减弱动态效果挂 .no-motion 归零；Apple 设计系统在后面换成
+   无底色文字按钮。 */
+.mine-scheme-button {
+    box-sizing: border-box;
+    height: 32px;
+    min-width: 48px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 16px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--md-primary, var(--primary-color));
+    background-color: color-mix(in srgb, var(--md-primary, var(--primary-color)) 14%, transparent);
+    opacity: 1;
+    outline: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.18s cubic-bezier(0.34, 1.3, 0.64, 1),
+        border-radius 0.18s cubic-bezier(0.34, 1.3, 0.64, 1),
+        background-color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+.mine-scheme-button:hover,
+.mine-scheme-button:focus-visible {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--md-primary, var(--primary-color)) 22%, transparent);
+}
+
+.mine-scheme-button:focus-visible {
+    box-shadow: 0 0 0 2px var(--md-primary, var(--primary-color));
+}
+
+.mine-scheme-button:active {
+    opacity: 1;
+    border-radius: 10px;
+    transform: scale(0.94);
+    background-color: color-mix(in srgb, var(--md-primary, var(--primary-color)) 26%, transparent);
+    transition-duration: 0.09s;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mine-scheme-button:disabled {
+    opacity: 0.38;
+    transform: none;
+}
+
+.mine-scheme-button.no-motion,
+.mine-scheme-button.no-motion:active {
+    transition: none;
+    transform: none;
+}
+
+/* 方案按钮各自的制卡态（与「+」同一套 setMineState）：已制卡 ✓ / 已加入队列褪成无底色的
+   次要文字，最新可改 ✓↩ 与「+」同一个绿色。 */
+.mine-scheme-button.duplicate {
+    color: var(--md-on-surface-variant, var(--secondary-text-color, currentColor));
+    background-color: transparent;
+}
+
+.mine-scheme-button.latest {
+    color: #2e9e4f;
+    background-color: color-mix(in srgb, #2e9e4f 14%, transparent);
+}
+
+/* 制卡按钮（「+」与方案按钮）一行最多露 3 颗，多的收在「⋯」后面（拍板台 b1JDe8McbS
+   设计图 A）：点「⋯」就地展开，不另开浮层（窄弹窗里浮层会被卡片裁掉）。收起时只是不显示，
+   按钮仍在 DOM 里，快捷键与高级制卡回点照常能找到「+」。 */
+.header-buttons:not(.mine-overflow-open) > .mine-overflow-item {
+    display: none !important;
+}
+
+.header-buttons.mine-overflow-open > .mine-overflow-toggle {
+    display: none !important;
+}
+
+.mine-overflow-toggle {
+    font-size: 18px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 16px;
+    background: transparent;
+    color: var(--md-primary, var(--primary-color));
+    line-height: 1;
 }
 
 /* TODO-1325 #4: 内联 SVG 动作按钮共享基类。顶部发音/收藏/制卡、清空草稿、句子上下文
@@ -4531,6 +4633,35 @@ html.eink .mine-button.latest {
     color: var(--text-color);
 }
 
+/* 制卡方案按钮（拍板台 b1JDe8McbS）：主色淡染底在墨水屏上是抖动灰块，与「调整上下文」
+   同口径换成实线描边 + 前景色文字；已制卡 ✓ 去掉描边，最新可改 ✓↩ 的绿回前景色。 */
+html.eink .mine-scheme-button,
+html.eink .mine-scheme-button:hover,
+html.eink .mine-scheme-button.latest {
+    background-color: transparent;
+    color: var(--text-color);
+    border: 1px solid var(--text-color);
+}
+
+html.eink .mine-scheme-button.duplicate {
+    border-color: transparent;
+}
+
+html.eink .mine-scheme-button:focus-visible {
+    outline: 2px solid var(--text-color);
+    outline-offset: 1px;
+}
+
+html.eink .mine-scheme-button:active {
+    transform: none;
+    background-color: var(--text-color);
+    color: var(--background-color);
+}
+
+html.eink .mine-overflow-toggle {
+    color: var(--text-color);
+}
+
 /* 查词/嵌套查词命中：半透明色块 → 下划线（贴文字的一条线，刷新面积最小）。 */
 html.eink ::highlight(fushi-selection) {
     background-color: transparent;
@@ -4569,4 +4700,33 @@ html.eink.global-lookup body {
     vertical-align: middle;
     opacity: 0.7;
     line-height: 0;
+}
+
+/* 拍板台 b1JDe8McbS：Apple 设计系统下的额外制卡按钮（覆盖上面统一的 44pt 圆形图标按钮）。
+   html.fushi-glass-host 开头，生成器整条丢弃（扩展没有 Apple 设计系统）。 */
+html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button {
+    width: auto;
+    min-width: 44px;
+    padding: 6px 10px;
+    border-radius: 22px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--md-primary, var(--primary-color));
+}
+
+html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
+    border-radius: 22px;
+}
+
+/* 方案按钮的制卡态在 Apple 下与「+」同口径：✓ 回前景色，最新可改 ✓↩ 用系统绿。 */
+html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
+    color: var(--text-color);
+}
+
+html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.latest {
+    color: #34c759;
+}
+
+html.fushi-glass-host.fushi-apple[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
+    color: #30d158;
 }

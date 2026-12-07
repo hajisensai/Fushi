@@ -11,6 +11,8 @@ import 'package:dbus/dbus.dart';
 import 'package:fushi/src/shortcuts/global_shortcuts_portal.dart';
 import 'package:test/test.dart';
 
+import '../helpers/real_until.dart';
+
 /// The GlobalShortcuts portal client over real D-Bus wire traffic: an
 /// in-process bus (package:dbus's DBusServer on loopback TCP) with a fake
 /// `org.freedesktop.portal.Desktop` that speaks the Request/Response
@@ -321,11 +323,8 @@ void main() {
         await daemon.exitCode;
         await dir.delete(recursive: true);
       });
-      Future<void> waitFor(String path) async {
-        for (int i = 0; i < 250 && !File(path).existsSync(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-      }
+      Future<void> waitFor(String path) =>
+          untilReal(() => File(path).existsSync(), what: '$path 出现');
 
       await waitFor(busPath);
       final DBusAddress upstream = DBusAddress.unix(path: busPath);
@@ -380,19 +379,16 @@ void main() {
         <String>['lookup=Ctrl+Alt+D'],
       );
     },
-    skip: _hasSandboxBusTools()
+    skip:
+        Platform.isLinux &&
+            Process.runSync('sh', <String>[
+                  '-c',
+                  'command -v xdg-dbus-proxy && command -v dbus-daemon',
+                ]).exitCode ==
+                0
         ? false
         : 'xdg-dbus-proxy / dbus-daemon not installed',
   );
-}
-
-bool _hasSandboxBusTools() {
-  if (!Platform.isLinux) return false;
-  return Process.runSync('sh', <String>[
-        '-c',
-        'command -v xdg-dbus-proxy && command -v dbus-daemon',
-      ]).exitCode ==
-      0;
 }
 
 /// Lets queued signals reach the client under test: a ping round trip through

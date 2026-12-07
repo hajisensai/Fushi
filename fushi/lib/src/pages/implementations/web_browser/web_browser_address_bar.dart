@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -62,12 +63,12 @@ class WebBrowserAddressBar extends StatefulWidget {
   State<WebBrowserAddressBar> createState() => WebBrowserAddressBarState();
 }
 
-class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
+class WebBrowserAddressBarState extends State<WebBrowserAddressBar>
+    with StateResourceScope<WebBrowserAddressBar> {
   final TextEditingController _text = TextEditingController();
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
   final GlobalKey _box = GlobalKey(debugLabel: 'web-browser-address-box');
-  StreamSubscription<List<WebBrowserSuggestion>>? _sub;
   List<WebBrowserSuggestion> _items = const <WebBrowserSuggestion>[];
   int _highlight = -1;
   bool _editing = false;
@@ -75,8 +76,11 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
   @override
   void initState() {
     super.initState();
-    widget.focusNode.addListener(_onFocus);
-    _sub = widget.suggestions.suggestions.listen(_onSuggestions);
+    listenTo(widget.focusNode, _onFocus, slot: #focusNode);
+    ownSubscription(
+      widget.suggestions.suggestions.listen(_onSuggestions),
+      slot: #suggestions,
+    );
     _editing = widget.focusNode.hasFocus;
   }
 
@@ -84,19 +88,18 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
   void didUpdateWidget(WebBrowserAddressBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
-      oldWidget.focusNode.removeListener(_onFocus);
-      widget.focusNode.addListener(_onFocus);
+      listenTo(widget.focusNode, _onFocus, slot: #focusNode);
     }
     if (!identical(oldWidget.suggestions, widget.suggestions)) {
-      unawaited(_sub?.cancel());
-      _sub = widget.suggestions.suggestions.listen(_onSuggestions);
+      ownSubscription(
+        widget.suggestions.suggestions.listen(_onSuggestions),
+        slot: #suggestions,
+      );
     }
   }
 
   @override
   void dispose() {
-    widget.focusNode.removeListener(_onFocus);
-    unawaited(_sub?.cancel());
     _text.dispose();
     super.dispose();
   }

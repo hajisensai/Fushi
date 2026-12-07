@@ -46,7 +46,9 @@
 //     build) also holds this checkout's worktree lock while it runs.
 //
 // A bare flutter / dart is resolved like the other repo tools (FUSHI_FLUTTER,
-// FLUTTER_ROOT, the SDK running this script, PATH) and refused before
+// the checkout's Flutter SDK entry -- built / reused first by
+// flutter_sdk_store.dart --, FLUTTER_ROOT, the SDK running this script, PATH)
+// and refused before
 // queueing when that SDK is not the fushi/.fvmrc version
 // (test_flow/heavy_sdk_check.dart); a command whose executable does not
 // exist is refused before queueing as well (test_flow/heavy_command_check.dart).
@@ -98,6 +100,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'flutter_sdk_store.dart'
+    show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
@@ -154,6 +158,19 @@ Future<void> main(List<String> args) async {
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final List<String> own = args.sublist(0, sep);
   final String? checkout = locateCheckoutRoot();
+  // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
+  // installed SDK + this checkout's patch set, content-addressed; a no-op
+  // when the recorded one is current): a bare flutter / dart below resolves
+  // to it, and a checkout / merge may have changed ci/patches since.
+  if (checkout != null &&
+      File('$checkout/fushi/tool/flutter_sdk_store.dart').existsSync()) {
+    try {
+      await ensureCheckoutSdk(FlutterSdkStoreEnv.fromEnvironment(checkout));
+    } on FlutterSdkStoreException catch (e) {
+      stderr.writeln('heavy: Flutter SDK entry: ${e.message}');
+      exit(kHeavyCannotStartExit);
+    }
+  }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
     args.sublist(sep + 1),
     pinned: checkout == null ? null : readPinnedFlutterVersion(checkout),

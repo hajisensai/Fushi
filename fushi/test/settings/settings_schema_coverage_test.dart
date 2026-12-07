@@ -25,6 +25,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -56,6 +57,34 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
+  // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
+  // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有
+  // 分支」由专项单测咬住。
+  'reading/Header left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
   // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
   // harness 设置页里没有外壳与库页。偏好 → 应用主题 [FushiShellTheme] 扩展由
   // 专项单测咬住，各消费方只读这一份扩展。
@@ -73,6 +102,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/shell_style_settings_effect_test.dart（选交错 → 主题扩展带上所选值）',
   'appearance/Smooth corners':
       'test/settings/shell_style_settings_effect_test.dart（关平滑圆角 → 主题扩展跟着变）',
+  // 页面大标题样式三项（拍板台 DN2p82rNPg）：生效点是外壳页头大字与 Apple 大标题，
+  // 设置页 harness 里没有外壳页头。
+  'appearance/Title size':
+      'test/utils/components/page_title_style_test.dart（比例 → 页头大字 / Apple 大标题字号）',
+  'appearance/Title weight':
+      'test/utils/components/page_title_style_test.dart（粗细 → 页名字重）',
+  'appearance/Title color':
+      'test/utils/components/page_title_style_test.dart（强调色 → 页名颜色）',
   // 「目标」子页（通用 › 学习计时与小组件页两处入口）：生效点是首页「今日」格 /
   // 「语言目标」格与小组件快照，harness 设置页里没有首页。目标记录的增删改走目标
   // 面板（自绘行，焦点遍历不产出 id），由面板与首页专项测试咬住；主目标 / 左右
@@ -1130,6 +1167,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
   'cardCreation/Audio quality':
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
+  // 拍板 KVaud-OVEf：句子音频编码格式（AAC / MP3）。写 prefsRepo（changed / persisted
+  // 可见），生效点是制卡时 ffmpeg 的编码器与产物扩展名（miningAudioFormat →
+  // sentenceAudioCodecArgs / extension），harness 里没有制卡链可探；格式 ↔ 编码器 ↔ 扩展名、
+  // 本机编码器探测落回 AAC、各制卡调用点只读同一出口都在专项测试里。
+  'cardCreation/Sentence audio format':
+      'test/mining/sentence_audio_format_test.dart + test/settings/mining_media_quality_guard_test.dart + test/utils/misc/sentence_audio_ffmpeg_routing_guard_test.dart',
   // 句子音频头/尾 padding：效果在裁剪区间（padSentenceRange），纯函数 + 偏好写穿 +
   // 两条制卡链调用点源码守卫都在专项测试里。
   // 在线视频制卡方式（后台 / 看完再制卡）：写 prefsRepo，生效点是视频页
@@ -1146,6 +1189,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/mining_audio_padding_guard_test.dart',
   'cardCreation/Audio padding after sentence':
       'test/settings/mining_audio_padding_guard_test.dart',
+  // 拍板台 lmJyeqpCaO：无字幕时间时的句子音频（三档 + 窗口长度 / 最长滑条，滑条标题随档位
+  // 换）。生效点在视频页画面 OCR 查词的合成锚点（harness 里没有无字幕视频可查词）；
+  // 区间纯函数、ffmpeg 参数与页面接线契约在专项测试里咬死。
+  'cardCreation/Sentence audio without subtitle timing':
+      'test/mining/untimed_sentence_audio_test.dart',
+  'cardCreation/Window length': 'test/mining/untimed_sentence_audio_test.dart',
+  'cardCreation/Maximum length': 'test/mining/untimed_sentence_audio_test.dart',
   // 有声书倍速制卡：效果在 ffmpeg `-af atempo`（纯函数 buildFfmpegAtempoFilter /
   // buildFfmpegClipArgs tempo 参数）+ 偏好写穿 + 阅读器制卡调用点源码守卫，都在专项测试里。
   'cardCreation/Match sentence audio to playback speed':
@@ -1285,7 +1335,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // AppModel 起来前读到），故 harness 的 DB 往返探针看不到它的写入。生效点是
   // 「此后每一条埋点记不记」——由 video_diag_log_test 的门控用例（关着时 add
   // 一行都不进内存环、不建文件；开着时落盘并受 msg-level 过滤）直接咬住。
-  'system/Video & lookup diagnostics log':
+  'system/Video, manga OCR & lookup diagnostics log':
       'test/diagnostics/video_diag_log_test.dart',
   // 卡顿黑匣子 / 深度归因：与上面的调试日志同族，落裸 SharedPreferences（不进 prefsRepo，
   // harness 的 DB 往返探针看不到写入）；生效点是 JankBlackBox 此后记不记 / 记不记起点调用点，
@@ -1953,6 +2003,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // service-config 同步：开关是请求前的进场门（关 = 连请求都不发），且是设备本地键。
   'interconnect/Sync service configuration from host':
       'test/sync/interconnect_service_config_test.dart',
+  // 互联「限时远程调试」窗口开关（拍板台 Q-VhIhw-1v）：开关只开 / 关 **进程内**的
+  // AppRemoteDebugService 窗口（到点强制关，故意不落任何偏好 / DB——重启即关），
+  // harness 的「写后读回持久化」探不到；生效点在 /api/debug/* 端点的窗口门（关着回 404）
+  // 与本机日志往 host 推。窗口开 / 关 / 到点、门禁与推送状态机由 remote_debug_service_test
+  // 咬住，开关行与设置页入口的存在性由 sync_settings_visibility_test 咬住。
+  'interconnect/Remote debugging':
+      'test/sync/remote_debug_service_test.dart + test/sync/sync_settings_visibility_test.dart',
   // 互联「来源共享」（拍板台 wOMR4_Er7s）：client 开关关 = 一个请求都不发；host 开关在
   // HTTP 端点 /api/interconnect/source-share 里按请求现读（关着 403 disabled）。harness
   // 里没有起 TLS server 与已配对 peer，探不到；由专项测试咬住。
@@ -2469,6 +2526,10 @@ void main() {
       // Timer，同样只触发、不 await（后面的 prefs 写入是真异步）。
       unawaited(JankBlackBox.instance.setDeepAttribution(false));
       unawaited(JankBlackBox.instance.setEnabled(false));
+      // 互联「限时远程调试」开关被焦点遍历切到 ON 时，单例 AppRemoteDebugService 的窗口
+      // 到点定时器与往 host 推日志的周期 Timer 都挂着；窗口状态在进程内、不进 pref，全局
+      // 还原管不到。close() 同步取消两者（窗口状态流回调里 _stopPushing 同步执行）。
+      AppRemoteDebugService.instance.close();
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

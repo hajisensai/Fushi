@@ -25,6 +25,8 @@ import 'package:fushi/src/utils/adaptive/design_system_preference.dart'
     show kDesignSystemPrefKeyDefs;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropPrefKeyDefs;
+import 'package:fushi/src/utils/adaptive/page_title_style.dart'
+    show kPageTitlePrefKeyDefs;
 import 'package:fushi/src/web_browser/web_browser_prefs.dart'
     show kWebBrowserPrefKeyDefs;
 
@@ -35,6 +37,7 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
     ...ModuleId.prefKeyDefs,
     ...kWebBrowserPrefKeyDefs,
     ...kPageBackdropPrefKeyDefs,
+    ...kPageTitlePrefKeyDefs,
     ...kDesignSystemPrefKeyDefs,
     ...backupContentPrefKeyDefs,
     ...kAppPrefKeyDefs,

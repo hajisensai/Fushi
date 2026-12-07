@@ -61,7 +61,7 @@ class _StatusMonitorPageState extends State<StatusMonitorPage> {
       actions: <Widget>[
         // 卡顿黑匣子「标记刚才卡了」：把最近 30 s 冻结成一条（与全局快捷键同一个执行体）。
         FushiIconButton(
-          icon: Icons.flag_outlined,
+          icon: FushiIcons.flag,
           tooltip: t.shortcut_action_global_mark_jank,
           onTap: markJankFromUser,
         ),

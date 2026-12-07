@@ -2,8 +2,8 @@ import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -33,7 +33,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
-
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。
@@ -312,7 +311,8 @@ class _LibraryFilterPopover extends StatefulWidget {
   State<_LibraryFilterPopover> createState() => _LibraryFilterPopoverState();
 }
 
-class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
+class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
+    with StateResourceScope<_LibraryFilterPopover> {
   final FocusNode _contentNode = FocusNode(
     debugLabel: 'library-filter-popover',
     skipTraversal: true,
@@ -322,7 +322,7 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
   void initState() {
     super.initState();
     // 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       for (final FocusNode node in _contentNode.traversalDescendants) {
         if (node.canRequestFocus) {

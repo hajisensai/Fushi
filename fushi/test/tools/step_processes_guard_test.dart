@@ -46,6 +46,11 @@ enum _Why {
   /// A short probe: its exit is awaited (bounded), and it starts nothing
   /// meant to run long.
   probe,
+
+  /// A worked-around defect, with its BUG: the site runs a supervisor that
+  /// manages its own processes, and inside a step job it broke. Goes when
+  /// the BUG is fixed.
+  defect,
 }
 
 /// A site allowed to use a forbidden call: [file] (relative to fushi/),
@@ -84,6 +89,16 @@ const List<_Allowed> _allowed = <_Allowed>[
     anchor: "'hash-object'",
     why: _Why.probe,
     reason: 'git plumbing fed on stdin; starts no process of its own',
+  ),
+  (
+    call: _start,
+    file: 'tool/local_gate.dart',
+    anchor: 'BUG-5918: not a step job',
+    why: _Why.defect,
+    reason:
+        'BUG-5918: local_gate runs dist_test / heavy, which put themselves '
+        'in a Job Object of their own; started inside a step job, both '
+        'dist_test clients of a gate run died mid-run (0xC0000409 / 255)',
   ),
 ];
 

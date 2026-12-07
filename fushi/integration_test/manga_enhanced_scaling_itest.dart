@@ -31,12 +31,12 @@ import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart'
-    show OrtRuntimeSelection, selectOrtRuntime;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show OrtCoreSelection, OrtRuntime;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -95,7 +95,7 @@ void main() {
           ? (_enhanced ? 'on' : 'off')
           : 'sr-$_aiUpscale';
       if (_ortCore.isNotEmpty) {
-        final OrtRuntimeSelection selection = await selectOrtRuntime(_ortCore);
+        final OrtCoreSelection selection = OrtRuntime.selectCore(_ortCore);
         debugPrint('[enhanced-scaling] ORT core $_ortCore: $selection');
         expect(selection.ok, isTrue);
       }

@@ -2,7 +2,7 @@
   Fushi 卡片 · 背面。字段名与 Lapis 逐字一致；唯一的扩展字段 SentenceTranslation（为空时整块不出现）。
   版式按卡面宽度自适应：窄（手机）单栏、宽（≥720px，电脑 / 平板横屏）左栏词条 + 例句、右栏释义
   （宿主可用 fushi-srs-layout-wide / -narrow 强制）。
-  脚本只做五件事：音调图、释义按词典分组 / 去重、词频明细按词典合并、折叠与版式随外观 / 宽度更新、图片放大；脚本不跑时卡面照常可读。
+  脚本只做六件事：音调图、释义按词典分组 / 去重、词频明细按词典合并、折叠与版式随外观 / 宽度更新、图片放大、汉字笔顺格（KanjiVG，CC BY-SA 3.0）；脚本不跑时卡面照常可读。
   音调解析与分类改写自 Lapis v1.7.0（donkuri/lapis，GPL-3.0）。
 -->
 <div class="fc fc-back" lang="ja">
@@ -294,10 +294,192 @@
       btn.hidden = !(main.scrollHeight > main.clientHeight + 8);
       main.classList.toggle("fc-gloss--clamped", !btn.hidden);
     }
+    /* ---------- 汉字笔顺格（KanjiVG，CC BY-SA 3.0，拍板台 MrB2IVwbj_） ----------
+       外观「汉字笔顺」（宿主类 fushi-srs-kanji-strokes）或词条区块的 strokes 选项（导出到 Anki
+       也生效）打开时，在词条旁每个汉字一格：逐笔画出、带序号，复合词按字依次播，点格只重播那一格。
+       取字规则、笔画排序与原生卡面同一条（fushi/lib/src/srs/kanji_strokes.dart）。数据：宿主注入
+       --fushi-srs-kanjivg-base 时取 app 的本机数据，否则（Anki）从 CDN 按字取；取不到的字不出格。 */
+    var KANJI = /\p{Script=Han}/gu;
+    var KANJIVG_CDN = "https://cdn.jsdelivr.net/gh/KanjiVG/kanjivg@r20260714/kanji/";
+    /* 与 FushiMotion.long / FushiMotion.micro 同值。 */
+    var STROKE_MS = 450, STROKE_GAP_MS = 110;
+    var SVGNS = "http://www.w3.org/2000/svg";
+    var kvgCache = window.__fcKanjiVgCache || (window.__fcKanjiVgCache = {});
+    function strokesEnabled(term) {
+      return hostHas("fushi-srs-kanji-strokes") || term.getAttribute("data-fc-opt-strokes") === "1";
+    }
+    function kanjiVgBase() {
+      var v = getComputedStyle(document.documentElement).getPropertyValue("--fushi-srs-kanjivg-base").trim();
+      return v.replace(/^["']|["']$/g, "") || KANJIVG_CDN;
+    }
+    function reducedMotion() {
+      return hostHas("fushi-srs-no-motion") ||
+        !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+    function parseKanjiVg(svg) {
+      var strokes = [], numbers = [], m;
+      (svg.match(/<path\b[^>]*>/g) || []).forEach(function (tag) {
+        var id = /\bid="kvg:[0-9a-f]+(?:-[A-Za-z]+)?-s(\d+)"/.exec(tag);
+        var d = /\sd="([^"]+)"/.exec(tag);
+        if (id && d) strokes.push([Number(id[1]), d[1]]);
+      });
+      if (!strokes.length) return null;
+      var re = /<text\b[^>]*transform="matrix\(1 0 0 1 ([-\d.]+) ([-\d.]+)\)"[^>]*>(\d+)<\/text>/g;
+      while ((m = re.exec(svg))) numbers.push([Number(m[3]), Number(m[1]), Number(m[2])]);
+      strokes.sort(function (a, b) { return a[0] - b[0]; });
+      numbers.sort(function (a, b) { return a[0] - b[0]; });
+      return { paths: strokes.map(function (s) { return s[1]; }), numbers: numbers };
+    }
+    function loadKanjiVg(ch) {
+      var url = kanjiVgBase() + ch.codePointAt(0).toString(16).padStart(5, "0") + ".svg";
+      if (!kvgCache[url]) {
+        kvgCache[url] = fetch(url)
+          .then(function (r) { return r.ok ? r.text() : null; })
+          .then(function (text) { return text ? parseKanjiVg(text) : null; })
+          .catch(function () { delete kvgCache[url]; return null; });
+      }
+      return kvgCache[url];
+    }
+    function svgEl(name, attrs) {
+      var el = document.createElementNS(SVGNS, name);
+      Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+      return el;
+    }
+    function buildTile(ch, data) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fc-stroke-tile";
+      btn.setAttribute("aria-label", ch);
+      var svg = svgEl("svg", { viewBox: "0 0 109 109", "aria-hidden": "true" });
+      svg.appendChild(svgEl("line", { "class": "fc-stroke-guide", x1: "54.5", y1: "0", x2: "54.5", y2: "109" }));
+      svg.appendChild(svgEl("line", { "class": "fc-stroke-guide", x1: "0", y1: "54.5", x2: "109", y2: "54.5" }));
+      var paths = data.paths.map(function (d) {
+        var p = svgEl("path", { "class": "fc-stroke-path", d: d });
+        svg.appendChild(p);
+        return p;
+      });
+      var nums = data.numbers.map(function (n) {
+        var t = svgEl("text", { "class": "fc-stroke-num", x: String(n[1]), y: String(n[2]) });
+        t.textContent = String(n[0]);
+        svg.appendChild(t);
+        return t;
+      });
+      btn.appendChild(svg);
+      return { el: btn, paths: paths, nums: nums, anims: [] };
+    }
+    function resetTile(tile, shown) {
+      tile.anims.forEach(function (a) { a.cancel(); });
+      tile.anims = [];
+      tile.paths.forEach(function (p) {
+        p.style.strokeDasharray = "";
+        p.style.strokeDashoffset = "";
+        p.style.visibility = shown ? "" : "hidden";
+        p.classList.remove("fc-stroke-path--active");
+      });
+      tile.nums.forEach(function (t) { t.style.visibility = shown ? "" : "hidden"; });
+    }
+    function playTile(tile, run) {
+      var still = reducedMotion() || typeof tile.el.animate !== "function";
+      resetTile(tile, still);
+      if (still) return Promise.resolve();
+      var chain = Promise.resolve();
+      tile.paths.forEach(function (p, i) {
+        chain = chain.then(function () {
+          if (run.cancelled) return;
+          var len = p.getTotalLength();
+          p.style.strokeDasharray = len + " " + len;
+          p.style.strokeDashoffset = String(len);
+          p.style.visibility = "";
+          p.classList.add("fc-stroke-path--active");
+          var num = tile.nums[i];
+          if (num) {
+            num.style.visibility = "";
+            tile.anims.push(num.animate([{ opacity: 0 }, { opacity: 1 }], { duration: STROKE_MS / 4, fill: "forwards" }));
+          }
+          var a = p.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }],
+            { duration: STROKE_MS, easing: "ease-in-out", fill: "forwards" });
+          tile.anims.push(a);
+          return a.finished.then(function () {
+            p.classList.remove("fc-stroke-path--active");
+            return new Promise(function (done) { setTimeout(done, STROKE_GAP_MS); });
+          }, function () {});
+        });
+      });
+      return chain;
+    }
+    function setUpStrokes() {
+      /* 词条区块（fc-term）；区块被删掉时没有，不画。 */
+      var term = root.querySelector(".fc-term");
+      if (!term) return;
+      var box = root.querySelector(".fc-strokes");
+      if (!strokesEnabled(term)) {
+        if (box) {
+          if (box.__fcRun) box.__fcRun.cancelled = true;
+          box.remove();
+        }
+        return;
+      }
+      if (box) return;
+      var probe = term.cloneNode(true);
+      probe.querySelectorAll("rt, rp").forEach(function (n) { n.remove(); });
+      var chars = probe.textContent.match(KANJI) || [];
+      if (!chars.length) return;
+      var line = term.parentNode;
+      if (!line.classList.contains("fc-term-line")) {
+        line = document.createElement("div");
+        line.className = "fc-term-line";
+        term.parentNode.insertBefore(line, term);
+        line.appendChild(term);
+      }
+      box = document.createElement("div");
+      box.className = "fc-strokes";
+      line.appendChild(box);
+      Promise.all(chars.map(loadKanjiVg)).then(function (list) {
+        if (!box.isConnected) return;
+        var tiles = [];
+        var wrap = document.createElement("div");
+        wrap.className = "fc-strokes-tiles";
+        list.forEach(function (data, i) {
+          if (!data) return;
+          var tile = buildTile(chars[i], data);
+          tiles.push(tile);
+          wrap.appendChild(tile.el);
+        });
+        if (!tiles.length) { box.remove(); return; }
+        box.appendChild(wrap);
+        var credit = document.createElement("div");
+        credit.className = "fc-strokes-credit";
+        credit.innerHTML = '<a href="https://kanjivg.tagaini.net">KanjiVG</a> · CC BY-SA 3.0';
+        box.appendChild(credit);
+        function start() {
+          if (box.__fcRun) box.__fcRun.cancelled = true;
+          return (box.__fcRun = { cancelled: false });
+        }
+        tiles.forEach(function (tile) {
+          resetTile(tile, false);
+          tile.el.addEventListener("click", function (e) {
+            e.stopPropagation();
+            var run = start();
+            tiles.forEach(function (o) { if (o !== tile) resetTile(o, true); });
+            playTile(tile, run);
+          });
+        });
+        var run = start();
+        tiles.reduce(function (chain, tile) {
+          return chain.then(function () { if (!run.cancelled) return playTile(tile, run); });
+        }, Promise.resolve());
+      });
+    }
+    window.__fcSetUpStrokes = setUpStrokes;
+
     window.__fcApplyLayout = applyLayout;
     if (!window.__fcLayoutListeners) {
       window.__fcLayoutListeners = true;
-      var rerun = function () { if (window.__fcApplyLayout) window.__fcApplyLayout(); };
+      var rerun = function () {
+        if (window.__fcApplyLayout) window.__fcApplyLayout();
+        /* 外观里开关「汉字笔顺」只换宿主类名、不重跑卡片脚本：笔顺格跟着出现 / 收起。 */
+        if (window.__fcSetUpStrokes) window.__fcSetUpStrokes();
+      };
       document.addEventListener("fushi-srs-theme", rerun);
       window.addEventListener("resize", rerun);
     }
@@ -331,7 +513,7 @@
       });
     }
 
-    [drawPitch, setUpGlossary, groupFrequency, applyLayout, setUpLightbox].forEach(function (step) {
+    [drawPitch, setUpGlossary, groupFrequency, applyLayout, setUpLightbox, setUpStrokes].forEach(function (step) {
       try { step(); } catch (e) { if (window.console) console.error(e); }
     });
   })();

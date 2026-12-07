@@ -26,6 +26,9 @@
 //!    `.fushisrs` 导入同一条路）；
 //! 4. 删标记与 `from` 的本机状态行。
 //!
+//! 导入的操作在 `to` 里是外来作者的，`to` 的发件不发它们：丢 `from` 之前把本机在 `from` 里写过的日志切成转发件、导入
+//! 之后存进 `to` 的转发缓存，由转发补到 `to` 的位置上（BUG-5908，`cmd/sync_absorb.rs`，同一个事务）。
+//!
 //! **方向固定、`to` 绝不改绑**（G9-5 第二轮复核）：`to` 是用户当初选定、别的设备在用的那个集合，收尾只能是 `from` 的
 //! 数据进 `to` 的集合。所以不走 `collection_adopt`（它按 D27 比目录名定方向，`to` 的目录名更大时会把 `to` 改绑到
 //! `from` 的集合；`to` 是空集合时会换绑到 `from` 的集合），也不在 `to` 没绑定时绑到 `from` 的集合：`to` 在本机还没有
@@ -391,6 +394,9 @@ pub fn profile_merge_commit(t: &Truth<'_>, req: &Value) -> Result<Emitting, Stri
     if let Some(src) = t.binding_of(from)? {
         let (bytes, _) = export_ops(t, src.col, Vec::new())?;
         let peers = peers_of(t, src.col)?;
+        // 丢之前切好本机在 `from` 里写过的段，导入之后存进 `to` 的转发缓存（BUG-5908，`cmd/sync_absorb.rs`）。
+        let to_col = t.binding_of(to)?.map(|b| b.col);
+        let absorbed = super::sync_absorb::collect(t, src.col, to_col, now)?;
         discard_collection(t, src.col)?;
         // `to` 没绑定 / 没有本机身份就按打开 profile 的口径建（模块文件头「方向固定、`to` 绝不改绑」），已有的不动。
         identity_ensure(t, to, now)?;
@@ -406,6 +412,7 @@ pub fn profile_merge_commit(t: &Truth<'_>, req: &Value) -> Result<Emitting, Stri
             .col;
         import_peers(t, col, peers)?;
         let got = import_ops(t, col, &bytes)?;
+        super::sync_absorb::stash(t, col, absorbed)?;
         changed = Some(BindingChanged {
             profile: to.to_owned(),
             col,

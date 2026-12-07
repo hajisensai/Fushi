@@ -420,7 +420,15 @@ const List<String> kLibraryKinds = <String>[
 ];
 
 /// 来源库种类（`MediaSources.mediaKind`）。
-const List<String> kLibrarySourceKinds = <String>['book', 'video', 'manga'];
+/// `library source` / `library scan` 的 `--kind` 值域。CLI 不依赖 app，这里只能写字面量；
+/// 与 app 的 `kCtlSourceKindWireNames`（由来源种类登记派生）逐项一致，由 app 侧守卫
+/// `ctl_source_kinds_alignment_test.dart` 比对。
+const List<String> kLibrarySourceKinds = <String>[
+  'book',
+  'video',
+  'manga',
+  'audiobook',
+];
 
 /// 条目路径：键整体编码成一段。
 String libraryItemPath(String key) =>
@@ -876,7 +884,7 @@ CtlRequestSpec _buildSourceAdd(CtlCommandContext context) {
   final String path = context.positional(0, '目录');
   final String? kind = context.option('kind');
   if (kind == null) {
-    throw const CtlUsageError('需要 --kind（book / video / manga）');
+    throw CtlUsageError('需要 --kind（${kLibrarySourceKinds.join(' / ')}）');
   }
   return CtlRequestSpec.post(
     '$_root/sources',

@@ -21,6 +21,7 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/video/remote_series_catalog.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
@@ -40,6 +41,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 const String _type = 'playlist';
@@ -99,6 +101,8 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
   late Directory storeDir;
+
+  setUp(() => showShellTabForTest(HomeTab.video));
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});

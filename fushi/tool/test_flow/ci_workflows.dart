@@ -573,6 +573,14 @@ CiWorkflow parseCiWorkflow(String file, String text) {
     }
   }
 
+  // A workflow that carries a required check cannot have a trigger-level
+  // `paths:` (a filtered-out pull request gets no run, so the required check
+  // waits forever). main.yml therefore runs on every pull request and its plan
+  // job applies the same list, `FUSHI_PATH_FILTER: |` (one glob per line, `#`
+  // lines are comments), skipping every job that does work when nothing in it
+  // changed. For "is this workflow's work due" that list is the path filter.
+  if (paths == null && pathsIgnore == null) paths = _inJobPathFilter(lines);
+
   final List<CiJob> jobs = <CiJob>[];
   final int jobsAt = lines.indexWhere((String l) => l.startsWith('jobs:'));
   final Map<String, String>? workflowPermissions = _permissionsOf(lines, 0);
@@ -639,6 +647,26 @@ CiWorkflow parseCiWorkflow(String file, String text) {
     pathsIgnore: pathsIgnore,
     jobs: jobs,
   );
+}
+
+/// The `FUSHI_PATH_FILTER: |` block of [lines], or null when there is none.
+List<String>? _inJobPathFilter(List<String> lines) {
+  final RegExp key = RegExp(r'^(\s*)FUSHI_PATH_FILTER:\s*\|\s*$');
+  for (int i = 0; i < lines.length; i++) {
+    final RegExpMatch? m = key.firstMatch(lines[i]);
+    if (m == null) continue;
+    final int indent = m.group(1)!.length;
+    final List<String> out = <String>[];
+    for (int j = i + 1; j < lines.length; j++) {
+      final String l = lines[j];
+      if (l.trim().isEmpty) continue;
+      if (l.length - l.trimLeft().length <= indent) break;
+      if (l.trimLeft().startsWith('#')) continue;
+      out.add(l.trim());
+    }
+    return out;
+  }
+  return null;
 }
 
 List<CiStep> _steps(

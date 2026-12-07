@@ -1226,10 +1226,11 @@ final class _Plan {
 /// 不整表读 `video_books`：按 uid 是主键查，防撞名是同名族的主键范围查
 /// （[FushiDatabase.videoBookUidsInFamily]）。按路径先查本来源的成员表
 /// （`source_entries` 主键 `(source_id, rel)` → `media_uid` = `book_uid`，再按 uid 主键取行
-/// 核对路径）——重扫时本来源已入库的文件都在这一步命中，不扫 `video_books`；成员表没命中的
-/// （新文件、跨来源 / 无来源的旧行、合集里的一集）才走库内形态等值查
-/// （[FushiDatabase.videoBooksAtStoredPaths]，D2 之后来源根 / 受管根下的路径是规范的
-/// `fushi-src://` / `fushi-root://`，跨来源、无来源的旧行同样查得到）。
+/// 核对路径）——重扫时本来源已入库的文件都在这一步命中；成员表没命中的（新文件、跨来源 /
+/// 无来源的旧行、合集里的一集）走库内形态等值查（[FushiDatabase.videoBooksAtStoredPaths]，
+/// `video_books(video_path)` 索引）。库内形态只有一种写法：来源根 / 受管根下的路径是规范的
+/// `fushi-src://` / `fushi-root://`，根外路径是规范形的 `fushi-ext:`（v187，BUG-5878），所以
+/// 请求路径经 `rootRegistry.toStored` 换算一次就是要查的那个值，首次扫描大来源也不扫表。
 final class _AdmissionBatch {
   _AdmissionBatch(this._db, {required int? sourceId}) : _sourceId = sourceId;
 
@@ -1261,7 +1262,7 @@ final class _AdmissionBatch {
     final String? member = await _memberUidAtPath(path, key);
     if (member != null) return member;
     for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
-      _storedSpellingsOf(path, key),
+      <StoredPath>{rootRegistry.toStored(path)},
     )) {
       if (_matches(row, key)) return row.bookUid;
     }
@@ -1292,19 +1293,6 @@ final class _AdmissionBatch {
   bool _matches(VideoBookRow row, String key) =>
       !_createdUids.contains(row.bookUid) &&
       normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) == key;
-
-  /// 归一到同一 [key] 的路径在库里可能的写法：根下的路径由 `toStored` 规范成唯一形态；
-  /// 根外的绝对路径（[ExternalPath]）按写入方给的原样存，写入方给的是请求原样、正斜杠
-  /// 归一形（[normalizeVideoPath]）或 Windows 反斜杠归一形，三种都查。
-  static Set<StoredPath> _storedSpellingsOf(String path, String key) =>
-      <StoredPath>{
-        rootRegistry.toStored(path),
-        rootRegistry.toStored(key),
-        if (_windowsDrivePath.hasMatch(key))
-          rootRegistry.toStored(key.replaceAll('/', r'\')),
-      };
-
-  static final RegExp _windowsDrivePath = RegExp(r'^[A-Za-z]:/');
 
   /// [base] 族里本批与库里都没占用的 uid，并记为本批占用。
   Future<String> takeUid(String base) async {

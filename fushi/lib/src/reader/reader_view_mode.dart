@@ -14,6 +14,17 @@ enum ReaderViewMode {
 
   final String storedName;
 
+  /// 这个模式有没有「页」。与 JS 引擎同一口径：连续与 VN 组合了
+  /// `R.unpagedSemantics`（`assets/reader_engine/core.js`，`pageInfo()` 恒为 null），
+  /// 只有分页模式回报本章第几页 / 共几页。Dart 侧凡是要「页码」的地方（常驻页眉
+  /// 页脚的本章页码、补采 `pageInfo()`）都经这里判，不再各写 `isContinuousMode`。
+  /// switch 穷尽：新增 mode 必须在这里表态。
+  bool get hasPages => switch (this) {
+    ReaderViewMode.paginated => true,
+    ReaderViewMode.continuous => false,
+    ReaderViewMode.vn => false,
+  };
+
   /// 偏好里存的字符串 → 枚举；未知值（含 null）按默认的分页处理，与改动前
   /// `viewMode == 'continuous'` / `== 'vn'` 两个判断之外一律当分页的口径相同。
   static ReaderViewMode fromStored(String? raw) {

@@ -48,6 +48,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 打开反馈中心。[captureScreen] 时先截下当前画面（打开前截，截到的是用户正在看的
 /// 页面），作为新反馈的默认截图。首页按钮与悬浮球共用这一个入口。
@@ -858,7 +859,7 @@ class _FeedbackMessageTile extends StatelessWidget {
               if (m.body.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: SelectableText(feedbackSafeText(m.body)),
+                  child: FushiSelectableText(feedbackSafeText(m.body)),
                 ),
             ],
           ),

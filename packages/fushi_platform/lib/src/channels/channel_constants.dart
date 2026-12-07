@@ -141,6 +141,22 @@ abstract final class FushiChannels {
     androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
+  /// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+  /// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+  /// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+  /// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+  /// `linux/runner/subtitle_font_fallback*.cc`。
+  static const FushiContractChannel<FushiSubtitleFontFallbackMethod>
+  subtitleFontFallback = FushiContractChannel<FushiSubtitleFontFallbackMethod>(
+    'app.fushi.reader/subtitle_font_fallback',
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.macos,
+      FushiChannelPlatform.windows,
+      FushiChannelPlatform.linux,
+    },
+    methods: FushiSubtitleFontFallbackMethods.values,
+  );
+
   /// Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。
   static const FushiMethodChannel saf = FushiMethodChannel(
     'app.fushi.reader/saf',
@@ -860,6 +876,30 @@ abstract final class FushiLookupImeMethods {
     probe,
     persistLanguage,
   ];
+}
+
+/// `app.fushi.reader/subtitle_font_fallback` 的一个方法：只能取 [FushiSubtitleFontFallbackMethods] 里的常量。
+final class FushiSubtitleFontFallbackMethod extends FushiChannelMethod {
+  const FushiSubtitleFontFallbackMethod._(
+    super.name, {
+    required super.platforms,
+  });
+}
+
+/// `app.fushi.reader/subtitle_font_fallback` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
+abstract final class FushiSubtitleFontFallbackMethods {
+  static const FushiSubtitleFontFallbackMethod resolveFallbackFaces =
+      FushiSubtitleFontFallbackMethod._(
+        'resolveFallbackFaces',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.macos,
+          FushiChannelPlatform.windows,
+          FushiChannelPlatform.linux,
+        },
+      );
+
+  static const List<FushiSubtitleFontFallbackMethod> values =
+      <FushiSubtitleFontFallbackMethod>[resolveFallbackFaces];
 }
 
 /// `app.fushi/window` 的一个方法：只能取 [FushiWindowMethods] 里的常量。

@@ -8,9 +8,11 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
@@ -99,15 +101,25 @@ void main() {
     world = _World();
     final OpContext context = OpContext(ref: _FakeRef());
     final Map<String, _Handler> fakes = world.handlers();
+    // 已迁到 OpSpec 的操作，状态读数经 `kit.invoke` 按声明对象找目标；那个 kit 在
+    // buildDomainOpRoutes 里挂的是替换前的路由表。这些操作对着替换后的表重建一份，
+    // 读数才落到替身上（生产里两张表是同一张）。
+    final OpDescribeKit kit = OpDescribeKit(context);
+    final Map<OpSpec, FushiOp> rebuilt = <OpSpec, FushiOp>{
+      for (final FushiOp op in buildVideoDiscoveryOps(kit)) op.decl: op,
+    };
     final List<CtlRoute> routes = <CtlRoute>[
       for (final CtlRoute route in buildDomainOpRoutes(context))
         if (fakes['${route.method} ${route.pattern}'] case final _Handler fake)
           CtlRoute(route.method, route.pattern, fake)
         else if (identical(route.op?.decl, AppDownloadOps.getOne))
           world.downloadGet().route
+        else if (rebuilt[route.op?.decl] case final FushiOp op)
+          op.route
         else
           route,
     ];
+    kit.attach(routes);
     final Set<String> registered = <String>{
       for (final CtlRoute r in routes) '${r.method} ${r.pattern}',
     };

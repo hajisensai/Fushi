@@ -1316,6 +1316,46 @@ void main() {
     },
   );
 
+  test('excluding books drops every source kind whose items live in epub_books '
+      '(book / manga / audiobook roots), keeps video / music / game roots '
+      '(BUG-832, design-arch-audiobook-kind)', () async {
+    final built = await buildDataSource();
+    for (final String kind in <String>[
+      'book',
+      'manga',
+      'audiobook',
+      'video',
+      'music',
+      'game',
+    ]) {
+      await built.db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: kind,
+          mediaKind: kind,
+          rootPath: 'D:/$kind',
+          createdAt: 1,
+        ),
+      );
+    }
+    final zip = p.join(src.path, 'bug832_nobooks.zip');
+    await built.service.createBackup(
+      zip,
+      categories: allExcept(BackupCategory.books),
+    );
+    await built.db.close();
+
+    final FushiDatabase db = await openBackupDb(zip, dst);
+    try {
+      final rows = await db
+          .customSelect('SELECT media_kind FROM media_sources')
+          .get();
+      final kinds = rows.map((r) => r.data['media_kind'] as String).toSet();
+      expect(kinds, <String>{'video', 'music', 'game'});
+    } finally {
+      await db.close();
+    }
+  });
+
   test(
     'excluding videos keeps auto-registered music sources as manual ones and '
     'drops their dismissals (v145, QAondMh4M5)',

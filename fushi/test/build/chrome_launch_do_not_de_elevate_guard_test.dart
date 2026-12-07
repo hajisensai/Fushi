@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: tools/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +20,7 @@ void main() {
   // 拼出来，避免本文件自己被扫到。
   final RegExp headlessArg = RegExp(
     '[\'"]--head'
-    r'less(=\w+)?['
+    r'less(?:=\w+)?['
     "'\"]",
   );
   final RegExp optOutArg = RegExp(

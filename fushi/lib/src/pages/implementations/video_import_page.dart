@@ -18,6 +18,7 @@ import 'dart:async' show unawaited;
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart'
     show audioCdRipAvailableOnHost;
@@ -195,7 +196,8 @@ class VideoImportPage extends ConsumerStatefulWidget {
   ConsumerState<VideoImportPage> createState() => _VideoImportPageState();
 }
 
-class _VideoImportPageState extends ConsumerState<VideoImportPage> {
+class _VideoImportPageState extends ConsumerState<VideoImportPage>
+    with StateResourceScope<VideoImportPage> {
   final GlobalKey<MediaSourcesViewState> _viewKey =
       GlobalKey<MediaSourcesViewState>();
 
@@ -206,21 +208,26 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
   @override
   void initState() {
     super.initState();
-    widget.scrapeTaskController?.addListener(_taskChanged);
+    _listenScrapeTask();
   }
 
   @override
   void didUpdateWidget(covariant VideoImportPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scrapeTaskController == widget.scrapeTaskController) return;
-    oldWidget.scrapeTaskController?.removeListener(_taskChanged);
-    widget.scrapeTaskController?.addListener(_taskChanged);
+    _listenScrapeTask();
   }
 
-  @override
-  void dispose() {
-    widget.scrapeTaskController?.removeListener(_taskChanged);
-    super.dispose();
+  /// 订阅（或换订阅）整页的刮削任务控制器；[VideoSourceScrapeTaskController] 不是
+  /// Flutter 的 [Listenable]，所以走 [onTeardown] 登记摘除，同槽位换对象时旧的先撤。
+  void _listenScrapeTask() {
+    final VideoSourceScrapeTaskController? task = widget.scrapeTaskController;
+    if (task == null) {
+      releaseSlot(#scrapeTask);
+      return;
+    }
+    task.addListener(_taskChanged);
+    onTeardown(() => task.removeListener(_taskChanged), slot: #scrapeTask);
   }
 
   void _taskChanged() {

@@ -190,7 +190,7 @@ case "$platform" in
   android)
     # release.yml's Android build job (the only producer and consumer). The NDK and
     # the runner's vcpkg checkout are build inputs the tree hash cannot see.
-    ndk="$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "${ANDROID_NDK_LATEST_HOME:-}/source.properties" 2>/dev/null | head -n 1 || true)"
+    ndk="$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "${ANDROID_NDK_LATEST_HOME:-}/source.properties" 2>/dev/null | sed -n 1p || true)"
     [ -n "$ndk" ] || ndk="$(basename "${ANDROID_NDK_LATEST_HOME:-unknown-ndk}")"
     ndk="$(sanitize "$ndk")"
     vcpkg_rev="$(sanitize "$(git -C "${VCPKG_INSTALLATION_ROOT:-/nonexistent}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)")"

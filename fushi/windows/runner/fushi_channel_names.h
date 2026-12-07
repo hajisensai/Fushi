@@ -35,6 +35,16 @@ constexpr char kProbe[] = "probe";
 // 系统字体列表。
 constexpr char kFonts[] = "app.fushi.reader/fonts";
 
+// 字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的
+// 回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。
+// 实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText
+// `macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig
+// `linux/runner/subtitle_font_fallback*.cc`。
+constexpr char kSubtitleFontFallback[] = "app.fushi.reader/subtitle_font_fallback";
+namespace subtitle_font_fallback_methods {
+constexpr char kResolveFallbackFaces[] = "resolveFallbackFaces";
+}  // namespace subtitle_font_fallback_methods
+
 // 复制图片到系统剪贴板（视频截图 / 阅读器内联图）。
 constexpr char kClipboardImage[] = "app.fushi.reader/clipboard_image";
 
@@ -132,6 +142,28 @@ inline void DispatchLookupIme(LookupImeMethodHandler& handler,
   }
   if (method == lookup_ime_methods::kProbe) {
     handler.LookupImeProbe(call, std::move(result));
+    return;
+  }
+  result->NotImplemented();
+}
+
+// app.fushi.reader/subtitle_font_fallback 在 windows 上的方法实现：清单登记的每个方法一个纯虚函数。
+class SubtitleFontFallbackMethodHandler {
+ public:
+  using Call = flutter::MethodCall<flutter::EncodableValue>;
+  using Result = std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+  virtual ~SubtitleFontFallbackMethodHandler() = default;
+  virtual void SubtitleFontFallbackResolveFallbackFaces(const Call& call, Result result) = 0;
+};
+
+// 按清单分发 app.fushi.reader/subtitle_font_fallback；清单外的方法一律 NotImplemented。
+inline void DispatchSubtitleFontFallback(SubtitleFontFallbackMethodHandler& handler,
+                     const SubtitleFontFallbackMethodHandler::Call& call,
+                     SubtitleFontFallbackMethodHandler::Result result) {
+  const std::string& method = call.method_name();
+  if (method == subtitle_font_fallback_methods::kResolveFallbackFaces) {
+    handler.SubtitleFontFallbackResolveFallbackFaces(call, std::move(result));
     return;
   }
   result->NotImplemented();

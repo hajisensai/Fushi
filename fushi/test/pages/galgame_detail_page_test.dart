@@ -17,6 +17,8 @@ import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -264,12 +266,13 @@ void main() {
     expect(find.text(t.game_summary_aliases), findsOneWidget);
     expect(find.text('アルファ'), findsOneWidget);
     // 简介与资料值可选择复制（反馈 2DmrXg-wtD）。
+    // 键挂在设计系统包装 FushiSelectableText 上，可选择的 SDK SelectableText 在它里面。
     expect(
-      find.byWidgetPredicate(
-        (Widget w) =>
-            w is SelectableText &&
-            w.data == '这是简介。' &&
-            w.key == const ValueKey<String>('galgame-summary-text'),
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('galgame-summary-text')),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w is SelectableText && w.data == '这是简介。',
+        ),
       ),
       findsOneWidget,
     );
@@ -280,13 +283,14 @@ void main() {
       findsOneWidget,
     );
     // Hero 标题 / 开发商与资料网格文本值同样可选择复制（反馈 2DmrXg-wtD 补漏）。
-    final SelectableText heroTitle = tester.widget<SelectableText>(
+    // 键挂在设计系统包装 FushiSelectableText 上（它里面是 SDK SelectableText）。
+    final FushiSelectableText heroTitle = tester.widget<FushiSelectableText>(
       find.byKey(const ValueKey<String>('galgame-hero-title')),
     );
     expect(heroTitle.data, isNotEmpty);
     expect(
       tester
-          .widget<SelectableText>(
+          .widget<FushiSelectableText>(
             find.byKey(const ValueKey<String>('galgame-hero-developer')),
           )
           .data,

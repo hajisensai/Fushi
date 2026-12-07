@@ -46,8 +46,12 @@
 // (SchedNode.foreignBookedMb). A retiring daemon's slots are foreign to its
 // successor the same way. (Grant files, `grant-*.lock`, are not part of
 // this layer: the process a local grant went to holds one, and they are
-// scanned with compat off too; heavy-lease.md section 7b.) Removal: drop [_takeLocalSlot]'s file lock,
-// [_scanForeign] and the `compat` option, and the foreign fields stay zero.
+// scanned with compat off too; heavy-lease.md section 7b.) Each slot file
+// held by a tool that is not a daemon is journaled once in
+// <heavy>/sched-transition.jsonl ([kSchedTransitionJournal]), the evidence
+// for the clean-up condition (docs/bugs/BUG-5648). Removal: drop
+// [_takeLocalSlot]'s file lock, the slot-file branch of [_readForeign]
+// with its journal, and the `compat` option.
 
 import 'dart:async';
 import 'dart:convert';
@@ -74,11 +78,7 @@ import 'sched_remote_nodes.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
 import 'sched_stats.dart'
-    show
-        SchedTaskOutcome,
-        kSchedMeasuredMaxSamples,
-        kSchedMeasuredWindow,
-        schedMeasuredBookMb;
+    show SchedTaskOutcome, kSchedMeasuredWindow, schedMeasuredBookMb;
 import 'sched_work.dart';
 import 'sched_worker_scripts.dart';
 
@@ -145,6 +145,16 @@ const Duration kSchedStalledFor = Duration(minutes: 10);
 /// How often the daemon looks at slot files it does not hold (transition
 /// layer) and runs its housekeeping.
 const Duration kSchedForeignScanEvery = Duration(seconds: 2);
+
+/// The label prefix of a slot file / grant file a scheduler daemon wrote
+/// (`sched: <job label>`); any other label is an older tool's.
+const String kSchedSlotLabelPrefix = 'sched: ';
+
+/// Under the machine's heavy directory: one JSON line per slot-file holder
+/// that is not a scheduler daemon, as the transition layer saw it
+/// ([SchedDaemon] `_notePreSchedulerHolder`; BUG-5648's clean-up
+/// condition).
+const String kSchedTransitionJournal = 'sched-transition.jsonl';
 
 /// daemon.log is cut to its newer half past this size.
 const int kSchedLogMaxBytes = kBoundedLogMaxBytes;
@@ -469,6 +479,7 @@ class _RemoteNode {
   String? memShortWhyAt(int nowUs) =>
       nowUs < _state.memShortUntilUs ? _state.memShortWhy : null;
   int get memShortStreak => _state.memShortStreak;
+  int get memShortUnits => _state.memShortUnits;
 
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
@@ -891,10 +902,13 @@ class SchedDaemon {
   late final SchedPeakStore _peakStore = SchedPeakStore(heavyDir);
 
   /// Remote node -> memory key (SchedJob.memKey) -> peaks its worker
-  /// reported, oldest first ([_peakStore]): what a batch under that key
-  /// books there ([SchedNode.measuredMb], schedMeasuredBookMb).
-  final Map<String, Map<String, List<int>>> _peaks =
-      <String, Map<String, List<int>>>{};
+  /// reported with each batch's size, oldest first ([_peakStore]): what a
+  /// batch under that key books there ([SchedNode.measuredMb],
+  /// schedMeasuredBookMb over the newest of all sizes), and what a test
+  /// batch of a given size needs there ([_batchMeasuredOn]). Kept to
+  /// [kSchedPeakSamplesKept], so a size class has samples of its own.
+  final Map<String, Map<String, List<SchedPeakSample>>> _peaks =
+      <String, Map<String, List<SchedPeakSample>>>{};
 
   /// Remote node -> memory key -> the most a batch under that key had
   /// reached when its worker ended it at its ceiling there (DIST_MEM_CAP_MB,
@@ -940,15 +954,28 @@ class SchedDaemon {
     _peaks.clear();
     _pastCap.clear();
     for (final SchedPeak p in all) {
-      _notePeak(p.node, p.memKey, p.peakMb, overCap: p.overCapMb != null);
+      _notePeak(
+        p.node,
+        p.memKey,
+        p.peakMb,
+        units: p.units,
+        overCap: p.overCapMb != null,
+      );
     }
   }
 
-  void _notePeak(String node, String key, int peakMb, {bool overCap = false}) {
-    final List<int> peaks = (_peaks[node] ??= <String, List<int>>{})[key] ??=
-        <int>[];
-    peaks.add(peakMb);
-    if (peaks.length > kSchedMeasuredMaxSamples) peaks.removeAt(0);
+  void _notePeak(
+    String node,
+    String key,
+    int peakMb, {
+    int? units,
+    bool overCap = false,
+  }) {
+    final List<SchedPeakSample> peaks =
+        (_peaks[node] ??= <String, List<SchedPeakSample>>{})[key] ??=
+            <SchedPeakSample>[];
+    peaks.add((mb: peakMb, units: units));
+    if (peaks.length > kSchedPeakSamplesKept) peaks.removeAt(0);
     if (overCap && schedMemKeyFixedShape(key)) {
       final Map<String, int> past = _pastCap[node] ??= <String, int>{};
       if (peakMb > (past[key] ?? 0)) past[key] = peakMb;
@@ -964,9 +991,13 @@ class SchedDaemon {
   Map<String, int> _measuredOn(String node) {
     _refreshPeaks();
     final Map<String, int> out = <String, int>{
-      for (final MapEntry<String, List<int>> e
-          in (_peaks[node] ?? const <String, List<int>>{}).entries)
-        if (schedMeasuredBookMb(e.value) case final int mb) e.key: mb,
+      for (final MapEntry<String, List<SchedPeakSample>> e
+          in (_peaks[node] ?? const <String, List<SchedPeakSample>>{}).entries)
+        if (schedMeasuredBookMb(<int>[
+              for (final SchedPeakSample s in e.value) s.mb,
+            ])
+            case final int mb)
+          e.key: mb,
     };
     for (final MapEntry<String, int> e
         in (_pastCap[node] ?? const <String, int>{}).entries) {
@@ -1016,10 +1047,6 @@ class SchedDaemon {
       // scripts predate the sampler or nothing measures there.
       'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
-      // The generation of a client whose analyze came in the generation-11
-      // form (SchedAnalyzeWork.legacy): the clean-up condition of that
-      // compatibility layer counts these (docs/bugs, heavy-lease.md).
-      'legacyAnalyzeFrom': _legacyAnalyzeFrom(j),
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -1029,13 +1056,6 @@ class SchedDaemon {
     } on FileSystemException catch (e) {
       _log('tasks.jsonl: $e');
     }
-  }
-
-  /// The client generation of [j] when its work is an analyze in the
-  /// generation-11 form ([SchedAnalyzeWork.legacy]), else null.
-  static int? _legacyAnalyzeFrom(_Job? j) {
-    final SchedWork? w = j?.work;
-    return w is SchedAnalyzeWork && w.legacy ? j!.session.generation : null;
   }
 
   /// Runs [body]; an exception is logged (never silently dropped).
@@ -1110,6 +1130,16 @@ class SchedDaemon {
     }
     if (generation > kSchedGeneration) {
       wire.send(refuse('newer generation $generation: retire this daemon'));
+      return null;
+    }
+    if (generation < kSchedOldestClientGeneration) {
+      wire.send(
+        refuse(
+          'client generation $generation is older than '
+          '$kSchedOldestClientGeneration, the oldest this scheduler serves: '
+          'merge origin/develop into this checkout',
+        ),
+      );
       return null;
     }
     if (_retiring) {
@@ -1866,6 +1896,7 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           measuredMb: _measuredOn(n.name),
           memShortWhy: n.memShortWhyAt(now),
+          memShortUnits: n.memShortUnits > 0 ? n.memShortUnits : null,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -1894,7 +1925,12 @@ class SchedDaemon {
   /// numbers sent with a remote batch are made. The need is held to the
   /// node's limit (schedRemoteCapMb, schedRemoteLimitMb), so its worker can
   /// always admit it once the machine's memory is free enough.
-  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n) {
+  ///
+  /// A test batch of [units] suites needs what batches of its size took
+  /// there ([_batchMeasuredOn]) when that is less than the key's
+  /// measurement over every size (BUG-5917): the latter is its fattest
+  /// batches' and kept a 16 GB Mac from ever admitting 2 suites.
+  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n, {int? units}) {
     _refreshPeaks();
     final int capMb = schedRemoteCapMb(
       j.localCapMb,
@@ -1905,12 +1941,49 @@ class SchedDaemon {
     return SchedRemoteMemory(
       capMb: capMb,
       needMb: schedRemoteNeedMb(
-        measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+        measuredMb: schedLeastMeasured(
+          schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+          units == null ? null : _batchMeasuredOn(n.name, j.memKeys, units),
+        ),
         memMb: j.memMb,
         capMb: capMb,
       ),
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
+  }
+
+  /// The most units under [below] whose batch of job [j] needs on [n] no
+  /// more than [roomMb] (_remoteMemory, by size class); null: none.
+  int? _unitsThatFit(
+    _Job j,
+    _RemoteNode n, {
+    required int below,
+    required int roomMb,
+  }) {
+    // The need follows the size class (schedUnitsClass): the biggest batch
+    // of each class below is enough to ask about.
+    int u = below - 1;
+    while (u >= 1) {
+      if (_remoteMemory(j, n, units: u).needMb <= roomMb) return u;
+      u = schedUnitsClass(u) ~/ 2;
+    }
+    return null;
+  }
+
+  /// What a batch of [units] under the first of [keys] measured on [node]
+  /// needs there by the batches of its size class (schedBatchMeasuredMb);
+  /// null for a key of a fixed shape (an analyze, a build: one size) or
+  /// with too few such batches.
+  int? _batchMeasuredOn(String node, List<String> keys, int units) {
+    final Map<String, List<SchedPeakSample>>? byKey = _peaks[node];
+    if (byKey == null) return null;
+    for (final String k in keys) {
+      final List<SchedPeakSample>? samples = byKey[k];
+      if (samples == null) continue;
+      if (schedMemKeyFixedShape(k)) return null;
+      return schedBatchMeasuredMb(samples, units);
+    }
+    return null;
   }
 
   SchedJob _jobView(_Job j) {
@@ -2241,7 +2314,7 @@ class SchedDaemon {
                 slot: i,
                 pid: j.session.pid,
                 startedAtMs: DateTime.now().millisecondsSinceEpoch,
-                label: 'sched: ${j.label}',
+                label: '$kSchedSlotLabelPrefix${j.label}',
                 cwd: j.cwd,
                 capMb: p.memMb,
                 kind: _holderKind(j.kind),
@@ -2281,7 +2354,7 @@ class SchedDaemon {
             slot: t.slot,
             pid: j.session.pid,
             startedAtMs: DateTime.now().millisecondsSinceEpoch,
-            label: 'sched: ${j.label}',
+            label: '$kSchedSlotLabelPrefix${j.label}',
             cwd: j.cwd,
             capMb: t.memMb,
             kind: _holderKind(j.kind),
@@ -2387,6 +2460,37 @@ class SchedDaemon {
     }
   }
 
+  /// Pre-scheduler holders already journaled by this daemon
+  /// ([_notePreSchedulerHolder]): `<slot>/<pid>/<startedAtMs>`.
+  final Set<String> _preSchedulerSeen = <String>{};
+
+  /// Journals, once per holder, a slot file held by a tool that is not a
+  /// scheduler daemon (an old heavy.dart of a checkout not rebased yet) in
+  /// [kSchedTransitionJournal] under the machine's heavy directory: the
+  /// evidence the clean-up condition of the transition layer (BUG-5648)
+  /// is read from. daemon.log is cut to its newer half past
+  /// kSchedLogMaxBytes (about two days here), too short for that
+  /// condition's 7 days.
+  void _notePreSchedulerHolder(int slot, SchedSlotHolder? h) {
+    if (!_preSchedulerSeen.add('$slot/${h?.pid}/${h?.startedAtMs}')) return;
+    try {
+      final String line = jsonEncode(<String, Object?>{
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'layer': 'BUG-5648',
+        'slot': slot,
+        'pid': h?.pid,
+        'label': h?.label,
+        'cwd': h?.cwd,
+      });
+      appendBoundedLog(
+        File('${heavyDir.path}/$kSchedTransitionJournal'),
+        '$line\n',
+      );
+    } on FileSystemException catch (e) {
+      _log('$kSchedTransitionJournal: $e');
+    }
+  }
+
   /// What anyone but this daemon holds here, one entry per slot (a
   /// retiring daemon's grant shows as its slot file and its holder's grant
   /// file); the caller holds admission.lock ([_underAdmission]).
@@ -2452,6 +2556,9 @@ class SchedDaemon {
             h?.pid ?? 0,
           ),
         );
+        if (!(h?.label.startsWith(kSchedSlotLabelPrefix) ?? false)) {
+          _notePreSchedulerHolder(slot, h);
+        }
         continue;
       }
       if (!name.startsWith(kSchedGrantFilePrefix) || !name.endsWith('.lock')) {
@@ -2710,7 +2817,7 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: _remoteMemory(j, n),
+        memory: _remoteMemory(j, n, units: t.units.length),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -2748,6 +2855,7 @@ class SchedDaemon {
           memKey: j.memKey,
           peakMb: sample,
           overCapMb: over?.capMb,
+          units: t.units.length,
           endedUs: _nowUs,
         ));
         _refreshPeaks();
@@ -2777,8 +2885,12 @@ class SchedDaemon {
       }
       // It ran (to whatever end): the units' stall clocks start over.
       j.ran(t.units);
-      if (n.memShortStreak != 0) {
-        n.update((SchedRemoteNodeState s) => s.memShortStreak = 0);
+      if (n.memShortStreak != 0 || n.memShortUnits != 0) {
+        n.update(
+          (SchedRemoteNodeState s) => s
+            ..memShortStreak = 0
+            ..memShortUnits = 0,
+        );
       }
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
@@ -2906,14 +3018,33 @@ class SchedDaemon {
         // fact read again from the machine's record, not a wait to guess.
         _scanRemoteClaims();
       case SchedRemoteFailureKind.memory:
+        // The worker says what it has room for (avail - held - floor): a
+        // smaller batch whose need fits there goes next, now; only when not
+        // even one unit fits is the machine's memory held elsewhere and the
+        // node rests (BUG-5917: a 16 GB Mac refused 22- and 11-suite
+        // batches 4 minutes apart until the Mac-only suites stalled out,
+        // while 2 suites fit its room).
+        final int? fits = memShort == null
+            ? null
+            : _unitsThatFit(
+                j,
+                n,
+                below: t.units.length,
+                roomMb: memShort.availMb - memShort.heldMb - memShort.floorMb,
+              );
         n.update((SchedRemoteNodeState s) {
           s
-            ..memShortStreak += 1
-            ..memShortUntilUs =
-                now +
-                busyBackoff.inMicroseconds *
-                    schedBusyBackoffFactor(s.memShortStreak)
-            ..memShortWhy = message;
+            ..memShortWhy = message
+            ..memShortUnits =
+                fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
+          if (fits == null) {
+            s
+              ..memShortStreak += 1
+              ..memShortUntilUs =
+                  now +
+                  busyBackoff.inMicroseconds *
+                      schedBusyBackoffFactor(s.memShortStreak);
+          }
         });
       // Whatever its numbers say, the node is only unavailable for now:
       // what it was asked for is held to what it could ever admit

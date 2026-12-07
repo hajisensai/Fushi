@@ -1,6 +1,7 @@
 /// 互联章级漫画进度（拍板 design-ic-manga-chapter-progress）：按章 LWW 判定、wire 编解码、host 合并。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -226,6 +227,22 @@ void main() {
           chaptersJson: '[]',
           importedAt: 1,
           format: const Value<String>('manga'),
+          // 章节式在线漫画（BookProgressShape.of → MangaChapteredProgress）：章状态只有
+          // 章节式作品才经 MangaProgressStore.landWhere 落，没有描述符的漫画是本地单卷。
+          sourceMetadata: Value<String?>(
+            jsonEncode(<String, Object?>{
+              'type': 'hibiki-online-manga',
+              'version': 3,
+              'runtime': 'mihon',
+              'extensionPackage': 'pkg',
+              'sourceId': 'src',
+              'series': <String, Object?>{'key': '/series', 'title': 'Series'},
+              'chapters': <Object?>[
+                <String, Object?>{'key': 'c1', 'name': '1'},
+                <String, Object?>{'key': 'c2', 'name': '2'},
+              ],
+            }),
+          ),
         ),
       );
       await db.insertEpubBook(

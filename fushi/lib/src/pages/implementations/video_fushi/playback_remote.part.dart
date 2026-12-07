@@ -217,6 +217,14 @@ class _VideoPagePlaybackRemote
     VideoEpisodeSession session,
   ) async {
     await _state._ensureSubtitleMenuSourcesLoaded();
+    return _libraryTracksLoaded(controller, session);
+  }
+
+  /// [_libraryTracks] 的同步读法：只列已经枚举出来的轨（面板没打开过时可能还空）。
+  List<VideoRemoteSubtitleTrack> _libraryTracksLoaded(
+    VideoPlayerController controller,
+    VideoEpisodeSession session,
+  ) {
     final String? primary = _state._currentSubtitleSource;
     final String? secondary = _state._currentSecondarySubtitleSource;
     return <VideoRemoteSubtitleTrack>[

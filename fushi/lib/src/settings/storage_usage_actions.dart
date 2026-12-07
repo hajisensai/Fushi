@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -6,10 +8,16 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
     show TtsServices;
+import 'package:fushi/src/media/metadata/book_art_store.dart' show BookArtStore;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
+    show GalgameCustomData;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
+import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
+    show releaseAutoFrameVideoCover;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 import 'package:fushi_engine/sync/deletion_propagation.dart'
@@ -23,7 +31,7 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart'
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart'
     show VoicevoxLocalEngine;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
-    show anime4kInstalledBytes, deleteAnime4kShaderFiles;
+    show deleteAnime4kPresetFiles;
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show bookTagMapProvider, srtBookTagMapProvider;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -39,10 +47,8 @@ export 'package:fushi/src/settings/storage_owners.dart';
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
 /// `DictionaryMaintenanceService.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
-/// 经条目上的所有者删除，不再按条目种类分流。
-///
-/// Anime4K 预设的删除仍是着色器类目行上的专用按钮与控制通道的
-/// `storage.cli.anime4k_delete`（改成所有者给出的聚合条目会动页面与 CLI 表面，待拍板）。
+/// 经条目上的所有者删除，不再按条目种类分流（Anime4K 预设也只是着色器类目里的一条
+/// 聚合明细，[Anime4kPresetsStorageOwner]）。
 class StorageUsageActions {
   const StorageUsageActions({
     required this.booksProvider,
@@ -55,12 +61,12 @@ class StorageUsageActions {
     this.dictionaryDisplayNamesProvider,
     this.videosProvider,
     this.deleteVideo,
-    this.anime4kBytesProvider = anime4kInstalledBytes,
-    this.anime4kDelete = deleteAnime4kShaderFiles,
+    this.deleteAnime4kPresets = deleteAnime4kPresetFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
     this.measureInterconnectSyncData,
     this.interconnectHostRunning,
     this.subsystemOwners = const <StorageAreaOwner>[],
+    this.coverOwners = const <CoverStorageOwner>[],
   });
 
   /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
@@ -134,6 +140,13 @@ class StorageUsageActions {
     deleteDatabaseSnapshots: () async =>
         deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
     subsystemOwners: _subsystemOwnersFor(appModel),
+    coverOwners: coverOwnersFor(
+      appModel.database,
+      thumbnailsDirectory: appModel.thumbnailsDirectory,
+      reloadGames: () async {
+        await appModel.galgameRepo.load();
+      },
+    ),
     deleteFiles: deleteStorageDerivedFiles,
     deleteDictionary: (String name) async {
       // DictionaryMaintenanceService.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
@@ -178,8 +191,8 @@ class StorageUsageActions {
   /// 「删除 = 删路径」的原语（没有专门所有者的磁盘子项、备份包）。
   final Future<String?> Function(List<String> paths) deleteFiles;
 
-  final Future<int> Function() anime4kBytesProvider;
-  final Future<List<String>> Function() anime4kDelete;
+  /// Anime4K 预设文件的删除原语（默认着色器模块的 [deleteAnime4kPresetFiles]）。
+  final Future<String?> Function(List<String> paths) deleteAnime4kPresets;
 
   /// 清掉互联 host 同步数据里的「旧版残留」书文件夹（BUG-4991；参数是
   /// `<sync-data>` 目录）。真实现 fushi_engine `pruneDeadInterconnectFileBox`：识别口径
@@ -200,6 +213,78 @@ class StorageUsageActions {
   /// 各子系统自己声明的所有者（朗读合成缓存、本地语音合成引擎…）：条目枚举、条目级
   /// 可删性、运行中的拦截与删除原语都在所有者里，这里只是把它们接上真实对象。
   final List<StorageAreaOwner> subsystemOwners;
+
+  /// 各媒体岛的封面所有者（按来源放开逐条删除，见 [CoverStorageOwner]）。还认不出来源的
+  /// 封面区域在 [kCoverAreasWithoutRecordedOrigin] 里写明原因，整区只读。
+  final List<CoverStorageOwner> coverOwners;
+
+  /// 真实接线的封面岛（守卫用同一个工厂核对「每个封面区域要么有岛、要么写明原因」）。
+  /// [thumbnailsDirectory] 是书籍缩略图根（刮削层 [BookArtStore] 按它取单例）；
+  /// [reloadGames] 在删掉一张游戏封面后让游戏库缓存重读（仓储缓存整库，不监听库）。
+  static List<CoverStorageOwner> coverOwnersFor(
+    FushiDatabase db, {
+    required Directory thumbnailsDirectory,
+    Future<void> Function()? reloadGames,
+  }) {
+    final BookArtStore bookArt = BookArtStore.of(thumbnailsDirectory);
+    return <CoverStorageOwner>[
+      VideoCoverStorageOwner(
+        rows: db.allVideoBookCoverPaths,
+        coverMeta: () => loadVideoCoverMetaByUid('storage_usage_cover_meta'),
+        releaseCover: (String bookUid, String coverPath) =>
+            releaseAutoFrameVideoCover(
+              db,
+              bookUid: bookUid,
+              coverPath: coverPath,
+            ),
+      ),
+      MusicCoverStorageOwner(
+        rows: db.allMusicAlbumCoverPaths,
+        releaseCover: (String coverPath) =>
+            releaseGeneratedMusicCoverFile(db, coverPath),
+      ),
+      GameCoverStorageOwner(
+        rows: () async => <StorageGameCoverRow>[
+          for (final ({
+                String id,
+                String name,
+                String? customDataJson,
+                String coverPath,
+                GalgameCoverOrigin? origin,
+              })
+              row
+              in await db.allGalgameCoverRows())
+            (
+              gameId: row.id,
+              title: switch (GalgameCustomData.decode(
+                row.customDataJson,
+              ).name) {
+                final String custom when custom.isNotEmpty => custom,
+                _ => row.name,
+              },
+              coverPath: row.coverPath,
+              origin: row.origin,
+            ),
+        ],
+        releaseCover: (String gameId, String coverPath) =>
+            releaseGeneratedGameCoverFile(
+              db,
+              gameId: gameId,
+              coverPath: coverPath,
+              onReleased: reloadGames,
+            ),
+      ),
+      BookArtStorageOwner(
+        layers: bookArt.layers,
+        layerAt: bookArt.layerAt,
+        removeLayer: bookArt.remove,
+        titles: () async => <String, String>{
+          for (final EpubBookRow book in await db.getAllEpubBooks())
+            book.bookKey: book.title,
+        },
+      ),
+    ];
+  }
 
   static List<StorageAreaOwner> _subsystemOwnersFor(AppModel appModel) {
     TtsServices tts() => TtsServices.of(appModel.prefsRepo);
@@ -293,6 +378,8 @@ class StorageUsageActions {
         const EpubImageIndexStorageOwner(),
         // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
         const ScratchSessionsOwner(),
+        Anime4kPresetsStorageOwner(deletePresetFiles: deleteAnime4kPresets),
+        ...coverOwners,
         ...subsystemOwners,
       ],
     );

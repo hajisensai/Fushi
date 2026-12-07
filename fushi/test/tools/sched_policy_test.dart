@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
+import '../../tool/test_flow/heavy_history.dart' show heavyBookFromPeaks;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, distAnalyzeScopeParent;
@@ -52,6 +53,7 @@ SchedNode _remote(
   int? memBudgetMb,
   Map<String, int> measuredMb = const <String, int>{},
   String? memShortWhy,
+  int? memShortUnits,
 }) => SchedNode(
   name: name,
   platform: platform,
@@ -67,6 +69,7 @@ SchedNode _remote(
   warm: warm,
   busySlots: busySlots,
   memShortWhy: memShortWhy,
+  memShortUnits: memShortUnits,
 );
 
 SchedUnit _u(
@@ -2402,6 +2405,128 @@ void main() {
       expect(_nodesOf(ps), <String>{'mac', 'linux'});
       // The local-only job waits for the earliest local slot.
       expect(schedEta(w, 'L', extras: extras), const Duration(minutes: 10));
+    });
+  });
+
+  group('a test batch books by the batches of its size (BUG-5917)', () {
+    test('size classes are powers of two', () {
+      expect(<int>[1, 2, 3, 4, 5, 8, 9, 44].map(schedUnitsClass), <int>[
+        1,
+        2,
+        4,
+        4,
+        8,
+        8,
+        16,
+        64,
+      ]);
+    });
+
+    test('a small batch is booked by small batches, not by the key\'s '
+        'fattest ones', () {
+      // self-mac's test key, shaped like its 14 days: small batches ~1-5 GB,
+      // big ones up to 7.3 GB, so the key over every size books 7680 MB.
+      final List<SchedPeakSample> samples = <SchedPeakSample>[
+        for (int i = 0; i < 20; i++) (mb: 1200 + i * 200, units: 1 + i % 2),
+        for (int i = 0; i < 20; i++) (mb: 5000 + i * 120, units: 40),
+      ];
+      final int all = heavyBookFromPeaks(<int>[
+        for (final SchedPeakSample s in samples) s.mb,
+      ])!;
+      final int two = schedBatchMeasuredMb(samples, 2)!;
+      expect(all, greaterThanOrEqualTo(7680));
+      expect(
+        two,
+        heavyBookFromPeaks(<int>[for (int i = 0; i < 20; i++) 1200 + i * 200]),
+      );
+      expect(two, lessThan(6452), reason: '16 GB Mac: 8.5 GB less 2 GB kept');
+      expect(
+        schedBatchMeasuredMb(samples, 44),
+        all,
+        reason: 'a batch of the biggest class takes every size in',
+      );
+      expect(
+        schedLeastMeasured(all, two),
+        two,
+        reason: 'the size class lowers the key\'s booking, never raises it',
+      );
+      expect(schedLeastMeasured(all, null), all);
+      expect(schedLeastMeasured(null, two), two);
+    });
+
+    test('a node that refused a batch for memory gets at most what fits, the '
+        'units only it may run first', () {
+      final List<SchedUnit> pending = <SchedUnit>[
+        for (int i = 1; i <= 30; i++) _u(i, 10000),
+        for (int i = 31; i <= 33; i++)
+          _u(i, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
+      ];
+      List<int> cut(int? most) => schedPlace(
+        _world(
+          <SchedNode>[
+            _remote(
+              'mac',
+              platform: DistPlatform.macos,
+              slots: 1,
+              memShortUnits: most,
+            ),
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              pending: pending,
+            ),
+          ],
+        ),
+      ).single.units;
+      expect(
+        cut(null).length,
+        greaterThan(5),
+        reason: 'no refusal: the usual cut',
+      );
+      expect(cut(5).length, 5);
+      expect(cut(5).take(3), <int>[31, 32, 33]);
+      expect(cut(2), <int>[31, 32], reason: 'Mac-only first');
+      expect(cut(1).length, 1);
+      expect(schedHalfBatch(22), 11);
+      expect(schedHalfBatch(1), 1);
+    });
+
+    test('too few batches of the class: the next class with enough books it; '
+        'sizes not recorded: none, and the key\'s measurement over every '
+        'size stands', () {
+      expect(
+        schedBatchMeasuredMb(<SchedPeakSample>[
+          for (int i = 0; i < 4; i++) (mb: 1000, units: 1),
+          for (int i = 0; i < 20; i++) (mb: 7000, units: 40),
+        ], 1),
+        heavyBookFromPeaks(<int>[
+          for (int i = 0; i < 4; i++) 1000,
+          for (int i = 0; i < 20; i++) 7000,
+        ]),
+      );
+      expect(
+        schedBatchMeasuredMb(<SchedPeakSample>[
+          for (int i = 0; i < 20; i++) (mb: 1000, units: null),
+        ], 1),
+        isNull,
+      );
+    });
+
+    test('a smaller batch never books more than a bigger class does '
+        '(self-mac: 1 suite\'s p95 above that of up to 2)', () {
+      final List<SchedPeakSample> samples = <SchedPeakSample>[
+        for (int i = 0; i < 20; i++) (mb: 3000 + i * 150, units: 1),
+        for (int i = 0; i < 20; i++) (mb: 2000, units: 2),
+      ];
+      final int one = heavyBookFromPeaks(<int>[
+        for (int i = 0; i < 20; i++) 3000 + i * 150,
+      ])!;
+      final int two = schedBatchMeasuredMb(samples, 2)!;
+      expect(two, lessThan(one));
+      expect(schedBatchMeasuredMb(samples, 1), two);
     });
   });
 }

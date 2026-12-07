@@ -1,11 +1,26 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
+import 'package:fushi/src/anki/mining_media_quality_labels.dart'
+    show
+        miningAudioFormatLabel,
+        miningAudioFormatSelectable,
+        miningAudioFormatSubtitle,
+        sentenceAudioEncoderProbeListenable;
+import 'package:fushi/src/mining/untimed_sentence_audio.dart'
+    show
+        UntimedSentenceAudioMode,
+        kUntimedSentenceAudioWindowDefaultMs,
+        kUntimedSentenceAudioWindowMaxMs,
+        kUntimedSentenceAudioWindowMinMs,
+        kUntimedSentenceAudioWindowStepMs;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
 import 'package:fushi/src/models/module_registry.dart';
+import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -14,10 +29,12 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show miningDestinationProvider;
+    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 
 SettingsDestination buildCardCreationDestination() {
   return SettingsDestination(
@@ -58,6 +75,21 @@ SettingsDestination buildCardCreationDestination() {
           AnkiSectionRow.tagCharPosition,
         ],
       ),
+      // 拍板台 b1JDe8McbS：查词弹窗词条头按钮的顺序 / 显隐，与额外的制卡按钮（各绑一套
+      // 制卡方案）。两种制卡目标都生效（方案随单次请求走），所以不放在「Anki」分组里。
+      SettingsSection(
+        id: 'card_creation.popup_buttons',
+        items: <SettingsItem>[
+          SettingsNavigationItem(
+            id: 'card_creation.popup_buttons.open',
+            title: t.popup_header_buttons_title,
+            subtitle: t.popup_header_buttons_hint,
+            icon: FushiIcons.ankiCard,
+            showIcon: true,
+            child: _buildPopupHeaderButtonsPage,
+          ),
+        ],
+      ),
       _rowsSection(
         id: 'card_creation.notices',
         title: t.card_creation_section_notices,
@@ -87,8 +119,11 @@ SettingsDestination buildCardCreationDestination() {
             id: 'card_creation.media.open',
             title: t.settings_anki_media,
             subtitle: '${t.mining_image_quality} · ${t.mining_audio_quality}',
-            child: () =>
-                _buildAnkiPanel(AnkiSettingsPanel.media, t.settings_anki_media),
+            child: () => _buildAnkiPanel(
+              AnkiSettingsPanel.media,
+              t.settings_anki_media,
+              sections: <SettingsSection>[_mediaSentenceAudioSection()],
+            ),
           ),
         ],
       ),
@@ -236,7 +271,7 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.appModel.prefsRepo.mineToServer,
+              mineToServer: c.prefs.mineToServer,
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -315,12 +350,43 @@ SettingsDestination buildCardCreationDestination() {
   );
 }
 
-SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
+/// 「查词弹窗按钮」子页：一整块可拖动排序的按钮列表（含额外制卡按钮的增删改）。
+SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
+  id: SettingsDestinationId.cardCreation,
+  title: t.popup_header_buttons_title,
+  icon: FushiIcons.ankiCard,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'card_creation.popup_buttons.section',
+      items: <SettingsItem>[
+        SettingsCustomItem(
+          id: 'card_creation.popup_buttons.list',
+          searchTitle: t.popup_header_buttons_title,
+          subtitle: t.popup_header_buttons_hint,
+          builder: (SettingsContext c) => PopupHeaderButtonsList(
+            prefs: c.prefs,
+            onChanged: c.refresh,
+            loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
+          ),
+        ),
+      ],
+    ),
+  ],
+);
+
+/// Anki 子面板页：正文是 [AnkiSettingsBody] 的手写面板（逃生口，迁移见 BUG-5664 /
+/// 拍板项 design-card-media-panel-to-schema）；[sections] 是该页已经按 schema 声明的
+/// 行，排在正文之前。
+SettingsDestination _buildAnkiPanel(
+  AnkiSettingsPanel panel,
+  String title, {
+  List<SettingsSection> sections = const <SettingsSection>[],
+}) {
   return SettingsDestination(
     id: SettingsDestinationId.cardCreation,
     title: title,
     icon: FushiIcons.ankiCard,
-    sections: const <SettingsSection>[],
+    sections: sections,
     body: (_) => AnkiSettingsBody(panel: panel),
     bodySearchEntries: <SettingsBodySearchEntry>[
       if (panel == AnkiSettingsPanel.lapis) ...[
@@ -587,6 +653,100 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
   );
 }
 
+/// 「卡片媒体」页里已按 schema 声明的句子音频行（BUG-5915：12-06 新加进手写面板的
+/// 三项改为单一声明）：渲染、设置搜索、`fushi_cli config` 与伴屏都从这里派生。id 沿用
+/// 原手写行的 reveal id（搜索 / 操作目录锚点不变）；旧 ctl 键见 `kSettingsIndexKeyAliases`。
+/// 排在手写正文之前：正文是一整块分组，schema 行插不进它中间。
+SettingsSection _mediaSentenceAudioSection() => SettingsSection(
+  id: 'card_creation.media.sentence_audio',
+  // 页面开着时探一次本机 ffmpeg 有没有 LAME，探明后重建本组（MP3 置灰与否）。
+  liveListenable: (_) => sentenceAudioEncoderProbeListenable(),
+  items: <SettingsItem>[
+    // 拍板 KVaud-OVEf：句子音频格式。本进程 ffmpeg 探明没有 LAME 时整行置灰、显示生效的
+    // AAC（[miningAudioFormatSelectable]）。
+    SettingsSegmentedItem<SentenceAudioFormat>(
+      id: 'card_creation.anki.mining_audio_format',
+      title: t.mining_audio_format,
+      subtitle: t.mining_audio_format_hint,
+      subtitleBuilder: (SettingsContext _) => miningAudioFormatSubtitle(),
+      icon: FushiIcons.audio,
+      defaultValue: SentenceAudioFormat.aac,
+      options: <SettingsSegmentOption<SentenceAudioFormat>>[
+        for (final SentenceAudioFormat format in SentenceAudioFormat.values)
+          SettingsSegmentOption<SentenceAudioFormat>(
+            value: format,
+            label: miningAudioFormatLabel(format),
+          ),
+      ],
+      enabled: (SettingsContext _) => miningAudioFormatSelectable(),
+      selected: (SettingsContext c) => miningAudioFormatSelectable()
+          ? c.prefs.miningAudioFormatChoice
+          : c.prefs.miningAudioFormat,
+      onChanged: (SettingsContext c, SentenceAudioFormat v) =>
+          c.prefs.setMiningAudioFormat(v),
+    ),
+    // 拍板台 lmJyeqpCaO：无字幕轨视频画面 OCR 制卡时的句子音频（默认不截取）。
+    SettingsSegmentedItem<UntimedSentenceAudioMode>(
+      id: 'card_creation.anki.mining_untimed_audio',
+      title: t.mining_untimed_audio,
+      subtitle: t.mining_untimed_audio_hint,
+      icon: FushiIcons.subtitlesOff,
+      defaultValue: UntimedSentenceAudioMode.off,
+      options: <SettingsSegmentOption<UntimedSentenceAudioMode>>[
+        SettingsSegmentOption<UntimedSentenceAudioMode>(
+          value: UntimedSentenceAudioMode.off,
+          label: t.mining_untimed_audio_off,
+        ),
+        SettingsSegmentOption<UntimedSentenceAudioMode>(
+          value: UntimedSentenceAudioMode.fixedWindow,
+          label: t.mining_untimed_audio_fixed,
+        ),
+        SettingsSegmentOption<UntimedSentenceAudioMode>(
+          value: UntimedSentenceAudioMode.voiceDetection,
+          label: t.mining_untimed_audio_voice,
+        ),
+      ],
+      selected: (SettingsContext c) => c.prefs.miningUntimedAudioMode,
+      onChanged: (SettingsContext c, UntimedSentenceAudioMode v) =>
+          c.prefs.setMiningUntimedAudioMode(v),
+    ),
+    // 上一项的滑条：固定窗口时是「窗口长度」，人声检测时是「最长」上限（2–15 秒）；
+    // 不截取时不显示。
+    SettingsSliderItem(
+      id: 'card_creation.anki.mining_untimed_audio_window',
+      title: t.mining_untimed_audio_window,
+      titleBuilder: (SettingsContext c) => _untimedVoice(c)
+          ? t.mining_untimed_audio_max
+          : t.mining_untimed_audio_window,
+      subtitle: t.mining_untimed_audio_window_hint,
+      subtitleBuilder: (SettingsContext c) => _untimedVoice(c)
+          ? t.mining_untimed_audio_voice_hint
+          : t.mining_untimed_audio_window_hint,
+      icon: FushiIcons.timer,
+      visible: (SettingsContext c) =>
+          c.prefs.miningUntimedAudioMode != UntimedSentenceAudioMode.off,
+      min: kUntimedSentenceAudioWindowMinMs.toDouble(),
+      max: kUntimedSentenceAudioWindowMaxMs.toDouble(),
+      divisions:
+          (kUntimedSentenceAudioWindowMaxMs -
+              kUntimedSentenceAudioWindowMinMs) ~/
+          kUntimedSentenceAudioWindowStepMs,
+      step: kUntimedSentenceAudioWindowStepMs.toDouble(),
+      titleReadout: true,
+      defaultValue: kUntimedSentenceAudioWindowDefaultMs.toDouble(),
+      label: (double v) =>
+          t.mining_untimed_audio_seconds(seconds: v.round() ~/ 1000),
+      value: (SettingsContext c) =>
+          c.prefs.miningUntimedAudioWindowMs.toDouble(),
+      onChanged: (SettingsContext c, double v) =>
+          c.prefs.setMiningUntimedAudioWindowMs(v.round()),
+    ),
+  ],
+);
+
+bool _untimedVoice(SettingsContext c) =>
+    c.prefs.miningUntimedAudioMode == UntimedSentenceAudioMode.voiceDetection;
+
 /// 制卡此刻发往 Fushi 复习：只作用于 Anki 发送链路的项不显示、不进搜索索引。
 /// 与正文 [AnkiSettingsBody] 的 [miningDestinationProvider] 同一来源
 /// （[AppModel.miningDestination]），但直接读 [SettingsContext.appModel]（宿主 watch 着它，
@@ -648,7 +808,7 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.appModel.prefsRepo.mineToServer,
+          mineToServer: c.prefs.mineToServer,
         ))
       AnkiSectionRow.backupImport,
   ];
@@ -779,3 +939,18 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
     _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
   ],
 );
+
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。
+Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+  WidgetRef ref,
+) async {
+  if (ref.read(miningDestinationProvider).landsInLocalReview) {
+    final SrsMiningChoices? choices = await ref.read(
+      srsMiningChoicesProvider.future,
+    );
+    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+  }
+  return PopupMiningSchemeTarget.fromAnki(
+    ref.read(ankiViewModelProvider).settings,
+  );
+}

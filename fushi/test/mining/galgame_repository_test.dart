@@ -251,10 +251,20 @@ void main() {
         expect(repo.byId('g1')!.displayName, '改名');
         expect(repo.byId('g1')!.userRating, 8.5);
 
-        await repo.setCoverPath('g1', r'Z:\cover.png');
+        await repo.replaceCover(
+          'g1',
+          () async =>
+              (path: r'Z:\cover.png', origin: GalgameCoverOrigin.exeIcon),
+        );
         expect(repo.byId('g1')!.coverPath, r'Z:\cover.png');
-        await repo.setCoverPath('g1', '');
-        expect(repo.byId('g1')!.coverPath, isNull);
+        expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.exeIcon);
+        // 整行改别的列：封面指针与来源原样留着。
+        await repo.updateEntry(repo.byId('g1')!.copyWith(launchArgs: '-w'));
+        expect(repo.byId('g1')!.coverPath, r'Z:\cover.png');
+        expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.exeIcon);
+        // 写盘一步没产出（没找到 / 下载失败）：什么都不写。
+        expect(await repo.replaceCover('g1', () async => null), isNull);
+        expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.exeIcon);
 
         await repo.remove('g1');
         expect(repo.games, isEmpty);

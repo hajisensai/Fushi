@@ -21,9 +21,24 @@ void main() {
   // 已配对设备凭据表：server 构造时接的闭包每次现读这张表。
   final Map<String, String> peers = <String, String>{};
 
+  // 拍板台 design-popup-svg-mono-tint：单色（缺省黑）与多色（红底白字徽标）各一张。
+  const String monoSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+      '<path d="M0 0h10v10z"/></svg>';
+  const String multiSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 16">'
+      '<rect width="30" height="16" fill="#c8161d"/>'
+      '<text y="12" fill="#fff">由来</text></svg>';
+
   Uint8List? provider(String dict, String path) {
     providerCalls.add((dict, path));
     if (dict == '明鏡' && path == 'gaiji/foo.svg') return svgBytes;
+    if (dict == '明鏡' && path == 'gaiji/mono.svg') {
+      return Uint8List.fromList(utf8.encode(monoSvg));
+    }
+    if (dict == '明鏡' && path == 'gaiji/multi.svg') {
+      return Uint8List.fromList(utf8.encode(multiSvg));
+    }
     return null;
   }
 
@@ -44,11 +59,12 @@ void main() {
 
   tearDown(() async => server.stop());
 
-  String mediaUrl(String dict, String path, {String? tok}) {
+  String mediaUrl(String dict, String path, {String? tok, String? ink}) {
     final Map<String, String> q = <String, String>{
       'dictionary': dict,
       'path': path,
       if (tok != null) 'token': tok,
+      if (ink != null) 'ink': ink,
     };
     return Uri.parse(
       '$base/api/media/dictionary',
@@ -71,6 +87,44 @@ void main() {
     expect(body, svgBytes);
     expect(providerCalls, contains(('明鏡', 'gaiji/foo.svg')));
     c.close();
+  });
+
+  Future<String> getText(String url) async {
+    final HttpClient c = HttpClient();
+    try {
+      final HttpClientResponse res = await (await c.getUrl(
+        Uri.parse(url),
+      )).close();
+      expect(res.statusCode, 200);
+      expect(res.headers.contentType?.mimeType, 'image/svg+xml');
+      final String body = await utf8.decodeStream(res);
+      expect(res.headers.contentLength, utf8.encode(body).length);
+      return body;
+    } finally {
+      c.close();
+    }
+  }
+
+  test('GET ?ink= recolours a monochrome SVG (extension popup)', () async {
+    final String body = await getText(
+      mediaUrl('明鏡', 'gaiji/mono.svg', tok: token, ink: 'E0E0E0'),
+    );
+    expect(body, contains('fill="#e0e0e0"'));
+    expect(body, contains('<path d="M0 0h10v10z"/>'));
+  });
+
+  test('GET ?ink= leaves a multi-colour SVG untouched', () async {
+    final String body = await getText(
+      mediaUrl('明鏡', 'gaiji/multi.svg', tok: token, ink: 'e0e0e0'),
+    );
+    expect(body, multiSvg);
+  });
+
+  test('GET with a malformed ink serves the original bytes', () async {
+    final String body = await getText(
+      mediaUrl('明鏡', 'gaiji/mono.svg', tok: token, ink: 'red'),
+    );
+    expect(body, monoSvg);
   });
 
   test('HEAD with valid token returns headers, no body', () async {

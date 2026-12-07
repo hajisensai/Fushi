@@ -55,12 +55,12 @@ void main() {
     test(
       'book shelf wires CloudRemoteBookClient for non-fushiServer backends',
       () {
-        // 书架与「已从本机移除的远端书」列表共用 resolveShelfRemoteBookClient（#2024
+        // 书架与「已从本机移除的远端书」列表共用 resolveShelfRemoteBookSources（#2024
         // 起抽到 hidden_remote_books.dart），书架只委托它。
         final String shelf = File(
           'lib/src/pages/implementations/reader_history/remote.part.dart',
         ).readAsStringSync();
-        expect(shelf.contains('resolveShelfRemoteBookClient('), isTrue);
+        expect(shelf.contains('resolveShelfRemoteBookSources('), isTrue);
         final String code = File(
           'lib/src/sync/hidden_remote_books.dart',
         ).readAsStringSync();

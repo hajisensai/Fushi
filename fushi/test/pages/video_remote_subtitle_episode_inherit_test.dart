@@ -31,7 +31,9 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import 'video_fushi_page_source_corpus.dart';
@@ -250,13 +252,13 @@ void main() {
     );
     final VideoFushiTestHooks hooks =
         tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-    for (int round = 0; round < 40; round++) {
-      if (hooks.debugLastLoadSubtitle != null) break;
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLastLoadSubtitle != null,
+      what: '载入链走到 _applyLoad',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     expect(hooks.debugLastLoadSubtitle, isNotNull, reason: '载入链应走到 _applyLoad');
     return hooks;
   }
@@ -376,8 +378,21 @@ void main() {
     });
 
     test('选轨那一刻随选择写描述（按本集轨表），两者同一个暂存出口', () {
-      expect(savePrimary.contains('describeRemoteSubtitleChoice('), isTrue);
-      expect(savePrimary.contains('remoteEmbeddedSubtitleTracks'), isTrue);
+      // 描述由字幕路线给（页面不问后端类型，video_page_backend_branching_guard）：
+      // 远端路线按本集轨表描述，本机路线不描述。
+      expect(
+        savePrimary.contains('_driver.subtitleRoute.describePrimaryChoice('),
+        isTrue,
+      );
+      final DartSource page = DartSource.library(
+        'lib/src/pages/implementations/video_fushi_page.dart',
+      );
+      final String describe = page.bodyCode(
+        'describePrimaryChoice',
+        owner: '_RemoteSubtitleRoute',
+      );
+      expect(describe.contains('describeRemoteSubtitleChoice('), isTrue);
+      expect(describe.contains('remoteEmbeddedSubtitleTracks'), isTrue);
       final int saveAt = savePrimary.indexOf('_saveReviewableChoice(');
       expect(saveAt, greaterThan(-1));
       expect(

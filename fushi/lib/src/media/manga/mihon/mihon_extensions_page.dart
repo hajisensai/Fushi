@@ -17,6 +17,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
@@ -36,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// [MihonExtensionsPage] 内嵌时可单独渲染的两节。
 enum MihonExtensionsSection {
@@ -102,7 +104,8 @@ class MihonExtensionsPage extends ConsumerStatefulWidget {
       _MihonExtensionsPageState();
 }
 
-class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
+class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
+    with StateResourceScope<MihonExtensionsPage> {
   MihonManager? _manager;
 
   @override
@@ -111,14 +114,8 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
     final MihonManager manager =
         widget.manager ?? ref.read(onlineSourcesHostProvider).mihonManager;
     if (identical(_manager, manager)) return;
-    _manager?.removeListener(_onChanged);
-    _manager = manager..addListener(_onChanged);
-  }
-
-  @override
-  void dispose() {
-    _manager?.removeListener(_onChanged);
-    super.dispose();
+    _manager = manager;
+    listenTo(manager, _onChanged, slot: #manager);
   }
 
   void _onChanged() {
@@ -278,7 +275,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       context: context,
       builder: (BuildContext dialogContext) => FushiAlertDialog(
         title: Text(t.mihon_signer_trust_title),
-        content: SelectableText(
+        content: FushiSelectableText(
           '${t.mihon_extension_warning}\n\n'
           '${proposal.inspection.name} '
           '${proposal.inspection.versionName}\n'

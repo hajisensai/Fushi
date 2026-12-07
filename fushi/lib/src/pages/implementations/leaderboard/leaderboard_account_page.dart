@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
@@ -29,6 +30,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 可见性线上值。
 const String kLeaderboardVisibilityPublic = 'public';
@@ -45,8 +47,8 @@ class LeaderboardAccountPage extends ConsumerStatefulWidget {
       _LeaderboardAccountPageState();
 }
 
-class _LeaderboardAccountPageState
-    extends ConsumerState<LeaderboardAccountPage> {
+class _LeaderboardAccountPageState extends ConsumerState<LeaderboardAccountPage>
+    with StateResourceScope<LeaderboardAccountPage> {
   final TextEditingController _nickname = TextEditingController();
   bool _busy = false;
   String? _error;
@@ -65,13 +67,12 @@ class _LeaderboardAccountPageState
     super.initState();
     _service = ref.read(leaderboardServiceProvider);
     _syncNicknameFromSelf();
-    _service.addListener(_syncNicknameFromSelf);
+    listenTo(_service, _syncNicknameFromSelf);
     unawaited(_loadDevices());
   }
 
   @override
   void dispose() {
-    _service.removeListener(_syncNicknameFromSelf);
     _nickname.dispose();
     super.dispose();
   }
@@ -216,7 +217,7 @@ class _LeaderboardAccountPageState
                   message: t.leaderboard_recovery_export_warning,
                 ),
                 SizedBox(height: tokens.spacing.gap),
-                SelectableText(code, style: tokens.type.metadata),
+                FushiSelectableText(code, style: tokens.type.metadata),
               ],
             ),
             footer: Wrap(

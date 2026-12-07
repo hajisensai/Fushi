@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiDividerControl;
 
@@ -616,14 +617,15 @@ class _SidebarBookmarks extends StatefulWidget {
   State<_SidebarBookmarks> createState() => _SidebarBookmarksState();
 }
 
-class _SidebarBookmarksState extends State<_SidebarBookmarks> {
+class _SidebarBookmarksState extends State<_SidebarBookmarks>
+    with StateResourceScope<_SidebarBookmarks> {
   List<WebBrowserBookmark> _items = const <WebBrowserBookmark>[];
   int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    widget.store.addListener(_load);
+    listenTo(widget.store, _load, slot: #store);
     _load();
   }
 
@@ -631,16 +633,9 @@ class _SidebarBookmarksState extends State<_SidebarBookmarks> {
   void didUpdateWidget(_SidebarBookmarks oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.store, widget.store)) {
-      oldWidget.store.removeListener(_load);
-      widget.store.addListener(_load);
+      listenTo(widget.store, _load, slot: #store);
       _load();
     }
-  }
-
-  @override
-  void dispose() {
-    widget.store.removeListener(_load);
-    super.dispose();
   }
 
   Future<void> _load() async {

@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 跑一次字段 AI。
 typedef SrsFieldAiRunner =
@@ -267,7 +268,7 @@ class _SrsFieldAiSheetState extends State<SrsFieldAiSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: tokens.spacing.gap,
         children: <Widget>[
-          SelectableText(
+          FushiSelectableText(
             _plain(result.value),
             key: const ValueKey<String>('srs-field-ai-result-text'),
             style: context.fushiType.bodyLarge,

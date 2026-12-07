@@ -11,7 +11,7 @@ set -euo pipefail
 # `pwd -W` gives C:/... on Git Bash: docker.exe cannot read /c/... paths.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && { pwd -W 2>/dev/null || pwd; })"
 export MSYS_NO_PATHCONV=1
-TARBALL="${1:-$(ls -t "$ROOT"/build/linux-dist/fushi-*-linux-x64.tar.gz | head -1)}"
+TARBALL="${1:-$(ls -t "$ROOT"/build/linux-dist/fushi-*-linux-x64.tar.gz | sed -n 1p)}"
 VERSION="$(basename "$TARBALL" | sed -E 's/^fushi-(.*)-linux-x64\.tar\.gz$/\1/')"
 BRANCH="${FUSHI_FLATPAK_BRANCH:-master}"
 # WebCore's unified sources need ~2 GB per compiler without debug info.

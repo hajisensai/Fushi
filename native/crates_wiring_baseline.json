@@ -14,7 +14,6 @@
     ".github/workflows/native-fushidicts-gate.yml",
     ".github/workflows/native-galgame-gate.yml",
     ".github/workflows/native-music-gate.yml",
-    ".github/workflows/native-onnx-plugin-gate.yml",
     ".github/workflows/native-p2p-gate.yml",
     ".github/workflows/native-rwkv-gate.yml",
     ".github/workflows/native-shell-thumbs-gate.yml",

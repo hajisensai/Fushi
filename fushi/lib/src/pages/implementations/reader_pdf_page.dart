@@ -32,7 +32,13 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
 import 'package:fushi/src/pdf/pdf_page_ready.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kPdfLockHorizontalScrollPref;
+import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/pdf/pdf_search_sheet.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
 import 'package:fushi_engine/pdf/pdf_raster.dart' show renderPdfPage;
@@ -217,6 +223,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
@@ -227,7 +234,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   void dispose() {
     ExitFlushRegistry.instance.unregister(_flushForExit);
     readerSessionRemotes.unregister(_sessionRemote);
-    WidgetsBinding.instance.removeObserver(this);
     _saveDebounce?.cancel();
     unawaited(_progressSession?.close());
     // 有声书：解绑本页回调（会话可能比本页活得久，后台续播）；没开「退出后续播」
@@ -1363,6 +1369,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   @override
   Widget build(BuildContext context) {
     final String title = widget.item?.title ?? _bookRow?.title ?? '';
+    // 「锁定横向滚动」按键订阅（拍板台 bL6GJbaxsI）：只在本 build 里 watch 一次，
+    // 顶栏开关与 pdfrx 视口参数都吃这一份值。
+    final bool horizontalScrollLocked = ref.watch(
+      prefProvider(kPdfLockHorizontalScrollPref),
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
@@ -1390,8 +1401,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         backgroundColor: const Color(0xFF3A3A3A),
         body: Stack(
           children: <Widget>[
-            Positioned.fill(child: _buildViewer()),
-            _buildFloatingHeader(title),
+            Positioned.fill(child: _buildViewer(horizontalScrollLocked)),
+            _buildFloatingHeader(title, horizontalScrollLocked),
             _buildFloatingPager(),
             // 查词弹窗层：必须在树里，否则 searchDictionaryResult 查到也不显示。
             buildDictionary(),
@@ -1402,7 +1413,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   }
 
   /// 顶部悬浮栏：返回 + 书名（副标题是页码）+ 书签 / 目录按钮组。
-  Widget _buildFloatingHeader(String title) {
+  Widget _buildFloatingHeader(String title, bool horizontalScrollLocked) {
     final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
     return Positioned(
       key: const ValueKey<String>('pdf_floating_header'),
@@ -1432,6 +1443,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                 titleTooltip: t.pdf_outline,
                 onTitleTap: () => unawaited(_showOutline()),
                 actions: <List<FushiToolbarItem>>[
+                  // 放大到比视口宽、真能横滚时才露出锁按钮（拍板台 bL6GJbaxsI）。
+                  if (_overflowsHorizontally())
+                    <FushiToolbarItem>[
+                      _horizontalScrollLockItem(horizontalScrollLocked),
+                    ],
                   <FushiToolbarItem>[
                     FushiToolbarItem(
                       key: const ValueKey<String>('pdf_search'),
@@ -1460,6 +1476,30 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// 页面是否放大到比视口宽（横向还有可滚余量）。文档未就绪时 false。
+  bool _overflowsHorizontally() {
+    if (!_pdfController.isReady) return false;
+    return pdfOverflowsHorizontally(
+      documentWidth: _pdfController.documentSize.width,
+      visibleWidth: _pdfController.visibleRect.width,
+    );
+  }
+
+  /// 「锁定横向滚动」开关：选中态 = 已锁。写偏好即生效（[build] 按键订阅）。
+  FushiToolbarItem _horizontalScrollLockItem(bool locked) {
+    return FushiToolbarItem(
+      key: const ValueKey<String>('pdf_horizontal_scroll_lock'),
+      icon: locked ? FushiIcons.lock : FushiIcons.lockOpen,
+      label: t.pdf_horizontal_scroll_lock,
+      selected: locked,
+      onPressed: () => unawaited(
+        ref
+            .read(preferencesRepositoryProvider)
+            .set(kPdfLockHorizontalScrollPref, !locked),
       ),
     );
   }
@@ -1579,7 +1619,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     return '$page / ${_pdfController.pageCount}';
   }
 
-  Widget _buildViewer() {
+  Widget _buildViewer(bool horizontalScrollLocked) {
     return FutureBuilder<_PdfBookLoad?>(
       future: _loadFuture,
       builder: (BuildContext context, AsyncSnapshot<_PdfBookLoad?> snapshot) {
@@ -1590,11 +1630,18 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         if (load == null) {
           return Center(child: Text(t.book_file_not_found));
         }
+        // 锁定横向滚动：手势 / 滚轮 / 方向键三条平移入口一起从同一份锁派生。
+        final PdfHorizontalScrollLock scrollLock = PdfHorizontalScrollLock(
+          locked: horizontalScrollLocked,
+        );
         return PdfViewer.file(
           load.path,
           controller: _pdfController,
           params: PdfViewerParams(
             backgroundColor: const Color(0xFF3A3A3A),
+            panAxis: scrollLock.panAxis,
+            interactionDelegateProvider: scrollLock.interactionDelegateProvider,
+            onKey: scrollLock.onKey,
             onViewerReady: (_, __) => _onViewerReady(),
             onPageChanged: _onPageChanged,
             // 有声书字幕句高亮画在页面上（随缩放 / 滚动由 pdfrx 一起重绘）。

@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -187,14 +188,19 @@ class _AppleTabletopPanel extends StatefulWidget {
   State<_AppleTabletopPanel> createState() => _AppleTabletopPanelState();
 }
 
-class _AppleTabletopPanelState extends State<_AppleTabletopPanel> {
+class _AppleTabletopPanelState extends State<_AppleTabletopPanel>
+    with StateResourceScope<_AppleTabletopPanel> {
   /// 拖动中的目标位置（毫秒）；null = 跟随播放位置。
   double? _dragMs;
 
   @override
   void initState() {
     super.initState();
-    widget.panel.positionListenable.addListener(_onPositionChanged);
+    listenTo(
+      widget.panel.positionListenable,
+      _onPositionChanged,
+      slot: #position,
+    );
   }
 
   @override
@@ -203,20 +209,13 @@ class _AppleTabletopPanelState extends State<_AppleTabletopPanel> {
     final Listenable previous = oldWidget.panel.positionListenable;
     final Listenable next = widget.panel.positionListenable;
     if (!identical(previous, next)) {
-      previous.removeListener(_onPositionChanged);
-      next.addListener(_onPositionChanged);
+      listenTo(next, _onPositionChanged, slot: #position);
     }
   }
 
   /// 位置推送：拖动中滑块跟手指，不被播放位置拽回。
   void _onPositionChanged() {
     if (mounted && _dragMs == null) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.panel.positionListenable.removeListener(_onPositionChanged);
-    super.dispose();
   }
 
   @override

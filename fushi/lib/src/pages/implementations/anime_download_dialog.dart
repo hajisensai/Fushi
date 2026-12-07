@@ -73,6 +73,7 @@ import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 「番剧下载」选种对话框：搜番（AniList）→ 选种（Nyaa）→ 确认字幕（Jimaku）→
 /// 交给下载管线（任务在下载页统一列表里；下完整理进受管视频来源并刮削入库）。
@@ -274,7 +275,9 @@ class AnimeDownloadDialog extends ConsumerStatefulWidget {
 }
 
 class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
-    with FushiPagePlaceholders<AnimeDownloadDialog> {
+    with
+        FushiPagePlaceholders<AnimeDownloadDialog>,
+        StateResourceScope<AnimeDownloadDialog> {
   final TextEditingController _animeQueryCtrl = TextEditingController();
   final TextEditingController _nyaaQueryCtrl = TextEditingController();
   late final TextEditingController _jimakuKeyCtrl;
@@ -399,7 +402,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AniListMedia? seedMedia = widget.initialMedia;
     final String? seedQuery = widget.initialSearchQuery?.trim();
     if (_selectedMedia == null && seedMedia != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) {
           unawaited(
             _selectMedia(seedMedia, presetEpisode: widget.initialEpisode),
@@ -410,7 +413,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         seedQuery != null &&
         seedQuery.isNotEmpty) {
       _animeQueryCtrl.text = animeSearchSeedQuery(seedQuery);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) unawaited(_searchAnime());
       });
     }
@@ -661,8 +664,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     }
   }
 
-  /// 展示层过滤后的结果：先按包形态（合集 / 单集），再按「本集」集号。
-  /// 合集只要集号区间覆盖该集就留；解析不出集号的单集发布保守保留，免得误杀。
+  /// 展示层过滤后的结果：先按包形态（合集 / 单集），再按「本集」集号。判据只有
+  /// [TorrentEpisodeScope]（[NyaaTorrent.episodeScope]，控制通道资源搜索的 `pack` /
+  /// `episode` 过滤同一个）：区间按区间覆盖、整季包与解析不出集号的发布保守保留。
   List<NyaaTorrent> get _visibleTorrents {
     final int? episode = _episodeScope;
     if (_packScope == _TorrentPackScope.all && episode == null) {
@@ -670,19 +674,17 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     }
     return <NyaaTorrent>[
       for (final NyaaTorrent torrent in _torrents)
-        if (_packScope != _TorrentPackScope.batch || torrent.isBatch)
-          if (_packScope != _TorrentPackScope.single || !torrent.isBatch)
-            if (episode == null || _torrentCoversEpisode(torrent, episode))
-              torrent,
+        if (_matchesScope(torrent.episodeScope, episode)) torrent,
     ];
   }
 
-  bool _torrentCoversEpisode(NyaaTorrent torrent, int episode) {
-    final (int, int)? range = torrent.episodeRange;
-    if (range != null) return range.$1 <= episode && episode <= range.$2;
-    if (torrent.isBatch) return true;
-    final int? own = torrent.episode;
-    return own == null || own == episode;
+  bool _matchesScope(TorrentEpisodeScope scope, int? episode) {
+    final bool packOk = switch (_packScope) {
+      _TorrentPackScope.all => true,
+      _TorrentPackScope.batch => scope.isPack,
+      _TorrentPackScope.single => !scope.isPack,
+    };
+    return packOk && (episode == null || scope.covers(episode));
   }
 
   int _compareTorrents(NyaaTorrent a, NyaaTorrent b) =>

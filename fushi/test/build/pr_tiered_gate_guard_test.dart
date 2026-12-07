@@ -91,12 +91,12 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final String fullFn = plan.substring(
-      plan.indexOf('full() {'),
-      plan.indexOf('exit 0'),
-    );
-    expect(fullFn, contains('echo "full=true"'));
-    expect(fullFn, contains('echo "packages=true"'));
+    final RegExpMatch? fullFn = RegExp(
+      r'full\(\) \{[\s\S]*?exit 0',
+    ).firstMatch(plan);
+    expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
+    expect(fullFn![0], contains('echo "full=true"'));
+    expect(fullFn[0], contains('echo "packages=true"'));
   });
 
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
@@ -232,5 +232,130 @@ void main() {
         r'--file-shard=${{ matrix.part }}/4',
       ),
     );
+  });
+
+  // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
+  // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
+  // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
+  group('必过检查 ci-required', () {
+    test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
+      final String on = mainWorkflow.substring(
+        mainWorkflow.indexOf('\non:\n'),
+        mainWorkflow.indexOf('\npermissions:\n'),
+      );
+      final Iterable<String> keys = on
+          .split('\n')
+          .where((String l) => !l.trimLeft().startsWith('#'))
+          .where(
+            (String l) => RegExp(r'^\s*(paths|paths-ignore):').hasMatch(l),
+          );
+      expect(
+        keys,
+        isEmpty,
+        reason:
+            '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
+            '输入清单放进 plan 的 FUSHI_PATH_FILTER',
+      );
+      expect(
+        on,
+        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
+      );
+    });
+
+    test('plan 的 relevant 判定 fail safe，且是 plan 的第一步', () {
+      final String plan = job('plan');
+      expect(
+        plan,
+        contains('relevant: \${{ steps.relevant.outputs.relevant }}'),
+      );
+      expect(
+        plan.indexOf('id: relevant'),
+        lessThan(plan.indexOf('id: decide')),
+      );
+      expect(plan, contains('FUSHI_PATH_FILTER: |'));
+      for (final String guard in <String>[
+        r'[ "$EVENT_NAME" = "pull_request" ] || relevant true ',
+        'relevant true "could not list the changed files of this PR"',
+        r'[ -n "$changed" ] || relevant true ',
+        '-lt 3000 ] || relevant true ',
+        r'*) relevant true "path matcher failed',
+      ]) {
+        expect(plan, contains(guard));
+      }
+    });
+
+    test('干活的 job 在改动不碰本 workflow 时跳过', () {
+      for (final String name in <String>[
+        'build',
+        'unit-tests',
+        'affected-tests',
+      ]) {
+        expect(
+          job(name),
+          contains("needs.plan.outputs.relevant == 'true'"),
+          reason: name,
+        );
+      }
+    });
+
+    test(
+      'ci-required needs 本 workflow 其余每个 job、always() 且只认 success / skipped',
+      () {
+        final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
+        final List<String> ids = <String>[
+          for (final RegExpMatch m in RegExp(
+            r'^  ([a-z][a-z0-9-]*):$',
+            multiLine: true,
+          ).allMatches(mainWorkflow.substring(jobsAt)))
+            m.group(1)!,
+        ];
+        expect(ids, contains('ci-required'));
+        final String gate = job('ci-required');
+        final RegExpMatch? needs = RegExp(
+          r'^    needs: \[([^\]]*)\]$',
+          multiLine: true,
+        ).firstMatch(gate);
+        expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
+        final Set<String> needed = needs!
+            .group(1)!
+            .split(',')
+            .map((String s) => s.trim())
+            .toSet();
+        expect(
+          needed,
+          <String>{...ids}
+            ..remove('ci-required')
+            ..remove('gate-status'),
+          reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
+        );
+        expect(gate, contains(r'if: ${{ always() }}'));
+        expect(gate, contains('result not in ("success", "skipped")'));
+        expect(gate, contains('sys.exit(1)'));
+      },
+    );
+    test('gate-status：ci-required 绿了才跑、只给 PR 头提交写 gate=success，fork 跳过', () {
+      final String g = job('gate-status');
+      expect(g, contains('    needs: [ci-required]'));
+      expect(
+        g,
+        contains(
+          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
+        ),
+      );
+      expect(g, contains('statuses: write'));
+      expect(
+        g,
+        contains(
+          r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}',
+        ),
+      );
+      expect(g, contains('-f state=success -f context=gate'));
+      // gate 只写 success：写 pending / failure 会盖掉本机门先到的绿。
+      expect(
+        RegExp(r'state=(?!success)').hasMatch(g),
+        isFalse,
+        reason: 'gate-status 只许写 state=success',
+      );
+    });
   });
 }

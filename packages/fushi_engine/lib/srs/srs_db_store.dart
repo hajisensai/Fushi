@@ -21,6 +21,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_collection.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_core_workers.dart';
@@ -40,6 +41,7 @@ import 'package:fushi_engine/srs/srs_store_change.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 
+export 'package:fushi_engine/srs/srs_card_tts.dart' show SrsCardTtsOptions;
 export 'package:fushi_engine/srs/srs_collection.dart';
 export 'package:fushi_engine/srs/srs_edit_undo.dart';
 export 'package:fushi_engine/srs/srs_entity_views.dart' show SrsEntityView;
@@ -2165,7 +2167,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Map<String, Object?> args = const <String, Object?>{},
   ]) {
     if (op.session != SrsKernelOpSession.browse) {
-      throw ArgumentError.value(op.wire, 'op', 'not a browse command');
+      throw ContractError.value(op.wire, 'op', 'not a browse command');
     }
     return _sync2Raw(op, args);
   }
@@ -3863,14 +3865,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     ], stamps: true);
   });
 
-  /// 一组候选写入 `(现值, 键, 新值, 草稿)` 里会改变现值的那些的草稿（值没变且无冲突的键不产生记录；
-  /// 现值为 null = 实体还没有记录，全都要写）。要比较值的整批一次 FFI 调用（「值相同」只在字段寄存器
-  /// 内核里算）。
+  /// 一组候选写入 `(现值, 键, 新值, 草稿)` 里会改变现值的那些的草稿（值没变且没有待裁决的键不产生记录，
+  /// [srsEntityEditsAreNoop]；现值为 null = 实体还没有记录，全都要写）。要比较值的整批一次 FFI 调用（「值相同」只在
+  /// 字段寄存器内核里算）。
   static List<T> _changing<T>(List<(SrsEntityEdits?, String, Object?, T)> c) {
-    final List<bool> noop = srsEditsAreNoop(<(SrsRegister?, Object?)>[
-      for (final (SrsEntityEdits? cur, String key, Object? value, T _) in c)
-        (cur?[key], value),
-    ]);
+    final List<bool> noop = srsEntityEditsAreNoop(
+      <(SrsEntityEdits?, String, Object?)>[
+        for (final (SrsEntityEdits? cur, String key, Object? value, T _) in c)
+          (cur, key, value),
+      ],
+    );
     return <T>[
       for (int i = 0; i < c.length; i++)
         if (!noop[i]) c[i].$4,
@@ -4451,6 +4455,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       <String, Object?>{'aliveAfter': aliveAfterMs},
     );
     return <String>{...(r['refs']! as List).cast<String>()};
+  }
+
+  /// 卡片所在牌组（参数继承到 own 祖先，与自动播放同一判据）的「没有音频就出朗读键」字段。
+  Future<Set<String>> _ttsFillFieldsOf(String deckId) async {
+    final SrsDeckTree tree = await deckTree();
+    final String id = tree.effectiveDeckOf(deckId, fallback: defaultDeckId);
+    if (tree[id] == null) return const <String>{};
+    return srsTtsFillFieldsOf(tree.paramsOwner(id).ttsFillFields);
   }
 
   Future<SrsSchedulingConfig> schedulingConfigFor(String deckId) async =>
@@ -6095,10 +6107,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 渲染卡面（模板正文里的 fieldId 引用换回名字后交给 Anki 渲染器）。
   ///
   /// 调用方刚取过这张卡的 [cardDetail] 时传进来（[detail]），不再读第二遍（复习页出题 / 预取）。
+  ///
+  /// [tts]：朗读键（srs_card_tts.dart）——渲染前按卡片所在牌组的 `ttsFill` 选项给没有音频的字段填
+  /// 朗读键（[SrsCardTtsOptions.fillFromDeck]），渲染后把 `{{tts}}` 的输出换成朗读键。缺省认
+  /// `{{tts}}`、不填字段。
   @override
   Future<SrsRenderedCard?> renderCard(
     String cardId, {
     SrsCardDetail? detail,
+    SrsCardTtsOptions tts = const SrsCardTtsOptions(),
   }) async {
     assert(detail == null || detail.card.id == cardId);
     final SrsCardDetail? d = detail ?? await cardDetail(cardId);
@@ -6109,9 +6126,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final String back = templateIdsToNames(tpl.back, idToName);
     // 共享样式引用先展开回内联 `<style>`：渲染结果与去重前逐字节相同（卡面再按内容哈希
     // 只登记一次样式）。样式文件还没同步到时去掉引用行，不让 WebView 去请求相对地址。
-    final Map<String, String> fields = await expandFields(
-      _fieldsByName(d.note, d.noteType),
-      dropMissing: true,
+    final Map<String, String> fields = srsFillTtsAudioFields(
+      await expandFields(_fieldsByName(d.note, d.noteType), dropMissing: true),
+      tts.fillFromDeck
+          ? await _ttsFillFieldsOf(d.card.deckId)
+          : const <String>{},
     );
     final AnkiCardSpecialFields specials = AnkiCardSpecialFields(
       tags: d.note.tags,
@@ -6151,8 +6170,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     final SrsFushiCardNative? native = probe.native;
     return SrsRenderedCard(
-      question: faces.question,
-      answer: faces.answer,
+      question: srsRenderTtsTags(
+        faces.question,
+        fields: fields,
+        enabled: tts.templateTags,
+      ),
+      answer: srsRenderTtsTags(
+        faces.answer,
+        fields: fields,
+        enabled: tts.templateTags,
+      ),
       // 原生卡面只拿样式给释义 WebView 用：冻住的历史内置样式换成当前内置样式（释义 HTML
       // 按当前模板生成），见 [SrsFushiCardNative.css]。
       css: native?.css ?? d.noteType.css,

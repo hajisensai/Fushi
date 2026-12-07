@@ -36,6 +36,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, ProfileRow;
 import 'package:fushi_engine/profile/combo/combo_profiles.dart'
     show listedComboProfiles;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 胶囊里配置名的最大宽度：再长就省略号截断，不把顶栏动作组挤进「⋯」。
@@ -75,10 +76,10 @@ class HomeProfileChip extends StatefulWidget {
   State<HomeProfileChip> createState() => _HomeProfileChipState();
 }
 
-class _HomeProfileChipState extends State<HomeProfileChip> {
+class _HomeProfileChipState extends State<HomeProfileChip>
+    with StateResourceScope<HomeProfileChip> {
   List<ProfileRow> _profiles = const <ProfileRow>[];
   int _activeId = -1;
-  List<StreamSubscription<void>> _changes = <StreamSubscription<void>>[];
 
   /// 读取代次：写入通知可能连发，只认最后一次发起的读取。
   int _generation = 0;
@@ -93,7 +94,6 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
   void didUpdateWidget(HomeProfileChip oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.database, widget.database)) {
-      _cancelChanges();
       _listen();
     }
   }
@@ -102,24 +102,15 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
     final FushiDatabase db = widget.database;
     void reload(Object? _) => unawaited(_load());
     // 激活配置 id 在偏好里：偏好表的变化信号只经偏好入口取。
-    _changes = <StreamSubscription<void>>[
+    ownSubscription(
       db.tableUpdates(TableUpdateQuery.onTable(db.profiles)).listen(reload),
+      slot: #profilesChanges,
+    );
+    ownSubscription(
       db.watchPrefRowsChanged().listen(reload),
-    ];
+      slot: #prefChanges,
+    );
     unawaited(_load());
-  }
-
-  void _cancelChanges() {
-    for (final StreamSubscription<void> sub in _changes) {
-      unawaited(sub.cancel());
-    }
-    _changes = <StreamSubscription<void>>[];
-  }
-
-  @override
-  void dispose() {
-    _cancelChanges();
-    super.dispose();
   }
 
   Future<void> _load() async {

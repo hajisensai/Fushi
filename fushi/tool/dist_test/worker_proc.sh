@@ -217,20 +217,47 @@ wp_top_group_mb() {
     END { printf "%d\n", t }'
 }
 
-# Memory the machine can give now, in MB: Linux MemAvailable; macOS the
-# free, inactive and speculative pages of vm_stat (what it hands out without
-# swapping). Empty where it cannot be read (Git Bash).
+# Memory the machine can give now, in MB: Linux MemAvailable; macOS
+# wp_vm_stat_avail_mb over vm_stat. Empty where it cannot be read (Git Bash).
 wp_mem_avail_mb() {
   case "$(uname -s)" in
     Linux)
       awk '/^MemAvailable:/ { printf "%d\n", $2 / 1024; exit }' \
         /proc/meminfo 2>/dev/null ;;
     Darwin)
-      vm_stat 2>/dev/null | awk '
-        /page size of/ { for (i = 1; i < NF; i++) if ($i == "of") ps = $(i + 1) }
-        /^Pages (free|inactive|speculative):/ { v = $NF; sub(/\.$/, "", v); n += v }
-        END { if (ps > 0) printf "%d\n", n * ps / 1048576 }' ;;
+      vm_stat 2>/dev/null | wp_vm_stat_avail_mb ;;
   esac
+}
+
+# What a macOS machine hands out without swapping, in MB, from `vm_stat` on
+# stdin: the larger of two counts that each leave nothing out that the other
+# has --
+#   * free + inactive + speculative pages (inactive anonymous pages go to the
+#     compressor, which is not swapping);
+#   * the kernel's own (XNU memorystatus available pages, what
+#     `memory_pressure` reports as free): free + speculative + file-backed
+#     pages (active ones too: page cache the kernel drops on demand) +
+#     purgeable pages.
+# Until 2026-12-07 only the first counted: a 16 GB self-mac with its file
+# cache warm read 8.5 GB available while `memory_pressure` said 81% free,
+# and its file-backed and purgeable pages never counted (BUG-5917). The two
+# overlap (an inactive file page is in both), so they are not added up.
+wp_vm_stat_avail_mb() {
+  awk '
+    /page size of/ { for (i = 1; i < NF; i++) if ($i == "of") ps = $(i + 1) }
+    { v = $NF; sub(/\.$/, "", v) }
+    /^Pages free:/ { free = v }
+    /^Pages inactive:/ { inactive = v }
+    /^Pages speculative:/ { spec = v }
+    /^File-backed pages:/ { file = v }
+    /^Pages purgeable:/ { purge = v }
+    END {
+      if (ps > 0) {
+        a = free + inactive + spec
+        k = free + spec + file + purge
+        printf "%d\n", (a > k ? a : k) * ps / 1048576
+      }
+    }'
 }
 
 # Machine-wide memory admission. Every work that a scheduler gave an estimate
@@ -614,4 +641,19 @@ wp_work_end() {
   [ -z "${wp_mem_res:-}" ] || rm -f "$wp_mem_res"
   wp_mem_res=
   wp_holder_clear "$1"
+}
+
+# wp_use_sdk_entry <checkout>: the checkout's Flutter SDK entry first on PATH
+# (and as FLUTTER_ROOT) for everything this script runs. worker_prepare.sh's
+# `bash ci/apply-patches.sh` builds it (fushi/tool/flutter_sdk_store.dart: the
+# installed SDK + the snapshot's ci/patches/flutter-sdk and engine overlay,
+# content-addressed, so two slots with different patch sets never share or
+# rewrite one SDK) and records it in .dart_tool/fushi_flutter_root. The
+# activation itself is the snapshot's tool/flutter_sdk_env.sh; a snapshot from
+# before the store has none and builds with the PATH SDK as it always did.
+# Returns 1 (the record is missing / stale: prepare did not run) otherwise.
+wp_use_sdk_entry() {
+  [ -f "$1/tool/flutter_sdk_env.sh" ] || return 0
+  # shellcheck source=/dev/null
+  . "$1/tool/flutter_sdk_env.sh" && fushi_use_sdk_entry "$1"
 }

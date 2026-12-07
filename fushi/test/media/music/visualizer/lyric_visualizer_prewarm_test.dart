@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_vie
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 
+import '../../../helpers/pump_real_until.dart';
 import 'visualizer_test_helpers.dart';
 
 class _Clock implements FushiPlaybackClock {
@@ -23,12 +24,13 @@ class _Clock implements FushiPlaybackClock {
 
 /// 预建任务在假时钟里起：片间让出的零延时定时器要推假时钟才走，光栅化要真时间才完成，两样交替推到建好。
 Future<void> _settle(WidgetTester tester, LumiereGlyphPrewarm slot) async {
-  for (int i = 0; i < 200 && !slot.isReady; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 1));
-  }
+  await pumpRealUntil(
+    tester,
+    () => slot.isReady,
+    what: '绘光图集预建完成',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 1),
+  );
 }
 
 void main() {

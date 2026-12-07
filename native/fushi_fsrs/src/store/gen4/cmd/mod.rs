@@ -79,6 +79,8 @@ pub mod sync;
 pub mod sync_oldroot;
 // 转发（G8-7b）：见 [sync_relay] 文件头。
 pub mod sync_relay;
+// 并入时补发被并入集合的作者段（BUG-5908）：见 [sync_absorb] 文件头。
+pub mod sync_absorb;
 // 重切件的停放（第六波）：见 [sync_park] 文件头。
 pub mod sync_park;
 pub mod training;

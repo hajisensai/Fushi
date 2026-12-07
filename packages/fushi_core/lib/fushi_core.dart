@@ -11,6 +11,7 @@ export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
+export 'src/database/galgame_cover_origin.dart';
 export 'src/database/managed_file_ledger.dart';
 export 'src/database/stored_path_inventory.dart';
 export 'src/database/stored_path_rewrite.dart';

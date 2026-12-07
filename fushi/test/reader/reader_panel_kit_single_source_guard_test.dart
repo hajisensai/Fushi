@@ -1,5 +1,9 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// BUG-5874 守卫：阅读器面板组件库只有一份（`reader_panel_chrome_kit.dart`）。
@@ -14,21 +18,6 @@ import 'package:flutter_test/flutter_test.dart';
 ///  3. `lib/src/reader/` 下同名公开类型只许一份声明（按名去重）。
 const String _kit = 'lib/src/reader/reader_panel_chrome_kit.dart';
 
-final RegExp _typeDecl = RegExp(
-  r'^(?:(?:abstract|base|final|sealed|interface|mixin)\s+)*'
-  r'(?:class|enum|mixin|typedef|extension\s+type)\s+([A-Z]\w*)',
-  multiLine: true,
-);
-
-/// 顶层函数 / 常量 / getter（行首无缩进、非 import / export / part）。
-final RegExp _topLevelValue = RegExp(
-  r'^(?!\s)'
-  r'(?!import |export |part |library|class |enum |mixin |typedef |abstract |'
-  r'final class |sealed |base |interface |extension )'
-  r'(?:const\s+|final\s+)?[\w<>?, ]+?\s+((?:reader|kReader)\w*)\s*(?:\(|=)',
-  multiLine: true,
-);
-
 String _rel(File f) => f.path.replaceAll(r'\', '/');
 
 Iterable<File> _libDartFiles() => Directory('lib')
@@ -37,10 +26,48 @@ Iterable<File> _libDartFiles() => Directory('lib')
     .where((File f) => f.path.endsWith('.dart'))
     .where((File f) => !f.path.endsWith('.g.dart'));
 
+/// 顶层类型声明的名字（class / enum / mixin / typedef / extension type，语法树取，
+/// 注释里的同名文本不算）。
+List<String> _typeNames(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  return <String>[
+    for (final CompilationUnitMember m in unit.declarations)
+      ?switch (m) {
+        ClassDeclaration() => m.namePart.typeName.lexeme,
+        EnumDeclaration() => m.namePart.typeName.lexeme,
+        MixinDeclaration() => m.name.lexeme,
+        ExtensionTypeDeclaration() => m.namePart.typeName.lexeme,
+        TypeAlias() => m.name.lexeme,
+        _ => null,
+      },
+  ].where((String n) => RegExp(r'^[A-Z]').hasMatch(n)).toList();
+}
+
+/// 顶层函数 / 变量 / getter 里 `reader*` / `kReader*` 开头的名字（语法树取）。
+List<String> _topLevelValueNames(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  return <String>[
+        for (final CompilationUnitMember m in unit.declarations)
+          if (m is FunctionDeclaration)
+            m.name.lexeme
+          else if (m is TopLevelVariableDeclaration)
+            for (final VariableDeclaration v in m.variables.variables)
+              v.name.lexeme,
+      ]
+      .where((String n) => n.startsWith('reader') || n.startsWith('kReader'))
+      .toList();
+}
+
 Set<String> _declaredNames(String source) => <String>{
-  for (final RegExpMatch m in _typeDecl.allMatches(source))
-    if (!m.group(1)!.startsWith('_')) m.group(1)!,
-  for (final RegExpMatch m in _topLevelValue.allMatches(source)) m.group(1)!,
+  for (final String n in _typeNames(source))
+    if (!n.startsWith('_')) n,
+  ..._topLevelValueNames(source),
 };
 
 void main() {
@@ -91,8 +118,7 @@ void main() {
     for (final File f in _libDartFiles()) {
       final String rel = _rel(f);
       if (!rel.startsWith('lib/src/reader/')) continue;
-      for (final RegExpMatch m in _typeDecl.allMatches(f.readAsStringSync())) {
-        final String name = m.group(1)!;
+      for (final String name in _typeNames(f.readAsStringSync())) {
         (owners[name] ??= <String>[]).add(rel);
       }
     }

@@ -82,6 +82,10 @@ void main() {
       final File zip = File(p.join(tmp.path, 'any.zip'))
         ..writeAsBytesSync(ZipEncoder().encode(Archive())!);
       final String missing = p.join(tmp.path, 'no_such_fushidicts_ffi.dll');
+      // 加载器的 prebuilt 向上搜索在遇到 `.git` 的那一层停（仓库根）。临时目录本身可能就在仓库里
+      // （dist 节点把 TMPDIR 放在 `<仓库>/.git/fushi-dist/` 下），向上会一路摸到本仓 prebuilt；
+      // 放一个 `.git` 标记让搜索止步于子进程工作目录，候选才真的只剩环境变量与随包位置。
+      Directory(p.join(tmp.path, '.git')).createSync();
       final ProcessResult r = await Process.run(
         Platform.resolvedExecutable,
         <String>[

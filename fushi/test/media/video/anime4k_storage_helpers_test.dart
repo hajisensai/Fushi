@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:path/path.dart' as p;
 
-/// 存储页 Anime4K 助手：清单并集、占用统计、删除只碰清单内文件。
+/// 存储页 Anime4K 预设的认名与删除原语：清单并集、只认清单内文件名、删除不碰用户文件。
 void main() {
   late Directory dir;
 
@@ -20,10 +20,10 @@ void main() {
     }
   });
 
-  void writeFile(String name, int bytes) {
-    File(
-      p.join(dir.path, name),
-    ).writeAsBytesSync(List<int>.filled(bytes, 0x61));
+  String writeFile(String name, int bytes) {
+    final File f = File(p.join(dir.path, name))
+      ..writeAsBytesSync(List<int>.filled(bytes, 0x61));
+    return f.path;
   }
 
   test('清单是全预设文件名的去重并集且非空', () {
@@ -37,35 +37,35 @@ void main() {
     }
   });
 
-  test('占用统计只数清单内文件', () {
-    final String known = anime4kManifestFileNames().first;
-    writeFile(known, 100);
-    writeFile('My_Custom_Shader.glsl', 999);
-    expect(anime4kInstalledBytesIn(dir), 100);
-  });
-
-  test('删除只删清单内文件，用户自导入着色器不碰', () {
-    final List<String> manifest = anime4kManifestFileNames();
-    writeFile(manifest[0], 10);
-    writeFile(manifest[1], 20);
-    writeFile('My_Custom_Shader.glsl', 30);
-
-    final List<String> deleted = deleteAnime4kFilesIn(dir);
-
-    expect(deleted.toSet(), <String>{manifest[0], manifest[1]});
-    expect(File(p.join(dir.path, manifest[0])).existsSync(), isFalse);
-    expect(File(p.join(dir.path, manifest[1])).existsSync(), isFalse);
+  test('只认清单内文件名', () {
     expect(
-      File(p.join(dir.path, 'My_Custom_Shader.glsl')).existsSync(),
+      isAnime4kPresetFile(p.join(dir.path, anime4kManifestFileNames().first)),
       isTrue,
-      reason: '非清单文件（用户自导入）绝不能被删',
     );
-    expect(anime4kInstalledBytesIn(dir), 0);
+    expect(isAnime4kPresetFile(p.join(dir.path, 'My_Custom.glsl')), isFalse);
   });
 
-  test('目录不存在时删除/统计安全返回', () {
-    final Directory missing = Directory(p.join(dir.path, 'missing'));
-    expect(deleteAnime4kFilesIn(missing), isEmpty);
-    expect(anime4kInstalledBytesIn(missing), 0);
+  test('删除清单内文件；已经不在的算成功', () async {
+    final List<String> manifest = anime4kManifestFileNames();
+    final String a = writeFile(manifest[0], 10);
+    final String gone = p.join(dir.path, manifest[1]);
+    final String own = writeFile('My_Custom_Shader.glsl', 30);
+
+    expect(await deleteAnime4kPresetFiles(<String>[a, gone]), isNull);
+
+    expect(File(a).existsSync(), isFalse);
+    expect(File(own).existsSync(), isTrue);
+  });
+
+  test('非清单路径直接拒绝，一个文件也不删', () async {
+    final String a = writeFile(anime4kManifestFileNames().first, 10);
+    final String own = writeFile('My_Custom_Shader.glsl', 30);
+
+    await expectLater(
+      deleteAnime4kPresetFiles(<String>[a, own]),
+      throwsArgumentError,
+    );
+    expect(File(a).existsSync(), isTrue);
+    expect(File(own).existsSync(), isTrue, reason: '用户自导入的着色器绝不能被删');
   });
 }

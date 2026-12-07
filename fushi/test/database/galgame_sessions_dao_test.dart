@@ -398,7 +398,11 @@ void main() {
 
     await db.setGalgamePlayStatus('a', 3); // 在玩
     await db.setGalgameCustomData('a', '{"userRating":8.5}');
-    await db.setGalgameCoverPath('a', rootRegistry.toStored('/covers/a.png'));
+    await db.setGalgameCover(
+      'a',
+      path: rootRegistry.toStored('/covers/a.png'),
+      origin: GalgameCoverOrigin.userFile,
+    );
     await db.setGalgameScrapeResult(
       'a',
       primarySource: 'bgm',
@@ -410,6 +414,7 @@ void main() {
     expect(row!.playStatus, 3);
     expect(row.customDataJson, '{"userRating":8.5}');
     expect(rootRegistry.resolveNullable(row.coverPath), '/covers/a.png');
+    expect(row.coverOrigin, GalgameCoverOrigin.userFile);
     expect(row.primarySource, 'bgm');
     expect(row.releaseDate, '2020-01-31');
     // 本地字段没被这些定点更新踩坏。

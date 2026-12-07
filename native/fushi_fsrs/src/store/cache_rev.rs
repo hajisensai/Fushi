@@ -28,6 +28,8 @@
 //! 10（srs.db schema v25）：srs_notes_cache.source_key，只补仍为 NULL 的行（caches.rs `backfill_source_keys`）。
 //! 11（BUG-4218）/ 12（BUG-4254）：卡片历史选取规则变了，卡片状态与有效复习投影整库重算（两级同一件事）。
 //! 13（反馈 MCJLSBR5Wg）：出处带 `seriesTitle` 的笔记按「系列 → 集」分组，只重算出处记录里带它的笔记（已在 12 的库）。
+//! 14（BUG-5881）：srs_notes_cache.pending_decision 的推导改了（已删笔记只看与删除并发的修改，遗留的字段冲突不再算
+//! 待裁决，registers.rs `pending_decision`），把标着待裁决的笔记重算一遍（[pending_decision_notes]，同 5）。
 //!
 //! 各级合成一次 [caches::refresh]（缓存行只由事件决定，分几次算与合起来算结果相同），之后再做只补 NULL 的 backfill
 //! （整行重算已写好的不会再被它们改）。
@@ -39,7 +41,7 @@ use super::caches::{self, CacheConfig, Dirty};
 use super::sync2::sql;
 
 /// 当前缓存推导口径版本（见模块文档的版本历史）。
-pub(crate) const CACHE_REVISION: i64 = 13;
+pub(crate) const CACHE_REVISION: i64 = 14;
 
 /// 本机状态行里的键（内核持有）。
 pub(crate) const KEY: &str = "cacheRev";
@@ -121,7 +123,8 @@ pub(crate) fn upgrade(c: &Connection, profile: &str, cfg: &CacheConfig) -> Resul
     if from < 7 {
         dirty.all_notes = true;
     }
-    if from < 5 {
+    // 5 / 14：待裁决的推导改了，标着待裁决的重算（新判据只可能把它们变成不待裁决）。
+    if from < 14 {
         dirty.notes.extend(pending_decision_notes(c, profile)?);
     }
     if from < 12 {

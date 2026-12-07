@@ -5,10 +5,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -37,31 +39,6 @@ import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 // `onAppPrivateCommand`、`onTapUpOutside` 只有 Material [TextField] 能转发给
 // EditableText，CupertinoTextField 没有（或类型不对）——带了它们时内层改用无装饰的 TextField
 // （decoration: null，没有任何 MD3 视觉，只剩光标和文字），保住输入法行为。
-
-/// 与 Material [TextField] 默认值同一实现（Material 的是私有静态方法，无法直接
-/// 引用）。玻璃形态遇到这个默认值时换成 Cupertino 自适应工具条。
-Widget _fushiDefaultContextMenuBuilder(
-  BuildContext context,
-  EditableTextState editableTextState,
-) {
-  return AdaptiveTextSelectionToolbar.editableText(
-    editableTextState: editableTextState,
-  );
-}
-
-/// 设计系统默认的文本框长按 / 右键菜单（Apple 设计系统下自动换成 Cupertino 菜单）。
-/// 包装组件「没给自定义菜单」时传它，而不是传 null（null = 不要菜单）。
-const EditableTextContextMenuBuilder fushiDefaultTextContextMenuBuilder =
-    _fushiDefaultContextMenuBuilder;
-
-Widget _cupertinoContextMenuBuilder(
-  BuildContext context,
-  EditableTextState editableTextState,
-) {
-  return CupertinoAdaptiveTextSelectionToolbar.editableText(
-    editableTextState: editableTextState,
-  );
-}
 
 /// 输入框正文 / 占位符的样式收口：行距**上下均分**（[TextLeadingDistribution.even]）。
 ///
@@ -903,7 +880,7 @@ class FushiTextFieldControl extends StatelessWidget
         EditableText.defaultStylusHandwritingEnabled,
     this.enableIMEPersonalizedLearning = true,
     this.enableInlinePrediction,
-    this.contextMenuBuilder = _fushiDefaultContextMenuBuilder,
+    this.contextMenuBuilder = fushiEditableTextContextMenuBuilder,
     this.canRequestFocus = true,
     this.spellCheckConfiguration,
     this.magnifierConfiguration,
@@ -1049,7 +1026,8 @@ class FushiTextFieldControl extends StatelessWidget
         dragStartBehavior: dragStartBehavior,
         enableInteractiveSelection: enableInteractiveSelection,
         selectAllOnFocus: selectAllOnFocus,
-        selectionControls: selectionControls,
+        selectionControls:
+            selectionControls ?? fushiTextSelectionHandleControls(context),
         onTap: onTap,
         onTapAlwaysCalled: onTapAlwaysCalled,
         onTapOutside: onTapOutside,
@@ -1069,7 +1047,8 @@ class FushiTextFieldControl extends StatelessWidget
         contextMenuBuilder: contextMenuBuilder,
         canRequestFocus: canRequestFocus,
         spellCheckConfiguration: spellCheckConfiguration,
-        magnifierConfiguration: magnifierConfiguration,
+        magnifierConfiguration:
+            magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
         hintLocales: hintLocales,
       ),
     );
@@ -1087,7 +1066,8 @@ class _GlassTextFieldView extends StatefulWidget {
   State<_GlassTextFieldView> createState() => _GlassTextFieldViewState();
 }
 
-class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
+class _GlassTextFieldViewState extends State<_GlassTextFieldView>
+    with StateResourceScope<_GlassTextFieldView> {
   TextEditingController? _ownController;
   FocusNode? _ownFocusNode;
 
@@ -1098,11 +1078,28 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
 
   FocusNode get _focusNode => _c.focusNode ?? (_ownFocusNode ??= FocusNode());
 
+  // 监听挂在哪个对象上就在哪个对象被换下 / 释放之前摘：留住 ScopedRelease，
+  // didUpdateWidget 与 dispose 在原来的位置显式 release（之后才 dispose 自有对象）。
+  ScopedRelease? _focusRelease;
+  ScopedRelease? _textRelease;
+
+  void _attachFocus() {
+    final FocusNode node = _focusNode;
+    _focusRelease = onTeardown(() => node.removeListener(_onFocusChanged));
+    node.addListener(_onFocusChanged);
+  }
+
+  void _attachText() {
+    final TextEditingController controller = _controller;
+    _textRelease = onTeardown(() => controller.removeListener(_onTextChanged));
+    controller.addListener(_onTextChanged);
+  }
+
   @override
   void initState() {
     super.initState();
-    _focusNode.addListener(_onFocusChanged);
-    _controller.addListener(_onTextChanged);
+    _attachFocus();
+    _attachText();
     _syncStates();
   }
 
@@ -1111,30 +1108,30 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
     super.didUpdateWidget(oldWidget);
     final FushiTextFieldControl old = oldWidget.config;
     if (old.focusNode != _c.focusNode) {
-      (old.focusNode ?? _ownFocusNode)?.removeListener(_onFocusChanged);
+      _focusRelease?.release();
       if (_c.focusNode != null) {
         _ownFocusNode?.dispose();
         _ownFocusNode = null;
       }
-      _focusNode.addListener(_onFocusChanged);
+      _attachFocus();
     }
     if (old.controller != _c.controller) {
-      (old.controller ?? _ownController)?.removeListener(_onTextChanged);
+      _textRelease?.release();
       if (_c.controller != null) {
         _ownController?.dispose();
         _ownController = null;
       } else if (old.controller != null) {
         _ownController = TextEditingController.fromValue(old.controller!.value);
       }
-      _controller.addListener(_onTextChanged);
+      _attachText();
     }
     _syncStates();
   }
 
   @override
   void dispose() {
-    _focusNode.removeListener(_onFocusChanged);
-    _controller.removeListener(_onTextChanged);
+    _focusRelease?.release();
+    _textRelease?.release();
     _ownFocusNode?.dispose();
     _ownController?.dispose();
     super.dispose();
@@ -1241,7 +1238,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
         dragStartBehavior: _c.dragStartBehavior,
         enableInteractiveSelection: _c.enableInteractiveSelection,
         selectAllOnFocus: _c.selectAllOnFocus,
-        selectionControls: _c.selectionControls,
+        selectionControls:
+            _c.selectionControls ?? fushiTextSelectionHandleControls(context),
         onTap: _c.onTap,
         onTapAlwaysCalled: _c.onTapAlwaysCalled,
         onTapOutside: _c.onTapOutside,
@@ -1258,13 +1256,12 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
         stylusHandwritingEnabled: _c.stylusHandwritingEnabled,
         enableIMEPersonalizedLearning: _c.enableIMEPersonalizedLearning,
         enableInlinePrediction: _c.enableInlinePrediction,
-        contextMenuBuilder:
-            identical(_c.contextMenuBuilder, _fushiDefaultContextMenuBuilder)
-            ? _cupertinoContextMenuBuilder
-            : _c.contextMenuBuilder,
+        contextMenuBuilder: _c.contextMenuBuilder,
         canRequestFocus: _c.canRequestFocus,
         spellCheckConfiguration: _c.spellCheckConfiguration,
-        magnifierConfiguration: _c.magnifierConfiguration,
+        magnifierConfiguration:
+            _c.magnifierConfiguration ??
+            fushiTextMagnifierConfiguration(context),
         hintLocales: _c.hintLocales,
       );
     }
@@ -1329,7 +1326,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
       dragStartBehavior: _c.dragStartBehavior,
       enableInteractiveSelection: _c.enableInteractiveSelection,
       selectAllOnFocus: _c.selectAllOnFocus,
-      selectionControls: _c.selectionControls,
+      selectionControls:
+          _c.selectionControls ?? fushiTextSelectionHandleControls(context),
       onTap: _c.onTap,
       scrollController: _c.scrollController,
       scrollPhysics: _c.scrollPhysics,
@@ -1340,12 +1338,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
       stylusHandwritingEnabled: _c.stylusHandwritingEnabled,
       enableIMEPersonalizedLearning: _c.enableIMEPersonalizedLearning,
       enableInlinePrediction: _c.enableInlinePrediction,
-      contextMenuBuilder:
-          identical(_c.contextMenuBuilder, _fushiDefaultContextMenuBuilder)
-          ? _cupertinoContextMenuBuilder
-          : _c.contextMenuBuilder,
+      contextMenuBuilder: _c.contextMenuBuilder,
       spellCheckConfiguration: _c.spellCheckConfiguration,
-      magnifierConfiguration: _c.magnifierConfiguration,
+      magnifierConfiguration:
+          _c.magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
     );
     if (_c.mouseCursor != null) {
       field = MouseRegion(cursor: _c.mouseCursor!, child: field);
@@ -1957,7 +1953,7 @@ class FushiTextFormFieldControl extends StatelessWidget
     this.restorationId,
     this.enableIMEPersonalizedLearning = true,
     this.mouseCursor,
-    this.contextMenuBuilder = _fushiDefaultContextMenuBuilder,
+    this.contextMenuBuilder = fushiEditableTextContextMenuBuilder,
     this.spellCheckConfiguration,
     this.magnifierConfiguration,
     this.undoController,
@@ -2125,7 +2121,8 @@ class FushiTextFormFieldControl extends StatelessWidget
         scrollPadding: scrollPadding,
         enableInteractiveSelection: enableInteractiveSelection,
         selectAllOnFocus: selectAllOnFocus,
-        selectionControls: selectionControls,
+        selectionControls:
+            selectionControls ?? fushiTextSelectionHandleControls(context),
         buildCounter: buildCounter,
         scrollPhysics: scrollPhysics,
         autofillHints: autofillHints,
@@ -2136,7 +2133,8 @@ class FushiTextFormFieldControl extends StatelessWidget
         mouseCursor: mouseCursor,
         contextMenuBuilder: contextMenuBuilder,
         spellCheckConfiguration: spellCheckConfiguration,
-        magnifierConfiguration: magnifierConfiguration,
+        magnifierConfiguration:
+            magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
         undoController: undoController,
         onAppPrivateCommand: onAppPrivateCommand,
         cursorOpacityAnimates: cursorOpacityAnimates,
@@ -2280,7 +2278,8 @@ class _GlassTextFormField extends FormField<String> {
   FormFieldState<String> createState() => _GlassTextFormFieldState();
 }
 
-class _GlassTextFormFieldState extends FormFieldState<String> {
+class _GlassTextFormFieldState extends FormFieldState<String>
+    with StateResourceScope<FormField<String>> {
   TextEditingController? _controller;
   late final String? _initialValue;
 
@@ -2296,7 +2295,7 @@ class _GlassTextFormFieldState extends FormFieldState<String> {
     if (external == null) {
       _controller = TextEditingController(text: widget.initialValue);
     } else {
-      external.addListener(_handleControllerChanged);
+      listenTo(external, _handleControllerChanged, slot: #controller);
     }
     _initialValue = _field.config.initialValue ?? external?.text;
   }
@@ -2308,8 +2307,11 @@ class _GlassTextFormFieldState extends FormFieldState<String> {
         (oldWidget as _GlassTextFormField).config.controller;
     final TextEditingController? newController = _field.config.controller;
     if (oldController != newController) {
-      oldController?.removeListener(_handleControllerChanged);
-      newController?.addListener(_handleControllerChanged);
+      if (newController != null) {
+        listenTo(newController, _handleControllerChanged, slot: #controller);
+      } else {
+        onTeardown(() {}, slot: #controller);
+      }
       if (oldController != null && newController == null) {
         _controller = TextEditingController.fromValue(oldController.value);
       }
@@ -2325,7 +2327,6 @@ class _GlassTextFormFieldState extends FormFieldState<String> {
 
   @override
   void dispose() {
-    _field.config.controller?.removeListener(_handleControllerChanged);
     _controller?.dispose();
     super.dispose();
   }

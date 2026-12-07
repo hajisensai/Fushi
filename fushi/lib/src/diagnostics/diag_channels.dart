@@ -81,11 +81,11 @@ class NativeEvidenceChannel {
     }
     final String? linuxRelative = linuxCacheRelativePath;
     if (!isLinux || linuxRelative == null) return null;
-    final String? cache = resolveLinuxUserCacheDir(
+    return resolveLinuxUserCacheFile(
+      linuxRelative,
       xdgCacheHome: xdgCacheHome,
       home: home,
     );
-    return cache == null ? null : File('$cache/$linuxRelative');
   }
 
   /// 本进程所在平台的证据文件。
@@ -185,6 +185,21 @@ String? resolveLinuxUserCacheDir({
   if (xdgCacheHome != null && xdgCacheHome.isNotEmpty) return xdgCacheHome;
   if (home != null && home.isNotEmpty) return '$home/.cache';
   return null;
+}
+
+/// `<Linux 用户缓存目录>/<relative>`（与 [resolveLocalAppDataFile] 对称：证据文件在 OS 的
+/// 用户缓存目录里，是 native runner 写的，不在 Fushi 数据根下，不属于存储区域登记表；
+/// 缓存目录缺失返回 null）。
+File? resolveLinuxUserCacheFile(
+  String relative, {
+  required String? xdgCacheHome,
+  required String? home,
+}) {
+  final String? base = resolveLinuxUserCacheDir(
+    xdgCacheHome: xdgCacheHome,
+    home: home,
+  );
+  return base == null ? null : File('$base/$relative');
 }
 
 /// 读出并清空证据文件（滚动语义：下次启动不重复折入）。不存在 / 只有空白 / 读失败返回

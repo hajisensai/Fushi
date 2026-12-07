@@ -324,62 +324,6 @@ void main() {
     });
   });
 
-  test('an analyze in the generation-11 form is journaled with the client '
-      'generation', () async {
-    final SchedDaemon d = await startDaemon();
-    final SchedClient c = await connect();
-    final SchedJobRequest base = jobReq(1, remote: false);
-    Future<void> runOne(SchedWork work, int id) async {
-      final SchedJobHandle h = c.submit(
-        SchedJobRequest(
-          kind: SchedJobKind.analyze,
-          label: 'analyze $id',
-          cwd: base.cwd,
-          worktreeRoot: null,
-          units: <SchedUnit>[SchedUnit(id: 0, path: 'analyze', weightMs: 1000)],
-          work: work,
-          localBookMb: 1000,
-          localCapMb: 1000,
-          localAllowed: true,
-          worktreeExclusive: false,
-          snapshot: null,
-          flutterVersion: '3.50.0',
-        ),
-      );
-      final List<SchedJobEvent> ev = collect(h);
-      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
-      h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
-      await _until(() => d.debugWorld().running.isEmpty);
-    }
-
-    await runOne(
-      SchedWork.fromJson(<String, Object?>{
-        'type': 'analyze',
-        'options': <String>[],
-        'paths': <String>['lib'],
-      }),
-      1,
-    );
-    await runOne(
-      const SchedAnalyzeWork(
-        tool: 'dart',
-        dir: 'fushi',
-        options: <String>[],
-        paths: <String>['fushi/lib'],
-      ),
-      2,
-    );
-    final List<Map<String, Object?>> journal = <Map<String, Object?>>[
-      for (final String l in File(
-        '${tmp.path}/sched/tasks.jsonl',
-      ).readAsLinesSync())
-        jsonDecode(l) as Map<String, Object?>,
-    ];
-    expect(journal, hasLength(2));
-    expect(journal.first['legacyAnalyzeFrom'], kSchedGeneration);
-    expect(journal.last.containsKey('legacyAnalyzeFrom'), isFalse);
-  });
-
   // Review of #4821: on a POSIX machine without perl no step process can
   // start, local or ssh; that is said once for the machine, not as every
   // remote node being unreachable.
@@ -2326,6 +2270,17 @@ void main() {
         children.add(holder);
         await _until(() => d.debugWorld().nodes.first.foreignSlots == 1);
         expect(d.debugWorld().nodes.first.foreignBookedMb, 9000);
+        // The older tool is journaled for BUG-5648's clean-up condition,
+        // once however many scans see it (daemon.log is cut too soon).
+        final File journal = File('${tmp.path}/$kSchedTransitionJournal');
+        List<Map<String, Object?>> journaled() => <Map<String, Object?>>[
+          for (final String l in journal.readAsLinesSync())
+            jsonDecode(l) as Map<String, Object?>,
+        ];
+        expect(journaled(), hasLength(1));
+        expect(journaled().single['label'], 'old heavy');
+        expect(journaled().single['layer'], 'BUG-5648');
+        expect(journaled().single['slot'], 1);
         final SchedClient c = await connect();
         final SchedLease l = await c.lease(leaseReq('a'));
         expect(l.slot, 0);
@@ -2338,6 +2293,11 @@ void main() {
         await l.release();
         await _until(() => d.debugWorld().running.isEmpty);
         expect(await _probe(dart, tmp, '${tmp.path}/slot-0.lock'), 'free');
+        expect(
+          journaled(),
+          hasLength(1),
+          reason: "the daemon's own slot is no older tool; the old one once",
+        );
         holder.stdin.close();
         await holder.exitCode;
         children.remove(holder);
@@ -2429,6 +2389,43 @@ void main() {
       final SchedLease got = await second.timeout(const Duration(seconds: 20));
       await got.release();
       await third.release();
+    });
+
+    test('a client older than the oldest served generation is refused at '
+        'hello, told to merge develop', () async {
+      await startDaemon();
+      final SchedEndpoint ep = SchedEndpoint.read(
+        Directory('${tmp.path}/sched'),
+      )!;
+      Future<Map<String, Object?>> hello(int generation) async {
+        final SchedWire w = SchedWire(
+          await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+        );
+        w.send(
+          schedMessage('hello', <String, Object?>{
+            'proto': kSchedProtocol,
+            'generation': generation,
+            'token': ep.token,
+            'pid': pid,
+            'purpose': 'test',
+          }),
+        );
+        final Map<String, Object?> first = await w.messages.first;
+        await w.close();
+        return first;
+      }
+
+      final Map<String, Object?> old = await hello(
+        kSchedOldestClientGeneration - 1,
+      );
+      expect(old['t'], 'refuse');
+      expect(old['why'], contains('merge origin/develop'));
+      expect(
+        (await hello(kSchedOldestClientGeneration))['t'],
+        'welcome',
+        reason: 'the floor itself is served',
+      );
+      expect(kSchedOldestClientGeneration, lessThanOrEqualTo(kSchedGeneration));
     });
 
     test('retire hands over: endpoint and daemon.lock go, slots stay '

@@ -229,9 +229,23 @@ import 'package:test/test.dart';
 /// 进场动画 `StatChartEntrance`（纯动效 widget）import 了整个 `stat_shared`（读 AppModel / Profile），
 /// 动效挪进叶子 `stat_chart_entrance.dart` 后侧栏出环，降到 602，上限随之下调。
 ///
+/// 2026-12-07 integ/merge-1207 合流（31 条 PR）实测 605（+3）。不调上限，拆五条边：
+/// 「在 Fushi 中生成字幕」深链（#4983）的播放页启动参数 `VideoSubtitleGenerateLaunch` 写在落地流程
+/// `subtitle_generate_link_launch`（读 AppModel、push 播放页）里，播放页为一个值类型 import 它而互引
+/// ——值类型挪进纯解析的 `subtitle_generate_link.dart`，落地流程出环；查词弹窗按钮列表
+/// `popup_header_buttons_list`（#4448）收整个 `SettingsContext` 又经 `anki_view_model` /
+/// `srs_providers` 读 Riverpod——改收偏好仓库 + 两个回调（设置 schema 注入），复习制卡选项值类型
+/// `SrsMiningChoices` 挪到叶子 `srs_mining_choices.dart`，列表出环；顺带拆掉两条只为薄委派的
+/// 底层边：`sync_auto_trigger` 只用 `ReaderFushiSource.parseBookKey`（改调叶子
+/// `parseBookKeyOfMediaIdentifier`），连同删除提示 / 冲突裁决 / 词典传输等 8 个同步件出环；
+/// `panorama_library` 只用 `ReaderFushiSource.resolveCoverFilePath`（改调叶子
+/// `resolveBookCoverFilePath`），全景四件出环。剩下新进环的是 #4461 的设置 schema 文件
+/// `settings_schema_custom_layouts`（设置 schema 整族本就经 AppModel 在环里，同 2026-11-20）。
+/// 降到 591，上限随之下调。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 602;
+const int kMaxCycleFiles = 591;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -332,6 +346,13 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/manga/reader/page/manga_chapter_not_downloaded_view.dart',
   'lib/src/reader/reader_statistics_sheet.dart',
   'lib/src/pages/implementations/stat_chart_entrance.dart',
+  // 2026-12-07 integ/merge-1207：深链落地的值类型与落地流程分文件；查词弹窗按钮列表只收注入的
+  // 偏好仓库与回调；同步自动触发与全景库改调叶子函数，不经 ReaderFushiSource。
+  'lib/src/media/video/subtitle/subtitle_generate_link.dart',
+  'lib/src/settings/popup_header_buttons_list.dart',
+  'lib/src/srs/srs_mining_choices.dart',
+  'lib/src/sync/sync_auto_trigger.dart',
+  'lib/src/media/panorama/panorama_library.dart',
 ];
 
 const List<String> kBarrels = <String>[

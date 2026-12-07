@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindsListedWith;
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribePort;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -58,14 +60,22 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
   int? autoOwnerSourceId,
 }) async {
   final String norm = normalizeSourceRootPath(path, transport: 'local');
-  final List<MediaSourceRow> existing = await db.getMediaSourcesByKind(
-    kind.dbValue,
-  );
+  // 同一个来源页里列出的全部种类（书库 = 书 + 有声书文件夹）一起去重、一起排序：与来源页
+  // `MediaSourcesViewState.addLocalFolder` 同一口径（[sourceKindsListedWith]）。
+  final List<MediaSourceRow> existing = <MediaSourceRow>[
+    for (final SourceLibraryKind listed in sourceKindsListedWith(kind))
+      ...await db.getMediaSourcesByKind(listed.dbValue),
+  ];
   final MediaSourceRow? duplicate = existing
       .where((MediaSourceRow r) => sameLocalSourceRoot(r, norm))
       .firstOrNull;
   if (autoOwnerSourceId == null) {
-    await claimLocalSourceRootAsManual(db, kind, norm, duplicate);
+    await claimLocalSourceRootAsManual(
+      db,
+      kind,
+      norm,
+      duplicate?.mediaKind == kind.dbValue ? duplicate : null,
+    );
   }
   if (duplicate != null) {
     return AddLocalFolderResult(

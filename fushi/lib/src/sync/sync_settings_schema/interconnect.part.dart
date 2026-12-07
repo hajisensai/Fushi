@@ -133,7 +133,7 @@ class _InterconnectSecretCard extends StatelessWidget {
       tone: tone,
       pressScale: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: SelectableText(
+      child: FushiSelectableText(
         text,
         style: base.tabular.copyWith(fontFamily: 'monospace', color: fg),
       ),
@@ -158,7 +158,9 @@ class _FushiServerConfigWidget extends StatefulWidget {
 const double _kInterconnectPeerRowWideMinWidth = 520;
 
 class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
-    with _PairingV2FlowMixin<_FushiServerConfigWidget> {
+    with
+        _PairingV2FlowMixin<_FushiServerConfigWidget>,
+        StateResourceScope<_FushiServerConfigWidget> {
   @override
   SettingsContext get _pairSettingsContext => widget.settingsContext;
 
@@ -206,36 +208,28 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     _tokenController = TextEditingController();
     _tokenController.addListener(_onTokenTextChanged);
     _tokenFocus = FocusNode();
-    _load();
-    _syncSettings(
-      widget.settingsContext,
-    ).clientConfigRevision.addListener(_onClientConfigRevision);
+    listenTo(
+      _syncSettings(widget.settingsContext).clientConfigRevision,
+      _onClientConfigRevision,
+    );
     // 后台地址学习也会写候选列表：跟着真值重载，免得下次编辑把学到的地址整份覆盖。
-    SyncRepository.fushiClientUrlsRevision.addListener(_onClientConfigRevision);
+    listenTo(SyncRepository.fushiClientUrlsRevision, _onClientConfigRevision);
     // 服务器词典目录刷新后更新「可用词典 / 上次刷新」。
-    RemoteDictionaryCatalogService.catalogRevision.addListener(
+    listenTo(
+      RemoteDictionaryCatalogService.catalogRevision,
       _onDictionaryCatalogRevision,
     );
     // Rebuild when the server-enabled flag flips so "add connection" re-gates.
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.addListener(_onRoleRevision);
+    listenTo(
+      _syncSettings(widget.settingsContext).roleRevision,
+      _onRoleRevision,
+    );
+    // 首载起跑就撤不回来（只认 mounted），放在同步装配全部完成之后（BUG-5604）。
+    _load();
   }
 
   @override
   void dispose() {
-    _syncSettings(
-      widget.settingsContext,
-    ).clientConfigRevision.removeListener(_onClientConfigRevision);
-    SyncRepository.fushiClientUrlsRevision.removeListener(
-      _onClientConfigRevision,
-    );
-    RemoteDictionaryCatalogService.catalogRevision.removeListener(
-      _onDictionaryCatalogRevision,
-    );
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.removeListener(_onRoleRevision);
     _tokenFocus.dispose();
     _tokenController.removeListener(_onTokenTextChanged);
     _tokenController.dispose();
@@ -1660,7 +1654,8 @@ class _ServerModeWidget extends StatefulWidget {
   State<_ServerModeWidget> createState() => _ServerModeWidgetState();
 }
 
-class _ServerModeWidgetState extends State<_ServerModeWidget> {
+class _ServerModeWidgetState extends State<_ServerModeWidget>
+    with StateResourceScope<_ServerModeWidget> {
   bool _enabled = false;
   int _port = SyncRepository.defaultServerPort;
   // TODO-961: 互联加密（HTTPS/TLS + TOFU 指纹钉扎）开关状态，镜像
@@ -1699,20 +1694,18 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     _portController = TextEditingController(text: '$_port');
     _publicUrlsController = TextEditingController();
     _p2pRelayController = TextEditingController();
-    _serverController.addListener(_onServerChanged);
+    // app 级的服务器控制器（BUG-085：由 AppModel 持有，不随本页销毁）。
+    listenTo(_serverController, _onServerChanged);
     // Rebuild when the client-connection flag flips so the toggle re-gates.
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.addListener(_onRoleRevision);
+    listenTo(
+      _syncSettings(widget.settingsContext).roleRevision,
+      _onRoleRevision,
+    );
     _loadSettings();
   }
 
   @override
   void dispose() {
-    _serverController.removeListener(_onServerChanged);
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.removeListener(_onRoleRevision);
     _portController.dispose();
     _publicUrlsController.dispose();
     _p2pRelayController.dispose();
@@ -2195,7 +2188,9 @@ class _LanDiscoveryWidget extends StatefulWidget {
 }
 
 class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
-    with _PairingV2FlowMixin<_LanDiscoveryWidget> {
+    with
+        _PairingV2FlowMixin<_LanDiscoveryWidget>,
+        StateResourceScope<_LanDiscoveryWidget> {
   @override
   SettingsContext get _pairSettingsContext => widget.settingsContext;
 
@@ -2217,9 +2212,10 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
   void initState() {
     super.initState();
     // Rebuild when the server-enabled flag flips so device taps re-gate.
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.addListener(_onRoleRevision);
+    listenTo(
+      _syncSettings(widget.settingsContext).roleRevision,
+      _onRoleRevision,
+    );
     _init();
   }
 
@@ -2253,9 +2249,6 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
 
   @override
   void dispose() {
-    _syncSettings(
-      widget.settingsContext,
-    ).roleRevision.removeListener(_onRoleRevision);
     _devicesSub?.cancel();
     final LanDiscoveryService? discovery = _discovery;
     if (discovery != null) {
@@ -2278,9 +2271,12 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     // BUG-1554：重扫前先退订上一条，否则每次重扫都留下一条仍在派发的订阅
     // （设备列表被多份同源事件反复刷、页面关闭时只取消得掉最后一条）。
     await _devicesSub?.cancel();
-    _devicesSub = discovery.devices.listen((List<FushiDevice> devices) {
-      if (mounted) setState(() => _devices = devices);
-    });
+    _devicesSub = ownSubscription(
+      discovery.devices.listen((List<FushiDevice> devices) {
+        if (mounted) setState(() => _devices = devices);
+      }),
+      slot: #devices,
+    );
     try {
       await discovery.startDiscovery();
     } catch (e, stack) {
@@ -2742,7 +2738,8 @@ class _InterconnectBackupBackendWidget extends StatefulWidget {
 }
 
 class _InterconnectBackupBackendWidgetState
-    extends State<_InterconnectBackupBackendWidget> {
+    extends State<_InterconnectBackupBackendWidget>
+    with StateResourceScope<_InterconnectBackupBackendWidget> {
   bool _busy = false;
 
   _SyncSettingsState get _state => _syncSettings(widget.settingsContext);
@@ -2752,13 +2749,7 @@ class _InterconnectBackupBackendWidgetState
     super.initState();
     // 同页配对成功后 hasClientConnection 才翻 true（roleRevision 通知），按钮据此解禁；
     // 不听就会停在「请先连接一台设备」直到重开页面。
-    _state.roleRevision.addListener(_onRoleRevision);
-  }
-
-  @override
-  void dispose() {
-    _state.roleRevision.removeListener(_onRoleRevision);
-    super.dispose();
+    listenTo(_state.roleRevision, _onRoleRevision);
   }
 
   void _onRoleRevision() {

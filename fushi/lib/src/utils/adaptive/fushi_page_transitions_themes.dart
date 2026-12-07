@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';
 import 'package:fushi/src/utils/adaptive/predictive_back_page_transitions.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// Apple 设计系统：全平台 Cupertino 推入转场（右侧滑入、旧页视差左移 + 压暗，
 /// 边缘侧滑返回跟手），与 iOS 26 / macOS 26 的导航栈同一套运动。
@@ -121,14 +122,20 @@ class FushiMaterialTransitionPageRoute<T> extends MaterialPageRoute<T> {
     ).platform];
   }
 
+  // 时长门控在消费处（系统「减弱动态效果」/ 墨水屏归零）：换来的 Material builder
+  // 时长与父类时长都经 fushiRouteMotionDuration。
   @override
-  Duration get transitionDuration =>
-      _swappedBuilder()?.transitionDuration ?? super.transitionDuration;
+  Duration get transitionDuration => fushiRouteMotionDuration(
+    this,
+    _swappedBuilder()?.transitionDuration ?? super.transitionDuration,
+  );
 
   @override
-  Duration get reverseTransitionDuration =>
-      _swappedBuilder()?.reverseTransitionDuration ??
-      super.reverseTransitionDuration;
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    _swappedBuilder()?.reverseTransitionDuration ??
+        super.reverseTransitionDuration,
+  );
 
   @override
   DelegatedTransitionBuilder? get delegatedTransition {

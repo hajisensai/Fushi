@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/identity/pending_identity_text.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -33,6 +34,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
 // 提醒条
@@ -247,33 +249,37 @@ class PendingIdentityBannerHost extends StatefulWidget {
       _PendingIdentityBannerHostState();
 }
 
-class _PendingIdentityBannerHostState extends State<PendingIdentityBannerHost> {
+class _PendingIdentityBannerHostState extends State<PendingIdentityBannerHost>
+    with StateResourceScope<PendingIdentityBannerHost> {
   Set<String> _pending = const <String>{};
   Set<String> _dismissed = const <String>{};
-  StreamSubscription<void>? _sub;
   bool _inFlight = false;
   bool _queued = false;
 
   @override
   void initState() {
     super.initState();
-    _sub = widget.changes?.listen((_) => unawaited(_reload()));
+    _subscribe();
     unawaited(_reload());
+  }
+
+  /// （重新）订阅变更流：同一槽位，换流时上一条自动取消；流为 null 时空撤销顶掉旧槽位。
+  void _subscribe() {
+    final Stream<void>? changes = widget.changes;
+    if (changes == null) {
+      onTeardown(() {}, slot: #changes);
+      return;
+    }
+    ownSubscription(
+      changes.listen((_) => unawaited(_reload())),
+      slot: #changes,
+    );
   }
 
   @override
   void didUpdateWidget(PendingIdentityBannerHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.changes != widget.changes) {
-      unawaited(_sub?.cancel());
-      _sub = widget.changes?.listen((_) => unawaited(_reload()));
-    }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_sub?.cancel());
-    super.dispose();
+    if (oldWidget.changes != widget.changes) _subscribe();
   }
 
   /// 在飞时又来一次：在飞那次读到的可能是旧状态，完成后再补一次（同视频页
@@ -584,7 +590,7 @@ class _NoticeCard extends StatelessWidget {
       children: <Widget>[
         const FushiIcon(FushiIcons.ai, size: 20),
         const SizedBox(width: 10),
-        Expanded(child: SelectableText(notice)),
+        Expanded(child: FushiSelectableText(notice)),
       ],
     ),
   );

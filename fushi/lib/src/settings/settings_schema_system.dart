@@ -737,7 +737,7 @@ SettingsDestination buildSystemDestination() {
             id: 'diagnostics.jank_black_box',
             title: t.settings_jank_black_box_title,
             subtitle: t.settings_jank_black_box_hint,
-            icon: Icons.flight_outlined,
+            icon: FushiIcons.history,
             value: (_) => JankBlackBox.instance.enabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await JankBlackBox.instance.setEnabled(value);
@@ -749,7 +749,7 @@ SettingsDestination buildSystemDestination() {
             id: 'diagnostics.jank_deep_attribution',
             title: t.settings_jank_deep_attribution_title,
             subtitle: t.settings_jank_deep_attribution_hint,
-            icon: Icons.manage_search_outlined,
+            icon: FushiIcons.manageSearch,
             visible: (_) => JankBlackBox.instance.enabled,
             value: (_) => JankBlackBox.instance.deepAttribution,
             onChanged: (SettingsContext settingsContext, bool value) async {

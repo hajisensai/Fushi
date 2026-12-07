@@ -144,9 +144,10 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
   // PDF（栅格化 / 文本层 / 导入）都在引擎里；app 只交 PDFium 的 Flutter 初始化
   // （Windows 钉 pdfium.dll 路径并在主 isolate 试载）。
   pdfium: const HostProvided<PdfiumInitializer>(PdfEngine.ensureInitialized),
-  // 漫画 OCR 整卷任务的后台 isolate：插件后端会话工厂 + MethodChannel 引导。
+  // 漫画 OCR 整卷任务的后台 isolate：本平台 ONNX 后端的会话工厂（桌面 FFI / 移动端插件）
+  // + 移动端插件要的 MethodChannel 引导。
   ocrSessionFactory: const HostProvided<OcrSessionFactory Function()>(
-    buildOrtOcrFactory,
+    buildAppOcrFactory,
   ),
   ocrIsolateBootstrap: HostProvided<OcrIsolateBootstrapBinding>(
     OcrIsolateBootstrapBinding(

@@ -192,6 +192,55 @@ void main() {
     });
   });
 
+  group('远端：跨来源合集，每个成员按自己的来源取流（拍板台 pr4581-remote-sources）', () {
+    test('成员的来源：表里有的用表里的，其余是打开时的来源；当前来源跟随当前成员', () {
+      final _PlainClient launch = _PlainClient();
+      final _HostClient other = _HostClient();
+      final RemoteVideoPlaybackBackend remote = RemoteVideoPlaybackBackend(
+        launchInfo: _b,
+        client: launch,
+        ownsClient: false,
+        handedOver: true,
+        members: const <RemoteVideoInfo>[_a, _b, _c],
+        memberClients: <String, RemoteVideoClient>{'c': other},
+      );
+      expect(remote.clientOf(_a), same(launch));
+      expect(remote.clientOf(_c), same(other));
+      expect(
+        remote.clientFor(
+          remote.episodeIdentity(2, bookUid: 'b', streamBookEpisodes: false),
+        ),
+        same(other),
+      );
+      expect(remote.client, same(launch), reason: '起播成员归打开时的来源');
+      remote.activateMember(2);
+      expect(remote.client, same(other), reason: '换到别的来源的成员，能力查询跟着换');
+      expect(
+        remote.capability<InterconnectSyncBackend>(),
+        same(other),
+        reason: '当前成员的来源是互联 host，互联能力可取',
+      );
+    });
+
+    test('只关本页自建的打开时来源，成员来源归调用方', () async {
+      final _OwnedClient launch = _OwnedClient();
+      final _OwnedClient member = _OwnedClient();
+      final RemoteVideoPlaybackBackend remote = RemoteVideoPlaybackBackend(
+        launchInfo: _b,
+        client: launch,
+        ownsClient: true,
+        handedOver: true,
+        members: const <RemoteVideoInfo>[_a, _b],
+        memberClients: <String, RemoteVideoClient>{'a': member},
+      );
+      remote.activateMember(0);
+      remote.release(RemoteClientTeardown());
+      await Future<void>.delayed(Duration.zero);
+      expect(launch.closed, 1);
+      expect(member.closed, 0);
+    });
+  });
+
   group('远端：一程的身份（三种「第几集」只在这里换算）', () {
     test('合集连播：键是成员 id，host 集序号恒 single', () {
       final EpisodeIdentity identity = _remote(

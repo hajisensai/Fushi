@@ -61,8 +61,8 @@ enum _Change {
   /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来；「只读」不变。
   moduleBeforeConfirm,
 
-  /// ④ 迁到 OpSpec 的下载任务（C3）带必填参数的操作（新建要 `target`、改优先级要
-  /// `priority`）：HTTP 直连先按声明解析参数（[CtlRoute] 唯一入口在直连面上的顺序：
+  /// ④ 迁到 OpSpec 的带必填参数的操作（下载任务 C3：新建要 `target`、改优先级要
+  /// `priority`；视频发现：搜作品要 `q`、入队要 `id`）：HTTP 直连先按声明解析参数（[CtlRoute] 唯一入口在直连面上的顺序：
   /// 先 prepare 再判可用性），本用例不带这些参数，于是三种状态都回同一个 400、与基准
   /// 无差；develop 的手写处理器先判模块门。参数带齐时模块门照旧（下载契约测试管）。
   paramsBeforeModule,
@@ -111,6 +111,10 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'DELETE /api/admin/subscriptions/:id': _Change.moduleBeforeConfirm,
   'POST /api/admin/downloads': _Change.paramsBeforeModule,
   'POST /api/admin/downloads/:id/priority': _Change.paramsBeforeModule,
+  // 视频发现迁到 OpSpec（拍板台 q0otHl9KCO，`VideoDiscoveryOps`）：搜作品要 `q`、入队要
+  // `id`（body），本用例不带，三种状态都回同一个 400；资源搜索的 `id` 在路径里，门照旧。
+  'GET /api/admin/video/discovery/search': _Change.paramsBeforeModule,
+  'POST /api/admin/video/discovery/acquire': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
   // 与同表其余任务操作同一道「浏览」模块门。

@@ -19,7 +19,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 ///
 /// galgame 一键制卡（docs/specs/galgame-mining）在 M0 基础上补 [audioBytes]：优先使用逐句
 /// 游戏资源语音并转码，资源不可用时才由上层降级为引擎 PCM / Loopback 混音切片；传入的必须是
-/// 已封装 AAC/m4a 容器字节（不能是裸 PCM——引擎对 `providedAudioBytes` 逐字节写盘不重编码，
+/// 已封装的句子音频容器字节（AAC / m4a / MP3，见 `SentenceAudioFormat`；不能是裸 PCM——引擎对 `providedAudioBytes` 逐字节写盘不重编码，
 /// 裸流 Anki 播不了）。
 /// 只有 [audioBytes] 非空时才把 [ImmersionMiningRequest.requireAudio] 打开——「本应有音频
 /// 却最终丢了」才算失败；纯截图卡（无 [audioBytes]）保持 M0 的 `requireAudio:false`，
@@ -69,9 +69,9 @@ ImmersionMiningRequest buildExternalWindowRequest({
         ? null
         : (coverName ?? 'external_window.png'),
     providedAudioBytes: hasAudio ? audioBytes : null,
-    providedAudioName: hasAudio
-        ? (audioName ?? 'galgame_audio.${immersionMiningAudioExtension()}')
-        : null,
+    // 名字由编码这份字节的调用方给（扩展名 = 实际格式）；没给时引擎按本次媒体档的
+    // 句子音频格式命名（`immersion_audio.<扩展名>`）。
+    providedAudioName: hasAudio ? audioName : null,
     // 有音频 -> requireAudio 开（本应有音频却丢=失败）；纯截图卡 -> false（本就无声）。
     requireAudio: hasAudio,
     stillFormat: stillFormat,

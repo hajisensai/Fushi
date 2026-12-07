@@ -1,6 +1,10 @@
 // 拍板 d6njR3G6zE：冲突中心「等你决定的笔记」里「一台设备删除了这条笔记，另一台设备同时修改了它」的条目能批量处理
-// （全部保留 = 恢复笔记；全部以删除为准 = 二次确认后删除，遗留的字段冲突一并落定），标题不再显示「—」（排序字段为空时
-// 退到笔记内容）。两台真实 v2 副本经内存位置同步；MD3 与 Apple 两套设计系统各 pump 一次；数据库读写一律放 tester.runAsync。
+// （全部保留 = 恢复笔记；全部以删除为准 = 二次确认后删除），标题不再显示「—」（排序字段为空时退到笔记内容）。
+// 新代把与修改并发的删除扣住（冲突中心另一节「扣住的删除」），这类条目只来自带旧戳的记录（v2 同步之前的事件，迁移 /
+// 旧备份读入进来的），夹具从旧备份读入造（`srsWriteLegacyConcurrentEvents`）；两台设备各改同一字段、再被看过两边的
+// 设备删掉的笔记不在这里（BUG-5881，内核判据）。MD3 与 Apple 两套设计系统各 pump 一次；数据库读写一律放 tester.runAsync。
+import 'dart:io';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,9 +19,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
-import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
-import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 import 'package:material_ui/material_ui.dart';
+
+import '../../../packages/fushi_engine/test/srs/support/srs_legacy_fixtures.dart';
 
 import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
@@ -51,8 +56,8 @@ Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
 final String _expression = srsLapisFieldId(kSrsTestProfile, 'Expression');
 final String _sentence = srsLapisFieldId(kSrsTestProfile, 'Sentence');
 
-/// 两台设备、[n] 条笔记（排序字段 Expression 为空）：两边离线各改一次例句（字段冲突），同步后 B 把它们删掉 → B 上每条
-/// 都是「已删除 + 待裁决」，缓存行的排序字段为空。
+/// [n] 条笔记（排序字段 Expression 为空）由 A 制好，导出成 v1 事件，再加两台旧设备各一条互不相见的修改：一台改例句、
+/// 一台删除；读进一台新设备 B → B 上每条都是「已删除 + 待裁决」，缓存行的排序字段为空。
 Future<(List<FushiDatabase>, SrsDbStore, List<String>)> _open(
   WidgetTester tester,
   int n,
@@ -60,23 +65,6 @@ Future<(List<FushiDatabase>, SrsDbStore, List<String>)> _open(
   final (FushiDatabase dbA, SrsDbStore a) = await openSrsTestStore(
     deviceId: 'a',
   );
-  final (FushiDatabase dbB, SrsDbStore b) = await openSrsTestStore(
-    deviceId: 'b',
-  );
-  final SrsMemoryLocationStore location = SrsMemoryLocationStore();
-  Future<void> syncAll() async {
-    for (int r = 0; r < 2; r++) {
-      for (final SrsDbStore s in <SrsDbStore>[a, b]) {
-        await srsSync2Round(
-          host: s,
-          location: location,
-          locationId: 'test',
-          nowMs: () => s.now().$1,
-        );
-      }
-    }
-  }
-
   final List<String> notes = <String>[
     for (int i = 0; i < n; i++)
       await a.createNote(
@@ -84,21 +72,49 @@ Future<(List<FushiDatabase>, SrsDbStore, List<String>)> _open(
         fieldsById: <String, String>{_expression: ''},
       ),
   ];
-  await syncAll();
-  for (int i = 0; i < n; i++) {
-    await a.updateNote(
-      notes[i],
-      fieldsById: <String, String>{_sentence: 'A 猫$i'},
-    );
-    await b.updateNote(
-      notes[i],
-      fieldsById: <String, String>{_sentence: 'B 猫$i'},
-    );
-  }
-  await syncAll();
-  for (final String id in notes) {
-    await b.deleteNote(id);
-  }
+  final Directory tmp = await Directory.systemTemp.createTemp(
+    'fushi_pending_delete_',
+  );
+  addTearDown(() async {
+    try {
+      await tmp.delete(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄晚释放：留给系统清理。
+    }
+  });
+  final File jsonl = File('${tmp.path}/legacy_events.jsonl');
+  final int now = a.now().$1;
+  await srsWriteLegacyConcurrentEvents(
+    a.core,
+    kSrsTestProfile,
+    jsonl,
+    <String, List<(SrsEntityKind, String, String, Object?)>>{
+      'legacy-edit': <(SrsEntityKind, String, String, Object?)>[
+        for (int i = 0; i < n; i++)
+          (
+            SrsEntityKind.note,
+            notes[i],
+            SrsFieldKeys.noteField(_sentence),
+            'A 猫$i',
+          ),
+      ],
+      'legacy-delete': <(SrsEntityKind, String, String, Object?)>[
+        for (final String id in notes)
+          (SrsEntityKind.note, id, SrsFieldKeys.deleted, now),
+      ],
+    },
+    nowMs: now,
+  );
+  final (FushiDatabase dbB, SrsDbStore b) = await openSrsTestStore(
+    deviceId: 'b',
+  );
+  final Directory scratch = Directory('${tmp.path}/scratch')..createSync();
+  await b.sync2LegacyEventsImport(
+    path: jsonl.path,
+    scratch: scratch.path,
+    backupProfile: kSrsTestProfile,
+    confirmed: true,
+  );
   return (<FushiDatabase>[dbA, dbB], b, notes);
 });
 
@@ -175,8 +191,8 @@ void main() {
       await _pump(tester, b, apple: apple);
       await _pumpUntil(tester, find.text(t.srs_conflicts_pending_notes));
       expect(find.text('—'), findsNothing, reason: '排序字段为空也不显示「—」');
-      expect(find.textContaining(RegExp(r'^[AB] 猫0$')), findsOneWidget);
-      expect(find.textContaining(RegExp(r'^[AB] 猫1$')), findsOneWidget);
+      expect(find.text('A 猫0'), findsOneWidget);
+      expect(find.text('A 猫1'), findsOneWidget);
       expect(find.text(t.srs_note_delete_conflict), findsNWidgets(2));
 
       await _bulk(tester, t.srs_conflicts_bulk_pending_delete_apply(n: 2));
@@ -202,8 +218,8 @@ void main() {
     await _pumpUntil(tester, find.text(t.srs_conflicts_pending_notes));
     await _bulk(tester, t.srs_conflicts_bulk_pending_delete_keep(n: 2));
     expect(find.text(t.srs_conflicts_bulk_confirm_title(n: 2)), findsNothing);
-    await _pumpUntil(tester, find.text(t.srs_note_field_conflict));
-    expect(find.text(t.srs_note_delete_conflict), findsNothing);
+    await _pumpUntil(tester, find.text(t.srs_conflicts_empty));
+    expect(await _io(tester, b.notesPendingDecision), isEmpty);
     for (final String id in notes) {
       expect((await _io(tester, () => b.note(id)))!.deletedAt, isNull);
       expect(

@@ -336,6 +336,13 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',
+  'main.yml/ci-required':
+      'folds the results of the other main.yml jobs into the one check the '
+      'develop ruleset requires; it checks nothing itself',
+  'main.yml/gate-status':
+      'marks the pull request head commit `gate` = success once ci-required '
+      'is green (the hosted side of the develop ruleset gate); locally '
+      'tool/local_gate.dart sets the same status',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',
@@ -354,8 +361,6 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'full Windows release build (15+ min); `dart tool/heavy.dart '
       '--check-only -- flutter build windows` on demand',
   'native-compute-gate.yml/subtitle-parity-arm64': 'runs on an arm64 runner',
-  'native-onnx-plugin-gate.yml/teardown-msvc':
-      'builds the plugin teardown test with MSVC',
   'native-torrent-gate.yml/bridge-linux':
       'builds libtorrent and the bridge on Linux and checks its exported ABI',
   'pr-merge-gate.yml/author-allowlist':

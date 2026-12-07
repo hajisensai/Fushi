@@ -64,6 +64,9 @@ void main() {
     expect(want.where((String r) => r != '-'), isNotEmpty, reason: '要有保留评分');
     expect(s.debugRwkvLastFill, isNull, reason: '新库是按当前口径物化的');
     expect(cfg(s, 'rwkvLastFill'), isNull);
+    // 新库记的就是内核当前口径（gen4/cache.rs `CACHE_RULES`；6 之后的每一版都登记了就地升级）。
+    final String? current = cfg(s, 'cacheRules');
+    expect(int.parse(current!), greaterThan(6));
 
     // 退回口径 6 的样子（升级前的库）：表是空的、修订号记 6。
     s.core.debugExecRaw('DELETE FROM rwkv_last');
@@ -72,7 +75,7 @@ void main() {
     );
 
     final SrsDbStore reopened = await open(storage);
-    expect(cfg(reopened, 'cacheRules'), '7', reason: '就地记成当前口径，不整层重建');
+    expect(cfg(reopened, 'cacheRules'), current, reason: '就地记成当前口径，不整层重建');
     final Future<void>? fill = reopened.debugRwkvLastFill;
     expect(fill, isNotNull, reason: '开库后在后台回填');
     // 回填进行中读到的与填满后相同（没填到的卡内核逐卡重放）。

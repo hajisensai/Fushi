@@ -63,6 +63,7 @@ import 'package:fushi/src/shortcuts/visual/gamepad_button_widget.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_layout_view.dart';
 import 'package:fushi/src/shortcuts/visual/keyboard_layout_view.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'shortcut_settings/action_tile.part.dart';
@@ -126,21 +127,14 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
     _hotKeyBackendKind =
         GlobalLookupController.instance.hotKeyStatus.value?.kind ??
         GlobalLookupController.platformHotKeyBackendKind;
-    GlobalLookupController.instance.hotKeyStatus.addListener(
+    listenTo(
+      GlobalLookupController.instance.hotKeyStatus,
       _onHotKeyStatusChanged,
     );
     _gamepadBrand = ReaderFushiSource.instance.gamepadGlyphBrand;
     // Surface the hint only on a gamepad-related surface (this settings page),
     // never as a startup popup — a mouse/keyboard-only user is not nagged.
     unawaited(_checkGameInputAvailability());
-  }
-
-  @override
-  void dispose() {
-    GlobalLookupController.instance.hotKeyStatus.removeListener(
-      _onHotKeyStatusChanged,
-    );
-    super.dispose();
   }
 
   /// TODO-1223: asks the platform whether the controller backend is available
@@ -488,7 +482,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-      child: FushiInlineNotice(message: t.shortcut_gamepad_unavailable_hint),
+      child: FushiInlineNotice(
+        message: t.shortcut_gamepad_gameinput_missing_hint,
+      ),
     );
   }
 

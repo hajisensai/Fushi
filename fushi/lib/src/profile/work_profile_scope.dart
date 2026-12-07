@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
         kReaderSourcePersistedKey,
         kShortcutBindingsPrefShortKey;
 
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preference_keys.dart'
     show kWorkProfileSessionPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -278,6 +280,8 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     }
     // 窗口矩形 `floating_lyric_window_rect` 是设备本地键，第一行已经挡掉，不用点名。
     if (key.startsWith('floating_lyric_')) return true;
+    // 查词弹窗词条头按钮排布（#4448，拍板台 b1JDe8McbS）：每一层都能单独设置，作品层也算。
+    if (key == kPopupHeaderButtonsPrefKey) return true;
     return videoSubtitleStylePrefKeys.contains(key) ||
         srsMiningPrefKeys.contains(key) ||
         ThemeNotifier.isProfileThemePrefKey(key);

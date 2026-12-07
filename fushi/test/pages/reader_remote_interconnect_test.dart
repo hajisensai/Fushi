@@ -159,7 +159,7 @@ void main() {
   ReaderFushiHistoryPage buildPage({bool mangaOnly = false}) =>
       ReaderFushiHistoryPage(
         mangaOnly: mangaOnly,
-        remoteBookClientLoader: () async => remoteClient,
+        remoteBookSourcesLoader: () async => <RemoteBookClient>[remoteClient],
         remoteBookDownloadDestination: (RemoteBookInfo book) async =>
             File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
         remoteBookImporter: useRealImporter

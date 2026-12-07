@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
@@ -310,7 +311,7 @@ class _Artwork extends StatefulWidget {
   State<_Artwork> createState() => _ArtworkState();
 }
 
-class _ArtworkState extends State<_Artwork> {
+class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     _onImage,
@@ -338,7 +339,7 @@ class _ArtworkState extends State<_Artwork> {
   void _resolve() {
     final ImageProvider? cover = widget.cover;
     if (cover == null) {
-      _stream?.removeListener(_listener);
+      releaseSlot(#stream);
       _stream = null;
       return;
     }
@@ -346,8 +347,9 @@ class _ArtworkState extends State<_Artwork> {
       createLocalImageConfiguration(context),
     );
     if (stream.key == _stream?.key) return;
-    _stream?.removeListener(_listener);
+    releaseSlot(#stream);
     _stream = stream..addListener(_listener);
+    onTeardown(() => stream.removeListener(_listener), slot: #stream);
   }
 
   void _onImage(ImageInfo info, bool synchronousCall) {
@@ -359,7 +361,7 @@ class _ArtworkState extends State<_Artwork> {
 
   @override
   void dispose() {
-    _stream?.removeListener(_listener);
+    releaseSlot(#stream);
     super.dispose();
   }
 
@@ -959,21 +961,16 @@ class _PeriodicRebuild extends StatefulWidget {
   State<_PeriodicRebuild> createState() => _PeriodicRebuildState();
 }
 
-class _PeriodicRebuildState extends State<_PeriodicRebuild> {
-  Timer? _timer;
-
+class _PeriodicRebuildState extends State<_PeriodicRebuild>
+    with StateResourceScope<_PeriodicRebuild> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(widget.interval, (Timer _) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer.periodic(widget.interval, (Timer _) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   // 自带重绘边界：按间隔重建的读数只重录这一小块，不连带整个控件层。
@@ -1473,8 +1470,8 @@ class _LyricsScrubber extends StatefulWidget {
   State<_LyricsScrubber> createState() => _LyricsScrubberState();
 }
 
-class _LyricsScrubberState extends State<_LyricsScrubber> {
-  Timer? _timer;
+class _LyricsScrubberState extends State<_LyricsScrubber>
+    with StateResourceScope<_LyricsScrubber> {
   bool _hovered = false;
   bool _focused = false;
 
@@ -1485,15 +1482,11 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
   void initState() {
     super.initState();
     // 只重建进度条这一小块（250ms 足够顺滑且省电），不经整个覆盖层。
-    _timer = Timer.periodic(const Duration(milliseconds: 250), (Timer _) {
-      if (mounted && _dragFraction == null) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer.periodic(const Duration(milliseconds: 250), (Timer _) {
+        if (mounted && _dragFraction == null) setState(() {});
+      }),
+    );
   }
 
   Duration get _duration {

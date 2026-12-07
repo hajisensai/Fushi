@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show CudaDevice, CudaProbe;
 
 CudaProbe _probe({int? driver, int major = 8, int minor = 9}) => CudaProbe(
   driverVersion: driver,

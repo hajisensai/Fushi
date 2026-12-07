@@ -19,7 +19,7 @@ import '../helpers/stored_playlist_fixture.dart';
 // 1. 开页的清单取数只能读瘦投影：整行读 `epub_books` / `video_books` 会把每本
 //    几十 KB 的 chaptersJson / tocJson、playlistJson 等经 drift 后台 isolate 拷回
 //    UI isolate 解码（500 本书实测约 200 ms，全耗在 UI isolate 上）。
-// 2. 开页扫描（类目扫描、随包组件、Anime4K 占用）在调用方 isolate 上不做任何同步
+// 2. 开页扫描（类目扫描含 Anime4K 预设明细、随包组件）在调用方 isolate 上不做任何同步
 //    文件 IO——同步 stat / list 一律在后台 isolate 里。
 
 /// 记录落到存储页所用各表上的 SELECT 语句。
@@ -286,11 +286,11 @@ void main() {
       }
     });
 
-    test('类目扫描 + 随包组件 + Anime4K 占用', () async {
+    test('类目扫描（含 Anime4K 预设聚合明细）+ 随包组件', () async {
       final String docsPath = p.join(tempRoot.path, 'docs');
       final String supportPath = p.join(tempRoot.path, 'support');
       final String cachePath = p.join(tempRoot.path, 'cache');
-      final String shadersPath = p.join(tempRoot.path, 'shaders');
+      final String shadersPath = p.join(docsPath, 'mpv_shaders');
       final String booksRoot = p.join(
         docsPath,
         EngineStorageArea.epubBooks.relativePath,
@@ -304,7 +304,6 @@ void main() {
       final ({
         List<StorageCategoryUsage> usage,
         List<BundledComponentUsage> bundled,
-        int anime4k,
       })
       result = await IOOverrides.runWithIOOverrides(() async {
         final StorageUsageService service = StorageUsageService(
@@ -334,9 +333,6 @@ void main() {
               )
               .toList(),
           bundled: await service.scanBundledComponents(),
-          anime4k: await anime4kInstalledBytes(
-            shaderDirectory: () async => Directory(shadersPath),
-          ),
         );
       }, guard);
 
@@ -349,7 +345,15 @@ void main() {
       expect(bytes[StorageCategoryId.books], 300);
       expect(bytes[StorageCategoryId.database], greaterThanOrEqualTo(200));
       expect(bytes[StorageCategoryId.cache], 100);
-      expect(result.anime4k, 50);
+      expect(bytes[StorageCategoryId.shaders], 50);
+      final StorageEntryUsage presets = result.usage
+          .singleWhere(
+            (StorageCategoryUsage u) => u.id == StorageCategoryId.shaders,
+          )
+          .entries
+          .single;
+      expect(presets.id, Anime4kPresetsStorageOwner.kEntryId);
+      expect(presets.bytes, 50);
       expect(result.bundled, isA<List<BundledComponentUsage>>());
     });
 

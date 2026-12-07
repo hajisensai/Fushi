@@ -21,6 +21,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/focus/page_scroll_registry.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
@@ -221,9 +222,12 @@ class _MastheadTitleBoxState extends State<_MastheadTitleBox> {
 
   @override
   Widget build(BuildContext context) {
-    final FushiPageTitleScale titleScale = FushiPageTitleMetrics.forCompact(
-      widget.compact,
-    ).titleScale(widget.tier);
+    // 含用户的页面标题字号比例：行高要与 [fushiMastheadTitleStyle] 画出来的字一致。
+    final FushiPageTitleScale titleScale = FushiPageTitleMetrics.titleScaleOf(
+      context,
+      compact: widget.compact,
+      tier: widget.tier,
+    );
     final TextStyle style = fushiMastheadTitleStyle(
       context,
       compact: widget.compact,
@@ -350,9 +354,11 @@ class FushiMastheadHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool compact = fushiMastheadCompact(context);
-    final FushiPageTitleScale titleScale = FushiPageTitleMetrics.forCompact(
-      compact,
-    ).titleScale(titleTier);
+    final FushiPageTitleScale titleScale = FushiPageTitleMetrics.titleScaleOf(
+      context,
+      compact: compact,
+      tier: titleTier,
+    );
     final double collapsed = titleScale.collapsedFontSize / titleScale.fontSize;
     final double p = progress.clamp(0.0, 1.0);
     final double scale = titleInBody ? collapsed : lerpDouble(1, collapsed, p)!;
@@ -652,7 +658,8 @@ class FushiMastheadFrame extends StatefulWidget {
   State<FushiMastheadFrame> createState() => _FushiMastheadFrameState();
 }
 
-class _FushiMastheadFrameState extends State<FushiMastheadFrame> {
+class _FushiMastheadFrameState extends State<FushiMastheadFrame>
+    with StateResourceScope<FushiMastheadFrame> {
   ScrollController? _primary;
   final FushiScrollOwnerDepth _owner = FushiScrollOwnerDepth();
 
@@ -695,22 +702,29 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame> {
       _primary = primary;
       PageScrollRegistry.push(primary);
     }
-    widget.titleRevealOffset?.addListener(_syncReveal);
+    _listenReveal();
+  }
+
+  void _listenReveal() {
+    final ValueListenable<double>? offset = widget.titleRevealOffset;
+    if (offset != null) {
+      listenTo(offset, _syncReveal, slot: #reveal);
+    } else {
+      onTeardown(() {}, slot: #reveal);
+    }
   }
 
   @override
   void didUpdateWidget(FushiMastheadFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.titleRevealOffset != widget.titleRevealOffset) {
-      oldWidget.titleRevealOffset?.removeListener(_syncReveal);
-      widget.titleRevealOffset?.addListener(_syncReveal);
+      _listenReveal();
       _syncReveal();
     }
   }
 
   @override
   void dispose() {
-    widget.titleRevealOffset?.removeListener(_syncReveal);
     final ScrollController? primary = _primary;
     if (primary != null) {
       PageScrollRegistry.pop(primary);

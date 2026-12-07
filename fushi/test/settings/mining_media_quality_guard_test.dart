@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,7 @@ import 'package:analyzer/dart/ast/ast.dart'
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/prefs_access.dart';
 
 /// TODO-1650 守卫：制卡图片/GIF 清晰度 + 音频质量两滑块（替代旧「压缩」开关）。
 ///
@@ -135,6 +138,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.defaultImageTier,
         audioTier: MiningMediaCompression.defaultAudioTier,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(r.screenshotMaxLongEdge, 1000);
       expect(r.screenshotQuality, 90);
@@ -148,6 +152,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: MiningMediaCompression.audioTierCount - 1,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(r.screenshotMaxLongEdge, 0, reason: '0 = 不缩放（原图直通）');
       // BUG-1039：GIF 侧不存在「源分辨率/源帧率」档——GIF 无帧间压缩，0 哨兵会让
@@ -166,8 +171,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
-            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
+            hasPrefsAccess(src, 'miningImageQuality', prefix: 'imageTier: ') &&
+            hasPrefsAccess(src, 'miningAudioQuality', prefix: 'audioTier: '),
         isTrue,
         reason: '视频 mining 必须据两档 resolve 选档',
       );
@@ -236,8 +241,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
-            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
+            hasPrefsAccess(src, 'miningImageQuality', prefix: 'imageTier: ') &&
+            hasPrefsAccess(src, 'miningAudioQuality', prefix: 'audioTier: '),
         isTrue,
         reason: '阅读器句子音频必须据两档 resolve 选档',
       );
@@ -265,8 +270,8 @@ void main() {
         isTrue,
         reason: '音频滑块标题用 i18n key mining_audio_quality',
       );
-      expect(src.contains('appModel.prefsRepo.setMiningImageQuality'), isTrue);
-      expect(src.contains('appModel.prefsRepo.setMiningAudioQuality'), isTrue);
+      expect(hasPrefsAccess(src, 'setMiningImageQuality'), isTrue);
+      expect(hasPrefsAccess(src, 'setMiningAudioQuality'), isTrue);
     });
 
     // BUG-1039：两个滑块的满档过去都叫「原片 / Native」，但都名不副实——图片满档对 GIF
@@ -315,11 +320,18 @@ void main() {
     // `<形参>: <AppModel 偏好 getter>` 的配对，把值换成字面量或换成另一个域的偏好
     // 都会红。
     test('每个制卡入口都显式透传动图格式偏好（漏传只会静默退回 GIF）', () {
+      // 视频入口的 owner `_prefs` 是视频页唯一的偏好仓库 getter（3f0cff6520 起）。
+      expect(
+        File(
+          'lib/src/pages/implementations/video_fushi_page.dart',
+        ).readAsStringSync(),
+        contains('PreferencesRepository get _prefs => _appModel.prefsRepo;'),
+      );
       // 入口源码 -> (该入口该用的 AppModel 偏好 getter, 该入口持有 AppModel 的变量名)
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningAnimatedFormat',
-          'appModel.prefsRepo',
+          '_prefs',
         ),
         // gal 入口读的是「全局 + 本游戏覆盖」解析后的设置（反馈 3dRZdakRdJ）：
         // owner 是解析结果局部变量，其来源由下面的 gal 解析守卫锁住。
@@ -363,7 +375,7 @@ void main() {
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningStillFormat',
-          'appModel.prefsRepo',
+          '_prefs',
         ),
         'lib/src/pages/implementations/texthooker_page.dart': (
           'stillFormat',

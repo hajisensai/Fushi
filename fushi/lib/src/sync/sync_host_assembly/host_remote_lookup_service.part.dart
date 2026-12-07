@@ -43,6 +43,9 @@ class _HostRemoteLookupService
       _view?.prefs.miningImageQuality ?? _assembly._prefs.miningImageQuality;
   int get _miningAudioQuality =>
       _view?.prefs.miningAudioQuality ?? _assembly._prefs.miningAudioQuality;
+  // 句子音频格式：选择跟随远端视图的偏好，可用性按本机（真正编码的这一端）的 ffmpeg 判。
+  SentenceAudioFormat get _miningAudioFormat =>
+      _view?.prefs.miningAudioFormat ?? _assembly._prefs.miningAudioFormat;
   VideoMiningImageMode get _videoMiningImageMode =>
       _view?.prefs.videoMiningImageMode ??
       _assembly._prefs.videoMiningImageMode;
@@ -336,6 +339,7 @@ class _HostRemoteLookupService
     final MiningMediaCompression compression = MiningMediaCompression.resolve(
       imageTier: _miningImageQuality,
       audioTier: _miningAudioQuality,
+      audioFormat: _miningAudioFormat,
       // 顶格档的动图参数随格式变（AVIF 24fps/1440px、GIF/WebP 12fps/960px）。format 与
       // 下面透传给编码侧的格式**必须是同一个值**：只传其一就是「格式与参数不成对」——
       // 把 AVIF 的顶格档参数喂给 GIF 编码器正是 BUG-1039。
@@ -393,6 +397,7 @@ class _HostRemoteLookupService
           clipEndMs: yt.clipEndMs,
           sentence: yt.sentence,
           cueSentence: yt.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
           documentTitle: yt.documentTitle ?? 'YouTube',
           source: AnkiMiningSource.video,
           // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
@@ -527,6 +532,7 @@ class _HostRemoteLookupService
           clipEndMs: bi.clipEndMs,
           sentence: bi.sentence,
           cueSentence: bi.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
           documentTitle: bi.documentTitle,
           source: AnkiMiningSource.video,
           providedCoverBytes: payload.screenshotBytes,
