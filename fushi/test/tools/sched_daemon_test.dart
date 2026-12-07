@@ -1530,7 +1530,7 @@ void main() {
           schedRemoteReserveMb(16384),
         ),
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
       expect(r1.running, isEmpty, reason: 'nothing ran');
       expect(ev.whereType<SchedJobDone>(), isEmpty);
       // The backoff over, the same node takes the unit: no avoid.
@@ -1538,7 +1538,7 @@ void main() {
         () => r1.running.containsKey(0) || r1.running.containsKey(1),
       );
       expect(r1.runCount, 2);
-      expect(d.debugWorld().nodes.last.memShortWhy, isNull);
+      expect(d.debugWorld().jobs.single.memShortWhy['r1'], isNull);
       r1.finish(r1.running.keys.single, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
       expect(ev.whereType<SchedRemoteDone>(), hasLength(1));
@@ -1549,6 +1549,39 @@ void main() {
           jsonDecode(l) as Map<String, Object?>,
       ];
       expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
+    });
+
+    test('a memory refusal rests the node for the job refused, not for '
+        'another job: its batch goes there at once (BUG-5969)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+        ..memTotalMb = 16384
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(minutes: 5),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> first = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
+      expect(r1.runCount, 1);
+      expect(r1.running, isEmpty, reason: 'the refused batch did not run');
+      final List<SchedJobEvent> second = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.runCount, 2);
+      final List<SchedJob> jobs = d.debugWorld().jobs;
+      expect(
+        jobs.where((SchedJob j) => j.memShortWhy.containsKey('r1')),
+        hasLength(1),
+        reason: 'only the refused job rests there',
+      );
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => second.whereType<SchedJobDone>().isNotEmpty);
+      expect(first.whereType<SchedJobDone>(), isEmpty);
     });
 
     test('a batch turned down for memory the machine did not have available '
@@ -1570,7 +1603,7 @@ void main() {
       final List<SchedJobEvent> ev = collect(
         c.submit(jobReq(1, localAllowed: false)),
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
       expect(r1.runCount, 1);
       final SchedNodeWait w = schedWaits(
         d.debugWorld(),
@@ -1733,9 +1766,12 @@ void main() {
         peakMb: 11900,
         oomKills: 1,
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(d.debugWorld().nodes.last.memShortWhy, contains('OOM killer'));
+      expect(
+        d.debugWorld().jobs.single.memShortWhy['r1'],
+        contains('OOM killer'),
+      );
       final Map<String, Object?> first =
           jsonDecode(
                 File('${tmp.path}/sched/tasks.jsonl').readAsLinesSync().first,
@@ -1766,9 +1802,9 @@ void main() {
       );
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => d.debugWorld().jobs.single.memShortWhy['r1'] != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(d.debugWorld().nodes.last.memShortWhy, contains('SIGKILL'));
+      expect(d.debugWorld().jobs.single.memShortWhy['r1'], contains('SIGKILL'));
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 1, oomKills: 1);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
@@ -2651,7 +2687,7 @@ class _GreedyPolicy {
           }
           if (!n.local && n.flutterVersion == null) continue;
           // Its worker just found the machine short (sched_policy _nodeBar).
-          if (n.memShortWhy != null) continue;
+          if (j.memShortWhy.containsKey(n.name)) continue;
           final Set<int> used = busy[n.name] ??= <int>{};
           final int taken =
               used.where((int s) => s < kLightSlotBase).length +

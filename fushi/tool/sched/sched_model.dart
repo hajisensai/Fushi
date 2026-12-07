@@ -71,8 +71,6 @@ class SchedNode {
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
-    this.memShortWhy,
-    this.memShortUnits,
   });
 
   final String name;
@@ -147,22 +145,6 @@ class SchedNode {
   /// was ended past this node's limit (sched_daemon.dart _measuredOn). A
   /// key without such a measurement is not in the map ([schedBookMbOn]).
   final Map<String, int> measuredMb;
-
-  /// Set while the node's worker recently found the machine short of memory
-  /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
-  /// until the backoff ends.
-  final String? memShortWhy;
-
-  /// The most units its next batch takes since its worker refused one for
-  /// memory, until a batch runs there again; null: no limit. Units only
-  /// some nodes may run go first (sched_policy.dart _cut). A batch's need
-  /// follows its size (schedBatchMeasuredMb), so a machine short for one
-  /// batch fits a smaller one: the daemon sets the most whose need fits
-  /// the room the worker reported, 1 when none does, half the refused
-  /// batch ([schedHalfBatch]) when the worker did not say (BUG-5917: a
-  /// 16 GB Mac refused every fat batch, and the 5 Mac-only suites always
-  /// rode in one, until they stalled out as not run).
-  final int? memShortUnits;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -420,7 +402,7 @@ int? schedBatchMeasuredMb(List<SchedPeakSample> samples, int units) {
   }
 }
 
-/// Half a refused batch of [units], at least one (SchedNode.memShortUnits).
+/// Half a refused batch of [units], at least one (SchedJob.memShortUnits).
 int schedHalfBatch(int units) => units > 1 ? units ~/ 2 : 1;
 
 /// A job as the policy sees it.
@@ -447,6 +429,8 @@ class SchedJob {
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
+    this.memShortWhy = const <String, String>{},
+    this.memShortUnits = const <String, int>{},
   });
 
   final String id;
@@ -535,6 +519,31 @@ class SchedJob {
   /// speculative copy of a running batch; a running task with a unit id
   /// missing here is never copied.
   final List<SchedUnit> runningUnits;
+
+  /// Node name -> why that node's worker recently turned a batch of this
+  /// job down for memory (SchedRemoteFailureKind.memory): no batch of this
+  /// job goes there until its backoff ends -- unavailable for now, never a
+  /// "cannot" (its budget there is held to what the worker could ever
+  /// admit, sched_model.dart schedRemoteLimitMb). A fact of this job's need
+  /// against the room the machine had, so only this job rests there: other
+  /// jobs, whose batches need what they need, still go (BUG-5969: a refusal
+  /// was the node's, shared by every scheduler of this machine through its
+  /// record, and one fat job's 13 GB batches on a 16 GB Mac kept the Mac off
+  /// for every job of every scheduler most of a night).
+  final Map<String, String> memShortWhy;
+
+  /// Node name -> the most units the next batch of this job takes there
+  /// since that node's worker refused one of its batches for memory, until
+  /// a batch of it runs there again; a node not in the map: no limit. Units
+  /// only some nodes may run go first (sched_policy.dart _cut). A batch's
+  /// need follows its size (schedBatchMeasuredMb), so a machine short for
+  /// one batch fits a smaller one: the daemon sets the most whose need fits
+  /// the room the worker reported, 1 when none does, half the refused batch
+  /// ([schedHalfBatch]) when the worker did not say (BUG-5917: a 16 GB Mac
+  /// refused every fat batch, and the 5 Mac-only suites always rode in
+  /// one, until they stalled out as not run). Per job like [memShortWhy]:
+  /// the need is this job's.
+  final Map<String, int> memShortUnits;
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);

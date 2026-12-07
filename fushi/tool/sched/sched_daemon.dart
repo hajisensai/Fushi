@@ -228,6 +228,18 @@ class _PlaceableAsk {
   Timer? timer;
 }
 
+/// A node's worker turned a batch of a job down for memory
+/// (SchedRemoteFailureKind.memory): what it said, until when (microseconds)
+/// the job sends nothing there, how many such answers in a row (doubling the
+/// wait like a busy slot's), and the most units its next batch there takes
+/// (0: no limit). One per job and node (_Job.memShort, BUG-5969).
+class _MemShort {
+  String why = '';
+  int untilUs = 0;
+  int streak = 0;
+  int units = 0;
+}
+
 class _Job {
   _Job({
     required this.key,
@@ -323,6 +335,11 @@ class _Job {
   final Set<String> tasks = <String>{};
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
+
+  /// Node name -> its worker's last memory refusal of a batch of this job
+  /// (SchedJob.memShortWhy / memShortUnits); dropped once a batch of it
+  /// runs there.
+  final Map<String, _MemShort> memShort = <String, _MemShort>{};
 
   /// Unit id -> how long it has been stalled since it last started running
   /// ([kSchedStalledFor]), and when the last round saw it stalled.
@@ -470,16 +487,6 @@ class _RemoteNode {
   /// unhealthy.
   String? machineWhyAt(int nowUs) =>
       nowUs < _state.machineUntilUs ? _state.machineWhy : null;
-
-  /// Set when its worker found the machine short of memory for a batch
-  /// (SchedRemoteFailureKind.memory): what it said while the node takes
-  /// nothing ([SchedRemoteNodeState.memShortUntilUs]); the streak of such
-  /// answers doubles the wait like a busy slot's (reset by a batch that
-  /// ran).
-  String? memShortWhyAt(int nowUs) =>
-      nowUs < _state.memShortUntilUs ? _state.memShortWhy : null;
-  int get memShortStreak => _state.memShortStreak;
-  int get memShortUnits => _state.memShortUnits;
 
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
@@ -1895,8 +1902,6 @@ class SchedDaemon {
           slots: n.remote.slots,
           memBudgetMb: n.memBudgetMb,
           measuredMb: _measuredOn(n.name),
-          memShortWhy: n.memShortWhyAt(now),
-          memShortUnits: n.memShortUnits > 0 ? n.memShortUnits : null,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2015,6 +2020,14 @@ class SchedDaemon {
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
+      memShortWhy: <String, String>{
+        for (final MapEntry<String, _MemShort> e in j.memShort.entries)
+          if (_nowUs < e.value.untilUs) e.key: e.value.why,
+      },
+      memShortUnits: <String, int>{
+        for (final MapEntry<String, _MemShort> e in j.memShort.entries)
+          if (e.value.units > 0) e.key: e.value.units,
+      },
     );
   }
 
@@ -2885,13 +2898,8 @@ class SchedDaemon {
       }
       // It ran (to whatever end): the units' stall clocks start over.
       j.ran(t.units);
-      if (n.memShortStreak != 0 || n.memShortUnits != 0) {
-        n.update(
-          (SchedRemoteNodeState s) => s
-            ..memShortStreak = 0
-            ..memShortUnits = 0,
-        );
-      }
+      // A batch of it ran there: its memory rest there is over.
+      j.memShort.remove(n.name);
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
@@ -2958,6 +2966,19 @@ class SchedDaemon {
       _maybeDone(j);
       _kick();
     });
+  }
+
+  /// The jobs [node] is resting for after a memory refusal of theirs, for
+  /// its status line ('' when none).
+  String _memShortText(String node, int now) {
+    final List<String> resting = <String>[
+      for (final _Job j in _jobs.values)
+        if (!j.ended && now < (j.memShort[node]?.untilUs ?? 0))
+          '${j.label}: ${j.memShort[node]!.why}',
+    ];
+    return resting.isEmpty
+        ? ''
+        : ', short of memory for ${resting.length} job(s) (${resting.join('; ')})';
   }
 
   /// Tells [t]'s client that the remote batch it was told started is over
@@ -3032,20 +3053,24 @@ class SchedDaemon {
                 below: t.units.length,
                 roomMb: memShort.availMb - memShort.heldMb - memShort.floorMb,
               );
-        n.update((SchedRemoteNodeState s) {
-          s
-            ..memShortWhy = message
-            ..memShortUnits =
-                fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
-          if (fits == null) {
-            s
-              ..memShortStreak += 1
-              ..memShortUntilUs =
-                  now +
-                  busyBackoff.inMicroseconds *
-                      schedBusyBackoffFactor(s.memShortStreak);
-          }
-        });
+        // What was refused is this job's need against the room the
+        // machine had: only this job rests there (SchedJob.memShortWhy,
+        // BUG-5969). Kept in this daemon's job, not in the node's record
+        // that every scheduler here shares: another job's batches -- this
+        // daemon's or another's -- need what they need and go on to be
+        // admitted or refused by the worker on their own.
+        final _MemShort m = j.memShort[n.name] ??= _MemShort();
+        m
+          ..why = message
+          ..units =
+              fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
+        if (fits == null) {
+          m
+            ..streak += 1
+            ..untilUs =
+                now +
+                busyBackoff.inMicroseconds * schedBusyBackoffFactor(m.streak);
+        }
       // Whatever its numbers say, the node is only unavailable for now:
       // what it was asked for is held to what it could ever admit
       // (schedRemoteLimitMb), so its available memory is short only
@@ -3673,7 +3698,7 @@ class SchedDaemon {
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'
-        '${n.memShortWhyAt(now) == null ? '' : ', short of memory (${n.memShortWhyAt(now)})'}'
+        '${_memShortText(n.name, now)}'
         '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }

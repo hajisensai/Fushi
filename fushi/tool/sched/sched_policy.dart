@@ -20,8 +20,9 @@
 //    then a regular slot; others: regular slots only; foreignSlots count as
 //    taken); booked (running + foreignBookedMb) + memMb <= budget (less
 //    what a reserving job holds here); a remote node whose worker found the
-//    machine short of memory (memShortWhy) takes nothing until its backoff
-//    ends -- unavailable for now, never a "cannot": its budget is held to
+//    machine short of memory for a batch of the job (SchedJob.memShortWhy)
+//    takes no batch of that job until its backoff ends -- other jobs still
+//    go there (BUG-5969) -- unavailable for now, never a "cannot": its budget is held to
 //    what the worker could ever admit (sched_model.dart
 //    schedRemoteLimitMb), so a refusal says only that something else holds
 //    the memory now; a unit kept off that way is bounded by the daemon's
@@ -522,7 +523,7 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   if (now && node.slots > 0 && node.busySlots.length >= node.slots) {
     return 'every slot busy with another run';
   }
-  final String? short = node.memShortWhy;
+  final String? short = job.memShortWhy[node.name];
   if (now && short != null) return 'short of memory: $short';
   final bool lanes = job.light && node.local && node.lightSlots > 0;
   if (node.slots <= 0 && !lanes) return 'no slots';
@@ -546,7 +547,8 @@ String? _scopeBar(SchedJob job, SchedNode node) {
 /// admit). Null when it fits or the node's RAM is unknown. The one
 /// structural feasibility rule by memory, for every kind of job and every
 /// node, this machine included; what a worker finds short at run time
-/// (SchedNode.memShortWhy) only makes the node unavailable for a while.
+/// (SchedJob.memShortWhy) only makes the node unavailable to that job for
+/// a while.
 String? _memoryLimitBar(SchedJob job, SchedNode node) {
   final int? budget = node.memBudgetMb;
   if (budget == null) return null;
@@ -773,10 +775,10 @@ List<SchedUnit> _cut(
   final List<SchedUnit> units = <SchedUnit>[
     for (final DistUnit d in batch.units) back[d]!,
   ];
-  final int? most = node.memShortUnits;
+  final int? most = job.memShortUnits[node.name];
   if (most == null) return units;
-  // Its worker refused a bigger batch for memory: what fits, the units
-  // only some nodes may run first (SchedNode.memShortUnits).
+  // Its worker refused a bigger batch of this job for memory: what fits,
+  // the units only some nodes may run first (SchedJob.memShortUnits).
   return <SchedUnit>[
     ...eligible.where((SchedUnit u) => u.pinned),
     ...units.where((SchedUnit u) => !u.pinned),

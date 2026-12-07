@@ -289,10 +289,17 @@ const int kSchedProtocol = 1;
 /// A node whose worker refused a batch for memory gets, at once, the most
 /// units whose need fits the room the worker reported, units only some
 /// nodes may run first (sched_daemon.dart _unitsThatFit, sched_policy.dart
-/// _cut, SchedNode.memShortUnits); it rests only when not one unit fits:
+/// _cut, SchedJob.memShortUnits); it rests only when not one unit fits:
 /// an older daemon would rest it and offer the same fat batch until the
 /// Mac-only suites in it stalled out.
-const int kSchedGeneration = 35;
+///
+/// 36: a memory refusal rests the node only for the job whose batch was
+/// refused (sched_daemon.dart _Job.memShort, SchedJob.memShortWhy /
+/// memShortUnits), kept by the daemon that sent it instead of in the node's
+/// record every scheduler of this machine shares (BUG-5969): an older
+/// daemon would rest the node for every job of every scheduler after one
+/// job's fat batch was refused, and cut every job's batch to that job's fit.
+const int kSchedGeneration = 36;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
