@@ -1884,8 +1884,27 @@ base class FushiDatabase extends _$FushiDatabase
     }
   }
 
+  /// 开库迁移策略：升级阶梯（[_upgradeLadderMigration]）整条在跨进程升级锁里跑——主进程与
+  /// `:popup` 同时开同一个旧库时只有一方升级，另一方得到类型化的
+  /// [V183UpgradeBusyException]（见 [runUnderV183UpgradeLock]）。阶梯里 v184 以后的加列 /
+  /// 重建触发器是「存在性探测 + DDL」，不在 v183 段事务里，两个进程交错会撞「duplicate column
+  /// name」或把对象顺序弄乱。
   @override
-  MigrationStrategy get migration => MigrationStrategy(
+  MigrationStrategy get migration {
+    final MigrationStrategy ladder = _upgradeLadderMigration;
+    return MigrationStrategy(
+      onCreate: ladder.onCreate,
+      beforeOpen: ladder.beforeOpen,
+      onUpgrade: (Migrator m, int from, int to) => runUnderV183UpgradeLock(
+        db: this,
+        dbFilePath: _dbFilePath,
+        from: from,
+        body: () => ladder.onUpgrade(m, from, to),
+      ),
+    );
+  }
+
+  MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
       // 一步该不该跑：库低于这一版、且这一版没超过本次目标版 [to]。生产里 [to] 恒是当前版；
       // 只有旧版本阶梯测试用 [DatabaseHostContext.migrateToVersion] 停在自己守的那一版

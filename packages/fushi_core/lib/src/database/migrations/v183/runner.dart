@@ -33,6 +33,9 @@ const String kV183SnapshotLockSuffix = '.pre-v183.lock';
 /// 快照这一步在 [V183UpgradeBusyException.segmentId] 里的名字（不是段，不进账本）。
 const String kV183SnapshotStepId = 'snapshot';
 
+/// 整条升级阶梯被另一个进程占着时 [V183UpgradeBusyException.segmentId] 里的名字（不是段）。
+const String kV183UpgradeLockStepId = 'upgrade';
+
 /// SQLite 主结果码 `SQLITE_BUSY`。
 const int _kSqliteBusy = 5;
 
@@ -201,9 +204,9 @@ bool _isSqliteBusy(Object error) {
   return cause is SqliteException && (cause.resultCode & 0xff) == _kSqliteBusy;
 }
 
-/// `VACUUM INTO '<库>.pre-v183'`：先拿跨进程排他锁（[V183SnapshotLock]），锁内再查
-/// 「快照是否已存在」并写——主进程与 `:popup` 同时升级同一个旧库时只有一方写快照，另一方
-/// 得到类型化的 [V183UpgradeBusyException]（设计 §7.4、§9），不会两边往同一个名字写。
+/// `VACUUM INTO '<库>.pre-v183'`：在升级锁（[runUnderV183UpgradeLock]）内先查「快照是否
+/// 已存在」再写——主进程与 `:popup` 同时升级同一个旧库时只有拿到锁的一方写快照，另一方得到
+/// 类型化的 [V183UpgradeBusyException]（设计 §7.4、§9），不会两边往同一个名字写。
 ///
 /// 暂存件名带 pid、成功后改名，所以「快照已存在」只可能是完整的快照——上次升级中途
 /// 崩溃时它是升级前的唯一可信副本，不重做。写失败时按 `VACUUM INTO` **自身**的错误分类：
@@ -216,30 +219,58 @@ Future<void> _snapshotBeforeV183(
   DatabaseHostContext host,
 ) async {
   final String snapshotPath = '$dbFilePath$kV183SnapshotSuffix';
+  // 调用方（`onUpgrade`）已持有升级锁（[runUnderV183UpgradeLock]）：锁内再查「快照是否已存在」
+  // 并写，不会有第二个升级方同时写快照；暂存件名带 pid、成功后改名。
+  if (File(snapshotPath).existsSync()) return;
+  _deleteStaleSnapshotStaging(snapshotPath);
+  final File staging = File('$snapshotPath.$pid.tmp');
+  try {
+    host.faults?.reached(
+      MigrationFaultPoint.beforeSnapshotWrite,
+      kV183SnapshotStepId,
+    );
+    await db.customStatement(
+      "VACUUM INTO '${staging.path.replaceAll("'", "''")}'",
+    );
+  } on Object catch (error) {
+    _deleteQuietly(staging);
+    if (_isSqliteFull(error)) {
+      throw V183SnapshotNoSpaceException(snapshotPath);
+    }
+    rethrow;
+  }
+  staging.renameSync(snapshotPath);
+}
+
+/// 整条 `onUpgrade` 阶梯的跨进程排他（设计 §7.4「主进程 + `:popup`」）：先非阻塞地拿
+/// [V183SnapshotLock]，拿不到抛类型化的 [V183UpgradeBusyException]（调用方显示「主程序正在
+/// 升级数据」，不在原地重试），拿到后再读一次 `user_version`——别的进程在我们读到旧版本号之后
+/// 已经把库升完时（`user_version` 比 [from] 高）整条阶梯跳过，不在已升好的库上重跑一遍
+/// （重跑会重建触发器，改变 `sqlite_schema` 的对象顺序）。
+///
+/// 阶梯里 v184 以后的 DDL（`columnExists` 探测 + `ALTER TABLE ADD COLUMN`）不在 v183 的
+/// 段事务里：两个进程交错就会各自探到「没有」、后加的一个撞「duplicate column name」；只靠
+/// 段账本串行化不了它们。所以排他覆盖整条阶梯，不只快照那一步。
+///
+/// 内存库 / 无文件路径（[dbFilePath] 为 null）没有第二个进程，直接跑 [body]。
+Future<void> runUnderV183UpgradeLock({
+  required FushiDatabase db,
+  required String? dbFilePath,
+  required int from,
+  required Future<void> Function() body,
+}) async {
+  if (dbFilePath == null) return body();
   final V183SnapshotLock? lock = V183SnapshotLock.tryAcquire(dbFilePath);
   if (lock == null) {
-    throw const V183UpgradeBusyException(kV183SnapshotStepId);
+    throw const V183UpgradeBusyException(kV183UpgradeLockStepId);
   }
   try {
-    if (File(snapshotPath).existsSync()) return;
-    _deleteStaleSnapshotStaging(snapshotPath);
-    final File staging = File('$snapshotPath.$pid.tmp');
-    try {
-      host.faults?.reached(
-        MigrationFaultPoint.beforeSnapshotWrite,
-        kV183SnapshotStepId,
-      );
-      await db.customStatement(
-        "VACUUM INTO '${staging.path.replaceAll("'", "''")}'",
-      );
-    } on Object catch (error) {
-      _deleteQuietly(staging);
-      if (_isSqliteFull(error)) {
-        throw V183SnapshotNoSpaceException(snapshotPath);
-      }
-      rethrow;
-    }
-    staging.renameSync(snapshotPath);
+    final int current =
+        (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+          'user_version',
+        );
+    if (current > from) return;
+    await body();
   } finally {
     lock.release();
   }
@@ -277,7 +308,8 @@ bool _isSqliteFull(Object error) {
   return cause is SqliteException && cause.resultCode == _kSqliteFull;
 }
 
-/// v183 升级前快照的跨进程排他锁（`<库>.pre-v183.lock`）。
+/// 升级的跨进程排他锁（`<库>.pre-v183.lock`，名字沿用 v183 的快照锁）：覆盖整条
+/// `onUpgrade` 阶梯（含升级前快照），见 [runUnderV183UpgradeLock]。
 ///
 /// 两层：本 isolate 内按锁文件规范路径登记（同一 isolate 里两条连接互斥），跨进程靠
 /// [RandomAccessFile.lockSync]（Windows `LockFileEx` 按句柄互斥；POSIX `fcntl` 按进程互斥，
