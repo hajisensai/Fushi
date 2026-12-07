@@ -243,7 +243,8 @@ class SrsBrowseRow {
   final double? difficulty;
 
   /// 主卡此刻的可提取度（0..1）：FSRS 遗忘曲线（卡所在牌组排程配置的记忆算法与参数）× 距上次复习的天数。
-  /// 新卡、没有稳定度或没有上次复习时刻 null。按 RWKV 回忆率排队的复习卡也给 FSRS 的值。
+  /// 新卡、没有稳定度或没有上次复习时刻 null。按 RWKV 回忆率排队的复习卡（[due] 是 [SrsBrowseDueByRecall]）给 RWKV
+  /// 此刻的回忆率（[SrsCollection.instantRecallNow]，与统计页同一来源；决定它出不出的是这个数），RWKV 打不了分时 null。
   final double? retention;
 
   /// 笔记添加时刻（毫秒）。
@@ -482,6 +483,12 @@ Future<Map<String, Object?>> srsBrowseContext(
       (!rwkvInstant || instant != null) && store.instantActiveFor(tree, deckId);
   // 牌组已不存在的卡归默认牌组（与排程配置同一判据）：显示为默认牌组、`deck:Default` 能筛到（BUG-3617）。
   const String missing = '\u0000';
+  // 按回忆率排队的复习卡的保持率用 RWKV 此刻的回忆率（与统计页同一来源）；只有确有这种牌组时才打分。
+  final Map<String, double>? recallNow =
+      instant != null &&
+          (tree.decks.any((SrsDeckView d) => recall(d.id)) || recall(missing))
+      ? await store.instantRecallNow()
+      : null;
   return <String, Object?>{
     'now': nowMs,
     'utcOff': day.utcOffsetMin,
@@ -523,6 +530,11 @@ Future<Map<String, Object?>> srsBrowseContext(
     ],
     ...srsBrowseModels(tree, store.defaultDeckId),
     if (instant != null) 'instant': instant.toList(),
+    if (recallNow != null)
+      'recall': <String, Object?>{
+        'ids': recallNow.keys.toList(),
+        'r': recallNow.values.toList(),
+      },
   };
 }
 

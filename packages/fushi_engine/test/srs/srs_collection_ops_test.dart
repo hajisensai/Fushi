@@ -42,6 +42,8 @@ const Map<String, bool> _frozen = <String, bool>{
   'expandFields': false,
   'syncConflicts': false,
   'instantDueCardIds': false,
+  'instantRecallNow': false,
+  'instantRecallAt': false,
   'previewNoteTypeChange': false,
   'editHistory': false,
   'canonicalIds': false,
@@ -208,6 +210,17 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
   SrsCollectionOp.instantDueCardIds => (
     SrsCollectionOp.instantDueCardIds.encodeRequest(null),
     '{}',
+  ),
+  SrsCollectionOp.instantRecallNow => (
+    SrsCollectionOp.instantRecallNow.encodeRequest(null),
+    '{}',
+  ),
+  SrsCollectionOp.instantRecallAt => (
+    SrsCollectionOp.instantRecallAt.encodeRequest((
+      cardId: 'c',
+      atMs: <int>[1, 2],
+    )),
+    '{"cardId":"c","at":[1,2]}',
   ),
   SrsCollectionOp.previewNoteTypeChange => (
     SrsCollectionOp.previewNoteTypeChange.encodeRequest(_typeChange),
@@ -423,6 +436,8 @@ List<String>? _resultGoldens(SrsCollectionOp<Object?, Object?> op) =>
       SrsCollectionOp.canonicalIds ||
       SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
       SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
+      SrsCollectionOp.instantRecallNow => <String>['null', '{"c":0.42}'],
+      SrsCollectionOp.instantRecallAt => <String>['null', '[0.9,0.42]'],
       SrsCollectionOp.expandFields ||
       SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
       SrsCollectionOp.entityEdits => <String>[

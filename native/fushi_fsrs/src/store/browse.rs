@@ -706,6 +706,9 @@ struct Ctx {
     fallback: (String, bool),
     /// RWKV-Instant 此刻会出的卡；None = RWKV 不可用（照旧按存下的到期日）。
     instant: Option<HashSet<String>>,
+    /// 按 RWKV 回忆率排队的复习卡此刻的 RWKV 回忆率（Dart `instantRecallNow`，与统计页可提取度同一来源）：这些卡的
+    /// 保持率列 / `prop:r` / 按保持率排序用它，不用 FSRS 曲线。None = 调用方没给（照旧 FSRS）。
+    recall: Option<HashMap<String, f64>>,
     now: i64,
     day: Day,
     today: i64,
@@ -757,6 +760,19 @@ impl Ctx {
                 .map(str::to_owned)
                 .collect()
         });
+        // `{"ids": [卡], "r": [回忆率 | null]}`（与统计上下文的 `recall` 同形），null / 非有限值 = 打不了分。
+        let recall = req.get("recall").map(|v| {
+            let ids = v.get("ids").and_then(Value::as_array);
+            let rs = v.get("r").and_then(Value::as_array);
+            ids.into_iter()
+                .flatten()
+                .zip(rs.into_iter().flatten())
+                .filter_map(|(id, r)| {
+                    let r = r.as_f64().filter(|r| r.is_finite())?;
+                    Some((id.as_str()?.to_owned(), r))
+                })
+                .collect()
+        });
         // 浏览与排程内核是同一个库：调用方一定给得出模型表（Dart `srsBrowseContext` 恒带），没有
         // 「不带模型 = 不算保持率」这种请求（统计命令同）。
         let models = req
@@ -789,6 +805,7 @@ impl Ctx {
             decks,
             fallback,
             instant,
+            recall,
             now,
             day,
             today: day.index(now),
@@ -884,6 +901,10 @@ impl Retention<'_> {
     fn of(&self, c: &Card) -> Option<f64> {
         if c.queue == Q_NEW {
             return None;
+        }
+        // 按 RWKV 回忆率排队的复习卡：保持率就是 RWKV 此刻的回忆率（决定它出不出的那个数），不是 FSRS 曲线。
+        if let (true, Some(recall)) = (self.ctx.by_recall(c), &self.ctx.recall) {
+            return recall.get(&c.id).copied();
         }
         let (s, d, last) = (c.stab?, c.diff?, c.last_rev?);
         let k = self
@@ -2093,6 +2114,7 @@ impl Session {
             req.get("decks"),
             req.get("fallback"),
             req.get("instant"),
+            req.get("recall"),
             ctx.today,
             ctx.now
         ]);
@@ -3260,6 +3282,7 @@ impl Sessions {
                         req.get("decks"),
                         req.get("fallback"),
                         req.get("instant"),
+                        req.get("recall"),
                         ctx.today,
                     ]);
                     let prev = r
@@ -4156,6 +4179,77 @@ mod tests {
         let a = rows.by_note(N1);
         assert_ne!(rows.int(a, 1), DUE_NONE);
         assert_eq!(rows.int(a, 3) & 24, 0);
+    }
+
+    /// 按 RWKV 回忆率排队的复习卡：保持率（列、`prop:r`、按保持率排序）取调用方给的 RWKV 此刻回忆率（`recall`，与统计页
+    /// 同一来源），不取 FSRS 曲线——决定它出不出的是 RWKV 的数。打不了分（null）= 没有保持率；没给 `recall`、或牌组按
+    /// FSRS 排时照旧 FSRS。
+    #[test]
+    fn recall_queued_reviews_take_retention_from_rwkv_recall() {
+        let (d, _, deck) = rich_library();
+        let n1 = review_n1(&d);
+        let card2 = card_of_note(&d, N2);
+        d.core
+            .writer()
+            .unwrap()
+            .execute(
+                "UPDATE srs_cards_cache SET queue = 'review', stability = 300.0, difficulty = 5.0, scheduled_days = 600,                  due_day = 0, reps = 9, last_reviewed_at = ?1 WHERE id = srs_id(?2)",
+                rusqlite::params![NOW - DAY, card2],
+            )
+            .unwrap();
+        let recall = json!({"ids": [n1, card2], "r": [0.42, null]});
+        let (_, rows) = query_rows(
+            &d,
+            &deck,
+            json!({
+                "sort": {"col": "retention", "asc": true},
+                "decks": {&deck: ["Default", true]},
+                "instant": [n1],
+                "recall": recall,
+            }),
+        );
+        let (a, b) = (rows.by_note(N1), rows.by_note(N2));
+        assert!(
+            (rows.float(a, 1) - 0.42).abs() < 1e-9,
+            "RWKV recall, not FSRS 0.9"
+        );
+        assert!(
+            rows.float(b, 1).is_nan(),
+            "RWKV could not score it: no retention"
+        );
+        assert_eq!(
+            rows.s[0][1],
+            json!(N1),
+            "retention sort uses the RWKV value"
+        );
+
+        // `prop:r` 搜索与列同一个数。
+        let (_, low) = query_rows(
+            &d,
+            &deck,
+            json!({
+                "node": {"t": "prop", "p": "r", "op": "lt", "v": 0.5},
+                "decks": {&deck: ["Default", true]},
+                "instant": [n1],
+                "recall": recall,
+            }),
+        );
+        assert_eq!(low.s.len(), 1);
+        assert_eq!(low.s[0][1], json!(N1));
+
+        // 没给 recall / 牌组按 FSRS：照旧 FSRS 的 0.9。
+        for extra in [
+            json!({"decks": {&deck: ["Default", true]}, "instant": [n1]}),
+            json!({"instant": [n1], "recall": recall}),
+        ] {
+            let (_, rows) = query_rows(&d, &deck, extra);
+            let a = rows.by_note(N1);
+            assert!(
+                (rows.float(a, 1) - 0.9).abs() < 1e-4,
+                "{}",
+                rows.float(a, 1)
+            );
+        }
     }
 
     /// 行详情缓存只存取行要的投影：字段原文再长，会话里留下的也只是摘要（≤120 字符）和媒体文件名。

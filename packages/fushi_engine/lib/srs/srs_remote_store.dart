@@ -1545,6 +1545,16 @@ class SrsRemoteStoreService {
       SrsCollectionOp.instantDueCardIds,
       (SrsDbStore s, void _) async => (await s.instantDueCardIds())?.toList(),
     ),
+    SrsCollectionOp.instantRecallNow => _Handler<void, Map<String, double>?>(
+      SrsCollectionOp.instantRecallNow,
+      (SrsDbStore s, void _) => s.instantRecallNow(),
+    ),
+    SrsCollectionOp.instantRecallAt =>
+      _Handler<SrsRecallAtRequest, List<double>?>(
+        SrsCollectionOp.instantRecallAt,
+        (SrsDbStore s, SrsRecallAtRequest r) =>
+            s.instantRecallAt(r.cardId, r.atMs),
+      ),
     SrsCollectionOp.previewNoteTypeChange =>
       _Handler<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
         SrsCollectionOp.previewNoteTypeChange,
