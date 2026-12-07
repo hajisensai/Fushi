@@ -417,6 +417,10 @@ pub struct Index<'t, 'c> {
     pub(super) alias_held: bool,
     /// 只添了证据、等收尾时试增量证明的那些（`alias.rs`）。
     pub(super) alias_delta: super::alias::AliasDelta,
+    /// 逐条维护的别名闸问过、答「已出现过」的实体 (种类, 实体)（`alias.rs` [Index::entity_seen_before]）：同一个实体的
+    /// 下一条修改不再查索引。只记「是」：索引只往里添行时它一直成立；让它变回「否」的只有拿走行（[Index::remove]）与
+    /// 把行判成已清除（`weigh.rs` `mark_purged` → [Index::alias_purge_flipped]），两处都清空它。
+    pub(super) observed: BTreeSet<(i64, Ref)>,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
     pub(super) salts_dirty: bool,
     /// 这一批里缓存层要重看的（`cache.rs`）。
@@ -471,6 +475,7 @@ impl<'t, 'c> Index<'t, 'c> {
             alias_dirty: false,
             alias_held: false,
             alias_delta: Default::default(),
+            observed: BTreeSet::new(),
             salts_dirty: false,
             dirt: Dirt::default(),
             alias_moves: BTreeSet::new(),
@@ -523,6 +528,10 @@ impl<'t, 'c> Index<'t, 'c> {
 
     fn touch(&mut self, e: &Entry, add: bool) -> Result<(), String> {
         self.writing()?;
+        if !add {
+            // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
+            self.observed.clear();
+        }
         if let SlotBody::Alias(a) = &e.body {
             // 副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
             if let Some(s) = &a.stamp {
@@ -945,25 +954,22 @@ impl<'t, 'c> Index<'t, 'c> {
         q: i64,
         class: Option<&super::class::Canon>,
     ) -> Result<bool, String> {
+        match writer_ids(w, class) {
+            None => Ok(false),
+            Some(ids) if prefix_covers(full, &ids, q) => Ok(true),
+            Some(_) => self.closure_seen(full, w, q, class),
+        }
+    }
+
+    /// [Index::seen] 的后一半：前缀本身不含 dot `(w, q)` 时，前缀覆盖到的旧闭包（整份或部分）含不含它。
+    fn closure_seen(
+        &mut self,
+        full: &Vv,
+        w: &str,
+        q: i64,
+        class: Option<&super::class::Canon>,
+    ) -> Result<bool, String> {
         use super::class::Span;
-        if w.starts_with(SYNTHETIC_PREFIX) {
-            return Ok(false);
-        }
-        let in_prefix = |name: &str| -> bool {
-            Id::parse(name)
-                .filter(|id| id.text() == name)
-                .is_some_and(|id| {
-                    let s = full.get(&id);
-                    s > 0 && q <= s as i64
-                })
-        };
-        let prefixed = match class {
-            None => in_prefix(w),
-            Some(c) => c.names(w).any(in_prefix),
-        };
-        if prefixed {
-            return Ok(true);
-        }
         let has = |at: (Id, Span, u64), d: &Dvv| -> bool {
             match class {
                 None => d.contains(w, q),
@@ -1227,6 +1233,19 @@ impl<'t, 'c> Index<'t, 'c> {
                 .or_insert((i, st));
         }
         by_dot.retain(|_, (rep, _)| emit(*rep));
+        #[cfg(test)]
+        cost::bump(&cost::LINE_BUILDS);
+        #[cfg(test)]
+        if writes.first().is_some_and(|w| w.ed.kind == EntKind::Note) {
+            cost::bump(&cost::NOTE_LINE_BUILDS);
+        }
+        // 要输出的行的写入者 → 前缀那一问要看的设备 ID（[writer_ids]），每个写入者只解一次。
+        let mut names: HashMap<&str, Option<Vec<Id>>> = HashMap::new();
+        for (ow, _) in by_dot.keys() {
+            names
+                .entry(ow.as_str())
+                .or_insert_with(|| writer_ids(ow, class));
+        }
         let mut lines = Vec::with_capacity(by_dot.len());
         for ((writer, seq), &(rep, st)) in &by_dot {
             let w = &writes[rep];
@@ -1244,12 +1263,24 @@ impl<'t, 'c> Index<'t, 'c> {
                     }
                 }
                 None => {
+                    // 跨行的「见没见过」是每对行各问一次（一条笔记几十个字段 = 上千次）：写入者的设备 ID 每次调用
+                    // 只解一次（[writer_ids]），这一行的前缀覆盖不到、且前缀里没有一台设备有旧闭包时，闭包那一问
+                    // 必然是 false，不再逐对走 [Index::seen] 的闭包循环。判定与逐对调 [Index::seen] 逐条相同。
+                    let any_closure = {
+                        let closures = self.closures()?;
+                        w.full.0.keys().any(|d| closures.contains_key(d))
+                    };
                     let mut cloud = Map::new();
                     for (ow, oq) in by_dot.keys() {
                         if (ow, oq) == (writer, seq) {
                             continue;
                         }
-                        if self.seen(&w.full, ow, *oq, class)? {
+                        let seen = match &names[ow.as_str()] {
+                            None => false,
+                            Some(ids) if prefix_covers(&w.full, ids, *oq) => true,
+                            Some(_) => any_closure && self.closure_seen(&w.full, ow, *oq, class)?,
+                        };
+                        if seen {
                             let dots = cloud.entry(ow.clone()).or_insert_with(|| json!([]));
                             dots.as_array_mut().expect("array").push(json!(oq));
                         }
@@ -1646,6 +1677,54 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         Ok(out)
     }
+}
+
+/// [Index::seen] 前缀那一问要看的设备 ID：写入者 [w]（按类问时连同归到它的每个原名，[super::class::Canon::names]）里
+/// 是规范设备 ID 文本的那些。合成写入者（[SYNTHETIC_PREFIX]，笔记 `tags` 的合成行）= None：它没有因果过去，谁都没
+/// 「见过」它。
+fn writer_ids(w: &str, class: Option<&super::class::Canon>) -> Option<Vec<Id>> {
+    #[cfg(test)]
+    cost::bump(&cost::WRITER_PARSES);
+    if w.starts_with(SYNTHETIC_PREFIX) {
+        return None;
+    }
+    let strict = |name: &str| Id::parse(name).filter(|id| id.text() == name);
+    Some(match class {
+        None => strict(w).into_iter().collect(),
+        Some(c) => c.names(w).filter_map(strict).collect(),
+    })
+}
+
+/// 测试钩子：本线程上拼修改行（[Index::edit_lines_with]）的次数、其中笔记的次数，与解写入者设备 ID（[writer_ids]）
+/// 的次数（成本守卫 `cmd/writes_retype_cost_tests.rs`：一条笔记一块里只按类拼一次；解析次数随写入者数、不随行对数）。
+#[cfg(test)]
+pub(crate) mod cost {
+    use std::cell::Cell;
+    use std::thread::LocalKey;
+
+    thread_local! {
+        pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };
+        /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
+        pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn bump(c: &'static LocalKey<Cell<u64>>) {
+        c.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn get(c: &'static LocalKey<Cell<u64>>) -> u64 {
+        c.with(Cell::get)
+    }
+}
+
+/// 前缀 [full] 自己含不含 dot（[ids] 里任一设备, [q]）（[Index::seen] 的前一半）。
+fn prefix_covers(full: &Vv, ids: &[Id], q: i64) -> bool {
+    ids.iter().any(|id| {
+        let s = full.get(id);
+        s > 0 && q <= s as i64
+    })
 }
 
 #[cfg(test)]

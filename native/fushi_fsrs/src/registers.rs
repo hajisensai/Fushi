@@ -1420,7 +1420,16 @@ fn entity_json(ent: &Entity<'_, '_>, view: Option<Value>) -> Value {
 /// (落库 JSON 或瘦存 `jslim`, 服务器时刻, 瘦存时同一行的列)。
 pub(crate) type StoredEdit<'a> = (&'a str, Option<i64>, Option<&'a EditCols>);
 
+#[cfg(test)]
+thread_local! {
+    /// 测试钩子：本线程上 [parse_stored] 解析过的修改行条数（成本守卫：一批里同一个实体逐键判「没变」时只解析一遍，
+    /// `store/gen4/cmd/writes_retype_cost_tests.rs`）。
+    pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn parse_stored<'a>(edits: &[StoredEdit<'a>]) -> Result<Vec<Edit<'a>>, String> {
+    #[cfg(test)]
+    PARSED_LINES.with(|c| c.set(c.get() + edits.len() as u64));
     let ns = uuid_bytes(SRS_NAMESPACE);
     edits
         .iter()
@@ -1581,19 +1590,51 @@ pub(crate) fn write_is_noop(
     key: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    let parsed = parse_stored(edits)?;
-    let ent = Entity::build(&parsed);
-    if key == KEY_DELETED && ent.deleted_at().is_some() && !ent.concurrent_with_delete().is_empty()
-    {
-        return Ok(false);
+    Ok(EntityJudge::of(edits)?.write_is_noop(key, value))
+}
+
+/// 一个实体的修改行解析一次、合并一次，之后逐键回答 [write_is_noop]：一批里同一个实体写好几个键（换笔记类型一条笔记
+/// 二十几个字段、批量改字段、合并笔记）时，不再每问一个键就把整个实体的修改行（字段正文可能几十 KB）重新解析、
+/// 重新合并一遍——那是每个实体 O(写的键数 × 修改行数) 的解析量。
+///
+/// 判据只有这一份（[write_is_noop]、`store/gen4/cmd/writes_intent.rs`、`drop_noops` 都走这里）：删除键上「已删除且有与删除
+/// 并发的修改」（BUG-5881）是整个实体的性质，构造时随寄存器一起算好，逐键判定不再重建 [Entity]。
+pub(crate) struct EntityJudge<'a> {
+    edits: Vec<Edit<'a>>,
+    regs: Vec<Register>,
+    /// 已删除、且有与删除并发的内容修改（[Entity::pending_decision] 的删除那一半）：这时再写一次同值的删除也要落库。
+    delete_pending: bool,
+}
+
+impl<'a> EntityJudge<'a> {
+    pub(crate) fn of(edits: &[StoredEdit<'a>]) -> Result<Self, String> {
+        let edits = parse_stored(edits)?;
+        let (regs, delete_pending) = {
+            let ent = Entity::build(&edits);
+            let delete_pending =
+                ent.deleted_at().is_some() && !ent.concurrent_with_delete().is_empty();
+            (ent.regs, delete_pending)
+        };
+        Ok(EntityJudge {
+            edits,
+            regs,
+            delete_pending,
+        })
     }
-    Ok(match ent.reg(key) {
-        Some(r) if !r.conflicted => r
-            .live
-            .first()
-            .is_some_and(|&i| same_value(&parsed[i].value, value)),
-        _ => false,
-    })
+
+    /// 往字段键 [key] 写 [value] 是不是什么都不改（[write_is_noop] 的判据）。
+    pub(crate) fn write_is_noop(&self, key: &str, value: &Value) -> bool {
+        if key == KEY_DELETED && self.delete_pending {
+            return false;
+        }
+        match self.regs.iter().find(|r| r.key == key) {
+            Some(r) if !r.conflicted => r
+                .live
+                .first()
+                .is_some_and(|&i| same_value(&self.edits[i].value, value)),
+            _ => false,
+        }
+    }
 }
 
 /// 撤销校验里「我们写的那条」：dot（写入者, 序号）与它落库的值。
@@ -1765,11 +1806,13 @@ mod tests {
         let parsed = parse_stored(&stored).unwrap();
         let ent = Entity::build(&parsed);
         let pending = ent.pending_decision(&ent.concurrent_with_delete());
-        (
-            pending,
-            ent.deleted_at(),
-            write_is_noop(&stored, key, v).unwrap(),
-        )
+        let noop = write_is_noop(&stored, key, v).unwrap();
+        // 批量路径（drop_noops / writes_intent / 换笔记类型）同一实体逐键复用一个 [EntityJudge]：先问别的键、再问这个键，
+        // 判据必须与单键 [write_is_noop] 一致（BUG-5881 的删除规则不能在批量路径上丢掉）。
+        let judge = EntityJudge::of(&stored).unwrap();
+        let _ = judge.write_is_noop("f/x", &json!("A"));
+        assert_eq!(judge.write_is_noop(key, v), noop, "EntityJudge 与 write_is_noop 同一判据");
+        (pending, ent.deleted_at(), noop)
     }
 
     /// BUG-5881：已删除的实体只看与删除并发的修改——看过两边字段冲突的删除之后不待裁决（字段冲突留着，恢复后照旧算）；
