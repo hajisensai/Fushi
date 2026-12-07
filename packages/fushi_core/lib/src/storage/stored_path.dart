@@ -408,7 +408,9 @@ String canonicalExternalPath(String raw) {
       raw.startsWith(r'\\') ||
       (raw.length > 2 && raw.startsWith('//') && raw[2] != '/');
   if (unc || _windowsDriveAbsolute.hasMatch(raw)) {
-    return p.windows.normalize(raw);
+    // 先统一成反斜杠：[p.windows] 只把 `\\` 开头认成 UNC 根，`//server` 会被当成当前盘根下
+    // 的 `\server`。
+    return p.windows.normalize(raw.replaceAll('/', r'\'));
   }
   if (!raw.startsWith('/')) return raw;
   final String text = p.posix.normalize(raw);
