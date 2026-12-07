@@ -746,6 +746,42 @@ void main() {
     },
   );
 
+  testWidgets(
+    'BUG-5826: dual subtitles pair once per subtitle load, not on every host '
+    'state push',
+    (WidgetTester tester) async {
+      host.dualTrack = true;
+      await open(tester);
+      await _wait(tester, () => page(tester).currentRowIndex >= 0);
+      await _wait(tester, () => count('events') > 0);
+      // The cue load lands in a setState; build that frame before reading.
+      await tester.pump();
+      List<VideoRemoteTranscriptLine> lines() => tester
+          .widget<VideoRemoteScaffold>(find.byType(VideoRemoteScaffold))
+          .lines;
+      final List<VideoRemoteTranscriptLine> before = lines();
+      // Primary lines only; the secondary line hangs under the one it overlaps.
+      expect(before.map((VideoRemoteTranscriptLine l) => l.id), <String>[
+        'primary-1',
+        'primary-2',
+      ]);
+      expect(before.first.secondaryText, 'Translated sentence');
+      expect(before.last.secondaryText, isNull);
+
+      // The computer pushes playback state about once a second (and on every
+      // cue / caret move). Same session and subtitles: the phone must hand
+      // the transcript the very same list, not re-pair both tracks and make
+      // the list look like a new transcript (row keys dropped, jump-recenter).
+      final int polls = count('events');
+      host.publish(available: true, section: 0);
+      // The page applies the pushed state, then long-polls again.
+      await _wait(tester, () => count('events') > polls);
+      await tester.pump();
+      expect(identical(lines(), before), isTrue);
+      await close(tester);
+    },
+  );
+
   test('remote errors are localized and never show raw exception text', () {
     expect(
       videoRemoteErrorText(const VideoRemoteError('controller_busy')),
