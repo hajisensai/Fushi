@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫：app 桌面三端（Windows / Linux / macOS）的 ONNX 只走 dart:ffi 后端
 // `fushi_asr_onnx_ffi`，移动端（Android / iOS）才走 vendored flutter_onnxruntime
 // 插件；「用哪个后端」只在 lib/src/onnx/onnx_backend.dart 决定一次。

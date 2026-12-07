@@ -1,8 +1,6 @@
-// tests-for-changes: ci/apply-patches.sh
-// tests-for-changes: tool/**
-// tests-for-changes: fushi/tool/**
-// tests-for-changes: packages/*/tool/**
-// tests-for-changes: .github/**
+// The scans below read every tracked script / workflow / Dart file in the
+// repository (scan_scope_ledger.dart kBroadScopeGlobs says why).
+// tests-for-changes: **
 
 import 'dart:io';
 

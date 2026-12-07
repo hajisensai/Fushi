@@ -394,7 +394,7 @@ SdkInputs readSdkInputs(
   final String patchesRoot = '${env.repoRoot}/ci/patches/flutter-sdk';
   // A version directory other than the SDK's is a port left undone: silently
   // dropping a framework patch would resurrect what it fixes (BUG-2839).
-  for (final Directory d in _listDirs(patchesRoot)) {
+  for (final Directory d in _sdkStoreSubdirs(patchesRoot)) {
     final String name = _baseName(d.path);
     if (name != version) {
       throw FlutterSdkStoreException(
@@ -404,7 +404,7 @@ SdkInputs readSdkInputs(
     }
   }
   final List<File> patches =
-      _listFiles(
+      _sdkStoreFiles(
         '$patchesRoot/$version',
       ).where((File f) => f.path.endsWith('.patch')).toList()..sort(
         (File a, File b) => _baseName(a.path).compareTo(_baseName(b.path)),
@@ -1088,14 +1088,14 @@ Future<String?> ensureCacheSeed(FlutterSdkStoreEnv env, BaseSdk sdk) async {
         '$cache/artifacts/engine/$mode/.stock-backup',
       );
       if (!backup.existsSync()) continue;
-      for (final File f in _listFiles(backup.path)) {
+      for (final File f in _sdkStoreFiles(backup.path)) {
         final String to = '$seed/artifacts/engine/$mode/${_baseName(f.path)}';
         final File t = File(to);
         if (t.existsSync()) t.deleteSync();
         f.copySync(to);
       }
     }
-    for (final File f in _listFiles(cache)) {
+    for (final File f in _sdkStoreFiles(cache)) {
       final String name = _baseName(f.path);
       if (_mutableJunk(name)) continue;
       f.copySync('$seed/$name');
@@ -1127,7 +1127,7 @@ void seedEntryCache(String seed, String entry) {
     final Directory d = Directory('$seed/$dir');
     if (d.existsSync()) _linkTree(d, Directory('$cache/$dir'));
   }
-  for (final File f in _listFiles(seed)) {
+  for (final File f in _sdkStoreFiles(seed)) {
     final String name = _baseName(f.path);
     if (name == '.complete') continue;
     f.copySync('$cache/$name');
@@ -1549,7 +1549,7 @@ void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
       return;
     }
     final Set<String> live = <String>{};
-    for (final File ref in _listFiles('${env.store}/refs')) {
+    for (final File ref in _sdkStoreFiles('${env.store}/refs')) {
       if (ref.path.endsWith('.part')) continue;
       final String checkout = ref.readAsStringSync().trim();
       if (!Directory('$checkout/.dart_tool').existsSync()) {
@@ -1563,7 +1563,7 @@ void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
     final Set<String> engines = <String>{};
     final Set<String> prunable = <String>{};
     int removed = 0;
-    for (final Directory d in _listDirs(env.store)) {
+    for (final Directory d in _sdkStoreSubdirs(env.store)) {
       final String key = _baseName(d.path);
       if (key.startsWith('.') || _housekeeping.contains(key)) continue;
       final Map<String, Object?>? m = readEntryManifest(d.path);
@@ -1588,7 +1588,7 @@ void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
       if (m?['cacheSeed'] case final String s) seeds.add(s);
       if (m?['engine'] case final String e) engines.add(e);
     }
-    for (final Directory s in _listDirs('${env.store}/cache-seeds')) {
+    for (final Directory s in _sdkStoreSubdirs('${env.store}/cache-seeds')) {
       final String id = _baseName(s.path);
       if (seeds.contains(id)) continue;
       if (at.difference(s.statSync().modified) <= kEntryMaxIdle) continue;
@@ -1599,7 +1599,7 @@ void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
         // Left for the next run.
       }
     }
-    for (final Directory e in _listDirs('${env.store}/engines')) {
+    for (final Directory e in _sdkStoreSubdirs('${env.store}/engines')) {
       final String id = _baseName(e.path);
       if (engines.any((String identity) => identity.contains(' $id'))) continue;
       if (at.difference(e.statSync().modified) <= kEntryMaxIdle) continue;
@@ -1652,13 +1652,13 @@ List<String> _relativeFiles(Directory dir) {
   return out;
 }
 
-List<Directory> _listDirs(String path) {
+List<Directory> _sdkStoreSubdirs(String path) {
   final Directory d = Directory(path);
   if (!d.existsSync()) return <Directory>[];
   return d.listSync(followLinks: false).whereType<Directory>().toList();
 }
 
-List<File> _listFiles(String path) {
+List<File> _sdkStoreFiles(String path) {
   final Directory d = Directory(path);
   if (!d.existsSync()) return <File>[];
   return d.listSync(followLinks: false).whereType<File>().toList();
