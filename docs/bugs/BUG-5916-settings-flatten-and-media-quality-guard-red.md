@@ -6,6 +6,7 @@
     - 「media child exposes quality controls without common settings」：测试结束时还有一个 20 s 的 Timer 没走完，来源是句子音频编码器探测（`SentenceAudioEncoderSupport.ensureProbed` → `ffmpeg_backend.dart` `_collectToolProcess`），测试没有替换 `SentenceAudioEncoderSupport.instance`。
     - 「挖词目标 = Fushi 复习…」与「当前发往 Fushi 复习：Anki 分组整组不显示…」：找不到 key 为 `srs-mining-deck` 的 widget。
   - `fushi/test/settings/mining_media_quality_guard_test.dart`：5 条调用点源码守卫红，原因是 `lookup_mining.part.dart` 等调用点改用 `_prefs.*` 或局部变量传参，守卫仍然要求字面量 `appModel.prefsRepo.*`（F7 棘轮把偏好读写迁到 prefs 之后，守卫没跟上）。
+  - 托管快门 `affected-tests`（PR #5003，run 47777192560）另有同一类红：`mining_audio_follow_playback_speed_guard_test.dart`（2 条）、`mining_audio_follow_playback_volume_test.dart`（3 条）、`mining_audio_padding_guard_test.dart`（2 条）。这些守卫仍然要求字面量 `appModel.prefsRepo.*` / `value: appModel.prefsRepo.*`，而 reader / video 的 part 文件和 anki_settings_page 早已改成 `_prefs.*`，与 PR 无关。另有 `magpie_per_game_upscaling_test.dart` 30 s 超时一次（未分型）。所以托管那一侧的 `gate` 现在写不出来，只有本机门能写。
 - **[ ] ① 未修复** —
 - **[ ] ② 未加自动化测试** — 守卫本身就在，修好后转绿即可。
 - **备注**：与 BUG-5915 无关；那次修复之后它们照样红。
