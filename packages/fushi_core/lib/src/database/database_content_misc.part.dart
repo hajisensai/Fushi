@@ -458,12 +458,24 @@ mixin _FushiDbContentMisc
   /// 「Completed」统计与卡片完成角标一次性取用（EPUB 小说卡按自身 bookKey、有声书
   /// SRT 卡按其配对 bookKey 命中同一集合）。
   Future<Set<String>> getCompletedEpubBookKeys() async {
-    final query = selectOnly(epubBooks)
-      ..addColumns([epubBooks.bookKey])
-      ..where(epubBooks.completedAt.isNotNull());
-    final List<TypedResult> rows = await query.get();
+    final List<TypedResult> rows = await _completedEpubBookKeysQuery().get();
     return rows.map((TypedResult row) => row.read(epubBooks.bookKey)!).toSet();
   }
+
+  /// [getCompletedEpubBookKeys] 的响应式版本：`epub_books` 每次写入都重跑，读完集
+  /// 的任何写口（书架菜单 / 批量、阅读器读到末尾、ctl / AI ops、互联同步）写库后
+  /// 消费方自动拿到新值，不再靠各写点手动失效 provider。消费方按集合 `.distinct`。
+  Stream<Set<String>> watchCompletedEpubBookKeys() =>
+      _completedEpubBookKeysQuery().watch().map(
+        (List<TypedResult> rows) => <String>{
+          for (final TypedResult row in rows) row.read(epubBooks.bookKey)!,
+        },
+      );
+
+  JoinedSelectStatement<HasResultSet, dynamic> _completedEpubBookKeysQuery() =>
+      selectOnly(epubBooks)
+        ..addColumns(<Expression<Object>>[epubBooks.bookKey])
+        ..where(epubBooks.completedAt.isNotNull());
 
   /// v115：还没有 ISBN 的 EPUB（`format='epub'` 且 `isbn IS NULL`）的
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubIsbns` 只读 OPF 回填。PDF /

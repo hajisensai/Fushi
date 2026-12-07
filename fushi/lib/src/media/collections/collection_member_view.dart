@@ -31,7 +31,7 @@ class CollectionMemberInfo {
     this.cover,
     this.progress,
     this.lastReadAt,
-    this.completed = false,
+    this.finished = false,
   });
 
   /// 显示名（改过名的书用显示名）；null = 用页内现查的原名。
@@ -46,16 +46,14 @@ class CollectionMemberInfo {
   /// 最后阅读时刻（毫秒）；null = 没读过。
   final int? lastReadAt;
 
-  /// 用户标了读完。
-  final bool completed;
-
-  /// 是否视为已读完：显式标了读完，或阅读进度已满（≥ 1.0，与
-  /// `classifyShelfReadStatus` / `remoteBookMemberInfo` 同口径）。
-  bool get isFinished =>
-      completed || (progress != null && progress!.isFinite && progress! >= 1.0);
+  /// 已读完。读完判据只有一处——书架的 `classifyShelfReadStatus`（标了读完，或阅读
+  /// 位置到达末尾），由调用方判出后传进来；本类不再按浮点 [progress] 另判一遍
+  /// （两套判据会在 0.99 / 1.0、NaN 这类边界上各说各话）。远端占位按 host 清单判
+  /// （`remoteBookMemberInfo`）。
+  final bool finished;
 
   ShelfReadStatus get readStatus {
-    if (isFinished) return ShelfReadStatus.finished;
+    if (finished) return ShelfReadStatus.finished;
     if ((progress ?? 0) > 0 || lastReadAt != null) {
       return ShelfReadStatus.reading;
     }
@@ -209,7 +207,7 @@ int? pickContinueIndex<T>(
       recentAny = i;
       recentAnyAt = at;
     }
-    if (info.isFinished) continue;
+    if (info.finished) continue;
     firstUnfinished ??= i;
     if (at != null && (recentUnfinished == null || at > recentUnfinishedAt)) {
       recentUnfinished = i;
@@ -222,7 +220,7 @@ int? pickContinueIndex<T>(
     // 第 3 卷已下载未读 → 第 3 卷）；后面都没有信息时才停在读完的那本上。
     for (int i = recentAny + 1; i < items.length; i++) {
       final CollectionMemberInfo? info = infoOf(items[i]);
-      if (info != null && !info.isFinished) return i;
+      if (info != null && !info.finished) return i;
     }
     return recentAny;
   }
@@ -243,7 +241,7 @@ int? pickContinueIndex<T>(
     final CollectionMemberInfo? info = e.info;
     if (info == null) continue;
     counted++;
-    if (info.isFinished) {
+    if (info.finished) {
       finished++;
       sum += 1;
     } else if (info.progress != null) {

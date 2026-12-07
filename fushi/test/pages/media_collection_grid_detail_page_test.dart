@@ -224,7 +224,7 @@ void main() {
                   CollectionMemberInfo(
                     title: 'T-$entryKey',
                     progress: progress[entryKey],
-                    completed: done.contains(entryKey),
+                    finished: done.contains(entryKey),
                   ),
               memberInfoRefresh: refresh,
             ),
@@ -719,12 +719,12 @@ void main() {
         switch (entryKey) {
           'k1' => const CollectionMemberInfo(
             title: 'T-k1',
-            completed: true,
+            finished: true,
             lastReadAt: 100,
           ),
           'k2' => const CollectionMemberInfo(
             title: 'T-k2',
-            completed: true,
+            finished: true,
             lastReadAt: 200,
           ),
           _ => null,
@@ -931,15 +931,19 @@ void main() {
     });
   });
 
-  testWidgets('进度满格（progress=1.0, completed=false）在 hero 统计与列表态同判为已读完', (
+  testWidgets('调用方判读完（finished=true，进度未满）在 hero 统计与列表态同判为已读完', (
     WidgetTester tester,
   ) async {
     useDesktopView(tester);
     final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
     CollectionMemberInfo? infoOf(String mediaType, String entryKey) =>
         switch (entryKey) {
-          'k1' => const CollectionMemberInfo(title: 'T-k1', completed: true),
-          'k2' => const CollectionMemberInfo(title: 'T-k2', progress: 1.0),
+          'k1' => const CollectionMemberInfo(title: 'T-k1', finished: true),
+          'k2' => const CollectionMemberInfo(
+            title: 'T-k2',
+            progress: 0.99,
+            finished: true,
+          ),
           'k3' => const CollectionMemberInfo(title: 'T-k3', progress: 0.4),
           _ => null,
         };

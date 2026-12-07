@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/media_collection_grid_detail_pag
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/source_mask.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// BUG-2969：合集详情页成员的右键 / 长按菜单曾是详情页自绘的「打开 / 移出」两项，
@@ -160,67 +161,88 @@ void main() {
       expect(actions.contains('label: t.tag_label'), isTrue);
     });
 
-    test('合集成员读完判据走 classifyShelfReadStatus 且标记读完后即时刷新详情页', () {
+    test('合集成员读完判据只有一处：_bookReadStatus → classifyShelfReadStatus', () {
       final String helper = methodBody(
         main,
-        'bool _isBookCompletedForCollection(',
+        'ShelfReadStatus _bookReadStatus(',
       );
       expect(
         containsIdentifierCall(helper, 'classifyShelfReadStatus'),
         isTrue,
         reason: '读完判据必须与书架筛选 / 统计共用 classifyShelfReadStatus',
       );
-      final String memberInfo = methodBody(
-        main,
+      for (final String sig in <String>[
         'CollectionMemberInfo? _collectionMemberInfo(',
-      );
-      expect(
-        containsIdentifierCall(memberInfo, '_isBookCompletedForCollection'),
-        isTrue,
-      );
-      final String slotInfo = methodBody(
-        main,
         'CollectionMemberInfo? _slotContinueInfo(',
-      );
-      expect(
-        containsIdentifierCall(slotInfo, '_isBookCompletedForCollection'),
-        isTrue,
-      );
+        'bool _matchesReadStatusFilter(',
+        'double? _collectionReadFraction(',
+      ]) {
+        expect(
+          containsIdentifierCall(methodBody(main, sig), '_bookReadStatus'),
+          isTrue,
+          reason: '$sig 必须经 _bookReadStatus 判读完，不另写一套',
+        );
+      }
+    });
 
-      final String toggle = methodBody(
-        main,
+    test('读完集由 drift watch 驱动：写点不手动失效 provider、不手改镜像', () {
+      // 写点只写库；新值经 completedEpubBookKeysProvider（watch 流）推到 build 里的
+      // listen，由它同步 _completedBookKeys、重绘并通知合集详情页重算。
+      final RegExp assign = RegExp(r'_completedBookKeys\s*=(?!=)');
+      for (final String sig in <String>[
         'Future<void> _toggleBookCompleted(',
+        'Future<void> _setCollectionMembersCompleted(',
+      ]) {
+        final String body = maskComments(methodBody(main, sig));
+        expect(
+          containsIdentifier(body, 'completedEpubBookKeysProvider'),
+          isFalse,
+          reason: '$sig 不该再手动失效 completedEpubBookKeysProvider',
+        );
+        expect(
+          assign.hasMatch(body),
+          isFalse,
+          reason: '$sig 不该手改 _completedBookKeys 镜像',
+        );
+      }
+      final String build = maskComments(methodBody(main, 'Widget build('));
+      final int listenAt = build.indexOf(
+        'ref.listen<AsyncValue<Set<String>>>(completedEpubBookKeysProvider',
       );
+      expect(listenAt, isNonNegative);
+      final String listener = build.substring(listenAt, listenAt + 600);
+      expect(containsIdentifierCall(listener, '_rebuild'), isTrue);
       expect(
-        containsIdentifier(toggle, '_completedBookKeys'),
+        containsIdentifierCall(listener, '_bumpMemberInfoRevision'),
         isTrue,
-        reason: '单本切换读完后必须同步更新内存读完集',
-      );
-      expect(
-        containsIdentifier(toggle, 'completedEpubBookKeysProvider'),
-        isTrue,
-        reason: '单本切换读完后必须失效 completedEpubBookKeysProvider',
-      );
-      expect(
-        containsIdentifierCall(toggle, '_bumpMemberInfoRevision'),
-        isTrue,
-        reason: '单本切换读完后必须通知合集详情页重算',
       );
 
-      final String batch = methodBody(
-        main,
-        'Future<void> _setCollectionMembersCompleted(',
+      final String source = maskComments(
+        File(
+          'lib/src/media/sources/reader_fushi_source.dart',
+        ).readAsStringSync(),
       );
       expect(
-        containsIdentifier(batch, 'completedEpubBookKeysProvider'),
+        RegExp(
+          r'completedEpubBookKeysProvider\s*=\s*StreamProvider<Set<String>>',
+        ).hasMatch(source),
         isTrue,
-        reason: '批量标记读完后必须失效 completedEpubBookKeysProvider',
       );
-      expect(
-        containsIdentifierCall(batch, '_bumpMemberInfoRevision'),
-        isTrue,
-        reason: '批量标记读完后必须通知合集详情页重算',
-      );
+      expect(source.contains('watchCompletedEpubBookKeys()'), isTrue);
+
+      // 按类：全 lib 不许再有人手动失效这条流（失效只会重订阅，掩盖漏推）。
+      final List<String> offenders = <String>[
+        for (final FileSystemEntity f in Directory(
+          'lib',
+        ).listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              RegExp(
+                r'invalidate\(\s*completedEpubBookKeysProvider',
+              ).hasMatch(maskComments(f.readAsStringSync())))
+            f.path,
+      ];
+      expect(offenders, isEmpty);
     });
   });
 }

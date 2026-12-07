@@ -19,7 +19,7 @@ void main() {
   test('最近读过且未读完的那本优先', () {
     expect(
       pick(const <CollectionMemberInfo?>[
-        CollectionMemberInfo(completed: true, lastReadAt: 900),
+        CollectionMemberInfo(finished: true, lastReadAt: 900),
         CollectionMemberInfo(lastReadAt: 100),
         CollectionMemberInfo(),
         CollectionMemberInfo(),
@@ -33,7 +33,7 @@ void main() {
     expect(
       pick(const <CollectionMemberInfo?>[
         CollectionMemberInfo(lastReadAt: 100),
-        CollectionMemberInfo(completed: true, lastReadAt: 999),
+        CollectionMemberInfo(finished: true, lastReadAt: 999),
       ]),
       0,
     );
@@ -43,7 +43,7 @@ void main() {
     expect(
       pick(const <CollectionMemberInfo?>[
         null,
-        CollectionMemberInfo(completed: true),
+        CollectionMemberInfo(finished: true),
         CollectionMemberInfo(),
       ]),
       2,
@@ -53,8 +53,8 @@ void main() {
   test('没有在读的：取最后读的那本（即使已读完），不回落首本', () {
     expect(
       pick(const <CollectionMemberInfo?>[
-        CollectionMemberInfo(completed: true, lastReadAt: 100),
-        CollectionMemberInfo(completed: true, lastReadAt: 200),
+        CollectionMemberInfo(finished: true, lastReadAt: 100),
+        CollectionMemberInfo(finished: true, lastReadAt: 200),
         null,
         null,
       ]),
@@ -65,8 +65,8 @@ void main() {
   test('最近读的那本已读完、后面有未读的已下载卷：接着读下一卷，不重开读完的', () {
     expect(
       pick(const <CollectionMemberInfo?>[
-        CollectionMemberInfo(completed: true, lastReadAt: 100),
-        CollectionMemberInfo(completed: true, lastReadAt: 200),
+        CollectionMemberInfo(finished: true, lastReadAt: 100),
+        CollectionMemberInfo(finished: true, lastReadAt: 200),
         null,
         CollectionMemberInfo(),
         CollectionMemberInfo(),
@@ -77,7 +77,7 @@ void main() {
     expect(
       pick(const <CollectionMemberInfo?>[
         CollectionMemberInfo(),
-        CollectionMemberInfo(completed: true, lastReadAt: 200),
+        CollectionMemberInfo(finished: true, lastReadAt: 200),
         null,
       ]),
       1,
@@ -100,8 +100,8 @@ void main() {
         );
     final ({int finished, int counted, double? progress}) s =
         summarizeCollectionMembers(<CollectionMemberEntry>[
-          entry('a', const CollectionMemberInfo(completed: true)),
-          entry('b', const CollectionMemberInfo(completed: true)),
+          entry('a', const CollectionMemberInfo(finished: true)),
+          entry('b', const CollectionMemberInfo(finished: true)),
           entry('c', const CollectionMemberInfo(lastReadAt: 5)),
           entry('d', null),
         ]);
@@ -118,8 +118,8 @@ void main() {
   test('全读完 / 全无信息时回落首本', () {
     expect(
       pick(const <CollectionMemberInfo?>[
-        CollectionMemberInfo(completed: true),
-        CollectionMemberInfo(completed: true),
+        CollectionMemberInfo(finished: true),
+        CollectionMemberInfo(finished: true),
       ]),
       0,
     );
@@ -130,7 +130,7 @@ void main() {
     expect(pickContinueMember(const <CollectionMemberEntry>[]), isNull);
   });
 
-  group('进度满格与读完口径对齐 classifyShelfReadStatus', () {
+  group('读完只认调用方判出的 finished（判据唯一在 classifyShelfReadStatus）', () {
     CollectionMemberEntry entry(String key, CollectionMemberInfo? info) =>
         CollectionMemberEntry(
           row: MediaCollectionItemRow(
@@ -145,43 +145,36 @@ void main() {
           info: info,
         );
 
-    test('progress >= 1.0 视同已读完；< 1.0（如 0.99）未标 completed 仍为在读', () {
+    test('本类不按浮点进度另判：progress 1.0 但调用方没判读完 → 在读', () {
       const CollectionMemberInfo full = CollectionMemberInfo(progress: 1.0);
-      expect(full.isFinished, isTrue);
-      expect(full.readStatus, ShelfReadStatus.finished);
-
-      const CollectionMemberInfo almost = CollectionMemberInfo(progress: 0.99);
-      expect(almost.isFinished, isFalse);
-      expect(almost.readStatus, ShelfReadStatus.reading);
-
-      const CollectionMemberInfo nanProgress = CollectionMemberInfo(
-        progress: double.nan,
+      expect(full.readStatus, ShelfReadStatus.reading);
+      const CollectionMemberInfo done = CollectionMemberInfo(
+        progress: 0.99,
+        finished: true,
       );
-      expect(nanProgress.isFinished, isFalse);
-
-      const CollectionMemberInfo infProgress = CollectionMemberInfo(
-        progress: double.infinity,
-      );
-      expect(infProgress.isFinished, isFalse);
+      expect(done.readStatus, ShelfReadStatus.finished);
     });
 
-    test('summarizeCollectionMembers 计入满进度成员，不计 0.99 未标成员', () {
+    test('summarizeCollectionMembers 按 finished 计读完、读完成员按满格计进度', () {
       final ({int finished, int counted, double? progress}) s =
           summarizeCollectionMembers(<CollectionMemberEntry>[
-            entry('a', const CollectionMemberInfo(completed: true)),
-            entry('b', const CollectionMemberInfo(progress: 1.0)),
-            entry('c', const CollectionMemberInfo(progress: 0.99)),
+            entry('a', const CollectionMemberInfo(finished: true)),
+            entry(
+              'b',
+              const CollectionMemberInfo(progress: 0.99, finished: true),
+            ),
+            entry('c', const CollectionMemberInfo(progress: 0.5)),
           ]);
       expect(s.finished, 2);
       expect(s.counted, 3);
-      expect(s.progress, closeTo((1.0 + 1.0 + 0.99) / 3, 1e-9));
+      expect(s.progress, closeTo((1.0 + 1.0 + 0.5) / 3, 1e-9));
     });
 
-    test('pickContinueIndex 将 progress == 1.0 视为已读完并推进到下一卷', () {
+    test('pickContinueIndex 跳过调用方判为读完的成员，推进到下一卷', () {
       expect(
         pick(const <CollectionMemberInfo?>[
-          CollectionMemberInfo(progress: 1.0, lastReadAt: 100),
-          CollectionMemberInfo(progress: 1.0, lastReadAt: 200),
+          CollectionMemberInfo(progress: 1.0, lastReadAt: 100, finished: true),
+          CollectionMemberInfo(progress: 1.0, lastReadAt: 200, finished: true),
           CollectionMemberInfo(),
         ]),
         2,
