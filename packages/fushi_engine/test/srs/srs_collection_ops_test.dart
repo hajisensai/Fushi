@@ -408,76 +408,75 @@ const String _kernelViewsJson =
 
 /// 线格式金样（回包）：形状由目录 / 线格式层自己定的操作，给回包 `result` 的字面量；null = 形状是领域类型的
 /// （见测试里的说明）。对目录穷举。
-List<String>? _resultGoldens(SrsCollectionOp<Object?, Object?> op) =>
-    switch (op) {
-      SrsCollectionOp.hello ||
-      SrsCollectionOp.rwkvStart ||
-      SrsCollectionOp.resetCard ||
-      SrsCollectionOp.changeNoteType ||
-      SrsCollectionOp.updateNote ||
-      SrsCollectionOp.deleteNote ||
-      SrsCollectionOp.restoreNote ||
-      SrsCollectionOp.setSuspended ||
-      SrsCollectionOp.buryUntil ||
-      SrsCollectionOp.setFlag ||
-      SrsCollectionOp.moveCard ||
-      SrsCollectionOp.resetDeckParams => <String>['null'],
-      SrsCollectionOp.deckTree ||
-      SrsCollectionOp.notes ||
-      SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
-      SrsCollectionOp.noteTypeRefs ||
-      SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
-      // BUG-5650：预演只有卡片计数，不再逐条笔记带新字段值过线。
-      SrsCollectionOp.previewNoteTypeChange => <String>[
-        '{"from":{"id":"a","tag":"g"},"to":{"id":"b","tag":"h"},"linked":1,"dropped":2}',
-      ],
-      SrsCollectionOp.sourceTypeOf => <String>[
-        '{"type":{"id":"t","tag":"g"}}',
-        '{"mixed":true}',
-        '{"missing":"n"}',
-      ],
-      SrsCollectionOp.limitUnitLegacyDecks ||
-      SrsCollectionOp.canonicalIds ||
-      SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
-      SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
-      SrsCollectionOp.expandFields ||
-      SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
-      SrsCollectionOp.entityEdits => <String>[
-        '[["{}",5],["{\\"k\\":1}",null]]',
-      ],
-      SrsCollectionOp.undo => <String>['true', 'false'],
-      SrsCollectionOp.migrateLegacyLapis ||
-      SrsCollectionOp.rescheduleDeck ||
-      SrsCollectionOp.undoLogs => <String>['2'],
-      SrsCollectionOp.createNote => <String>['"n"'],
-      SrsCollectionOp.extendTodayLimits => <String>['{"n":3,"r":4}'],
-      SrsCollectionOp.editFieldsUndoable => <String>['[$_undoItemJson]', '[]'],
-      SrsCollectionOp.editHistory => <String>[
-        '[{"key":"f/x","value":{"a":1},"writer":"w","device":"d","at":42,'
-            '"machine":true,"tagAdded":"t","purged":true}]',
-      ],
-      SrsCollectionOp.dayContext ||
-      SrsCollectionOp.deckSummaries ||
-      SrsCollectionOp.todayReviewSummary ||
-      SrsCollectionOp.deckSummary ||
-      SrsCollectionOp.studyState ||
-      SrsCollectionOp.cardRow ||
-      SrsCollectionOp.cardRows ||
-      SrsCollectionOp.cardsOfNote ||
-      SrsCollectionOp.cardDetail ||
-      SrsCollectionOp.renderCard ||
-      SrsCollectionOp.preview ||
-      SrsCollectionOp.history ||
-      SrsCollectionOp.syncConflicts ||
-      SrsCollectionOp.browseCommand ||
-      SrsCollectionOp.answerAndStudy ||
-      SrsCollectionOp.resetCards ||
-      SrsCollectionOp.setDueDays ||
-      SrsCollectionOp.editFields ||
-      SrsCollectionOp.editFieldsBatch ||
-      SrsCollectionOp.revertEdits ||
-      SrsCollectionOp.writeEdits => null,
-    };
+List<String>? _resultGoldens(
+  SrsCollectionOp<Object?, Object?> op,
+) => switch (op) {
+  SrsCollectionOp.hello ||
+  SrsCollectionOp.rwkvStart ||
+  SrsCollectionOp.resetCard ||
+  SrsCollectionOp.changeNoteType ||
+  SrsCollectionOp.updateNote ||
+  SrsCollectionOp.deleteNote ||
+  SrsCollectionOp.restoreNote ||
+  SrsCollectionOp.setSuspended ||
+  SrsCollectionOp.buryUntil ||
+  SrsCollectionOp.setFlag ||
+  SrsCollectionOp.moveCard ||
+  SrsCollectionOp.resetDeckParams => <String>['null'],
+  SrsCollectionOp.deckTree ||
+  SrsCollectionOp.notes ||
+  SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
+  SrsCollectionOp.noteTypeRefs ||
+  SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
+  // BUG-5650：预演只有卡片计数，不再逐条笔记带新字段值过线。
+  SrsCollectionOp.previewNoteTypeChange => <String>[
+    '{"from":{"id":"a","tag":"g"},"to":{"id":"b","tag":"h"},"linked":1,"dropped":2}',
+  ],
+  SrsCollectionOp.sourceTypeOf => <String>[
+    '{"type":{"id":"t","tag":"g"}}',
+    '{"mixed":true}',
+    '{"missing":"n"}',
+  ],
+  SrsCollectionOp.limitUnitLegacyDecks ||
+  SrsCollectionOp.canonicalIds ||
+  SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
+  SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
+  SrsCollectionOp.expandFields ||
+  SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
+  SrsCollectionOp.entityEdits => <String>['[["{}",5],["{\\"k\\":1}",null]]'],
+  SrsCollectionOp.undo => <String>['true', 'false'],
+  SrsCollectionOp.migrateLegacyLapis ||
+  SrsCollectionOp.rescheduleDeck ||
+  SrsCollectionOp.undoLogs => <String>['2'],
+  SrsCollectionOp.createNote => <String>['"n"'],
+  SrsCollectionOp.extendTodayLimits => <String>['{"n":3,"r":4}'],
+  SrsCollectionOp.editFieldsUndoable => <String>['[$_undoItemJson]', '[]'],
+  SrsCollectionOp.editHistory => <String>[
+    '[{"key":"f/x","value":{"a":1},"writer":"w","device":"d","at":42,'
+        '"machine":true,"tagAdded":"t","purged":true}]',
+  ],
+  SrsCollectionOp.dayContext ||
+  SrsCollectionOp.deckSummaries ||
+  SrsCollectionOp.todayReviewSummary ||
+  SrsCollectionOp.deckSummary ||
+  SrsCollectionOp.studyState ||
+  SrsCollectionOp.cardRow ||
+  SrsCollectionOp.cardRows ||
+  SrsCollectionOp.cardsOfNote ||
+  SrsCollectionOp.cardDetail ||
+  SrsCollectionOp.renderCard ||
+  SrsCollectionOp.preview ||
+  SrsCollectionOp.history ||
+  SrsCollectionOp.syncConflicts ||
+  SrsCollectionOp.browseCommand ||
+  SrsCollectionOp.answerAndStudy ||
+  SrsCollectionOp.resetCards ||
+  SrsCollectionOp.setDueDays ||
+  SrsCollectionOp.editFields ||
+  SrsCollectionOp.editFieldsBatch ||
+  SrsCollectionOp.revertEdits ||
+  SrsCollectionOp.writeEdits => null,
+};
 
 void main() {
   test('主机分派表：每个操作绑的处理函数就是它自己的', () {

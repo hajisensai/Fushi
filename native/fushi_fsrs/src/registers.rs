@@ -1868,7 +1868,11 @@ mod tests {
         // 判据必须与单键 [write_is_noop] 一致（BUG-5881 的删除规则不能在批量路径上丢掉）。
         let judge = EntityJudge::of(&stored).unwrap();
         let _ = judge.write_is_noop("f/x", &json!("A"));
-        assert_eq!(judge.write_is_noop(key, v), noop, "EntityJudge 与 write_is_noop 同一判据");
+        assert_eq!(
+            judge.write_is_noop(key, v),
+            noop,
+            "EntityJudge 与 write_is_noop 同一判据"
+        );
         (pending, ent.deleted_at(), noop)
     }
 
