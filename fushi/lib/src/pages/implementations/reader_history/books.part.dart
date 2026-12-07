@@ -220,7 +220,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     // TODO-919 / BUG-441：占位/封面 fallback 图标随卡片类型走——EPUB 有声书配对行
     // 用耳机，纯字幕书用字幕，与副行保持同一判据。
     final IconData fallbackIcon = isEpubBackedAudiobookSrt(book)
-        ? Icons.headphones_outlined
+        ? FushiIcons.audiobook
         : Icons.subtitles_outlined;
     // TODO-1191：SRT 卡封面优先用「编辑信息」弹窗写入的 override thumbnail（经
     // [MediaSource.setOverrideThumbnailFromMediaItem]，与 EPUB 等其它书卡同源）。
@@ -487,7 +487,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         return <DialogAction>[
           DialogListAction(
             label: t.remote_book_audiobook_download,
-            icon: Icons.cloud_download_outlined,
+            icon: FushiIcons.cloudDownload,
             group: DialogActionGroup.content,
             onPressed: () => _downloadRemoteAudiobookOnly(
               _remoteAudiobookOnlyFor(bookKey)!,
@@ -577,7 +577,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         return <DialogAction>[
           DialogListAction(
             label: t.media_file_location_open,
-            icon: Icons.folder_open_outlined,
+            icon: FushiIcons.folderOpen,
             slot: ItemMenuSlot.more,
             onPressed: () => _openBookFileLocation(bookKey),
           ),
@@ -588,7 +588,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         return <DialogAction>[
           DialogListAction(
             label: t.media_stats_action,
-            icon: Icons.insights_outlined,
+            icon: FushiIcons.statistics,
             group: DialogActionGroup.progress,
             onPressed: () => _openItemStatistics(item, <String>{
               if (bookKey.isNotEmpty) bookKey,
@@ -763,9 +763,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             label: isManga
                 ? t.book_convert_to_book_action
                 : t.book_convert_to_manga_action,
-            icon: isManga
-                ? Icons.menu_book_outlined
-                : Icons.auto_stories_outlined,
+            icon: isManga ? FushiIcons.books : FushiIcons.readingMode,
             group: DialogActionGroup.content,
             onPressed: () => _convertBookFormat(
               bookKey,
@@ -785,7 +783,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         return <DialogAction>[
           DialogListAction(
             label: t.manga_series_open_series,
-            icon: Icons.auto_stories_outlined,
+            icon: FushiIcons.readingMode,
             slot: ItemMenuSlot.primary,
             onPressed: () {
               Navigator.pop(context);
@@ -959,7 +957,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // TODO-1094：SRT 无自选封面且未关联 EPUB 封面时，长按对话框显示与网格
         // `_buildSrtCover` 同判据的占位图标（耳机/字幕），而非整块隐藏封面区。
         coverFallbackIcon: isEpubBackedAudiobookSrt(book)
-            ? Icons.headphones_outlined
+            ? FushiIcons.audiobook
             : Icons.subtitles_outlined,
         extraActions: (_) => _srtExtraActions(
           ctx,

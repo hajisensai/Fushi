@@ -13,6 +13,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart' show ttsRenderJobJson;
@@ -56,7 +58,8 @@ class TtsStudioOpsDeps {
   });
 
   factory TtsStudioOpsDeps.of(OpContext context) {
-    TtsServices tts() => TtsServices.of(context.appModel.prefsRepo);
+    TtsServices tts() =>
+        TtsServices.of(context.ref.read(preferencesRepositoryProvider));
     return TtsStudioOpsDeps(
       gates: context.gates,
       queue: () => ttsRenderQueueFor(context.appModel),

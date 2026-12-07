@@ -55,7 +55,7 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
     add(t.audiobook_import, FushiIcons.audiobook, importAudiobook);
   }
   if (reimportAudiobook != null) {
-    add(t.srt_book_reimport, Icons.headphones_outlined, reimportAudiobook);
+    add(t.srt_book_reimport, FushiIcons.audiobook, reimportAudiobook);
   }
   if (importMangaAudio != null) {
     add(t.manga_audio_import, FushiIcons.importFile, importMangaAudio);
@@ -82,6 +82,6 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
 DialogQuickAction standaloneSrtReimportAction(VoidCallback onPressed) =>
     DialogQuickAction(
       label: t.srt_book_reimport,
-      icon: Icons.headphones_outlined,
+      icon: FushiIcons.audiobook,
       onPressed: onPressed,
     );
