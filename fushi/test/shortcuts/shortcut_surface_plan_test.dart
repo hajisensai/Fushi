@@ -401,7 +401,7 @@ void main() {
       /// [e] 作为实参**直接**交给的那个调用的名字；不是实参返回 null。
       String? enclosingCall(ast.Expression e) {
         ast.AstNode? node = e.parent;
-        if (node is ast.NamedExpression) node = node.parent;
+        if (node is ast.NamedArgument) node = node.parent;
         if (node is! ast.ArgumentList) return null;
         return switch (node.parent) {
           ast.MethodInvocation(:final ast.SimpleIdentifier methodName) =>
