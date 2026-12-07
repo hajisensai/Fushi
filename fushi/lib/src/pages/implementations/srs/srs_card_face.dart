@@ -2617,22 +2617,26 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   }
 
   /// Linux：向回环服务登记这面卡（BUG-5964），拿到源后再建平台视图、算文档。
+  ///
+  /// 只有登记本身（起服务、读写端口文件）包在 `try` 里：算文档要读外观等偏好，那一步的失败
+  /// 不该被当成「回环服务起不来」吞掉记一笔日志。
   Future<void> _registerLoopback() async {
+    final SrsCardLoopbackRoute route;
     try {
-      final SrsCardLoopbackRoute route = await SrsCardLoopbackServer.instance
-          .register(_respond);
-      if (!mounted) {
-        route.close();
-        return;
-      }
-      setState(() {
-        _route = route;
-        _origin = route.origin;
-      });
-      _syncDocument();
+      route = await SrsCardLoopbackServer.instance.register(_respond);
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsWebCardFace.loopback', e, stack);
+      return;
     }
+    if (!mounted) {
+      route.close();
+      return;
+    }
+    setState(() {
+      _route = route;
+      _origin = route.origin;
+    });
+    _syncDocument();
   }
 
   /// 把当前文档交给 [_sync]（源还没定下时什么也不做，登记好后由 [_registerLoopback] 补上）。

@@ -286,7 +286,9 @@ void main() {
       }
 
       // 3. 复习库经互联同步到服务器（首次同步确认 = 用户在复习页点了「开始同步」）。
-      await appModel.setSrsSync2MergeConfirmed(true);
+      await container
+          .read(preferencesRepositoryProvider)
+          .setSrsSync2MergeConfirmed(true);
       final SrsAppRuntime runtime = container.read(srsAppRuntimeProvider)!;
       Future<void> syncOnce(String label) async {
         final Stopwatch clock = Stopwatch()..start();
