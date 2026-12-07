@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Elk sjabloon maakt één kaart; open er een om de indeling te wijzigen",
   "srs_note_types_term_chip": "Opzoeken vergelijkt met: $name",
   "srs_note_types_term_field": "Woordveld",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Herhalingsmarkeringen in de opzoekpopup vergelijken woorden met dit veld",
   "srs_note_types_term_field_none": "Geen",
   "srs_note_types_title": "Notitietypen",

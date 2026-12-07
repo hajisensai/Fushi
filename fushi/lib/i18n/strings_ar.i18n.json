@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "كل قالب ينشئ بطاقة واحدة؛ افتح أحدها لتغيير تخطيطه",
   "srs_note_types_term_chip": "مطابقات البحث: $name",
   "srs_note_types_term_field": "حقل الكلمة",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "تطابق علامات المراجعة في نافذة البحث المنبثقة الكلمات مع هذا الحقل",
   "srs_note_types_term_field_none": "لا شيء",
   "srs_note_types_title": "أنواع الملاحظات",

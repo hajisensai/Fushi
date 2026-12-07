@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Setiap templat membuat satu kartu; buka salah satunya untuk mengubah tata letaknya",
   "srs_note_types_term_chip": "Pencocokan pencarian: $name",
   "srs_note_types_term_field": "Bidang kata",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Tanda ulasan di popup pencarian mencocokkan kata dengan bidang ini",
   "srs_note_types_term_field_none": "Tidak ada",
   "srs_note_types_title": "Tipe catatan",

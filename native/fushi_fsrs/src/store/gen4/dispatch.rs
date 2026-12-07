@@ -822,7 +822,8 @@ fn run(
 /// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是从它到当前的每一版都能就地
 /// 升级（`cache.rs` `IN_PLACE_UPGRADES`，BUG-5547 / BUG-5881）：按顺序做那几步、记下当前修订号，不在这一个写事务里整层
 /// 重建（[InPlaceStep::RwkvLastFill] 记回填游标 [RWKV_FILL_KEY]，表由宿主分批回填 `rwkv_last_fill`；
-/// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记）。回包 `{changed, settled?, rwkvLastFill?}`：
+/// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记；[InPlaceStep::WordField] 逐条笔记只重算 `term_key` /
+/// `reading_key`）。回包 `{changed, settled?, rwkvLastFill?}`：
 /// `changed` = 缓存行变过（整层重建，或就地升级重算了行；宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填
 /// 还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
@@ -860,6 +861,11 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     // 已删笔记的待裁决判据（BUG-5881）：重算标着待裁决的已删笔记。
                     InPlaceStep::DeletedPending => {
                         changed |= Index::new(t, col).recheck_deleted_pending()? > 0;
+                    }
+                    // 单词字段按字段名认、词条键先去样式块（BUG-5816）：只有笔记行的 term_key / reading_key 变了，逐条笔记
+                    // 只重算这两列（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
+                    InPlaceStep::WordField => {
+                        changed |= Index::new(t, col).refresh_term_keys()? > 0;
                     }
                 }
             }

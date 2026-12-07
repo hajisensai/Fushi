@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "템플릿마다 카드가 하나씩 만들어집니다. 템플릿을 열어 레이아웃을 바꾸세요",
   "srs_note_types_term_chip": "조회 일치: $name",
   "srs_note_types_term_field": "단어 필드",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "조회 팝업의 복습 표시는 이 필드와 단어를 대조합니다",
   "srs_note_types_term_field_none": "없음",
   "srs_note_types_title": "노트 유형",

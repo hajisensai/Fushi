@@ -397,6 +397,7 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
       ],
       css: v['css']! as String,
       termFieldId: v['tf'] as String?,
+      effectiveTermFieldId: v['te'] as String?,
       freqFieldId: v['qf'] as String?,
       effectiveFreqFieldId: v['qe'] as String?,
       sortFieldId: v['sf'] as String?,

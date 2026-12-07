@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Jede Vorlage erzeugt eine Karte; öffne eine, um ihr Layout zu ändern",
   "srs_note_types_term_chip": "Nachschlagen vergleicht: $name",
   "srs_note_types_term_field": "Wortfeld",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Wiederholungsmarkierungen im Nachschlage-Popup vergleichen Wörter mit diesem Feld",
   "srs_note_types_term_field_none": "Keines",
   "srs_note_types_title": "Notiztypen",

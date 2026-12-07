@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Her şablon bir kart oluşturur; düzenini değiştirmek için birini açın",
   "srs_note_types_term_chip": "Arama eşleşmeleri: $name",
   "srs_note_types_term_field": "Kelime alanı",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Sözlük açılır penceresindeki tekrar işaretleri kelimeleri bu alanla eşleştirir",
   "srs_note_types_term_field_none": "Yok",
   "srs_note_types_title": "Not türleri",

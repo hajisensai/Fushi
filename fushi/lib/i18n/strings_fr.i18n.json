@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Chaque modèle crée une carte ; ouvrez-en un pour modifier sa mise en page",
   "srs_note_types_term_chip": "Recherche par : $name",
   "srs_note_types_term_field": "Champ du mot",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Les marques de révision de la fenêtre de recherche comparent les mots à ce champ",
   "srs_note_types_term_field_none": "Aucun",
   "srs_note_types_title": "Types de note",

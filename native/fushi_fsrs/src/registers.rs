@@ -906,6 +906,11 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
     // 显式设的 `freq`（字段还在时），否则名为 `FreqSort` / `FrequencyRank` 的字段（去首尾空白、不分大小写——Lapis 及其衍生类型、
     // 从 Anki 导入的同类笔记都用这个名字）；都没有 = None。
     let freq_effective = effective_frequency_field(freq.as_deref(), &live_fields);
+    // 实际生效的单词字段（笔记缓存行 `term_key` 的来源：查词弹窗的复习标记与制卡查重都按它匹配；编辑页「单词字段」
+    // 的「自动」也显示它，规则只在这里写一次）：显式设的 / 内置默认的 `term`（字段还在时），否则第一个名字像单词
+    // 字段的字段（[WORD_FIELD_NAMES]）；都没有 = None。从 Anki 导入、AnkiConnect 建的笔记类型没有显式设置，以前
+    // 这里一律 None，整类笔记查不到（BUG-5816）。
+    let term_effective = effective_term_field(term.as_deref(), &live_fields);
     // 排序字段（Anki 的 sort field `sortf`）：浏览页的主字段、排序列与笔记缓存 `sort_field` 都读它。显式设的字段
     // 还在就用它，否则第一个字段（规则只在这里写一次，`se` 是生效值）。
     let sort = as_str(ent.value("sortField"), "sortField")?.map(str::to_owned);
@@ -932,6 +937,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         "dt": defined_templates.items.iter().map(template_json).collect::<Vec<_>>(),
         "css": css,
         "tf": term,
+        "te": term_effective,
         "qf": freq,
         "qe": freq_effective,
         "sf": sort,
@@ -968,6 +974,57 @@ fn browse_fields(
     // 选过的字段一个都不剩（被删 / 后来被选成排序字段 / 同步来的别名对不上）：回到自动，而不是悄悄变成
     // 「不显示副字段」——那只有显式存空列表才算。
     Ok(if live.is_empty() { None } else { Some(live) })
+}
+
+/// 单词字段的候选名（已按 [normalize_field_role_name] 归一），见 [note_type_view] 里 `te` 的说明。
+///
+/// 名单的唯一登记源是 Dart 的字段角色表（`packages/fushi_anki/lib/src/fushi_field_role.dart` 的
+/// `FieldRoleConsumer.reviewWordField`）；这里是内核要用的副本，两边由
+/// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表，改名单两边一起改。
+pub(crate) const WORD_FIELD_NAMES: &[&str] = &[
+    "expression",
+    "term",
+    "word",
+    "vocab",
+    "vocabulary",
+    "headword",
+    "front",
+    "target",
+    "targetword",
+    "单词",
+    "單詞",
+    "生词",
+    "词语",
+    "詞語",
+    "単語",
+    "見出し語",
+    "词汇",
+    "語彙",
+    "正面",
+    "表面",
+    "단어",
+];
+
+/// 字段名归一（Dart `normalizeFieldRoleName`）：小写，去掉空白与常见分隔符（`Target Word` = `target_word`）。
+fn normalize_field_role_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !"_-.:/·・（）()[]【】「」".contains(*c))
+        .collect()
+}
+
+/// 见 [note_type_view] 里 `te` 的说明。多个字段都像单词字段时取字段顺序最前的（Anki 笔记类型的单词字段
+/// 几乎总在前面，且与「排序字段」默认取第一个字段同一取向）。
+fn effective_term_field(explicit: Option<&str>, fields: &[FieldDef]) -> Option<String> {
+    if let Some(id) = explicit {
+        if fields.iter().any(|f| f.id == id) {
+            return Some(id.to_owned());
+        }
+    }
+    fields
+        .iter()
+        .find(|f| WORD_FIELD_NAMES.contains(&normalize_field_role_name(&f.name).as_str()))
+        .map(|f| f.id.clone())
 }
 
 /// 见 [note_type_view] 里 `qe` 的说明。
@@ -2199,6 +2256,71 @@ mod tests {
         ]);
         assert_eq!(v["sf"], "c");
         assert_eq!(v["se"], "a");
+    }
+
+    /// 单词字段（BUG-5816）：`tf` 是显式 / 内置默认的设置，`te` 是生效值——没设时按字段名认（归一后比，字段顺序最前的
+    /// 那个），显式设的优先，显式设的字段删了回到按名字认；`Kanji` 不认（汉字卡组的字段是单个汉字）；都认不出 = None。
+    #[test]
+    fn word_field_is_detected_by_name_when_not_set() {
+        let edit = |seq: i64, key: &str, v: Value| {
+            json!({
+                "p": "p", "k": "notetype", "e": "NT", "f": key, "w": "dev", "s": seq,
+                "v": v, "hlc": format!("{}:0:dev", 1_700_000_000_000i64 + seq),
+            })
+            .to_string()
+        };
+        let payload = json!({"ankiNum": 1, "ntKind": "standard"});
+        let view = |all: &[String]| -> Value {
+            let stored: Vec<StoredEdit<'_>> =
+                all.iter().map(|j| (j.as_str(), None, None)).collect();
+            note_type_view_of(&payload, &stored, &Value::Null).unwrap()
+        };
+        let kaishi = [
+            edit(1, "fieldDef/k", json!({"name": "Kanji", "ord": 0})),
+            edit(2, "fieldDef/w", json!({"name": " Target_Word ", "ord": 1})),
+            edit(3, "fieldDef/x", json!({"name": "Word", "ord": 2})),
+            edit(4, "fieldDef/m", json!({"name": "Meaning", "ord": 3})),
+        ];
+        let v = view(&kaishi);
+        assert_eq!(v["tf"], Value::Null);
+        assert_eq!(v["te"], "w", "Kanji 不认；两个都像时取字段顺序最前的");
+
+        let mut set = kaishi.to_vec();
+        set.push(edit(5, "termField", json!("m")));
+        let v = view(&set);
+        assert_eq!((v["tf"].as_str(), v["te"].as_str()), (Some("m"), Some("m")));
+
+        set.push(edit(
+            6,
+            "fieldDef/m",
+            json!({"name": "Meaning", "ord": 3, "deleted": true}),
+        ));
+        assert_eq!(view(&set)["te"], "w", "显式设的字段删了：回到按名字认");
+
+        let v = view(&[
+            edit(1, "fieldDef/a", json!({"name": "単語", "ord": 0})),
+            edit(2, "fieldDef/b", json!({"name": "Front", "ord": 1})),
+        ]);
+        assert_eq!(v["te"], "a");
+
+        let v = view(&[
+            edit(1, "fieldDef/a", json!({"name": "Kanji", "ord": 0})),
+            edit(2, "fieldDef/b", json!({"name": "Notes", "ord": 1})),
+        ]);
+        assert_eq!(v["te"], Value::Null);
+
+        // 内置类型的默认单词字段照旧算「设了」（`tf` 不空），不按名字另认。
+        let builtin = json!({
+            "name": "B", "css": "", "termFieldId": "b",
+            "fields": [
+                {"id": "a", "name": "Word", "ord": 0},
+                {"id": "b", "name": "Sentence", "ord": 1},
+            ],
+            "templates": [],
+        });
+        let none: Vec<StoredEdit<'_>> = Vec::new();
+        let v = note_type_view_of(&payload, &none, &builtin).unwrap();
+        assert_eq!((v["tf"].as_str(), v["te"].as_str()), (Some("b"), Some("b")));
     }
 
     #[test]

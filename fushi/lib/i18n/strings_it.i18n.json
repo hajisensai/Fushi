@@ -11960,6 +11960,7 @@
   "srs_note_types_templates_hint": "Ogni template crea una carta; aprine uno per cambiarne il layout",
   "srs_note_types_term_chip": "Corrispondenze di ricerca: $name",
   "srs_note_types_term_field": "Campo della parola",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "I segni di ripasso nel popup di ricerca confrontano le parole con questo campo",
   "srs_note_types_term_field_none": "Nessuno",
   "srs_note_types_title": "Tipi di nota",
