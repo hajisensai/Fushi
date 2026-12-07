@@ -1,0 +1,10 @@
+## BUG-5634 · Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩）
+- **报告**：2026-11-29（PR #4662 的 Linux 桌面验证中发现：Docker 容器里没有 `/dev/input`，debug 包启动即 `terminate called after throwing an instance of 'std::runtime_error'`，退出码 134）
+- **真实性**：✅ 真 bug（Flutter 3.50 引擎，debug / profile / release 三种 `libflutter_linux_gtk.so` 都一样）。
+  - 引擎库导出 LLVM libunwind 的 10 个符号（`_Unwind_RaiseException`、`_Unwind_Resume`、`_Unwind_ForcedUnwind`、`_Unwind_DeleteException`、`_Unwind_GetGR/SetGR/GetIP/SetIP/GetLanguageSpecificData/GetRegionStart`），**没有** `_Unwind_GetIPInfo`；可执行文件的 DT_NEEDED 里它排在 libgcc_s 前面（`fushi/linux/runner/CMakeLists.txt:37` 只链 `flutter`，libgcc_s 由 libstdc++ 间接带进来、排在最后）。动态链接器按装载顺序取第一个定义，于是 g++ 编的代码一抛异常，`__cxa_throw` 进的是引擎里的 LLVM `_Unwind_RaiseException`，而 libstdc++ 的 `__gxx_personality_v0` 调的 `_Unwind_GetIPInfo` 落到 libgcc_s，拿 LLVM 的上下文查 libgcc 的结构，永远找不到处理器 → `std::terminate`，有匹配的 `catch` 也一样。
+  - 触发点之一：`ci/patches/hosted/gamepads_linux-0.1.2/linux/gamepads_linux_plugin.cc:135` 的 `try { event_loop_listen(); } catch (const std::exception&)` 本该吞掉缺 `/dev/input` 的 `std::runtime_error`，实际直接 terminate（容器、没有设备权限的沙箱、无 input 设备访问权的用户）。
+  - 同类：仓库里还有 `packages/flutter_inappwebview_linux/linux`（nlohmann::json 等，40+ 处 throw / try）、`third_party/flutter_onnxruntime/linux`（40+ 处）靠 C++ 异常走错误路径——任何一次被捕获的异常都会变成整个 app 崩溃。
+  - 验证：同一个包 `LD_PRELOAD=libgcc_s.so.1` 启动，缺 `/dev/input` 时打出 `Gamepad support disabled: Error reading existing connections` 并照常运行。
+- **[x] ① 已修复** — runner 用 `target_link_options(... BEFORE PRIVATE "LINKER:--push-state,--no-as-needed" "-lgcc_s" "LINKER:--pop-state")` 把 libgcc_s 排进 DT_NEEDED 的第一位，整套 `_Unwind_*` 对所有人（libstdc++、插件、runner）都解析到 libgcc。修在链接顺序这一层（类级），不在各插件里改成不抛异常。
+- **[x] ② 已加自动化测试** — `fushi/test/build/linux_runner_unwinder_order_guard_test.dart`（源码守卫：runner 的链接选项在 `flutter` 之前、出包脚本有顺序校验）；`tool/linux/build_bundle.sh` 出包时用 `readelf -d` 校验 `libgcc_s.so.1` 排在 `libflutter_linux_gtk.so` 之前，否则出包失败（release-desktop.yml 的 Linux 层每次都跑）。Docker 里不建 `/dev/input` 跑 `integration_test/app_smoke_test.dart`：修复后到主页通过，去掉链接选项则启动即 terminate。
+- **备注**：根子在引擎库不该导出半套 unwinder 符号，可向上游 Flutter 报告；上游改掉后这条链接选项无害，可留可删。
