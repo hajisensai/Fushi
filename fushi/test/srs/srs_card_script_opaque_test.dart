@@ -62,7 +62,13 @@ void main() {
     expect(out, contains('<img src="${_prefix}a.png">'));
     expect(out, contains('data-sound="b.mp3"'));
     expect(out, isNot(contains('data-sound="c.mp3"')));
-    expect(_scripts(out).last, _scripts(html).last);
+    // 真实脚本逐字不变（本文件的 _scripts 也是正则，同样会从注释切起，这里直接比原文）。
+    expect(
+      out,
+      endsWith(
+        '<script>var s = "[sound:c.mp3]"; var t = \' src="ghost.png"\';</script>',
+      ),
+    );
     expect(srsCardReferencedMedia(html), <String>{'a.png', 'b.mp3'});
     expect(srsExtractCardStyles(html).styles, <String>['.c{}']);
   });
