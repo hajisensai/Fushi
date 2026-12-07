@@ -2531,13 +2531,12 @@ void main() {
         of: block,
         matching: find.byType(FushiLogoTitle),
       );
-      // 艺术字先经 ImageStream 量宽高比再上屏：给真实事件循环几跳解码。
-      for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pump();
-      }
+      // 艺术字先经 ImageStream 量宽高比再上屏：按「已上屏」这个状态等真实解码。
+      await pumpRealUntil(
+        tester,
+        () => logoTitle.evaluate().isNotEmpty,
+        what: 'server logo title on the continue block',
+      );
       expect(logoTitle, findsOneWidget);
       expect(fetcher.fetched, contains('show-poster'));
       expect(tester.takeException(), isNull);

@@ -10,6 +10,7 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -26,6 +27,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-5924：视频页里不在本机库的媒体服务器剧（远端占位折成的合集）色块要画
@@ -65,6 +67,8 @@ void main() {
   late Directory storeDir;
 
   setUp(() async {
+    // 被测页要「在眼前」（当前顶层 tab），首帧之后的库写入才上墙。
+    showShellTabForTest(HomeTab.video);
     LocaleSettings.setLocale(AppLocale.en);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
