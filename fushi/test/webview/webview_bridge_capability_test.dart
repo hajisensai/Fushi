@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart' show kSrsGestureHandler;
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 
 import '../helpers/node_runtime.dart';
 
@@ -31,10 +32,12 @@ void main() {
       kSrsGestureHandler: WebViewBridgeGate.recentInput,
     });
     final WebViewBridgeCapability cap = WebViewBridgeCapability();
-    final String core = srsCardCapabilityScript(cap, const <String>[' ']);
+    final String core = srsCardCapabilityScript(cap, const <String>[
+      ' ',
+    ], shellUrl: SrsCardOrigin.interceptHttps.shellUrl);
     expect(core, contains(cap.secret));
     expect(core, contains("'use strict';"));
-    expect(core, contains(jsonQuote(srsCardShellUrl.toString())));
+    expect(core, contains(jsonQuote(SrsCardOrigin.interceptHttps.shellUrl)));
     // 秘密只进文档起始用户脚本：外壳 HTML（页面 fetch(location.href) 读得回）里没有。
     final String shell = srsCardShellHtml(
       themeCss: '',

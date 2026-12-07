@@ -10,6 +10,7 @@ import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_defs_layout.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -155,8 +156,11 @@ void main() {
             'core': srsCardCapabilityScript(
               WebViewBridgeCapability(),
               kSrsReviewBridgeKeys,
+              shellUrl: SrsCardOrigin.interceptHttps.shellUrl,
             ),
-            'shellUrlLiteral': jsonEncode(srsCardShellUrl.toString()),
+            'shellUrlLiteral': jsonEncode(
+              SrsCardOrigin.interceptHttps.shellUrl,
+            ),
           }),
         ),
       );
