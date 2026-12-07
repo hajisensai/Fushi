@@ -259,7 +259,7 @@ void main() {
       expect(
         inj,
         contains(
-          'window.__fushiDictUnifiedStyle = \${prefs.dictionaryUnifiedStyle};',
+          'window.__fushiDictUnifiedStyle = \${appModel.prefsRepo.dictionaryUnifiedStyle};',
         ),
       );
       expect(inj, contains('window.__fushiApplyDictUnifiedStyle?.();'));
@@ -268,7 +268,7 @@ void main() {
         matches(
           RegExp(
             r'cached\.dictionaryUnifiedStyle\s*==\s*'
-            r'prefs\.dictionaryUnifiedStyle\b',
+            r'appModel\.prefsRepo\.dictionaryUnifiedStyle\b',
           ),
         ),
         reason:
