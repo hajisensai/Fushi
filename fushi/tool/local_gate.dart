@@ -316,15 +316,25 @@ GateVerdict judgeDistTest(int exitCode, String output) {
 /// dist_test.dart --analyze's verdict: exit 0 and `DIST ANALYZE: ... -> exit 0`.
 GateVerdict judgeDistAnalyze(int exitCode, String output) {
   final String? line = _lastLineStarting(output, 'DIST ANALYZE:');
+  final RegExpMatch? issues = RegExp(
+    r'^(\d+) issues? found',
+    multiLine: true,
+  ).firstMatch(output);
   if (line == null) {
-    return GateVerdict.fail('no DIST ANALYZE line (exit $exitCode)');
+    // Placed on this machine, dist_test runs the analyze itself and prints
+    // no DIST ANALYZE line: the analyzer's own summary and the exit code.
+    if (exitCode == 0 &&
+        RegExp(r'^No issues found!', multiLine: true).hasMatch(output)) {
+      return GateVerdict.pass('flutter analyze clean (ran here)');
+    }
+    return GateVerdict.fail(
+      issues == null
+          ? 'no analyzer verdict (exit $exitCode)'
+          : 'exit $exitCode, ${issues.group(1)} issue(s) (ran here)',
+    );
   }
   final String verdict = line.substring('DIST ANALYZE:'.length).trim();
   if (exitCode != 0 || !RegExp(r'-> exit 0\s*$').hasMatch(line)) {
-    final RegExpMatch? issues = RegExp(
-      r'^(\d+) issues? found',
-      multiLine: true,
-    ).firstMatch(output);
     return GateVerdict.fail(
       'exit $exitCode${issues == null ? '' : ', ${issues.group(1)} issue(s)'}: $verdict',
     );
@@ -676,7 +686,12 @@ Future<int> _gate(LocalGateOptions o) async {
     item('analyze', (File log) async {
       final _Ran r = await _run(
         dart,
-        <String>['tool/dist_test.dart', '--analyze'],
+        <String>[
+          'tool/dist_test.dart',
+          '--analyze',
+          // The run's logs outlive the throwaway worktree.
+          '--output-dir=${logs.path}/dist-analyze',
+        ],
         cwd: app,
         log: log,
       );
@@ -723,6 +738,7 @@ Future<int> _gate(LocalGateOptions o) async {
         <String>[
           'tool/dist_test.dart',
           '--files-from=${list.path}',
+          '--output-dir=${logs.path}/dist-tests',
           '--exclude-tags',
           'golden',
         ],
@@ -745,7 +761,11 @@ Future<int> _gate(LocalGateOptions o) async {
       for (final String p in packages) {
         final _Ran r = await _run(
           dart,
-          <String>['tool/dist_test.dart', '--package=$p'],
+          <String>[
+            'tool/dist_test.dart',
+            '--package=$p',
+            '--output-dir=${logs.path}/dist-${p.replaceAll('/', '-')}',
+          ],
           cwd: app,
           log: log,
         );

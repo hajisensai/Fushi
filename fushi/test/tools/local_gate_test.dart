@@ -316,6 +316,23 @@ void main() {
       expect(v.summary, contains('3 issue(s)'));
       expect(judgeDistAnalyze(0, 'nothing').ok, isFalse);
     });
+
+    test('placed here (no DIST ANALYZE line): the analyzer summary + exit', () {
+      expect(judgeDistAnalyze(0, 'Analyzing fushi...
+No issues found! (ran in 400s)
+').ok, isTrue);
+      final GateVerdict v = judgeDistAnalyze(
+        1,
+        'warning - asset_does_not_exist
+
+1 issue found. (ran in 515.7s)
+',
+      );
+      expect(v.ok, isFalse);
+      expect(v.summary, contains('1 issue(s)'));
+      expect(judgeDistAnalyze(1, 'No issues found!
+').ok, isFalse);
+    });
   });
 
   group('judgeNodeTests', () {

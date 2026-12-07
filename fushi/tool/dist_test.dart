@@ -11,6 +11,7 @@ import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
+import 'test_flow/heavy_i18n.dart' show heavyCommandAnalyzesApp, heavyI18nDart;
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart'
     show
@@ -237,6 +238,39 @@ Future<void> main(List<String> args) async {
         runHere: (SchedRunLocal grant, SchedLocalTask task) =>
             inStepProcesses((StepProcesses steps) async {
               try {
+                // An analyze of the app placed here needs the untracked
+                // shader bundles pubspec.yaml lists (analyze runs no build
+                // hook), as heavy.dart and worker_analyze.sh build them.
+                if (build == null &&
+                    heavyCommandAnalyzesApp(
+                      argv,
+                      cwd: cwd,
+                      checkout: repoRoot,
+                      isWindows: Platform.isWindows,
+                    )) {
+                  final Process gen = await steps.start(
+                    heavyI18nDart(
+                      argv,
+                      checkout: repoRoot,
+                      fallback: Platform.resolvedExecutable,
+                      isWindows: Platform.isWindows,
+                    ),
+                    <String>['$repoRoot/fushi/tool/gen_shader_bundles.dart'],
+                    workingDirectory: cwd,
+                    environment: grant.childEnvironment,
+                    mode: ProcessStartMode.inheritStdio,
+                  );
+                  task.running(() => steps.end(gen));
+                  final int genCode = await gen.exitCode;
+                  if (genCode != 0) {
+                    stderr.writeln(
+                      'dist_test: fushi/tool/gen_shader_bundles.dart failed '
+                      '(exit $genCode); not analyzing without the shader '
+                      'bundles pubspec.yaml lists',
+                    );
+                    return genCode;
+                  }
+                }
                 final Process p = await steps.start(
                   argv.first,
                   argv.skip(1).toList(),
