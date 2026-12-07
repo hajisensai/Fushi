@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5190 条。点号进各自文件。
+> 共 5191 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
 | [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
