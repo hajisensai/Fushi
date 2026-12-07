@@ -386,7 +386,8 @@ final class FfcOcrLineTracker implements Finalizable {
     final Pointer<Size> outGlyphsLen = malloc<Size>();
     final Pointer<Uint32> meta = malloc<Uint32>(4);
     try {
-      if (boxFloats != 0) boxes.asTypedList(boxFloats).setAll(0, charBoxes!);
+      if (boxFloats != 0)
+        boxes.asTypedListOutOfLine(boxFloats).setAll(0, charBoxes!);
       // 框数不是「每个 rune 4 个 float」时内核回 invalidArgument → ContractError（ArgumentError）。
       _check(
         _b.feedText,
