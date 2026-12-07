@@ -103,7 +103,7 @@ if [[ "$missing" != 0 ]]; then
   exit 1
 fi
 
-step "unwinder load order (BUG-5634)"
+step "unwinder load order (BUG-5961)"
 # libflutter_linux_gtk.so exports part of LLVM libunwind's _Unwind_* ABI. If it
 # precedes libgcc_s in the executable's DT_NEEDED list, every C++ exception in
 # g++-built code (plugins, runner) ends in std::terminate, even when caught

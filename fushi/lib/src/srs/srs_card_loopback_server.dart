@@ -1,4 +1,4 @@
-/// Linux 卡面的本机回环 HTTP 服务（BUG-5640）。与设计系统无关。
+/// Linux 卡面的本机回环 HTTP 服务（BUG-5964）。与设计系统无关。
 ///
 /// WPE 的 GStreamer 媒体管线不从自定义 URI 协议取源（WebKit bug 146351）：卡面在
 /// `fushi-srs://` 上时，模板 / 字段里页面自己的 `<audio>` / `<video>` 报

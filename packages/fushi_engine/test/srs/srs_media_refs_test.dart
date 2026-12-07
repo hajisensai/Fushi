@@ -117,7 +117,7 @@ void main() {
     expect(await srsReferencedMedia(await open()), want);
   });
 
-  // BUG-5618：笔记类型运行时媒体别名指向的本机文件不出现在任何模板正文里（卡面脚本运行时才拼出名字），
+  // BUG-5950：笔记类型运行时媒体别名指向的本机文件不出现在任何模板正文里（卡面脚本运行时才拼出名字），
   // 媒体同步的引用集要把它们算进来，否则永远不上传 / 不下载；渲染结果带上同一张别名表给卡面。
   test('笔记类型的运行时媒体别名：目标文件进引用集，渲染结果带别名表', () async {
     final SrsDbStore s = await open();
@@ -143,7 +143,7 @@ void main() {
     expect((await s.renderCard(cardId))!.mediaAliases, aliases);
   });
 
-  test('模板 / CSS 里按内容寻址的本机名（导入改写后的静态引用，BUG-5629）：进同步引用集与内核活引用', () async {
+  test('模板 / CSS 里按内容寻址的本机名（导入改写后的静态引用，BUG-5958）：进同步引用集与内核活引用', () async {
     final SrsDbStore s = await open();
     final String font = '${'b' * 40}.woff2';
     final String script = '${'c' * 40}.js';

@@ -684,7 +684,7 @@ abstract final class SrsRemoteWire {
     // 整面 WebView 的原因（反馈 O5YDP27Xko）：客户端据此记诊断、外观页显示原因。
     if (r.nativeFallback case final SrsCardNativeFallback f)
       'nfb': <String, Object?>{'code': f.code.name, 'detail': f.detail},
-    // 运行时媒体别名（BUG-5618）：只在有时发；客户端在本地把别名换成本机名再按本机名取媒体。
+    // 运行时媒体别名（BUG-5950）：只在有时发；客户端在本地把别名换成本机名再按本机名取媒体。
     if (r.mediaAliases.isNotEmpty) 'ma': r.mediaAliases.toWire(),
   };
 

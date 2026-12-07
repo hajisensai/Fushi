@@ -116,7 +116,7 @@ class SrsCardFace {
     this.mediaAliases = SrsMediaAliases.empty,
   });
 
-  /// 这张卡的笔记类型的运行时媒体别名（BUG-5618）：卡片脚本运行时拼出的原名（`_mascot.webp`）
+  /// 这张卡的笔记类型的运行时媒体别名（BUG-5950）：卡片脚本运行时拼出的原名（`_mascot.webp`）
   /// 相对外壳所在的媒体目录请求过来时，拦截器按它换成媒体库里的内容名。
   final SrsMediaAliases mediaAliases;
 
@@ -643,7 +643,7 @@ const String kSrsCardLinkHandler = 'onSrsCardLink';
 ///
 /// 不 stopPropagation：卡片模板自己挂在链接上的点击脚本照常执行。
 ///
-/// 只有真实的用户操作才交给宿主（BUG-5626）：模板脚本在手势之外合成的 `a.click()` /
+/// 只有真实的用户操作才交给宿主（BUG-5953）：模板脚本在手势之外合成的 `a.click()` /
 /// `dispatchEvent(new MouseEvent('click'))` 照样拦下默认导航，但不开外链、不跳来源、不查词。
 /// 判据是外壳的 [kSrsCardUserActivationScript]（可信事件、可信派发之中，或浏览器的瞬时
 /// 用户激活），所以同一次点按里模板转手的合成点击照常生效。
@@ -708,7 +708,7 @@ const String kSrsCardLinkScript =
 })();
 ''';
 
-/// 外壳里的 `window.open`（BUG-5627）：卡片模板的「在 Jisho 打开」之类按钮常写
+/// 外壳里的 `window.open`（BUG-5954）：卡片模板的「在 Jisho 打开」之类按钮常写
 /// `window.open(url)`。各平台原生行为不一（Android 在卡面里导航后被取消、Windows 把卡面整页带走、
 /// iOS 开一个看不见的 WebView），且拿不到可靠的目标地址（Android 只给点按处的命中链接），所以
 /// 在页面主世界里换掉：与点 `<a href>` 同一条门——绝对 http(s) 地址、且是用户激活
@@ -917,7 +917,7 @@ const String kSrsCardImageTapScript =
 /// `data:` 载入）、子框架（卡片里嵌的视频等）放行；其余主框架导航一律取消。
 ///
 /// 来源链接只在平台明确报了用户手势（[hasGesture] 为 true：Android / Linux 给得出）时才交给
-/// 宿主（BUG-5626）：用户点的链接已由页内链接脚本（[kSrsCardLinkScript]）按用户激活判据接走、
+/// 宿主（BUG-5953）：用户点的链接已由页内链接脚本（[kSrsCardLinkScript]）按用户激活判据接走、
 /// 根本走不到导航这一层，到这里的多半是模板脚本自己 `location = 'fushi://…'`。iOS / macOS
 /// 不给手势信息（null），一律只取消。
 @visibleForTesting
@@ -946,7 +946,7 @@ NavigationActionPolicy srsCardNavigationPolicy(
   return NavigationActionPolicy.CANCEL;
 }
 
-/// 卡面的能力网关（BUG-5638，[WebViewBridgeCapability]）：敏感 handler 只以秘密名字注册，
+/// 卡面的能力网关（BUG-5962，[WebViewBridgeCapability]）：敏感 handler 只以秘密名字注册，
 /// 页内脚本经 `window.__fushiSrsGated(基名, 参数)` 转发，网关按真实用户输入放行。
 const String kSrsCardGateGlobal = '__fushiSrsGated';
 
@@ -1422,7 +1422,7 @@ const String kSrsTypeAnswerCss =
 /// 连同按键取证脚本（[kSrsCardKeyDiagScript]）。
 ///
 /// 外壳不自带 `<base>`：它由卡面拦截器挂在媒体前缀本身上供给（[srsCardShellUrl]，
-/// [srsCardShellResponse]），文档地址就是媒体目录（BUG-5618）。
+/// [srsCardShellResponse]），文档地址就是媒体目录（BUG-5950）。
 String srsCardShellHtml({
   required String themeCss,
   required String classes,
@@ -1431,7 +1431,7 @@ String srsCardShellHtml({
   final String cls = classes.isEmpty ? 'card' : 'card $classes';
   return '<!doctype html><html><head><meta charset="utf-8">'
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
-      // 用户激活判据最先装：要在任何卡片内容之前取下原生 getter（BUG-5626）。
+      // 用户激活判据最先装：要在任何卡片内容之前取下原生 getter（BUG-5953）。
       '<script>$kSrsCardUserActivationScript</script>'
       '<script>$kSrsCardWindowOpenScript</script>'
       '${bridgeScript.isEmpty ? '' : '<script>$bridgeScript</script><script>$kSrsCardKeyDiagScript</script>'}'
@@ -1586,7 +1586,7 @@ final Map<String, ({String body, List<String> styles})> _preparedBodyMemo =
     return hit;
   }
   final List<String> styles = <String>[];
-  // 按 HTML 语境找 `<style>` 元素（BUG-5617）：脚本里、注释里的 `<style>` 字样不算，注释里写着
+  // 按 HTML 语境找 `<style>` 元素（BUG-5949）：脚本里、注释里的 `<style>` 字样不算，注释里写着
   // 字面 `<script>` 也不会把后面真正的样式块吞进「脚本」里。
   final String body = srsRewriteHtml(
     html,
@@ -1968,11 +1968,11 @@ ValueChanged<SelectedContent?>? srsCardSelectionReporter(SrsCardFace face) {
 
 /// 卡面媒体请求的响应：[store] 里按名字取字节；不是卡面媒体 URL 时返回 null。
 ///
-/// [aliases]：笔记类型的运行时媒体别名（BUG-5618）。请求名命中别名先取别名指向的内容名——
+/// [aliases]：笔记类型的运行时媒体别名（BUG-5950）。请求名命中别名先取别名指向的内容名——
 /// 别名属于这张卡自己的笔记类型，媒体库里碰巧同名的文件可能是别的牌组的；没命中再按原名取。
 /// MIME 按请求名判断（内容名与原名扩展名相同）。
 ///
-/// [range]：请求的 `Range` 头（BUG-5628，[srsReadMediaRange]）。有就按范围答 `206` / `416`，
+/// [range]：请求的 `Range` 头（BUG-5956，[srsReadMediaRange]）。有就按范围答 `206` / `416`，
 /// 没有答 `200` 整份；两种都带 `Accept-Ranges: bytes`，音视频才能拖进度条。回不了状态码的平台
 /// （iOS / macOS 的自定义 scheme）传 null。
 @visibleForTesting
@@ -2114,12 +2114,12 @@ Future<WebResourceResponse> srsKanjiVgResponse(
 
 /// 本平台固定的卡面源（[SrsCardOrigin]）：Android / Windows 拦 `https://srs.local/`，iOS / macOS
 /// 走自定义 scheme。Linux 为 null：每个卡面向本机回环服务登记自己的源
-/// （[SrsCardLoopbackServer]，BUG-5640——WPE 的媒体管线不认自定义 scheme）。
+/// （[SrsCardLoopbackServer]，BUG-5964——WPE 的媒体管线不认自定义 scheme）。
 ///
 /// 外壳挂在源的媒体前缀上（[SrsCardOrigin.shellUrl]），由卡面自己的供给逻辑给出
 /// （[srsCardShellResponse]），不走 `loadData`：文档地址即媒体目录，卡片脚本运行时拼的相对名、
 /// `#锚点`、`location.href = '#x'`、SVG `url(#id)` 都与 Anki 从媒体文件夹出卡时一样解析
-/// （BUG-5618）。`loadData` 的 baseUrl 做不到五端一致：Windows WebView2 的实现
+/// （BUG-5950）。`loadData` 的 baseUrl 做不到五端一致：Windows WebView2 的实现
 /// （NavigateToString）把它丢掉，文档停在 about:blank；拿 `<base>` 补又会让 fragment 引用解析到
 /// 媒体域、把外壳导航走。
 ///
@@ -2148,7 +2148,7 @@ WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
 
 /// Service Worker 脚本请求（`Service-Worker: script`，键不分大小写）。卡面文档有真实 origin
 /// （[SrsCardOrigin.shellUrl]）后，注册得上的 SW 能截获之后的请求、绕过拦截器；卡面不供给 SW 脚本
-/// （网关同时关掉 `navigator.serviceWorker.register`，BUG-5638）。
+/// （网关同时关掉 `navigator.serviceWorker.register`，BUG-5962）。
 @visibleForTesting
 bool srsIsServiceWorkerScriptRequest(Map<String, String>? headers) {
   if (headers == null) return false;
@@ -2358,7 +2358,7 @@ class SrsWebCardFace extends ConsumerStatefulWidget {
   @visibleForTesting
   static InAppWebViewController? debugController;
 
-  /// 集成测试探针：[debugController] 那只卡面的能力秘密（BUG-5638，查它没漏进 DOM / 外壳 HTML）。
+  /// 集成测试探针：[debugController] 那只卡面的能力秘密（BUG-5962，查它没漏进 DOM / 外壳 HTML）。
   @visibleForTesting
   static String? debugCapabilitySecret;
 
@@ -2376,7 +2376,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   InAppWebViewController? _controller;
 
   /// 这面卡的源（[srsCardPlatformOrigin]）。Linux 上向回环服务登记好之前为 null：那之前不建
-  /// 平台视图、不算文档（BUG-5640）。
+  /// 平台视图、不算文档（BUG-5964）。
   SrsCardOrigin? _origin = srsCardPlatformOrigin;
 
   /// Linux：这面卡在回环服务上的登记（销毁时注销）。
@@ -2417,7 +2417,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   /// [SrsHostPointerTrack]）。
   final SrsHostPointerTrack _pointerTrack = SrsHostPointerTrack();
 
-  /// 这只卡面 WebView 的秘密 handler 能力（BUG-5638）：敏感 handler 只以它的秘密名字注册，
+  /// 这只卡面 WebView 的秘密 handler 能力（BUG-5962）：敏感 handler 只以它的秘密名字注册，
   /// 秘密只在 [srsCardCapabilityScript] 的文档起始用户脚本闭包里。
   final WebViewBridgeCapability _capability = WebViewBridgeCapability();
 
@@ -2587,7 +2587,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     );
   }
 
-  /// 卡面的一次资源请求：Service Worker 脚本拒供（BUG-5638），其余交 [_intercept]，按请求的
+  /// 卡面的一次资源请求：Service Worker 脚本拒供（BUG-5962），其余交 [_intercept]，按请求的
   /// `Range` 答。Android / Windows 的拦截器与 Linux 的回环服务（[SrsCardLoopbackServer]，[url]
   /// 已换成规范地址）共用。
   Future<WebResourceResponse?> _respond(
@@ -2602,7 +2602,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
 
   /// iOS / macOS 的自定义 scheme：插件的 [CustomSchemeResponse] 只有字节与类型（回的是不带
   /// 状态的 `URLResponse`），答不了 `206`，所以不看 `Range`、整份答——WebKit 的媒体栈拿到整份
-  /// 资源后在内存里跳播（BUG-5628）。
+  /// 资源后在内存里跳播（BUG-5956）。
   Future<CustomSchemeResponse?> _interceptCustomScheme(
     WebResourceRequest request,
   ) async {
@@ -2616,7 +2616,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     );
   }
 
-  /// Linux：向回环服务登记这面卡（BUG-5640），拿到源后再建平台视图、算文档。
+  /// Linux：向回环服务登记这面卡（BUG-5964），拿到源后再建平台视图、算文档。
   Future<void> _registerLoopback() async {
     try {
       final SrsCardLoopbackRoute route = await SrsCardLoopbackServer.instance
@@ -3050,7 +3050,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   @override
   Widget build(BuildContext context) {
     final SrsCardOrigin? origin = _origin;
-    // Linux：向回环服务登记好之前没有地址可载（BUG-5640）。
+    // Linux：向回环服务登记好之前没有地址可载（BUG-5964）。
     if (origin == null) return const SizedBox.shrink();
     final Widget webView = KeyedSubtree(
       key: ValueKey<(Key, int)>((_deathGuard.rebuildKey, _creationAttempt)),
@@ -3063,7 +3063,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         // 只在平台视图创建时读一次：外壳页（拦截器在这个地址上供给 [_shellHtml]），
         // 内容由 _sync 在 onLoadStop 后下发。
         initialUrlRequest: URLRequest(url: WebUri(origin.shellUrl)),
-        // 能力网关（BUG-5638）：文档起始、只主框架、先于外壳与卡片的任何脚本。
+        // 能力网关（BUG-5962）：文档起始、只主框架、先于外壳与卡片的任何脚本。
         initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
           UserScript(
             source: srsCardCapabilityScript(
@@ -3120,7 +3120,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
               hasGesture: action.hasGesture,
               onSourceLink: widget.face.onSourceLink,
             ),
-        // 原生新窗口请求（BUG-5627）：一律由宿主接下、不开窗也不在卡面里加载。页面主世界的
+        // 原生新窗口请求（BUG-5954）：一律由宿主接下、不开窗也不在卡面里加载。页面主世界的
         // `window.open` 已由外壳的 [kSrsCardWindowOpenScript] 换成走链接同一条门的版本；能到这里
         // 的只有绕开它的调用（卡片里 iframe 自己的 `open`）。不处理的话各平台插件的缺省是把
         // 地址载进卡面自己（Windows 没有导航拦截，卡面会被整页带走）。

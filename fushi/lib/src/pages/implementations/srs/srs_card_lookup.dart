@@ -808,7 +808,7 @@ const String kSrsCardLookupScript =
   function send(o){
     o.vw = window.innerWidth; o.vh = window.innerHeight;
     var s = JSON.stringify(o);
-    // 卡面里经能力网关转发（BUG-5638，手势 handler 只以秘密名字注册）；没有网关的宿主
+    // 卡面里经能力网关转发（BUG-5962，手势 handler 只以秘密名字注册）；没有网关的宿主
     // （浏览器标签页）照旧直调公开名。
     var g = window.__fushiSrsGated;
     if (typeof g === 'function') { g('$kSrsGestureHandler', s); return; }
@@ -959,7 +959,7 @@ const String kSrsCardLookupScript =
     flushFirst(q);
   }
   window.__fushiSrsLookupTap = end;
-  // 只认可信输入（BUG-5625）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
+  // 只认可信输入（BUG-5952）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
   // 合成的 touch / pointer / mouse 事件不算数。
   function real(e){ return !!e && e.isTrusted === true; }
   document.addEventListener('touchstart', function(e){

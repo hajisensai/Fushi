@@ -1,7 +1,7 @@
-## BUG-5628 · 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存
+## BUG-5956 · 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存
 - **报告**：2026-11-28（#4662 审查中发现）
 - **真实性**：✅ 真 bug。`fushi/lib/src/pages/implementations/srs/srs_card_face.dart:1893` `srsCardMediaResponse` 对卡面媒体一律整份回 `200`，不看请求的 `Range`、不带 `Accept-Ranges`；`:2809` 拦截器只把 `request.url` 往下传，请求头丢了。Chromium（Android WebView、WebView2）拿到不可按范围取的资源，`<audio>` / `<video>` 拖进度条回到原处；每次请求还要把整个文件读进内存、过平台通道。
 - **[x] ① 已修复** — 新增 `fushi/lib/src/srs/srs_card_media_range.dart`（`srsReadMediaRange`，解析复用互联服务器的 `parseByteRange`）：没有 `Range`（或多段、非 `bytes` 单位，可忽略）→ `200` 整份 + `Accept-Ranges: bytes`；单段 → `206` + `Content-Range` / `Content-Length`，只读那一段（`RandomAccessFile`），开口范围 `bytes=N-` 一次最多 4 MB；起点越界 → `416` + `Content-Range: bytes */total`。拦截器把 `request.headers` 里的 `Range`（键不分大小写）交给它。Android / Windows（拦 `https://srs.local/`）生效。
 - **[x] ② 已加自动化测试** — `fushi/test/srs/srs_card_media_test.dart`：无 Range 200 + Accept-Ranges；`bytes=10-19` → 206 与正确字节；后缀范围；越界 416；多段按整份；开口范围分块与 Content-Range；显式终点不截；Range 头大小写。
-- **[x] Linux（BUG-5640 起）** — Linux 卡面改由本机回环 HTTP 服务供给（`fushi/lib/src/srs/srs_card_loopback_server.dart`），请求头与状态码照常往返，同一份 `srsCardMediaResponse` 答 206 / 416。#4688 里给 vendored `flutter_inappwebview_linux` 打的「自定义 scheme 带状态码」补丁随之撤掉（卡面不再走自定义 scheme）。
+- **[x] Linux（BUG-5964 起）** — Linux 卡面改由本机回环 HTTP 服务供给（`fushi/lib/src/srs/srs_card_loopback_server.dart`），请求头与状态码照常往返，同一份 `srsCardMediaResponse` 答 206 / 416。#4688 里给 vendored `flutter_inappwebview_linux` 打的「自定义 scheme 带状态码」补丁随之撤掉（卡面不再走自定义 scheme）。
 - **备注**：iOS / macOS 走自定义 scheme（`fushi-srs://`），插件的 `CustomSchemeResponse` 只有字节、类型、编码，没有状态码与响应头（回的是不带状态的 `URLResponse`），答不了 206，仍整份回；WebKit 媒体栈拿到整份资源后在内存里跳播。要按范围答，得给 hosted 插件打补丁（回 `HTTPURLResponse`），本次未做。设备上拖进度条的肉眼复测待补。

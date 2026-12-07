@@ -1,4 +1,4 @@
-## BUG-5617 · 导入模板的卡片脚本被媒体改写弄坏：CSS url() 改写不分语境，把 JS 的 glyphUrl( 改成字符串，整段脚本语法错误
+## BUG-5949 · 导入模板的卡片脚本被媒体改写弄坏：CSS url() 改写不分语境，把 JS 的 glyphUrl( 改成字符串，整段脚本语法错误
 - **报告**：2026-11-28（用户转来：某个 JPDB 词汇牌组的笔记类型在 Anki 正常、在 Fushi 背面只剩模板自带的「脚本失败」兜底文字）
 - **真实性**：✅ 真 bug。卡面媒体改写对整段卡片 HTML 跑正则（develop `f7628a3d5e` 行号）：
   - `fushi/lib/src/srs/srs_card_media.dart:43-46`：`_cssUrl` = `url\(` 不分大小写、前面不要求词边界，`srsLocalizeCardHtml`（`:76-89`）把它跑在整段 HTML 上，含 `<script>`。模板 JS 里的 `function glyphUrl(c, i)` 被改成 `function glyphurl("https://srs.local/media/c%2C%20i")` → `SyntaxError: Unexpected string`，背面脚本一行都不执行（node --check 与无头 Edge 复现）。

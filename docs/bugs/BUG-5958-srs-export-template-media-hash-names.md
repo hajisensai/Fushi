@@ -1,7 +1,7 @@
-## BUG-5629 · 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包
-- **报告**：2026-11-28（BUG-5618 的后续审查：导出不把模板里已改成内容名的静态引用改回原名）
+## BUG-5958 · 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包
+- **报告**：2026-11-28（BUG-5950 的后续审查：导出不把模板里已改成内容名的静态引用改回原名）
 - **真实性**：✅ 真 bug（`7fe13a9b38` 行号）。Anki 侧已核对 rslib：`media/check.rs` `UnusedAndMissingFiles::new` 只在 `!file.starts_with('_') && !references.contains_key(&file)` 时算未使用，引用只从笔记字段收（`check_media_references`），模板 / CSS 不扫；Anki 导出也只带模板 / CSS 里下划线开头的文件（`notetype/mod.rs` `gather_media_names` → `text.rs` `extract_underscored_references` / `extract_underscored_css_imports`）。Fushi 侧三层：
-  - 导入把模板 / CSS 的静态引用改写成按内容寻址的本机名（`packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart:693` `_withMedia` → `srsRewriteMediaRefs`，模板 `:1017` / `:1023`、CSS `:1072`），原名除脚本模板的运行时别名（BUG-5618）外不记任何地方；
+  - 导入把模板 / CSS 的静态引用改写成按内容寻址的本机名（`packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart:693` `_withMedia` → `srsRewriteMediaRefs`，模板 `:1017` / `:1023`、CSS `:1072`），原名除脚本模板的运行时别名（BUG-5950）外不记任何地方；
   - 导出按本机名写模板 / CSS 与包内文件名（`packages/fushi_engine/lib/srs/apkg/srs_apkg_export.dart:854-869`，`'css': t.css`），`_x.png` 变成 `<sha1>.png`，Anki「检查媒体」列为未使用；
   - 静态扫描只认下划线开头的名字（`packages/fushi_engine/lib/srs/apkg/srs_apkg_common.dart:99` `_staticRef`，内核 `native/fushi_fsrs/src/card_cache.rs:974` `media_refs_with_static` 同口径）：导入改写后的 `url("<sha1>.woff2")` 谁都看不见——导出不带这个文件、媒体同步不上传 / 下载、媒体回收不当它是活引用。另外导入只认下划线开头的静态名，CSS 里 `url(bg.png)` 这种不以下划线开头的引用既不存也不改写，卡面找不到文件。
 - **[x] ① 已修复** —

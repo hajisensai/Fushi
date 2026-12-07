@@ -1,4 +1,4 @@
-// 服务器远程复习的导入卡面探针（Windows 离屏 runner，手动跑；BUG-5617 / BUG-5618）：本机导入给定的 .apkg，
+// 服务器远程复习的导入卡面探针（Windows 离屏 runner，手动跑；BUG-5949 / BUG-5950）：本机导入给定的 .apkg，
 // 与一台测试 fushi_server 配对、把复习库同步过去、让服务器提供这份 profile，再在远程复习（[SrsRemoteCollectionScope]，
 // 卡面媒体经 [SrsRemoteMediaStore] 按名字从服务器补拉）里打开导入出的每个顶层牌组，问题面 / 答案面各记一次卡面
 // DOM 状态并截图（与 srs_apkg_card_media_itest.dart 同一套状态脚本）。另外把每个笔记类型的媒体别名目标（卡面

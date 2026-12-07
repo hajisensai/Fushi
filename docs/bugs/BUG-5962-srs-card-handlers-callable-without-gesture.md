@@ -1,9 +1,9 @@
-## BUG-5638 · 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设
-- **报告**：2026-11-29（#4662 加固 BUG-5625 / BUG-5626 的残留）
+## BUG-5962 · 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设
+- **报告**：2026-11-29（#4662 加固 BUG-5952 / BUG-5953 的残留）
 - **真实性**：✅ 真 bug。卡面脚本（导入的 Anki 模板）与宿主脚本同一 realm。宿主把敏感 handler 注册在公开名字上（`fushi/lib/src/pages/implementations/srs/srs_card_face.dart:2930` 键盘桥 `onSrsReviewKey`、`:3044` 手势 `onSrsGesture`、`:3101` 链接 `onSrsCardLink`，以及来源链接 / 选区编辑 / 点图），页内门控（`:650` 链接脚本先判 `userActivated(e)` 再 `callHandler(name, arg)`，键盘桥判 `isTrusted`）只拦得住「借宿主脚本」的伪造事件：模板脚本直接 `window.flutter_inappwebview.callHandler('onSrsCardLink', {kind: 'external', href})` 就能不经用户手势让宿主用系统浏览器打开任意网址，`callHandler('onSrsReviewKey', 'Space')` / `onSrsGesture` 就能替用户翻面、评分。
 - **[x] ① 已修复** — 能力模型（`fushi/lib/src/webview/webview_bridge_capability.dart`）：
   - 敏感 handler 只以每个 WebView 各自的秘密名字注册（基名 + 128 位随机 token，`WebViewBridgeCapability.handlerName`），公开名不再注册。
-  - 秘密只在 `initialUserScripts` 的文档起始脚本（`srsCardCapabilityScript`）的 strict 闭包里：不进外壳 HTML（外壳挂在媒体根地址上，`fetch(location.href)` 读得回）、不进 DOM、不挂全局；闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5632）、事件 getter、`addEventListener` 等原语。
+  - 秘密只在 `initialUserScripts` 的文档起始脚本（`srsCardCapabilityScript`）的 strict 闭包里：不进外壳 HTML（外壳挂在媒体根地址上，`fetch(location.href)` 读得回）、不进 DOM、不挂全局；闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5959）、事件 getter、`addEventListener` 等原语。
   - 对外只给两个不可写不可重配置的入口：`__fushiSrsGated(基名, 参数)` 按门放行（外部打开 / 来源链接：一次用户激活放行一次；手势 / 选区 / 点图：最近 1 秒有 trusted 输入或指针按着），参数 JSON 往返拷成纯数据；`__fushiSrsSetBridgeKeys` 只改键表。键盘桥搬进闭包：只认 trusted keydown，键值用抓好的原生 getter 读。
   - 只在外壳文档（`srsCardShellUrl`，忽略 fragment）的主框架里装：脚本把卡面导航到别处（Windows 卡面不开导航拦截）时那页拿不到秘密，`SrsCardFaceSync` 照旧重载外壳。
   - Service Worker：网关关掉 `navigator.serviceWorker.register`，拦截器对 `Service-Worker: script` 请求答 403（卡面文档有了真实 origin 后，SW 能截获之后的请求、绕过拦截器）。

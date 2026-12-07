@@ -1,4 +1,4 @@
-// Behaviour harness for webview_bridge_capability.dart (BUG-5638). Payload on stdin:
+// Behaviour harness for webview_bridge_capability.dart (BUG-5962). Payload on stdin:
 // { core, coreOtherDoc, secret, keyHandler, docUrl, corePrefixed?, prefixedArm?, prefixedSkip? }.
 // Prints one JSON line per scenario and exits non-zero on the first failed assertion.
 import vm from 'node:vm';
@@ -75,7 +75,7 @@ function makeRealm(href) {
   };
   vm.createContext(ctx);
   vm.runInContext(DOM, ctx);
-  // The plugin bridge (closure-safe since BUG-5632): records what reaches native.
+  // The plugin bridge (closure-safe since BUG-5959): records what reaches native.
   const bridge = vm.runInContext('({})', ctx);
   bridge.callHandler = function(name, ...args) {
     // A JSON round trip, as the native transports serialize the arguments.

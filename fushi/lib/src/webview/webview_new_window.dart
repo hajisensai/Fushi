@@ -3,7 +3,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
     show WindowsInAppWebViewController;
 
-/// `onCreateWindow` 不开新窗口时的唯一应答（BUG-5639）。与设计系统无关。
+/// `onCreateWindow` 不开新窗口时的唯一应答（BUG-5963）。与设计系统无关。
 ///
 /// 插件的两种答案在各端都不等于「不开」：
 /// * `false`：Android 丢掉这次请求；iOS / macOS / Windows / Linux 走缺省行为——把请求的地址

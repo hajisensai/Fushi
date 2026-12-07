@@ -1,7 +1,7 @@
 /// 卡面 HTML 的按语境改写：照 HTML 词法把一段 HTML 切成「文字 / 注释 / 标签 / 原始文本元素
 /// 内容（`<script>`、`<style>` 等）」，只在调用方关心的语境里换内容，其余**逐字节原样**输出。
 ///
-/// 为什么不用正则一把扫（BUG-5617）：卡面改写以前对整段 HTML 跑 `src=` / `url(` 正则，
+/// 为什么不用正则一把扫（BUG-5949）：卡面改写以前对整段 HTML 跑 `src=` / `url(` 正则，
 /// `<script>` 里的 JS 也被当成 HTML / CSS 改——导入模板的 `function glyphUrl(c, i)` 被改成
 /// `function glyphurl("https://srs.local/media/c%2C%20i")`，整段脚本语法错误。按「跳过 script」
 /// 的正则修也不行：注释里写着字面的 `<script>`（同一个模板的文件头注释就有）会让正则从注释

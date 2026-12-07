@@ -1,4 +1,4 @@
-// BUG-5640：Linux 卡面的本机回环服务。WPE 的媒体管线不认自定义 scheme，卡面改挂在
+// BUG-5964：Linux 卡面的本机回环服务。WPE 的媒体管线不认自定义 scheme，卡面改挂在
 // `http://127.0.0.1:<端口>/<令牌>` 上；服务只是传输层，规范地址交给卡面自己的供给逻辑。
 import 'dart:convert';
 import 'dart:io';
@@ -127,7 +127,7 @@ void main() {
     expect(srsMediaNameFromUrl(calls.last.url), 'a b.mp3');
   });
 
-  test('卡片脚本拼的原名带裸 % 也能落到同一个媒体名（BUG-5618）', () async {
+  test('卡片脚本拼的原名带裸 % 也能落到同一个媒体名（BUG-5950）', () async {
     final List<Uri> urls = <Uri>[];
     final SrsCardLoopbackRoute route = await server.register((
       Uri url,

@@ -1,4 +1,4 @@
-## BUG-5624 · 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF）
+## BUG-5951 · 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF）
 - **报告**：2026-11-28（#4662 审查中发现）
 - **真实性**：✅ 真 bug。导入牌组的卡片模板是第三方 JS，`window.__fushiSrsRemoteAudio.load(urls)` 或直接 `callHandler('onSrsFetchRemoteAudio', [urls])` 都能让宿主替它发 GET。根因：
   - `fushi/lib/src/srs/srs_card_remote_audio.dart:33` `srsIsRemoteAudioUrl` 只看形状（http(s) + 有主机名），`localhost` / `127.0.0.1` / `192.168.x` / 解析到内网的域名都算「公网」；

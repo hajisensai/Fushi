@@ -379,9 +379,9 @@ class _Exporter {
           });
     final Database db = sqlite3.open(dbFile.path);
     // 包内媒体：导出名 → 本机媒体库里的文件名。字段引用的是本机名，两边相同；模板 / CSS 引用的按
-    // [_planTemplateMedia] 定的名字导出（原名 / 下划线开头，BUG-5629）；笔记类型的媒体别名
+    // [_planTemplateMedia] 定的名字导出（原名 / 下划线开头，BUG-5958）；笔记类型的媒体别名
     // （[SrsNoteTypeView.mediaAliases]）另把本机文件按原下划线名再放一份，卡面脚本在运行时拼出的名字到 Anki 里
-    // 照样找得到（BUG-5618）。
+    // 照样找得到（BUG-5950）。
     final Map<String, String> mediaRefs = <String, String>{};
     // 定名时已读出的本机媒体（本机名 → 字节，null = 本机没有），写包时不再读一遍。
     final Map<String, Uint8List?> loaded = <String, Uint8List?>{};
@@ -876,7 +876,7 @@ class _Exporter {
     }
   }
 
-  /// 模板 / CSS 引用的媒体在包里叫什么（BUG-5629）：笔记类型 id → 「本机名 → 导出名」（同名的不列），选中的名字
+  /// 模板 / CSS 引用的媒体在包里叫什么（BUG-5958）：笔记类型 id → 「本机名 → 导出名」（同名的不列），选中的名字
   /// 同时登记进 [media]（导出名 → 本机名）。调用前 [media] 里已是字段引用（名字不能改）。
   ///
   /// Anki「检查媒体」只数笔记字段里的引用，模板 / CSS 引用的文件不以下划线开头就算「未使用」（rslib

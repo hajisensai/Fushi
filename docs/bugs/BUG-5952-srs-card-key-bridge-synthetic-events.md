@@ -1,4 +1,4 @@
-## BUG-5625 · 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销）
+## BUG-5952 · 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销）
 - **报告**：2026-11-28（#4662 审查中发现）
 - **真实性**：✅ 真 bug。卡片模板脚本 `window.dispatchEvent(new KeyboardEvent('keydown', {code: 'Digit1'}))` 就会被键盘桥当成按键交给复习页（评分 / 撤销 / 翻面）；合成 touch / pointer 事件同样能被手势脚本识别成横滑评分、点按翻面。根因（都没看 `isTrusted`）：
   - `fushi/lib/src/focus/webview_key_bridge.dart:246`（keydown）、`:209`（mousedown）——所有 WebView 共用的桥生成器；

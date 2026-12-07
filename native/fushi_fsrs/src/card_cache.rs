@@ -971,7 +971,7 @@ fn media_refs_in(html: &str, out: &mut Vec<String>) {
 
 /// `srsMediaRefsIn(html, includeStatic: true)`（模板 / CSS 用）：[media_refs_in] 的全部，再加引号 / 左括号后面的静态
 /// 文件名——下划线开头的（url("_x.woff")、src="_x.js" 等），与按内容寻址的本机名（导入时模板 / CSS 里的原名改写成
-/// 了它，`url("<sha1>.woff2")`，BUG-5629）。Dart `_staticRef` =
+/// 了它，`url("<sha1>.woff2")`，BUG-5958）。Dart `_staticRef` =
 /// `["'(]\s*(_[^"')\s]+|[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?(?=["')\s]|$))`。不去重。
 pub(crate) fn media_refs_with_static(text: &str, out: &mut Vec<String>) {
     media_refs_in(text, out);

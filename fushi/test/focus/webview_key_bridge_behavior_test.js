@@ -47,7 +47,7 @@ function dispatch(env, type, event) {
     },
     defaultPrevented: false,
     propagationStopped: false,
-    // 真实输入派发的事件都是可信的；合成事件的用例显式传 isTrusted: false（BUG-5625）。
+    // 真实输入派发的事件都是可信的；合成事件的用例显式传 isTrusted: false（BUG-5952）。
     isTrusted: true,
     ...event,
   };
@@ -100,7 +100,7 @@ function key(over) {
   assert.ok(!auxOther.defaultPrevented, '未绑定按钮不得干预页面');
 }
 
-// ---- 1b. 页面脚本合成的事件不回传（BUG-5625）----------------------------
+// ---- 1b. 页面脚本合成的事件不回传（BUG-5952）----------------------------
 // 桥回传的是宿主动作（评分、撤销、关窗……），WebView 里跑的常是不可信内容：
 // `dispatchEvent(new KeyboardEvent(...))` 的 isTrusted 恒为 false，不能被当成用户按键。
 {

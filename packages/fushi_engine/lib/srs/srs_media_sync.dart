@@ -125,7 +125,7 @@ Future<Set<String>> srsReferencedMedia(
     }
     out.addAll(srsMediaRefsIn(t.css, includeStatic: true));
     // 运行时媒体别名指向的本机文件：模板正文里没有它们的名字（卡面脚本运行时才拼出来），不算进来就永远
-    // 不上传 / 不下载（BUG-5618）。
+    // 不上传 / 不下载（BUG-5950）。
     out.addAll(t.mediaAliases.storedNames);
   }
   return out.where(srsIsBareMediaName).toSet();

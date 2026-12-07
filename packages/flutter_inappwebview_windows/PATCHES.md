@@ -302,7 +302,7 @@ Trade-off: a window WebView the app creates for a `windowId` after its opener
 was destroyed is no longer attached to the (already cancelled) request; it is
 created as a plain WebView. Not compiled or run here.
 
-## Declining a new window (BUG-5639, 2026-11-29)
+## Declining a new window (BUG-5963, 2026-11-29)
 
 `onCreateWindow` has two answers and neither means "don't open": `false` (or a
 failure) runs the default behaviour, which loads the requested URL in the

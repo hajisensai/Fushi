@@ -18,7 +18,7 @@ const { cases, shotDir, core, shellUrlLiteral } = JSON.parse(fs.readFileSync(0, 
 const driver = await launchChromeDriver();
 const send = driver.send;
 // The card key bridge lives in the capability gate's document-start closure (the WebView's
-// initialUserScripts, BUG-5638), not in the shell. Install the production gate the same way,
+// initialUserScripts, BUG-5962), not in the shell. Install the production gate the same way,
 // at document start of every page, after a recording stand-in for the plugin bridge. The gate
 // only arms on the card shell URL; the page server gives each case its own URL, so the shell
 // URL check is pointed at the page's own href (URL scoping is covered by

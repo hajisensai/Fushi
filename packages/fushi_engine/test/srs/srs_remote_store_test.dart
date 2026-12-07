@@ -248,7 +248,7 @@ void main() {
     });
   });
 
-  // BUG-5618：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
+  // BUG-5950：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
   group('运行时媒体别名 ma 线格式', () {
     SrsRenderedCard card(SrsMediaAliases a) => SrsRenderedCard(
       question: 'q',

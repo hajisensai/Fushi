@@ -265,7 +265,7 @@ class SrsRenderedCard {
   final SrsCardNativeFallback? nativeFallback;
 
   /// 这张卡的笔记类型的运行时媒体别名（[SrsNoteTypeView.mediaAliases]）：卡面脚本运行时拼出的下划线
-  /// 原名 → 本机媒体库里的文件名。卡面请求的名字不是本机文件时按它换成本机文件（BUG-5618）。
+  /// 原名 → 本机媒体库里的文件名。卡面请求的名字不是本机文件时按它换成本机文件（BUG-5950）。
   final SrsMediaAliases mediaAliases;
 }
 

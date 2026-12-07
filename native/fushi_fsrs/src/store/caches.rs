@@ -670,7 +670,7 @@ impl NoteTypeMedia {
 
 /// 一份笔记类型物化视图里直接点名的媒体（[NoteTypeMedia::names]）：媒体别名表（视图键 `ma`，内核已校验成裸文件名，
 /// registers.rs `media_aliases`）的存储名。模板 JS 运行时拼出原名、再经别名表解析到这些文件，模板文本里扫不到它们，
-/// 不算进存活引用就会被回收删掉（BUG-5618）。
+/// 不算进存活引用就会被回收删掉（BUG-5950）。
 pub(crate) fn note_type_view_media_names(view: &Value, out: &mut BTreeSet<String>) {
     for pair in view["ma"].as_array().into_iter().flatten() {
         if let Some(stored) = pair[1].as_str() {

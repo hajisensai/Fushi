@@ -1,4 +1,4 @@
-// 模板 / CSS 引用的媒体导出时的名字（BUG-5629）：导入把模板 / CSS 里的原名改写成按内容寻址的本机名
+// 模板 / CSS 引用的媒体导出时的名字（BUG-5958）：导入把模板 / CSS 里的原名改写成按内容寻址的本机名
 // （`<sha1>.<ext>`），导出时要改回原名，至少以下划线开头——Anki「检查媒体」只数笔记字段里的引用，模板 / CSS
 // 引用的文件不以下划线开头就列成「未使用」（rslib media/check.rs），用户一删牌组就坏。夹具全部合成。
 import 'dart:convert';
@@ -19,7 +19,7 @@ import 'srs_apkg_import_test.dart' show kFullOptions;
 const String kProfile = '01928c3e-0000-7000-8000-000000000001';
 const String kProfile2 = '01928c3e-0000-7000-8000-000000000002';
 
-/// 正面模板：标签属性里的下划线图片、`{{字段}}` 占位的图片、外链样式表（不是脚本：脚本模板另记运行时别名，见 BUG-5618）。
+/// 正面模板：标签属性里的下划线图片、`{{字段}}` 占位的图片、外链样式表（不是脚本：脚本模板另记运行时别名，见 BUG-5950）。
 const String kStaticFront =
     '{{Front}}<img src="_x.png"><img src="{{Back}}">'
     '<link rel="stylesheet" href="_card.css">';

@@ -383,7 +383,7 @@ enum AppStorageArea implements StorageArea {
   ),
 
   /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
-  /// `SrsCardLoopbackServer`，BUG-5640）：下次启动先试同一个端口，卡片模板按源（含端口）存的
+  /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
   /// `localStorage` 才留得住；丢了只是换个端口。
   srsCardLoopbackPort(
     id: 'srs_card_loopback_port',

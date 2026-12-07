@@ -1,5 +1,5 @@
-## BUG-5632 · flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌
-- **报告**：2026-11-29（#4662 卡面加固审查中发现，BUG-5625 / BUG-5626 的残留）
+## BUG-5959 · flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌
+- **报告**：2026-11-29（#4662 卡面加固审查中发现，BUG-5952 / BUG-5953 的残留）
 - **真实性**：✅ 真 bug。卡面（导入的 Anki 模板脚本）、EPUB 正文脚本与宿主脚本同处一个 realm。宿主想把敏感 handler 注册成每个 WebView 各自的秘密名字、只在文档解析时抓好的闭包里调，前提是插件的 `callHandler` 包装本身不把参数交给页面可改的东西。实际各端都在**调用时**查全局：
   - Windows `packages/flutter_inappwebview_windows/windows/plugin_scripts_js/javascript_bridge_js.h:36` `window.chrome.webview.postMessage(...)`、`:79` `JSON.stringify(Array.prototype.slice.call(arguments, 1))`、`:84` 锁排队 `_fushiQueue.push([...])`；
   - Android `third_party/flutter_inappwebview_android/.../plugin_scripts_js/JavaScriptBridgeJS.java:292` 同款 `JSON.stringify(Array.prototype.slice.call(...))`，并经页面可写的 `_fushiBridge._fushiInvoke` 分发；

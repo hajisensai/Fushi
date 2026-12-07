@@ -132,7 +132,7 @@ void main() {
       );
     });
 
-    // BUG-5618：卡片脚本运行时拼出的原名相对外壳页（媒体目录）请求过来，按笔记类型的媒体别名取内容名。
+    // BUG-5950：卡片脚本运行时拼出的原名相对外壳页（媒体目录）请求过来，按笔记类型的媒体别名取内容名。
     test('拦截响应：请求名命中媒体别名 → 取别名指向的内容；别名优先于媒体库里同名文件', () async {
       final SrsMediaStore store = SrsMediaStore(tmp);
       final String mascot = await store.store(
@@ -165,7 +165,7 @@ void main() {
       expect(direct.statusCode, 200);
     });
 
-    // BUG-5628：音视频拖进度条要 Range / 206；没有 Range 照旧 200 整份，并声明可按范围取。
+    // BUG-5956：音视频拖进度条要 Range / 206；没有 Range 照旧 200 整份，并声明可按范围取。
     test(
       '拦截响应：Range → 206 + Content-Range，只给那一段；没有 Range → 200 + Accept-Ranges',
       () async {

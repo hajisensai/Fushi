@@ -194,7 +194,7 @@ try {
     `next card must stop all page media, got ${JSON.stringify(swapped)}`,
   );
 
-  // OO3O-3ljda + BUG-5638: the key bridge lives in the capability gate's document-start
+  // OO3O-3ljda + BUG-5962: the key bridge lives in the capability gate's document-start
   // closure (initialUserScripts), so it runs before the shell and every card script; it
   // hands Space back to the host under the secret handler name even when the card template's
   // own script hooks keydown on window capture and stops propagation. The gate is built for

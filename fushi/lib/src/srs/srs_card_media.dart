@@ -4,7 +4,7 @@
 ///
 /// - 裸文件名 → 卡面源下的绝对 URL（媒体前缀见 `SrsCardOrigin`），由卡面 WebView 从
 ///   `SrsMediaStore` 供字节（Android / Windows 拦 `https://srs.local/`，iOS / macOS 走自定义
-///   scheme `fushi-srs://`，Linux 由本机回环服务供给，BUG-5640）；
+///   scheme `fushi-srs://`，Linux 由本机回环服务供给，BUG-5964）；
 /// - `[sound:x]` → 一个播放按钮，点了经 JS 桥交给 Dart 播放（复用 app 的音频播放器）。
 ///
 /// 纯函数，不依赖 Flutter，单测直接调。
@@ -35,7 +35,7 @@ const String kSrsPlaySoundHandler = 'onSrsPlaySound';
 
 /// [url] 是不是卡面外壳页自己（媒体前缀本身，不带文件名、不带查询；fragment 不论）。
 ///
-/// 外壳就挂在媒体前缀上（BUG-5618）：卡片脚本运行时拼出的相对名（`img.src = '_x.webp'`）
+/// 外壳就挂在媒体前缀上（BUG-5950）：卡片脚本运行时拼出的相对名（`img.src = '_x.webp'`）
 /// 天然解析到媒体域，`#锚点` / `location.href = '#x'` / SVG `url(#id)` 也天然是同文档引用，
 /// 与 Anki 从媒体文件夹出卡一致。
 bool srsIsCardShellUrl(Uri url) =>
@@ -52,7 +52,7 @@ final RegExp _srcAttr = RegExp(
   caseSensitive: false,
 );
 
-/// CSS 的 `url(…)`。前面不能紧挨标识符字符：`glyphUrl(c, i)`、`toUrl(x)` 不是 CSS 函数（BUG-5617）。
+/// CSS 的 `url(…)`。前面不能紧挨标识符字符：`glyphUrl(c, i)`、`toUrl(x)` 不是 CSS 函数（BUG-5949）。
 final RegExp _cssUrl = RegExp(
   r'''(?<![\w$\\-])url\(\s*(["']?)([^"')]+)\1\s*\)''',
   caseSensitive: false,
@@ -107,7 +107,7 @@ String srsSoundButtonHtml(String name) {
 /// 作者的代码，不动它（BUG-5886：脚本里的 ` src="` / `url(` / `[sound:]` 字样被换成带引号的 URL /
 /// 按钮 HTML，模板脚本语法错误、整段不执行）。脚本边界按 HTML 词法定位
 /// （[srsHtmlRawElementSpans]，与 [srsRewriteHtml] 同一台扫描器）：注释里写着字面 `<script>`、
-/// 属性值里的 `</script>` 都不会让边界错切（BUG-5617；以前按正则 `<script…</script>` 切，
+/// 属性值里的 `</script>` 都不会让边界错切（BUG-5949；以前按正则 `<script…</script>` 切，
 /// 会从注释一路吞到后面真正的 `</script>`）。
 String srsMapOutsideScripts(
   String html,
@@ -131,10 +131,10 @@ String srsMapOutsideScripts(
 ///
 /// - `[sound:x]`：脚本以外换成播放按钮（[srsMapOutsideScripts]）；脚本里的 `[sound:]` 字样不动
 ///   （BUG-5886，用户报的正是模板脚本里的这类字面量被换成按钮 HTML 后脚本整段失效）；
-/// - 标签的 `src` / `poster` 属性：裸文件名换成媒体 URL（按 HTML 语境，[srsRewriteHtml]，BUG-5617）；
+/// - 标签的 `src` / `poster` 属性：裸文件名换成媒体 URL（按 HTML 语境，[srsRewriteHtml]，BUG-5949）；
 /// - `style` 属性与 `<style>` 元素里的 CSS `url(…)`：同上，改写后按原引号转义回属性；
 /// - `<script>` 内容、注释、文字里的 `src=` / `url(` 字样一律不碰。脚本运行时才拼出来的相对
-///   文件名相对外壳页自己的地址解析——外壳就挂在媒体前缀上（[srsIsCardShellUrl]，BUG-5618），
+///   文件名相对外壳页自己的地址解析——外壳就挂在媒体前缀上（[srsIsCardShellUrl]，BUG-5950），
 ///   落到同一个媒体域。
 String srsLocalizeCardHtml(String html, {required String urlPrefix}) {
   final String out = srsMapOutsideScripts(

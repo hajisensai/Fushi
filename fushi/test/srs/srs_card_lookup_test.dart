@@ -593,7 +593,7 @@ void main() {
       expect(opened.single.startMs, 1000);
     });
 
-    // BUG-5626：模板脚本自己 `location = 'fushi://source…'` 没有用户手势，只取消、不跳转。
+    // BUG-5953：模板脚本自己 `location = 'fushi://source…'` 没有用户手势，只取消、不跳转。
     test('没有用户手势的来源链接导航只取消，不交宿主', () {
       final List<CardSourceLink> opened = <CardSourceLink>[];
       for (final bool? gesture in <bool?>[false, null]) {
@@ -624,9 +624,9 @@ void main() {
       expect(of('https://example.com/'), NavigationActionPolicy.CANCEL);
       expect(of('fushi://source?bogus=1'), NavigationActionPolicy.CANCEL);
       expect(of('about:blank'), NavigationActionPolicy.ALLOW);
-      // 外壳挂在媒体前缀上（BUG-5618）：外壳自己（含 `location.href = '#x'` 的同文档跳转）
+      // 外壳挂在媒体前缀上（BUG-5950）：外壳自己（含 `location.href = '#x'` 的同文档跳转）
       // 放行；指向媒体文件 / 别的地址的主框架导航不许把外壳换掉。
-      // Linux 的卡面挂在回环服务上自己的一段（BUG-5640）：同一套判据，别的卡面的源不算外壳。
+      // Linux 的卡面挂在回环服务上自己的一段（BUG-5964）：同一套判据，别的卡面的源不算外壳。
       final SrsCardOrigin loopback = SrsCardOrigin.loopback(
         port: 41234,
         token: 'a1b2',

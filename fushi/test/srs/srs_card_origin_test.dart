@@ -1,4 +1,4 @@
-// BUG-5640：卡面的源（外壳 / 媒体 / 字体所在）与规范地址的换算。Linux 的卡面挂在本机回环服务上
+// BUG-5964：卡面的源（外壳 / 媒体 / 字体所在）与规范地址的换算。Linux 的卡面挂在本机回环服务上
 // 自己的一段 `http://127.0.0.1:<端口>/<令牌>`，供给逻辑只认 `https://srs.local/…`。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';

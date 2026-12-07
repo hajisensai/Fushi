@@ -4,7 +4,7 @@
 // listeners the WebView uses. Payload is produced by
 // srs_card_translation_blur_test.dart.
 //
-// The card lookup gesture only takes trusted input (BUG-5625): a tap that is
+// The card lookup gesture only takes trusted input (BUG-5952): a tap that is
 // expected to look up (or to prove that it does not) is a real mouse click sent
 // over CDP (`{ tap: ... }` steps), not a dispatched PointerEvent. Steps share the
 // page helpers through window.__T.

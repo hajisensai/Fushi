@@ -1,4 +1,4 @@
-// 导入牌组卡面探针（Windows 离屏 runner，手动跑；BUG-5617 / BUG-5618）：可选先播种一份已有库，
+// 导入牌组卡面探针（Windows 离屏 runner，手动跑；BUG-5949 / BUG-5950）：可选先播种一份已有库，
 // 把已有牌组逐个打开（证明旧卡照常渲染），再走 app 的导入入口导入给定的 .apkg，打开导入出的每个
 // 顶层牌组，问题面 / 答案面各记一次卡面 DOM 状态（脚本是否跑完、回退文字是否隐藏、图片是否都加载、
 // 媒体请求命中与否、页内锚点是否同文档跳转）并截图。
@@ -100,7 +100,7 @@ const String _anchorScript = '''
 })()
 ''';
 
-/// 卡面加固（BUG-5626 / 5627 / 5628）在真 WebView 里的表现：用户激活判据与 `window.open` 是否
+/// 卡面加固（BUG-5953 / 5627 / 5628）在真 WebView 里的表现：用户激活判据与 `window.open` 是否
 /// 装上且改不动、`window.open` 不导航；卡面第一张图按 `Range: bytes=0-3` 取回是否是 206、4 字节，
 /// 不带 Range 时是否 200 整份。取回是异步的，先发起、结果写进 `window.__probeHardening`，
 /// [_hardeningReadScript] 稍后读。
@@ -131,7 +131,7 @@ const String _hardeningStartScript = '''
     navigator.serviceWorker.register('sw.js').then(function(){ out.swRegister = 'registered'; },
       function(e){ out.swRegister = 'rejected'; });
   }
-  // BUG-5640：页面自己的 <audio> 指向卡面媒体也能出时长、能拖（Linux 上 WPE 的媒体管线不认自定义
+  // BUG-5964：页面自己的 <audio> 指向卡面媒体也能出时长、能拖（Linux 上 WPE 的媒体管线不认自定义
   // scheme）。`[sound:]` 按钮的 data-sound 是真实媒体名（含 shadow root 里的）。
   var sb = document.querySelector('[data-sound]');
   if (!sb) {
@@ -529,7 +529,7 @@ void main() {
     expect(
       pageAudioFailed,
       isEmpty,
-      reason: '页面自己的 <audio> 指向卡面媒体应能出时长（BUG-5640）',
+      reason: '页面自己的 <audio> 指向卡面媒体应能出时长（BUG-5964）',
     );
   }, skip: _apkgs.isEmpty);
 }

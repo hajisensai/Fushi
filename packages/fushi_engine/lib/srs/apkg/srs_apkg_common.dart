@@ -97,7 +97,7 @@ final RegExp _htmlMediaRef = RegExp(
 final RegExp _soundRef = RegExp(r'\[sound:([^\]]+)\]');
 
 /// 模板 / CSS 里引用静态文件的写法（url("_x.woff")、src="_x.js" 等）：下划线开头的名字，与按内容寻址的本机名
-/// （`<sha1>.<ext>`：导入把模板 / CSS 里的原名改写成了它，BUG-5629；只认后面紧跟引号 / 右括号 / 空白或结尾的）。
+/// （`<sha1>.<ext>`：导入把模板 / CSS 里的原名改写成了它，BUG-5958；只认后面紧跟引号 / 右括号 / 空白或结尾的）。
 /// 内核 card_cache.rs `media_refs_with_static` 与它逐条一致。
 final RegExp _staticRef = RegExp(
   r'''["'(]\s*(_[^"')\s]+|[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?(?=["')\s]|$))''',

@@ -73,7 +73,7 @@ window.fushiSelection = {
   selectText(x, y, max, hover){ selects.push([x, y]); },
   getCharacterAtPoint(x, y){ return textAt && textAt(x, y) ? {} : null; },
 };
-// 真实输入派发的事件都可信；untrusted = true 时模拟模板脚本合成的事件（BUG-5625）。
+// 真实输入派发的事件都可信；untrusted = true 时模拟模板脚本合成的事件（BUG-5952）。
 let untrusted = false;
 function fire(type, ev){ ev.isTrusted = !untrusted; (listeners[type] || []).forEach(f => f(ev)); }
 function touch(type, x, y, target){
@@ -315,7 +315,7 @@ assert.deepEqual(kinds(), ['drag', 'cancel']);
 ''');
     });
 
-    test('模板脚本合成的 touch / pointer / mouse 事件不报手势、不取词（BUG-5625）', () async {
+    test('模板脚本合成的 touch / pointer / mouse 事件不报手势、不取词（BUG-5952）', () async {
       await runJs(r'''
 gestures({swipeX: true, doubleTap: false});
 untrusted = true;

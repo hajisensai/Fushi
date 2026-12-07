@@ -1,7 +1,7 @@
-## BUG-5639 · WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方
+## BUG-5963 · WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方
 - **报告**：2026-11-29（实测发现：真实 app 集成测试里 EPUB 章节脚本的 `window.open` 永不返回）
 - **真实性**：✅ 真 bug。`onCreateWindow` 的两种答案在各端都不等于「不开」：
-  - `true`（已处理）：Windows fork 把 `NewWindowRequested` 的 deferral 挂在 `InAppWebViewManager::windowWebViews` 里等 app 用 `windowId` 建窗（`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` `add_NewWindowRequested`）；不建窗就只有打开方析构时才完成（BUG-5633 的兜底），WebView2 在此之前一直挂着打开方的 `window.open`，页面脚本停在那一句上。卡面（`srsCardCreateWindowHandled`）、阅读器 / LNReader（BUG-5635 / 5636）、浏览器被拦的弹窗（BUG-5637）都答 true。
+  - `true`（已处理）：Windows fork 把 `NewWindowRequested` 的 deferral 挂在 `InAppWebViewManager::windowWebViews` 里等 app 用 `windowId` 建窗（`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` `add_NewWindowRequested`）；不建窗就只有打开方析构时才完成（BUG-5960 的兜底），WebView2 在此之前一直挂着打开方的 `window.open`，页面脚本停在那一句上。卡面（`srsCardCreateWindowHandled`）、阅读器 / LNReader（BUG-5635 / 5636）、浏览器被拦的弹窗（BUG-5637）都答 true。
   - `false`：Android 丢掉请求；iOS / macOS / Windows / Linux 走缺省行为，把请求的地址载进打开方自己（同文件 `defaultBehaviour` 里的 `loadUrl(urlRequest)`）。Apple Music 隐藏桥页面（`apple_music_web_bridge.dart`）、登录页弹窗、浏览器「阻止」档都答 false，在这些平台上页面被弹窗地址整页换走。
 - **[x] ① 已修复** —
   - Windows fork 新增 `declineNewWindow(windowId)`（C++ `InAppWebView::declineNewWindow` + 通道方法 + `WindowsInAppWebViewController.declineNewWindow`）：立即以「已处理、无新窗口」完成请求（`window.open` 返回 null）。见该包 `PATCHES.md`「Declining a new window」。

@@ -15,7 +15,7 @@
 /// 页面做成 `blob:` 地址换上再播。`blob:` 由浏览器内存供数，范围请求天然支持，五端同一条路。
 /// 只接音频：视频可能是几百 MB 的流，不整份搬运。
 ///
-/// 出站防护（BUG-5624）：候选地址是卡片模板脚本给的（导入牌组的第三方 JS），宿主替它发请求就不能让它借道
+/// 出站防护（BUG-5951）：候选地址是卡片模板脚本给的（导入牌组的第三方 JS），宿主替它发请求就不能让它借道
 /// 摸本机 / 局域网（SSRF）。与 AI 联网搜索抓页同一套 `public_net_guard.dart`：只连公网 http(s)
 /// 地址（域名解析出的每个地址都得是公网单播）、重定向手动逐跳跟并逐跳重验（最多
 /// [kSrsRemoteAudioMaxRedirects] 跳，跳到 `file:` / 自定义协议 / 内网都拒）、按已校验的 IP 建连
@@ -294,7 +294,7 @@ const String kSrsCardRemoteAudioScript =
   function isRemote(u){
     try {
       var x = new URL(u);
-      // 卡面自己的媒体不算远程：虚拟域 srs.local，或与外壳同源（Linux 的回环服务，BUG-5640）。
+      // 卡面自己的媒体不算远程：虚拟域 srs.local，或与外壳同源（Linux 的回环服务，BUG-5964）。
       return (x.protocol === 'http:' || x.protocol === 'https:') &&
         x.hostname !== '$kSrsMediaHost' &&
         (typeof location === 'undefined' || x.origin !== location.origin);

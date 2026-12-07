@@ -1,4 +1,4 @@
-/// 卡面文档所在的「源」：外壳、媒体、字体都挂在它下面（BUG-5618 / BUG-5640）。纯数据，
+/// 卡面文档所在的「源」：外壳、媒体、字体都挂在它下面（BUG-5950 / BUG-5964）。纯数据，
 /// 与设计系统无关。
 ///
 /// - 拦截 https 的平台（Android / Windows）：`https://srs.local`（[interceptHttps]）；
@@ -44,7 +44,7 @@ class SrsCardOrigin {
   /// 是否经 WebView 的自定义 scheme 供给（要登记 `resourceCustomSchemes`）。
   final bool isCustomScheme;
 
-  /// 媒体 URL 前缀（以 `/` 结尾）。外壳就挂在它上面（BUG-5618）。
+  /// 媒体 URL 前缀（以 `/` 结尾）。外壳就挂在它上面（BUG-5950）。
   String get mediaPrefix => '$root$kSrsMediaPath';
 
   /// 外壳页地址：媒体前缀本身。

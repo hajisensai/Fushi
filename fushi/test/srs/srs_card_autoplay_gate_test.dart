@@ -312,7 +312,7 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
                 'on': doc(autoplay: true).fullCardScript,
                 // 下一张卡（换卡停掉上一张页内所有在响的媒体，N-JACNGS-K）。
                 'next': doc(autoplay: true, body: '<b>Next</b>').fullCardScript,
-                // 能力网关（BUG-5638）：文档起始脚本，跑手把 "__DOC__" 换成它起的外壳地址。
+                // 能力网关（BUG-5962）：文档起始脚本，跑手把 "__DOC__" 换成它起的外壳地址。
                 'core': capability.script(
                   documentUrl: '__DOC__',
                   gates: kSrsCardGates,

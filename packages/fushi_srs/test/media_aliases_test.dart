@@ -1,4 +1,4 @@
-// 笔记类型的媒体别名表（BUG-5618）：SrsMediaAliases 的校验 / 排序 / 截断 / 查找 / 合并，修改键的类别，
+// 笔记类型的媒体别名表（BUG-5950）：SrsMediaAliases 的校验 / 排序 / 截断 / 查找 / 合并，修改键的类别，
 // 克隆带上别名表，以及内核物化视图键 `ma` → SrsNoteTypeView.mediaAliases（与 registers.rs
 // `media_aliases_materialize_validated_and_sorted` 同一套校验）。
 //

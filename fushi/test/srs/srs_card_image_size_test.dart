@@ -101,7 +101,7 @@ function el(tag, src, matches){
     closest(sel){ return matches[sel] ? {} : null; } };
 }
 function click(target, opts){
-  // isTrusted：真实点按（模板脚本合成的点击不放大，BUG-5626）。
+  // isTrusted：真实点按（模板脚本合成的点击不放大，BUG-5953）。
   const e = Object.assign({ target, button: 0, defaultPrevented: false, isTrusted: true }, opts || {});
   for (const [type, fn] of listeners) if (type === 'click') fn(e);
 }
@@ -160,7 +160,7 @@ const assert = require('assert');
 const calls = [];
 globalThis.window = {
   flutter_inappwebview: { callHandler(name, v){ calls.push([name, v]); } },
-  // 页内锚点的 window 冒泡阶段接管（BUG-5618）在 srs_card_face_shell_test 里测，这里只要能装上。
+  // 页内锚点的 window 冒泡阶段接管（BUG-5950）在 srs_card_face_shell_test 里测，这里只要能装上。
   addEventListener(){},
 };
 globalThis.URLSearchParams = URLSearchParams;

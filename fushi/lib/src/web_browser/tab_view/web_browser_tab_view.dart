@@ -784,7 +784,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
               _prefs,
             ).decision(origin, WebBrowserSitePermission.popups) ==
             WebBrowserPermissionDecision.block) {
-      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5639）。
+      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5963）。
       return declineWebViewNewWindow(controller, action);
     }
     final WebUri? raw = action.request.url;

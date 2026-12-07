@@ -8,7 +8,7 @@ import 'package:fushi/src/srs/srs_card_origin.dart';
 
 import '../helpers/node_runtime.dart';
 
-/// BUG-5638：敏感 handler 是页面脚本拿不到的能力。node 里跑真实生成的文档起始脚本：页面
+/// BUG-5962：敏感 handler 是页面脚本拿不到的能力。node 里跑真实生成的文档起始脚本：页面
 /// hook 齐 builtin / 原型 / getter / setter / toJSON / 传输之后，看不到秘密名字；没有真实用户
 /// 输入时网关不转发；trusted 按键照真实键值转发（页面改 getter 无效）；外站文档不装；SW 注册
 /// 被拒。跑手：webview_bridge_capability_test.mjs。

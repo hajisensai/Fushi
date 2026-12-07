@@ -106,7 +106,7 @@ void main() {
     _native.evaluated.clear();
     InAppWebViewPlatform.instance = _WrappingPlatform();
     // 卡面源由宿主平台推出（srsCardOriginFor）：显式指定固定源的平台，不随跑测试的宿主变。
-    // Linux 上卡面先异步向回环服务登记再建平台视图（BUG-5640），另由回环服务的测试覆盖。
+    // Linux 上卡面先异步向回环服务登记再建平台视图（BUG-5964），另由回环服务的测试覆盖。
     debugHostPlatformOverride = HostPlatform.windows;
   });
   tearDown(() {

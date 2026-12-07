@@ -36,7 +36,7 @@ target_compile_options(${BINARY_NAME} PRIVATE -Werror)
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
-# BUG-5634: libgcc_s must come before libflutter_linux_gtk.so in the
+# BUG-5961: libgcc_s must come before libflutter_linux_gtk.so in the
 # executable's DT_NEEDED list. The engine library exports part of LLVM
 # libunwind (_Unwind_RaiseException, _Unwind_Resume, _Unwind_GetGR, ... but not
 # _Unwind_GetIPInfo), and the dynamic linker resolves each symbol from the

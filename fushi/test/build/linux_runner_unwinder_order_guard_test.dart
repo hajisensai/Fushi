@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// BUG-5634 守卫：Linux 可执行文件的 DT_NEEDED 里 libgcc_s 必须排在 libflutter_linux_gtk.so 前面。
+/// BUG-5961 守卫：Linux 可执行文件的 DT_NEEDED 里 libgcc_s 必须排在 libflutter_linux_gtk.so 前面。
 ///
 /// 引擎库导出了半套 LLVM libunwind（`_Unwind_RaiseException`、`_Unwind_Resume`、
 /// `_Unwind_GetGR` 等 10 个，没有 `_Unwind_GetIPInfo`），动态链接器按装载顺序取第一个定义：

@@ -28,7 +28,7 @@ void main() {
     expect(_scripts(out), _scripts(html), reason: '脚本原样');
     expect(out, contains('<img src="${_prefix}a.png">'));
     expect(out, contains('data-sound="b.mp3"'));
-    // style 属性里的 url() 按属性引号转义（BUG-5617：直接塞双引号会把 style="…" 拆坏）。
+    // style 属性里的 url() 按属性引号转义（BUG-5949：直接塞双引号会把 style="…" 拆坏）。
     expect(out, contains('url(&quot;${_prefix}e.png&quot;)'));
     expect(out, isNot(contains('data-sound="c.mp3"')));
   });
@@ -53,7 +53,7 @@ void main() {
 
   test('注释里写着字面 <script>：脚本边界按词法定位，后面的真实内容照常改写 / 清点', () {
     // 正则 `<script…</script>` 会从注释一路吞到真正的 `</script>`，中间的 <img> / [sound:] /
-    // <style> 全被当成脚本跳过（BUG-5617 的导入模板文件头注释就是这样写的）。
+    // <style> 全被当成脚本跳过（BUG-5949 的导入模板文件头注释就是这样写的）。
     const String html =
         '<!-- usage: put <script> at the end -->'
         '<img src="a.png"><div>[sound:b.mp3]</div><style>.c{}</style>'

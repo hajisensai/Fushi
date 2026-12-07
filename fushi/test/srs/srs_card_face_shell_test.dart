@@ -659,7 +659,7 @@ assert.equal(fire('click', {target: p}), false);
       );
     });
 
-    // BUG-5626：模板脚本合成的点击拦下导航，但不开外链、不跳来源、不查词。
+    // BUG-5953：模板脚本合成的点击拦下导航，但不开外链、不跳来源、不查词。
     test('合成点击（isTrusted=false）只拦导航，不交宿主', () async {
       await runJs(
         harness(r'''
@@ -741,7 +741,7 @@ assert.equal(selects.length, 2);
     });
   });
 
-  group('用户激活判据 / window.open（node，BUG-5626 / BUG-5627）', () {
+  group('用户激活判据 / window.open（node，BUG-5953 / BUG-5954）', () {
     /// window 捕获 → document → window 冒泡三段派发；navigator.userActivation 用原型 getter 桩，
     /// 与浏览器一样挂在 Navigator.prototype / UserActivation.prototype 上。
     String harness(String body) =>
@@ -897,7 +897,7 @@ assert.equal(window.open, before, '不可写：模板改不回原生 open');
       },
     );
 
-    // BUG-5625：打字答案的回车交卷、按键取证、滚轮转交都只认真实输入。
+    // BUG-5952：打字答案的回车交卷、按键取证、滚轮转交都只认真实输入。
     test('打字答案 / 按键取证 / 滚轮：合成事件不交宿主，真实输入照常', () async {
       final String metrics = srsCardMetricsScript(
         height: false,

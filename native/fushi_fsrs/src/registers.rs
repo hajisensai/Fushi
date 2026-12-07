@@ -922,7 +922,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         &live_fields,
         sort_effective.as_deref(),
     )?;
-    // 媒体别名表（BUG-5618，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
+    // 媒体别名表（BUG-5950，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
     // 笔记类型物化失败：不是列表 / 校验后一对都不剩 = null（Dart 读成空表）。
     let media_aliases = media_aliases(ent.value("mediaAliases"));
     Ok(json!({

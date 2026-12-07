@@ -1,9 +1,9 @@
-/// 不可信页面脚本拿不到的 JS handler 能力（BUG-5638）。
+/// 不可信页面脚本拿不到的 JS handler 能力（BUG-5962）。
 ///
 /// 背景：卡面（导入的 Anki 模板脚本）这类 WebView 里，宿主脚本与不可信脚本同处一个 realm，
 /// `window.flutter_inappwebview.callHandler` 对谁都开放。页内脚本先判 `isTrusted` / 用户激活再
 /// `callHandler`，不可信脚本却可以跳过判断直接 `callHandler('onSrsCardLink', ...)`——页内门控
-/// 形同虚设（BUG-5625 / BUG-5626 的残留）。
+/// 形同虚设（BUG-5952 / BUG-5953 的残留）。
 ///
 /// 做法（能力模型）：
 /// * 敏感 handler 只以**每个 WebView 各自的秘密名字**注册（[handlerName]：基名 + 128 位随机
@@ -11,7 +11,7 @@
 /// * 秘密只在 [script] 生成的文档起始用户脚本（`UserScriptInjectionTime.AT_DOCUMENT_START`）的
 ///   strict 闭包里：不在 DOM 里（不是 `<script>` 元素，`document.scripts` / `outerHTML` /
 ///   `fetch(location.href)` 都读不到），不挂在任何全局上，闭包函数 strict（`.caller` 拿不到）。
-///   闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5632）、事件 getter、
+///   闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5959）、事件 getter、
 ///   `addEventListener` 等原语，之后的页面 hook 影响不到它。
 /// * 闭包对外只给两个不可写、不可重配置的入口：
 ///   - `window.<gate>(基名, 参数)`：按 [WebViewBridgeGate] 判这次调用有没有真实用户输入撑腰

@@ -2044,7 +2044,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final Uri? url = src.startsWith('data:') ? null : Uri.tryParse(src);
     final String? requested = url == null ? src : srsMediaNameFromUrl(url);
     if (requested == null) return;
-    // 卡片脚本运行时拼出的原名（BUG-5618）按笔记类型的媒体别名换成内容名，与卡面拦截器同一规则。
+    // 卡片脚本运行时拼出的原名（BUG-5950）按笔记类型的媒体别名换成内容名，与卡面拦截器同一规则。
     final String name =
         _rendered?.mediaAliases.storedNameOf(requested) ?? requested;
     srsRunLogged('SrsReview.viewCardImage', () async {

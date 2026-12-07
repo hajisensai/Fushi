@@ -151,7 +151,7 @@ void main() {
           jsonEncode(<String, Object?>{
             'cases': cases,
             'shotDir': shotDir,
-            // 卡面键盘桥在能力网关的文档起始闭包里（BUG-5638）：生产脚本原样给跑手，
+            // 卡面键盘桥在能力网关的文档起始闭包里（BUG-5962）：生产脚本原样给跑手，
             // 跑手把外壳地址换成它起的页面地址后用 addScriptToEvaluateOnNewDocument 装。
             'core': srsCardCapabilityScript(
               WebViewBridgeCapability(),

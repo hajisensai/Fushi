@@ -1,4 +1,4 @@
-## BUG-5634 · Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩）
+## BUG-5961 · Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩）
 - **报告**：2026-11-29（PR #4662 的 Linux 桌面验证中发现：Docker 容器里没有 `/dev/input`，debug 包启动即 `terminate called after throwing an instance of 'std::runtime_error'`，退出码 134）
 - **真实性**：✅ 真 bug（Flutter 3.50 引擎，debug / profile / release 三种 `libflutter_linux_gtk.so` 都一样）。
   - 引擎库导出 LLVM libunwind 的 10 个符号（`_Unwind_RaiseException`、`_Unwind_Resume`、`_Unwind_ForcedUnwind`、`_Unwind_DeleteException`、`_Unwind_GetGR/SetGR/GetIP/SetIP/GetLanguageSpecificData/GetRegionStart`），**没有** `_Unwind_GetIPInfo`；可执行文件的 DT_NEEDED 里它排在 libgcc_s 前面（`fushi/linux/runner/CMakeLists.txt:37` 只链 `flutter`，libgcc_s 由 libstdc++ 间接带进来、排在最后）。动态链接器按装载顺序取第一个定义，于是 g++ 编的代码一抛异常，`__cxa_throw` 进的是引擎里的 LLVM `_Unwind_RaiseException`，而 libstdc++ 的 `__gxx_personality_v0` 调的 `_Unwind_GetIPInfo` 落到 libgcc_s，拿 LLVM 的上下文查 libgcc 的结构，永远找不到处理器 → `std::terminate`，有匹配的 `catch` 也一样。
