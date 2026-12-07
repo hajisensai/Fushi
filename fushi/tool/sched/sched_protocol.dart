@@ -286,10 +286,12 @@ const int kSchedProtocol = 1;
 /// size took on that node (sched_model.dart schedBatchMeasuredMb, sizes in
 /// <heavyDir>/remote_peaks_v2.jsonl), so an older daemon would still send a
 /// 2-suite batch at its key's fattest batches' 7680 MB.
-/// A node whose worker refused a batch for memory is cut half of it next,
-/// units only some nodes may run first (sched_policy.dart _cut,
-/// SchedNode.memShortUnits): an older daemon would offer it the same fat
-/// batch until the Mac-only suites in it stalled out.
+/// A node whose worker refused a batch for memory gets, at once, the most
+/// units whose need fits the room the worker reported, units only some
+/// nodes may run first (sched_daemon.dart _unitsThatFit, sched_policy.dart
+/// _cut, SchedNode.memShortUnits); it rests only when not one unit fits:
+/// an older daemon would rest it and offer the same fat batch until the
+/// Mac-only suites in it stalled out.
 const int kSchedGeneration = 35;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the

@@ -153,14 +153,15 @@ class SchedNode {
   /// until the backoff ends.
   final String? memShortWhy;
 
-  /// How many units the batch its worker last refused for memory had,
-  /// until a batch runs there again; null: none. Its next batch is cut to
-  /// at most half of it, units only some nodes may run first
-  /// (sched_policy.dart _cut): a batch's need follows its size
-  /// (schedBatchMeasuredMb), so a machine short for one batch fits a
-  /// smaller one -- the suites only it may run (BUG-5917: a 16 GB Mac
-  /// refused every 40-suite batch, and the 5 Mac-only suites always rode in
-  /// one, until they stalled out as not run).
+  /// The most units its next batch takes since its worker refused one for
+  /// memory, until a batch runs there again; null: no limit. Units only
+  /// some nodes may run go first (sched_policy.dart _cut). A batch's need
+  /// follows its size (schedBatchMeasuredMb), so a machine short for one
+  /// batch fits a smaller one: the daemon sets the most whose need fits
+  /// the room the worker reported, 1 when none does, half the refused
+  /// batch ([schedHalfBatch]) when the worker did not say (BUG-5917: a
+  /// 16 GB Mac refused every fat batch, and the 5 Mac-only suites always
+  /// rode in one, until they stalled out as not run).
   final int? memShortUnits;
 }
 
@@ -395,13 +396,32 @@ int schedUnitsClass(int units) {
 /// peak grows with its size: self-mac p95 5.3 GB for 1-2 suites against
 /// 7.3-9.2 GB for 32+, local 5.8 against 9.5 GB. Peaks do not shrink with
 /// size below one suite's, so the class takes the smaller batches in too.
+///
+/// A batch never books more than a bigger class does: with few samples
+/// per class a smaller class's p95 can land above a bigger one's (self-mac:
+/// 1 suite 6400, up to 2 suites 6144 MB), or a small class has too few
+/// of its own; the least booking of its class and every bigger one with
+/// enough samples stands.
 int? schedBatchMeasuredMb(List<SchedPeakSample> samples, int units) {
-  final int c = schedUnitsClass(units);
-  return heavyBookFromPeaks(<int>[
-    for (final SchedPeakSample s in samples)
-      if (s.units != null && s.units! <= c) s.mb,
-  ]);
+  int most = 0;
+  for (final SchedPeakSample s in samples) {
+    if (s.units != null && s.units! > most) most = s.units!;
+  }
+  int? least;
+  for (int c = schedUnitsClass(units); ; c *= 2) {
+    least = schedLeastMeasured(
+      least,
+      heavyBookFromPeaks(<int>[
+        for (final SchedPeakSample s in samples)
+          if (s.units != null && s.units! <= c) s.mb,
+      ]),
+    );
+    if (c >= most) return least;
+  }
 }
+
+/// Half a refused batch of [units], at least one (SchedNode.memShortUnits).
+int schedHalfBatch(int units) => units > 1 ? units ~/ 2 : 1;
 
 /// A job as the policy sees it.
 class SchedJob {

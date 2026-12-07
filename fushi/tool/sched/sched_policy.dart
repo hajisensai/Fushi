@@ -773,11 +773,10 @@ List<SchedUnit> _cut(
   final List<SchedUnit> units = <SchedUnit>[
     for (final DistUnit d in batch.units) back[d]!,
   ];
-  final int? refused = node.memShortUnits;
-  if (refused == null) return units;
-  // Its worker refused a batch of [refused] for memory: half of that,
-  // the units only some nodes may run first (SchedNode.memShortUnits).
-  final int most = refused > 1 ? refused ~/ 2 : 1;
+  final int? most = node.memShortUnits;
+  if (most == null) return units;
+  // Its worker refused a bigger batch for memory: what fits, the units
+  // only some nodes may run first (SchedNode.memShortUnits).
   return <SchedUnit>[
     ...eligible.where((SchedUnit u) => u.pinned),
     ...units.where((SchedUnit u) => !u.pinned),

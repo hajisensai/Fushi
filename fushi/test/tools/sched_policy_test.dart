@@ -2454,21 +2454,21 @@ void main() {
       expect(schedLeastMeasured(null, two), two);
     });
 
-    test('a node that refused a batch for memory is cut half that, the units '
-        'only it may run first', () {
+    test('a node that refused a batch for memory gets at most what fits, the '
+        'units only it may run first', () {
       final List<SchedUnit> pending = <SchedUnit>[
         for (int i = 1; i <= 30; i++) _u(i, 10000),
         for (int i = 31; i <= 33; i++)
           _u(i, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
       ];
-      List<int> cut(int? refused) => schedPlace(
+      List<int> cut(int? most) => schedPlace(
         _world(
           <SchedNode>[
             _remote(
               'mac',
               platform: DistPlatform.macos,
               slots: 1,
-              memShortUnits: refused,
+              memShortUnits: most,
             ),
           ],
           <SchedJob>[
@@ -2486,20 +2486,26 @@ void main() {
         greaterThan(5),
         reason: 'no refusal: the usual cut',
       );
-      expect(cut(10).length, 5);
-      expect(cut(10).take(3), <int>[31, 32, 33]);
-      expect(cut(4), <int>[31, 32], reason: 'half of 4, Mac-only first');
+      expect(cut(5).length, 5);
+      expect(cut(5).take(3), <int>[31, 32, 33]);
+      expect(cut(2), <int>[31, 32], reason: 'Mac-only first');
       expect(cut(1).length, 1);
+      expect(schedHalfBatch(22), 11);
+      expect(schedHalfBatch(1), 1);
     });
 
-    test('too few batches of the class, or sizes not recorded: none, and the '
-        'key\'s measurement over every size stands', () {
+    test('too few batches of the class: the next class with enough books it; '
+        'sizes not recorded: none, and the key\'s measurement over every '
+        'size stands', () {
       expect(
         schedBatchMeasuredMb(<SchedPeakSample>[
           for (int i = 0; i < 4; i++) (mb: 1000, units: 1),
           for (int i = 0; i < 20; i++) (mb: 7000, units: 40),
         ], 1),
-        isNull,
+        heavyBookFromPeaks(<int>[
+          for (int i = 0; i < 4; i++) 1000,
+          for (int i = 0; i < 20; i++) 7000,
+        ]),
       );
       expect(
         schedBatchMeasuredMb(<SchedPeakSample>[
@@ -2507,6 +2513,20 @@ void main() {
         ], 1),
         isNull,
       );
+    });
+
+    test('a smaller batch never books more than a bigger class does '
+        '(self-mac: 1 suite\'s p95 above that of up to 2)', () {
+      final List<SchedPeakSample> samples = <SchedPeakSample>[
+        for (int i = 0; i < 20; i++) (mb: 3000 + i * 150, units: 1),
+        for (int i = 0; i < 20; i++) (mb: 2000, units: 2),
+      ];
+      final int one = heavyBookFromPeaks(<int>[
+        for (int i = 0; i < 20; i++) 3000 + i * 150,
+      ])!;
+      final int two = schedBatchMeasuredMb(samples, 2)!;
+      expect(two, lessThan(one));
+      expect(schedBatchMeasuredMb(samples, 1), two);
     });
   });
 }

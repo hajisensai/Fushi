@@ -1952,6 +1952,24 @@ class SchedDaemon {
     );
   }
 
+  /// The most units under [below] whose batch of job [j] needs on [n] no
+  /// more than [roomMb] (_remoteMemory, by size class); null: none.
+  int? _unitsThatFit(
+    _Job j,
+    _RemoteNode n, {
+    required int below,
+    required int roomMb,
+  }) {
+    // The need follows the size class (schedUnitsClass): the biggest batch
+    // of each class below is enough to ask about.
+    int u = below - 1;
+    while (u >= 1) {
+      if (_remoteMemory(j, n, units: u).needMb <= roomMb) return u;
+      u = schedUnitsClass(u) ~/ 2;
+    }
+    return null;
+  }
+
   /// What a batch of [units] under the first of [keys] measured on [node]
   /// needs there by the batches of its size class (schedBatchMeasuredMb);
   /// null for a key of a fixed shape (an analyze, a build: one size) or
@@ -3000,15 +3018,33 @@ class SchedDaemon {
         // fact read again from the machine's record, not a wait to guess.
         _scanRemoteClaims();
       case SchedRemoteFailureKind.memory:
+        // The worker says what it has room for (avail - held - floor): a
+        // smaller batch whose need fits there goes next, now; only when not
+        // even one unit fits is the machine's memory held elsewhere and the
+        // node rests (BUG-5917: a 16 GB Mac refused 22- and 11-suite
+        // batches 4 minutes apart until the Mac-only suites stalled out,
+        // while 2 suites fit its room).
+        final int? fits = memShort == null
+            ? null
+            : _unitsThatFit(
+                j,
+                n,
+                below: t.units.length,
+                roomMb: memShort.availMb - memShort.heldMb - memShort.floorMb,
+              );
         n.update((SchedRemoteNodeState s) {
           s
-            ..memShortStreak += 1
-            ..memShortUntilUs =
-                now +
-                busyBackoff.inMicroseconds *
-                    schedBusyBackoffFactor(s.memShortStreak)
             ..memShortWhy = message
-            ..memShortUnits = t.units.length;
+            ..memShortUnits =
+                fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
+          if (fits == null) {
+            s
+              ..memShortStreak += 1
+              ..memShortUntilUs =
+                  now +
+                  busyBackoff.inMicroseconds *
+                      schedBusyBackoffFactor(s.memShortStreak);
+          }
         });
       // Whatever its numbers say, the node is only unavailable for now:
       // what it was asked for is held to what it could ever admit
