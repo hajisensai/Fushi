@@ -68,7 +68,11 @@ void TestResolverAgainstSystemFonts() {
   assert(first[2] == 0);
   // 假名：落到某个 face，或系统里没有日文字体时 -1（基底本身带假名时就是 0）。
   assert(first[1] >= -1 && first[1] < static_cast<int>(faces.size()));
+  std::cout << "subtitle_font_fallback_test: A/あ -> " << first[0] << "/"
+            << first[1] << std::endl;
   for (const fallback::FallbackFace& face : faces) {
+    std::cout << "  face " << face.family << " " << face.regular_weight << "/"
+              << face.bold_weight << std::endl;
     assert(!face.family.empty());
     assert(strcasecmp(face.family.c_str(), face.libass_family.c_str()) == 0);
     assert(face.regular_weight >= 100 && face.regular_weight <= 1000);

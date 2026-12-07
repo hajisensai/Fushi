@@ -21,7 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 const String _kLatinFamily = 'SubtitleBaselineLatin';
 
-/// 字幕回退链（[subtitleCjkFontFallbacks]，非 Windows）里的族名。
+/// 字幕通用回退链（[kSubtitleCjkFontFallbacks]）里的族名。
 const String _kFallbackFamily = 'Noto Sans CJK JP';
 
 /// 只存在于回退字体里的字符（FushiSymbolsRounded 私用区码位，Noto Sans 无此字）。
