@@ -321,11 +321,14 @@ class SrsCardAudioSequencer {
 /// 默认要手势、开着自动播放也不出声——于是「关了还会播，而且时播时不播」。
 ///
 /// 机制（关闭时，页面能让媒体出声的入口逐个收口；任一入口漏掉 = 照样出声）：
-/// - 「用户手势」：window 捕获阶段看到可信（`isTrusted`）的点按 / 按键事件即置位，
-///   `setTimeout(0)` 在这次派发全部结束后复位——同一次点按里卡片脚本转手
-///   `replay.click()`（Lapis「点例句重播」）照样放行，之后的 `canplay` / `ended` /
-///   定时器都不算手势。原生播放控件的点按 / 按键由控件内部消化、页面监听看不到，
-///   改认「元素带 `controls` + 此刻有瞬时用户激活（`navigator.userActivation`）」。
+/// - 「用户手势」：不自己判，用外壳的用户激活判据（srs_card_user_activation.dart 的
+///   `kSrsCardUserActivationScript`，先于本闸门装进外壳 `<head>`）里「正处在可信派发之中」那一半
+///   （`window.__fushiSrsInGesture`）：window 捕获阶段看到可信点按 / 按键即置位，这次派发全部
+///   结束后复位——同一次点按里卡片脚本转手 `replay.click()`（Lapis「点例句重播」）照样放行，
+///   之后的 `canplay` / `ended` / 定时器都不算手势。原生播放控件的点按 / 按键由控件内部消化、
+///   页面监听看不到，改认「元素带 `controls` + 此刻有瞬时用户激活」（同一判据里绑死的
+///   `window.__fushiSrsTransientActivation`，模板改 `navigator.userActivation` 骗不过它）。
+///   判据没装上时一律按「不在手势里」处理（关了自动播放就全拒，失败即关）。
 /// - `play()`：包一层 `HTMLMediaElement.prototype.play`，手势外的调用直接返回以
 ///   `NotAllowedError` 拒绝的 Promise（与浏览器自动播放策略同一形态，现有片段脚本的
 ///   `catch` 照常吞掉）。放行的 `play()` 若是源为公网 http(s) 的 `<audio>`，先经宿主取回、
@@ -350,28 +353,19 @@ const String kSrsCardAutoplayGateScript = r'''
 (function(){
   if (window.__fushiSrsSetAutoplay) return;
   var allowed = true;
-  var gesture = false;
-  var clearTimer = null;
   var permitted = typeof WeakSet === 'function' ? new WeakSet() : null;
   function isMedia(n){
     return !!n && n.nodeType === 1 && (n.tagName === 'AUDIO' || n.tagName === 'VIDEO');
   }
-  function blocked(){ return !allowed && !gesture; }
+  // 用户激活判据（kSrsCardUserActivationScript）装的时候就取下：之后页面改不动它们。
+  var inGesture = window.__fushiSrsInGesture;
+  var transientActivation = window.__fushiSrsTransientActivation;
+  function gesture(){ return typeof inGesture === 'function' && inGesture() === true; }
+  function blocked(){ return !allowed && !gesture(); }
   // 卡面 `[sound:]` 播放按钮的点击委托（srs_card_media.dart）据此拒绝模板脚本在手势外
   // 合成的 `.click()`（#15：关了自动播放，模板脚本照样把一排音频按钮挨个点响）。
   window.__fushiSrsMediaBlocked = blocked;
   function permit(el){ if (permitted && isMedia(el)) permitted.add(el); }
-  var kinds = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click',
-    'dblclick', 'auxclick', 'touchstart', 'touchend', 'keydown', 'keyup'];
-  function onGesture(e){
-    if (!e || e.isTrusted !== true) return;
-    gesture = true;
-    if (clearTimer !== null) clearTimeout(clearTimer);
-    clearTimer = setTimeout(function(){ gesture = false; clearTimer = null; }, 0);
-  }
-  for (var i = 0; i < kinds.length; i++) {
-    window.addEventListener(kinds[i], onGesture, true);
-  }
   function refusal(){
     var msg = 'Autoplay is turned off for this deck';
     try { return new DOMException(msg, 'NotAllowedError'); }
@@ -494,8 +488,8 @@ const String kSrsCardAutoplayGateScript = r'''
   // 原生播放控件：点按 / 按键由控件内部消化，页面的捕获监听一个也看不到（Chromium
   // 实测），只剩「元素带控件 + 此刻有瞬时用户激活」可认。
   function nativeControlsByUser(el){
-    var ua = window.navigator && window.navigator.userActivation;
-    return !!el.controls && !!ua && ua.isActive === true;
+    return !!el.controls && typeof transientActivation === 'function' &&
+      transientActivation() === true;
   }
   function onPlay(e){
     var el = e && e.target;

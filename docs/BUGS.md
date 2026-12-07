@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5194 条。点号进各自文件。
+> 共 5203 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -318,22 +318,31 @@
 | [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
 | [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
+| [BUG-5639](bugs/BUG-5639-windows-webview-new-window-decline.md) | ✅ | ✅ | WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方 |
+| [BUG-5638](bugs/BUG-5638-srs-card-handlers-callable-without-gesture.md) | ✅ | ✅ | 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设 |
 | [BUG-5638](bugs/BUG-5638-ui-dbready-gates-as-test-seams.md) | 🚧 | 🚧 | 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回） |
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-linux-unwind-interposition.md) | ✅ | ✅ | Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩） |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |
+| [BUG-5633](bugs/BUG-5633-windows-create-window-deferral-leak.md) | ✅ | ✅ | Windows：`onCreateWindow` 答「已处理」却不建窗时，NewWindowRequested 的 deferral 永不完成、窗口表项泄漏 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
+| [BUG-5632](bugs/BUG-5632-inappwebview-callhandler-leaks-to-page-hooks.md) | ✅ | ✅ | flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌 |
 | [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
 | [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |
 | [BUG-5629](bugs/BUG-5629-music-plugin-ops-listed-without-runtime.md) | ✅ | ✅ | 音乐插件操作在无插件运行时的构建上进了 AI 可用操作清单 |
 | [BUG-5629](bugs/BUG-5629-srs-export-template-media-hash-names.md) | ✅ | ✅ | 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包 |
+| [BUG-5628](bugs/BUG-5628-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
 | [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
+| [BUG-5627](bugs/BUG-5627-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
+| [BUG-5626](bugs/BUG-5626-srs-card-links-open-without-gesture.md) | ✅ | ✅ | 卡面里模板脚本合成的 `a.click()` 不经用户操作就打开外链 / 跳来源 / 查词 |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |
 | [BUG-5625](bugs/BUG-5625-linux-home-screen-freeze.md) | 🚧 | ✅ | Linux 版停在主页卡死（外部反馈，等看门狗记录） |
+| [BUG-5625](bugs/BUG-5625-srs-card-key-bridge-synthetic-events.md) | ✅ | ✅ | 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销） |
 | [BUG-5624](bugs/BUG-5624-flatpak-portal-hotkeys-ping-access-denied.md) | ✅ | ✅ | Flatpak 版应用外快捷键永远绑不上：GlobalShortcuts portal 的屏障调用 Peer.Ping 被沙箱总线拒（AccessDenied） |
+| [BUG-5624](bugs/BUG-5624-srs-card-remote-audio-ssrf.md) | ✅ | ✅ | 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF） |
 | [BUG-5623](bugs/BUG-5623-global-lookup-popup-design-layer-missing.md) | ✅ | ✅ | global-lookup-popup-design-layer-missing |
 | [BUG-5622](bugs/BUG-5622-fsrs-cancel-test-races-fast-optimizer.md) | ✅ | ✅ | ffi_fsrs_engine_test 的跨 isolate 取消用例在快机器上红：优化在取消前就跑完 |
 | [BUG-5621](bugs/BUG-5621-suite-inline-media-probe-masks-async-io.md) | ✅ | ✅ | 套件级媒体路径探测默认把 host 的异步判存在换成同步 existsSync，网络盘零同步 IO 测试在 flutter test 下红 |

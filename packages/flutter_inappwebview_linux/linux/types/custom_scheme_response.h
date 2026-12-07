@@ -3,6 +3,8 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,6 +27,21 @@ class CustomSchemeResponse {
 
   // Content-Encoding of the data, such as "utf-8"
   std::string contentEncoding;
+
+  // Fushi patch (BUG-5628): optional HTTP status / reason phrase / response
+  // headers. Platform interface 1.3.0 has no such fields; the app sends them as
+  // extra keys of the response map (Dart `LinuxCustomSchemeResponse`).
+  // FinishCustomSchemeRequest (in_app_webview.cc) answers with them through
+  // webkit_uri_scheme_request_finish_with_response, so media can be answered
+  // with 206 / 416 and Accept-Ranges / Content-Range.
+  std::optional<int64_t> statusCode;
+  std::optional<std::string> reasonPhrase;
+  std::optional<std::map<std::string, std::string>> headers;
+
+  // True when the app asked for an explicit HTTP status or headers.
+  bool hasHttpResponseFields() const {
+    return statusCode.has_value() || headers.has_value();
+  }
 
   CustomSchemeResponse();
   explicit CustomSchemeResponse(FlValue* map);

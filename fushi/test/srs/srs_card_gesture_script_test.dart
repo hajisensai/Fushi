@@ -73,7 +73,9 @@ window.fushiSelection = {
   selectText(x, y, max, hover){ selects.push([x, y]); },
   getCharacterAtPoint(x, y){ return textAt && textAt(x, y) ? {} : null; },
 };
-function fire(type, ev){ (listeners[type] || []).forEach(f => f(ev)); }
+// 真实输入派发的事件都可信；untrusted = true 时模拟模板脚本合成的事件（BUG-5625）。
+let untrusted = false;
+function fire(type, ev){ ev.isTrusted = !untrusted; (listeners[type] || []).forEach(f => f(ev)); }
 function touch(type, x, y, target){
   const t = {clientX: x, clientY: y};
   fire(type, {target: target || hitEl, touches: type === 'touchend' ? [] : [t], changedTouches: [t]});
@@ -310,6 +312,23 @@ html.scrollTop = 40;
 advance(16); touch('touchmove', 200, 180); frame();
 touch('touchend', 200, 220);
 assert.deepEqual(kinds(), ['drag', 'cancel']);
+''');
+    });
+
+    test('模板脚本合成的 touch / pointer / mouse 事件不报手势、不取词（BUG-5625）', () async {
+      await runJs(r'''
+gestures({swipeX: true, doubleTap: false});
+untrusted = true;
+swipe(300, 400, -160, 6);
+tapTouch(10, 10);
+tapMouse(10, 10);
+window.__fushiSrsLookup.hover = true;
+fire('mousemove', {clientX: 5, clientY: 5, shiftKey: true, target: hitEl});
+assert.deepEqual(sent, [], '合成的横滑 / 点按都不能变成评分 / 翻面');
+assert.deepEqual(selects, [], '也不取词');
+untrusted = false;
+swipe(300, 400, -160, 6);
+assert.equal(kinds()[kinds().length - 1], 'release', '真实横滑照常');
 ''');
     });
 
