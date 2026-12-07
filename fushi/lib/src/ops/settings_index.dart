@@ -651,13 +651,52 @@ bool settingsIndexRunnable(SettingsIndexEntry entry) {
 const Map<String, String> kSettingsIndexKeyAliases = <String, String>{
   'appearance.content_language.cli.value': 'appearance.content_language',
   'lookup.ime_language.cli.value': 'lookup.ime_language',
-  // BUG-5915：「卡片媒体」页的句子音频三行从 ctl 正文页搬回 schema 行。
+  // 「卡片媒体」页整页迁进 schema（BUG-5915 先迁句子音频三行，拍板项
+  // design-card-media-panel-to-schema 迁完其余各行）：原 ctl 正文页的键解析到 schema 行。
+  'card_creation.anki.cli.mining_image_quality':
+      'card_creation.anki.mining_image_quality',
+  'card_creation.anki.cli.mining_audio_quality':
+      'card_creation.anki.mining_audio_quality',
   'card_creation.anki.cli.mining_audio_format':
       'card_creation.anki.mining_audio_format',
+  'card_creation.anki.cli.mining_audio_head_pad':
+      'card_creation.anki.mining_audio_head_pad',
+  'card_creation.anki.cli.mining_audio_tail_pad':
+      'card_creation.anki.mining_audio_tail_pad',
   'card_creation.anki.cli.mining_untimed_audio':
       'card_creation.anki.mining_untimed_audio',
   'card_creation.anki.cli.mining_untimed_audio_window':
       'card_creation.anki.mining_untimed_audio_window',
+  'card_creation.anki.cli.mining_audio_follow_playback_speed':
+      'card_creation.anki.mining_audio_follow_playback_speed',
+  'card_creation.anki.cli.mining_audio_follow_playback_volume':
+      'card_creation.anki.mining_audio_follow_playback_volume',
+  'card_creation.anki.cli.video_mining_audio_source':
+      'card_creation.anki.video_mining_audio_source',
+  'card_creation.anki.cli.video_mining_image_mode':
+      'card_creation.anki.video_mining_image_mode',
+  'card_creation.anki.cli.video_mining_clip_format':
+      'card_creation.anki.video_mining_clip_format',
+  'card_creation.anki.cli.video_mining_animated_format':
+      'card_creation.anki.video_mining_animated_format',
+  'card_creation.anki.cli.mining_animated_play_once':
+      'card_creation.anki.mining_animated_play_once',
+  'card_creation.anki.cli.video_mining_still_format':
+      'card_creation.anki.video_mining_still_format',
+  'card_creation.anki.cli.video_online_mining_mode':
+      'card_creation.anki.video_online_mining_mode',
+  'card_creation.anki.cli.gal_mining_image_mode':
+      'card_creation.anki.gal_mining_image_mode',
+  'card_creation.anki.cli.gal_mining_clip_format':
+      'card_creation.anki.gal_mining_clip_format',
+  'card_creation.anki.cli.gal_mining_animated_format':
+      'card_creation.anki.gal_mining_animated_format',
+  'card_creation.anki.cli.gal_mining_still_format':
+      'card_creation.anki.gal_mining_still_format',
+  'card_creation.anki.cli.gal_mining_audio_mode':
+      'card_creation.anki.gal_mining_audio_mode',
+  'card_creation.anki.cli.gal_mining_audio_seconds':
+      'card_creation.anki.gal_mining_audio_seconds',
 };
 
 SettingsIndexEntry requireSettingsIndexEntry(
