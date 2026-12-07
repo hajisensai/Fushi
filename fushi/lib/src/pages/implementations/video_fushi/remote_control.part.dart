@@ -105,6 +105,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       libraryAnchor: _libraryAnchorAt,
       originSourceId: () => _favoriteOriginSourceId,
       originLocator: _favoriteOriginLocatorFor,
+      favoriteSubtitleTracks: _remoteFavoriteSubtitleTracksFor,
       // 以下三组与桌面控制通道（[_playbackRemote]）/ 剧集列表同一批执行体。
       setVolume: (int volume) => _applyUserVideoVolume(volume.toDouble()),
       episodes: _remoteEpisodes,

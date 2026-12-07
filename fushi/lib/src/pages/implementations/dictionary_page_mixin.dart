@@ -1242,6 +1242,8 @@ mixin DictionaryPageMixin {
       sectionIndex: favContext?.sectionIndex,
       normCharOffset: favContext?.normCharOffset,
       normCharLength: favContext?.normCharLength,
+      primarySubtitle: favContext?.subtitleTracks?.primary,
+      secondarySubtitle: favContext?.subtitleTracks?.secondary,
     );
     FushiToast.show(
       msg: t.word_favorite_added,

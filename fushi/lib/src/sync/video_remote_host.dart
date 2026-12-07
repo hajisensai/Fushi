@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/sync/video_remote_cover.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
@@ -281,6 +282,7 @@ final class VideoRemotePlaybackBinding {
     this.libraryAnchor,
     this.originSourceId,
     this.originLocator,
+    this.favoriteSubtitleTracks,
     this.previewAudio,
     this.stopAudio,
     this.setVolume,
@@ -362,6 +364,16 @@ final class VideoRemotePlaybackBinding {
   /// item id alone cannot find the item again (an online video source episode
   /// needs its work). Null (or returning null) = none.
   final String? Function(String bookUid)? originLocator;
+
+  /// The primary / secondary subtitle texts in [cue]'s own window, frozen into
+  /// a favorite written through this binding
+  /// ([FavoriteSentence.primarySubtitle] / [FavoriteSentence.secondarySubtitle],
+  /// v187) so batch mining renders `{primary-subtitle}` / `{secondary-subtitle}`
+  /// like mining on the spot. The player takes them the same way it does for
+  /// its own favorites. Null (or returning null) = the player has no subtitle
+  /// stream to read them from.
+  final SubtitleTrackTexts? Function(VideoRemoteCue cue)?
+  favoriteSubtitleTracks;
 
   /// [libraryAnchor] with its default applied.
   ({String bookUid, int ms}) anchorOf(int startMs) =>
@@ -1240,6 +1252,8 @@ final class VideoRemoteHost implements VideoRemoteService {
           .toList();
       if (body['favorited'] == true && matches.isEmpty) {
         final ({String bookUid, int ms}) anchor = binding.anchorOf(cue.startMs);
+        final SubtitleTrackTexts? tracks = binding.favoriteSubtitleTracks
+            ?.call(cue);
         await repo.add(
           FavoriteSentence(
             text: cue.text,
@@ -1255,6 +1269,8 @@ final class VideoRemoteHost implements VideoRemoteService {
             dateKey: FushiDatabase.statDateKeyOf(_now()),
             originSourceId: binding.originSourceId?.call(),
             originLocator: binding.originLocator?.call(anchor.bookUid),
+            primarySubtitle: tracks?.primary,
+            secondarySubtitle: tracks?.secondary,
           ),
         );
       } else if (body['favorited'] == false) {
