@@ -81,9 +81,9 @@ void main() {
           reason: '制卡走 repo.mineEntry（AnkiConnect/AnkiDroid）',
         );
         expect(
-          src.contains('repo.isDuplicate('),
+          src.contains('repo.isDuplicateFor('),
           isTrue,
-          reason: '查重走 repo.isDuplicate（与 in-app checkDuplicate 同路径）',
+          reason: '查重走 repo.isDuplicateFor（与 in-app checkDuplicate 同路径）',
         );
         // 制卡前落盘词典 gaiji 媒体字节（否则外字退化成 alt 文本），与 in-app 一致。
         expect(

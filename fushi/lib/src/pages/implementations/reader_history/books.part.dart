@@ -1907,11 +1907,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
-  /// 重置阅读状态之后：书列表（进度）、最近阅读时刻、读完集合与书架映射一起重取。
+  /// 重置阅读状态之后：书列表（进度）、最近阅读时刻与书架映射一起重取；读完集合是
+  /// drift watch 流（completedEpubBookKeysProvider），清标记后自己推新值。
   void _afterReadingStateReset() {
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(bookLastReadAtProvider);
-    ref.invalidate(completedEpubBookKeysProvider);
     _shelfMapsFuture = _loadShelfMaps();
     _rebuild(() {});
   }
