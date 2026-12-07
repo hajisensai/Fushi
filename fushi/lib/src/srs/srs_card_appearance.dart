@@ -221,6 +221,7 @@ class SrsCardAppearance {
   /// 与模板卡面（宿主类 `fushi-srs-kanji-strokes`）同一个开关；导出到 Anki 的模板改由词条
   /// 区块的 `strokes` 选项打开（模板里没有宿主注入）。
   final bool kanjiStrokeOrder;
+
   /// 注音（卡片自带的 ruby：词条与例句汉字头顶的读音）颜色，不透明 ARGB；
   /// [kSrsCardRubyColorFollow] = 跟随卡面的弱化文字色（`--fushi-srs-fg-muted`，默认）。
   /// 只改颜色，不碰读音来源。
