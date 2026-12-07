@@ -1789,6 +1789,8 @@ fn sync_lookups_use_their_keys() {
         (super::sync::LOC_LAST_OK_SQL, 2),
         (crate::store::gen4::oldroot::OLDRUN_GET_SQL, 1),
         (crate::store::gen4::oldroot::OLDRUN_DROP_SQL, 2),
+        (super::sync_absorb::LOC_HEAD_GEN_SQL, 2),
+        (super::sync_absorb::OUT_RANGE_SQL, 2),
     ] {
         let params: Vec<i64> = (0..n).map(|i| i + 1).collect();
         let plan: Vec<String> = c

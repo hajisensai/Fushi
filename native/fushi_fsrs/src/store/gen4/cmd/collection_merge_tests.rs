@@ -675,7 +675,11 @@ fn d2_field(d: &super::super::sync_tests::Dev, note: &str, key: &str) -> Option<
 }
 
 /// 几台设备在同一个位置 [loc] 上各跑三轮（每轮同步之后转发，同 Dart 的一轮），全部收敛。
-fn converge(devs: &[&super::super::sync_tests::Dev], loc: &mut super::super::sync_tests::Loc, now: i64) {
+fn converge(
+    devs: &[&super::super::sync_tests::Dev],
+    loc: &mut super::super::sync_tests::Loc,
+    now: i64,
+) {
     use super::super::sync_relay_tests::relay;
     use super::super::sync_tests::round;
     for _ in 0..3 {
@@ -770,5 +774,169 @@ fn a_merge_reaches_devices_that_only_sync_the_shared_library() {
     d1.write(T1 + 140_000, super::super::tests::N1, "犬");
     converge(&[&d1, &d3], &mut loc, T1 + 150_000);
     assert_eq!(d3.field(super::super::tests::N1), Some(json!("犬")));
+    assert_eq!(d1.derived(), d3.derived());
+}
+
+/// BUG-5908 跟随合并：设备 2 也同步着独立库 A（经它自己的位置），在 A 里改过 A 独有的笔记（设备 1 收到了，合并时的
+/// 裁决依赖它），合并之后又在 A 里复习了一次（还没发出去）。设备 1 合并后，只同步共享库的设备 3 先收到设备 1 在 A 里写
+/// 的，设备 1 的裁决还等着设备 2 的那条；设备 2 跟随合并时补发它自己在 A 里写的，三台收敛：设备 3 上有设备 2 的修改与
+/// 两次复习，设备 1、2 都不再被扣住，派生状态相同。
+#[test]
+fn a_follow_merge_publishes_what_the_following_device_wrote() {
+    use super::super::sync_relay_tests::relay_in;
+    use super::super::sync_tests::{Dev, Loc, Opts, round, status_row};
+    use crate::store::sync2::tests::P;
+
+    let i = ids();
+    let field = format!("f/{}", i.field);
+    let mut d1 = Dev::new("cm-fol-1");
+    run(d1.h, P, "apply", T1, json!({}), &content(P, &i, "鳥"));
+    own_library(d1.h, &i, T1 + 60_000);
+    let mut d2 = Dev::new("cm-fol-2");
+    ready(d2.h, A);
+    let mut d3 = Dev::new("cm-fol-3");
+    let mut loc = Loc::new();
+    converge(&[&d1, &d2, &d3], &mut loc, T1 + 100_000);
+    // A 在它自己的位置上同步（设备 1、2）。
+    let mut loc_a = Loc::new();
+    let in_a = Opts {
+        profile: Some(A),
+        ..Opts::default()
+    };
+    let sync_a = |loc_a: &mut Loc, now: i64| {
+        for _ in 0..2 {
+            for d in [&d1, &d2] {
+                round(d, loc_a, "locA", now, in_a);
+                relay_in(d, A, loc_a, "locA", None, now);
+            }
+        }
+    };
+    sync_a(&mut loc_a, T1 + 101_000);
+    run(
+        d2.h,
+        A,
+        "apply",
+        T1 + 105_000,
+        json!({}),
+        &[edit(A, "note", &i.a_only, &field, json!("虎"))],
+    );
+    sync_a(&mut loc_a, T1 + 106_000);
+
+    let v = run(
+        d1.h,
+        P,
+        "collection_merge",
+        T1 + 120_000,
+        json!({"from": A, "into": P, "resolutions": {}}),
+        &[],
+    );
+    assert_eq!(v["merged"], json!(true), "{v}");
+    run(
+        d2.h,
+        A,
+        "apply",
+        T1 + 125_000,
+        json!({}),
+        &[review(
+            A,
+            "0193a1b2-0000-7000-8000-0000000003a2",
+            &i.card,
+            &i.note,
+            T1 + 125_000,
+        )],
+    );
+    converge(&[&d1, &d2, &d3], &mut loc, T1 + 130_000);
+    assert_eq!(
+        d2_field(&d3, &i.note, &field).as_deref(),
+        Some("\"鯨\""),
+        "设备 1 在 A 里写的到了设备 3，设备 1 的裁决还在等设备 2 的修改"
+    );
+
+    let m = run(d2.h, P, "collection_merges", T1, json!({}), &[]);
+    assert_eq!(m["joined"], json!([{"from": A, "into": P}]), "{m}");
+    let v = run(
+        d2.h,
+        P,
+        "collection_merge",
+        T1 + 140_000,
+        json!({"from": A, "into": P, "follow": true}),
+        &[],
+    );
+    assert_eq!(v["merged"], json!(true), "{v}");
+    converge(&[&d1, &d2, &d3], &mut loc, T1 + 150_000);
+
+    assert_eq!(
+        d2_field(&d3, &i.a_only, &field).as_deref(),
+        Some("\"虎\""),
+        "设备 2 在 A 里的修改到了设备 3"
+    );
+    assert_eq!(
+        d2_field(&d3, &i.note, &field).as_deref(),
+        Some("\"鳥\""),
+        "设备 1 的裁决"
+    );
+    assert_eq!(reviews(d3.h, P), 2, "两次复习都到了设备 3");
+    for d in [&d1, &d2] {
+        let row = status_row(&d3, &d.device());
+        assert_eq!(
+            (row["behind"].clone(), row["frozen"].clone()),
+            (json!(0), json!(false)),
+            "{row}"
+        );
+    }
+    let g = d1.derived();
+    assert_eq!(g, d2.derived());
+    assert_eq!(g, d3.derived());
+}
+
+/// BUG-5908 迁移带来的半截并入收尾（`profile_merge_commit`）：本机把旧 uid 的集合并进共享库之后，只同步共享库的设备 3
+/// 收到旧 uid 里写的内容（同 guid 的笔记取较新的「鯨」），两台派生状态相同。
+#[test]
+fn finishing_a_half_done_merge_reaches_devices_that_only_sync_the_target() {
+    use super::super::sync_tests::{Dev, Loc};
+    use crate::store::gen4::files::GEN4_FILE;
+    use crate::store::sync2::tests::P;
+
+    let i = ids();
+    let mut d1 = Dev::new("cm-half-1");
+    run(d1.h, P, "apply", T1, json!({}), &content(P, &i, "鳥"));
+    ready(d1.h, A);
+    run(
+        d1.h,
+        A,
+        "apply",
+        T1 + 60_000,
+        json!({}),
+        &content(A, &i, "鯨"),
+    );
+    let mut d3 = Dev::new("cm-half-3");
+    let mut loc = Loc::new();
+    converge(&[&d1, &d3], &mut loc, T1 + 100_000);
+    rusqlite::Connection::open(d1.dir.0.join(GEN4_FILE))
+        .unwrap()
+        .execute(
+            "INSERT INTO srs_meta (key, value) VALUES (?1, ?2)",
+            [
+                format!("profile_merge/{A}"),
+                json!({"profileId": 7, "newUid": P}).to_string(),
+            ],
+        )
+        .unwrap();
+    let v = run(
+        d1.h,
+        P,
+        "profile_merge_commit",
+        T1 + 120_000,
+        json!({"from": A, "to": P}),
+        &[],
+    );
+    assert_eq!(v["folded"], json!(true), "{v}");
+    converge(&[&d1, &d3], &mut loc, T1 + 130_000);
+    let field = format!("f/{}", i.field);
+    assert_eq!(
+        d2_field(&d3, &i.note, &field).as_deref(),
+        Some("\"鯨\""),
+        "旧 uid 里写的到了设备 3"
+    );
     assert_eq!(d1.derived(), d3.derived());
 }
