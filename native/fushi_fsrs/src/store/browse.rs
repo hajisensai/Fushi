@@ -4102,6 +4102,8 @@ mod tests {
     /// （不带 `instant`）或牌组按 FSRS 排时照旧给到期天数、两位都不置。
     #[test]
     fn browse_rows_mark_recall_queued_reviews_and_which_are_due_now() {
+        use crate::search::DUE_NONE;
+
         let (d, _, deck) = rich_library();
         let due_now = review_n1(&d);
         let card2 = card_of_note(&d, N2);
