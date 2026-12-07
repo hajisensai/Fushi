@@ -427,6 +427,11 @@ void main() {
 
   test('只剩配对行的 EPUB 有声书：目录换音频 / 换字幕按正文书配音更新，补回 audiobooks 行、'
       'cue 是 EPUB 对齐结果、持久目录按 bookKey（v183 I1 复审第 5 轮）', () async {
+    // 测试里的 mp3 是假字节，ffprobe 探不出时长（会被报成 cue 没分到各文件，
+    // BUG-5957）。这条测的是只剩配对行时的更新：给每段一个比全部字幕都长的时长，
+    // cue 全落在第 1 段、时间不变。
+    AudiobookStorage.audioDurationProbeMs = (String path) async => 3600000;
+    addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
     final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
