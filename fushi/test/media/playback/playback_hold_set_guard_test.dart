@@ -298,7 +298,7 @@ void main() {
     test('查词类来源不把 pause 写死成 true', () {
       final RegExp hardcoded = RegExp(
         r'acquire\(\s*PlaybackHoldReason\.'
-        r'(lookup|companionLookup|remoteLookup|desktopLyricsLookup)\s*,\s*'
+        r'(?:lookup|companionLookup|remoteLookup|desktopLyricsLookup)\s*,\s*'
         r'pause:\s*true',
       );
       // 路径 → 写死的次数 + 为什么这里本就该停。
@@ -332,17 +332,17 @@ void main() {
             'pause: ReaderFushiSource.instance.pauseOnLookup',
         'lib/src/media/manga/reader/manga_lookup_pause.dart': 'pause: enabled',
         'lib/src/pages/implementations/music/music_lyrics_page.dart':
-            'pause: appModel.musicLyricsLookupPause',
-        'lib/src/models/app_model.dart':
-            'pause: prefsRepo.musicLyricsLookupPause',
+            'pause: appModel.prefsRepo.musicLyricsLookupPause',
+        'lib/src/models/music_host.dart':
+            'pause: _prefsRepo.musicLyricsLookupPause',
         'lib/src/sync/video_remote_host.dart': 'pause: pause',
       };
       sites.forEach((String path, String arg) {
         expect(code[path], contains(arg), reason: path);
       });
-      // 手机遥控查词的开关由 app 注入宿主。
+      // 手机遥控查词的开关由互联域装配注入宿主。
       expect(
-        code['lib/src/models/app_model.dart'],
+        code['lib/src/sync/sync_host_assembly.dart'],
         contains(
           'pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup',
         ),
