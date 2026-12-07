@@ -1096,6 +1096,7 @@ jobs:
       statuses: write
     steps:
     - name: Mark the commit's gate green (hosted)
+      if: ${{ success() }}
       env:
         FUSHI_CI_EFFECT: publish
         GH_TOKEN: ${{ github.token }}
