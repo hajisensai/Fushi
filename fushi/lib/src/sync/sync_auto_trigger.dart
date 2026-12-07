@@ -6,7 +6,8 @@ import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/book_media_identifier.dart'
+    show parseBookKeyOfMediaIdentifier;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/sync/book_change_gate.dart'
     show publishOwnBookManifestAfterBookSync;
@@ -2005,7 +2006,7 @@ Future<void> _runAutoSync({
   required ScaffoldMessengerState? messenger,
   SyncReportCallback? onReport,
 }) async {
-  final String? bookKey = ReaderFushiSource.parseBookKey(mediaIdentifier);
+  final String? bookKey = parseBookKeyOfMediaIdentifier(mediaIdentifier);
   if (bookKey == null || !_bookKeyPattern.hasMatch(mediaIdentifier)) return;
   if (!syncModuleGate.isOpen) return;
   if (!await _autoSyncGateOpen(db, SyncActivityKind.singleBook)) return;

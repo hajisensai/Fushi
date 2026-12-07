@@ -1995,6 +1995,10 @@ void main() {
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: * /api/library/music/** → credential @music',
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：拉日志要本机窗口开着（功能 = 窗口），收件箱只要宿主接了。
+      'remoteDebug: GET /api/debug/status → pairedPeer @remoteDebugFeed',
+      'remoteDebug: GET /api/debug/logs → pairedPeer @remoteDebugFeed',
+      'remoteDebug: POST /api/debug/inbox → pairedPeer @remoteDebugInbox',
       'mangaChapterProgress: * /api/library/manga-chapter-progress/** → credential @mangaChapterProgress',
       'lookup: GET/HEAD /api/lookup/audio/file → ticket(查词音频短时 id)',
       'lookup: POST /api/lookup/dictionary → credential @lookup',

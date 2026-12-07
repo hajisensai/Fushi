@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -38,6 +37,7 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/gal_ocr_recognizer.dart';
+import 'package:fushi/src/mining/gal_ocr_region_flow.dart';
 import 'package:fushi/src/mining/gal_ocr_region_picker.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -75,6 +75,7 @@ import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
@@ -211,6 +212,7 @@ class TexthookerPage extends ConsumerStatefulWidget {
 
 class _TexthookerPageState extends ConsumerState<TexthookerPage>
     with
+        StateResourceScope<TexthookerPage>,
         DictionaryPageMixin,
         WidgetsBindingObserver,
         SharedLookupPopupOwnerState<TexthookerPage> {
@@ -652,23 +654,35 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _popupHost =
         SharedLookupPopupScope.maybeOf(context) ??
         (_ownedPopupHost = SharedLookupPopupHost());
+    // 私有宿主随本页销毁：先于 detach 登记 = 逆序撤销时先 detach、后释放（摘根
+    // Overlay 浮层 entry 再释放 controller，见 dispose）。initState 半途抛错时同样
+    // 按这个顺序撤（BUG-5604）。
+    final SharedLookupPopupHost? ownedPopupHost = _ownedPopupHost;
+    if (ownedPopupHost != null) onTeardown(ownedPopupHost.dispose);
     // 登记为宿主页；成为渲染方时经 [onSharedLookupPopupClaimed] 接线查词计数。
     _popupHost.attach(this);
+    onTeardown(() => _popupHost.detach(this));
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
     _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
-    TexthookerService.instance.addListener(_onLines);
-    _session.addListener(_onSessionChanged);
-    GalHookTextOverlayController.instance.attachedText.addListener(
+    listenTo(TexthookerService.instance, _onLines);
+    listenTo(_session, _onSessionChanged);
+    listenTo(
+      GalHookTextOverlayController.instance.attachedText,
       _onAttachedTextChanged,
     );
     // BUG-1799：监听前台/后台切换，用户去 Anki 删卡再切回来时复核「已制卡」徽章。
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     HardwareKeyboard.instance.addHandler(_handlePopupMineHardwareKey);
+    onTeardown(
+      () =>
+          HardwareKeyboard.instance.removeHandler(_handlePopupMineHardwareKey),
+    );
     // BUG-1028：开页 seed 常驻隐藏热槽，使查词弹窗 WebView 冷加载一次后全程复用，
     // 消除本页此前「每次点词 replaceStack 冷建 WebView」的高延迟（对齐 home_dictionary_page）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
       // 跟随实时开着且进页前已有台词时，首帧后定位到最新一行——列表视口高度
       // 有限（筛选 chips/线程下拉占位后更矮），不定位则最新台词可能在视口外。
@@ -724,7 +738,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   void didUpdateWidget(TexthookerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.captureSetupEnabled && widget.captureSetupEnabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         _maybeScheduleCaptureSetupDialog();
       });
     }
@@ -741,17 +755,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   @override
   void dispose() {
     _linePreviewResetTimer?.cancel();
-    HardwareKeyboard.instance.removeHandler(_handlePopupMineHardwareKey);
-    WidgetsBinding.instance.removeObserver(this);
-    TexthookerService.instance.removeListener(_onLines);
-    _session.removeListener(_onSessionChanged);
-    GalHookTextOverlayController.instance.attachedText.removeListener(
-      _onAttachedTextChanged,
-    );
     // 共用宿主：注销即可（渲染方是本页时宿主把栈交给查词 tab 并收回热槽）；私有
-    // 宿主随本页销毁（摘浮层、释放 controller）。
-    _popupHost.detach(this);
-    _ownedPopupHost?.dispose();
+    // 宿主随本页销毁（摘浮层、释放 controller）。两步都登记在 initState（detach 先撤、
+    // 私有宿主后释放），在这里跑完整份撤销清单。
+    releaseResources();
     _scroll.dispose();
     super.dispose();
   }
@@ -991,14 +998,16 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final GalMiningSettings mining = mixinAppModel.galMiningSettingsForGame(
       _session.activityGameKey,
     );
+    final PreferencesRepository prefs = mixinAppModel.prefsRepo;
     final GalHookMiningResult result = await GalHookMiningCoordinator.instance
         .mineLine(
           lineId: entry.id,
           fields: effectiveFields,
           sentenceOverride: sentence,
           compression: MiningMediaCompression.resolve(
-            imageTier: mixinAppModel.prefsRepo.miningImageQuality,
-            audioTier: mixinAppModel.prefsRepo.miningAudioQuality,
+            imageTier: prefs.miningImageQuality,
+            audioTier: prefs.miningAudioQuality,
+            audioFormat: prefs.miningAudioFormat,
             // 顶格档的动图参数随格式变，必须一并传入解析（见 MiningAnimatedFormat）。
             // gal 窗口动图当前不吃清晰度档（`captureWindowGifBytes` 用自己的
             // fps/maxWidth），所以这里传不传都一样——传是为了让两个 gal 入口与视频侧
@@ -1007,7 +1016,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           ),
           repo: repo,
           updateNoteId: updateNoteId,
-          addTitleTag: mixinAppModel.prefsRepo.autoAddBookNameToTags,
+          addTitleTag: prefs.autoAddBookNameToTags,
           imageMode: mining.imageMode,
           animatedFormat: mining.animatedFormat,
           stillFormat: mining.stillFormat,
@@ -1259,52 +1268,21 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
   }
 
-  /// 会话中「调整识别区域」：截一帧当前画面重新框。
-  Future<void> _adjustOcrRegion() async {
-    final GalHookSessionState state = _session.state;
-    final ExternalWindowInfo? window = state.boundWindow;
-    if (!state.isOcrMode || window == null) return;
-    final GalOcrRegionChoice? choice = await _pickOcrRegion(window);
-    if (choice == null) return;
-    _session.setOcrRegion(choice.region);
-    _session.setOcrBinarize(choice.binarize);
-  }
+  /// 会话中「调整识别区域」：与游戏画面上 OCR 浮条同一个流程（[adjustGalOcrRegion]）。
+  Future<void> _adjustOcrRegion() => adjustGalOcrRegion(
+    context,
+    session: _session,
+    prefs: _appModel.prefsRepo,
+  );
 
-  /// 截 [window] 一帧，在上面框台词区域。初始值 = 本局的设置 / 这个游戏上次的设置
-  /// （按游戏记，BUG-5141 ②）/ 全局上次的框（没开过 OCR 的新游戏多半也是画面下方的
-  /// 同类台词框）/ 默认的画面下方。确认后把框记进全局「上次的框」；按游戏的记忆由会话
-  /// 控制器在开始 / 改框时写。
-  Future<GalOcrRegionChoice?> _pickOcrRegion(ExternalWindowInfo window) async {
-    final WindowCaptureResult shot = await WindowCaptureChannel.captureWindow(
-      window.hwnd,
-    );
-    final Uint8List? png = shot.pngBytes;
-    if (png == null || png.isEmpty) {
-      FushiToast.show(
-        msg: t.game_ocr_frame_failed,
-        severity: ToastSeverity.error,
+  /// 截 [window] 一帧，在上面框台词区域（[pickGalOcrRegion]）。
+  Future<GalOcrRegionChoice?> _pickOcrRegion(ExternalWindowInfo window) =>
+      pickGalOcrRegion(
+        context,
+        window: window,
+        session: _session,
+        prefs: _appModel.prefsRepo,
       );
-      return null;
-    }
-    if (!context.mounted) return null;
-    final PreferencesRepository prefs = _appModel.prefsRepo;
-    final GalOcrRememberedSettings remembered = _session
-        .rememberedOcrSettingsFor(window);
-    final GalOcrRegion initial =
-        remembered.region ??
-        GalOcrRegion.fromJsonString(prefs.galOcrRegionJson) ??
-        GalOcrRegion.defaultDialogue;
-    final GalOcrRegionChoice? choice = await showGalOcrRegionPicker(
-      context,
-      framePng: png,
-      initial: initial,
-      initialBinarize: remembered.binarize,
-    );
-    if (choice != null) {
-      unawaited(prefs.setGalOcrRegionJson(jsonEncode(choice.region.toJson())));
-    }
-    return choice;
-  }
 
   /// galgame 引擎-hook（launch 模式）：页面只发起会话；位数解析、注入器选择、窗口绑定、
   /// 音频源回退都在 [GalHookSessionController]。KiriKiriZ 仍走早注入；SiglusEngine 由
@@ -2155,6 +2133,18 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           label: t.game_ocr_region_adjust,
           focusId: const FushiFocusId('game-toolbar-ocr-region'),
           onTap: _adjustOcrRegion,
+        ),
+      // 暂停识别（菜单 / 战斗等不是台词的画面）：真开关，开关态走图标形态 + 选中态底双通道。
+      // 与游戏画面上 OCR 浮条的暂停键是同一个 [GalHookSessionController.setOcrPaused]。
+      if (state.isActive && state.isOcrMode)
+        _SessionTool(
+          id: 'game-toolbar-ocr-pause',
+          icon: state.ocrPaused
+              ? Icons.play_circle_outline
+              : Icons.pause_circle_outline,
+          label: t.game_ocr_pause,
+          selected: state.ocrPaused,
+          onTap: () => _session.setOcrPaused(!state.ocrPaused),
         ),
       // 嵌入模式的「停止监听」是状态块里的带字主操作，不在工具组里重复。
       if (state.isActive && !embedded)
@@ -4229,6 +4219,13 @@ class _SessionSummary {
       // 「为什么没有台词」唯一的线索。
       if (ocrIssue != null)
         (text: ocrIssue, maxLines: compact ? 2 : 3, emphasized: true),
+      // 用户自己暂停了识别：同样是「为什么没有新台词」的答案，窄屏也显示。
+      if (state.isOcrMode && state.ocrPaused)
+        (
+          text: t.game_ocr_paused_hint,
+          maxLines: compact ? 2 : 3,
+          emphasized: false,
+        ),
     ];
     // 语音信号的值：采样率 / 声道 / 位深只在宽屏出现，窄屏收进 tooltip。
     final String audioChipLabel = compact || format == null

@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../prefs/raw_pref_access.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_values.dart';
+import 'galgame_cover_origin.dart';
 import 'video_download_subtitle_pin.dart';
 
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
@@ -952,7 +953,12 @@ class SyncBaselines extends Table {
 /// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
 /// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
 /// [VideoBookRecord] 只在写口与迁移里出现。
+///
+/// `video_path` 上的索引（v187，BUG-5878）：入库判重 / 认搬家 / 按路径反查都是库内形态的
+/// 等值查（`FushiDatabase.videoBooksAtStoredPaths`），路径写法唯一（根外路径存规范形，
+/// `ExternalPath`），一条索引查就够，不整表扫。
 @DataClassName('VideoBookRecord')
+@TableIndex(name: 'idx_video_books_video_path', columns: {#videoPath})
 class VideoBooks extends Table {
   /// 最近一次导入的分组选择（schema v98）；来源删除后仍保留目录/作品模式。
   /// NULL 是旧视频，按作品模式处理；存在来源时以来源当前设置为准。
@@ -2898,6 +2904,12 @@ class WebMineQueue extends Table {
   TextColumn get sentence => text()();
   TextColumn get cueSentence => text().nullable()();
 
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（v187，拍板台 `design-di6Ket2Np7-web-queue`），
+  /// 落卡时渲染 `{primary-subtitle}` / `{secondary-subtitle}`。入队那一刻冻结（与 [fieldsJson]
+  /// 同理：重放时字幕轨可能已换）。某条流没开 / 窗内无字幕 = NULL；v187 之前入队的行全 NULL。
+  TextColumn get primarySubtitle => text().nullable()();
+  TextColumn get secondarySubtitle => text().nullable()();
+
   /// 弹窗点击时的 Anki 字段映射（`Map<String,String>` JSON），重放时原样喂引擎。
   TextColumn get fieldsJson => text()();
 
@@ -3507,6 +3519,15 @@ class Galgames extends Table {
   /// 本地封面绝对路径；null = 用默认手柄图标。
   TextColumn get coverPath =>
       text().nullable().map(const StoredPathConverter())();
+
+  /// v187（第 8 批）：[coverPath] 这张封面的来源（[GalgameCoverOrigin]）。手选与自动获取的
+  /// 封面同名混放在 `game_covers/<id>.<ext>`，盘上分不出来，来源只能跟着指针记在行上；
+  /// 存储页据此放开删除 app 生成的那些。只经 `FushiDatabase.setGalgameCover` 与指针成对写，
+  /// NULL = 没有封面，或 v187 之前写下的存量封面（来源没记录，按用户资产只读）。
+  TextColumn get coverOrigin => text()
+      .named('cover_origin')
+      .nullable()
+      .map(const GalgameCoverOriginConverter())();
 
   /// 添加毫秒戳。
   IntColumn get addedAt => integer()();

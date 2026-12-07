@@ -383,6 +383,9 @@ class _GameHost implements GameCtlHost {
       state = state.copyWith(ocrBinarize: binarize);
 
   @override
+  void setOcrPaused(bool paused) => state = state.copyWith(ocrPaused: paused);
+
+  @override
   Future<List<GalAudioTrack>> tracksForLine(String lineId) async =>
       const <GalAudioTrack>[_trackA, _trackB];
 
@@ -500,10 +503,17 @@ void main() {
     final OpContext context = OpContext(ref: _Ref(app));
     // 只把 buildGameCtlRoutes 那一组换成绑假宿主的版本；同在 /api/admin/game/ 下、
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
-    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(
-      host,
-      gates: OpGates.fake(windows: () => gameOpsPlatformSupported()),
+    final OpGates gates = OpGates.fake(
+      windows: () => gameOpsPlatformSupported(),
     );
+    final List<CtlRoute> gameRoutes = <CtlRoute>[
+      ...buildGameCtlRoutesWith(host, gates: gates),
+      for (final FushiOp op in buildGameOcrOpsWith(
+        host,
+        availability: gates.galgameHook,
+      ))
+        op.route,
+    ];
     final Set<String> replaced = <String>{
       for (final CtlRoute r in gameRoutes) '${r.method} ${r.pattern}',
     };
@@ -681,6 +691,36 @@ void main() {
       expect(await undo('game.ocr.region.set', r), OpUndoStatus.done);
       expect(host.state.ocrRegion, original);
       expect(host.state.ocrBinarize, isFalse);
+    });
+
+    test('game.ocr.pause：撤销设回执行前；之后又手动改过 / 换了局 → superseded', () async {
+      host.state = host.state.copyWith(
+        phase: GalHookSessionPhase.running,
+        externalWindowMode: true,
+        ocrRegion: GalOcrRegion.defaultDialogue,
+        sessionStartedAt: DateTime.utc(2026, 12, 6),
+      );
+      final OpUndoRecord r = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      expect(host.state.ocrPaused, isTrue);
+      expect(await undo('game.ocr.pause', r), OpUndoStatus.done);
+      expect(host.state.ocrPaused, isFalse);
+
+      final OpUndoRecord again = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      host.setOcrPaused(false);
+      expect(await undo('game.ocr.pause', again), OpUndoStatus.superseded);
+
+      final OpUndoRecord third = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      host.state = host.state.copyWith(
+        sessionStartedAt: DateTime.utc(2026, 12, 7),
+      );
+      expect(await undo('game.ocr.pause', third), OpUndoStatus.superseded);
+      expect(host.state.ocrPaused, isTrue);
     });
 
     test('game.audio-policy.set', () async {

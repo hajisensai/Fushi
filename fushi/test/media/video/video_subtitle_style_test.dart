@@ -694,6 +694,7 @@ void main() {
       final double top = videoSubtitleEffectiveFontSize(
         videoSubtitleMaxBaseFontSize(const Size(1920, 1080)),
         const Size(1920, 1080),
+        surface: const Size(1920, 1080),
       );
       expect(top, greaterThan(48 * 1.6));
       expect(top, lessThanOrEqualTo(1080 * kVideoSubtitleMaxScreenFraction));
@@ -704,6 +705,7 @@ void main() {
           videoSubtitleEffectiveFontSize(
             videoSubtitleMaxBaseFontSize(viewport),
             viewport,
+            surface: viewport,
           ) /
           viewport.shortestSide;
       final double phone = topFraction(const Size(800, 400));
@@ -722,7 +724,7 @@ void main() {
       ]) {
         for (final double base in const <double>[12, 36, 48]) {
           expect(
-            videoSubtitleEffectiveFontSize(base, viewport),
+            videoSubtitleEffectiveFontSize(base, viewport, surface: viewport),
             closeTo(base * subtitleScreenScaleFactor(viewport), 1e-9),
             reason: 'base=$base viewport=$viewport',
           );
@@ -733,10 +735,75 @@ void main() {
     test('大窗口里调大的基准拿到小视口上被收在该视口的上限内', () {
       const Size phone = Size(800, 400);
       expect(
-        videoSubtitleEffectiveFontSize(108, phone),
+        videoSubtitleEffectiveFontSize(108, phone, surface: phone),
         videoSubtitleMaxEffectiveFontSize(phone),
       );
       expect(videoSubtitleMaxEffectiveFontSize(phone), closeTo(48, 1e-9));
+    });
+
+    group('画面只占视口一部分（拍板台 jJt0PSb1LO 竖屏视频条）', () {
+      const Size phonePortrait = Size(360, 780);
+      const Size strip = Size(360, 202.5);
+
+      test('画面铺满视口时与按视口算一致（横屏全屏 / 窗口 / 小窗不变）', () {
+        for (final Size viewport in const <Size>[
+          Size(800, 400),
+          Size(1920, 1080),
+          Size(320, 180),
+        ]) {
+          expect(
+            videoSubtitleEffectiveFontSize(36, viewport, surface: viewport),
+            closeTo(36 * subtitleScreenScaleFactor(viewport), 1e-9),
+          );
+          // 画面比视口还大（量出来的层带溢出）也不放大。
+          expect(
+            videoSubtitleEffectiveFontSize(36, viewport, surface: viewport * 2),
+            closeTo(36 * subtitleScreenScaleFactor(viewport), 1e-9),
+          );
+        }
+      });
+
+      test('竖屏视频条按画面短边 / 视口短边同比缩小', () {
+        final double full = videoSubtitleEffectiveFontSize(
+          36,
+          phonePortrait,
+          surface: phonePortrait,
+        );
+        expect(
+          videoSubtitleEffectiveFontSize(36, phonePortrait, surface: strip),
+          closeTo(full * 202.5 / 360, 1e-9),
+        );
+      });
+
+      test('同比缩小不低于最小可选字号；用户自己选得更小时尊重用户', () {
+        const Size tiny = Size(360, 60);
+        expect(
+          videoSubtitleEffectiveFontSize(36, phonePortrait, surface: tiny),
+          kVideoSubtitleMinFontSize,
+        );
+        final double own = videoSubtitleEffectiveFontSize(
+          10,
+          phonePortrait,
+          surface: phonePortrait,
+        );
+        expect(own, lessThan(kVideoSubtitleMinFontSize));
+        expect(
+          videoSubtitleEffectiveFontSize(10, phonePortrait, surface: tiny),
+          closeTo(own, 1e-9),
+        );
+      });
+
+      test('未布局的画面按不缩处理', () {
+        expect(videoSubtitleSurfaceFraction(phonePortrait, Size.zero), 1);
+        expect(
+          videoSubtitleSurfaceFraction(
+            phonePortrait,
+            const Size(double.infinity, double.infinity),
+          ),
+          1,
+        );
+        expect(videoSubtitleSurfaceFraction(Size.zero, strip), 1);
+      });
     });
 
     test('decode 保留超过 48 的基准（不再夹到 72）', () {

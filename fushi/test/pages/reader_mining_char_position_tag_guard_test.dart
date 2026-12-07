@@ -47,11 +47,12 @@ void main() {
       );
       final String value = values.single;
 
-      // ② 开关门控：撤掉 `appModel.prefsRepo.autoAddCharPositionToTags && ... ? ... : null`，
+      // ② 开关门控：撤掉 `prefs.autoAddCharPositionToTags && ... ? ... : null`（`prefs` 是
+      //    本函数开头取的 PreferencesRepository，见 app_model_domain_access_ratchet），
       //    偏好开关就成了摆设（关掉照样写位置）→ 本条红。
       expect(
         value,
-        contains('appModel.prefsRepo.autoAddCharPositionToTags'),
+        contains('prefs.autoAddCharPositionToTags'),
         reason:
             '注入必须被「制卡位置写入 MiscInfo」偏好（冻结键 '
             'auto_add_char_position_to_tags）门控；开关关掉时这个值必须是 null',

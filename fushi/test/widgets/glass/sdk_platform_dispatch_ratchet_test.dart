@@ -97,20 +97,10 @@ const Map<String, int> _allowedSdkDispatch = <String, int>{
   // 进度环包装层的原生回落：墨水屏 / year2023 / 外部 controller / 非 M3 时
   // `FushiCircularProgressIndicator.adaptive` 仍交给 SDK 平台分派。
   'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
-  // 文本选择工具条（长按 / 右键菜单）沿用 SDK 的平台原生工具条。
-  'lib/src/pages/implementations/feedback/feedback_compose_page.dart': 1,
-  'lib/src/utils/components/fushi_material_components.dart': 1,
-  'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
 };
 
 /// 第 2 类存量。
 const Map<String, int> _allowedPlatformAppleLook = <String, int>{
-  // 文本选择手柄 / 工具条：非玻璃皮肤在 iOS 上套 CupertinoTheme 给手柄着色
-  // （CupertinoTheme + CupertinoThemeData，2 处）；玻璃工具条按桌面 / 移动选
-  // CupertinoDesktopTextSelectionToolbar 或 CupertinoTextSelectionToolbar 及
-  // 各自的按钮（4 处，形态差异）。收成只按 isGlassDesign 分会改长按 / 右键菜单
-  // 的样子，待拍板。
-  'lib/src/utils/components/fushi_text_selection_controls.dart': 6,
   // 玻璃分支内部（外层 `if (isGlassDesign(context))`）：宽屏用 macOS 浮动
   // sheet（_AppleDesktopSheet），窄屏用 iOS 底部 sheet。
   'lib/src/utils/adaptive/adaptive_widgets.dart': 1,
@@ -628,7 +618,7 @@ final Widget b = Switch.adaptive(value: v, onChanged: f);
       expect(
         _offendersIn(
           'void f() {}',
-          path: 'lib/src/utils/components/glass/fushi_glass_inputs.dart',
+          path: 'lib/src/utils/components/glass/fushi_glass_feedback.dart',
         ),
         isNotEmpty,
       );

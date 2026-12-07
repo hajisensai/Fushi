@@ -90,8 +90,12 @@ final class ManagedSweep {
 /// - 有声书区域的直接子项全由账本认领（持久目录按书键派生登记、同步来的明文目录在
 ///   `audio_root` 上），没登记的就是孤儿（[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
 /// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
+/// - 游戏封面目录（app 区域 `game_covers`，宿主没登记就跳过）顶层只放 `galgames.cover_path`
+///   指着的 `<id>.<ext>`：换封面的写口只落新图、不删旧图（受管文件只由回收器删），落盘后
+///   指针没写成的那份与存量残留由这里收。
 const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ManagedSweep('video_covers'),
+  ManagedSweep('game_covers'),
   ManagedSweep('video_covers', subdir: 'collections'),
   ManagedSweep('video_covers', subdir: 'images'),
   ManagedSweep('video_covers', subdir: 'items'),

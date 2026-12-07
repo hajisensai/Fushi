@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
@@ -29,6 +30,8 @@ import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_focus_host.dart';
+import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart'
+    show buildPlayerDecodedCue;
 import 'package:fushi/src/media/video/disc/disc_session_controls.dart';
 import 'package:fushi/src/media/video/disc/disc_session_remote.dart';
 import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
@@ -67,6 +70,8 @@ import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/mining/pending_mine_overwrites.dart';
+import 'package:fushi/src/mining/untimed_sentence_audio.dart';
+import 'package:fushi/src/mining/untimed_voice_detector.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show videoMiningClipGainDb;
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
@@ -189,6 +194,8 @@ import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
         videoStreamSubtitleAudioKey,
         videoStreamSubtitleExportDirUnder,
         videoStreamSubtitleFrameSource;
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
+    show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
@@ -654,6 +661,7 @@ part 'video_fushi/flicker_notice.part.dart';
 part 'video_fushi/remote_disc_buffering.part.dart';
 part 'video_fushi/subtitle.part.dart';
 part 'video_fushi/subtitle_route.part.dart';
+part 'video_fushi/subtitle_generate_launch.part.dart';
 part 'video_fushi/controls_popover.part.dart';
 part 'video_fushi/volume_osd.part.dart';
 part 'video_fushi/apple_chrome.part.dart';
@@ -686,6 +694,7 @@ part 'video_fushi/controller_lookup.part.dart';
 part 'video_fushi/study_stats.part.dart';
 part 'video_fushi/portrait.part.dart';
 part 'video_fushi/live_chat.part.dart';
+part 'video_fushi/untimed_audio.part.dart';
 
 /// 一次「当前主字幕是不是对齐产物」检查：起跑时的代次 + 结果（见
 /// `_startPrimarySubtitleAlignmentCheck`）。
@@ -1077,11 +1086,13 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     this.webReturnState,
     this.webHosting,
     this.remoteDisc,
+    this.subtitleGenerateLaunch,
     super.key,
   }) : remoteInfo = null,
        remoteClient = null,
        ownsRemoteClient = false,
-       remoteCollectionMembers = null;
+       remoteCollectionMembers = null,
+       remoteCollectionMemberClients = null;
 
   VideoFushiPage.remote({
     required RemoteVideoInfo info,
@@ -1094,6 +1105,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     this.initialEpisodeIndex,
     this.initialSubtitleListVisible = false,
     this.remoteCollectionMembers,
+    this.remoteCollectionMemberClients,
     this.ownsRemoteClient = false,
     this.initialFullscreen = false,
     super.key,
@@ -1109,6 +1121,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
        webReturnState = null,
        webHosting = null,
        remoteDisc = null,
+       subtitleGenerateLaunch = null,
        playlistCollectionId = null,
        youtubePlaylistId = null;
 
@@ -1128,6 +1141,11 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// 的是成员 id 而非同 id 的 episodeIndex）。null/单元素 = 独立单视频打开。远端专用；本地走
   /// [playlistCollectionId]，host-playlist 走 host 下发的 [RemoteVideoInfo.episodes]。
   final List<RemoteVideoInfo>? remoteCollectionMembers;
+
+  /// [remoteCollectionMembers] 里**不归 [remoteClient]** 的成员各自的来源（成员 id →
+  /// client）：跨来源合集（互联 / 媒体服务器 / 云盘并存，拍板台 pr4581-remote-sources）
+  /// 连播时每集按自己的来源取流。null / 表里没有的成员 = [remoteClient]。归调用方。
+  final Map<String, RemoteVideoClient>? remoteCollectionMemberClients;
 
   /// 统一合集 Phase 3：本集所属 playlist 合集 id（非空 = 作为播放列表某一集打开，
   /// player 据此建兄弟集列表 + 剧集面板 + 上下集 + 自动连播；null = 独立单视频打开）。
@@ -1193,6 +1211,11 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// 会话里的标题不绑定库行、不写进度。
   final RemoteDiscMenuSource? remoteDisc;
 
+  /// 一次性启动任务「打开就生成字幕」（浏览器扩展的深链，`subtitle_generate_link_launch.dart`）：
+  /// 这一集能跑字幕生成管线时打开字幕工作台并开始拉整集音频；它的字幕语言是这一程默认字幕
+  /// 的首选语言。null = 普通打开。只给这一页，换集换出去的新页不带。
+  final VideoSubtitleGenerateLaunch? subtitleGenerateLaunch;
+
   /// 打开视频播放页的**唯一入口**：在路由层用 [FushiAppUiScaleNeutralizer] 把整页中和
   /// （与阅读器 [ReaderFushiSource.buildLaunchPage] 同范式）。
   ///
@@ -1221,6 +1244,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     bool webBackToBrowser = false,
     WebMineReturnState? webReturnState,
     WebVideoHosting? webHosting,
+    VideoSubtitleGenerateLaunch? subtitleGenerateLaunch,
   }) => FushiAppUiScaleNeutralizer(
     child: VideoFushiPage(
       bookUid: bookUid,
@@ -1242,6 +1266,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       webBackToBrowser: webBackToBrowser,
       webReturnState: webReturnState,
       webHosting: webHosting,
+      subtitleGenerateLaunch: subtitleGenerateLaunch,
     ),
   );
 
@@ -1274,6 +1299,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     int? initialEpisodeIndex,
     bool initialSubtitleListVisible = false,
     List<RemoteVideoInfo>? remoteCollectionMembers,
+    Map<String, RemoteVideoClient>? remoteCollectionMemberClients,
     bool ownsRemoteClient = false,
     bool initialFullscreen = false,
   }) => FushiAppUiScaleNeutralizer(
@@ -1288,6 +1314,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       initialEpisodeIndex: initialEpisodeIndex,
       initialSubtitleListVisible: initialSubtitleListVisible,
       remoteCollectionMembers: remoteCollectionMembers,
+      remoteCollectionMemberClients: remoteCollectionMemberClients,
       ownsRemoteClient: ownsRemoteClient,
       initialFullscreen: initialFullscreen,
     ),
@@ -1731,7 +1758,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     with
         DictionaryPageMixin,
         WidgetsBindingObserver,
-        MineNoticeHostState<VideoFushiPage>
+        MineNoticeHostState<VideoFushiPage>,
+        StateResourceScope<VideoFushiPage>
     implements VideoFushiTestHooks, DictionaryCaretHost {
   // 控制条尺寸基线（界面缩放 ×1.0 时的值）。视频页整页被
   // [FushiAppUiScaleNeutralizer] 中和回 scale=1.0（保证 WebView 查词坐标一致），
@@ -2642,6 +2670,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「音频轨」「字幕轨」按钮把轨切换收进设置面板对应 tab，靠它把面板直接开在目标分类。
   String? _settingsInitialCategory;
 
+  /// 下次构建「字幕」面板时是否把「副字幕」可展开区直接展开（竖屏工具栏「⋯」里的
+  /// 「副字幕」入口用，拍板台 jJt0PSb1LO）。每次开面板都由 [_showPlayerSettings] 重写。
+  bool _expandSecondarySubtitlesOnOpen = false;
+
   final ValueNotifier<_VideoControlPopoverKind?> _videoControlPopover =
       ValueNotifier<_VideoControlPopoverKind?>(null);
   final Map<String, LayerLink> _controlPopoverItemLinks = <String, LayerLink>{};
@@ -2847,6 +2879,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 竖屏学习版式下半屏当前页签。
   final ValueNotifier<VideoPortraitTab> _portraitTab =
       ValueNotifier<VideoPortraitTab>(VideoPortraitTab.subtitles);
+
+  /// 竖屏工具栏副字幕轨名为补枚举字幕轨已经探测过的视频路径
+  /// （[_VideoPortrait._secondarySubtitleTrackLabel]：每个视频只补跑一次）。
+  String? _portraitTrackLabelsProbedFor;
 
   /// 「竖屏时显示字幕列表」上次看到的值：偏好仓库每次通知都比一下，真变了才重建。
   bool _portraitSubtitleListPref = true;
@@ -3333,12 +3369,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final SourceReviewSession? session =
         widget.sourceReviewSession ?? SourceReviewScope.maybeOf(context);
     if (identical(session, _sourceReviewSession)) return;
-    _sourceReviewSession?.removeListener(_onSourceReviewChanged);
     _sourceReviewSession = session;
     // A manually opened next episode can inherit an already-continued session.
     // Its later draft/busy notifications are not another request to play.
     _reviewContinued = session != null && !session.isReview;
-    session?.addListener(_onSourceReviewChanged);
+    // 换了会话：同一槽位再登记先摘旧的；退场 / 成了孤儿时摘当下那个（BUG-5604）。
+    if (session != null) {
+      session.addListener(_onSourceReviewChanged);
+      onTeardown(
+        () => session.removeListener(_onSourceReviewChanged),
+        slot: #sourceReviewSession,
+      );
+    } else {
+      onTeardown(() {}, slot: #sourceReviewSession);
+    }
     _registerExternalNavigation();
   }
 
@@ -3459,6 +3503,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 最近一次字幕查词所在 cue。制卡可能发生在弹窗打开后数秒，此时视频播放位置可能已
   /// 变化；GIF / sasayaki 音频必须仍然导出点词那句，而不是制卡瞬间的 currentCue。
   AudioCue? _lastLookupCue;
+
+  /// 拍板台 lmJyeqpCaO：最近一次「无字幕时间」画面 OCR 查词猜出的句子音频锚点（它的
+  /// cue 就是当时的 [_lastLookupCue]），见 `untimed_audio.part.dart`。
+  _UntimedAudioAnchor? _untimedAudioAnchor;
 
   /// 最近一次字幕查词那一刻的播放位置（播放器轴毫秒）。「高级制卡」的「查词时画面」
   /// 指的就是这一刻；对话框里的试听会挪动播放头，关闭时据此放回（[_lookupAt] 写入）。
@@ -4230,6 +4278,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   AppModel get appModel => _appModel;
 
+  /// 本页（含各 part）新写的偏好读写走这一个口，不各自 `appModel.prefsRepo`（F7 棘轮）。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
+
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
   /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
   /// 同一刻换（[_installDriver]），不会错配。
@@ -4260,6 +4311,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ownsClient: widget.ownsRemoteClient,
           handedOver: true,
           members: widget.remoteCollectionMembers,
+          memberClients: widget.remoteCollectionMemberClients,
         ),
       );
     }
@@ -4302,11 +4354,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     progressKey: EpisodeProgressKey(bookUid, _playingEpisodeIndex),
   );
 
+  /// 「打开就生成字幕」（[VideoFushiPage.subtitleGenerateLaunch]）已经跑过 / 已经说明过为什么
+  /// 跑不了：只跑一次（subtitle_generate_launch.part.dart）。
+  bool _subtitleGenerateLaunchDone = false;
+
   /// [_loadSingle] 读库解析出的本视频字幕目标语言标签（见 [_subtitleLanguageTag]）；
   /// null = 这次打开不经 [_loadSingle]（远端 / 串流）。
   String? _resolvedSubtitleLanguageTag;
 
   /// 本视频打开时自动挑字幕的目标语言标签（`ja` / `zh-Hant` …；空串 = 未知，不猜）。
+  ///
+  /// 「打开就生成字幕」（[VideoFushiPage.subtitleGenerateLaunch]）带了用户在网页上正看着的
+  /// 字幕语言时以它为准：播放页默认选中同一种语言的字幕，它随即成为 AI 校对的参考轨。
   ///
   /// 本机单视频 / 合集里的一集由 [_loadSingle] 读库解析（合集系列字幕语言 > 字幕
   /// 工作台默认语言 > 本视频语言 > 刮削原语言 > 默认内容语言，
@@ -4314,6 +4373,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 链现算。此前这里恒为日语（`JapaneseLanguage` 硬编码），韩剧旁的 `.ko.srt` 永远
   /// 不会自动加载。
   String get _subtitleLanguageTag =>
+      widget.subtitleGenerateLaunch?.subtitleLanguage ??
       _resolvedSubtitleLanguageTag ??
       resolveSubtitleLanguageTarget(
         explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
@@ -4338,24 +4398,45 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  // 进程级注册 / 显示态的撤销（BUG-5604）：都在 initState 登记，挂载半途抛错时随
+  // StateResourceScope 的清单按登记逆序撤；正常退场时 dispose 在原来的位置逐条
+  // release（前后步骤有依赖，不能挪到 super.dispose 里一起跑）。
+  late final ScopedRelease _frameProbeRelease;
+  late final ScopedRelease _externalNavigationRelease;
+  late final ScopedRelease _playbackRemoteRelease;
+  late final ScopedRelease _controllerLookupRelease;
+  late final ScopedRelease _miniWindowRelease;
+  late final ScopedRelease _handedOverFullscreenRelease;
+  late final ScopedRelease _contentFullscreenRelease;
+  late final ScopedRelease _exitFlushRelease;
+  late final ScopedRelease _displayClaimRelease;
+
   @override
   void initState() {
     super.initState();
     // 诊断时间轴（2026-09-22，用户：分析视频为什么卡顿 / 查词为什么卡）。探针自己判
     // 开关，关着时 start() 立即返回、连回调都不注册——默认路径零开销。
     _frameProbe.start();
+    _frameProbeRelease = onTeardown(_frameProbe.stop);
     videoDiag(
       VideoDiagCategory.video,
       VideoDiagLevel.info,
       'page open platform=${Platform.operatingSystem}',
     );
     _registerExternalNavigation();
+    _externalNavigationRelease = onTeardown(
+      () => ExternalMediaNavigation.instance.unregister(this),
+    );
     // 字幕列表侧栏按刘海 / 灵动岛所在边让位（BUG-3411）：横屏左 ↔ 右翻转时只有它变。
-    sensorHousingEdge.addListener(_onSensorHousingEdgeChanged);
-    appFloatingBallPointerInside.addListener(_onFloatingBallPointerChanged);
+    listenTo(sensorHousingEdge, _onSensorHousingEdgeChanged);
+    listenTo(appFloatingBallPointerInside, _onFloatingBallPointerChanged);
     // 桌面控制通道遥控（`fushi_cli play`）：按路由压栈顺序登记，最上层的视频页优先。
     videoPlaybackRemotes.register(_playbackRemote);
+    _playbackRemoteRelease = onTeardown(
+      () => videoPlaybackRemotes.unregister(_playbackRemote),
+    );
     _attachControllerLookup();
+    _controllerLookupRelease = onTeardown(_detachControllerLookup);
     // 不在 initState 读 appModel.prefsRepo.lowMemoryMode（它读 prefsRepo，未初始化会抛；
     // 错误态 smoke 用未初始化 AppModel）。先建空 controller，真实 lowMemory 留到
     // _seedWarmPopup（成功路径、必已初始化）再设——与 base_source_page 同范式。
@@ -4365,8 +4446,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     // TODO-1204：接线查词计数（视频来源，带 bookUid + 剧集标题）。
     attachLookupCounter(_popup);
-    // 上次没写完的「看完再制卡」列表：进页就把角标亮出来（best-effort）。
-    unawaited(_refreshStagedMineCount());
     _subtitleListVisible.value = widget.initialSubtitleListVisible;
     // cehHSgF04K：换集 / 连播交接沉浸锁定态。必须在下面订阅 [_immersiveLocked] 之前
     // 赋值——控制条可见性由订阅派生，首帧就按锁定态算（不弹控制条、不先闪一下）。
@@ -4374,8 +4453,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 小窗能力探测 + 系统画中画进出回程（见 mini_window.part.dart）。放 initState
     // 是因为入口按钮的显隐必须在首帧就定下来，不能在用户眼皮底下冒出来。
     _initMiniWindowSupport();
+    // 小窗所有权 / 画中画订阅：退页必须还原（见 dispose 与 mini_window.part.dart）。
+    _miniWindowRelease = onTeardown(() {
+      unawaited(_pictureInPictureSub?.cancel());
+      _pictureInPictureSub = null;
+      _disposeMiniWindow();
+    });
     // BUG-2043：从全屏页换集而来 → 认领旧页留下的原生全屏（见 fullscreen.part.dart）。
     _claimHandedOverNativeFullscreen();
+    _handedOverFullscreenRelease = onTeardown(
+      _releaseHandedOverNativeFullscreen,
+    );
+    _contentFullscreenRelease = onTeardown(() {
+      if (Platform.isWindows) {
+        // Abnormal route teardown must never leave the app frame hidden. The
+        // normal fullscreen exit releases this owner only after HWND restoration.
+        FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
+      }
+    });
     // TODO-364 单一真相源：字幕避让可见性恒由 media_kit 真实可见性
     // （[_mediaKitControlsVisible]）+ 三个门控派生。订阅这四个输入，任一变化即重派生
     // [_videoControlsVisible]，杜绝旧镜像与真实控制条相位反。
@@ -4397,29 +4492,52 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _videoControlEditMode.addListener(_syncStudyClockLocalCover);
     // 桌面查词窗被关掉：焦点不再「在本 app 的查词窗里」，计时门按真实失焦重判。
     GlobalLookupController.instance.addHiddenListener(_studyClockGate.sync);
+    onTeardown(
+      () => GlobalLookupController.instance.removeHiddenListener(
+        _studyClockGate.sync,
+      ),
+    );
     // BUG-1798：查词浮层也是 [_hasVideoOverlay] 的输入，与上面六个门控同等订阅——否则弹窗
     // 打开 / 关闭时光标策略不重跑，鼠标悬在弹窗上仍被上一轮的 `cursor: none` 吃掉。
     _lookupOverlayActive.addListener(_applyControlsVisibilityFromMediaKit);
     // TODO-611：侧栏面板锁定不持久化。面板一关闭就把锁复位为 false，下次重开默认未锁
     // ——锁生命周期绑定可见性，关闭路径无需逐个复位。
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 拍板台 P9AS-fvjJh：播放中在快捷设置里开关「竖屏时显示字幕列表」立即换版式。
-    _portraitSubtitleListPref = appModel.prefsRepo.videoPortraitSubtitleList;
-    appModel.prefsRepo.addListener(_onPortraitPrefsChanged);
-    _liveChatShowAuthorPref = appModel.prefsRepo.videoLiveChatShowAuthor;
-    appModel.prefsRepo.addListener(_onLiveChatPrefsChanged);
+    _portraitSubtitleListPref = _prefs.videoPortraitSubtitleList;
+    listenTo(_prefs, _onPortraitPrefsChanged);
+    _liveChatShowAuthorPref = _prefs.videoLiveChatShowAuthor;
+    listenTo(_prefs, _onLiveChatPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );
-    // TODO-057: 进入视频即快照系统屏幕亮度（移动端），供亮度手势初值与退出还原；
-    // 桌面 no-op。
-    unawaited(_ensureEnterBrightness());
+    _exitFlushRelease = onTeardown(() {
+      final ExitFlushCallback? exitFlush = _exitFlushCallback;
+      if (exitFlush != null) {
+        ExitFlushRegistry.instance.unregister(exitFlush);
+        _exitFlushCallback = null;
+      }
+    });
     // BUG-2105：先登记「本页持有进程级显示态」（横屏锁 / 系统栏回调 / macOS 交通灯），
     // 再去设这三件。换集的窗口模式分支用 `pushReplacement`，旧页 dispose 晚于本页
     // initState —— 登记表让旧页释放时看到「还有人持有」而不还原，否则新页刚设好的
     // 横屏锁被放宽成含竖屏（旋转锁定下当即翻竖屏 = 掉出全屏）、刚注册的系统栏回调被
     // 置空。见 [VideoDisplayClaim] 与 [_releaseVideoDisplayClaim]。
     VideoDisplayClaim.claim(this);
+    _displayClaimRelease = onTeardown(_releaseVideoDisplayClaim);
+    // TODO-658/BUG-383: 监听系统栏真实可见性，喂 [_videoBottomSystemInset] 的门控
+    // （隐栏归零、可见才避让），根治手势导航下进度条被恒非零 viewPadding 顶高。
+    _registerSystemBarsVisibilityCallback();
+    // 以下异步任务一起跑完就撤不回来（只认 mounted，而 initState 半途抛错的孤儿
+    // State 的 mounted 恒为 true），所以放在同步装配全部完成之后（BUG-5602 /
+    // BUG-5604）。方向锁 / 沉浸隐栏仍在 [VideoDisplayClaim.claim] 之后（它们先查
+    // `VideoDisplayClaim.owns`）。
+    // 上次没写完的「看完再制卡」列表：进页就把角标亮出来（best-effort）。
+    unawaited(_refreshStagedMineCount());
+    // TODO-057: 进入视频即快照系统屏幕亮度（移动端），供亮度手势初值与退出还原；
+    // 桌面 no-op。
+    unawaited(_ensureEnterBrightness());
     // TODO-099 → 拍板台 P9AS-fvjJh：进入视频页按方向策略锁方向（默认横屏；设置可改
     // 按视频比例 / 跟随旋转），退出 [dispose] 还原；桌面 no-op。
     unawaited(_applyVideoOrientationLock());
@@ -4434,9 +4552,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 入口），从不重申 → 后台返回 / 通知栏交互 / 全屏路由后系统栏残留。退出时，
     // 最后一个视频页释放显示态时由 [_releaseVideoDisplayClaim] 还原；桌面 no-op。
     unawaited(_applyVideoImmersiveMode());
-    // TODO-658/BUG-383: 监听系统栏真实可见性，喂 [_videoBottomSystemInset] 的门控
-    // （隐栏归零、可见才避让），根治手势导航下进度条被恒非零 viewPadding 顶高。
-    _registerSystemBarsVisibilityCallback();
     _init();
   }
 
@@ -5588,7 +5703,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final HostEpisodeIndex streamEpisodeIndex =
         identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
     final RemoteVideoInfo info = remote.infoFor(identity);
-    final RemoteVideoClient client = remote.client;
+    // 跨来源合集：这一集按它自己的来源取流（[RemoteVideoPlaybackBackend.clientFor]）。
+    final RemoteVideoClient client = remote.clientFor(identity);
     // 远端画质档（媒体服务器 / 互联）：起播协商前把用户偏好写进 client（client 本身
     // 不读偏好）。两边的偏好键分开，见 [_readQualityPresetIndex]。
     final Object qualityClient = client;
@@ -6039,6 +6155,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (client is UrlStreamVideoClient && client.youtubeCaptionsUrl != null) {
         unawaited(_resolveDeferredYoutubeCaptionTracks(client, seq));
       }
+      // 制卡 / 整集音频的流地址刚定下来：「打开就生成字幕」可能就在等这一刻。
+      if (seq.isCurrent) _maybeRunSubtitleGenerateLaunch();
       // 起播途中分离音轨已被拒（控制器记了账、当时有载入在途没处理）：现在收尾处理。
       if (seq.isCurrent && mounted && !_failed) {
         unawaited(_recoverFromExternalAudioFailure());
@@ -6229,15 +6347,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }) async {
     final VideoSubtitleStore store = _subtitleStore;
     final String? source = ref?.persisted;
-    final RemoteSubtitleChoiceDescriptor? descriptor =
-        store is RemoteVideoSubtitleStore && source != null
-        ? describeRemoteSubtitleChoice(
-            source: source,
-            embeddedTracks:
-                _episodeSlot.current.state.remoteEmbeddedSubtitleTracks,
-            videoFileName: _remoteCurrentVideoFileName,
-          )
-        : null;
+    final RemoteSubtitleChoiceDescriptor? descriptor = source == null
+        ? null
+        : _driver.subtitleRoute.describePrimaryChoice(source);
     await _saveReviewableChoice(
       _ReviewChoiceKind.primarySubtitle,
       () => store.savePrimary(
@@ -6248,18 +6360,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         descriptor: descriptor,
       ),
     );
-  }
-
-  /// 当前远端集的视频文件名（host 外挂字幕的尾巴按它切，BUG-5464）：合集成员 / 单视频
-  /// 取 [RemoteVideoInfo.fileName]；host-playlist（一个 info 多集）的文件名不是这一集的，
-  /// 不给。
-  String? get _remoteCurrentVideoFileName {
-    final RemoteVideoPlaybackBackend? remote = _backend.remote;
-    if (remote == null) return null;
-    if (remote.isCollection) return remote.info.fileName;
-    final RemoteVideoInfo info = remote.info;
-    if (info.isPlaylist || _streamBookEpisodes) return null;
-    return info.fileName;
   }
 
   /// 远端合集里本成员（[member]）自己没有字幕选择时，沿用兄弟成员最近一次的选择
@@ -6570,7 +6670,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
     if (nowMs == null) return;
-    final RemoteVideoClient client = remote.client;
+    // 上报给**这个位置所属那一程**的来源（跨来源合集换集途中旧一程的收尾也不串源）。
+    final RemoteVideoClient client = remote.clientFor(identity);
     try {
       // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
       // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着
@@ -8424,7 +8525,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void dispose() {
     // 先停帧探针：它会把残留的最后一窗打掉。退页前那一秒往往正是要看的那一窗（卡死
     // / 黑闪就发生在退出之前），丢掉它等于丢掉现场。必须排在任何拆页步骤之前。
-    _frameProbe.stop();
+    _frameProbeRelease.release();
     // 没有哪一程起播还是当前的：在途任务的 `isCurrent` 从此恒 false。
     _episodeSlot.close();
     _playlistStillExists.dispose();
@@ -8440,8 +8541,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _subtitleMaskDraft.dispose();
     _themeSongTracker.dispose();
     _themeSongChapters.dispose();
-    sensorHousingEdge.removeListener(_onSensorHousingEdgeChanged);
-    appFloatingBallPointerInside.removeListener(_onFloatingBallPointerChanged);
     _unregisterVideoRemote();
     // 退页时高级制卡对话框可能还开着：它的缓冲副本 / 缩略图缓存跟着页面走。
     _discardAdvancedMiningSession();
@@ -8456,49 +8555,35 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _discardRemoteTimingAudio();
     videoDiag(VideoDiagCategory.video, VideoDiagLevel.info, 'page close');
     _disposedDuringSourceReview = _sourceReviewActive;
-    ExternalMediaNavigation.instance.unregister(this);
-    videoPlaybackRemotes.unregister(_playbackRemote);
-    _detachControllerLookup();
+    _externalNavigationRelease.release();
+    _playbackRemoteRelease.release();
+    _controllerLookupRelease.release();
     _companionHook.dispose();
     unawaited(_favoriteChangesSub?.cancel());
     _favoriteChangesSub = null;
-    _sourceReviewSession?.removeListener(_onSourceReviewChanged);
     // BUG-2043：加载中就被退出（ESC / 系统返回）而还没压上全屏路由 → 接管来的原生
     // 全屏由本页亲自退，不能把窗口留在「原生全屏、栈上无全屏路由」的悬空态。
-    _releaseHandedOverNativeFullscreen();
+    _handedOverFullscreenRelease.release();
     _detachControllerChapterListener();
     // 网页档：退窗口全屏、拆会话、归还底层合成（[_WebVideoPlaybackController.dispose]）；
     // 会话还没接上就退页的那只在 [_pendingDriver] 上。
     _pendingDriver?.dispose();
     _pendingDriver = null;
     _driver.dispose();
-    if (Platform.isWindows) {
-      // Abnormal route teardown must never leave the app frame hidden. The
-      // normal fullscreen exit releases this owner only after HWND restoration.
-      FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
-    }
-    WidgetsBinding.instance.removeObserver(this);
-    appModel.prefsRepo.removeListener(_onPortraitPrefsChanged);
-    appModel.prefsRepo.removeListener(_onLiveChatPrefsChanged);
+    _contentFullscreenRelease.release();
     // BUG-2105：进程级显示态（系统栏回调 / 横屏锁 / macOS 交通灯）统一在
     // [_releaseVideoDisplayClaim] 里按所有者记账还原——本页不是最后一个持有者
     // （换集期间新页已认领）就不得还原，否则会把新页刚设好的显示态掰掉。
-    _releaseVideoDisplayClaim();
+    _displayClaimRelease.release();
     // 小窗必须在退页时还原：页面没了、窗口却还是个无边框置顶小窗，用户就只剩
     // 任务管理器可用了（见 mini_window.part.dart 的 [_disposeMiniWindow]）。
-    // 画中画订阅在这里取消（写进 part 的 extension 里 `cancel_subscriptions`
-    // lint 看不见，会对字段报假的「未取消」）。
-    unawaited(_pictureInPictureSub?.cancel());
-    _pictureInPictureSub = null;
-    _disposeMiniWindow();
+    // 画中画订阅的取消与小窗还原一起登记在 initState（类体内，`cancel_subscriptions`
+    // lint 看得见），这里在原位置撤。
+    _miniWindowRelease.release();
     // 离开播放页 = 看完了：把「看完再制卡」列表写进 Anki（异步，不挡退出）。必须在
     // controller / notifier 释放前取好 `ref` 与在途任务。
     _flushStagedMinesOnExit();
-    final ExitFlushCallback? exitFlush = _exitFlushCallback;
-    if (exitFlush != null) {
-      ExitFlushRegistry.instance.unregister(exitFlush);
-      _exitFlushCallback = null;
-    }
+    _exitFlushRelease.release();
     // 悬停离开的意图确认表活得比本页久就会在已 dispose 的 State 上关栈（_popNestedPopupAt
     // → setState），故与其它 debounce 一起在这里收掉。
     _cancelHoverLeaveResume();
@@ -8523,7 +8608,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       unawaited(_remoteTeardown.track(watchTracker.close));
     }
     _watchTracker = null;
-    GlobalLookupController.instance.removeHiddenListener(_studyClockGate.sync);
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     _stopAdaptiveQuality();
@@ -9345,7 +9429,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 制卡区间 `0..0`（无句子音频、无同步片段、封面抽片头黑帧）。先从 mpv
   /// `sub-start` / `sub-end` 取在屏那句的真实时间窗建锚点（文本 = 被点的 OCR 句），
   /// 再走与文本字幕完全相同的 [_handleSubtitleLookupTap] → `_lastLookupCue` → 制卡区间。
-  /// 画面上没有字幕（mpv 无 `sub-start`）时锚点为 null，制卡走当前帧静图。
+  /// 画面上没有字幕（mpv 无 `sub-start`）时锚点为 null：视频若根本没有字幕时间
+  /// （galgame 实况、硬字幕），按「无字幕时间时的句子音频」设置猜一段区间当锚点
+  /// （拍板台 lmJyeqpCaO，默认不截 → 仍走当前帧静图）。
   Future<void> _handleGraphicSubtitleOcrLookupTap(
     VideoPlayerController controller,
     String sentence,
@@ -9358,8 +9444,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     // 读 mpv 属性期间页面关闭 / 换集（controller 被替换）：不再查词。
     if (!mounted || !identical(_controller, controller)) return;
+    final AudioCue? effectiveAnchor =
+        anchor ?? _beginUntimedSentenceAudio(controller, sentence);
     unawaited(
-      _handleSubtitleLookupTap(sentence, graphemeIndex, globalRect, anchor),
+      _handleSubtitleLookupTap(
+        sentence,
+        graphemeIndex,
+        globalRect,
+        effectiveAnchor,
+      ),
     );
   }
 
@@ -13956,6 +14049,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _showPlayerSettings({
     VideoControlSlot? sourceSlot,
     String? initialCategory,
+    bool expandSecondarySubtitles = false,
   }) {
     // TODO-1351：记住目标分类（音频轨/字幕轨按钮传 'audio'/'subtitle'，设置按钮传 null），
     // 供 _buildVideoQuickSettingsSheet 读；面板 didUpdateWidget 据其变化跳分类。
@@ -13966,6 +14060,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _ => _VideoSidePanelKind.settings,
     };
     _settingsInitialCategory = initialCategory;
+    _expandSecondarySubtitlesOnOpen = expandSecondarySubtitles;
     _showVideoSidePanel(kind, sourceSlot: sourceSlot);
   }
 

@@ -363,9 +363,16 @@ void main() {
     );
 
     test('排程内核文件到文件解 zstd，结果与旧格式包相同', () async {
-      final FushiFsrs lib = FushiFsrs.load(
-        libraryPath: fushiFsrsPrebuiltPath(),
-      );
+      // 解码器跑在导入的后台 isolate 里：闭包只能带可发送的值（库路径），库在那个 isolate 里加载。
+      // FushiFsrs 持有 DynamicLibrary，捕获它的闭包发不进 isolate。
+      final String libPath = fushiFsrsPrebuiltPath();
+      bool zstdFile(String i, String o) =>
+          FfiFsrsEngine.zstdDecompressFile(
+            i,
+            o,
+            library: FushiFsrs.load(libraryPath: libPath),
+          ) ==
+          SrsZstdFileResult.ok;
       final Directory tmp = _tmp();
       final Uint8List col = legacyCollection();
       final File latest = File('${tmp.path}/latest.apkg')
@@ -385,9 +392,7 @@ void main() {
         file: latest,
         options: kFullOptions,
         storeMedia: (String name, Uint8List b) async => name,
-        zstdDecompressFile: (String i, String o) =>
-            FfiFsrsEngine.zstdDecompressFile(i, o, library: lib) ==
-            SrsZstdFileResult.ok,
+        zstdDecompressFile: zstdFile,
       );
       final SrsImportReport ry = await importAnkiPackageFile(
         store: y,
@@ -412,9 +417,7 @@ void main() {
           file: bad,
           options: kFullOptions,
           storeMedia: (String name, Uint8List b) async => name,
-          zstdDecompressFile: (String i, String o) =>
-              FfiFsrsEngine.zstdDecompressFile(i, o, library: lib) ==
-              SrsZstdFileResult.ok,
+          zstdDecompressFile: zstdFile,
         ),
         throwsA(
           isA<SrsImportException>().having(

@@ -740,6 +740,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
       'upstream origin + pinned certificate',
   'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
+  // 页面状态的撤销清单：键是调用方给的槽位键（Symbol / 对象），只在页面状态内换挂用。
+  'lib/src/utils/state_resource_scope.dart#StateResourceScope._slots':
+      'caller-supplied slot key (in-process, widget state)',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._surfaces':
       'browser tab id (time-based)',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._tabs':
@@ -800,6 +803,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 随机串（`newAgentAskId`），host 不发号。
   '../packages/fushi_engine/lib/ai/agent/agent_session.dart#AgentAskLedger._states':
       'ask id chosen by the caller (random)',
+  // 远端调试收件箱：键是推送方的配对身份（凭据哈希），端点表的门认出来的，host 不发号。
+  '../packages/fushi_engine/lib/sync/remote_debug/remote_debug_inbox.dart#RemoteDebugInbox._byIdentity':
+      'paired device identity (credential hash)',
   '../packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart#_UnitIndex._units':
       'audiobook unit key (title / file path / disc)',
   '../packages/fushi_engine/lib/media/library_agent/library_changeset.dart#_Executor._colls':
@@ -822,8 +828,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':
       'episode key of the metadata work (database)',
-  '../packages/fushi_engine/lib/media/video/video_book_repository.dart#VideoPathIndex._byPath':
-      'file path',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.edits':
       'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_NoteTypeCache.byId':
@@ -1088,6 +1092,28 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'normalized file path of a ledger entry',
   'lib/src/sync/backup_service/restore.part.dart#BackupRestoreService._snapshotRebinders':
       'static table names of the backup snapshot',
+  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsByKey':
+      'natural key (name + collection type) of a remote series; rows stay in the UI / video library, never reach ops',
+  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsById':
+      'session virtual (negative) collection id, resolved only by the in-process video library pages; materialization goes by natural key',
+  'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_blur_mask.dart#CladdaghBlurMaskCache._masks':
+      'render cache key of a blur mask (size / style), not an id',
+  'lib/src/media/music/lyrics/visualizer/modes/fume/fume_blur_mask.dart#FumeBlurMaskCache._masks':
+      'render cache key of a blur mask (size / style), not an id',
+  'lib/src/media/music/lyrics/visualizer/modes/machi/machi_blur_mask.dart#MachiBlurMaskCache._masks':
+      'render cache key of a blur mask (size / style), not an id',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart#LumiereScene._units':
+      'render cache key of a lyric unit layer, repaint only',
+  'lib/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_window.dart#NebbiaGlowSprites._sprites':
+      'quantized glow radius bucket of a sprite cache, repaint only',
+  'lib/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_scene.dart#SonnetSceneView._glows':
+      'render cache key of a glow sprite, repaint only',
+  'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._tracksByAlbum':
+      'persisted album uid, index derived from one library snapshot',
+  'lib/src/settings/popup_header_buttons_list.dart#_PopupMiningSchemeEditorState._fields':
+      'form field names of the popup mining scheme editor',
+  'lib/src/srs/kanji_stroke_library.dart#KanjiStrokeLibrary._cache':
+      'kanji character of a stroke-data cache',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则
@@ -1164,8 +1190,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._request:_tag(interpolated)':
       'AniDB UDP request tag pairing replies within one UDP session',
   '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._persist:_tempSerial(interpolated)':
-      'temporary file name suffix',
-  '../packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#MangaAiOcrCache.storeAll:_mangaAiOcrCacheTempSequence(interpolated)':
       'temporary file name suffix',
   '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners(interpolated)':
       'browse session owner key handed to the in-process SRS kernel',
@@ -1314,6 +1338,18 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 解不开的路径值计数：只拼进诊断日志，不是任何对象的 id（第 3 批 StoredPath）。
   '../packages/fushi_core/lib/src/storage/stored_path_values.dart#PathValueReadDiagnostics.record:_undecodable(interpolated)':
       'diagnostic count in a debug log line',
+  'lib/src/diagnostics/jank_black_box.dart#JankBlackBox._onEpisodeClosed:_suppressed(interpolated)':
+      'count of suppressed stutter episodes, printed in a diagnostics file',
+  'lib/src/diagnostics/manga_ocr_diag.dart#MangaOcrJobDiagTrace.begin:_nextId(id)':
+      'diagnostic trace label of one OCR job, printed in debug logs only',
+  'lib/src/diagnostics/manga_ocr_diag.dart#MangaOcrJobDiagTrace.ended:_pages(interpolated)':
+      'page count of one OCR job, printed in a debug log line',
+  'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart#MangaReaderOcrController._diagTurn:_diagBacklog(interpolated)':
+      'backlog size printed in a debug log line',
+  'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart#MangaReaderOcrController._diagApplied:_diagBacklog(interpolated)':
+      'backlog size printed in a debug log line',
+  'lib/src/platform/gal_hook_text_overlay_channel.dart#GalHookTextOverlayChannel.flashNotice:_noticeSeq(id)':
+      'tap-callback id pairing the single native flash notice with its Dart handler, in process (the overlay is a local window)',
 };
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<所在声明>(length id)`，同一个声明里

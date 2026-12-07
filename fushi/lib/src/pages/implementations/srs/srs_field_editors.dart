@@ -22,18 +22,20 @@ import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickSystemFilePath;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_layout_editor.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rich_text_controller.dart';
 import 'package:fushi/src/srs/srs_field_markup.dart';
-import 'package:fushi/src/srs/srs_field_speech.dart' show srsSpeechText;
+import 'package:fushi_engine/srs/srs_card_tts.dart' show srsTtsSpeechText;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
 import 'package:fushi/src/srs/srs_rich_format.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -197,9 +199,8 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
   AppModel appModel,
   String text,
 ) async {
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(
-    appModel.prefsRepo,
-  );
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
   final MiningTtsFallbackVoice choice =
       configured.kind == MiningTtsFallbackKind.none
       ? const MiningTtsFallbackVoice.system()
@@ -208,6 +209,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
+      audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
       // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
       languageTag: resolveSystemTtsLanguageTag(
@@ -222,8 +224,8 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
             outputPath,
             languageTag: languageTag,
           ),
-      voices: () => miningTtsVoiceSourceOf(TtsServices.of(appModel.prefsRepo)),
-      tempo: ttsFallbackSpeedOf(appModel.prefsRepo),
+      voices: () => miningTtsVoiceSourceOf(TtsServices.of(prefs)),
+      tempo: ttsFallbackSpeedOf(prefs),
     );
     if (file == null) return null;
     // 媒体库按内容哈希命名，系统语音的固定输出文件名不会让两段音频互相覆盖。
@@ -325,7 +327,8 @@ class SrsFieldEditor extends ConsumerStatefulWidget {
   ConsumerState<SrsFieldEditor> createState() => _SrsFieldEditorState();
 }
 
-class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
+class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
+    with StateResourceScope<SrsFieldEditor> {
   late SrsFieldKind _kind;
   late int _generation;
   bool _source = false;
@@ -350,9 +353,22 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
     super.initState();
     _generation = _model.generation;
     _setup();
-    _model.addListener(_onModel);
+    listenTo(_model, _onModel, slot: #model);
     _richFocus.addListener(_onFocus);
-    for (final SrsFieldModel m in widget.speechSources) {
+    _listenSpeechSources();
+  }
+
+  /// 挂 / 换语音来源字段的监听：同槽位先撤上一批（撤销闭包捕获当时的列表）。
+  void _listenSpeechSources() {
+    final List<SrsFieldModel> sources = List<SrsFieldModel>.of(
+      widget.speechSources,
+    );
+    onTeardown(() {
+      for (final SrsFieldModel m in sources) {
+        m.removeListener(_onSpeechSource);
+      }
+    }, slot: #speechSources);
+    for (final SrsFieldModel m in sources) {
       m.addListener(_onSpeechSource);
     }
   }
@@ -361,28 +377,18 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
   void didUpdateWidget(SrsFieldEditor old) {
     super.didUpdateWidget(old);
     if (old.model != widget.model) {
-      old.model.removeListener(_onModel);
-      widget.model.addListener(_onModel);
+      listenTo(widget.model, _onModel, slot: #model);
       _generation = widget.model.generation;
       _source = false;
       _setup();
     }
     if (!listEquals(old.speechSources, widget.speechSources)) {
-      for (final SrsFieldModel m in old.speechSources) {
-        m.removeListener(_onSpeechSource);
-      }
-      for (final SrsFieldModel m in widget.speechSources) {
-        m.addListener(_onSpeechSource);
-      }
+      _listenSpeechSources();
     }
   }
 
   @override
   void dispose() {
-    _model.removeListener(_onModel);
-    for (final SrsFieldModel m in widget.speechSources) {
-      m.removeListener(_onSpeechSource);
-    }
     _rich?.dispose();
     _sourceCtl.dispose();
     _richFocus.dispose();
@@ -407,7 +413,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
     if (old != null) {
       old.removeListener(_onRich);
       // 旧控制器还挂在本帧的 TextField 上：等它换下来再释放。
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      // 孤儿 / 提前 dispose 时帧后回调不会跑：撤销清单兜底释放，先到先得。
+      final ScopedRelease disposeOld = onTeardown(old.dispose);
+      schedulePostFrame((_) => disposeOld.release());
     }
   }
 
@@ -437,7 +445,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
   /// 「用 TTS 生成」要念的字：第一个有字的朗读来源；null = 没有可念的。
   String? _speechText() {
     for (final SrsFieldModel m in widget.speechSources) {
-      final String text = srsSpeechText(m.value);
+      final String text = srsTtsSpeechText(m.value);
       if (text.isNotEmpty) return text;
     }
     return null;

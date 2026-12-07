@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -45,6 +47,7 @@ final Map<String, String> _profilePrefs = <String, String>{
   'srs_mining_note_type_id': 'u:2',
   'srs_mining_field_mappings': '{}',
   'home_layout_style': 'grid',
+  'popup_header_buttons': '{"order":[]}',
 };
 
 /// 设备本地 / 本安装状态键：绝不进组合。
@@ -116,6 +119,22 @@ void main() {
         ]);
       }
       expect(tree.leafOf(_p('home_layout_style')), FushiComboNode.other);
+    });
+
+    test('popup mining buttons are their own mining leaf, splittable at '
+        'every layer (b1JDe8McbS)', () {
+      expect(tree.claimingLeaves(_p(kPopupHeaderButtonsPrefKey)), <String>[
+        FushiComboNode.miningButtons,
+      ]);
+      expect(ProfileKeys.isExcludedPref(kPopupHeaderButtonsPrefKey), isFalse);
+      expect(
+        tree.node(FushiComboNode.miningButtons).splittableAt,
+        containsAll(ComboScope.bindingLayers),
+      );
+      expect(
+        tree.parentOf(FushiComboNode.miningButtons),
+        FushiComboNode.mining,
+      );
     });
 
     test('device-local keys and credentials are never combo-managed', () {

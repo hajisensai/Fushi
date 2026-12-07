@@ -199,6 +199,8 @@ class SettingsSchemaItem extends StatefulWidget
         segmented.isEnabled(ctx),
       ],
       SettingsSliderItem slider => <Object?>[
+        slider.resolveTitle(ctx),
+        slider.resolveSubtitle(ctx),
         slider.value(ctx),
         slider.label?.call(slider.value(ctx)),
         slider.resolveBounds(ctx),
@@ -647,8 +649,8 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
         .clamp(bounds.min, bounds.max)
         .toDouble();
     return AdaptiveSettingsSliderRow(
-      title: item.title,
-      subtitle: item.subtitle,
+      title: item.resolveTitle(widget.settingsContext),
+      subtitle: item.resolveSubtitle(widget.settingsContext),
       icon: item.icon,
       showIcon: widget.showIcons,
       value: value,

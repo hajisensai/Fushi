@@ -9,6 +9,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 反馈 d7mXlstcv9（issue #3405）：制卡句子音频跟随播放音量，默认开。
 ///
@@ -274,8 +275,9 @@ void main() {
       ).readAsStringSync();
       expect(
         src,
-        contains(
-          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        readsPrefs(
+          'miningAudioFollowPlaybackVolume',
+          prefix: 'followPlayback: ',
         ),
       );
       expect(src, contains('volume: _audiobook.controller?.volume'));
@@ -289,8 +291,9 @@ void main() {
       expect(src, contains('_driver.miningClipGainDb('));
       expect(
         src,
-        contains(
-          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        readsPrefs(
+          'miningAudioFollowPlaybackVolume',
+          prefix: 'followPlayback: ',
         ),
       );
       expect(
@@ -337,12 +340,9 @@ void main() {
       expect(page, contains("id: '$id'"));
       expect(
         page,
-        contains('value: appModel.prefsRepo.miningAudioFollowPlaybackVolume'),
+        readsPrefs('miningAudioFollowPlaybackVolume', prefix: 'value: '),
       );
-      expect(
-        page,
-        contains('appModel.prefsRepo.toggleMiningAudioFollowPlaybackVolume()'),
-      );
+      expect(page, readsPrefs('toggleMiningAudioFollowPlaybackVolume'));
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();

@@ -1078,7 +1078,9 @@ void main() {
   });
 
   test('⑦ 新格式（anki21b + protobuf 配置 + zstd 媒体）端到端', () async {
-    final FushiFsrs lib = FushiFsrs.load(libraryPath: fushiFsrsPrebuiltPath());
+    // 只捕获库路径（String）：解码闭包会被送进后台 isolate，DynamicLibrary 不能跨 isolate，
+    // 所以库在闭包里（isolate 内）按路径加载，不把已加载的 FushiFsrs 捕获进去。
+    final String libraryPath = fushiFsrsPrebuiltPath();
     final Uint8List? probe = await pythonZstd(<int>[1, 2, 3]);
     if (probe == null) {
       markTestSkipped('new-format e2e skipped: python zstandard not found');
@@ -1206,8 +1208,10 @@ void main() {
         mediaBytes.addAll(b);
         return 'h_$name';
       },
-      zstdDecompress: (Uint8List b) =>
-          FfiFsrsEngine.zstdDecompress(b, library: lib),
+      zstdDecompress: (Uint8List b) => FfiFsrsEngine.zstdDecompress(
+        b,
+        library: FushiFsrs.load(libraryPath: libraryPath),
+      ),
     );
     expect(rep.latestFormat, isTrue);
     expect(rep.notesAdded, 1);

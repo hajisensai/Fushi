@@ -913,7 +913,7 @@ void main() {
       expect(fonts.bytes, 55);
     });
 
-    test('BUG-5613：封面与着色器明细一律只读（有库行指着 / 混着用户数据）', () async {
+    test('BUG-5613：没有所有者认领时，封面与着色器的区域子项一律只读（有库行指着 / 混着用户数据）', () async {
       // 封面根下的直接子项：成员封面（video_books.cover_path 指着）、来源账本
       // （手动封面的 CoverOrigin.manual 就记在这里）、合集封面子目录、游戏封面
       // （进备份包）、音乐封面（music_albums.cover_path 指着）、书籍 override 缩略图。

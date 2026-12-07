@@ -79,6 +79,7 @@ import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -677,6 +678,7 @@ class FushiSyncServer {
          HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
          HostAssistantInterconnectModule(host.assistant.valueOrNull),
          MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
          ...host.modules,
          // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
          // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
@@ -1444,8 +1446,14 @@ class FushiSyncServer {
         final shelf.Response innerResponse = await innerHandler(request);
         final String type = (innerResponse.headers['content-type'] ?? '')
             .toLowerCase();
+        // 只认 JSON 与 XML 文档类型本身（WebDAV 207 是 application/xml）。`image/svg+xml`
+        // 这类 `+xml` 后缀的是媒体文件（词典外字 SVG 走 /api/media/dictionary），按上面
+        // 「文件流一律不碰」不压：拿子串 `xml` 判会把它也压了。
+        final String mime = type.split(';').first.trim();
         final bool compressible =
-            (type.contains('application/json') || type.contains('xml')) &&
+            (type.contains('application/json') ||
+                mime == 'application/xml' ||
+                mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
         if (!compressible) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存

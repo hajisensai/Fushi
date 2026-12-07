@@ -109,7 +109,10 @@ flush() {
   size=$(wc -c < "$log" 2>/dev/null | tr -d ' ')
   case "$size" in ''|*[!0-9]*) return 1 ;; esac
   [ "$size" -gt "$off" ] || return 1
-  tail -c "+$((off + 1))" "$log" 2> /dev/null | head -c "$((size - off))" 2> /dev/null ||
+  # Not `tail … | head -c`: the log keeps growing, so tail has more to write
+  # than head takes, and under pipefail (plus the ignored SIGPIPE above) its
+  # EPIPE would read as a lost session. Only head's own write failure counts.
+  head -c "$((size - off))" < <(tail -c "+$((off + 1))" "$log" 2> /dev/null) 2> /dev/null ||
     lost_session
   off=$size
   return 0

@@ -335,17 +335,19 @@ sealed class SettingsItem {
   /// 崩溃转储行每帧做一次同步目录扫描。补上这个闭包后标题与其它字段对称，动态
   /// 标题在渲染时算、缓存树保持纯净。
   ///
-  /// 目前只有 [SettingsNavigationItem] 透传；其它 item 类型需要时照此加
-  /// `super.titleBuilder` 即可。
+  /// 目前 [SettingsNavigationItem] / [SettingsStatusItem] / [SettingsSliderItem]
+  /// 透传（滑条：无字幕句子音频的窗口滑条按模式在「窗口长度 / 最长」间换标题）；
+  /// 其它 item 类型需要时照此加 `super.titleBuilder` 即可。
   final SettingsValueGetter<String>? titleBuilder;
 
   final String? subtitle;
 
   /// 渲染时求值的副标题；返回非 null 时覆盖 [subtitle]。见 [SettingsSubtitleBuilder]。
   ///
-  /// 目前只有 [SettingsSwitchItem] / [SettingsActionItem] 透传（游戏内查词要按 hook
-  /// 报上来的准入状态说明为什么开关被灰了，并把游戏 exe 摘要摆出来）；其它 item
-  /// 类型需要时照此加 `super.subtitleBuilder`。
+  /// 目前 [SettingsSwitchItem] / [SettingsActionItem] / [SettingsSegmentedItem] /
+  /// [SettingsSliderItem] 等透传（游戏内查词要按 hook 报上来的准入状态说明为什么开关
+  /// 被灰了，并把游戏 exe 摘要摆出来）；其它 item 类型需要时照此加
+  /// `super.subtitleBuilder`。
   final SettingsSubtitleBuilder? subtitleBuilder;
 
   final IconData? icon;
@@ -819,7 +821,9 @@ class SettingsSliderItem extends SettingsItem {
     required super.title,
     required this.value,
     required this.onChanged,
+    super.titleBuilder,
     super.subtitle,
+    super.subtitleBuilder,
     super.icon,
     super.visible,
     super.reader,

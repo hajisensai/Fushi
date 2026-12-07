@@ -41,7 +41,7 @@ for tool in cmake ninja; do
 done
 
 echo "==> compiler: ${CXX:-<cmake default>}"
-"${CXX:-c++}" --version | head -n 1
+"${CXX:-c++}" --version | sed -n 1p
 
 echo "==> cmake configure (Release, static libstdc++)"
 cmake -G Ninja -S "$SCRIPT_DIR" -B "$build_dir" \
@@ -85,7 +85,7 @@ done
 # 会与目标进程里别的 libstdc++ / zstd 抢符号）。
 if grep -Eq '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out"; then
   echo "libfushidicts_ffi.so 导出了静态依赖的符号（--exclude-libs 未生效）：" >&2
-  grep -E '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out" | head -n 20 >&2
+  grep -E '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out" | sed -n '1,20p' >&2
   exit 1
 fi
 

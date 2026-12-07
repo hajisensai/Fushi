@@ -777,11 +777,12 @@ class SrsRemoteStore implements SrsCollection {
   Future<SrsRenderedCard?> renderCard(
     String cardId, {
     SrsCardDetail? detail,
+    SrsCardTtsOptions tts = const SrsCardTtsOptions(),
   }) async {
-    final SrsRenderedCard? r = await _invoke(
-      SrsCollectionOp.renderCard,
-      cardId,
-    );
+    final SrsRenderedCard? r = await _invoke(SrsCollectionOp.renderCard, (
+      card: cardId,
+      tts: tts,
+    ));
     final Future<void> Function(Set<String>)? prefetch = prefetchMedia;
     if (r != null && prefetch != null) {
       await prefetch(<String>{

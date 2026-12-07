@@ -83,4 +83,56 @@ void main() {
       throwsFormatException,
     );
   });
+
+  // BUG-5878：根外路径只有一种库内文本，按路径等值查只查一种写法。
+  group('根外路径规范形（canonicalExternalPath）', () {
+    const Map<String, String> cases = <String, String>{
+      // Windows 盘符：分隔符统一成反斜杠，去 `.` / `..` / 重复分隔符 / 尾分隔符，不折大小写。
+      'D:/Anime/ep01.mkv': r'D:\Anime\ep01.mkv',
+      r'D:\Anime\ep01.mkv': r'D:\Anime\ep01.mkv',
+      r'D:\Anime/./x\..\ep01.mkv': r'D:\Anime\ep01.mkv',
+      r'D:\\Anime\\ep01.mkv\': r'D:\Anime\ep01.mkv',
+      'd:/Anime/EP01.mkv': r'd:\Anime\EP01.mkv',
+      'C:/': r'C:\',
+      // UNC：反斜杠与正斜杠两种写法都按网络路径收，不被 POSIX 归一并成本机根下的路径。
+      r'\\nas\share\a\..\ep.mkv': r'\\nas\share\ep.mkv',
+      '//nas/share/ep.mkv': r'\\nas\share\ep.mkv',
+      // 扩展长度前缀是 Win32 字面路径：原样。
+      r'\\?\D:\Anime\.\ep.mkv': r'\\?\D:\Anime\.\ep.mkv',
+      // POSIX：归一段与重复分隔符，`/private/var` 收成 `/var`。
+      '/storage/emulated/0/./Movies//a.mp4': '/storage/emulated/0/Movies/a.mp4',
+      '/private/var/mobile/x.mp4': '/var/mobile/x.mp4',
+      '/Volumes/NAS/a/../b.mkv': '/Volumes/NAS/b.mkv',
+      '///srv//a.mkv': '/srv/a.mkv',
+      // 不是绝对路径：没有可归一的形态，原样。
+      'relative/./a.mkv': 'relative/./a.mkv',
+      'a.mkv': 'a.mkv',
+    };
+
+    test('各写法收成同一个值、且幂等', () {
+      for (final MapEntry<String, String> c in cases.entries) {
+        expect(canonicalExternalPath(c.key), c.value, reason: c.key);
+        expect(
+          canonicalExternalPath(c.value),
+          c.value,
+          reason: '幂等：${c.value}',
+        );
+      }
+    });
+
+    test('ExternalPath 的构造与 parse 都收成规范形：不同写法相等、编码相同', () {
+      final StoredPath forward = StoredPath.external('D:/Anime/ep01.mkv');
+      final StoredPath back = StoredPath.external(r'D:\Anime\ep01.mkv');
+      expect(forward, back);
+      expect(forward.hashCode, back.hashCode);
+      expect(forward.encode(), r'fushi-ext:D:\Anime\ep01.mkv');
+      expect(StoredPath.parse('fushi-ext:D:/Anime/./ep01.mkv'), back);
+      expect(
+        const StoredPathConverter().toSql(
+          StoredPath.parse('fushi-ext:D:/Anime/ep01.mkv'),
+        ),
+        r'fushi-ext:D:\Anime\ep01.mkv',
+      );
+    });
+  });
 }

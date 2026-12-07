@@ -113,6 +113,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void initState() {
     super.initState();
     _popup.bodyStaticLayer.resolveBody = () => popupBodyWebViewId;
+    onTeardown(
+      () => _popup.bodyStaticLayer.resolveBody = null,
+      slot: #resolveBody,
+    );
 
     ExternalMediaNavigation.instance.register(
       this,
@@ -122,10 +126,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       ownsRoute: (Route<dynamic> route) =>
           mounted && identical(ModalRoute.of(context), route),
     );
+    onTeardown(() => ExternalMediaNavigation.instance.unregister(this));
 
     FushiDesktopTitleBar.addCaptionTapListener(_onCaptionTap);
+    onTeardown(
+      () => FushiDesktopTitleBar.removeCaptionTapListener(_onCaptionTap),
+    );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _seedWarmPopup();
     });
   }
@@ -177,8 +185,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   @override
   void dispose() {
-    FushiDesktopTitleBar.removeCaptionTapListener(_onCaptionTap);
-    ExternalMediaNavigation.instance.unregister(this);
     _visibleRenderFailsafeTimer?.cancel();
     // TODO-058：controller 现持有挂起层兜底 Timer，作为其所有者必须 dispose 取消，防泄漏。
     _popup.dispose();
@@ -1373,11 +1379,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 制卡关掉时恒答「不重复」：既画不出撒谎的 ✓，也不会为一个用不了的按钮
         // 每次查词都去问一遍 Anki（模块关掉 = 该模块的后台流量也一起停）。
         onDuplicateCheck: cardCreationEnabled
-            ? (expression, reading) async {
+            ? (expression, reading, overrides) async {
                 final repo = ref.read(ankiRepositoryProvider);
-                return repo.isDuplicate(expression, reading);
+                return repo.isDuplicateFor(expression, reading, overrides);
               }
-            : (String expression, String reading) async => false,
+            : (String expression, String reading, _) async => false,
         // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id，让阅读器/
         // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest / AnkiDroid 回 null）。
         onOverwriteTargetNoteId: cardCreationEnabled
@@ -1955,6 +1961,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;

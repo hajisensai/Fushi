@@ -90,6 +90,10 @@ void main() {
         '封禁时长哨兵',
     'packages/fushi_engine/lib/platform/desktop/windows_process_query.dart:_invalidHandleValue':
         'Win32 INVALID_HANDLE_VALUE',
+    'packages/fushi_torrent/lib/src/embedded_torrent_engine.dart:_htTrackersPrivate':
+        'C++ fushi_torrent 的 ht_add_trackers 专属结果码 HT_TRACKERS_PRIVATE（C++ 模块不走 Rust FfiStatus，只对 FtAddTrackersResult 一处映射）',
+    'packages/fushi_torrent/lib/src/embedded_torrent_engine.dart:_htTrackersDeferred':
+        'C++ fushi_torrent 的 ht_add_trackers 专属结果码 HT_TRACKERS_DEFERRED（同上）',
     'packages/fushi_srs/lib/src/store/srs_core.dart:statusCode':
         'BUG-5680（STORE_*）',
     'packages/fushi_srs/lib/src/store/srs_core.dart:_noneI64': 'i64 的「无」哨兵',

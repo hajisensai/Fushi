@@ -106,14 +106,13 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   @override
   void initState() {
     super.initState();
-    _rangeSelection.addListener(_onRangeChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    listenTo(_rangeSelection, _onRangeChanged);
+    schedulePostFrame((_) => _load());
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    _rangeSelection.removeListener(_onRangeChanged);
     if (widget.rangeSelection == null) _rangeSelection.dispose();
     super.dispose();
   }

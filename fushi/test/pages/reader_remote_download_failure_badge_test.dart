@@ -107,7 +107,7 @@ void main() {
 
   ReaderFushiHistoryPage buildPage(RemoteBookClient client) =>
       ReaderFushiHistoryPage(
-        remoteBookClientLoader: () async => client,
+        remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
         remoteBookDownloadDestination: (RemoteBookInfo book) async =>
             File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
         remoteBookImporter: (File file) async => null,

@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 enum _CollectionType { sentence, mined, word }
 
@@ -475,7 +476,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    schedulePostFrame((_) => _load());
   }
 
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品的收藏 / 制卡不列、不导出）。
@@ -1467,7 +1468,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final String? contextSentence = item.isWord ? item.contextSentence : null;
     final List<Widget> details = <Widget>[
       if (headword != null && headword.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           (reading != null && reading.isNotEmpty && reading != headword)
               ? '$headword【$reading】'
               : headword,
@@ -1477,16 +1478,16 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           reading != null &&
           reading.isNotEmpty &&
           reading != item.text)
-        SelectableText(reading, style: textTheme.titleSmall),
+        FushiSelectableText(reading, style: textTheme.titleSmall),
       if (glossary != null && glossary.isNotEmpty)
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
           child: SingleChildScrollView(
-            child: SelectableText(glossary, style: textTheme.bodyMedium),
+            child: FushiSelectableText(glossary, style: textTheme.bodyMedium),
           ),
         ),
       if (contextSentence != null && contextSentence.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           contextSentence,
           style: textTheme.bodyMedium?.copyWith(fontStyle: FontStyle.italic),
         ),
@@ -1495,7 +1496,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     await showAppDialog<void>(
       context: context,
       builder: (ctx) => CollectionItemDialogFrame(
-        title: SelectableText(displayTitle, maxLines: 3),
+        title: FushiSelectableText(displayTitle, maxLines: 3),
         content:
             details.isNotEmpty || bookDisplayTitle != null || blockedByModule
             ? Column(

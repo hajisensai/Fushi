@@ -83,7 +83,7 @@ if [ "$KIND" = restart ]; then
   DEAD_START=""
   while kill -0 $TEST 2>/dev/null; do
     if grep -q BG_DL_KILL_ME "$OUT/flutter-start.log"; then
-      APP_PID=$(xcrun simctl spawn "$UDID" launchctl list | awk '/UIKitApplication:app\.fushi\.reader/ {print $1; exit}')
+      APP_PID=$(xcrun simctl spawn "$UDID" launchctl list | awk '/UIKitApplication:app\.fushi\.reader/ && !n++ {print $1}')
       echo "kill -9 app pid=$APP_PID"
       kill -9 "$APP_PID"
       DEAD_START=$(date +%s)

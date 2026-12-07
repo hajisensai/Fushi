@@ -45,6 +45,7 @@ class GalgameScrapeSnapshot {
     required this.primarySource,
     required this.releaseDate,
     required this.cover,
+    required this.coverOrigin,
     required this.coverStamp,
     required this.coverBackup,
     required this.sourceRow,
@@ -73,6 +74,8 @@ class GalgameScrapeSnapshot {
           rootRegistry.toStored(legacyCoverPath),
         _ => null,
       },
+      // v187 之前写下的载荷没有这个键：执行前那张封面当时也没有来源记录，读成 null 正好。
+      coverOrigin: GalgameCoverOrigin.fromWire(raw['coverOrigin'] as String?),
       coverStamp: raw['coverStamp'] as String?,
       coverBackup: raw['coverBackup'] as String?,
       sourceRow: row is Map ? GalgameScrapeSourceRow.fromJson(row) : null,
@@ -89,6 +92,10 @@ class GalgameScrapeSnapshot {
   /// 执行前 `cover_path` 列的原值（逻辑路径）：撤销原样写回它，不经本机路径绕一圈——本机
   /// 解析不了的逻辑路径绕一圈就成了「没有」（BUG-5812）。
   final StoredPath? cover;
+
+  /// 执行前 `cover_origin` 列的原值（v187）：撤销与 [cover] 成对写回，来源不跟着指针
+  /// 回退的话，写回的用户封面会挂着这次刮削的来源。
+  final GalgameCoverOrigin? coverOrigin;
 
   /// [cover] 在本机的路径；没有封面或本机解析不了为 null。
   String? get coverPath {
@@ -111,6 +118,7 @@ class GalgameScrapeSnapshot {
     'primarySource': primarySource,
     'releaseDate': releaseDate,
     'cover': cover?.encode(),
+    'coverOrigin': coverOrigin?.wire,
     'coverStamp': coverStamp,
     'coverBackup': coverBackup,
     'sourceRow': sourceRow?.toJson(),
@@ -236,6 +244,7 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
     primarySource: game.primarySource,
     releaseDate: game.releaseDate,
     cover: game.coverPath,
+    coverOrigin: game.coverOrigin,
     coverStamp: stamp,
     coverBackup: backup,
     sourceRow: sourceRow,
@@ -374,7 +383,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
         releaseDate: snapshot.releaseDate,
       );
       if (coverChanged) {
-        await db.setGalgameCoverPath(snapshot.gameId, snapshot.cover);
+        await db.setGalgameCover(
+          snapshot.gameId,
+          path: snapshot.cover,
+          origin: snapshot.cover == null ? null : snapshot.coverOrigin,
+        );
       }
     });
   } on Object catch (e) {

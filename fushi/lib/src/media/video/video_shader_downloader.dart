@@ -7,7 +7,6 @@ import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
 import 'package:fushi_engine/utils/net/app_user_agent.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Anime4K（bloc97/Anime4K）GLSL 着色器一键下载：定义官方推荐预设、生成多镜像
 /// 下载 URL、把一组 `.glsl` 拉到 [mpvShaderDirectory] 供视频页勾选启用。
@@ -623,10 +622,10 @@ Future<Anime4kDownloadResult> downloadAnime4kFiles(
   return Anime4kDownloadResult(downloaded: done, failed: failed);
 }
 
-// ── 存储页助手：Anime4K 已下载文件的占用与删除 ───────────────────────────────
+// ── 存储页：Anime4K 预设是着色器类目里的一条聚合明细 ─────────────────────────
 
 /// 全部预设涉及的落盘文件名并集（去重，保序）。这是「本 app 曾经/可能下载过」
-/// 的清单——存储页删除**只删这些名字**，用户自导入的着色器与它们同目录混放，
+/// 的清单——存储页只认、只删这些名字，用户自导入的着色器与它们同目录混放，
 /// 整目录端掉会误删用户文件。
 List<String> anime4kManifestFileNames() {
   final List<String> out = <String>[];
@@ -645,57 +644,33 @@ List<String> anime4kManifestFileNames() {
   return out;
 }
 
-/// [dir] 里清单内文件的现存字节数（纯函数，便于临时目录单测）。
-int anime4kInstalledBytesIn(Directory dir) {
-  if (!dir.existsSync()) return 0;
-  int total = 0;
-  for (final String name in anime4kManifestFileNames()) {
-    final File f = File(p.join(dir.path, name));
-    try {
-      if (f.existsSync()) total += f.lengthSync();
-    } on FileSystemException {
-      // 竞态删除：跳过。
-    }
-  }
-  return total;
-}
+/// [path] 是不是本 app 下载的 Anime4K 预设文件（只看文件名是否在 [anime4kManifestFileNames] 里）。
+bool isAnime4kPresetFile(String path) =>
+    anime4kManifestFileNames().contains(p.basename(path));
 
-/// 删除 [dir] 里清单内的已下载文件，返回删掉的文件名（纯函数，便于单测）。
-/// 用户自导入的非清单文件一律不碰。
-List<String> deleteAnime4kFilesIn(Directory dir) {
-  if (!dir.existsSync()) return const <String>[];
-  final List<String> deleted = <String>[];
-  for (final String name in anime4kManifestFileNames()) {
-    final File f = File(p.join(dir.path, name));
-    try {
-      if (f.existsSync()) {
-        f.deleteSync();
-        deleted.add(name);
-      }
-    } on FileSystemException {
-      // 被占用/无权限：跳过，不翻转整个删除。
-    }
-  }
-  return deleted;
-}
-
-/// 默认着色器目录里的 Anime4K 占用字节数。
+/// 删除 Anime4K 预设文件（存储页聚合明细的删除原语，恢复走视频设置的下载入口）。
 ///
-/// 逐文件 stat 是同步 IO，放后台 isolate 跑：存储页开页就调它，不能在 UI isolate
-/// 上做同步 IO（settings-storage-page-open-jank）。[shaderDirectory] 只给测试注
-/// 临时目录，默认 [mpvShaderDirectory]。
-Future<int> anime4kInstalledBytes({
-  Future<Directory> Function() shaderDirectory = mpvShaderDirectory,
-}) async {
-  final String path = (await shaderDirectory()).path;
-  return runIsolateWithRoots(() => anime4kInstalledBytesIn(Directory(path)));
-}
-
-/// 删除默认着色器目录里的 Anime4K 已下载文件，返回删掉的文件名（同步删除在后台
-/// isolate 跑，理由同 [anime4kInstalledBytes]）。
-Future<List<String>> deleteAnime4kShaderFiles({
-  Future<Directory> Function() shaderDirectory = mpvShaderDirectory,
-}) async {
-  final String path = (await shaderDirectory()).path;
-  return runIsolateWithRoots(() => deleteAnime4kFilesIn(Directory(path)));
+/// 只接受清单内的文件名（[isAnime4kPresetFile]），别的路径直接抛 [ArgumentError]：
+/// 用户自导入的着色器与预设同目录混放，这里绝不碰。已经不在 = 目标状态已达成；
+/// 一个文件删不掉（被占用 / 无权限）不挡其余文件，返回 null = 全部删掉，否则是
+/// 「第一个失败的文件名: 原因 (+还有几个)」。
+Future<String?> deleteAnime4kPresetFiles(List<String> paths) async {
+  for (final String path in paths) {
+    if (!isAnime4kPresetFile(path)) {
+      throw ArgumentError.value(path, 'paths', 'not an Anime4K preset file');
+    }
+  }
+  final List<String> failures = <String>[];
+  for (final String path in paths) {
+    try {
+      await File(path).delete();
+    } on PathNotFoundException {
+      // 已经不在：目标状态已达成。
+    } on FileSystemException catch (e) {
+      failures.add('${p.basename(path)}: ${e.osError?.message ?? e.message}');
+    }
+  }
+  if (failures.isEmpty) return null;
+  final int rest = failures.length - 1;
+  return rest > 0 ? '${failures.first} (+$rest)' : failures.first;
 }

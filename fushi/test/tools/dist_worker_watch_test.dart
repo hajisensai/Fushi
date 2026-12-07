@@ -80,7 +80,9 @@ void main() {
 
   tearDown(() {
     // Whatever a failed test left running.
-    Process.runSync(bash, <String>['$tool/worker_kill.sh']);
+    Process.runSync(bash, <String>[
+      '$tool/worker_kill.sh',
+    ], environment: workerScriptEnv());
     try {
       home.deleteSync(recursive: true);
     } on FileSystemException {
@@ -97,7 +99,11 @@ void main() {
   bool locked() => Directory('$state/lock').existsSync();
 
   bool alive(String pid) =>
-      Process.runSync(bash, <String>['-c', 'kill -0 $pid']).exitCode == 0;
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -0 $pid',
+      ], environment: workerScriptEnv()).exitCode ==
+      0;
 
   String read(String name) => File('$state/$name').readAsStringSync().trim();
 
@@ -116,11 +122,11 @@ void main() {
   }) => Process.run(
     bash,
     <String>['$tool/worker_watch.sh', state, 'prepare', 'bash', '-c', command],
-    environment: <String, String>{
+    environment: workerScriptEnv(<String, String>{
       'DIST_WATCH_TICK': '1',
       'DIST_TENURE': _runA,
       ...env,
-    },
+    }),
   );
 
   /// A command that names its phase, leaves a grandchild and hangs.
@@ -161,7 +167,7 @@ void main() {
       final ProcessResult fifo = Process.runSync(bash, <String>[
         '-c',
         'mkfifo "$state/lock/owner"',
-      ]);
+      ], environment: workerScriptEnv());
       expect(fifo.exitCode, 0, reason: '${fifo.stderr}');
       final Future<ProcessResult> step = watch('echo ran');
       await until(() => File('$state/holder').existsSync());
@@ -170,7 +176,7 @@ void main() {
       Process.runSync(bash, <String>[
         '-c',
         'echo $_runA > "$state/lock/owner"',
-      ]);
+      ], environment: workerScriptEnv());
       final ProcessResult r = await step;
       expect(before, isTrue, reason: 'nobody on record during the check');
       expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -212,7 +218,10 @@ void main() {
       // error instead of ending quietly on the signal (128 + 13).
       const String probe =
           'yes | head -n 1 > /dev/null; echo "yes=\${PIPESTATUS[0]}"';
-      final ProcessResult direct = Process.runSync(bash, <String>['-c', probe]);
+      final ProcessResult direct = Process.runSync(bash, <String>[
+        '-c',
+        probe,
+      ], environment: workerScriptEnv());
       if (!'${direct.stdout}'.contains('yes=141')) {
         // This test process itself hands SIGPIPE on ignored (an ssh session
         // does not): nothing to tell apart here.
@@ -272,7 +281,7 @@ void main() {
         '-c',
         'touch -t ${then.year}${two(then.month)}${two(then.day)}'
             '${two(then.hour)}${two(then.minute)} "$state/lock"',
-      ]);
+      ], environment: workerScriptEnv());
       final DateTime old = Directory('$state/lock').statSync().modified;
       // 24 s of output every half second under a 1 s (4 s) stall limit.
       final ProcessResult r = await watch(
@@ -316,11 +325,11 @@ void main() {
                 '\'${hang('200 200 pub get')}\' | head -n 1; '
                 'echo "watch=\${PIPESTATUS[0]}"',
           ],
-          environment: <String, String>{
+          environment: workerScriptEnv(<String, String>{
             'DIST_WATCH_TICK': '1',
             'DIST_WATCH_REPORT': '1',
             'DIST_TENURE': _runA,
-          },
+          }),
         );
         expect('${r.stdout}', contains('watch=77'), reason: '${r.stderr}');
         expect(locked(), isFalse);
@@ -348,7 +357,7 @@ echo started
       final ProcessResult r = await Process.run(bash, <String>[
         '$checkout/runner.sh',
         state,
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 2);
       expect('${r.stdout}', isNot(contains('started')));
       expect('${r.stderr}', contains('slot is not locked by $_runA'));
@@ -379,7 +388,9 @@ wait "\$pid"
             'bash "$checkout/runner.sh" "$state" 2>&1 > /dev/null | true; '
                 'echo "runner=\${PIPESTATUS[0]}"',
           ],
-          environment: <String, String>{'DIST_ALIVE_EVERY': '1'},
+          environment: workerScriptEnv(<String, String>{
+            'DIST_ALIVE_EVERY': '1',
+          }),
         );
         expect('${r.stdout}', contains('runner=143'), reason: '${r.stderr}');
         expect(alive(read('child')), isFalse);
@@ -405,7 +416,9 @@ echo done
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
-        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+        environment: workerScriptEnv(<String, String>{
+          'DIST_ALIVE_EVERY': '60',
+        }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect('${r.stdout}', contains('done'));
@@ -431,7 +444,7 @@ wp_reap "\$pid"
         final ProcessResult r = await Process.run(bash, <String>[
           '$checkout/runner.sh',
           state,
-        ]);
+        ], environment: workerScriptEnv());
         expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
         expect('${r.stderr}', contains('ending what the work left running'));
         final String grandchild = read('grandchild');
@@ -454,7 +467,9 @@ ls "\$1" | grep -c '^peak' || true
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
-        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+        environment: workerScriptEnv(<String, String>{
+          'DIST_ALIVE_EVERY': '60',
+        }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final List<String> err = '${r.stderr}'.trim().split('\n');
@@ -474,7 +489,9 @@ wp_work_end "\$1"
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
-        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+        environment: workerScriptEnv(<String, String>{
+          'DIST_ALIVE_EVERY': '60',
+        }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final List<String> err = '${r.stderr}'.trim().split('\n');
@@ -499,10 +516,10 @@ wp_work_end "\$state"
         bash,
         <String>['$checkout/runner.sh', state],
         // Past the first two seconds' 0.2 s looks, none for 30 s.
-        environment: <String, String>{
+        environment: workerScriptEnv(<String, String>{
           'DIST_ALIVE_EVERY': '60',
           'DIST_MEM_EVERY': '30',
-        },
+        }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       return '${r.stderr}';
@@ -549,7 +566,7 @@ wp_work_end "\$state"
         '. "$tool/worker_proc.sh"; '
             "printf 'PGRP MEM\\n55671 926M\\n55671 3040K+\\n55671 1.5G-\\n"
             "99 5G\\n55671 1048576\\n' | wp_top_group_mb 55671",
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       // 926 + 3040/1024 + 1.5 * 1024 + 1 (bytes), not group 99's.
       expect('${r.stdout}'.trim(), '2465');
@@ -600,11 +617,11 @@ wp_work_end "\$state"
         final ProcessResult r = await Process.run(
           bash,
           <String>['$checkout/runner.sh', state],
-          environment: <String, String>{
+          environment: workerScriptEnv(<String, String>{
             'DIST_ALIVE_EVERY': '60',
             'DIST_MEM_EVERY': '1',
             'DIST_MEM_CAP_MB': '100',
-          },
+          }),
         );
         expect('${r.stdout}', isNot(contains('rc=0')), reason: '${r.stderr}');
         expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
@@ -624,6 +641,38 @@ wp_work_end "\$state"
       skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('macOS available memory counts file-backed and purgeable pages '
+        '(the kernel\'s own count), not only free + inactive + speculative '
+        '(BUG-5917: a 16 GB self-mac read 8.5 GB while memory_pressure said '
+        '81% free)', () async {
+      String vmStat({required int inactive, required int file}) =>
+          'Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
+          'Pages free:                               20000.\n'
+          'Pages active:                            300000.\n'
+          'Pages inactive:                          $inactive.\n'
+          'Pages speculative:                        10000.\n'
+          'Pages wired down:                        150000.\n'
+          'Pages purgeable:                          30000.\n'
+          'File-backed pages:                       $file.\n'
+          'Anonymous pages:                         200000.\n'
+          'Pages stored in compressor:              100000.\n';
+      Future<String> avail(String text) async {
+        File('$checkout/vm.txt').writeAsStringSync(text);
+        final ProcessResult r = await Process.run(bash, <String>[
+          '-c',
+          '. "$tool/worker_proc.sh"; wp_vm_stat_avail_mb < "$checkout/vm.txt"',
+        ], environment: workerScriptEnv());
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return '${r.stdout}'.trim();
+      }
+
+      // Page cache warm: free + speculative + file-backed + purgeable =
+      // 560000 pages of 16 KB.
+      expect(await avail(vmStat(inactive: 290000, file: 500000)), '8750');
+      // Mostly inactive anonymous memory: free + inactive + speculative.
+      expect(await avail(vmStat(inactive: 600000, file: 100000)), '9843');
+    });
 
     group('memory admission (worker_proc.sh wp_mem_admit; 2026-12-02: '
         'self-mac / self-linux took nothing for 40 min beside another '
@@ -663,7 +712,7 @@ ls "\$DIST_MEM_DIR" | grep -c '^res' || true
         final ProcessResult r = await Process.run(bash, <String>[
           '$checkout/runner.sh',
           state,
-        ], environment: env(8000, 3000));
+        ], environment: workerScriptEnv(env(8000, 3000)));
         expect(r.exitCode, 0, reason: '${r.stderr}');
         final List<String> out = '${r.stdout}'.trim().split('\n');
         // 8000 available, 3000 held by the first, 1000 kept free.
@@ -685,7 +734,7 @@ echo started
         final ProcessResult r = await Process.run(bash, <String>[
           '$checkout/runner.sh',
           state,
-        ], environment: env(8000, 7500));
+        ], environment: workerScriptEnv(env(8000, 7500)));
         expect(r.exitCode, kDistMemShortExit);
         expect('${r.stdout}', isNot(contains('started')));
         expect('${r.stderr}'.trim(), '$kDistMemShortMarker 7500 8000 0 1000');
@@ -698,7 +747,7 @@ echo started
         final ProcessResult gone = await Process.run(bash, <String>[
           '-c',
           'echo \$\$',
-        ]);
+        ], environment: workerScriptEnv());
         final String dead = '${gone.stdout}'.trim();
         File(
           '$checkout/.mem/res.$dead',
@@ -714,7 +763,7 @@ ls "\$DIST_MEM_DIR" | grep '^res' || true
         final ProcessResult r = await Process.run(bash, <String>[
           '$checkout/runner.sh',
           state,
-        ], environment: env(8000, 6000));
+        ], environment: workerScriptEnv(env(8000, 6000)));
         final List<String> out = '${r.stdout}'.trim().split('\n');
         expect(out.first, 'rc=0', reason: '${r.stderr}');
         expect(out.skip(1), hasLength(1), reason: 'only its own: $out');
@@ -738,7 +787,7 @@ wp_reap "\$pid"
 ''');
       final ProcessResult r = await Process.run(bash, <String>[
         '$checkout/runner.sh',
-      ]);
+      ], environment: workerScriptEnv());
       expect('${r.stdout}'.trim(), isNot('rc=0'));
       expect('${r.stderr}'.trim(), isEmpty);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -854,7 +903,9 @@ wp_work_end "\$1"
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
-        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+        environment: workerScriptEnv(<String, String>{
+          'DIST_ALIVE_EVERY': '60',
+        }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect('${r.stdout}', contains('started for $_runA'));
@@ -872,7 +923,7 @@ wp_work_end "\$1"
       // something out.
       final Directory bin = Directory('${home.path}/bin')..createSync();
       final String real =
-          '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+          '${Process.runSync(bash, <String>['-c', 'command -v git'], environment: workerScriptEnv()).stdout}'
               .trim();
       File('${bin.path}/flutter').writeAsStringSync(
         '#!/usr/bin/env bash\necho "Flutter 0.0.0 • channel x"\n',
@@ -887,7 +938,7 @@ wp_work_end "\$1"
         'chmod +x "\$1"/flutter "\$1"/git',
         '-',
         bin.path,
-      ]);
+      ], environment: workerScriptEnv());
       final ProcessResult r = await Process.run(
         bash,
         <String>[
@@ -897,7 +948,7 @@ wp_work_end "\$1"
           '$tool/worker_prepare.sh',
           bin.path.replaceAll(r'\', '/'),
         ],
-        environment: <String, String>{'DIST_WATCH_TICK': '1'},
+        environment: workerScriptEnv(<String, String>{'DIST_WATCH_TICK': '1'}),
       );
       expect(r.exitCode, 3, reason: '${r.stdout}\n${r.stderr}');
       expect('${r.stderr}', contains("this worker runs Flutter '0.0.0'"));
@@ -918,10 +969,10 @@ wp_work_end "\$1"
           'bash "$tool/worker_watch.sh" "$state" prepare bash -c '
               '\'${hang('900 900 pub get')}\' > "$state/out.log" 2>&1',
         ],
-        environment: <String, String>{
+        environment: workerScriptEnv(<String, String>{
           'DIST_WATCH_TICK': '1',
           'DIST_TENURE': _runA,
-        },
+        }),
       );
       await until(
         () =>
@@ -940,7 +991,7 @@ wp_work_end "\$1"
         expect(alive(grandchild), isTrue);
         final ProcessResult r = Process.runSync(bash, <String>[
           '$tool/worker_kill.sh',
-        ]);
+        ], environment: workerScriptEnv());
         expect(r.exitCode, 0, reason: '${r.stderr}');
         await p.exitCode.timeout(const Duration(seconds: 20));
         expect(alive(grandchild), isFalse);
@@ -966,14 +1017,14 @@ wait "\$pid"
       final ProcessResult r = await Process.run(bash, <String>[
         '$checkout/runner.sh',
         state,
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final String grandchild = read('grandchild');
       expect(alive(grandchild), isTrue);
       expect(File('$state/holder').existsSync(), isTrue);
       final ProcessResult k = Process.runSync(bash, <String>[
         '$tool/worker_kill.sh',
-      ]);
+      ], environment: workerScriptEnv());
       expect(k.exitCode, 0, reason: '${k.stderr}');
       await until(() => !alive(grandchild), seconds: 20);
       expect(File('$state/holder').existsSync(), isFalse);
@@ -984,7 +1035,7 @@ wait "\$pid"
       final Process bystander = await Process.start(bash, <String>[
         '-c',
         'echo \$\$ > "$state/bystander"; exec sleep 120',
-      ]);
+      ], environment: workerScriptEnv());
       await until(() => File('$state/bystander').existsSync());
       await until(() => read('bystander').isNotEmpty);
       final String pid = read('bystander');
@@ -996,11 +1047,14 @@ wait "\$pid"
       File('$state/run.pid').writeAsStringSync('$pid\n');
       final ProcessResult r = Process.runSync(bash, <String>[
         '$tool/worker_kill.sh',
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(alive(pid), isTrue);
       expect(File('$state/holder').existsSync(), isFalse);
-      Process.runSync(bash, <String>['-c', 'kill -KILL $pid']);
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -KILL $pid',
+      ], environment: workerScriptEnv());
       await bystander.exitCode;
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
@@ -1009,7 +1063,9 @@ wait "\$pid"
     ProcessResult take(String run, {String grace = '120'}) => Process.runSync(
       bash,
       <String>['$tool/worker_slot.sh', 'take', checkout, run, '0'],
-      environment: <String, String>{'DIST_HOLDER_GRACE': grace},
+      environment: workerScriptEnv(<String, String>{
+        'DIST_HOLDER_GRACE': grace,
+      }),
     );
 
     test('between two steps nobody works on the checkout: the busy line says '
@@ -1036,7 +1092,7 @@ wait "\$pid"
             // `; :` keeps bash from exec'ing the sleep: under Git Bash an
             // exec'd process is a new Windows process with a new start time.
             'echo "300 1800 pub get" > "$state/watch.phase"; sleep 60; :',
-      ]);
+      ], environment: workerScriptEnv());
       await until(() => File('$state/watch.phase').existsSync());
       final ProcessResult r = take(_runB);
       expect(r.exitCode, kDistShimBusy);
@@ -1060,7 +1116,7 @@ wait "\$pid"
       final ProcessResult gone = Process.runSync(bash, <String>[
         '-c',
         'echo \$\$',
-      ]);
+      ], environment: workerScriptEnv());
       File(
         '$state/holder',
       ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 prepare\n');
@@ -1086,7 +1142,7 @@ wait
 ''');
       final Process old = await Process.start(bash, <String>[
         '$checkout/worker_prepare.sh',
-      ]);
+      ], environment: workerScriptEnv());
       await until(
         () =>
             File('$state/grandchild').existsSync() &&
@@ -1095,7 +1151,9 @@ wait
       ProcessResult ask(String sessionComm) => Process.runSync(
         bash,
         <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
-        environment: <String, String>{'DIST_SESSION_COMM': sessionComm},
+        environment: workerScriptEnv(<String, String>{
+          'DIST_SESSION_COMM': sessionComm,
+        }),
       );
       // Its own bash counts as the session: attached, nothing happens.
       ProcessResult r = ask('bash');
@@ -1152,11 +1210,16 @@ wait
         oldBatch();
         // Started and left: the script is a child of init, as after its
         // coordinator's ssh session went.
-        final ProcessResult left = await Process.run(bash, <String>[
-          '-c',
-          '(bash tool/dist_test/worker_run.sh "$state" '
-              '> /dev/null 2>&1 < /dev/null &)',
-        ], workingDirectory: '$checkout/fushi');
+        final ProcessResult left = await Process.run(
+          bash,
+          <String>[
+            '-c',
+            '(bash tool/dist_test/worker_run.sh "$state" '
+                '> /dev/null 2>&1 < /dev/null &)',
+          ],
+          workingDirectory: '$checkout/fushi',
+          environment: workerScriptEnv(),
+        );
         expect(left.exitCode, 0, reason: '${left.stderr}');
         await started();
         expect(
@@ -1172,7 +1235,7 @@ wait
           checkout,
           _runB,
           '0',
-        ]);
+        ], environment: workerScriptEnv());
         expect('${r.stdout}', contains('ended an orphaned run.sh'));
         for (final String f in <String>['script', 'heartbeat', 'tree']) {
           expect(alive(read(f)), isFalse, reason: f);
@@ -1190,28 +1253,32 @@ wait
         'an orphan, whatever its session looks like', () async {
       lock(_runA);
       oldBatch(begin: '. "$tool/worker_proc.sh"; wp_holder "\$state" run');
-      final Process batch = await Process.start(bash, <String>[
-        'tool/dist_test/worker_run.sh',
-        state,
-      ], workingDirectory: '$checkout/fushi');
+      final Process batch = await Process.start(
+        bash,
+        <String>['tool/dist_test/worker_run.sh', state],
+        workingDirectory: '$checkout/fushi',
+        environment: workerScriptEnv(),
+      );
       await started();
       final ProcessResult r = Process.runSync(
         bash,
         <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
-        environment: <String, String>{
+        environment: workerScriptEnv(<String, String>{
           'DIST_SESSION_COMM': 'no-such-session-process',
-        },
+        }),
       );
       expect(r.exitCode, kDistShimBusy);
       expect('${r.stdout}', isNot(contains('ended')));
       for (final String f in <String>['script', 'heartbeat', 'tree']) {
         expect(alive(read(f)), isTrue, reason: f);
       }
-      Process.runSync(bash, <String>['$tool/worker_kill.sh']);
+      Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ], environment: workerScriptEnv());
       Process.runSync(bash, <String>[
         '-c',
         'kill -KILL ${read('heartbeat')} ${read('tree')}',
-      ]);
+      ], environment: workerScriptEnv());
       await batch.exitCode;
     }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -1221,7 +1288,7 @@ wait
       final ProcessResult gone = Process.runSync(bash, <String>[
         '-c',
         'echo \$\$',
-      ]);
+      ], environment: workerScriptEnv());
       File(
         '$state/holder',
       ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 run\n');

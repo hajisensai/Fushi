@@ -41158,6 +41158,15 @@ class $GalgamesTable extends Galgames
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($GalgamesTable.$convertercoverPathn);
+  @override
+  late final GeneratedColumnWithTypeConverter<GalgameCoverOrigin?, String>
+  coverOrigin = GeneratedColumn<String>(
+    'cover_origin',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<GalgameCoverOrigin?>($GalgamesTable.$convertercoverOrigin);
   static const VerificationMeta _addedAtMeta = const VerificationMeta(
     'addedAt',
   );
@@ -41248,6 +41257,7 @@ class $GalgamesTable extends Galgames
     upscalingMode,
     japaneseLocaleMode,
     coverPath,
+    coverOrigin,
     addedAt,
     playStatus,
     primarySource,
@@ -41418,6 +41428,12 @@ class $GalgamesTable extends Galgames
           data['${effectivePrefix}cover_path'],
         ),
       ),
+      coverOrigin: $GalgamesTable.$convertercoverOrigin.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_origin'],
+        ),
+      ),
       addedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}added_at'],
@@ -41462,6 +41478,8 @@ class $GalgamesTable extends Galgames
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
       NullAwareTypeConverter.wrap($convertercoverPath);
+  static TypeConverter<GalgameCoverOrigin?, String?> $convertercoverOrigin =
+      const GalgameCoverOriginConverter();
 }
 
 class GalgameRow extends DataClass implements Insertable<GalgameRow> {
@@ -41518,6 +41536,12 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   /// 本地封面绝对路径；null = 用默认手柄图标。
   final StoredPath? coverPath;
 
+  /// v187（第 8 批）：[coverPath] 这张封面的来源（[GalgameCoverOrigin]）。手选与自动获取的
+  /// 封面同名混放在 `game_covers/<id>.<ext>`，盘上分不出来，来源只能跟着指针记在行上；
+  /// 存储页据此放开删除 app 生成的那些。只经 `FushiDatabase.setGalgameCover` 与指针成对写，
+  /// NULL = 没有封面，或 v187 之前写下的存量封面（来源没记录，按用户资产只读）。
+  final GalgameCoverOrigin? coverOrigin;
+
   /// 添加毫秒戳。
   final int addedAt;
 
@@ -41557,6 +41581,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     required this.upscalingMode,
     required this.japaneseLocaleMode,
     this.coverPath,
+    this.coverOrigin,
     required this.addedAt,
     required this.playStatus,
     this.primarySource,
@@ -41589,6 +41614,11 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     if (!nullToAbsent || coverPath != null) {
       map['cover_path'] = Variable<String>(
         $GalgamesTable.$convertercoverPathn.toSql(coverPath),
+      );
+    }
+    if (!nullToAbsent || coverOrigin != null) {
+      map['cover_origin'] = Variable<String>(
+        $GalgamesTable.$convertercoverOrigin.toSql(coverOrigin),
       );
     }
     map['added_at'] = Variable<int>(addedAt);
@@ -41628,6 +41658,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
       coverPath: coverPath == null && nullToAbsent
           ? const Value.absent()
           : Value(coverPath),
+      coverOrigin: coverOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(coverOrigin),
       addedAt: Value(addedAt),
       playStatus: Value(playStatus),
       primarySource: primarySource == null && nullToAbsent
@@ -41663,6 +41696,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
         json['japaneseLocaleMode'],
       ),
       coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
+      coverOrigin: serializer.fromJson<GalgameCoverOrigin?>(
+        json['coverOrigin'],
+      ),
       addedAt: serializer.fromJson<int>(json['addedAt']),
       playStatus: serializer.fromJson<int>(json['playStatus']),
       primarySource: serializer.fromJson<String?>(json['primarySource']),
@@ -41685,6 +41721,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
       'upscalingMode': serializer.toJson<String>(upscalingMode),
       'japaneseLocaleMode': serializer.toJson<String>(japaneseLocaleMode),
       'coverPath': serializer.toJson<StoredPath?>(coverPath),
+      'coverOrigin': serializer.toJson<GalgameCoverOrigin?>(coverOrigin),
       'addedAt': serializer.toJson<int>(addedAt),
       'playStatus': serializer.toJson<int>(playStatus),
       'primarySource': serializer.toJson<String?>(primarySource),
@@ -41705,6 +41742,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     String? upscalingMode,
     String? japaneseLocaleMode,
     Value<StoredPath?> coverPath = const Value.absent(),
+    Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
     int? addedAt,
     int? playStatus,
     Value<String?> primarySource = const Value.absent(),
@@ -41722,6 +41760,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     upscalingMode: upscalingMode ?? this.upscalingMode,
     japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
     coverPath: coverPath.present ? coverPath.value : this.coverPath,
+    coverOrigin: coverOrigin.present ? coverOrigin.value : this.coverOrigin,
     addedAt: addedAt ?? this.addedAt,
     playStatus: playStatus ?? this.playStatus,
     primarySource: primarySource.present
@@ -41751,6 +41790,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           ? data.japaneseLocaleMode.value
           : this.japaneseLocaleMode,
       coverPath: data.coverPath.present ? data.coverPath.value : this.coverPath,
+      coverOrigin: data.coverOrigin.present
+          ? data.coverOrigin.value
+          : this.coverOrigin,
       addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
       playStatus: data.playStatus.present
           ? data.playStatus.value
@@ -41783,6 +41825,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           ..write('upscalingMode: $upscalingMode, ')
           ..write('japaneseLocaleMode: $japaneseLocaleMode, ')
           ..write('coverPath: $coverPath, ')
+          ..write('coverOrigin: $coverOrigin, ')
           ..write('addedAt: $addedAt, ')
           ..write('playStatus: $playStatus, ')
           ..write('primarySource: $primarySource, ')
@@ -41805,6 +41848,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     upscalingMode,
     japaneseLocaleMode,
     coverPath,
+    coverOrigin,
     addedAt,
     playStatus,
     primarySource,
@@ -41826,6 +41870,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           other.upscalingMode == this.upscalingMode &&
           other.japaneseLocaleMode == this.japaneseLocaleMode &&
           other.coverPath == this.coverPath &&
+          other.coverOrigin == this.coverOrigin &&
           other.addedAt == this.addedAt &&
           other.playStatus == this.playStatus &&
           other.primarySource == this.primarySource &&
@@ -41845,6 +41890,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   final Value<String> upscalingMode;
   final Value<String> japaneseLocaleMode;
   final Value<StoredPath?> coverPath;
+  final Value<GalgameCoverOrigin?> coverOrigin;
   final Value<int> addedAt;
   final Value<int> playStatus;
   final Value<String?> primarySource;
@@ -41863,6 +41909,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     this.upscalingMode = const Value.absent(),
     this.japaneseLocaleMode = const Value.absent(),
     this.coverPath = const Value.absent(),
+    this.coverOrigin = const Value.absent(),
     this.addedAt = const Value.absent(),
     this.playStatus = const Value.absent(),
     this.primarySource = const Value.absent(),
@@ -41882,6 +41929,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     this.upscalingMode = const Value.absent(),
     this.japaneseLocaleMode = const Value.absent(),
     this.coverPath = const Value.absent(),
+    this.coverOrigin = const Value.absent(),
     required int addedAt,
     this.playStatus = const Value.absent(),
     this.primarySource = const Value.absent(),
@@ -41905,6 +41953,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     Expression<String>? upscalingMode,
     Expression<String>? japaneseLocaleMode,
     Expression<String>? coverPath,
+    Expression<String>? coverOrigin,
     Expression<int>? addedAt,
     Expression<int>? playStatus,
     Expression<String>? primarySource,
@@ -41925,6 +41974,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       if (japaneseLocaleMode != null)
         'japanese_locale_mode': japaneseLocaleMode,
       if (coverPath != null) 'cover_path': coverPath,
+      if (coverOrigin != null) 'cover_origin': coverOrigin,
       if (addedAt != null) 'added_at': addedAt,
       if (playStatus != null) 'play_status': playStatus,
       if (primarySource != null) 'primary_source': primarySource,
@@ -41946,6 +41996,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     Value<String>? upscalingMode,
     Value<String>? japaneseLocaleMode,
     Value<StoredPath?>? coverPath,
+    Value<GalgameCoverOrigin?>? coverOrigin,
     Value<int>? addedAt,
     Value<int>? playStatus,
     Value<String?>? primarySource,
@@ -41965,6 +42016,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       upscalingMode: upscalingMode ?? this.upscalingMode,
       japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
       coverPath: coverPath ?? this.coverPath,
+      coverOrigin: coverOrigin ?? this.coverOrigin,
       addedAt: addedAt ?? this.addedAt,
       playStatus: playStatus ?? this.playStatus,
       primarySource: primarySource ?? this.primarySource,
@@ -42012,6 +42064,11 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
         $GalgamesTable.$convertercoverPathn.toSql(coverPath.value),
       );
     }
+    if (coverOrigin.present) {
+      map['cover_origin'] = Variable<String>(
+        $GalgamesTable.$convertercoverOrigin.toSql(coverOrigin.value),
+      );
+    }
     if (addedAt.present) {
       map['added_at'] = Variable<int>(addedAt.value);
     }
@@ -42051,6 +42108,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
           ..write('upscalingMode: $upscalingMode, ')
           ..write('japaneseLocaleMode: $japaneseLocaleMode, ')
           ..write('coverPath: $coverPath, ')
+          ..write('coverOrigin: $coverOrigin, ')
           ..write('addedAt: $addedAt, ')
           ..write('playStatus: $playStatus, ')
           ..write('primarySource: $primarySource, ')
@@ -68881,6 +68939,29 @@ class $WebMineQueueTable extends WebMineQueue
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _primarySubtitleMeta = const VerificationMeta(
+    'primarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> primarySubtitle = GeneratedColumn<String>(
+    'primary_subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _fieldsJsonMeta = const VerificationMeta(
     'fieldsJson',
   );
@@ -68952,6 +69033,8 @@ class $WebMineQueueTable extends WebMineQueue
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -69031,6 +69114,24 @@ class $WebMineQueueTable extends WebMineQueue
         cueSentence.isAcceptableOrUnknown(
           data['cue_sentence']!,
           _cueSentenceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('primary_subtitle')) {
+      context.handle(
+        _primarySubtitleMeta,
+        primarySubtitle.isAcceptableOrUnknown(
+          data['primary_subtitle']!,
+          _primarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
         ),
       );
     }
@@ -69115,6 +69216,14 @@ class $WebMineQueueTable extends WebMineQueue
         DriftSqlType.string,
         data['${effectivePrefix}cue_sentence'],
       ),
+      primarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}primary_subtitle'],
+      ),
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
       fieldsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}fields_json'],
@@ -69164,6 +69273,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
   final String sentence;
   final String? cueSentence;
 
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（v187，拍板台 `design-di6Ket2Np7-web-queue`），
+  /// 落卡时渲染 `{primary-subtitle}` / `{secondary-subtitle}`。入队那一刻冻结（与 [fieldsJson]
+  /// 同理：重放时字幕轨可能已换）。某条流没开 / 窗内无字幕 = NULL；v187 之前入队的行全 NULL。
+  final String? primarySubtitle;
+  final String? secondarySubtitle;
+
   /// 弹窗点击时的 Anki 字段映射（`Map<String,String>` JSON），重放时原样喂引擎。
   final String fieldsJson;
 
@@ -69184,6 +69299,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     required this.cueEndMs,
     required this.sentence,
     this.cueSentence,
+    this.primarySubtitle,
+    this.secondarySubtitle,
     required this.fieldsJson,
     required this.status,
     this.error,
@@ -69203,6 +69320,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     map['sentence'] = Variable<String>(sentence);
     if (!nullToAbsent || cueSentence != null) {
       map['cue_sentence'] = Variable<String>(cueSentence);
+    }
+    if (!nullToAbsent || primarySubtitle != null) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle);
+    }
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
     }
     map['fields_json'] = Variable<String>(fieldsJson);
     map['status'] = Variable<String>(status);
@@ -69231,6 +69354,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: cueSentence == null && nullToAbsent
           ? const Value.absent()
           : Value(cueSentence),
+      primarySubtitle: primarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(primarySubtitle),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
       fieldsJson: Value(fieldsJson),
       status: Value(status),
       error: error == null && nullToAbsent
@@ -69260,6 +69389,10 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueEndMs: serializer.fromJson<int>(json['cueEndMs']),
       sentence: serializer.fromJson<String>(json['sentence']),
       cueSentence: serializer.fromJson<String?>(json['cueSentence']),
+      primarySubtitle: serializer.fromJson<String?>(json['primarySubtitle']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
       fieldsJson: serializer.fromJson<String>(json['fieldsJson']),
       status: serializer.fromJson<String>(json['status']),
       error: serializer.fromJson<String?>(json['error']),
@@ -69280,6 +69413,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       'cueEndMs': serializer.toJson<int>(cueEndMs),
       'sentence': serializer.toJson<String>(sentence),
       'cueSentence': serializer.toJson<String?>(cueSentence),
+      'primarySubtitle': serializer.toJson<String?>(primarySubtitle),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
       'fieldsJson': serializer.toJson<String>(fieldsJson),
       'status': serializer.toJson<String>(status),
       'error': serializer.toJson<String?>(error),
@@ -69298,6 +69433,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     int? cueEndMs,
     String? sentence,
     Value<String?> cueSentence = const Value.absent(),
+    Value<String?> primarySubtitle = const Value.absent(),
+    Value<String?> secondarySubtitle = const Value.absent(),
     String? fieldsJson,
     String? status,
     Value<String?> error = const Value.absent(),
@@ -69313,6 +69450,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs: cueEndMs ?? this.cueEndMs,
     sentence: sentence ?? this.sentence,
     cueSentence: cueSentence.present ? cueSentence.value : this.cueSentence,
+    primarySubtitle: primarySubtitle.present
+        ? primarySubtitle.value
+        : this.primarySubtitle,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
     fieldsJson: fieldsJson ?? this.fieldsJson,
     status: status ?? this.status,
     error: error.present ? error.value : this.error,
@@ -69334,6 +69477,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: data.cueSentence.present
           ? data.cueSentence.value
           : this.cueSentence,
+      primarySubtitle: data.primarySubtitle.present
+          ? data.primarySubtitle.value
+          : this.primarySubtitle,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
       fieldsJson: data.fieldsJson.present
           ? data.fieldsJson.value
           : this.fieldsJson,
@@ -69356,6 +69505,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -69376,6 +69527,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -69395,6 +69548,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           other.cueEndMs == this.cueEndMs &&
           other.sentence == this.sentence &&
           other.cueSentence == this.cueSentence &&
+          other.primarySubtitle == this.primarySubtitle &&
+          other.secondarySubtitle == this.secondarySubtitle &&
           other.fieldsJson == this.fieldsJson &&
           other.status == this.status &&
           other.error == this.error &&
@@ -69412,6 +69567,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
   final Value<int> cueEndMs;
   final Value<String> sentence;
   final Value<String?> cueSentence;
+  final Value<String?> primarySubtitle;
+  final Value<String?> secondarySubtitle;
   final Value<String> fieldsJson;
   final Value<String> status;
   final Value<String?> error;
@@ -69427,6 +69584,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     this.cueEndMs = const Value.absent(),
     this.sentence = const Value.absent(),
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     this.fieldsJson = const Value.absent(),
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69443,6 +69602,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     required int cueEndMs,
     required String sentence,
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     required String fieldsJson,
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69466,6 +69627,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Expression<int>? cueEndMs,
     Expression<String>? sentence,
     Expression<String>? cueSentence,
+    Expression<String>? primarySubtitle,
+    Expression<String>? secondarySubtitle,
     Expression<String>? fieldsJson,
     Expression<String>? status,
     Expression<String>? error,
@@ -69482,6 +69645,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       if (cueEndMs != null) 'cue_end_ms': cueEndMs,
       if (sentence != null) 'sentence': sentence,
       if (cueSentence != null) 'cue_sentence': cueSentence,
+      if (primarySubtitle != null) 'primary_subtitle': primarySubtitle,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
       if (fieldsJson != null) 'fields_json': fieldsJson,
       if (status != null) 'status': status,
       if (error != null) 'error': error,
@@ -69500,6 +69665,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Value<int>? cueEndMs,
     Value<String>? sentence,
     Value<String?>? cueSentence,
+    Value<String?>? primarySubtitle,
+    Value<String?>? secondarySubtitle,
     Value<String>? fieldsJson,
     Value<String>? status,
     Value<String?>? error,
@@ -69516,6 +69683,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       cueEndMs: cueEndMs ?? this.cueEndMs,
       sentence: sentence ?? this.sentence,
       cueSentence: cueSentence ?? this.cueSentence,
+      primarySubtitle: primarySubtitle ?? this.primarySubtitle,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       fieldsJson: fieldsJson ?? this.fieldsJson,
       status: status ?? this.status,
       error: error ?? this.error,
@@ -69552,6 +69721,12 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     if (cueSentence.present) {
       map['cue_sentence'] = Variable<String>(cueSentence.value);
     }
+    if (primarySubtitle.present) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
     if (fieldsJson.present) {
       map['fields_json'] = Variable<String>(fieldsJson.value);
     }
@@ -69584,6 +69759,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -101076,6 +101253,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_language_profiles_profile',
     'CREATE INDEX idx_language_profiles_profile ON language_profiles (profile_id)',
   );
+  late final Index idxVideoBooksVideoPath = Index(
+    'idx_video_books_video_path',
+    'CREATE INDEX idx_video_books_video_path ON video_books (video_path)',
+  );
   late final Index idxFavoriteWordsSourceType = Index(
     'idx_favorite_words_source_type',
     'CREATE INDEX idx_favorite_words_source_type ON favorite_words (source_type)',
@@ -101461,6 +101642,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxMediaTypeProfilesProfile,
     idxBookProfilesProfile,
     idxLanguageProfilesProfile,
+    idxVideoBooksVideoPath,
     idxFavoriteWordsSourceType,
     idxLookupMiningCountersBookTitle,
     idxVideoMetadataEpisodesBook,
@@ -127861,6 +128043,7 @@ typedef $$GalgamesTableCreateCompanionBuilder =
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
       Value<StoredPath?> coverPath,
+      Value<GalgameCoverOrigin?> coverOrigin,
       required int addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -127881,6 +128064,7 @@ typedef $$GalgamesTableUpdateCompanionBuilder =
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
       Value<StoredPath?> coverPath,
+      Value<GalgameCoverOrigin?> coverOrigin,
       Value<int> addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -127968,6 +128152,16 @@ class $$GalgamesTableFilterComposer
   ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
   get coverPath => $composableBuilder(
     column: $table.coverPath,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    GalgameCoverOrigin?,
+    GalgameCoverOrigin,
+    String
+  >
+  get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
@@ -128086,6 +128280,11 @@ class $$GalgamesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get addedAt => $composableBuilder(
     column: $table.addedAt,
     builder: (column) => ColumnOrderings(column),
@@ -128163,6 +128362,12 @@ class $$GalgamesTableAnnotationComposer
 
   GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<GalgameCoverOrigin?, String>
+  get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get addedAt =>
       $composableBuilder(column: $table.addedAt, builder: (column) => column);
@@ -128258,6 +128463,7 @@ class $$GalgamesTableTableManager
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
                 Value<StoredPath?> coverPath = const Value.absent(),
+                Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
                 Value<int> addedAt = const Value.absent(),
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -128276,6 +128482,7 @@ class $$GalgamesTableTableManager
                 upscalingMode: upscalingMode,
                 japaneseLocaleMode: japaneseLocaleMode,
                 coverPath: coverPath,
+                coverOrigin: coverOrigin,
                 addedAt: addedAt,
                 playStatus: playStatus,
                 primarySource: primarySource,
@@ -128296,6 +128503,7 @@ class $$GalgamesTableTableManager
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
                 Value<StoredPath?> coverPath = const Value.absent(),
+                Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
                 required int addedAt,
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -128314,6 +128522,7 @@ class $$GalgamesTableTableManager
                 upscalingMode: upscalingMode,
                 japaneseLocaleMode: japaneseLocaleMode,
                 coverPath: coverPath,
+                coverOrigin: coverOrigin,
                 addedAt: addedAt,
                 playStatus: playStatus,
                 primarySource: primarySource,
@@ -149429,6 +149638,8 @@ typedef $$WebMineQueueTableCreateCompanionBuilder =
       required int cueEndMs,
       required String sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       required String fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149446,6 +149657,8 @@ typedef $$WebMineQueueTableUpdateCompanionBuilder =
       Value<int> cueEndMs,
       Value<String> sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       Value<String> fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149500,6 +149713,16 @@ class $$WebMineQueueTableFilterComposer
 
   ColumnFilters<String> get cueSentence => $composableBuilder(
     column: $table.cueSentence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -149583,6 +149806,16 @@ class $$WebMineQueueTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => ColumnOrderings(column),
@@ -149651,6 +149884,16 @@ class $$WebMineQueueTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => column,
@@ -149715,6 +149958,8 @@ class $$WebMineQueueTableTableManager
                 Value<int> cueEndMs = const Value.absent(),
                 Value<String> sentence = const Value.absent(),
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 Value<String> fieldsJson = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149730,6 +149975,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,
@@ -149747,6 +149994,8 @@ class $$WebMineQueueTableTableManager
                 required int cueEndMs,
                 required String sentence,
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 required String fieldsJson,
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149762,6 +150011,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,

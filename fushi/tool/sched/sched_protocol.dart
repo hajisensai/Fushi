@@ -12,8 +12,11 @@
 //
 // Compatibility: [kSchedProtocol] names the wire format, [kSchedGeneration]
 // the behaviour. A daemon serves clients of its own protocol whose
-// generation is not newer than its own; a client that finds an older
-// generation retires that daemon and starts its own. Any change to the
+// generation is not newer than its own and not older than
+// [kSchedOldestClientGeneration]; a client that finds an older generation
+// retires that daemon and starts its own. Support for an older client's
+// form is dropped by raising that floor, never kept as a per-message
+// legacy branch. Any change to the
 // message set or to a message's fields MUST bump [kSchedGeneration] (and
 // [kSchedProtocol] when an older peer could no longer parse it):
 // test/tools/sched_protocol_test.dart pins a snapshot of [kSchedMessageFields]
@@ -105,8 +108,8 @@ const int kSchedProtocol = 1;
 /// analyze`) run from its package directory (fushi/ or packages/<name>/)
 /// over checkout-relative paths in any dist package (SchedAnalyzeWork
 /// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
-/// stdin); a generation-11 client's analyze still goes out in its old form
-/// (SchedAnalyzeWork.legacy).
+/// stdin). (A generation-11 client's analyze went out in its old form
+/// until generation 32.)
 ///
 /// 13: remote nodes have a memory budget (defaultHeavyBudgetMb of the RAM
 /// their probe reports as `mem_total_mb`) and a remote task books its job's
@@ -254,7 +257,53 @@ const int kSchedProtocol = 1;
 /// The slot records moved to <heavyDir>/remote-slots-2/ so daemons of
 /// generation 30 and older, which send plain shim steps, never share a
 /// tenure with them. (BUG-5831, 2026-12-04.)
-const int kSchedGeneration = 31;
+///
+/// 32: a client older than [kSchedOldestClientGeneration] is refused at
+/// hello, saying to merge develop, instead of being served through a legacy
+/// branch of the message it sends: the generation-11 analyze form
+/// (SchedAnalyzeWork.legacy, BUG-5737) is gone, and so is its
+/// `legacyAnalyzeFrom` field in tasks.jsonl. A slot file an older tool
+/// holds is journaled once per holder in <heavyDir>/sched-transition.jsonl
+/// (kSchedTransitionJournal): the transition layer's clean-up condition
+/// (BUG-5648) reads 7 days of it, which daemon.log does not keep.
+///
+/// 33: local batches run on the checkout's Flutter SDK entry
+/// (fushi/tool/flutter_sdk_store.dart, recorded in
+/// .dart_tool/fushi_flutter_root): the installed SDK is no longer patched in
+/// place, so an older daemon would build on an unpatched framework. A
+/// checkout that has the store but no entry yet is refused instead.
+///
+/// 34: the node probe also measures dbus-daemon / xdg-dbus-proxy
+/// (kDistHostExecutables in tool/test_flow/dist_plan.dart), and a suite that
+/// launches them asks for them, so an older daemon would place it on a node
+/// without them.
+///
+/// 35: a `Platform.isX` check that names every worker platform (windows,
+/// macos, linux) joined by `||` -- the same value on every node -- no longer
+/// pins its suite (dist_plan.dart `_platformInvariantChecks`, BUG-5917), so
+/// an older daemon would still hold such a suite for a macOS node.
+/// And a remote test batch's need (DIST_MEM_NEED_MB) is what batches of its
+/// size took on that node (sched_model.dart schedBatchMeasuredMb, sizes in
+/// <heavyDir>/remote_peaks_v2.jsonl), so an older daemon would still send a
+/// 2-suite batch at its key's fattest batches' 7680 MB.
+/// A node whose worker refused a batch for memory gets, at once, the most
+/// units whose need fits the room the worker reported, units only some
+/// nodes may run first (sched_daemon.dart _unitsThatFit, sched_policy.dart
+/// _cut, SchedNode.memShortUnits); it rests only when not one unit fits:
+/// an older daemon would rest it and offer the same fat batch until the
+/// Mac-only suites in it stalled out.
+const int kSchedGeneration = 35;
+
+/// The oldest client generation a daemon serves ([kSchedGeneration] is the
+/// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
+/// stops understanding what older clients send, and delete their form
+/// outright: such a client is refused at hello with what to do (merge
+/// develop), rather than kept working through a legacy branch that needs a
+/// clean-up condition of its own (BUG-5737 was one, 2026-12-06).
+///
+/// 12: the analyze job with `tool` / `dir` (generation 12); a
+/// generation-11 client sent paths relative to fushi/ without them.
+const int kSchedOldestClientGeneration = 12;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

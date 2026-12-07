@@ -233,42 +233,25 @@ videoDownloadJobEarlyImport(VideoDownloadJobRow job, {required bool admitted}) {
 }
 
 /// 库里是不是真有 [job] 这条任务入过的条目：任务里已落位的视频文件（`kind: 'video'`
-/// 且有最终路径）至少有一个，在视频表里有同路径（按 [normalizeVideoPath] 归一）的行。
-/// 散装剧集的每一集、电影都是 `video_books` 里的一行，所以不依赖任务合集 id。
+/// 且有最终路径）至少有一个，在视频表里有同一路径的行。散装剧集的每一集、电影都是
+/// `video_books` 里的一行，所以不依赖任务合集 id。
+///
+/// 与入库判重同一口径：落位路径按本机路径换成库内形态（`rootRegistry.toStored`，根下的
+/// 路径与根外路径都只有一种写法，BUG-5878），走 `video_books(video_path)` 索引等值查。
 Future<bool> videoDownloadJobHasLibraryEntries(
   FushiDatabase database,
   VideoDownloadJobRow job,
 ) async {
-  final Map<String, StoredPath> spellings = <String, StoredPath>{};
-  final Set<String> keys = <String>{};
+  final Set<StoredPath> stored = <StoredPath>{};
   for (final VideoDownloadJobFileRow row
       in await database.getVideoDownloadJobFiles(job.jobId)) {
     if (row.kind != 'video' || row.finalAbsolutePath == null) continue;
     final String path = rootRegistry.localPathOrEmpty(row.finalAbsolutePath!);
     if (path.isEmpty) continue;
-    final String key = normalizeVideoPath(path);
-    keys.add(key);
-    // 与入库判重同一口径：根下的路径规范成唯一形态，根外的绝对路径三种写法都查。
-    for (final StoredPath stored in <StoredPath>{
-      rootRegistry.toStored(path),
-      rootRegistry.toStored(key),
-      if (RegExp(r'^[A-Za-z]:/').hasMatch(key))
-        rootRegistry.toStored(key.replaceAll('/', r'\')),
-    }) {
-      spellings[stored.encode()] = stored;
-    }
+    stored.add(rootRegistry.toStored(path));
   }
-  if (spellings.isEmpty) return false;
-  for (final VideoBookRow row in await database.videoBooksAtStoredPaths(
-    spellings.values.toSet(),
-  )) {
-    if (keys.contains(
-      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
-    )) {
-      return true;
-    }
-  }
-  return false;
+  if (stored.isEmpty) return false;
+  return (await database.videoBooksAtStoredPaths(stored)).isNotEmpty;
 }
 
 /// [videoDownloadJobEarlyImport] 加上读库：标记没写时不查库。下载页、管线与操作目录

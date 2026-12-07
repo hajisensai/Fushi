@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 part 'download_location_section.dart';
 
@@ -668,7 +669,7 @@ class _TorrentSettingsSectionState
         child: SingleChildScrollView(
           child: SizedBox(
             width: double.infinity,
-            child: SelectableText(
+            child: FushiSelectableText(
               _trackerPreview.join('\n'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

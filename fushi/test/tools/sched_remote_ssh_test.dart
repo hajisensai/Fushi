@@ -806,40 +806,21 @@ void main() {
       },
     );
 
-    test(
-      'a generation-11 client\'s analyze goes out in its old form',
-      () async {
-        final SchedWork legacy = SchedWork.fromJson(<String, Object?>{
-          'type': 'analyze',
-          'options': <String>['--no-fatal-infos'],
-          'paths': <String>['lib/src', 'tool'],
-        });
-        expect(legacy, isA<SchedAnalyzeWork>());
-        final SchedAnalyzeWork w = legacy as SchedAnalyzeWork;
-        expect(w.legacy, isTrue);
-        expect((w.tool, w.dir), ('flutter', 'fushi'));
-        expect(w.paths, <String>['fushi/lib/src', 'fushi/tool']);
-        expect(w.toJson(), <String, Object?>{
-          'type': 'analyze',
-          'options': <String>['--no-fatal-infos'],
-          'paths': <String>['lib/src', 'tool'],
-        });
-        await run((_Call c) => _ok(), work: w, units: w.paths);
-        expect(t.where('analyze').single.stdin, 'lib/src\ntool\n');
-
-        final SchedWork now = SchedWork.fromJson(
-          const SchedAnalyzeWork(
-            tool: 'dart',
-            dir: 'packages/fushi_engine',
-            options: <String>[],
-            paths: <String>['packages/fushi_engine/lib'],
-          ).toJson(),
-        );
-        expect((now as SchedAnalyzeWork).legacy, isFalse);
-        expect((now.tool, now.dir), ('dart', 'packages/fushi_engine'));
-        expect(now.paths, <String>['packages/fushi_engine/lib']);
-      },
-    );
+    test('an analyze job goes over the wire with its tool and package '
+        'directory', () {
+      final SchedWork now = SchedWork.fromJson(
+        const SchedAnalyzeWork(
+          tool: 'dart',
+          dir: 'packages/fushi_engine',
+          options: <String>[],
+          paths: <String>['packages/fushi_engine/lib'],
+        ).toJson(),
+      );
+      expect(now, isA<SchedAnalyzeWork>());
+      final SchedAnalyzeWork w = now as SchedAnalyzeWork;
+      expect((w.tool, w.dir), ('dart', 'packages/fushi_engine'));
+      expect(w.paths, <String>['packages/fushi_engine/lib']);
+    });
   });
 
   test('probe reads the shim\'s hello', () async {

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 
 /// Containers the clip / mining / audiobook pipelines emit must be muxable by
 /// the unified FFmpeg on every platform (BUG-460, BUG-917, TODO-1217).
@@ -95,15 +95,38 @@ void main() {
 
   // TODO-1217: iOS AnkiMobile only auto-downloads media-recognized URLs and
   // needs .m4a; desktop + Android stay on .aac (adts), which every build muxes.
-  test('immersion audio extension is desktop/Android=aac, iOS=m4a', () {
-    expect(immersionMiningAudioExtensionFor(isIOS: false), 'aac');
-    expect(immersionMiningAudioExtensionFor(isIOS: true), 'm4a');
-    expect(
-      floor('muxers'),
-      containsAll(<String>['adts', 'ipod']),
-      reason: '.aac needs adts, iOS .m4a needs the ipod muxer (TODO-1217).',
-    );
-  });
+  // KVaud-OVEf: the user may pick MP3 instead (AnkiWeb does not play AAC/M4A);
+  // FFmpeg has no built-in MP3 encoder, so it needs LAME (libmp3lame).
+  test(
+    'sentence audio formats: aac = desktop/Android .aac, iOS .m4a; mp3 = .mp3 '
+    'via libmp3lame, and the build carries every muxer/encoder they need',
+    () {
+      expect(SentenceAudioFormat.aac.extensionFor(isIOS: false), 'aac');
+      expect(SentenceAudioFormat.aac.extensionFor(isIOS: true), 'm4a');
+      expect(SentenceAudioFormat.mp3.extensionFor(isIOS: false), 'mp3');
+      expect(SentenceAudioFormat.mp3.extensionFor(isIOS: true), 'mp3');
+      expect(SentenceAudioFormat.mp3.ffmpegEncoder, 'libmp3lame');
+      expect(
+        floor('muxers'),
+        containsAll(<String>['adts', 'ipod', 'mp3']),
+        reason:
+            '.aac needs adts, iOS .m4a needs the ipod muxer (TODO-1217), .mp3 '
+            'needs the mp3 muxer (KVaud-OVEf).',
+      );
+      expect(floor('encoders'), contains('aac'));
+      // Every platform's vendored artifact carries LAME (ffmpeg-unified-mobile
+      // run 47649066183 + the Windows libmpv bundle), so it is in the floor:
+      // verify_ffmpeg_capabilities.py / verify_mobile_outputs.py fail a build
+      // without it.
+      for (final SentenceAudioFormat f in SentenceAudioFormat.values) {
+        expect(
+          floor('encoders'),
+          contains(f.ffmpegEncoder),
+          reason: '${f.name} uses ${f.ffmpegEncoder}; the build must carry it.',
+        );
+      }
+    },
+  );
 
   test('capability floor carries the audiobook studio loudness + M4B set', () {
     // Audiobook studio export: EBU R128 loudness normalisation (loudnorm two
@@ -134,7 +157,7 @@ void main() {
   });
 
   test('immersion engine + capture channel derive the audio container from the '
-      'platform-aware helper, never a hardcoded .m4a/.mp4', () {
+      'per-request sentence audio format, never a hardcoded suffix', () {
     final String engine = libFile(
       'lib/src/mining/immersion_mining_engine.dart',
     );
@@ -146,20 +169,20 @@ void main() {
       'immersion_capture_channel.dart': capture,
     }.entries) {
       expect(
-        e.value.contains(r'.${immersionMiningAudioExtension()}'),
+        e.value.contains(r'.${compression.audioFormat.extension}'),
         isTrue,
         reason:
-            '${e.key} must build the clip audio filename from '
-            'immersionMiningAudioExtension() (TODO-1217).',
+            '${e.key} must build the clip audio filename from the request '
+            'MiningMediaCompression.audioFormat (TODO-1217 / KVaud-OVEf).',
       );
       expect(
-        e.value.contains('immersion_audio.m4a') ||
-            e.value.contains('clip.m4a') ||
-            e.value.contains('netflix_audio.m4a'),
+        RegExp(
+          r"(immersion_audio|clip|netflix_audio)\.(m4a|aac|mp3)'",
+        ).hasMatch(e.value),
         isFalse,
         reason:
-            '${e.key} must not hardcode a .m4a clip audio name '
-            '(TODO-1217/BUG-460).',
+            '${e.key} must not hardcode a clip audio suffix '
+            '(TODO-1217/BUG-460/KVaud-OVEf).',
       );
     }
   });

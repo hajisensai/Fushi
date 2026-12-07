@@ -34,6 +34,7 @@ import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show tooltipWithShortcutHint;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -57,6 +58,7 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;
 import 'package:fushi/src/models/fushi_reader_palette.dart';
@@ -149,8 +151,6 @@ import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebViewState, MinePopupResult;
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -228,6 +228,9 @@ import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_open_trace.dart';
 import 'package:fushi/src/reader/reader_progress_state.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
+import 'package:fushi/src/reader/reader_status_bar.dart';
+import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
@@ -1461,9 +1464,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Object? get popupBodyWebViewId =>
       _lyrics.mode ? _lyrics.webViewId : _controller?.getViewId();
 
-  /// 订阅中的 app 主题通知器（dispose 时按同一实例退订）。
-  ThemeNotifier? _observedThemeNotifier;
-
   /// 上次生成正文 CSS 时的配色指纹；app 主题变化后指纹不同才重注入。
   Object? _cssThemeSignature;
 
@@ -1760,6 +1760,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 字数进度状态（[ReaderProgressState]）；下面四个同名 getter/setter 只是转发，
   /// 保持既有调用点与源码守卫不变。
   final ReaderProgressState _progress = ReaderProgressState();
+
+  /// 常驻页眉 / 页脚「本章页码」读数的最近一次分页引擎回报（`pageInfo()`，1 起）。
+  /// 只在布局放了页码且非连续模式时由 [_refreshProgress] 采样；带章号，换章后旧值
+  /// 不再画（等下一次采样）。
+  ({int section, int page, int total})? _statusBarPageInfo;
   int? get _progressCurrentChars => _progress.currentChars;
   set _progressCurrentChars(int? v) => _progress.currentChars = v;
   int? get _progressTotalChars => _progress.totalChars;
@@ -2128,11 +2133,25 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     showProgress: ReaderFushiSource.instance.showTopProgressBar,
     showChars: ReaderFushiSource.instance.showSessionChars,
     showSpeed: ReaderFushiSource.instance.showCharsPerHour,
+    hasSlotItems: _statusBarLayout.hasFooter,
   );
 
-  /// 悬浮控制栏收起后读数胶囊是否常驻（「收起控制栏时保留读数」）。
+  /// 常驻页眉 / 页脚布局（反馈 JONk4qmF8V）。默认两条都空：页眉不画不占位、页脚
+  /// 只有原来的读数胶囊。
+  ReaderStatusBarLayout get _statusBarLayout =>
+      ReaderFushiSource.instance.statusBarLayout;
+
+  /// 页眉的顶部预留：放了内容就占 [kReaderStatusHeaderHeight]（挤压式、常驻，不随
+  /// 控制栏显隐变——它就是要常驻），否则 0。并进 [_readerTopOffset] 喂 WebView，
+  /// 分页 / 连续 / vn 三种模式按扣掉后的高度排版。
+  double get _statusHeaderReserve =>
+      _statusBarLayout.hasHeader ? kReaderStatusHeaderHeight : 0;
+
+  /// 悬浮控制栏收起后读数胶囊是否常驻（「收起控制栏时保留读数」）。页脚槽位放了
+  /// 内容时页脚就是常驻状态栏，一律常驻（否则时间 / 页码会随控制栏一起消失）。
   bool get _statusFooterPersistent =>
-      ReaderFushiSource.instance.statusFooterPersistent;
+      ReaderFushiSource.instance.statusFooterPersistent ||
+      _statusBarLayout.hasFooter;
 
   /// 状态行的底部预留高（挤压式：视觉高度 == 预留高度，正文永不压到它下面）。
   /// 预留从初始 HTML 起就含它；只有**绘制**才等首次冷加载完成（[_buildStatusFooter]）。
@@ -2276,7 +2295,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _playbackStatusInline => readerPlaybackStatusInline(
     // 悬浮工具栏样式下读数不并进迷你播放条（胶囊里只放播放面），状态行照常
     // 贴屏底，悬浮条坐在它上方。
-    enabled: _statusFooterEnabled && !_floatingToolbars,
+    // 页脚放了槽位内容时读数留在页脚（与槽位同一行），不并进播放条——否则
+    // 页脚三格被底栏吸收掉，常驻状态栏就不常驻了。
+    enabled:
+        _statusFooterEnabled &&
+        !_floatingToolbars &&
+        !_statusBarLayout.hasFooter,
     landscape: _readerIsLandscape,
     width: _readerControlsWidth,
   );
@@ -2348,7 +2372,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // `main()` 里被隐藏，[FushiDesktopTitleBar] 在整个 Navigator 之上提供稳定抓手，
   // 阅读器不再需要自己让位或自绘拖拽带——留着就是顶栏下面又压一条 28pt 空白。
   double get _readerTopOffset =>
-      _contentTopInset + _topProgressReserve + _desktopHeaderReserve;
+      _contentTopInset +
+      _topProgressReserve +
+      _desktopHeaderReserve +
+      _statusHeaderReserve;
 
   /// 正文自己要让出的顶部系统 inset：桌面自绘顶栏在沉浸页只是悬停浮出、不占
   /// 正文位置（[FushiDesktopTitleBar.immersiveCaptionInset]），正文铺到窗口顶端
@@ -2419,6 +2446,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     writingMode: _settings?.writingMode,
   );
 
+  // 进程级注册的撤销（BUG-5604）：都在 initState 登记，挂载半途抛错时随
+  // StateResourceScope 的清单按登记逆序撤；正常退场时 dispose 在原来的位置逐条
+  // release（与停表 / 关书 flush 等步骤有先后依赖）。
+  late final ScopedRelease _miningRelease;
+  late final ScopedRelease _controllerLookupRelease;
+  late final ScopedRelease _sessionRemoteRelease;
+  late final ScopedRelease _exitFlushRelease;
+  late final ScopedRelease _liveHooksRelease;
+
   @override
   void initState() {
     super.initState();
@@ -2426,8 +2462,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       SourceReviewScope.read(context),
       onChanged: _onSourceReviewChanged,
     );
+    _miningRelease = onTeardown(_mining.dispose);
     _suppressPositionPersist = _mining.reviewActive;
     _attachControllerLookup();
+    _controllerLookupRelease = onTeardown(_detachControllerLookup);
     // 阅读计时开始方式：打开书这一刻定初值（手动 / 翻页后开始 = 先暂停）。
     _studyClock = ReaderStudyClockController(
       createClock: () => StudyClock(
@@ -2452,7 +2490,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _chrome.addListener(_onChromeControllerChanged);
     // 应用内悬浮球开关变了（设置 → 悬浮球、备份恢复、同步）：栏关掉只在球开着时
     // 生效，球一关栏就要回来。
-    appModelNoUpdate.prefsRepo.addListener(_onPrefsRepoChanged);
+    listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);
     assert(() {
       ReaderFushiPage.debugOpenQuickSettings = () async {
         unawaited(_showAppearanceSheet());
@@ -2468,25 +2506,34 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       return true;
     }());
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
+    _sessionRemoteRelease = onTeardown(
+      () => readerSessionRemotes.unregister(_sessionRemote),
+    );
     // app 明暗 / 主题在阅读器外变化（系统切深色、桌面设置窗、同步恢复）时，正文
     // CSS 必须即时重注入——旧实现只在阅读器内的主题选择器回调里重注入。
-    _observedThemeNotifier = appModelNoUpdate.themeNotifier
-      ..addListener(_onAppThemeMaybeChanged);
-    // 底栏全屏按钮的图标镜像：进页时问一次 native 真值。不问的话，「在已经全屏的窗口里
-    // 打开这本书」从第一帧起图标就是错的（镜像默认 false）。与漫画页的
-    // `_readInitialFullscreenState` 同款；桌面才有窗口可全屏。
-    if (desktopWindowFullscreenSupported) {
-      unawaited(_readInitialWindowFullscreenState());
-    }
+    listenTo(appModelNoUpdate.themeNotifier, _onAppThemeMaybeChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );
+    _exitFlushRelease = onTeardown(() {
+      final ExitFlushCallback? exitFlush = _exitFlushCallback;
+      if (exitFlush != null) {
+        ExitFlushRegistry.instance.unregister(exitFlush);
+        _exitFlushCallback = null;
+      }
+    });
     // The inset reading-content focus ring only paints in traditional
     // (keyboard/gamepad) highlight mode; rebuild it when the mode flips so it
     // appears/disappears with the input device, not only on focus changes.
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+    onTeardown(
+      () => FocusManager.instance.removeHighlightModeListener(
+        _onHighlightModeChanged,
+      ),
+    );
     // BUG-3001：四个 hook 作为一组登记到持有者栈，dispose 只注销自己那组。
     _liveHooks = ReaderLiveHooks(
       settingsChanged: () {
@@ -2543,6 +2590,23 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       },
     );
     ReaderFushiSource.attachLiveHooks(_liveHooks!);
+    // BUG-3001：只注销自己登记的那组；切卷（pushReplacement）时新页已先登记，
+    // 旧页晚于它 dispose 不能把新页的 hook 一起置 null。
+    _liveHooksRelease = onTeardown(() {
+      final ReaderLiveHooks? liveHooks = _liveHooks;
+      if (liveHooks != null) {
+        ReaderFushiSource.detachLiveHooks(liveHooks);
+        _liveHooks = null;
+      }
+    });
+    // 以下异步任务起跑就撤不回来（只认 mounted），放在同步装配全部完成之后
+    // （BUG-5602 / BUG-5604）。
+    // 底栏全屏按钮的图标镜像：进页时问一次 native 真值。不问的话，「在已经全屏的窗口里
+    // 打开这本书」从第一帧起图标就是错的（镜像默认 false）。与漫画页的
+    // `_readInitialFullscreenState` 同款；桌面才有窗口可全屏。
+    if (desktopWindowFullscreenSupported) {
+      unawaited(_readInitialWindowFullscreenState());
+    }
     _initBook();
   }
 
@@ -3184,7 +3248,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 离开这本书 = 撤掉它登记的书本排版（全局设置从未被改写）。
     _settings?.leaveBookLayout(this);
     _pageTurn.dispose();
-    _mining.dispose();
+    _miningRelease.release();
     // 歌词模式期间本页给控制器挂的「正文面脱开」（[_toggleLyricsMode] 进入分支）
     // 必须随页面一起撤：控制器是会话对象，开着后台播放时会比页面活得久，不撤的话
     // 再开书时正文不跟随音频、也不跨章。只在本页确实还在歌词模式时撤——退出歌词时
@@ -3204,8 +3268,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 与随后的 `db.close()` 互等。[ReaderStudyClockController.dispose] 走时钟的
     // 零 IO `detach`，停表攒下的写交给 [ExitFlushRegistry] 的退出汇合点统一 await。
     _studyClock.dispose();
-    readerSessionRemotes.unregister(_sessionRemote);
-    _detachControllerLookup();
+    _sessionRemoteRelease.release();
+    _controllerLookupRelease.release();
     _companion.dispose();
     // Kavita 绑定书：关书时限时 flush 待推进度（不阻塞 dispose，内部吞错）。
     // 防抖里还没落库的最后一章也要带上：dispose 之后 [_persistPosition] 的转发会撞
@@ -3234,22 +3298,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       ReaderFushiPage.debugFlushReadingStats = null;
       return true;
     }());
-    // BUG-3001：只注销自己登记的那组；切卷（pushReplacement）时新页已先登记，
-    // 旧页晚于它 dispose 不能把新页的 hook 一起置 null。
-    final ReaderLiveHooks? liveHooks = _liveHooks;
-    if (liveHooks != null) {
-      ReaderFushiSource.detachLiveHooks(liveHooks);
-      _liveHooks = null;
-    }
-    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
-    final ExitFlushCallback? exitFlush = _exitFlushCallback;
-    if (exitFlush != null) {
-      ExitFlushRegistry.instance.unregister(exitFlush);
-      _exitFlushCallback = null;
-    }
-    WidgetsBinding.instance.removeObserver(this);
-    _observedThemeNotifier?.removeListener(_onAppThemeMaybeChanged);
-    _observedThemeNotifier = null;
+    // BUG-3001：只注销自己登记的那组（登记见 initState）。
+    _liveHooksRelease.release();
+    _exitFlushRelease.release();
     _progressPollTimer?.cancel();
     _jumpAutoHideOrNull?.dispose();
     _jumpPrefsOrNull?.dispose();
@@ -3258,11 +3309,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _viewport.dispose();
     _chromeAutoHideTimer?.cancel();
     _chrome.removeListener(_onChromeControllerChanged);
-    appModelNoUpdate.prefsRepo.removeListener(_onPrefsRepoChanged);
     _chrome.dispose();
     VolumeKeyChannel.instance.setHandlers();
     VolumeKeyChannel.instance.setInterceptEnabled(false);
-    _lyrics.themeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
     _lyrics.themeHost = null;
     appModel.setOverrideDictionaryTheme(null);
     appModel.setOverrideDictionaryColor(null);
@@ -3538,9 +3587,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _companion.attach(ModalRoute.of(context));
     final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
     if (!identical(themeHost, _lyrics.themeHost)) {
-      _lyrics.themeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
       _lyrics.themeHost = themeHost;
-      themeHost?.themeChanges.addListener(_onLyricsThemeHostChanged);
+      // 同一槽位再挂先摘旧宿主；退场 / 成了孤儿时摘当下那个（BUG-5604）。
+      listenTo(
+        themeHost?.themeChanges,
+        _onLyricsThemeHostChanged,
+        slot: #lyricsThemeHost,
+      );
     }
     final EdgeInsets vp = MediaQuery.of(context).viewPadding;
     // TODO-1375：inset（系统安全区 / notch / 全屏进出改变的 viewPadding）变化时，
@@ -3864,6 +3917,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           _coveredByLyricsOverlay(
                             'status_footer',
                             _buildStatusFooter(),
+                          ),
+                          _coveredByLyricsOverlay(
+                            'status_header',
+                            _buildStatusHeader(),
                           ),
                           // 悬浮球的阅读器场景按钮（零尺寸登记器，球画在根上）。
                           _coveredByLyricsOverlay(

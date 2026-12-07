@@ -4,12 +4,16 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/storage_test_owners.dart';
 
@@ -183,6 +187,7 @@ void main() {
         SubtitleJobsStorageOwner,
         EpubImageIndexStorageOwner,
         ScratchSessionsOwner,
+        Anime4kPresetsStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);
@@ -191,6 +196,68 @@ void main() {
       for (final StorageArea area in owner.exhaustiveAreas) {
         expect(area.category, owner.category, reason: area.id);
       }
+    }
+  });
+
+  test('每个封面区域要么有封面岛按来源判可删，要么写明为什么还认不出来源', () async {
+    // 被守住的那类问题：BUG-5613 把封面整类改成只读，是因为没有「按来源」的判据可用；
+    // 现在判据由各媒体岛给。新加一个封面区域、或者某个岛没接进真实接线，就会退回
+    // 「要么误删用户封面、要么整类删不了」——两边加起来必须正好是全部封面区域。
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final Set<String> islands = <String>{
+      for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
+        db,
+        thumbnailsDirectory: Directory.systemTemp,
+      ))
+        owner.area.id,
+    };
+    final Set<String> unrecorded = kCoverAreasWithoutRecordedOrigin.keys
+        .toSet();
+    // 覆盖导入的暂存目录（`game_covers.import-tmp` 等）与目标同类目，但里面是导入中途的
+    // 半成品、只读展示，不是一个放封面的区域。
+    final Set<String> coverAreas = <String>{
+      for (final StorageArea area in kAppStorageAreas.areas)
+        if (area.category == StorageCategoryId.covers &&
+            area is! TreeImportStagingArea)
+          area.id,
+    };
+    expect(islands.intersection(unrecorded), isEmpty);
+    expect(islands.union(unrecorded), coverAreas);
+    for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
+      db,
+      thumbnailsDirectory: Directory.systemTemp,
+    )) {
+      expect(owner.category, StorageCategoryId.covers, reason: owner.area.id);
+    }
+  });
+
+  test('封面岛只给来源与删除原语，不自己写可删性、不自己列条目', () {
+    // 可删性只由来源推出（CoverStorageOwner.enumerate 写死）：岛覆写 enumerate 或写
+    // 可删性字面量，就能绕过「用户定的 / 来源没记录的只读」。
+    final DartSource owners = DartSource.library(
+      'lib/src/settings/storage_owners.dart',
+    );
+    final List<ClassDeclaration> islands = <ClassDeclaration>[
+      for (final CompilationUnit unit in owners.units)
+        for (final CompilationUnitMember m in unit.declarations)
+          if (m is ClassDeclaration &&
+              m.extendsClause?.superclass.name.lexeme == 'CoverStorageOwner')
+            m,
+    ];
+    expect(islands, isNotEmpty);
+    for (final ClassDeclaration island in islands) {
+      final String body = owners.code(island);
+      expect(
+        body.contains('enumerate('),
+        isFalse,
+        reason: '${island.namePart.typeName.lexeme} 不许覆写 enumerate',
+      );
+      expect(
+        body.contains('StorageEntryDeletability.'),
+        isFalse,
+        reason: '${island.namePart.typeName.lexeme} 不许自己给可删性',
+      );
     }
   });
 }

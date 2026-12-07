@@ -461,6 +461,50 @@ describe('/dev/decisions', () => {
     expect((await call(env, 'GET', '/dev/decisions.json', { now: NOW })).status).toBe(401);
   });
 
+  it('列表按签名缓存：签名不变不再读 D1，任何写入换签名后读到新内容', async () => {
+    const store = new Map();
+    const fakeCache = {
+      match: async (k) => (store.has(k) ? new Response(store.get(k)) : undefined),
+      put: async (k, res) => { store.set(k, await res.text()); },
+    };
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'caches');
+    const prev = globalThis.caches;
+    globalThis.caches = { default: fakeCache };
+    try {
+      const env = makeEnv();
+      env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
+      const s = await devSession(env);
+      const first = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(first.data.items).toHaveLength(2);
+      expect(store.size).toBe(1);
+
+      // 绕过所有写入口改标题且不动 updated_at：签名不变 → 命中缓存、仍是旧内容（证明没回读 D1）。
+      env.DB.raw.prepare('UPDATE decisions SET title = ? WHERE id = ?').run('悄悄改的标题', 'pr3162a');
+      const cached = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(cached.data.sig).toBe(first.data.sig);
+      expect(JSON.stringify(cached.data.items)).not.toContain('悄悄改的标题');
+      expect(cached.data.items.find((i) => i.id === 'pr3162a').html)
+        .toBe(first.data.items.find((i) => i.id === 'pr3162a').html);
+
+      // 留言改签名 → 新键 → 现读，标题与留言都是新的。
+      env.DB.raw.exec(noteSql('pr3162a', '补充一句', NOW + 1));
+      const fresh = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(fresh.data.sig).not.toBe(first.data.sig);
+      const card = fresh.data.items.find((i) => i.id === 'pr3162a').html;
+      expect(card).toContain('悄悄改的标题');
+      expect(card).toContain('补充一句');
+      expect(store.size).toBe(2);
+
+      // 新事项即便 updated_at 比现有最大值还早，rowid 递增也会换签名。
+      env.DB.raw.exec(addSql([{ id: 'n3w', title: '新事项', ask: '要不要' }], NOW - 100).sql);
+      const added = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(added.data.items.map((i) => i.id)).toContain('n3w');
+    } finally {
+      if (had) globalThis.caches = prev;
+      else delete globalThis.caches;
+    }
+  });
+
   it('乐观锁：两人同时拍同一条，后到的 409 不覆盖，回最新卡；留言也不写', async () => {
     const env = makeEnv();
     env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);

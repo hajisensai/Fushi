@@ -11,7 +11,10 @@ import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_control_layout_editor.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isDesktopPlatform;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
+import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_lua_script_manager.dart';
@@ -54,6 +57,12 @@ VideoQuickSettingsHost? videoQuickSettingsHostOf(SettingsContext context) {
 bool videoHostVisible(SettingsContext context) =>
     videoQuickSettingsHostOf(context) != null;
 
+/// 本文件所有设置动作读写偏好的唯一取用口（`SettingsContext` 里的 [AppModel] 只在这一处
+/// 取偏好仓库，其余动作经它走，不各自 `appModel.prefsRepo`）。
+extension _VideoSettingsPrefs on SettingsContext {
+  PreferencesRepository get videoSettingsPrefs => appModel.prefsRepo;
+}
+
 /// 刮削运行期偏好（AniDB 客户端身份 / TMDB key / 刮削语言）的统一写穿：落
 /// prefsRepo 后重建下载流水线的刮削快照，下一次刮削即用新值。视频·媒体库
 /// （刮削语言）与在线服务（AniDB / TMDB 凭据）两个分区共用。
@@ -63,7 +72,7 @@ Future<void> commitVideoMetadataRuntimePreference(
   String value, {
   bool trimValue = true,
 }) async {
-  await settingsContext.appModel.prefsRepo.setPref(
+  await settingsContext.videoSettingsPrefs.setPref(
     key,
     trimValue ? value.trim() : value,
   );
@@ -79,7 +88,7 @@ Future<void> commitVideoMetadataRuntimePreference(
 Future<void> testAniDbLogin(SettingsContext settingsContext) async {
   try {
     final ({bool ok, String message}) result = await verifyAniDbLogin(
-      settingsContext.appModel.prefsRepo,
+      settingsContext.videoSettingsPrefs,
       onStart: () => _showVideoSettingsSnackBar(
         settingsContext,
         t.video_anidb_login_test_running,
@@ -161,7 +170,7 @@ void _showVideoSettingsSnackBar(SettingsContext settingsContext, String text) {
 
 VideoAsbplayerConfig currentVideoAsbConfig(SettingsContext context) {
   return VideoAsbplayerConfig.decode(
-    context.appModel.prefsRepo.videoAsbplayerConfig,
+    context.videoSettingsPrefs.videoAsbplayerConfig,
   );
 }
 
@@ -176,7 +185,7 @@ Future<void> commitVideoAsbConfig(
   if (host != null) {
     await host.onAsbConfigChanged(next);
   } else {
-    await context.appModel.prefsRepo.setVideoAsbplayerConfig(
+    await context.videoSettingsPrefs.setVideoAsbplayerConfig(
       VideoAsbplayerConfig.encode(next),
     );
   }
@@ -186,7 +195,7 @@ Future<void> commitVideoAsbConfig(
 // ── videoMpvConfig ────────────────────────────────────────────────────────────
 
 VideoMpvConfig currentVideoMpvConfig(SettingsContext context) {
-  return VideoMpvConfig.decode(context.appModel.prefsRepo.videoMpvConfig);
+  return VideoMpvConfig.decode(context.videoSettingsPrefs.videoMpvConfig);
 }
 
 /// 读改写 videoMpvConfig：host 在场走页面回调（持久化 + applyMpvConfig 实时应用，
@@ -200,7 +209,7 @@ Future<void> commitVideoMpvConfig(
   if (host != null) {
     await host.onMpvConfigChanged(next);
   } else {
-    await context.appModel.prefsRepo.setVideoMpvConfig(
+    await context.videoSettingsPrefs.setVideoMpvConfig(
       VideoMpvConfig.encode(next),
     );
   }
@@ -214,7 +223,7 @@ VideoSubtitleStyle currentVideoSubtitleStyle(SettingsContext context) {
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
   if (host != null) return host.subtitleStyle();
   return VideoSubtitleStyle.decode(
-    context.appModel.prefsRepo.videoSubtitleStyle,
+    context.videoSettingsPrefs.videoSubtitleStyle,
   );
 }
 
@@ -257,7 +266,7 @@ Future<void> commitVideoSubtitleStyle(
     host.onSubtitleStylePreview(next);
     await host.onSubtitleStyleCommit(next);
   } else {
-    await context.appModel.prefsRepo.setVideoSubtitleStyle(
+    await context.videoSettingsPrefs.setVideoSubtitleStyle(
       VideoSubtitleStyle.encode(next),
     );
   }
@@ -270,7 +279,7 @@ Future<void> commitVideoSubtitleStyle(
 
 VideoDanmakuStyle currentVideoDanmakuStyle(SettingsContext context) {
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
-  return host?.danmakuStyle() ?? context.appModel.prefsRepo.videoDanmakuStyle;
+  return host?.danmakuStyle() ?? context.videoSettingsPrefs.videoDanmakuStyle;
 }
 
 void previewVideoDanmakuStyle(
@@ -294,7 +303,7 @@ Future<void> commitVideoDanmakuStyle(
   if (host?.onDanmakuStyleCommit != null) {
     await host!.onDanmakuStyleCommit!(next);
   } else {
-    await context.appModel.prefsRepo.setVideoDanmakuStyle(next);
+    await context.videoSettingsPrefs.setVideoDanmakuStyle(next);
   }
   context.refresh();
 }
@@ -312,7 +321,7 @@ Future<void> setVideoDanmakuEnabledDual(
   if (host?.onDanmakuEnabledChanged != null) {
     await host!.onDanmakuEnabledChanged!(value);
   }
-  await context.appModel.prefsRepo.setVideoDanmakuEnabled(value);
+  await context.videoSettingsPrefs.setVideoDanmakuEnabled(value);
   // 门控依赖的值变了，得让 schema 重算 visible。
   context.refresh();
 }
@@ -325,7 +334,7 @@ Future<void> setVideoDanmakuOnlineEnabledDual(
   if (host?.onDanmakuOnlineEnabledChanged != null) {
     await host!.onDanmakuOnlineEnabledChanged!(value);
   } else {
-    await context.appModel.prefsRepo.setVideoDanmakuOnlineEnabled(value);
+    await context.videoSettingsPrefs.setVideoDanmakuOnlineEnabled(value);
   }
 }
 
@@ -338,7 +347,7 @@ Future<void> setVideoDanmakuMaxActiveDual(
   if (host?.onDanmakuMaxActiveChanged != null) {
     await host!.onDanmakuMaxActiveChanged!(next);
   } else {
-    await context.appModel.prefsRepo.setVideoDanmakuMaxActive(next);
+    await context.videoSettingsPrefs.setVideoDanmakuMaxActive(next);
   }
 }
 
@@ -357,7 +366,7 @@ Future<void> setVideoSubtitleObscureModeDual(
   if (host != null) {
     await host.onSetSubtitleObscureMode(mode);
   } else {
-    await context.appModel.prefsRepo.setVideoSubtitleObscureMode(mode);
+    await context.videoSettingsPrefs.setVideoSubtitleObscureMode(mode);
     context.appModel.notifyPreferencesChanged();
   }
 }
@@ -371,7 +380,7 @@ Future<void> setVideoSecondarySubtitleObscureModeDual(
   if (host != null) {
     await host.onSetSecondarySubtitleObscureMode(mode);
   } else {
-    await context.appModel.prefsRepo.setVideoSecondarySubtitleObscureMode(mode);
+    await context.videoSettingsPrefs.setVideoSecondarySubtitleObscureMode(mode);
     context.appModel.notifyPreferencesChanged();
   }
 }
@@ -387,7 +396,7 @@ Future<void> setVideoSubtitleObscureRevealDual(
   if (host?.onSubtitleObscureRevealChanged != null) {
     await host!.onSubtitleObscureRevealChanged!(value);
   } else {
-    await context.appModel.prefsRepo.setVideoSubtitleObscureReveal(value);
+    await context.videoSettingsPrefs.setVideoSubtitleObscureReveal(value);
   }
 }
 
@@ -400,7 +409,7 @@ Future<void> setVideoSecondarySubtitleObscureRevealDual(
   if (host?.onSecondarySubtitleObscureRevealChanged != null) {
     await host!.onSecondarySubtitleObscureRevealChanged!(value);
   } else {
-    await context.appModel.prefsRepo.setVideoSecondarySubtitleObscureReveal(
+    await context.videoSettingsPrefs.setVideoSecondarySubtitleObscureReveal(
       value,
     );
   }
@@ -414,7 +423,7 @@ Future<void> setVideoRespectAssStyleDual(
   if (host?.onRespectAssStyleChanged != null) {
     await host!.onRespectAssStyleChanged!(value);
   } else {
-    await context.appModel.prefsRepo.setVideoRespectAssStyle(value);
+    await context.videoSettingsPrefs.setVideoRespectAssStyle(value);
   }
 }
 
@@ -426,7 +435,7 @@ Future<void> setYoutubeQualityTargetHeightDual(
   if (host?.onYoutubeQualityChanged != null) {
     await host!.onYoutubeQualityChanged!(height);
   } else {
-    await context.appModel.prefsRepo.setYoutubeQualityTargetHeight(height);
+    await context.videoSettingsPrefs.setYoutubeQualityTargetHeight(height);
   }
 }
 
@@ -438,7 +447,7 @@ Future<void> setVideoFitModeDual(
   if (host != null) {
     await host.onVideoFitModeChanged(mode);
   } else {
-    await context.appModel.prefsRepo.setVideoFitMode(mode);
+    await context.videoSettingsPrefs.setVideoFitMode(mode);
   }
 }
 
@@ -450,7 +459,7 @@ Future<void> setVideoHdrOutputModeDual(
   if (host?.onHdrOutputModeChanged != null) {
     await host!.onHdrOutputModeChanged!(mode);
   } else {
-    await context.appModel.prefsRepo.setVideoHdrOutputMode(mode);
+    await context.videoSettingsPrefs.setVideoHdrOutputMode(mode);
   }
 }
 
@@ -462,7 +471,7 @@ Future<void> setVideoLockWindowAspectRatioDual(
   if (host != null) {
     await host.onLockWindowAspectRatioChanged(value);
   } else {
-    await context.appModel.prefsRepo.setVideoLockWindowAspectRatio(value);
+    await context.videoSettingsPrefs.setVideoLockWindowAspectRatio(value);
   }
 }
 
@@ -474,7 +483,7 @@ Future<void> setVideoImmersiveModeDual(
   if (host != null) {
     await host.onImmersiveModeChanged(mode);
   } else {
-    await context.appModel.prefsRepo.setVideoImmersiveMode(mode);
+    await context.videoSettingsPrefs.setVideoImmersiveMode(mode);
   }
 }
 
@@ -483,7 +492,7 @@ Future<void> resetVideoControlLayoutDual(SettingsContext context) async {
   if (host?.onControlLayoutChanged != null) {
     await host!.onControlLayoutChanged!(VideoControlLayout.currentChrome);
   } else {
-    await context.appModel.prefsRepo.setVideoControlLayout(
+    await context.videoSettingsPrefs.setVideoControlLayout(
       VideoControlLayout.currentChrome,
     );
   }
@@ -498,7 +507,7 @@ Future<void> resetVideoImmersiveControlLayoutDual(
   if (host?.onImmersiveControlLayoutChanged != null) {
     await host!.onImmersiveControlLayoutChanged!(null);
   } else {
-    await context.appModel.prefsRepo.setVideoImmersiveControlLayout(null);
+    await context.videoSettingsPrefs.setVideoImmersiveControlLayout(null);
   }
   context.refresh();
 }
@@ -815,7 +824,7 @@ Widget buildVideoShaderManager(SettingsContext context) {
   final VideoQuickSettingsHost host = videoQuickSettingsHostOf(context)!;
   return VideoShaderManagerView(
     initialEnabled: decodeEnabledShaders(
-      context.appModel.prefsRepo.videoShadersEnabled,
+      context.videoSettingsPrefs.videoShadersEnabled,
     ),
     qualityEnhancementEnabled: currentVideoMpvConfig(context).highQuality,
     onQualityEnhancementChanged: (bool value) => unawaited(
@@ -837,7 +846,7 @@ Widget buildVideoShaderManager(SettingsContext context) {
           await host.onSelectShaderTier(tier, highQuality, enabledNames);
           context.refresh();
         },
-    initialMpvDir: context.appModel.prefsRepo.videoMpvShaderDir,
+    initialMpvDir: context.videoSettingsPrefs.videoMpvShaderDir,
     onMpvDirChanged: (String dir) async {
       await host.onMpvShaderDirChanged?.call(dir);
       context.refresh();
@@ -1073,7 +1082,7 @@ Future<void> commitVideoDanmakuBlockRules(
   if (host?.onDanmakuBlockRulesChanged != null) {
     await host!.onDanmakuBlockRulesChanged!(value);
   } else {
-    await context.appModel.prefsRepo.setVideoDanmakuBlockRulesText(value);
+    await context.videoSettingsPrefs.setVideoDanmakuBlockRulesText(value);
   }
 }
 
@@ -1095,7 +1104,7 @@ class _VideoDanmakuBlockRulesField extends StatefulWidget {
 class _VideoDanmakuBlockRulesFieldState
     extends State<_VideoDanmakuBlockRulesField> {
   late final TextEditingController _controller = TextEditingController(
-    text: widget.settingsContext.appModel.prefsRepo.videoDanmakuBlockRulesText,
+    text: widget.settingsContext.videoSettingsPrefs.videoDanmakuBlockRulesText,
   );
 
   @override
@@ -1157,6 +1166,49 @@ Widget buildVideoControlLayoutEditor(SettingsContext context) {
     customActionBindings:
         host.customActionBindings?.call() ?? VideoCustomActionBindings.empty,
     onCustomActionBindingsChanged: host.onCustomActionBindingsChanged,
+  );
+}
+
+/// 设置页里（没有播放器宿主）的控制条编辑器：直接读写偏好，下次打开视频生效
+/// （「外观 › 自定义布局」集中入口，反馈 JONk4qmF8V）。触屏门按平台判：桌面端
+/// 有右键菜单兜底，移动端禁止把「设置」按钮移出（TODO-554，与播放页同一判据）。
+Widget buildVideoControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.videoSettingsPrefs;
+  return StatefulBuilder(
+    builder: (BuildContext buildContext, StateSetter setState) {
+      return VideoControlLayoutEditor(
+        layout: prefs.videoControlLayout,
+        onLayoutChanged: (VideoControlLayout layout) async {
+          await prefs.setVideoControlLayout(layout);
+          setState(() {});
+        },
+        isTouchControls: !isDesktopPlatform,
+        customActionBindings: prefs.videoCustomActionBindings,
+        onCustomActionBindingsChanged:
+            (VideoCustomActionBindings bindings) async {
+              await prefs.setVideoCustomActionBindings(bindings);
+              setState(() {});
+            },
+      );
+    },
+  );
+}
+
+/// 设置页里（没有播放器宿主）的沉浸布局编辑器：直接读写偏好
+/// `video_immersive_control_layout`，下次打开视频生效（「外观 › 自定义布局」集中
+/// 入口）。播放中面板里仍是就地编辑器（video.player.immersive_controls_editor）。
+Widget buildVideoImmersiveControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.videoSettingsPrefs;
+  return StatefulBuilder(
+    builder: (BuildContext buildContext, StateSetter setState) {
+      return VideoImmersiveControlLayoutEditor(
+        layout: prefs.videoImmersiveControlLayout,
+        onLayoutChanged: (VideoImmersiveControlLayout layout) async {
+          await prefs.setVideoImmersiveControlLayout(layout);
+          setState(() {});
+        },
+      );
+    },
   );
 }
 

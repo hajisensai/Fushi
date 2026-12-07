@@ -459,6 +459,50 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
   return total;
 }
 
+/// 把库里每一处根外路径（`fushi-ext:`）收成规范形（[canonicalExternalPath]，v187 段 3，
+/// BUG-5878）：路径列清单的每一列（整值与编码 / JSON 形态列）与两张偏好表里的路径类键。
+///
+/// 规范形就是 [ExternalPath] 的构造不变式，[StoredPath.parse] 读旧写法时已经收好，所以元素
+/// 换算是恒等（[MappingStoredPathElements] 先 parse 再 encode）；只读含 `fushi-ext:` 的值。
+/// 幂等：规范形再收一次不变，已改写的值不进映射表。
+///
+/// 撞键：两种写法收成同一个值时——
+/// - 唯一约束里的列（[UniquePathKey]，都是按路径键控的缓存 / 所有权记录，外加 `music_videos`
+///   的 MV 绑定）按清单声明的留行顺序每组留一行（与 v183 同一套规则，`collisionRowsMerged`
+///   计数），被并掉的是同一个文件的重复缓存 / 记录；
+/// - 其余列（`video_books.video_path` 等）没有唯一约束，两行都留、什么都不删：它们是两条各自
+///   带进度 / 字幕 / 卡片的条目，按路径认身份时取表序第一条（与 v187 前整表读 + 归一比对
+///   「表序第一条」同一口径），用户数据一条不丢。
+///
+/// 须在调用方的事务里调（迁移台阶里）。返回列改写计数与偏好改了的行数。
+Future<({StoredPathColumnCounts columns, int preferences})>
+canonicalizeExternalStoredPaths(FushiDatabase db) async {
+  const PathElementMapper elements = MappingStoredPathElements(_identity);
+  final StoredPathColumnCounts counts = StoredPathColumnCounts();
+  for (final StoredPathColumn spec in kStoredPathColumns) {
+    final String col = storedPathColumnSql(db, spec).col;
+    await rewriteStoredPathColumn(
+      db,
+      spec,
+      where: "instr($col, '${StoredPath.externalPrefix}') > 0",
+      elements: elements,
+      counts: counts,
+    );
+  }
+  await refreshMusicTrackPathKeys(db);
+  final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
+  final int preferences = (await rewritePathPrefTables(
+    db,
+    shapes,
+    elementsFor: (PathValueShape _) => elements,
+    live: true,
+    valueContains: StoredPath.externalPrefix,
+  )).rewritten;
+  return (columns: counts, preferences: preferences);
+}
+
+StoredPath _identity(StoredPath path) => path;
+
 /// 按 [map] 改写全库的库内路径值：路径列清单（[kStoredPathColumns]）的每一列（整值与编码 /
 /// JSON 形态列，唯一键撞键按清单的留行顺序并掉）、[includePreferences] 时再加两张偏好表里的
 /// 路径类键。每个元素先解析成 [StoredPath] 再交给 [map]（[MappingStoredPathElements]），

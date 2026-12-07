@@ -29,6 +29,7 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 
 /// 记忆化 sidecar 文件名（与模型同目录；删模型目录即一并清掉）。
 ///
@@ -132,11 +133,11 @@ Future<String> resolveLocalMangaOcrEngineSignature(
 }
 
 Future<Map<String, Object?>> _readSidecar(File sidecar) async {
-  if (!sidecar.existsSync()) {
-    return const <String, Object?>{};
-  }
   try {
-    final Object? decoded = jsonDecode(await sidecar.readAsString());
+    // 与写者（[_writeSidecar]）互斥地读；不存在由它在锁里判。
+    final String? text = await readAtomicallyWrittenTextFileIfExists(sidecar);
+    if (text == null) return const <String, Object?>{};
+    final Object? decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) {
       return const <String, Object?>{};
     }
@@ -153,16 +154,12 @@ Future<Map<String, Object?>> _readSidecar(File sidecar) async {
 
 Future<void> _writeSidecar(File sidecar, Map<String, Object?> files) async {
   try {
-    await sidecar.parent.create(recursive: true);
-    final File temporary = File('${sidecar.path}.tmp');
-    await temporary.writeAsString(
+    // 不先删再 rename（窗口里记忆化文件不存在），也不用固定的 `.tmp` 名（同一模型目录可能
+    // 有并发的指纹计算，BUG-4801）：都在 helper 里。
+    await writeTextFileAtomically(
+      sidecar,
       jsonEncode(<String, Object?>{'schema_version': 1, 'files': files}),
-      flush: true,
     );
-    if (sidecar.existsSync()) {
-      await sidecar.delete();
-    }
-    await temporary.rename(sidecar.path);
   } on FileSystemException {
     // 只读模型目录：指纹本身已算出，少一次记忆化只是下次要重算。
   }

@@ -19,6 +19,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
     show CrossAppAudioCapture;
@@ -946,6 +947,7 @@ class _PopupStaticSettingsMemo {
     required this.miningEnabled,
     required this.srsEnabled,
     required this.srsMiningToReview,
+    required this.headerButtonsJson,
     required this.deduplicatePitchAccents,
     required this.harmonicFrequency,
     required this.showExpressionTags,
@@ -982,6 +984,7 @@ class _PopupStaticSettingsMemo {
   final bool miningEnabled;
   final bool srsEnabled;
   final bool srsMiningToReview;
+  final String headerButtonsJson;
   final bool deduplicatePitchAccents;
   final bool harmonicFrequency;
   final bool showExpressionTags;
@@ -1140,6 +1143,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     appModel.miningDestination,
   );
 
+  // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
+  // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  final String headerButtonsJson = jsonEncode(
+    prefs.popupHeaderButtons.toPopupJson(),
+  );
+
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
       '|${options.sentenceDraftEnabled}'
@@ -1150,13 +1160,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
       cached.popupUiScale == appModel.popupDictionary.popupUiScale &&
-      cached.dictionaryFontSize == appModel.prefsRepo.dictionaryFontSize &&
-      cached.popupWheelSpeed == appModel.prefsRepo.popupWheelSpeed &&
-      cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&
-      cached.popupInstantScrollWheelStep ==
-          appModel.prefsRepo.popupInstantScrollWheelStep &&
-      cached.popupInstantScrollTouchStep ==
-          appModel.prefsRepo.popupInstantScrollTouchStep &&
+      cached.dictionaryFontSize == prefs.dictionaryFontSize &&
+      cached.popupWheelSpeed == prefs.popupWheelSpeed &&
+      cached.popupInstantScroll == prefs.popupInstantScroll &&
+      cached.popupInstantScrollWheelStep == prefs.popupInstantScrollWheelStep &&
+      cached.popupInstantScrollTouchStep == prefs.popupInstantScrollTouchStep &&
       cached.wheelBindingsJson == wheelBindingsJson &&
       cached.popupKeyBindings == popupKeyBindings &&
       cached.mineShortcutHint == mineShortcutHint &&
@@ -1166,14 +1174,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.miningEnabled == miningEnabled &&
       cached.srsEnabled == srsEnabled &&
       cached.srsMiningToReview == srsMiningToReview &&
-      cached.deduplicatePitchAccents ==
-          appModel.prefsRepo.deduplicatePitchAccents &&
-      cached.harmonicFrequency == appModel.prefsRepo.harmonicFrequency &&
-      cached.showExpressionTags == appModel.prefsRepo.showExpressionTags &&
-      cached.collapseDictionaries == appModel.prefsRepo.collapseDictionaries &&
-      cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&
-      cached.dictionaryUnifiedStyle ==
-          appModel.prefsRepo.dictionaryUnifiedStyle &&
+      cached.headerButtonsJson == headerButtonsJson &&
+      cached.deduplicatePitchAccents == prefs.deduplicatePitchAccents &&
+      cached.harmonicFrequency == prefs.harmonicFrequency &&
+      cached.showExpressionTags == prefs.showExpressionTags &&
+      cached.collapseDictionaries == prefs.collapseDictionaries &&
+      cached.compactGlossaries == prefs.compactGlossaries &&
+      cached.dictionaryUnifiedStyle == prefs.dictionaryUnifiedStyle &&
       cached.autoExpandRows ==
           appModel.popupDictionary.popupAutoExpandDictionaries &&
       cached.collapsedNames == collapsedNames &&
@@ -1197,7 +1204,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // PopupDictionaryEntry.popupUiScale；盒子尺寸仍按界面大小。
   final double zoom = DictionaryPopupWebViewState.popupContentZoom(
     appUiScale: appModel.popupDictionary.popupUiScale,
-    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
+    dictionaryFontSize: prefs.dictionaryFontSize,
   );
 
   final String iconFontJs = options.globalLookup ? _globalLookupIconFontJs : '';
@@ -1239,21 +1246,21 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 最新真值）。滚轮监听器（dictionary_popup_webview 的 _zoomWheelJs，onLoadStop 装一次）
     // 读这两个全局算新字号 → 立即 documentElement.style.zoom，再回调 Dart 持久化。
     window.__fushiPopupUiScale = ${appModel.popupDictionary.popupUiScale};
-    window.__fushiPopupFontSize = ${appModel.prefsRepo.dictionaryFontSize};
+    window.__fushiPopupFontSize = ${prefs.dictionaryFontSize};
     // BUG-1026: 查词弹窗滚轮速度倍率。popup.js 的 wheel 监听器把 factor 乘以它
     // （缺省 1.0）。三种 in-app 弹窗都经此 head 注入；浏览器扩展走 theme 通道另发。
-    window.__fushiPopupWheelSpeed = ${appModel.prefsRepo.popupWheelSpeed};
+    window.__fushiPopupWheelSpeed = ${prefs.popupWheelSpeed};
     // BUG-2284：墨水屏「瞬时滚动」。popup.js 的 wheel 监听读它决定滚轮是按 delta 比例
     // 连续滚（false，默认）还是每次手势跳固定距离（true）。此前该偏好只经
     // ReaderCaretScripts.setInstantScroll 走 fushiCaret 的 behavior 参数，而 caret 路径
     // 的两个分支（'instant' / 'auto'）在无 scroll-behavior:smooth 的弹窗里完全等价，
     // 滚轮路径又根本不读它——开关两端行为一致 = 用户看到的「不生效」。
-    window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};
+    window.__fushiPopupInstantScroll = ${prefs.popupInstantScroll};
     // 瞬时滚动步长（占被滚表面视口高度的比例，clamp 0.1–1.0）：滚轮一格跳多少 /
     // 手指滑满多少跳一步。popup.js 的两条瞬时分支读它们替代原先写死的
     // POPUP_EINK_{WHEEL,TOUCH}_VIEWPORT_FRACTION（那两个常量退为缺省/非法时的回退）。
-    window.__fushiPopupInstantScrollWheelStep = ${appModel.prefsRepo.popupInstantScrollWheelStep};
-    window.__fushiPopupInstantScrollTouchStep = ${appModel.prefsRepo.popupInstantScrollTouchStep};
+    window.__fushiPopupInstantScrollWheelStep = ${prefs.popupInstantScrollWheelStep};
+    window.__fushiPopupInstantScrollTouchStep = ${prefs.popupInstantScrollTouchStep};
     // 查词弹窗「上/下一个词条」的滚轮绑定（ShortcutAction.popupNextEntry /
     // popupPrevEntry，默认 Alt+滚轮下/上）。popup.js 的 wheel 监听读它，命中即调
     // fushiFocusDictionaryEntryMove 并吃掉该事件（不滚动内容）。三种 in-app 弹窗
@@ -1278,6 +1285,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineFailed = ${jsonEncode(t.card_export_failed)};
     // BUG-3492：后台制卡（在线视频）还没落地时再点 ✓ 的就地提示。
     window.i18nMineStillQueued = ${jsonEncode(t.popup_mine_still_queued)};
+    window.i18nMineMoreButtons = ${jsonEncode(t.popup_mine_more_buttons)};
     // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败、宿主还能原样重写时，
     // 原因后面接的「点 + 重试」；入口已失效时的就地说明。
     window.i18nMineRetryHint = ${jsonEncode(t.popup_mine_retry_hint)};
@@ -1326,6 +1334,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
     window.__fushiMiningEnabled = $miningEnabled;
+    window.__fushiHeaderButtons = $headerButtonsJson;
     // 复习模块开关：false ⇒ popup.js 不渲染复习词状态标记、不发 srsTermStatus 桥。
     // 浏览器扩展没有本注入通道 → undefined ⇒ 照问桥，由扩展 shim 按服务端 404 退避。
     window.__fushiSrsEnabled = $srsEnabled;
@@ -1335,24 +1344,24 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window._noResultsMessage = ${jsonEncode(t.no_search_results)};
     window._noResultsHint = ${jsonEncode(dictionaryLookupFileNotice(DictionaryFileHealthMonitor.instance.value) ?? t.settings_search_empty_hint)};
     window.embedMedia = true;
-    window.deduplicatePitchAccents = ${appModel.prefsRepo.deduplicatePitchAccents};
+    window.deduplicatePitchAccents = ${prefs.deduplicatePitchAccents};
     window.i18nPitchSourceCount = ${jsonEncode(t.dictionary_pitch_source_count(count: '{count}'))};
     // 界面文案节点（popup.js uiText）挂的 lang：界面串按界面语言选字体，不吃词典内容的
     // 兜底链（反馈 9GSrEkVLai：日文链下「音调」的「调」掉字形）。
     window.__fushiUiLanguage = ${jsonEncode(localeTag)};
-    window.harmonicFrequency = ${appModel.prefsRepo.harmonicFrequency};
-    window.showExpressionTags = ${appModel.prefsRepo.showExpressionTags};
-    window.collapseDictionaries = ${appModel.prefsRepo.collapseDictionaries};
+    window.harmonicFrequency = ${prefs.harmonicFrequency};
+    window.showExpressionTags = ${prefs.showExpressionTags};
+    window.collapseDictionaries = ${prefs.collapseDictionaries};
     // 对齐 Hoshi Reader Android 的 "Compact Glossaries"：popup.js 的
     // createDictionaryBlock 早就按这个全局产出「释义列表 inline + ` | ` 分隔」的
     // 紧凑 CSS（assets/popup/popup.js 的 compactCss），但此前全 app 无人给它赋值，
     // 恒 undefined = 恒关。这里补上唯一的写入点。
-    window.compactGlossaries = ${appModel.prefsRepo.compactGlossaries};
+    window.compactGlossaries = ${prefs.compactGlossaries};
     // 词典样式统一（默认开）：popup.js 把导入词典自带的颜色按语义换成当前
     // ColorScheme 令牌（__fushiUnifyDictStyles）。值变了才就地重排已渲染的词条，
     // 每次查词都重注入的宿主不会白白把旧 DOM 再分类一遍。
-    if (window.__fushiDictUnifiedStyle !== ${appModel.prefsRepo.dictionaryUnifiedStyle}) {
-      window.__fushiDictUnifiedStyle = ${appModel.prefsRepo.dictionaryUnifiedStyle};
+    if (window.__fushiDictUnifiedStyle !== ${prefs.dictionaryUnifiedStyle}) {
+      window.__fushiDictUnifiedStyle = ${prefs.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
     window.autoExpandRows = ${appModel.popupDictionary.popupAutoExpandDictionaries};
@@ -1379,11 +1388,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     fontCacheKey: fontStyle.cacheKey,
     fontArtifactToken: fontStyle.cacheToken,
     popupUiScale: appModel.popupDictionary.popupUiScale,
-    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
-    popupWheelSpeed: appModel.prefsRepo.popupWheelSpeed,
-    popupInstantScroll: appModel.prefsRepo.popupInstantScroll,
-    popupInstantScrollWheelStep: appModel.prefsRepo.popupInstantScrollWheelStep,
-    popupInstantScrollTouchStep: appModel.prefsRepo.popupInstantScrollTouchStep,
+    dictionaryFontSize: prefs.dictionaryFontSize,
+    popupWheelSpeed: prefs.popupWheelSpeed,
+    popupInstantScroll: prefs.popupInstantScroll,
+    popupInstantScrollWheelStep: prefs.popupInstantScrollWheelStep,
+    popupInstantScrollTouchStep: prefs.popupInstantScrollTouchStep,
     wheelBindingsJson: wheelBindingsJson,
     popupKeyBindings: popupKeyBindings,
     mineShortcutHint: mineShortcutHint,
@@ -1393,12 +1402,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     miningEnabled: miningEnabled,
     srsEnabled: srsEnabled,
     srsMiningToReview: srsMiningToReview,
-    deduplicatePitchAccents: appModel.prefsRepo.deduplicatePitchAccents,
-    harmonicFrequency: appModel.prefsRepo.harmonicFrequency,
-    showExpressionTags: appModel.prefsRepo.showExpressionTags,
-    collapseDictionaries: appModel.prefsRepo.collapseDictionaries,
-    compactGlossaries: appModel.prefsRepo.compactGlossaries,
-    dictionaryUnifiedStyle: appModel.prefsRepo.dictionaryUnifiedStyle,
+    headerButtonsJson: headerButtonsJson,
+    deduplicatePitchAccents: prefs.deduplicatePitchAccents,
+    harmonicFrequency: prefs.harmonicFrequency,
+    showExpressionTags: prefs.showExpressionTags,
+    collapseDictionaries: prefs.collapseDictionaries,
+    compactGlossaries: prefs.compactGlossaries,
+    dictionaryUnifiedStyle: prefs.dictionaryUnifiedStyle,
     autoExpandRows: appModel.popupDictionary.popupAutoExpandDictionaries,
     collapsedNames: collapsedNames,
     expandedNames: expandedNames,

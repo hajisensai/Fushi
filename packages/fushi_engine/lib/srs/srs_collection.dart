@@ -88,7 +88,11 @@ abstract interface class SrsCollection {
   Future<List<SrsCardCacheRow>> cardRows(Iterable<String> cardIds);
   Future<List<SrsCardCacheRow>> cardsOfNote(String noteId);
   Future<SrsCardDetail?> cardDetail(String cardId);
-  Future<SrsRenderedCard?> renderCard(String cardId, {SrsCardDetail? detail});
+  Future<SrsRenderedCard?> renderCard(
+    String cardId, {
+    SrsCardDetail? detail,
+    SrsCardTtsOptions tts = const SrsCardTtsOptions(),
+  });
   Future<SrsAnswerPreview> preview(String cardId);
   Future<SrsNoteView?> note(String id);
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids);

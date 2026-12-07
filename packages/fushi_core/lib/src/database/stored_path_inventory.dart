@@ -735,6 +735,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'primary_source',
     'release_date',
     'custom_data_json',
+    'cover_origin',
   ], _kPlain),
   NotStoredPathText('game_voice_casts', <String>[
     'game_id',
@@ -1650,6 +1651,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'href',
     'sentence',
     'cue_sentence',
+    'primary_subtitle',
+    'secondary_subtitle',
     'fields_json',
     'status',
     'error',

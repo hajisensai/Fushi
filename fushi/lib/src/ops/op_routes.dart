@@ -25,6 +25,7 @@ import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
+import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/ctl_game_hook_code_routes.dart';
@@ -32,6 +33,7 @@ import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -115,7 +117,9 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildDownloadSubscriptionOps(context)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
+    ..._routesOf(buildVideoDiscoveryOps(kit)),
     ...buildGameCtlRoutes(context),
+    ..._routesOf(buildGameOcrOps(context)),
     ...buildGameHookCodeCtlRoutes(context),
     ...buildMusicCtlRoutes(context),
     ...buildMusicImportCtlRoutes(context),
@@ -130,6 +134,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
+    ..._routesOf(buildRemoteDebugOps(kit)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);

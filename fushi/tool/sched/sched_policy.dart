@@ -770,7 +770,17 @@ List<SchedUnit> _cut(
   final DistBatch batch = DistSuiteQueue(
     back.keys,
   ).take(eligible: (DistUnit _) => true, budgetMs: budget)!;
-  return <SchedUnit>[for (final DistUnit d in batch.units) back[d]!];
+  final List<SchedUnit> units = <SchedUnit>[
+    for (final DistUnit d in batch.units) back[d]!,
+  ];
+  final int? most = node.memShortUnits;
+  if (most == null) return units;
+  // Its worker refused a bigger batch for memory: what fits, the units
+  // only some nodes may run first (SchedNode.memShortUnits).
+  return <SchedUnit>[
+    ...eligible.where((SchedUnit u) => u.pinned),
+    ...units.where((SchedUnit u) => !u.pinned),
+  ].take(most).toList();
 }
 
 // ---------------------------------------------------------------------------

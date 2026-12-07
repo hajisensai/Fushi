@@ -79,10 +79,7 @@ void main() {
     });
 
     test('SetFullscreen oversizes by the DPI frame and goes topmost', () {
-      final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
-      expect(fnAt, isNonNegative);
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(cpp, 'void Win32Window::SetFullscreen(');
       expect(
         body.contains('ClientToScreen(hwnd, &client_origin);'),
         isTrue,
@@ -112,9 +109,7 @@ void main() {
       // animation, which animates the window surface without the Flutter
       // view: ~15 frames of bare Mica (RGB 243) on entry, a ~330 ms detour
       // through the small normal rectangle on exit (60 fps capture).
-      final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(cpp, 'void Win32Window::SetFullscreen(');
 
       final int guardAt = body.indexOf(
         'const ScopedNoDwmTransitions no_transitions(hwnd);',
@@ -124,12 +119,11 @@ void main() {
       expect(guardAt, isNonNegative);
       expect(firstPlacementAt, greaterThan(guardAt));
       expect(firstPosAt, greaterThan(guardAt));
-      final int scopeAt = cpp.indexOf('class ScopedNoDwmTransitions');
-      expect(scopeAt, isNonNegative);
       expect(
-        cpp
-            .substring(scopeAt, cpp.indexOf('};', scopeAt))
-            .contains('DWMWA_TRANSITIONS_FORCEDISABLED'),
+        methodBody(
+          cpp,
+          'class ScopedNoDwmTransitions',
+        ).contains('DWMWA_TRANSITIONS_FORCEDISABLED'),
         isTrue,
       );
 
@@ -208,9 +202,7 @@ void main() {
 
     test('BUG-5888: a Mica surface gets its backdrop back only after the '
         'view rasterized the new size', () {
-      final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(cpp, 'void Win32Window::SetFullscreen(');
       final int seeThroughAt = body.lastIndexOf(
         '!fushi::MainSurfaceSeeThrough(main_surface_state())',
       );
@@ -223,12 +215,9 @@ void main() {
       );
       expect(body.contains('snapshot_release_size_ = SIZE{'), isTrue);
 
-      final int rasterAt = cpp.indexOf(
+      final String raster = methodBody(
+        cpp,
         'void Win32Window::OnChildFrameRasterized(',
-      );
-      final String raster = cpp.substring(
-        rasterAt,
-        cpp.indexOf('\n}', rasterAt),
       );
       final int matchAt = raster.indexOf('snapshot_release_size_.cx');
       final int releaseAt = raster.indexOf(
@@ -246,10 +235,10 @@ void main() {
             'screen yet at that point.',
       );
 
-      final int sizeAt = cpp.indexOf('case WM_SIZE:');
-      final String size = cpp.substring(
-        sizeAt,
-        cpp.indexOf('case WM_ERASEBKGND', sizeAt),
+      final String size = switchCaseBody(
+        cpp,
+        'case WM_SIZE:',
+        nextLabels: <String>['case WM_ERASEBKGND'],
       );
       final int staleAt = size.indexOf('!fullscreen_transition_');
       final int sizeFillAt = size.indexOf('FillSurfaceBackdrop();');
@@ -283,16 +272,23 @@ void main() {
       expect(ncAt, isNonNegative);
       expect(dispatchAt, greaterThan(ncAt));
       expect(
-        cpp.substring(ncAt, dispatchAt).contains('FullscreenClientRect('),
+        switchCaseBody(
+          cpp,
+          'message == WM_NCCALCSIZE && wparam != 0 && that->fullscreen_',
+          searchFrom: wndProcAt,
+          nextLabels: <String>[
+            'return that->MessageHandler(window, message, wparam, lparam);',
+          ],
+        ).contains('FullscreenClientRect('),
         isTrue,
       );
     });
 
     test('the transition snapshot is opaque on every surface', () {
-      final int fnAt = cpp.indexOf('void Win32Window::FillSurfaceBackdrop()');
-      expect(fnAt, isNonNegative);
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(
+        cpp,
+        'void Win32Window::FillSurfaceBackdrop()',
+      );
       final int snapshotAt = body.indexOf('transition_snapshot_ != nullptr');
       final int blendAt = body.indexOf('AlphaBlend(');
       final int brushAt = body.indexOf('PaintBackdrop(dc)');
@@ -321,22 +317,21 @@ void main() {
         reason: 'StretchBlt writes alpha 0: additive ghost on Mica.',
       );
 
-      final int capAt = cpp.indexOf(
+      final String capture = methodBody(
+        cpp,
         'void Win32Window::CaptureTransitionSnapshot()',
       );
-      final int capEnd = cpp.indexOf('\n}', capAt);
-      final String capture = cpp.substring(capAt, capEnd);
       expect(capture.contains('CreateDIBSection('), isTrue);
       expect(capture.contains('biBitCount = 32'), isTrue);
       expect(capture.contains('0xFF000000u'), isTrue);
     });
 
     test('WM_ACTIVATE drops topmost while fullscreen and deactivated', () {
-      final int activateAt = cpp.indexOf('case WM_ACTIVATE:');
-      expect(activateAt, isNonNegative);
-      final int nextAt = cpp.indexOf('case WM_DISPLAYCHANGE:', activateAt);
-      expect(nextAt, greaterThan(activateAt));
-      final String body = cpp.substring(activateAt, nextAt);
+      final String body = switchCaseBody(
+        cpp,
+        'case WM_ACTIVATE:',
+        nextLabels: <String>['case WM_DISPLAYCHANGE:'],
+      );
       expect(body.contains('fullscreen_'), isTrue);
       expect(
         body.contains('WA_INACTIVE'),
@@ -365,11 +360,10 @@ void main() {
             'or the fullscreen SetWindowPos is clamped ~30px short and a '
             'taskbar strip stays exposed (measured).',
       );
-      final int fnAt = cpp.indexOf(
+      final String body = methodBody(
+        cpp,
         'bool Win32Window::ApplyFullscreenMinMaxInfo(',
       );
-      expect(fnAt, isNonNegative);
-      final String body = cpp.substring(fnAt, cpp.indexOf('\n}', fnAt));
       expect(body.contains('if (!fullscreen_'), isTrue);
       expect(body.contains('ptMaxTrackSize'), isTrue);
     });
@@ -449,32 +443,28 @@ void main() {
     });
 
     test('BUG-5888: every transition is traced for the geometry itest', () {
-      final int procAt = cpp.indexOf('Win32Window::WndProc(');
-      final String proc = cpp.substring(procAt, cpp.indexOf('\n}', procAt));
+      final String proc = methodBody(cpp, 'Win32Window::WndProc(');
       expect(proc.contains('message == WM_WINDOWPOSCHANGED'), isTrue);
       expect(
         proc.contains('FullscreenTraceKind::kWindowPos'),
         isTrue,
         reason: 'every geometry change, including system-inserted ones',
       );
-      final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
-      final String body = cpp.substring(fnAt, cpp.indexOf('\n}', fnAt));
+      final String body = methodBody(cpp, 'void Win32Window::SetFullscreen(');
       expect(body.contains('fullscreen_trace_.Begin('), isTrue);
       expect(body.contains('FullscreenTraceKind::kEnd'), isTrue);
-      final int deliverAt = cpp.indexOf('void Win32Window::DeliverChildSize(');
       expect(
-        cpp
-            .substring(deliverAt, cpp.indexOf('\n}', deliverAt))
-            .contains('FullscreenTraceKind::kChildDelivered'),
+        methodBody(
+          cpp,
+          'void Win32Window::DeliverChildSize(',
+        ).contains('FullscreenTraceKind::kChildDelivered'),
         isTrue,
       );
-      final int rasterAt = cpp.indexOf(
-        'void Win32Window::OnChildFrameRasterized(',
-      );
       expect(
-        cpp
-            .substring(rasterAt, cpp.indexOf('\n}', rasterAt))
-            .contains('FullscreenTraceKind::kRasterized'),
+        methodBody(
+          cpp,
+          'void Win32Window::OnChildFrameRasterized(',
+        ).contains('FullscreenTraceKind::kRasterized'),
         isTrue,
       );
       expect(
@@ -519,12 +509,10 @@ void main() {
       // toggleDesktopWindowFullscreen / setDesktopWindowFullscreen must talk
       // to the runner, never to window_manager (whose SetFullScreen strips
       // the frame styles — the flash).
-      final int resolveAt = navDart.indexOf(
+      final String resolveBody = methodBody(
+        navDart,
         'Future<bool?> _resolveWindowsFullscreen(',
       );
-      expect(resolveAt, isNonNegative);
-      final int resolveEnd = navDart.indexOf('\n}', resolveAt);
-      final String resolveBody = navDart.substring(resolveAt, resolveEnd);
       expect(
         resolveBody.contains('WindowCaptionChannel.setFullscreen(fullscreen)'),
         isTrue,
@@ -683,17 +671,12 @@ void main() {
     // its border back on screen.
 
     test('the policy covers fullscreen, maximized AND screen-sized', () {
-      final int fnAt = cpp.indexOf('void Win32Window::UpdateFrameChrome()');
-      expect(
-        fnAt,
-        isNonNegative,
-        reason:
-            'a single policy point decides whether DWM may paint chrome over '
-            'the client area.',
+      // a single policy point decides whether DWM may paint chrome over the
+      // client area; methodBody fails if it is gone.
+      final String body = methodBody(
+        cpp,
+        'void Win32Window::UpdateFrameChrome()',
       );
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      expect(fnEnd, greaterThan(fnAt));
-      final String body = cpp.substring(fnAt, fnEnd);
 
       expect(
         body.contains('fullscreen_'),
@@ -727,10 +710,7 @@ void main() {
     });
 
     test('both DWM attributes are set, and both are restorable', () {
-      final int fnAt = cpp.indexOf('void ApplyFrameChrome(');
-      expect(fnAt, isNonNegative);
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(cpp, 'void ApplyFrameChrome(');
 
       expect(
         body.contains('DWMWA_BORDER_COLOR'),
@@ -767,12 +747,12 @@ void main() {
     });
 
     test('every geometry change re-evaluates the policy', () {
-      final int sizeAt = cpp.indexOf('case WM_SIZE:');
-      expect(sizeAt, isNonNegative);
-      final int sizeEnd = cpp.indexOf('case WM_ERASEBKGND', sizeAt);
-      expect(sizeEnd, greaterThan(sizeAt));
       expect(
-        cpp.substring(sizeAt, sizeEnd).contains('UpdateFrameChrome()'),
+        switchCaseBody(
+          cpp,
+          'case WM_SIZE:',
+          nextLabels: <String>['case WM_ERASEBKGND'],
+        ).contains('UpdateFrameChrome()'),
         isTrue,
         reason:
             'maximize / restore / drag-resize all cross the edge-to-edge '
@@ -780,9 +760,7 @@ void main() {
             'updated by the fullscreen toggle.',
       );
 
-      final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(cpp, 'void Win32Window::SetFullscreen(');
       final int enterChromeAt = body.indexOf('UpdateFrameChrome()');
       final int topmostAt = body.indexOf('SetWindowPos(hwnd, HWND_TOPMOST');
       expect(enterChromeAt, isNonNegative);

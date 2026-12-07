@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 批量菜单项。
 enum SrsBrowseBatchAction {
@@ -223,7 +224,7 @@ Widget _helpBody(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  SelectableText(
+                  FushiSelectableText(
                     syntax,
                     style: context.fushiType.bodyMedium.copyWith(
                       fontFamily: 'monospace',

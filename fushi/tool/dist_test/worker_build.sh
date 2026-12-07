@@ -26,6 +26,7 @@ DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
 . "$WD/worker_proc.sh"
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
@@ -159,7 +160,7 @@ case "$need" in
     sdk=$(android_sdk) || lack "the Android SDK (ANDROID_HOME)"
     export ANDROID_HOME="$sdk"
     ndk_version=$(sed -n "s/^[[:space:]]*ndkVersion[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" \
-      fushi/android/app/build.gradle | head -1)
+      fushi/android/app/build.gradle | sed -n 1p)
     ndk="$sdk/ndk/$ndk_version"
     [ -n "$ndk_version" ] && [ -d "$ndk" ] || lack "Android NDK $ndk_version"
     cargo ndk --version > /dev/null 2>&1 || lack "cargo-ndk (cargo install cargo-ndk)"
@@ -293,7 +294,7 @@ if [ "$status" -ne 0 ] && [ "$need" = windows ]; then
   {
     echo "==> plugin links after the build"
     cmd.exe //c "chcp 65001 > nul & dir /AL $(cygpath -w "$links")" 2>&1 |
-      grep '<' | head -3
+      grep '<' | sed -n '1,3p'
     for l in "$links"/*; do
       cmd.exe //c "if exist $(cygpath -w "$l")\\windows (exit 0) else (exit 1)" \
         > /dev/null 2>&1 &&

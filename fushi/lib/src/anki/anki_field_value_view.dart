@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// Anki 字段值的两种看法：渲染后的预览（默认）/ 原始 HTML 源码。
 enum AnkiFieldViewMode { preview, source }
@@ -158,7 +159,7 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
             widget.value,
             maxLen: widget.value.length + 1,
           );
-    return SelectableText(
+    return FushiSelectableText(
       text.isEmpty ? widget.value : text,
       maxLines: _expanded || !_collapsible ? null : kAnkiFieldCollapsedLines,
       style: source

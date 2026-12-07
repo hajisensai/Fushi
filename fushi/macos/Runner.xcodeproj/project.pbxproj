@@ -52,6 +52,7 @@
 		F4B2B954EDD853BF79A535EC /* FushiWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882F1B6C90A5AA9A6402751F /* FushiWidgetSnapshot.swift */; };
 		FA171A002B000001001C0F01 /* FushiChallengeBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F02 /* FushiChallengeBrowser.swift */; };
 		FA171A002B000001001C0F11 /* GlobalLookupOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F12 /* GlobalLookupOverlay.swift */; };
+		FA171A002B000001001C0F61 /* FushiSubtitleFontFallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F62 /* FushiSubtitleFontFallback.swift */; };
 		FA171A002B000001001C0F21 /* SelectionCaptureMac.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F22 /* SelectionCaptureMac.swift */; };
 		FA171A002B000001001C0F31 /* FushiDesktopFloatingBall.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F32 /* FushiDesktopFloatingBall.swift */; };
 		FA171A002B000001001C0F41 /* FushiDesktopScreenOcr.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F42 /* FushiDesktopScreenOcr.swift */; };
@@ -164,6 +165,7 @@
 		F7CE43C140E2FD34883CF0BA /* FushiControls.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FushiControls.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F02 /* FushiChallengeBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FushiChallengeBrowser.swift; path = ../../apple/FushiChallengeBrowser.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F12 /* GlobalLookupOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalLookupOverlay.swift; sourceTree = "<group>"; };
+		FA171A002B000001001C0F62 /* FushiSubtitleFontFallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FushiSubtitleFontFallback.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F22 /* SelectionCaptureMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionCaptureMac.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F32 /* FushiDesktopFloatingBall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FushiDesktopFloatingBall.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F42 /* FushiDesktopScreenOcr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FushiDesktopScreenOcr.swift; sourceTree = "<group>"; };
@@ -306,6 +308,7 @@
 				FA171A002B000001001C0F52 /* FushiFloatingLyric.swift */,
 				FA171A002B000001001C0F42 /* FushiDesktopScreenOcr.swift */,
 				FA171A002B000001001C0F22 /* SelectionCaptureMac.swift */,
+				FA171A002B000001001C0F62 /* FushiSubtitleFontFallback.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				33CC11202044BFA00003C045 /* LookupImeLanguage.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -671,7 +674,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n\n: \"${FUSHIDICTS_SOURCE_DIR:?FUSHIDICTS_SOURCE_DIR is not set}\"\n: \"${FUSHIDICTS_BUILD_DIR:?FUSHIDICTS_BUILD_DIR is not set}\"\n: \"${FUSHIDICTS_DYLIB_NAME:=libfushidicts_ffi.dylib}\"\n\ncmake_archs=\"${ARCHS:-`uname -m`}\"\ncmake_archs=\"${cmake_archs// /;}\"\n\ncmake -S \"$FUSHIDICTS_SOURCE_DIR\" -B \"$FUSHIDICTS_BUILD_DIR\" \\\n  -DCMAKE_BUILD_TYPE=\"$CONFIGURATION\" \\\n  -DCMAKE_OSX_ARCHITECTURES=\"$cmake_archs\" \\\n  -DCMAKE_OSX_DEPLOYMENT_TARGET=\"${MACOSX_DEPLOYMENT_TARGET:-13.4}\"\ncmake --build \"$FUSHIDICTS_BUILD_DIR\" --target fushidicts_ffi --config \"$CONFIGURATION\"\n\nbuilt_dylib=\"`find \"$FUSHIDICTS_BUILD_DIR\" -type f -name \"$FUSHIDICTS_DYLIB_NAME\" | head -n 1`\"\nif [[ -z \"$built_dylib\" ]]; then\n  echo \"error: $FUSHIDICTS_DYLIB_NAME was not produced under $FUSHIDICTS_BUILD_DIR\" >&2\n  exit 1\nfi\n\ndestination_dir=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\ndestination=\"$destination_dir/$FUSHIDICTS_DYLIB_NAME\"\nmkdir -p \"$destination_dir\"\ncp -f \"$built_dylib\" \"$destination\"\n\ninstall_name_tool -id \"@rpath/$FUSHIDICTS_DYLIB_NAME\" \"$destination\"\n\nif [[ \"${CODE_SIGNING_ALLOWED:-}\" != \"NO\" ]] && command -v codesign >/dev/null 2>&1; then\n  sign_identity=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:-}}\"\n  if [[ -z \"$sign_identity\" ]]; then\n    sign_identity=\"-\"\n  fi\n  codesign --force --sign \"$sign_identity\" --timestamp=none \"$destination\"\nfi\n";
+			shellScript = "set -euo pipefail\n\n: \"${FUSHIDICTS_SOURCE_DIR:?FUSHIDICTS_SOURCE_DIR is not set}\"\n: \"${FUSHIDICTS_BUILD_DIR:?FUSHIDICTS_BUILD_DIR is not set}\"\n: \"${FUSHIDICTS_DYLIB_NAME:=libfushidicts_ffi.dylib}\"\n\ncmake_archs=\"${ARCHS:-`uname -m`}\"\ncmake_archs=\"${cmake_archs// /;}\"\n\ncmake -S \"$FUSHIDICTS_SOURCE_DIR\" -B \"$FUSHIDICTS_BUILD_DIR\" \\\n  -DCMAKE_BUILD_TYPE=\"$CONFIGURATION\" \\\n  -DCMAKE_OSX_ARCHITECTURES=\"$cmake_archs\" \\\n  -DCMAKE_OSX_DEPLOYMENT_TARGET=\"${MACOSX_DEPLOYMENT_TARGET:-13.4}\"\ncmake --build \"$FUSHIDICTS_BUILD_DIR\" --target fushidicts_ffi --config \"$CONFIGURATION\"\n\nbuilt_dylib=\"`find \"$FUSHIDICTS_BUILD_DIR\" -type f -name \"$FUSHIDICTS_DYLIB_NAME\" | sed -n 1p`\"\nif [[ -z \"$built_dylib\" ]]; then\n  echo \"error: $FUSHIDICTS_DYLIB_NAME was not produced under $FUSHIDICTS_BUILD_DIR\" >&2\n  exit 1\nfi\n\ndestination_dir=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\ndestination=\"$destination_dir/$FUSHIDICTS_DYLIB_NAME\"\nmkdir -p \"$destination_dir\"\ncp -f \"$built_dylib\" \"$destination\"\n\ninstall_name_tool -id \"@rpath/$FUSHIDICTS_DYLIB_NAME\" \"$destination\"\n\nif [[ \"${CODE_SIGNING_ALLOWED:-}\" != \"NO\" ]] && command -v codesign >/dev/null 2>&1; then\n  sign_identity=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:-}}\"\n  if [[ -z \"$sign_identity\" ]]; then\n    sign_identity=\"-\"\n  fi\n  codesign --force --sign \"$sign_identity\" --timestamp=none \"$destination\"\nfi\n";
 		};
 		B20100000000000000000002 /* Bundle native libraries */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -736,6 +739,7 @@
 				FA171A002B000001001C0F51 /* FushiFloatingLyric.swift in Sources */,
 				FA171A002B000001001C0F41 /* FushiDesktopScreenOcr.swift in Sources */,
 				FA171A002B000001001C0F21 /* SelectionCaptureMac.swift in Sources */,
+				FA171A002B000001001C0F61 /* FushiSubtitleFontFallback.swift in Sources */,
 				FA171A002B000004001C0F01 /* FushiClipboardImage.swift in Sources */,
 				FC4A110A2B000001001C0F01 /* FushiChannelNames.swift in Sources */,
 				FA171A002B000007001C0F01 /* FushiAppleMusic.swift in Sources */,

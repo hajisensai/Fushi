@@ -16,6 +16,8 @@ import 'dart:io' show Directory;
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -31,6 +33,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -270,12 +273,13 @@ bool maybeHandleOverlayZoomFontStep({
   if (steps == 0) {
     return true;
   }
-  final double current = model.prefsRepo.dictionaryFontSize;
+  final PreferencesRepository prefs = model.prefsRepo;
+  final double current = prefs.dictionaryFontSize;
   final double next = zoomFontSizeAfterSteps(current, steps);
   if (next == current) {
     return true;
   }
-  model.prefsRepo.setDictionaryFontSize(next);
+  prefs.setDictionaryFontSize(next);
   onFontSizeChanged();
   return true;
 }
@@ -505,6 +509,9 @@ Future<void> _handleMineBridge(
     'ankiConnect': false,
     'noteId': null,
   };
+  // 句子音频格式在 try 之外读：下面的 catch 接所有失败，偏好没装载完的失败不能被它当成
+  // 「制卡失败」吞掉走另一条路（preferences_via_prefs_core 的 ready-check）。
+  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
   try {
     final Map<Object?, Object?> raw = _firstMapArg(message);
     final Map<String, String> requested = <String, String>{
@@ -530,6 +537,8 @@ Future<void> _handleMineBridge(
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
+          // model 非空时 audioFormat 必非空（同一个 model 在 try 之前读的）。
+          audioFormat: audioFormat!,
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -588,6 +597,7 @@ Future<Map<String, Object?>> _mineEntry(
   String? coverPath,
   bool recordStats = true,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  required SentenceAudioFormat audioFormat,
   bool toastOutcome = false,
 }) async {
   await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -597,7 +607,11 @@ Future<Map<String, Object?>> _mineEntry(
   final ({String gameId, String? title})? game =
       overlayMinedSentenceGameOrigin();
   final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(sentenceAudio, fields: fields);
+      await prepareOverlaySentenceAudio(
+        sentenceAudio,
+        fields: fields,
+        audioFormat: audioFormat,
+      );
   final MineOutcome outcome;
   try {
     outcome = await repo.mineEntry(
@@ -703,13 +717,14 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
   Future<ScreenOcrFramePick?> Function(ScreenOcrCardImage source)? pickFrame,
 }) {
   return ({required Map<String, String> fields, int? updateNoteId}) async {
-    final bool cardImageEnabled = model.prefsRepo.screenOcrCardImage;
+    final PreferencesRepository prefs = model.prefsRepo;
+    final bool cardImageEnabled = prefs.screenOcrCardImage;
     ScreenOcrFramePick? frame;
     if (updateNoteId == null &&
         pickFrame != null &&
         screenOcrCardFrameNeeded(
           cardImageEnabled: cardImageEnabled,
-          frameOnMine: model.prefsRepo.screenOcrCardFrameOnMine,
+          frameOnMine: prefs.screenOcrCardFrameOnMine,
           overrides: MiningRequestOverrides.readFrom(fields),
         )) {
       frame = await pickFrame(cardImage);
@@ -723,10 +738,11 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
         ? null
         : await writeScreenOcrCardImage(
             cardImage,
-            imageTier: model.prefsRepo.miningImageQuality,
+            imageTier: prefs.miningImageQuality,
             crop: plan.crop,
             mosaic: plan.mosaic,
           );
+    final SentenceAudioFormat audioFormat = prefs.miningAudioFormat;
     try {
       return updateNoteId == null
           ? await _mineEntry(
@@ -736,6 +752,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
               coverPath: cover?.path,
               recordStats: false,
               sentenceAudio: sentenceAudio,
+              audioFormat: audioFormat,
               toastOutcome: frame?.reportOutcomeOnHost ?? false,
             )
           : await _updateEntry(
@@ -745,6 +762,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
               sentenceContext,
               coverPath: cover?.path,
               sentenceAudio: sentenceAudio,
+              audioFormat: audioFormat,
             );
     } finally {
       if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
@@ -794,6 +812,13 @@ Future<void> recordOverlayMinedStats(
 /// TODO-1188 follow-up — resolves a DEFERRED duplicateCheck bridge call via
 /// [BaseAnkiRepository.isDuplicate] (the same repo path in-app checkDuplicate
 /// uses) so popup.js paints ✓ (already mined) / ➕ (mineable). Always resolves.
+/// popup.js 随查重 / 反查同词卡一起发来的制卡方案覆盖项（`overrides`，与
+/// [MiningRequestOverrides.toJson] 同形）；一键「+」不带 → null。
+MiningRequestOverrides? _overridesArg(Map<Object?, Object?> data) {
+  final Object? raw = data['overrides'];
+  return raw is Map ? MiningRequestOverrides.fromJson(raw) : null;
+}
+
 Future<void> _handleDuplicateBridge(
   AppModel? model,
   Map<String, Object?> message,
@@ -807,7 +832,12 @@ Future<void> _handleDuplicateBridge(
     final String reading = data['reading']?.toString() ?? '';
     if (model != null && expression.isNotEmpty) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.isDuplicate(expression, reading);
+      // 制卡方案按钮（拍板台 b1JDe8McbS）带着它的覆盖项来问「这种卡」制过没有。
+      reply = await repo.isDuplicateFor(
+        expression,
+        reading,
+        _overridesArg(data),
+      );
     }
   } catch (e, st) {
     glog('duplicate: EXCEPTION $e\n$st');
@@ -919,9 +949,10 @@ Future<void> _handleFindMinedMatchesBridge(
         }
         return;
       }
-      final List<MinedNoteRef> matches = await repo.findMatchingNotes(
+      final List<MinedNoteRef> matches = await repo.findMatchingNotesFor(
         expression,
         reading,
+        _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
         for (final MinedNoteRef note in matches)
@@ -1055,6 +1086,8 @@ Future<void> _handleUpdateBridge(
     'ankiConnect': false,
     'noteId': null,
   };
+  // 同 [_handleMineBridge]：偏好在接所有失败的 try 之外读。
+  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
   try {
     final Map<Object?, Object?> envelope = _firstMapArg(message);
     final int? noteId = (envelope['noteId'] is num)
@@ -1088,6 +1121,7 @@ Future<void> _handleUpdateBridge(
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
+          audioFormat: audioFormat!,
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -1126,11 +1160,16 @@ Future<Map<String, Object?>> _updateEntry(
   String sentenceContext, {
   String? coverPath,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  required SentenceAudioFormat audioFormat,
 }) async {
   await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
   final BaseAnkiRepository repo = model.miningAnkiRepository;
   final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(sentenceAudio, fields: fields);
+      await prepareOverlaySentenceAudio(
+        sentenceAudio,
+        fields: fields,
+        audioFormat: audioFormat,
+      );
   final MineOutcome outcome;
   try {
     outcome = await repo.updateMinedNote(
@@ -1186,6 +1225,7 @@ Future<void> _resolveBridgeValue(
 /// design-cross-app-audio-trim-ui）。
 Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
   Future<CrossAppAudioSnapshot?>? snapshot, {
+  required SentenceAudioFormat audioFormat,
   Map<String, String> fields = const <String, String>{},
 }) async {
   if (snapshot == null) return null;
@@ -1195,6 +1235,7 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
     return await CrossAppAudioCapture.instance.prepareSentenceAudio(
       taken,
       overrides: MiningRequestOverrides.readFrom(fields),
+      audioFormat: audioFormat,
     );
   } on Exception catch (error, stack) {
     // 句子音频是附加项：取不到要留痕，但不能让整张卡制不出来。

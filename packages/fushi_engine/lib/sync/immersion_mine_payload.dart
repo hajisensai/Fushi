@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+
 /// server `/api/mine` 的扩展 body 解析（沉浸制卡：可带 timestamp + 截图字节 + netflix id
 /// + clip 区间）。向后兼容：纯 `{fields, sentence}` 也能解析（timestamp/screenshot 为 null）。
 class ImmersionMinePayload {
@@ -8,6 +10,7 @@ class ImmersionMinePayload {
     required this.fields,
     required this.sentence,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.timestampMs,
     this.clipStartMs,
@@ -31,6 +34,12 @@ class ImmersionMinePayload {
   final Map<String, String> fields;
   final String sentence;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（`{primary-subtitle}` / `{secondary-subtitle}`，
+  /// 拍板台 `design-di6Ket2Np7-web-queue`），原样进 [AnkiMiningContext.subtitleTracks]。
+  /// wire 键 `subtitleTracks`，形状同 [SubtitleTrackTexts.toJson]（`{"primary", "secondary"}`，
+  /// 两侧都可省）。可选：老扩展不发 = null，两个占位符渲染成空串。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final int? timestampMs;
   final int? clipStartMs;
@@ -126,6 +135,7 @@ class ImmersionMinePayload {
       cueSentence: cueSentence == null
           ? null
           : _normalizeIncomingText(cueSentence),
+      subtitleTracks: _subtitleTracksFromJson(json['subtitleTracks']),
       documentTitle: documentTitle == null
           ? null
           : _stripImmersionAudioPaths(_normalizeIncomingText(documentTitle)),
@@ -156,6 +166,19 @@ class ImmersionMinePayload {
   /// `<video>` 的 contain 几何算出）。tabCapture 录的是整个标签页视口，视频四周的播放器
   /// 黑底一起进了片段；服务端据此在抽动图/静帧时先 crop。null = 不裁（老扩展 / 画面已铺满）。
   final ClipCropFraction? clipCrop;
+
+  /// `subtitleTracks` 的解析：两侧文本与 `cueSentence` 同样经表单编码还原
+  /// （[_normalizeIncomingText]）。不是对象 / 两侧都空 = null（字幕原文是可选内容，
+  /// 坏形状不 400 整张卡）。
+  static SubtitleTrackTexts? _subtitleTracksFromJson(Object? json) {
+    final SubtitleTrackTexts? raw = SubtitleTrackTexts.fromJson(json);
+    if (raw == null) return null;
+    String? norm(String? v) => v == null ? null : _normalizeIncomingText(v);
+    return SubtitleTrackTexts(
+      primary: norm(raw.primary),
+      secondary: norm(raw.secondary),
+    );
+  }
 
   /// 容错 base64 解码：非字符串/空/格式错都返回 null（媒体缺失即降级，不抛异常）。
   static Uint8List? _tryDecodeBase64(Object? value) {

@@ -73,6 +73,7 @@ final class FushiHostAssembly {
     required this.videoSubtitleBackfill,
     required this.graphicSubtitleTrackExporter,
     required this.hostSelfUpdater,
+    required this.remoteDebug,
     required this.publicUrlsProvider,
     required this.extraAddressesProvider,
     required this.loopbackPeerIsLan,
@@ -199,6 +200,9 @@ final class FushiHostAssembly {
   /// 远程更新本机。
   final HostSlot<HostSelfUpdater> hostSelfUpdater;
 
+  /// 限时远程调试（拍板台 Q-VhIhw-1v）：本机调试窗口、日志源与 client 推送收件箱。
+  final HostSlot<RemoteDebugHost> remoteDebug;
+
   /// 用户填的公网 / 反代 / DDNS 地址，每次实时读。
   final HostSlot<HostPublicUrls> publicUrlsProvider;
 
@@ -262,6 +266,7 @@ final class FushiHostAssembly {
     HostSlotEntry('videoSubtitleBackfill', videoSubtitleBackfill),
     HostSlotEntry('graphicSubtitleTrackExporter', graphicSubtitleTrackExporter),
     HostSlotEntry('hostSelfUpdater', hostSelfUpdater),
+    HostSlotEntry('remoteDebug', remoteDebug),
     HostSlotEntry('publicUrlsProvider', publicUrlsProvider),
     HostSlotEntry('extraAddressesProvider', extraAddressesProvider),
   ];

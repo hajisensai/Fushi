@@ -108,12 +108,7 @@ GalHookToolbarPalette galHookToolbarPalette(
   // 槽位悬停提示气泡 = M3 plain tooltip：inverseSurface 底 + onInverseSurface 字。
   final int tooltipBg = _argbWithAlpha(scheme.inverseSurface, 0xFF);
   final int tooltipText = _argbWithAlpha(scheme.onInverseSurface, 0xFF);
-  final _GalHookToolbarChrome chrome =
-      fushiStyleBySkinTheme<_GalHookToolbarChrome>(
-        theme,
-        material: () => _GalHookToolbarChrome.material(scheme),
-        apple: () => _GalHookToolbarChrome.apple(appleColorsOfTheme(theme)),
-      );
+  final _GalHookOverlayChrome chrome = _galHookOverlayChrome(theme);
   return (
     buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
     buttonBgColor: bodyButtonBg,
@@ -129,20 +124,31 @@ GalHookToolbarPalette galHookToolbarPalette(
   );
 }
 
-/// 独立工具条窗在两套设计系统下的五个颜色（ARGB）：M3E 浮动工具栏
-/// （tonal `surfaceContainer` 胶囊、`onSurfaceVariant` 图标、`secondaryContainer`
-/// 激活圆底、8% 悬停层）；Apple 系统二级分组底 + label 图标、强调色淡底 + 强调色
-/// 图标。由 [fushiStyleBySkinTheme] 只建其中一套（墨水屏在此之前已单独处理）。
-final class _GalHookToolbarChrome implements FushiSkinStyle {
-  const _GalHookToolbarChrome({
+/// [theme] 当前设计系统下的 native 浮层外观（墨水屏由调用方在此之前单独处理）。
+_GalHookOverlayChrome _galHookOverlayChrome(ThemeData theme) =>
+    fushiStyleBySkinTheme<_GalHookOverlayChrome>(
+      theme,
+      material: () => _GalHookOverlayChrome.material(theme.colorScheme),
+      apple: () => _GalHookOverlayChrome.apple(appleColorsOfTheme(theme)),
+    );
+
+/// galgame native 浮层（独立工具条窗 + 台词浮窗失败胶囊）在两套设计系统下的颜色
+/// （ARGB）。工具条：M3E 浮动工具栏（tonal `surfaceContainer` 胶囊、
+/// `onSurfaceVariant` 图标、`secondaryContainer` 激活圆底、8% 悬停层）；Apple 系统
+/// 二级分组底 + label 图标、强调色淡底 + 强调色图标。失败胶囊：MD3
+/// `errorContainer` / `onErrorContainer`；Apple 系统 destructive 红底 + 白字。由
+/// [fushiStyleBySkinTheme] 只建其中一套（墨水屏在此之前已单独处理）。
+final class _GalHookOverlayChrome implements FushiSkinStyle {
+  const _GalHookOverlayChrome({
     required this.background,
     required this.icon,
     required this.hover,
     required this.activeBackground,
     required this.activeIcon,
+    required this.errorNotice,
   });
 
-  _GalHookToolbarChrome.material(ColorScheme scheme)
+  _GalHookOverlayChrome.material(ColorScheme scheme)
     : this(
         background: _argbWithAlpha(scheme.surfaceContainer, 0xFF),
         icon: _argbWithAlpha(scheme.onSurfaceVariant, 0xFF),
@@ -152,15 +158,23 @@ final class _GalHookToolbarChrome implements FushiSkinStyle {
         ),
         activeBackground: _argbWithAlpha(scheme.secondaryContainer, 0xFF),
         activeIcon: _argbWithAlpha(scheme.onSecondaryContainer, 0xFF),
+        errorNotice: (
+          background: _argbWithAlpha(scheme.errorContainer, 0xFF),
+          text: _argbWithAlpha(scheme.onErrorContainer, 0xFF),
+        ),
       );
 
-  _GalHookToolbarChrome.apple(FushiAppleColors apple)
+  _GalHookOverlayChrome.apple(FushiAppleColors apple)
     : this(
         background: _argbWithAlpha(apple.secondaryGroupedBackground, 0xF2),
         icon: _argbWithAlpha(apple.label, 0xFF),
         hover: apple.fill.toARGB32(),
         activeBackground: _argbWithAlpha(apple.accent, 0x2E),
         activeIcon: _argbWithAlpha(apple.accent, 0xFF),
+        errorNotice: (
+          background: _argbWithAlpha(apple.destructive, 0xFF),
+          text: 0xFFFFFFFF,
+        ),
       );
 
   final int background;
@@ -168,6 +182,9 @@ final class _GalHookToolbarChrome implements FushiSkinStyle {
   final int hover;
   final int activeBackground;
   final int activeIcon;
+
+  /// 台词浮窗失败胶囊的底色 / 字色。
+  final GalHookNoticeColors errorNotice;
 }
 
 /// 台词窗三色（字 / 底 / 描边）的取值。
@@ -235,6 +252,44 @@ GalHookCaptionColors galHookResolveCaptionColors(
         ? themed.outline
         : outline,
   );
+}
+
+/// 台词浮窗上闪的提示胶囊的底色 / 字色（ARGB，native D2D 绘制）。
+typedef GalHookNoticeColors = ({int background, int text});
+
+/// 提示胶囊的语气：失败（错误色）/ 确认（中性的反色浮层，同 M3 snackbar）。
+enum GalHookNoticeTone { error, confirm }
+
+/// 提示胶囊的配色（拍板台 pr4413-mine-fail-closed-card）。胶囊叠在游戏画面上，底色
+/// 一律不透明。
+///
+/// - [GalHookNoticeTone.error]：MD3 = `errorContainer` 底 + `onErrorContainer` 字；
+///   Apple = 系统 destructive 红底 + 白字；拿不到主题时回落 M3 基线 error 红。
+/// - [GalHookNoticeTone.confirm]：两套设计系统都取 `inverseSurface` /
+///   `onInverseSurface`（MD3 snackbar；Apple 主题的 scheme 同样给出反色浮层）；
+///   拿不到主题时回落 M3 基线 inverseSurface。
+/// - 墨水屏：两种语气都是黑底白字。
+GalHookNoticeColors galHookNoticeColors(
+  ThemeData? theme, {
+  GalHookNoticeTone tone = GalHookNoticeTone.error,
+}) {
+  final bool error = tone == GalHookNoticeTone.error;
+  if (theme == null) {
+    return error
+        ? (background: 0xFFB3261E, text: 0xFFFFFFFF)
+        : (background: 0xFF322F35, text: 0xFFF5EFF7);
+  }
+  if (theme.extension<FushiEinkTheme>()?.einkMode ?? false) {
+    return (background: 0xFF000000, text: 0xFFFFFFFF);
+  }
+  final ColorScheme scheme = theme.colorScheme;
+  if (!error) {
+    return (
+      background: _argbWithAlpha(scheme.inverseSurface, 0xFF),
+      text: _argbWithAlpha(scheme.onInverseSurface, 0xFF),
+    );
+  }
+  return _galHookOverlayChrome(theme).errorNotice;
 }
 
 /// 下发给 native `show` / `updateStyle` 的工具条主题字段（历史三色另走具名参数）。

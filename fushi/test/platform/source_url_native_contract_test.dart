@@ -5,6 +5,7 @@ import 'package:xml/xml.dart';
 
 import 'package:fushi/src/anki/ankimobile_repository.dart'
     show fushiAnkiFetchCallback, fushiAnkiSuccessCallback;
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi/src/platform/incoming_fushi_link.dart';
 import 'package:fushi/src/platform/source_url_channel.dart';
@@ -29,6 +30,10 @@ String _sampleLink(FushiIncomingLinkKind kind) => switch (kind) {
   FushiIncomingLinkKind.leaderboard => 'fushi://leaderboard/user/abc',
   FushiIncomingLinkKind.wrapped =>
     'fushi://wrapped?year=2025&return=https%3A%2F%2Ffushi.moe%2Fwrapped%2F',
+  FushiIncomingLinkKind.subtitleGenerate => const SubtitleGenerateLink(
+    pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    subtitleLanguage: 'ja',
+  ).toUrl(),
   FushiIncomingLinkKind.lookup => 'fushi://lookup?word=%E7%8C%AB',
   FushiIncomingLinkKind.oauthRedirect => 'fushi://auth/callback?code=x',
   FushiIncomingLinkKind.ankiFetch => fushiAnkiFetchCallback,
@@ -150,6 +155,48 @@ void main() {
       SourceUrlChannel.isRoutedUrl(_sampleLink(FushiIncomingLinkKind.pair)),
       isTrue,
     );
+  });
+
+  test('Android manifest has a BROWSABLE VIEW filter for exactly the link '
+      'kinds FushiIncomingLinkKind.android routes, on that activity', () {
+    final XmlDocument manifest = XmlDocument.parse(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    );
+    // activity 名 → 它用 BROWSABLE 的 VIEW intent-filter 收的 fushi host。
+    final Map<String, Set<String>> manifestHosts = <String, Set<String>>{};
+    for (final XmlElement activity in manifest.findAllElements('activity')) {
+      final String name = activity.getAttribute('android:name') ?? '';
+      for (final XmlElement filter in activity.findElements('intent-filter')) {
+        final bool view = filter
+            .findElements('action')
+            .any(
+              (XmlElement a) =>
+                  a.getAttribute('android:name') ==
+                  'android.intent.action.VIEW',
+            );
+        final bool browsable = filter
+            .findElements('category')
+            .any(
+              (XmlElement c) =>
+                  c.getAttribute('android:name') ==
+                  'android.intent.category.BROWSABLE',
+            );
+        if (!view || !browsable) continue;
+        for (final XmlElement data in filter.findElements('data')) {
+          if (data.getAttribute('android:scheme') != 'fushi') continue;
+          manifestHosts
+              .putIfAbsent(name, () => <String>{})
+              .add(data.getAttribute('android:host') ?? '');
+        }
+      }
+    }
+    final Map<String, Set<String>> expected = <String, Set<String>>{};
+    for (final FushiIncomingLinkKind kind in FushiIncomingLinkKind.values) {
+      final String? activity = kind.android.activityName;
+      if (activity == null) continue;
+      expected.putIfAbsent(activity, () => <String>{}).add(kind.host);
+    }
+    expect(manifestHosts, expected);
   });
 
   test(

@@ -448,7 +448,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final settings = await loadSettings();
+    final AnkiSettings loaded = await loadSettings();
 
     // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析**之后**才能定
     // （见 resolveTargetDeck）。解析失败时沿用旧判定次序：设置里根本没有卡组 → 仍报
@@ -459,7 +459,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),
       );
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -468,6 +468,8 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板）叠到设置上，下面一律用这一份。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
 
     // 覆盖卡组命中时即便设置里没选卡组也能落卡（它取自 availableDecks，是用户这一次
     // 明确挑的）；没有覆盖 / 没命中 → 退回设置卡组，为空仍是 notConfigured。

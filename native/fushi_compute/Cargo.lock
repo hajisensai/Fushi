@@ -539,7 +539,7 @@ dependencies = [
 [[package]]
 name = "fushi_asr_cue_post"
 version = "0.1.0"
-source = "git+https://github.com/hajisensai/fushi-subtitles?rev=5284dbf0f607a0b4a7b8f4f7733072795d2233fb#5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
+source = "git+https://github.com/hajisensai/fushi-subtitles?rev=1a3b15e4559324c8faaa1c52a0eeef74636c51a1#1a3b15e4559324c8faaa1c52a0eeef74636c51a1"
 
 [[package]]
 name = "fushi_compute"

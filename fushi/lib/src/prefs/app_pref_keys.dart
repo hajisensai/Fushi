@@ -26,6 +26,8 @@ import 'package:fushi/src/dictionary/dict_style_rules.dart'
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
+import 'package:fushi/src/mining/untimed_sentence_audio.dart'
+    show UntimedSentenceAudioMode, kUntimedSentenceAudioWindowDefaultMs;
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kLibraryManualOrderPrefKeyPrefix,
@@ -35,6 +37,8 @@ import 'package:fushi/src/models/preference_keys.dart'
         kSrsDayRolloverPendingPrefKeyPrefix,
         kSrsDayRolloverSeenPrefKeyPrefix,
         kSrsLapisMigrationReminderPrefKey;
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPref;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
@@ -73,6 +77,36 @@ const PrefKey<double> kFloatingBallIdleOpacityPref = PrefKey<double>(
   kind: PrefKind.setting,
 );
 
+/// PDF 阅读器「锁定横向滚动」（拍板台 bL6GJbaxsI）：放大后只许上下滚。阅读习惯类设置，
+/// 跨书生效（横屏放大读一本，下一本照样想锁）；随 Profile、可同步。视口参数怎么从它
+/// 派生见 `pdf_horizontal_scroll_lock.dart`。
+const PrefKey<bool> kPdfLockHorizontalScrollPref = PrefKey<bool>(
+  'pdf_lock_horizontal_scroll',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 没有字幕时间时的句子音频（拍板台 lmJyeqpCaO）：无字幕轨视频（galgame 实况、硬字幕）
+/// 做画面 OCR 查词制卡时句子音频怎么截。值是 [UntimedSentenceAudioMode.wireName]
+/// （`off` 默认 = 只附静图 / `fixed_window` / `voice_detection`），未知值读回 `off`。
+/// 普通制卡设置：随 Profile、可同步。
+final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
+  'mining_untimed_audio_mode',
+  defaultValue: UntimedSentenceAudioMode.off.wireName,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 上一项的固定窗口长度 / 人声检测最长上限（毫秒）。存用户拖到的值，读出时由
+/// `normalizeUntimedSentenceAudioWindowMs` 规整进 2–15 秒、按秒取整。
+const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
+  'mining_untimed_audio_span_ms',
+  defaultValue: kUntimedSentenceAudioWindowDefaultMs,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
 /// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
 /// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
@@ -104,11 +138,26 @@ const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 复习朗读的开关（`SrsReviewTts.encode()` 的 JSON：`{"v":1,"tags":…,"selection":…,
+/// "autoplay":…}`，默认 '' = 默认开关；拍板台 YmWT1x57XV，srs_review_tts.dart）：认模板
+/// `{{tts}}`、选中文字朗读、自动播放也念朗读键。「没有音频的字段出朗读键」是牌组选项，不在这里。
+/// 随 Profile、可同步、进备份设置类（非凭据、与设备无关）。
+const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
+  'srs_review_tts',
+  defaultValue: '',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
+  kPdfLockHorizontalScrollPref,
+  kMiningUntimedAudioModePref,
+  kMiningUntimedAudioWindowMsPref,
+  kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。
@@ -117,6 +166,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ..._pathPrefKeyDefs,
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
+  kSrsReviewTtsPref,
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
@@ -619,6 +669,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+  // 拍板 KVaud-OVEf：制卡句子音频编码格式（'aac' 默认 / 'mp3'）。与音频质量档同属
+  // 制卡偏好：随 Profile、可同步。值域见 `SentenceAudioFormat.prefValue`。
+  PrefKey<String>(
+    'mining_audio_format',
+    defaultValue: 'aac',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
   ),
   // ── 旧的单份自定义主题（TODO-930 前的 11 个平铺键）─────────────────────────
   // 现在只读：首次读时迁成 `custom_themes` 列表里的一条，之后不再写（theme_notifier.dart

@@ -212,6 +212,12 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/srs/srs_media_store_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/srs/srs_style_dedup_app_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/srs/srs_sync_scheduler_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/srs/kanji_stroke_library_test.dart': (
+    sites: 1,
+    reason:
+        '行 71 列 kanjiStrokeSvgDirOf(tmp.path)：被测对象按测试自建的临时根算出的解包目录'
+        '（经 lib 函数，数据流追不到 systemTemp），不是仓库树',
+  ),
   'fushi/test/storage/data_root_migrator_fast_resume_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -268,6 +274,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '已知后缀只有 native 一段，判据不拿一段后缀猜根；这是改写 Cargo.toml 的命令行入口 '
         'main，测试只 import 它的纯函数、不跑 main',
   ),
+  'fushi/tool/flutter_sdk_store.dart': (
+    sites: 5,
+    reason:
+        '列的是安装版 Flutter SDK、它的 bin/cache、全机 SDK store（条目 / 缓存快照 / 引擎 / refs）与'
+        '引擎 stage 目录，都在仓库外、路径运行时给；读的仓库树只有 ci/patches/flutter-sdk 与 '
+        'flutter-engine，由本文件头的声明覆盖',
+  ),
   'fushi/tool/native_licenses.dart': (
     sites: 2,
     reason:
@@ -277,6 +290,12 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/site_previews/fetch_library_fixtures.dart': (
+    sites: 1,
+    reason:
+        '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
+        '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
+  ),
   'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,
@@ -339,6 +358,13 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/test/build/ffi_status_parity_guard_test.dart': (
     globs: <String>{'packages/**'},
     reason: '「Dart 侧没有别的返回码镜像」递归列整个 packages/：镜像类写在包的 test / tool / bin 里同样要红',
+  ),
+  'fushi/test/build/flutter_sdk_store_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '「没有脚本 / workflow 再原地改安装版 Flutter SDK」与「跑 ci/apply-patches.sh 的脚本随后切到条目」'
+        '扫全仓库已跟踪的 *.sh / *.ps1 / *.dart / *.yml / *.yaml / *.mjs / *.py：复活原地打补丁的脚本'
+        '写在哪棵树里都要红',
   ),
   'fushi/test/build/lib_test_reference_guard_test.dart': (
     globs: <String>{'fushi/**', 'packages/**'},

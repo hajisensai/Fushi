@@ -60,13 +60,18 @@ enum CtlOpenKind {
   video,
   lookup,
   pairLink,
-  sourceUrl;
+  sourceUrl,
+
+  /// 其余 app 认得的 `fushi://` 链接（排行榜 / 年度总结 / 小组件 / 快捷方式 / 生成字幕……），
+  /// 由 app 侧的统一链接分类判定，与 argv / 单实例转交认的同一组。
+  link;
 
   String get wireName => switch (this) {
     CtlOpenKind.video => 'video',
     CtlOpenKind.lookup => 'lookup',
     CtlOpenKind.pairLink => 'pair_link',
     CtlOpenKind.sourceUrl => 'source_url',
+    CtlOpenKind.link => 'link',
   };
 
   static CtlOpenKind? fromWire(String? value) {

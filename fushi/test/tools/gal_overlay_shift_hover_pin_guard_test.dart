@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String runner = p.join('windows', 'runner');
   final String window = File(
@@ -130,9 +132,9 @@ void main() {
         'void FloatingLyricWindow::UpdateText(',
       );
       expect(updateTextAt, greaterThan(0));
-      final String updateTextBody = window.substring(
-        updateTextAt,
-        window.indexOf('void FloatingLyricWindow::Highlight('),
+      final String updateTextBody = methodBody(
+        window,
+        'void FloatingLyricWindow::UpdateText(',
       );
       expect(
         updateTextBody.contains('ResetHoverLookupAnchor();'),
@@ -228,10 +230,7 @@ void main() {
       // 那个词，截出一段空表，于是断言报的是「缺置顶按钮」而不是「锚点找错了」。
       final int tableStart = toolbarHeader.indexOf('kGalHookSlotActions[');
       expect(tableStart, greaterThan(0), reason: '找不到 gal hook 槽表');
-      final String table = toolbarHeader.substring(
-        tableStart,
-        toolbarHeader.indexOf('};', tableStart),
-      );
+      final String table = balancedBlockFrom(toolbarHeader, tableStart);
       final List<String> actions = RegExp(
         '"([a-zA-Z]+)"',
       ).allMatches(table).map((RegExpMatch m) => m.group(1)!).toList();
@@ -297,51 +296,54 @@ void main() {
       );
     });
 
-    test('最小宽度跟着槽数走（下限必须不小于真实工具栏行宽）', () {
-      // 必须问 kMaxSlotCount：窗口下限要容得下**最宽**的那张 profile 槽表。
-      // 旧写法 RegExp('kSlotCount = (\\d+)') 分表之后是巧合正确 —— 它命中的是
-      // kGalHookSlotCount（尾部恰好含 "kSlotCount"），只是碰巧 gal 表更长；哪天
-      // 有声书表长过它，守卫就会拿小的那个数放过一个真能把按钮拖没的下限。
-      final Match? galCount = RegExp(
-        r'kGalHookSlotCount\s*=\s*(\d+)\s*;',
-      ).firstMatch(toolbarHeader);
-      final Match? audiobookCount = RegExp(
-        r'kAudiobookSlotCount\s*=\s*(\d+)\s*;',
-      ).firstMatch(toolbarHeader);
-      expect(galCount, isNotNull, reason: '找不到 kGalHookSlotCount');
-      expect(audiobookCount, isNotNull, reason: '找不到 kAudiobookSlotCount');
-      expect(
-        toolbarHeader.contains('constexpr int kMaxSlotCount'),
-        isTrue,
-        reason: 'kMaxSlotCount 必须存在——它是「最宽工具条」的单一真相',
+    test('最小宽度跟着当前 profile 的槽数走（下限必须不小于真实工具栏行宽）', () {
+      // 下限按**当前** profile 的槽数现算（hook 12 / OCR 14 / 有声书 6），不再是一个
+      // 按最宽表手调的常数：常数会让宽表（OCR）的浮窗把首尾按钮拖没，又让窄表白白
+      // 拖不窄。这里核对 MinStripWidthDip 真的从 SlotCount(toolbar_profile_) 与按钮
+      // 尺寸 / 间隙推导，并且余量非负——行宽 = N * 按钮 + (N-1) * 间隙 + 余量 ≥ 行宽。
+      final int start = window.indexOf(
+        'float FloatingLyricWindow::MinStripWidthDip() const {',
       );
-      final int slots = [
-        int.parse(galCount!.group(1)!),
-        int.parse(audiobookCount!.group(1)!),
-      ].reduce((int a, int b) => a > b ? a : b);
-      final Match? minWidth = RegExp(
-        r'kHookTextMinStripWidthDip = ([\d.]+)f;',
-      ).firstMatch(window);
-      expect(minWidth, isNotNull);
-      final double floor = double.parse(minWidth!.group(1)!);
-      // 行宽 = N * 按钮 + (N-1) * 间隙。两个尺寸必须**从源码读**：守卫自抄一份
-      // 数字，就会在源码把 30/10 调成 32/4 时继续用旧值算，算出的下限既不是
-      // 真实行宽、也没人发现它已经不看真实值了。
-      final Match? btn = RegExp(
-        r'kHookTextButtonSizeDip = ([\d.]+)f;',
-      ).firstMatch(window);
-      final Match? gap = RegExp(
-        r'kHookTextButtonGapDip = ([\d.]+)f;',
-      ).firstMatch(window);
-      expect(btn, isNotNull, reason: '找不到 kHookTextButtonSizeDip');
-      expect(gap, isNotNull, reason: '找不到 kHookTextButtonGapDip');
-      final double rowWidth =
-          slots * double.parse(btn!.group(1)!) +
-          (slots - 1) * double.parse(gap!.group(1)!);
+      expect(start, greaterThan(0), reason: '找不到 MinStripWidthDip 定义');
+      final String fn = methodBody(
+        window,
+        'float FloatingLyricWindow::MinStripWidthDip() const {',
+      );
       expect(
-        floor,
-        greaterThanOrEqualTo(rowWidth),
-        reason: '窗口下限比工具栏行还窄 = 用户能把自己的按钮拖没',
+        fn.contains('hook_toolbar::SlotCount(toolbar_profile_)'),
+        isTrue,
+        reason: '下限必须按当前 profile 的槽数算，不得写死',
+      );
+      expect(
+        RegExp(
+          r'kHookTextButtonSizeDip \* slots \+\s*'
+          r'kHookTextButtonGapDip \* \(slots - 1\) \+\s*'
+          r'kHookTextMinStripMarginDip',
+        ).hasMatch(fn),
+        isTrue,
+        reason: '下限 = 真实行宽（按钮 / 间隙常量从源码同一处取）+ 余量',
+      );
+      final Match? margin = RegExp(
+        r'kHookTextMinStripMarginDip = ([\d.]+)f;',
+      ).firstMatch(window);
+      expect(margin, isNotNull, reason: '找不到 kHookTextMinStripMarginDip');
+      expect(
+        double.parse(margin!.group(1)!),
+        greaterThanOrEqualTo(0),
+        reason: '余量为负 = 下限比工具栏行还窄，用户能把自己的按钮拖没',
+      );
+      // 运行中换 profile（hook ↔ OCR）时，比新下限窄的窗口必须就地加宽。
+      final int switchAt = window.indexOf(
+        'void FloatingLyricWindow::SetToolbarProfile(hook_toolbar::Profile profile) {',
+      );
+      expect(switchAt, greaterThan(0), reason: '找不到 SetToolbarProfile 定义');
+      expect(
+        methodBody(
+          window,
+          'void FloatingLyricWindow::SetToolbarProfile(hook_toolbar::Profile profile) {',
+        ).contains('MinStripWidthDip()'),
+        isTrue,
+        reason: '换 profile 后要按新下限夹宽度',
       );
     });
 

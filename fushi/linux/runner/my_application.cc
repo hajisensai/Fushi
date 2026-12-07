@@ -16,6 +16,7 @@
 #include "floating_lyric_channel.h"
 #include "gamescope_overlay.h"
 #include "global_lookup_channel.h"
+#include "subtitle_font_fallback_channel.h"
 #include "fushi_channel_names.h"
 #include "hang_watchdog.h"
 
@@ -25,6 +26,9 @@ struct _MyApplication {
   // 复制图片到剪贴板（`app.fushi.reader/clipboard_image`）。必须存住这个引用：
   // channel 一被回收，Dart 侧的调用就落成 MissingPluginException。
   FlMethodChannel* clipboard_image_channel;
+  // ASS 缺字体回退查询（`app.fushi.reader/subtitle_font_fallback`，fontconfig 版
+  // libass get_fallback，见 subtitle_font_fallback.h）。同样必须存住引用。
+  FlMethodChannel* subtitle_font_fallback_channel;
   // 第二次启动（文件关联 / `fushi://` 深链 / 终端 `fushi <路径>`）转交过来的参数，
   // 经 `app.fushi/external_video` 的 `openExternalVideo` 推给 Dart——与 Windows
   // WM_COPYDATA 落到的是同一个 Dart 处理（`_handleExternalVideoChannel`）。
@@ -267,6 +271,8 @@ static void my_application_activate(GApplication* application) {
   FlBinaryMessenger* messenger =
       fl_engine_get_binary_messenger(fl_view_get_engine(view));
   self->clipboard_image_channel = fushi_clipboard_image_channel_new(messenger);
+  self->subtitle_font_fallback_channel =
+      fushi_subtitle_font_fallback_channel_new(messenger);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->external_video_channel =
       fl_method_channel_new(messenger, fushi_channels::kExternalVideo,
@@ -370,6 +376,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->clipboard_image_channel);
+  g_clear_object(&self->subtitle_font_fallback_channel);
   g_clear_object(&self->external_video_channel);
   g_clear_object(&self->window_activation_channel);
   g_clear_object(&self->window_channel);

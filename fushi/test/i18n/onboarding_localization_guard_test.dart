@@ -252,7 +252,7 @@ bool _hasWords(String value) => RegExp(
 List<String> findVisibleLiterals(String source) {
   final String code = maskComments(source);
   final RegExp visible = RegExp(
-    r'''(?:\b(?:Text|SelectableText|Tooltip)\(\s*|\b(?:title|subtitle|label|labelText|hintText|helperText|tooltip|message|semanticLabel|semanticsLabel|description|actionLabel)\s*:\s*)(['"])((?:(?!\1)[^\\\n]|\\.)*)\1''',
+    r'''(?:\b(?:Text|SelectableText|FushiSelectableText|Tooltip)\(\s*|\b(?:title|subtitle|label|labelText|hintText|helperText|tooltip|message|semanticLabel|semanticsLabel|description|actionLabel)\s*:\s*)(['"])((?:(?!\1)[^\\\n]|\\.)*)\1''',
   );
   return <String>[
     for (final RegExpMatch m in visible.allMatches(code))

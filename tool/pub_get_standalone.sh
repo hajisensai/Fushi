@@ -30,8 +30,9 @@ standalone_packages=(
   tool/symindex
 )
 
-# 与根 workspace 那次 pub get 用同一份 SDK 自带的 dart：FLUTTER_ROOT（bootstrap.ps1 / CI 的
-# flutter-action 会设）优先，其次 PATH 上 flutter 旁边的 dart，最后才是 PATH 上的 dart。
+# 与根 workspace 那次 pub get 用同一份 SDK 自带的 dart：本 checkout 的 Flutter SDK 条目
+# （.dart_tool/fushi_flutter_root，ci/apply-patches.sh 建）优先，其次 FLUTTER_ROOT（bootstrap.ps1 /
+# CI 会设成条目），再其次 PATH 上 flutter 旁边的 dart，最后才是 PATH 上的 dart。
 # 这是唯一一份选择逻辑：别的脚本（tool/analyze_standalone.sh）经 --print-dart 取同一个结果，
 # 不另抄一份。
 #
@@ -39,6 +40,20 @@ standalone_packages=(
 # 模式与替换各自加单引号（'\' 换成 '/'），不靠数反斜杠的转义层数。POSIX 路径里没有反斜杠，
 # 原样不变。
 select_dart() {
+  # The checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart) first:
+  # the SDK the root pub get resolved with.
+  local record entry
+  record="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.dart_tool/fushi_flutter_root"
+  if [[ -f "$record" ]]; then
+    entry="$(sed -n 1p "$record" | tr -d '\r')"
+    # Only a complete entry (its manifest is written last), as
+    # tool/flutter_sdk_env.sh judges it; anything else falls through.
+    if [[ -n "$entry" && -f "$entry/bin/cache/fushi-sdk-entry.json" &&
+          -x "$entry/bin/dart" ]]; then
+      printf '%s\n' "$entry/bin/dart"
+      return
+    fi
+  fi
   if [[ -n "${FLUTTER_ROOT:-}" ]]; then
     local flutter_root="${FLUTTER_ROOT//'\'/'/'}"
     if [[ -x "$flutter_root/bin/dart" ]]; then

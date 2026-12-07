@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -152,7 +153,7 @@ class PopupDictionaryPage extends ConsumerStatefulWidget {
 }
 
 class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
-    with DictionaryPageMixin {
+    with DictionaryPageMixin, StateResourceScope<PopupDictionaryPage> {
   /// 独立查词页（外部弹窗）不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;
@@ -251,11 +252,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     // TODO-951 症状C：开页 seed 一个常驻隐藏热槽，弹窗 WebView 冷加载一次后全程复用
     // （与 reader/video/首页查词同范式），消除「每次查词重建 WebView 露白屏一瞬」。
     // 本页只在 AppModel 初始化完成后才挂载（独立查词窗的根组件在那之前只画加载态）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
     });
     if (widget.autoSearchOnOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted) return;
         _lookupWidgetSource();
       });
@@ -431,7 +432,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     _sourceTextCollapsed = widget.sourceTextCollapsed;
     // 热复用下的新请求独占原文视口：即便原文与上次相同也从头开始，再由原文条把被点的字
     // 滚进视口（[SourceLookupTextPanel.revealHighlight]）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted && _sourceScrollController.hasClients) {
         _sourceScrollController.jumpTo(0);
       }
@@ -449,7 +450,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     if (trimmed.isEmpty) {
       // 悬浮球「查词」/ 剪贴板为空：宿主有意推来空词，常驻热页回到只有搜索栏的
       // 初始态（隐藏上一次的结果、清空搜索框与源文本条），否则用户看到的是上一个词。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted || widget.searchTerm.trim().isNotEmpty) return;
         setState(() {
           _popup.dismissAt(0);
@@ -461,7 +462,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       });
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _lookupWidgetSource();
     });

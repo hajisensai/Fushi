@@ -22,6 +22,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
@@ -105,6 +106,9 @@ mixin DictionaryPageMixin {
   /// The AppModel instance. Each page accesses it differently, so the subclass
   /// exposes it through this getter.
   AppModel get mixinAppModel;
+
+  /// 本 mixin 读写偏好的唯一取用口。
+  PreferencesRepository get _mixinPrefs => mixinAppModel.prefsRepo;
 
   /// The active ThemeData. Used to determine dark/light mode for popups.
   ThemeData get mixinTheme;
@@ -255,7 +259,7 @@ mixin DictionaryPageMixin {
     required String matched,
   }) async {
     final ScreenOcrCardImage? source = miningCardImage;
-    if (source == null || !mixinAppModel.prefsRepo.screenOcrCardImage) {
+    if (source == null || !_mixinPrefs.screenOcrCardImage) {
       return AdvancedMiningSections.none;
     }
     return AdvancedMiningSections(
@@ -542,8 +546,7 @@ mixin DictionaryPageMixin {
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
-        (_popupResizePreview?.height ??
-            mixinAppModel.prefsRepo.popupMaxHeight) *
+        (_popupResizePreview?.height ?? _mixinPrefs.popupMaxHeight) *
         mixinAppModel.themeNotifier.appUiScale;
     final double effectiveMaxHeight = _popupResizePreview != null
         ? preferredMaxHeight
@@ -565,8 +568,7 @@ mixin DictionaryPageMixin {
       screen: screen,
       bottomDocked: _popupBottomDocked,
       maxWidth:
-          (_popupResizePreview?.width ??
-              mixinAppModel.prefsRepo.popupMaxWidth) *
+          (_popupResizePreview?.width ?? _mixinPrefs.popupMaxWidth) *
           mixinAppModel.themeNotifier.appUiScale,
       maxHeight: forcedDock
           ? lookupHostDockedHeight(screen)
@@ -605,8 +607,8 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        mixinAppModel.prefsRepo.popupMaxWidth,
-        mixinAppModel.prefsRepo.popupMaxHeight,
+        _mixinPrefs.popupMaxWidth,
+        _mixinPrefs.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -618,10 +620,7 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(
-          mixinAppModel.prefsRepo.popupMaxWidth,
-          mixinAppModel.prefsRepo.popupMaxHeight,
-        );
+        LookupSize(_mixinPrefs.popupMaxWidth, _mixinPrefs.popupMaxHeight);
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
@@ -638,8 +637,8 @@ mixin DictionaryPageMixin {
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      mixinAppModel.prefsRepo.setPopupMaxWidth(committed.width);
-      mixinAppModel.prefsRepo.setPopupMaxHeight(committed.height);
+      _mixinPrefs.setPopupMaxWidth(committed.width);
+      _mixinPrefs.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -744,8 +743,7 @@ mixin DictionaryPageMixin {
   ) async {
     final ScreenOcrCardImage? source = miningCardImage;
     if (source == null) return null;
-    final AppModel model = mixinAppModel;
-    if (!model.prefsRepo.screenOcrCardImage) return null;
+    if (!_mixinPrefs.screenOcrCardImage) return null;
     final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
       overrides,
     );
@@ -755,12 +753,12 @@ mixin DictionaryPageMixin {
       case ScreenOcrCardImageKind.auto:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.prefsRepo.miningImageQuality,
+          imageTier: _mixinPrefs.miningImageQuality,
         );
       case ScreenOcrCardImageKind.crop:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.prefsRepo.miningImageQuality,
+          imageTier: _mixinPrefs.miningImageQuality,
           crop: plan.crop,
           mosaic: plan.mosaic,
         );
@@ -786,6 +784,7 @@ mixin DictionaryPageMixin {
     return CrossAppAudioCapture.instance.prepareSentenceAudio(
       snapshot,
       overrides: overrides,
+      audioFormat: _mixinPrefs.miningAudioFormat,
     );
   }
 
@@ -797,8 +796,8 @@ mixin DictionaryPageMixin {
     final ScreenOcrCardImage? frameSource = miningCardImage;
     if (frameSource != null &&
         screenOcrCardFrameNeeded(
-          cardImageEnabled: mixinAppModel.prefsRepo.screenOcrCardImage,
-          frameOnMine: mixinAppModel.prefsRepo.screenOcrCardFrameOnMine,
+          cardImageEnabled: _mixinPrefs.screenOcrCardImage,
+          frameOnMine: _mixinPrefs.screenOcrCardFrameOnMine,
           overrides: overrides,
         )) {
       if (!mounted) return const MinePopupResult.cancelled();
@@ -986,10 +985,15 @@ mixin DictionaryPageMixin {
     );
   }
 
-  /// Checks whether a card for [expression] / [reading] already exists in Anki.
-  Future<bool> checkDuplicate(String expression, String reading) async {
+  /// Checks whether a card for [expression] / [reading] already exists in Anki
+  /// （[overrides] 非 null = 按制卡方案问「这种卡」，拍板台 b1JDe8McbS）。
+  Future<bool> checkDuplicate(
+    String expression,
+    String reading, [
+    MiningRequestOverrides? overrides,
+  ]) async {
     final repo = ref.read(ankiRepositoryProvider);
-    return repo.isDuplicate(expression, reading);
+    return repo.isDuplicateFor(expression, reading, overrides);
   }
 
   /// TODO-614：当用户把覆写范围设为「全部」（[AnkiOverwriteScope.all]）时，按与查重
@@ -1042,6 +1046,7 @@ mixin DictionaryPageMixin {
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
@@ -1496,7 +1501,7 @@ mixin DictionaryPageMixin {
               return;
             }
             final double preferredMaxHeight =
-                mixinAppModel.prefsRepo.popupMaxHeight *
+                _mixinPrefs.popupMaxHeight *
                 mixinAppModel.themeNotifier.appUiScale;
             // JS 上报的视口是 WebView 的布局高度，对应的外壳是
             // [fullPopupHeight]（WebView 按它布局），不是裁剪后的 pos.height。
@@ -1643,7 +1648,7 @@ mixin DictionaryPageMixin {
           headerWidget: buildPopupHeaderFor(index),
           topBarScale: dictionaryPopupTopBarScale(
             appUiScale: mixinAppModel.popupDictionary.popupUiScale,
-            dictionaryFontSize: mixinAppModel.prefsRepo.dictionaryFontSize,
+            dictionaryFontSize: _mixinPrefs.dictionaryFontSize,
           ),
         ),
       ),

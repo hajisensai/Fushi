@@ -42,6 +42,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -51,6 +52,7 @@ import 'package:fushi/src/models/preference_keys.dart'
     show kSrsLapisMigrationReminderPrefKey;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart';
 import 'package:fushi/src/srs/srs_device_view.dart';
 import 'package:fushi/src/srs/srs_library.dart';
 import 'package:fushi/src/srs/srs_persisted_ids.dart';
@@ -60,6 +62,7 @@ import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -68,6 +71,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 
 export 'package:fushi_engine/srs/srs_unavailable.dart';
+export 'package:fushi/src/srs/srs_mining_choices.dart';
 
 /// 复习模块此刻是否可见（用户意愿 + 平台判据的唯一合成，见 [ModuleVisibility]）。
 final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
@@ -142,23 +146,6 @@ final Provider<MiningDestination> hostMiningDestinationProvider =
         ),
       ),
     );
-
-/// 制卡设置里「Fushi 复习」分组的数据：可选牌组 / 笔记类型 + 当前偏好解析后的落地
-/// 位置（含被删回落）。
-class SrsMiningChoices {
-  const SrsMiningChoices({
-    required this.decks,
-    required this.noteTypes,
-    required this.resolved,
-    required this.lapisNoteTypeId,
-  });
-
-  /// (牌组 id, 「父::子」全名)，按全名排。
-  final List<(String, String)> decks;
-  final List<SrsNoteTypeView> noteTypes;
-  final SrsResolvedMiningDestination resolved;
-  final String lapisNoteTypeId;
-}
 
 /// 复习卡面外观（按 profile 的偏好；改动即时生效，卡面经 `__fushiSrsSetTheme` 原地换）。
 final Provider<SrsCardAppearance> srsCardAppearanceProvider =
@@ -256,6 +243,27 @@ final Provider<bool> srsReviewInlineEditProvider = Provider<bool>(
   ),
 );
 
+/// 复习朗读（按 profile 偏好，srs_review_tts.dart）：`{{tts}}`、选中朗读、没有音频的字段出朗读键。
+final Provider<SrsReviewTts> srsReviewTtsProvider = Provider<SrsReviewTts>(
+  (Ref ref) => SrsReviewTts.decode(
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository prefs) => prefs.srsReviewTts,
+      ),
+    ),
+  ),
+);
+
+/// 复习卡面朗读键的合成与落盘缓存（srs_card_tts_audio.dart），全应用一份（进行中的合成按它去重）。
+final Provider<SrsCardTtsAudio> srsCardTtsAudioProvider =
+    Provider<SrsCardTtsAudio>((Ref ref) {
+      final AppModel app = ref.read(appProvider);
+      return SrsCardTtsAudio.of(
+        prefs: ref.read(preferencesRepositoryProvider),
+        dictionaryLanguages: () => app.installedDictionarySourceLanguages,
+      );
+    });
+
 /// 复习卡面音频音量（0–1，按 profile 偏好，默认 1）：卡面点播与自动连播都按它播。
 final Provider<double> srsReviewVolumeProvider = Provider<double>(
   (Ref ref) => ref.watch(
@@ -283,33 +291,46 @@ final Provider<String?> srsCardFontRootProvider = Provider<String?>((Ref ref) {
 });
 
 /// 订阅 [srsRevisionProvider] 与制卡去向偏好；store 不可用时为 null。
-final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
-    FutureProvider<SrsMiningChoices?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
-      final SrsMiningDestination destination = ref.watch(
-        appProvider.select((AppModel app) => app.srsMiningDestination),
-      );
-      // 落点选项列的是制卡要落的那份库（激活配置解析出的），不是复习页此刻切到的那份。
-      final String libraryUid = await ref.watch(
-        srsLibrariesProvider.selectAsync((SrsLibraries l) => l.activeUid),
-      );
-      ref.watch(srsStoreProvider);
-      final SrsDbStore? store = await srsLibraryStore(
-        ref,
-        libraryUid: libraryUid,
-      );
-      if (store == null) return null;
-      final SrsDeckTree tree = await store.deckTree();
-      final List<(String, String)> decks = <(String, String)>[
-        for (final SrsDeckView d in tree.decks) (d.id, tree.fullName(d.id)),
-      ]..sort(((String, String) a, (String, String) b) => a.$2.compareTo(b.$2));
-      return SrsMiningChoices(
-        decks: decks,
-        noteTypes: await store.noteTypes(),
-        resolved: await resolveSrsMiningDestination(store, destination),
-        lapisNoteTypeId: store.lapisNoteTypeId,
-      );
-    });
+final FutureProvider<SrsMiningChoices?>
+srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
+  ref.watch(srsRevisionProvider);
+  final SrsMiningDestination destination = ref.watch(
+    appProvider.select((AppModel app) => app.srsMiningDestination),
+  );
+  // 落点选项列的是制卡要落的那份库（激活配置解析出的），不是复习页此刻切到的那份。
+  final String libraryUid = await ref.watch(
+    srsLibrariesProvider.selectAsync((SrsLibraries l) => l.activeUid),
+  );
+  ref.watch(srsStoreProvider);
+  final SrsDbStore? store = await srsLibraryStore(ref, libraryUid: libraryUid);
+  if (store == null) return null;
+  final SrsDeckTree tree = await store.deckTree();
+  final List<(String, String)> decks = <(String, String)>[
+    for (final SrsDeckView d in tree.decks) (d.id, tree.fullName(d.id)),
+  ]..sort(((String, String) a, (String, String) b) => a.$2.compareTo(b.$2));
+  final List<SrsNoteTypeView> noteTypes = await store.noteTypes();
+  final SrsResolvedMiningDestination resolved =
+      await resolveSrsMiningDestination(store, destination);
+  final SrsMiningDestination canonical = resolved.destination ?? destination;
+  final Map<String, List<SrsSchemeField>> schemeFields =
+      <String, List<SrsSchemeField>>{
+        for (final SrsNoteTypeView type in noteTypes)
+          if (type.deletedAt == null)
+            type.id: srsMiningSchemeFieldsFor(store, type, canonical),
+      };
+  // 内置 Lapis 不一定有类型记录（落点解析里 null = Lapis），字段照样要列得出来。
+  schemeFields.putIfAbsent(
+    store.lapisNoteTypeId,
+    () => srsMiningSchemeFieldsFor(store, null, canonical),
+  );
+  return SrsMiningChoices(
+    decks: decks,
+    noteTypes: noteTypes,
+    resolved: resolved,
+    lapisNoteTypeId: store.lapisNoteTypeId,
+    schemeFieldsByType: schemeFields,
+  );
+});
 
 /// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
@@ -643,13 +664,10 @@ Future<SrsDbStore?> srsLibraryStore(
   final SrsDbStore? viewed = await ref.read(srsStoreProvider.future);
   if (viewed == null) return null;
   if (viewed.profileUid == libraryUid) return viewed;
-  final AppModel app = ref.read(appProvider);
+  final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
   return ref
       .read(srsProfileStoresProvider)
-      .storeFor(
-        libraryUid,
-        fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
-      );
+      .storeFor(libraryUid, fallbackRolloverHour: () => prefs.statDayResetHour);
 }
 
 /// 当前 profile 的 SRS 媒体目录（`<support>/srs_media/<profileUid>/`）；模块关着时为 null。

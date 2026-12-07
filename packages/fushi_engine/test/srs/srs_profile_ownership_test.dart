@@ -154,6 +154,9 @@ Future<String> _outcome(Future<Object?> Function() run) async {
     return 'ArgumentError';
   } on SrsRemoteStoreError catch (e) {
     return 'remote ${e.status} ${e.code}';
+  } on SrsMergeRejected catch (e) {
+    // 合并重复笔记的拒绝是类型化的（BUG-5724）：别人的笔记在这份 profile 里就是「不在」。
+    return 'mergeRejected ${e.reason.name}';
   }
 }
 

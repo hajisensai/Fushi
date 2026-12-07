@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 首页首帧调用：迁移写下的报告还没提示过就弹一次（标记先清再弹，见
@@ -39,6 +40,7 @@ String comboLeafLabel(String leafId) => switch (leafId) {
   FushiComboNode.miningNoteType => t.profile_combo_leaf_mining_note_type,
   FushiComboNode.miningTagsDupes => t.profile_combo_leaf_mining_tags_dupes,
   FushiComboNode.miningCardContent => t.profile_combo_leaf_mining_card_content,
+  FushiComboNode.miningButtons => t.profile_combo_leaf_mining_buttons,
   FushiComboNode.appearanceTheme => t.profile_combo_leaf_appearance_theme,
   FushiComboNode.appearanceFonts => t.profile_combo_leaf_appearance_fonts,
   FushiComboNode.appearanceReaderStyle =>
@@ -83,12 +85,10 @@ Future<void> showComboMigrationReportDialog(
   context: context,
   builder: (BuildContext dialogContext) => FushiAlertDialog(
     key: const ValueKey<String>('combo_migration_report'),
-    icon: const FushiIcon(Icons.account_tree_outlined),
+    icon: const FushiIcon(FushiIcons.profiles),
     title: Text(t.profile_combo_migration_title),
-    content: SingleChildScrollView(
-      child: FushiEntranceScope(
-        child: ComboMigrationReportBody(report: report),
-      ),
+    content: FushiEntranceScope(
+      child: ComboMigrationReportBody(report: report),
     ),
     actions: <Widget>[
       FushiTextButton(

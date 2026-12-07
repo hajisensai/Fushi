@@ -49,6 +49,7 @@ import 'package:fushi/src/sync/desktop_oauth_wait_dialog.dart';
 import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
+import 'package:fushi/src/sync/remote_debug_settings.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectRoute, probeInterconnectRouteCredential;
 import 'package:fushi/src/updates/host_self_update_service.dart'
@@ -57,7 +58,7 @@ import 'package:fushi/src/sync/interconnect_source_share_items.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart' show RemoteBookClient;
 import 'package:fushi/src/sync/hidden_remote_books.dart'
-    show resolveShelfRemoteBookClient;
+    show resolveShelfRemoteBookSources;
 import 'package:fushi/src/sync/remote_book_source_host.dart'
     show remoteBookSourceHost;
 import 'package:fushi/src/pages/implementations/hidden_remote_books_page.dart';
@@ -65,6 +66,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/sync/mine_to_server_target_picker.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
@@ -139,6 +141,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// [summarizeSyncReport] 的实现搬去了 manual_sync_ui.dart（媒体页下拉同步共用），
 /// 这里再导出一次以保持既有导入点（test/sync/sync_summary_test.dart）不变。
@@ -1199,6 +1202,32 @@ SettingsDestination buildInterconnectDestination() {
           ),
         ],
       ),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：本机的调试窗口（用户手动开、到点强制关，开着时
+      // 已配对设备可只读看本机日志；本机当 client 时自动推给所连 host），与看别的设备日志的
+      // 入口。host / client 两种角色都讲得通，只跟互联总开关走。
+      SettingsSection(
+        id: 'interconnect.remote_debug.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.interconnect_remote_debug_title,
+        visible: interconnectActive,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug',
+            searchTitle: t.interconnect_remote_debug_title,
+            icon: FushiIcons.timer,
+            builder: (SettingsContext ctx) => RemoteDebugWindowTile(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
+          ),
+          SettingsNavigationItem(
+            id: 'interconnect.remote_debug_viewer',
+            title: t.interconnect_remote_debug_viewer,
+            subtitle: t.interconnect_remote_debug_viewer_hint,
+            icon: FushiIcons.code,
+            child: _buildRemoteDebugViewerPage,
+          ),
+        ],
+      ),
     ],
   );
 }
@@ -1304,6 +1333,31 @@ SettingsDestination _buildInterconnectDevicesPage() {
             icon: FushiIcons.wifi,
             builder: (SettingsContext ctx) =>
                 _LanDiscoveryWidget(settingsContext: ctx),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「查看远程调试日志」子页：所连主机 + 推到本机的各设备，点进去看那一路日志。
+/// 看日志的 CLI 入口是 `fushi_cli debug host-logs / peers / peer-logs`（-f 跟随）。
+SettingsDestination _buildRemoteDebugViewerPage() {
+  return SettingsDestination(
+    id: SettingsDestinationId.interconnect,
+    title: t.interconnect_remote_debug_viewer,
+    icon: FushiIcons.code,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'interconnect.remote_debug_viewer.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug_viewer.sources',
+            icon: FushiIcons.code,
+            builder: (SettingsContext ctx) => RemoteDebugSourcesList(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
           ),
         ],
       ),
@@ -1540,10 +1594,10 @@ SettingsItem buildHiddenRemoteBooksItem() {
       (_) => HiddenRemoteBooksPage(
         prefs: ctx.appModel.prefsRepo,
         // 只读核对：不在远端建同步根（BUG-3245）。
-        remoteClientLoader: () => resolveShelfRemoteBookClient(
+        remoteSourcesLoader: () async => (await resolveShelfRemoteBookSources(
           ctx.appModel.database,
           createRootFolder: false,
-        ),
+        )).sources,
         sourceHostResolver: (RemoteBookClient client) =>
             remoteBookSourceHost(ctx.appModel.database, client),
       ),

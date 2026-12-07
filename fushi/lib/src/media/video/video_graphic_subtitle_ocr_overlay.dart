@@ -19,6 +19,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 
 /// 识别触发的防抖：逐帧步进 / 连续 seek 时只识别停下来的那一帧。
@@ -197,7 +198,8 @@ class VideoGraphicSubtitleOcrOverlay extends StatefulWidget {
 typedef _FrameKey = ({int positionMs, String? trackId});
 
 class _VideoGraphicSubtitleOcrOverlayState
-    extends State<VideoGraphicSubtitleOcrOverlay> {
+    extends State<VideoGraphicSubtitleOcrOverlay>
+    with StateResourceScope<VideoGraphicSubtitleOcrOverlay> {
   GraphicSubtitleOcrSession? _session;
   GraphicSubtitleOcrFrame? _frame;
   _FrameKey? _key;
@@ -244,8 +246,6 @@ class _VideoGraphicSubtitleOcrOverlayState
   /// 那次事件已经过去，不能再等下一次（暂停态不会再有），要立即重截。
   bool _framePresentedWhileCapturing = false;
 
-  StreamSubscription<void>? _framePresentedSub;
-
   /// 当前帧的识别是不是手动豁免出来的（决定「没有字」与不可用提示照报）。
   bool get _manualFrame => _manualKey != null && _manualKey == _key;
 
@@ -259,10 +259,7 @@ class _VideoGraphicSubtitleOcrOverlayState
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
-    _framePresentedSub = widget.controller.framePresented.listen(
-      _onFramePresented,
-    );
+    _bindController();
     // 首帧 build 之前：直接赋值，不走 setState。
     _offerEnable = _enableHintWanted();
     _onControllerChanged();
@@ -272,12 +269,7 @@ class _VideoGraphicSubtitleOcrOverlayState
   void didUpdateWidget(VideoGraphicSubtitleOcrOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
-      unawaited(_framePresentedSub?.cancel());
-      _framePresentedSub = widget.controller.framePresented.listen(
-        _onFramePresented,
-      );
+      _bindController();
       _reset();
       _key = null;
       _manualKey = null;
@@ -290,6 +282,15 @@ class _VideoGraphicSubtitleOcrOverlayState
     } else {
       _syncEnableHint();
     }
+  }
+
+  /// 挂控制器的变更通知与「新帧已显示」事件；槽位化，换控制器时同槽位重挂。
+  void _bindController() {
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    ownSubscription(
+      widget.controller.framePresented.listen(_onFramePresented),
+      slot: #framePresented,
+    );
   }
 
   /// 手动识别一次：已经暂停就落到当前帧；正在播放（页面刚发了暂停、状态还没回来）就
@@ -324,8 +325,7 @@ class _VideoGraphicSubtitleOcrOverlayState
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
-    unawaited(_framePresentedSub?.cancel());
+    releaseResources();
     _settle?.cancel();
     _statusFade?.cancel();
     _generation++;
@@ -405,7 +405,10 @@ class _VideoGraphicSubtitleOcrOverlayState
     _reset();
     _key = key;
     if (key == null) return;
-    _settle = Timer(kGraphicSubtitleOcrSettleDelay, () => _recognize());
+    _settle = ownTimer(
+      Timer(kGraphicSubtitleOcrSettleDelay, () => _recognize()),
+      slot: #settle,
+    );
   }
 
   /// 丢弃当前结果与在途识别（播放 / seek / 换轨）。
@@ -428,11 +431,14 @@ class _VideoGraphicSubtitleOcrOverlayState
     _statusFade = null;
     if (graphicSubtitlePauseOcrStatusAutoHides(status)) {
       final int generation = _generation;
-      _statusFade = Timer(kGraphicSubtitleOcrStatusHintDuration, () {
-        if (mounted && generation == _generation) {
-          _setStatus(GraphicSubtitlePauseOcrStatus.idle);
-        }
-      });
+      _statusFade = ownTimer(
+        Timer(kGraphicSubtitleOcrStatusHintDuration, () {
+          if (mounted && generation == _generation) {
+            _setStatus(GraphicSubtitlePauseOcrStatus.idle);
+          }
+        }),
+        slot: #statusFade,
+      );
     }
     if (status == _status) return;
     if (mounted) {

@@ -60,6 +60,11 @@ class SchedRemoteNodeState {
   int memShortUntilUs = 0;
   int memShortStreak = 0;
 
+  /// How many units the batch it last refused for memory had (0: none
+  /// since a batch last ran there): its next batch takes at most half
+  /// (SchedNode.memShortUnits, sched_policy.dart _cut).
+  int memShortUnits = 0;
+
   /// Prepare keys it failed to prepare, and until when.
   Map<String, int> cannotPrepareUntilUs = <String, int>{};
 
@@ -85,6 +90,7 @@ class SchedRemoteNodeState {
     'memShortWhy': memShortWhy,
     'memShortUntilUs': memShortUntilUs,
     'memShortStreak': memShortStreak,
+    'memShortUnits': memShortUnits,
     'cannotPrepareUntilUs': cannotPrepareUntilUs,
   };
 
@@ -122,6 +128,7 @@ class SchedRemoteNodeState {
       ..memShortWhy = str('memShortWhy')
       ..memShortUntilUs = integer('memShortUntilUs')
       ..memShortStreak = integer('memShortStreak')
+      ..memShortUnits = integer('memShortUnits')
       ..cannotPrepareUntilUs = <String, int>{
         if (data['cannotPrepareUntilUs'] is Map)
           for (final MapEntry<Object?, Object?> e

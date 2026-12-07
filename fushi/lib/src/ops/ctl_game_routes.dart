@@ -7,7 +7,11 @@ import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show ProfileMediaKind, GalgameSessionRow, GalgameSourceRow;
+    show
+        GalgameCoverOrigin,
+        GalgameSessionRow,
+        GalgameSourceRow,
+        ProfileMediaKind;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -32,6 +36,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -77,6 +82,64 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// 不合并成一个「成功」；`e2e_verified` 永远不是本接口能证明的（见 docs/agent/galgame-hooking.md）。
 List<CtlRoute> buildGameCtlRoutes(OpContext context) =>
     buildGameCtlRoutesWith(_AppGameCtlHost(context), gates: context.gates);
+
+/// 已迁到 [OpSpec] 的 game 操作（声明在 `packages/fushi_cli/lib/src/ops/specs/game_ocr_ops.dart`），
+/// 路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下。
+List<FushiOp> buildGameOcrOps(OpContext context) => buildGameOcrOpsWith(
+  _AppGameCtlHost(context),
+  availability: context.gates.galgameHook,
+);
+
+/// OCR 游戏模式「暂停识别」（拍板台 wkU3PmrlF0 方案 b 的游戏画面浮条同一个
+/// [GalHookSessionController.setOcrPaused]）。暂停只属于本局，撤销 = 设回执行前的状态。
+@visibleForTesting
+List<FushiOp> buildGameOcrOpsWith(
+  GameCtlHost host, {
+  OpAvailability Function()? availability,
+}) => <FushiOp>[
+  GameOcrOps.pause.bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final GalHookSessionState state = host.snapshot().state;
+      if (!state.isActive || !state.isOcrMode) {
+        throw const CtlFailure.conflict('没有正在进行的 OCR 捕获会话（先 game ocr start）');
+      }
+      host.setOcrPaused(args.boolean(GameOcrOps.paused)!);
+      return galHookCtlOcrJson(host.snapshot().state);
+    },
+    undo: OpUndo(
+      capture: (OpArgs args) async => <String, Object?>{
+        'paused': host.snapshot().state.ocrPaused,
+        'startedAt': host.snapshot().state.sessionStartedAt?.toIso8601String(),
+      },
+      record: (OpArgs args, Map<String, Object?> before, Object? result) =>
+          OpUndoRecord(
+            payload: <String, Object?>{
+              ...before,
+              'after': args.boolean(GameOcrOps.paused),
+            },
+            before: before['paused'] == true ? 'paused' : 'running',
+            after: args.boolean(GameOcrOps.paused) == true
+                ? 'paused'
+                : 'running',
+          ),
+      revert: (Map<String, Object?> payload) async {
+        final GalHookSessionState state = host.snapshot().state;
+        // 暂停只属于那一局：会话已换 / 已停就没有可撤的东西了。
+        if (!state.isActive ||
+            !state.isOcrMode ||
+            state.sessionStartedAt?.toIso8601String() != payload['startedAt']) {
+          return const OpUndoOutcome.superseded('那一局 OCR 捕获已经结束');
+        }
+        if (state.ocrPaused != payload['after']) {
+          return const OpUndoOutcome.superseded('之后又手动暂停 / 恢复过');
+        }
+        host.setOcrPaused(payload['paused'] == true);
+        return const OpUndoOutcome.done();
+      },
+    ),
+  ),
+];
 
 /// 测试入口：注入假的 [GameCtlHost]。
 @visibleForTesting
@@ -435,6 +498,9 @@ abstract interface class GameCtlHost {
   /// 会话中开关二值化预处理。
   void setOcrBinarize(bool binarize);
 
+  /// 会话中暂停 / 恢复识别（只属于本局）。
+  void setOcrPaused(bool paused);
+
   /// [thread] 为 null = 清除选择。
   Future<bool> selectThread(TexthookerTextThread? thread);
 
@@ -561,6 +627,7 @@ class _AppGameCtlHost implements GameCtlHost {
   final OpContext context;
 
   AppModel get _app => context.appModel;
+  PreferencesRepository get _prefs => _app.prefsRepo;
 
   GalHookSessionController get _session => GalHookSessionController.instance;
 
@@ -753,32 +820,33 @@ class _AppGameCtlHost implements GameCtlHost {
       _app.galgameRepo.updateEntry(entry);
 
   /// 库页「设置封面」去掉文件对话框：同一个 [MediaCoverService.applyGameCover]
-  /// （拷盘 + 双键驱逐）→ `setCoverPath`。
+  /// （拷盘 + 双键驱逐），经 [GalgameRepository.replaceCover] 记成用户挑的图。
   @override
-  Future<String?> importCoverFile(String gameId, String sourcePath) async {
-    final String? saved = await MediaCoverService.applyGameCover(
-      gameId: gameId,
-      sourcePath: sourcePath,
-    );
-    if (saved == null) return null;
-    await _app.galgameRepo.setCoverPath(gameId, saved);
-    return saved;
-  }
+  Future<String?> importCoverFile(String gameId, String sourcePath) async =>
+      (await _app.galgameRepo.replaceCover(gameId, () async {
+        final String? saved = await MediaCoverService.applyGameCover(
+          gameId: gameId,
+          sourcePath: sourcePath,
+        );
+        return saved == null
+            ? null
+            : (path: saved, origin: GalgameCoverOrigin.userFile);
+      }))?.path;
 
+  /// 自动获取封面（库页同一条级联）；解析期间条目被移除就不回填（仓储判据）。
   @override
-  Future<String?> autoCover(GalgameEntry game) async {
-    final ResolvedGameCover? resolved = await autoResolveGameCover(
-      gameId: game.id,
-      gameName: game.displayName,
-      exePath: game.exePath,
-      workdir: game.workdir,
-    );
-    if (resolved == null) return null;
-    // 解析期间条目可能已被移除：仓储按 id 更新，行不在就不回填（库页同判据）。
-    if (_app.galgameRepo.byId(game.id) == null) return null;
-    await _app.galgameRepo.setCoverPath(game.id, resolved.path);
-    return resolved.path;
-  }
+  Future<String?> autoCover(GalgameEntry game) async =>
+      (await _app.galgameRepo.replaceCover(game.id, () async {
+        final ResolvedGameCover? resolved = await autoResolveGameCover(
+          gameId: game.id,
+          gameName: game.displayName,
+          exePath: game.exePath,
+          workdir: game.workdir,
+        );
+        return resolved == null
+            ? null
+            : (path: resolved.path, origin: resolved.origin);
+      }))?.path;
 
   @override
   Future<String?> removeGame(
@@ -930,7 +998,7 @@ class _AppGameCtlHost implements GameCtlHost {
     return (
       region:
           remembered.region ??
-          GalOcrRegion.fromJsonString(_app.prefsRepo.galOcrRegionJson) ??
+          GalOcrRegion.fromJsonString(_prefs.galOcrRegionJson) ??
           GalOcrRegion.defaultDialogue,
       binarize: remembered.binarize,
     );
@@ -946,7 +1014,7 @@ class _AppGameCtlHost implements GameCtlHost {
   }) async {
     final GalOcrRecognizerResolution resolution =
         await resolveGalOcrRecognizerFromPrefs(
-          _app.prefsRepo,
+          _prefs,
           localService: context.ref.read(mangaOcrServiceProvider),
         );
     final GalOcrRecognize? recognize = resolution.recognize;
@@ -964,7 +1032,7 @@ class _AppGameCtlHost implements GameCtlHost {
       binarize: binarize,
       recognize: recognize,
     );
-    unawaited(_app.prefsRepo.setGalOcrRegionJson(jsonEncode(region.toJson())));
+    unawaited(_prefs.setGalOcrRegionJson(jsonEncode(region.toJson())));
     unawaited(
       profileVm.enterWorkSession(
         owner: _session,
@@ -980,6 +1048,9 @@ class _AppGameCtlHost implements GameCtlHost {
 
   @override
   void setOcrBinarize(bool binarize) => _session.setOcrBinarize(binarize);
+
+  @override
+  void setOcrPaused(bool paused) => _session.setOcrPaused(paused);
 
   @override
   Future<bool> selectThread(TexthookerTextThread? thread) =>
@@ -1050,13 +1121,14 @@ class _AppGameCtlHost implements GameCtlHost {
       fields: fields,
       sentenceOverride: sentence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.prefsRepo.miningImageQuality,
-        audioTier: model.prefsRepo.miningAudioQuality,
+        imageTier: _prefs.miningImageQuality,
+        audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
       updateNoteId: updateNoteId,
-      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
+      addTitleTag: _prefs.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
       stillFormat: mining.stillFormat,
@@ -2516,6 +2588,7 @@ class _GameCtl {
       japaneseLocaleMode: game.japaneseLocaleMode,
       language: game.language,
       coverPath: game.coverPath,
+      coverOrigin: game.coverOrigin,
       addedAt: game.addedAt,
       playStatus: game.playStatus,
       primarySource: game.primarySource,
@@ -2794,12 +2867,14 @@ Map<String, Object?> galHookCtlSessionJson(GameCtlSessionSnapshot snap) {
 }
 
 /// OCR 游戏模式的设置快照（`game status` 的 `session.ocr`、`game ocr region` 的应答）。
-/// 撤销按 region + binarize 比对，issue 是泵的健康状况、不参与撤销。
+/// `game ocr region` 的撤销按 region + binarize 比对；paused 由 `game.ocr.pause` 自己撤销，
+/// issue 是泵的健康状况，都不参与 region 的撤销。
 @visibleForTesting
 Map<String, Object?> galHookCtlOcrJson(GalHookSessionState s) =>
     <String, Object?>{
       'region': s.ocrRegion?.toJson(),
       'binarize': s.ocrBinarize,
+      'paused': s.ocrPaused,
       'issue': s.ocrIssue.name,
     };
 

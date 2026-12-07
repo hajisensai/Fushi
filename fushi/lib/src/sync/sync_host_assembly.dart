@@ -14,6 +14,8 @@ import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -1128,6 +1130,7 @@ class SyncHostAssembly extends ChangeNotifier
       compression: () => MiningMediaCompression.resolve(
         imageTier: _prefs.miningImageQuality,
         audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
         format: _prefs.galMiningAnimatedFormat,
       ),
       imageMode: _prefs.galMiningImageMode,

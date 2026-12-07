@@ -102,7 +102,9 @@ void main() {
       );
       final String initBody = mineButtonBlock.substring(initIdx);
       expect(
-        initBody.contains("'duplicateCheck', { expression, reading }"),
+        // dupArgs = { expression, reading }（方案按钮再带 overrides，拍板台 b1JDe8McbS）。
+        initBody.contains("'duplicateCheck', dupArgs") &&
+            source.contains(': { expression, reading };'),
         isTrue,
         reason: 'the scheduled state probe must still query real Anki state',
       );

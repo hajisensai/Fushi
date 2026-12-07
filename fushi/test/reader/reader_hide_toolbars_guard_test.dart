@@ -42,8 +42,11 @@ void main() {
     expect(sync, contains('ReaderFushiSource.instance.hideToolbars'));
     expect(sync, contains('prefsRepo.floatingBallInApp'));
     expect(sync, contains('_syncTapGateJs();'));
-    expect(src, contains('prefsRepo.addListener(_onPrefsRepoChanged);'));
-    expect(src, contains('prefsRepo.removeListener(_onPrefsRepoChanged);'));
+    // 监听经 StateResourceScope 登记（BUG-5604）：挂与摘由同一条登记负责。
+    expect(
+      src,
+      contains('listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);'),
+    );
     // 设置页拨开关走重锚通道，那条回调里要同步状态。
     final int hook = src.indexOf('chromeReanchor: () {');
     expect(hook, isNot(-1));

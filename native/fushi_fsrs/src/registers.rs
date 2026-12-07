@@ -524,9 +524,18 @@ impl<'e, 'a> Entity<'e, 'a> {
     }
 
     /// 内容类待裁决（Dart `SrsNoteView.hasPendingDecision`）。
+    ///
+    /// 已删除的实体只看「与删除并发的修改」：删除是这条记录上最后的决定，被删的内容既看不见也没法编辑，上面遗留的字段
+    /// 冲突此刻没有要用户决定的事（BUG-5881：两台设备各改过同一字段、之后一台删掉，「确认删除」只再写一次删除，
+    /// 字段冲突那一半判据不受删除影响，行一直挂在「等你决定的笔记」里）。恢复（删除寄存器回到 null）后字段冲突照旧
+    /// 算待裁决——寄存器本身没动，恢复写的是删除键，实体照常重算。改这里的判据要同时升两代缓存的修订号
+    /// （新代 `store/gen4/cache.rs` `CACHE_RULES`，协议 3 `store/cache_rev.rs` `CACHE_REVISION`）。
     fn pending_decision(&self, concurrent: &[usize]) -> bool {
-        self.regs.iter().any(|r| r.conflicted)
-            || (self.deleted_at().is_some() && !concurrent.is_empty())
+        if self.deleted_at().is_some() {
+            !concurrent.is_empty()
+        } else {
+            self.regs.iter().any(|r| r.conflicted)
+        }
     }
 
     fn registers_json(&self) -> Value {
@@ -1058,6 +1067,8 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         "ro": as_str(ent.value("reviewOrder"), "reviewOrder")?,
         "mx": as_str(ent.value("newMix"), "newMix")?,
         "rq": *ent.value("replayQuestion") != Value::Bool(false),
+        // 没有音频就出朗读键的音频字段（Dart `SrsFieldKeys.deckTtsFill`）：原样透传，认哪些字段名由渲染方筛。
+        "tf": ent.value("ttsFill"),
         "rw": rwkv_queue,
         "npl": ent.value("newPlan"),
         // 自定义学习「提升今日上限」（`{"day", "new", "review"}`；store/study.rs `today_extension`）。
@@ -1561,8 +1572,10 @@ pub(crate) fn has_registers(
     Ok(keys.iter().map(|k| ent.reg(k).is_some()).collect())
 }
 
-/// 往某实体的字段键 [key] 写 [value] 是不是什么都不改（Dart 旧 `srsEditIsNoop`）：这个键有生效记录、没有冲突，且
-/// 生效值与它「相同」（[same_value]）。没有记录、或有冲突待裁决的一律要写。
+/// 往某实体的字段键 [key] 写 [value] 是不是什么都不改（Dart 旧 `srsEditIsNoop`）：这个键有生效记录、不在待裁决里，且
+/// 生效值与它「相同」（[same_value]）。没有记录、或这个键上有待裁决的一律要写——新写的记录见过全部候选，写下它就是
+/// 裁决：寄存器有冲突；或者是删除键、而有与删除并发的修改（[Entity::pending_decision] 的删除那一半，BUG-5881：
+/// 「以删除为准」再写一次同值的删除也要落库，否则并发修改照旧挂在待裁决里）。
 pub(crate) fn write_is_noop(
     edits: &[StoredEdit<'_>],
     key: &str,
@@ -1570,6 +1583,10 @@ pub(crate) fn write_is_noop(
 ) -> Result<bool, String> {
     let parsed = parse_stored(edits)?;
     let ent = Entity::build(&parsed);
+    if key == KEY_DELETED && ent.deleted_at().is_some() && !ent.concurrent_with_delete().is_empty()
+    {
+        return Ok(false);
+    }
     Ok(match ent.reg(key) {
         Some(r) if !r.conflicted => r
             .live
@@ -1732,6 +1749,54 @@ pub(crate) fn card_lineage_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 一条笔记修改记录（向量的线格式）：写入者 [w] 的第 [s] 条，见过 [vv]。
+    fn note_edit(n: u8, w: &str, s: i64, vv: Value, key: &str, v: Value) -> String {
+        json!({
+            "ctx": {"vv": vv}, "e": "N", "f": key, "hlc": format!("{}:0:{w}", 100 + n as i64),
+            "k": "note", "p": "p",
+            "s": s, "ts": "wall", "v": v, "w": w,
+        })
+        .to_string()
+    }
+
+    fn pending_and_noop(texts: &[String], key: &str, v: &Value) -> (bool, Option<i64>, bool) {
+        let stored: Vec<StoredEdit<'_>> = texts.iter().map(|j| (j.as_str(), None, None)).collect();
+        let parsed = parse_stored(&stored).unwrap();
+        let ent = Entity::build(&parsed);
+        let pending = ent.pending_decision(&ent.concurrent_with_delete());
+        (
+            pending,
+            ent.deleted_at(),
+            write_is_noop(&stored, key, v).unwrap(),
+        )
+    }
+
+    /// BUG-5881：已删除的实体只看与删除并发的修改——看过两边字段冲突的删除之后不待裁决（字段冲突留着，恢复后照旧算）；
+    /// 与删除并发的修改仍待裁决，这时再写一次同值的删除也要落库（写下就是裁决），不当空写。
+    #[test]
+    fn a_deleted_entity_is_pending_only_on_edits_concurrent_with_the_delete() {
+        let a1 = note_edit(1, "a", 1, json!({}), "f/x", json!("A"));
+        let b1 = note_edit(2, "b", 1, json!({}), "f/x", json!("B"));
+        let (pending, deleted, _) = pending_and_noop(&[a1.clone(), b1.clone()], "f/x", &json!("A"));
+        assert_eq!((pending, deleted), (true, None), "字段冲突待裁决");
+        let del = note_edit(3, "a", 2, json!({"a": 1, "b": 1}), "deleted", json!(900));
+        let all = [a1.clone(), b1.clone(), del.clone()];
+        let (pending, deleted, noop) = pending_and_noop(&all, "deleted", &json!(900));
+        assert_eq!(
+            (pending, deleted, noop),
+            (false, Some(900), true),
+            "看过两边的删除"
+        );
+        let restore = note_edit(4, "a", 3, json!({"a": 2, "b": 1}), "deleted", Value::Null);
+        let (pending, deleted, _) =
+            pending_and_noop(&[a1.clone(), b1.clone(), del, restore], "f/x", &json!("A"));
+        assert_eq!((pending, deleted), (true, None), "恢复后字段冲突照旧");
+        // 与删除并发的修改：待裁决；同值的删除不是空写。
+        let blind = note_edit(5, "c", 1, json!({}), "deleted", json!(950));
+        let (pending, deleted, noop) = pending_and_noop(&[a1, blind], "deleted", &json!(950));
+        assert_eq!((pending, deleted, noop), (true, Some(950), false));
+    }
 
     /// 卡片血统与继承后的标志（[card_lineage_flags] / [cards_group]）：tests/fixtures/card_lineage_vectors.json 是
     /// packages/fushi_srs/test/registers/fixtures/register_vectors.json.gz 里的 300 个 `card` 用例（由**删除前的

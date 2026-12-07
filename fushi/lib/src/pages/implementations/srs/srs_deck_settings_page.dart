@@ -12,15 +12,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
+import 'package:fushi_engine/srs/srs_card_tts.dart'
+    show kSrsTtsFillableAudioRoles, srsTtsFillFieldsOf;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rwkv_panel.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -94,7 +99,8 @@ class SrsDeckSettingsPage extends ConsumerStatefulWidget {
       _SrsDeckSettingsPageState();
 }
 
-class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
+class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
+    with StateResourceScope<SrsDeckSettingsPage> {
   SrsCollection? _store;
   SrsDeckView? _deck;
   SrsDeckView? _owner;
@@ -130,6 +136,9 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   bool _ownParams = true;
   bool _autoplayAudio = true;
   bool _replayQuestionAudio = true;
+
+  /// 没有音频就出朗读键的音频字段（[SrsFieldKeys.deckTtsFill]，拍板台 YmWT1x57XV）。空 = 不出。
+  Set<String> _ttsFill = const <String>{};
   SrsNewCardOrder _newCardOrder = SrsNewCardOrder.frequency;
   SrsNewCardMix _newCardMix = SrsNewCardMix.afterReviews;
 
@@ -174,6 +183,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     _valueField<bool>(
       () => _replayQuestionAudio,
       (bool v) => _replayQuestionAudio = v,
+    ),
+    // 集合按排好序的内容比（`==` 只比身份）。
+    (
+      key: () => (_ttsFill.toList()..sort()).join(','),
+      raw: () => _ttsFill,
+      restore: (Object? v) => _ttsFill = v! as Set<String>,
     ),
     _valueField<SrsNewCardOrder>(
       () => _newCardOrder,
@@ -238,7 +253,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     // RWKV 牌组「还带着步长」的提示随输入实时刷新；返回拦截（PopScope.canPop）也要跟着
     // 「有没有没保存的改动」走，漏掉哪个框，改了它再按返回就会不问直接丢。
     for (final TextEditingController c in _controllers) {
-      c.addListener(_onFormEdited);
+      listenTo(c, _onFormEdited);
     }
     unawaited(_load());
   }
@@ -249,6 +264,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   @override
   void dispose() {
+    // 先摘监听再释放输入框控制器。
+    releaseResources();
     for (final TextEditingController c in _controllers) {
       c.dispose();
     }
@@ -354,6 +371,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _ownParams = deck.ownParams;
         _autoplayAudio = deck.autoplayAudio;
         _replayQuestionAudio = deck.replayQuestionAudio;
+        _ttsFill = srsTtsFillFieldsOf(deck.ttsFillFields);
         _newCardOrder = deck.newCardOrder;
         _newCardMix = deck.newCardMix;
         _reviewCardOrder = deck.reviewCardOrder;
@@ -564,6 +582,13 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       }
       if (_replayQuestionAudio != deck.replayQuestionAudio) {
         out[SrsFieldKeys.deckReplayQuestion] = _replayQuestionAudio;
+      }
+      final Set<String> ttsFill = srsTtsFillFieldsOf(deck.ttsFillFields);
+      if (_ttsFill.length != ttsFill.length || !_ttsFill.containsAll(ttsFill)) {
+        out[SrsFieldKeys.deckTtsFill] = <String>[
+          for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
+            if (_ttsFill.contains(r.fushiCardName)) r.fushiCardName,
+        ];
       }
       if (_newCardOrder != deck.newCardOrder) {
         out[SrsFieldKeys.deckNewOrder] = _newCardOrder.wire;
@@ -885,6 +910,34 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       t.srs_settings_review_order_interval,
     SrsReviewCardOrder.random => t.srs_settings_review_order_random,
   };
+
+  /// 「没有音频时朗读」：多选音频字段，空选 = 不出朗读键（[SrsFieldKeys.deckTtsFill]）。
+  Widget _ttsFillField(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(t.srs_settings_tts_fill, style: tokens.type.sectionLabel),
+        SizedBox(height: tokens.spacing.gap),
+        FushiSegmentedButton<String>(
+          key: const ValueKey<String>('srs-settings-tts-fill'),
+          multiSelectionEnabled: true,
+          emptySelectionAllowed: true,
+          selected: _ttsFill,
+          segments: <ButtonSegment<String>>[
+            for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
+              ButtonSegment<String>(
+                value: r.fushiCardName,
+                label: Text(srsReviewTtsFieldLabel(r)),
+              ),
+          ],
+          onSelectionChanged: (Set<String> v) => setState(() => _ttsFill = v),
+        ),
+        SizedBox(height: tokens.spacing.gap),
+        Text(t.srs_settings_tts_fill_hint, style: context.fushiType.bodySmall),
+      ],
+    );
+  }
 
   /// 这项设置被另一台设备的修改替换了：项旁一行提示。
   Widget? _conflictNote(BuildContext context, String key) {
@@ -1354,6 +1407,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
             onChanged: (bool v) => setState(() => _replayQuestionAudio = v),
           ),
           _conflictNote(context, SrsFieldKeys.deckReplayQuestion),
+          _ttsFillField(context),
+          _conflictNote(context, SrsFieldKeys.deckTtsFill),
         ] else
           Text(
             t.srs_settings_inherited_from(name: _owner?.name ?? ''),

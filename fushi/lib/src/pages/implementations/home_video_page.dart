@@ -1,4 +1,4 @@
-import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io';
 
@@ -306,14 +306,16 @@ Future<void> openLocalVideoBook({
 /// 卡与侧栏速览「继续」的同一条入口。
 ///
 /// [collectionMembers] 是客户端合集播放的有序远端成员（多于一个时播放器据此建
-/// 剧集列表 + 跨成员连播），[startIndex] 是起播下标。返回的 future 在播放页
-/// 关掉时完成。
+/// 剧集列表 + 跨成员连播），[startIndex] 是起播下标；[memberClients] 是其中不归
+/// [client] 的成员各自的来源（跨来源合集，见 [VideoFushiPage.remoteCollectionMemberClients]）。
+/// 返回的 future 在播放页关掉时完成。
 Future<void> openRemoteVideoStream({
   required BuildContext context,
   required VideoBookRepository repo,
   required RemoteVideoClient client,
   required RemoteVideoInfo video,
   List<RemoteVideoInfo>? collectionMembers,
+  Map<String, RemoteVideoClient>? memberClients,
   int startIndex = 0,
 }) {
   final bool playlist =
@@ -327,6 +329,7 @@ Future<void> openRemoteVideoStream({
         repo: repo,
         client: client,
         remoteCollectionMembers: playlist ? collectionMembers : null,
+        remoteCollectionMemberClients: playlist ? memberClients : null,
         initialEpisodeIndex: playlist ? startIndex : null,
       ),
     ),
@@ -480,11 +483,6 @@ class HomeVideoPage extends BaseModuleTabPage {
 
 class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     with LibraryReorderHost<HomeVideoPage> {
-  /// 书库行：订阅库连接的行读缓存（[VideoLibraryProjection]，按 uid 增量 patch）。
-  /// 任意入口的入库 / 删除 / 播放断点 / 封面 / 刮削改名都经它到达，本页不再订阅
-  /// 表级流、不整表重读。
-  StreamSubscription<VideoLibrarySnapshot>? _librarySub;
-
   /// 已渲染的快照；null = 首份还没到（首屏画骨架）。
   VideoLibrarySnapshot? _library;
 
@@ -650,27 +648,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （app 级 provider），切 tab 不再必然重打一轮网络。
   RemoteLibraryCache get _remoteCache => ref.read(remoteLibraryCacheProvider);
 
-  /// BUG-4303：本机视频进度变化监听（[VideoProgressStore.watch]）。
-  /// 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
-  /// 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
-  /// 只有本机库断点变了——由它驱动重算远端卡，不等清单过期 / 下拉刷新。
-  StreamSubscription<void>? _remotePositionsSub;
   Timer? _remotePositionsReloadDebounce;
 
   /// 本页不在前台时到达的本机远端断点变化：露出来再重算一次（同 [_pendingLibrary]）。
   bool _remotePositionsStale = false;
 
-  /// BUG-1699：合集表（MediaCollections / MediaCollectionItems）变更监听。合集
-  /// 折叠映射（_collectionsById 等）是进页快照，而写入方很多（后台互联/云合集
-  /// 同步、备份导入、其它页面的合集编辑）——不订阅数据层，host 同步落库的合集
-  /// 在本页恒散卡，直到下拉刷新或重启。落库常是一批行，经 [_collectionsReloadDebounce]
-  /// 合并后重载一次映射。
-  StreamSubscription<void>? _collectionTablesSub;
   Timer? _collectionsReloadDebounce;
 
-  /// 刮削展示表变化监听。清理 work/identity 时视频 uid 与合集成员都不变，前两条
-  /// watcher 均不会让系列页重读；单独订阅 canonical/兼容投影，批量写入后防抖刷新。
-  StreamSubscription<void>? _scrapePresentationSub;
   Timer? _scrapePresentationReloadDebounce;
 
   /// 视频卡片拖放命中注册表：每张 [CardDropZone] 注册自身几何，拖放时按屏幕坐标
@@ -1030,9 +1014,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   final ScrollController _recentRowController = ScrollController();
   final ScrollController _subscriptionRowController = ScrollController();
 
-  /// 「已更新未看」行的订阅表变更流。
-  StreamSubscription<void>? _downloadSubscriptionsSub;
-
   @override
   void initState() {
     super.initState();
@@ -1040,22 +1021,40 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _seriesFilter = videoSeriesFilterFromName(
       appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
     );
-    widget.importDropPort?.attach(_importSurfaceDrop);
-    // BUG-4303：本机远端断点（sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 →
-    // 远端卡的「看到 X」跟着重算。
-    _remotePositionsSub = VideoProgressStore.of(
-      appModelNoUpdate.database,
-    ).watch().listen(_onRemotePositionsChanged);
-    // BUG-1699：订阅合集两张表，任意写入者（后台合集同步/备份导入/合集编辑）
-    // 落库后自动重载折叠映射——远端占位卡与新同步的合集立即成组。
-    _collectionTablesSub = appModelNoUpdate.database
-        .watchCollectionTablesChanged()
-        .listen(_onCollectionTablesChanged);
-    _scrapePresentationSub = appModelNoUpdate.database
-        .watchVideoScrapePresentationChanged()
-        .listen(_onScrapePresentationChanged);
+    // 以下外部订阅 / 监听一律经 StateResourceScope 登记：dispose 与「initState
+    // 半途抛错」两条退场路径共用这份撤销清单（BUG-5604）。随 widget 换的几项
+    // （didUpdateWidget 里换挂）同槽位重挂，撤销落在挂上时的那个对象上。
+    _bindImportDropPort();
+    // BUG-4303：本机视频进度变化监听（[VideoProgressStore.watch]）。本机远端断点
+    // （sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 → 远端卡的「看到 X」跟着重算。
+    // 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
+    // 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
+    // 只有本机库断点变了——由它驱动重算远端卡，不等清单过期 / 下拉刷新。
+    ownSubscription(
+      VideoProgressStore.of(
+        appModelNoUpdate.database,
+      ).watch().listen(_onRemotePositionsChanged),
+    );
+    // BUG-1699：合集表（MediaCollections / MediaCollectionItems）变更监听。合集
+    // 折叠映射（_collectionsById 等）是进页快照，而写入方很多（后台互联/云合集
+    // 同步、备份导入、其它页面的合集编辑）——不订阅数据层，host 同步落库的合集
+    // 在本页恒散卡，直到下拉刷新或重启。落库常是一批行，经 [_collectionsReloadDebounce]
+    // 合并后重载一次映射。
+    ownSubscription(
+      appModelNoUpdate.database.watchCollectionTablesChanged().listen(
+        _onCollectionTablesChanged,
+      ),
+    );
+    // 刮削展示表变化监听。清理 work/identity 时视频 uid 与合集成员都不变，前两条
+    // watcher 均不会让系列页重读；单独订阅 canonical/兼容投影，批量写入后防抖刷新。
+    ownSubscription(
+      appModelNoUpdate.database.watchVideoScrapePresentationChanged().listen(
+        _onScrapePresentationChanged,
+      ),
+    );
     _scrapeBatchWasBusy = widget.scrapeTaskController?.isBusy == true;
-    widget.scrapeTaskController?.addListener(_onScrapeTaskBusyChanged);
+    // 三个可选信号随 widget 换：同一槽位再挂先摘旧的（didUpdateWidget 同样写法）。
+    _listenScrapeTask();
     _backgroundTasksVisible =
         widget.scrapeTaskController != null &&
         videoBackgroundTasksSummaryOf(widget.scrapeTaskController!).visible;
@@ -1065,35 +1064,49 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 只要「订阅变了」这个信号，不要行——所以走 *Changed（tableUpdates + 手写
     // controller）而不是裸 drift QueryStream：后者取消订阅时会排 Timer.run，
     // 页面 dispose 后它仍 pending，撞 widget 测试的 !timersPending（BUG-834）。
-    _downloadSubscriptionsSub = appModelNoUpdate.database
-        .watchVideoDownloadSubscriptionsChanged()
-        .listen(_onCollectionTablesChanged);
-    widget.libraryRefreshSignal?.addListener(_onLibraryRefreshRequested);
-    widget.pendingScrapeChangedSignal?.addListener(_onPendingScrapeChanged);
+    ownSubscription(
+      appModelNoUpdate.database.watchVideoDownloadSubscriptionsChanged().listen(
+        _onCollectionTablesChanged,
+      ),
+    );
+    listenTo(
+      widget.libraryRefreshSignal,
+      _onLibraryRefreshRequested,
+      slot: #libraryRefreshSignal,
+    );
+    listenTo(
+      widget.pendingScrapeChangedSignal,
+      _onPendingScrapeChanged,
+      slot: #pendingScrapeChangedSignal,
+    );
     // BUG-1182：「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经
     // AppModel 通知，本页不会因它重建 → 门控翻转后既不重取也不重渲染。显式订阅。
     // 用 appModelNoUpdate：initState 里读 appModel 会走 ref.watch，触发
     // 「initState 完成前依赖 InheritedWidget」断言。
     // （门控基线由 initState 末尾 _startBackgroundWork 里的 _loadRemoteVideos()
     // 首帧取数写入 _remoteGateAtLastLoad；监听不会同步触发，先挂后取不丢变化。）
-    appModelNoUpdate.prefsRepo.addListener(_onPrefsChangedForRemoteGate);
+    listenTo(
+      ref.read(preferencesRepositoryProvider),
+      _onPrefsChangedForRemoteGate,
+    );
     // 页头遥控按钮：进页面、回前台、配对清单 / 互联开关变化时重探，build 不探。
-    SyncRepository.fushiClientUrlsRevision.addListener(
+    listenTo(
+      SyncRepository.fushiClientUrlsRevision,
       _onVideoRemoteConfigChanged,
     );
-    SyncRepository.interconnectEnabledRevision.addListener(
+    listenTo(
+      SyncRepository.interconnectEnabledRevision,
       _onVideoRemoteConfigChanged,
     );
-    _videoRemoteLifecycle = AppLifecycleListener(
+    final AppLifecycleListener videoRemoteLifecycle = AppLifecycleListener(
       onResume: _onVideoRemoteConfigChanged,
     );
+    onTeardown(videoRemoteLifecycle.dispose);
     // 别处（「同一作品」等）要打开某个视频合集 = 请本页用唯一出口打开
     // （[requestVideoCollectionOpen]）。tab 懒构建时请求先于本页存在，补查一次。
-    videoCollectionOpenRequest.addListener(_onVideoCollectionOpenRequested);
+    listenTo(videoCollectionOpenRequest, _onVideoCollectionOpenRequested);
     if (videoCollectionOpenRequest.value != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _onVideoCollectionOpenRequested(),
-      );
+      schedulePostFrame((_) => _onVideoCollectionOpenRequested());
     }
     assert(() {
       HomeVideoPage.debugRefreshVideos = _refresh;
@@ -1115,9 +1128,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 书库行：库连接级读缓存，任意写入方落库后按 uid 增量到达（BUG-793 / BUG-3610）。
     // 缺封面补抽、内容指纹补算是入库后增强队列的 worker（app 装配处起），
     // 不挂在本页。
-    _librarySub = VideoLibraryProjection.of(
-      appModelNoUpdate.database,
-    ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError);
+    // 书库行：订阅库连接的行读缓存（[VideoLibraryProjection]，按 uid 增量 patch）。
+    // 任意入口的入库 / 删除 / 播放断点 / 封面 / 刮削改名都经它到达，本页不再订阅
+    // 表级流、不整表重读。
+    ownSubscription(
+      VideoLibraryProjection.of(
+        appModelNoUpdate.database,
+      ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError),
+    );
     _remoteFuture = _loadRemoteVideos();
     // 首帧就预取分组/排序映射（合集折叠首绘就要 _collectionsById，不能等刷新）。
     _loadLibraryMaps();
@@ -1333,6 +1351,32 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (_remotePositionsStale) _overlayLocalRemotePositions();
   }
 
+  /// 刮削任务控制器不是 Flutter [Listenable]，手挂 + 同槽位登记撤销：换控制器时
+  /// 先摘旧的（BUG-5604）。
+  void _listenScrapeTask() {
+    final VideoSourceScrapeTaskController? task = widget.scrapeTaskController;
+    if (task == null) {
+      releaseSlot(#scrapeTaskController);
+      return;
+    }
+    task.addListener(_onScrapeTaskBusyChanged);
+    onTeardown(
+      () => task.removeListener(_onScrapeTaskBusyChanged),
+      slot: #scrapeTaskController,
+    );
+  }
+
+  /// 拖放端口同样随 widget 换：先取局部再登记撤销，撤销时摘的是挂上时的那个。
+  void _bindImportDropPort() {
+    final VideoLibraryDropPort? port = widget.importDropPort;
+    if (port == null) {
+      releaseSlot(#importDropPort);
+      return;
+    }
+    port.attach(_importSurfaceDrop);
+    onTeardown(() => port.detach(_importSurfaceDrop), slot: #importDropPort);
+  }
+
   @override
   void didUpdateWidget(covariant HomeVideoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -1340,8 +1384,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       oldWidget.scrapeTaskController,
       widget.scrapeTaskController,
     )) {
-      oldWidget.scrapeTaskController?.removeListener(_onScrapeTaskBusyChanged);
-      widget.scrapeTaskController?.addListener(_onScrapeTaskBusyChanged);
+      _listenScrapeTask();
       _scrapeBatchWasBusy = widget.scrapeTaskController?.isBusy == true;
       _backgroundTasksVisible =
           widget.scrapeTaskController != null &&
@@ -1349,23 +1392,25 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
     if (oldWidget.pendingScrapeChangedSignal !=
         widget.pendingScrapeChangedSignal) {
-      oldWidget.pendingScrapeChangedSignal?.removeListener(
+      listenTo(
+        widget.pendingScrapeChangedSignal,
         _onPendingScrapeChanged,
+        slot: #pendingScrapeChangedSignal,
       );
-      widget.pendingScrapeChangedSignal?.addListener(_onPendingScrapeChanged);
     }
     if (!identical(oldWidget.importDropPort, widget.importDropPort)) {
-      oldWidget.importDropPort?.detach(_importSurfaceDrop);
-      widget.importDropPort?.attach(_importSurfaceDrop);
+      _bindImportDropPort();
     }
     if (oldWidget.libraryRefreshSignal == widget.libraryRefreshSignal) return;
-    oldWidget.libraryRefreshSignal?.removeListener(_onLibraryRefreshRequested);
-    widget.libraryRefreshSignal?.addListener(_onLibraryRefreshRequested);
+    listenTo(
+      widget.libraryRefreshSignal,
+      _onLibraryRefreshRequested,
+      slot: #libraryRefreshSignal,
+    );
   }
 
   @override
   void dispose() {
-    videoCollectionOpenRequest.removeListener(_onVideoCollectionOpenRequested);
     _continueShare.clearOwner(this);
     _companion.dispose();
     _collectionDisplayCounts.dispose();
@@ -1379,28 +1424,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _searchController.dispose();
     _recentRowController.dispose();
     _subscriptionRowController.dispose();
-    _librarySub?.cancel();
     _libraryUidSetRefreshTimer?.cancel();
-    _remotePositionsSub?.cancel();
     _remotePositionsReloadDebounce?.cancel();
-    _collectionTablesSub?.cancel();
-    _downloadSubscriptionsSub?.cancel();
     _collectionsReloadDebounce?.cancel();
-    _scrapePresentationSub?.cancel();
     _scrapePresentationReloadDebounce?.cancel();
-    widget.scrapeTaskController?.removeListener(_onScrapeTaskBusyChanged);
-    widget.importDropPort?.detach(_importSurfaceDrop);
-    widget.libraryRefreshSignal?.removeListener(_onLibraryRefreshRequested);
-    widget.pendingScrapeChangedSignal?.removeListener(_onPendingScrapeChanged);
     _autoScrape?.dispose();
-    appModelNoUpdate.prefsRepo.removeListener(_onPrefsChangedForRemoteGate);
-    SyncRepository.fushiClientUrlsRevision.removeListener(
-      _onVideoRemoteConfigChanged,
-    );
-    SyncRepository.interconnectEnabledRevision.removeListener(
-      _onVideoRemoteConfigChanged,
-    );
-    _videoRemoteLifecycle?.dispose();
     assert(() {
       HomeVideoPage.debugRefreshVideos = null;
       return true;
@@ -3822,7 +3850,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 遥控探测的记代：只认最后一轮的结果，旧轮次晚到时丢弃。
   int _videoRemoteProbeGeneration = 0;
-  AppLifecycleListener? _videoRemoteLifecycle;
 
   void _onVideoRemoteConfigChanged() {
     unawaited(_refreshVideoRemoteTargets());
@@ -3907,21 +3934,54 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (mounted) _refreshAfterPlayback();
   }
 
-  /// [members] 里与 [video] 同一来源的成员（顺序不变）；全部同源时原样返回同一个
-  /// 列表对象。
-  List<RemoteVideoInfo>? _membersFromSameSource(
-    RemoteVideoInfo video,
+  /// [id] 这条远端视频在哪个来源上能取流：live 来源（互联 / 媒体服务器）就是它
+  /// 自己；云盘目录给它的分块流播 client（后端不支持按范围读时 null = 只能下载）。
+  RemoteVideoClient? _streamClientOf(String id) =>
+      _liveClientOf(id) ?? _cloudClientOf(id)?.streamingClient();
+
+  /// 合集连播的成员与每个成员的取流来源（拍板台 pr4581-remote-sources）。
+  ///
+  /// 互联 / 媒体服务器 / 云盘并存后，一部合集的成员可能分属不同来源；播放器按成员
+  /// 各自的来源取流（[openRemoteVideoStream] 的 `memberClients`），所以跨来源合集照样
+  /// 整部连播。只略去此刻没有任何来源能取流的成员（来源已不可用、云盘后端不支持
+  /// 流播），[startIndex] 随之换算到留下的列表里。全部能播时原样返回同一个列表对象。
+  ({
     List<RemoteVideoInfo>? members,
+    Map<String, RemoteVideoClient> clients,
+    int startIndex,
+  })
+  _playableCollection(
+    RemoteVideoInfo video,
+    RemoteVideoClient launchClient,
+    List<RemoteVideoInfo>? members,
+    int startIndex,
   ) {
-    if (members == null) return null;
-    final RemoteVideoSource? owner = _remoteSourceOf(video.id);
-    if (members.every((RemoteVideoInfo m) => _remoteSourceOf(m.id) == owner)) {
-      return members;
+    if (members == null) {
+      return (
+        members: null,
+        clients: const <String, RemoteVideoClient>{},
+        startIndex: startIndex,
+      );
     }
-    return <RemoteVideoInfo>[
-      for (final RemoteVideoInfo m in members)
-        if (_remoteSourceOf(m.id) == owner) m,
-    ];
+    final List<RemoteVideoInfo> playable = <RemoteVideoInfo>[];
+    final Map<String, RemoteVideoClient> clients =
+        <String, RemoteVideoClient>{};
+    for (final RemoteVideoInfo m in members) {
+      final RemoteVideoClient? c = m.id == video.id
+          ? launchClient
+          : _streamClientOf(m.id);
+      if (c == null) continue;
+      playable.add(m);
+      if (!identical(c, launchClient)) clients[m.id] = c;
+    }
+    if (playable.length == members.length) {
+      return (members: members, clients: clients, startIndex: startIndex);
+    }
+    return (
+      members: playable,
+      clients: clients,
+      startIndex: playable.indexWhere((RemoteVideoInfo m) => m.id == video.id),
+    );
   }
 
   Future<void> _openRemote(
@@ -3956,21 +4016,28 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 「点击立即建立远端流」（home_video_remote_interconnect_test），把一次性的着色器
     // 提示放到 await 导航前会让远端串流请求永远不发出（TODO-026 回归）。提示是纯信息
     // 性的（只置 videoAnime4kPromptShown），叠加在已打开的播放页之上即可，不必先于导航。
-    // 远端来源多个并存时，一部合集的成员可能分属不同来源；播放器的剧集列表只能用
-    // 一个 client 取流，所以连播只带与这一集同一来源的成员。
-    final List<RemoteVideoInfo>? members = streamClient != null
-        ? collectionMembers
-        : _membersFromSameSource(video, collectionMembers);
+    // 远端来源多个并存时，一部合集的成员可能分属不同来源：每个成员配上它自己的
+    // 取流来源，跨来源合集照样整部连播（[_playableCollection]）。
+    final ({
+      List<RemoteVideoInfo>? members,
+      Map<String, RemoteVideoClient> clients,
+      int startIndex,
+    })
+    playable = _playableCollection(
+      video,
+      client,
+      collectionMembers,
+      startIndex,
+    );
     unawaited(
       openRemoteVideoStream(
         context: context,
         repo: widget.repo,
         client: client,
         video: video,
-        collectionMembers: members,
-        startIndex: members == null || identical(members, collectionMembers)
-            ? startIndex
-            : members.indexWhere((RemoteVideoInfo m) => m.id == video.id),
+        collectionMembers: playable.members,
+        memberClients: playable.clients,
+        startIndex: playable.startIndex,
       ),
     );
     await _showAnime4kFirstUsePromptIfNeeded();

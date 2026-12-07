@@ -30,8 +30,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 两块：
 /// 1. 磁盘占用总览——[StorageUsageService.report] 给出全部类目（占用快照的投影），
 ///    **每个类目都可展开明细**：书籍/词典是 DB 已知条目（可单条删除），其余
-///    类目是类目根下的直接子项（只读，看清是哪个文件在吃盘）；着色器类目行
-///    额外挂 Anime4K 预设删除（只删清单内文件，恢复走视频设置既有下载入口）；
+///    类目是类目根下的直接子项（只读，看清是哪个文件在吃盘）；Anime4K 预设这类
+///    「所有者按条目放开」的数据也只是明细里的一行，页面不为任何种类开专用按钮；
 /// 2. 随包组件——安装目录内随包携带的大件，**只展示**：更新 = 安装器整体重写
 ///    安装目录，删掉的必然回来，做删除按钮是假动作。
 ///
@@ -88,9 +88,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   bool get _deleteBusy => _busyEntryId != null || _clearingCache;
 
   List<BundledComponentUsage> _bundled = const <BundledComponentUsage>[];
-
-  int _anime4kBytes = 0;
-  bool _anime4kBusy = false;
 
   @override
   void initState() {
@@ -164,15 +161,8 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       ]);
   }
 
-  /// 总览之外的附加信息：Anime4K 预设占用（决定着色器类目行给不给删除按钮）
-  /// 与随包组件清单。与类目扫描并行跑，慢的一方不挡另一方。
+  /// 总览之外的附加信息：随包组件清单。与类目扫描并行跑，慢的一方不挡另一方。
   Future<void> _loadExtras() async {
-    try {
-      final int bytes = await widget.actions.anime4kBytesProvider();
-      if (mounted) setState(() => _anime4kBytes = bytes);
-    } catch (e) {
-      debugPrint('[storage] anime4k size failed: $e');
-    }
     try {
       final List<BundledComponentUsage> bundled = await widget.service
           .scanBundledComponents();
@@ -304,42 +294,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       ),
       onTap: _canClearCache ? _clearAllCache : null,
     );
-  }
-
-  // ── Anime4K 预设删除 ────────────────────────────────────────────────
-
-  Future<void> _anime4kDeleteAction() async {
-    if (_anime4kBusy) return;
-    if (!await _confirmDelete(
-      t.storage_modules_anime4k_title,
-      t.storage_modules_anime4k_hint,
-    )) {
-      return;
-    }
-    setState(() => _anime4kBusy = true);
-    List<String> deleted = const <String>[];
-    try {
-      deleted = await widget.actions.anime4kDelete();
-    } catch (e) {
-      if (mounted) {
-        FushiToast.show(
-          msg: t.storage_entry_delete_failed(reason: '$e'),
-          severity: ToastSeverity.error,
-        );
-      }
-      return;
-    } finally {
-      if (mounted) setState(() => _anime4kBusy = false);
-    }
-    if (!mounted) return;
-    FushiToast.show(
-      msg: t.storage_modules_anime4k_delete_done(n: deleted.length),
-      severity: ToastSeverity.success,
-    );
-    // 专用按钮删的不是某条明细：整份快照作废。
-    widget.service.invalidateAll();
-    await _loadExtras();
-    await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   // ── 渲染 ────────────────────────────────────────────────────────────
@@ -647,11 +601,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     // 显示占位。
     final bool expandable = usage != null && usage.entries.isNotEmpty;
     final bool expanded = _expanded.contains(id);
-    // Anime4K 预设是唯一「删了还能一键装回来」的着色器资产，而删除原语只此一处
-    //（视频设置的画质增强只有下载入口）：挂在着色器类目行上，只删清单内文件，
-    // 用户自己导入的同目录 .glsl 不碰。
-    final bool showAnime4kDelete =
-        id == StorageCategoryId.shaders && _anime4kBytes > 0;
     return <Widget>[
       // 类目行与同组首行「总计」同一个共享设置行（行首图标位 / 行高 / 文字起点
       // 一致；Apple 下图标是强调色单色、按下是 systemFill 高亮），不再混用列表项。
@@ -670,21 +619,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            if (showAnime4kDelete)
-              _anime4kBusy
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : FushiIconButtonControl(
-                      tooltip: t.storage_shaders_delete_anime4k,
-                      icon: const FushiIcon(FushiIcons.deleteSweep, size: 18),
-                      onPressed: _anime4kDeleteAction,
-                    ),
             // 图例色点：与环形图里这一段、总览卡图例同一份样式
             //（[_storageSliceStyles]）；0 字节类目不在环上，也不画点。
             if (sliceStyle != null &&

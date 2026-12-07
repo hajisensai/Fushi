@@ -157,8 +157,11 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     '{"card":"c"}',
   ),
   SrsCollectionOp.renderCard => (
-    SrsCollectionOp.renderCard.encodeRequest('c'),
-    '{"card":"c"}',
+    SrsCollectionOp.renderCard.encodeRequest((
+      card: 'c',
+      tts: const SrsCardTtsOptions.review(templateTags: false),
+    )),
+    '{"card":"c","tts":{"tags":false,"fill":true}}',
   ),
   SrsCollectionOp.preview => (
     SrsCollectionOp.preview.encodeRequest('c'),

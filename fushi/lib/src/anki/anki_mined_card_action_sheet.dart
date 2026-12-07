@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogHeroIcon, FushiHeroTone;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem;
 
@@ -663,7 +664,7 @@ class _AnkiNoteField extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        SelectableText(
+        FushiSelectableText(
           preview.isEmpty ? value : preview,
           style: theme.textTheme.bodyMedium,
         ),
@@ -1003,6 +1004,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   required Future<AnkiCardMutationResult> Function(int noteId) overwrite,
   LookupPopupHiddenRunner? runHidden,
   bool openChooser = false,
+  MiningRequestOverrides? overrides,
 }) async {
   // 反馈 E0sdqm4h-F：「允许重复」开着时单击 ✓ 就是再制一张，不反查、不弹覆写 / 新增的
   // 选择框。✓ 仍照查重结果显示（告诉用户这词已有卡），只是不再拦住制卡。[mineNew] 本就带
@@ -1010,7 +1012,12 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   if (!openChooser && await ankiMinedTapMinesNewDirectly(repo)) {
     return mineNew();
   }
-  final matches = await repo.findMatchingNotes(expression, reading);
+  // 制卡方案按钮（[overrides]，拍板台 b1JDe8McbS）列的是「这种卡」的同词卡。
+  final matches = await repo.findMatchingNotesFor(
+    expression,
+    reading,
+    overrides,
+  );
   if (matches.isEmpty) {
     // 探测时显示已制卡，但现在 Anki 里查不到（被删/dupes）——直接按新卡制，
     // 等价旧的「点 ✓ 重验后已不在 → 重制」路径，但有反馈不再静默。

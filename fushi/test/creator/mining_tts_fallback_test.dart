@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
@@ -215,6 +217,7 @@ void main() {
   }) => synthesizeMiningTtsFallback(
     text: text,
     choice: choice,
+    audioFormat: SentenceAudioFormat.aac,
     outputDir: outDir,
     systemTts: fakeSystemTts,
     voices: () {
@@ -305,6 +308,7 @@ void main() {
     }) => synthesizeMiningTtsFallback(
       text: 'たべる',
       choice: choice,
+      audioFormat: SentenceAudioFormat.aac,
       outputDir: outDir,
       systemTts: fakeSystemTts,
       voices: () => _FakeSource(
@@ -404,6 +408,7 @@ void main() {
       await synthesizeMiningTtsFallback(
         text: 'apple',
         choice: const MiningTtsFallbackVoice.system(),
+        audioFormat: SentenceAudioFormat.aac,
         outputDir: outDir,
         systemTts: fakeSystemTts,
         voices: () => throw StateError('不该取朗读声音'),
@@ -417,6 +422,7 @@ void main() {
         synthesizeMiningTtsFallback(
           text: 'apple',
           choice: const MiningTtsFallbackVoice.system(),
+          audioFormat: SentenceAudioFormat.aac,
           outputDir: outDir,
           systemTts: (String text, String out, String? lang) async =>
               throw SystemTtsFailure(
@@ -447,6 +453,7 @@ void main() {
         synthesizeMiningTtsFallback(
           text: 'apple',
           choice: const MiningTtsFallbackVoice.system(),
+          audioFormat: SentenceAudioFormat.aac,
           outputDir: outDir,
           systemTts: (String text, String out, String? lang) async => out,
           voices: () => throw StateError('不该取朗读声音'),

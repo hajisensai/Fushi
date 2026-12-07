@@ -7,11 +7,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 拍板台 `design-b3-d3-playlist-ledger` 守卫：选择器副本（导入链：选择器 / iOS 收件箱）的
@@ -66,15 +68,14 @@ void main() {
   });
 
   test('选择器副本只经 adoptPickedVideoCopy 落地，落点由它自己取', () {
-    final String src = File(
-      '../packages/fushi_engine/lib/media/video/video_local_files.dart',
-    ).readAsStringSync();
-    final RegExpMatch? decl = RegExp(
-      r'Future<String> adoptPickedVideoCopy\(\{([^}]*)\}\)',
-    ).firstMatch(src);
-    expect(decl, isNotNull);
+    const String path =
+        '../packages/fushi_engine/lib/media/video/video_local_files.dart';
+    final String src = File(path).readAsStringSync();
+    final FunctionDeclaration decl =
+        DartSource.file(path).declaration('adoptPickedVideoCopy')
+            as FunctionDeclaration;
     expect(
-      decl!.group(1),
+      decl.functionExpression.parameters!.toSource(),
       isNot(contains('Directory')),
       reason: '调用方不得给出落点目录：选择器副本只能落在选择器副本区域',
     );
@@ -95,7 +96,6 @@ void main() {
   });
 
   test('收件箱批次根只取 AppPaths.inboxImportsDirectory()', () {
-    final RegExp staging = RegExp(r'stagingRoot:\s*(\w+)');
     int calls = 0;
     for (final File f in _dartUnder('lib')) {
       final String code = _code(f);
@@ -104,13 +104,21 @@ void main() {
       ).hasMatch(code)) {
         continue;
       }
-      for (final RegExpMatch m in staging.allMatches(code)) {
+      final CompilationUnit unit = DartSource.file(f.path).unit;
+      for (final Expression arg in namedArgumentNodes(unit, 'stagingRoot')) {
         calls++;
-        final String name = m.group(1)!;
+        expect(arg, isA<SimpleIdentifier>(), reason: arg.toSource());
+        final String name = (arg as SimpleIdentifier).name;
         expect(
-          RegExp(
-            '\\b$name\\s*=\\s*await AppPaths\\.inboxImportsDirectory\\(\\)',
-          ).hasMatch(code),
+          nodesOf<VariableDeclaration>(unit).any(
+            (VariableDeclaration v) =>
+                v.name.lexeme == name &&
+                v.initializer != null &&
+                sameCode(
+                  v.initializer!.toSource(),
+                  'await AppPaths.inboxImportsDirectory()',
+                ),
+          ),
           isTrue,
           reason: '${_rel(f)} 的 stagingRoot: $name 不是收件箱批次区域',
         );

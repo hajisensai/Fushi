@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-5887：点开视频字幕侧栏，滑入动画卡住大半秒。
@@ -16,19 +17,12 @@ import 'video_fushi_page_source_corpus.dart';
 void main() {
   final String src = readVideoFushiSource();
 
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
+  final DartSource lib = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
 
   test('字幕源枚举不整页重建', () {
-    final String body = region(
-      'Future<void> _ensureSubtitleMenuSourcesLoaded() async {',
-      '/// BUG-1329：把刚落盘的外挂字幕档',
-    );
+    final String body = lib.bodyCode('_ensureSubtitleMenuSourcesLoaded');
     expect(
       body.contains('_rebuild('),
       isFalse,
@@ -39,18 +33,12 @@ void main() {
   });
 
   test('YouTube 字幕轨懒加载的加载条不整页重建', () {
-    final String body = region(
-      'Future<List<AudioCue>?> _resolveYoutubeTrackCues(',
-      'if (cues.isNotEmpty) client.cacheCaptionCues(',
-    );
+    final String body = lib.bodyCode('_resolveYoutubeTrackCues');
     expect(body.contains('_rebuild('), isFalse);
   });
 
   test('字幕轨区监听 _subtitleMenu 自己重建', () {
-    final String body = region(
-      'Widget _buildSubtitleTrackSettingsSection(',
-      'Widget _buildSubtitleTrackRows(',
-    );
+    final String body = lib.bodyCode('_buildSubtitleTrackSettingsSection');
     expect(body.contains('valueListenable: _subtitleMenu,'), isTrue);
   });
 

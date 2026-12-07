@@ -11,6 +11,7 @@ import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
+import 'test_flow/heavy_i18n.dart' show heavyCommandAnalyzesApp, heavyI18nDart;
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart'
     show
@@ -19,6 +20,7 @@ import 'test_flow/heavy_offload.dart'
         DistTestArgsRejected,
         heavyOffloadConfig,
         parseDistTestArgs;
+import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
@@ -29,6 +31,14 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 ///   cd fushi
 ///   dart tool/dist_test.dart                     # all of test/
 ///   dart tool/dist_test.dart test/reader         # a subtree / files
+///   dart tool/dist_test.dart --files-from=list.txt
+///                                                # the paths of a list
+///                                                # file, one per line
+///                                                # (`-`: stdin); a list
+///                                                # of hundreds goes here,
+///                                                # not on the command line
+///                                                # (cmd.exe behind dart.bat
+///                                                # stops at 8191 chars)
 ///   dart tool/dist_test.dart --workers=self-mac  # only these nodes
 ///                                                # (`local`: this machine)
 ///   dart tool/dist_test.dart --no-local          # not on this machine
@@ -228,6 +238,39 @@ Future<void> main(List<String> args) async {
         runHere: (SchedRunLocal grant, SchedLocalTask task) =>
             inStepProcesses((StepProcesses steps) async {
               try {
+                // An analyze of the app placed here needs the untracked
+                // shader bundles pubspec.yaml lists (analyze runs no build
+                // hook), as heavy.dart and worker_analyze.sh build them.
+                if (build == null &&
+                    heavyCommandAnalyzesApp(
+                      argv,
+                      cwd: cwd,
+                      checkout: repoRoot,
+                      isWindows: Platform.isWindows,
+                    )) {
+                  final Process gen = await steps.start(
+                    heavyI18nDart(
+                      argv,
+                      checkout: repoRoot,
+                      fallback: Platform.resolvedExecutable,
+                      isWindows: Platform.isWindows,
+                    ),
+                    <String>['$repoRoot/fushi/tool/gen_shader_bundles.dart'],
+                    workingDirectory: cwd,
+                    environment: grant.childEnvironment,
+                    mode: ProcessStartMode.inheritStdio,
+                  );
+                  task.running(() => steps.end(gen));
+                  final int genCode = await gen.exitCode;
+                  if (genCode != 0) {
+                    stderr.writeln(
+                      'dist_test: fushi/tool/gen_shader_bundles.dart failed '
+                      '(exit $genCode); not analyzing without the shader '
+                      'bundles pubspec.yaml lists',
+                    );
+                    return genCode;
+                  }
+                }
                 final Process p = await steps.start(
                   argv.first,
                   argv.skip(1).toList(),
@@ -412,10 +455,13 @@ class DistTestOptions {
   /// options are judged by that runner's list).
   /// [analyzePathExists]: whether a path (relative to the package
   /// directory) exists in this checkout; the default looks.
+  /// [readPathList]: the paths of a `--files-from=` value (a file, `-` for
+  /// stdin); the default reads them (path_list_file.dart).
   static DistTestOptions parse(
     List<String> args, {
     required bool Function(String package) dartTests,
     bool Function(String package, String path)? analyzePathExists,
+    List<String> Function(String value)? readPathList,
   }) {
     final List<String> paths = <String>[];
     final List<String> rest = <String>[];
@@ -436,6 +482,8 @@ class DistTestOptions {
     int? concurrency;
     String analyzer = 'flutter';
     DistAnalyze? analyzeJob;
+    final List<String> listed = <String>[];
+    bool filesFrom = false;
     for (int i = 0; i < args.length; i++) {
       final String arg = args[i];
       if (arg == '--' && build) {
@@ -470,6 +518,13 @@ class DistTestOptions {
         concurrency = n != null && n >= 1 ? n : null;
       } else if (arg.startsWith('--workers=')) {
         workers = arg.substring('--workers='.length).split(',').toSet();
+      } else if (arg.startsWith(kFilesFromOption)) {
+        filesFrom = true;
+        listed.addAll(
+          (readPathList ?? readPathListOption)(
+            arg.substring(kFilesFromOption.length),
+          ),
+        );
       } else if (arg.startsWith('--output-dir=')) {
         outputDir = arg.substring('--output-dir='.length);
       } else if (kDistTestRemovedOptions.containsKey(_optionName(arg))) {
@@ -480,6 +535,12 @@ class DistTestOptions {
       } else {
         rest.add(arg);
       }
+    }
+    if (filesFrom && (analyze || build)) {
+      throw const FormatException(
+        '--files-from= lists test files; --analyze / --build take their '
+        'paths on the command line',
+      );
     }
     if (analyze) {
       final String dir = package;
@@ -520,6 +581,7 @@ class DistTestOptions {
           concurrency ??= parsed.concurrency;
       }
     }
+    paths.addAll(listed);
     return DistTestOptions(
       paths: paths,
       flutterArgs: flutterArgs,

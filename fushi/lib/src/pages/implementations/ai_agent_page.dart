@@ -17,6 +17,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/web_search.dart' show WebSearchConfig;
 import 'package:intl/intl.dart' show Intl, NumberFormat;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
@@ -70,6 +71,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 侧栏 / 浮层判宽阈值：宽于它的窗口用靠边侧栏，窄的用底部半屏面板。
 const double kAiAgentSidePanelBreakpoint = 840;
@@ -889,7 +891,8 @@ class AiAgentConversation extends StatefulWidget {
   State<AiAgentConversation> createState() => _AiAgentConversationState();
 }
 
-class _AiAgentConversationState extends State<AiAgentConversation> {
+class _AiAgentConversationState extends State<AiAgentConversation>
+    with StateResourceScope<AiAgentConversation> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode(debugLabel: 'ai-agent-input');
   final ScrollController _scroll = ScrollController();
@@ -914,18 +917,22 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
 
   AiAgentConversationController get _controller => widget.controller;
 
+  late final ScopedRelease _composerRelease;
+
   @override
   void initState() {
     super.initState();
     AiAgentConversation._openCount++;
-    _controller.addListener(_onChanged);
-    _controller.attachComposer(this);
+    final AiAgentConversationController controller = _controller;
+    listenTo(controller, _onChanged);
+    controller.attachComposer(this);
+    _composerRelease = onTeardown(() => controller.detachComposer(this));
     final String? prompt = widget.initialPrompt?.take();
     if (prompt != null) _input.text = prompt;
     // 等首帧：回执的提示（没指派提供商的引导等）要用到挂好的 context。先发随带的
     // 第一句，再接别的界面实例留下、还没人取的回执（两边都留在输入框里）。
     // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
-    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       if (!mounted) return;
       if (prompt != null) _send();
       _collectSendReports();
@@ -937,8 +944,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   void dispose() {
     AiAgentConversation._openCount--;
     _screenText.dispose();
-    _controller.removeListener(_onChanged);
-    _controller.detachComposer(this);
+    _composerRelease.release();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -1398,7 +1404,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     bool withImage,
   ) {
     final TextTheme theme = Theme.of(context).textTheme;
-    final Widget body = SelectableText(
+    final Widget body = FushiSelectableText(
       text,
       style: theme.bodyLarge?.copyWith(color: foreground, height: 1.35),
     );
@@ -1532,7 +1538,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       builder: (BuildContext sheetContext) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child: SelectableText(
+          child: FushiSelectableText(
             '${entry.toolName}\n\n'
             '${pretty.convert(entry.arguments)}'
             '${entry.resultPreview == null ? '' : '\n\n${entry.resultPreview}'}',

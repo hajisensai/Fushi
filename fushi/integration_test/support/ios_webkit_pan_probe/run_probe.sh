@@ -16,7 +16,7 @@ rm -f /tmp/fushi-xaxis/offsets.log
 cd "$HERE" && xcodegen generate >/dev/null && xcodebuild build-for-testing \
   -project WebKitPanProbe.xcodeproj -scheme WebKitPanProbe -destination "id=$UDID" \
   -derivedDataPath "$HERE/dd" 2>&1 | grep -E "error|BUILD"
-RUN="$(ls "$HERE"/dd/Build/Products/WebKitPanProbe_iphonesimulator*.xctestrun | head -1)"
+RUN="$(ls "$HERE"/dd/Build/Products/WebKitPanProbe_iphonesimulator*.xctestrun | sed -n 1p)"
 caffeinate -u -t 2
 xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" > "$HERE/dd/probe.log" 2>&1
 echo "xcodebuild exit=$?"

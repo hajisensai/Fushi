@@ -56,6 +56,7 @@ import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show shelfCoverCard;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 曲目行是否换成 [MusicTrackRowSurface]（重设计外壳生效、非墨水屏）。
 bool musicTrackRowSurfaceActive(BuildContext context) =>
@@ -390,7 +391,8 @@ class MusicTrackRowSurface extends StatefulWidget {
   State<MusicTrackRowSurface> createState() => _MusicTrackRowSurfaceState();
 }
 
-class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
+class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
+    with StateResourceScope<MusicTrackRowSurface> {
   /// 指针真的在这一行上（[MouseRegion] 的真值，滚动不改它：滚动停下时
   /// `MouseRegion` 不会补发 enter，清了就铺不回来）。
   bool _hovered = false;
@@ -430,16 +432,8 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
     super.didChangeDependencies();
     final FushiScrollMotion? motion = FushiScrollMotion.maybeOf(context);
     if (identical(motion, _motion)) return;
-    _motion?.removeListener(_refresh);
     _motion = motion;
-    _motion?.addListener(_refresh);
-  }
-
-  @override
-  void dispose() {
-    _motion?.removeListener(_refresh);
-    _motion = null;
-    super.dispose();
+    listenTo(motion, _refresh, slot: #motion);
   }
 
   @override
@@ -712,29 +706,23 @@ class MusicNowPlayingMatch extends StatefulWidget {
   State<MusicNowPlayingMatch> createState() => _MusicNowPlayingMatchState();
 }
 
-class _MusicNowPlayingMatchState extends State<MusicNowPlayingMatch> {
+class _MusicNowPlayingMatchState extends State<MusicNowPlayingMatch>
+    with StateResourceScope<MusicNowPlayingMatch> {
   late bool _playing = widget.isCurrent();
 
   @override
   void initState() {
     super.initState();
-    widget.listenable.addListener(_changed);
+    listenTo(widget.listenable, _changed, slot: #listenable);
   }
 
   @override
   void didUpdateWidget(MusicNowPlayingMatch oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.listenable != widget.listenable) {
-      oldWidget.listenable.removeListener(_changed);
-      widget.listenable.addListener(_changed);
+      listenTo(widget.listenable, _changed, slot: #listenable);
     }
     _playing = widget.isCurrent();
-  }
-
-  @override
-  void dispose() {
-    widget.listenable.removeListener(_changed);
-    super.dispose();
   }
 
   void _changed() {

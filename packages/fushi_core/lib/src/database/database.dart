@@ -36,6 +36,7 @@ import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
+import 'galgame_cover_origin.dart';
 import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
@@ -49,6 +50,7 @@ import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
+import 'migrations/v187/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -1882,8 +1884,27 @@ base class FushiDatabase extends _$FushiDatabase
     }
   }
 
+  /// 开库迁移策略：升级阶梯（[_upgradeLadderMigration]）整条在跨进程升级锁里跑——主进程与
+  /// `:popup` 同时开同一个旧库时只有一方升级，另一方得到类型化的
+  /// [V183UpgradeBusyException]（见 [runUnderV183UpgradeLock]）。阶梯里 v184 以后的加列 /
+  /// 重建触发器是「存在性探测 + DDL」，不在 v183 段事务里，两个进程交错会撞「duplicate column
+  /// name」或把对象顺序弄乱。
   @override
-  MigrationStrategy get migration => MigrationStrategy(
+  MigrationStrategy get migration {
+    final MigrationStrategy ladder = _upgradeLadderMigration;
+    return MigrationStrategy(
+      onCreate: ladder.onCreate,
+      beforeOpen: ladder.beforeOpen,
+      onUpgrade: (Migrator m, int from, int to) => runUnderV183UpgradeLock(
+        db: this,
+        dbFilePath: _dbFilePath,
+        from: from,
+        body: () => ladder.onUpgrade(m, from, to),
+      ),
+    );
+  }
+
+  MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
       // 一步该不该跑：库低于这一版、且这一版没超过本次目标版 [to]。生产里 [to] 恒是当前版；
       // 只有旧版本阶梯测试用 [DatabaseHostContext.migrateToVersion] 停在自己守的那一版
@@ -4199,6 +4220,18 @@ base class FushiDatabase extends _$FushiDatabase
             collectionMemberTombstones.autoPruned,
           );
         }
+      }
+      if (due(187)) {
+        // v187：本批尚未发版的持久化变化的唯一台阶——网页档 / 本地「看完再制卡」队列的
+        // 主 / 副字幕原文列（拍板台 design-di6Ket2Np7-web-queue）与游戏封面来源列
+        // `galgames.cover_origin`（拍板台 design-arch-b1-cover-anime4k；存量 NULL = 来源没
+        // 记录，只读）、根外路径收成规范形 + `video_books(video_path)` 索引（拍板台
+        // design-bug5878-video-path-index）。见 migrations/v187/runner.dart；各段可重跑。
+        await runV187Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

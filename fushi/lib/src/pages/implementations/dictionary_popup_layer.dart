@@ -3,8 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiOpenWordOutcome;
-import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
@@ -48,6 +48,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 // BUG-2953：根 Overlay 查词浮层的自带导航层；宿主经本文件取用，故此处 re-export。
@@ -581,28 +582,22 @@ class DictionaryPopupEntryBinding extends StatefulWidget {
 }
 
 class _DictionaryPopupEntryBindingState
-    extends State<DictionaryPopupEntryBinding> {
+    extends State<DictionaryPopupEntryBinding>
+    with StateResourceScope<DictionaryPopupEntryBinding> {
   Widget? _lastBuilt;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
   }
 
   @override
   void didUpdateWidget(DictionaryPopupEntryBinding oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
-    super.dispose();
   }
 
   void _onControllerChanged() {
@@ -824,7 +819,7 @@ Widget parkedRealmPopupLayer({
       onLinkClick: (String query, Rect localRect) {},
       onMineEntry: (Map<String, String> fields) async =>
           const MinePopupResult(),
-      onDuplicateCheck: (String expression, String reading) async => false,
+      onDuplicateCheck: (String expression, String reading, _) async => false,
     ),
   );
 }
@@ -936,7 +931,9 @@ class _PopupEntranceFade extends StatefulWidget {
 }
 
 class _PopupEntranceFadeState extends State<_PopupEntranceFade>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<_PopupEntranceFade> {
   // 在 initState 里建，不能写成 `late final` 懒初始化：停在屏外、从没可见过的层
   // （热槽 / 停驻 realm）会拖到 dispose 才第一次建 controller，那时已不能查祖先
   // （TickerMode），直接断言失败。
@@ -972,7 +969,7 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   void _scheduleSettledReport() {
     if (widget.onSettledChanged == null || _settledReportScheduled) return;
     _settledReportScheduled = true;
-    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       _settledReportScheduled = false;
       if (!mounted) return;
       final bool settled = _settled;
@@ -1535,7 +1532,11 @@ class DictionaryPopupLayer extends StatelessWidget {
 
   /// 查重（词条渲染时问 Anki「这张卡已经有了吗」）。**可空**：与 [onMineEntry] 同
   /// 进同退——制卡不可用时传 null，弹窗既不画 ✓ 也不发查重探测。
-  final Future<bool> Function(String expression, String reading)?
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id（多张取最近），

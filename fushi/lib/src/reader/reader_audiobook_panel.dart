@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
     show AudiobookFollowAudioButton, AudiobookPlayFab;
@@ -142,9 +143,8 @@ class ReaderAudiobookPanel extends StatefulWidget {
   State<ReaderAudiobookPanel> createState() => _ReaderAudiobookPanelState();
 }
 
-class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
-  Timer? _ticker;
-
+class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
+    with StateResourceScope<ReaderAudiobookPanel> {
   /// 正在拖整书进度条时手指所在的位置（毫秒）；没在拖为 null。
   ///
   /// 只管「拖动中」：松手即清空、交给 [AudiobookPlayerController.seekGlobalMs]。
@@ -162,9 +162,11 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
   @override
   void initState() {
     super.initState();
-    _ticker = Timer.periodic(widget.tick, (_) {
-      if (mounted) setState(() {});
-    });
+    ownTimer(
+      Timer.periodic(widget.tick, (_) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   @override
@@ -172,32 +174,31 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     super.didChangeDependencies();
     final Animation<double>? anim = ModalRoute.of(context)?.animation;
     if (identical(anim, _routeAnimation)) return;
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    releaseSlot(#routeStatus);
     _routeAnimation = anim;
     final bool animating =
         anim != null &&
         anim.status == AnimationStatus.forward &&
         fushiMotionEnabled(context);
     _routeSettled = !animating;
-    if (animating) anim.addStatusListener(_onRouteStatus);
+    if (animating) {
+      onTeardown(
+        () => anim.removeStatusListener(_onRouteStatus),
+        slot: #routeStatus,
+      );
+      anim.addStatusListener(_onRouteStatus);
+    }
   }
 
   void _onRouteStatus(AnimationStatus status) {
     if (status == AnimationStatus.forward) return;
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    releaseSlot(#routeStatus);
     if (mounted && !_routeSettled) {
       setState(() {
         _routeSettled = true;
         // 内容重挂载（进场窗口此刻才开）：章节列表从顶部展示概览与资源入口。
       });
     }
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
-    super.dispose();
   }
 
   static String _formatDuration(Duration d) => FushiTimeFormat.clockPadded(d);
@@ -1210,7 +1211,8 @@ class _AudiobookChapterList extends StatefulWidget {
   State<_AudiobookChapterList> createState() => _AudiobookChapterListState();
 }
 
-class _AudiobookChapterListState extends State<_AudiobookChapterList> {
+class _AudiobookChapterListState extends State<_AudiobookChapterList>
+    with StateResourceScope<_AudiobookChapterList> {
   /// 目标行没被懒构建时最多迭代估算几轮；每轮一帧，收敛不了就放手（不无界重试）。
   static const int _maxRevealAttempts = 12;
 
@@ -1263,7 +1265,7 @@ class _AudiobookChapterListState extends State<_AudiobookChapterList> {
   }
 
   void _revealStep(int entry, int attempt) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       if (entry != widget.currentEntry) {
         // 当前章在定位途中变了：放弃这一轮，交给新章的定位。
