@@ -26071,6 +26071,29 @@ class $FavoriteWordsTable extends FavoriteWords
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _primarySubtitleMeta = const VerificationMeta(
+    'primarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> primarySubtitle = GeneratedColumn<String>(
+    'primary_subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -26086,6 +26109,8 @@ class $FavoriteWordsTable extends FavoriteWords
     sectionIndex,
     normCharOffset,
     normCharLength,
+    primarySubtitle,
+    secondarySubtitle,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -26191,6 +26216,24 @@ class $FavoriteWordsTable extends FavoriteWords
         ),
       );
     }
+    if (data.containsKey('primary_subtitle')) {
+      context.handle(
+        _primarySubtitleMeta,
+        primarySubtitle.isAcceptableOrUnknown(
+          data['primary_subtitle']!,
+          _primarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -26256,6 +26299,14 @@ class $FavoriteWordsTable extends FavoriteWords
         DriftSqlType.int,
         data['${effectivePrefix}norm_char_length'],
       ),
+      primarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}primary_subtitle'],
+      ),
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
     );
   }
 
@@ -26279,6 +26330,14 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
   final int? sectionIndex;
   final int? normCharOffset;
   final int? normCharLength;
+
+  /// v187：收藏那一刻 [sentence] 时间窗内主 / 副字幕流的原文（`{primary-subtitle}` /
+  /// `{secondary-subtitle}`，拍板台 `design-favorite-mining-subtitle-tracks`）。批量制卡据此
+  /// 与即时制卡一样带双字幕。只有带字幕流的来源（视频页）写；其余来源与 v187 之前的存量行
+  /// 为 NULL（不回填）。口径与 `FavoriteSentences.primarySubtitle` 相同，设备本地（同
+  /// [sentence]，收藏词的上下文不进同步 wire）。
+  final String? primarySubtitle;
+  final String? secondarySubtitle;
   const FavoriteWordRow({
     required this.id,
     required this.expression,
@@ -26293,6 +26352,8 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
     this.sectionIndex,
     this.normCharOffset,
     this.normCharLength,
+    this.primarySubtitle,
+    this.secondarySubtitle,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -26317,6 +26378,12 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
     }
     if (!nullToAbsent || normCharLength != null) {
       map['norm_char_length'] = Variable<int>(normCharLength);
+    }
+    if (!nullToAbsent || primarySubtitle != null) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle);
+    }
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
     }
     return map;
   }
@@ -26344,6 +26411,12 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
       normCharLength: normCharLength == null && nullToAbsent
           ? const Value.absent()
           : Value(normCharLength),
+      primarySubtitle: primarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(primarySubtitle),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
     );
   }
 
@@ -26366,6 +26439,10 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
       sectionIndex: serializer.fromJson<int?>(json['sectionIndex']),
       normCharOffset: serializer.fromJson<int?>(json['normCharOffset']),
       normCharLength: serializer.fromJson<int?>(json['normCharLength']),
+      primarySubtitle: serializer.fromJson<String?>(json['primarySubtitle']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
     );
   }
   @override
@@ -26385,6 +26462,8 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
       'sectionIndex': serializer.toJson<int?>(sectionIndex),
       'normCharOffset': serializer.toJson<int?>(normCharOffset),
       'normCharLength': serializer.toJson<int?>(normCharLength),
+      'primarySubtitle': serializer.toJson<String?>(primarySubtitle),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
     };
   }
 
@@ -26402,6 +26481,8 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
     Value<int?> sectionIndex = const Value.absent(),
     Value<int?> normCharOffset = const Value.absent(),
     Value<int?> normCharLength = const Value.absent(),
+    Value<String?> primarySubtitle = const Value.absent(),
+    Value<String?> secondarySubtitle = const Value.absent(),
   }) => FavoriteWordRow(
     id: id ?? this.id,
     expression: expression ?? this.expression,
@@ -26420,6 +26501,12 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
     normCharLength: normCharLength.present
         ? normCharLength.value
         : this.normCharLength,
+    primarySubtitle: primarySubtitle.present
+        ? primarySubtitle.value
+        : this.primarySubtitle,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
   );
   FavoriteWordRow copyWithCompanion(FavoriteWordsCompanion data) {
     return FavoriteWordRow(
@@ -26446,6 +26533,12 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
       normCharLength: data.normCharLength.present
           ? data.normCharLength.value
           : this.normCharLength,
+      primarySubtitle: data.primarySubtitle.present
+          ? data.primarySubtitle.value
+          : this.primarySubtitle,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
     );
   }
 
@@ -26464,7 +26557,9 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
           ..write('sentence: $sentence, ')
           ..write('sectionIndex: $sectionIndex, ')
           ..write('normCharOffset: $normCharOffset, ')
-          ..write('normCharLength: $normCharLength')
+          ..write('normCharLength: $normCharLength, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle')
           ..write(')'))
         .toString();
   }
@@ -26484,6 +26579,8 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
     sectionIndex,
     normCharOffset,
     normCharLength,
+    primarySubtitle,
+    secondarySubtitle,
   );
   @override
   bool operator ==(Object other) =>
@@ -26501,7 +26598,9 @@ class FavoriteWordRow extends DataClass implements Insertable<FavoriteWordRow> {
           other.sentence == this.sentence &&
           other.sectionIndex == this.sectionIndex &&
           other.normCharOffset == this.normCharOffset &&
-          other.normCharLength == this.normCharLength);
+          other.normCharLength == this.normCharLength &&
+          other.primarySubtitle == this.primarySubtitle &&
+          other.secondarySubtitle == this.secondarySubtitle);
 }
 
 class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
@@ -26518,6 +26617,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
   final Value<int?> sectionIndex;
   final Value<int?> normCharOffset;
   final Value<int?> normCharLength;
+  final Value<String?> primarySubtitle;
+  final Value<String?> secondarySubtitle;
   const FavoriteWordsCompanion({
     this.id = const Value.absent(),
     this.expression = const Value.absent(),
@@ -26532,6 +26633,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
     this.sectionIndex = const Value.absent(),
     this.normCharOffset = const Value.absent(),
     this.normCharLength = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
   });
   FavoriteWordsCompanion.insert({
     this.id = const Value.absent(),
@@ -26547,6 +26650,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
     this.sectionIndex = const Value.absent(),
     this.normCharOffset = const Value.absent(),
     this.normCharLength = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
   }) : expression = Value(expression),
        sourceType = Value(sourceType),
        dateKey = Value(dateKey),
@@ -26565,6 +26670,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
     Expression<int>? sectionIndex,
     Expression<int>? normCharOffset,
     Expression<int>? normCharLength,
+    Expression<String>? primarySubtitle,
+    Expression<String>? secondarySubtitle,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -26580,6 +26687,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
       if (sectionIndex != null) 'section_index': sectionIndex,
       if (normCharOffset != null) 'norm_char_offset': normCharOffset,
       if (normCharLength != null) 'norm_char_length': normCharLength,
+      if (primarySubtitle != null) 'primary_subtitle': primarySubtitle,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
     });
   }
 
@@ -26597,6 +26706,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
     Value<int?>? sectionIndex,
     Value<int?>? normCharOffset,
     Value<int?>? normCharLength,
+    Value<String?>? primarySubtitle,
+    Value<String?>? secondarySubtitle,
   }) {
     return FavoriteWordsCompanion(
       id: id ?? this.id,
@@ -26612,6 +26723,8 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
       sectionIndex: sectionIndex ?? this.sectionIndex,
       normCharOffset: normCharOffset ?? this.normCharOffset,
       normCharLength: normCharLength ?? this.normCharLength,
+      primarySubtitle: primarySubtitle ?? this.primarySubtitle,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
     );
   }
 
@@ -26657,6 +26770,12 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
     if (normCharLength.present) {
       map['norm_char_length'] = Variable<int>(normCharLength.value);
     }
+    if (primarySubtitle.present) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
     return map;
   }
 
@@ -26675,7 +26794,9 @@ class FavoriteWordsCompanion extends UpdateCompanion<FavoriteWordRow> {
           ..write('sentence: $sentence, ')
           ..write('sectionIndex: $sectionIndex, ')
           ..write('normCharOffset: $normCharOffset, ')
-          ..write('normCharLength: $normCharLength')
+          ..write('normCharLength: $normCharLength, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle')
           ..write(')'))
         .toString();
   }
@@ -26870,6 +26991,29 @@ class $FavoriteSentencesTable extends FavoriteSentences
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _primarySubtitleMeta = const VerificationMeta(
+    'primarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> primarySubtitle = GeneratedColumn<String>(
+    'primary_subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -26889,6 +27033,8 @@ class $FavoriteSentencesTable extends FavoriteSentences
     reading,
     originSourceId,
     originLocator,
+    primarySubtitle,
+    secondarySubtitle,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -27031,6 +27177,24 @@ class $FavoriteSentencesTable extends FavoriteSentences
         ),
       );
     }
+    if (data.containsKey('primary_subtitle')) {
+      context.handle(
+        _primarySubtitleMeta,
+        primarySubtitle.isAcceptableOrUnknown(
+          data['primary_subtitle']!,
+          _primarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -27108,6 +27272,14 @@ class $FavoriteSentencesTable extends FavoriteSentences
         DriftSqlType.string,
         data['${effectivePrefix}origin_locator'],
       ),
+      primarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}primary_subtitle'],
+      ),
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
     );
   }
 
@@ -27159,6 +27331,16 @@ class FavoriteSentenceRow extends DataClass
   /// `video_books.stream_spec_json` 同形的 JSON（`AnimeSourceBookSpec`）。媒体服务器 /
   /// 互联对端 / 云盘按条目 id 就能找回，恒 NULL。NULL 也包括 v180 之前的旧收藏。
   final String? originLocator;
+
+  /// v187：收藏那一刻这句时间窗内**主字幕流**的原文（`{primary-subtitle}`，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）。收藏句本身出自主流还是副流，看它落在哪一列
+  /// 即可；另一列是另一条流同一时间窗的原文。批量制卡据此与即时制卡、网页档队列一样带
+  /// 双字幕。只有带字幕流的来源（视频页 / 网页视频）写；其余来源与 v187 之前的存量行为
+  /// NULL（不回填）。wire 可选字段 `primarySubtitle`，旧版本读到会忽略。
+  final String? primarySubtitle;
+
+  /// v187：同一时间窗内**副字幕流**的原文（`{secondary-subtitle}`），口径同 [primarySubtitle]。
+  final String? secondarySubtitle;
   const FavoriteSentenceRow({
     required this.id,
     required this.sentence,
@@ -27177,6 +27359,8 @@ class FavoriteSentenceRow extends DataClass
     this.reading,
     this.originSourceId,
     this.originLocator,
+    this.primarySubtitle,
+    this.secondarySubtitle,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -27221,6 +27405,12 @@ class FavoriteSentenceRow extends DataClass
     }
     if (!nullToAbsent || originLocator != null) {
       map['origin_locator'] = Variable<String>(originLocator);
+    }
+    if (!nullToAbsent || primarySubtitle != null) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle);
+    }
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
     }
     return map;
   }
@@ -27268,6 +27458,12 @@ class FavoriteSentenceRow extends DataClass
       originLocator: originLocator == null && nullToAbsent
           ? const Value.absent()
           : Value(originLocator),
+      primarySubtitle: primarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(primarySubtitle),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
     );
   }
 
@@ -27294,6 +27490,10 @@ class FavoriteSentenceRow extends DataClass
       reading: serializer.fromJson<String?>(json['reading']),
       originSourceId: serializer.fromJson<String?>(json['originSourceId']),
       originLocator: serializer.fromJson<String?>(json['originLocator']),
+      primarySubtitle: serializer.fromJson<String?>(json['primarySubtitle']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
     );
   }
   @override
@@ -27317,6 +27517,8 @@ class FavoriteSentenceRow extends DataClass
       'reading': serializer.toJson<String?>(reading),
       'originSourceId': serializer.toJson<String?>(originSourceId),
       'originLocator': serializer.toJson<String?>(originLocator),
+      'primarySubtitle': serializer.toJson<String?>(primarySubtitle),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
     };
   }
 
@@ -27338,6 +27540,8 @@ class FavoriteSentenceRow extends DataClass
     Value<String?> reading = const Value.absent(),
     Value<String?> originSourceId = const Value.absent(),
     Value<String?> originLocator = const Value.absent(),
+    Value<String?> primarySubtitle = const Value.absent(),
+    Value<String?> secondarySubtitle = const Value.absent(),
   }) => FavoriteSentenceRow(
     id: id ?? this.id,
     sentence: sentence ?? this.sentence,
@@ -27366,6 +27570,12 @@ class FavoriteSentenceRow extends DataClass
     originLocator: originLocator.present
         ? originLocator.value
         : this.originLocator,
+    primarySubtitle: primarySubtitle.present
+        ? primarySubtitle.value
+        : this.primarySubtitle,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
   );
   FavoriteSentenceRow copyWithCompanion(FavoriteSentencesCompanion data) {
     return FavoriteSentenceRow(
@@ -27404,6 +27614,12 @@ class FavoriteSentenceRow extends DataClass
       originLocator: data.originLocator.present
           ? data.originLocator.value
           : this.originLocator,
+      primarySubtitle: data.primarySubtitle.present
+          ? data.primarySubtitle.value
+          : this.primarySubtitle,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
     );
   }
 
@@ -27426,7 +27642,9 @@ class FavoriteSentenceRow extends DataClass
           ..write('expression: $expression, ')
           ..write('reading: $reading, ')
           ..write('originSourceId: $originSourceId, ')
-          ..write('originLocator: $originLocator')
+          ..write('originLocator: $originLocator, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle')
           ..write(')'))
         .toString();
   }
@@ -27450,6 +27668,8 @@ class FavoriteSentenceRow extends DataClass
     reading,
     originSourceId,
     originLocator,
+    primarySubtitle,
+    secondarySubtitle,
   );
   @override
   bool operator ==(Object other) =>
@@ -27471,7 +27691,9 @@ class FavoriteSentenceRow extends DataClass
           other.expression == this.expression &&
           other.reading == this.reading &&
           other.originSourceId == this.originSourceId &&
-          other.originLocator == this.originLocator);
+          other.originLocator == this.originLocator &&
+          other.primarySubtitle == this.primarySubtitle &&
+          other.secondarySubtitle == this.secondarySubtitle);
 }
 
 class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
@@ -27492,6 +27714,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
   final Value<String?> reading;
   final Value<String?> originSourceId;
   final Value<String?> originLocator;
+  final Value<String?> primarySubtitle;
+  final Value<String?> secondarySubtitle;
   final Value<int> rowid;
   const FavoriteSentencesCompanion({
     this.id = const Value.absent(),
@@ -27511,6 +27735,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
     this.reading = const Value.absent(),
     this.originSourceId = const Value.absent(),
     this.originLocator = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   FavoriteSentencesCompanion.insert({
@@ -27531,6 +27757,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
     this.reading = const Value.absent(),
     this.originSourceId = const Value.absent(),
     this.originLocator = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        sentence = Value(sentence),
@@ -27553,6 +27781,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
     Expression<String>? reading,
     Expression<String>? originSourceId,
     Expression<String>? originLocator,
+    Expression<String>? primarySubtitle,
+    Expression<String>? secondarySubtitle,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -27573,6 +27803,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
       if (reading != null) 'reading': reading,
       if (originSourceId != null) 'origin_source_id': originSourceId,
       if (originLocator != null) 'origin_locator': originLocator,
+      if (primarySubtitle != null) 'primary_subtitle': primarySubtitle,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -27595,6 +27827,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
     Value<String?>? reading,
     Value<String?>? originSourceId,
     Value<String?>? originLocator,
+    Value<String?>? primarySubtitle,
+    Value<String?>? secondarySubtitle,
     Value<int>? rowid,
   }) {
     return FavoriteSentencesCompanion(
@@ -27615,6 +27849,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
       reading: reading ?? this.reading,
       originSourceId: originSourceId ?? this.originSourceId,
       originLocator: originLocator ?? this.originLocator,
+      primarySubtitle: primarySubtitle ?? this.primarySubtitle,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -27673,6 +27909,12 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
     if (originLocator.present) {
       map['origin_locator'] = Variable<String>(originLocator.value);
     }
+    if (primarySubtitle.present) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -27699,6 +27941,8 @@ class FavoriteSentencesCompanion extends UpdateCompanion<FavoriteSentenceRow> {
           ..write('reading: $reading, ')
           ..write('originSourceId: $originSourceId, ')
           ..write('originLocator: $originLocator, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -119340,6 +119584,8 @@ typedef $$FavoriteWordsTableCreateCompanionBuilder =
       Value<int?> sectionIndex,
       Value<int?> normCharOffset,
       Value<int?> normCharLength,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
     });
 typedef $$FavoriteWordsTableUpdateCompanionBuilder =
     FavoriteWordsCompanion Function({
@@ -119356,6 +119602,8 @@ typedef $$FavoriteWordsTableUpdateCompanionBuilder =
       Value<int?> sectionIndex,
       Value<int?> normCharOffset,
       Value<int?> normCharLength,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
     });
 
 class $$FavoriteWordsTableFilterComposer
@@ -119429,6 +119677,16 @@ class $$FavoriteWordsTableFilterComposer
 
   ColumnFilters<int> get normCharLength => $composableBuilder(
     column: $table.normCharLength,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -119506,6 +119764,16 @@ class $$FavoriteWordsTableOrderingComposer
     column: $table.normCharLength,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$FavoriteWordsTableAnnotationComposer
@@ -119565,6 +119833,16 @@ class $$FavoriteWordsTableAnnotationComposer
     column: $table.normCharLength,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
 }
 
 class $$FavoriteWordsTableTableManager
@@ -119617,6 +119895,8 @@ class $$FavoriteWordsTableTableManager
                 Value<int?> sectionIndex = const Value.absent(),
                 Value<int?> normCharOffset = const Value.absent(),
                 Value<int?> normCharLength = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
               }) => FavoriteWordsCompanion(
                 id: id,
                 expression: expression,
@@ -119631,6 +119911,8 @@ class $$FavoriteWordsTableTableManager
                 sectionIndex: sectionIndex,
                 normCharOffset: normCharOffset,
                 normCharLength: normCharLength,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
               ),
           createCompanionCallback:
               ({
@@ -119647,6 +119929,8 @@ class $$FavoriteWordsTableTableManager
                 Value<int?> sectionIndex = const Value.absent(),
                 Value<int?> normCharOffset = const Value.absent(),
                 Value<int?> normCharLength = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
               }) => FavoriteWordsCompanion.insert(
                 id: id,
                 expression: expression,
@@ -119661,6 +119945,8 @@ class $$FavoriteWordsTableTableManager
                 sectionIndex: sectionIndex,
                 normCharOffset: normCharOffset,
                 normCharLength: normCharLength,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -119706,6 +119992,8 @@ typedef $$FavoriteSentencesTableCreateCompanionBuilder =
       Value<String?> reading,
       Value<String?> originSourceId,
       Value<String?> originLocator,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       Value<int> rowid,
     });
 typedef $$FavoriteSentencesTableUpdateCompanionBuilder =
@@ -119727,6 +120015,8 @@ typedef $$FavoriteSentencesTableUpdateCompanionBuilder =
       Value<String?> reading,
       Value<String?> originSourceId,
       Value<String?> originLocator,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       Value<int> rowid,
     });
 
@@ -119821,6 +120111,16 @@ class $$FavoriteSentencesTableFilterComposer
 
   ColumnFilters<String> get originLocator => $composableBuilder(
     column: $table.originLocator,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -119918,6 +120218,16 @@ class $$FavoriteSentencesTableOrderingComposer
     column: $table.originLocator,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$FavoriteSentencesTableAnnotationComposer
@@ -119997,6 +120307,16 @@ class $$FavoriteSentencesTableAnnotationComposer
     column: $table.originLocator,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
 }
 
 class $$FavoriteSentencesTableTableManager
@@ -120056,6 +120376,8 @@ class $$FavoriteSentencesTableTableManager
                 Value<String?> reading = const Value.absent(),
                 Value<String?> originSourceId = const Value.absent(),
                 Value<String?> originLocator = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => FavoriteSentencesCompanion(
                 id: id,
@@ -120075,6 +120397,8 @@ class $$FavoriteSentencesTableTableManager
                 reading: reading,
                 originSourceId: originSourceId,
                 originLocator: originLocator,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -120096,6 +120420,8 @@ class $$FavoriteSentencesTableTableManager
                 Value<String?> reading = const Value.absent(),
                 Value<String?> originSourceId = const Value.absent(),
                 Value<String?> originLocator = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => FavoriteSentencesCompanion.insert(
                 id: id,
@@ -120115,6 +120441,8 @@ class $$FavoriteSentencesTableTableManager
                 reading: reading,
                 originSourceId: originSourceId,
                 originLocator: originLocator,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

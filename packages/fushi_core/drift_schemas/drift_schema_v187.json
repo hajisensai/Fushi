@@ -5467,6 +5467,26 @@
             "default_dart": null,
             "default_client_dart": null,
             "dsl_features": []
+          },
+          {
+            "name": "primary_subtitle",
+            "getter_name": "primarySubtitle",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "secondary_subtitle",
+            "getter_name": "secondarySubtitle",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -5652,6 +5672,26 @@
           {
             "name": "origin_locator",
             "getter_name": "originLocator",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "primary_subtitle",
+            "getter_name": "primarySubtitle",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "secondary_subtitle",
+            "getter_name": "secondarySubtitle",
             "moor_type": "string",
             "nullable": true,
             "customConstraints": null,
@@ -22531,7 +22571,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"favorite_words\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL, \"reading\" TEXT NOT NULL DEFAULT '', \"glossary\" TEXT NOT NULL DEFAULT '', \"source_type\" TEXT NOT NULL, \"book_key\" TEXT NULL, \"title\" TEXT NOT NULL DEFAULT '', \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL, \"sentence\" TEXT NOT NULL DEFAULT '', \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, UNIQUE (\"expression\", \"reading\", \"source_type\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"favorite_words\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL, \"reading\" TEXT NOT NULL DEFAULT '', \"glossary\" TEXT NOT NULL DEFAULT '', \"source_type\" TEXT NOT NULL, \"book_key\" TEXT NULL, \"title\" TEXT NOT NULL DEFAULT '', \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL, \"sentence\" TEXT NOT NULL DEFAULT '', \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"primary_subtitle\" TEXT NULL, \"secondary_subtitle\" TEXT NULL, UNIQUE (\"expression\", \"reading\", \"source_type\"));"
         }
       ]
     },
@@ -22540,7 +22580,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"favorite_sentences\" (\"id\" TEXT NOT NULL, \"sentence\" TEXT NOT NULL, \"book_title\" TEXT NOT NULL DEFAULT '', \"chapter_label\" TEXT NULL, \"created_at_us\" INTEGER NOT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"color\" TEXT NULL, \"color_updated_at_us\" INTEGER NULL, \"source\" TEXT NOT NULL DEFAULT 'book', \"date_key\" TEXT NULL, \"expression\" TEXT NULL, \"reading\" TEXT NULL, \"origin_source_id\" TEXT NULL, \"origin_locator\" TEXT NULL, PRIMARY KEY (\"id\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"favorite_sentences\" (\"id\" TEXT NOT NULL, \"sentence\" TEXT NOT NULL, \"book_title\" TEXT NOT NULL DEFAULT '', \"chapter_label\" TEXT NULL, \"created_at_us\" INTEGER NOT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"color\" TEXT NULL, \"color_updated_at_us\" INTEGER NULL, \"source\" TEXT NOT NULL DEFAULT 'book', \"date_key\" TEXT NULL, \"expression\" TEXT NULL, \"reading\" TEXT NULL, \"origin_source_id\" TEXT NULL, \"origin_locator\" TEXT NULL, \"primary_subtitle\" TEXT NULL, \"secondary_subtitle\" TEXT NULL, PRIMARY KEY (\"id\"));"
         }
       ]
     },
