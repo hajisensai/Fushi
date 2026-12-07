@@ -1603,7 +1603,8 @@ class ProfileRepository {
     return loadComboMigrationReport();
   }
 
-  /// 迁移前把每份 Profile 的原行（剔掉凭据 / 设备本地偏好）写成一个 JSON 文件。
+  /// 迁移前把每份 Profile 的原行（按 [_isOutsideProfilePref] 剔掉凭据 / 设备本地 / 设备通道偏好）
+  /// 写成一个 JSON 文件。
   Future<void> _writeComboMigrationBackup(
     List<ComboMigrationProfile> profiles,
   ) async {
@@ -1628,7 +1629,7 @@ class ProfileRepository {
               'rows': <Object?>[
                 for (final MapEntry<SettingKey, String> r in p.rows.entries)
                   if (!(r.key.category == ProfileKeys.categoryPref &&
-                      _isCredentialOrDeviceLocalPref(r.key.key)))
+                      _isOutsideProfilePref(r.key.key)))
                     <String>[r.key.category, r.key.key, r.value],
               ],
             },
