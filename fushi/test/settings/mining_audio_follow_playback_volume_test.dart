@@ -331,26 +331,24 @@ void main() {
       expect(src, contains('gainDb: gainDb,'));
     });
 
-    test('设置页开关行、搜索条目、操作目录三处都挂上', () {
+    // 设置页、设置搜索、操作目录都从这一行 schema 声明派生（拍板项
+    // design-card-media-panel-to-schema）；旧 ctl 键经别名解析到它。
+    test('设置页开关行只在 schema 声明一次，旧 ctl 键有别名', () {
       const String id =
           'card_creation.anki.mining_audio_follow_playback_volume';
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(page, contains("id: '$id'"));
-      expect(
-        page,
-        readsPrefs('miningAudioFollowPlaybackVolume', prefix: 'value: '),
-      );
-      expect(page, readsPrefs('toggleMiningAudioFollowPlaybackVolume'));
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
       expect(schema, contains("id: '$id'"));
-      final String ctl = File(
-        'lib/src/ops/ctl_settings_body_anki.dart',
+      expect(schema, readsPrefs('miningAudioFollowPlaybackVolume'));
+      expect(schema, readsPrefs('toggleMiningAudioFollowPlaybackVolume'));
+      final String index = File(
+        'lib/src/ops/settings_index.dart',
       ).readAsStringSync();
-      expect(ctl, contains("_id('mining_audio_follow_playback_volume')"));
+      expect(
+        index,
+        contains("'card_creation.anki.cli.mining_audio_follow_playback_volume'"),
+      );
     });
 
     test('统一 FFmpeg 能力清单编入 volume', () {

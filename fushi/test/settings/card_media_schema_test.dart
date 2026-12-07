@@ -4,30 +4,57 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
+import 'package:fushi/src/mining/video_online_mining_mode.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/settings_index.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/mining/immersion_mining_request.dart'
+    show VideoMiningImageMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 
-/// BUG-5915：「卡片媒体」页的句子音频三行（格式 / 无字幕时间时的句子音频 / 窗口滑条）
-/// 只在 schema 里声明一次——渲染、搜索、ctl 都从 schema 行派生，手写正文与 ctl 正文页
-/// 里不再有第二份。
+/// 拍板项 design-card-media-panel-to-schema（BUG-5915 先迁了句子音频三行）：「卡片
+/// 媒体」子页整页只在 schema 里声明一次——渲染、搜索、ctl、伴屏都从 schema 行派生，
+/// 没有手写正文、没有手工搜索登记、ctl 正文页里没有第二份；原 ctl 键经别名解析到
+/// schema 行。
 void main() {
+  /// 子页的全部行（手写面板的原始行序）。
   const List<String> ids = <String>[
+    'card_creation.anki.mining_image_quality',
+    'card_creation.anki.mining_audio_quality',
     'card_creation.anki.mining_audio_format',
+    'card_creation.anki.mining_audio_head_pad',
+    'card_creation.anki.mining_audio_tail_pad',
     'card_creation.anki.mining_untimed_audio',
     'card_creation.anki.mining_untimed_audio_window',
+    'card_creation.anki.mining_audio_follow_playback_speed',
+    'card_creation.anki.mining_audio_follow_playback_volume',
+    'card_creation.anki.video_mining_audio_source',
+    'card_creation.anki.video_mining_image_mode',
+    'card_creation.anki.video_mining_clip_format',
+    'card_creation.anki.video_mining_animated_format',
+    'card_creation.anki.mining_animated_play_once',
+    'card_creation.anki.video_mining_still_format',
+    'card_creation.anki.video_online_mining_mode',
+    'card_creation.anki.gal_mining_image_mode',
+    'card_creation.anki.gal_mining_clip_format',
+    'card_creation.anki.gal_mining_animated_format',
+    'card_creation.anki.gal_mining_still_format',
+    'card_creation.anki.gal_mining_audio_mode',
+    'card_creation.anki.gal_mining_audio_seconds',
   ];
 
   late SettingsContext settings;
+
+  tearDown(() => debugHostPlatformOverride = null);
 
   Future<void> captureContext(
     WidgetTester tester, {
@@ -70,23 +97,26 @@ void main() {
     return open.subPage!();
   }
 
-  testWidgets('三行是卡片媒体页的 schema 行，不再是手工搜索登记', (WidgetTester tester) async {
+  Iterable<SettingsItem> rows(SettingsDestination page) =>
+      page.sections.expand((SettingsSection s) => s.items);
+
+  Future<PreferencesRepository> memoryPrefs(WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await tester.runAsync(prefs.loadFromDb);
+    return prefs;
+  }
+
+  testWidgets('整页是 schema 行：没有手写正文，也没有手工搜索登记', (WidgetTester tester) async {
     await captureContext(tester);
     final SettingsDestination page = mediaPage();
-    final List<String> schemaIds = <String>[
-      for (final SettingsSection s in page.sections)
-        for (final SettingsItem i in s.items) i.id,
-    ];
-    expect(schemaIds, ids);
-    final Set<String> searchIds = <String>{
-      for (final SettingsBodySearchEntry e in page.bodySearchEntries) e.id,
-    };
-    for (final String id in ids) {
-      expect(searchIds, isNot(contains(id)), reason: id);
-    }
+    expect(page.body, isNull);
+    expect(page.bodySearchEntries, isEmpty);
+    expect(<String>[for (final SettingsItem i in rows(page)) i.id], ids);
   });
 
-  test('ctl 正文页不再自带这三行；旧 ctl 键经别名解析到 schema 行', () {
+  test('ctl 正文页不再有卡片媒体条目；旧 ctl 键经别名解析到 schema 行', () {
     final Set<String> ctlIds = <String>{
       for (final CtlBodyPage page in buildCtlBodyPages())
         for (final SettingsItem item in page.items) item.id,
@@ -97,24 +127,58 @@ void main() {
         'card_creation.anki.cli.',
       );
       expect(ctlIds, isNot(contains(legacy)), reason: legacy);
-      expect(kSettingsIndexKeyAliases[legacy], id);
+      expect(kSettingsIndexKeyAliases[legacy], id, reason: legacy);
+    }
+  });
+
+  testWidgets('旧 ctl 键与新键在设置索引里落到同一行', (WidgetTester tester) async {
+    await captureContext(tester);
+    final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
+    for (final String id in ids) {
+      final SettingsIndexEntry entry = requireSettingsIndexEntry(index, id);
+      expect(
+        requireSettingsIndexEntry(
+          index,
+          id.replaceFirst('card_creation.anki.', 'card_creation.anki.cli.'),
+        ),
+        same(entry),
+        reason: id,
+      );
+    }
+  });
+
+  testWidgets('galgame 六行只在 Windows 可见', (WidgetTester tester) async {
+    await captureContext(tester);
+    final List<SettingsItem> gal = <SettingsItem>[
+      for (final SettingsItem i in rows(mediaPage()))
+        if (i.id.startsWith('card_creation.anki.gal_')) i,
+    ];
+    expect(gal, hasLength(6));
+    for (final HostPlatform platform in HostPlatform.values) {
+      debugHostPlatformOverride = platform;
+      for (final SettingsItem item in gal) {
+        expect(
+          item.isVisible(settings),
+          platform == HostPlatform.windows,
+          reason: '${item.id} @ ${platform.name}',
+        );
+      }
     }
   });
 
   testWidgets('窗口滑条：不截取时隐藏；人声检测时标题 / 说明换成「最长」', (WidgetTester tester) async {
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
-    addTearDown(db.close);
-    final PreferencesRepository prefs = PreferencesRepository(db);
-    await tester.runAsync(prefs.loadFromDb);
+    final PreferencesRepository prefs = await memoryPrefs(tester);
     await captureContext(tester, prefs: prefs);
     Future<void> setMode(UntimedSentenceAudioMode mode) async {
       await tester.runAsync(() => prefs.setMiningUntimedAudioMode(mode));
     }
 
-    final SettingsSliderItem window = mediaPage().sections
-        .expand((SettingsSection s) => s.items)
+    final SettingsSliderItem window = rows(mediaPage())
         .whereType<SettingsSliderItem>()
-        .single;
+        .singleWhere(
+          (SettingsSliderItem i) =>
+              i.id == 'card_creation.anki.mining_untimed_audio_window',
+        );
 
     await setMode(UntimedSentenceAudioMode.off);
     expect(window.isVisible(settings), isFalse);
@@ -130,5 +194,61 @@ void main() {
     await setMode(UntimedSentenceAudioMode.voiceDetection);
     expect(window.resolveTitle(settings), t.mining_untimed_audio_max);
     expect(window.resolveSubtitle(settings), t.mining_untimed_audio_voice_hint);
+  });
+
+  testWidgets('随状态变的副标题：档位参数、片段说明、在线制卡取舍', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await memoryPrefs(tester);
+    await captureContext(tester, prefs: prefs);
+    final Map<String, SettingsItem> byId = <String, SettingsItem>{
+      for (final SettingsItem i in rows(mediaPage())) i.id: i,
+    };
+
+    // 这几个 setter 是 `void async`（先落库再通知），等它们写完。
+    Future<void> settle() => tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+
+    // 清晰度：副标题首行是当前档的具体参数，随档位变。
+    final SettingsItem image = byId['card_creation.anki.mining_image_quality']!;
+    prefs.setMiningImageQuality(0);
+    await settle();
+    final String? tier0 = image.resolveSubtitle(settings);
+    prefs.setMiningImageQuality(3);
+    await settle();
+    final String? tier3 = image.resolveSubtitle(settings);
+    expect(tier0, endsWith('\n${t.mining_image_quality_hint}'));
+    expect(tier3, endsWith('\n${t.mining_image_quality_hint}'));
+    expect(tier0, isNot(tier3));
+
+    // 封面模式：只有选片段时补一句片段说明。
+    final SettingsItem mode =
+        byId['card_creation.anki.video_mining_image_mode']!;
+    prefs.setVideoMiningImageMode(VideoMiningImageMode.videoClip);
+    await settle();
+    expect(
+      mode.resolveSubtitle(settings),
+      t.video_mining_image_mode_video_clip_inline_hint,
+    );
+    prefs.setVideoMiningImageMode(VideoMiningImageMode.gif);
+    await settle();
+    expect(mode.resolveSubtitle(settings), isNull);
+
+    // 在线视频制卡：说明随所选去向。
+    final SettingsItem online =
+        byId['card_creation.anki.video_online_mining_mode']!;
+    await tester.runAsync(
+      () => prefs.setVideoOnlineMiningMode(VideoOnlineMiningMode.deferred),
+    );
+    expect(
+      online.resolveSubtitle(settings),
+      t.video_online_mining_mode_deferred_hint,
+    );
+    await tester.runAsync(
+      () => prefs.setVideoOnlineMiningMode(VideoOnlineMiningMode.background),
+    );
+    expect(
+      online.resolveSubtitle(settings),
+      t.video_online_mining_mode_background_hint,
+    );
   });
 }
