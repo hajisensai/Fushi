@@ -134,11 +134,22 @@ fi
 trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
 wp_work_begin "$state" run
 
+# This worker's own controls (DIST_CHECKOUT, DIST_TENURE, DIST_MEM_*, ...)
+# stay out of the work: a suite that runs the worker scripts on a fake
+# checkout (dist_shim_test, dist_worker_watch_test) inherited DIST_CHECKOUT
+# and its scripts went to work on this real one instead -- removed this
+# batch's TMPDIR and ended its holder, so the batch died with exit 143
+# (2026-12-07, PR #5003 on self-mac).
+unset_own=()
+for v in $(compgen -e); do
+  case "$v" in DIST_*) unset_own+=(-u "$v") ;; esac
+done
+
 # Runs "$@" in the background as the killable child (a process group of its
 # own: wp_spawn) and waits for it; then ends whatever it left running.
 run_child() {
   local status
-  wp_spawn "$@" < /dev/null
+  wp_spawn env ${unset_own[@]+"${unset_own[@]}"} "$@" < /dev/null
   pid=$wp_child
   wp_holder "$state" run "$pid"
   wp_wait "$pid"

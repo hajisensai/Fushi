@@ -111,6 +111,32 @@ String installWorkerFiles(
   return to;
 }
 
+/// The environment a worker script under test runs with: [extra] (over this
+/// process's, which the caller still inherits), every worker control
+/// (`DIST_*`) this process inherited blanked unless [extra] gives it a value of
+/// its own -- a copy of this process's environment in [extra] does not count.
+/// Blank reads as unset in the scripts (`${DIST_X:-default}`,
+/// `[ -z "${DIST_X:-}" ]`).
+///
+/// Why: on a real dist worker these suites run inside a batch whose
+/// worker_run.sh exported DIST_CHECKOUT / DIST_TENURE / DIST_MEM_* (develop's
+/// copy before 2026-12-07 did not keep them out of the work). A script under
+/// test then went to work on that real checkout instead of its fake one:
+/// worker_run.sh removed the batch's own TMPDIR, worker_kill.sh ended the
+/// batch's holder, and the batch died with exit 143 (PR #5003 on self-mac).
+Map<String, String> workerScriptEnv([
+  Map<String, String> extra = const <String, String>{},
+]) {
+  final Map<String, String> inherited = Platform.environment;
+  return <String, String>{
+    ...extra,
+    for (final MapEntry<String, String> e in inherited.entries)
+      if (e.key.startsWith('DIST_') &&
+          (extra[e.key] == null || extra[e.key] == e.value))
+        e.key: '',
+  };
+}
+
 /// [installWorkerScript] 的自检：每个 worker 脚本里的每一处引入（source 与直接
 /// 执行）都要被它认得——认不全，夹具就会少装同伴。
 void expectWorkerScriptSourcesRecognised() {

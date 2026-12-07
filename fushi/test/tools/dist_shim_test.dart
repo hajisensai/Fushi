@@ -93,7 +93,7 @@ void main() {
     return Process.runSync(
       bash,
       <String>[_shim, ...args],
-      environment: env,
+      environment: workerScriptEnv(env),
       includeParentEnvironment: false,
     );
   }
@@ -160,7 +160,7 @@ void main() {
   /// null.
   void slowCheckout(String pidFile, {String? release}) {
     final String real =
-        '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+        '${Process.runSync(bash, <String>['-c', 'command -v git'], environment: workerScriptEnv()).stdout}'
             .trim();
     final Directory bin = Directory('${home.path}/bin')..createSync();
     final String hang = release == null
@@ -181,11 +181,11 @@ void main() {
         'chmod +x "\$1" && [ -x "\$1" ]',
         '-',
         fakeGit.path,
-      ]).exitCode,
+      ], environment: workerScriptEnv()).exitCode,
       0,
     );
     final String binPath =
-        '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path]).stdout}'
+        '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path], environment: workerScriptEnv()).stdout}'
             .trim();
     File('${home.path}/path').writeAsStringSync('$binPath\n');
   }
@@ -223,7 +223,10 @@ void main() {
     expect(Directory(lockDir).existsSync(), isFalse);
     final String hung = File(pidFile).readAsStringSync().trim();
     expect(
-      Process.runSync(bash, <String>['-c', 'kill -0 $hung']).exitCode,
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -0 $hung',
+      ], environment: workerScriptEnv()).exitCode,
       isNot(0),
       reason: 'the hung checkout (pid $hung) outlived the step',
     );
@@ -243,13 +246,13 @@ void main() {
     final Process prepare = await Process.start(
       bash,
       <String>[_shim],
-      environment: <String, String>{
+      environment: workerScriptEnv(<String, String>{
         for (final MapEntry<String, String> e in Platform.environment.entries)
           if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
         'FUSHI_WORKER_HOME': workerHome(),
         'SSH_ORIGINAL_COMMAND': 'as $_runA prepare 1 ${'a' * 40}',
         'DIST_WATCH_TICK': '1',
-      },
+      }),
       includeParentEnvironment: false,
     );
     final Future<String> out = prepare.stdout
@@ -268,7 +271,7 @@ void main() {
       '-c',
       'touch -d "@\$(( \$(date +%s) - 600 ))" '
           '"${workerHome()}/work/.git/fushi-dist/lock"',
-    ]);
+    ], environment: workerScriptEnv());
     final ProcessResult b = shim(
       'lock 1 $_runB 0 handover',
       environment: <String, String>{'DIST_HOLDER_GRACE': '1'},
@@ -372,7 +375,7 @@ void main() {
     final ProcessResult r = Process.runSync(
       bash,
       <String>[_shim],
-      environment: env,
+      environment: workerScriptEnv(env),
       includeParentEnvironment: false,
     );
     expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -477,7 +480,7 @@ void main() {
     final Process p = await Process.start(bash, <String>[
       'tool/dist_test/$name',
       ...args,
-    ]);
+    ], environment: workerScriptEnv());
     // 这些用例脚本都在读 stdin 之前就拒绝退出；进程先退时写 stdin 撞 EPIPE
     // （Linux CI 偶发 `Broken pipe, errno = 32`），那与被测的拒绝无关，吞掉。
     p.stdin.write(stdin);
@@ -559,22 +562,22 @@ void main() {
       File('${bin.path}/flutter').writeAsStringSync(
         '#!/usr/bin/env bash\n'
         'echo "\$TMPDIR" > "\$TMPDIR/../seen"\n'
+        // The worker's controls it was started with (worker_run.sh
+        // unset_own): a suite must never see them.
+        'echo "\${DIST_TENURE-unset} \${DIST_CHECKOUT-unset}" '
+        '> "\$TMPDIR/../controls"\n'
         'mkdir "\$TMPDIR/flutter_tools.leak"\n',
       );
       if (!Platform.isWindows) {
         Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
       }
-      final Process p = await Process.start(
-        bash,
-        <String>[
-          '-c',
-          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
-              r'PATH="$b:$PATH" exec bash "$0" 0',
-          '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
-          bin.path.replaceAll(r'\', '/'),
-        ],
-        environment: <String, String>{'DIST_TENURE': _runA},
-      );
+      final Process p = await Process.start(bash, <String>[
+        '-c',
+        r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+            r'PATH="$b:$PATH" exec bash "$0" 0',
+        '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
+        bin.path.replaceAll(r'\', '/'),
+      ], environment: workerScriptEnv(<String, String>{'DIST_TENURE': _runA}));
       p.stdin.write('test/a_test.dart\n');
       await p.stdin.close();
       final Future<String> err = p.stderr
@@ -586,6 +589,14 @@ void main() {
 
       final String seen = File('${state.path}/seen').readAsStringSync().trim();
       expect(seen, matches(RegExp(r'/\.git/fushi-dist/tmp-\d+$')));
+      expect(
+        File('${state.path}/controls').readAsStringSync().trim(),
+        'unset unset',
+        reason:
+            'the tests a batch runs must not inherit DIST_TENURE / '
+            'DIST_CHECKOUT: a suite that runs the worker scripts went to work '
+            'on the real checkout (2026-12-07, self-mac batch exit 143)',
+      );
       expect(
         state.listSync().where((FileSystemEntity e) => e.path.contains('tmp-')),
         isEmpty,
@@ -620,7 +631,7 @@ wait "\$pid"
       final Process runner = await Process.start(bash, <String>[
         '${co.path}/runner.sh',
         state.path,
-      ]);
+      ], environment: workerScriptEnv());
       final File runPid = File('${state.path}/child');
       while (!runPid.existsSync() || runPid.readAsStringSync().trim().isEmpty) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -632,7 +643,7 @@ wait "\$pid"
 
       final ProcessResult r = Process.runSync(bash, <String>[
         '${co.path}/fushi/tool/dist_test/worker_kill.sh',
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       await runner.exitCode.timeout(const Duration(seconds: 5));
       for (final String pid in <String>[leaf, sleeper]) {
@@ -688,11 +699,11 @@ wait "\$pid"
       final Process p = await Process.start(
         bash,
         <String>['tool/dist_test/worker_analyze.sh', ...options],
-        environment: <String, String>{
+        environment: workerScriptEnv(<String, String>{
           'DIST_CHECKOUT': co,
           'DIST_TENURE': _runA,
           ...environment,
-        },
+        }),
       );
       p.stdin.write(lines.map((String l) => '$l\n').join());
       await p.stdin.close();
