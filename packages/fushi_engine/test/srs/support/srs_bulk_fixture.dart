@@ -73,7 +73,7 @@ Future<void> importBench(SrsDbStore store, int notes) async {
   await importAnkiPackage(
     store: store,
     bytes: benchApkg(notes),
-    storeMedia: (String name, Uint8List b) async => name,
+    storeMedia: (String name, Uint8List b, String _) async => name,
     options: kFullOptions,
     zstdDecompress: (Uint8List b) => null,
   );

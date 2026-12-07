@@ -293,7 +293,7 @@ Future<SrsImportReport> _import(
 ) => importAnkiPackage(
   store: store,
   bytes: bytes,
-  storeMedia: (String name, Uint8List b) async => name,
+  storeMedia: (String name, Uint8List b, String _) async => name,
   options: options,
   zstdDecompress: (Uint8List b) => null,
 );

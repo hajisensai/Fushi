@@ -423,6 +423,82 @@ fn importing_in_the_dart_order_never_recomputes_the_whole_alias_table() {
     assert_rebuild_is_identity(&w.t(), w.p.col);
 }
 
+/// 导入一批里每条笔记「先写后读」两次（身份记录在不在、此刻的标签：`Session::settled_derived`），只判派生索引，缓存层
+/// 攒到命令收尾一次重算：一批 N 条新笔记，每条的缓存行只建一次（`cacheNotes` = N）。以前每次读都整趟重算缓存层
+/// （每趟重建笔记类型视图），一批几十趟、每条笔记的行建两三遍，占真实包导入原生耗时的七成。缓存行与整层重建逐行相同；
+/// 别名表照样每批 0 次整表重算（C8 的 Dart 形：卡片修改带笔记）。
+#[test]
+fn importing_a_batch_builds_each_note_cache_row_once() {
+    let lib = library();
+    let w = W::new(&lib);
+    let anki_nt: i64 = 1_700_000_000_778;
+    let nt = rules::note_type(CANONICAL, anki_nt);
+    let fld = rules::field(&nt, 0);
+    let tpl = rules::template(&nt, 0);
+    let first = vec![
+        json!({"e": {"t": "entity", "x": {"id": nt.text(), "p": P, "k": "notetype",
+            "d": {"createdAt": 1, "ankiNum": anki_nt, "ntKind": "standard"}}}, "note": null}),
+        draft(
+            "notetype",
+            &nt.text(),
+            &format!("fieldDef/{}", fld.text()),
+            json!({"name": "Front", "ord": 0, "ankiNum": 0}),
+        ),
+        draft(
+            "notetype",
+            &nt.text(),
+            &format!("tmplDef/{}", tpl.text()),
+            json!({"name": "Card 1", "ord": 0, "ankiNum": 0, "front": "{{Front}}"}),
+        ),
+    ];
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &first).unwrap();
+    const NOTES: i64 = 12;
+    let mut n: i64 = 0;
+    for batch in 0..3 {
+        let mut items = Vec::new();
+        for _ in 0..NOTES {
+            n += 1;
+            let guid = format!("once-{n}");
+            let x = rules::note(CANONICAL, &guid);
+            let xc = rules::card(&x, &tpl, 0).text();
+            let x = x.text();
+            items.push(
+                json!({"e": {"t": "entity", "x": {"id": x, "p": P, "k": "note",
+                "d": {"createdAt": n, "guid": guid, "noteTypeId": nt.text()}}}, "note": null}),
+            );
+            items.push(draft(
+                "note",
+                &x,
+                &format!("f/{}", fld.text()),
+                json!(format!("語{n}")),
+            ));
+            items.push(draft("note", &x, "tags", json!(["once", format!("n{n}")])));
+            let mut deck = draft("card", &xc, "deck", json!(LANG));
+            deck["note"] = json!(x);
+            items.push(deck);
+        }
+        let v =
+            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        assert_eq!(
+            v["settled"]["cacheNotes"],
+            json!(NOTES),
+            "batch {batch}: {}",
+            v["settled"]
+        );
+        // 缓存层攒着时别名表照样走增量：卡片修改声明的笔记就是新卡的提示（`alias.rs` `alias_card_hint`），不靠缓存行。
+        assert_eq!(
+            v["settled"]["aliasRebuilds"],
+            json!(0),
+            "batch {batch}: {}",
+            v["settled"]
+        );
+        // 批内的读照样看见批内先写的：标签按批内写的展开（每条笔记两个标签）。
+        let tag_writes = v["tagWrites"].as_array().unwrap();
+        assert_eq!(tag_writes.len() as i64, NOTES, "{v}");
+    }
+    assert_rebuild_is_identity(&w.t(), w.p.col);
+}
+
 /// `purge` 与 `checkpoint`：状态相同；清除的实体进 `purged`。
 #[test]
 fn purge_and_checkpoint_match_protocol_3() {
