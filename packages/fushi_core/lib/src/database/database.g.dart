@@ -21862,6 +21862,18 @@ class $EpubBooksTable extends EpubBooks
     type: DriftSqlType.dateTime,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _completedStampAtMeta = const VerificationMeta(
+    'completedStampAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedStampAt = GeneratedColumn<int>(
+    'completed_stamp_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _sourceIdMeta = const VerificationMeta(
     'sourceId',
   );
@@ -21904,6 +21916,7 @@ class $EpubBooksTable extends EpubBooks
     format,
     mangaReadingMode,
     completedAt,
+    completedStampAt,
     sourceId,
     isbn,
   ];
@@ -22045,6 +22058,15 @@ class $EpubBooksTable extends EpubBooks
         ),
       );
     }
+    if (data.containsKey('completed_stamp_at')) {
+      context.handle(
+        _completedStampAtMeta,
+        completedStampAt.isAcceptableOrUnknown(
+          data['completed_stamp_at']!,
+          _completedStampAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('source_id')) {
       context.handle(
         _sourceIdMeta,
@@ -22136,6 +22158,10 @@ class $EpubBooksTable extends EpubBooks
         DriftSqlType.dateTime,
         data['${effectivePrefix}completed_at'],
       ),
+      completedStampAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_stamp_at'],
+      )!,
       sourceId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}source_id'],
@@ -22227,6 +22253,19 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   final DateTime? completedAt;
 
+  /// v187 段 4（外部 PR #4958）：[completedAt] 这一标记最后一次被写的时刻（epoch 毫秒），跨设备
+  /// 同步「读完」标记的 LWW 戳——与视频的 `video_progress.completed_stamp_at` 同形。
+  /// 0 = 本机从没写过这本书的标记；带戳的 null [completedAt] = 显式取消过读完，清除因此
+  /// 也能跨设备收敛。
+  ///
+  /// 只经数据库层的读完标记写口写（`setEpubBookCompleted` / `markEpubBookCompletedIfUnset`
+  /// / `landEpubBookCompleted`；`insertEpubBook` 收到带标记的行时同样盖戳）：本机写盖
+  /// `localSyncStampAfter`，落地对端值取对端戳（`syncStampToLand`），标记与戳在同一条语句
+  /// 里落，没有不盖戳的写法（守卫 `epub_book_finish_mark_single_writer_test.dart`）。v187
+  /// 迁移段 4 把存量已读完的行回填成 `completed_at` 的毫秒值，旧版里标的读完首次同步就能压过
+  /// 从没标过的设备。
+  final int completedStampAt;
+
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留书目（归 NULL），不连坐删条目。
   final int? sourceId;
@@ -22254,6 +22293,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     required this.format,
     this.mangaReadingMode,
     this.completedAt,
+    required this.completedStampAt,
     this.sourceId,
     this.isbn,
   });
@@ -22297,6 +22337,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     if (!nullToAbsent || completedAt != null) {
       map['completed_at'] = Variable<DateTime>(completedAt);
     }
+    map['completed_stamp_at'] = Variable<int>(completedStampAt);
     if (!nullToAbsent || sourceId != null) {
       map['source_id'] = Variable<int>(sourceId);
     }
@@ -22343,6 +22384,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       completedAt: completedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(completedAt),
+      completedStampAt: Value(completedStampAt),
       sourceId: sourceId == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceId),
@@ -22373,6 +22415,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       format: serializer.fromJson<String>(json['format']),
       mangaReadingMode: serializer.fromJson<String?>(json['mangaReadingMode']),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
+      completedStampAt: serializer.fromJson<int>(json['completedStampAt']),
       sourceId: serializer.fromJson<int?>(json['sourceId']),
       isbn: serializer.fromJson<String?>(json['isbn']),
     );
@@ -22398,6 +22441,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       'format': serializer.toJson<String>(format),
       'mangaReadingMode': serializer.toJson<String?>(mangaReadingMode),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
+      'completedStampAt': serializer.toJson<int>(completedStampAt),
       'sourceId': serializer.toJson<int?>(sourceId),
       'isbn': serializer.toJson<String?>(isbn),
     };
@@ -22421,6 +22465,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     String? format,
     Value<String?> mangaReadingMode = const Value.absent(),
     Value<DateTime?> completedAt = const Value.absent(),
+    int? completedStampAt,
     Value<int?> sourceId = const Value.absent(),
     Value<String?> isbn = const Value.absent(),
   }) => EpubBookRow(
@@ -22445,6 +22490,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
         ? mangaReadingMode.value
         : this.mangaReadingMode,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
+    completedStampAt: completedStampAt ?? this.completedStampAt,
     sourceId: sourceId.present ? sourceId.value : this.sourceId,
     isbn: isbn.present ? isbn.value : this.isbn,
   );
@@ -22483,6 +22529,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       completedAt: data.completedAt.present
           ? data.completedAt.value
           : this.completedAt,
+      completedStampAt: data.completedStampAt.present
+          ? data.completedStampAt.value
+          : this.completedStampAt,
       sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
       isbn: data.isbn.present ? data.isbn.value : this.isbn,
     );
@@ -22508,6 +22557,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ..write('format: $format, ')
           ..write('mangaReadingMode: $mangaReadingMode, ')
           ..write('completedAt: $completedAt, ')
+          ..write('completedStampAt: $completedStampAt, ')
           ..write('sourceId: $sourceId, ')
           ..write('isbn: $isbn')
           ..write(')'))
@@ -22533,6 +22583,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     format,
     mangaReadingMode,
     completedAt,
+    completedStampAt,
     sourceId,
     isbn,
   );
@@ -22557,6 +22608,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           other.format == this.format &&
           other.mangaReadingMode == this.mangaReadingMode &&
           other.completedAt == this.completedAt &&
+          other.completedStampAt == this.completedStampAt &&
           other.sourceId == this.sourceId &&
           other.isbn == this.isbn);
 }
@@ -22579,6 +22631,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
   final Value<String> format;
   final Value<String?> mangaReadingMode;
   final Value<DateTime?> completedAt;
+  final Value<int> completedStampAt;
   final Value<int?> sourceId;
   final Value<String?> isbn;
   final Value<int> rowid;
@@ -22600,6 +22653,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     this.format = const Value.absent(),
     this.mangaReadingMode = const Value.absent(),
     this.completedAt = const Value.absent(),
+    this.completedStampAt = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.isbn = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -22622,6 +22676,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     this.format = const Value.absent(),
     this.mangaReadingMode = const Value.absent(),
     this.completedAt = const Value.absent(),
+    this.completedStampAt = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.isbn = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -22650,6 +22705,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Expression<String>? format,
     Expression<String>? mangaReadingMode,
     Expression<DateTime>? completedAt,
+    Expression<int>? completedStampAt,
     Expression<int>? sourceId,
     Expression<String>? isbn,
     Expression<int>? rowid,
@@ -22672,6 +22728,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       if (format != null) 'format': format,
       if (mangaReadingMode != null) 'manga_reading_mode': mangaReadingMode,
       if (completedAt != null) 'completed_at': completedAt,
+      if (completedStampAt != null) 'completed_stamp_at': completedStampAt,
       if (sourceId != null) 'source_id': sourceId,
       if (isbn != null) 'isbn': isbn,
       if (rowid != null) 'rowid': rowid,
@@ -22696,6 +22753,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Value<String>? format,
     Value<String?>? mangaReadingMode,
     Value<DateTime?>? completedAt,
+    Value<int>? completedStampAt,
     Value<int?>? sourceId,
     Value<String?>? isbn,
     Value<int>? rowid,
@@ -22718,6 +22776,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       format: format ?? this.format,
       mangaReadingMode: mangaReadingMode ?? this.mangaReadingMode,
       completedAt: completedAt ?? this.completedAt,
+      completedStampAt: completedStampAt ?? this.completedStampAt,
       sourceId: sourceId ?? this.sourceId,
       isbn: isbn ?? this.isbn,
       rowid: rowid ?? this.rowid,
@@ -22780,6 +22839,9 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     if (completedAt.present) {
       map['completed_at'] = Variable<DateTime>(completedAt.value);
     }
+    if (completedStampAt.present) {
+      map['completed_stamp_at'] = Variable<int>(completedStampAt.value);
+    }
     if (sourceId.present) {
       map['source_id'] = Variable<int>(sourceId.value);
     }
@@ -22812,6 +22874,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
           ..write('format: $format, ')
           ..write('mangaReadingMode: $mangaReadingMode, ')
           ..write('completedAt: $completedAt, ')
+          ..write('completedStampAt: $completedStampAt, ')
           ..write('sourceId: $sourceId, ')
           ..write('isbn: $isbn, ')
           ..write('rowid: $rowid')
@@ -115793,6 +115856,7 @@ typedef $$EpubBooksTableCreateCompanionBuilder =
       Value<String> format,
       Value<String?> mangaReadingMode,
       Value<DateTime?> completedAt,
+      Value<int> completedStampAt,
       Value<int?> sourceId,
       Value<String?> isbn,
       Value<int> rowid,
@@ -115816,6 +115880,7 @@ typedef $$EpubBooksTableUpdateCompanionBuilder =
       Value<String> format,
       Value<String?> mangaReadingMode,
       Value<DateTime?> completedAt,
+      Value<int> completedStampAt,
       Value<int?> sourceId,
       Value<String?> isbn,
       Value<int> rowid,
@@ -115935,6 +116000,11 @@ class $$EpubBooksTableFilterComposer
 
   ColumnFilters<DateTime> get completedAt => $composableBuilder(
     column: $table.completedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -116061,6 +116131,11 @@ class $$EpubBooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get isbn => $composableBuilder(
     column: $table.isbn,
     builder: (column) => ColumnOrderings(column),
@@ -116167,6 +116242,11 @@ class $$EpubBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get isbn =>
       $composableBuilder(column: $table.isbn, builder: (column) => column);
 
@@ -116239,6 +116319,7 @@ class $$EpubBooksTableTableManager
                 Value<String> format = const Value.absent(),
                 Value<String?> mangaReadingMode = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
+                Value<int> completedStampAt = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> isbn = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -116260,6 +116341,7 @@ class $$EpubBooksTableTableManager
                 format: format,
                 mangaReadingMode: mangaReadingMode,
                 completedAt: completedAt,
+                completedStampAt: completedStampAt,
                 sourceId: sourceId,
                 isbn: isbn,
                 rowid: rowid,
@@ -116283,6 +116365,7 @@ class $$EpubBooksTableTableManager
                 Value<String> format = const Value.absent(),
                 Value<String?> mangaReadingMode = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
+                Value<int> completedStampAt = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> isbn = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -116304,6 +116387,7 @@ class $$EpubBooksTableTableManager
                 format: format,
                 mangaReadingMode: mangaReadingMode,
                 completedAt: completedAt,
+                completedStampAt: completedStampAt,
                 sourceId: sourceId,
                 isbn: isbn,
                 rowid: rowid,

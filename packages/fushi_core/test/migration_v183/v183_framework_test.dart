@@ -223,7 +223,10 @@ void main() {
       await fresh.customStatement('ALTER TABLE $column');
     }
     await fresh.customStatement('DROP TABLE music_playlist_file_imports');
-    // v187 加的列同理（网页档制卡队列的字幕原文、游戏封面来源）。
+    // v187 加的列同理（网页档制卡队列的字幕原文、游戏封面来源、书读完标记戳）。
+    await fresh.customStatement(
+      'ALTER TABLE epub_books DROP COLUMN completed_stamp_at',
+    );
     for (final String column in <String>[
       'primary_subtitle',
       'secondary_subtitle',

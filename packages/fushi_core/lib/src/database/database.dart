@@ -4226,7 +4226,8 @@ base class FushiDatabase extends _$FushiDatabase
         // 主 / 副字幕原文列（拍板台 design-di6Ket2Np7-web-queue）与游戏封面来源列
         // `galgames.cover_origin`（拍板台 design-arch-b1-cover-anime4k；存量 NULL = 来源没
         // 记录，只读）、根外路径收成规范形 + `video_books(video_path)` 索引（拍板台
-        // design-bug5878-video-path-index）。见 migrations/v187/runner.dart；各段可重跑。
+        // design-bug5878-video-path-index）、书读完标记的 LWW 戳列 `epub_books.completed_stamp_at`
+        // + 存量回填（外部 PR #4958）。见 migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
           migrator: m,

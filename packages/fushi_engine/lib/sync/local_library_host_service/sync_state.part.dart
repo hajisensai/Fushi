@@ -12,6 +12,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
         InterconnectServiceConfigHost,
         TagSyncHost,
         MediaLinkSyncHost,
+        BookFinishMarkSyncHost,
         HostManifestBodyHost {
   LocalLibrarySyncStateHost({required LibraryHostContext context})
     : super(context);
@@ -313,6 +314,20 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   Future<MediaLinkManifest> mergeMediaLinkManifest(
     MediaLinkManifest incoming,
   ) => _mergeLwwManifest(kMediaLinksManifestKind, incoming);
+
+  // ── 书读完标记清单（BUG-5878，book_finish_mark_sync.dart）────────────────────
+
+  @override
+  Future<BookFinishMarkManifest> getBookFinishMarkManifest() =>
+      kBookFinishMarksManifestKind.loadLocal(_db);
+
+  /// 把 client 上报的读完标记逐书按戳并入 host 的 `epub_books`（数据库层的同一个落地写口
+  /// `landEpubBookCompleted`），返回并入后的 host 清单。与标签清单同一把窄锁
+  /// （[_runSyncStateExclusive]）。
+  @override
+  Future<BookFinishMarkManifest> mergeBookFinishMarkManifest(
+    BookFinishMarkManifest incoming,
+  ) => _mergeLwwManifest(kBookFinishMarksManifestKind, incoming);
 
   /// LWW 清单（[LwwManifestKind]）并入 host DB 并读回：与本机出站同步的落库经
   /// [_runSyncStateExclusive] 串行，避免读-改-写交错。

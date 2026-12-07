@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
@@ -1580,6 +1581,7 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
 
 Timer? _collectionsSyncDebounce;
 StreamSubscription<void>? _collectionsWatchSub;
+StreamSubscription<Map<String, int>>? _bookFinishMarksWatchSub;
 Duration _collectionsSyncDebounceDuration = const Duration(seconds: 8);
 
 /// 装载「合集变更 → 防抖轻量同步」观察者（AppModel 初始化时调用一次；幂等，
@@ -1622,6 +1624,15 @@ void installCollectionsSyncWatcher({
         ]),
       )
       .listen((_) => _scheduleCollectionsSync(db));
+  // 书的读完标记（BUG-5878）在 `epub_books` 上，那张表的写入远不止标记（导入、元数据、
+  // 封面…），不能整表订阅；只看每本书的标记戳——每个写口都会推进它（含「取消一本本来
+  // 就没读完的书」这种值不变的写），所以本机标记 / 取消、阅读器读到末尾都会排一轮。
+  // 首发是当前快照，跳过；落地对端标记也会推进戳，多排的那一轮清单已互相覆盖，只读不写。
+  _bookFinishMarksWatchSub = db
+      .watchEpubBookFinishMarkStamps()
+      .distinct(mapEquals)
+      .skip(1)
+      .listen((_) => _scheduleCollectionsSync(db));
 }
 
 /// 撤销 [installCollectionsSyncWatcher] 的订阅与未决防抖定时器（测试 teardown /
@@ -1629,6 +1640,8 @@ void installCollectionsSyncWatcher({
 void uninstallCollectionsSyncWatcher() {
   _collectionsWatchSub?.cancel();
   _collectionsWatchSub = null;
+  _bookFinishMarksWatchSub?.cancel();
+  _bookFinishMarksWatchSub = null;
   _collectionsSyncDebounce?.cancel();
   _collectionsSyncDebounce = null;
 }

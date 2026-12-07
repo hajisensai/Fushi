@@ -438,21 +438,139 @@ mixin _FushiDbContentMisc
             ..limit(1))
           .getSingleOrNull();
 
-  /// 把 [bookKey] 的书标记为「已读完」（[at] 非 null）或清除完成（[at] == null）。
-  /// 书架卡菜单手动切换「标记为已读完/取消」时调用。返回受影响行数。有声书共用同一列
-  /// （其配对 EpubBooks 行的 bookKey），故无需 SRT 专用方法。
-  Future<int> setEpubBookCompleted(String bookKey, DateTime? at) =>
-      (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
-        EpubBooksCompanion(completedAt: Value(at)),
+  // ── 读完标记（`completed_at` + 它的 LWW 戳 `completed_stamp_at`，v187 段 4）──
+  //
+  // 这一对列只经下面三个写口写（`insertEpubBook` 收到带标记的行时同样盖戳），守卫
+  // `fushi/test/database/epub_book_finish_mark_single_writer_test.dart`：
+  // - 本机写（手动标记 / 取消、阅读器读到末尾、外部阅读器导入、重置进度）盖
+  //   [localSyncStampAfter]——严格新于已存戳，时钟略快的对端写下的戳也压得住；
+  // - 落地对端的标记（互联 / 云同步）只在对端戳按 [syncStampToLand] 严格较新时写，戳取
+  //   对端的（截到未来余量内）。
+  // 标记与戳在同一个事务里读-比较-写，没有「只写标记、忘了盖戳」的写法。
+
+  /// 本机把 [bookKey] 的书标记为「已读完」（[at] 非 null）或清除完成（[at] == null），
+  /// 并盖本机写的戳。书架卡菜单 / 批量 / 合集动作 / CLI·AI 操作（经 `setBooksFinished`）、
+  /// 重置进度（`clearBooksFinished`）调用。返回受影响行数。有声书共用同一列（其配对
+  /// EpubBooks 行的 bookKey），故无需 SRT 专用方法。
+  ///
+  /// 值没变（取消一本本来就没读完的书）也盖戳：这是用户此刻的意图，同步时它要压过别的
+  /// 设备更早写下的标记（与视频「标记未看」同一语义）。
+  Future<int> setEpubBookCompleted(String bookKey, DateTime? at, {int? nowMs}) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() async {
+      final int? stored = await _epubBookCompletedStamp(bookKey);
+      if (stored == null) return 0;
+      return (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
+        EpubBooksCompanion(
+          completedAt: Value<DateTime?>(at),
+          completedStampAt: Value<int>(localSyncStampAfter(stored, nowMs: now)),
+        ),
       );
+    });
+  }
 
   /// 读到全书末尾时自动写完成时间戳——仅在当前未完成（completed_at IS NULL）时写入，
-  /// 幂等：已手动/已自动完成过的书重复读到末尾不刷新时间戳，绝不覆盖用户已手动清除的
-  /// 状态（用户取消完成后再读到末尾会重新自动置上，属预期）。返回受影响行数。
-  Future<int> markEpubBookCompletedIfUnset(String bookKey, DateTime at) =>
-      (update(epubBooks)
+  /// 幂等：已手动/已自动完成过的书重复读到末尾不刷新时间戳（也不重盖戳），绝不覆盖用户
+  /// 已手动清除的状态（用户取消完成后再读到末尾会重新自动置上，属预期）。写了就盖本机写
+  /// 的戳。返回受影响行数。
+  Future<int> markEpubBookCompletedIfUnset(
+    String bookKey,
+    DateTime at, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() async {
+      final int? stored = await _epubBookCompletedStamp(
+        bookKey,
+        onlyUnfinished: true,
+      );
+      if (stored == null) return 0;
+      return (update(epubBooks)
             ..where((t) => t.bookKey.equals(bookKey) & t.completedAt.isNull()))
-          .write(EpubBooksCompanion(completedAt: Value(at)));
+          .write(
+            EpubBooksCompanion(
+              completedAt: Value<DateTime?>(at),
+              completedStampAt: Value<int>(
+                localSyncStampAfter(stored, nowMs: now),
+              ),
+            ),
+          );
+    });
+  }
+
+  /// 落地对端的读完标记（互联 / 云同步的唯一落地写口）：对端戳 [stampAt] 按
+  /// [syncStampToLand] 严格新于本机已存戳才写，含显式取消（[completedAtMs] 为 null 或
+  /// ≤ 0）；写下的戳是对端的（截到未来余量内）。本机没有这本书 / 对端戳不新 → 不写，
+  /// 返回 false。不报给追番：那是别的设备上的标记（`LibraryFinishTracking` 只管本机
+  /// 亲手标的）。
+  Future<bool> landEpubBookCompleted(
+    String bookKey, {
+    required int? completedAtMs,
+    required int stampAt,
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() async {
+      final int? stored = await _epubBookCompletedStamp(bookKey);
+      if (stored == null) return false;
+      final int? landed = syncStampToLand(stampAt, stored, nowMs: now);
+      if (landed == null) return false;
+      await (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
+        EpubBooksCompanion(
+          completedAt: Value<DateTime?>(
+            completedAtMs != null && completedAtMs > 0
+                ? DateTime.fromMillisecondsSinceEpoch(completedAtMs)
+                : null,
+          ),
+          completedStampAt: Value<int>(landed),
+        ),
+      );
+      return true;
+    });
+  }
+
+  /// 本机写过读完标记的书（`completed_stamp_at > 0`，含显式取消过的）：bookKey →
+  /// （标记时刻毫秒，null = 未读完 / 已取消；戳）。同步清单（引擎
+  /// `loadLocalBookFinishMarkManifest`）从这里读。
+  Future<Map<String, ({int? completedAtMs, int stampAt})>>
+  getEpubBookFinishMarks() async {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(epubBooks)
+          ..addColumns(<Expression<Object>>[
+            epubBooks.bookKey,
+            epubBooks.completedAt,
+            epubBooks.completedStampAt,
+          ])
+          ..where(epubBooks.completedStampAt.isBiggerThanValue(0));
+    return <String, ({int? completedAtMs, int stampAt})>{
+      for (final TypedResult row in await query.get())
+        row.read(epubBooks.bookKey)!: (
+          completedAtMs: row
+              .read(epubBooks.completedAt)
+              ?.millisecondsSinceEpoch,
+          stampAt: row.read(epubBooks.completedStampAt)!,
+        ),
+    };
+  }
+
+  /// [bookKey] 这本书已存的读完标记戳；书不在库（[onlyUnfinished] 时：或已读完）→ null。
+  Future<int?> _epubBookCompletedStamp(
+    String bookKey, {
+    bool onlyUnfinished = false,
+  }) async {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(epubBooks)
+          ..addColumns(<Expression<Object>>[epubBooks.completedStampAt])
+          ..where(
+            onlyUnfinished
+                ? epubBooks.bookKey.equals(bookKey) &
+                      epubBooks.completedAt.isNull()
+                : epubBooks.bookKey.equals(bookKey),
+          )
+          ..limit(1);
+    final TypedResult? row = await query.getSingleOrNull();
+    return row?.read(epubBooks.completedStampAt);
+  }
 
   /// 当前所有「已完成」书的 bookKey 集合（completed_at 非 null），供书架概览
   /// 「Completed」统计与卡片完成角标一次性取用（EPUB 小说卡按自身 bookKey、有声书
@@ -476,6 +594,26 @@ mixin _FushiDbContentMisc
       selectOnly(epubBooks)
         ..addColumns(<Expression<Object>>[epubBooks.bookKey])
         ..where(epubBooks.completedAt.isNotNull());
+
+  /// 写过读完标记的书 → 它的戳（`completed_stamp_at > 0`）。自动同步观察者
+  /// （`installCollectionsSyncWatcher`）据它在本机标记 / 取消后排一轮轻量同步：戳在每个
+  /// 写口都会前进，连「取消一本本来就没读完的书」这种值不变的写也看得见。
+  Stream<Map<String, int>> watchEpubBookFinishMarkStamps() =>
+      (selectOnly(epubBooks)
+            ..addColumns(<Expression<Object>>[
+              epubBooks.bookKey,
+              epubBooks.completedStampAt,
+            ])
+            ..where(epubBooks.completedStampAt.isBiggerThanValue(0)))
+          .watch()
+          .map(
+            (List<TypedResult> rows) => <String, int>{
+              for (final TypedResult row in rows)
+                row.read(epubBooks.bookKey)!: row.read(
+                  epubBooks.completedStampAt,
+                )!,
+            },
+          );
 
   /// v115：还没有 ISBN 的 EPUB（`format='epub'` 且 `isbn IS NULL`）的
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubIsbns` 只读 OPF 回填。PDF /
@@ -564,12 +702,20 @@ mixin _FushiDbContentMisc
   /// 备份是某一时刻的快照，恢复它是重现当时的拥有事实，而不是用户在知道某次删除
   /// 之后又主动取回了它——快照之后别处发生的「从所有设备删除」理应照常对它弹确认；
   /// 写成恢复时刻会让一次整库恢复把快照之后被删掉的所有条目静默留下。
+  ///
+  /// v187 段 4：读完标记的戳不由调用方给——行带着已读完的 `completedAt` 落库时在此
+  /// 盖本机写的戳（= 现在），否则为 0（与读完标记的其余写口同一纪律，见
+  /// [setEpubBookCompleted]）。
   Future<String> insertEpubBook(EpubBooksCompanion book) async {
-    final EpubBooksCompanion withLocalAddedAt = book.localAddedAt.present
-        ? book
-        : book.copyWith(
-            localAddedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
-          );
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    final bool finished =
+        book.completedAt.present && book.completedAt.value != null;
+    final EpubBooksCompanion stamped = book.copyWith(
+      completedStampAt: Value<int>(finished ? nowMs : 0),
+    );
+    final EpubBooksCompanion withLocalAddedAt = stamped.localAddedAt.present
+        ? stamped
+        : stamped.copyWith(localAddedAt: Value<int?>(nowMs));
     final EpubBooksCompanion withUid =
         (withLocalAddedAt.uid.present && withLocalAddedAt.uid.value.isNotEmpty)
         ? withLocalAddedAt

@@ -4581,6 +4581,16 @@
             "dsl_features": []
           },
           {
+            "name": "completed_stamp_at",
+            "getter_name": "completedStampAt",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('0')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "source_id",
             "getter_name": "sourceId",
             "moor_type": "int",
@@ -22432,7 +22442,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"epub_books\" (\"book_key\" TEXT NOT NULL, \"uid\" TEXT NOT NULL DEFAULT '', \"title\" TEXT NOT NULL, \"author\" TEXT NULL, \"cover_path\" TEXT NULL, \"epub_path\" TEXT NOT NULL, \"extract_dir\" TEXT NOT NULL, \"chapter_count\" INTEGER NOT NULL, \"chapters_json\" TEXT NOT NULL, \"toc_json\" TEXT NULL, \"source_metadata\" TEXT NULL, \"imported_at\" INTEGER NOT NULL, \"local_added_at\" INTEGER NULL, \"language\" TEXT NULL, \"format\" TEXT NOT NULL DEFAULT 'epub', \"manga_reading_mode\" TEXT NULL, \"completed_at\" INTEGER NULL, \"source_id\" INTEGER NULL REFERENCES media_sources (id) ON DELETE SET NULL, \"isbn\" TEXT NULL, PRIMARY KEY (\"book_key\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"epub_books\" (\"book_key\" TEXT NOT NULL, \"uid\" TEXT NOT NULL DEFAULT '', \"title\" TEXT NOT NULL, \"author\" TEXT NULL, \"cover_path\" TEXT NULL, \"epub_path\" TEXT NOT NULL, \"extract_dir\" TEXT NOT NULL, \"chapter_count\" INTEGER NOT NULL, \"chapters_json\" TEXT NOT NULL, \"toc_json\" TEXT NULL, \"source_metadata\" TEXT NULL, \"imported_at\" INTEGER NOT NULL, \"local_added_at\" INTEGER NULL, \"language\" TEXT NULL, \"format\" TEXT NOT NULL DEFAULT 'epub', \"manga_reading_mode\" TEXT NULL, \"completed_at\" INTEGER NULL, \"completed_stamp_at\" INTEGER NOT NULL DEFAULT 0, \"source_id\" INTEGER NULL REFERENCES media_sources (id) ON DELETE SET NULL, \"isbn\" TEXT NULL, PRIMARY KEY (\"book_key\"));"
         }
       ]
     },
