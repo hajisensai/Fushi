@@ -96,25 +96,38 @@ void main() {
     ]);
   });
 
-  test('不跑脚本的笔记类型不记别名（不写这个键）', () async {
-    final SrsDbStore s = await open();
-    await importInto(
-      s,
-      aliasApkg(
-        models: <Map<String, Object?>>[
-          aliasModel(kPlainNt, 'Plain', qfmt: '{{Front}}<img src="_logo.png">'),
-          aliasModel(kScriptNt, 'Scripted', qfmt: kScriptFront),
-        ],
-        media: <String, List<int>>{
-          '_logo.png': <int>[5],
-        },
-      ),
-    );
-    final SrsNoteTypeView plain = await noteType(s, kPlainNt);
-    expect(plain.mediaAliases.isEmpty, isTrue);
-    expect(plain.edits[SrsFieldKeys.mediaAliases], isNull);
-    expect((await noteType(s, kScriptNt)).mediaAliases.length, 1);
-  });
+  test(
+    '不跑脚本的笔记类型只记模板 / CSS 静态引用的（BUG-5629），不记包里其余下划线媒体；什么都不引用就不写这个键',
+    () async {
+      final SrsDbStore s = await open();
+      await importInto(
+        s,
+        aliasApkg(
+          models: <Map<String, Object?>>[
+            aliasModel(
+              kPlainNt,
+              'Plain',
+              qfmt: '{{Front}}<img src="_logo.png">',
+            ),
+            aliasModel(kPlainNt + 10, 'Bare', qfmt: '{{Front}}'),
+            aliasModel(kScriptNt, 'Scripted', qfmt: kScriptFront),
+          ],
+          media: <String, List<int>>{
+            '_logo.png': <int>[5],
+            '_other.png': <int>[6],
+          },
+        ),
+      );
+      final SrsNoteTypeView plain = await noteType(s, kPlainNt);
+      expect(plain.mediaAliases.asMap, <String, String>{
+        '_logo.png': '${sha1.convert(<int>[5])}.png',
+      });
+      final SrsNoteTypeView bare = await noteType(s, kPlainNt + 10);
+      expect(bare.mediaAliases.isEmpty, isTrue);
+      expect(bare.edits[SrsFieldKeys.mediaAliases], isNull);
+      expect((await noteType(s, kScriptNt)).mediaAliases.length, 2);
+    },
+  );
 
   test('同一个包再导入一次：别名不变、不写新的修改记录；也不算「更新了笔记类型」', () async {
     final SrsDbStore s = await open();

@@ -128,7 +128,7 @@ void main() {
     });
   });
 
-  group('SrsMediaAliases 查找与合并', () {
+  group('SrsMediaAliases 查找与截断优先', () {
     final SrsMediaAliases a = SrsMediaAliases.fromMap(<String, String>{
       '_Mascot.webp': 'aaaa.webp',
       '_mascot.WEBP': 'bbbb.webp',
@@ -160,27 +160,38 @@ void main() {
       expect(() => a.asMap.clear(), throwsUnsupportedError);
     });
 
-    test('merged：overlay 胜出、本表其余保留；addOnly 只加没有的原名', () {
-      final SrsMediaAliases base = SrsMediaAliases.fromMap(<String, String>{
-        '_a.png': 'old-a.png',
-        '_b.png': 'old-b.png',
-      });
-      final SrsMediaAliases overlay = SrsMediaAliases.fromMap(<String, String>{
-        '_b.png': 'new-b.png',
-        '_c.png': 'new-c.png',
-      });
-      expect(base.merged(overlay).asMap, <String, String>{
-        '_a.png': 'old-a.png',
-        '_b.png': 'new-b.png',
-        '_c.png': 'new-c.png',
-      });
-      expect(base.merged(overlay, addOnly: true).asMap, <String, String>{
-        '_a.png': 'old-a.png',
-        '_b.png': 'old-b.png',
-        '_c.png': 'new-c.png',
-      });
-      expect(base.merged(SrsMediaAliases.empty), base);
-      expect(SrsMediaAliases.empty.merged(overlay), overlay);
+    test('fromMap(first:)：超上限时 first 里的原名先占位，其余按原名序填剩下的；不超上限时与不给 first 相同', () {
+      // 对数上限：first 里排在最后的几个也留住，挤掉的是其余里排在后面的。
+      final Map<String, String> many = <String, String>{
+        for (int i = 0; i < kSrsMediaAliasesMaxPairs + 2; i++)
+          '_m${i.toString().padLeft(5, '0')}.png': '$i.png',
+      };
+      final String last =
+          '_m${(kSrsMediaAliasesMaxPairs + 1).toString().padLeft(5, '0')}.png';
+      final SrsMediaAliases kept = SrsMediaAliases.fromMap(
+        many,
+        first: <String>{last},
+      );
+      expect(kept.length, kSrsMediaAliasesMaxPairs);
+      expect(kept.asMap[last], '${kSrsMediaAliasesMaxPairs + 1}.png');
+      expect(
+        kept.asMap.containsKey(
+          '_m${(kSrsMediaAliasesMaxPairs - 1).toString().padLeft(5, '0')}.png',
+        ),
+        isFalse,
+      );
+      // 仍按原名序存放，线格式往返不变（内核按同一套校验读回来一对不少）。
+      expect(kept.asMap.keys.last, last);
+      expect(SrsMediaAliases.fromWire(kept.toWire()), kept);
+      // 不超上限：first 不影响结果。
+      final Map<String, String> few = <String, String>{
+        '_a.png': '1.png',
+        '_b.png': '2.png',
+      };
+      expect(
+        SrsMediaAliases.fromMap(few, first: <String>{'_b.png'}),
+        SrsMediaAliases.fromMap(few),
+      );
     });
 
     test('值相等（与插入顺序无关），线格式往返不变', () {

@@ -71,39 +71,58 @@ final class SrsMediaAliases {
   }
 
   /// 从「原名 → 存储名」读，校验同 [SrsMediaAliases.fromWire]。
-  factory SrsMediaAliases.fromMap(Map<String, String> origToStored) {
+  ///
+  /// 超出上限时 [first] 里的原名先占位（按原名序、放不下的第一对起不要），其余的再按原名序填剩下的位置；
+  /// [first] 为空时与 [SrsMediaAliases.fromWire] 的截断完全相同。结果不超上限，内核按同一套校验读回来一对不少
+  /// （registers.rs `media_aliases` 只在超上限时截断）。
+  factory SrsMediaAliases.fromMap(
+    Map<String, String> origToStored, {
+    Set<String> first = const <String>{},
+  }) {
     final Map<String, String> m = <String, String>{
       for (final MapEntry<String, String> e in origToStored.entries)
         if (srsIsMediaAliasName(e.key) && srsIsMediaAliasName(e.value))
           e.key: e.value,
     };
-    return _build(m);
+    return _build(m, first);
   }
 
-  /// [valid] 里的名字都已合规：排序、截断、建索引。
-  static SrsMediaAliases _build(Map<String, String> valid) {
+  /// [valid] 里的名字都已合规：排序、截断（[first] 先占位，见 [SrsMediaAliases.fromMap]）、建索引。
+  static SrsMediaAliases _build(
+    Map<String, String> valid, [
+    Set<String> first = const <String>{},
+  ]) {
     if (valid.isEmpty) return empty;
     final List<String> sorted = valid.keys.toList()..sort();
-    final List<String> kept = <String>[];
+    final Set<String> kept = <String>{};
     int bytes = 0;
-    for (final String orig in sorted) {
-      if (kept.length >= kSrsMediaAliasesMaxPairs) break;
-      final int size =
-          utf8.encode(orig).length + utf8.encode(valid[orig]!).length;
-      if (bytes + size > kSrsMediaAliasesMaxBytes) break;
-      bytes += size;
-      kept.add(orig);
+    void admit(Iterable<String> names) {
+      for (final String orig in names) {
+        if (kept.length >= kSrsMediaAliasesMaxPairs) return;
+        final int size =
+            utf8.encode(orig).length + utf8.encode(valid[orig]!).length;
+        if (bytes + size > kSrsMediaAliasesMaxBytes) return;
+        bytes += size;
+        kept.add(orig);
+      }
     }
+
+    if (first.isNotEmpty) admit(sorted.where(first.contains));
+    admit(sorted.where((String o) => !kept.contains(o) && !first.contains(o)));
+    final List<String> keptSorted = <String>[
+      for (final String o in sorted)
+        if (kept.contains(o)) o,
+    ];
     final Map<String, String> byOrig = <String, String>{
-      for (final String o in kept) o: valid[o]!,
+      for (final String o in keptSorted) o: valid[o]!,
     };
     final Map<String, String> byLower = <String, String>{};
-    for (final String o in kept) {
+    for (final String o in keptSorted) {
       // 只按 ASCII 折叠大小写；同一折叠形有几条时取原名序第一条（确定性）。
       byLower.putIfAbsent(_asciiLower(o), () => byOrig[o]!);
     }
     return SrsMediaAliases._(
-      List<String>.unmodifiable(kept),
+      List<String>.unmodifiable(keptSorted),
       Map<String, String>.unmodifiable(byOrig),
       Map<String, String>.unmodifiable(byLower),
     );
@@ -132,18 +151,6 @@ final class SrsMediaAliases {
   bool get isEmpty => _origs.isEmpty;
   bool get isNotEmpty => _origs.isNotEmpty;
   int get length => _origs.length;
-
-  /// 并上 [overlay]：[overlay] 里的对胜出，本表里 [overlay] 没有的原名保留。[addOnly] = true 时只加本表
-  /// 还没有的原名（已有的不改）。结果照样截到上限。
-  SrsMediaAliases merged(SrsMediaAliases overlay, {bool addOnly = false}) {
-    if (overlay.isEmpty) return this;
-    final Map<String, String> m = <String, String>{..._byOrig};
-    for (final String o in overlay._origs) {
-      if (addOnly && m.containsKey(o)) continue;
-      m[o] = overlay._byOrig[o]!;
-    }
-    return _build(m);
-  }
 
   @override
   bool operator ==(Object other) {
