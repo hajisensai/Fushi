@@ -22,7 +22,10 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
-    show kPopupSearchingPlaceholderResult;
+    show
+        DictionaryPopupShortcutRouting,
+        dictionaryPopupRealmHooks,
+        kPopupSearchingPlaceholderResult;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -44,6 +47,7 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
@@ -464,9 +468,19 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     this.lookupSession = 0,
     this.lookupPending = false,
     this.resourceSource,
+    this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
+    this.layerOnScreen = true,
   });
 
   final DictionarySearchResult result;
+
+  /// 谁把这层弹窗登记为查词弹窗动作（键盘 / 手柄的上 / 下一个词条、制卡、发音）的执行体。
+  /// 默认本 WebView 自己登记（见 [DictionaryPopupShortcutRouting]）。
+  final DictionaryPopupShortcutRouting shortcutRouting;
+
+  /// 所在弹窗层此刻是否真的在屏上（[DictionaryPopupLayer] 按停驻 / 对话框挪屏外传入）。
+  /// 与 `TickerMode` 一起决定自己登记时算不算「可见弹窗」。
+  final bool layerOnScreen;
 
   /// 结果来自别的设备（手机字幕遥控器查电脑的词典）时，词典样式 / 词典媒体 / ♪ 发音
   /// 一律取自那台设备（见 [DictionaryPopupResourceSource]）。null = 本机结果，走
@@ -706,6 +720,44 @@ class DictionaryPopupWebViewState
   final WebViewScrollNotificationBridge _hostScrollBridge =
       WebViewScrollNotificationBridge();
 
+  /// [DictionaryPopupShortcutRouting.webView] 时本层在登记处的钩子；其余路由为 null。
+  /// 进 / 出登记处都经 [StateResourceScope] 的 [_kOwnHooksSlot] 槽位（BUG-5604）：
+  /// 挂载半途抛错或正常退场时随撤销清单 pop。
+  DictionaryPopupGamepadHooks? _ownHooks;
+  static const Symbol _kOwnHooksSlot = #popupShortcutHooks;
+
+  /// 本层是否在台上：所在层在屏上（[DictionaryPopupWebView.layerOnScreen]）且
+  /// `TickerMode` 开着（被别的整页路由盖住、或宿主让它停摆时为 false），驱动 [_ownHooks]
+  /// 的可见性通知。
+  final ValueNotifier<bool> _onStage = ValueNotifier<bool>(true);
+  ValueListenable<bool>? _tickerMode;
+
+  bool get _ownsShortcuts =>
+      widget.shortcutRouting == DictionaryPopupShortcutRouting.webView;
+
+  void _syncOnStage() =>
+      _onStage.value = (_tickerMode?.value ?? true) && widget.layerOnScreen;
+
+  /// 按 [DictionaryPopupWebView.shortcutRouting] 进 / 出登记处（BUG-5872）。
+  void _syncOwnRegistration() {
+    if (_ownsShortcuts) {
+      if (_ownHooks != null) return;
+      final DictionaryPopupGamepadHooks hooks = dictionaryPopupRealmHooks(
+        hasVisiblePopup: () => mounted && _onStage.value,
+        target: () => mounted ? this : null,
+        visibilityChanges: _onStage,
+      );
+      _ownHooks = hooks;
+      DictionaryPopupGamepadRegistry.push(hooks);
+      onTeardown(() {
+        if (identical(_ownHooks, hooks)) _ownHooks = null;
+        DictionaryPopupGamepadRegistry.pop(hooks);
+      }, slot: _kOwnHooksSlot);
+    } else {
+      releaseSlot(_kOwnHooksSlot);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -714,6 +766,8 @@ class DictionaryPopupWebViewState
     // 那一刻，而弹窗上的 ✓ 是查词那一刻探测出来的、自己不会再变。
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    // 最先登记、最后撤：登记处的钩子与 TickerMode 监听都读它。
+    onTeardown(_onStage.dispose);
     // 制卡态失效通知的订阅（见 [MinedStateSignal]）。
     ownSubscription(
       MinedStateSignal.instance.changes.listen(
@@ -1339,11 +1393,35 @@ class DictionaryPopupWebViewState
   void _setHostInputBridge() {
     if (_controller == null || !_ready) return;
     _controller!.evaluateJavascript(
-      source: dictionaryPopupInputBridgeScript(
-        widget.onHostInputToken == null
-            ? const DictionaryPopupInputSpec()
-            : widget.inputSpec,
-      ),
+      source: dictionaryPopupInputBridgeScript(_effectiveInputSpec),
+    );
+  }
+
+  /// 实际下发给弹窗桥的输入表。宿主接了回传桥就用宿主的表；没接、且本层自己登记
+  /// （[DictionaryPopupShortcutRouting.webView]）时只交回弹窗自己四个动作的键——app 内
+  /// popup.js 的键盘判定是关的，弹窗持焦时这些键只能经桥回到 Dart（BUG-5872）。
+  DictionaryPopupInputSpec get _effectiveInputSpec {
+    if (widget.onHostInputToken != null) return widget.inputSpec;
+    if (!_ownsShortcuts) return const DictionaryPopupInputSpec();
+    return dictionaryPopupInputSpecFor(
+      registry: ref.read(appProvider).shortcutRegistry,
+      actions: const <ShortcutAction>{},
+    );
+  }
+
+  /// 弹窗桥回传的 token：交给宿主；宿主没接且本层自己登记时交给弹窗覆盖层。
+  void _onHostInputToken(String token) {
+    final ValueChanged<String>? sink = widget.onHostInputToken;
+    if (sink != null) {
+      sink(token);
+      return;
+    }
+    if (!_ownsShortcuts) return;
+    routeDictionaryPopupInputToken(
+      registry: ref.read(appProvider).shortcutRegistry,
+      token: token,
+      hostSurface: null,
+      onHostToken: (String _) => false,
     );
   }
 
@@ -2249,11 +2327,16 @@ JSON.stringify((function(){
     if (oldWidget.visibleViewportHeight != widget.visibleViewportHeight) {
       _setVisibleViewportHeightJs(widget.visibleViewportHeight);
     }
+    if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
+    if (oldWidget.shortcutRouting != widget.shortcutRouting) {
+      _syncOwnRegistration();
+    }
     // 键表随用户改键而变，故比较 spec 本身而不是「回调有没有」——只比回调会让改键
     // 在弹窗持焦时不生效（BUG-1071 复诉的一半）。
     if ((oldWidget.onHostInputToken == null) !=
             (widget.onHostInputToken == null) ||
-        oldWidget.inputSpec != widget.inputSpec) {
+        oldWidget.inputSpec != widget.inputSpec ||
+        oldWidget.shortcutRouting != widget.shortcutRouting) {
       _setHostInputBridge();
     }
   }
@@ -2285,6 +2368,14 @@ JSON.stringify((function(){
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final ValueListenable<bool> tickerMode = TickerMode.getNotifier(context);
+    if (!identical(tickerMode, _tickerMode)) {
+      _tickerMode = tickerMode;
+      // 同一槽位重挂：换了 TickerMode 通知源时旧监听自动摘掉。
+      listenTo(tickerMode, _syncOnStage, slot: #popupTickerMode);
+      _syncOnStage();
+    }
+    _syncOwnRegistration();
     // Re-push the theme CSS when the app theme changes while the popup is open
     // (light/dark toggle or seed-colour change rebuilds the inherited Theme).
     // Without this the WebView keeps the colours captured when results were
@@ -3139,9 +3230,7 @@ JSON.stringify((function(){
           handlerName: kDictionaryPopupInputHandler,
           callback: (args) {
             final Object? value = args.isEmpty ? null : args.first;
-            if (value is String) {
-              widget.onHostInputToken?.call(value);
-            }
+            if (value is String) _onHostInputToken(value);
             return null;
           },
         );
@@ -4207,11 +4296,7 @@ JSON.stringify((function(){
         // TODO-1353: 装一次 Ctrl+滚轮缩放监听（幂等 guard；warm 热槽也只装一次）。
         controller.evaluateJavascript(source: _zoomWheelJs);
         controller.evaluateJavascript(
-          source: dictionaryPopupInputBridgeScript(
-            widget.onHostInputToken == null
-                ? const DictionaryPopupInputSpec()
-                : widget.inputSpec,
-          ),
+          source: dictionaryPopupInputBridgeScript(_effectiveInputSpec),
         );
         unawaited(_completePopupLoad(controller, generation));
       },

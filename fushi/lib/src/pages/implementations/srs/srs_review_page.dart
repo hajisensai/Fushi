@@ -81,6 +81,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show SurfaceShortcutHit, resolveSurfaceShortcut;
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:fushi/src/srs/srs_card_tts_audio.dart'
     show SrsTtsResolution, srsResolveTtsSound;
@@ -218,6 +220,24 @@ List<String> srsReviewBridgeTokens(FushiShortcutRegistry registry) {
     }
   }
   add('Escape');
+  return tokens;
+}
+
+/// 卡面键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5872：卡面持焦时弹窗的键也要
+/// 回到 Dart），**只在有可见弹窗时**截获——卡片模板脚本平时照常收到这些键。已在
+/// [srsReviewBridgeTokens] 里的不重复。
+List<String> srsReviewPopupBridgeTokens(FushiShortcutRegistry registry) {
+  final List<String> always = srsReviewBridgeTokens(registry);
+  final List<String> tokens = <String>[];
+  for (final ShortcutAction action in ShortcutAction.actionsForScope(
+    ShortcutScope.dictionaryPopup,
+  )) {
+    for (final InputBinding binding
+        in registry.bindingsFor(action).keyboardBindings) {
+      final String token = binding.bridgeToken;
+      if (!always.contains(token) && !tokens.contains(token)) tokens.add(token);
+    }
+  }
   return tokens;
 }
 
@@ -1816,6 +1836,23 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       if (HardwareKeyboard.instance.isAltPressed) ModifierKey.alt,
       if (HardwareKeyboard.instance.isMetaPressed) ModifierKey.meta,
     };
+    // 查词弹窗自己的键（词条导航 / 制卡 / 发音）先于下面那道「弹窗开着吞翻面 / 评分键」
+    // 的门：那道门按裸键名吞 Enter，Ctrl+Enter 制卡原本在这里被吃掉（BUG-5872）。
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      final SurfaceShortcutHit? popupHit = resolveSurfaceShortcut(
+        _shortcuts,
+        ShortcutSurface.srsReview,
+        KeyboardShortcutInput(
+          event.logicalKey,
+          modifiers: modifiers,
+          physicalKey: event.physicalKey,
+        ),
+        isRepeat: event is KeyRepeatEvent,
+      );
+      if (popupHit != null && popupHit.ranOnPopup) {
+        return KeyEventResult.handled;
+      }
+    }
     // 查词弹窗开着：Esc 与绑在「关闭词典」/「返回上一级」上的键关一层，翻面 / 评分键吞掉。
     final KeyEventResult? lookup = _lookup.guardKey(
       event,
@@ -1878,8 +1915,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     LogicalKeyboardKey key,
     Set<ModifierKey> modifiers, {
     PhysicalKeyboardKey? physicalKey,
-  }) => switch (_shortcuts.resolve(
-    ShortcutSurface.srsReview,
+  }) => switch (_shortcuts.resolveInLayers(
+    // 只问页面层：弹窗自己的键在 [_onKey] / [_onBridgeKey] 里先处理过了。
+    ShortcutSurface.srsReview.resolutionLayers(dictionaryPopupVisible: false),
     KeyboardShortcutInput(key, modifiers: modifiers, physicalKey: physicalKey),
   )) {
     ShortcutAction.srsReviewDismissDict || ShortcutAction.globalBack => true,
@@ -1890,8 +1928,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 只取本页动作；「返回上一级」不在页内执行，冒泡给根上的兜底（键桥那一路除外，
   /// 见 [_onBridgeKey]）。
   ShortcutAction? _resolvePageAction(ShortcutInput input) {
-    final ShortcutAction? hit = _shortcuts.resolve(
-      ShortcutSurface.srsReview,
+    // 只问页面层：弹窗自己的键在 [_onKey] 里先经共享入口处理过了（BUG-5872）。
+    final ShortcutAction? hit = _shortcuts.resolveInLayers(
+      ShortcutSurface.srsReview.resolutionLayers(dictionaryPopupVisible: false),
       input,
     );
     return hit?.scope == ShortcutScope.srsReview ? hit : null;
@@ -1991,11 +2030,29 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return _bridgeKeys;
   }
 
+  /// 卡面键桥的弹窗键表（[srsReviewPopupBridgeTokens]），同样按内容复用实例。
+  List<String> _popupBridgeKeys = const <String>[];
+
+  List<String> _currentPopupBridgeKeys() {
+    final List<String> fresh = srsReviewPopupBridgeTokens(_shortcuts);
+    if (!listEquals(fresh, _popupBridgeKeys)) _popupBridgeKeys = fresh;
+    return _popupBridgeKeys;
+  }
+
   /// WebView 持焦时经键盘桥回传的 token：反解析成绑定后走与 Flutter 焦点路径同一个
   /// `resolve`；本页没中的再按 universal 解析「返回上一级」（桥已
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
   void _onBridgeKey(String token) {
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
+    // 弹窗自己的键先于「弹窗开着整条吞掉」的门（BUG-5872，与 [_onKey] 同理）。
+    final SurfaceShortcutHit? hit = binding == null
+        ? null
+        : resolveSurfaceShortcut(
+            _shortcuts,
+            ShortcutSurface.srsReview,
+            KeyboardShortcutInput.binding(binding),
+          );
+    if (hit != null && hit.ranOnPopup) return;
     if (_lookup.guardBridgeToken(
       token,
       dismiss:
@@ -2005,11 +2062,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     )) {
       return;
     }
-    if (binding == null) return;
-    final ShortcutAction? action = _shortcuts.resolve(
-      ShortcutSurface.srsReview,
-      KeyboardShortcutInput.binding(binding),
-    );
+    final ShortcutAction? action = hit?.action;
     if (action == null) return;
     // 桥已 preventDefault 掐掉了这次按键，「返回上一级」不自己兜底就被吞了。
     if (action == ShortcutAction.globalBack) {
@@ -2769,6 +2822,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     required SrsCardGestureArming gestureArming,
   }) {
     final List<String> bridgeKeys = _currentBridgeKeys();
+    final List<String> popupBridgeKeys = _currentPopupBridgeKeys();
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
     // 选区上报给「复习时编辑」与「朗读选中文字」共用（[_editSelection]）。
     final bool reportSelection =
@@ -2779,6 +2833,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final Object inputs = (
       reportSelection,
       bridgeKeys,
+      popupBridgeKeys,
       gestureArming,
       detail?.card.id,
       detail?.noteType.builtinKey,
@@ -2805,6 +2860,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       languageCode: language.isEmpty ? null : language,
       onBridgeKey: _onBridgeKey,
       bridgeKeys: bridgeKeys,
+      popupBridgeKeys: popupBridgeKeys,
       fushiCard: detail?.noteType.builtinKey == kSrsBuiltinFushiCardKey,
       pageZoom: zoom == 1 ? null : zoom,
       onZoomWheel: _zoomWheel,

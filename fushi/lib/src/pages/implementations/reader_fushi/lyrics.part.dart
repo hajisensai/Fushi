@@ -291,6 +291,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
+        popupKeys: readerPopupKeyBridgeTokens(
+          appModel.shortcutRegistry,
+          alwaysTokens: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
+        ),
         viaEventBridge: true,
       ),
     );
@@ -1527,6 +1531,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         identical(controller, _lyrics.controller);
     if (!currentLyricsLoad()) return;
     _rebuild(_lyrics.markPageReady);
+    // 新文档的弹窗键开关按当前可见性补推（[readerPopupKeyBridgeTokens]）。
+    _popupKeySync.documentReady();
     // 首次进入歌词模式的提示对话框：挂在歌词文档真正就绪的这一刻消费一次性旗。
     if (_lyrics.takeHintOnReady()) _showLyricsModeHintIfNeeded();
     // 动画开关（系统「减弱动态效果」/ 墨水屏，判据唯一来源 fushiMotionEnabled）：

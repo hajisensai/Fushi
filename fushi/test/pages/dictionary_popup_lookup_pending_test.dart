@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,9 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
+    show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -125,12 +129,16 @@ Widget _host({
   required bool visible,
   required bool isSearching,
   required DictionarySearchResult? result,
+  DictionaryPopupShortcutRouting shortcutRouting =
+      DictionaryPopupShortcutRouting.webView,
+  GlobalKey<NavigatorState>? navigatorKey,
 }) {
   const Size screen = Size(800, 600);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => _AppModel())],
     child: TranslationProvider(
       child: MaterialApp(
+        navigatorKey: navigatorKey,
         home: Scaffold(
           body: Stack(
             clipBehavior: Clip.none,
@@ -140,6 +148,7 @@ Widget _host({
                 visible: visible,
                 screen: screen,
                 child: DictionaryPopupLayer(
+                  shortcutRouting: shortcutRouting,
                   result: result,
                   isSearching: isSearching,
                   keepWebViewWarm: true,
@@ -234,6 +243,84 @@ void main() {
       ),
     );
     expect(_injectedPending(tester), false);
+  });
+
+  // BUG-5872 续：不经 controller 的弹窗层（默认 DictionaryPopupShortcutRouting.webView）
+  // 自己登记为查词弹窗动作的执行体；「可见」= 层在屏上且没被别的整页路由盖住。
+  group('弹窗层自己登记（DictionaryPopupGamepadRegistry）', () {
+    tearDown(DictionaryPopupGamepadRegistry.debugClear);
+
+    testWidgets('在屏上即可见；停驻屏外不算；卸载即出登记处', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        _host(visible: false, isSearching: false, result: hit),
+      );
+      expect(DictionaryPopupGamepadRegistry.debugDepth, 1);
+      expect(DictionaryPopupGamepadRegistry.visible.value, isFalse);
+
+      await tester.pumpWidget(
+        _host(visible: true, isSearching: false, result: hit),
+      );
+      expect(DictionaryPopupGamepadRegistry.visible.value, isTrue);
+      expect(DictionaryPopupGamepadRegistry.current, isNotNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(DictionaryPopupGamepadRegistry.debugDepth, 0);
+      expect(DictionaryPopupGamepadRegistry.visible.value, isFalse);
+    });
+
+    testWidgets('被别的整页路由盖住（TickerMode 关）不算可见，露出来恢复', (
+      WidgetTester tester,
+    ) async {
+      final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        _host(
+          visible: true,
+          isSearching: false,
+          result: hit,
+          navigatorKey: nav,
+        ),
+      );
+      expect(DictionaryPopupGamepadRegistry.visible.value, isTrue);
+      unawaited(
+        nav.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(DictionaryPopupGamepadRegistry.visible.value, isFalse);
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(DictionaryPopupGamepadRegistry.visible.value, isTrue);
+    });
+
+    testWidgets('controller 栈的层（stack）与不接动作的层（none）不自己登记', (
+      WidgetTester tester,
+    ) async {
+      for (final DictionaryPopupShortcutRouting routing
+          in <DictionaryPopupShortcutRouting>[
+            DictionaryPopupShortcutRouting.stack,
+            DictionaryPopupShortcutRouting.none,
+          ]) {
+        await tester.pumpWidget(
+          _host(
+            visible: true,
+            isSearching: false,
+            result: hit,
+            shortcutRouting: routing,
+          ),
+        );
+        expect(
+          DictionaryPopupGamepadRegistry.debugDepth,
+          0,
+          reason: '$routing',
+        );
+      }
+      // 同一个 WebView 换成自己登记：进登记处。
+      await tester.pumpWidget(
+        _host(visible: true, isSearching: false, result: hit),
+      );
+      expect(DictionaryPopupGamepadRegistry.debugDepth, 1);
+    });
   });
 
   test('buildPopupEntriesJs 不再按占位单例身份推 pending', () {

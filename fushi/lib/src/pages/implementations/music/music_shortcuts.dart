@@ -18,6 +18,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 
 /// 把按键按 [ShortcutScope.music] 解析成的动作交给引擎。返回是否消费。纯逻辑（不依赖
 /// 页面状态），单测直接喂动作。
@@ -58,8 +60,11 @@ ShortcutAction? resolveMusicShortcut(
   ShortcutSurface surface,
   LogicalKeyboardKey key, {
   required Set<ModifierKey> modifiers,
-}) =>
-    registry.resolve(surface, KeyboardShortcutInput(key, modifiers: modifiers));
+}) => resolveSurfaceShortcutAction(
+  registry,
+  surface,
+  KeyboardShortcutInput(key, modifiers: modifiers),
+);
 
 /// 把一个键事件按音乐界面 [surface] 的分派计划解析成动作。
 ///
@@ -111,6 +116,13 @@ KeyEventResult handleMusicShortcutKey(
     surface: surface,
     modifiers: modifiers,
   );
+  // 查词弹窗（歌词页查词）可见时覆盖层排在音乐层之后参与解析：命中的弹窗动作在弹窗
+  // 上执行，长按的重复沿吃掉不连发（BUG-5872）。
+  if (action != null && action.scope == ShortcutScope.dictionaryPopup) {
+    return event is KeyRepeatEvent || runDictionaryPopupShortcut(action)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
   return dispatchMusicShortcut(action, engine)
       ? KeyEventResult.handled
       : KeyEventResult.ignored;

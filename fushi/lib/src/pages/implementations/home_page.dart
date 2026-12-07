@@ -219,6 +219,8 @@ import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart'
     show pageScrollRequestFor;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show SurfaceShortcutHit, resolveSurfaceShortcut;
 import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi_core/fushi_core.dart'
@@ -1273,7 +1275,10 @@ class _HomePageState extends BasePageState<HomePage>
     // 首页分派计划 [ShortcutSurface.home]：home → 「返回上一级」（universal，默认
     // Esc / Alt+← / 手柄 B；首页自解析它后不再冒泡到最外层 wrapper，与阅读器 / 漫画 /
     // 视频三页同一范式）→ global。
-    ShortcutAction? action = appModel.shortcutRegistry.resolve(
+    // 查词弹窗可见时覆盖层按层表位置参与（首页排在页面层之后），命中弹窗动作已在弹窗
+    // 上执行完（BUG-5872，与手柄同一入口）。
+    final SurfaceShortcutHit? keyHit = resolveSurfaceShortcut(
+      appModel.shortcutRegistry,
       ShortcutSurface.home,
       KeyboardShortcutInput(
         event.logicalKey,
@@ -1281,6 +1286,8 @@ class _HomePageState extends BasePageState<HomePage>
         physicalKey: imeFallbackPhysicalKey,
       ),
     );
+    if (keyHit != null && keyHit.ranOnPopup) return KeyEventResult.handled;
+    ShortcutAction? action = keyHit?.action;
 
     if (action == null) {
       final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);

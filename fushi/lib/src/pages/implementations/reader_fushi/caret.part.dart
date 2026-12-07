@@ -251,7 +251,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
       modifiers: modifiers,
       hasActiveAudiobook: _hasActiveAudiobook,
     );
-    final ShortcutAction? bound = appModel.shortcutRegistry.resolve(
+    final ShortcutAction? bound = resolveSurfaceShortcutAction(
+      appModel.shortcutRegistry,
       ShortcutSurface.reader,
       KeyboardShortcutInput(
         event.logicalKey,
@@ -259,6 +260,11 @@ extension _ReaderCaret on _ReaderFushiPageState {
         physicalKey: imeFallbackPhysicalKey,
       ),
     );
+    // 弹窗可见时计划里弹窗覆盖层排在最前：命中弹窗动作就是它，不再套有声书 Space /
+    // 方向键翻页的覆写（BUG-5872）。
+    if (bound != null && bound.scope == ShortcutScope.dictionaryPopup) {
+      return bound;
+    }
     final ShortcutAction? arrowOverride = _resolveReaderArrowKey(
       event.logicalKey,
       modifiers: modifiers,
@@ -273,7 +279,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
     ShortcutInput input,
     Set<ShortcutScope> scopes,
   ) {
-    final ShortcutAction? hit = appModel.shortcutRegistry.resolve(
+    final ShortcutAction? hit = resolveSurfaceShortcutAction(
+      appModel.shortcutRegistry,
       ShortcutSurface.reader,
       input,
     );
@@ -637,6 +644,13 @@ extension _ReaderCaret on _ReaderFushiPageState {
     LogicalKeyboardKey? keyboardTriggerKey,
     GamepadButton? gamepadTriggerButton,
   }) {
+    // 查词弹窗自己的四个动作（词条导航 / 制卡 / 发音）：键盘、正文 / 歌词键桥解析到的
+    // 一律在可见弹窗上执行，与手柄同一个执行体（BUG-5872）。
+    if (action.scope == ShortcutScope.dictionaryPopup) {
+      return runDictionaryPopupShortcut(action)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
     switch (action) {
       case ShortcutAction.readerPageForward:
         _dismissDictionaryForArrowPageTurn(keyboardTriggerKey);

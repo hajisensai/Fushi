@@ -9,6 +9,8 @@ import 'package:fushi/src/media/favorites/favorite_batch_mining_runner.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
+    show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -374,6 +376,11 @@ class _FavoriteBatchMiningPageState
                         child: FushiAppUiScaleNeutralizer(
                           child: DictionaryPopupWebView(
                             key: _popupKey,
+                            // 同一个理由也不接弹窗动作：这是批量流程的渲染目标，键盘 /
+                            // 手柄的制卡 / 发音 / 切词条会与批量抢同一张卡、打乱它
+                            // 正在取字段的词条（也没有制卡回调可接）。
+                            shortcutRouting:
+                                DictionaryPopupShortcutRouting.none,
                             result: popupResult,
                             onRendered: _onPopupRendered,
                             onRenderError: _onPopupRenderError,

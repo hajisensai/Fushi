@@ -26,6 +26,8 @@ import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:material_ui/material_ui.dart'
     show FocusNode, KeyEventResult, Offset;
@@ -305,7 +307,9 @@ final class MangaReaderInputController {
     // 分派计划 [ShortcutSurface.manga]：manga → 「返回上一级」（universal，默认
     // Esc）→ global。本页专属键永远优先；跨页方向校正只作用于翻页动作，globalBack
     // 原样穿过。
-    final ShortcutAction? bound = registry.resolve(
+    // 查词弹窗可见时其覆盖层排在页面层之后参与（BUG-5872）。
+    final ShortcutAction? bound = resolveSurfaceShortcutAction(
+      registry,
       ShortcutSurface.manga,
       KeyboardShortcutInput(
         key,
@@ -552,6 +556,14 @@ final class MangaReaderInputController {
     if (action == MangaReaderInputAction.toggleFullscreen) {
       _host.inputHostToggleFullscreen();
       return;
+    }
+    // 查词弹窗动作：在可见弹窗上执行，不关词典、不进翻页去抖（BUG-5872）。
+    for (final MapEntry<ShortcutAction, MangaReaderInputAction> popup
+        in kMangaPopupInputActions.entries) {
+      if (popup.value == action) {
+        runDictionaryPopupShortcut(popup.key);
+        return;
+      }
     }
     // 平移在这里就地返回：它不翻页、不关词典、也不该被翻页的跨源去抖吃掉（按住
     // 方向键连续挪画面是正常操作，而翻页去抖正是为了压掉连发）。

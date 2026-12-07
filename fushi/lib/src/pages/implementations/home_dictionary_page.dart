@@ -704,12 +704,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   bool onDictionaryPopupInputToken(String token) {
     // 首页分派计划含 universal 层（「返回上一级」就在那里）。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.home,
     );
-    if (action != ShortcutAction.globalBack) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (hit.action != ShortcutAction.globalBack) return false;
     if (!_escapeMinimizesWindow) return false;
     unawaited(_minimizeWindowFromLookupPage());
     return true;
@@ -2216,6 +2218,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                       ),
                       DictionaryPopupWebView(
                         key: _resultWebViewKey,
+                        // 结果区是查词页的正文、不是弹窗：弹窗动作只作用于从它点出来的
+                        // 浮层栈（[SharedLookupPopupHost] 的 controller 登记）。它若也
+                        // 登记，查词页一有结果就算「弹窗可见」，键盘 / 手柄的弹窗键会
+                        // 落到结果区而不是盖在上面的浮层。
+                        shortcutRouting: DictionaryPopupShortcutRouting.none,
                         result: _result!,
                         // TODO-617：顶层查词把 WebView 局部 localRect 经结果 WebView 的 render box
                         // localToGlobal 映成屏幕坐标（popupWordScreenRect），与根 Overlay 弹窗同系。

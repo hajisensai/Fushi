@@ -406,13 +406,16 @@ class MangaWindowDocumentLoader {
     if (!_owns(ticket)) return;
     await controller.evaluateJavascript(source: mangaPanKeyBridgeScript);
     if (!_owns(ticket)) return;
-    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。
+    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。弹窗动作的
+    // 键只在有可见弹窗时截获（BUG-5872），装好后由宿主按当前可见性补推开关。
     await controller.evaluateJavascript(
       source: mangaCommandKeyBridgeScript(
         mangaCommandKeyBridgeTokens(_registry),
+        popupKeys: mangaPopupKeyBridgeTokens(_registry),
       ),
     );
     if (!_owns(ticket)) return;
+    _host.navHostCommandKeyBridgeReady();
     // 鼠标桥：只在**指针归 WebView** 的平台装。Windows 上指针先到 Flutter，页面根
     // Listener（[MangaReaderInputController.handlePointerDown]）已经接住，再装一份就会
     // 双触发。按钮表按当前绑定实时生成，改绑后换窗即生效。

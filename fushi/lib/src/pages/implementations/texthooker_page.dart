@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, KeyRepeatEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -63,11 +64,16 @@ import 'package:fushi/src/pages/implementations/game_shared.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show
-        DictionaryPopupRealmKeyWebView,
-        DictionaryPopupWebViewState,
-        MinePopupResult;
-import 'package:fushi/src/shortcuts/input_binding.dart' show InputBinding;
+    show MinePopupResult;
+import 'package:fushi/src/shortcuts/gamepad_service.dart'
+    show focusedEditableText;
+import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart'
+    show KeyboardShortcutInput;
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show tryDictionaryPopupShortcut;
+import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
+    show keyTypesIntoFocusedTextField;
 import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_word_cache.dart';
@@ -675,10 +681,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     // BUG-1799：监听前台/后台切换，用户去 Anki 删卡再切回来时复核「已制卡」徽章。
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
-    HardwareKeyboard.instance.addHandler(_handlePopupMineHardwareKey);
+    HardwareKeyboard.instance.addHandler(_handlePopupHardwareKey);
     onTeardown(
-      () =>
-          HardwareKeyboard.instance.removeHandler(_handlePopupMineHardwareKey),
+      () => HardwareKeyboard.instance.removeHandler(_handlePopupHardwareKey),
     );
     // BUG-1028：开页 seed 常驻隐藏热槽，使查词弹窗 WebView 冷加载一次后全程复用，
     // 消除本页此前「每次点词 replaceStack 冷建 WebView」的高延迟（对齐 home_dictionary_page）。
@@ -827,8 +832,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       !_popupHost.overlayInert &&
       _popup.hasVisiblePopup;
 
-  /// 测试可见：制卡热键（[_handlePopupMineHardwareKey] / [_mineFromTopPopup]）此刻是否
-  /// 会作用到弹窗。
+  /// 测试可见：弹窗热键（[_handlePopupHardwareKey]）此刻是否会作用到弹窗。
   @visibleForTesting
   bool get debugPopupMineHotkeyArmed => _ownsVisiblePopup;
 
@@ -1931,43 +1935,32 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     });
   }
 
-  // 「＋」按钮的快捷键提示跟随下面 [_handlePopupMineHardwareKey] 实际派发的动作。
+  // 「＋」按钮的快捷键提示跟随下面 [_handlePopupHardwareKey] 实际派发的动作。
   @override
   ShortcutAction? get dictionaryPopupMineShortcutAction =>
       ShortcutAction.popupMineEntry;
 
-  /// App 内查词 WebView 不在 JS 侧处理制卡快捷键，避免同一次按键同时被
-  /// WebView 与 Flutter 消费后制出两张卡。因此 texthooker 必须像视频页一样，
-  /// 在宿主侧把 [ShortcutAction.popupMineEntry]（默认 Ctrl+Enter）接回当前
-  /// 顶层弹窗的既有制卡按钮；执行体仍走 WebView 的三态、查重与单飞门。
-  void _mineFromTopPopup() {
-    if (!_ownsVisiblePopup) return;
-    final int index = _topVisiblePopupIndex;
-    final DictionaryPopupWebViewState? popup =
-        _popup.entries[index].webViewKey.webViewState;
-    if (popup == null) return;
-    unawaited(popup.mineFirstVisibleEntry());
-  }
-
   /// Root Overlay 与原生 WebView 都不保证存在可用的 Flutter Focus 后代。
   ///
   /// 因此仅在 texthooker 查词弹窗可见时，从 [HardwareKeyboard] 的页面生命周期
-  /// handler 接收用户配置的制卡绑定。它先于 Focus/Shortcuts 路由处理命中的事件，
-  /// 不依赖浮层焦点，也不会让同一次按键再落到 WebView 形成重复制卡。
-  bool _handlePopupMineHardwareKey(KeyEvent event) {
+  /// handler 接收查词弹窗自己的四个动作（词条导航 / 制卡 / 发音）的键盘绑定。它先于
+  /// Focus/Shortcuts 路由处理命中的事件，不依赖浮层焦点；app 内弹窗的 JS 键盘判定是
+  /// 关的，同一次按键不会再在 WebView 里制出第二张卡。执行体与键盘 / 手柄在别的宿主上
+  /// 同一个（[tryDictionaryPopupShortcut]）；BUG-5872 之前这里只认制卡一个键。要打进
+  /// 文本框的字符键不问。
+  bool _handlePopupHardwareKey(KeyEvent event) {
     if (!mounted || !_ownsVisiblePopup) return false;
-    for (final InputBinding binding
-        in mixinAppModel.shortcutRegistry
-            .bindingsFor(ShortcutAction.popupMineEntry)
-            .keyboardBindings) {
-      if (binding
-          .toActivator(includeRepeats: false)
-          .accepts(event, HardwareKeyboard.instance)) {
-        _mineFromTopPopup();
-        return true;
-      }
-    }
-    return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    if (keyTypesIntoFocusedTextField(event)) return false;
+    return tryDictionaryPopupShortcut(
+      mixinAppModel.shortcutRegistry,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: activeModifierKeys(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
+      isRepeat: event is KeyRepeatEvent,
+    );
   }
 
   /// 翻转某行收藏态（仅会话内存态，不落 DB）。service 通知 → [_onLines] setState 刷新徽章。
