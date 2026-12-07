@@ -431,6 +431,7 @@ class SchedJob {
     this.runningUnits = const <SchedUnit>[],
     this.memShortWhy = const <String, String>{},
     this.memShortUnits = const <String, int>{},
+    this.memShortCongested = const <String>{},
   });
 
   final String id;
@@ -544,6 +545,14 @@ class SchedJob {
   /// one, until they stalled out as not run). Per job like [memShortWhy]:
   /// the need is this job's.
   final Map<String, int> memShortUnits;
+
+  /// The nodes of [memShortWhy] whose refusal was congestion: when the
+  /// worker turned the batch down, other admitted work held part of the
+  /// machine's memory (its `held` > 0) or other runs were on the node, so
+  /// the room comes back as they end. A refusal with nothing else there
+  /// says the machine has no room for the batch even idle, and is not
+  /// (SchedOutlet.congested).
+  final Set<String> memShortCongested;
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);

@@ -299,6 +299,11 @@ const int kSchedProtocol = 1;
 /// record every scheduler of this machine shares (BUG-5969): an older
 /// daemon would rest the node for every job of every scheduler after one
 /// job's fat batch was refused, and cut every job's batch to that job's fit.
+/// A unit kept off only by other work on healthy nodes (their slots held by
+/// other runs, or a memory refusal while other work held the memory) is
+/// congested, waited out for kSchedCongestedFor (60 min) instead of being
+/// handed back after kSchedStalledFor: an older daemon would end Mac-only
+/// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
 const int kSchedGeneration = 36;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the

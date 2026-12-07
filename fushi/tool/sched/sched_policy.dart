@@ -310,10 +310,17 @@ String? _never(
 /// else's run, SchedNode.busySlots). Slots taken by this
 /// scheduler's own work do not count: a unit waiting for one is open.
 class SchedOutlet {
-  const SchedOutlet.open() : never = null, noNode = false, stalled = null;
+  const SchedOutlet.open()
+    : never = null,
+      noNode = false,
+      stalled = null,
+      congested = false;
   const SchedOutlet.never(String this.never, {required this.noNode})
-    : stalled = null;
-  const SchedOutlet.stalled(String this.stalled) : never = null, noNode = false;
+    : stalled = null,
+      congested = false;
+  const SchedOutlet.stalled(String this.stalled, {this.congested = false})
+    : never = null,
+      noNode = false;
 
   /// Why no node can ever run it.
   final String? never;
@@ -328,6 +335,17 @@ class SchedOutlet {
 
   /// Why no node may run it now although one could later.
   final String? stalled;
+
+  /// With [stalled]: every node that could run it is healthy and kept from
+  /// it only by other work there -- every slot held by another run, or its
+  /// worker short of memory for this job while other admitted or running
+  /// work held the machine's memory (SchedJob.memShortCongested). That
+  /// work ends and frees it: congestion, which the daemon waits out for
+  /// kSchedCongestedFor, not the kSchedStalledFor a node that is down,
+  /// cannot prepare, or has no room even with nothing else on it gets
+  /// (BUG-5969: three Mac-only suites of a local_gate were handed back NOT
+  /// RUN after 600 s while the Mac was only busy with other gates' work).
+  final bool congested;
 
   bool get open => never == null && stalled == null;
 }
@@ -350,6 +368,7 @@ SchedOutlet schedUnitOutlet(
     return SchedOutlet.never(never, noNode: schedNoConfiguredNode(unit, nodes));
   }
   final List<String> why = <String>[];
+  bool congested = true;
   for (final SchedNode n in nodes) {
     if (_nodeBar(job, n, now: false) != null ||
         _unitBar(job, unit, n, avoid: true) != null) {
@@ -358,10 +377,29 @@ SchedOutlet schedUnitOutlet(
     final String? bar = _nodeBar(job, n, now: true);
     if (bar == null) return const SchedOutlet.open();
     why.add('${n.name}: $bar');
+    if (!_congestedOnly(job, n)) congested = false;
   }
   return SchedOutlet.stalled(
     '${unit.path}: no node may run it now (${why.join('; ')})',
+    congested: congested && why.isNotEmpty,
   );
+}
+
+/// Whether what keeps [node] from [job] now is only other work there: a
+/// healthy node, its Flutter known, the job's prepare not failed there,
+/// and every slot held by another run or its worker short of memory for
+/// the job while other work held it (SchedJob.memShortCongested).
+bool _congestedOnly(SchedJob job, SchedNode node) {
+  if (!node.healthy) return false;
+  if (!node.local && node.flutterVersion == null) return false;
+  final String? key = job.prepareKey;
+  if (key != null && node.cannotPrepare.contains(key)) return false;
+  final bool slotsTaken = node.slots > 0 && node.busySlots.length >= node.slots;
+  final bool memHeld =
+      job.memShortWhy.containsKey(node.name) &&
+      job.memShortCongested.contains(node.name);
+  if (job.memShortWhy.containsKey(node.name) && !memHeld) return false;
+  return slotsTaken || memHeld;
 }
 
 /// Whether none of [nodes] (the whole config, healthy or not) could ever

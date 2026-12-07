@@ -73,6 +73,7 @@ void main() {
     Duration busyBackoff = kSchedBusyBackoff,
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
     Duration stalledFor = kSchedStalledFor,
+    Duration congestedFor = kSchedCongestedFor,
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
@@ -112,6 +113,7 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      congestedFor: congestedFor,
       officialScripts: officialScripts,
       stepProcessesWhy: stepProcessesWhy ?? () => null,
       onLog: onLog,
@@ -1664,9 +1666,9 @@ void main() {
     });
 
     test('a node that keeps refusing for what other admitted work holds '
-        'cannot keep a unit forever: a refused batch never ran, so the stall '
-        'clock goes on across the backoffs and the unit comes back after '
-        'stalledFor', () async {
+        'is congestion: the unit is not handed back after stalledFor, it '
+        'queues on, bounded by congestedFor; a refused batch never ran, so '
+        'that clock goes on across the backoffs (BUG-5969)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
         ..memTotalMb = 16384
         ..shortAlways = (
@@ -1676,12 +1678,50 @@ void main() {
           floorMb: 2048,
         );
       // Every backoff (50 ms, doubling to at most 400 ms) is shorter than
-      // stalledFor: only time summed over the backoffs reaches it.
+      // either bound: only time summed over the backoffs reaches it.
       final SchedDaemon d = await startDaemon(
         place: schedPlace,
         remotes: <SchedRemote>[r1],
         busyBackoff: const Duration(milliseconds: 50),
-        stalledFor: const Duration(milliseconds: 1500),
+        stalledFor: const Duration(milliseconds: 600),
+        congestedFor: const Duration(milliseconds: 3000),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final Stopwatch sw = Stopwatch()..start();
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        sw.elapsed,
+        greaterThanOrEqualTo(const Duration(milliseconds: 3000)),
+        reason: 'not handed back after stalledFor: it was only congested',
+      );
+      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.why, contains('short of memory'));
+      expect(u.why, contains('congested for 3 s'));
+      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
+    });
+
+    test('a node that refuses with nothing else admitted or running there has '
+        'no room for the batch even idle: not congestion, the unit comes '
+        'back after stalledFor (BUG-5969)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..shortAlways = (
+          needMb: 13056,
+          availMb: 11786,
+          heldMb: 0,
+          floorMb: 2048,
+        );
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+        stalledFor: const Duration(milliseconds: 600),
+        congestedFor: const Duration(minutes: 5),
       );
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
@@ -1689,11 +1729,10 @@ void main() {
         c.submit(jobReq(1, localAllowed: false)),
       );
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
-      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.why, contains('short of memory'));
-      expect(u.why, contains('stalled for'));
-      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
+      expect(u.why, contains('stalled for 0 s'));
+      expect(u.stalled, isTrue);
     });
 
     test('a batch the machine\'s memory ended twice on the same node (OOM '
@@ -2106,8 +2145,9 @@ void main() {
       expect(ev.whereType<SchedRunLocal>(), isEmpty);
     });
 
-    test('a unit stalled on unhealthy / foreign-busy nodes comes back after '
-        'stalledFor; busy is no failure and another slot is used', () async {
+    test('a unit kept off by foreign-busy slots is congested and comes back '
+        'after congestedFor, not stalledFor; busy is no failure and another '
+        'slot is used (BUG-5969)', () async {
       // Busy: slot 0 answers busy, slot 1 of the same node takes the unit;
       // the unit is not avoided there.
       final _FakeRemote two = _FakeRemote('two', slots: 2);
@@ -2116,7 +2156,8 @@ void main() {
       );
       final SchedDaemon d = await startDaemon(
         remotes: <SchedRemote>[two],
-        stalledFor: const Duration(milliseconds: 600),
+        stalledFor: const Duration(milliseconds: 300),
+        congestedFor: const Duration(milliseconds: 1500),
       );
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
@@ -2136,11 +2177,18 @@ void main() {
           const SchedRemoteFailure(SchedRemoteFailureKind.busy, 'another run'),
         );
       }
+      final Stopwatch sw = Stopwatch()..start();
       final SchedJobHandle h2 = c.submit(jobReq(1, localAllowed: false));
       final List<SchedJobEvent> ev2 = collect(h2);
       await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        sw.elapsed,
+        greaterThanOrEqualTo(const Duration(milliseconds: 1500)),
+        reason: 'other runs holding the slots is congestion',
+      );
       final SchedUnplaceable u2 = ev2.whereType<SchedUnplaceable>().single;
       expect(u2.why, contains('every slot busy'));
+      expect(u2.why, contains('congested for'));
       expect(u2.noNode, isFalse);
     });
 

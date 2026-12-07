@@ -107,6 +107,7 @@ SchedJob _job(
   List<SchedUnit> runningUnits = const <SchedUnit>[],
   Map<String, String> memShortWhy = const <String, String>{},
   Map<String, int> memShortUnits = const <String, int>{},
+  Set<String> memShortCongested = const <String>{},
 }) => SchedJob(
   id: id,
   session: 's-$id',
@@ -133,6 +134,7 @@ SchedJob _job(
   runningUnits: runningUnits,
   memShortWhy: memShortWhy,
   memShortUnits: memShortUnits,
+  memShortCongested: memShortCongested,
 );
 
 SchedRunning _run(
@@ -2537,6 +2539,65 @@ void main() {
         reason: 'nothing keeps the other job off it',
       );
     });
+
+    test(
+      'a unit kept off only by other work on a healthy node is congested '
+      '(the daemon waits kSchedCongestedFor); a node down, failing the '
+      'prepare, or refusing with nothing else there is a stall (BUG-5969)',
+      () {
+        final SchedUnit macOnly = _u(
+          1,
+          1000,
+          platforms: <DistPlatform>{DistPlatform.macos},
+        );
+        const String short = 'short of the 7168 MB this batch';
+        SchedJob job({bool congested = false, bool refused = true}) => _job(
+          'J',
+          pending: <SchedUnit>[macOnly],
+          remoteAllowed: true,
+          prepareKey: 'k',
+          memShortWhy: <String, String>{if (refused) 'mac': short},
+          memShortCongested: <String>{if (refused && congested) 'mac'},
+        );
+        SchedNode mac({
+          bool healthy = true,
+          Set<int> busySlots = const <int>{},
+          Set<String> cannotPrepare = const <String>{},
+        }) => _remote(
+          'mac',
+          platform: DistPlatform.macos,
+          healthy: healthy,
+          busySlots: busySlots,
+          cannotPrepare: cannotPrepare,
+        );
+        SchedOutlet outlet(SchedJob j, SchedNode n) =>
+            schedUnitOutlet(j, macOnly, <SchedNode>[_local(), n]);
+
+        final SchedOutlet held = outlet(job(congested: true), mac());
+        expect(held.stalled, contains('short of memory'));
+        expect(held.congested, isTrue, reason: 'other admitted work held it');
+        final SchedOutlet idle = outlet(job(), mac());
+        expect(idle.stalled, isNotNull);
+        expect(idle.congested, isFalse, reason: 'no room even idle');
+        final SchedOutlet slots = outlet(
+          job(refused: false),
+          mac(busySlots: <int>{0, 1}),
+        );
+        expect(slots.stalled, contains('every slot busy'));
+        expect(slots.congested, isTrue);
+        expect(
+          outlet(job(congested: true), mac(healthy: false)).congested,
+          isFalse,
+        );
+        expect(
+          outlet(
+            job(congested: true),
+            mac(cannotPrepare: <String>{'k'}),
+          ).congested,
+          isFalse,
+        );
+      },
+    );
 
     test('too few batches of the class: the next class with enough books it; '
         'sizes not recorded: none, and the key\'s measurement over every '
