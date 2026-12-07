@@ -190,7 +190,7 @@ void main() {
       expect((await store.chapter(bookUid: uid, chapterKey: ch))?.page, 8);
     });
 
-    // BUG-5630：没有别的写者、开章不翻页就关：不写、不换戳（同一条裁决，fushi_core）。
+    // BUG-5966：没有别的写者、开章不翻页就关：不写、不换戳（同一条裁决，fushi_core）。
     test('没有别的写者、没翻过：关章 flush 不写、戳原样', () async {
       final MangaChapterSession session = store.openChapterSession(
         bookUid: uid,

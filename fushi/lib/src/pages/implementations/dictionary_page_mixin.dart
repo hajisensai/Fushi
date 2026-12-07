@@ -150,7 +150,7 @@ mixin DictionaryPageMixin {
 
   /// BUG-1269：本页的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的
   /// 四个动作，还交回本页的 [dictionaryPopupForwardedActions]；为空时桥只交回弹窗自己
-  /// 的键（BUG-5872）。
+  /// 的键（BUG-5968）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标旁，
@@ -193,7 +193,7 @@ mixin DictionaryPageMixin {
 
   /// 弹窗回传 token 在本 mixin 宿主上的统一入口：本 mixin 建的嵌套层与自己建弹窗层的
   /// 宿主（安卓独立查词窗 `PopupDictionaryPage`）都接这一个，弹窗自己四个动作的键在
-  /// 弹窗持焦时也回得到 Dart（BUG-5872）。
+  /// 弹窗持焦时也回得到 Dart（BUG-5968）。
   ///
   /// BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗虽被停靠屏外却
   /// 仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就能把对话框**背后**的整条

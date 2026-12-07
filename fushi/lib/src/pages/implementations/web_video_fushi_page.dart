@@ -641,7 +641,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       surface: ShortcutSurface.video,
     );
     if (hit == null) return false;
-    // 弹窗自己的键已在弹窗上执行（BUG-5872），其余已绑视频键先关顶层浮层。
+    // 弹窗自己的键已在弹窗上执行（BUG-5968），其余已绑视频键先关顶层浮层。
     if (hit.ranOnPopup) return true;
     _popNestedPopupAt(_popup.lastVisibleIndex);
     return true;

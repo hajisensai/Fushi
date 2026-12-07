@@ -245,7 +245,7 @@ void main() {
     expect(_injectedPending(tester), false);
   });
 
-  // BUG-5872 续：不经 controller 的弹窗层（默认 DictionaryPopupShortcutRouting.webView）
+  // BUG-5968 续：不经 controller 的弹窗层（默认 DictionaryPopupShortcutRouting.webView）
   // 自己登记为查词弹窗动作的执行体；「可见」= 层在屏上且没被别的整页路由盖住。
   group('弹窗层自己登记（DictionaryPopupGamepadRegistry）', () {
     tearDown(DictionaryPopupGamepadRegistry.debugClear);

@@ -132,7 +132,7 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 /// IME 同一类守卫：弹窗内有更高优先级的消费者时，宿主不抢。
 ///
 /// [popupKeys]：查词弹窗动作（上 / 下一个词条、制卡、发音）的键，**只在有可见查词弹窗
-/// 时**截获（BUG-5872）。这些键只对弹窗有意义，平时截走就是从文档手里抢键：第三方网站
+/// 时**截获（BUG-5968）。这些键只对弹窗有意义，平时截走就是从文档手里抢键：第三方网站
 /// 收不到 Ctrl+Enter（默认制卡键），漫画 webtoon 绑在弹窗动作上的 ↑ / ↓ 不再原生滚动，
 /// 复习卡面模板脚本收不到自己的键。开关是文档级的
 /// `window.__fushiDictionaryPopupVisible`（[kWebViewDictionaryPopupVisibleFlag]，同一
@@ -308,7 +308,7 @@ String webViewDictionaryPopupVisibleScript(bool visible) =>
     'window.$kWebViewDictionaryPopupVisibleFlag = $visible;';
 
 /// 把「有没有可见的查词弹窗」（[DictionaryPopupGamepadRegistry.visible]）推进一个挂着
-/// 键桥的 WebView，让桥里的 `popupKeys` 只在弹窗可见时截获（BUG-5872）。
+/// 键桥的 WebView，让桥里的 `popupKeys` 只在弹窗可见时截获（BUG-5968）。
 ///
 /// 每个挂了带 `popupKeys` 键桥的 WebView 一份：翻转时自动推送（不轮询）；宿主在每个
 /// 新文档的键桥装好之后调 [documentReady] 补推当前值（新文档的 window 是空的）；WebView

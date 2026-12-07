@@ -912,7 +912,7 @@ class _ShortcutKeyBridge extends WebBrowserFeature {
 /// （Ctrl+小键盘 + / - / 0）的持久化 token 是 `#<keyId>`，页内按 DOM code 拼出的 token
 /// 永远对不上它）：
 /// * [keys]：[ShortcutScope.webBrowser] 的全部键盘绑定，恒截获；
-/// * [popupKeys]：查词弹窗自己四个动作的键（BUG-5872：网页持焦时弹窗的键也要回到 Dart，
+/// * [popupKeys]：查词弹窗自己四个动作的键（BUG-5968：网页持焦时弹窗的键也要回到 Dart，
 ///   按浏览器计划解析），**只在有可见弹窗时**截获——网页是第三方内容，弹窗没开时网站
 ///   照常收到这些组合键（默认 Ctrl+Enter）。已在 [keys] 里的不重复。
 ({List<String> keys, List<String> popupKeys}) webBrowserKeyBridgeTokens(
@@ -1646,7 +1646,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    // 查词弹窗可见时覆盖层（排在页面层之后）参与，命中即已在弹窗上执行（BUG-5872）。
+    // 查词弹窗可见时覆盖层（排在页面层之后）参与，命中即已在弹窗上执行（BUG-5968）。
     final SurfaceShortcutHit? hit = resolveSurfaceShortcut(
       _appModel.shortcutRegistry,
       ShortcutSurface.webBrowser,

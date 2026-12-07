@@ -1,4 +1,4 @@
-## BUG-5872 · popup-keyboard-shortcuts-dead-in-app
+## BUG-5968 · popup-keyboard-shortcuts-dead-in-app
 - **报告**：2026-12-05（用户：社区反馈，视频里想用键盘切词条 / 重放发音，只有制卡键有效）
 - **真实性**：✅ 真 bug。查词弹窗 scope 的四个动作（上 / 下一个词条、制卡、发音）在设置里每个都能绑键盘键，但 app 内的派发只接了制卡：
   - 弹窗覆盖层在分派计划里只开手柄通道（`fushi/lib/src/shortcuts/shortcut_surface.dart` 的 `_dictionaryPopupOverlay` 与阅读器 / 视频页覆盖层 `channels: {gamepad}`），各页键盘处理器 `registry.resolve(界面, KeyboardShortcutInput)` 解析不到弹窗动作；视频页另手写了一层 `only: {popupMineEntry}` 的键盘层，所以只有制卡可达；

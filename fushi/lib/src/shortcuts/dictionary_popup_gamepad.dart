@@ -63,7 +63,7 @@ class DictionaryPopupGamepadHooks {
 /// 的共享查词浮层盖在页面弹窗上），后弹出的那个——也就是画在上面的那个——接动作；
 /// 「首页 controller 常驻但视频页在顶」的歧义由可见性过滤消掉。
 ///
-/// [visible] 是 `current != null` 的可监听版本（BUG-5872）：网页键桥只在有可见弹窗时
+/// [visible] 是 `current != null` 的可监听版本（BUG-5968）：网页键桥只在有可见弹窗时
 /// 才截获弹窗动作的键，第三方网站平时照常收到这些组合键（`webViewKeyBridgeScript` 的
 /// `popupKeys`），翻转由各钩子的 [DictionaryPopupGamepadHooks.visibilityChanges] 驱动。
 class DictionaryPopupGamepadRegistry {

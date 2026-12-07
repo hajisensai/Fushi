@@ -1057,7 +1057,7 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   ShortcutAction.globalBack,
 ];
 
-/// spread / 歌词文档键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5872：文档持焦时
+/// spread / 歌词文档键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5968：文档持焦时
 /// 弹窗的键也要回到 Dart，解析走阅读器计划，弹窗可见时覆盖层先命中，
 /// [_executeShortcutAction] 在弹窗上执行）。**只在有可见弹窗时**截获（页面用
 /// [DictionaryPopupKeyBridgeSync] 推开关）：平时这些键只对弹窗有意义，截走就是白白吞掉
@@ -2497,7 +2497,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   @override
   void initState() {
     super.initState();
-    // BUG-5872 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
+    // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
     onTeardown(_popupKeySync.dispose);
     _mining.attachReview(
       SourceReviewScope.read(context),
@@ -4856,7 +4856,7 @@ $liveConfigJs
       );
 
   /// 弹窗自己的键（词条导航 / 制卡 / 发音）先在弹窗上执行——阅读器计划里弹窗覆盖层排在
-  /// 页面层之前（BUG-5872）。弹窗回传的裸 ← / → 走与键盘焦点路径同一个
+  /// 页面层之前（BUG-5968）。弹窗回传的裸 ← / → 走与键盘焦点路径同一个
   /// [_resolveReaderArrowKey]（阅读方向 / 反转开关校正），再经 [_executeShortcutAction]
   /// 关弹窗并翻页；其余 token 交回基类（「返回上一级」/「只关词典」= 关整条弹窗栈）。
   @override

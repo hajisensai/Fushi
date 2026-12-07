@@ -478,7 +478,7 @@ void main([List<String> args = const <String>[]]) {
       // BUG-3286：Windows 系统文件对话框以主窗为 owner，视频全屏（TOPMOST）时不被压住。
       StartupTimeline.mark('gpu-runtime');
       installWindowsOwnedFilePicker();
-      // BUG-5815：安卓 / iOS 选择器把选中文件复制进缓存期间弹「正在准备所选文件…」。
+      // BUG-5967：安卓 / iOS 选择器把选中文件复制进缓存期间弹「正在准备所选文件…」。
       installFilePickerCopyNotice();
       // BUG-3315：按 DXGI 显卡身份判定 NVDEC 能否硬解 H.264 High 10，确认支持才在
       // auto-safe 候选表末尾加 nvdec-copy（resolvePlatformHwdec 同步读这份装配值）。
@@ -1110,7 +1110,7 @@ void main([List<String> args = const <String>[]]) {
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
       /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
-      /// 再交宿主原有处理器展示（BUG-5601，[installTopLevelErrorHooks]，入口共用同一份），
+      /// 再交宿主原有处理器展示（BUG-5965，[installTopLevelErrorHooks]，入口共用同一份），
       /// 这里只管落盘。
       installTopLevelErrorHooks(
         onFlutterError: (FlutterErrorDetails details) {

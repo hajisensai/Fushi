@@ -20,7 +20,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 ///    否则只能在「连点播放暂停」和「漏给 space→ActivateIntent 连点激活焦点控件」
 ///    之间二选一。
 void main() {
-  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5872），每条用例结束都清掉。
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
   tearDown(DictionaryPopupGamepadRegistry.debugClear);
 
   /// 登记一个可见弹窗（钩子什么都不做：本文件只测判决，不测执行体）。
@@ -162,7 +162,7 @@ void main() {
   /// 能力的差异（文本框对 Ctrl+←/A/C/V 另有用途），不是第二套模型。
   group('文本框持焦 + 硬修饰：宿主用不上的组合交回视频通道', () {
     test('Ctrl+Enter 在侧栏搜索框里仍然制卡', () {
-      // 制卡键属查词弹窗覆盖层：只在弹窗可见时参与（BUG-5872），判决是 popup。
+      // 制卡键属查词弹窗覆盖层：只在弹窗可见时参与（BUG-5968），判决是 popup。
       pushVisiblePopup();
       expect(
         resolve(
@@ -431,7 +431,7 @@ void main() {
         );
       }
       // 查词弹窗动作（含制卡）不在集合里：它们的长按不连发由 resolver 按 scope 整组
-      // 处理（BUG-5872），逐个列进来只会漏掉另外三个。
+      // 处理（BUG-5968），逐个列进来只会漏掉另外三个。
       for (final ShortcutAction popup in ShortcutAction.actionsForScope(
         ShortcutScope.dictionaryPopup,
       )) {

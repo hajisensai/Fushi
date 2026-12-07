@@ -249,7 +249,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// 本页面的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的四个动作，
   /// 还交回本页的 [dictionaryPopupForwardedActions]，并按本界面的计划解析；为空时桥只
-  /// 交回弹窗自己的键（BUG-5872：弹窗持焦时它们只有这一条路回到 Dart）。
+  /// 交回弹窗自己的键（BUG-5968：弹窗持焦时它们只有这一条路回到 Dart）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标

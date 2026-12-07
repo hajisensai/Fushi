@@ -327,7 +327,7 @@ function key(over) {
   assert.strictEqual(env.calls.length, 2, '窗口失焦即停');
 }
 
-// ---- 弹窗动作的键只在有可见弹窗时截获（BUG-5872 续）--------------------
+// ---- 弹窗动作的键只在有可见弹窗时截获（BUG-5968 续）--------------------
 {
   const env = makeEnv();
   run(env, scripts.popupGated);

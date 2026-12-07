@@ -332,7 +332,7 @@ void main() {
         registry: r,
         actions: forwarded,
       );
-      // 查词弹窗自己四个动作的键恒在表里（BUG-5872：app 内 popup.js 的键盘判定是关的，
+      // 查词弹窗自己四个动作的键恒在表里（BUG-5968：app 内 popup.js 的键盘判定是关的，
       // 它们只能经回传交回宿主），与翻页规则无关，故不算「翻页独有」的键位。
       final List<String> popupOwnKeys = dictionaryPopupInputSpecFor(
         registry: r,

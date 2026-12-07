@@ -16,7 +16,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 /// 套在 activator 表外面的一层包装，所以本测试直接喂真 [KeyEvent] + 真注册表默认绑定：
 /// 判据与页面 / media_kit 解绑，但键位来自真相源，改默认键会被这里发现。
 void main() {
-  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5872），每条用例结束都清掉。
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
   tearDown(DictionaryPopupGamepadRegistry.debugClear);
 
   /// 登记一个可见弹窗（钩子空实现：本文件只测判决）。
@@ -152,7 +152,7 @@ void main() {
     );
   });
 
-  test('弹窗的四个动作都绕开「先关浮层」，且与视频键同键时弹窗赢（BUG-5872）', () {
+  test('弹窗的四个动作都绕开「先关浮层」，且与视频键同键时弹窗赢（BUG-5968）', () {
     pushVisiblePopup();
     // 用户把四个弹窗动作分别绑到视频页已占用的键上（D = 快进、空格 = 播放暂停、
     // Esc = 返回上一级、Ctrl+Enter 出厂制卡）：弹窗可见时视频页覆盖层排在页面层之前，

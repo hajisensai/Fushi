@@ -738,7 +738,7 @@ class DictionaryPopupWebViewState
   void _syncOnStage() =>
       _onStage.value = (_tickerMode?.value ?? true) && widget.layerOnScreen;
 
-  /// 按 [DictionaryPopupWebView.shortcutRouting] 进 / 出登记处（BUG-5872）。
+  /// 按 [DictionaryPopupWebView.shortcutRouting] 进 / 出登记处（BUG-5968）。
   void _syncOwnRegistration() {
     if (_ownsShortcuts) {
       if (_ownHooks != null) return;
@@ -1399,7 +1399,7 @@ class DictionaryPopupWebViewState
 
   /// 实际下发给弹窗桥的输入表。宿主接了回传桥就用宿主的表；没接、且本层自己登记
   /// （[DictionaryPopupShortcutRouting.webView]）时只交回弹窗自己四个动作的键——app 内
-  /// popup.js 的键盘判定是关的，弹窗持焦时这些键只能经桥回到 Dart（BUG-5872）。
+  /// popup.js 的键盘判定是关的，弹窗持焦时这些键只能经桥回到 Dart（BUG-5968）。
   DictionaryPopupInputSpec get _effectiveInputSpec {
     if (widget.onHostInputToken != null) return widget.inputSpec;
     if (!_ownsShortcuts) return const DictionaryPopupInputSpec();

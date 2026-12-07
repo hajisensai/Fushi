@@ -417,7 +417,7 @@ void main() {
         ? ReaderCharAnchor.unmeasured
         : ReaderCharAnchor.exact(row.charOffset!);
 
-    // BUG-5630：没有别的写者时，开书不翻页就关的 flush 不写、不换戳。戳同时是跨设备
+    // BUG-5966：没有别的写者时，开书不翻页就关的 flush 不写、不换戳。戳同时是跨设备
     // 新者胜判据与「最近阅读」排序键，原样再存换新戳会让只打开过的设备盖掉别的设备
     // 更远的进度。首次打开（没有行）照常落库；真的动了照常写并换戳。
     test(
@@ -723,7 +723,7 @@ void main() {
   // 精确偏移）。不换到阅读器坐标就拿库里的列比，开在无锚行上、一页没翻的会话会被判成
   // 「动过」：不跟外部落地，关书 flush 还把它盖回去。会话经 anchorOf 统一坐标后，四种
   // 阅读器在这种行上没动过都判 keepCurrent。
-  // BUG-5630：裁决规则本身（纯函数）。
+  // BUG-5966：裁决规则本身（纯函数）。
   group('decideSessionWrite', () {
     ReaderSessionVerdict decide({
       required int base,

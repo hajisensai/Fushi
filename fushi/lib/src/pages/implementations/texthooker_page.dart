@@ -1946,7 +1946,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// handler 接收查词弹窗自己的四个动作（词条导航 / 制卡 / 发音）的键盘绑定。它先于
   /// Focus/Shortcuts 路由处理命中的事件，不依赖浮层焦点；app 内弹窗的 JS 键盘判定是
   /// 关的，同一次按键不会再在 WebView 里制出第二张卡。执行体与键盘 / 手柄在别的宿主上
-  /// 同一个（[tryDictionaryPopupShortcut]）；BUG-5872 之前这里只认制卡一个键。要打进
+  /// 同一个（[tryDictionaryPopupShortcut]）；BUG-5968 之前这里只认制卡一个键。要打进
   /// 文本框的字符键不问。
   bool _handlePopupHardwareKey(KeyEvent event) {
     if (!mounted || !_ownsVisiblePopup) return false;

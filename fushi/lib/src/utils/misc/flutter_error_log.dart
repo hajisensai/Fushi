@@ -17,7 +17,7 @@ String flutterErrorLogSource(FlutterErrorDetails details) {
 /// the framework default [FlutterError.presentError], and so is the result:
 /// production behaviour is unchanged. Under `flutter_test` (integration tests
 /// start the real `main()` inside a test) the binding owns the handler and fails
-/// the test from it. Replacing it outright broke two things (BUG-5601):
+/// the test from it. Replacing it outright broke two things (BUG-5965):
 /// framework errors during an itest went only to the app's error log and never
 /// failed the test, and when a test did fail, the binding's own failure report
 /// reached the app's handler instead, tripped flutter_test's

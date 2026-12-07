@@ -1,4 +1,4 @@
-## BUG-5630 · 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度
+## BUG-5966 · 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度
 - **报告**：2026-11-28（修 BUG-5623 时顺查到同类问题，用户确认单独立项；拍板「在落库口统一做『没变不写』，覆盖所有阅读器」）
 - **真实性**：✅ 真 bug。阅读位置（`reader_positions`）跨设备按 `updatedAt` 新者胜（互联实时进度 `resolveLiveBookProgressWrite`、云同步 `sync_manager.dart` 的三方判定），书架 / 首页「最近阅读」也按它排；所以「内容没变、戳换新」的写入会让只开过书的设备盖掉别的设备更远的（离线）进度，并把书顶到最近阅读前面（用户口径：「打开不翻页不算读」）。新加的真 DB 测试在修复前复现：同一位置原样再存，`updatedAt` 从 1000 变成当前时刻。根因两层（upstream/develop `01b256937e` 行号）：
   - 落库口不区分「变了」与「原样再存」：`ReaderPositionRepository.save` 每次都整行 upsert、`updatedAt: now`（`packages/fushi_audio/lib/src/audiobook/reader_position_repository.dart:64`）。所有本机阅读器（EPUB、PDF、漫画书级位置）和 Kavita 采用都走它。

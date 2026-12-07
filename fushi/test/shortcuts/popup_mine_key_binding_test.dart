@@ -271,7 +271,7 @@ void main() {
         contains('hasEditableFocus'),
         reason: '切出来的必须是真的函数体（含它的具名参数消费），不是只剩签名',
       );
-      // BUG-5872 起四个弹窗动作按 scope 整组判成 popup，不再只认制卡一个键。
+      // BUG-5968 起四个弹窗动作按 scope 整组判成 popup，不再只认制卡一个键。
       final int mineAt = body.indexOf(
         'action.scope == ShortcutScope.dictionaryPopup',
       );

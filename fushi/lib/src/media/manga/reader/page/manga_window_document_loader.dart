@@ -407,7 +407,7 @@ class MangaWindowDocumentLoader {
     await controller.evaluateJavascript(source: mangaPanKeyBridgeScript);
     if (!_owns(ticket)) return;
     // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。弹窗动作的
-    // 键只在有可见弹窗时截获（BUG-5872），装好后由宿主按当前可见性补推开关。
+    // 键只在有可见弹窗时截获（BUG-5968），装好后由宿主按当前可见性补推开关。
     await controller.evaluateJavascript(
       source: mangaCommandKeyBridgeScript(
         mangaCommandKeyBridgeTokens(_registry),

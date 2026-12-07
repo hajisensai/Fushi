@@ -28,7 +28,7 @@ void main() {
       expect(flutterErrorLogSource(details), 'FlutterError: unknown');
     });
   });
-  // BUG-5601: integration tests run the real main() inside flutter_test. The
+  // BUG-5965: integration tests run the real main() inside flutter_test. The
   // app's FlutterError.onError must hand errors to the handler it found (the
   // test binding) instead of replacing it.
   group('flutterErrorPresenterFor', () {

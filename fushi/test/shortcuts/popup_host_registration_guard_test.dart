@@ -12,7 +12,7 @@ typedef _Site = ({String path, int line, String args, String routing});
 /// 一份 lib 源文件：路径、原文、掩码注释与字符串后的代码。
 typedef _Source = ({String path, String src, String code});
 
-/// BUG-5872 续：查词弹窗的四个动作（上 / 下一个词条、制卡、发音）只认登记处
+/// BUG-5968 续：查词弹窗的四个动作（上 / 下一个词条、制卡、发音）只认登记处
 /// [DictionaryPopupGamepadRegistry]——不登记的弹窗在屏上时键盘 / 手柄都够不到它。此前只有
 /// `DictionaryPopupController` 登记，不经 controller 直接挂弹窗的宿主（游戏串流查词面板）
 /// 整块漏掉，安卓独立查词窗还没接弹窗持焦时的回传桥。现在每个 `DictionaryPopupWebView`

@@ -251,7 +251,7 @@ String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
 /// [webVideoKeyBridgeScript] 的两张键表。[keys] 恒截获：[ShortcutSurface.video] 自解析层
 /// （[ShortcutSurface.resolvedLayers]，不含条件覆盖层）在键盘通道上的动作（BUG-5895，派生
 /// 不手列）。[popupKeys] 是查词弹窗自己四个动作（[ShortcutScope.dictionaryPopup] 的覆盖层）
-/// 的键（BUG-5872：页面 WebView 持焦时弹窗的键也要回到 Dart，由页面的 token 落地点按视频
+/// 的键（BUG-5968：页面 WebView 持焦时弹窗的键也要回到 Dart，由页面的 token 落地点按视频
 /// 计划解析），**只在有可见弹窗时**截获——网站是第三方内容，弹窗没开时它照常收到这些
 /// 组合键（默认 Ctrl+Enter）。会话用 [DictionaryPopupKeyBridgeSync] 推开关。已在 [keys]
 /// 里的 token 不重复进 [popupKeys]。

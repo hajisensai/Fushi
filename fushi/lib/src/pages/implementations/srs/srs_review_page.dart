@@ -223,7 +223,7 @@ List<String> srsReviewBridgeTokens(FushiShortcutRegistry registry) {
   return tokens;
 }
 
-/// 卡面键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5872：卡面持焦时弹窗的键也要
+/// 卡面键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5968：卡面持焦时弹窗的键也要
 /// 回到 Dart），**只在有可见弹窗时**截获——卡片模板脚本平时照常收到这些键。已在
 /// [srsReviewBridgeTokens] 里的不重复。
 List<String> srsReviewPopupBridgeTokens(FushiShortcutRegistry registry) {
@@ -1837,7 +1837,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       if (HardwareKeyboard.instance.isMetaPressed) ModifierKey.meta,
     };
     // 查词弹窗自己的键（词条导航 / 制卡 / 发音）先于下面那道「弹窗开着吞翻面 / 评分键」
-    // 的门：那道门按裸键名吞 Enter，Ctrl+Enter 制卡原本在这里被吃掉（BUG-5872）。
+    // 的门：那道门按裸键名吞 Enter，Ctrl+Enter 制卡原本在这里被吃掉（BUG-5968）。
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
       final SurfaceShortcutHit? popupHit = resolveSurfaceShortcut(
         _shortcuts,
@@ -1928,7 +1928,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 只取本页动作；「返回上一级」不在页内执行，冒泡给根上的兜底（键桥那一路除外，
   /// 见 [_onBridgeKey]）。
   ShortcutAction? _resolvePageAction(ShortcutInput input) {
-    // 只问页面层：弹窗自己的键在 [_onKey] 里先经共享入口处理过了（BUG-5872）。
+    // 只问页面层：弹窗自己的键在 [_onKey] 里先经共享入口处理过了（BUG-5968）。
     final ShortcutAction? hit = _shortcuts.resolveInLayers(
       ShortcutSurface.srsReview.resolutionLayers(dictionaryPopupVisible: false),
       input,
@@ -2044,7 +2044,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
   void _onBridgeKey(String token) {
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
-    // 弹窗自己的键先于「弹窗开着整条吞掉」的门（BUG-5872，与 [_onKey] 同理）。
+    // 弹窗自己的键先于「弹窗开着整条吞掉」的门（BUG-5968，与 [_onKey] 同理）。
     final SurfaceShortcutHit? hit = binding == null
         ? null
         : resolveSurfaceShortcut(

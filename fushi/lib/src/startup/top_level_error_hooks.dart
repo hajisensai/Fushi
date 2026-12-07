@@ -14,7 +14,7 @@ import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 ///
 /// 与设计系统无关（不渲染任何控件）。
 ///
-/// 框架错误的「展示」只在这里做一次（BUG-5601）：替换前先取出宿主已装的
+/// 框架错误的「展示」只在这里做一次（BUG-5965）：替换前先取出宿主已装的
 /// `FlutterError.onError`，经 [flutterErrorPresenterFor] 得到展示函数，先展示、再交入口的
 /// [onFlutterError]（入口只管落盘等自己的事，不再自己调 `FlutterError.presentError`）。
 /// 正式运行时宿主就是框架默认的 `presentError`，行为不变；集成测试在 flutter_test 里跑

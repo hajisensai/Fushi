@@ -1,4 +1,4 @@
-// BUG-5815：安卓 / iOS 的 file_picker 选完文件要先把它复制进 app 缓存才返回（2.6 GB 的包
+// BUG-5967：安卓 / iOS 的 file_picker 选完文件要先把它复制进 app 缓存才返回（2.6 GB 的包
 // 要几十秒），期间页面毫无反应。修法是在 FilePicker.platform 层接上插件本来就在报的复制
 // 进度（onFileLoading：picking → done），复制期间弹「正在准备所选文件…」。这里钉住：复制
 // 开始弹、结束收；取消（没有复制）不弹；插件出错没报 done 也收；调用方自己的回调照常收到；

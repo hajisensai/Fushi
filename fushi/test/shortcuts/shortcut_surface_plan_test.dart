@@ -213,7 +213,7 @@ void main() {
       // 阅读器 / 视频页：页面处理器经共享入口（surface_shortcut_dispatch.dart）先问
       // 覆盖层（页面手柄键占满了 dpad 上下 / X / Y，不先给弹窗就不可达）；其余界面：
       // 页面层没命中才轮到覆盖层，没有页面处理器的地方由 GamepadService /
-      // wrapWithGlobalNavigation 问覆盖层。键盘与手柄同一层（BUG-5872）。
+      // wrapWithGlobalNavigation 问覆盖层。键盘与手柄同一层（BUG-5968）。
       const Set<ShortcutSurface> popupAbovePage = <ShortcutSurface>{
         ShortcutSurface.reader,
         ShortcutSurface.video,
@@ -237,7 +237,7 @@ void main() {
         final int overlay = overlays.single;
         expect(layers[overlay].scope, ShortcutScope.dictionaryPopup);
         // 键盘 + 手柄：滚轮由弹窗 WebView 的 JS 消费，不在 Dart 侧解析；键盘曾经不在
-        // 这里，弹窗的键盘绑定除视频页手接的制卡外全部按了没反应（BUG-5872）。
+        // 这里，弹窗的键盘绑定除视频页手接的制卡外全部按了没反应（BUG-5968）。
         expect(layers[overlay].channels, <ShortcutChannel>{
           ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
@@ -356,7 +356,7 @@ void main() {
       // 「页面先吃键」。lib 下每一处构造 GamepadShortcutInput 的语句必须属于下列之一：
       //   · 构造出的输入**直接**作为实参交给共享入口（surface_shortcut_dispatch.dart 的
       //     resolveSurfaceShortcut / resolveSurfaceShortcutAction /
-      //     tryDictionaryPopupShortcut，键盘与手柄共用，BUG-5872）——按「直接外层调用是
+      //     tryDictionaryPopupShortcut，键盘与手柄共用，BUG-5968）——按「直接外层调用是
       //     谁」认，且这三个名字只许在那一个文件里声明：注册表的 resolve 不接受弹窗
       //     可见性参数，页面拿不到这个自由参数；手抄一份入口（自己拼
       //     resolveInLayers(resolutionLayers(...))）或同名另写一份都算绕过；
@@ -597,7 +597,7 @@ void main() {
         ),
         isTrue,
       );
-      // 弹窗覆盖层同样登记键盘（BUG-5872：键盘在 app 内经计划解析，不再由弹窗 JS 独占）：
+      // 弹窗覆盖层同样登记键盘（BUG-5968：键盘在 app 内经计划解析，不再由弹窗 JS 独占）：
       // 用户把阅读器「打开菜单」与弹窗发音绑到同一个键，阅读器的覆盖层排在页面层之前，
       // 弹窗开着时这个键归发音、打开菜单触发不到，必须报。
       expect(

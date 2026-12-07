@@ -117,7 +117,7 @@ KeyEventResult handleMusicShortcutKey(
     modifiers: modifiers,
   );
   // 查词弹窗（歌词页查词）可见时覆盖层排在音乐层之后参与解析：命中的弹窗动作在弹窗
-  // 上执行，长按的重复沿吃掉不连发（BUG-5872）。
+  // 上执行，长按的重复沿吃掉不连发（BUG-5968）。
   if (action != null && action.scope == ShortcutScope.dictionaryPopup) {
     return event is KeyRepeatEvent || runDictionaryPopupShortcut(action)
         ? KeyEventResult.handled

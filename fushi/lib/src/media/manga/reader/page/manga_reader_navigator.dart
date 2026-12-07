@@ -134,7 +134,7 @@ abstract interface class MangaReaderNavigatorHost {
   /// 写进窗口文档。
   String get navHostHoverLookupKeyFlag;
 
-  /// 新窗口文档的命令键桥已装好：补推「有没有可见查词弹窗」的开关（BUG-5872，弹窗动作
+  /// 新窗口文档的命令键桥已装好：补推「有没有可见查词弹窗」的开关（BUG-5968，弹窗动作
   /// 的键只在弹窗可见时截获，见 `mangaPopupKeyBridgeTokens`）。
   void navHostCommandKeyBridgeReady();
 }

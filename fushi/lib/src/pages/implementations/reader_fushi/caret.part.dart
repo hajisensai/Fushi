@@ -261,7 +261,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       ),
     );
     // 弹窗可见时计划里弹窗覆盖层排在最前：命中弹窗动作就是它，不再套有声书 Space /
-    // 方向键翻页的覆写（BUG-5872）。
+    // 方向键翻页的覆写（BUG-5968）。
     if (bound != null && bound.scope == ShortcutScope.dictionaryPopup) {
       return bound;
     }
@@ -645,7 +645,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
     GamepadButton? gamepadTriggerButton,
   }) {
     // 查词弹窗自己的四个动作（词条导航 / 制卡 / 发音）：键盘、正文 / 歌词键桥解析到的
-    // 一律在可见弹窗上执行，与手柄同一个执行体（BUG-5872）。
+    // 一律在可见弹窗上执行，与手柄同一个执行体（BUG-5968）。
     if (action.scope == ShortcutScope.dictionaryPopup) {
       return runDictionaryPopupShortcut(action)
           ? KeyEventResult.handled

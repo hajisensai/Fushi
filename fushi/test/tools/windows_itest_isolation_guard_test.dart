@@ -77,7 +77,7 @@ if (($records.pid -join ',') -ne '12,16') { throw 'Recorded an unowned process' 
 Write-Output 'PASS ownership fixture: only new exact Debug launcher descendants'
 ''';
 
-// BUG-5601: the child's output is streamed to files with a cap, never buffered
+// BUG-5965: the child's output is streamed to files with a cap, never buffered
 // in the runner. A real cmd child floods ~1.5 MB against a 64 KB cap: it must
 // exit (not block on a full pipe), the capture must stop at the cap with the
 // marker, and command.log must still get the [stdout] section.

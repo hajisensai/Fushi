@@ -4,7 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// 安卓 / iOS 上文件选择器复制选中文件期间给出「正在准备所选文件…」（BUG-5815）。
+/// 安卓 / iOS 上文件选择器复制选中文件期间给出「正在准备所选文件…」（BUG-5967）。
 ///
 /// file_picker 的移动端实现（[FilePickerIO]）选完文件后要先把它**复制进 app 缓存**
 /// 才返回路径：一个 2.6 GB 的牌组包在模拟器上要 25 秒，期间选择器已关、页面原样不动，

@@ -68,7 +68,7 @@ class DictionaryPopupInputSpec {
 /// `didUpdateWidget` 靠 spec 相等性决定要不要重新注入，顺序抖动会造成无谓的重复注入）。
 /// 同一 token 在多个 action 上重复绑定时只保留一次。
 ///
-/// **弹窗动作的键必须交回宿主**（BUG-5872）：app 内宿主给 popup.js 注入的键盘绑定是
+/// **弹窗动作的键必须交回宿主**（BUG-5968）：app 内宿主给 popup.js 注入的键盘绑定是
 /// `null`（同一次按键不能让 JS 与 Flutter 各制一张卡，Dart 是唯一消费者），所以弹窗持焦
 /// 时它的键只能经这座桥回到宿主，再按宿主界面的分派计划解析——计划里弹窗是一层条件
 /// 覆盖层，命中就在弹窗上执行（[resolveDictionaryPopupInputToken]）。此前这里反而把弹窗
@@ -180,7 +180,7 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
 ///
 /// 键盘 token 经共享入口 [resolveSurfaceShortcut] 解析：计划里的查词弹窗覆盖层参与，
 /// 命中弹窗动作（词条导航 / 制卡 / 发音）就地在弹窗上执行并返回 `ranOnPopup: true`，
-/// 宿主据此直接认领、不再按自己的动作处理（BUG-5872）。鼠标通道没有弹窗动作。
+/// 宿主据此直接认领、不再按自己的动作处理（BUG-5968）。鼠标通道没有弹窗动作。
 SurfaceShortcutHit? resolveDictionaryPopupInputToken({
   required FushiShortcutRegistry registry,
   required String token,
@@ -211,7 +211,7 @@ SurfaceShortcutHit? resolveDictionaryPopupInputToken({
 /// 导航 / 制卡 / 发音）在弹窗持焦时只能经这里回到 Dart（app 内 popup.js 的键盘判定是
 /// 关的）。声明了界面的宿主（[hostSurface] 非 null）交给它自己的 [onHostToken]——那里
 /// 经 [resolveDictionaryPopupInputToken] 按界面计划解析，弹窗动作同样落在覆盖层上；没
-/// 声明界面的宿主（首页各 tab、texthooker……）只问弹窗覆盖层（BUG-5872）。
+/// 声明界面的宿主（首页各 tab、texthooker……）只问弹窗覆盖层（BUG-5968）。
 bool routeDictionaryPopupInputToken({
   required FushiShortcutRegistry registry,
   required String token,

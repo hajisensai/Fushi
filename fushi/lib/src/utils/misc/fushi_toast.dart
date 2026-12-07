@@ -321,7 +321,7 @@ abstract final class FushiToast {
   @visibleForTesting
   static MineNoticeController get debugMineNotices => _mineNotices;
 
-  /// 进行中的提示（BUG-5815）：图标位画不定态转圈（两套设计系统各自的样子），**不到时
+  /// 进行中的提示（BUG-5967）：图标位画不定态转圈（两套设计系统各自的样子），**不到时
   /// 自动收起**，事情做完时调用返回的收起函数。用于「点了以后要等几秒、页面上又没有别的
   /// 反馈」的后台步骤，例如安卓 / iOS 文件选择器把选中的大文件复制进 app 缓存。
   ///

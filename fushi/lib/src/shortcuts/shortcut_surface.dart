@@ -170,7 +170,7 @@ enum ShortcutLayerDispatch {
   /// 位置参与，命中就在弹窗上执行；页面层命中但执行体让路（返回未消费）、或界面没有
   /// 页面处理器（[ShortcutSurface.appRoot]）时，由 `GamepadService` /
   /// `wrapWithGlobalNavigation` 经 `tryDictionaryPopupShortcut` 问覆盖层，再落 app 根。
-  /// 弹窗自己持焦时按键经弹窗回传 token 交回宿主，宿主按同一张计划解析（BUG-5872）。哪些地方必须走共享
+  /// 弹窗自己持焦时按键经弹窗回传 token 交回宿主，宿主按同一张计划解析（BUG-5968）。哪些地方必须走共享
   /// 入口由计划推导（`shortcut_surface_plan_test` 的源码守卫），不按页面名单。
   overlay,
 
@@ -310,7 +310,7 @@ const String _popupOverPageGamepad = '手柄重设计 P2 可达性：弹窗可�
 
 /// 查词弹窗覆盖层生效的通道：键盘与手柄。滚轮不在 Dart 侧解析（popup.js 的 wheel 监听
 /// 消费注入的绑定）。键盘曾经不在这里，于是除视频页手接的制卡外，弹窗的键盘绑定在每个
-/// app 内宿主上都按了没反应（BUG-5872）。
+/// app 内宿主上都按了没反应（BUG-5968）。
 const Set<ShortcutChannel> _popupOverlayChannels = <ShortcutChannel>{
   ShortcutChannel.keyboard,
   ShortcutChannel.gamepad,

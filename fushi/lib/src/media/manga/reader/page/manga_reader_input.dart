@@ -73,7 +73,7 @@ enum MangaReaderInputAction {
 
   /// 查词弹窗自己的四个动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
   /// 发音）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
-  /// controller 在可见弹窗上执行（BUG-5872，与手柄同一个执行体）。
+  /// controller 在可见弹窗上执行（BUG-5968，与手柄同一个执行体）。
   popupNextEntry,
   popupPrevEntry,
   popupMineEntry,
@@ -352,7 +352,7 @@ List<String> mangaCommandKeyBridgeTokens(FushiShortcutRegistry registry) {
 }
 
 /// 查词弹窗自己四个动作（[kMangaPopupInputActions] 的键）当前键盘绑定的桥 token：正文
-/// WebView 持焦时弹窗的键也要回到 Dart（BUG-5872）。走命令键桥的 `popupKeys`，**只在
+/// WebView 持焦时弹窗的键也要回到 Dart（BUG-5968）。走命令键桥的 `popupKeys`，**只在
 /// 有可见弹窗时**截获——不然绑在弹窗动作上的 ↑ / ↓ 平时也被截走，webtoon 就失去原生
 /// 滚动，与 [kMangaCommandKeyActions]「不抢原生滚动」的前提相悖。剔除规则与
 /// [mangaCommandKeyBridgeTokens] 相同，且不与它重复。

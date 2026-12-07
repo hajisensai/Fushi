@@ -241,7 +241,7 @@ class DictionaryPopupEntry {
 }
 
 /// 一层查词弹窗 WebView 由谁登记为查词弹窗动作（上 / 下一个词条、制卡、发音）的执行体
-/// （[DictionaryPopupGamepadRegistry]，键盘与手柄共用，BUG-5872）。
+/// （[DictionaryPopupGamepadRegistry]，键盘与手柄共用，BUG-5968）。
 ///
 /// 弹窗动作只认登记处：不登记的弹窗在屏上时键盘 / 手柄都够不到它。此前只有
 /// [DictionaryPopupController] 登记，不经 controller 直接挂弹窗的宿主（游戏串流查词面板

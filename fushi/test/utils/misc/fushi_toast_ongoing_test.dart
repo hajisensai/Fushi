@@ -1,4 +1,4 @@
-// BUG-5815：「进行中」的提示（FushiToast.showOngoing）带转圈、不会到时自己消失，做完时由调用方
+// BUG-5967：「进行中」的提示（FushiToast.showOngoing）带转圈、不会到时自己消失，做完时由调用方
 // 收起；M3E 与 Apple 两套都画转圈；收起函数与普通 toast 到时收起是同一条路径；被新 toast
 // 顶替后旧收起函数不误收新的那条；没装 navigator 的入口拿到的收起函数什么也不做。
 import 'package:flutter_test/flutter_test.dart';

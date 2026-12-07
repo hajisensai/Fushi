@@ -10788,7 +10788,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return true;
       case VideoKeyboardDispatch.popup:
         // 查词弹窗的四个动作（词条导航 / 制卡 / 发音）：执行体不在 videoActionCallbacks
-        // 里，与手柄同一个弹窗执行体（BUG-5872）。
+        // 里，与手柄同一个弹窗执行体（BUG-5968）。
         runDictionaryPopupShortcut(resolution.action!);
         return true;
       case VideoKeyboardDispatch.dismissPopup:

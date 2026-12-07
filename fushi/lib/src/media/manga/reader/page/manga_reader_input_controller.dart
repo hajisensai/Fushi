@@ -307,7 +307,7 @@ final class MangaReaderInputController {
     // 分派计划 [ShortcutSurface.manga]：manga → 「返回上一级」（universal，默认
     // Esc）→ global。本页专属键永远优先；跨页方向校正只作用于翻页动作，globalBack
     // 原样穿过。
-    // 查词弹窗可见时其覆盖层排在页面层之后参与（BUG-5872）。
+    // 查词弹窗可见时其覆盖层排在页面层之后参与（BUG-5968）。
     final ShortcutAction? bound = resolveSurfaceShortcutAction(
       registry,
       ShortcutSurface.manga,
@@ -557,7 +557,7 @@ final class MangaReaderInputController {
       _host.inputHostToggleFullscreen();
       return;
     }
-    // 查词弹窗动作：在可见弹窗上执行，不关词典、不进翻页去抖（BUG-5872）。
+    // 查词弹窗动作：在可见弹窗上执行，不关词典、不进翻页去抖（BUG-5968）。
     for (final MapEntry<ShortcutAction, MangaReaderInputAction> popup
         in kMangaPopupInputActions.entries) {
       if (popup.value == action) {

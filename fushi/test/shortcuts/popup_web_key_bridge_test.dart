@@ -25,7 +25,7 @@ import '../helpers/source_guard.dart';
 /// 一座键桥的两张键表：恒截获的 [keys] 与只在弹窗可见时截获的 [popupKeys]。
 typedef _BridgeTokens = ({List<String> keys, List<String> popupKeys});
 
-/// BUG-5872 续：WebView 键桥导出查词弹窗动作的键之后，弹窗**没开**时也截获它们——第三方
+/// BUG-5968 续：WebView 键桥导出查词弹窗动作的键之后，弹窗**没开**时也截获它们——第三方
 /// 网站（网页视频、内置浏览器）在非输入框上收不到 Ctrl+Enter（默认制卡键），漫画 webtoon
 /// 绑在弹窗动作上的 ↑ / ↓ 失去原生滚动，复习卡面模板收不到自己的键。根因是键桥只有一张
 /// 「恒截获」表；现在弹窗的键单独走 `popupKeys`，由文档级开关

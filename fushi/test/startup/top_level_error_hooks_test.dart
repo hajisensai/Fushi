@@ -7,7 +7,7 @@ import 'package:fushi/src/startup/top_level_error_hooks.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-5601：入口共用的 [installTopLevelErrorHooks] 不覆盖宿主已装的
+/// BUG-5965：入口共用的 [installTopLevelErrorHooks] 不覆盖宿主已装的
 /// `FlutterError.onError`。集成测试在 flutter_test 里跑真实入口时宿主是测试 binding，
 /// 直接替换会让框架错误判不了红、测试失败时死循环吃满内存。
 void main() {

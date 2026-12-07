@@ -35,7 +35,7 @@ import '../helpers/reader_js_event_source.dart';
 /// （`onWheelPaginate` / `onSwipe` / 新的 `onSpreadKey`），Dart 侧不新增翻页语义——
 /// 节流、跨章冷却、虚拟页翻页仍是 `_paginate` → `_handlePageTurnLimit` 那一份。
 void main() {
-  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5872），每条用例结束都清掉。
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
   tearDown(DictionaryPopupGamepadRegistry.debugClear);
 
   /// 登记一个可见弹窗（钩子空实现：本文件只测解析）。
@@ -177,7 +177,7 @@ void main() {
 
       // 表里的每个 token 都必须能反解析回本表声明的动作之一——否则 Dart 侧
       // onSpreadKey 收到后解析得到别的动作（或 null），键桥形同虚设。
-      // 查词弹窗动作的键只在弹窗可见时才属于它们（覆盖层是条件层，BUG-5872），所以
+      // 查词弹窗动作的键只在弹窗可见时才属于它们（覆盖层是条件层，BUG-5968），所以
       // 按「弹窗可见」的计划反解析；非弹窗动作的键在弹窗关着时也必须解析回声明集。
       final Set<String> pageTokens = <String>{
         for (final ShortcutAction a in kSpreadBridgedActions)
@@ -369,7 +369,7 @@ void main() {
       final FushiShortcutRegistry registry = loadedRegistry();
       // 默认绑定下逐个动作的每条键盘绑定都必须解析回它自己（裸 Space 那条走
       // onSpaceKey 桥，不在本表，故按同一规则跳过）。查词弹窗动作只在弹窗可见时由
-      // 覆盖层解析（BUG-5872），故它们在登记了可见弹窗之后验；页面动作在弹窗关着时验。
+      // 覆盖层解析（BUG-5968），故它们在登记了可见弹窗之后验；页面动作在弹窗关着时验。
       for (final ShortcutAction action in <ShortcutAction>[
         ...kSpreadBridgedActions.where((ShortcutAction a) => !isPopupAction(a)),
         ...kSpreadBridgedActions.where(isPopupAction),

@@ -1229,7 +1229,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
       // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
-      // BUG-5872），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
+      // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
       inputSpec: dictionaryPopupInputSpec,
       onHostInputToken: routeDictionaryPopupHostInputToken,
       // TODO-1065：独立查词窗（popup_main 宿主 / 悬浮字幕外部弹窗）跑在透明浮动窗里，

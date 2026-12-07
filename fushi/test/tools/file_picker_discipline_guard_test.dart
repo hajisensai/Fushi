@@ -47,7 +47,7 @@ const String kPickerImpl =
 /// 必须出现在文件里）。
 /// - BUG-3286 `WindowsOwnedFilePicker`：只决定 `lockParentWindow`（让系统对话框以 Fushi
 ///   主窗为 owner，视频全屏时不被压住），只在 Windows 装。
-/// - BUG-5815 `FilePickerCopyNotice`：只接管 `onFileLoading`（安卓 / iOS 把选中文件复制进
+/// - BUG-5967 `FilePickerCopyNotice`：只接管 `onFileLoading`（安卓 / iOS 把选中文件复制进
 ///   缓存期间弹「正在准备所选文件…」，调用方自己的回调照常收到），只在注册实现是会复制、
 ///   会报进度的 `FilePickerIO` 时装。
 ///

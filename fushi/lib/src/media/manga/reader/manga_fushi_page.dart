@@ -597,7 +597,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _frameProbeRelease;
 
-  /// 命令键桥里弹窗动作的键只在有可见查词弹窗时截获（BUG-5872）：开关跟随登记处推进
+  /// 命令键桥里弹窗动作的键只在有可见查词弹窗时截获（BUG-5968）：开关跟随登记处推进
   /// 当前正文文档（[mangaPopupKeyBridgeTokens]），没有活 WebView 时不推。它挂在进程级的
   /// 弹窗登记处上，initState 里建并经 [onTeardown] 登记撤销（BUG-5604）；新文档的命令键桥
   /// 装好后由窗口装载器经 [navHostCommandKeyBridgeReady] 补推。

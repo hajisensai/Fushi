@@ -130,7 +130,7 @@ class SrsCardFace {
   final List<String> bridgeKeys;
 
   /// 查词弹窗自己四个动作的键（复习页的 `srsReviewPopupBridgeTokens`），走键桥的
-  /// `popupKeys`：**只在有可见弹窗时**截获（BUG-5872），平时留给卡面——卡片模板脚本
+  /// `popupKeys`：**只在有可见弹窗时**截获（BUG-5968），平时留给卡面——卡片模板脚本
   /// 可能自己用这些键。开关由卡面 WebView 的 [DictionaryPopupKeyBridgeSync] 推。
   final List<String> popupBridgeKeys;
 
@@ -2394,7 +2394,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   @override
   void initState() {
     super.initState();
-    // BUG-5872 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
+    // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
     onTeardown(_popupKeySync.dispose);
     _attachPageWindow(widget.face.pageWindow);
     _liveFaces++;

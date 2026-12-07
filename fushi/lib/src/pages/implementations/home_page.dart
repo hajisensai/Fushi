@@ -1276,7 +1276,7 @@ class _HomePageState extends BasePageState<HomePage>
     // Esc / Alt+← / 手柄 B；首页自解析它后不再冒泡到最外层 wrapper，与阅读器 / 漫画 /
     // 视频三页同一范式）→ global。
     // 查词弹窗可见时覆盖层按层表位置参与（首页排在页面层之后），命中弹窗动作已在弹窗
-    // 上执行完（BUG-5872，与手柄同一入口）。
+    // 上执行完（BUG-5968，与手柄同一入口）。
     final SurfaceShortcutHit? keyHit = resolveSurfaceShortcut(
       appModel.shortcutRegistry,
       ShortcutSurface.home,

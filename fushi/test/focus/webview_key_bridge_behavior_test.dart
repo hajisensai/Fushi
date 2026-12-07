@@ -60,7 +60,7 @@ void main() {
           handlerName: 'onSpaceKey',
           keys: const <String>[' '],
         ),
-        // BUG-5872 续：查词弹窗动作的键只在文档级开关打开（有可见弹窗）时截获。
+        // BUG-5968 续：查词弹窗动作的键只在文档级开关打开（有可见弹窗）时截获。
         'popupGated': webViewKeyBridgeScript(
           handlerName: 'onWebKeys',
           keys: const <String>['KeyS'],

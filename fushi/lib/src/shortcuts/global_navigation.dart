@@ -973,7 +973,7 @@ Widget wrapWithGlobalNavigation({
           return KeyEventResult.handled;
         }
       }
-      // BUG-5872：同一层的键盘一侧——app 根层表里查词弹窗覆盖层排在最前，没有页面处理
+      // BUG-5968：同一层的键盘一侧——app 根层表里查词弹窗覆盖层排在最前，没有页面处理
       // 器的界面（设置 / 书架 / 对话框……）与页面让路的键都在这里问它。要打进文本框的
       // 字符键不问（用户把弹窗动作绑成裸字母后，在输入框里打字不能翻词条）。
       if ((event is KeyDownEvent || event is KeyRepeatEvent) &&

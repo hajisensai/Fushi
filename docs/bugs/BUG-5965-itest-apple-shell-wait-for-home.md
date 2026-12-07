@@ -1,4 +1,4 @@
-## BUG-5601 · Windows 集成测试：Apple 设计冷启动等不到首页，测试失败后进程不退出、吃满内存
+## BUG-5965 · Windows 集成测试：Apple 设计冷启动等不到首页，测试失败后进程不退出、吃满内存
 - **报告**：2026-11-27（用户：做 BUG-5549 截图时，同一 RunId 的第二轮离屏集成测试卡了 2 小时被杀，要求修）
 - **真实性**：✅ 真 bug，三层叠在一起：
   1. `fushi/integration_test/test_helpers.dart:140` `_primaryNavigationRoot()` 只认 `fushiMaterialNavKey` / `NavigationRail` / `BottomNavigationBar` / `NavigationBar` / `CupertinoTabBar`。Apple 设计 + 宽窗口时首页外壳是 `AppleSidebarTabsShell`（侧栏 ↔ 顶部标签栏，`home_page.dart` 的 Apple 分支），没有 `fushiMaterialNavKey`；运行中切换设计时旧 Material 侧栏还在，所以只有「测试根里已存了 Apple 设计、冷启动」才出事：`isHomeReady()` 恒假，`waitForHome()` 90 秒后返回 false。探针实测：冷启动时 `nav-rail-0…9` 十个目的地都在，祖先链是 `Positioned('apple-tab-bar-items')`，`fushiMaterialNavKey` 0 个。

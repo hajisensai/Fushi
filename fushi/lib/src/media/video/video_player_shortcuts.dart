@@ -720,7 +720,7 @@ enum VideoKeyboardDispatch {
   /// 命中了查词弹窗自己的动作（词条导航 / 制卡 / 发音，[ShortcutScope.dictionaryPopup]）：
   /// 在可见弹窗上执行 [VideoKeyboardResolution.action] 并消费。单独成一个判决而不是并进
   /// [run]：执行体不在视频动作表里，消费方的 `switch` 因此被编译器要求显式处理它
-  /// （BUG-5872 之前弹窗动作混在 run 里靠页面手写特例，只接了制卡一个）。
+  /// （BUG-5968 之前弹窗动作混在 run 里靠页面手写特例，只接了制卡一个）。
   popup,
 
   /// 消费掉但**不执行**：命中了一个「长按不该连发」的动作的重复沿。
@@ -958,7 +958,7 @@ VideoKeyboardResolution resolveVideoKeyboardShortcut(
   // 命中就说明弹窗开着。必须绕开下面那条「浮层可见 → 先关浮层」——它们恰恰只在浮层
   // 可见时才有意义。执行体是页面的 `runDictionaryPopupShortcut`（键盘与手柄同一个）；
   // 重复沿消费但不执行（长按不连发制卡 / 发音 / 翻词条，与 popup.js 同口径），放行会让
-  // 同键的视频动作在长按期间接手。BUG-5872 之前这里只认制卡一个键。
+  // 同键的视频动作在长按期间接手。BUG-5968 之前这里只认制卡一个键。
   if (action.scope == ShortcutScope.dictionaryPopup) {
     return event is KeyRepeatEvent
         ? VideoKeyboardResolution.swallowedRepeat

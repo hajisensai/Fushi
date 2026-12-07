@@ -22,7 +22,7 @@ import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-5872：查词弹窗的键盘绑定（上 / 下一个词条、制卡、发音）在每个 app 内宿主上都要
+/// BUG-5968：查词弹窗的键盘绑定（上 / 下一个词条、制卡、发音）在每个 app 内宿主上都要
 /// 按得动——此前只有视频页手接的制卡一个键可达，「上 / 下一个词条」「发音」在设置里配得
 /// 上、在视频 / 阅读器 / 漫画 / 首页 / 浏览器 / 音乐 / 复习页上按了全都没反应，弹窗一持焦
 /// 连制卡也失效。
@@ -376,7 +376,7 @@ void main() {
   group('源码守卫', () {
     // 守的是「页面键盘 / 手柄解析绕开查词弹窗覆盖层」这一类：注册表的 resolve /
     // resolveAll 只走界面自己的层，带覆盖层的界面上拿它解析非鼠标输入，弹窗动作就解析
-    // 不到（BUG-5872 的结构根因）。只放行：鼠标输入（弹窗没有鼠标通道）、没有覆盖层的
+    // 不到（BUG-5968 的结构根因）。只放行：鼠标输入（弹窗没有鼠标通道）、没有覆盖层的
     // 界面、app 根（它的覆盖层由同文件里先调用的 tryDictionaryPopup* 派发）。
     const Set<String> coreFiles = <String>{
       'lib/src/shortcuts/shortcut_registry.dart',
