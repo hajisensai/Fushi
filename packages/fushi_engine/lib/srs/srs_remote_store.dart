@@ -224,7 +224,7 @@ typedef SrsRemoteSourceType = ({
   String? missing,
 });
 
-/// `previewNoteTypeChange` 的回包：只有卡片计数（BUG-5650：以前逐条笔记带着全部新字段值过线）。
+/// `previewNoteTypeChange` 的回包：只有卡片计数（BUG-5940：以前逐条笔记带着全部新字段值过线）。
 typedef SrsRemoteNoteTypeChange = ({
   SrsRemoteTypeRef from,
   SrsRemoteTypeRef to,

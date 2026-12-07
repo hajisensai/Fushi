@@ -770,7 +770,7 @@ void main() {
       expect(preview.from.id, host.store.lapisNoteTypeId);
       expect(preview.droppedCards, local.droppedCards);
       expect(preview.linkedCards, local.linkedCards);
-      // 认源类型经远程库与主机本机同一口径（BUG-5650：只回类型引用，不把笔记视图整批搬过来）。
+      // 认源类型经远程库与主机本机同一口径（BUG-5940：只回类型引用，不把笔记视图整批搬过来）。
       expect(
         (await remote.sourceTypeOf(<String>[note])).id,
         (await host.store.sourceTypeOf(<String>[note])).id,

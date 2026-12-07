@@ -339,7 +339,7 @@ void main() {
   });
 
   /// 一个非 Lapis 的笔记类型：字段 Word / Meaning / Sentence，词条字段 = Word。
-  /// [termField] = false：像从 Anki 导入的笔记类型那样不设单词字段（BUG-5816）。
+  /// [termField] = false：像从 Anki 导入的笔记类型那样不设单词字段（BUG-5943）。
   Future<String> createVocabType({bool termField = true}) async {
     const String id = 'nt-vocab';
     await store.importEvents(<SrsEvent>[
@@ -478,7 +478,7 @@ void main() {
     );
   });
 
-  test('BUG-5816：没设单词字段的笔记类型（Anki 导入）按字段名认：查词能查到、「不允许重复」挡得住', () async {
+  test('BUG-5943：没设单词字段的笔记类型（Anki 导入）按字段名认：查词能查到、「不允许重复」挡得住', () async {
     final String type = await createVocabType(termField: false);
     final SrsNoteTypeView view = (await store.noteType(type))!;
     expect(view.termFieldId, isNull, reason: '没有显式设置');

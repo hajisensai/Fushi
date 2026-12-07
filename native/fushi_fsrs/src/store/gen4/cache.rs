@@ -390,7 +390,7 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   要重建一次才填上（就地升级见 [IN_PLACE_UPGRADES]）。
 /// - 8（BUG-5881）：已删除笔记的 `pending_decision` 只看与删除并发的修改（`registers.rs` `pending_decision`），遗留的
 ///   字段冲突不再算待裁决。按 7 物化的库里这类行标着 1（就地升级见 [IN_PLACE_UPGRADES]）。
-/// - 9（BUG-5816）：笔记行的 `term_key` 取生效的单词字段（registers.rs `note_type_view` 的 `te`）：没显式设、也不是
+/// - 9（BUG-5943）：笔记行的 `term_key` 取生效的单词字段（registers.rs `note_type_view` 的 `te`）：没显式设、也不是
 ///   内置类型的笔记类型（从 Anki 导入、AnkiConnect 建的）按字段名认。按 8 物化的库里这类笔记的 `term_key` 是空的，
 ///   查词弹窗的复习标记与制卡查重都查不到它们。同一版 `term_key` / `reading_key` 先去掉 `<style>` / `<script>` 块再归一
 ///   （card_cache.rs `note_term_key`）。只有这两列变了（就地升级见 [IN_PLACE_UPGRADES]）。
@@ -404,12 +404,12 @@ pub enum InPlaceStep {
     /// 只改了已删笔记的待裁决判据（BUG-5881）：重算标着待裁决的已删笔记（[Index::recheck_deleted_pending]）。新判据只会
     /// 把这类行从 1 变成 0，别的行逐行不变。
     DeletedPending,
-    /// 只改了笔记行的 `term_key` / `reading_key`（BUG-5816）：逐条笔记只重算这两列、只写变了的行
+    /// 只改了笔记行的 `term_key` / `reading_key`（BUG-5943）：逐条笔记只重算这两列、只写变了的行
     /// （[Index::refresh_term_keys]），不碰卡行、不重放（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
     WordField,
 }
 
-/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5816）。
+/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943）。
 ///
 /// 开库的 `cache_config_set`（`dispatch.rs`）见库里记的修订号落后：从它到 [CACHE_RULES] 的**每一版**都在这张表里，就在
 /// 开库那一个写事务里按顺序做这几步（只碰受影响的少量行）；有任何一版不在表里，就整层重建——那一次重建要几分钟，
@@ -1554,7 +1554,7 @@ impl<'t, 'c> Index<'t, 'c> {
 
     // ------------------------------------------------------------ 物化
 
-    /// 就地升级 [InPlaceStep::WordField]（`CACHE_RULES` 9，BUG-5816）：逐条笔记行按现在的口径重算 `term_key` / `reading_key`
+    /// 就地升级 [InPlaceStep::WordField]（`CACHE_RULES` 9，BUG-5943）：逐条笔记行按现在的口径重算 `term_key` / `reading_key`
     /// （`caches::term_keys`，与整份物化同一个函数），只写变了的行，记进这一趟的变更记录。笔记类型既没有单词字段也没有
     /// 读音字段的笔记两列恒空，跳过不读。不碰卡行、不重放。返回改了的行数；还没有缓存配置 = 0（随后的整份物化按新口径建）。
     pub(super) fn refresh_term_keys(&mut self) -> Result<usize, String> {
@@ -3080,7 +3080,7 @@ mod tests {
         });
     }
 
-    /// BUG-5816：按 `CACHE_RULES` 8 物化的库里，单词字段按名字认的笔记类型（从 Anki 导入、没设单词字段）的笔记
+    /// BUG-5943：按 `CACHE_RULES` 8 物化的库里，单词字段按名字认的笔记类型（从 Anki 导入、没设单词字段）的笔记
     /// `term_key` 是空的。开库的 `cache_config_set` 不整层重建，走就地升级 `InPlaceStep::WordField` 只重算笔记行的词条键——补完与整层
     /// 重建相同，修订号记成当前；没有这类笔记类型时什么都不改（`changed: false`）。
     #[test]

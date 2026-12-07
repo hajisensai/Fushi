@@ -420,7 +420,7 @@ enum FieldRoleConsumer {
   ),
 
   /// 复习笔记类型没显式设「单词字段」、也不是内置类型时，按字段名认单词字段（查词弹窗的复习标记、
-  /// 「不允许重复」的查重都按它匹配，BUG-5816）。只认 [FushiFieldRole.term] 的名字，`kanji` 不认
+  /// 「不允许重复」的查重都按它匹配，BUG-5943）。只认 [FushiFieldRole.term] 的名字，`kanji` 不认
   /// （汉字卡组的字段是单个汉字，不是挖过的词）。真正做判断的是 Rust 内核
   /// （`native/fushi_fsrs/src/registers.rs` 的 `WORD_FIELD_NAMES`），它与本消费方的投影由
   /// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表。

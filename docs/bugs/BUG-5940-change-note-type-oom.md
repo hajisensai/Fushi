@@ -1,4 +1,4 @@
-## BUG-5650 · 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退
+## BUG-5940 · 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退
 - **报告**：2026-11-30（用户转述：Windows，全选 10914 条 Fushi 卡片笔记 → 更改笔记类型，CPU 79% / 内存 92%（Fushi 8.7 GB），随后闪退；平时 Fushi 约 500 MB；「每改一次映射，占用就更大」）
 - **真实性**：✅ 真 bug，按用户规模复现（10914 条合成 Fushi 卡片笔记，每条约 37 KB 字段正文）：建库后 517 MB → 打开页面 1.3 GB → 6 次快速改映射 5.4 GB（峰值 6.0 GB），每次慢速改映射约 1.46 GB、约 10 秒。根因（修前行号）：
   - `packages/fushi_engine/lib/srs/srs_note_type_store.dart:826`（`SrsNoteTypeSessionOps.sourceTypeOf`）只为认出共同的源类型就 `notes(noteIds)` 整批物化笔记（内核 `read note_views`：每条笔记的全部修改行 + 字段正文，`native/fushi_fsrs/src/store/gen4/cmd/reads.rs` `note_views`）；远程复习时这一整批视图还要经线搬到客户端。

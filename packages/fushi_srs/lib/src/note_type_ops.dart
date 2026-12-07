@@ -437,7 +437,7 @@ class SrsNoteTypeChangePlan {
 ///
 /// 这是判定的参照口径：真正的写入由内核逐条笔记做（`SrsDbStore.writeRetype`，
 /// native/fushi_fsrs/src/store/gen4/cmd/writes_retype.rs 与这里逐条相同，等价性测试
-/// packages/fushi_engine/test/srs/srs_bulk_ops_equivalence_test.dart 钉住）；宿主不再整批物化笔记来算它（BUG-5176 / BUG-5650）。
+/// packages/fushi_engine/test/srs/srs_bulk_ops_equivalence_test.dart 钉住）；宿主不再整批物化笔记来算它（BUG-5176 / BUG-5940）。
 SrsNoteTypeChangePlan srsPlanNoteTypeChange({
   required SrsNoteView note,
   required SrsNoteTypeView from,
@@ -472,7 +472,7 @@ SrsNoteTypeChangePlan srsPlanNoteTypeChange({
 typedef SrsCardLinkPlan = ({Map<String, String> links, List<String> dropped});
 
 /// 只看卡片（不看字段正文）算一条笔记换类型后卡的去向。「更改笔记类型」的预演只要这一部分（会接走 /
-/// 丢掉几张卡），所以预演只读卡片缓存的几列，不物化笔记（BUG-5650）。
+/// 丢掉几张卡），所以预演只读卡片缓存的几列，不物化笔记（BUG-5940）。
 ///
 /// [templateMap]：新 templateId → 旧 templateId（null = 新卡从头学；一个旧模板最多给一个新模板），
 /// 只在普通 → 普通时使用。涉及填空类型时按 Anki 的口径「卡片序号不变」：

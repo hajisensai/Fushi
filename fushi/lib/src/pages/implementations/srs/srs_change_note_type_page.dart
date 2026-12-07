@@ -88,7 +88,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
 
   bool get _standardPair => !widget.from.isCloze && !_to.isCloze;
 
-  /// 重算「会丢掉几张卡」。预演只读卡片缓存（不物化笔记，BUG-5650），只取决于目标类型与模板映射：
+  /// 重算「会丢掉几张卡」。预演只读卡片缓存（不物化笔记，BUG-5940），只取决于目标类型与模板映射：
   /// 换目标类型、改模板映射时调；改字段映射不影响它，不调。
   Future<void> _refreshPreview() async {
     final int seq = ++_previewSeq;

@@ -909,7 +909,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
     // 实际生效的单词字段（笔记缓存行 `term_key` 的来源：查词弹窗的复习标记与制卡查重都按它匹配；编辑页「单词字段」
     // 的「自动」也显示它，规则只在这里写一次）：显式设的 / 内置默认的 `term`（字段还在时），否则第一个名字像单词
     // 字段的字段（[WORD_FIELD_NAMES]）；都没有 = None。从 Anki 导入、AnkiConnect 建的笔记类型没有显式设置，以前
-    // 这里一律 None，整类笔记查不到（BUG-5816）。
+    // 这里一律 None，整类笔记查不到（BUG-5943）。
     let term_effective = effective_term_field(term.as_deref(), &live_fields);
     // 排序字段（Anki 的 sort field `sortf`）：浏览页的主字段、排序列与笔记缓存 `sort_field` 都读它。显式设的字段
     // 还在就用它，否则第一个字段（规则只在这里写一次，`se` 是生效值）。
@@ -2262,7 +2262,7 @@ mod tests {
         assert_eq!(v["se"], "a");
     }
 
-    /// 单词字段（BUG-5816）：`tf` 是显式 / 内置默认的设置，`te` 是生效值——没设时按字段名认（归一后比，字段顺序最前的
+    /// 单词字段（BUG-5943）：`tf` 是显式 / 内置默认的设置，`te` 是生效值——没设时按字段名认（归一后比，字段顺序最前的
     /// 那个），显式设的优先，显式设的字段删了回到按名字认；`Kanji` 不认（汉字卡组的字段是单个汉字）；都认不出 = None。
     #[test]
     fn word_field_is_detected_by_name_when_not_set() {

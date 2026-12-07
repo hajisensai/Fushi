@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:test/test.dart';
 
-/// 复习的「单词字段」按字段名认（BUG-5816）：名单的唯一登记源是字段角色表的
+/// 复习的「单词字段」按字段名认（BUG-5943）：名单的唯一登记源是字段角色表的
 /// [FieldRoleConsumer.reviewWordField]，真正做判断的是 Rust 内核里的副本
 /// （`native/fushi_fsrs/src/registers.rs` 的 `WORD_FIELD_NAMES`，笔记缓存 `term_key` 按它算）。
 /// 这里钉住完整投影，并逐字对 Rust 副本：改了一边没改另一边就红。

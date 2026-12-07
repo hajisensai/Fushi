@@ -192,7 +192,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
   }
 
   /// 单词字段：显式选一个字段，或「自动」= 内置类型的默认、其余按字段名认（[SrsNoteTypeView.effectiveTermFieldId]，
-  /// BUG-5816）。
+  /// BUG-5943）。
   Future<void> _pickTermField(SrsNoteTypeView type) async {
     const String auto = '';
     final String current = type.termFieldId ?? auto;

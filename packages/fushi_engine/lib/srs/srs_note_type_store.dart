@@ -54,7 +54,7 @@ const String _kClozeCss =
     '}\n';
 
 /// 一次「更改笔记类型」的预演结果（页面据此显示会删掉几张卡）。只有计数：预演只读卡片缓存的几列，
-/// 不物化笔记、不攒逐条的字段值（BUG-5650：整批计划在一万多条笔记上把 Dart 堆撑到几 GB）；
+/// 不物化笔记、不攒逐条的字段值（BUG-5940：整批计划在一万多条笔记上把 Dart 堆撑到几 GB）；
 /// 真正的写入由内核逐条算（[SrsNoteTypeStoreOps.storeChangeNoteType] → [SrsDbStore.writeRetype]）。
 class SrsNoteTypeChangePreview {
   const SrsNoteTypeChangePreview({
@@ -613,7 +613,7 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
   /// 预演一次更改笔记类型（不写库）：会有几张卡接走旧卡的复习历史、几张卡不再出现。卡的去向只看卡片
   /// （[srsPlanCardLinks]），所以按块（[chunk] 条笔记）只读笔记缓存的类型列与卡片缓存的几列，不物化笔记——
   /// 以前每次预演都把这批笔记连同全部修改记录物化一遍、再留着整批计划，页面上每改一次映射再来一遍，
-  /// 一万多条笔记时内存涨到几 GB 后闪退（BUG-5650）。笔记不是同一个类型时抛 [ArgumentError]。
+  /// 一万多条笔记时内存涨到几 GB 后闪退（BUG-5940）。笔记不是同一个类型时抛 [ArgumentError]。
   Future<SrsNoteTypeChangePreview> storePreviewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,
@@ -671,7 +671,7 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
 
   /// 执行更改笔记类型：还原点与全部笔记的类型键、字段值、新卡的前身链接同一条内核命令、一笔写完。
   /// 逐条笔记读现值、算、写都在内核里（[SrsDbStore.writeRetype]，与 [srsPlanNoteTypeChange] 逐条同口径），
-  /// Dart 只给类型层面的计划，不物化这批笔记、不攒逐条修改记录（BUG-5650，同 BUG-5176 的旧 Lapis 迁移）。
+  /// Dart 只给类型层面的计划，不物化这批笔记、不攒逐条修改记录（BUG-5940，同 BUG-5176 的旧 Lapis 迁移）。
   /// 复习日志一条不改；新卡的历史 = 自己 + 前身卡的日志（见 [SrsDbStore.history]）。
   /// 认源类型与写入在同一个独占区里；内核再逐条核对笔记确是源类型，不是就整笔回滚。
   Future<void> storeChangeNoteType({
@@ -695,7 +695,7 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
     );
   });
 
-  /// [SrsCollection.sourceTypeOf] 的本机实现：按块（[chunk] 条）只读笔记缓存的 ID 与类型两列，不物化笔记（BUG-5650）。
+  /// [SrsCollection.sourceTypeOf] 的本机实现：按块（[chunk] 条）只读笔记缓存的 ID 与类型两列，不物化笔记（BUG-5940）。
   Future<SrsNoteTypeView> storeSourceTypeOf(
     List<String> noteIds, {
     @visibleForTesting int chunk = _kNoteTypeChangeChunk,

@@ -120,11 +120,11 @@ abstract interface class SrsCollection {
   Future<List<String>> noteIdsOfType(String noteTypeId, {int? limit});
 
   /// 这些笔记的（共同）当前类型；不是同一个类型、或有不存在的笔记时抛 [ArgumentError]（与 Anki 一样一次只换一种
-  /// 源类型）。只读每条笔记的类型，不物化笔记（BUG-5650：以前读整批笔记视图，远程复习时还整批过线）。
+  /// 源类型）。只读每条笔记的类型，不物化笔记（BUG-5940：以前读整批笔记视图，远程复习时还整批过线）。
   Future<SrsNoteTypeView> sourceTypeOf(List<String> noteIds);
 
   /// 换笔记类型的预览（不写库）：只有卡片计数（会接走 / 丢掉几张卡），只取决于模板映射，与字段映射无关
-  /// （BUG-5650：预演不物化笔记）。
+  /// （BUG-5940：预演不物化笔记）。
   Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,

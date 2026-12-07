@@ -428,7 +428,7 @@ List<String>? _resultGoldens(
   SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
   SrsCollectionOp.noteTypeRefs ||
   SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
-  // BUG-5650：预演只有卡片计数，不再逐条笔记带新字段值过线。
+  // BUG-5940：预演只有卡片计数，不再逐条笔记带新字段值过线。
   SrsCollectionOp.previewNoteTypeChange => <String>[
     '{"from":{"id":"a","tag":"g"},"to":{"id":"b","tag":"h"},"linked":1,"dropped":2}',
   ],
