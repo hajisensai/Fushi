@@ -24,6 +24,8 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
+import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
@@ -63,37 +65,53 @@ class MusicNowPlayingBar extends ConsumerStatefulWidget {
 typedef _MusicBarKey = ({int music, bool audiobook, Object? owner});
 
 class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
-  AppModel? _app;
+  MusicHost? _music;
+  AudiobookSessionHost? _audiobook;
+  AudioController? _audioCtrl;
   Listenable? _listenable;
 
   /// 当前订阅的三个来源（[_attach] 按它们的身份判断要不要重新订阅）。
   List<Listenable> _sources = const <Listenable>[];
   _MusicBarKey? _built;
 
-  _MusicBarKey _keyOf(AppModel app) => (
-    music: app.musicHost.musicSession.stateRevision,
-    audiobook: app.audiobookHost.audiobookSession.isActive,
-    owner: app.audioCtrl.sessionOwner.value,
+  _MusicBarKey _keyOf(
+    MusicHost music,
+    AudiobookSessionHost audiobook,
+    AudioController audioCtrl,
+  ) => (
+    music: music.musicSession.stateRevision,
+    audiobook: audiobook.audiobookSession.isActive,
+    owner: audioCtrl.sessionOwner.value,
   );
 
   /// 会话播放中每个位置采样都通知一次；进度环自己按时钟定时读位置，整条只在状态
   /// 指纹变了时才重建（BUG-5897：旧实现每个采样都整条重建，含局部主题、取色、
   /// 封面，音乐页滚动掉帧）。
   void _onChanged() {
-    final AppModel? app = _app;
-    if (app == null || !mounted) return;
-    if (_keyOf(app) != _built) setState(() {});
+    final MusicHost? music = _music;
+    final AudiobookSessionHost? audiobook = _audiobook;
+    final AudioController? audioCtrl = _audioCtrl;
+    if (music == null || audiobook == null || audioCtrl == null || !mounted) {
+      return;
+    }
+    if (_keyOf(music, audiobook, audioCtrl) != _built) setState(() {});
   }
 
   /// 每次 build 都按三个来源的身份核对：会话对象被换掉（宿主重建会话）时跟着换订阅，
   /// 与旧实现每次 build 重建 `Listenable.merge` 同一口径。
-  void _attach(AppModel app) {
+  void _attach(
+    MusicHost music,
+    AudiobookSessionHost audiobook,
+    AudioController audioCtrl,
+  ) {
     final List<Listenable> sources = <Listenable>[
-      app.musicHost.musicSession,
-      app.audioCtrl.sessionOwner,
-      app.audiobookHost.audiobookSession,
+      music.musicSession,
+      audioCtrl.sessionOwner,
+      audiobook.audiobookSession,
     ];
-    _app = app;
+    _music = music;
+    _audiobook = audiobook;
+    _audioCtrl = audioCtrl;
     if (sources.length == _sources.length &&
         Iterable<int>.generate(
           sources.length,
@@ -114,15 +132,18 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
   @override
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
-    _attach(appModel);
-    final MusicSession session = appModel.musicHost.musicSession;
-    _built = _keyOf(appModel);
+    final MusicHost music = ref.watch(musicHostProvider);
+    final AudiobookSessionHost audiobook = ref.watch(audiobookHostProvider);
+    final AudioController audioCtrl = ref.watch(audioControllerProvider);
+    _attach(music, audiobook, audioCtrl);
+    final MusicSession session = music.musicSession;
+    _built = _keyOf(music, audiobook, audioCtrl);
     final MusicPlayItem? item = session.engine.current;
     if (item == null ||
         !musicBarVisible(
           musicActive: session.isActive,
-          audiobookActive: appModel.audiobookHost.audiobookSession.isActive,
-          owner: appModel.audioCtrl.sessionOwner.value,
+          audiobookActive: audiobook.audiobookSession.isActive,
+          owner: audioCtrl.sessionOwner.value,
         )) {
       return const SizedBox.shrink();
     }

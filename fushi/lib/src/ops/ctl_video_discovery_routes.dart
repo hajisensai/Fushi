@@ -29,6 +29,8 @@ import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
     show videoDiscoveryScrapeConfig;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
@@ -213,11 +215,16 @@ class _VideoDiscoveryCtl {
   /// 调用时才取（构建路由表时不碰 app 状态）。
   AppModel get appModel => context.appModel;
 
+  PreferencesRepository get _prefs =>
+      context.ref.read(preferencesRepositoryProvider);
+
+  DownloadCenterHost get _downloads => context.ref.read(downloadCenterProvider);
+
   /// 与视频发现页同一装配（[videoDiscoveryScrapeConfig] + 合规门）；每次请求自建、
   /// 用完即关（互联 host 的助手会话同一做法）。
   VideoDiscoveryService _openDiscovery() => VideoDiscoveryService.production(
     videoDiscoveryScrapeConfig(
-      appModel.prefsRepo,
+      _prefs,
       uiLocaleTag: appModel.appLocale.toLanguageTag(),
     ),
     discoveryAvailable: StoreRestrictedCapability.externalDiscovery.isAvailable,
@@ -288,7 +295,7 @@ class _VideoDiscoveryCtl {
       throw CtlFailure.notFound('没有作品 $id（结果只在本次 app 运行内有效，先 video discover）');
     }
     final VideoResourceRegistry registry =
-        appModel.downloadCenter.videoResourceRegistry ??
+        _downloads.videoResourceRegistry ??
         (throw const CtlFailure.rejected('资源索引还没就绪（浏览 › 下载 里配置下载后端）'));
     final int? episode = args.integer(VideoDiscoveryOps.resourcesEpisode);
     final String? pack = args.text(VideoDiscoveryOps.resourcesPack);
@@ -374,11 +381,11 @@ class _VideoDiscoveryCtl {
       throw CtlFailure.notFound('没有资源 $id（结果只在本次 app 运行内有效，先 video resources）');
     }
     final VideoDownloadPipelineService pipeline =
-        appModel.downloadCenter.videoDownloadPipelineService ??
+        _downloads.videoDownloadPipelineService ??
         (throw const VideoDownloadPipelineActionRequired(
           '本机下载后端没有配好（浏览 › 下载 里配置）',
         ));
-    final List<MediaSourceRow> sources = await appModel.downloadCenter
+    final List<MediaSourceRow> sources = await _downloads
         .getManagedVideoDownloadSources();
     if (sources.isEmpty) {
       throw const VideoDownloadPipelineActionRequired(
@@ -387,8 +394,7 @@ class _VideoDiscoveryCtl {
     }
     // 落地来源缺省与资源搜索页初值同一规则：偏好里的默认来源，否则第一个。
     final int? explicit = args.integer(VideoDiscoveryOps.acquireSourceId);
-    final int? requested =
-        explicit ?? appModel.prefsRepo.videoDownloadTargetSourceId;
+    final int? requested = explicit ?? _prefs.videoDownloadTargetSourceId;
     final MediaSourceRow source =
         sources.firstWhereOrNull((MediaSourceRow s) => s.id == requested) ??
         (explicit != null
@@ -398,7 +404,7 @@ class _VideoDiscoveryCtl {
         parseCtlVideoSubtitlePolicy(
           args.text(VideoDiscoveryOps.acquireSubtitles),
         );
-    final VideoDownloadBackendTarget backend = await appModel.downloadCenter
+    final VideoDownloadBackendTarget backend = await _downloads
         .currentVideoDownloadBackendTarget();
     final String jobId = await enqueueLocalVideoDownload(
       pipeline: pipeline,

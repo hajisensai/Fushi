@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/video_settings_host.dart';
 
@@ -30,6 +32,15 @@ class SettingsContext {
   /// [ref] 所在 ProviderScope 里的 [AppModel]（[appProvider]）。用 `read` 不用 `watch`：设置行的
   /// 重建由宿主的 [refresh] 与它自己 watch 的 Provider 驱动，这里只取实例。
   final AppModel appModel;
+
+  /// 本代的偏好仓库（[preferencesRepositoryProvider]，首次取用时读）。设置行读写偏好
+  /// 一律经它，不走 `appModel.prefsRepo`（F7 棘轮）。
+  late final PreferencesRepository prefs = ref.read(
+    preferencesRepositoryProvider,
+  );
+
+  /// 本代的主题服务（[themeProvider]，首次取用时读）。设置行读写主题 / 界面缩放走它，不走 `appModel.themeNotifier`。
+  late final ThemeNotifier theme = ref.read(themeProvider);
 
   ReaderSettings? get readerSettings => ReaderFushiSource.readerSettings;
 }

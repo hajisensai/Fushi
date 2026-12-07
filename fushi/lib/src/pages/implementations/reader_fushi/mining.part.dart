@@ -24,6 +24,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// fields 里读，不经这里。
   Future<({AnkiMiningContext? context, void Function() cleanup})>
   _prepareMiningContext({MiningRequestOverrides? overrides}) async {
+    final PreferencesRepository prefs = appModel.prefsRepo;
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把已累积的草稿句 + 当前句合成一段
@@ -155,9 +156,9 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 原生 Transformer + AacAdtsCueAudioRewriter 特例），两端都吃这个档。
           final MiningMediaCompression mediaCompression =
               MiningMediaCompression.resolve(
-                imageTier: appModel.prefsRepo.miningImageQuality,
-                audioTier: appModel.prefsRepo.miningAudioQuality,
-                audioFormat: appModel.prefsRepo.miningAudioFormat,
+                imageTier: prefs.miningImageQuality,
+                audioTier: prefs.miningAudioQuality,
+                audioFormat: prefs.miningAudioFormat,
               );
           // 句子音频容器与其他制卡链同一规则（[SentenceAudioFormat]）：默认 AAC——iOS 用
           // `.m4a`（AnkiMobile 只自动下载认得的媒体 URL，BUG-644），桌面/Android 用 `.aac`
@@ -171,13 +172,13 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
           // 读的是控制器当前实时倍速而非落库偏好：用户刚拨的倍速就是这次制卡的倍速。
           final double? sentenceAudioTempo =
-              appModel.prefsRepo.miningAudioFollowPlaybackSpeed
+              prefs.miningAudioFollowPlaybackSpeed
               ? _audiobook.controller?.speed
               : null;
           // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
           // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
           final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
-            followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
+            followPlayback: prefs.miningAudioFollowPlaybackVolume,
             volume: _audiobook.controller?.volume,
             curve: audiobookPlaybackVolumeCurve,
           );
@@ -239,7 +240,7 @@ extension _ReaderMining on _ReaderFushiPageState {
 
     // 合集名标签（同「自动添加书名到标签」开关）：反查当前书/有声书所属合集名，作独立 tag。
     // 开关关闭或不属任何合集时 null 不追加。DB 反查放此处（_prepareMiningContext 本就 async）。
-    final String? collectionTag = appModel.prefsRepo.autoAddBookNameToTags
+    final String? collectionTag = prefs.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(await _resolveCollectionName())
         : null;
 
@@ -263,7 +264,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     coverPath = await resolveNsfwCardImagePath(
       db: appModel.database,
       path: coverPath,
-      blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
+      blurCardImages: prefs.blurNsfwCardImages,
       kind: TagHostKind.epub,
       entryKey: widget.bookKey,
     );
@@ -283,7 +284,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       // P4 判断：Anki 标签是卡片上的组织性显示标注（与 {document-title} 同为
       // 给人看），与 documentTitle 同源过门面——两者不同名会破坏 buildNoteTags
       // 与创建器 TagsField 的去重口径。
-      bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
+      bookTitleTag: prefs.autoAddBookNameToTags
           ? BaseAnkiRepository.sanitizeTitleTag(displayDocumentTitle)
           : null,
       collectionTag: collectionTag,
@@ -292,8 +293,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       // 文案要跟界面语言，fushi_anki 都拿不到，故在这里格式化好注入；落哪个字段由
       // AnkiNoteComposer.charPositionTargetField 判。开关关闭或锚点取不到时为 null。
       charPositionText:
-          appModel.prefsRepo.autoAddCharPositionToTags &&
-              snapshotCharPosition != null
+          prefs.autoAddCharPositionToTags && snapshotCharPosition != null
           ? t.anki_char_position_misc_info_value(position: snapshotCharPosition)
           : null,
     );

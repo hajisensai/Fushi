@@ -253,7 +253,7 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.appModel.prefsRepo.mineToServer,
+              mineToServer: c.prefs.mineToServer,
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -346,7 +346,7 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           searchTitle: t.popup_header_buttons_title,
           subtitle: t.popup_header_buttons_hint,
           builder: (SettingsContext c) => PopupHeaderButtonsList(
-            prefs: c.appModel.prefsRepo,
+            prefs: c.prefs,
             onChanged: c.refresh,
             loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
           ),
@@ -707,7 +707,7 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.appModel.prefsRepo.mineToServer,
+          mineToServer: c.prefs.mineToServer,
         ))
       AnkiSectionRow.backupImport,
   ];

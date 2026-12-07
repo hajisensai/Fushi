@@ -13,7 +13,7 @@ part of '../video_fushi_page.dart';
 extension _VideoPortrait on _VideoFushiPageState {
   /// 「记住每部作品的方向」恢复出来的方向；开关关着 / 没记过时 null。
   VideoOrientationLock? get _rememberedOrientation {
-    if (!appModel.prefsRepo.videoRememberOrientation) return null;
+    if (!_prefs.videoRememberOrientation) return null;
     return _rememberedOrientationLock;
   }
 
@@ -48,7 +48,7 @@ extension _VideoPortrait on _VideoFushiPageState {
   /// 偏好仓库通知：只在「竖屏时显示字幕列表」真变了时重建（仓库任何键变都会通知）。
   void _onPortraitPrefsChanged() {
     if (!mounted) return;
-    final bool value = appModel.prefsRepo.videoPortraitSubtitleList;
+    final bool value = _prefs.videoPortraitSubtitleList;
     if (value == _portraitSubtitleListPref) return;
     _rebuild(() => _portraitSubtitleListPref = value);
   }
@@ -67,7 +67,7 @@ extension _VideoPortrait on _VideoFushiPageState {
       screenIsPortrait: _screenIsPortrait(context),
     );
     _orientationOverride = target;
-    if (appModel.prefsRepo.videoRememberOrientation) {
+    if (_prefs.videoRememberOrientation) {
       _rememberedOrientationLock = target;
       unawaited(
         _playbackSettings.setOrientation(_activeBookUid, target.storageValue),
@@ -130,10 +130,9 @@ extension _VideoPortrait on _VideoFushiPageState {
             .map((AudioCue c) => c.text.trim())
             .where((String text) => text.isNotEmpty)
             .join('\n'),
-        secondaryObscureMode:
-            appModel.prefsRepo.videoSecondarySubtitleObscureMode,
+        secondaryObscureMode: _prefs.videoSecondarySubtitleObscureMode,
         secondaryRevealOnInteraction:
-            appModel.prefsRepo.videoSecondarySubtitleObscureReveal,
+            _prefs.videoSecondarySubtitleObscureReveal,
         fontFamily: appModel.subtitleFontFamily,
         fontSize: 22 * _videoUiScale,
       ),

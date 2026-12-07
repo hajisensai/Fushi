@@ -80,7 +80,7 @@ enum FushiIncomingLinkKind {
   lookup(
     host: 'lookup',
     routedByNativeShell: true,
-    android: FushiAndroidLinkActivity.popupDictionary,
+    android: FushiAndroidLinkActivity.popupDictWindow,
   ),
 
   /// `fushi://auth/…`：OAuth 回调。macOS 上留给插件（`super`），不走 Dart 事件流。
@@ -131,7 +131,7 @@ enum FushiAndroidLinkActivity {
   main('.MainActivity'),
 
   /// `.PopupDictFlutterActivity`（`:popup` 进程里的查词窗）。
-  popupDictionary('.PopupDictFlutterActivity'),
+  popupDictWindow('.PopupDictFlutterActivity'),
 
   /// 没有 BROWSABLE intent-filter。
   none(null);

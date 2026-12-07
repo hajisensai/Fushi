@@ -11,6 +11,7 @@ import 'package:fushi/src/creator/fields/cloze_inside_field.dart';
 import 'package:fushi/src/creator/fields/reading_field.dart';
 import 'package:fushi/src/creator/fields/term_field.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -239,9 +240,8 @@ class LocalAudioEnhancement extends AudioEnhancement {
     //    「设置 › 模型 › 语音合成 › 制卡发音兜底」决定：系统语音（默认，沿用
     //    ttsToFile 的既有行为）、任一朗读声音预设，或不使用。选了预设而合成失败时
     //    抛 [WordAudioUnavailable]（带原因），不回退系统语音。
-    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(
-      appModel.prefsRepo,
-    );
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(prefs);
     if (choice.kind == MiningTtsFallbackKind.none) return null;
     final String word = wordAudioTtsText(
       expression: term,
@@ -251,7 +251,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
     return synthesizeMiningTtsFallback(
       text: word,
       choice: choice,
-      audioFormat: appModel.prefsRepo.miningAudioFormat,
+      audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言（BUG-3669，判据见 [resolveSystemTtsLanguageTag]）：
       // 知道这条词条出自哪本词典时用它声明的词头语言，否则看文字与已装词典。
       // 文字判据看词头 + 读音：日语汉字词的词头只有汉字（中日共用、不算证据），
@@ -272,10 +272,10 @@ class LocalAudioEnhancement extends AudioEnhancement {
             outputPath,
             languageTag: languageTag,
           ),
-      voices: () => miningTtsVoiceSourceOf(TtsServices.of(appModel.prefsRepo)),
+      voices: () => miningTtsVoiceSourceOf(TtsServices.of(prefs)),
       // 倍速是 TTS 声音本身的属性：卡片里的 TTS 发音一律按「兜底发音倍速」，与查词
       // 时听到的一致；有声书「句子音频跟随播放倍速」开关只管句子音频，不管这里。
-      tempo: ttsFallbackSpeedOf(appModel.prefsRepo),
+      tempo: ttsFallbackSpeedOf(prefs),
     );
   }
 

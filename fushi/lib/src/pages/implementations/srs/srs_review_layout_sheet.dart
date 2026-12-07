@@ -16,6 +16,7 @@ import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/creator/mining_tts_fallback_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gestures_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_tts_sheet.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
@@ -50,7 +51,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.read(appProvider);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     final SrsReviewReplayButton replay = ref.watch(
       srsReviewReplayButtonProvider,
     );
@@ -99,7 +100,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               ),
             ],
             onChanged: (SrsReviewReplayButton v) =>
-                app.prefsRepo.setSrsReviewReplayButton(v),
+                prefs.setSrsReviewReplayButton(v),
           ),
           AdaptiveSettingsSliderRow(
             key: const ValueKey<String>('srs-review-layout-volume'),
@@ -110,21 +111,21 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             value: volume,
             divisions: 20,
             readout: '${(volume * 100).round()}%',
-            onChanged: (double v) => app.prefsRepo.setSrsReviewVolume(v),
+            onChanged: (double v) => prefs.setSrsReviewVolume(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-intervals'),
             title: t.srs_review_layout_show_intervals,
             subtitle: t.srs_review_layout_show_intervals_hint,
             value: intervals,
-            onChanged: (bool v) => app.prefsRepo.setSrsReviewShowIntervals(v),
+            onChanged: (bool v) => prefs.setSrsReviewShowIntervals(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-counts'),
             title: t.srs_review_layout_show_counts,
             subtitle: t.srs_review_layout_show_counts_hint,
             value: counts,
-            onChanged: (bool v) => app.prefsRepo.setSrsReviewShowCounts(v),
+            onChanged: (bool v) => prefs.setSrsReviewShowCounts(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-inline-edit'),
@@ -132,21 +133,21 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             subtitle: t.srs_review_inline_edit_hint,
             subtitleMaxLines: 3,
             value: inlineEdit,
-            onChanged: (bool v) => app.prefsRepo.setSrsReviewInlineEdit(v),
+            onChanged: (bool v) => prefs.setSrsReviewInlineEdit(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-hide-hard-easy'),
             title: t.srs_review_hide_hard_easy,
             subtitle: t.srs_review_hide_hard_easy_hint,
             value: hideHardEasy,
-            onChanged: (bool v) => app.prefsRepo.setSrsReviewHideHardEasy(v),
+            onChanged: (bool v) => prefs.setSrsReviewHideHardEasy(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-floating-top-bar'),
             title: t.srs_review_layout_floating_top_bar,
             subtitle: t.srs_review_layout_floating_top_bar_hint,
             value: floating,
-            onChanged: (bool v) => app.prefsRepo.setSrsReviewChromeFloating(v),
+            onChanged: (bool v) => prefs.setSrsReviewChromeFloating(v),
           ),
           AdaptiveSettingsNavigationRow(
             key: const ValueKey<String>('srs-review-layout-tts'),
@@ -156,12 +157,11 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             showIcon: true,
             onTap: () => showSrsReviewTtsSheet(
               context,
-              initial: SrsReviewTts.decode(app.prefsRepo.srsReviewTts),
-              onChanged: (SrsReviewTts v) =>
-                  app.prefsRepo.setSrsReviewTts(v.encode()),
-              voiceSummary: () => _ttsVoiceSummary(app.prefsRepo),
+              initial: SrsReviewTts.decode(prefs.srsReviewTts),
+              onChanged: (SrsReviewTts v) => prefs.setSrsReviewTts(v.encode()),
+              voiceSummary: () => _ttsVoiceSummary(prefs),
               pickVoice: (BuildContext context) =>
-                  _pickTtsVoice(context, app.prefsRepo),
+                  _pickTtsVoice(context, prefs),
               cacheBytes: () async {
                 final SrsMediaStore? media = await ref.read(
                   srsMediaStoreProvider.future,
@@ -201,10 +201,9 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
                 label: Text(t.srs_review_layout_image_large),
               ),
             ],
-            onChanged: (SrsReviewImageSize v) =>
-                app.prefsRepo.setSrsReviewImageSize(v),
+            onChanged: (SrsReviewImageSize v) => prefs.setSrsReviewImageSize(v),
           ),
-          if (showDesignSkin) _designSkinRow(ref, app),
+          if (showDesignSkin) _designSkinRow(ref, prefs),
         ],
       ),
     );
@@ -212,7 +211,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 
   /// 「卡面跟随设计系统」：写进卡面外观偏好，当前卡面经外观监听原地换主题、立即生效
   /// （与卡面外观页里同一项是同一个偏好）。
-  Widget _designSkinRow(WidgetRef ref, AppModel app) {
+  Widget _designSkinRow(WidgetRef ref, PreferencesRepository prefs) {
     final SrsCardAppearance a = ref.watch(srsCardAppearanceProvider);
     return AdaptiveSettingsSwitchRow(
       key: const ValueKey<String>('srs-review-layout-design-skin'),
@@ -220,7 +219,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
       subtitle: t.srs_card_appearance_design_skin_hint,
       value: a.designSkin,
       onChanged: (bool v) =>
-          app.prefsRepo.setSrsCardAppearance(a.copyWith(designSkin: v)),
+          prefs.setSrsCardAppearance(a.copyWith(designSkin: v)),
     );
   }
 }

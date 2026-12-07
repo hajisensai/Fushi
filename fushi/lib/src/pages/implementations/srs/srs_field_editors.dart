@@ -28,6 +28,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickSystemFilePath;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
@@ -198,9 +199,8 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
   AppModel appModel,
   String text,
 ) async {
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(
-    appModel.prefsRepo,
-  );
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
   final MiningTtsFallbackVoice choice =
       configured.kind == MiningTtsFallbackKind.none
       ? const MiningTtsFallbackVoice.system()
@@ -209,7 +209,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
-      audioFormat: appModel.prefsRepo.miningAudioFormat,
+      audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
       // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
       languageTag: resolveSystemTtsLanguageTag(
@@ -224,8 +224,8 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
             outputPath,
             languageTag: languageTag,
           ),
-      voices: () => miningTtsVoiceSourceOf(TtsServices.of(appModel.prefsRepo)),
-      tempo: ttsFallbackSpeedOf(appModel.prefsRepo),
+      voices: () => miningTtsVoiceSourceOf(TtsServices.of(prefs)),
+      tempo: ttsFallbackSpeedOf(prefs),
     );
     if (file == null) return null;
     // 媒体库按内容哈希命名，系统语音的固定输出文件名不会让两段音频互相覆盖。

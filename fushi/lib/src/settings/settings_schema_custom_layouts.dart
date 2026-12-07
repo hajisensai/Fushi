@@ -165,7 +165,7 @@ List<CustomLayoutEntry> customLayoutEntries() => <CustomLayoutEntry>[
 /// 偏好 `advanced_mining_layout`。不在某个具体页面里，所以列出全部分区、给栏位
 /// 选择（窄屏 / 漫画下对话框自己退回单栏，栏位设置照存不误）。
 Future<void> _openAdvancedMiningLayout(SettingsContext c) {
-  final PreferencesRepository prefs = c.appModel.prefsRepo;
+  final PreferencesRepository prefs = c.prefs;
   return showAdvancedMiningLayoutEditor(
     context: c.context,
     initial: prefs.advancedMiningLayout,

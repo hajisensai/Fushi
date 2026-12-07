@@ -33,6 +33,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -272,12 +273,13 @@ bool maybeHandleOverlayZoomFontStep({
   if (steps == 0) {
     return true;
   }
-  final double current = model.prefsRepo.dictionaryFontSize;
+  final PreferencesRepository prefs = model.prefsRepo;
+  final double current = prefs.dictionaryFontSize;
   final double next = zoomFontSizeAfterSteps(current, steps);
   if (next == current) {
     return true;
   }
-  model.prefsRepo.setDictionaryFontSize(next);
+  prefs.setDictionaryFontSize(next);
   onFontSizeChanged();
   return true;
 }
@@ -715,13 +717,14 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
   Future<ScreenOcrFramePick?> Function(ScreenOcrCardImage source)? pickFrame,
 }) {
   return ({required Map<String, String> fields, int? updateNoteId}) async {
-    final bool cardImageEnabled = model.prefsRepo.screenOcrCardImage;
+    final PreferencesRepository prefs = model.prefsRepo;
+    final bool cardImageEnabled = prefs.screenOcrCardImage;
     ScreenOcrFramePick? frame;
     if (updateNoteId == null &&
         pickFrame != null &&
         screenOcrCardFrameNeeded(
           cardImageEnabled: cardImageEnabled,
-          frameOnMine: model.prefsRepo.screenOcrCardFrameOnMine,
+          frameOnMine: prefs.screenOcrCardFrameOnMine,
           overrides: MiningRequestOverrides.readFrom(fields),
         )) {
       frame = await pickFrame(cardImage);
@@ -735,11 +738,11 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
         ? null
         : await writeScreenOcrCardImage(
             cardImage,
-            imageTier: model.prefsRepo.miningImageQuality,
+            imageTier: prefs.miningImageQuality,
             crop: plan.crop,
             mosaic: plan.mosaic,
           );
-    final SentenceAudioFormat audioFormat = model.prefsRepo.miningAudioFormat;
+    final SentenceAudioFormat audioFormat = prefs.miningAudioFormat;
     try {
       return updateNoteId == null
           ? await _mineEntry(

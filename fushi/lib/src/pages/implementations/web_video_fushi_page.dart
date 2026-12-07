@@ -15,6 +15,7 @@ import 'package:media_kit_video/media_kit_video.dart'
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -1786,18 +1787,19 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         await _setPlayerChromeHidden(true);
         await _prepareSiteForReplay();
         final String tempDir = (await AppPaths.sessionTempDirectory()).path;
+        final PreferencesRepository prefs = _appModel.prefsRepo;
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: _appModel.prefsRepo.miningImageQuality,
-              audioTier: _appModel.prefsRepo.miningAudioQuality,
-              audioFormat: _appModel.prefsRepo.miningAudioFormat,
-              format: _appModel.prefsRepo.videoMiningAnimatedFormat,
+              imageTier: prefs.miningImageQuality,
+              audioTier: prefs.miningAudioQuality,
+              audioFormat: prefs.miningAudioFormat,
+              format: prefs.videoMiningAnimatedFormat,
             );
         // 图片模式按目标模板生效（模板不原样渲染图片字段时片段改动图），录之前定下：
         // 动图 / 片段模式要在重放期间连续采帧，静图模式只截中点一张。
         final VideoMiningImageMode imageMode =
             await resolveTargetMiningImageMode(
-              _appModel.prefsRepo.videoMiningImageMode,
+              prefs.videoMiningImageMode,
               repo: ref.read(ankiRepositoryProvider),
             );
         final WebMineReplayRunner runner = WebMineReplayRunner(

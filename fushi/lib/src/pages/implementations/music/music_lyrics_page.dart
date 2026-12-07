@@ -1348,12 +1348,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           startMs: trackClip.startMs + source.fileOffsetMs,
           endMs: trackClip.endMs + source.fileOffsetMs,
         );
+        final PreferencesRepository prefs = appModel.prefsRepo;
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: appModel.prefsRepo.miningImageQuality,
-              audioTier: appModel.prefsRepo.miningAudioQuality,
-              audioFormat: appModel.prefsRepo.miningAudioFormat,
-              format: appModel.prefsRepo.videoMiningAnimatedFormat,
+              imageTier: prefs.miningImageQuality,
+              audioTier: prefs.miningAudioQuality,
+              audioFormat: prefs.miningAudioFormat,
+              format: prefs.videoMiningAnimatedFormat,
             );
         tempDir = await createScratchTemp('fushi_music_mine_audio_');
         // googlevideo 流先整段物化到本地再裁（远端 -ss 会被限速卡到超时）；下载失败带原因报失败。

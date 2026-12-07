@@ -4278,6 +4278,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   AppModel get appModel => _appModel;
 
+  /// 本页（含各 part）新写的偏好读写走这一个口，不各自 `appModel.prefsRepo`（F7 棘轮）。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
+
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
   /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
   /// 同一刻换（[_installDriver]），不会错配。
@@ -4502,10 +4505,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 拍板台 P9AS-fvjJh：播放中在快捷设置里开关「竖屏时显示字幕列表」立即换版式。
-    _portraitSubtitleListPref = appModel.prefsRepo.videoPortraitSubtitleList;
-    listenTo(appModel.prefsRepo, _onPortraitPrefsChanged);
-    _liveChatShowAuthorPref = appModel.prefsRepo.videoLiveChatShowAuthor;
-    listenTo(appModel.prefsRepo, _onLiveChatPrefsChanged);
+    _portraitSubtitleListPref = _prefs.videoPortraitSubtitleList;
+    listenTo(_prefs, _onPortraitPrefsChanged);
+    _liveChatShowAuthorPref = _prefs.videoLiveChatShowAuthor;
+    listenTo(_prefs, _onLiveChatPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );

@@ -36,6 +36,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -626,6 +627,7 @@ class _AppGameCtlHost implements GameCtlHost {
   final OpContext context;
 
   AppModel get _app => context.appModel;
+  PreferencesRepository get _prefs => _app.prefsRepo;
 
   GalHookSessionController get _session => GalHookSessionController.instance;
 
@@ -996,7 +998,7 @@ class _AppGameCtlHost implements GameCtlHost {
     return (
       region:
           remembered.region ??
-          GalOcrRegion.fromJsonString(_app.prefsRepo.galOcrRegionJson) ??
+          GalOcrRegion.fromJsonString(_prefs.galOcrRegionJson) ??
           GalOcrRegion.defaultDialogue,
       binarize: remembered.binarize,
     );
@@ -1012,7 +1014,7 @@ class _AppGameCtlHost implements GameCtlHost {
   }) async {
     final GalOcrRecognizerResolution resolution =
         await resolveGalOcrRecognizerFromPrefs(
-          _app.prefsRepo,
+          _prefs,
           localService: context.ref.read(mangaOcrServiceProvider),
         );
     final GalOcrRecognize? recognize = resolution.recognize;
@@ -1030,7 +1032,7 @@ class _AppGameCtlHost implements GameCtlHost {
       binarize: binarize,
       recognize: recognize,
     );
-    unawaited(_app.prefsRepo.setGalOcrRegionJson(jsonEncode(region.toJson())));
+    unawaited(_prefs.setGalOcrRegionJson(jsonEncode(region.toJson())));
     unawaited(
       profileVm.enterWorkSession(
         owner: _session,
@@ -1119,14 +1121,14 @@ class _AppGameCtlHost implements GameCtlHost {
       fields: fields,
       sentenceOverride: sentence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.prefsRepo.miningImageQuality,
-        audioTier: model.prefsRepo.miningAudioQuality,
-        audioFormat: model.prefsRepo.miningAudioFormat,
+        imageTier: _prefs.miningImageQuality,
+        audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
       updateNoteId: updateNoteId,
-      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
+      addTitleTag: _prefs.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
       stillFormat: mining.stillFormat,

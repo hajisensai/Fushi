@@ -1294,9 +1294,9 @@ SettingsSection _pageTitleSection() {
         commitOnRelease: true,
         defaultValue: FushiPageTitleStyle.defaultFontScale,
         value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.themeNotifier.pageTitleFontScale,
+            settingsContext.theme.pageTitleFontScale,
         onChanged: (SettingsContext settingsContext, double value) =>
-            settingsContext.appModel.themeNotifier.setPageTitleFontScale(value),
+            settingsContext.theme.setPageTitleFontScale(value),
       ),
       // 没选过时跟各处的出厂字重走（MD3 模块页特粗、Apple 大标题粗），所以出厂
       // 默认随设计系统变，恢复默认是删值而不是钉成此刻的档位。
@@ -1319,16 +1319,16 @@ SettingsSection _pageTitleSection() {
           ),
         ],
         selected: (SettingsContext settingsContext) =>
-            settingsContext.appModel.themeNotifier.pageTitleWeight ??
+            settingsContext.theme.pageTitleWeight ??
             _pageTitleWeightDefault(settingsContext),
         onChanged: (SettingsContext settingsContext, PageTitleWeight value) =>
-            settingsContext.appModel.themeNotifier.setPageTitleWeight(value),
+            settingsContext.theme.setPageTitleWeight(value),
         defaultValueBuilder: _pageTitleWeightDefault,
         storedChoice: SettingsStoredChoice(
           isStored: (SettingsContext settingsContext) =>
-              settingsContext.appModel.themeNotifier.pageTitleWeight != null,
+              settingsContext.theme.pageTitleWeight != null,
           clear: (SettingsContext settingsContext) =>
-              settingsContext.appModel.themeNotifier.setPageTitleWeight(null),
+              settingsContext.theme.setPageTitleWeight(null),
         ),
       ),
       SettingsSegmentedItem<PageTitleColor>(
@@ -1346,9 +1346,9 @@ SettingsSection _pageTitleSection() {
           ),
         ],
         selected: (SettingsContext settingsContext) =>
-            settingsContext.appModel.themeNotifier.pageTitleColor,
+            settingsContext.theme.pageTitleColor,
         onChanged: (SettingsContext settingsContext, PageTitleColor value) =>
-            settingsContext.appModel.themeNotifier.setPageTitleColor(value),
+            settingsContext.theme.setPageTitleColor(value),
         defaultValue: PageTitleColor.defaultColor,
       ),
     ],

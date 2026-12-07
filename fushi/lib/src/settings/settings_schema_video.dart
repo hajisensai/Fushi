@@ -1772,7 +1772,7 @@ SettingsDestination buildVideoRemoteLayoutSettingsDestination() {
 /// 遥控器按钮布局编辑器（设置页版）：直接读写偏好，开着的遥控页经偏好通知重建。
 /// 与遥控页 sheet 同一写法：本地先换布局再异步落盘。
 Widget buildVideoRemoteControlLayoutSettingsEditor(SettingsContext context) {
-  final PreferencesRepository prefs = context.appModel.prefsRepo;
+  final PreferencesRepository prefs = context.prefs;
   VideoRemoteControlLayout current = prefs.videoRemoteControlLayout;
   return StatefulBuilder(
     builder: (BuildContext buildContext, StateSetter setState) {

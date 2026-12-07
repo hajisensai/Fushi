@@ -246,7 +246,11 @@ final Provider<bool> srsReviewInlineEditProvider = Provider<bool>(
 /// 复习朗读（按 profile 偏好，srs_review_tts.dart）：`{{tts}}`、选中朗读、没有音频的字段出朗读键。
 final Provider<SrsReviewTts> srsReviewTtsProvider = Provider<SrsReviewTts>(
   (Ref ref) => SrsReviewTts.decode(
-    ref.watch(appProvider.select((AppModel app) => app.prefsRepo.srsReviewTts)),
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository prefs) => prefs.srsReviewTts,
+      ),
+    ),
   ),
 );
 
@@ -255,7 +259,7 @@ final Provider<SrsCardTtsAudio> srsCardTtsAudioProvider =
     Provider<SrsCardTtsAudio>((Ref ref) {
       final AppModel app = ref.read(appProvider);
       return SrsCardTtsAudio.of(
-        prefs: app.prefsRepo,
+        prefs: ref.read(preferencesRepositoryProvider),
         dictionaryLanguages: () => app.installedDictionarySourceLanguages,
       );
     });
@@ -660,13 +664,10 @@ Future<SrsDbStore?> srsLibraryStore(
   final SrsDbStore? viewed = await ref.read(srsStoreProvider.future);
   if (viewed == null) return null;
   if (viewed.profileUid == libraryUid) return viewed;
-  final AppModel app = ref.read(appProvider);
+  final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
   return ref
       .read(srsProfileStoresProvider)
-      .storeFor(
-        libraryUid,
-        fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
-      );
+      .storeFor(libraryUid, fallbackRolloverHour: () => prefs.statDayResetHour);
 }
 
 /// 当前 profile 的 SRS 媒体目录（`<support>/srs_media/<profileUid>/`）；模块关着时为 null。

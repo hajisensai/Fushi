@@ -35,15 +35,14 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
     VideoPlayerController controller,
     String sentence,
   ) {
-    final UntimedSentenceAudioMode mode =
-        appModel.prefsRepo.miningUntimedAudioMode;
+    final UntimedSentenceAudioMode mode = _prefs.miningUntimedAudioMode;
     if (mode == UntimedSentenceAudioMode.off) return null;
     if (controller.miningCues.isNotEmpty || controller.currentCue != null) {
       return null;
     }
     final int? positionMs = controller.positionMs;
     if (positionMs == null) return null;
-    final int windowMs = appModel.prefsRepo.miningUntimedAudioWindowMs;
+    final int windowMs = _prefs.miningUntimedAudioWindowMs;
     final bool voice = mode == UntimedSentenceAudioMode.voiceDetection;
     final UntimedSentenceAudioWindow fixed = untimedFixedWindow(
       positionMs: positionMs,
@@ -70,8 +69,8 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
         maxMs: windowMs,
         // 偏好在这里（检测的 try 之外）读：检测体整个包在 catch-all 里，偏好读取放进去
         // 等于把「没装载」也接住当检测失败（fushi_lints ready-check）。
-        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
-        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
+        headPadMs: _prefs.miningAudioHeadPadMs,
+        tailPadMs: _prefs.miningAudioTailPadMs,
       );
     }
     return cue;

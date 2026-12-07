@@ -317,8 +317,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
             cues: cue == null
                 ? controller.miningCues
                 : controller.cueStreamOwning(cue),
-            headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
-            tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
+            headPadMs: _prefs.miningAudioHeadPadMs,
+            tailPadMs: _prefs.miningAudioTailPadMs,
           );
     return (
       clipStartMs: miningClipTimeMs(paddedRange?.startMs ?? 0, clipDelayMs),
@@ -763,7 +763,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 落卡结果才有意义，恒等待；查词弹窗的新制卡不等（反馈 OeS0m8tLHc：弹窗立刻关、
     // 视频续播），本地视频也走后台；网络流再按「在线视频制卡」偏好分后台 / 看完再制。
     final VideoMineDispatch dispatch = resolveVideoMineDispatch(
-      preferred: appModel.prefsRepo.videoOnlineMiningMode,
+      preferred: _prefs.videoOnlineMiningMode,
       mediaSource: controller.miningSource,
       overwrite: updateNoteId != null || forceForeground,
       sourceReview: _sourceReviewSession != null,
@@ -780,12 +780,12 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     final MiningMediaCompression mediaCompression =
         MiningMediaCompression.resolve(
-          imageTier: appModel.prefsRepo.miningImageQuality,
-          audioTier: appModel.prefsRepo.miningAudioQuality,
-          audioFormat: appModel.prefsRepo.miningAudioFormat,
+          imageTier: _prefs.miningImageQuality,
+          audioTier: _prefs.miningAudioQuality,
+          audioFormat: _prefs.miningAudioFormat,
           // 顶格档的动图参数随格式变（AVIF 源直通 / WebP·GIF 封顶），故必须把格式一并传进来
           // 解析——否则顶格档会拿到 GIF 的封顶值，用户选了 AVIF 也享受不到原图档。
-          format: appModel.prefsRepo.videoMiningAnimatedFormat,
+          format: _prefs.videoMiningAnimatedFormat,
         );
     // 制卡 ffmpeg 读哪份字节、怎么连（中继 / 防盗链头 / 互联钉扎）：与人声检测等其余
     // 截当前播放媒体的消费方同一个出口 [_ffmpegPlaybackInput]。
@@ -816,7 +816,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 播放器的音量（静音按 0 算 → 不跟随，截一段无声的卡没有意义）；开关关 → null，
     // 原始电平、ffmpeg 参数与现状逐字节相同。
     final double? audioGainDb = _driver.miningClipGainDb(
-      followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
+      followPlayback: _prefs.miningAudioFollowPlaybackVolume,
       volume: controller.muted ? 0 : controller.requestedVolume,
     );
     final String episodeScope = _playingEpisodeScope;
@@ -893,7 +893,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 高级制卡的图片方式覆盖替换设置值，之后仍过 forceSubtitleStart（遥控制卡）与引擎
     // 里的模板降级判断；逐帧挪过的封面帧改按时刻抽（见 [resolveVideoMiningImageMode]）。
     final VideoMiningImageMode imageMode = resolveVideoMiningImageMode(
-      preferred: appModel.prefsRepo.videoMiningImageMode,
+      preferred: _prefs.videoMiningImageMode,
       overrides: overrides,
       forceSubtitleStart: forceSubtitleStart,
     );
@@ -907,15 +907,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
         ? null
         : _advancedMiningSessionFor(controller);
     final MiningAnimatedFormat animatedFormat =
-        appModel.prefsRepo.videoMiningAnimatedFormat;
-    final MiningStillFormat stillFormat =
-        appModel.prefsRepo.videoMiningStillFormat;
-    final MiningClipFormat clipFormat =
-        appModel.prefsRepo.videoMiningClipFormat;
-    final String? bookTitleTag = appModel.prefsRepo.autoAddBookNameToTags
+        _prefs.videoMiningAnimatedFormat;
+    final MiningStillFormat stillFormat = _prefs.videoMiningStillFormat;
+    final MiningClipFormat clipFormat = _prefs.videoMiningClipFormat;
+    final String? bookTitleTag = _prefs.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(_title)
         : null;
-    final String? collectionTag = appModel.prefsRepo.autoAddBookNameToTags
+    final String? collectionTag = _prefs.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(_playlistTitle)
         : null;
     // 不要图片时不截（截图只为封面服务）；有对话框锁帧时用锁帧，不再现场截。
@@ -1035,10 +1033,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       final String videoKey = '$sourceUid#$sourceEpisode';
       final VideoMineStagedMeta meta = VideoMineStagedMeta(
         documentTitle: _videoMiningDocumentTitle(),
-        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
+        bookTitleTag: _prefs.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_title)
             : null,
-        collectionTag: appModel.prefsRepo.autoAddBookNameToTags
+        collectionTag: _prefs.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_playlistTitle)
             : null,
         seriesTitle: _playlistTitle,

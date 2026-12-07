@@ -998,15 +998,16 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final GalMiningSettings mining = mixinAppModel.galMiningSettingsForGame(
       _session.activityGameKey,
     );
+    final PreferencesRepository prefs = mixinAppModel.prefsRepo;
     final GalHookMiningResult result = await GalHookMiningCoordinator.instance
         .mineLine(
           lineId: entry.id,
           fields: effectiveFields,
           sentenceOverride: sentence,
           compression: MiningMediaCompression.resolve(
-            imageTier: mixinAppModel.prefsRepo.miningImageQuality,
-            audioTier: mixinAppModel.prefsRepo.miningAudioQuality,
-            audioFormat: mixinAppModel.prefsRepo.miningAudioFormat,
+            imageTier: prefs.miningImageQuality,
+            audioTier: prefs.miningAudioQuality,
+            audioFormat: prefs.miningAudioFormat,
             // 顶格档的动图参数随格式变，必须一并传入解析（见 MiningAnimatedFormat）。
             // gal 窗口动图当前不吃清晰度档（`captureWindowGifBytes` 用自己的
             // fps/maxWidth），所以这里传不传都一样——传是为了让两个 gal 入口与视频侧
@@ -1015,7 +1016,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           ),
           repo: repo,
           updateNoteId: updateNoteId,
-          addTitleTag: mixinAppModel.prefsRepo.autoAddBookNameToTags,
+          addTitleTag: prefs.autoAddBookNameToTags,
           imageMode: mining.imageMode,
           animatedFormat: mining.animatedFormat,
           stillFormat: mining.stillFormat,
