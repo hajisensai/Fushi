@@ -709,7 +709,9 @@ void main() {
           faults: crashAt == null ? null : _CrashAt(crashAt),
         ),
       );
-    });
+      // 每个故障点各从 v182 重开一次整条升级链，满载节点上超过默认 30 秒（local_gate
+      // self-linux 实测超时、单独重跑即绿）。
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 }
 
