@@ -1167,7 +1167,8 @@ export const DEV_CONSOLE_ROUTES = Object.freeze([
     method: 'GET', path: '/dev/decisions', ...devOnly, doc: '拍板台',
     handler: async (c) => {
       const stage = decisionStageParam(c.url.searchParams.get('stage'));
-      const [rows, sig] = await Promise.all([listDecisions(c.env), decisionsSig(c.env)]);
+      const sig = await decisionsSig(c.env);
+      const rows = await listDecisions(c.env, sig);
       return html(layout('拍板台', renderDecisions(rows, stage, {
         sig, script: DECISIONS_SCRIPT_URL, conflict: c.url.searchParams.get('conflict') === '1',
       }), { signedIn: true }),
