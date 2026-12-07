@@ -85,21 +85,18 @@ void main() {
         reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失',
       );
     }
-    const String start = 'function createDefinitionImage(';
-    final int fnAt = js.indexOf(start);
-    expect(fnAt, isNonNegative);
-    final int popupAt = js.indexOf('if (!exporting) {', fnAt);
-    final int exportAt = js.indexOf(
-      '} else {',
-      js.indexOf('img.src = imageUrl;', popupAt),
+    final String fn = methodBody(
+      js,
+      'function createDefinitionImage(',
+      lexicon: SourceLexicon.js,
     );
+    final int popupAt = fn.indexOf('if (!exporting) {');
     expect(popupAt, isNonNegative);
-    expect(exportAt, greaterThan(popupAt));
-    final String popupBranch = js
-        .substring(popupAt, exportAt)
-        .split('\n')
-        .where((String line) => !line.trimLeft().startsWith('//'))
-        .join('\n');
+    final String popupBranch = balancedBlockFrom(
+      fn,
+      popupAt,
+      lexicon: SourceLexicon.js,
+    );
     expect(popupBranch.contains('mask'), isFalse);
     expect(popupBranch.contains('opacity'), isFalse);
     expect(js.contains('fushiSvgIcon'), isFalse);
@@ -108,10 +105,10 @@ void main() {
   test('frequency / pitch rows sit in the header meta column', () {
     expect(js.contains("className: 'entry-header-main'"), isTrue);
     expect(js.contains("className: 'entry-header-meta'"), isTrue);
-    const String start = 'function buildEntryElement(';
-    final String fn = js.substring(
-      js.indexOf(start),
-      js.indexOf('function appendNextDeferredGlossaryBlock('),
+    final String fn = methodBody(
+      js,
+      'function buildEntryElement(',
+      lexicon: SourceLexicon.js,
     );
     expect(fn.contains('entryDiv.appendChild(freqSection)'), isFalse);
     expect(fn.contains('entryDiv.appendChild(pitchSection)'), isFalse);
@@ -140,9 +137,10 @@ void main() {
       contains('flex: 1 1 100%'),
     );
     expect(ruleBody('.entry-header.meta-stacked'), contains('flex-wrap: wrap'));
-    final String fn = js.substring(
-      js.indexOf('function buildEntryElement('),
-      js.indexOf('function appendNextDeferredGlossaryBlock('),
+    final String fn = methodBody(
+      js,
+      'function buildEntryElement(',
+      lexicon: SourceLexicon.js,
     );
     expect(fn.contains('observeEntryHeaderMetaLayout('), isTrue);
     expect(fn.contains('meta.appendChild(exprTags)'), isTrue);
@@ -184,9 +182,10 @@ void main() {
   );
 
   test('pitch source list is not a native title tooltip', () {
-    final String fn = js.substring(
-      js.indexOf('function createPitchGroup('),
-      js.indexOf('function createExpressionTagsSection('),
+    final String fn = methodBody(
+      js,
+      'function createPitchGroup(',
+      lexicon: SourceLexicon.js,
     );
     expect(fn.contains('title:'), isFalse);
     expect(fn.contains("'data-sources'"), isTrue);
@@ -195,9 +194,19 @@ void main() {
 
   test('zoom step relayouts dictionary columns against the layout width', () {
     expect(js.contains('function __fushiRelayoutPopupColumns()'), isTrue);
-    final String cols = js.substring(
-      js.indexOf('function effectiveDictColumns()'),
-      js.indexOf('function __fushiDocumentZoom()'),
+    expect(
+      methodBody(
+        js,
+        'function effectiveDictColumns(',
+        lexicon: SourceLexicon.js,
+      ).contains('__fushiColumnLayoutWidth()'),
+      isTrue,
+      reason: '列数必须按布局宽度（__fushiColumnLayoutWidth）算',
+    );
+    final String cols = methodBody(
+      js,
+      'function __fushiColumnLayoutWidth(',
+      lexicon: SourceLexicon.js,
     );
     expect(
       cols.contains('__fushiViewportWidth() / __fushiDocumentZoom()'),

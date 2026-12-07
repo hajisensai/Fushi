@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 拍板台 q0otHl9KCO：「下载动画」对话框能把种子交给下载管线，CLI / 控制通道却没有对应
 /// 操作——界面里能下的东西，CLI 下不了。这一类缺口的机制是「界面直接调下载管线的提交
 /// 函数，操作面上没人调它」，这里把它卡住：
@@ -47,9 +49,8 @@ bool _isOpSurface(File f) {
 /// [source] 里对 [name] 的调用（`name(` / `.name(`，不算声明与注释）。
 bool _calls(String source, String name) {
   final RegExp call = RegExp('(^|[^A-Za-z0-9_])${RegExp.escape(name)}\\(');
-  for (final String line in source.split('\n')) {
+  for (final String line in maskComments(source).split('\n')) {
     final String trimmed = line.trimLeft();
-    if (trimmed.startsWith('//')) continue;
     // 声明：`Future<…> name(` 行首是返回类型。
     if (RegExp(
       '^(Future|Stream|void|[A-Z][A-Za-z0-9_<>?, ]*)\\s+'

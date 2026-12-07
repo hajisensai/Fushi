@@ -79,7 +79,7 @@ test/build/texture_frame_raster_thread_engine_guard_test.dart	1
 test/build/toolbar_glyph_font_subset_guard_test.dart	1
 test/build/tracking_plugin_vault_backup_exclusion_guard_test.dart	2
 test/build/video_fullscreen_no_exclusive_guard_test.dart	1
-test/build/win_fullscreen_flash_guard_test.dart	10
+test/build/win_fullscreen_flash_guard_test.dart	2
 test/build/win_resize_backdrop_guard_test.dart	7
 test/build/window_capture_client_area_guard_test.dart	1
 test/build/windows_dart_symbols_guard_test.dart	1
@@ -445,7 +445,7 @@ test/pages/popup_anchor_placement_guard_test.dart	1
 test/pages/popup_auto_expand_dictionaries_test.dart	3
 test/pages/popup_copy_shortcut_and_menu_guard_test.dart	2
 test/pages/popup_dict_flutter_activity_static_test.dart	2
-test/pages/popup_dict_style_1009_guard_test.dart	5
+test/pages/popup_dict_style_1009_guard_test.dart	1
 test/pages/popup_dictionary_external_fixes_test.dart	1
 test/pages/popup_external_manifest_test.dart	1
 test/pages/popup_glossary_link_scope_test.dart	2
@@ -635,7 +635,6 @@ test/platform/android_install_permission_retry_guard_test.dart	3
 test/platform/android_selection_action_channel_guard_test.dart	1
 test/platform/app_shortcuts_test.dart	1
 test/platform/desktop/desktop_tray_test.dart	2
-test/platform/gamepads_windows_exit_teardown_guard_test.dart	1
 test/platform/home_widgets/apple_widget_contract_test.dart	1
 test/platform/mainactivity_native_contract_merged_static_test.dart	1
 test/platform/platform_channel_manifest_guard_test.dart	1
@@ -844,7 +843,6 @@ test/tools/dist_host_exe_guard_test.dart	1
 test/tools/gal_diagnostics_track_autorefresh_guard_test.dart	1
 test/tools/gal_hook_overlay_buttons_guard_test.dart	2
 test/tools/gal_overlay_passthrough_dual_window_guard_test.dart	4
-test/tools/gal_overlay_shift_hover_pin_guard_test.dart	2
 test/tools/git_entry_env_test.dart	1
 test/tools/heavy_i18n_test.dart	1
 test/tools/import_load_fat_read_guard_test.dart	3

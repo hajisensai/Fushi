@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String runner = p.join('windows', 'runner');
   final String window = File(
@@ -130,9 +132,9 @@ void main() {
         'void FloatingLyricWindow::UpdateText(',
       );
       expect(updateTextAt, greaterThan(0));
-      final String updateTextBody = window.substring(
-        updateTextAt,
-        window.indexOf('void FloatingLyricWindow::Highlight('),
+      final String updateTextBody = methodBody(
+        window,
+        'void FloatingLyricWindow::UpdateText(',
       );
       expect(
         updateTextBody.contains('ResetHoverLookupAnchor();'),
@@ -228,10 +230,7 @@ void main() {
       // 那个词，截出一段空表，于是断言报的是「缺置顶按钮」而不是「锚点找错了」。
       final int tableStart = toolbarHeader.indexOf('kGalHookSlotActions[');
       expect(tableStart, greaterThan(0), reason: '找不到 gal hook 槽表');
-      final String table = toolbarHeader.substring(
-        tableStart,
-        toolbarHeader.indexOf('};', tableStart),
-      );
+      final String table = balancedBlockFrom(toolbarHeader, tableStart);
       final List<String> actions = RegExp(
         '"([a-zA-Z]+)"',
       ).allMatches(table).map((RegExpMatch m) => m.group(1)!).toList();
@@ -306,7 +305,10 @@ void main() {
         'float FloatingLyricWindow::MinStripWidthDip() const {',
       );
       expect(start, greaterThan(0), reason: '找不到 MinStripWidthDip 定义');
-      final String fn = window.substring(start, window.indexOf('\n}', start));
+      final String fn = methodBody(
+        window,
+        'float FloatingLyricWindow::MinStripWidthDip() const {',
+      );
       expect(
         fn.contains('hook_toolbar::SlotCount(toolbar_profile_)'),
         isTrue,
@@ -336,9 +338,10 @@ void main() {
       );
       expect(switchAt, greaterThan(0), reason: '找不到 SetToolbarProfile 定义');
       expect(
-        window
-            .substring(switchAt, window.indexOf('\n}', switchAt))
-            .contains('MinStripWidthDip()'),
+        methodBody(
+          window,
+          'void FloatingLyricWindow::SetToolbarProfile(hook_toolbar::Profile profile) {',
+        ).contains('MinStripWidthDip()'),
         isTrue,
         reason: '换 profile 后要按新下限夹宽度',
       );

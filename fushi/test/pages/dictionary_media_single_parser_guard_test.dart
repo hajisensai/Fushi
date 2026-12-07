@@ -2,9 +2,12 @@
 // tests-for-changes: packages/*/*
 // tests-for-changes: packages/*/lib/**
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 词典媒体 URL（`image://` / `dictmedia://`）只能经 fushi_engine 的
 /// `parseDictionaryMediaUrl` 解析，取到的字节只能经 `DictionaryMediaRequest.finish`
@@ -46,10 +49,11 @@ void main() {
       // 浏览器扩展的 HTTP 端点 `GET /api/media/dictionary?dictionary=&path=&ink=`
       // 是另一种 URL 形状（同一个 inkDictionaryMedia 出口）。
       if (norm.endsWith('fushi_sync_server/lookup.part.dart')) continue;
-      final List<String> lines = f.readAsLinesSync();
+      final List<String> lines = const LineSplitter().convert(
+        maskComments(f.readAsStringSync()),
+      );
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i].trimLeft();
-        if (line.startsWith('//')) continue;
         if (handParse.hasMatch(line)) offenders.add('$norm:${i + 1}: $line');
       }
     }

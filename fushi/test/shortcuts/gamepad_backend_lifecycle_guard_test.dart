@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pubspec_lock.dart';
+import '../helpers/source_guard.dart';
+
 /// 拍板台 OnotMzNmJ- 守卫（源码扫描；各平台的原生手柄后端在 headless Dart 测试里
 /// 跑不到 —— 没有真手柄、没法制造真蓝牙断连 —— 故守住代码契约）。
 ///
@@ -98,7 +101,11 @@ void main() {
       final int reading = body.indexOf('GetCurrentReading(');
       expect(covers, greaterThanOrEqualTo(0), reason: '必须按设备仲裁');
       expect(reading, greaterThan(covers), reason: '仲裁必须在读 GameInput 之前');
-      final String branch = body.substring(covers, reading);
+      final String branch = switchCaseBody(
+        body,
+        'xinput_covers(',
+        nextLabels: <String>['GetCurrentReading('],
+      );
       expect(branch, contains('neutralize_inputs('), reason: '让位前先把自己报过的按下松开');
       expect(branch, contains('continue;'));
     });
@@ -121,11 +128,16 @@ void main() {
       final String list = bodyOf(cpp, 'get_gamepads');
       expect(list, contains('xinput_covers('));
       // 只看 listGamepads 分支：轮询线程上的 emit_gamepad_event 拿自己的条目指针是合法的。
-      final int listStart = plugin.indexOf('"listGamepads"');
-      final int listEnd = plugin.indexOf('"gameInputAvailable"', listStart);
-      expect(listStart, greaterThanOrEqualTo(0));
-      expect(listEnd, greaterThan(listStart));
-      final String listBranch = plugin.substring(listStart, listEnd);
+      final String listBranch = switchCaseBody(
+        plugin,
+        '"listGamepads"',
+        nextLabels: <String>['"gameInputAvailable"'],
+      );
+      expect(
+        plugin.indexOf('"gameInputAvailable"'),
+        greaterThan(plugin.indexOf('"listGamepads"')),
+        reason: 'listGamepads 分支后面必须还有 gameInputAvailable 分支作右边界',
+      );
       expect(listBranch, contains('gamepad.id'));
       expect(
         listBranch.contains('gamepad->'),
@@ -144,7 +156,11 @@ void main() {
       final int releaseBranch = loop.indexOf('stop == kXInputStopRelease');
       expect(exitBranch, greaterThanOrEqualTo(0));
       expect(releaseBranch, greaterThan(exitBranch));
-      final String exitBody = loop.substring(exitBranch, releaseBranch);
+      final String exitBody = switchCaseBody(
+        loop,
+        'stop == kXInputStopExit',
+        nextLabels: <String>['stop == kXInputStopRelease'],
+      );
       expect(exitBody.contains('neutralize_inputs'), isFalse);
       expect(exitBody.contains('xinput_on_disconnected'), isFalse);
       expect(exitBody, contains('return;'));
@@ -159,9 +175,7 @@ void main() {
     final String plugin = read('$dir/gamepads_linux_plugin.cc');
 
     test('inotify 一批事件逐条处理，非 js 名字跳过而不是 break', () {
-      final int start = listener.indexOf('void _wait_for_connections(');
-      final int end = listener.indexOf('namespace connection_listener {');
-      final String body = listener.substring(start, end);
+      final String body = methodBody(listener, 'void _wait_for_connections(');
       expect(
         body.contains('break;'),
         isFalse,
@@ -194,12 +208,11 @@ void main() {
         contains('std::lock_guard<std::mutex> lock(gamepads_mutex)'),
       );
       expect(plugin.contains('throw std::invalid_argument'), isFalse);
-      final int emit = plugin.indexOf('static void emit_gamepad_event(');
-      final int emitEnd = plugin.indexOf('\n}', emit);
       expect(
-        plugin
-            .substring(emit, emitEnd)
-            .contains('fl_method_channel_invoke_method'),
+        methodBody(
+          plugin,
+          'static void emit_gamepad_event(',
+        ).contains('fl_method_channel_invoke_method'),
         isFalse,
         reason: '读线程不得直调 channel',
       );
@@ -246,7 +259,7 @@ void main() {
     // 整个消失、而本守卫读的还是仓库里的副本——所以在锁文件上钉住来源。
     // 来源两种都算本仓的：workspace 成员（vendored，锁文件里不出现）或
     // ci/patches 覆盖层（锁文件里是 path 源）。
-    final String lock = read('pubspec.lock');
+    final PubspecLock lock = PubspecLock.ofRepo();
     final String workspace = read('pubspec.yaml');
     const Map<String, String> owned = <String, String>{
       'gamepads_windows': 'packages/gamepads_windows',
@@ -255,22 +268,22 @@ void main() {
       'gamepads_darwin': '.dart_tool/fushi_patched/gamepads_darwin',
     };
     owned.forEach((String pkg, String path) {
-      final RegExpMatch? entry = RegExp(
-        '^  $pkg:\n((?:    .*\n)+)',
-        multiLine: true,
-      ).firstMatch(lock);
       if (path.startsWith('packages/')) {
         expect(
           workspace,
           contains('  - $path\n'),
           reason: '$pkg 不再是 workspace 成员：断连补松开 / XInput 源的修复不在 pub.dev 原包里',
         );
-        expect(entry, isNull, reason: '$pkg 应由 workspace 成员顶替，不该出现在锁文件里');
-      } else {
-        expect(entry, isNotNull, reason: 'pubspec.lock 里没有 $pkg');
         expect(
-          entry!.group(1),
-          contains('path: "$path"'),
+          lock.contains(pkg),
+          isFalse,
+          reason: '$pkg 应由 workspace 成员顶替，不该出现在锁文件里',
+        );
+      } else {
+        expect(lock.contains(pkg), isTrue, reason: 'pubspec.lock 里没有 $pkg');
+        expect(
+          lock[pkg].path,
+          path,
           reason: '$pkg 被解析成了别的来源：ci/patches 里的生命周期修复不在里面',
         );
       }
