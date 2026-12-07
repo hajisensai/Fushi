@@ -4015,6 +4015,7 @@
   "game_capture_workbench": "Opnamewerkruimte",
   "game_capture_workbench_tab": "Opnamewerkruimte",
   "game_captured_lines": "Opgenomen regels",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Deze regel is niet meer beschikbaar (hij heeft de huidige sessie verlaten of de schermafbeelding past er niet meer bij); er is geen kaart gemaakt",
   "game_card_mapping_missing": "Anki-veldtoewijzingen missen game-kaarttokens",
   "game_card_mining_failed": "Kaart maken mislukt: $reason",

@@ -4015,6 +4015,7 @@
   "game_capture_workbench": "キャプチャワークスペース",
   "game_capture_workbench_tab": "キャプチャワークスペース",
   "game_captured_lines": "キャプチャ済みの行",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "このセリフはもう使用できません（現在のセッションから外れたか、スクリーンショットと一致しなくなりました）。カードは作成されませんでした",
   "game_card_mapping_missing": "Anki フィールドマッピングにゲームカードトークンがありません",
   "game_card_mining_failed": "カード作成に失敗しました：$reason",

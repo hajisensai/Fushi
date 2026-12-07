@@ -109,6 +109,47 @@ class GlobalLookupPhysicalPlacement {
   }
 }
 
+({int chars, String? term}) _jsPayloadDiagnostics(Object? value) {
+  int chars = 0;
+  String? term;
+
+  void visit(Object? node) {
+    if (node == null) return;
+    if (node is String) {
+      chars += node.length;
+      return;
+    }
+    if (node is num || node is bool) {
+      chars += node.toString().length;
+      return;
+    }
+    if (node is Iterable<Object?>) {
+      for (final Object? child in node) {
+        visit(child);
+      }
+      return;
+    }
+    if (node is Map<Object?, Object?>) {
+      for (final MapEntry<Object?, Object?> entry in node.entries) {
+        final String key = entry.key.toString();
+        chars += key.length;
+        if (term == null && key == 'expression' && entry.value is String) {
+          final String expression = (entry.value! as String).trim();
+          term = expression.length > 120
+              ? '${expression.substring(0, 120)}…'
+              : expression;
+        }
+        visit(entry.value);
+      }
+      return;
+    }
+    chars += node.toString().length;
+  }
+
+  visit(value);
+  return (chars: chars, term: term);
+}
+
 /// Single global overlay per process.
 class GlobalLookupController {
   GlobalLookupController._();
@@ -1175,7 +1216,16 @@ class GlobalLookupController {
       if (overlay) {
         await GlobalLookupChannel.hide(notify: false);
       } else {
-        await DesktopLookupService.instance.bringMainWindowToFront();
+        try {
+          await DesktopLookupService.instance.bringMainWindowToFront();
+        } on Object catch (error, stack) {
+          ErrorLogService.instance.log(
+            'GlobalLookupController.bringMainWindowToFront',
+            error,
+            stack,
+          );
+          return;
+        }
       }
       if (!_isCurrentRoute) return;
       // TODO-1030 M0 — when the user opted into context capture, try UI
@@ -2244,7 +2294,13 @@ class GlobalLookupController {
         handler != 'popupRendered' &&
         handler != 'favoriteCheck' &&
         handler != 'duplicateCheck') {
-      glog('js: handler=$handler args=${message['args']}');
+      final ({int chars, String? term}) payload = _jsPayloadDiagnostics(
+        message['args'],
+      );
+      glog(
+        'js: handler=$handler term=${payload.term ?? '-'} '
+        'payloadChars=${payload.chars}',
+      );
     }
     if (handler == 'popupEntriesFetchFailed') {
       // 与 in-app 同一回退：**这个**应用外宿主取不回词条（拦截没接住 / 跨源被拒），

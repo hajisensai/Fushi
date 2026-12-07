@@ -4015,6 +4015,7 @@
   "game_capture_workbench": "Espace de capture",
   "game_capture_workbench_tab": "Espace de capture",
   "game_captured_lines": "Lignes capturées",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Cette réplique n'est plus disponible (elle a quitté la session actuelle, ou sa capture d'écran ne correspond plus) ; aucune carte n'a été créée",
   "game_card_mapping_missing": "Les mappages de champs Anki manquent des jetons de carte de jeu",
   "game_card_mining_failed": "Échec de la création de la carte : $reason",
