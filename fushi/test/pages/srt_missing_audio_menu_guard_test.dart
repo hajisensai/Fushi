@@ -29,18 +29,19 @@ void main() {
   });
 
   test('shelf card menu carries the missing-audio actions, ungated', () {
+    // BUG-5827：卡菜单由登记表（BookMenuAction）一处构建；处置项是登记在两种字幕书
+    // 卡上的 missingAudioHandling，它的 case 只看「有没有这行字幕书」，不看模块。
     final String menu = section(
-      'List<DialogAction> _srtExtraActions(',
-      '  Future<void> _addSrtToCollection(',
+      'case BookMenuAction.missingAudioHandling:',
+      'case BookMenuAction.illustrations:',
     );
-    final RegExp spread = RegExp(
-      r'\n      \.\.\._srtMissingAudioActions\(dialogContext, book\),',
-    );
-    expect(
-      spread.hasMatch(menu),
-      isTrue,
-      reason: '处置项须作为卡菜单顶层项展开，不能套在 listening 门控里',
-    );
+    expect(menu, contains('return _srtMissingAudioActions(menu, book);'));
+    expect(menu, isNot(contains('listening')), reason: '处置项不能套在 listening 门控里');
+    expect(menu, isNot(contains('ModuleId.')));
+    final String table = File(
+      'lib/src/pages/implementations/reader_history/book_menu_actions.part.dart',
+    ).readAsStringSync();
+    expect(table, contains('missingAudioHandling(_srtHosts)'));
     final String actions = section(
       'List<DialogAction> _srtMissingAudioActions(',
       '  Future<void> _runSrtMissingAudioAction(',

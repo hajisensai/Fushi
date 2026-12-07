@@ -52,6 +52,7 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart';
 import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/audiobook/srt_book_reimport_dialog.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/import/srt_book_attach_epub.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
@@ -254,6 +255,7 @@ part 'reader_history/books.part.dart';
 part 'reader_history/dialogs.part.dart';
 part 'reader_history/companion.part.dart';
 part 'reader_history/book_card_audio_actions.part.dart';
+part 'reader_history/book_menu_actions.part.dart';
 
 /// Stable gamepad/keyboard focus ids for the shelf chrome, used both to place
 /// [FushiFocusTarget]s and to wire directional anchors (see
@@ -4628,7 +4630,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }) async {
     await showMediaItemActions(
       context: context,
-      builder: (BuildContext dialogCtx) => MediaItemDialogPage(
+      builder: (_) => MediaItemDialogPage(
         item: item,
         isHistory: isHistory,
         nsfw: switch (_parseBookKey(item.mediaIdentifier)) {
@@ -4639,19 +4641,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         // （与视频卡同一口径，#3803 用户拍板）。
         showLaunchAction: false,
         progressLabel: _itemMenuProgressLabel(item),
-        extraActions: removeFromCollection == null
-            ? (MediaItem it) =>
-                  _epubExtraActions(it, fromSeriesPage: fromSeriesPage)
-            // 「移出合集」排在整理段最前：整理段只平铺前
-            // [MediaItemDialogFrame.organizeMaxRows] 行、其余收进「更多 ›」，排在末尾
-            // 时书卡整理项一多它就被挤进二级菜单——而它正是合集语境的主操作。
-            : (MediaItem it) => <DialogAction>[
-                ..._removeFromCollectionActions(
-                  dialogCtx,
-                  removeFromCollection,
-                ),
-                ..._epubExtraActions(it, inCollectionDetail: true),
-              ],
+        // 合集语境的「移出合集」由登记表排在整理段最前（[BookMenuAction]）。
+        extraActions: (MediaItem it) => _epubExtraActions(
+          it,
+          removeFromCollection: removeFromCollection,
+          fromSeriesPage: fromSeriesPage,
+        ),
       ),
     );
     if (isHistory && mounted) {
@@ -4765,305 +4760,27 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       ? _lastRemoteState?.audiobookRefetch[bookKey]
       : null;
 
-  /// EPUB 书卡长按菜单动作真身。[inCollectionDetail] = 合集详情页成员卡语境
-  /// （菜单已注入「移出合集」）——该语境下隐藏「加入合集」，同一条目在详情页
-  /// 语境下再加合集没有意义。
+  /// EPUB / 漫画 / PDF 书卡的长按菜单动作：与顶替书卡的有声书卡同一份登记表
+  /// （[BookMenuAction]，构建点 `_bookMenuActions`，BUG-5827）。
+  /// [removeFromCollection] 非空 = 合集详情页成员卡语境：补「移出合集」、藏「加入合集」。
   List<DialogAction> _epubExtraActions(
     MediaItem item, {
-    bool inCollectionDetail = false,
+    VoidCallback? removeFromCollection,
     bool fromSeriesPage = false,
   }) {
     final String? bookKey = _parseBookKey(item.mediaIdentifier);
-    if (bookKey == null) return const [];
-    // 本菜单是书卡通往**别的模块**的集散地（听书 / 漫画 / 在线服务），一次快照后
-    // 逐条按模块过滤：被关掉的模块不留可点位置。
-    final ModuleVisibility modules = _moduleVisibility;
-    final bool isManga = _isMangaItem(item);
-    // 「导入有声书」只给能挂有声书的书（EPUB / PDF，PDF 阅读器播放 + 按文本层高亮）；
-    // ctl 挂音频的拒绝分支与这里共用 [BookFormat.supportsAudiobook]。「有声书工作室」
-    // （TTS 合成整本）只认 EPUB 正文，另走 [BookFormat.supportsAudiobookStudio]。
-    final bool canAttachAudiobook =
-        ReaderFushiSource.mediaItemSupportsAudiobook(item) &&
-        modules.isEnabled(ModuleId.listening);
-    final bool canOpenAudiobookStudio =
-        ReaderFushiSource.mediaItemSupportsAudiobookStudio(item) &&
-        modules.isEnabled(ModuleId.listening);
-    final bool canOpenMangaWorkbench =
-        isManga &&
-        modules.isEnabled(ModuleId.manga) &&
-        MangaAudioWorkbenchEntry.isAvailable;
-    return <DialogAction>[
-      DialogDangerAction(
-        label: t.dialog_delete,
-        onPressed: () => _confirmDeleteEpub(item, bookKey),
+    if (bookKey == null) return const <DialogAction>[];
+    return _bookMenuActions(
+      _BookMenuTarget.bookCard(
+        item: item,
+        bookKey: bookKey,
+        menuContext: context,
+        removeFromCollection: removeFromCollection,
+        fromSeriesPage: fromSeriesPage,
       ),
-      // 「查看插画」不属于有声流程：低频项，收进「更多」（#4b）。
-      DialogListAction(
-        label: t.view_illustrations,
-        icon: Icons.image_outlined,
-        group: DialogActionGroup.content,
-        onPressed: () => _openIllustrations(item, bookKey),
-      ),
-      // 有声入口（拍板 Ew0AxAgycu 方案 a，见 [bookCardAudioWorkbenchActions]）：
-      // 「导入」在上、「制作」紧随，同为工作台级、都不进「更多」。
-      // 小说：导入有声书（canAttachAudiobook）→ 制作有声书（canOpenAudiobookStudio）。
-      // 漫画：导入漫画有声 → 有声漫画工作台（#4，设计稿 #i4：OCR / 演出稿 / 生成等
-      // 有声流程都在工作台步骤里，副行显示进度）。工作台受漫画模块门控（步骤内各自
-      // 再判听书模块）；直达的「导入漫画有声」与工作台里的导入步骤同一个函数
-      // （[pickAndImportMangaAudio]），工作台只在听书模块开着时露这一步，这里同门。
-      ...bookCardAudioWorkbenchActions(
-        importAudiobook: canAttachAudiobook
-            ? () => _openAudiobookImport(item, bookKey)
-            : null,
-        makeAudiobook: canOpenAudiobookStudio
-            ? () => _openAudiobookStudio(bookKey)
-            : null,
-        importMangaAudio:
-            canOpenMangaWorkbench && modules.isEnabled(ModuleId.listening)
-            ? () => _importMangaAudio(bookKey)
-            : null,
-        openMangaWorkbench: canOpenMangaWorkbench
-            ? () {
-                Navigator.pop(context);
-                unawaited(
-                  MangaAudioWorkbenchEntry.open(context, bookKey: bookKey),
-                );
-              }
-            : null,
-        mangaWorkbenchStatus: () =>
-            MangaAudioWorkbenchEntry.statusLine(context, bookKey),
-      ),
-      // BUG-2505：本地已有这本书、还没有它的有声书、而对端有配套有声书 → 给一个
-      // 显式的补拉入口。远端卡按「本端已有」被整条藏掉后，这里是唯一能到达对端
-      // 有声书的地方（候选表由 _loadRemoteBooks 随远端清单一起算，见
-      // [_RemoteBookState.audiobookOnly]）。同受听书模块门控。
-      if (modules.isEnabled(ModuleId.listening) &&
-          _remoteAudiobookOnlyFor(bookKey) != null)
-        DialogListAction(
-          label: t.remote_book_audiobook_download,
-          icon: Icons.cloud_download_outlined,
-          group: DialogActionGroup.content,
-          onPressed: () => _downloadRemoteAudiobookOnly(
-            _remoteAudiobookOnlyFor(bookKey)!,
-            bookKey,
-          ),
-        ),
-      // 本机已有有声书、对端也有：host 上重新转录 / 换了字幕之后，从这里把新字幕
-      // （或整本有声书）重新拉回来。只更新字幕不动音频，进度 / 断点 / 统计都保留。
-      // host 上这本在本机下载之后换过音频 / 字幕时，「重新下载」改叫「下载更新」并排
-      // 到第一项（书卡副行同时提示「对端有更新」）。
-      if (modules.isEnabled(ModuleId.listening) &&
-          _remoteAudiobookRefetchFor(bookKey) != null)
-        ..._remoteRefetchActions(
-          updateAvailable: _remoteAudiobookHasUpdate(
-            remoteAudiobookRevisionKeyForBook(bookKey),
-          ),
-          refreshSubtitles: () => _refetchRemoteAudiobook(
-            _remoteAudiobookRefetchFor(bookKey)!,
-            bookKey,
-            subtitlesOnly: true,
-          ),
-          redownload: () => _refetchRemoteAudiobook(
-            _remoteAudiobookRefetchFor(bookKey)!,
-            bookKey,
-            subtitlesOnly: false,
-          ),
-        ),
-      // 三库页对称：视频卡/游戏卡的菜单里「重命名」都排在列表项首位，书卡对齐。
-      DialogListAction(
-        label: t.book_rename,
-        icon: Icons.drive_file_rename_outline,
-        slot: ItemMenuSlot.edit,
-        onPressed: () => _renameBook(context, item),
-      ),
-      // 元数据详情页（与视频卡「详情」同一套海报面板外观）：封面 / 刮削资料 /
-      // 进度 / 开始阅读 / 刮削。刮削过的书点卡片也进这里（[_activateEpubCard]）。
-      DialogListAction(
-        label: t.book_detail_open_action,
-        icon: FushiIcons.info,
-        slot: ItemMenuSlot.primary,
-        onPressed: () => _openEpubDetail(item),
-      ),
-      // 桌面才有文件管理器契约（[currentRevealHost] 在移动端返回 null）——整条隐藏，
-      // 而不是画一个点了没反应的按钮。漫画卷要手改 mokuro 数据时，这一条直接把书目录
-      // 里的 manga.json 选中，省掉「书在哪个 bookKey 目录」这层猜。
-      if (currentRevealHost() != null)
-        DialogListAction(
-          label: t.media_file_location_open,
-          icon: Icons.folder_open_outlined,
-          slot: ItemMenuSlot.more,
-          onPressed: () => _openBookFileLocation(bookKey),
-        ),
-      // 右键 / 长按反查本书（漫画卷同一身份 bookKey）的学习统计。
-      DialogListAction(
-        label: t.media_stats_action,
-        icon: Icons.insights_outlined,
-        group: DialogActionGroup.progress,
-        onPressed: () => _openItemStatistics(item, bookKey),
-      ),
-      // 追踪（MangaBaka / AniList）：链接、待确认的匹配、手动搜索。
-      if (isMediaTrackingEnabled(modules))
-        DialogListAction(
-          label: t.media_tracking_track_action,
-          icon: FushiIcons.tracking,
-          group: DialogActionGroup.progress,
-          onPressed: () => _openBookTracking(bookKey),
-        ),
-      DialogListAction(
-        label: _completedBookKeys.contains(bookKey)
-            ? t.book_mark_uncompleted_action
-            : t.book_mark_completed_action,
-        icon: _completedBookKeys.contains(bookKey)
-            ? Icons.check_circle
-            : Icons.check_circle_outline,
-        group: DialogActionGroup.progress,
-        slot: ItemMenuSlot.primary,
-        selected: _completedBookKeys.contains(bookKey),
-        onPressed: () => _toggleBookCompleted(bookKey),
-      ),
-      // 误点开一本书后把它变回「没读过」：进度归零 + 取消读完 + 离开继续阅读，
-      // 学习记录可选只撤最近一次 / 全清（默认不动），见 [_resetBookReadingState]。
-      DialogListAction(
-        label: t.library_progress_reset_action,
-        icon: Icons.restart_alt_outlined,
-        group: DialogActionGroup.progress,
-        onPressed: () => _resetBookReadingState(item, bookKey),
-      ),
-      // 统一三库页刮削入口：书卡菜单直达「在线刮削封面」（视频/游戏的刮削都在
-      // 卡菜单一层，书此前必须绕「编辑信息→封面字段小图标」两层，用户实报）。
-      // 刮削要打第三方 API，属「在线服务」模块。
-      if (modules.isEnabled(ModuleId.services))
-        DialogListAction(
-          label: t.book_scrape_cover,
-          icon: Icons.image_search_outlined,
-          slot: ItemMenuSlot.edit,
-          onPressed: () => _scrapeEpubCover(item),
-        ),
-      // 单卡「加入合集」：与批量三档共用同一 DAO 路径；身份从 bookKey 起步，
-      // 落库前在 _addEpubToCollection 内换算成 uid（v83 成员表键）。
-      if (!inCollectionDetail)
-        DialogListAction(
-          label: t.add_to_collection,
-          icon: Icons.collections_bookmark_outlined,
-          onPressed: () => _addEpubToCollection(item, bookKey),
-        ),
-      // 统一三库页卡菜单：书卡与视频/游戏卡对称含「标签」项。TODO-455 曾拍板
-      // 移除，用户 2026-07-28 正式推翻（守卫测试同步更新）；拖标签/批量打标签
-      // 两条旧路径不受影响。
-      DialogListAction(
-        label: t.tag_label,
-        icon: Icons.sell_outlined,
-        onPressed: () => _openMediaTagPicker(
-          MediaRef(kind: MediaKind.epub, entryKey: bookKey),
-        ),
-      ),
-      // 跨模块「同一作品」（作品图谱）：书没有详情页，区块装进弹窗。
-      DialogListAction(
-        label: t.media_link_add,
-        icon: FushiIcons.link,
-        slot: ItemMenuSlot.edit,
-        onPressed: () =>
-            _showWorkLinks((kind: MediaLinkKind.book, key: bookKey)),
-      ),
-      // 隐私：分级（公开 / 私密 / 上锁）与 NSFW（本地书 / 漫画没有外部分级可依）。
-      mediaPrivacyAction(
-        context,
-        db: appModel.database,
-        kind: TagHostKind.epub,
-        entryKey: bookKey,
-        title: item.title,
-      ),
-      DialogListAction(
-        label: t.profile_book_profile,
-        icon: Icons.account_circle_outlined,
-        group: DialogActionGroup.settings,
-        onPressed: () => _openBookProfilePicker(item, bookKey),
-      ),
-      // 内容语言：决定这本书正文用哪条字体链。导入时从 EPUB OPF 的 dc:language
-      // 自动回填，但自制/旧 EPUB 常常不声明，那时只有用户知道这本是什么语言的。
-      DialogListAction(
-        label: t.book_language_action,
-        icon: Icons.translate,
-        group: DialogActionGroup.settings,
-        onPressed: () => _openBookLanguagePicker(bookKey),
-      ),
-      DialogListAction(
-        label: t.book_css_editor_edit_css,
-        icon: Icons.code_outlined,
-        group: DialogActionGroup.settings,
-        onPressed: () => _openCssEditor(bookKey),
-      ),
-      // 「书 ↔ 漫画」转化。放这张卡菜单里，因为漫画库与书架本就是同一个页面
-      // （`manga_library_page` 只是 `mangaOnly: true` 的壳）、同一张卡、同一份
-      // 菜单——转化恰好是「这本书用哪个阅读器打开」的开关，与「标记已读完」
-      // 「换封面」同一层级。方向由当前卡自己的源标识决定，不额外读库：
-      // `mediaSourceIdentifier` 就是 `EpubBooks.format` 派生出来的
-      // （`ReaderFushiSource.mediaSourceKeyFor`），与书架的漫画/书分流同一判据。
-      //
-      // ⚠️ 模块门控**只关一个方向**：漫画关掉时不再提供「转成漫画」（那是把书送进
-      // 一个够不到的库）；反向的「转回书」**恒可用**——已经是 manga 格式的书被
-      // [filterShelfEntriesByMangaSplit] 从普通书架排除、漫画库又不可达，把回程也
-      // 关掉就等于把这些书永久锁死。
-      if (isManga || modules.isEnabled(ModuleId.manga))
-        DialogListAction(
-          label: isManga
-              ? t.book_convert_to_book_action
-              : t.book_convert_to_manga_action,
-          icon: isManga
-              ? Icons.menu_book_outlined
-              : Icons.auto_stories_outlined,
-          group: DialogActionGroup.content,
-          onPressed: () => _convertBookFormat(
-            bookKey,
-            isManga ? BookFormatTarget.book : BookFormatTarget.manga,
-          ),
-        ),
-      // 漫画作品页：卡片点击已经先进这里，但键盘/手柄用户长按 A 弹的是本对话框，
-      // 没有这一条就只能从对话框退出去再确认一次卡片。菜单里给出同一个入口。
-      if (isManga && modules.isEnabled(ModuleId.manga) && !fromSeriesPage)
-        DialogListAction(
-          label: t.manga_series_open_series,
-          icon: Icons.auto_stories_outlined,
-          slot: ItemMenuSlot.primary,
-          onPressed: () {
-            Navigator.pop(context);
-            unawaited(
-              Navigator.of(context).push(
-                adaptivePageRoute<void>(
-                  context: context,
-                  builder: (BuildContext context) => MangaSeriesPage(
-                    target: _mangaSeriesTarget(bookKey, item),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      // TODO-291 阶段2：书架长按「悬浮字幕」= 启动该书的后台听书会话（无正在播则用该书
-      // 启动 + 拉起悬浮窗），不再只翻 bool。该书已是活动会话则改为「停止后台听书」。
-      // 「悬浮字幕」= 用该书起一个后台听书会话，属听书模块；平台门 = 有原生悬浮窗后端
-      // （FloatingLyricChannel.supported：Android / Windows / macOS / Linux）。
-      if (FloatingLyricChannel.supported &&
-          modules.isEnabled(ModuleId.listening))
-        // 2026-10 体验优化：开启态不再拼「悬浮字幕 ✓」（看不出点了是开还是关），
-        // 改成明确的「关闭悬浮字幕」+ 不同图标。
-        DialogListAction(
-          label: _isBackgroundListeningBook(bookKey)
-              ? t.floating_lyric_stop_action
-              : t.floating_lyric_toggle_action,
-          icon: _isBackgroundListeningBook(bookKey)
-              ? Icons.subtitles_off_outlined
-              : Icons.subtitles_outlined,
-          group: DialogActionGroup.progress,
-          selected: _isBackgroundListeningBook(bookKey),
-          onPressed: () => _toggleFloatingLyricFromShelf(bookKey),
-        ),
-    ];
+    );
   }
 
-  /// 单卡「在线刮削封面」（统一三库页刮削入口）：先收起长按菜单，弹既有
-  /// [BookCoverScrapeDialog]（Bangumi 书籍条目，选中即下载临时文件），选中后
-  /// 立即走与「编辑信息」保存完全相同的 override 通道落封面，卡面即时刷新。
   /// 书卡菜单直达「重命名」（EPUB / 漫画 / PDF / SRT 有声书共用——身份换算全在
   /// [MediaSource] 里，这一层只认 [MediaItem]）。
   ///
@@ -5103,11 +4820,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(srtBooksProvider);
     _rebuild(() {});
-  }
-
-  Future<void> _scrapeEpubCover(MediaItem item) async {
-    Navigator.pop(context);
-    await _scrapeBookItem(item);
   }
 
   PendingIdentityMediaKind get _pendingIdentityKind => _mangaOnly
