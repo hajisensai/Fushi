@@ -1042,7 +1042,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'ttu-dirty',
           alignmentFormat: '',
-          alignmentPath: '',
+          alignmentPath: null,
         ),
       );
       await db.upsertSrtBook(

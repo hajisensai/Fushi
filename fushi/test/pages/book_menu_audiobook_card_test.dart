@@ -12,6 +12,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -86,7 +87,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${tempDir.path}/$bookKey.epub',
-        extractDir: tempDir.path,
+        extractDir: StoredPath.external(tempDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -137,7 +138,7 @@ void main() {
           theme: gridShellTheme(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
-              remoteBookClientLoader: () async => null,
+              remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
             ),
           ),
         ),

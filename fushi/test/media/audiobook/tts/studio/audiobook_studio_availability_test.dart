@@ -104,7 +104,7 @@ void main() {
       final String getter = methodBody(tts, 'bool get _canOpenAudiobookStudio');
       expect(getter, contains('audiobookStudioAvailable('));
       expect(getter, contains('format: _session.format'));
-      expect(getter, contains('subtitleBookUid: _srtBookUid'));
+      expect(getter, contains('subtitleBookUid: _audioCues.srtBookUid'));
     });
 
     test('听书入口（没挂音频）与有声书面板（挂着音频）都按同一判据给工作室', () {

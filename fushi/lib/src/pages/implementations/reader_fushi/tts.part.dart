@@ -29,7 +29,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     format: _session.format,
     listeningEnabled: _moduleVisibility.isEnabled(ModuleId.listening),
     bookKey: widget.bookKey,
-    subtitleBookUid: _srtBookUid,
+    subtitleBookUid: _audioCues.srtBookUid,
   );
 
   /// 没挂有声书时听书入口（顶栏按钮 / 快捷键 B / 底栏）弹的选择。
