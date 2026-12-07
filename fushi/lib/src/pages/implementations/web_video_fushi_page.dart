@@ -2111,8 +2111,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 收藏这句那一刻冻结的主 / 副字幕原文（v187，拍板台
   /// `design-favorite-mining-subtitle-tracks`）：[cue] 未 pad 的区间按所属流调轴换到播放器轴
   /// 取，与本页入队制卡同一实现，批量制卡据此带双字幕。
-  SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue cue) => _controller
-      .subtitleTrackTextsForCueRange(
+  SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue cue) =>
+      _controller.subtitleTrackTextsForCueRange(
         anchor: cue,
         startMs: cue.startMs,
         endMs: cue.endMs,

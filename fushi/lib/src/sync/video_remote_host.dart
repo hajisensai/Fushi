@@ -1252,8 +1252,9 @@ final class VideoRemoteHost implements VideoRemoteService {
           .toList();
       if (body['favorited'] == true && matches.isEmpty) {
         final ({String bookUid, int ms}) anchor = binding.anchorOf(cue.startMs);
-        final SubtitleTrackTexts? tracks = binding.favoriteSubtitleTracks
-            ?.call(cue);
+        final SubtitleTrackTexts? tracks = binding.favoriteSubtitleTracks?.call(
+          cue,
+        );
         await repo.add(
           FavoriteSentence(
             text: cue.text,
