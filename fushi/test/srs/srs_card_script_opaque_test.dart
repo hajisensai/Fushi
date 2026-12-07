@@ -28,7 +28,8 @@ void main() {
     expect(_scripts(out), _scripts(html), reason: '脚本原样');
     expect(out, contains('<img src="${_prefix}a.png">'));
     expect(out, contains('data-sound="b.mp3"'));
-    expect(out, contains('url("${_prefix}e.png")'));
+    // style 属性里的 url() 按属性引号转义（BUG-5617：直接塞双引号会把 style="…" 拆坏）。
+    expect(out, contains('url(&quot;${_prefix}e.png&quot;)'));
     expect(out, isNot(contains('data-sound="c.mp3"')));
   });
 
@@ -48,6 +49,22 @@ void main() {
     final ({String body, List<String> styles}) r = srsExtractCardStyles(html);
     expect(r.styles, <String>['.c{}']);
     expect(_scripts(r.body), _scripts(html));
+  });
+
+  test('注释里写着字面 <script>：脚本边界按词法定位，后面的真实内容照常改写 / 清点', () {
+    // 正则 `<script…</script>` 会从注释一路吞到真正的 `</script>`，中间的 <img> / [sound:] /
+    // <style> 全被当成脚本跳过（BUG-5617 的导入模板文件头注释就是这样写的）。
+    const String html =
+        '<!-- usage: put <script> at the end -->'
+        '<img src="a.png"><div>[sound:b.mp3]</div><style>.c{}</style>'
+        '<script>var s = "[sound:c.mp3]"; var t = \' src="ghost.png"\';</script>';
+    final String out = srsLocalizeCardHtml(html, urlPrefix: _prefix);
+    expect(out, contains('<img src="${_prefix}a.png">'));
+    expect(out, contains('data-sound="b.mp3"'));
+    expect(out, isNot(contains('data-sound="c.mp3"')));
+    expect(_scripts(out).last, _scripts(html).last);
+    expect(srsCardReferencedMedia(html), <String>{'a.png', 'b.mp3'});
+    expect(srsExtractCardStyles(html).styles, <String>['.c{}']);
   });
 
   test('Fushi 卡片模板渲染后经卡面准备，脚本逐字不变', () {
