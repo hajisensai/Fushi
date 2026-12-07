@@ -499,7 +499,53 @@ export function parseChoices(text) {
 
 // ---- Worker 端 ----
 
-export async function listDecisions(env) {
+/**
+ * 列表缓存（2026-12-07）：整表列表一次读 ~6500 行（事项 + 每条的 claude_at 子查询 + 留言 + 分享），
+ * 处理台每次打开、每个开着的标签页在任何写入后轮询、每个代理经 CLI 拉列表都现算一遍，一天 300+ 次、
+ * 占 D1 免费读额度（500 万行 / 天）的六成。列表只是签名的函数（所有写入都会改签名，见 decisionsSig），
+ * 所以按签名存进 Cache API（不占 D1），签名不变的读取一律命中；签名变了键就变了，旧条目自然作废。
+ * TTL 兜住签名覆盖不到的外部变化（拍板人改昵称、反馈原文被改、分享签发人被降权）。
+ * 改了列表行的形状（DECISION_COLUMNS_SQL / 留言 / 分享）就把 LIST_CACHE_VERSION 加一，免得新代码读到旧形状。
+ */
+const LIST_CACHE_VERSION = 1;
+const LIST_CACHE_SECONDS = 600;
+
+/** @param {string} sig @returns {string} */
+function listCacheKey(sig) {
+  return `https://decisions-cache.fushi.internal/v${LIST_CACHE_VERSION}/${encodeURIComponent(sig)}`;
+}
+
+/** 列表行 → 可 JSON 化（shares 是 Map<file_key, token>）。 */
+function encodeRows(rows) {
+  return JSON.stringify(rows.map((r) => ({ ...r, shares: [...r.shares] })));
+}
+
+/** encodeRows 的逆。 */
+function decodeRows(text) {
+  return JSON.parse(text).map((r) => ({ ...r, shares: new Map(r.shares) }));
+}
+
+/**
+ * 最近 listMax 条事项（含留言与有效分享），按签名缓存。
+ * @param {object} env
+ * @param {string|null} [sig] 调用方已经取过的 decisionsSig；不传就现取一次
+ * @returns {Promise<Array<object>>}
+ */
+export async function listDecisions(env, sig = null) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (!cache) return loadDecisions(env);
+  const key = listCacheKey(sig ?? await decisionsSig(env));
+  const hit = await cache.match(key);
+  if (hit) return decodeRows(await hit.text());
+  const rows = await loadDecisions(env);
+  await cache.put(key, new Response(encodeRows(rows), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_CACHE_SECONDS}` },
+  }));
+  return rows;
+}
+
+/** 不经缓存从 D1 现读列表。 */
+async function loadDecisions(env) {
   const [items, notes, shares] = await Promise.all([
     env.DB.prepare(LIST_DECISIONS_SQL).all(),
     env.DB.prepare(LIST_NOTES_SQL).all(),
@@ -786,12 +832,13 @@ export async function getDecision(env, id) {
 }
 
 /**
- * 整个拍板台的变化签名：事项条数 + 最晚 updated_at + 最大留言 id。任何写入（新事项、拍板、留言、结单）都会改变它。
- * 客户端轮询时带上次的签名，没变就不回列表。
+ * 整个拍板台的变化签名：最大事项 rowid + 最晚 updated_at + 最大留言 id。任何写入（新事项、拍板、留言、结单、
+ * 附件、分享）都会改变它（事项与留言都不删；新事项 rowid 递增，其余写入都刷新 updated_at）。
+ * 客户端轮询时带上次的签名，没变就不回列表；它也是列表缓存的键。三项都走索引（迁移 0032），每次只读几行。
  * @returns {Promise<string>}
  */
 export async function decisionsSig(env) {
-  const r = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM decisions) AS n,
+  const r = await env.DB.prepare(`SELECT (SELECT COALESCE(MAX(rowid), 0) FROM decisions) AS n,
       (SELECT COALESCE(MAX(updated_at), 0) FROM decisions) AS u,
       (SELECT COALESCE(MAX(id), 0) FROM decision_notes) AS m`).first();
   return `${r.n}.${r.u}.${r.m}`;
@@ -801,7 +848,7 @@ export async function decisionsSig(env) {
 export async function decisionsPayload(env, sig) {
   const now = await decisionsSig(env);
   if (sig && sig === now) return { sig: now, same: true };
-  return { sig: now, items: (await listDecisions(env)).map(decisionItem) };
+  return { sig: now, items: (await listDecisions(env, now)).map(decisionItem) };
 }
 
 export const DECISIONS_STYLE = `
