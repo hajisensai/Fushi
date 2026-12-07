@@ -375,7 +375,7 @@ List<String> parsePrePushList(String output) => <String>[
 /// or null when the line is missing.
 int? prePushListCount(String output) {
   final RegExpMatch? m = RegExp(
-    r'^\s*app tests: (\d+)',
+    r'^\s*app tests: (\d+)\b',
     multiLine: true,
   ).firstMatch(output);
   return m == null ? null : int.parse(m.group(1)!);

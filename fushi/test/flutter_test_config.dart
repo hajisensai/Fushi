@@ -29,6 +29,7 @@ import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
 
 import 'helpers/fake_audiobook_duration_probe.dart';
 import 'helpers/fake_inappwebview_platform.dart';
+import 'helpers/fake_sentence_audio_encoder_probe.dart';
 import 'helpers/fake_video_specs_probe.dart';
 
 /// Suite-wide setup for all tests under `test/`.
@@ -72,6 +73,9 @@ import 'helpers/fake_video_specs_probe.dart';
 /// 13. Reports no native runner to the platform-channel manifest, so every
 ///    manifest-derived `isSupported` answers the same on Windows and Linux hosts.
 ///    See [installNoNativeChannelHost].
+/// 14. Makes the shared sentence-audio encoder probe fail at once instead of
+///    spawning `ffmpeg -encoders` (same FakeAsync 20s-timer race as item 4).
+///    See [installNoSentenceAudioEncoderProbe].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -80,6 +84,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installInMemorySharedPreferences();
   installToleranceGoldenComparator();
   installFakeVideoSpecsProbe();
+  installNoSentenceAudioEncoderProbe();
   installHostIndependentImageCacheRepository();
   installFakeAudiobookDurationProbe();
   installNoGalgameProcessProbe();
