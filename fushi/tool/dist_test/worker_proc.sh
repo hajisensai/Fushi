@@ -615,3 +615,18 @@ wp_work_end() {
   wp_mem_res=
   wp_holder_clear "$1"
 }
+
+# wp_use_sdk_entry <checkout>: the checkout's Flutter SDK entry first on PATH
+# (and as FLUTTER_ROOT) for everything this script runs. worker_prepare.sh's
+# `bash ci/apply-patches.sh` builds it (fushi/tool/flutter_sdk_store.dart: the
+# installed SDK + the snapshot's ci/patches/flutter-sdk and engine overlay,
+# content-addressed, so two slots with different patch sets never share or
+# rewrite one SDK) and records it in .dart_tool/fushi_flutter_root. The
+# activation itself is the snapshot's tool/flutter_sdk_env.sh; a snapshot from
+# before the store has none and builds with the PATH SDK as it always did.
+# Returns 1 (the record is missing / stale: prepare did not run) otherwise.
+wp_use_sdk_entry() {
+  [ -f "$1/tool/flutter_sdk_env.sh" ] || return 0
+  # shellcheck source=/dev/null
+  . "$1/tool/flutter_sdk_env.sh" && fushi_use_sdk_entry "$1"
+}
