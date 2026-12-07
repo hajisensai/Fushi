@@ -1,15 +1,18 @@
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -26,13 +29,18 @@ void main() {
 
   late SettingsContext settings;
 
-  Future<void> captureContext(WidgetTester tester) async {
+  Future<void> captureContext(
+    WidgetTester tester, {
+    PreferencesRepository? prefs,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith(
             (Ref ref) => AppModel(testPlatformServices()),
           ),
+          if (prefs != null)
+            preferencesRepositoryProvider.overrideWithValue(prefs),
         ],
         child: MaterialApp(
           home: Consumer(
@@ -94,20 +102,24 @@ void main() {
   });
 
   testWidgets('窗口滑条：不截取时隐藏；人声检测时标题 / 说明换成「最长」', (WidgetTester tester) async {
-    await captureContext(tester);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await tester.runAsync(prefs.loadFromDb);
+    await captureContext(tester, prefs: prefs);
+    Future<void> setMode(UntimedSentenceAudioMode mode) async {
+      await tester.runAsync(() => prefs.setMiningUntimedAudioMode(mode));
+    }
+
     final SettingsSliderItem window = mediaPage().sections
         .expand((SettingsSection s) => s.items)
         .whereType<SettingsSliderItem>()
         .single;
 
-    await settings.prefs.setMiningUntimedAudioMode(
-      UntimedSentenceAudioMode.off,
-    );
+    await setMode(UntimedSentenceAudioMode.off);
     expect(window.isVisible(settings), isFalse);
 
-    await settings.prefs.setMiningUntimedAudioMode(
-      UntimedSentenceAudioMode.fixedWindow,
-    );
+    await setMode(UntimedSentenceAudioMode.fixedWindow);
     expect(window.isVisible(settings), isTrue);
     expect(window.resolveTitle(settings), t.mining_untimed_audio_window);
     expect(
@@ -115,9 +127,7 @@ void main() {
       t.mining_untimed_audio_window_hint,
     );
 
-    await settings.prefs.setMiningUntimedAudioMode(
-      UntimedSentenceAudioMode.voiceDetection,
-    );
+    await setMode(UntimedSentenceAudioMode.voiceDetection);
     expect(window.resolveTitle(settings), t.mining_untimed_audio_max);
     expect(window.resolveSubtitle(settings), t.mining_untimed_audio_voice_hint);
   });
