@@ -1,14 +1,21 @@
 // AI 管库 v3 §3.2 `library.map`（docs/specs/2026-11-22-ai-library-agent-design.md）：
 // 真 schema 的内存库上验 summary / 域视图 / links 三种视图、分页、标题过滤、墓碑连接
 // 不出现、上锁的作品（自身上锁 / 在上锁合集里）不交给模型。
+import 'dart:io' show Directory;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_map.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
   late FushiDatabase db;
+  // 视频要落在本机可解析的绝对路径下，「末级文件夹名」才读得出来：写死的 `D:/Anime` 在
+  // POSIX 上是外机路径（localPathOrEmpty 给空串 → folder 为 null）。取本机临时目录下的
+  // 绝对路径（不写平台判断：dist 调度会把含 Platform.isWindows 的套件钉在 Windows 上）。
+  final String animeRoot = p.join(Directory.systemTemp.path, 'Anime');
   final Map<String, String> uids = <String, String>{};
 
   Future<void> book(String key, String title, {bool manga = false}) async {
@@ -126,7 +133,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: v,
           title: 'Episode $v',
-          videoPath: rootRegistry.toStored('D:/Anime/Kimetsu S1/$v.mkv'),
+          videoPath: rootRegistry.toStored(
+            p.join(animeRoot, 'Kimetsu S1', '$v.mkv'),
+          ),
         ),
       );
     }
@@ -262,7 +271,7 @@ void main() {
     expect(rowOf(items, 0)['ref'], 'video:v1');
     expect(rowOf(items, 0)['folder'], 'Kimetsu S1');
     expect(rowOf(items, 0)['endpoint'], 'video_episode:v1');
-    expect(r.toString(), isNot(contains('D:/Anime')));
+    expect(r.toString(), isNot(contains(animeRoot)));
   });
 
   test('分页：合集行在前、条目行在后，total / nextOffset', () async {
