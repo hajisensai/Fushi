@@ -40,6 +40,7 @@
   5. 单条 PR 且它自己的必过检查已绿：直接 `gh pr merge <N> --merge`，不必另开集成 PR。
 - **`develop` 自身红时**所有 PR 的 `ci-required` 都会红（快门的目录枚举守卫、全量单测都在合并结果上跑），合并会整体卡住：先开 PR 修 `develop` 的红，修复 PR 绿了合进去，其余 PR 重跑后再合。不靠关 ruleset 绕过；确实要临时停用 ruleset 属于用户决策，先问。
 - **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`；`gh pr merge` 报 `Required status check "ci-required" is expected` / `... is failing`。改走上面的流程或去修红，不找绕过。
+- **PR 头提交的信息里不许出现 `[skip ci]` 一类字样**（`[ci skip]`、`[no ci]`、`[skip actions]`、`[actions skip]`，连在正文里提一句也算）：GitHub 见到就不给这个提交建 pull_request 的 run，必过检查永远停在「等待上报」，PR 合不进去（2026-12-07 #5002 实测：提交信息里描述「提交带 [skip ci]」，整条 PR 只剩 pr-merge-gate 一个 run）。已经推上去了就再推一个不带它的提交；只有推回 `develop` 的自动化提交才该带它。
 - **排队代价**：2026-12-07 实测 CI 积压时 PR 上的 job 排队中位约 6 小时（main.yml 近 60 次 PR run：plan 排队中位 354 分钟），`ci-required` 还要在最后一个 job 结束后再排一次队；平时 Linux job 排队 p75 约 29 分钟。合并任务按这个节奏排，不为它空等。
 
 ## 集成分支不追 develop
