@@ -20,6 +20,8 @@ add_executable(${BINARY_NAME}
   "deck_buttons.cc"
   "global_lookup_channel.cc"
   "hang_watchdog.cc"
+  "subtitle_font_fallback.cc"
+  "subtitle_font_fallback_channel.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -46,6 +48,26 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::FONTCONFIG
 # Hang watchdog (hang_watchdog.cc): its side thread.
 find_package(Threads REQUIRED)
 target_link_libraries(${BINARY_NAME} PRIVATE Threads::Threads)
+
+# ASS missing-font fallback must replay libass's fontconfig get_fallback against
+# the real system fonts: sorted sans-serif fallback list, append-only face list
+# and libass weight matching inside the family (same gate as the Windows
+# DirectWrite one in windows/runner/CMakeLists.txt).
+add_executable(fushi_linux_subtitle_font_fallback_test
+  "tests/subtitle_font_fallback_test.cc"
+  "subtitle_font_fallback.cc"
+)
+apply_standard_settings(fushi_linux_subtitle_font_fallback_test)
+target_compile_features(fushi_linux_subtitle_font_fallback_test PRIVATE
+  cxx_std_20)
+target_link_libraries(fushi_linux_subtitle_font_fallback_test PRIVATE
+  PkgConfig::FONTCONFIG)
+add_custom_target(fushi_linux_subtitle_font_fallback_gate
+  COMMAND "$<TARGET_FILE:fushi_linux_subtitle_font_fallback_test>"
+  DEPENDS fushi_linux_subtitle_font_fallback_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_linux_subtitle_font_fallback_gate)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

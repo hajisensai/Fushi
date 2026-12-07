@@ -58,6 +58,10 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // 方法名与入参逐字对齐 Windows 那份 CF_DIB 实现。
       FushiClipboardImage.register(
         binaryMessenger: controller.engine.binaryMessenger)
+      // ASS 缺字体回退查询（CoreText 版 libass get_fallback，见
+      // FushiSubtitleFontFallback.swift；与 Windows / Linux 同一契约）。
+      FushiSubtitleFontFallback.register(
+        binaryMessenger: controller.engine.binaryMessenger)
       // Apple Music 官方集成（MusicKit，macOS 14+ 才能整曲播放）。与 iOS 同一份实现。
       FushiAppleMusic.register(
         binaryMessenger: controller.engine.binaryMessenger)
