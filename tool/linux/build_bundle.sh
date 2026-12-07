@@ -109,8 +109,8 @@ step "unwinder load order (BUG-5634)"
 # g++-built code (plugins, runner) ends in std::terminate, even when caught
 # (fushi/linux/runner/CMakeLists.txt links libgcc_s first for that reason).
 needed="$(readelf -d "$BUNDLE/fushi" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
-gcc_at="$(grep -n -x 'libgcc_s.so.1' <<<"$needed" | head -n1 | cut -d: -f1)"
-flutter_at="$(grep -n -x 'libflutter_linux_gtk.so' <<<"$needed" | head -n1 | cut -d: -f1)"
+gcc_at="$(grep -n -x 'libgcc_s.so.1' <<<"$needed" | sed -n 1p | cut -d: -f1)"
+flutter_at="$(grep -n -x 'libflutter_linux_gtk.so' <<<"$needed" | sed -n 1p | cut -d: -f1)"
 if [[ -z "$gcc_at" || -z "$flutter_at" || "$gcc_at" -gt "$flutter_at" ]]; then
   echo "fushi must list libgcc_s.so.1 before libflutter_linux_gtk.so in DT_NEEDED; got:" >&2
   echo "$needed" >&2
