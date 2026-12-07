@@ -759,11 +759,32 @@ void main() {
           .previewNoteTypeChange(
             noteIds: <String>[note],
             targetTypeId: host.store.lapisNoteTypeId,
-            fieldMap: const <String, String?>{},
+            templateMap: const <String, String?>{},
+          );
+      final SrsNoteTypeChangePreview local = await host.store
+          .previewNoteTypeChange(
+            noteIds: <String>[note],
+            targetTypeId: host.store.lapisNoteTypeId,
             templateMap: const <String, String?>{},
           );
       expect(preview.from.id, host.store.lapisNoteTypeId);
-      expect(preview.plans, hasLength(1));
+      expect(preview.droppedCards, local.droppedCards);
+      expect(preview.linkedCards, local.linkedCards);
+      // 认源类型经远程库与主机本机同一口径（BUG-5650：只回类型引用，不把笔记视图整批搬过来）。
+      expect(
+        (await remote.sourceTypeOf(<String>[note])).id,
+        (await host.store.sourceTypeOf(<String>[note])).id,
+      );
+      expect(
+        () => remote.sourceTypeOf(<String>[note, 'missing-note']),
+        throwsA(
+          isA<ArgumentError>().having(
+            (ArgumentError e) => e.invalidValue,
+            'invalidValue',
+            'missing-note',
+          ),
+        ),
+      );
       row = (await host.store.cardRow(card))!;
       expect(row.suspended, isFalse);
       expect(host.writes, greaterThanOrEqualTo(7));

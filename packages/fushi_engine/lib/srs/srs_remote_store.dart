@@ -217,11 +217,19 @@ typedef SrsRemoteCardDetail = ({
   String deckName,
 });
 
-/// `previewNoteTypeChange` 的回包。
+/// `sourceTypeOf` 的回包：[type] 与另两项互斥。[mixed] = 笔记不是同一个类型；[missing] = 不存在的笔记 ID。
+typedef SrsRemoteSourceType = ({
+  SrsRemoteTypeRef? type,
+  bool mixed,
+  String? missing,
+});
+
+/// `previewNoteTypeChange` 的回包：只有卡片计数（BUG-5650：以前逐条笔记带着全部新字段值过线）。
 typedef SrsRemoteNoteTypeChange = ({
   SrsRemoteTypeRef from,
   SrsRemoteTypeRef to,
-  List<SrsNoteTypeChangePlan> plans,
+  int linkedCards,
+  int droppedCards,
 });
 
 /// 线格式（两端共用；编码在主机，解码在客户端，请求体的几个结构反过来）。解码器只用 [_J] 取值：
@@ -903,19 +911,42 @@ abstract final class SrsRemoteWire {
     ];
   }
 
+  static Map<String, Object?> sourceType(SrsRemoteSourceType r) =>
+      <String, Object?>{
+        if (r.type case final SrsRemoteTypeRef t) 'type': typeRef(t),
+        if (r.mixed) 'mixed': true,
+        if (r.missing case final String id) 'missing': id,
+      };
+
+  static SrsRemoteSourceType sourceTypeFrom(
+    Object? json, [
+    String at = 'result',
+  ]) {
+    final Map<String, Object?> m = _J.map(json, at);
+    final Object? type = m['type'];
+    final Object? mixed = m['mixed'];
+    final Object? missing = m['missing'];
+    final SrsRemoteSourceType r = (
+      type: type == null ? null : typeRefFrom(type, '$at.type'),
+      mixed: mixed == null
+          ? false
+          : (mixed == true ? true : _J.bad('$at.mixed')),
+      missing: missing == null ? null : _J.str(missing, '$at.missing'),
+    );
+    final int answers =
+        (r.type == null ? 0 : 1) +
+        (r.mixed ? 1 : 0) +
+        (r.missing == null ? 0 : 1);
+    if (answers != 1) _J.bad(at);
+    return r;
+  }
+
   static Map<String, Object?> noteTypeChange(SrsRemoteNoteTypeChange c) =>
       <String, Object?>{
         'from': typeRef(c.from),
         'to': typeRef(c.to),
-        'plans': <Object?>[
-          for (final SrsNoteTypeChangePlan x in c.plans)
-            <String, Object?>{
-              'note': x.noteId,
-              'fields': x.fieldValues,
-              'links': x.cardLinks,
-              'dropped': x.droppedCards,
-            },
-        ],
+        'linked': c.linkedCards,
+        'dropped': c.droppedCards,
       };
 
   static SrsRemoteNoteTypeChange noteTypeChangeFrom(
@@ -923,27 +954,11 @@ abstract final class SrsRemoteWire {
     String at = 'result',
   ]) {
     final Map<String, Object?> m = _J.map(json, at);
-    final List<Object?> plans = _J.list(m['plans'], '$at.plans');
     return (
       from: typeRefFrom(m['from'], '$at.from'),
       to: typeRefFrom(m['to'], '$at.to'),
-      plans: <SrsNoteTypeChangePlan>[
-        for (int i = 0; i < plans.length; i++)
-          _noteTypeChangePlanFrom(plans[i], '$at.plans[$i]'),
-      ],
-    );
-  }
-
-  static SrsNoteTypeChangePlan _noteTypeChangePlanFrom(
-    Object? json,
-    String at,
-  ) {
-    final Map<String, Object?> m = _J.map(json, at);
-    return SrsNoteTypeChangePlan(
-      noteId: _J.str(m['note'], '$at.note'),
-      fieldValues: _J.strMap(m['fields'], '$at.fields'),
-      cardLinks: _J.strMap(m['links'], '$at.links'),
-      droppedCards: _J.strings(m['dropped'], '$at.dropped'),
+      linkedCards: _J.integer(m['linked'], '$at.linked'),
+      droppedCards: _J.integer(m['dropped'], '$at.dropped'),
     );
   }
 
@@ -1554,13 +1569,13 @@ class SrsRemoteStoreService {
           final SrsNoteTypeChangePreview p = await s.previewNoteTypeChange(
             noteIds: r.noteIds,
             targetTypeId: r.targetTypeId,
-            fieldMap: r.fieldMap,
             templateMap: r.templateMap,
           );
           return (
             from: (await _typeRefs(s, <String>[p.from.id])).single,
             to: (await _typeRefs(s, <String>[p.to.id])).single,
-            plans: p.plans,
+            linkedCards: p.linkedCards,
+            droppedCards: p.droppedCards,
           );
         },
       ),
@@ -1587,6 +1602,28 @@ class SrsRemoteStoreService {
     SrsCollectionOp.deviceNames => _Handler<void, Map<String, String>>(
       SrsCollectionOp.deviceNames,
       (SrsDbStore s, void _) => s.sync2DeviceNames(),
+    ),
+    SrsCollectionOp.sourceTypeOf => _Handler<List<String>, SrsRemoteSourceType>(
+      SrsCollectionOp.sourceTypeOf,
+      (SrsDbStore s, List<String> ids) async {
+        try {
+          final SrsNoteTypeView t = await s.sourceTypeOf(ids);
+          return (
+            type: (await _typeRefs(s, <String>[t.id])).single,
+            mixed: false,
+            missing: null,
+          );
+        } on ArgumentError catch (e) {
+          if (e.name == 'noteId' && e.invalidValue is String) {
+            return (
+              type: null,
+              mixed: false,
+              missing: e.invalidValue as String,
+            );
+          }
+          return (type: null, mixed: true, missing: null);
+        }
+      },
     ),
     SrsCollectionOp.noteIdsOfType =>
       _Handler<SrsNoteIdsOfTypeRequest, List<String>>(

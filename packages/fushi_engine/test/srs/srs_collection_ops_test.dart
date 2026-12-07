@@ -47,6 +47,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'canonicalIds': false,
   'deviceNames': false,
   'noteIdsOfType': false,
+  'sourceTypeOf': false,
   'browseCommand': false,
   'answerAndStudy': true,
   'undo': true,
@@ -235,6 +236,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.noteIdsOfType.encodeRequest((type: 't', limit: 5)),
     '{"type":"t","limit":5}',
   ),
+  SrsCollectionOp.sourceTypeOf => (
+    SrsCollectionOp.sourceTypeOf.encodeRequest(<String>['n1', 'n2']),
+    '{"ids":["n1","n2"]}',
+  ),
   SrsCollectionOp.browseCommand => (
     SrsCollectionOp.browseCommand.encodeRequest((
       op: SrsKernelOp.browseClose,
@@ -422,6 +427,15 @@ List<String>? _resultGoldens(SrsCollectionOp<Object?, Object?> op) =>
       SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
       SrsCollectionOp.noteTypeRefs ||
       SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
+      // BUG-5650：预演只有卡片计数，不再逐条笔记带新字段值过线。
+      SrsCollectionOp.previewNoteTypeChange => <String>[
+        '{"from":{"id":"a","tag":"g"},"to":{"id":"b","tag":"h"},"linked":1,"dropped":2}',
+      ],
+      SrsCollectionOp.sourceTypeOf => <String>[
+        '{"type":{"id":"t","tag":"g"}}',
+        '{"mixed":true}',
+        '{"missing":"n"}',
+      ],
       SrsCollectionOp.limitUnitLegacyDecks ||
       SrsCollectionOp.canonicalIds ||
       SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
@@ -455,7 +469,6 @@ List<String>? _resultGoldens(SrsCollectionOp<Object?, Object?> op) =>
       SrsCollectionOp.preview ||
       SrsCollectionOp.history ||
       SrsCollectionOp.syncConflicts ||
-      SrsCollectionOp.previewNoteTypeChange ||
       SrsCollectionOp.browseCommand ||
       SrsCollectionOp.answerAndStudy ||
       SrsCollectionOp.resetCards ||

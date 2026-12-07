@@ -555,14 +555,12 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
     final List<String> ids = source.noteIds;
     for (int at = 0; at < ids.length; at += chunk) {
       final List<String> part = ids.sublist(at, min(at + chunk, ids.length));
-      // 这一块只物化一次：换类型的计划与下面逐条的统计用同一份视图。
+      // 卡的去向只读卡片缓存（不物化笔记）；下面逐条的字段统计才要这一块的视图。
       final Map<String, SrsNoteView?> views = await notes(part);
       final SrsNoteTypeChangePreview change = await previewNoteTypeChange(
         noteIds: part,
         targetTypeId: to.id,
-        fieldMap: plan.fieldMap,
         templateMap: templateMap,
-        views: views,
       );
       linked += change.linkedCards;
       dropped += change.droppedCards;
