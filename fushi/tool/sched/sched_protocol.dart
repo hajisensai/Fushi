@@ -277,7 +277,12 @@ const int kSchedProtocol = 1;
 /// (kDistHostExecutables in tool/test_flow/dist_plan.dart), and a suite that
 /// launches them asks for them, so an older daemon would place it on a node
 /// without them.
-const int kSchedGeneration = 34;
+///
+/// 35: a `Platform.isX` check that names every worker platform (windows,
+/// macos, linux) joined by `||` -- the same value on every node -- no longer
+/// pins its suite (dist_plan.dart `_platformInvariantChecks`, BUG-5917), so
+/// an older daemon would still hold such a suite for a macOS node.
+const int kSchedGeneration = 35;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

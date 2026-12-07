@@ -53,6 +53,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'test_flow/git_bash.dart';
+import 'test_flow/step_processes.dart';
 
 const String kLocalGateDefaultRepo = 'hajisensai/Fushi';
 const String kLocalGateContextPrefix = 'local-gate/';
@@ -430,19 +431,24 @@ class _Ran {
 }
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
+///
+/// Started through [StepProcesses] (a Job Object / process group of its
+/// own): what the command leaves behind -- a `flutter test` child, a stray
+/// `dart` -- ends with it instead of outliving the gate (the scheduler
+/// daemon heavy starts is spawned outside every job, sched_launch.dart).
 Future<_Ran> _run(
   String exe,
   List<String> args, {
   required String cwd,
   required File log,
   String? stdinText,
-}) async {
+}) => inStepProcesses((StepProcesses steps) async {
   final IOSink sink = log.openWrite(mode: FileMode.append);
   sink.writeln('\$ $exe ${args.join(' ')}   (in $cwd)');
   final StringBuffer out = StringBuffer();
   final Process p;
   try {
-    p = await Process.start(exe, args, workingDirectory: cwd);
+    p = await steps.start(exe, args, workingDirectory: cwd);
   } on ProcessException catch (e) {
     sink.writeln('could not start: $e');
     await sink.close();
@@ -459,10 +465,11 @@ Future<_Ran> _run(
   await p.stdin.close();
   final int code = await p.exitCode;
   await Future.wait(<Future<void>>[a, b]);
+  await steps.end(p);
   sink.writeln('-> exit $code');
   await sink.close();
   return _Ran(code, out.toString());
-}
+});
 
 String _git(String cwd, List<String> args) {
   final ProcessResult r = Process.runSync('git', args, workingDirectory: cwd);
@@ -606,6 +613,7 @@ Future<int> _gate(LocalGateOptions o) async {
     ], workingDirectory: root);
   }
   final File setupLog = File('${logs.path}/setup.log');
+  if (setupLog.existsSync()) setupLog.deleteSync();
   _Ran setup = await _run(
     'git',
     <String>['worktree', 'add', '--detach', workdir, sha],
