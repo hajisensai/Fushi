@@ -158,6 +158,31 @@ List<List<String>> workflowPathFilters(String workflow) {
     if (list == null) throw StateError('paths: *$alias 没有对应的锚点');
     filters.add(list);
   }
+  filters.addAll(workflowInJobPathFilters(workflow));
+  return filters;
+}
+
+/// 挪进 job 里判定的路径门：`FUSHI_PATH_FILTER: |` 块（每行一个 glob，`#` 行与空行是注释，
+/// 语义与 `paths:` 相同）。必过检查所在的 workflow 不能挂 workflow 级 `paths:`（被过滤掉就不建
+/// run，必过检查永远等不到上报），清单改由 plan 一类的 job 按它判，守卫照旧读到它。
+List<List<String>> workflowInJobPathFilters(String workflow) {
+  final List<String> lines = workflow.split('\n');
+  final RegExp key = RegExp(r'^(\s*)FUSHI_PATH_FILTER:\s*\|\s*$');
+  final List<List<String>> filters = <List<String>>[];
+  for (int i = 0; i < lines.length; i++) {
+    final RegExpMatch? m = key.firstMatch(lines[i]);
+    if (m == null) continue;
+    final int indent = m.group(1)!.length;
+    final List<String> list = <String>[];
+    for (int j = i + 1; j < lines.length; j++) {
+      final String l = lines[j];
+      if (l.trim().isEmpty) continue;
+      if (l.length - l.trimLeft().length <= indent) break;
+      if (l.trimLeft().startsWith('#')) continue;
+      list.add(l.trim());
+    }
+    filters.add(list);
+  }
   return filters;
 }
 

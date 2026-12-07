@@ -11,10 +11,13 @@ name: PR merge gate
 # 红，合并前必然看得到。要放行，仓库有写权限的人给这条 PR 打上 `merge-approved`
 # 标签（打标签这个动作本身就是「许可」，且留在 PR 时间线上可追溯）。
 #
-# 注意这条 check 默认是**建议性**的——仓库当前没有任何分支保护/ruleset（刻意如此：
-# 本仓日常大量直推 develop，加 required check 会把直推一起挡掉）。要把它变成硬门，
-# 在 Settings → Branches 给 develop / main 加保护并把本 check 设为 required；那一步
-# 会连带改变直推工作流，属于用户决策，不由自动化代做。
+# 注意这条 check **不在** develop 的必过检查里（2026-12-07 起 develop 有 ruleset
+# 「develop: CI 红就不能合」，必过项见 docs/agent/rules-detail.md「合并走集成 PR」）：
+# GitHub 自 2026-12-02 起对公开仓库默认拦 `pull_request_target`，本 workflow 每次都是
+# startup_failure，在 PR 头上不出 check，设成必过会让每个 PR 永远等。放开要给仓库配一条
+# 显式允许 pull_request_target 的 Actions 事件策略（安全取舍，拍板项
+# infra-pr-merge-gate-prt-policy）；放开并确认它在 PR 头上稳定上报后，再把 author-allowlist
+# 加进 ruleset 的必过检查。
 #
 # 白名单只放两个人：仓库所有者，以及长期协作者 W1ght。改名单请连同下面的
 # 守卫测试 fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart 一起改。
