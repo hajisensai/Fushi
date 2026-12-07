@@ -770,6 +770,8 @@ void main() {
     expect((await other.note(noteId2))!.noteTypeId, other.lapisNoteTypeId);
     final SrsCardHistory h2 = await other.history(cardId2);
     expect(h2.all.single.id, SrsIds.remappedLog(cardId2, review.id));
+    // 原 ID 随日志落库（BUG-5768）：内核别名层按 remappedLog(卡, 原 ID) 验这条 ID，不再每次收尾整表重算。
+    expect(h2.all.single.extra[srsRemapOfKey], review.id);
     expect((await other.cardRow(cardId2))!.queue, before.queue);
   });
 

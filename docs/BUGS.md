@@ -196,7 +196,7 @@
 | [BUG-5770](bugs/BUG-5770-dist-worker-flutter-cache-growth.md) | ✅ | ✅ | dist worker 上 Flutter 的按配置构建缓存只增不减，吃掉十几 GB |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
 | [BUG-5768](bugs/BUG-5768-fushi-database-not-final.md) | ✅ | ✅ | fushi-database-not-final |
-| [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | 🚧 | 🚧 | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
+| [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | ✅ | ✅ | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
 | [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
 | [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
 | [BUG-5766](bugs/BUG-5766-ankidroid-parallel-build-deck-ignored.md) | ✅ | ✅ | ankidroid-parallel-build-deck-ignored |
