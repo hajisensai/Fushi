@@ -197,7 +197,7 @@ void main() {
       ).readAsStringSync();
       expect(
         mixin,
-        contains('if (!model.prefsRepo.screenOcrCardImage) return null;'),
+        contains('if (!_mixinPrefs.screenOcrCardImage) return null;'),
       );
       expect(
         'coverPath: coverPath,'.allMatches(mixin).length,
