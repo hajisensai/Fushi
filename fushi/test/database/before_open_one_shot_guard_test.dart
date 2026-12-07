@@ -22,8 +22,10 @@ void main() {
   final DartSource database = DartSource.file(
     '../packages/fushi_core/lib/src/database/database.dart',
   );
+  // `migration` 把升级阶梯（`_upgradeLadderMigration`）的 onUpgrade 包进跨进程升级锁
+  // （runUnderV183UpgradeLock），onCreate / beforeOpen 原样转交；三段内容都在阶梯里。
   final Expression strategy = database.arrowExpression(
-    'migration',
+    '_upgradeLadderMigration',
     owner: 'FushiDatabase',
   );
 
@@ -75,6 +77,14 @@ void main() {
         reason: label,
       );
     }
+    // 包阶梯的那一层只拿锁、转交，不另起订阅。
+    expect(
+      calledNames(
+        database.body('migration', owner: 'FushiDatabase'),
+      ).intersection(longLived),
+      isEmpty,
+      reason: 'migration',
+    );
     final List<File> migrations =
         Directory('../packages/fushi_core/lib/src/database/migrations')
             .listSync(recursive: true)
