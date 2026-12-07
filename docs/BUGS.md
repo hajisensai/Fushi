@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5194 条。点号进各自文件。
+> 共 5195 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -146,6 +146,7 @@
 | [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | ✅ | ✅ | channel-unsupported-error-escapes-boundary |
 | [BUG-5816](bugs/BUG-5816-native-load-rethrow-boundaries-narrow.md) | 🚧 | 🚧 | native-load-rethrow-boundaries-narrow |
 | [BUG-5815](bugs/BUG-5815-git-list-default-param-and-list-program-launch.md) | 🚧 | 🚧 | git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见 |
+| [BUG-5814](bugs/BUG-5814-android-native-build-hidden-libclang.md) | ✅ | ✅ | Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」 |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | ✅ | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
 | [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | ✅ | ✅ | native-always-rule4-cross-package-exits |
 | [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | ✅ | ✅ | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
