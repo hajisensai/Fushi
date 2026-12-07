@@ -285,8 +285,10 @@ void main() {
     addTearDown(vm.dispose);
     await vm.loaded;
     await untilRealAsync(
-      () async => (await srsCollectionMergeState(storage.core)).isEmpty,
-      what: '启动续做把半截合并做完',
+      () async =>
+          (await srsCollectionMergeState(storage.core)).isEmpty &&
+          await resolveSrsLibraryUid(db, baseProfileId: mangaId) == sharedUid,
+      what: '启动续做把半截合并做完、组合改指共享库',
     );
     expect(await resolveSrsLibraryUid(db, baseProfileId: mangaId), sharedUid);
   });
