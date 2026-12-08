@@ -67,12 +67,23 @@ WP_OOM_KILL='::fushi-dist oom-kill::'
 # <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
 WP_KILLED='::fushi-dist killed::'
 # The work's exit code, the last line on stdout of a script that started
-# work (sched_worker_config.dart kDistExitMarker): `<marker> <exit code>`.
-# The scheduler judges the work by it, so a 255 of the work's own is red and
-# not a dropped link, and a missing line with ssh's 255 / -1 is the link or
-# a signal (BUG-5974). Written by wp_exit only; never on a turn-down before
-# the work starts (busy, refused, short of memory), whose tags stand.
+# work (sched_worker_config.dart kDistExitMarker, DistExitLine):
+# `<marker> <nonce> <exit code>`. The scheduler judges the work by it, so a
+# 255 of the work's own is red and not a dropped link, and a missing line
+# with ssh's 255 / -1 is the link or a signal (BUG-5974). Written by wp_exit
+# only; never on a turn-down before the work starts (busy, refused, short of
+# memory), whose tags stand. <nonce> is the one the scheduler sent for this
+# step (DIST_EXIT_NONCE): taken out of the environment here, before any work
+# starts, so nothing the work prints can carry it -- a test or a build log
+# that prints a marker line cannot pass for the step's end. No nonce sent
+# (a shim, which takes no environment; a scheduler before generation 37):
+# no line at all.
 WP_EXIT='::fushi-dist exit::'
+WP_EXIT_NONCE=
+if [[ "${DIST_EXIT_NONCE:-}" =~ ^[0-9a-f]{16,64}$ ]]; then
+  WP_EXIT_NONCE=$DIST_EXIT_NONCE
+fi
+unset DIST_EXIT_NONCE
 # worker_run.sh: its batch's temp directory, or what it put there, was gone
 # when the batch ended (kDistTmpGoneMarker): `<marker> <what>`; and each
 # earlier batch's temp directory it removed before it started
@@ -662,10 +673,12 @@ wp_stop() {
 wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
 
 # Ends the script with exit code $1 of the work it started, after the line
-# WP_EXIT on stdout -- the last thing there, after all the work printed.
-# Quietly when the session is gone (as wp_report).
+# WP_EXIT on stdout -- the last thing there, after all the work printed --
+# when the scheduler sent a nonce. Quietly when the session is gone (as
+# wp_report).
 wp_exit() {
-  ( trap '' PIPE; echo "$WP_EXIT $1" 2> /dev/null )
+  [ -z "$WP_EXIT_NONCE" ] ||
+    ( trap '' PIPE; echo "$WP_EXIT $WP_EXIT_NONCE $1" 2> /dev/null )
   exit "$1"
 }
 

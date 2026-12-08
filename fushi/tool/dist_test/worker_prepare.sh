@@ -69,6 +69,10 @@ fi
 state=.git/fushi-dist
 mkdir -p "$state"
 if [ -z "${DIST_WATCH_PHASE:-}" ]; then
+  # The watch writes the step's exit line (worker_watch.sh finish): it gets
+  # the nonce worker_proc.sh took out of this script's environment; the
+  # prepare it runs never does.
+  [ -z "$WP_EXIT_NONCE" ] || export DIST_EXIT_NONCE="$WP_EXIT_NONCE"
   exec bash "$WD/worker_watch.sh" "$state" prepare \
     bash "$WD/worker_prepare.sh" ${commit:+"$commit"}
 fi

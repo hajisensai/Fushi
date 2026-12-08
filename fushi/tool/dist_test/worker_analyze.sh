@@ -11,7 +11,7 @@
 # passed to the analyzer relative to the directory it runs in
 # (distAnalyzeRelative), so its output reads as it does on the machine that
 # asked. stdout and the exit code are the analyzer's (once the analyze has
-# started, its last stdout line is `::fushi-dist exit:: <code>`,
+# started, its last stdout line is `::fushi-dist exit:: <nonce> <code>`,
 # worker_proc.sh wp_exit); its stderr joins its
 # stdout in order, as on a terminal: on a red run flutter analyze says its
 # verdict (`N issues found.`) on stderr, and the asking machine hears only

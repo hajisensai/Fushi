@@ -6,7 +6,7 @@
 # test/<...>_test.dart (integration_test/<...>_test.dart in itest mode) and
 # exist, nothing else is accepted. stdout is the `flutter test --reporter json`
 # event stream, the exit code is flutter's; once the batch has started, the
-# last stdout line is `::fushi-dist exit:: <code>` (worker_proc.sh wp_exit).
+# last stdout line is `::fushi-dist exit:: <nonce> <code>` (worker_proc.sh wp_exit).
 #
 # Two options are this script's own, taken off before the runner starts
 # (they reach it through any shim as plain `--name[=value]` options):
@@ -119,26 +119,41 @@ pid=
 # own temp dirs, which piled up to 30 GB under a worker account's system
 # TMPDIR.
 #
-# It sits in the account's own temp directory (TMPDIR, else /tmp), never in
-# the checkout: flutter_tools writes each test file's whole-program kernel
-# there twice (output.dill, then its copy listener.dart.dill, ~420 MB each),
-# so a batch of 200 files streams some 170 GB of throwaway data through it,
-# and the suites' own SQLite files and fsyncs live there too. On self-linux,
-# whose checkout disk is a virtual disk mounted with online discard, that
-# stream held the disk at ~400 MB/s with ~150 ms per write, and fsync-heavy
-# suites (backup_*, srs_*, stat_facts_service) went from 4-6 s to 12-30 s and
-# hit flutter's 30 s timeout; its /tmp is tmpfs (2026-12-08, BUG-5971). The
-# system temp dir is where the machine's owner chose to put scratch data.
+# It sits in the node's scratch directory, never in the checkout:
+# flutter_tools writes each test file's whole-program kernel there twice
+# (output.dill, then its copy listener.dart.dill, ~420 MB each), so a batch
+# of 200 files streams some 170 GB of throwaway data through it, and the
+# suites' own SQLite files and fsyncs live there too. On self-linux, whose
+# checkout disk is a virtual disk mounted with online discard, that stream
+# held the disk at ~400 MB/s with ~150 ms per write, and fsync-heavy suites
+# went from 4-6 s to 12-30 s (2026-12-08, BUG-5971).
+#
+# The scratch directory is the node's to declare, never guessed from
+# TMPDIR / /tmp (BUG-5982): self-linux's /tmp is a 9.8 GB tmpfs with
+# usrquota (systemd puts a per-user quota on it), and its kernels went past
+# the quota -- `Disk quota exceeded` copying test.dart_NNN.dill, 14 suites
+# failed to load. It is, in order: DIST_SCRATCH_DIR; the first line of
+# ~/.fushi-dist/scratch-dir (the node owner's setting, for trusted and shim
+# workers alike); else /var/tmp (on disk; a Linux tmpfs is refused below),
+# on Windows the user's own %TEMP% (TMPDIR). Before every batch the
+# directory must be on disk (not tmpfs / ramfs), have DIST_SCRATCH_MIN_MB
+# (default 6144) free, and -- on a mount with user quotas -- be able to
+# take that much for this account (an fallocate probe, metadata only on a
+# disk filesystem). Short of any of these the batch is refused with an
+# `error: scratch ...` line before it starts (the scheduler sends it
+# elsewhere as a failure of this node), never left to fail inside a test.
 #
 # One directory per checkout (keyed by its path), private to this account
-# and kept across batches. The shared /tmp is world-writable and the name is
-# predictable, so a name found there is used only when it is a real directory
-# (never a symlink: `find -P` reports a link as type l), owned by this uid,
-# mode 700 -- in a sticky /tmp nobody else can then rename or replace it. If
-# another account took the name first, a fresh mktemp directory is used and
-# its path kept in <state>/batch-tmp-root for the next batches (checked the same
-# way). Windows: TMPDIR is the user's own %TEMP%, which msys reports without
-# POSIX modes, so only the type and the absence of a link are checked there.
+# and kept across batches. The scratch directory may be shared and the name
+# is predictable, so a name found there is used only when it is a real
+# directory (never a symlink: `find -P` reports a link as type l), owned by
+# this uid, mode 700 -- in a sticky directory nobody else can then rename or
+# replace it. If another account took the name first, a fresh mktemp
+# directory is used and its path kept in <state>/batch-tmp-root for the next
+# batches (checked the same way, and only while it is under the scratch
+# directory still declared). Windows: %TEMP% is the user's own, which msys
+# reports without POSIX modes, so only the type and the absence of a link
+# are checked there.
 tmp_root_ok() {
   [ -n "$1" ] && [ ! -L "$1" ] || return 1
   if [ -n "$windows" ]; then
@@ -147,18 +162,64 @@ tmp_root_ok() {
     [ -n "$(find "$1" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2> /dev/null)" ]
   fi
 }
-sys_tmp=${TMPDIR:-/tmp}
+scratch_refuse() { echo "error: scratch $*" >&2; exit 2; }
+if [ -n "${DIST_SCRATCH_DIR:-}" ]; then
+  sys_tmp=$DIST_SCRATCH_DIR
+  scratch_from=DIST_SCRATCH_DIR
+elif [ -s "$HOME/.fushi-dist/scratch-dir" ]; then
+  sys_tmp=$(sed -n 1p "$HOME/.fushi-dist/scratch-dir")
+  scratch_from="$HOME/.fushi-dist/scratch-dir"
+elif [ -n "$windows" ]; then
+  sys_tmp=${TMPDIR:-/tmp}
+  scratch_from=TMPDIR
+else
+  sys_tmp=/var/tmp
+  scratch_from=default
+fi
 sys_tmp=${sys_tmp%/}
+[ -n "$sys_tmp" ] && [ -d "$sys_tmp" ] ||
+  scratch_refuse "directory '$sys_tmp' ($scratch_from) does not exist"
+scratch_need=${DIST_SCRATCH_MIN_MB:-6144}
+case "$scratch_need" in
+  ''|*[!0-9]*) scratch_refuse "bad DIST_SCRATCH_MIN_MB '$scratch_need'" ;;
+esac
+if [ "$(uname -s)" = Linux ]; then
+  case "$(stat -f -c %T "$sys_tmp" 2> /dev/null)" in
+    tmpfs|ramfs)
+      scratch_refuse "directory $sys_tmp ($scratch_from) is on $(stat -f -c %T "$sys_tmp"): RAM, and systemd puts a per-user quota on it; name a directory on disk in ~/.fushi-dist/scratch-dir" ;;
+  esac
+fi
+scratch_free=$(df -Pk "$sys_tmp" 2> /dev/null | awk 'NR == 2 { print int($4 / 1024) }')
+case "$scratch_free" in
+  ''|*[!0-9]*) scratch_refuse "directory $sys_tmp ($scratch_from): free space unreadable" ;;
+esac
+[ "$scratch_free" -ge "$scratch_need" ] ||
+  scratch_refuse "directory $sys_tmp ($scratch_from) has $scratch_free MB free, a batch needs $scratch_need MB (DIST_SCRATCH_MIN_MB)"
 tmp_root=$(cat "$state/batch-tmp-root" 2> /dev/null)
+case "$tmp_root" in
+  "$sys_tmp"/fushi-dist-*) ;;
+  *) tmp_root= ;;
+esac
 if ! tmp_root_ok "$tmp_root"; then
   tmp_root="$sys_tmp/fushi-dist-$(id -u)-$(printf '%s' "$DIST_CHECKOUT" | cksum | cut -d' ' -f1)"
   mkdir -m 700 "$tmp_root" 2> /dev/null
   if ! tmp_root_ok "$tmp_root"; then
     tmp_root=$(mktemp -d "$sys_tmp/fushi-dist-$(id -u)-XXXXXXXX") &&
       tmp_root_ok "$tmp_root" ||
-      { echo "error: no private temp root under $sys_tmp" >&2; exit 2; }
+      scratch_refuse "no private temp root under $sys_tmp ($scratch_from)"
   fi
   echo "$tmp_root" > "$state/batch-tmp-root"
+fi
+# A per-user quota is not in df: where the mount has one, ask the
+# filesystem for the space as this account.
+if [ "$(uname -s)" = Linux ] && command -v fallocate > /dev/null 2>&1 &&
+   findmnt -n -o OPTIONS -T "$sys_tmp" 2> /dev/null | grep -Eq '(^|,)(usr|u|grp|g|prj)?quota(,|$)'; then
+  probe="$tmp_root/.space-probe.$$"
+  if ! fallocate -l "${scratch_need}M" "$probe" 2> /dev/null; then
+    rm -f "$probe"
+    scratch_refuse "directory $sys_tmp ($scratch_from) cannot take $scratch_need MB for uid $(id -u) (quota)"
+  fi
+  rm -f "$probe"
 fi
 tmp="$tmp_root/tmp-$$"
 tmp_made=

@@ -306,16 +306,22 @@ const int kSchedProtocol = 1;
 /// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
 ///
 /// 37: a remote batch is judged by the exit line its worker script writes
-/// last on stdout (sched_worker_config.dart kDistExitMarker, distRemoteEnd;
-/// BUG-5974): with it, its code is the verdict (the work's own 255 is red);
-/// without it, ssh's 255 is a lost connection and a negative code a remote
-/// process ended abnormally (a signal), both infra. An older daemon took
-/// every 255 for a lost connection and passed a -1 on as the tests' exit
-/// code. Each batch's ssh runs with `-E <file> -o LogLevel=DEBUG1`; a batch
+/// last on stdout (sched_worker_config.dart DistExitLine, distRemoteEnd;
+/// BUG-5974) under a nonce the daemon sends each step (`DIST_EXIT_NONCE`,
+/// a shim's `exit-line <nonce>` when its hello says `exit_line=yes`): only
+/// that exact line, as the last one, counts. With it, its code is the
+/// verdict (the work's own 255 is red); without it, ssh's 255 is a lost
+/// connection and a negative code a remote process ended abnormally (a
+/// signal), both infra -- for every ssh step, the control steps included.
+/// An older daemon took every 255 for a lost connection and passed a -1 on
+/// as the tests' exit code. Each batch's ssh runs with `-E <file> -o LogLevel=DEBUG1`; a batch
 /// that does not end clean keeps its ssh log, stdout and stderr under
 /// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
 /// in daemon.log; a batch whose temp directory was gone at its end says so
-/// to the job (SchedRemoteResult.tmpGone, BUG-5973).
+/// to the job (SchedRemoteResult.tmpGone, BUG-5973). A batch whose stdout
+/// is still open kSchedOutputDrain after its ssh exited is infra (cut on
+/// the way, BUG-5983), and a trusted worker's `"scratchDir"` goes to its
+/// batches as DIST_SCRATCH_DIR (BUG-5982).
 ///
 /// 38: a node whose batches keep ending in infra failures (3 in a row from
 /// 2 jobs, any kind) is quarantined in the machine's record until a

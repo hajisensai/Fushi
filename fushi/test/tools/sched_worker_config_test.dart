@@ -68,6 +68,38 @@ void main() {
     );
     expect(mac.platform, DistPlatform.macos);
     expect(mac.workdir, 'fushi-dist/work');
+    expect(mac.scratchDir, isNull);
+    final DistWorkerConfig linux = workers.firstWhere(
+      (DistWorkerConfig w) => w.name == 'self-linux',
+    );
+    expect(linux.scratchDir, '/var/tmp');
+    expect(linux.slot(2).scratchDir, '/var/tmp');
+  });
+
+  test('scratchDir (BUG-5982): an absolute plain path, ssh-trusted only', () {
+    DistWorkerConfig one(String kind, String scratch) => readDistWorkers(
+      '{"workers": [{"name": "n", "kind": "$kind", "os": "linux", '
+      '"host": "u@h", "scratchDir": "$scratch"}]}',
+    ).single;
+    expect(one('ssh-trusted', '/data/scratch').scratchDir, '/data/scratch');
+    for (final String bad in <String>['rel/dir', '/a/../b', r'/a b', r'/$x']) {
+      expect(
+        () => one('ssh-trusted', bad),
+        throwsA(isA<DistConfigError>()),
+        reason: bad,
+      );
+    }
+    expect(
+      () => one('ssh-shim', '/data/scratch'),
+      throwsA(isA<DistConfigError>()),
+    );
+    expect(
+      () => readDistWorkers(
+        '{"workers": [{"name": "n", "kind": "local", "os": "linux", '
+        '"scratchDir": "/x"}]}',
+      ),
+      throwsA(isA<DistConfigError>()),
+    );
   });
 
   group('rejects', () {
@@ -194,14 +226,83 @@ void main() {
       stderr: stderr,
     );
 
-    test('the exit line is read back, nothing else is one', () {
-      expect(distExitMarkerLine('$kDistExitMarker 255'), 255);
-      expect(distExitMarkerLine('  $kDistExitMarker 0\r'), 0);
-      expect(distExitMarkerLine('$kDistExitMarker 143'), 143);
-      expect(distExitMarkerLine('$kDistExitMarker'), isNull);
-      expect(distExitMarkerLine('$kDistExitMarker x'), isNull);
-      expect(distExitMarkerLine('{"type":"done"}'), isNull);
-      expect(distExitMarkerLine('$kDistPeakMarker 12'), isNull);
+    const String nonce = '00112233445566778899aabbccddeeff';
+    final DistExitLine line = DistExitLine(nonce);
+    const String exit = '$kDistExitMarker $nonce';
+
+    test('the exit line is read back exactly under its nonce, nothing '
+        'else is one', () {
+      expect(line.env, 'DIST_EXIT_NONCE=$nonce');
+      expect(line.code('$exit 255'), 255);
+      expect(line.code('$exit 0'), 0);
+      expect(line.code('$exit -1'), -1);
+      // Padded, another nonce, none, no code, something after it.
+      expect(line.code('  $exit 0'), isNull);
+      expect(line.code('$exit 0\r'), isNull);
+      expect(line.code('$exit 0 '), isNull);
+      expect(line.code('$kDistExitMarker ffffffffffffffff 0'), isNull);
+      expect(line.code('$kDistExitMarker 0'), isNull);
+      expect(line.code(exit), isNull);
+      expect(line.code('$exit x'), isNull);
+      expect(line.code('$exit +1'), isNull);
+      expect(line.code('{"type":"done"}'), isNull);
+      expect(line.code('$kDistPeakMarker 12'), isNull);
+    });
+
+    test('a nonce is 16-64 lowercase hex, fresh for each step', () {
+      expect(() => DistExitLine('abc'), throwsArgumentError);
+      expect(() => DistExitLine('0123456789ABCDEF'), throwsArgumentError);
+      expect(() => DistExitLine('0123456789abcdef 1'), throwsArgumentError);
+      final DistExitLine a = DistExitLine.fresh();
+      final DistExitLine b = DistExitLine.fresh();
+      expect(a.nonce, hasLength(32));
+      expect(a.nonce, isNot(b.nonce));
+    });
+
+    test('only the last line of the whole stdout is the exit line', () {
+      expect(line.split('a\nb\n$exit 3\n'), (marked: 3, out: 'a\nb\n'));
+      expect(line.split('$exit 3'), (marked: 3, out: ''));
+      // Printed by the work and followed by more: output, no exit line.
+      expect(line.split('a\n$exit 0\nb\n'), (
+        marked: null,
+        out: 'a\n$exit 0\nb\n',
+      ));
+      expect(line.split('a\n$exit 0\n\n').marked, isNull);
+      expect(line.split('').marked, isNull);
+    });
+
+    test('streamed, a line like the exit line is held until the next one '
+        '(then it was output) or the end (then it was the last)', () {
+      final List<String> out = <String>[];
+      final DistExitTail tail = DistExitTail(line, out.add)
+        ..add('a')
+        ..add('$exit 0');
+      expect(out, <String>['a']);
+      expect(tail.marked, 0);
+      tail.add('b');
+      expect(out, <String>['a', '$exit 0', 'b']);
+      expect(tail.marked, isNull);
+      tail.add('$exit 1');
+      expect(tail.marked, 1);
+      // No nonce sent: nothing is an exit line.
+      final List<String> plain = <String>[];
+      final DistExitTail none = DistExitTail(null, plain.add)..add('$exit 0');
+      expect(plain, <String>['$exit 0']);
+      expect(none.marked, isNull);
+    });
+
+    test('every ssh session that brought no code of the far end is said in '
+        'words; one that did is not', () {
+      expect(
+        distRemoteNoAnswer(const DistRemoteConnectionLost(255)),
+        contains('ssh connection failed (exit 255'),
+      );
+      expect(
+        distRemoteNoAnswer(const DistRemoteAbnormal(-1)),
+        contains('ended abnormally (ssh exit -1'),
+      );
+      expect(distRemoteNoAnswer(const DistRemoteMarked(255)), isNull);
+      expect(distRemoteNoAnswer(const DistRemoteUnmarked(1)), isNull);
     });
 
     test('a prepare\'s whole stdout: its last exit line, and the output '
