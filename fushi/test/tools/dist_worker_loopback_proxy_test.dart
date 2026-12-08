@@ -90,8 +90,9 @@ Future<void> main(List<String> a) async {
   // Async: the server above answers on this isolate's event loop, which a
   // Process.runSync would block.
   Future<ProcessResult> connect({required bool viaWorkerProc}) {
-    final String proc = File('tool/dist_test/worker_proc.sh').absolute.path
-        .replaceAll(r'\', '/');
+    final String proc = File(
+      'tool/dist_test/worker_proc.sh',
+    ).absolute.path.replaceAll(r'\', '/');
     return Process.run(
       _bash(),
       <String>[
@@ -139,8 +140,9 @@ Future<void> main(List<String> a) async {
         '-c',
         '. "\$1" && echo "\$NO_PROXY"',
         '-',
-        File('tool/dist_test/worker_proc.sh').absolute.path
-            .replaceAll(r'\', '/'),
+        File(
+          'tool/dist_test/worker_proc.sh',
+        ).absolute.path.replaceAll(r'\', '/'),
       ],
       environment: <String, String>{
         'PATH': ?Platform.environment['PATH'],
@@ -169,8 +171,9 @@ Future<void> main(List<String> a) async {
             'http_proxy=http://lower:1 HTTP_PROXY=http://upper:2; '
             '${viaWorkerProc ? '. "\$1" && ' : ''}$probe',
         '-',
-        File('tool/dist_test/worker_proc.sh').absolute.path
-            .replaceAll(r'\', '/'),
+        File(
+          'tool/dist_test/worker_proc.sh',
+        ).absolute.path.replaceAll(r'\', '/'),
       ],
       environment: <String, String>{
         for (final MapEntry<String, String> e in Platform.environment.entries)
