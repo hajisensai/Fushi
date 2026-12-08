@@ -121,7 +121,9 @@ void main() {
       final SettingsSearchEntry media = entries.firstWhere(
         (entry) => entry.item.id == 'card_creation.anki.mining_audio_quality',
       );
-      expect(media.isBodyEntry, isTrue);
+      // 「卡片媒体」子页整页是 schema 行（拍板项 design-card-media-panel-to-schema），
+      // 不再是手工搜索登记。
+      expect(media.isBodyEntry, isFalse);
       expect(media.hasRevealTarget, isTrue);
       expect(media.subPagePath, hasLength(1));
       expect(media.subPagePath.single.id, 'card_creation.media.open');

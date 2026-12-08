@@ -343,6 +343,11 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'marks the pull request head commit `gate` = success once ci-required '
       'is green (the hosted side of the develop ruleset gate); locally '
       'tool/local_gate.dart sets the same status',
+  'main.yml/merge-permission':
+      'checks the pull request author against the merge allowlist (or the '
+      'merge-approved label) from the live pull request; locally '
+      'tool/local_gate.dart --pr applies the same rule before it runs '
+      'anything',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',
