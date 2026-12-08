@@ -61,6 +61,7 @@ import '../test_flow/dist_plan.dart'
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import 'sched_batch_logs.dart';
 import 'sched_model.dart' show schedSlotLabel;
 import 'sched_exes.dart';
 import 'sched_proc.dart' show collectDistProcess;
@@ -77,8 +78,15 @@ import 'sched_worker_config.dart'
         distCollapseProgress,
         distGitSshProgram,
         distLastProgressLine,
+        DistRemoteAbnormal,
+        DistRemoteConnectionLost,
+        DistRemoteMarked,
+        DistRemoteUnmarked,
+        distExitMarkerLine,
         distMachineFailureLine,
+        distRemoteEnd,
         distRemoteExitCode,
+        distWorkerTmpLine,
         distSshExecutable,
         distWorkerMemoryLine,
         distWorkerSaidStalled,
@@ -272,11 +280,15 @@ const String kSchedNotEndedMarker = 'what is left there was not ended';
 ///
 /// [claims] is this machine's record of who uses which remote slot
 /// (sched_remote_claims.dart), shared by every scheduler here.
+///
+/// [batchLogs] keeps each batch's ssh log and streams when it does not end
+/// clean (sched_batch_logs.dart).
 List<SchedRemote> createSchedRemotes(
   String configPath, {
   required String slotScript,
   required SchedWorkerFilesFn workerFiles,
   required SchedRemoteClaims claims,
+  SchedBatchLogs? batchLogs,
   SchedProcessStart? start,
   SchedProcessKill? killTree,
 }) {
@@ -303,6 +315,7 @@ List<SchedRemote> createSchedRemotes(
           slotScript: slotScript,
           workerFiles: workerFiles,
           claims: claims,
+          batchLogs: batchLogs,
           start: start,
           killTree: killTree,
         ),
@@ -459,11 +472,13 @@ class SshSchedRemote implements SchedRemote {
     required String slotScript,
     required SchedWorkerFilesFn workerFiles,
     required SchedRemoteClaims claims,
+    SchedBatchLogs? batchLogs,
     SchedProcessStart? start,
     SchedProcessKill? killTree,
     DateTime Function()? clock,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
+       _batchLogs = batchLogs,
        _startGiven = start,
        _endGiven = killTree,
        _clock = clock ?? DateTime.now,
@@ -480,6 +495,10 @@ class SshSchedRemote implements SchedRemote {
        ];
 
   final DistWorkerConfig config;
+
+  /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
+  /// kept when it does not end clean; null: none are written.
+  final SchedBatchLogs? _batchLogs;
 
   /// worker_slot.sh with LF line ends (see [createSchedRemotes]).
   final String _slotScript;
@@ -1450,13 +1469,18 @@ class SshSchedRemote implements SchedRemote {
       return infra(e.message);
     }
     if (s.killed) return infra('killed');
+    // ssh's own log of the session and the batch's streams, kept when it
+    // does not end clean (sched_batch_logs.dart, BUG-5974).
+    final SchedBatchLog? transcript = _batchLogs?.open(name, slot);
     final Process p;
     try {
       p = await _start(distSshExecutable(), <String>[
+        ...?transcript?.sshOptions,
         ..._sshBase,
         request.remote,
       ]);
     } on Object catch (e) {
+      await transcript?.finish(keep: false);
       return infra('could not start ssh: $e');
     }
     s.process = p;
@@ -1482,7 +1506,13 @@ class SshSchedRemote implements SchedRemote {
     int? oomKills;
     int? killedExit;
     DistMemShort? memShort;
+    int? marked;
+    String? tmpGone;
     final Future<void> out = p.stdout
+        .map((List<int> bytes) {
+          transcript?.out(bytes);
+          return bytes;
+        })
         .transform(decoder)
         .transform(const LineSplitter())
         .forEach((String line) {
@@ -1491,10 +1521,20 @@ class SshSchedRemote implements SchedRemote {
             heard = true;
             return;
           }
+          // How the work ended (worker_proc.sh wp_exit), not its output.
+          final int? said = distExitMarkerLine(line);
+          if (said != null) {
+            marked = said;
+            return;
+          }
           printed = true;
           onLine(line);
         });
     final Future<void> err = p.stderr
+        .map((List<int> bytes) {
+          transcript?.err(bytes);
+          return bytes;
+        })
         .transform(decoder)
         .transform(const LineSplitter())
         .forEach((String line) {
@@ -1513,6 +1553,16 @@ class SshSchedRemote implements SchedRemote {
             oomKills = said.oomKills ?? oomKills;
             killedExit = said.killedExit ?? killedExit;
             memShort = said.memShort ?? memShort;
+            log(line);
+            return;
+          }
+          // Its temp directory: gone at the end, or an earlier batch's
+          // removed at the start (worker_run.sh, BUG-5973).
+          final ({String? tmpGone, String? swept})? tmp = distWorkerTmpLine(
+            line,
+          );
+          if (tmp != null) {
+            tmpGone = tmp.tmpGone ?? tmpGone;
             log(line);
             return;
           }
@@ -1557,23 +1607,142 @@ class SshSchedRemote implements SchedRemote {
     s.process = null;
     s.confirmed = _clock();
     if (s.killed && ended == null) ended = 'killed';
-    if (ended != null) return infra(ended!);
 
-    final String stderr = errors.toString();
+    final SchedRemoteResult judged = ended != null
+        ? infra(ended!)
+        : _judge(
+            exitCode: exitCode,
+            marked: marked,
+            printed: printed,
+            stderr: errors.toString(),
+            transcript: transcript,
+            ran: watch.elapsed,
+            peakMb: peakMb,
+            peakNone: peakNone,
+            overCap: overCap,
+            oomKills: oomKills,
+            killedExit: killedExit,
+            memShort: memShort,
+            s: s,
+          );
+    // Turned down before it started (busy, short of memory, the lock gone
+    // between batches): nothing ran, nothing to keep -- those come by the
+    // hundred on a busy night.
+    final bool notStarted = judged.memShort != null || judged.infraKind != null;
+    final bool clean =
+        notStarted ||
+        (judged.exitCode == 0 && judged.infra == null && tmpGone == null);
+    final String? kept = await transcript?.finish(keep: !clean);
+    if (tmpGone != null) {
+      log(
+        'the batch\'s temp directory was gone when it ended: $tmpGone '
+        '(removed from outside while it ran, BUG-5973)',
+      );
+    }
+    if (kept != null) {
+      log('batch transcript (ssh log, stdout, stderr) kept at $kept');
+    }
+    if (kept == null && tmpGone == null) return judged;
+    return SchedRemoteResult(
+      exitCode: judged.exitCode,
+      ran: judged.ran,
+      infra: judged.infra == null || kept == null
+          ? judged.infra
+          : '${judged.infra} [transcript: $kept]',
+      peakMb: judged.peakMb,
+      peakNone: judged.peakNone,
+      overCap: judged.overCap,
+      memShort: judged.memShort,
+      oomKills: judged.oomKills,
+      killedExit: judged.killedExit,
+      infraKind: judged.infraKind,
+      tmpGone: tmpGone,
+      transcript: kept,
+    );
+  }
+
+  /// What a batch whose ssh exited [exitCode] by itself came to: a verdict
+  /// (the code its worker said in its exit line, else ssh's), or an
+  /// infrastructure failure -- the connection lost, the remote process
+  /// ended abnormally, or the worker turning it down (busy, refused, short
+  /// of memory, toolchain missing).
+  SchedRemoteResult _judge({
+    required int exitCode,
+    required int? marked,
+    required bool printed,
+    required String stderr,
+    required SchedBatchLog? transcript,
+    required Duration ran,
+    required int? peakMb,
+    required String? peakNone,
+    required ({int capMb, int seenMb})? overCap,
+    required int? oomKills,
+    required int? killedExit,
+    required DistMemShort? memShort,
+    required _Slot s,
+  }) {
+    SchedRemoteResult infra(String why, [SchedRemoteFailureKind? kind]) =>
+        SchedRemoteResult(exitCode: 1, ran: ran, infra: why, infraKind: kind);
+    SchedRemoteResult verdict(int code) => SchedRemoteResult(
+      exitCode: code,
+      ran: ran,
+      peakMb: peakMb,
+      peakNone: peakMb == null ? peakNone : null,
+      overCap: overCap,
+      oomKills: oomKills,
+      killedExit: killedExit,
+    );
     final String tail = _tail(stderr);
-    final int code = distRemoteExitCode(
+    // What ssh's own log says of the session's end (sched_batch_logs.dart):
+    // with -E, ssh's own messages are there instead of on its stderr.
+    String sshSaid() {
+      if (transcript == null) return '';
+      final ({bool exitStatus, bool exitSignal, List<String> said}) w =
+          transcript.sshSays();
+      final String end = w.exitSignal
+          ? 'the far end sent exit-signal'
+          : w.exitStatus
+          ? 'the far end sent exit-status'
+          : 'the far end sent no exit status';
+      return '; ssh log: $end'
+          '${w.said.isEmpty ? '' : ', ssh said: ${w.said.join(' | ')}'}';
+    }
+
+    String tailed(String what) => tail.isEmpty ? what : '$what: $tail';
+
+    final int code;
+    switch (distRemoteEnd(
       exitCode,
+      marked: marked,
       printedNothing: !printed,
       stderr: stderr,
-    );
-    if (exitCode == kSshConnectionFailure) {
-      return infra('ssh connection failed (exit $exitCode): $tail');
+    )) {
+      case DistRemoteMarked(code: final int said):
+        // The work ran and its worker said how it ended: that is the
+        // verdict, a 255 of its own included (BUG-5974).
+        return verdict(said);
+      case DistRemoteConnectionLost():
+        return infra(
+          tailed(
+            'ssh connection failed (exit $exitCode, no exit line from the '
+            'worker)${sshSaid()}',
+          ),
+        );
+      case DistRemoteAbnormal():
+        return infra(
+          tailed(
+            'the remote process ended abnormally (ssh exit $exitCode: ended '
+            'by a signal, no exit line from the worker)${sshSaid()}',
+          ),
+        );
+      case DistRemoteUnmarked(code: final int c):
+        code = c;
     }
     final DistMemShort? short = memShort;
     if (short != null && !printed) {
       return SchedRemoteResult(
         exitCode: 1,
-        ran: watch.elapsed,
+        ran: ran,
         infra:
             'the machine has ${short.availMb} MB available, '
             '${short.heldMb} MB of it held for other admitted work, and keeps '
@@ -1606,15 +1775,7 @@ class SshSchedRemote implements SchedRemote {
     if (distWorkerSaidStalled(code, stderr) && !printed) {
       return infra('stalled: $tail');
     }
-    return SchedRemoteResult(
-      exitCode: code,
-      ran: watch.elapsed,
-      peakMb: peakMb,
-      peakNone: peakMb == null ? peakNone : null,
-      overCap: overCap,
-      oomKills: oomKills,
-      killedExit: killedExit,
-    );
+    return verdict(code);
   }
 
   /// The remote command and stdin of one batch. Throws [DistWorkerError]

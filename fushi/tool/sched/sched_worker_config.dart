@@ -96,6 +96,110 @@ int distRemoteExitCode(
   return exitCode;
 }
 
+/// The line a worker script writes to **stdout** as the last thing before
+/// it exits from work it started (worker_proc.sh `WP_EXIT`, `wp_exit`):
+/// `<marker> <exit code>` -- at the end of a batch / analyze / build and in
+/// its TERM / INT / HUP trap. On stdout, after everything the work printed
+/// there, so whoever reads it has the work's whole output (BUG-5974). Not
+/// written when the script turns the work down before it starts (busy,
+/// refused, short of memory, toolchain missing): those keep their tags
+/// ([distRemoteExitCode]). Not part of the step's output.
+const String kDistExitMarker = '::fushi-dist exit::';
+
+/// The exit code a [kDistExitMarker] line carries; null for any other line.
+int? distExitMarkerLine(String line) {
+  final String l = line.trim();
+  if (!l.startsWith('$kDistExitMarker ')) return null;
+  return int.tryParse(l.substring(kDistExitMarker.length).trim());
+}
+
+/// The line worker_run.sh writes to stderr when, as its batch ends, its own
+/// temp directory (TMPDIR of the tests) or what it put there is gone
+/// (worker_proc.sh `WP_TMP_GONE`): `<marker> <what>`. Something outside
+/// the batch removed it while the batch ran (BUG-5973). Not part of the
+/// step's output.
+const String kDistTmpGoneMarker = '::fushi-dist tmp-gone::';
+
+/// The line worker_run.sh writes to stderr for each temp directory of an
+/// earlier batch of its checkout it removes before it starts
+/// (worker_proc.sh `WP_SWEPT`): `<marker> <path>`. If that batch was still
+/// running, this is who removed its temp directory (BUG-5973). Not part of
+/// the step's output.
+const String kDistSweptMarker = '::fushi-dist swept::';
+
+/// What a [kDistTmpGoneMarker] / [kDistSweptMarker] line says (null: the
+/// line is neither).
+({String? tmpGone, String? swept})? distWorkerTmpLine(String line) {
+  final String l = line.trim();
+  if (l.startsWith('$kDistTmpGoneMarker ')) {
+    return (
+      tmpGone: l.substring(kDistTmpGoneMarker.length).trim(),
+      swept: null,
+    );
+  }
+  if (l.startsWith('$kDistSweptMarker ')) {
+    return (tmpGone: null, swept: l.substring(kDistSweptMarker.length).trim());
+  }
+  return null;
+}
+
+/// How a remote step's ssh session ended, as far as this end can tell
+/// ([distRemoteEnd]).
+sealed class DistRemoteEnd {
+  const DistRemoteEnd();
+}
+
+/// The worker script said, as its last line, the exit code of its work
+/// ([kDistExitMarker]): that is the step's verdict, whatever ssh's own exit
+/// code (a 255 included: the work's own 255 is red, not a dropped link).
+final class DistRemoteMarked extends DistRemoteEnd {
+  const DistRemoteMarked(this.code);
+  final int code;
+}
+
+/// ssh exited [kSshConnectionFailure] and no exit line came: the
+/// connection failed (or dropped before the work could report), a failure
+/// of the node and no verdict on the work.
+final class DistRemoteConnectionLost extends DistRemoteEnd {
+  const DistRemoteConnectionLost(this.sshExit);
+  final int sshExit;
+}
+
+/// ssh's exit code is negative and no exit line came: the remote command
+/// was ended by a signal (Windows OpenSSH reports a remote `exit-signal`
+/// so, measured 2026-12-08: -1 with nothing on stderr). The process ended
+/// abnormally; its code is no verdict on the work.
+final class DistRemoteAbnormal extends DistRemoteEnd {
+  const DistRemoteAbnormal(this.sshExit);
+  final int sshExit;
+}
+
+/// No exit line (a turn-down before the work started, or a worker whose
+/// scripts predate the line): ssh's exit code, read back from the stderr
+/// tag where a Windows sshd squashed it ([distRemoteExitCode]).
+final class DistRemoteUnmarked extends DistRemoteEnd {
+  const DistRemoteUnmarked(this.code);
+  final int code;
+}
+
+/// How a remote step ended: [marked] is the code of its [kDistExitMarker]
+/// line (the last one), null when none came; [sshExit] is ssh's exit code.
+DistRemoteEnd distRemoteEnd(
+  int sshExit, {
+  required int? marked,
+  required bool printedNothing,
+  required String stderr,
+}) {
+  if (marked != null) return DistRemoteMarked(marked);
+  if (sshExit == kSshConnectionFailure) {
+    return DistRemoteConnectionLost(sshExit);
+  }
+  if (sshExit < 0) return DistRemoteAbnormal(sshExit);
+  return DistRemoteUnmarked(
+    distRemoteExitCode(sshExit, printedNothing: printedNothing, stderr: stderr),
+  );
+}
+
 enum DistWorkerKind {
   /// This checkout (the scheduler's local node).
   local,

@@ -6,7 +6,8 @@
 # Targets, options and tasks are checked against the same fixed lists as
 # test_flow/dist_plan.dart (distBuildOf); anything else is refused (exit 2).
 # Nothing built here leaves this machine: stdout is the build's log, the exit
-# code the build's. Exit 78: part of the toolchain is missing, nothing was
+# code the build's (once the build has started, its last stdout line is
+# `::fushi-dist exit:: <code>`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
 # An Android release build needs a signing key and the app's Rust libraries
@@ -173,7 +174,7 @@ esac
 # The holder record and the heartbeat of the checkout lock, as in
 # worker_run.sh (worker_proc.sh).
 pid=
-trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" build
 
 # Everything goes to a file, printed at the end: Gradle and the Flutter tool
@@ -202,7 +203,7 @@ finish() {
   fi
   wp_work_end "$state" "$1"
   cat "$log"
-  exit "$1"
+  wp_exit "$1"
 }
 
 if [ "$need" = android ]; then

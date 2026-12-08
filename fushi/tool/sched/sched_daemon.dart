@@ -72,6 +72,7 @@ import 'sched_launch.dart';
 import 'sched_model.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
+import 'sched_batch_logs.dart' show SchedBatchLogs, kSchedBatchLogsDir;
 import 'sched_remote.dart';
 import 'sched_remote_claims.dart' show SchedRemoteClaims, kSchedRemoteSlotsDir;
 import 'sched_remote_nodes.dart';
@@ -656,7 +657,11 @@ class SchedDaemon {
          files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
          why: 'not read yet',
        ),
-       _remotesOf = _remotesSource(remotes, resources),
+       _remotesOf = _remotesSource(
+         remotes,
+         resources,
+         heavyDir ?? stateDir.parent,
+       ),
        // Only a real daemon (its resources loaded) goes to the network for
        // develop's worker scripts; one with injected remotes is told how.
        officialScripts =
@@ -739,7 +744,11 @@ class SchedDaemon {
     SchedWorkerFilesBox files,
     SchedRemoteClaims claims,
   )
-  _remotesSource(SchedRemotesFn? remotes, SchedResources? resources) {
+  _remotesSource(
+    SchedRemotesFn? remotes,
+    SchedResources? resources,
+    Directory heavyDir,
+  ) {
     if (remotes != null) {
       return (SchedWorkerFilesBox _, SchedRemoteClaims _) => remotes;
     }
@@ -755,6 +764,11 @@ class SchedDaemon {
           slotScript: resources.slotScript,
           workerFiles: () => box.read(),
           claims: claims,
+          // Every scheduler of this machine keeps them in one place, like
+          // the slot records.
+          batchLogs: SchedBatchLogs(
+            Directory('${heavyDir.path}/$kSchedBatchLogsDir'),
+          ),
         );
   }
 
@@ -2896,6 +2910,19 @@ class SchedDaemon {
       return;
     }
     _guard('remote result', () {
+      // The batch's temp directory was removed from outside while it ran
+      // (worker_run.sh, BUG-5973): its result may be a casualty of that, so
+      // the job's output says so next to it. run() logged it here already.
+      final String? tmpGone = r.tmpGone;
+      if (tmpGone != null) {
+        _send(j, 'note', <String, Object?>{
+          'text':
+              '${schedSlotLabel(n.name, t.slot)} ${t.id}: the batch\'s temp '
+              'directory was gone when it ended ($tmpGone): something on '
+              'that machine removed it while the batch ran (BUG-5973)'
+              '${r.transcript == null ? '' : '; transcript ${r.transcript}'}',
+        });
+      }
       if (t.killed) {
         _finishTask(t, exitCode: r.exitCode, infra: r.infra ?? 'killed');
         _sendRemoteLost(t, r.infra ?? 'killed');

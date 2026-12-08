@@ -1763,6 +1763,32 @@ void main() {
       );
     });
 
+    test('a batch whose temp directory was removed from outside says so to '
+        'the job next to its verdict, which stands (BUG-5973)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1');
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      r1.finish(
+        r1.running.keys.single,
+        exitCode: 1,
+        tmpGone: '/tmp/fushi-dist-501-1/tmp-77 (the batch TMPDIR)',
+        transcript: 'C:/heavy/dist-batch-logs/x',
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      final String note = ev
+          .whereType<SchedNote>()
+          .map((SchedNote n) => n.text)
+          .singleWhere((String t) => t.contains('temp directory was gone'));
+      expect(note, contains('/tmp/fushi-dist-501-1/tmp-77'));
+      expect(note, contains('C:/heavy/dist-batch-logs/x'));
+      expect(ev.whereType<SchedRemoteDone>().single.exitCode, 1);
+    });
+
     test('maxRun ends the job: remote killed, local told to stop', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
       final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
@@ -2872,6 +2898,8 @@ class _FakeRemote implements SchedRemote {
     ({int capMb, int seenMb})? overCap,
     int? oomKills,
     int? killedExit,
+    String? tmpGone,
+    String? transcript,
   }) {
     running
         .remove(slot)!
@@ -2884,6 +2912,8 @@ class _FakeRemote implements SchedRemote {
             overCap: overCap,
             oomKills: oomKills,
             killedExit: killedExit,
+            tmpGone: tmpGone,
+            transcript: transcript,
           ),
         );
   }

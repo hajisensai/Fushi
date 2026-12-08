@@ -5,7 +5,8 @@
 # Test files arrive one per line on stdin; each must look like
 # test/<...>_test.dart (integration_test/<...>_test.dart in itest mode) and
 # exist, nothing else is accepted. stdout is the `flutter test --reporter json`
-# event stream, the exit code is flutter's.
+# event stream, the exit code is flutter's; once the batch has started, the
+# last stdout line is `::fushi-dist exit:: <code>` (worker_proc.sh wp_exit).
 #
 # Two options are this script's own, taken off before the runner starts
 # (they reach it through any shim as plain `--name[=value]` options):
@@ -160,16 +161,48 @@ if ! tmp_root_ok "$tmp_root"; then
   echo "$tmp_root" > "$state/batch-tmp-root"
 fi
 tmp="$tmp_root/tmp-$$"
+tmp_made=
+# Whether this batch's temp directory is still there, as the batch ends
+# (BUG-5973: a batch's session directory under it vanished mid-run): says
+# on stderr what is gone -- the checkout's temp root, the batch's TMPDIR, or
+# only the stamp this script put in it (the TMPDIR was emptied).
+batch_tmp_check() {
+  [ -n "$tmp_made" ] || return 0
+  if [ ! -d "$tmp_root" ]; then
+    wp_report "$WP_TMP_GONE $tmp_root (the checkout's temp root)"
+  elif [ ! -d "$tmp" ]; then
+    wp_report "$WP_TMP_GONE $tmp (the batch's TMPDIR)"
+  elif [ ! -f "$tmp/.fushi-batch" ]; then
+    wp_report "$WP_TMP_GONE $tmp/.fushi-batch (the batch's TMPDIR was emptied)"
+  fi
+}
 # worker_kill.sh, or the heartbeat once the ssh session is gone, stops this
 # script; its trap takes the test tree down, so no further chunk / file
 # starts (worker_proc.sh: the holder record and the lock's heartbeat).
-trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
+trap '[ -n "$pid" ] && wp_kill "$pid"; batch_tmp_check; wp_work_end "$state"; rm -rf "$tmp"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" run
 # Only now, holding the checkout, may another batch's temp dirs go: an
 # invocation that is turned away (lock lost, memory short) must not remove
-# the temp root of the batch that does hold it.
-rm -rf "$state"/tmp-* "$tmp_root"/tmp-*
+# the temp root of the batch that does hold it. Each one removed is said on
+# stderr with the stamp of the batch it was made for and whether that batch's
+# process still runs: if it does, this is who took its temp dir (BUG-5973).
+for d in "$state"/tmp-* "$tmp_root"/tmp-*; do
+  [ -e "$d" ] || [ -L "$d" ] || continue
+  owner=$(cat "$d/.fushi-batch" 2> /dev/null | tr '
+' ' ')
+  owner_pid=${d##*/tmp-}
+  alive=gone
+  case "$owner_pid" in
+    ''|*[!0-9]*) alive=unknown ;;
+    *) kill -0 "$owner_pid" 2> /dev/null && alive=running ;;
+  esac
+  wp_report "$WP_SWEPT $d (by pid $$; ${owner:-no stamp }pid $owner_pid $alive)"
+  rm -rf "$d"
+done
 mkdir -p "$tmp"
+printf 'pid=%s started=%s
+' "$$" "$(date +%s)" > "$tmp/.fushi-batch"
+tmp_made=1
 export TMPDIR="$tmp"
 if [ -n "$windows" ]; then
   # Dart reads TEMP / TMP on Windows.
@@ -300,6 +333,7 @@ else
     fi
   done
 fi
+batch_tmp_check
 wp_work_end "$state" "$rc"
 rm -rf "$tmp"
-exit "$rc"
+wp_exit "$rc"

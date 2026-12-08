@@ -62,6 +62,19 @@ WP_OOM_KILL='::fushi-dist oom-kill::'
 # not kill it (sched_worker_config.dart kDistKilledMarker): `<marker>
 # <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
 WP_KILLED='::fushi-dist killed::'
+# The work's exit code, the last line on stdout of a script that started
+# work (sched_worker_config.dart kDistExitMarker): `<marker> <exit code>`.
+# The scheduler judges the work by it, so a 255 of the work's own is red and
+# not a dropped link, and a missing line with ssh's 255 / -1 is the link or
+# a signal (BUG-5974). Written by wp_exit only; never on a turn-down before
+# the work starts (busy, refused, short of memory), whose tags stand.
+WP_EXIT='::fushi-dist exit::'
+# worker_run.sh: its batch's temp directory, or what it put there, was gone
+# when the batch ended (kDistTmpGoneMarker): `<marker> <what>`; and each
+# earlier batch's temp directory it removed before it started
+# (kDistSweptMarker): `<marker> <path>` (BUG-5973).
+WP_TMP_GONE='::fushi-dist tmp-gone::'
+WP_SWEPT='::fushi-dist swept::'
 
 # Loopback never goes through a proxy. Dart's HttpClient has no loopback
 # exemption of its own: it sends a request to 127.0.0.1 through http_proxy
@@ -608,6 +621,14 @@ wp_stop() {
 # exit -- every work now reports a line as it ends (a peak or
 # WP_PEAK_NONE), so that would turn every such end into a 141.
 wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
+
+# Ends the script with exit code $1 of the work it started, after the line
+# WP_EXIT on stdout -- the last thing there, after all the work printed.
+# Quietly when the session is gone (as wp_report).
+wp_exit() {
+  ( trap '' PIPE; echo "$WP_EXIT $1" 2> /dev/null )
+  exit "$1"
+}
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's
 # exit status when it ran to an end.

@@ -185,9 +185,13 @@ class SchedRemoteResult {
     this.oomKills,
     this.killedExit,
     this.infraKind,
+    this.tmpGone,
+    this.transcript,
   });
 
-  /// The worker's exit code (distRemoteExitCode applied).
+  /// The worker's exit code: the one its exit line said
+  /// (sched_worker_config.dart kDistExitMarker), else ssh's with
+  /// distRemoteExitCode applied.
   final int exitCode;
   final Duration ran;
 
@@ -227,6 +231,16 @@ class SchedRemoteResult {
   /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
   /// kDistKilledMarker).
   final int? killedExit;
+
+  /// Non-null: the batch's own temp directory, or what it put there, was
+  /// gone when the batch ended -- removed from outside while it ran
+  /// (worker_run.sh, sched_worker_config.dart kDistTmpGoneMarker,
+  /// BUG-5973); what was gone.
+  final String? tmpGone;
+
+  /// Non-null: where this machine kept the batch's ssh log, stdout and
+  /// stderr (sched_batch_logs.dart), as it did not end clean.
+  final String? transcript;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).

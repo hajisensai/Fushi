@@ -10,7 +10,9 @@
 # below (kDistAnalyzeRepoPathPattern); nothing else is accepted. Each path is
 # passed to the analyzer relative to the directory it runs in
 # (distAnalyzeRelative), so its output reads as it does on the machine that
-# asked. stdout and the exit code are the analyzer's; its stderr joins its
+# asked. stdout and the exit code are the analyzer's (once the analyze has
+# started, its last stdout line is `::fushi-dist exit:: <code>`,
+# worker_proc.sh wp_exit); its stderr joins its
 # stdout in order, as on a terminal: on a red run flutter analyze says its
 # verdict (`N issues found.`) on stderr, and the asking machine hears only
 # stdout as the work's output -- the worker's stderr is its diagnostics
@@ -93,7 +95,7 @@ done
 # The holder record and the heartbeat of the checkout lock, as in
 # worker_run.sh (worker_proc.sh).
 pid=
-trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" analyze
 
 dart_bin="$(dirname "$(command -v flutter)")/dart"
@@ -111,7 +113,7 @@ if [ "$app" = yes ]; then
   if [ "$gen" -ne 0 ]; then
     echo "error: tool/gen_shader_bundles.dart failed (exit $gen)" >&2
     wp_work_end "$state"
-    exit "$gen"
+    wp_exit "$gen"
   fi
 fi
 
@@ -127,4 +129,4 @@ wp_wait "$pid"
 rc=$?
 wp_reap "$pid"
 wp_work_end "$state" "$rc"
-exit "$rc"
+wp_exit "$rc"
