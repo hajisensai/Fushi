@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "다운로드에 EPUB이나 텍스트 파일이 없으면 전사본을 자막 책으로 추가합니다. 책 텍스트가 없으면 자막의 정확도가 떨어집니다.",
   "audiobook_background_play": "종료 후에도 계속 재생",
   "audiobook_background_play_hint": "꺼져 있으면 리더를 떠날 때 오디오북 재생이 멈춥니다. 켜면 백그라운드에서 계속 재생합니다.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "오디오북 삭제",
   "audiobook_delete_confirm": "첨부된 오디오북을 삭제하시겠습니까? 이 기기에서 오디오 파일이 제거됩니다.",
   "audiobook_export_clip": "클립 동영상 내보내기",

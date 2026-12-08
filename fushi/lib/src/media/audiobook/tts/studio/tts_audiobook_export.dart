@@ -25,8 +25,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -152,41 +152,6 @@ int? parseFfmpegAttachedPicStream(String output) {
     if (m != null) return int.parse(m.group(1)!);
   }
   return null;
-}
-
-/// `ffmpeg -i <file>` 输出里的时长与第一条音频流参数。
-({int? durationMs, String? codec, int? sampleRate, String? channels})
-parseFfmpegInputInfo(String output) {
-  final RegExpMatch? d = RegExp(
-    r'Duration:\s*(\d+):(\d{2}):(\d{2})\.(\d+)',
-  ).firstMatch(output);
-  int? durationMs;
-  if (d != null) {
-    final String frac = d.group(4)!;
-    durationMs =
-        (int.parse(d.group(1)!) * 3600 +
-                int.parse(d.group(2)!) * 60 +
-                int.parse(d.group(3)!)) *
-            1000 +
-        (int.parse(frac) * 1000 / _pow10(frac.length)).round();
-  }
-  final RegExpMatch? a = RegExp(
-    r'Stream #\d+:\d+[^:]*:\s*Audio:\s*([A-Za-z0-9_]+)[^\n]*?,\s*(\d+) Hz,\s*([^,\n]+)',
-  ).firstMatch(output);
-  return (
-    durationMs: durationMs,
-    codec: a?.group(1),
-    sampleRate: a == null ? null : int.parse(a.group(2)!),
-    channels: a?.group(3)?.trim(),
-  );
-}
-
-int _pow10(int n) {
-  int v = 1;
-  for (int i = 0; i < n; i++) {
-    v *= 10;
-  }
-  return v;
 }
 
 /// M4B 的一个章节标记（单时间轴毫秒）。
@@ -333,13 +298,6 @@ List<String> buildAudiobookExportArgs({
   ];
 }
 
-const Set<String> _mp4FamilyExtensions = <String>{
-  '.m4a',
-  '.m4b',
-  '.mp4',
-  '.mov',
-};
-
 /// 一个音频文件的探测结果：真实时长、音频流签名（编码 / 采样率 / 声道）与自带封面
 /// 流下标（没有为 null）。
 typedef AudiobookProbedAudio = ({
@@ -362,11 +320,11 @@ Future<AudiobookProbedAudio> _probeAudioFile(
   ]);
   final ({int? durationMs, String? codec, int? sampleRate, String? channels})
   info = parseFfmpegInputInfo(probe.output);
-  final int? exact =
-      _mp4FamilyExtensions.contains(p.extension(path).toLowerCase())
-      ? await readMp4PresentationDurationMs(path)
-      : null;
-  final int? duration = exact ?? info.durationMs;
+  // 时长判据与导入时的 cue 归文件同一份（BUG-5957）。
+  final int? duration = await audioDurationMsFromFfmpegProbe(
+    path,
+    probe.output,
+  );
   final String? codec = info.codec;
   if (duration == null || duration <= 0 || codec == null) {
     throw AudiobookExportFailure(

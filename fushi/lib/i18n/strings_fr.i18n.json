@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Lorsqu'un téléchargement n'a ni EPUB ni fichier texte, ajouter la transcription comme livre de sous-titres. Sans texte du livre, les sous-titres sont moins précis.",
   "audiobook_background_play": "Continuer après la sortie",
   "audiobook_background_play_hint": "Désactivé, le livre audio s'arrête quand vous quittez le lecteur. Activez-le pour continuer en arrière-plan.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Supprimer le livre audio",
   "audiobook_delete_confirm": "Supprimer le livre audio associé ? Ses fichiers audio seront retirés de cet appareil.",
   "audiobook_export_clip": "Exporter un clip vidéo",

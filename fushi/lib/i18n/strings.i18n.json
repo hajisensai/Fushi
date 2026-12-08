@@ -1057,6 +1057,7 @@
   "audiobook_auto_transcribe_without_text_hint": "When a download has no EPUB or text file, add the transcript as a subtitle book. Without book text the subtitles are less accurate.",
   "audiobook_background_play": "Keep playing after exit",
   "audiobook_background_play_hint": "When off, audiobook playback stops when you leave the reader. Turn on to keep playing in the background.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Delete audiobook",
   "audiobook_delete_confirm": "Delete the attached audiobook? Its audio files are removed from this device.",
   "audiobook_export_clip": "Export clip video",

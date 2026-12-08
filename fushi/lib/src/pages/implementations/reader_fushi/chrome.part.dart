@@ -2808,6 +2808,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
           : null,
       // 有声书面板「资源」页：对齐文件 / 转录只对 EPUB 有声书开放（standalone
       // SRT 书走 _openSrtBookReimport 一条路）。
+      // 有声书工作室（BUG-5827）：挂着有声书 / 朗读时顶栏按钮与快捷键 B 开的是本面板，
+      // 不再弹听书入口，工作室必须在这里也有一行；判据与听书入口、书架卡菜单同一个。
+      onOpenAudiobookStudio: _canOpenAudiobookStudio
+          ? () => unawaited(_openTtsStudio())
+          : null,
       onStopTts: _ttsReadAlong != null
           ? () => unawaited(_stopTtsReading())
           : null,

@@ -59,6 +59,8 @@ import 'package:fushi_engine/epub/epub_image_index_cache.dart'
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/epub_parser.dart' show EpubParser;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show kLearningLanguageCode;
@@ -1552,6 +1554,17 @@ class _BookImportTally {
   /// 阅读进度与对齐保留在原条目上，但可能对不上新内容，扫描结果里要提示出来。
   final List<String> repairedFromChangedPaths = <String>[];
 
+  /// 挂上 / 补回了有声书、但单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
+  /// BUG-5957）的书（来源路径）与第一个原因。健康度已降级，扫描结果里也要报出来。
+  final List<String> cuesNotSplitPaths = <String>[];
+  String? firstCuesNotSplitReason;
+
+  void noteCuesNotSplit(String path, CueFileSplitFailed? failure) {
+    if (failure == null) return;
+    cuesNotSplitPaths.add(path);
+    firstCuesNotSplitReason ??= failure.reason;
+  }
+
   /// 导入 / 挂有声书时抛了异常的书（来源路径）与第一个失败原因。
   final List<String> failedPaths = <String>[];
   Object? firstError;
@@ -2296,6 +2309,14 @@ class SourceLibraryScanner {
         '${p.basename(books.repairedFromChangedPaths.first)}',
       );
     }
+    if (books.cuesNotSplitPaths.isNotEmpty) {
+      out.notePartial(
+        '${books.cuesNotSplitPaths.length} audiobook(s) have subtitles that '
+        'stay on the first audio file. First: '
+        '${p.basename(books.cuesNotSplitPaths.first)} — '
+        '${books.firstCuesNotSplitReason}',
+      );
+    }
     if (run.prune && books.claims != null) {
       out.pruneReport = await _pruneBookClaims(
         run.source,
@@ -2553,6 +2574,16 @@ class SourceLibraryScanner {
         '${audiobooks.failedPaths.length} failed. First failure: '
         '${p.basename(audiobooks.failedPaths.first)} — '
         '${audiobooks.firstError}',
+      );
+    }
+    // BUG-5957：书进了库，但 cue 没能分到各音频文件（有文件探不出时长），第 2 个文件
+    // 起的句子对不上。不算导入失败，也不能当作成功不提。
+    if (audiobooks.cuesNotSplitPaths.isNotEmpty) {
+      out.notePartial(
+        '${audiobooks.cuesNotSplitPaths.length} audiobook(s) have subtitles '
+        'that stay on the first audio file. First: '
+        '${p.basename(audiobooks.cuesNotSplitPaths.first)} — '
+        '${audiobooks.firstCuesNotSplitReason}',
       );
     }
     if (run.prune) {
@@ -3182,12 +3213,14 @@ class SourceLibraryScanner {
           audioPaths: audio,
         );
         changed = result.cueCount != cuesBefore;
+        tally.noteCuesNotSplit(item.bookPath, result.cuesNotSplit);
       } else {
-        await replaceAudiobookAudio(
+        final AudiobookAudioReplacement replaced = await replaceAudiobookAudio(
           db: _db,
           bookKey: bookKey,
           audioPaths: audio,
         );
+        tally.noteCuesNotSplit(item.bookPath, replaced.cuesNotSplit);
       }
     });
     tally.repairedPaths.add(item.bookPath);
@@ -3260,7 +3293,7 @@ class SourceLibraryScanner {
       return;
     }
     if (item.isAudiobook) {
-      await _withLocalSidecars(
+      final AudiobookAlignmentResult aligned = await _withLocalSidecars(
         item,
         fs,
         (String subtitlePath, List<String> audioPaths) =>
@@ -3274,6 +3307,7 @@ class SourceLibraryScanner {
             ),
       );
       tally.attached++;
+      tally.noteCuesNotSplit(item.bookPath, aligned.cuesNotSplit);
       return;
     }
     final BookAudiobookTranscribePort? transcribe = _transcribeAudiobook;

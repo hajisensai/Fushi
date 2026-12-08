@@ -25,11 +25,11 @@ void main() {
   test('beginBook 换根换 uid，空 uid 视同缺失', () {
     final EpubExtractRoot a = EpubExtractRoot('/tmp/a');
     final EpubExtractRoot b = EpubExtractRoot('/tmp/b');
-    session.beginBook(root: a, uid: '');
+    session.beginBook(root: a, uid: '', format: null);
     expect(session.uid, isNull);
     expect(session.root, same(a));
     expect(session.extractDir, a.directory);
-    session.beginBook(root: b, uid: 'uid-b');
+    session.beginBook(root: b, uid: 'uid-b', format: null);
     expect(session.uid, 'uid-b');
     expect(session.extractDir, b.directory);
     expect(session.book, isNull, reason: '解析完成前没有书');
@@ -38,7 +38,7 @@ void main() {
   test('beginBook 作废上一本的字数口径与换表账', () {
     session.markCharCountsCurrent();
     expect(session.charCountsCurrent, isTrue);
-    session.beginBook(root: EpubExtractRoot('/tmp/a'), uid: 'u');
+    session.beginBook(root: EpubExtractRoot('/tmp/a'), uid: 'u', format: null);
     expect(session.charCountsCurrent, isFalse);
     expect(session.charCountAdoption.hasDeferred, isFalse);
     expect(session.onlineChapterLoader, isNull);
@@ -46,7 +46,7 @@ void main() {
   });
 
   test('adoptOnline 先装加载器，再按加载器建缺图补取', () {
-    session.beginBook(root: EpubExtractRoot('/tmp/a'), uid: 'u');
+    session.beginBook(root: EpubExtractRoot('/tmp/a'), uid: 'u', format: null);
     int asked = 0;
     session.adoptOnline(
       chapterLoader: null,

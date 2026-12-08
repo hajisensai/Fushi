@@ -68,11 +68,17 @@ class AudiobookAlignmentResult {
     required this.health,
     required this.cueCount,
     required this.persistedAudioPaths,
+    required this.cuesNotSplit,
     this.coverage,
   });
 
-  /// 对齐健康度（matcher 命中率 / notApplicable / failed）。
+  /// 对齐健康度（matcher 命中率 / notApplicable / failed）；cue 没能分到各音频文件
+  /// 时已按 [healthWithCueFileSplit] 降级（BUG-5957）。
   final AudiobookHealth health;
+
+  /// 单时间轴字幕 + 多个音频文件、却有文件探不出时长：cue 留在第 0 个文件（已落库、
+  /// 健康度已降级）。null = cue 已正确归文件或不需要归。调用方据此提示用户。
+  final CueFileSplitFailed? cuesNotSplit;
 
   /// 解析并落库的 cue 数。
   final int cueCount;
@@ -633,6 +639,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   // 写库是它的 commit：新音频落位之后、旧音频删除之前跑；拷贝或写库任何一步抛错，
   // 磁盘原样撤回、库也没动（BUG-4810）。
   final List<String> persistedAudioPaths;
+  CueFileSplitFailed? cuesNotSplit;
   try {
     persistedAudioPaths = await AudiobookStorage.syncAudioFiles(
       contentSink: ManagedLedgerContentSink(db),
@@ -655,11 +662,26 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
                 ))
                   f.path,
               ];
-        cues = await splitSingleTimelineCuesAcrossAudioFiles(
-          cues: cues,
-          subtitlePath: persistedSrt,
-          audioPaths: cueAudio,
-        );
+        final CueFileSplitOutcome split =
+            await splitSingleTimelineCuesAcrossAudioFiles(
+              cues: cues,
+              subtitlePath: persistedSrt,
+              audioPaths: cueAudio,
+            );
+        switch (split) {
+          case CueFileSplitNotNeeded(cues: final List<AudioCue> kept):
+            cues = kept;
+          case CueFileSplitDone(cues: final List<AudioCue> placed):
+            cues = placed;
+          case CueFileSplitFailed(cues: final List<AudioCue> kept):
+            cues = kept;
+            cuesNotSplit = split;
+            engineLog.logDiagnostic(
+              'AudiobookAlignmentService',
+              '$bookKey: ${split.reason}',
+            );
+        }
+        health = healthWithCueFileSplit(health, split);
 
         step(AudiobookAlignmentStep.saving);
         report(0.9, messages.saving);
@@ -719,6 +741,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
     health: health,
     cueCount: cues.length,
     persistedAudioPaths: persistedAudioPaths,
+    cuesNotSplit: cuesNotSplit,
     coverage: coverage,
   );
 }
@@ -764,9 +787,10 @@ Future<void> discardPersistedSubtitleCopy({
 /// [alignAndPersistAudiobook]（字幕就是持久目录里那份，不会被再复制一次）。
 ///
 /// 不碰字幕文件与 `importedAt`：不该让这本书在对端书架上「变成刚导入的」。播放进度按
-/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径。[bookKey] 是
-/// 独立字幕书的生成正文时复制音频之前就抛 [AudiobookOnGeneratedBodyException]。
-Future<List<String>> replaceAudiobookAudio({
+/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径，以及
+/// 重新对齐时 cue 没能分到各文件的情况（[AudiobookAudioReplacement.cuesNotSplit]）。
+/// [bookKey] 是独立字幕书的生成正文时复制音频之前就抛 [AudiobookOnGeneratedBodyException]。
+Future<AudiobookAudioReplacement> replaceAudiobookAudio({
   required FushiDatabase db,
   required String bookKey,
   required List<String> audioPaths,
@@ -797,11 +821,14 @@ Future<List<String>> replaceAudiobookAudio({
       audioPaths: audioPaths,
       copyAudio: copyAudio,
     );
-    return result.persistedAudioPaths;
+    return AudiobookAudioReplacement(
+      persistedAudioPaths: result.persistedAudioPaths,
+      cuesNotSplit: result.cuesNotSplit,
+    );
   }
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   // 写库是同步原语的 commit：两行一次提交，抛错则磁盘原样撤回（BUG-4810）。
-  return AudiobookStorage.syncAudioFiles(
+  final List<String> landed = await AudiobookStorage.syncAudioFiles(
     contentSink: ManagedLedgerContentSink(db),
     persistDir,
     audioPaths,
@@ -811,4 +838,24 @@ Future<List<String>> replaceAudiobookAudio({
       () => audiobookRepo.replaceAudio(bookKey: bookKey, audioPaths: persisted),
     ),
   );
+  // cue 不随音频变（对齐自带文件映射，或换前换后都只有一个文件）：没有要归文件的。
+  return AudiobookAudioReplacement(
+    persistedAudioPaths: landed,
+    cuesNotSplit: null,
+  );
+}
+
+/// [replaceAudiobookAudio] 的结果。
+class AudiobookAudioReplacement {
+  const AudiobookAudioReplacement({
+    required this.persistedAudioPaths,
+    required this.cuesNotSplit,
+  });
+
+  /// 落地后的音频绝对路径。
+  final List<String> persistedAudioPaths;
+
+  /// 按新音频重新对齐时有文件探不出时长、cue 留在第 0 个文件（健康度已降级）；
+  /// null = cue 已正确归文件，或 cue 本来就不随音频变。
+  final CueFileSplitFailed? cuesNotSplit;
 }

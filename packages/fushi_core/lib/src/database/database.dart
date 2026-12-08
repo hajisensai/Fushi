@@ -42,7 +42,7 @@ import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
 import 'migrations/v183/i1_audiobook_identity_sql.dart'
-    show audiobookIdForBook, kEpubBackedSrtUidPrefix;
+    show audiobookIdForBook, bookKeyOfAudiobookId, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
     show RetiredPrefSlice, retiredPrefWriteError, v183RetiredPrefFamilyOf;
@@ -4227,10 +4227,12 @@ base class FushiDatabase extends _$FushiDatabase
         // `galgames.cover_origin`（拍板台 design-arch-b1-cover-anime4k；存量 NULL = 来源没
         // 记录，只读）、根外路径收成规范形 + `video_books(video_path)` 索引（拍板台
         // design-bug5878-video-path-index）、书读完标记的 LWW 戳列 `epub_books.completed_stamp_at`
-        // + 存量回填（外部 PR #4958）。见 migrations/v187/runner.dart；各段可重跑。
+        // + 存量回填（外部 PR #4958，段 4）、删有声书漏下的配对行存量修复（BUG-5955 同类，
+        // 段 5）。见 migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
           migrator: m,
+          host: hostContext,
           columnExists: _columnExists,
         );
       }

@@ -91,6 +91,7 @@ import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -2763,7 +2764,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // v82：子表（阅读位置/揭图）键 = 书稳定 uid，一次解析存进会话。空 uid（不应
     // 出现，v81 回填兜底）视同缺失——相关写入跳过，不拿 bookKey 兜底。换根同时
     // 作废上一本的取章加载器 / 缺图补取 / 字数口径与换表账。
-    _session.beginBook(root: extractRoot, uid: bookRow?.uid);
+    _session.beginBook(
+      root: extractRoot,
+      uid: bookRow?.uid,
+      format: bookRow == null ? null : BookFormat.parseOrEpub(bookRow.format),
+    );
     _session.adoptOnline(
       chapterLoader:
           lnReaderOnlineChapterLoaderFor(
