@@ -12,8 +12,9 @@ void main() {
 
   setUpAll(() {
     mainWorkflow = File('../.github/workflows/main.yml').readAsStringSync();
-    releaseWorkflow = File('../.github/workflows/release.yml')
-        .readAsStringSync();
+    releaseWorkflow = File(
+      '../.github/workflows/release.yml',
+    ).readAsStringSync();
   });
 
   /// main.yml 里 [jobName] 的步骤 [stepName]（`uses:` 步骤也在内）。
@@ -31,8 +32,9 @@ void main() {
   String job(String name) {
     final int start = mainWorkflow.indexOf('\n  $name:\n');
     expect(start, greaterThanOrEqualTo(0), reason: 'main.yml 缺少 job $name');
-    final Match? next = RegExp(r'\n  [a-z][a-z0-9-]*:\n')
-        .firstMatch(mainWorkflow.substring(start + 1));
+    final Match? next = RegExp(
+      r'\n  [a-z][a-z0-9-]*:\n',
+    ).firstMatch(mainWorkflow.substring(start + 1));
     return next == null
         ? mainWorkflow.substring(start)
         : mainWorkflow.substring(start, start + 1 + next.start);
@@ -89,8 +91,9 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final RegExpMatch? fullFn = RegExp(r'full\(\) \{[\s\S]*?exit 0')
-        .firstMatch(plan);
+    final RegExpMatch? fullFn = RegExp(
+      r'full\(\) \{[\s\S]*?exit 0',
+    ).firstMatch(plan);
     expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
     expect(fullFn![0], contains('echo "full=true"'));
     expect(fullFn[0], contains('echo "packages=true"'));
