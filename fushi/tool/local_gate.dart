@@ -47,7 +47,16 @@
 //
 // A verdict is the exit code AND the number that actually ran: a test item in
 // which nothing ran is a failure, never a pass. Exit code: 0 every item green,
-// 1 some item red, 64 usage, 70 could not set up the commit.
+// 1 some item red, 64 usage, 70 could not set up the commit, 77 not permitted.
+//
+// Who may be merged ("合并 PR 看作者", 拍板 infra-pr-merge-gate-prt-policy):
+// with --pr the PR author must be on the merge allowlist (ALLOWED_AUTHORS in
+// .github/workflows/pr-merge-gate.yml, read from the base ref) or the PR must
+// carry the `merge-approved` label; otherwise nothing runs and the exit is 77.
+// --ref only takes a commit already on an origin branch. main.yml's
+// merge-permission job applies the same rule before ci-required /
+// gate-status, so `gate` -- the one required status -- is never set for a PR
+// that may not be merged.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -191,6 +200,55 @@ class LocalGateOptions {
 
   /// Cancel the hosted runs of the branch once every item is green.
   final bool cancelHosted;
+}
+
+/// The merge allowlist's single source of truth: `ALLOWED_AUTHORS` in this
+/// workflow (pinned by fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart).
+/// Read from the PR's *base* ref, never from the PR's own head: a PR must not be
+/// able to put its author on the list.
+const String kMergeAllowlistWorkflow = '.github/workflows/pr-merge-gate.yml';
+
+/// The one way past the allowlist: a user with write access labels the PR.
+const String kMergeApprovalLabel = 'merge-approved';
+
+/// Exit code when the PR's author may not be merged (EX_NOPERM).
+const int kLocalGateNotPermitted = 77;
+
+/// The logins in `ALLOWED_AUTHORS: '<a> <b>'` of [workflowYaml]; null when the
+/// line is missing (the caller must treat that as "nobody is allowed").
+List<String>? parseMergeAllowlist(String workflowYaml) {
+  final RegExpMatch? m = RegExp(
+    r"ALLOWED_AUTHORS:\s*'([^']*)'",
+  ).firstMatch(workflowYaml);
+  if (m == null) return null;
+  return m
+      .group(1)!
+      .split(RegExp(r'\s+'))
+      .where((String s) => s.isNotEmpty)
+      .toList();
+}
+
+/// Whether a PR by [author] carrying [labels] may get `gate` (and so be merged):
+/// the author is on [allowlist] (GitHub logins compare case-insensitively), or
+/// the PR carries [kMergeApprovalLabel]. Returns null when permitted, else the
+/// reason. Same rule as pr-merge-gate.yml's author-allowlist job and main.yml's
+/// gate-status job ("合并 PR 看作者").
+String? mergeNotPermittedReason({
+  required String author,
+  required List<String> labels,
+  required List<String>? allowlist,
+}) {
+  final String a = author.toLowerCase();
+  if (allowlist != null && allowlist.any((String s) => s.toLowerCase() == a)) {
+    return null;
+  }
+  if (labels.contains(kMergeApprovalLabel)) return null;
+  return allowlist == null
+      ? 'no ALLOWED_AUTHORS in $kMergeAllowlistWorkflow on the base ref, and no '
+            "'$kMergeApprovalLabel' label"
+      : "PR author '$author' is not on the merge allowlist "
+            "(${allowlist.join(' ')}) and the PR has no '$kMergeApprovalLabel' "
+            'label: a user with write access must review it and add the label';
 }
 
 /// A commit status state (the subset this tool posts).
@@ -511,7 +569,7 @@ Future<int> _gate(LocalGateOptions o) async {
       '--repo',
       o.repo,
       '--json',
-      'headRefOid,baseRefName,headRefName,state',
+      'headRefOid,baseRefName,headRefName,state,author,labels',
     ]);
     if (view.exitCode != 0) {
       stderr.writeln('local_gate: gh pr view ${o.pr}: ${view.stderr}');
@@ -536,9 +594,52 @@ Future<int> _gate(LocalGateOptions o) async {
       );
       return 70;
     }
+    // Who may be merged is checked before anything of the PR runs here: a
+    // non-allowlisted PR's code is not executed on this machine, and it never
+    // gets `gate` (the ruleset's one required status) without the approval
+    // label. The allowlist is read from the base ref, not from the PR.
+    final ProcessResult listed = Process.runSync('git', <String>[
+      'show',
+      'origin/${pr['baseRefName']}:$kMergeAllowlistWorkflow',
+    ], workingDirectory: root);
+    final String? denied = mergeNotPermittedReason(
+      author:
+          ((pr['author'] as Map<String, dynamic>?)?['login'] as String?) ?? '',
+      labels: <String>[
+        for (final Object? l in (pr['labels'] as List<dynamic>? ?? <dynamic>[]))
+          if (l is Map<String, dynamic>) '${l['name']}',
+      ],
+      allowlist: listed.exitCode == 0
+          ? parseMergeAllowlist('${listed.stdout}')
+          : null,
+    );
+    if (denied != null) {
+      stderr.writeln(
+        'local_gate: PR #${o.pr} is not permitted to merge: $denied',
+      );
+      return kLocalGateNotPermitted;
+    }
   } else {
     _git(root, <String>['fetch', '--quiet', 'origin']);
     sha = _git(root, <String>['rev-parse', '${o.ref}^{commit}']);
+    // Only a commit already on an origin branch (pushed by someone with write
+    // access) may be gated by ref; anything else -- a fork PR's head fetched
+    // from refs/pull/N/head, say -- goes through --pr and its author check.
+    final String onOrigin = _git(root, <String>[
+      'branch',
+      '--remotes',
+      '--contains',
+      sha,
+      '--list',
+      'origin/*',
+    ]);
+    if (onOrigin.isEmpty) {
+      stderr.writeln(
+        'local_gate: $sha is on no origin branch; gate a pull request with '
+        '--pr=<N> (the PR author is checked against the merge allowlist)',
+      );
+      return kLocalGateNotPermitted;
+    }
     final String ref = o.ref!.replaceFirst(
       RegExp(r'^(refs/heads/|origin/)'),
       '',

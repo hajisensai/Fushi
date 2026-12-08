@@ -421,7 +421,8 @@ void main() {
     expect(
       flat(studioPanel),
       contains(
-        'if (host == null) { return _streamSubtitleStudioPanel(remote, controller, inApp); }',
+        'if (host == null) { return _streamSubtitleStudioPanel( remote, controller, '
+        'inApp, autoFetchAudio: autoFetchAudio, ); }',
       ),
     );
 
@@ -531,7 +532,13 @@ void main() {
       ),
     );
     expect(web, contains('}) => _openWebSubtitlePipeline(controller);'));
-    expect(web, contains('}) async => _webSubtitleStudioPanel(controller);'));
+    expect(
+      web.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        '}) async => _webSubtitleStudioPanel(controller, '
+        'autoFetchAudio: autoFetchAudio);',
+      ),
+    );
     expect(web, contains('await _webSubtitleFrameInput(session) != null'));
 
     final String router = source
@@ -547,8 +554,11 @@ void main() {
         .split('Future<WidgetBuilder?> _subtitleStudioGeneratePanel(')[1]
         .split('final String? videoPath = _localPipelineMediaPath;')[0];
     expect(
-      studioPanel,
-      contains('return _driver.subtitleStudioPanel(controller, inApp: inApp);'),
+      studioPanel.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        'return _driver.subtitleStudioPanel( controller, inApp: inApp, '
+        'autoFetchAudio: autoFetchAudio, );',
+      ),
     );
 
     final String aiReference = source

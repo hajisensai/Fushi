@@ -132,7 +132,7 @@ void main() {
       contains("enabled: !busy && row.videoGroupingMode != 'folder'"),
     );
     expect(view, contains('tooltip: t.video_source_scrape_settings'));
-    expect(view, contains('_ui.videoScrape'));
+    expect(view, contains('_uiOf(row).videoScrape'));
     expect(view, contains('controller.runSourceScan(row.id, scan)'));
     expect(
       view,
