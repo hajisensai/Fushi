@@ -195,7 +195,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/settings/settings_redesign_static_test.dart': 1,
   'test/settings/settings_schema_cache_test.dart': 3,
   'test/shortcuts/desktop_fullscreen_error_containment_guard_test.dart': 2,
-  'test/shortcuts/shortcut_surface_plan_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/srs/srs_fushi_card_template_test.dart': 1,
   'test/startup/app_model_dispose_ratchet_test.dart': 2,

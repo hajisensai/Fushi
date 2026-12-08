@@ -121,6 +121,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 图片双页（spread）文档就绪：spread 路径只发 `spreadReady`、从不发
   /// `onRestoreComplete`，这是它这次导航的落地回执。
   void _onSpreadReady() {
+    // 新文档的弹窗键开关按当前可见性补推（[readerPopupKeyBridgeTokens]）。
+    _popupKeySync.documentReady();
     // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页意图在
     // 这里重放（与 _onRestoreComplete 对齐）。
     unawaited(_replayPendingPageTurn());
@@ -1046,8 +1048,21 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 键桥：按注册表当前绑定导出（改键即时跟随），外加与正文逐字同款的裸 Space 桥
     // （`onSpaceKey`，经 resolveReaderSpaceOverride 分流有声书播放/暂停 vs 翻页）。
     // 两座桥各自裹 IIFE + 幂等安装守卫，同一 document 共存互不覆盖。
+    // 弹窗动作的键走 `popupKeys`，只在有可见弹窗时截获（[readerPopupKeyBridgeTokens]）。
+    final List<String> spreadTokens = spreadKeyBridgeTokens(
+      appModel.shortcutRegistry,
+    );
+    final String spreadBridge = webViewKeyBridgeScript(
+      handlerName: 'onSpreadKey',
+      keys: spreadTokens,
+      popupKeys: readerPopupKeyBridgeTokens(
+        appModel.shortcutRegistry,
+        alwaysTokens: spreadTokens,
+      ),
+      viaEventBridge: true,
+    );
     final String keyBridgeScript =
-        '${webViewKeyBridgeScript(handlerName: 'onSpreadKey', keys: spreadKeyBridgeTokens(appModel.shortcutRegistry), viaEventBridge: true)}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '], viaEventBridge: true)}';
+        '$spreadBridge\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '], viaEventBridge: true)}';
 
     final String html = buildSpreadPageHtml(
       // 调用方 [_navigateToSpread] 已在 [_beginNavigation] 里递增代际。

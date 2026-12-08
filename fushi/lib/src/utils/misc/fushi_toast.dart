@@ -321,9 +321,38 @@ abstract final class FushiToast {
   @visibleForTesting
   static MineNoticeController get debugMineNotices => _mineNotices;
 
-  static void _insertToastEntry({
+  /// 进行中的提示（BUG-5967）：图标位画不定态转圈（两套设计系统各自的样子），**不到时
+  /// 自动收起**，事情做完时调用返回的收起函数。用于「点了以后要等几秒、页面上又没有别的
+  /// 反馈」的后台步骤，例如安卓 / iOS 文件选择器把选中的大文件复制进 app 缓存。
+  ///
+  /// 返回的收起函数就是普通 toast 到时收起走的那一条（[_insertToastEntry]：播退场再摘
+  /// overlay），没有另一套关闭机制；可重复调用。和普通 toast 共用底部那一个位置：新的
+  /// toast 会顶替它（此后收起函数什么也不做），它也会顶替正在显示的 toast。没装
+  /// [navigatorKey] 的入口没有 overlay，原生 toast 做不出「一直显示到做完」，这时什么也
+  /// 不弹，返回的收起函数什么也不做。
+  static VoidCallback showOngoing({required String msg}) {
+    final OverlayState? overlay = _toastNavigatorKey?.currentState?.overlay;
+    if (overlay == null) return _noop;
+    return _insertToastEntry(
+      overlay: overlay,
+      durationMs: null,
+      builder: (BuildContext context) => _FushiToastView(
+        msg: msg,
+        icon: null,
+        severity: ToastSeverity.neutral,
+        busy: true,
+      ),
+    );
+  }
+
+  static void _noop() {}
+
+  /// 插入一条 toast，返回它唯一的收起入口：播退场再摘 overlay（视图已不在就直接摘；
+  /// 已被顶替时什么也不做）。[durationMs] 非空时到点由计时器调同一个收起函数，为 null
+  /// 时（[showOngoing]）只等调用方收起。
+  static VoidCallback _insertToastEntry({
     required OverlayState overlay,
-    required int durationMs,
+    required int? durationMs,
     required WidgetBuilder builder,
   }) {
     // 被新 toast 顶替时旧条立即撤；底部同一个位置上的制卡结果卡也让位。
@@ -344,16 +373,24 @@ abstract final class FushiToast {
       _currentEntry = null;
     }
 
-    // 到时先播退场（M3E：淡出 + 轻微下沉缩小），播完再摘 overlay；视图已不在
-    // （被顶替 / 宿主卸载）就直接摘。
-    _dismissTimer = Timer(Duration(milliseconds: durationMs), () {
+    // 先播退场（M3E：淡出 + 轻微下沉缩小），播完再摘 overlay；视图已不在
+    // （宿主卸载）就直接摘。已被顶替的条目什么也不做。
+    void close() {
+      if (_currentEntry != entry) return;
+      _dismissTimer?.cancel();
+      _dismissTimer = null;
       final Future<void> Function()? dismiss = handle.dismiss;
       if (dismiss == null) {
         remove();
         return;
       }
       dismiss().whenComplete(remove);
-    });
+    }
+
+    if (durationMs != null) {
+      _dismissTimer = Timer(Duration(milliseconds: durationMs), close);
+    }
+    return close;
   }
 
   static OverlayEntry? _currentEntry;
@@ -562,7 +599,11 @@ class _FushiToastView extends StatefulWidget {
     this.interactive = false,
     this.cornerRegion,
     this.startAligned = false,
+    this.busy = false,
   });
+
+  /// 进行中的提示（[FushiToast.showOngoing]）：图标位换成不定态转圈。
+  final bool busy;
 
   /// 非空时代替默认浮条（制卡结果卡）；进退场不变。参数 `compact`：这次重建贴角
   /// （true，画小卡）还是默认位置（false，画大卡），与定位取同一次区域解析。
@@ -687,6 +728,7 @@ class _FushiToastViewState extends State<_FushiToastView>
               return FushiToastCapsule(
                 message: widget.msg,
                 icon: widget.icon,
+                busy: widget.busy,
                 severity: widget.severity,
                 surfaceColor: widget.backgroundColor ?? cs.inverseSurface,
                 foregroundColor: widget.textColor ?? cs.onInverseSurface,
@@ -695,6 +737,7 @@ class _FushiToastViewState extends State<_FushiToastView>
             apple: (_) => FushiAppleToastHud(
               message: widget.msg,
               icon: widget.icon,
+              busy: widget.busy,
               severity: widget.severity,
               backgroundColor: widget.backgroundColor,
               textColor: widget.textColor,
@@ -804,6 +847,7 @@ class FushiToastCapsule extends StatelessWidget {
     this.severity = ToastSeverity.neutral,
     this.progress,
     this.maxWidth = 440,
+    this.busy = false,
   });
 
   final String message;
@@ -811,6 +855,9 @@ class FushiToastCapsule extends StatelessWidget {
   final Color foregroundColor;
   final IconData? icon;
   final ToastSeverity severity;
+
+  /// 进行中（[FushiToast.showOngoing]）：图标位画不定态转圈（M3E 波浪环），优先于 [icon]。
+  final bool busy;
 
   /// 0..1；null 不画进度条。
   final double? progress;
@@ -830,17 +877,36 @@ class FushiToastCapsule extends StatelessWidget {
     );
     final IconData? icon = this.icon;
     final double? progress = this.progress;
+    final bool lead = busy || icon != null;
     final Widget label = Text(
       message,
-      textAlign: icon == null && progress == null
-          ? TextAlign.center
-          : TextAlign.start,
+      textAlign: !lead && progress == null ? TextAlign.center : TextAlign.start,
       style: tokens.type.controlLabel.copyWith(color: foreground),
     );
     final Widget content = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (icon != null) ...<Widget>[
+        if (busy) ...<Widget>[
+          SizedBox.square(
+            dimension: 32,
+            child: Center(
+              child: SizedBox.square(
+                dimension: 24,
+                child: FushiCircularProgressIndicator(
+                  constraints: const BoxConstraints.tightFor(
+                    width: 24,
+                    height: 24,
+                  ),
+                  padding: EdgeInsets.zero,
+                  strokeWidth: 2.5,
+                  color: semantic ?? foreground,
+                  backgroundColor: foreground.withValues(alpha: 0.25),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+        ] else if (icon != null) ...<Widget>[
           Container(
             width: 32,
             height: 32,
@@ -883,7 +949,7 @@ class FushiToastCapsule extends StatelessWidget {
     return Container(
       constraints: BoxConstraints(minHeight: 48, maxWidth: maxWidth),
       padding: EdgeInsetsDirectional.only(
-        start: icon != null ? 8 : 24,
+        start: lead ? 8 : 24,
         end: 24,
         top: 8,
         bottom: 8,

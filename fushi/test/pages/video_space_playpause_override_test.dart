@@ -92,6 +92,7 @@ void main() {
           return KeyEventResult.ignored;
         case VideoKeyboardDispatch.dismissPopup:
           return KeyEventResult.handled;
+        case VideoKeyboardDispatch.popup:
         case VideoKeyboardDispatch.run:
           log.add(resolution.action!);
           return KeyEventResult.handled;

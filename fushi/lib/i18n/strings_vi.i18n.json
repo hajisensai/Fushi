@@ -3618,6 +3618,7 @@
   "feedback_video_unsupported": "Tệp này không phải video được hỗ trợ (MP4 / WebM / MOV) và không thể chuyển đổi.",
   "field_fallback_used": "Trường $field đã sử dụng $secondField làm từ tìm kiếm dự phòng.",
   "file_count": "$count tệp",
+  "file_picker_copy_in_progress": "Preparing the selected file…",
   "floating_ball_action_ai": "AI",
   "floating_ball_action_camera_ocr": "Tra từ bằng ảnh chụp",
   "floating_ball_action_clipboard": "Tra từ trong bộ nhớ tạm",

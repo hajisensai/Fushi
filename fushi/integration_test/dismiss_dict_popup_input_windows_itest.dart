@@ -148,7 +148,7 @@ class _HostShellState extends State<_HostShell> {
       registry: widget.registry,
       token: token,
       surface: ShortcutSurface.reader,
-    );
+    )?.action;
     if (action == ShortcutAction.readerDismissDict) _closePopup();
   }
 

@@ -270,13 +270,14 @@ enum ShortcutScope {
           ShortcutChannel.gamepad,
           ShortcutChannel.mouse,
         };
-      // 查词弹窗：滚轮（上/下一个词条）+ 键盘（制卡）+ 手柄。滚轮/键盘不经
-      // resolve —— 绑定由 popup_settings_injection 序列化后注入给 popup.js，
-      // 命中判定在 JS 侧（弹窗内容是 WebView，输入事件先到它的 JS）；键盘通道的
-      // 取用点同样是 `bindingsFor(popupMineEntry).keyboardBindings`。
-      // 手柄（P2）走 Dart 侧：GamepadService 在页面 Actions 未消费后按
-      // `resolve(ShortcutSurface.dictionaryPopup, ...)` 解析，经
-      // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（词条导航/制卡/发音）。
+      // 查词弹窗：滚轮（上/下一个词条）+ 键盘 + 手柄，四个动作每条通道都可绑。
+      // 滚轮不经 resolve —— 绑定由 popup_settings_injection 注入给 popup.js，
+      // 命中判定在 JS 侧（滚轮事件先到弹窗 WebView）。
+      // 键盘与手柄在 app 内走 Dart 侧：弹窗是每个界面分派计划里的条件覆盖层，页面
+      // 处理器经 surface_shortcut_dispatch.dart 的共享入口解析，命中经
+      // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（BUG-5968 之前键盘只有视频页
+      // 手接的制卡一个键可达）。app 外的裸 WebView2 表面没有 Dart 宿主，键盘绑定注入
+      // 给 popup.js 自己判定（window.__fushiPopupKeyBindings）。
       case dictionaryPopup:
         return const <ShortcutChannel>{
           ShortcutChannel.wheel,
@@ -935,9 +936,11 @@ enum ShortcutAction {
   // dictionaryPopup scope，一个绑定覆盖三处，而不是给每个页面各开一个「制卡」动作。
   //
   // 执行分工（按**键盘焦点归属**切开，三条路径互斥、绝不双触发 = 绝不重复制卡）：
-  //   · app 内（焦点在 Flutter 页）：Dart 侧派发。阅读器沿用既有的
-  //     readerCreateCardFromPopup（Never break userspace，默认键与本动作一致）；视频页读
-  //     本动作的键盘绑定（见 video_fushi_page 的 _buildVideoShortcuts）。
+  //   · app 内：Dart 侧派发，与本 scope 另外三个动作同一条路——弹窗是每个界面分派计划
+  //     里的条件覆盖层（surface_shortcut_dispatch.dart，BUG-5968）；弹窗自己持焦时按键
+  //     经弹窗回传 token 交回宿主、按同一张计划解析。阅读器另有既有的
+  //     readerCreateCardFromPopup（Never break userspace，默认键与本动作一致，弹窗可见时
+  //     覆盖层先命中，执行的是同一个按钮）。
   //   · app 外（焦点在裸 WebView2 表面）：绑定经 popup_settings_injection 注入成
   //     window.__fushiPopupKeyBindings，由 popup.js 自己判定。
   //   · 浏览器扩展：没有注入通道，吃 popup.js 里的同款内置默认值。

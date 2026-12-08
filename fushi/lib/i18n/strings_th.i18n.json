@@ -3618,6 +3618,7 @@
   "feedback_video_unsupported": "ไฟล์นี้ไม่ใช่วิดีโอที่รองรับ (MP4 / WebM / MOV) และแปลงไม่ได้",
   "field_fallback_used": "ฟิลด์ $field ใช้ $secondField เป็นคำค้นสำรอง",
   "file_count": "$count ไฟล์",
+  "file_picker_copy_in_progress": "Preparing the selected file…",
   "floating_ball_action_ai": "AI",
   "floating_ball_action_camera_ocr": "ค้นหาจากภาพถ่าย",
   "floating_ball_action_clipboard": "ค้นหาจากคลิปบอร์ด",

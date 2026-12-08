@@ -329,6 +329,10 @@ Future<void> _pumpEnterCaretHarness(
             case VideoKeyboardDispatch.dismissPopup:
               log.add('dismissPopup');
               return KeyEventResult.handled;
+            case VideoKeyboardDispatch.popup:
+              // 查词弹窗动作（本 harness 无弹窗，不应出现）：记下来，误判时断言能看见。
+              log.add('popup:${resolution.action!.name}');
+              return KeyEventResult.handled;
             case VideoKeyboardDispatch.run:
               videoActionCallbacks(
                 _recordingVideoActions(log),

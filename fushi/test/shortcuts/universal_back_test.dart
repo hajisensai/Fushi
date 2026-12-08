@@ -508,7 +508,9 @@ void main() {
       // 同阅读器：手柄解析经共享入口由计划守卫管，这里钉存在与界面。
       expect(
         RegExp(
-              r'resolve\(\s*ShortcutSurface\.manga,\s*KeyboardShortcutInput\(',
+              // 键盘经共享入口（BUG-5968：弹窗覆盖层随计划参与）。
+              r'resolveSurfaceShortcutAction\(\s*[\w.]+,\s*ShortcutSurface\.manga,'
+              r'\s*KeyboardShortcutInput\(',
             ).hasMatch(code) &&
             RegExp(
               r'resolveSurfaceGamepadButton\(\s*[\w.]+,\s*ShortcutSurface\.manga,',
