@@ -18,6 +18,9 @@
 //! - 只有本机同步着 **≥ 2 个活跃位置**才存：一个位置的设备没有可转发的目标。活跃 = 新代里写过 head（`loc_state.last_ok`）
 //!   且离最近一次成功不超过 30 天（[ACTIVE_WINDOW_MS]，协议 3 同口径）；不活跃的位置不算目标，prune 也不再等它。
 //! - 只存作者受信（`trust` 没有行）、不是本机（当前或旧身份）的原生段。
+//! - **例外：并入来的段**（BUG-5908，`cmd/sync_absorb.rs`）。合并 / 跟随合并 / 半截并入收尾时，本机在被并入集合里写过
+//!   的段由本机切好存进并入方的缓存，作者记成本机负责补发：[relay_outbox] 只同步一个位置时也给它们，[prune] 要本机
+//!   记着的每个位置（至少一个）都有了才删——那些段除了本机谁都没有（被并入集合的身份私钥已随集合丢掉）。
 //! - 每次确认转发（[relay_ack]）与读到 head（`plan` 调 [prune]）之后，删掉**每个**位置都已有的段：那个位置上作者的
 //!   head 已覆盖到段尾、head 引用了它，或本机已转发过去。
 //! - **彻底清除**（设计 §3.2「清除后原文不在本机」，交接 §26 C3 / §33 / §39）：作者签过的段改不出空洞，本机把一条别的
@@ -67,6 +70,7 @@ use serde_json::{Value, json};
 
 use super::Files;
 use super::sync::{meta_get, meta_set};
+use super::sync_absorb::absorbed;
 use super::sync_oldroot::former_identities;
 use crate::gen4::head::Head4;
 use crate::gen4::location::{V4File, device_path, parse_v4_path, relay_head_name};
@@ -117,7 +121,7 @@ pub(crate) const RELAY_DROP_SQL: &str = "DELETE FROM relay_segs WHERE id = ?1";
 pub(crate) const RHEAD_RANGE_SQL: &str =
     "SELECT key, value FROM srs_meta WHERE key >= ?1 AND key < ?2 ORDER BY key";
 
-fn rhead_key(col: i64, device: &Id) -> String {
+pub(super) fn rhead_key(col: i64, device: &Id) -> String {
     format!("gen4_rhead/{col}/{}", device.text())
 }
 
@@ -192,7 +196,7 @@ fn locations(t: &Truth<'_>, col: i64) -> Result<Vec<String>, String> {
 }
 
 /// 这台设备的段 / head 可以由本机转发：不是本机（当前或旧身份）、受信。
-fn relayable(t: &Truth<'_>, col: i64, device: &Id) -> Result<bool, String> {
+pub(super) fn relayable(t: &Truth<'_>, col: i64, device: &Id) -> Result<bool, String> {
     relayable_among(t, col, device, &former_identities(t, col)?)
 }
 
@@ -213,7 +217,7 @@ fn relayable_among(
 }
 
 /// 记下的这台设备最新的 head（[note_head]）。
-fn stored_head(t: &Truth<'_>, col: i64, device: &Id) -> Result<Option<Head4>, String> {
+pub(super) fn stored_head(t: &Truth<'_>, col: i64, device: &Id) -> Result<Option<Head4>, String> {
     Ok(meta_get(t, &rhead_key(col, device))?.and_then(|s| Head4::decode(s.as_bytes()).ok()))
 }
 
@@ -423,7 +427,7 @@ fn has_piece(
         .map_err(sql)
 }
 
-fn piece_of(
+pub(super) fn piece_of(
     t: &Truth<'_>,
     col: i64,
     device: &Id,
@@ -447,7 +451,7 @@ fn piece_of(
 }
 
 /// 记下的全部被转发 head（设备 → head），解不开的跳过。
-fn stored_heads(t: &Truth<'_>, col: i64) -> Result<BTreeMap<Id, Head4>, String> {
+pub(super) fn stored_heads(t: &Truth<'_>, col: i64) -> Result<BTreeMap<Id, Head4>, String> {
     let (lo, hi) = rhead_range(col);
     let rows: Vec<String> = {
         let mut stmt = t.conn().prepare_cached(RHEAD_RANGE_SQL).map_err(sql)?;
@@ -545,11 +549,13 @@ pub fn relay_outbox(
     let mut incomplete: Vec<String> = Vec::new();
     let mut more = false;
     let mut total: u64 = 0;
-    if location_count(t, col)? < 2 {
-        return Ok(json!({"files": paths, "more": false, "incomplete": incomplete}));
-    }
+    // 只同步一个位置时只补发本机负责的被并入作者（`cmd/sync_absorb.rs`）：别的作者没有可转发的目标。
+    let single = location_count(t, col)? < 2;
     let formers = former_identities(t, col)?;
     'devices: for (device, h) in stored_heads(t, col)? {
+        if single && !absorbed(t, col, &device)? {
+            continue;
+        }
         if !relayable_among(t, col, &device, &formers)? {
             continue;
         }
@@ -727,7 +733,8 @@ pub(crate) fn wanted_for_relay(
 }
 
 /// 删掉作者 [device] 的、每个位置都已有的可转发段：那个位置上作者的 head 覆盖到了段尾或引用了它，或本机已转发过去。
-/// 本机只剩 < 2 个位置时全部删（没有转发目标）。返回删了几份。
+/// 本机只剩 < 2 个位置时全部删（没有转发目标）——本机负责补发的被并入作者除外（`cmd/sync_absorb.rs`）：它们的段
+/// 只在本机这里，要等记着的每个位置（至少一个）都有了才删。返回删了几份。
 pub(crate) fn prune(t: &Truth<'_>, col: i64, device: &Id) -> Result<u64, String> {
     let rows = relay_rows(t, col, device)?;
     if rows.is_empty() {
@@ -739,13 +746,19 @@ pub(crate) fn prune(t: &Truth<'_>, col: i64, device: &Id) -> Result<u64, String>
         let sent = sent_names(t, col, l, device)?;
         at.push(present_at(t, col, l, device, &sent)?);
     }
+    // 本机负责补发的被并入作者（`cmd/sync_absorb.rs`）：位置只有一个也要等它有了才删，一个位置都还没有就全留。
+    let mine = absorbed(t, col, device)?;
     let mut dropped = 0u64;
     for (id, first, last, tag) in rows {
         let name = segment_file_name(first as u64, last as u64, &tag);
-        let everywhere = locs.len() < 2
-            || at
-                .iter()
-                .all(|(seq, names)| *seq >= last as u64 || names.contains(&name));
+        let held = at
+            .iter()
+            .all(|(seq, names)| *seq >= last as u64 || names.contains(&name));
+        let everywhere = if mine {
+            !locs.is_empty() && held
+        } else {
+            locs.len() < 2 || held
+        };
         if everywhere {
             t.write(|| {
                 t.conn()

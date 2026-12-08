@@ -613,6 +613,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'paired host base url',
   'lib/src/pages/implementations/srs/srs_browse_inspector.dart#_EditTabState._models':
       'field id of a persisted note type',
+  'lib/src/pages/implementations/srs/srs_library_merge_dialog.dart#_SrsLibraryMergeDialogState._choices':
+      'persisted srs note id of a merge conflict',
   'lib/src/pages/implementations/srs/srs_note_editor_page.dart#_SrsNoteEditorPageState._fields':
       'field id of a persisted note type',
   'lib/src/pages/implementations/statistics_center_page.dart#_StatsOverviewTabState._bookItemsByKey':

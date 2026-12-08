@@ -139,7 +139,12 @@ impl Dev {
     }
 
     pub(super) fn device(&self) -> String {
-        g4(self.h, "identity", T1, json!({}))["device"]
+        self.device_in(P)
+    }
+
+    /// 本机在 [profile] 的集合里的设备 ID。
+    pub(super) fn device_in(&self, profile: &str) -> String {
+        g4(self.h, "identity", T1, json!({"profile": profile}))["device"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -288,6 +293,8 @@ pub(super) struct Opts<'a> {
     pub(super) archive: bool,
     /// 这一批里重切中继件（`FRX4`）排在最前面交（同一批里它点名的 Purge 在后面）。
     pub(super) recut_first: bool,
+    /// 这一轮同步哪个 profile 的集合（None = [P]）。
+    pub(super) profile: Option<&'a str>,
 }
 
 /// 一轮里各步的回包（断言用）。
@@ -306,6 +313,12 @@ pub(super) struct Round {
 /// 按 Dart 的顺序跑一轮：根 → plan → ingest(+finish) → outbox/ack → head → obsolete。
 pub(super) fn round(d: &Dev, loc: &mut Loc, location: &str, now: i64, o: Opts<'_>) -> Round {
     let mut out = Round::default();
+    // 每条命令都发给 [Opts::profile] 的集合（默认 [P]）。
+    let profile = o.profile.unwrap_or(P);
+    let cmd = |h, op: &str, now, mut extra: Value, blobs: &[Vec<u8>]| {
+        extra["profile"] = json!(profile);
+        cmd(h, op, now, extra, blobs)
+    };
     // 1. 根。
     let mut blobs = Vec::new();
     let has4 = loc.get("v4/meta.json").cloned();
@@ -380,7 +393,7 @@ pub(super) fn round(d: &Dev, loc: &mut Loc, location: &str, now: i64, o: Opts<'_
     }
     out.plan = plan;
     // 4. 发。
-    let me = d.device();
+    let me = d.device_in(profile);
     let progress = format!("{location}#{}", o.key.map_or("plain", |_| "e1"));
     let mut first = true;
     loop {
@@ -1776,6 +1789,8 @@ fn sync_lookups_use_their_keys() {
         (super::sync::LOC_LAST_OK_SQL, 2),
         (crate::store::gen4::oldroot::OLDRUN_GET_SQL, 1),
         (crate::store::gen4::oldroot::OLDRUN_DROP_SQL, 2),
+        (super::sync_absorb::LOC_HEAD_GEN_SQL, 2),
+        (super::sync_absorb::OUT_RANGE_SQL, 2),
     ] {
         let params: Vec<i64> = (0..n).map(|i| i + 1).collect();
         let plan: Vec<String> = c
