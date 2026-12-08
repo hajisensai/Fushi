@@ -49,8 +49,9 @@ void main() {
         'function wordAudioRequestOf(entry) {',
         lexicon: SourceLexicon.js,
       );
-      // 词典取首个未隐藏释义的词典：与释义渲染同一 hiddenDictionaryNames 过滤口径。
-      expect(helper, contains('window.hiddenDictionaryNames'));
+      // 词典取首条释义的词典；关掉的词典的释义宿主组 JSON 时已摘掉（词典可见性只在 Dart
+      // 一处，dictionary_visibility_single_filter_test），这里不再按隐藏名单过滤。
+      expect(helper, isNot(contains('hiddenDictionaryNames')));
       expect(helper, contains('.dictionary'));
       for (final String key in <String>[
         'expression',
