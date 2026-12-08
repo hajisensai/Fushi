@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, Expression, MethodInvocation;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/mining_app_model.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -541,20 +544,47 @@ void main() {
     });
 
     test('覆盖窗控制器按发起时的查词 route 判卡还在不在', () {
-      final String src = File(
+      // 判据只有一处：[GlobalLookupController.mineOriginOnScreen]（gal 台词浮窗的后台
+      // 写卡也读它）。桥的 isOriginOnScreen 经 _mineOriginProbe 委托给它，不另抄一份。
+      const String owner = 'GlobalLookupController';
+      final DartSource src = DartSource.library(
         'lib/src/lookup/global_lookup_controller.dart',
-      ).readAsStringSync();
+      );
+      final List<MethodInvocation> bridges = <MethodInvocation>[
+        for (final CompilationUnit unit in src.units)
+          for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+            if (call.methodName.name == 'maybeHandleOverlayDeferredBridge' &&
+                ownerOf(call) == owner)
+              call,
+      ];
+      expect(bridges, hasLength(1), reason: '覆盖窗控制器应恰有一处转交共享桥');
+      final Expression? probe = namedArgumentsOf(
+        bridges.single,
+      )['isOriginOnScreen'];
+      expect(probe, isNotNull, reason: '覆盖窗转交共享桥时没接 isOriginOnScreen');
       expect(
-        src.contains(
-          'isOriginOnScreen: _mineOriginProbe(GlobalLookupChannel.currentRoute)',
+        sameCode(
+          probe!.toSource(),
+          '_mineOriginProbe(GlobalLookupChannel.currentRoute)',
         ),
         isTrue,
+        reason: 'isOriginOnScreen 应按派发时的查词 route 取探针，实际：$probe',
       );
       expect(
-        src.contains(
-          '() => origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin)',
+        sameCode(
+          src.arrowExpression('_mineOriginProbe', owner: owner).toSource(),
+          '() => mineOriginOnScreen(origin)',
         ),
         isTrue,
+        reason: '_mineOriginProbe 应只委托 mineOriginOnScreen，不另写判据',
+      );
+      expect(
+        sameCode(
+          src.arrowExpression('mineOriginOnScreen', owner: owner).toSource(),
+          'origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin)',
+        ),
+        isTrue,
+        reason: '卡还在 ⇔ 发起时的 route 仍是当前 route 且未作废（关窗、换词都会作废它）',
       );
     });
   });
