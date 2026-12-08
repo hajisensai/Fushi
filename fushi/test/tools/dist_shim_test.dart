@@ -27,6 +27,18 @@ String _bash() {
   return '$root/bin/bash.exe';
 }
 
+/// Whether this is Linux with /dev/shm mounted as tmpfs, by the kernel's
+/// mount table (`<device> <mount point> <type> ...` per line).
+bool _shmIsTmpfs() {
+  if (!Platform.isLinux) return false;
+  final File mounts = File('/proc/self/mounts');
+  if (!mounts.existsSync()) return false;
+  return mounts.readAsLinesSync().any((String line) {
+    final List<String> f = line.split(' ');
+    return f.length > 2 && f[1] == '/dev/shm' && f[2] == 'tmpfs';
+  });
+}
+
 void main() {
   test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
     // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
@@ -998,17 +1010,9 @@ void main() {
           allOf(startsWith('error: scratch directory '), contains('tmpfs')),
         );
       },
-      skip:
-          Platform.isLinux &&
-              Process.runSync('stat', <String>[
-                    '-f',
-                    '-c',
-                    '%T',
-                    '/dev/shm',
-                  ]).stdout.toString().trim() ==
-                  'tmpfs'
-          ? false
-          : 'Linux with /dev/shm on tmpfs only',
+      // The mount table, not a program (`stat` is no worker's registered
+      // tool, dist_host_exe_guard_test.dart).
+      skip: _shmIsTmpfs() ? false : 'Linux with /dev/shm on tmpfs only',
     );
   });
 
