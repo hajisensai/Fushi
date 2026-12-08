@@ -1722,6 +1722,54 @@ void main() {
         });
       }
 
+      // The prepare is a step of the same class: with no answer of its own
+      // (the link, a signal) it may still run there.
+      for (final ({String what, _Reply reply}) end
+          in <({String what, _Reply reply})>[
+            (
+              what: 'ssh 255 and no exit line',
+              reply: _fail(255, '', '==> prepare under watch\n'),
+            ),
+            (
+              what: 'ended by a signal',
+              reply: _fail(-1, '', '==> prepare under watch\n'),
+            ),
+          ]) {
+        test('a prepare, ${end.what}: unsettled on the machine\'s record, '
+            'and whoever here takes the slot next ends what is left before '
+            'it prepares again', () async {
+          await helloExitLine(node);
+          t.reply = (_Call c) =>
+              !c.isGit && c.step.startsWith('prepare ') ? end.reply : _happy(c);
+          await expectLater(
+            node.ready(0, _snapA, log: log),
+            throwsA(isA<SchedRemoteFailure>()),
+          );
+          final String tenure = node.tenureOf(0)!;
+          await node.yieldSlot(0);
+          expect(
+            claims
+                .slot(node: 'friend', host: 'u@friend', checkout: 'work')
+                .read()
+                .unsettled,
+            allOf(contains('prepare'), contains('scheduler A')),
+          );
+          t.reply = _happy;
+          final int from = t.calls.length;
+          await other.ready(0, _snapA, log: log);
+          expect(stepsFrom(from).take(2), <String>['lock 1', 'kill 1']);
+          expect(t.where('lock').last.step, 'lock 1 $tenure 0 handover');
+          expect(stepsFrom(from).last, 'prepare 1');
+          expect(
+            claims
+                .slot(node: 'friend', host: 'u@friend', checkout: 'work')
+                .read()
+                .unsettled,
+            isNull,
+          );
+        });
+      }
+
       test('the same scheduler reclaims before its own next batch; a run '
           'without that ready is refused', () async {
         await node.ready(0, _snapA, log: log);

@@ -1733,7 +1733,7 @@ class SshSchedRemote implements SchedRemote {
               : 'the kill of a batch ($ended) was not confirmed')
         : switch (distRemoteEnd(
             exitCode,
-            marked: marked,
+            marked: exitTail.marked,
             printedNothing: !printed,
             stderr: errors.toString(),
           )) {
