@@ -994,8 +994,8 @@ void main() {
     expectScanScale(
       report.corpusUsers,
       what: '经共享语料扫整棵源码树的测试',
-      atLeast: 80,
-      measured: 0,
+      atLeast: 240,
+      measured: 305,
     );
     expect(
       report.scanning,

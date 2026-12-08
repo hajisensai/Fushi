@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_mask.dart';
 import '../helpers/test_storage_roots.dart';
 

@@ -33,8 +33,6 @@
 /// 新增第四个 `ReaderMediaSource` 子类而不登记 ⇒ 第三条 test 必红。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';

@@ -16,8 +16,6 @@
 //   就摘错对象，一律报出（改 `listenTo(widget.x, cb)` 或先取局部变量）。
 // - 挂在本类自建对象上的监听不算（字段初始化或在本类里被赋成 `Ctor(...)` 的私有字段，
 //   与 State 同生共死）。
-import 'dart:io';
-
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';

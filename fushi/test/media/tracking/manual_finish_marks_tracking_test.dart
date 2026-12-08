@@ -1,8 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
 import 'dart:async';
-import 'dart:io';
-
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';

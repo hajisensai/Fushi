@@ -219,6 +219,12 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/storage/legacy_support_dir_test_isolation_test.dart': (
+    sites: 1,
+    reason:
+        '行 99 经 migrateLegacySupportDir 列 supportDirectoryResolver 返回的目录：测试在 sandbox 里'
+        '自建的新 / 旧 support 根（经对象属性传过来），不是仓库树',
+  ),
   'fushi/test/sync/fushi_library_host_service_audio_test.dart': (
     sites: 1,
     reason: _fixture,

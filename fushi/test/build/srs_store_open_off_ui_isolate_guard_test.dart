@@ -9,7 +9,6 @@
 //
 // 所以 app 代码（fushi/lib 与 packages/*/lib）只许 `SrsCore.openInBackground`；同步的 `SrsCore.open`
 // 只留给测试与已经身在后台 isolate 的代码（后者要进白名单并写明理由）。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,9 +22,6 @@ const Map<String, String> _kAllowed = <String, String>{
   'packages/fushi_server/lib/src/backup/server_backup.dart':
       'runIsolateWithRoots 里打开（离线备份快照），无头服务端无 UI isolate',
 };
-
-/// 仓库根（测试在 fushi/ 下跑）。
-final Directory _repo = Directory.current.parent;
 
 /// 语料路径（相对 `fushi/`）→ 相对仓库根的路径。
 String _rel(SourceFile f) => f.path.startsWith('../')

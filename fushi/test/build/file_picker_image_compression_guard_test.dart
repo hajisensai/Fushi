@@ -25,8 +25,6 @@
 /// 参数里必须有 `allowCompression: false`。注释先等长掩掉（注释里的举例不算调用）。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_corpus.dart';

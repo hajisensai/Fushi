@@ -1,7 +1,5 @@
 // tests-for-changes: fushi/lib/src/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';

@@ -1,7 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/cookie/browser_cookie_import.dart';
 import 'package:fushi/src/media/manga/cookie/browser_login_import.dart';

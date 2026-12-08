@@ -24,6 +24,7 @@ import 'package:test/test.dart';
 
 import '../../tool/baked_secrets.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 final Directory _repo = Directory.current.parent;

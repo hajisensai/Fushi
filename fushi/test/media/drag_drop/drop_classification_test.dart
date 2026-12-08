@@ -1,17 +1,15 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
-import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/dart_decl_ast.dart' show nodesOf;
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 void main() {
   group('classifyDroppedFiles', () {

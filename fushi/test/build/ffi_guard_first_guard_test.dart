@@ -422,18 +422,17 @@ void main() {
 
   test('Dart：绑定不自己判返回码成败，一律经 NativeCalls（按语句查，无豁免）', () {
     final List<String> stray = <String>[];
-    final List<String> bindingRoots = <String>[];
     // 绑定包的 lib（语料根，相对 `fushi/`）；[bindingRoots] 是同一批的仓库根相对写法。
-    final List<String> bindingLibRoots = <String>[];
-    for (final String libRoot in _packageLibRoots()) {
-      final bool declaresExports = dartSourcesUnder(
-        libRoot,
-      ).any((SourceFile f) => RegExp(r"exportsPrefix:\s*'").hasMatch(f.text));
-      if (declaresExports) {
-        bindingLibRoots.add(libRoot);
-        bindingRoots.add(_repoRel(libRoot));
-      }
-    }
+    final List<String> bindingLibRoots = <String>[
+      for (final String libRoot in _packageLibRoots())
+        if (dartSourcesUnder(
+          libRoot,
+        ).any((SourceFile f) => RegExp(r"exportsPrefix:\s*'").hasMatch(f.text)))
+          libRoot,
+    ];
+    final List<String> bindingRoots = <String>[
+      for (final String bindingLib in bindingLibRoots) _repoRel(bindingLib),
+    ];
     expect(
       bindingRoots.map((String r) => r.replaceAll(r'\', '/')),
       containsAll(<String>[

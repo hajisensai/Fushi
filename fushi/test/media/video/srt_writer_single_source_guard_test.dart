@@ -2,8 +2,6 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 
 import '../../helpers/product_source_roots.dart';

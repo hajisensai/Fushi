@@ -6,6 +6,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_custom_layouts.dart';
 
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// 「外观 › 自定义布局」集中入口的守卫（拍板台 JONk4qmF8V：自定义布局拆出来统一
 /// 管理）。

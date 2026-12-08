@@ -138,7 +138,7 @@ class Picker {
       expect(dir.existsSync(), isTrue, reason: dir.absolute.path);
       for (final FileSystemEntity entity in dir.listSync()) {
         if (entity is Directory) {
-          final String lib = '${entity.path}/lib'.replaceAll(r'', '/');
+          final String lib = '${entity.path}/lib';
           if (Directory(lib).existsSync()) roots.add(lib);
         }
       }
@@ -148,7 +148,9 @@ class Picker {
       isTrue,
     );
     expect(
-      roots.where((String d) => d.startsWith('../third_party/')),
+      roots.where(
+        (String d) => d.replaceAll(r'\', '/').startsWith('../third_party/'),
+      ),
       isNotEmpty,
       reason: 'vendored 插件同样编进 release AOT，必须在扫描范围内',
     );

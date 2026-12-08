@@ -1,6 +1,4 @@
 // tests-for-changes: fushi/lib/**
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'initstate_resource_scan.dart';

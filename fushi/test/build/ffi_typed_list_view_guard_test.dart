@@ -55,7 +55,7 @@ void main() {
       final String name = pkg.uri.pathSegments.where((s) => s.isNotEmpty).last;
       if (notOwned.contains(name)) continue;
       for (final String d in <String>['lib', 'test', 'bin', 'tool']) {
-        out.add('${pkg.path.replaceAll(r'', '/')}/$d');
+        out.add('${pkg.path}/$d');
       }
     }
     return out.where((String d) => Directory(d).existsSync()).toList();

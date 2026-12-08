@@ -11,8 +11,6 @@
 //
 // 以前漏网的三处：书籍导入框（book_import_dialog.dart）、操作目录导入
 // （ctl_library_import.dart）、服务端 `import auto` 路由（import_commands.dart）。
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
