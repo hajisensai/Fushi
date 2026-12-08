@@ -272,12 +272,15 @@ void main() {
 
     test('不得再有全局超分偏好读写或 UI/AppModel 入口', () async {
       const String obsoleteKey = 'galgame_magpie_upscaling_mode';
+      const List<String> obsoleteConstants = <String>[
+        'kObsoleteGalgameUpscalingModePrefKey',
+      ];
       // 扫描面跟着偏好读写入口走（唯一清单 test/helpers/pref_entry_points.dart），不跟着
       // 某个方法名：`getPref` / `prefOf` / `prefOrNull` / `setPref` / 删除 / 监听，键写成
       // 字面量或经引擎里的旧键常量都算。
       final RegExp anyAccess = prefKeyCall(
         obsoleteKey,
-        constantNames: <String>['kObsoleteGalgameUpscalingModePrefKey'],
+        constantNames: obsoleteConstants,
       );
       // 自检：扫描式认得出各种读写写法，免得它塌了以后照样绿。
       for (final String probe in <String>[
@@ -299,9 +302,15 @@ void main() {
           if (root.existsSync())
             for (final File f
                 in root.listSync(recursive: true).whereType<File>())
-              if (f.path.endsWith('.dart') &&
-                  anyAccess.hasMatch(maskComments(f.readAsStringSync())))
-                f.path,
+              if (f.path.endsWith('.dart'))
+                if (f.readAsStringSync() case final String src
+                    when mayHavePrefKeyCall(
+                          src,
+                          obsoleteKey,
+                          constantNames: obsoleteConstants,
+                        ) &&
+                        anyAccess.hasMatch(maskComments(src)))
+                  f.path,
       ];
       expect(
         hits,

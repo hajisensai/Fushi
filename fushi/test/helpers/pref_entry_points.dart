@@ -56,6 +56,21 @@ RegExp prefKeyCall(
   );
 }
 
+/// [source] 里**可能**有 [prefKeyCall]`(key, constantNames:)` 的匹配：[prefKeyCall] 的每个
+/// 匹配都含 [key] 或某个 [constantNames] 的原文，不含任何一个的文件一定不匹配。
+///
+/// 整仓扫描先用它筛掉其余文件，再对剩下的跑正则：[prefKeyCall] 以后顾断言的多路分支开头，
+/// Dart 的正则引擎没有字面前缀可跳，只能在每个位置逐一试，`lib/` 加 `packages/*/lib`
+/// （含生成的 `strings.g.dart` / `database.g.dart`，合计一百多 MB）整遍正则要 20 秒以上，
+/// 满载时把守卫顶过 30 秒超时。注释遮蔽只会删字，原文里没有的遮蔽后也没有，所以筛在遮蔽前做。
+bool mayHavePrefKeyCall(
+  String source,
+  String key, {
+  List<String> constantNames = const <String>[],
+}) =>
+    source.contains(key) ||
+    constantNames.any((String name) => source.contains(name));
+
 /// 方法名级别的判定（按语法树扫描用，`test/helpers/pref_key_source_scan.dart` 与偏好键守卫
 /// 的默认值对账）：与上面的正则片段同一份清单，整名匹配。
 final RegExp _readName = RegExp('^(?:$kPrefReadEntry)\$');
