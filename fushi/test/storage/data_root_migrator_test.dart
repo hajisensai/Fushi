@@ -12,6 +12,12 @@ import '../helpers/test_storage_roots.dart';
 
 import '../helpers/source_guard.dart';
 
+/// 用户原位的外部视频（根外路径）。盘符路径在库内规范形里一律是 Windows 路径、分隔符
+/// 统一成反斜杠，与宿主无关（`packages/fushi_core/lib/src/storage/stored_path.dart`
+/// 的 `_windowsDriveAbsolute`）；不能用宿主的 `p.join` 拼：Windows 上 `p.join('E:', …)`
+/// 得到盘符相对路径 `E:anime\…`，POSIX 上得到 `E:/anime/…`，都不是它读回的样子（BUG-5981）。
+const String _externalVideo = r'E:\anime\Bk.mkv';
+
 /// TODO-935 E1 块2 单测：数据根迁移引擎 [DataRootMigrator]。
 ///
 /// 三类用例：
@@ -140,7 +146,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/Bk',
           title: 'Video Bk',
-          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+          videoPath: rootRegistry.toStored(_externalVideo),
           coverPath: Value(
             rootRegistry.toStored(
               p.join(oldDocsPath, 'video_covers', 'video_Bk.jpg'),
@@ -300,7 +306,7 @@ void main() {
           );
           expect(
             rootRegistry.resolveNullable(vb.videoPath),
-            equals(p.join('E:', 'anime', 'Bk.mkv')),
+            equals(_externalVideo),
           );
 
           // 低层读口交库内形态；按本机路径断言经同一个读出换算。
