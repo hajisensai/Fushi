@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5195 条。点号进各自文件。
+> 共 5196 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5984](bugs/BUG-5984-local-gate-concurrent-runs.md) | ✅ | ✅ | local_gate 同一 head 能并发跑两轮，互删 worktree、状态被改回 pending |
 | [BUG-5979](bugs/BUG-5979-local-gate-preexisting-red-deadlock.md) | 🚧 | ✅ | local_gate 合并门被 develop 既有红死锁、head 一变全项重跑 |
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
