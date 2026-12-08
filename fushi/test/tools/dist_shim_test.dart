@@ -701,21 +701,19 @@ void main() {
       );
 
       // Another account's link sits at the predictable name.
-      final String checkout =
-          '${Process.runSync(bash, <String>['-c', r'cd "$0" && pwd', co.path]).stdout}'
+      // The name worker_run.sh derives: fushi-dist-<uid>-<cksum of the
+      // checkout's physical path>, computed by the same shell tools.
+      final String planted =
+          '${Process.runSync(bash, <String>['-c', r'c=$(cd "$0" && pwd); '
+                  r'printf "fushi-dist-%s-%s" "$(id -u)" '
+                  r'"$(printf %s "$c" | cksum | cut -d" " -f1)"', co.path]).stdout}'
               .trim();
-      final String uid = '${Process.runSync('id', <String>['-u']).stdout}'
-          .trim();
-      final String sum =
-          '${Process.runSync(bash, <String>['-c', r'printf %s "$0" | cksum', checkout]).stdout}'
-              .trim()
-              .split(' ')
-              .first;
+      expect(planted, matches(RegExp(r'^fushi-dist-\d+-\d+$')));
       final Directory victim = Directory('${home.path}/victim')..createSync();
       File('${victim.path}/tmp-1')
         ..createSync()
         ..writeAsStringSync('keep');
-      Link('${sysTmp.path}/fushi-dist-$uid-$sum').createSync(victim.path);
+      Link('${sysTmp.path}/$planted').createSync(victim.path);
 
       ProcessResult r = await runBatch();
       expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -727,7 +725,7 @@ void main() {
       final String root = File(
         '${state.path}/batch-tmp-root',
       ).readAsStringSync().trim();
-      expect(root, isNot('${sysTmp.path}/fushi-dist-$uid-$sum'));
+      expect(root, isNot('${sysTmp.path}/$planted'));
       expect(FileSystemEntity.isLinkSync(root), isFalse);
       expect(Directory(root).existsSync(), isTrue);
 

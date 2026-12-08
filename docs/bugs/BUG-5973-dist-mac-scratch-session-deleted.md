@@ -1,0 +1,8 @@
+## BUG-5973 · dist-mac-scratch-session-deleted
+- **报告**：2026-12-08（用户：PR #5017 门 e9534cc571c5 dist-packages-fushi_engine 第 48 批（t1959，self-mac#2 / work-2）srs_sync4_folder_test 报 PathNotFoundException，换节点复跑绿）
+- **真实性**：✅ 现象真；删目录的进程**未定位**。已核实：报错路径 `work-2/.git/fushi-dist/tmp-5009/fushi_scratch/fushi_sessions/p5080-hov9goes5b/fushi_srs2_…`，p5080 是 `dart test` 运行器 pid——本批 6 个 suite 在同一进程的不同 isolate 里共用一个会话目录（`packages/fushi_core/lib/src/utils/scratch_root.dart` 的会话按进程、不按 suite）。失败用例在 `SrsAssetLocationStore` 构造时取会话目录（`packages/fushi_engine/lib/srs/sync2/srs_location_store.dart:247`），16 ms 后 `put` 写临时文件（同文件 540 行）ENOENT，即会话目录本身已不在。时间戳 1796675793704083 µs ≈ 04:36:58 CST，t1959 为 04:36:53.7–04:37:00.7。
+  - 已排除：节点脚本已最新（含 BUG-5919 的 `env -u DIST_*`）；主调度器 daemon.log 里 work-2 严格串行，该窗口内主调度器与 dev 调度器 08e7db7ce61e 都没在 work-2 起任务，self-mac#1 同期只跑 ai_web_search_consent_test、process_exit_single_exit_guard_test；6 个 suite 及其被测代码不调用 `reclaimDeadScratchSessionsSync` / `debugReleaseScratchSession` / `debugScratchRootOverride`，没有删上层目录的路径；会话认领协议（`claimProcessDirectory` 改名替换空目录的竞态）只会换目录、不会删；Rust fushi_fsrs 不删 TMPDIR 下目录；worker 脚本里唯一会删它的是 `worker_run.sh` 开头的 `rm -rf "$state"/tmp-*`；不是 143 退出。
+  - 推测（未证实）：有一次在 work-2 上被拒的 worker_run 调用（同机多个调度器共用一份锁 tenure，`worker_slot.sh` 头注释）在 `wp_claim` 之前就执行了那句清扫。
+- **[ ] ① 未修复（根因未定）** — 已消除推测路径：PR #5018（BUG-5971）把清扫挪到 `wp_work_begin` 拿到 checkout 之后，批次临时根也离开了 `.git/fushi-dist`。下一步：会话目录被删时留下删除者——worker_run 在批次结束时检查自己的临时根是否还在，不在就在 stderr 报一行标记（调度器记入 daemon.log），配合第 37 代的退出码标记行（BUG-5974）一起上；复现后再定根因。
+- **[ ] ② 未加自动化测试** — 根因未定。
+- **备注**：会话目录按进程共享是设计（`scratch_root.dart` 库注释），同批任一处删除都会连坐同进程其他 suite；是否改成按 suite 隔离等根因定了再判断。
