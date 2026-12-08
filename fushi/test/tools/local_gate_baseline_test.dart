@@ -557,5 +557,50 @@ warning - Unused import - lib/src/b.dart:9:8 - unused_import
         isNull,
       );
     });
+
+    test('a path or rule only counts named whole, not inside a longer one', () {
+      final GateBugRegistry r = GateBugRegistry(
+        openBugsOf(<String, String>{
+          'docs/bugs/BUG-9003-z.md':
+              '## BUG-9003 · z\n- **[ ] ① 未修复** — '
+              '`packages/fushi_cli/test/a_test.dart` red; '
+              'lib/src/b.dart.orig dead_code_catch_following_catch; '
+              'see [it](../../fushi/test/d_test.dart). '
+              'And fushi/test/e_test.dart:12, fushi/lib/f.dart unused_field.\n',
+        }),
+      );
+      // Inside a longer path / rule: not named.
+      expect(r.bugFor(red('tests', 'test/a_test.dart', 'test: t')), isNull);
+      expect(
+        r.bugFor(red('analyze', 'lib/src/b.dart', 'warning dead_code: Dead')),
+        isNull,
+      );
+      expect(
+        r.bugFor(red('packages', 'packages/fushi/test/a_test.dart', 'test: t')),
+        isNull,
+      );
+      // Whole: named, also from the root, as a relative link, before a
+      // full stop or a :line.
+      expect(
+        r.bugFor(
+          red('packages', 'packages/fushi_cli/test/a_test.dart', 'test: t'),
+        ),
+        'BUG-9003-z',
+      );
+      expect(
+        r.bugFor(red('tests', 'test/d_test.dart', 'test: t')),
+        'BUG-9003-z',
+      );
+      expect(
+        r.bugFor(red('tests', 'test/e_test.dart', 'test: t')),
+        'BUG-9003-z',
+      );
+      expect(
+        r.bugFor(red('analyze', 'lib/f.dart', 'warning unused_field: Unused')),
+        'BUG-9003-z',
+      );
+      // A package path is repository-relative: no fushi/ prefix for it.
+      expect(r.bugFor(red('packages', 'test/e_test.dart', 'test: t')), isNull);
+    });
   });
 }

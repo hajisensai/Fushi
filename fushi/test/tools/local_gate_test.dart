@@ -384,6 +384,17 @@ void main() {
       expect(v.summary, contains('1 issue(s)'));
       expect(judgeDistAnalyze(1, 'No issues found!\n').ok, isFalse);
     });
+
+    test('the node it ran on: the DIST ANALYZE line, else this machine', () {
+      expect(
+        gateAnalyzeNode(
+          'error - x\n1 issue found.\n'
+          'DIST ANALYZE: ran on self-linux in 512s -> exit 1\n',
+        ),
+        'self-linux',
+      );
+      expect(gateAnalyzeNode('1 issue found. (ran in 515.7s)\n'), 'local');
+    });
   });
 
   group('judgeNodeTests', () {

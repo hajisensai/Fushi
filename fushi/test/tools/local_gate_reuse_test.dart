@@ -101,11 +101,13 @@ void main() {
       String mb,
       Map<String, GateItemRecord> items, {
       int minute = 0,
+      String gateCode = 'g',
     }) => GateRecord(
       sha: sha,
       mergeBase: mb,
       at: DateTime.utc(2026, 12, 8, 0, minute),
       items: items,
+      gateCode: gateCode,
     );
     const GateRed old = GateRed(
       item: 'tests',
@@ -115,6 +117,56 @@ void main() {
       why: '',
       node: 'local',
     );
+
+    test('only records of the same gate code are read', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_rec_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      const Map<String, GateItemRecord> items = <String, GateItemRecord>{
+        'analyze': GateItemRecord(ok: true, summary: 's', key: 'k'),
+      };
+      writeGateRecord(dir, rec('a' * 40, 'm' * 40, items, gateCode: 'old'));
+      writeGateRecord(dir, rec('b' * 40, 'm' * 40, items));
+      expect(
+        readGateRecords(dir, gateCode: 'g').map((GateRecord r) => r.sha),
+        <String>['b' * 40],
+      );
+      expect(
+        readGateRecords(dir, gateCode: 'old').map((GateRecord r) => r.sha),
+        <String>['a' * 40],
+      );
+    });
+
+    test('the gate code hash covers what the entry reaches by relative '
+        'import, by content, wherever it is', () {
+      String hashOf(Directory d) => gateCodeHash(File('${d.path}/gate.dart'));
+      Directory tree(String lib) {
+        final Directory d = Directory.systemTemp.createTempSync('gate_code_');
+        addTearDown(() => d.deleteSync(recursive: true));
+        File('${d.path}/gate.dart').writeAsStringSync(
+          "import 'dart:io';\nimport 'flow/judge.dart';\nvoid main() {}\n",
+        );
+        File('${d.path}/flow/judge.dart')
+          ..createSync(recursive: true)
+          ..writeAsStringSync("export '../shared.dart';\n$lib\n");
+        File('${d.path}/shared.dart').writeAsStringSync('// shared\n');
+        File('${d.path}/unrelated.dart').writeAsStringSync('// other\n');
+        return d;
+      }
+
+      final Directory a = tree('bool judge() => true;');
+      final Directory b = tree('bool judge() => true;');
+      final Directory c = tree('bool judge() => false;');
+      expect(hashOf(a), hashOf(b));
+      expect(hashOf(a), isNot(hashOf(c)));
+      // A file reached through an export counts; one not reached does not.
+      final String before = hashOf(a);
+      File('${a.path}/unrelated.dart').writeAsStringSync('// changed\n');
+      expect(hashOf(a), before);
+      File('${a.path}/shared.dart').writeAsStringSync('// changed\n');
+      expect(hashOf(a), isNot(before));
+      // The real gate's closure reaches its judging code.
+      expect(gateCodeHash(File('tool/local_gate.dart')), hasLength(64));
+    });
 
     test('round trip through the record directory, newest first', () {
       final Directory dir = Directory.systemTemp.createTempSync('gate_rec_');
@@ -147,7 +199,7 @@ void main() {
           ),
         }, minute: 1),
       );
-      final List<GateRecord> all = readGateRecords(dir);
+      final List<GateRecord> all = readGateRecords(dir, gateCode: 'g');
       expect(all.map((GateRecord r) => r.sha.substring(0, 1)), <String>[
         'b',
         'a',

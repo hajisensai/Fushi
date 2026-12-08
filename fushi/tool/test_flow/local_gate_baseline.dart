@@ -27,7 +27,18 @@
 //    error in a suite that already failed to load is still new.
 //  - analyze: per diagnostic (severity, file, rule, message; not the line,
 //    which moves with every edit above it), as a multiset: one more of the
-//    same diagnostic than the merge base has is new.
+//    same diagnostic than the merge base has is new. The merge base is
+//    analyzed on the node the head was (dist_test --workers=<node>).
+//
+// The blind spot, by design: a failing test is matched by its full name
+// only (suite + group / test name, [gateTestKey]; a suite that does not
+// load: by its compile errors), not by how it fails. A
+// test that fails at the merge base and fails at the head *in another way*
+// (another assertion, another exception -- the change broke it further)
+// passes as pre-existing. Comparing failure messages instead would turn
+// every message that carries a path, a time or an address into a new red;
+// what keeps this honest is the register: every pre-existing red must be
+// named by an open BUG file, so the test stays on the books until fixed.
 //
 // Pure apart from reading a dist_test output directory; unit-tested in
 // test/tools/local_gate_baseline_test.dart.
@@ -291,10 +302,19 @@ class GateRed {
   final String? node;
 
   /// What an open BUG file must name for this red to count as registered:
-  /// every one of these strings.
-  List<String> get registryTokens => item == 'analyze'
-      ? <String>[subject, detail.split(':').first.split(' ').last]
-      : <String>[subject];
+  /// every one of these, each as a whole path / rule name
+  /// ([gateRegistryNames]): the suite (tests / packages) or the file and
+  /// the rule (analyze).
+  List<RegExp> get registryPatterns => <RegExp>[
+    gateRegistryPathPattern(
+      subject,
+      // tests / analyze subjects are fushi/-relative; a BUG file names them
+      // as they are or from the repository root.
+      fushiRelative: item != 'packages',
+    ),
+    if (item == 'analyze')
+      gateRegistryNamePattern(detail.split(':').first.split(' ').last),
+  ];
 
   Map<String, Object?> toJson() => <String, Object?>{
     'item': item,
@@ -460,6 +480,18 @@ int? analyzerIssueCount(String output) {
   return m == null ? null : int.parse(m.group(1)!);
 }
 
+/// The scheduler node a dist_test --analyze ran on: the one its
+/// `DIST ANALYZE: ran on <node> ...` line names, or `local` (dist_test's
+/// name for this machine) when it printed none -- placed here, it runs the
+/// analyzer itself and prints only the analyzer's own summary.
+String gateAnalyzeNode(String output) {
+  final Iterable<RegExpMatch> m = RegExp(
+    r'^DIST ANALYZE: ran on (\S+)',
+    multiLine: true,
+  ).allMatches(output);
+  return m.isEmpty ? 'local' : m.last.group(1)!;
+}
+
 /// [head]'s diagnostics against [base] (null: the merge base gave no
 /// verdict, so every one is new), as multisets.
 List<GateRed> classifyDiagnostics({
@@ -492,10 +524,33 @@ List<GateRed> classifyDiagnostics({
   return out;
 }
 
+/// The characters a path is made of: a path named in a BUG file only counts
+/// when none of them touches it on either side, so `test/a_test.dart` is
+/// not named by `packages/x/test/a_test.dart` nor `lib/a.dart` by
+/// `lib/a.dart.orig`. A sentence's full stop or a `:line` after it is fine.
+const String _pathChars = r'\w.\\/-';
+
+/// [path] named in a BUG file as a whole path; [fushiRelative]: it may also
+/// be written from the repository root (`fushi/<path>`), or as a relative
+/// markdown link (`../../fushi/<path>`).
+RegExp gateRegistryPathPattern(String path, {required bool fushiRelative}) =>
+    RegExp(
+      '(?<=^|[^$_pathChars]|\\.\\./)'
+      '${fushiRelative ? '(?:fushi/)?' : ''}'
+      '${RegExp.escape(path)}'
+      '(?![\\w/\\\\-]|\\.[\\w/\\\\-])',
+      multiLine: true,
+    );
+
+/// [name] (an analyzer rule) named in a BUG file as a whole identifier:
+/// `dead_code` is not named by `dead_code_catch_following_catch`.
+RegExp gateRegistryNamePattern(String name) =>
+    RegExp('(?<![\\w-])${RegExp.escape(name)}(?![\\w-])');
+
 /// The pre-existing reds' one register: the open BUG files
 /// (`docs/bugs/BUG-*.md` with a `[ ] ①` line, tool/bug.dart's own
 /// [bug.statusIcons]). A pre-existing red is registered when one open BUG
-/// file names every one of its [GateRed.registryTokens]; one that is not
+/// file names every one of its [GateRed.registryPatterns]; one that is not
 /// keeps its item red until it is, so a red develop carries can never be
 /// passed over without a BUG that tracks it.
 class GateBugRegistry {
@@ -509,9 +564,9 @@ class GateBugRegistry {
 
   /// The open BUG that registers [red], or null.
   String? bugFor(GateRed red) {
-    final List<String> tokens = red.registryTokens;
+    final List<RegExp> names = red.registryPatterns;
     for (final MapEntry<String, String> e in openBugs.entries) {
-      if (tokens.every(e.value.contains)) return e.key;
+      if (names.every((RegExp n) => n.hasMatch(e.value))) return e.key;
     }
     return null;
   }

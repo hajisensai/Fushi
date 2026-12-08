@@ -40,7 +40,10 @@
 // one that is not keeps the item red until a BUG registers it, so a red
 // develop carries is never passed over unrecorded. Only the suites / the
 // analyze that were red at the head run again at the merge base (a throwaway
-// worktree of it, set up only then).
+// worktree of it, set up only then), each on the node it was red on.
+// Blind spot: a failing test counts as pre-existing by its full name alone
+// -- one that fails at the merge base and fails at the head in another way
+// is not seen as new (test_flow/local_gate_baseline.dart, file header).
 //
 // Re-use (test_flow/local_gate_reuse.dart): every result is recorded with what
 // it read (<git common dir>/fushi-local-gate/records/). format /
@@ -48,8 +51,11 @@
 // blobs the item reads + toolchain) is the same, without running; tests /
 // packages re-use the suites of a recorded run when everything changed since
 // is documentation (docs/, .github/, .claude/, root *.md), running again
-// only the suites tests_for_changes says read those files. The status says
-// which commit a result was re-used from.
+// only the suites tests_for_changes says read those files -- and every
+// suite the item covers at the head that the record has no fair run of
+// (the tests selection; a package's every test/**_test.dart). Only records
+// written by the same gate code (its hash, [gateCodeHash]) answer. The
+// status says which commit a result was re-used from.
 //
 // Why local (2026-12-07): the hosted runners queued PR jobs for hours (median
 // ~6 h that day) and "CI red cannot merge" would have waited on that queue.
@@ -1037,7 +1043,12 @@ Future<int> _gate(LocalGateOptions o) async {
 
   // ---- what earlier runs answer ------------------------------------------
   final Directory recordsDir = Directory('$commonDir/fushi-local-gate/records');
-  final List<GateRecord> records = readGateRecords(recordsDir);
+  // Only results judged by this very gate code answer.
+  final String gateCode = gateCodeHash(File(Platform.script.toFilePath()));
+  final List<GateRecord> records = readGateRecords(
+    recordsDir,
+    gateCode: gateCode,
+  );
   final String lsTree = _git(root, <String>[
     'ls-tree',
     '-r',
@@ -1444,6 +1455,10 @@ Future<int> _gate(LocalGateOptions o) async {
           // output is not what is parsed here. Nothing to compare.
           return v;
         }
+        // The merge base is analyzed on the node the head was, as the
+        // tests' reds are compared on the node they were red on: a run
+        // elsewhere (that it was placed elsewhere included) is no baseline.
+        final String node = gateAnalyzeNode(r.output);
         List<AnalyzerDiagnostic>? atBase;
         final String? bw = await baseTree();
         if (bw != null) {
@@ -1453,19 +1468,22 @@ Future<int> _gate(LocalGateOptions o) async {
             <String>[
               'tool/dist_test.dart',
               '--analyze',
+              '--workers=$node',
               '--output-dir=${logs.path}/base-analyze',
             ],
             cwd: '$bw/fushi',
             log: log,
           );
-          if (judgeDistAnalyze(b.exitCode, b.output).ok) {
-            atBase = const <AnalyzerDiagnostic>[];
-          } else {
-            final List<AnalyzerDiagnostic> d = parseAnalyzerDiagnostics(
-              b.output,
-            );
-            if (d.isNotEmpty && analyzerIssueCount(b.output) == d.length) {
-              atBase = d;
+          if (gateAnalyzeNode(b.output) == node) {
+            if (judgeDistAnalyze(b.exitCode, b.output).ok) {
+              atBase = const <AnalyzerDiagnostic>[];
+            } else {
+              final List<AnalyzerDiagnostic> d = parseAnalyzerDiagnostics(
+                b.output,
+              );
+              if (d.isNotEmpty && analyzerIssueCount(b.output) == d.length) {
+                atBase = d;
+              }
             }
           }
         }
@@ -1684,6 +1702,7 @@ Future<int> _gate(LocalGateOptions o) async {
       sha: sha,
       mergeBase: mergeBase,
       at: DateTime.now(),
+      gateCode: gateCode,
       items: <String, GateItemRecord>{
         ...?earlier?.items,
         for (final MapEntry<String, GateVerdict> e in found.entries)

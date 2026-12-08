@@ -37,7 +37,11 @@
 // What is re-used: a suite that passed (or no node here can run, left to CI)
 // at P, from any recorded run; a pre-existing red only when P has the same
 // merge base (it was compared with that merge base). A new red is never
-// re-used. Records live in <git common dir>/fushi-local-gate/records/.
+// re-used. What runs is the item's whole set at the head less the re-used
+// ([planGateSuites]) -- never the record's list, which holds only suites
+// that got a fair run. Only records of the same gate code answer
+// ([gateCodeHash]). Records live in
+// <git common dir>/fushi-local-gate/records/.
 //
 // Pure apart from the record files; unit-tested in
 // test/tools/local_gate_reuse_test.dart.
@@ -48,9 +52,47 @@ import 'package:crypto/crypto.dart';
 
 import 'local_gate_baseline.dart';
 
-/// Bump when what an item checks or how a result is judged changes: older
-/// records then answer nothing.
-const int kLocalGateRecordVersion = 1;
+/// Bump when the record format changes: older records then answer nothing.
+/// A change to what an item checks or how a result is judged needs no bump:
+/// every record carries [gateCodeHash] of the gate that wrote it, and only
+/// records of the same gate code answer ([readGateRecords]).
+const int kLocalGateRecordVersion = 2;
+
+final RegExp _relativeDirective = RegExp(
+  r'''^\s*(?:import|export|part)\s+['"]([^'":]+\.dart)['"]'''
+  r'''|^\s*if\s*\([^)]*\)\s*['"]([^'":]+\.dart)['"]''',
+  multiLine: true,
+);
+
+/// The hash of the gate's own code: [entry] (the running tool/local_gate.dart)
+/// and every Dart file it reaches through relative imports / exports /
+/// parts -- the judging (test_flow/local_gate_baseline.dart, this file), the
+/// selection it trusts (tests_for_changes.dart) and the suite enumeration
+/// (sched/sched_dist_job.dart and what that reaches). It is where the gate
+/// runs from, which need not be the gated commit, so no tree key covers it;
+/// a result judged by other gate code is not re-used. By content only, so the
+/// same code in another checkout hashes the same.
+String gateCodeHash(File entry) {
+  final Set<String> seen = <String>{};
+  final List<String> digests = <String>[];
+  final List<Uri> queue = <Uri>[entry.absolute.uri];
+  while (queue.isNotEmpty) {
+    final Uri u = queue.removeLast();
+    final String path = u.toFilePath();
+    if (!seen.add(path)) continue;
+    final File f = File(path);
+    if (!f.existsSync()) {
+      throw StateError('gate code: $path is imported but missing');
+    }
+    final String text = f.readAsStringSync();
+    digests.add(sha256.convert(utf8.encode(text)).toString());
+    for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
+      queue.add(u.resolve(m.group(1) ?? m.group(2)!));
+    }
+  }
+  digests.sort();
+  return sha256.convert(utf8.encode(digests.join('\n'))).toString();
+}
 
 /// How many records are kept (the oldest are deleted beyond it).
 const int kLocalGateRecordsKept = 200;
@@ -203,12 +245,14 @@ class GateRecord {
     required this.mergeBase,
     required this.at,
     required this.items,
+    required this.gateCode,
   });
 
   factory GateRecord.fromJson(Map<String, Object?> j) => GateRecord(
     sha: '${j['sha']}',
     mergeBase: '${j['mergeBase']}',
     at: DateTime.tryParse('${j['at']}') ?? DateTime(1970),
+    gateCode: '${j['gateCode']}',
     items: <String, GateItemRecord>{
       for (final MapEntry<String, Object?> e
           in ((j['items'] as Map<String, Object?>?) ??
@@ -224,8 +268,12 @@ class GateRecord {
   final DateTime at;
   final Map<String, GateItemRecord> items;
 
+  /// [gateCodeHash] of the gate that wrote it.
+  final String gateCode;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'v': kLocalGateRecordVersion,
+    'gateCode': gateCode,
     'sha': sha,
     'mergeBase': mergeBase,
     'at': at.toUtc().toIso8601String(),
@@ -236,16 +284,18 @@ class GateRecord {
   };
 }
 
-/// The records in [dir], newest first (unreadable / other-version files
-/// skipped).
-List<GateRecord> readGateRecords(Directory dir) {
+/// The records in [dir] written by the gate code [gateCode], newest first
+/// (unreadable / other-version / other-gate-code files skipped).
+List<GateRecord> readGateRecords(Directory dir, {required String gateCode}) {
   if (!dir.existsSync()) return const <GateRecord>[];
   final List<GateRecord> out = <GateRecord>[];
   for (final File f in dir.listSync().whereType<File>()) {
     if (!f.path.endsWith('.json')) continue;
     try {
       final Object? j = jsonDecode(f.readAsStringSync());
-      if (j is Map<String, Object?> && j['v'] == kLocalGateRecordVersion) {
+      if (j is Map<String, Object?> &&
+          j['v'] == kLocalGateRecordVersion &&
+          j['gateCode'] == gateCode) {
         out.add(GateRecord.fromJson(j));
       }
     } on Object {
