@@ -12,7 +12,16 @@ import 'package:fushi/src/profile/combo/combo_repository.dart'
 import 'package:fushi/src/profile/profile_deletion_cascade.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
+    show FushiComboNode;
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart'
+    show loadComboSrsLibraries;
+import 'package:fushi/src/srs/srs_gen4_migration_controller.dart'
+    show srsGen4IsMainProcessProvider;
+import 'package:fushi/src/srs/srs_library_merge.dart';
+import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_profile_cleanup.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// Serializes Profile application with temporary draft persistence.
 ///
@@ -167,8 +176,10 @@ class ProfileViewModel extends StateNotifier<ProfileUiState> {
     this._onProfileApplied,
     this._profileDraftCoordinator, {
     ProfileDeletionCascade? deletionCascade,
+    SrsLibraryMerger? libraryMerger,
     Future<void> Function()? onWorkScopeSettled,
   }) : _deletionCascade = deletionCascade,
+       _libraryMerger = libraryMerger,
        _onWorkScopeSettled = onWorkScopeSettled ?? _noWorkScopeReload,
        super(
          ProfileUiState(
@@ -225,6 +236,9 @@ class ProfileViewModel extends StateNotifier<ProfileUiState> {
   /// 删 Profile 时连带清理的、主库外键级联管不到的数据（复习数据在 srs.db）；null = 不清（测试）。
   final ProfileDeletionCascade? _deletionCascade;
 
+  /// 手动把组合拆出的独立复习库并进共享库（组合阶段 5）；null = 不支持（测试）。
+  final SrsLibraryMerger? _libraryMerger;
+
   Future<T> _whileInvalidatingProfileDrafts<T>(Future<T> Function() action) =>
       _profileDraftCoordinator.runProfileChange(action);
 
@@ -261,6 +275,17 @@ class ProfileViewModel extends StateNotifier<ProfileUiState> {
       _loaded.complete();
     }
     await _restoreLegacyBindingFallback();
+    // 「合并进共享复习库」内核已并完、组合还没恢复继承（进程在两步之间被杀）：装载完就补做，不等用户进配置管理页——
+    // 补做之前那个组合的复习库打不开（内核拒绝给被并掉的独立库另建空集合）。失败记日志，进配置管理页时再试。
+    try {
+      await finishPendingSrsLibraryMerges();
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log(
+        'ProfileViewModel.finishSrsLibraryMerges',
+        e,
+        stack,
+      );
+    }
   }
 
   /// 反馈 kEFPY4cuKZ：进入一部作品（阅读器 / 视频 / 漫画开页、gal hook 会话开始）。
@@ -478,6 +503,43 @@ class ProfileViewModel extends StateNotifier<ProfileUiState> {
     );
   }
 
+  /// 组合 [id] 拆出的独立复习库并进共享库的预览（冲突表）；它没有独立库时 null。复习库打不开抛
+  /// [SrsLibraryMergeUnavailableException]。
+  Future<SrsLibraryMergePlan?> srsLibraryMergePlan(int id) async =>
+      _libraryMerger?.plan(id);
+
+  /// 按 [plan] 把独立复习库并进共享库（[resolutions]：冲突笔记保留哪一边，没列的保留共享库），之后组合 [plan] 的
+  /// `srs.library` 恢复继承。在配置变更锁里做：快照写回不会把撤掉的拆分写回来。
+  Future<SrsMergeResult> mergeSrsLibraryIntoShared(
+    SrsLibraryMergePlan plan,
+    Map<String, SrsMergeChoice> resolutions,
+  ) {
+    final SrsLibraryMerger? merger = _libraryMerger;
+    if (merger == null) {
+      throw StateError('merging review libraries is not wired');
+    }
+    return _profileDraftCoordinator._runProfileMutation(
+      (_ProfileDraftMutation _) => merger.merge(
+        plan,
+        resolutions,
+        restoreInheritance: () => _restoreSrsLibrary(plan.profileId),
+      ),
+    );
+  }
+
+  /// 补做内核已并完、组合还没恢复继承的合并（进 Profile 管理时与存量扫描一起调）。返回收尾了几条。
+  Future<int> finishPendingSrsLibraryMerges() async {
+    final SrsLibraryMerger? merger = _libraryMerger;
+    if (merger == null) return 0;
+    return _profileDraftCoordinator._runProfileMutation(
+      (_ProfileDraftMutation _) =>
+          merger.finishPending(restoreInheritance: _restoreSrsLibrary),
+    );
+  }
+
+  Future<void> _restoreSrsLibrary(int profileId) =>
+      _repo.combos.restoreInheritanceOf(profileId, FushiComboNode.srsLibrary);
+
   static ProfileRow? _profileById(List<ProfileRow> profiles, int id) {
     for (final ProfileRow p in profiles) {
       if (p.id == id) return p;
@@ -625,7 +687,25 @@ final profileViewModelProvider =
         onApplied,
         profileDraftCoordinator,
         deletionCascade: srsProfileCleanupFor(ref),
+        libraryMerger: _srsLibraryMergerFor(ref),
         onWorkScopeSettled: () =>
             container.read(preferencesRepositoryProvider).core.settled,
       );
     });
+
+/// 手动「合并进共享复习库」的 App 装配：srs.db 只在复习模块开着、或文件已经存在时打开（同删配置的级联清理）。
+/// 放在这里而不是 `srs_library_merge.dart`：那边只收注入的依赖，不 import AppModel（BUG-5423）。
+SrsLibraryMerger _srsLibraryMergerFor(Ref ref) => SrsLibraryMerger(
+  SrsLibraryMergeDeps(
+    storage: () => ref.read(appProvider).srsStorageForBackup(),
+    activeStore: () async => ref.read(srsModuleEnabledProvider)
+        ? ref.read(srsStoreProvider.future)
+        : null,
+    releaseForeign: (String uid) =>
+        ref.read(srsProfileStoresProvider).release(uid),
+    supportRoot: () => ref.read(srsSupportRootProvider)(),
+    libraries: () => loadComboSrsLibraries(ref.read(appProvider).database),
+    profiles: () => ref.read(appProvider).database.getAllProfiles(),
+    isMainProcess: () => ref.read(srsGen4IsMainProcessProvider),
+  ),
+);
