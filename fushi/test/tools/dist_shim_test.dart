@@ -732,6 +732,24 @@ void main() {
     File(
       '${left.path}/.fushi-batch',
     ).writeAsStringSync('pid=999999 started=1\n');
+    // A batch that still runs (here: a process that is alive, stamped as
+    // worker_run.sh stamps its directory) keeps its temp dir, whoever
+    // sweeps (BUG-5973).
+    final Process runner = await Process.start(bash, <String>[
+      '-c',
+      r'. "$0"; echo "$$ $(wp_start $$)"; sleep 60',
+      '${co.path}/fushi/tool/dist_test/worker_proc.sh'.replaceAll(r'\', '/'),
+    ], environment: workerScriptEnv());
+    addTearDown(runner.kill);
+    final List<String> runnerId =
+        (await runner.stdout.transform(const SystemEncoding().decoder).first)
+            .trim()
+            .split(' ');
+    final Directory live = Directory('${root.path}/tmp-${runnerId[0]}')
+      ..createSync();
+    File(
+      '${live.path}/.fushi-batch',
+    ).writeAsStringSync('pid=${runnerId[0]} start=${runnerId[1]} started=1\n');
     final ({int code, List<String> out, String err}) gone = await runBatch(
       <String, String>{'FAKE_RM': '1'},
     );
@@ -742,7 +760,12 @@ void main() {
         .singleWhere((String l) => l.startsWith(kDistSweptMarker));
     expect(swept, contains('/tmp-999999'));
     expect(swept, contains('pid=999999 started=1'));
-    expect(swept, contains('pid 999999 gone'));
+    expect(swept, contains('its process is gone'));
+    expect(
+      live.existsSync(),
+      isTrue,
+      reason: 'a live batch\'s temp dir is not swept',
+    );
     final String tmpGone = gone.err
         .split('\n')
         .singleWhere((String l) => l.startsWith(kDistTmpGoneMarker));
