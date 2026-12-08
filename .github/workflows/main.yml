@@ -1131,7 +1131,9 @@ jobs:
   # GITHUB_TOKEN 只读、写不了 status，跳过：外部 PR 只能在许可后跑 local_gate。
   gate-status:
     needs: [ci-required]
-    if: ${{ success() && github.event.pull_request.head.repo.fork != true }}
+    # 不能用 success()：它看的是整条上游链，快门模式下 plan 按计划跳过的 job 会让它判假，
+    # ci-required 绿了这里照样被跳过、gate 永远写不上。只认直接上游 ci-required 的结论。
+    if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}
     runs-on: ubuntu-latest
     # 一次 API 调用；上限只兜卡死。
     timeout-minutes: 5
