@@ -42,14 +42,14 @@ void main() {
 
   test('设置面板 → 视频页把 mpv 目录初值/回调接到 appModel 持久化', () {
     // 阶段B：着色器管理视图的 builder 移入 video_settings_actions.dart——初值
-    // 直接读 pref（context.appModel.prefsRepo.videoMpvShaderDir），回调经 host
+    // 直接读 pref（context.videoSettingsPrefs.videoMpvShaderDir，prefs 由 videoSettingsPrefs 扩展统一取），回调经 host
     // （onMpvShaderDirChanged）回视频页持久化；守卫改锁 actions + host + 页面。
     final String actions = read(
       'lib/src/media/video/video_settings_actions.dart',
     );
     expect(
       actions.contains(
-        'initialMpvDir: context.appModel.prefsRepo.videoMpvShaderDir',
+        'initialMpvDir: context.videoSettingsPrefs.videoMpvShaderDir',
       ),
       isTrue,
       reason: '初值取自持久化的 mpv 目录（actions builder 直接读 pref）',

@@ -92,7 +92,9 @@ void f() {}
   );
 }
 
-const String _serviceExit = 'lib/src/models/app_model.dart';
+// 与账本 [PopupProjection.exemptions] 里唯一一条豁免的路径一致（去掉 `fushi/`）。
+const String _serviceExit =
+    'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart';
 
 const String _fushiDictionary = '''
 class LookupDocument {

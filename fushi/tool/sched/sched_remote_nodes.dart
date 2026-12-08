@@ -8,7 +8,11 @@
 // a memory refusal and its backoff. N daemons asked a friend's machine N
 // times a minute, and what one of them learnt (unreachable, cannot prepare
 // this key, short of memory) the others learnt again by sending it work.
-// (2026-12-04, review of #4869.)
+// (2026-12-04, review of #4869.) A memory refusal was among them until
+// BUG-5969: it is a fact of one job's batch against the room the machine
+// had, and shared as the node's it kept every scheduler's every job off a
+// 16 GB Mac while one fat job's batches were refused; it now stays with the
+// job (sched_daemon.dart _Job.memShort).
 //
 // Now, under <heavyDir>/remote-nodes/:
 //   <key>.{a,b}.json  the record ([SchedRemoteNodeState], two copies:
@@ -54,16 +58,10 @@ class SchedRemoteNodeState {
   String? machineWhy;
   int machineUntilUs = 0;
 
-  /// Its worker found the machine short of memory: what it said, until
-  /// when the node takes nothing, and how many in a row.
-  String? memShortWhy;
-  int memShortUntilUs = 0;
-  int memShortStreak = 0;
-
-  /// How many units the batch it last refused for memory had (0: none
-  /// since a batch last ran there): its next batch takes at most half
-  /// (SchedNode.memShortUnits, sched_policy.dart _cut).
-  int memShortUnits = 0;
+  // A memory refusal is not here: it is one job's need against the room
+  // the machine had, kept with that job by the daemon that sent it
+  // (sched_daemon.dart _Job.memShort, BUG-5969). Records written before
+  // still carry memShort* keys; they are ignored.
 
   /// Prepare keys it failed to prepare, and until when.
   Map<String, int> cannotPrepareUntilUs = <String, int>{};
@@ -87,10 +85,6 @@ class SchedRemoteNodeState {
       },
     'machineWhy': machineWhy,
     'machineUntilUs': machineUntilUs,
-    'memShortWhy': memShortWhy,
-    'memShortUntilUs': memShortUntilUs,
-    'memShortStreak': memShortStreak,
-    'memShortUnits': memShortUnits,
     'cannotPrepareUntilUs': cannotPrepareUntilUs,
   };
 
@@ -125,10 +119,6 @@ class SchedRemoteNodeState {
           : null
       ..machineWhy = str('machineWhy')
       ..machineUntilUs = integer('machineUntilUs')
-      ..memShortWhy = str('memShortWhy')
-      ..memShortUntilUs = integer('memShortUntilUs')
-      ..memShortStreak = integer('memShortStreak')
-      ..memShortUnits = integer('memShortUnits')
       ..cannotPrepareUntilUs = <String, int>{
         if (data['cannotPrepareUntilUs'] is Map)
           for (final MapEntry<Object?, Object?> e
