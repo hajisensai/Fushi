@@ -2353,10 +2353,17 @@ class SchedDaemon {
     }
     // A node on trial: one batch, claimed in the machine's record so that
     // no other placement -- this round's next, another scheduler's -- goes
-    // there before it ends.
+    // there before it ends. One placed while the world still showed the
+    // node on trial, after this round's first took the trial (or another
+    // scheduler quarantined it meanwhile), does not start.
+    final SchedQuarantine? q = remote?.quarantine;
+    if (q != null && q.closed) {
+      _log('policy placed $p on a quarantined node (${q.why}); skipped');
+      _kick();
+      return;
+    }
     final bool trial =
-        remote != null &&
-        remote.quarantine?.state == SchedQuarantineState.trialOpen;
+        remote != null && q?.state == SchedQuarantineState.trialOpen;
     if (trial && !_claimTrial(remote, p)) {
       _log('policy placed $p on a node whose trial batch is out; skipped');
       _kick();

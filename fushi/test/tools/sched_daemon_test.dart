@@ -1656,6 +1656,7 @@ void main() {
         place: schedPlace,
         remotes: <SchedRemote>[r1],
         quarantineFor: const Duration(hours: 1),
+        stalledFor: const Duration(milliseconds: 300),
       );
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
@@ -1701,7 +1702,11 @@ void main() {
     test('this machine books a dist_test batch by what batches of its memory '
         'key measured here, not the client\'s ceiling (BUG-5976: 1154 local '
         'batches booked 12288 MB at a median peak of 1-5 GB)', () async {
-      final SchedDaemon d = await startDaemon(slots: 3, budgetMb: 48640);
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        slots: 3,
+        budgetMb: 48640,
+      );
       final SchedClient c = await connect();
       const SchedTestWork work = SchedTestWork(
         package: 'fushi',
@@ -1791,7 +1796,7 @@ void main() {
                   SchedUnit(
                     id: i,
                     path: 'test/w${i}_test.dart',
-                    weightMs: 3600000,
+                    weightMs: 1000,
                   ),
               ],
             ),
@@ -1806,6 +1811,7 @@ void main() {
             .firstOrNull;
         await _until(() => cap() != null);
         final int refused = r1.batchSizes[1];
+        expect(refused, greaterThanOrEqualTo(2), reason: 'the setup: a batch');
         expect(cap(), lessThan(refused));
         await _until(() => r1.running.containsKey(1));
         final int fitted = r1.batchSizes.last;

@@ -2675,12 +2675,14 @@ void main() {
 
     test('a speculative copy (a whole batch) never goes to a node on '
         'trial', () {
+      // An analyze: test batches never get copies (schedKindSpeculates).
       final SchedJob j = _job(
         'J',
+        kind: SchedJobKind.analyze,
         remoteAllowed: true,
         localAllowed: false,
         running: 1,
-        runningUnits: _units(10, 600000),
+        runningUnits: <SchedUnit>[_u(1, 6000000)],
       );
       SchedWorld w({required bool trial}) => _world(
         <SchedNode>[
@@ -2694,7 +2696,7 @@ void main() {
             'J',
             'lin',
             0,
-            units: <int>[for (int i = 1; i <= 10; i++) i],
+            units: <int>[1],
             estMs: 24000000,
             startedUs: _now - 60 * 60 * _sec,
           ),

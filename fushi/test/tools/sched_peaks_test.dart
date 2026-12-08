@@ -114,8 +114,8 @@ void main() {
     final List<SchedPeak>? all = s.readIfChanged(window: _window);
     expect(all?.map((SchedPeak p) => '${p.node} ${p.peakMb}'), <String>[
       'r1 3000',
-      'local 9000',
       'r2 13000',
+      'local 9000',
     ]);
     expect(all?.last.overCapMb, 12288);
     // Each batch's size comes along (BUG-5917: a test batch books by the
@@ -144,10 +144,11 @@ void main() {
     );
     expect(
       kSchedPeaksFile,
-      'remote_peaks_v2.jsonl',
+      'node_peaks_v3.jsonl',
       reason:
-          'the file '
-          'without sizes is not read: this one starts from the journals',
+          'neither the file without sizes nor the one without this '
+          'machine\'s batches (BUG-5976) is read: this one starts from the '
+          'journals',
     );
   });
 
