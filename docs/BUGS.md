@@ -7,14 +7,21 @@
 > 这样并发 agent 各写各的文件，永不在同一处产生 git 冲突；撞号也只是两个不同文件名，
 > 改个名即可，不再有冲突标记手术。
 >
-> 新建一条：`dart run tool/bug.dart new <slug> [标题...]`（取「本地 + origin/develop + 本机已预留」最大号 + 1、生成骨架、重建索引；
-> 不 fetch、不遍历其它分支；本机并行工作区共用 `.git/` 里的预留计数，取到的号互不相同）。与别的机器撞号不用提前防、不用汇报：把 develop 合进来 / rebase 之后跑
-> `dart run tool/bug.dart settle`，每组同号文件里**最早进入 develop 首父链**的那份保留原号，develop 上没有的
-> 那一份改到下一个空号并重建索引；develop 收到 push 时 CI（`bug-number-settle.yml`）在最新的 develop 尖端上
-> 跑同一判据并提交（推送被拒就整轮重算），被取消 / 乱序的 run 留下的撞号由下一次一并收口。
+> 新建一条：`dart run tool/bug.dart new <slug> [标题...]`（取「本地 + origin/develop + 本机已预留」最大号 + 1、生成骨架；
+> 不 fetch、不遍历其它分支；本机并行工作区共用 `.git/` 里的预留计数，取到的号互不相同）。
+>
+> **索引是派生物，PR 不改它。** 下面 marker 之间的索引表只由 develop 上的 `bug-number-settle.yml` 重建并推送
+> （develop 每收到一次改 `docs/bugs/` 的 push，就在最新尖端上跑 `bug.dart settle`：收口撞号 + reindex + `check --index`）。
+> PR 只增改 `docs/bugs/` 下的单文件：`new` / `renumber` / `settle` 在分支上都不写索引，`reindex` 不在 develop 尖端就拒跑，
+> `bug.dart check` 发现本分支改过索引区就报错。原因：GitHub 网页合并不认本地合并驱动，PR 与 develop 两边都改索引，
+> PR 就变成 CONFLICTING，合一次 develop 又要重跑整轮 gate。分支上的索引区被改过（旧流程留下的）时，丢掉它、只留单文件：
+> `git checkout "$(git merge-base HEAD origin/develop)" -- docs/BUGS.md`（先 `git fetch origin develop`）。
+>
+> 与别的机器撞号不用提前防、不用汇报：把 develop 合进来 / rebase 之后跑 `dart run tool/bug.dart settle`，每组同号文件里
+> **最早进入 develop 首父链**的那份保留原号，develop 上没有的那一份改到下一个空号；develop 收到 push 时 CI 在最新的
+> develop 尖端上跑同一判据并提交（推送被拒就整轮重算），被取消 / 乱序的 run 留下的撞号由下一次一并收口。
 > 手动改号用 `dart run tool/bug.dart renumber <old> <new>`
 > （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——只改文件名不改正文 H2 会让 `bugs_per_file_guard_test` 变红）。
-> 改完某条 bug 文件后：`dart run tool/bug.dart reindex` 重建下面的索引表。
 > **自动进反馈**：develop 收到 push 时 `bug-feedback-sync.yml`（`tool/bug_feedback_sync.mjs`）把「① 未修复」的条目按 BUG 号
 > 幂等同步成应用内反馈里的一条（开发者处理台可见）；勾上 `[x] ①` 自动标已修复，文件删掉 / 改号 / 标 ❌ 未复现自动结案。
 > 不用再为仓库 BUG 手动 `fushi_cli feedback submit`（细节见 `docs/agent/build.md`「仓库 BUG 同步进反馈」）。
@@ -35,7 +42,7 @@
 
 ---
 
-<!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
+<!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
 > 共 5194 条。点号进各自文件。
 
