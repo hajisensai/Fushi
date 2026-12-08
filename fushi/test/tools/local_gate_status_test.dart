@@ -35,8 +35,8 @@ String _combined(Map<String, String> states) => jsonEncode(<String, Object?>{
 /// reads from [reads] in turn (null = fails); every call is recorded.
 class _FakeGh {
   _FakeGh({List<bool>? posts, List<String?>? reads})
-    : _posts = posts ?? <bool>[],
-      _reads = reads ?? <String?>[];
+    : _posts = <bool>[...?posts],
+      _reads = <String?>[...?reads];
 
   final List<bool> _posts;
   final List<String?> _reads;
