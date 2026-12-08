@@ -2703,45 +2703,47 @@ RepoSourceReader diskReader(String repoRoot) => (String repoPath) {
 
 /// 从磁盘判目录（`''` 是仓库根）。
 ///
-/// 每一段都要与磁盘上的名字逐字相同：Windows 的路径归一化会让 `existsSync` 认下并不存在的
-/// 名字（大小写不同的 `Fushi`、末尾带空格 / 点的 `fushi/   `），同一份源码在 Windows 与 POSIX
-/// 上就追出不同的根，守卫的判定随平台变。
+/// 路径要与磁盘上的真名逐字相同：Windows 的路径归一化会让 `existsSync` 认下并不存在的名字
+/// （大小写不同的 `Fushi`、末尾带空格 / 点的 `fushi/   `），同一份源码在 Windows 与 POSIX 上
+/// 就追出不同的根，守卫的判定随平台变。真名取 `resolveSymbolicLinksSync`（Windows 上给出磁盘
+/// 上的大小写、去掉被归一化吞掉的尾部），不列目录：探测本身不是对仓库树的扫描。仓库里没有入库
+/// 的符号链接（`git ls-files -s` 无 120000 项），解析前后只差归一化。
 RepoDirProbe diskDirProbe(String repoRoot) {
   final Map<String, bool> cache = <String, bool>{};
-  final Map<String, Set<String>> children = <String, Set<String>>{};
-  Set<String> namesIn(String dir) => children.putIfAbsent(dir, () {
+  String slashes(String path) => path.replaceAll(r'\', '/');
+  final String? rootReal = () {
     try {
-      return <String>{
-        for (final FileSystemEntity e in Directory(
-          dir,
-        ).listSync(followLinks: false))
-          e.path.substring(e.path.lastIndexOf(RegExp(r'[/\\]')) + 1),
-      };
+      return slashes(Directory(repoRoot).resolveSymbolicLinksSync());
     } on FileSystemException {
-      return <String>{};
+      return null;
     }
-  });
-  bool exactNames(String repoPath) {
-    String dir = repoRoot;
+  }();
+
+  /// [repoPath] 消掉 `.` / `..` 后的段；`..` 越出仓库根时为 null（不在仓库里，不比真名）。
+  List<String>? normalized(String repoPath) {
+    final List<String> out = <String>[];
     for (final String seg in repoPath.split('/')) {
       if (seg.isEmpty || seg == '.') continue;
       if (seg == '..') {
-        if (dir == repoRoot) return false;
-        dir = dir.substring(0, dir.lastIndexOf('/'));
-        continue;
+        if (out.isEmpty) return null;
+        out.removeLast();
+      } else {
+        out.add(seg);
       }
-      if (!namesIn(dir).contains(seg)) return false;
-      dir = '$dir/$seg';
     }
-    return true;
+    return out;
   }
 
   bool probe(String repoPath) {
     try {
-      return Directory(
-            repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
-          ).existsSync() &&
-          exactNames(repoPath);
+      final Directory dir = Directory(
+        repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
+      );
+      if (!dir.existsSync()) return false;
+      final List<String>? segs = normalized(repoPath);
+      if (segs == null || segs.isEmpty || rootReal == null) return true;
+      return slashes(dir.resolveSymbolicLinksSync()) ==
+          '$rootReal/${segs.join('/')}';
     } on FileSystemException {
       // 不是合法路径的字符串（`Deck::Sub` 这种在 Windows 上 existsSync 直接抛）：不是目录。
       return false;
