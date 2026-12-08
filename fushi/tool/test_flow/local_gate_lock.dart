@@ -18,9 +18,13 @@
 //    of the first; the holder's pid and start are named from `<sha>.json`.
 //  - `<sha>.json` is the holder's ledger: pid, start, run id and every
 //    worktree it creates, written before the worktree is. A clean end
-//    removes its worktrees and then the ledger. A ledger found by the next
-//    holder is a run that died: its worktrees are removed (half-removed ones
-//    included) before anything else.
+//    removes its worktrees and then the ledger (one it could not remove
+//    stays listed). A ledger found by whoever takes a lock next is a run
+//    that died: its worktrees are removed (half-removed ones included)
+//    before anything else. Every run does that for its own head and, as it
+//    starts, for every other head whose lock nobody holds -- a run killed
+//    when its head moved on is never run again, its ledger would otherwise
+//    stay.
 //  - a run's worktree paths carry its run id, and a run removes only the
 //    paths in its own ledger -- never a path by its name pattern.
 import 'dart:convert';
@@ -145,15 +149,35 @@ class GateRunLock {
     tmp.renameSync(_ledger.path);
   }
 
-  /// Ends the hold: the ledger goes (what it listed is the caller's to have
-  /// removed first; what is still listed is left -- `--keep`), then the
-  /// lock. Idempotent.
+  /// Ends the hold, then lets go of the lock. With nothing [owned] left the
+  /// ledger goes; a worktree still owned (one that could not be removed)
+  /// stays in it, for whoever takes this lock next to remove. A worktree the
+  /// caller means to leave (`--keep`) it [disown]s first. Idempotent.
   void release() {
     if (_released) return;
     _released = true;
-    if (_ledger.existsSync()) _ledger.deleteSync();
+    if (_owned.isEmpty) {
+      if (_ledger.existsSync()) _ledger.deleteSync();
+    } else {
+      _write();
+    }
     _file.unlockSync(0, 1);
     _file.closeSync();
+  }
+
+  /// Removes the worktrees of the run that died holding this lock ([died])
+  /// from the repository at [root]; one that cannot be removed becomes this
+  /// run's to remove (it stays in the ledger). Returns those removed.
+  List<String> reapDied(String root) {
+    final List<String> removed = <String>[];
+    for (final String w in died?.worktrees ?? const <String>[]) {
+      if (removeOwnedWorktree(root, w)) {
+        removed.add(w);
+      } else {
+        own(w);
+      }
+    }
+    return removed;
   }
 }
 
@@ -185,6 +209,36 @@ GateLockAttempt acquireGateRunLock({
   );
   lock._write();
   return GateLockAcquired(lock);
+}
+
+/// Takes over, one by one, the lock of every other head in [dir] whose
+/// holder died with a ledger left (a run killed and never run again -- its
+/// head moved on), removes the worktrees that ledger lists from the
+/// repository at [root], and lets go. A live holder's lock is left alone.
+/// [except]: this run's own head (its own lock is held already). Returns
+/// the ledgers of the dead runs reaped.
+List<GateLockHolder> reapDeadGateRuns({
+  required Directory dir,
+  required String root,
+  required String except,
+}) {
+  if (!dir.existsSync()) return const <GateLockHolder>[];
+  final List<GateLockHolder> reaped = <GateLockHolder>[];
+  for (final File f in dir.listSync().whereType<File>()) {
+    final String name = f.uri.pathSegments.last;
+    if (!name.endsWith('.json')) continue;
+    final String sha = name.substring(0, name.length - '.json'.length);
+    if (sha == except) continue;
+    final GateLockAttempt a = acquireGateRunLock(dir: dir, sha: sha);
+    if (a is! GateLockAcquired) continue;
+    final GateLockHolder? died = a.lock.died;
+    if (died != null) {
+      a.lock.reapDied(root);
+      reaped.add(died);
+    }
+    a.lock.release();
+  }
+  return reaped;
 }
 
 GateLockHolder? _readLedger(File ledger) {

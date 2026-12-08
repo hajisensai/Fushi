@@ -19,8 +19,9 @@ const String _sha = '0123456789abcdef0123456789abcdef01234567';
 Future<(Process, int)> _holder(
   Directory scratch,
   Directory locks,
-  String worktree,
-) async {
+  String worktree, {
+  String sha = _sha,
+}) async {
   final String lib = File(
     'tool/test_flow/local_gate_lock.dart',
   ).absolute.uri.toString();
@@ -33,7 +34,7 @@ import '$lib';
 Future<void> main(List<String> args) async {
   final GateLockAttempt a = acquireGateRunLock(
     dir: Directory(args[0]),
-    sha: '$_sha',
+    sha: args[2],
   );
   if (a is! GateLockAcquired) {
     stdout.writeln('BUSY');
@@ -53,6 +54,7 @@ Future<void> main(List<String> args) async {
     script.path,
     locks.path,
     worktree,
+    sha,
   ]);
   final Completer<int> held = Completer<int>();
   p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
@@ -137,6 +139,62 @@ void main() {
     expect(lock.died!.pid, deadPid);
     expect(lock.died!.worktrees, <String>[wt]);
     expect(lock.owned, isEmpty);
+  });
+
+  test('a run of another head reaps a dead run\'s worktrees, leaves a live '
+      'one\'s alone, and keeps listing what it could not remove', () async {
+    final String repo = '${scratch.path}/repo';
+    Directory(repo).createSync();
+    _git(repo, <String>['init', '-q']);
+    _git(repo, <String>['commit', '-q', '--allow-empty', '-m', 'init']);
+    // A run of _sha killed after setting up its worktree.
+    final String deadWt = '${scratch.path}/local-gate-dead';
+    final (Process dead, _) = await _holder(scratch, locks, deadWt);
+    _git(repo, <String>['worktree', 'add', '-q', '--detach', deadWt]);
+    dead.kill(ProcessSignal.sigkill);
+    await dead.exitCode;
+    // A live run of yet another head, with its worktree set up.
+    final String liveWt = '${scratch.path}/local-gate-live';
+    final (Process live, _) = await _holder(
+      scratch,
+      locks,
+      liveWt,
+      sha: 'e' * 40,
+    );
+    addTearDown(live.kill);
+    _git(repo, <String>['worktree', 'add', '-q', '--detach', liveWt]);
+
+    // The gate of a third head starts.
+    final GateRunLock mine =
+        (acquireGateRunLock(dir: locks, sha: 'a' * 40) as GateLockAcquired)
+            .lock;
+    addTearDown(mine.release);
+    final List<GateLockHolder> reaped = reapDeadGateRuns(
+      dir: locks,
+      root: repo,
+      except: 'a' * 40,
+    );
+    expect(reaped.map((GateLockHolder h) => h.worktrees.single), <String>[
+      deadWt,
+    ]);
+    expect(Directory(deadWt).existsSync(), isFalse);
+    expect(File('${locks.path}/$_sha.json').existsSync(), isFalse);
+    // The live run keeps its lock, its ledger and its worktree.
+    expect(Directory(liveWt).existsSync(), isTrue);
+    expect(File('${locks.path}/${'e' * 40}.json').existsSync(), isTrue);
+    expect(acquireGateRunLock(dir: locks, sha: 'e' * 40), isA<GateLockBusy>());
+
+    // A worktree that cannot be removed stays listed after release.
+    final GateRunLock stuck =
+        (acquireGateRunLock(dir: locks, sha: 'b' * 40) as GateLockAcquired)
+            .lock;
+    stuck.own('${scratch.path}/still-there');
+    stuck.release();
+    final GateRunLock next =
+        (acquireGateRunLock(dir: locks, sha: 'b' * 40) as GateLockAcquired)
+            .lock;
+    expect(next.died?.worktrees, <String>['${scratch.path}/still-there']);
+    next.release();
   });
 
   test('a run removes only its own worktrees, a half-removed one included; '

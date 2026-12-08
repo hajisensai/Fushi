@@ -1141,14 +1141,19 @@ Future<int> _gate(LocalGateOptions o) async {
       lock = held;
   }
   try {
+    // Runs that died holding a lock -- of this head, or of one never gated
+    // again since -- left their worktrees in their ledgers.
     final GateLockHolder? died = lock.died;
     if (died != null) {
-      stdout.writeln('  an earlier run died ($died); removing what it left');
-      for (final String w in died.worktrees) {
-        if (!removeOwnedWorktree(root, w)) {
-          stderr.writeln('local_gate: $w of the dead run is still there');
-        }
-      }
+      stdout.writeln('  an earlier run of this head died ($died)');
+      lock.reapDied(root);
+    }
+    for (final GateLockHolder h in reapDeadGateRuns(
+      dir: Directory('$commonDir/fushi-local-gate/locks'),
+      root: root,
+      except: sha,
+    )) {
+      stdout.writeln('  removed what a dead run of another head left ($h)');
     }
     // This run's own paths: the run id keeps them apart from any other run's
     // (a dead one's leftovers that could not be removed included), and only
@@ -1820,10 +1825,8 @@ Future<int> _gate(LocalGateOptions o) async {
     return green ? 0 : 1;
   } finally {
     // Only this run's own worktrees (its ledger), however the run ends.
-    if (!o.keep) {
-      for (final String w in lock.owned) {
-        if (removeOwnedWorktree(root, w)) lock.disown(w);
-      }
+    for (final String w in lock.owned) {
+      if (o.keep || removeOwnedWorktree(root, w)) lock.disown(w);
     }
     lock.release();
   }
