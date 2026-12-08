@@ -10,12 +10,17 @@
 // no infrastructure failure, nothing reported missing) removes its directory
 // at once. A kept one is bounded: each stream keeps its first and its last
 // [SchedBatchLogs.maxStreamBytes] / 2 bytes (the middle is cut and the cut
-// says how much), ssh's log the same. ssh writes its log itself, so while
-// the batch runs it is checked every [SchedBatchLogs.sshLogCheckEvery] and
-// cut back to its first half (and a note) once past
-// [SchedBatchLogs.maxStreamBytes]: ssh appends, so it goes on after the cut
-// (measured 2026-12-08, Git for Windows' OpenSSH 10.3, -E file truncated in
-// place while ssh wrote to it). Every keep prunes the directory: batches
+// says how much), ssh's log the same once ssh is done with it. While the
+// batch runs ssh writes its log itself and holds it: Windows' OpenSSH
+// opens it with no sharing (measured 2026-12-08: another process cannot
+// open it at all), so it cannot be cut in place. At LogLevel=DEBUG1 it is
+// a few KB per session whatever the session carries (measured: 83 lines,
+// 5.7 KB for a session that moved 18 MB); it is checked every
+// [SchedBatchLogs.sshLogCheckEvery], and one past
+// [SchedBatchLogs.maxStreamBytes] -- something on the far end flooding
+// the session with requests -- ends its batch (infra, no verdict:
+// [SchedBatchLog.onSshLogOver]), which is the hard bound on it. Every keep
+// prunes the directory: batches
 // older than [SchedBatchLogs.keepFor] go, then the oldest until the whole
 // is under [SchedBatchLogs.maxTotalBytes]. A batch still running is never
 // pruned: its directory carries [kSchedBatchOpenMark] from the moment it
@@ -62,7 +67,8 @@ class SchedBatchLogs {
   /// How long a kept batch stays.
   final Duration keepFor;
 
-  /// How often a running batch's ssh log is held to [maxStreamBytes].
+  /// How often a running batch's ssh log is checked against
+  /// [maxStreamBytes] ([SchedBatchLog.onSshLogOver]).
   final Duration sshLogCheckEvery;
 
   final DateTime Function() _clock;
@@ -170,7 +176,7 @@ class SchedBatchLog {
         File('${dir.path}/stderr.log'),
         _logs.maxStreamBytes,
       ) {
-    _sshCheck = Timer.periodic(_logs.sshLogCheckEvery, (_) => holdSshLog());
+    _sshCheck = Timer.periodic(_logs.sshLogCheckEvery, (_) => checkSshLog());
   }
 
   final SchedBatchLogs _logs;
@@ -179,6 +185,12 @@ class SchedBatchLog {
   final _BoundedStream _err;
   bool _done = false;
   late final Timer _sshCheck;
+  bool _sshOver = false;
+
+  /// Called once when ssh's log passes [SchedBatchLogs.maxStreamBytes]
+  /// while the batch runs: whoever runs the batch ends it (see the file
+  /// comment).
+  void Function(int bytes)? onSshLogOver;
 
   /// Where ssh writes its own log (`-E`).
   String get sshLogPath => File('${dir.path}/ssh.log').absolute.path;
@@ -231,27 +243,20 @@ class SchedBatchLog {
     );
   }
 
-  /// Holds ssh's log, which ssh writes itself while the batch runs, to
-  /// [SchedBatchLogs.maxStreamBytes]: past it, cut back to its first half
-  /// and a note of the cut, in place (ssh appends after it). Run every
-  /// [SchedBatchLogs.sshLogCheckEvery] until [finish].
-  void holdSshLog() {
-    final File f = File(sshLogPath);
-    final int half = _logs.maxStreamBytes ~/ 2;
+  /// Checks ssh's log, which ssh writes itself while the batch runs,
+  /// against [SchedBatchLogs.maxStreamBytes]: past it, [onSshLogOver]
+  /// (once). Run every [SchedBatchLogs.sshLogCheckEvery] until [finish].
+  void checkSshLog() {
+    if (_sshOver || _done) return;
+    final int len;
     try {
-      final int len = f.lengthSync();
-      if (len <= _logs.maxStreamBytes) return;
-      final RandomAccessFile r = f.openSync(mode: FileMode.append);
-      try {
-        r.truncateSync(half);
-        r.setPositionSync(half);
-        r.writeFromSync(_cutNote(len - half));
-      } finally {
-        r.closeSync();
-      }
+      len = File(sshLogPath).lengthSync();
     } on FileSystemException {
-      // Not there yet, or gone: nothing to hold.
+      return; // Not there yet.
     }
+    if (len <= _logs.maxStreamBytes) return;
+    _sshOver = true;
+    onSshLogOver?.call(len);
   }
 
   /// Ends the transcript: kept ([keep], returns its directory's path, and

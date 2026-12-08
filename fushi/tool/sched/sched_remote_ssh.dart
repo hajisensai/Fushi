@@ -1533,6 +1533,14 @@ class SshSchedRemote implements SchedRemote {
 
     // kill() came while ssh was starting: it found no process to kill.
     if (s.killed) unawaited(end('killed'));
+    // ssh's own log past its bound (sched_batch_logs.dart): the far end
+    // floods the session; the batch ends, the log stays bounded.
+    transcript?.onSshLogOver = (int bytes) => unawaited(
+      end(
+        'ssh\'s own log passed $bytes bytes while the batch ran '
+        '(a few KB is usual): ended, no verdict',
+      ),
+    );
     await _feed(p, request.input);
 
     const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);

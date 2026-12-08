@@ -139,46 +139,47 @@ void main() {
     expect(File('$path/$kSchedBatchOpenMark').existsSync(), isFalse);
   });
 
-  test('ssh\'s log is held to its bound while the batch runs: cut back to '
-      'its first half in place, ssh appending after the cut', () async {
-    final SchedBatchLog log = SchedBatchLogs(
-      dir,
-      maxStreamBytes: 10,
-      sshLogCheckEvery: const Duration(hours: 1),
-    ).open('n', 0)!;
-    // ssh's -E: a file it keeps open and appends to.
-    final RandomAccessFile ssh = File(
-      log.sshLogPath,
-    ).openSync(mode: FileMode.append);
-    ssh.writeStringSync('ABCDEFGHIJ');
-    log.holdSshLog();
-    expect(
-      File(log.sshLogPath).readAsStringSync(),
-      'ABCDEFGHIJ',
-      reason: 'at the bound: left as it is',
-    );
-    ssh.writeStringSync('KL');
-    log.holdSshLog();
-    const String cut = 'ABCDE\n[... 7 bytes cut by the scheduler ...]\n';
-    expect(File(log.sshLogPath).readAsStringSync(), cut);
-    ssh
-      ..writeStringSync('MN')
-      ..closeSync();
-    expect(File(log.sshLogPath).readAsStringSync(), '${cut}MN');
-    await log.finish(keep: false);
-  });
+  test(
+    'ssh\'s log past its bound while the batch runs is reported once, '
+    'on its own every sshLogCheckEvery; never after the batch ended',
+    () async {
+      final SchedBatchLog log = SchedBatchLogs(
+        dir,
+        maxStreamBytes: 10,
+        sshLogCheckEvery: const Duration(milliseconds: 20),
+      ).open('n', 0)!;
+      final List<int> over = <int>[];
+      log.onSshLogOver = over.add;
+      File(log.sshLogPath).writeAsStringSync('ABCDEFGHIJ');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(over, isEmpty, reason: 'at the bound');
+      File(log.sshLogPath).writeAsStringSync('KL', mode: FileMode.append);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(over, <int>[12]);
+      File(log.sshLogPath).writeAsStringSync('MN', mode: FileMode.append);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(over, <int>[12], reason: 'once');
+      // Kept: cut to its first and last half once ssh is done with it.
+      final String path = (await log.finish(keep: true))!;
+      expect(
+        File('$path/ssh.log').readAsStringSync(),
+        'ABCDE\n[... 4 bytes cut by the scheduler ...]\nJKLMN',
+      );
 
-  test('the check runs on its own every sshLogCheckEvery', () async {
-    final SchedBatchLog log = SchedBatchLogs(
-      dir,
-      maxStreamBytes: 10,
-      sshLogCheckEvery: const Duration(milliseconds: 20),
-    ).open('n', 0)!;
-    File(log.sshLogPath).writeAsStringSync('x' * 1000);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(File(log.sshLogPath).lengthSync(), lessThan(100));
-    await log.finish(keep: false);
-  });
+      final SchedBatchLog ended = SchedBatchLogs(
+        dir,
+        maxStreamBytes: 10,
+        sshLogCheckEvery: const Duration(milliseconds: 20),
+      ).open('n', 1)!;
+      ended.onSshLogOver = over.add;
+      await ended.finish(keep: false);
+      File(ended.sshLogPath)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('x' * 100);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(over, <int>[12]);
+    },
+  );
 
   test('keeping prunes batches past their age, then the oldest past the '
       'total, never the one just kept', () async {

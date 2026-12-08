@@ -1062,8 +1062,54 @@ void main() {
         );
       }
 
-      List<Directory> kept() =>
-          logsDir.listSync().whereType<Directory>().toList();
+      test('a batch whose ssh log passes its bound while it runs is ended, '
+          'no verdict', () async {
+        final SshSchedRemote flooded = SshSchedRemote(
+          other,
+          slotScript: _slotScript,
+          workerFiles: _haveFiles,
+          claims: claims,
+          batchLogs: SchedBatchLogs(
+            logsDir,
+            maxStreamBytes: 64,
+            sshLogCheckEvery: const Duration(milliseconds: 20),
+          ),
+          start: t.start,
+          killTree: (Process p) async => p.kill(),
+          exitLine: () => DistExitLine(_nonce),
+        );
+        addTearDown(flooded.close);
+        await logged.close();
+        await flooded.ready(0, _snapA, log: log);
+        t.reply = (_Call c) {
+          if (c.isGit || !c.step.startsWith('run ')) return _happy(c);
+          final int e = c.args.indexOf('-E');
+          File(c.args[e + 1]).writeAsStringSync('debug1: x\n' * 20);
+          return (out: '', err: '', exit: null);
+        };
+        final SchedRemoteResult r = await flooded
+            .run(
+              0,
+              const SchedTestWork(package: 'fushi'),
+              const <String>['test/a_test.dart'],
+              timeout: const Duration(minutes: 1),
+              onLine: (String _) {},
+              log: log,
+            )
+            .timeout(const Duration(seconds: 10));
+        expect(r.infra, contains('ssh\'s own log passed 200 bytes'));
+        expect(r.exitCode, isNot(0));
+      });
+
+      // The batches' directories (`.staging` is where they are made).
+      List<Directory> kept() => logsDir
+          .listSync()
+          .whereType<Directory>()
+          .where(
+            (Directory d) =>
+                !d.path.replaceAll(r'\', '/').split('/').last.startsWith('.'),
+          )
+          .toList();
 
       test('a clean batch leaves nothing', () async {
         final SchedRemoteResult r = await runLogged(
@@ -1814,7 +1860,7 @@ void main() {
         t.calls.last.step,
         contains(
           'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
-          'DIST_MEM_FLOOR_MB=2048 DIST_TENURE=$tenure DIST_CHECKOUT=',
+          'DIST_MEM_FLOOR_MB=2048 DIST_EXIT_NONCE=$_nonce DIST_TENURE=$tenure DIST_CHECKOUT=',
         ),
       );
       expect(capped.peakMb, 14100);
