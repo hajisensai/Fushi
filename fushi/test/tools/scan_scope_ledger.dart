@@ -246,6 +246,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
