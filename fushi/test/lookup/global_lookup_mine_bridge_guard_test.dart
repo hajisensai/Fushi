@@ -83,6 +83,8 @@ void main() {
         expect(
           src.contains('repo.isDuplicateFor('),
           isTrue,
+          // b4e9b62398 起按制卡方案查重：app 内（dictionary_page_mixin / base_source_page）
+          // 与覆盖窗都走 isDuplicateFor（带方案覆盖项）。
           reason: '查重走 repo.isDuplicateFor（与 in-app checkDuplicate 同路径）',
         );
         // 制卡前落盘词典 gaiji 媒体字节（否则外字退化成 alt 文本），与 in-app 一致。
