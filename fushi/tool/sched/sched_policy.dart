@@ -50,7 +50,10 @@
 //  - Batch size (test / itest): distChunkBudgetMs over the job's pending
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
-//    DistSuiteQueue.take (pinned first, heaviest first, at least one).
+//    DistSuiteQueue.take (pinned first, heaviest first, at least one). A
+//    node on trial after a quarantine (SchedNode.trialOnly) gets one unit.
+//    A quarantined node is unhealthy (the daemon folds the quarantine into
+//    its unhealthyWhy), so it takes no batch at all.
 //  - Memory reservation: a job whose next unit was first blocked by this
 //    machine's memory longer than [kSchedReserveAfter] ago
 //    ([schedBlockedSince])
@@ -793,6 +796,17 @@ List<SchedUnit> _cut(
   double otherSpeedSum,
 ) {
   if (!_splits(job.kind)) return <SchedUnit>[eligible.first];
+  // A node on trial after a quarantine gets one unit, the units only some
+  // nodes may run last: what it holds if it fails again is one suite that
+  // another node can take.
+  if (node.trialOnly) {
+    return <SchedUnit>[
+      eligible.firstWhere(
+        (SchedUnit u) => !u.pinned,
+        orElse: () => eligible.first,
+      ),
+    ];
+  }
   final int budget = distChunkBudgetMs(
     remainingEligibleMs: _weightOf(eligible),
     speed: _speedOf(node.speed),
@@ -1124,6 +1138,8 @@ class _Round {
       _Choice? top;
       for (final SchedNode n in world.nodes) {
         if (n.name == r.node) continue;
+        // A copy is a whole batch: never the trial of a quarantined node.
+        if (n.trialOnly) continue;
         if (_nodeBar(s.job, n, now: true) != null) continue;
         if (units.any((SchedUnit u) => _unitBar(s.job, u, n) != null)) {
           continue;

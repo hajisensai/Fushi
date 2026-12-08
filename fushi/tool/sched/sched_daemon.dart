@@ -22,7 +22,11 @@
 // probe succeeds; a prepare failure keeps jobs with the same prepare key off
 // that node for [kSchedCannotPrepareFor]; anything else keeps those units
 // off that node, and so does a second unreachable / prepare failure of a
-// unit there. A unit that failed on two different nodes may then only run
+// unit there. Whatever its kind, an infra failure that is no fault of other
+// work there counts against the node in the machine's record: enough in a
+// row quarantine it for every scheduler here, until a single-unit trial
+// batch comes to a verdict ([_noteNodeHealth], sched_remote_nodes.dart
+// SchedRemoteNodeState.noteInfra, BUG-5975). A unit that failed on two different nodes may then only run
 // locally (when its job allows). Whether a pending unit still has a way out
 // is decided in one place ([_checkPlaceable] -> schedUnitOutlet), every
 // round: none ever -> unplaceable now; none for now -> unplaceable after
@@ -77,7 +81,7 @@ import 'sched_remote.dart';
 import 'sched_remote_claims.dart' show SchedRemoteClaims, kSchedRemoteSlotsDir;
 import 'sched_remote_nodes.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
-import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
+import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
     show SchedTaskOutcome, kSchedMeasuredWindow, schedMeasuredBookMb;
 import 'sched_work.dart';
@@ -246,6 +250,15 @@ class _PlaceableAsk {
 /// the job sends nothing there, how many such answers in a row (doubling the
 /// wait like a busy slot's), and the most units its next batch there takes
 /// (0: no limit). One per job and node (_Job.memShort, BUG-5969).
+///
+/// The rest ends when a batch of the job runs there; the most units does
+/// not (BUG-5978): it is what the machine had room for, and a batch cut to
+/// it running says nothing of more room. Before, the fitted batch's run
+/// dropped it, and the next batch went out at full size to be refused again
+/// -- 32 of self-mac's 74 refusals in the first 1.6 h after BUG-5969.
+/// It goes when what held the memory then ends: a task of this scheduler on
+/// that node that was running when the worker refused (sched_daemon.dart
+/// _finishTask), the memory it took back in the machine's room.
 class _MemShort {
   String why = '';
 
@@ -255,6 +268,9 @@ class _MemShort {
   int untilUs = 0;
   int streak = 0;
   int units = 0;
+
+  /// When the worker last refused (microseconds).
+  int atUs = 0;
 }
 
 class _Job {
@@ -354,8 +370,9 @@ class _Job {
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
 
   /// Node name -> its worker's last memory refusal of a batch of this job
-  /// (SchedJob.memShortWhy / memShortUnits); dropped once a batch of it
-  /// runs there.
+  /// (SchedJob.memShortWhy / memShortUnits); its rest ends once a batch of
+  /// it runs there, its most units once what held the memory ends
+  /// ([_MemShort]).
   final Map<String, _MemShort> memShort = <String, _MemShort>{};
 
   /// Unit id -> how long it has been stalled since it last started running
@@ -449,11 +466,20 @@ class _Task {
   /// [SchedTaskOutcome.speculativeLost]), journaled as its outcome.
   SchedTaskOutcome? stoppedAs;
   bool get local => node == kSchedLocalNode;
+
+  /// Remote: the trial batch of its node's quarantine (claimed in the
+  /// machine's record by [SchedDaemon._start]).
+  bool trial = false;
+
+  /// Remote: what its end says of the node is in the machine's record
+  /// ([SchedDaemon._noteNodeHealth]); a trial ending without that is let
+  /// go when the task finishes.
+  bool healthNoted = false;
 }
 
 /// A remote node as this daemon drives it. What the machine knows of the
-/// node -- probe results, machine failure, memory refusals, prepare keys it
-/// failed -- is the machine's record ([SchedRemoteNodeStore],
+/// node -- probe results, its quarantine, prepare keys it failed -- is the
+/// machine's record ([SchedRemoteNodeStore],
 /// sched_remote_nodes.dart), shared by every scheduler here: read with
 /// [sync], changed only through [update]. The rest is this daemon's.
 class _RemoteNode {
@@ -491,10 +517,27 @@ class _RemoteNode {
 
   bool get healthy => unhealthyWhy == null;
 
-  /// The machine's verdict, else this daemon's own reason
+  /// The machine's verdict -- its last probe's, else its quarantine while
+  /// that takes no batch -- else this daemon's own reason
   /// ([SchedRemote.ownWhy], read live: it is no fact of the machine, and
   /// is not known to whichever daemon probes the node).
-  String? get unhealthyWhy => _state.unhealthyWhy ?? remote.ownWhy;
+  String? get unhealthyWhy {
+    final SchedQuarantine? q = quarantine;
+    return _state.unhealthyWhy ??
+        (q != null && q.closed ? q.why : null) ??
+        remote.ownWhy;
+  }
+
+  /// Nothing on record against it: no infra failure since its last
+  /// verdict, no quarantine, no trial out.
+  bool get healthClean =>
+      _state.infraStreak == 0 &&
+      _state.quarantineLevel == 0 &&
+      _state.trialBy == null;
+
+  /// Its quarantine as of now (sched_remote_nodes.dart), null when none.
+  SchedQuarantine? get quarantine =>
+      _state.quarantineAt(DateTime.now().microsecondsSinceEpoch);
   String? get flutterVersion => _state.flutterVersion;
 
   /// A probe result has come back, here or from another scheduler.
@@ -505,12 +548,6 @@ class _RemoteNode {
   /// is schedRemoteLimitMb of it -- its share, as this machine's is of its
   /// own, held to what its worker could ever admit.
   int? get memTotalMb => _state.memTotalMb;
-
-  /// Set when a prepare hit distMachineFailureLine: why, and until when
-  /// (microseconds) the node takes no work; a probe before then keeps it
-  /// unhealthy.
-  String? machineWhyAt(int nowUs) =>
-      nowUs < _state.machineUntilUs ? _state.machineWhy : null;
 
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
@@ -641,6 +678,7 @@ class SchedDaemon {
     this.remoteIdleRelease = kSchedRemoteIdleRelease,
     this.scanEvery = kSchedForeignScanEvery,
     this.busyBackoff = kSchedBusyBackoff,
+    this.quarantineFor = kSchedQuarantineFor,
     this.stalledFor = kSchedStalledFor,
     this.congestedFor = kSchedCongestedFor,
     this.onLog,
@@ -783,6 +821,10 @@ class SchedDaemon {
   final Duration busyBackoff;
   final Duration stalledFor;
   final Duration congestedFor;
+
+  /// The first quarantine's rest of a node whose batches keep failing
+  /// (sched_remote_nodes.dart kSchedQuarantineFor; tests shorten it).
+  final Duration quarantineFor;
 
   /// Also gets every daemon.log line (tests).
   final void Function(String line)? onLog;
@@ -1711,6 +1753,18 @@ class SchedDaemon {
     bool busy = false,
   }) {
     if (_tasks.remove(t.id) == null) return;
+    if (t.local && peakMb != null && infra == null && !busy) {
+      // This machine's measurement, like a remote batch's (_runRemote): what
+      // batches of the key book here from now on (_localNode, BUG-5976).
+      _peakStore.append((
+        node: kSchedLocalNode,
+        memKey: t.memKey,
+        peakMb: peakMb,
+        overCapMb: null,
+        units: t.units.length,
+        endedUs: _nowUs,
+      ));
+    }
     _journal(
       t,
       exitCode: exitCode,
@@ -1735,7 +1789,21 @@ class SchedDaemon {
         }
       }
     } else {
+      // Its memory is back in the machine's room: a job refused there while
+      // it ran may send its whole batch again (_MemShort, BUG-5978).
+      for (final _Job o in _jobs.values) {
+        final _MemShort? m = o.memShort[t.node];
+        if (m != null && t.startedUs < m.atUs) m.units = 0;
+        if (m != null && m.units <= 0 && _nowUs >= m.untilUs) {
+          o.memShort.remove(t.node);
+        }
+      }
       final _RemoteNode? n = _remotes[t.node];
+      if (n != null && t.trial && !t.healthNoted) {
+        // Ended with no word on the node (cancelled, busy, refused for
+        // memory, the client gone): the next trial may go.
+        _noteNodeHealth(t, n, _NodeHealth.none);
+      }
       if (n != null) {
         n.lastUsedUs[t.slot] = _nowUs;
         // Every remote task's end, whatever came of it: the slot is free
@@ -1917,6 +1985,7 @@ class SchedDaemon {
     lightSlots: kLightSlotCount,
     memBudgetMb: budgetMb,
     speed: _liveSpeed(kSchedLocalNode, now),
+    measuredMb: _measuredOn(kSchedLocalNode),
     foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
     foreignSlots: <int>{
       for (final _Foreign f in _foreign)
@@ -1944,6 +2013,7 @@ class SchedDaemon {
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
+          trialOnly: n.quarantine?.state == SchedQuarantineState.trialOpen,
           flutterVersion: n.flutterVersion,
           cannotPrepare: n.cannotPrepareAt(now),
           busySlots: <int>{
@@ -2108,13 +2178,12 @@ class SchedDaemon {
   /// The world as the policy would see it now (tests, status).
   SchedWorld debugWorld() => _world(_nowUs);
 
-  /// Tests: as if [node]'s machine failure had run out (kSchedMachineFailureFor
-  /// later), then probes it.
-  void debugLiftMachineFailure(String node) {
+  /// Tests: ends [node]'s quarantine rest now (its trial may go).
+  void debugEndQuarantineRest(String node) {
     final _RemoteNode? n = _remotes[node];
     if (n == null) return;
-    n.update((SchedRemoteNodeState s) => s.machineUntilUs = 0);
-    _probeAll(force: true);
+    n.update((SchedRemoteNodeState s) => s.quarantineUntilUs = 0);
+    _kick();
   }
 
   /// Tests: probes every remote node now.
@@ -2278,6 +2347,17 @@ class SchedDaemon {
       _log('policy placed $p on a slot someone else holds (busy); skipped');
       return;
     }
+    // A node on trial: one batch, claimed in the machine's record so that
+    // no other placement -- this round's next, another scheduler's -- goes
+    // there before it ends.
+    final bool trial =
+        remote != null &&
+        remote.quarantine?.state == SchedQuarantineState.trialOpen;
+    if (trial && !_claimTrial(remote, p)) {
+      _log('policy placed $p on a node whose trial batch is out; skipped');
+      _kick();
+      return;
+    }
     if (dup == null) {
       j.pending.removeWhere((SchedUnit u) => units.contains(u.id));
     }
@@ -2298,7 +2378,7 @@ class SchedDaemon {
       kind: j.kind,
       memKey: j.memKey,
       slotLock: lock,
-    );
+    )..trial = trial;
     _tasks[t.id] = t;
     j.tasks.add(t.id);
     j.blockedSinceUs = null;
@@ -2318,7 +2398,8 @@ class SchedDaemon {
     }
     _log(
       'start ${t.id} ${j.key} on ${schedSlotLabel(t.node, t.slot)} units ${t.units}'
-      '${dup == null ? '' : ' (copy of $dup)'}',
+      '${dup == null ? '' : ' (copy of $dup)'}'
+      '${trial ? ' (trial batch of its quarantine)' : ''}',
     );
     if (local) {
       j.ran(units);
@@ -2969,8 +3050,17 @@ class SchedDaemon {
       }
       // It ran (to whatever end): the units' stall clocks start over.
       j.ran(t.units);
-      // A batch of it ran there: its memory rest there is over.
-      j.memShort.remove(n.name);
+      // A batch of it ran there: its memory rest there is over. What fit
+      // stays the most its batches take there until the memory held then is
+      // freed (_MemShort, BUG-5978).
+      final _MemShort? fitted = j.memShort[n.name];
+      if (fitted != null) {
+        fitted
+          ..why = ''
+          ..untilUs = 0
+          ..streak = 0;
+        if (fitted.units <= 0) j.memShort.remove(n.name);
+      }
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
@@ -3017,6 +3107,8 @@ class SchedDaemon {
         );
         return;
       }
+      // A verdict: whatever failed there before, the node works.
+      _noteNodeHealth(t, n, _NodeHealth.verdict);
       _finishTask(t, exitCode: r.exitCode, peakMb: peak, peakNone: r.peakNone);
       final _Job? live = _jobs[j.key];
       if (live == null || live.ended) {
@@ -3079,6 +3171,31 @@ class SchedDaemon {
     DistMemShort? memShort,
   }) {
     _log('${schedSlotLabel(n.name, t.slot)} ${t.id} ${kind.name}: $message');
+    // Busy, taken, leftovers: another run holds the slot. Memory: what this
+    // job needs against what the machine has (refused) or could give (a
+    // kill, past the ceiling). Killed: this scheduler stopped it. None of it
+    // says the node cannot run work; every other failure does, whatever its
+    // kind or text.
+    final bool againstNode =
+        !t.killed &&
+        overCapMb == null &&
+        switch (kind) {
+          SchedRemoteFailureKind.busy ||
+          SchedRemoteFailureKind.taken ||
+          SchedRemoteFailureKind.leftovers ||
+          SchedRemoteFailureKind.memory => false,
+          SchedRemoteFailureKind.unreachable ||
+          SchedRemoteFailureKind.machine ||
+          SchedRemoteFailureKind.prepare ||
+          SchedRemoteFailureKind.other => true,
+        };
+    _noteNodeHealth(
+      t,
+      n,
+      againstNode ? _NodeHealth.failed : _NodeHealth.none,
+      why: '${kind.name}: $message',
+      machine: kind == SchedRemoteFailureKind.machine,
+    );
     _finishTask(
       t,
       infra: '${kind.name}: $message',
@@ -3132,6 +3249,7 @@ class SchedDaemon {
         // admitted or refused by the worker on their own.
         final _MemShort m = j.memShort[n.name] ??= _MemShort();
         m
+          ..atUs = now
           ..why = message
           // Congestion: other admitted work held part of the memory, or
           // other runs were on the machine (theirs taken memory is out of
@@ -3167,12 +3285,7 @@ class SchedDaemon {
           (SchedRemoteNodeState s) => s.unhealthyWhy = 'unreachable: $message',
         );
       case SchedRemoteFailureKind.machine:
-        n.update((SchedRemoteNodeState s) {
-          s
-            ..machineWhy = 'its machine refuses the prepare: $message'
-            ..machineUntilUs = now + kSchedMachineFailureFor.inMicroseconds
-            ..unhealthyWhy = s.machineWhy;
-        });
+        // Quarantined at once (_noteNodeHealth above).
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
       case SchedRemoteFailureKind.prepare:
         final String? key = j.prepareKey;
@@ -3241,6 +3354,81 @@ class SchedDaemon {
       });
     }
     _kick();
+  }
+
+  /// Who a trial claim or an infra failure comes from, across the
+  /// schedulers of this machine: this daemon's state directory and [key].
+  String _machineWide(String key) =>
+      '${stateDir.path.replaceAll(r'\', '/')}:$key';
+
+  /// Claims [n]'s trial batch for placement [p] in the machine's record;
+  /// false when another placement (this daemon's or another scheduler's)
+  /// has it.
+  bool _claimTrial(_RemoteNode n, SchedPlacement p) {
+    bool got = false;
+    n.update(
+      (SchedRemoteNodeState s) => got = s.claimTrial(
+        _machineWide('${p.job} on ${schedSlotLabel(n.name, p.slot)}'),
+        nowUs: _nowUs,
+      ),
+    );
+    return got;
+  }
+
+  /// Records what the end of remote task [t] says of its node [n] in the
+  /// machine's record, once per task: a verdict lifts any quarantine, a
+  /// failure counts against the node ([machine]: at once), and a trial
+  /// batch that ended with neither is let go. Every scheduler of this
+  /// machine reads the result, so the batches of one scheduler that keep
+  /// failing there keep the others' off too.
+  void _noteNodeHealth(
+    _Task t,
+    _RemoteNode n,
+    _NodeHealth h, {
+    String? why,
+    bool machine = false,
+  }) {
+    if (t.healthNoted) return;
+    t.healthNoted = true;
+    if (h == _NodeHealth.verdict) {
+      // The usual end: a working node with nothing on record. Read, not
+      // written -- another scheduler may have recorded failures since.
+      n.sync();
+      if (n.healthClean) return;
+    }
+    final String trialBy = _machineWide(
+      '${t.job} on ${schedSlotLabel(n.name, t.slot)}',
+    );
+    final String? was = n.quarantine?.why;
+    bool lifted = false;
+    bool closed = false;
+    try {
+      n.update((SchedRemoteNodeState s) {
+        switch (h) {
+          case _NodeHealth.verdict:
+            lifted = s.noteVerdict() && was != null;
+          case _NodeHealth.failed:
+            closed = s.noteInfra(
+              why ?? 'infra',
+              job: _machineWide(t.job),
+              nowUs: _nowUs,
+              machine: machine,
+              base: quarantineFor,
+            );
+          case _NodeHealth.none:
+            if (t.trial) s.releaseTrial(trialBy);
+        }
+      });
+    } on Object catch (e, st) {
+      // The record could not be written: what this end says is lost, the
+      // next batch's end says it again.
+      _log('${n.name}: recording its health failed: $e\n$st');
+      return;
+    }
+    if (lifted) {
+      _log('${n.name}: quarantine lifted (a batch came to a verdict)');
+    }
+    if (closed) _log('${n.name}: ${n.quarantine?.why ?? 'quarantined'}');
   }
 
   // ----------------------------------------------------------- nodes & time
@@ -3397,13 +3585,12 @@ class SchedDaemon {
           s.unhealthyWhy = 'probe failed: $error';
           return;
         }
-        // A machine failure stands until it ends, whoever recorded it:
-        // read here, under the write lock, not from what this daemon
-        // last read.
+        // A quarantine is not the probe's to lift: it is kept apart in the
+        // record (SchedRemoteNodeState.quarantineAt) and only a batch's
+        // verdict ends it -- a node that answers a probe may still fail
+        // every prepare (BUG-5975).
         s
-          ..unhealthyWhy =
-              probe.unhealthyWhy ??
-              (at < s.machineUntilUs ? s.machineWhy : null)
+          ..unhealthyWhy = probe.unhealthyWhy
           ..flutterVersion = probe.flutterVersion
           ..memTotalMb = probe.memTotalMb;
         if (exes && probe.reachable && probe.why == null) {
@@ -3781,6 +3968,7 @@ class SchedDaemon {
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'
         '${_memShortText(n.name, now)}'
+        '${n.healthy && n.quarantine != null ? ', ${n.quarantine!.why}' : ''}'
         '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }
@@ -3821,3 +4009,17 @@ class SchedDaemon {
 /// Capabilities for a status line.
 String _capsText(Set<String> caps) =>
     caps.isEmpty ? 'none' : (caps.toList()..sort()).join(',');
+
+/// What the end of a remote batch says of its node
+/// ([SchedDaemon._noteNodeHealth]).
+enum _NodeHealth {
+  /// It came to a verdict (passed or red): the node works.
+  verdict,
+
+  /// It failed in a way that is the node's (not busy, taken, memory,
+  /// killed here).
+  failed,
+
+  /// Nothing about the node.
+  none,
+}

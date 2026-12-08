@@ -153,7 +153,8 @@ enum SchedRemoteFailureKind {
   unreachable,
 
   /// The machine refuses what every prepare needs (distMachineFailureLine):
-  /// the node takes no work for kSchedMachineFailureFor.
+  /// the node is quarantined at once (sched_remote_nodes.dart
+  /// SchedRemoteNodeState.noteInfra), until a trial batch comes to a verdict.
   machine,
 
   /// worker_prepare failed for this snapshot's dependencies (pub get could

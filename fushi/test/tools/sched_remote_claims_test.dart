@@ -66,7 +66,7 @@ void main(List<String> args) {
     address: 'me@r1',
   );
   for (int i = 0; i < int.parse(args[1]); i++) {
-    store.update((SchedRemoteNodeState s) => s.machineUntilUs += 1);
+    store.update((SchedRemoteNodeState s) => s.quarantineUntilUs += 1);
   }
 }
 ''';
@@ -200,7 +200,7 @@ void main() {
       node: 'r1',
       address: 'me@r1',
     );
-    expect(store.read().state.machineUntilUs, 2 * each);
+    expect(store.read().state.quarantineUntilUs, 2 * each);
     expect(store.read().seq, 2 * each);
   });
 

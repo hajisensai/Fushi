@@ -775,7 +775,8 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
 
 /// Output of a prepare that says the machine itself refuses what every
 /// prepare needs, whatever the snapshot: the line that says so, or null.
-/// Such a node is unhealthy for [kSchedMachineFailureFor] instead of being
+/// Such a node is quarantined at once (sched_remote_nodes.dart
+/// SchedRemoteNodeState.noteInfra) instead of being
 /// tried again with every new dependency set (2026-12-02: wight-win failed
 /// 139 of 140 batches in `pub get`, "untrusted mount point", errno 448 --
 /// Windows refusing to traverse junctions in that session, BUG-5745).
@@ -800,9 +801,6 @@ String? distMachineFailureLine(String output) {
   }
   return null;
 }
-
-/// How long a node whose prepare hit [distMachineFailureLine] takes no work.
-const Duration kSchedMachineFailureFor = Duration(hours: 6);
 
 /// [stderr] of a `--progress` git command with each `\r`-redrawn line
 /// reduced to its last state (the log keeps what was finally shown).

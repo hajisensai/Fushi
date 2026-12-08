@@ -108,6 +108,7 @@ import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
+import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
@@ -1647,6 +1648,10 @@ void _stats(int days) {
         ),
         since: since,
         until: DateTime.now(),
+        health: schedNodeHealthNow(
+          Directory('${heavyStateDir().path}/remote-nodes'),
+          nowUs: DateTime.now().microsecondsSinceEpoch,
+        ),
       ),
     );
 }

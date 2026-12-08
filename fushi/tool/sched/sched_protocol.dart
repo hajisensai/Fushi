@@ -316,7 +316,17 @@ const int kSchedProtocol = 1;
 /// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
 /// in daemon.log; a batch whose temp directory was gone at its end says so
 /// to the job (SchedRemoteResult.tmpGone, BUG-5973).
-const int kSchedGeneration = 37;
+///
+/// 38: a node whose batches keep ending in infra failures (3 in a row from
+/// 2 jobs, any kind) is quarantined in the machine's record until a
+/// single-unit trial batch comes to a verdict (sched_remote_nodes.dart
+/// SchedRemoteNodeState.noteInfra, BUG-5975); the old machine failure is
+/// its immediate trigger. An older daemon ignores the quarantine and keeps
+/// sending a failing node whole batches (wight-win: 205 of 207 infra).
+/// This machine's dist_test batches book what batches of their memory key
+/// measured here, not the test ceiling (BUG-5976): an older daemon books
+/// 12 GB for each and leaves this machine's slots idle behind its budget.
+const int kSchedGeneration = 38;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

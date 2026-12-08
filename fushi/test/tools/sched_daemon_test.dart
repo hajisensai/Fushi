@@ -854,9 +854,10 @@ void main() {
         r1.finish(0, exitCode: 0);
         await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
 
-        // machine: the node itself refuses every prepare -- unhealthy for
-        // hours, whatever a probe says, instead of tried with each new
-        // prepare key (2026-12-02: wight-win, errno 448 in pub get).
+        // machine: the node itself refuses every prepare -- quarantined at
+        // once, whatever a probe says, instead of tried with each new
+        // prepare key (2026-12-02: wight-win, errno 448 in pub get), until
+        // its trial batch comes to a verdict (BUG-5975).
         r1.readyScript.add(
           const SchedRemoteFailure(
             SchedRemoteFailureKind.machine,
@@ -867,6 +868,7 @@ void main() {
         collect(hm);
         await _until(() => !r1Node().healthy);
         expect(r1Node().unhealthyWhy, contains('errno = 448'));
+        expect(r1Node().unhealthyWhy, contains('quarantined'));
         final int probes = r1.probes;
         d.debugProbeAll();
         await _until(() => r1.probes > probes);
@@ -874,10 +876,10 @@ void main() {
         expect(
           r1Node().healthy,
           isFalse,
-          reason: 'a probe that answers does not lift a machine failure',
+          reason: 'a probe that answers does not lift a quarantine',
         );
         expect(r1Node().unhealthyWhy, contains('errno = 448'));
-        d.debugLiftMachineFailure('r1');
+        d.debugEndQuarantineRest('r1');
         await _until(() => r1Node().healthy);
         if (r1.running.containsKey(0)) r1.finish(0, exitCode: 0);
 
@@ -1242,7 +1244,7 @@ void main() {
     // Review of #4869: the verdict was worked out from what the probing
     // daemon had last read, so a machine failure another daemon recorded
     // meanwhile was written back as healthy.
-    test('a probe result keeps a machine failure another scheduler recorded '
+    test('a probe result keeps a quarantine another scheduler recorded '
         'while it ran', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
         ..memTotalMb = 16384
@@ -1255,11 +1257,12 @@ void main() {
         node: 'r1',
         address: 'fake:r1',
       ).update(
-        (SchedRemoteNodeState s) => s
-          ..machineWhy = 'errno = 448 untrusted mount point'
-          ..machineUntilUs = DateTime.now()
-              .add(const Duration(hours: 6))
-              .microsecondsSinceEpoch,
+        (SchedRemoteNodeState s) => s.noteInfra(
+          'machine: errno = 448 untrusted mount point',
+          job: 'another scheduler:s1/j1',
+          nowUs: DateTime.now().microsecondsSinceEpoch,
+          machine: true,
+        ),
       );
       r1.probeGate!.complete();
       r1.probeGate = null;
