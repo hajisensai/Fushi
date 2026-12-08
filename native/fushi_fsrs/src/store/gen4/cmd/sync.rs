@@ -357,18 +357,19 @@ fn voids_in(runs: &[(u64, u64)], a: u64, b: u64) -> u64 {
 // ---------------------------------------------------------------------- 切段
 
 /// 切出的一段（还没签名）。
-struct Piece {
-    first: u64,
-    last: u64,
-    prev_chain: Chain,
-    items: Vec<NativeItem>,
+pub(crate) struct Piece {
+    pub(crate) first: u64,
+    pub(crate) last: u64,
+    pub(crate) prev_chain: Chain,
+    pub(crate) items: Vec<NativeItem>,
     est: u64,
 }
 
 /// 从 [from]（链值 [prev]）起把本机当前身份的原生日志切到 [last]：每段估计体积到 [target] 就切（只在链值已知处切：
 /// 一条操作之后、或一个空洞区间的末尾），累计到 [budget] 就不再切下一段（这一批到此为止）。同一个起点、同样的日志
-/// 切点总是相同（与 [budget] 无关），所以分批续传与一次传完切出同样的段。
-fn cut(
+/// 切点总是相同（与 [budget] 无关），所以分批续传与一次传完切出同样的段。[me] 可以是本机的旧身份（同一把钥匙，
+/// `cmd/sync_absorb.rs` 并入时切被并入集合里本机写过的日志）。
+pub(crate) fn cut(
     t: &Truth<'_>,
     col: i64,
     me: &Id,
@@ -1181,7 +1182,7 @@ thread_local! {
 }
 
 /// [outbox] 切段目标（`segBytes`）的上限：[SEGMENT_TARGET_BYTES]（测试可经 [SEG_CAP_FOR_TEST] 调小）。
-fn seg_cap() -> u64 {
+pub(crate) fn seg_cap() -> u64 {
     #[cfg(test)]
     if let Some(c) = SEG_CAP_FOR_TEST.with(std::cell::Cell::get) {
         return c;
