@@ -305,15 +305,19 @@ void main() {
       expect(distRemoteNoAnswer(const DistRemoteUnmarked(1)), isNull);
     });
 
-    test('a prepare\'s whole stdout: its last exit line, and the output '
-        'without it', () {
-      final ({int? marked, String out}) said = distSplitExitMarker(
-        '==> prepare\r\n$kDistExitMarker 3\nfetching\n$kDistExitMarker 255\n',
+    test('a prepare\'s whole stdout (CRLF from a Windows node): its last '
+        'line with the step\'s nonce, and the output without it; one printed '
+        'earlier is output', () {
+      const String nonce = '0123456789abcdef';
+      final DistExitLine line = DistExitLine(nonce);
+      final ({int? marked, String out}) said = line.split(
+        '==> prepare\r\n$kDistExitMarker $nonce 3\r\nfetching\r\n'
+        '$kDistExitMarker $nonce 255\r\n',
       );
       expect(said.marked, 255);
-      expect(said.out, '==> prepare\nfetching\n');
-      expect(distSplitExitMarker('==> prepare\n').marked, isNull);
-      expect(distSplitExitMarker('').out, isEmpty);
+      expect(said.out, '==> prepare\n$kDistExitMarker $nonce 3\nfetching\n');
+      expect(line.split('==> prepare\n').marked, isNull);
+      expect(line.split('').out, isEmpty);
     });
 
     test('with an exit line, its code is the verdict whatever ssh said: the '
