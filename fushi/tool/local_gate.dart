@@ -1806,14 +1806,16 @@ Future<int> _gate(LocalGateOptions o) async {
               ? '  [gate] success (local)'
               : '  [gate] could not post after ${statuses.attempts} tries',
         );
-        if (o.cancelHosted && branch != null) {
+        // A local final: the closure this is in cannot promote `branch`.
+        final String? hosted = branch;
+        if (o.cancelHosted && hosted != null) {
           final ProcessResult list = await Process.run('gh', <String>[
             'run',
             'list',
             '--repo',
             o.repo,
             '--branch',
-            branch,
+            hosted,
             '--limit',
             '200',
             '--json',
@@ -1823,7 +1825,7 @@ Future<int> _gate(LocalGateOptions o) async {
             final List<int> ids = hostedRunsToCancel(
               (jsonDecode('${list.stdout}') as List<dynamic>)
                   .cast<Map<String, dynamic>>(),
-              branch,
+              hosted,
             );
             for (final int id in ids) {
               await Process.run('gh', <String>[
@@ -1835,7 +1837,7 @@ Future<int> _gate(LocalGateOptions o) async {
               ]);
             }
             stdout.writeln(
-              '  cancelled ${ids.length} hosted run(s) of $branch still queued / running',
+              '  cancelled ${ids.length} hosted run(s) of $hosted still queued / running',
             );
           }
         }
