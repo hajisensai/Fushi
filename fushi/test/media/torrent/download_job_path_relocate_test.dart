@@ -283,7 +283,8 @@ void main() {
           rootRegistry.resolveNullable(
             (await db.getVideoDownloadJob(jobId))!.observedSavePath,
           ),
-          expectedRemote,
+          // 入库按路径形态存规范形（v187，BUG-5878）。
+          canonicalExternalPath(expectedRemote!),
           reason: 'BUG-3540：任务记的后端保存位置必须换成移动后的位置',
         );
       }
