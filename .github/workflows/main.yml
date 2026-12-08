@@ -552,19 +552,21 @@ jobs:
       run: |
         set -euo pipefail
         mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
-        analyzed=0
+        dirs=()
         while IFS= read -r dir; do
           # fushi/ 已由上面的 flutter analyze 覆盖。
           if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
-          echo "::group::dart analyze $dir"
-          (cd "$dir" && dart analyze)
-          echo "::endgroup::"
-          analyzed=$((analyzed + 1))
+          dirs+=("$dir")
         done <<< "$mounts"
-        if [ "$analyzed" -lt 4 ]; then
-          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 $analyzed 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
+        if [ "${#dirs[@]}" -lt 4 ]; then
+          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 ${#dirs[@]} 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
           exit 1
         fi
+        # 一次 dart analyze 带上全部挂载点：每起一次分析服务都要重新加载整个 pub
+        # workspace 和 fushi_lints 插件（实测每包约 5 分钟），逐包起十几次会把 build
+        # job 拖过 120 分钟上限被取消（run 48164169543）。
+        echo "dart analyze ${dirs[*]}"
+        dart analyze "${dirs[@]}"
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
     # source-scan guards can't execute compareDocumentPosition semantics; this runs

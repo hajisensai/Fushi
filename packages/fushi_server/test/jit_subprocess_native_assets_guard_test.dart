@@ -27,7 +27,7 @@ void main() {
       );
       // `<VM>, <String>['run', …]`：VM 是测试里取 dart 可执行文件的几种写法。
       final RegExp dartRun = RegExp(
-        r"(?:[dD]artExecutable\(\)|Platform\.resolvedExecutable)\s*,\s*"
+        r'(?:[dD]artExecutable\(\)|Platform\.resolvedExecutable)\s*,\s*'
         r"(?:<String>)?\[\s*'run'\s*,",
       );
       final RegExp serverEntry = RegExp(

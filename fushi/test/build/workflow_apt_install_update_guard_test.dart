@@ -36,7 +36,6 @@ void main() {
 
   test('每个 apt-get install 之前，同一 step 里先 apt-get update', () {
     final List<String> offenders = <String>[];
-    final RegExp stepStart = RegExp(r'^(\s*)- ');
     for (final File f in files) {
       final String source = f.readAsStringSync();
       final List<String> lines = maskHashComments(source).split('\n');
@@ -49,8 +48,10 @@ void main() {
             updated = true;
             break;
           }
-          final RegExpMatch? m = stepStart.firstMatch(lines[j]);
-          if (m != null && m.group(1)!.length < indent) break;
+          // 遇到缩进更浅的 `- ` 列表项（上一个 step 的起点）就停：update 必须在同一 step 里。
+          final String trimmed = lines[j].trimLeft();
+          final int jIndent = lines[j].length - trimmed.length;
+          if (trimmed.startsWith('- ') && jIndent < indent) break;
         }
         if (!updated) {
           offenders.add('${f.path.replaceAll('\\', '/')}:${i + 1}');
