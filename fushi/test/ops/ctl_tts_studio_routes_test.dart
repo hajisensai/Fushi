@@ -113,6 +113,7 @@ EpubBookRow _row(String bookKey, String format) => EpubBookRow(
   chaptersJson: '[]',
   tocJson: null,
   importedAt: 1,
+  completedStampAt: 0,
   format: format,
 );
 
