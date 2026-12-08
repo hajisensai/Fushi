@@ -147,6 +147,11 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.metaSetEdit => const SrsKernelOpPolicy(),
     SrsKernelOp.profilePurge => const SrsKernelOpPolicy(),
     SrsKernelOp.profileMergeCommit => const SrsKernelOpPolicy(),
+    // 独立复习库并进共享复习库（组合阶段 5）：改两份集合、写墓碑，只由本机配置管理页发，不放给远程客户端。
+    SrsKernelOp.collectionMergePreview => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionMerge => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionMerges => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionMergeDone => const SrsKernelOpPolicy(),
     SrsKernelOp.locationRoot => const SrsKernelOpPolicy(),
     SrsKernelOp.plan => const SrsKernelOpPolicy(),
     SrsKernelOp.ingest => const SrsKernelOpPolicy(),

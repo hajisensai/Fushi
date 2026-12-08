@@ -29,6 +29,22 @@ pub(super) fn relay(
     key: Option<&str>,
     now: i64,
 ) -> Vec<String> {
+    relay_in(d, crate::store::sync2::tests::P, loc, location, key, now)
+}
+
+/// [relay]，发给 [profile] 的集合。
+pub(super) fn relay_in(
+    d: &Dev,
+    profile: &str,
+    loc: &mut Loc,
+    location: &str,
+    key: Option<&str>,
+    now: i64,
+) -> Vec<String> {
+    let cmd = |h, op: &str, now, mut extra: Value, blobs: &[Vec<u8>]| {
+        extra["profile"] = json!(profile);
+        cmd(h, op, now, extra, blobs)
+    };
     let mut written = Vec::new();
     let mut delete: Vec<Value> = Vec::new();
     for _ in 0..64 {
