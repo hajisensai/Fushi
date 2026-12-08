@@ -58,18 +58,23 @@ void main() {
     final String links = File(
       'lib/src/platform/incoming_fushi_link.dart',
     ).readAsStringSync();
-    // 冷启动 argv（Windows 协议注册）、Windows 单实例转发、队列消费各解析一次；
-    // 移动端 intent / iOS URL / macOS 事件流走共用分类器 [FushiIncomingLink]。
+    // 所有深链入口（冷启动 argv、Windows / Linux 单实例转发、Android intent / iOS URL /
+    // macOS 事件流）都只经共用分类器 [FushiIncomingLink.classify] 认，配对链接落到
+    // handleIncomingUrl 的 PairIncomingLink 分支，队列消费时再解析一次。
+    expect(
+      RegExp(r'FushiIncomingLink\.classify\(').allMatches(main).length,
+      greaterThanOrEqualTo(3),
+      reason: 'argv、单实例转发、handleIncomingUrl 各一次',
+    );
     expect(
       RegExp(r'FushiPairLink\.tryParse\(').allMatches(main).length,
-      greaterThanOrEqualTo(3),
-      reason: 'argv、单实例转发、队列消费各一次',
+      greaterThanOrEqualTo(1),
+      reason: '队列消费时解析',
     );
     expect(links.contains('FushiPairLink.tryParse(data)'), isTrue);
-    expect(main.contains('_pendingPairLinks.add(arg)'), isTrue);
+    expect(main.contains('_pendingPairLinks.add(url)'), isTrue);
     expect(main.contains('case PairIncomingLink(:final String url):'), isTrue);
     expect(main.contains('_queuePairLink(url)'), isTrue);
-    expect(main.contains('_queuePairLink(videoPath)'), isTrue);
     expect(
       main.contains('runInterconnectLinkPairingFlow('),
       isTrue,

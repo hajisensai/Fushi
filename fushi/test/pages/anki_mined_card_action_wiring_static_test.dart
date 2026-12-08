@@ -165,10 +165,11 @@ void main() {
       expect(src.contains("case 'findMinedMatches':"), isTrue);
       expect(src.contains("case 'openMinedNote':"), isTrue);
       // 比对折叠空白后的源码：dart format 会把实参拆行并补尾逗号，钉的是调用本身
-      // （同一个仓库方法、同样两个实参）而非排版。
+      // （与 app 内 runAnkiMinedCardAction 同一个仓库方法 findMatchingNotesFor，
+      // 带词、读音与制卡方案覆盖 _overridesArg(data)）而非排版。
       expect(
         RegExp(
-          r'repo\.findMatchingNotes\(expression,reading,?\)',
+          r'repo\.findMatchingNotesFor\(expression,reading,_overridesArg\(data\),?\)',
         ).hasMatch(compactCode(src)),
         isTrue,
       );

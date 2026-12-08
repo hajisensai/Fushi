@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fushi_engine/media/metadata/books/anilist_books.dart';
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 import 'package:fushi_engine/media/metadata/books/itunes_music.dart';
@@ -400,28 +402,31 @@ void main() {
     });
   });
 
-  test('节流：同 host 连续两次请求间隔不少于配置值', () async {
-    BookCatalogHttp.resetRateLimitForTesting();
-    final List<DateTime> starts = <DateTime>[];
-    final BookCatalogHttp http0 = BookCatalogHttp(
-      client: MockClient((http.Request req) async {
-        starts.add(DateTime.now());
-        return http.Response('[null]', 200);
-      }),
-    );
-    final OpenBdClient client = OpenBdClient(http0);
-    await Future.wait(<Future<Object?>>[
-      client.fetchByIsbn('9784480432292'),
-      client.fetchByIsbn('9784480432292'),
-    ]);
-    final Duration gap = starts[1].difference(starts[0]);
-    expect(
-      gap.inMilliseconds,
-      greaterThanOrEqualTo(
-        kBookCatalogMinIntervals['api.openbd.jp']!.inMilliseconds - 20,
-      ),
-    );
-    BookCatalogHttp.resetRateLimitForTesting();
+  test('节流：同 host 并发两次请求恰好相隔配置的间隔', () {
+    // 虚拟时间（fake_async + clock），同 dlsite 限速用例：断言排出来的时刻本身，不受
+    // 负载下定时器晚醒影响。
+    fakeAsync((FakeAsync async) {
+      BookCatalogHttp.resetRateLimitForTesting();
+      final Duration interval = kBookCatalogMinIntervals['api.openbd.jp']!;
+      final List<DateTime> starts = <DateTime>[];
+      final BookCatalogHttp http0 = BookCatalogHttp(
+        client: MockClient((http.Request req) async {
+          starts.add(clock.now());
+          return http.Response('[null]', 200);
+        }),
+      );
+      final OpenBdClient client = OpenBdClient(http0);
+      bool done = false;
+      Future.wait(<Future<Object?>>[
+        client.fetchByIsbn('9784480432292'),
+        client.fetchByIsbn('9784480432292'),
+      ]).then((_) => done = true);
+      async.elapse(interval * 2);
+      expect(done, isTrue);
+      expect(starts, hasLength(2));
+      expect(starts[1].difference(starts[0]), interval);
+      BookCatalogHttp.resetRateLimitForTesting();
+    });
   });
 
   group('iTunes', () {

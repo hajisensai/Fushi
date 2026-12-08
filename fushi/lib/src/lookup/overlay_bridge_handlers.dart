@@ -477,6 +477,18 @@ Future<bool> _toggleOrCheckFavorite(
   sentence: sentence,
 );
 
+/// 宿主自己制卡（[model] 非空、表面没给 [miningHandler] 委托）时的句子音频格式；
+/// 有委托或没有 model 时为 null，不读宿主偏好。
+///
+/// 制卡 / 覆写两根桥共用这一处判据：委托路径由表面自己出句子音频与制卡，宿主在派发前
+/// 碰 [AppModel] 的成员就是走错了路（`pre_mine_sentence_edit_test.dart` 的
+/// `_UntouchedModel` 钉着）。09707225aa 把这次读挪到 try 之前时漏了这条，委托路径也去读
+/// 宿主偏好（BUG-5972）。
+SentenceAudioFormat? _hostMiningAudioFormat(
+  AppModel? model,
+  OverlayMiningHandler? miningHandler,
+) => miningHandler == null ? model?.prefsRepo.miningAudioFormat : null;
+
 /// TODO-1188 follow-up — resolves a DEFERRED mineEntry bridge call and pushes
 /// the {ankiConnect, noteId} result back so popup.js flips the ➕ button
 /// (parseMineResult). Mirrors the in-app [DictionaryPageMixin.onMineEntry].
@@ -498,7 +510,12 @@ Future<void> _handleMineBridge(
   };
   // 句子音频格式在 try 之外读：下面的 catch 接所有失败，偏好没装载完的失败不能被它当成
   // 「制卡失败」吞掉走另一条路（preferences_via_prefs_core 的 ready-check）。
-  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
+  // 只有宿主自己制卡（没有表面委托）的那条路用它；委托路径（gal 卡片 / 截屏识字 /
+  // 网页视频）自带句子音频，不碰宿主偏好（BUG-5972）。
+  final SentenceAudioFormat? audioFormat = _hostMiningAudioFormat(
+    model,
+    miningHandler,
+  );
   try {
     final Map<Object?, Object?> raw = _firstMapArg(message);
     final Map<String, String> requested = <String, String>{
@@ -524,7 +541,7 @@ Future<void> _handleMineBridge(
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
-          // model 非空时 audioFormat 必非空（同一个 model 在 try 之前读的）。
+          // model 非空且没有委托时 audioFormat 必非空（[_hostMiningAudioFormat]）。
           audioFormat: audioFormat!,
         );
       } else {
@@ -1073,8 +1090,11 @@ Future<void> _handleUpdateBridge(
     'ankiConnect': false,
     'noteId': null,
   };
-  // 同 [_handleMineBridge]：偏好在接所有失败的 try 之外读。
-  final SentenceAudioFormat? audioFormat = model?.prefsRepo.miningAudioFormat;
+  // 同 [_handleMineBridge]：偏好在接所有失败的 try 之外读，且只有宿主自己制卡时读。
+  final SentenceAudioFormat? audioFormat = _hostMiningAudioFormat(
+    model,
+    miningHandler,
+  );
   try {
     final Map<Object?, Object?> envelope = _firstMapArg(message);
     final int? noteId = (envelope['noteId'] is num)

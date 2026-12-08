@@ -197,7 +197,7 @@ void main() {
       ).readAsStringSync();
       expect(
         mixin,
-        contains('if (!model.prefsRepo.screenOcrCardImage) return null;'),
+        contains('if (!_mixinPrefs.screenOcrCardImage) return null;'),
       );
       expect(
         'coverPath: coverPath,'.allMatches(mixin).length,
@@ -225,7 +225,10 @@ void main() {
       final String overlay = File(
         'lib/src/lookup/overlay_bridge_handlers.dart',
       ).readAsStringSync();
-      expect(overlay, contains('model.prefsRepo.screenOcrCardImage'));
+      expect(
+        overlay,
+        contains('final bool cardImageEnabled = prefs.screenOcrCardImage;'),
+      );
       expect(
         overlay,
         contains('recordStats: false,'),
