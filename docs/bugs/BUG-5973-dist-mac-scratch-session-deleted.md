@@ -5,4 +5,9 @@
   - 推测（未证实）：有一次在 work-2 上被拒的 worker_run 调用（同机多个调度器共用一份锁 tenure，`worker_slot.sh` 头注释）在 `wp_claim` 之前就执行了那句清扫。
 - **[ ] ① 未修复（根因未定）** — 已消除推测路径：PR #5018（BUG-5971）把清扫挪到 `wp_work_begin` 拿到 checkout 之后，批次临时根也离开了 `.git/fushi-dist`。下一步：会话目录被删时留下删除者——worker_run 在批次结束时检查自己的临时根是否还在，不在就在 stderr 报一行标记（调度器记入 daemon.log），配合第 37 代的退出码标记行（BUG-5974）一起上；复现后再定根因。
 - **[ ] ② 未加自动化测试** — 根因未定。
+- **埋点（调度器第 37 代，分支 `fix/sched-gen37-exit-marker`）已上线**：
+  - `worker_run.sh` 建批次 TMPDIR 时写戳 `$TMPDIR/.fushi-batch`（`pid=<worker_run pid> started=<秒>`）；批次结束（正常结尾和 TERM/INT/HUP trap 都走）检查临时根、TMPDIR、戳，缺哪个就往 stderr 报 `::fushi-dist tmp-gone:: <路径> (<哪一层>)`。调度器把它记进 `daemon.log`（`<节点>#<槽> <task>: the batch's temp directory was gone when it ended: ...`），放进 `SchedRemoteResult.tmpGone`，并给作业发一条 note（结果照判）。
+  - 开工前清扫遗留 `tmp-*` 时每删一个报 `::fushi-dist swept:: <路径> (by pid <清扫者>; <被删者的戳> pid <被删者> running|gone)`，记进 `daemon.log`。
+  - 该批没有干净结束时，ssh 的 DEBUG1 日志、完整 stdout / stderr 留在 `%LOCALAPPDATA%/fushi-heavy/dist-batch-logs/<时刻>-<节点>-s<槽>-<随机>/`，路径写进 `daemon.log`（`batch transcript ... kept at`）。
+- **复现后怎么读**：在 `daemon.log` 里按 task 号找 `tmp-gone` 行。① 只缺 `.fushi-batch`（TMPDIR 被清空）或缺 TMPDIR → 再在**同一 checkout、同一时间窗**找 `swept` 行：有 `running` 的，清扫者 pid 就是删除者（worker_run 开头的清扫打到了活批次，说明同一 checkout 上同时跑了两个 worker_run，去查锁 / tenure 为何放进了第二个）；没有 `swept` 行 → 删除者不是 worker 脚本，转查被测代码与 `scratch_root.dart` 的回收路径（`reclaimDeadScratchSessionsSync`）。② 缺的是临时根（`fushi-dist-<uid>-<cksum>`）→ 查机器侧清理（macOS 的 `/tmp` 周期清理、`periodic`、别的账户脚本）。③ 没有 `tmp-gone` 而测试仍报 PathNotFound → 被删的只是会话目录本身（TMPDIR 和戳都在），删除者在测试进程内部，按 `scratch_root.dart` 会话按进程共享这条查同批其它 suite。
 - **备注**：会话目录按进程共享是设计（`scratch_root.dart` 库注释），同批任一处删除都会连坐同进程其他 suite；是否改成按 suite 隔离等根因定了再判断。

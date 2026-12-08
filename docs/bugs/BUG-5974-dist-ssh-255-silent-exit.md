@@ -5,4 +5,12 @@
   - 分类问题（已核实）：`fushi/tool/sched/sched_remote_ssh.dart:1569-1571` 凡 255 一律判连接失败、换节点重跑，真实的远端 255 不记红；远端被信号杀时拿到 -1，`fushi/tool/sched/sched_worker_config.dart:86-97` `distRemoteExitCode` 原样透传当测试退出码。
 - **[ ] ① 未修复（根因未定）** — 下一步（第 37 代）：worker_run / analyze / build 退出前往 stdout 写 `::fushi-dist exit:: <rc>` 标记行（含被信号结束时的 trap 路径）；调度器每批给 ssh 加 `-E <批次日志> -o LogLevel=DEBUG1` 留下 `Exit status N` / `exit-signal`；dist 客户端把出错批次的 stdout 落盘。有了这三样再按来源分开「连接断」「远端被信号杀」「远端自身退出 255」并各自正确处理，不只改分类贴标签。
 - **[ ] ② 未加自动化测试** — 根因未定。
+- **埋点与分类修正（调度器第 37 代，分支 `fix/sched-gen37-exit-marker`）已上线**：
+  - `worker_run.sh` / `worker_analyze.sh` / `worker_build.sh` 开工后退出前往 stdout 最后写 `::fushi-dist exit:: <rc>`（`worker_proc.sh` `wp_exit`，trap 路径也写）。调度器 `sched_worker_config.dart` `distRemoteEnd` 分四支：有这一行 → 它的 rc 就是结果（远端自己退 255 记红、不换节点）；无此行 + ssh 255 → 连接层失败，换节点；无此行 + ssh 负数（-1）→ 远端进程异常终止（信号），换节点，不再当测试退出码；其余照旧读 stderr 标签。上文「分类问题（已核实）」两处由此修掉。
+  - 每批 ssh 带 `-E <批次目录>/ssh.log -o LogLevel=DEBUG1`；没干净结束的批次把 `ssh.log`、`stdout.log`、`stderr.log` 留在 `%LOCALAPPDATA%/fushi-heavy/dist-batch-logs/<时刻>-<节点>-s<槽>-<随机>/`（每流头尾各 4 MB、14 天、总量 512 MB），路径写进 `daemon.log`，infra 原因末尾带 `[transcript: <路径>]`。
+- **复现后怎么读**：`daemon.log` 里的 infra 原因已经带上分支和 ssh 日志摘要——
+  - `ssh connection failed (exit 255, no exit line from the worker); ssh log: the far end sent no exit status, ssh said: ...` → 真是连接在远端交退出码前断了；看 `ssh said` 里 ssh 自己的报错（`Timeout, server ... not responding.` = 保活超时，`Connection reset` / `Broken pipe` = 链路被掐），再对 `ssh.log` 的 debug 时间线与服务端 journal。
+  - 同上但 `the far end sent exit-status` → 远端正常交了退出码却没有标记行：worker 脚本还是没 `wp_exit` 的老版本（shim 未更新），或者脚本在标记行之前就被结束（看 `stdout.log` 末尾停在哪）。这种情况下 255 实为远端自己的退出码，可按此再把老脚本节点排掉。
+  - `the remote process ended abnormally (ssh exit -1 ...); ssh log: the far end sent exit-signal` → worker 脚本自身被信号杀（SIGKILL 不可 trap，所以没有标记行）；查该时刻节点的 OOM / jetsam 日志与 `worker_kill.sh` / 心跳 HUP。
+  - 有标记行的 255 不再出现在 infra 里，而是记红：看 `.codex-test/dist/<runId>/` 该批的 stderr 与 `stdout.log`，255 就是测试运行器（`flutter test` / `dart test`）自己的退出码，下一步查运行器为何退 255（多半是加载 / 编译失败或 isolate 崩溃）。
 - **备注**：self-linux / self-mac 时钟都比本机慢约 25 s 且未开 NTP 同步，只影响跨机对日志。
