@@ -10,6 +10,7 @@ import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/utils/misc/audio_mime.dart';
@@ -59,8 +60,9 @@ abstract interface class LookupAudioHost {
   /// 把某份偏好里存的音频源配置 [saved] 合入本机本地音频库条目（浏览器扩展所选配置用）。
   List<AudioSourceConfig> audioSourceConfigsFrom(List<AudioSourceConfig> saved);
 
-  /// 已装词典（系统语音兜底定语言用：词条所在那本的词头语言，其次各本声明的词头语言）。
-  List<Dictionary> get installedDictionaries;
+  /// App 当前生效的词典仓库：已装词典（[DictionaryRepository.dictionaries]）给系统语音兜底
+  /// 定语言用——词条所在那本的词头语言，其次各本声明的词头语言。没装载就抛（不当成「没装词典」）。
+  DictionaryRepository get dictRepo;
 
   /// 互联远端发音（`fushiRemote` 源启用时才调）。
   Future<String?> lookupRemoteAudio(String expression, String reading);
@@ -190,7 +192,7 @@ String? wordAudioTtsLanguageTag(
   ProfileSettingsView? profileView,
 }) => wordAudioTtsLanguageTagFor(
   request,
-  profileView?.dictionaries ?? host.installedDictionaries,
+  profileView?.dictionaries ?? host.dictRepo.dictionaries,
 );
 
 /// [wordAudioTtsLanguageTag] 的纯函数半段：词条出自的那本词典（[dictionaries] 里名为
