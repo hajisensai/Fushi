@@ -1309,6 +1309,7 @@ Future<int> _gate(LocalGateOptions o) async {
           '${logs.path}/$tag.txt',
         ).writeAsStringSync('${files.join('\n')}\n');
       }
+      _fresh(out);
       final _Ran r = await _run(dart, args, cwd: app, log: log);
       final GateDistRun head = readGateDistRun(
         Directory(out),
