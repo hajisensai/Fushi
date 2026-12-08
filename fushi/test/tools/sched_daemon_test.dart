@@ -512,6 +512,27 @@ void main() {
       expect(local.childEnvironment[kHeavyLeaseEnv], isNotEmpty);
     });
 
+    test('a warm commit read from the machine\'s record is read once per '
+        'use: another scheduler here may change it between two reads '
+        '(2026-12-08: a placement round threw on the second read)', () async {
+      int reads = 0;
+      final _FakeRemote r1 = _FakeRemote('r1')
+        ..autoFinish = true
+        // Warm on every other read, as a record another scheduler rewrites.
+        ..warmOf = (int slot) => reads++.isEven ? 'abcdef0123456789' : null;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      for (int i = 0; i < 4; i++) {
+        d.statusLines();
+      }
+      final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedRemoteDone>(), isNotEmpty);
+      expect(reads, greaterThan(1));
+    });
+
     test('a remote node books what its tasks book against the budget its '
         'probe gave (2026-12-02: remote tasks booked 0 MB)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 2)..memTotalMb = 16384;
@@ -2888,8 +2909,11 @@ class _FakeRemote implements SchedRemote {
         );
   }
 
+  /// What warmCommit() says, call by call (null: never warm).
+  String? Function(int slot)? warmOf;
+
   @override
-  String? warmCommit(int slot) => null;
+  String? warmCommit(int slot) => warmOf?.call(slot);
 
   @override
   Future<SchedProbe> probe({bool executables = false}) async {

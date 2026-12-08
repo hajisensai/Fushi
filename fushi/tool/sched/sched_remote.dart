@@ -284,7 +284,11 @@ abstract class SchedRemote {
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
 
-  /// The commit slot [slot] holds checked out and prepared, if any.
+  /// The commit slot [slot] holds checked out and prepared, if any. Read
+  /// from the machine's record when this scheduler does not hold the slot,
+  /// so another scheduler here may change it between two calls: read it
+  /// once per use (2026-12-08: `!= null` then `!` on a second read threw in
+  /// a placement round while another scheduler released the slot).
   String? warmCommit(int slot);
 
   /// The slots whose checkout lock this node holds now: taken by [ready] or
