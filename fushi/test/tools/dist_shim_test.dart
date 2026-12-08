@@ -734,10 +734,12 @@ void main() {
     ).writeAsStringSync('pid=999999 started=1\n');
     // A batch that still runs (here: a process that is alive, stamped as
     // worker_run.sh stamps its directory) keeps its temp dir, whoever
-    // sweeps (BUG-5973).
+    // sweeps (BUG-5973). The trailing `:` keeps bash from exec'ing its
+    // last command: Git Bash's exec is a new Windows process, whose start
+    // time is another than the one stamped.
     final Process runner = await Process.start(bash, <String>[
       '-c',
-      r'. "$0"; echo "$$ $(wp_start $$)"; sleep 60',
+      r'. "$0"; echo "$$ $(wp_start $$)"; sleep 60; :',
       '${co.path}/fushi/tool/dist_test/worker_proc.sh'.replaceAll(r'\', '/'),
     ], environment: workerScriptEnv());
     addTearDown(runner.kill);
