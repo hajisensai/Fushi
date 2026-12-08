@@ -363,25 +363,18 @@ Future<void> _handleAudioBridge(
       reply = null;
     } else {
       // resolveWordAudio / queryLocalAudio -> the configured-source URL.
-      final String expression = data['expression']?.toString() ?? '';
-      final String reading = data['reading']?.toString() ?? '';
-      // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-      final String matched = data['matched']?.toString() ?? '';
+      // popup.js 的 wordAudioRequestOf(entry)：整个词条上下文（BUG-5946）。
+      final WordAudioRequest request = WordAudioRequest.fromJson(data);
       // Diagnostic: which audio sources are configured/enabled? A null reply
       // with 0 enabled sources = nothing to query (config), not a wiring bug.
       glog(
-        'audio: resolve "$expression"/"$reading" '
+        'audio: resolve $request '
         'enabled=${model.enabledAudioSources} '
         'configs=${model.audioSourceConfigs.length}',
       );
-      reply = expression.isEmpty
+      reply = request.isEmpty
           ? null
-          : await resolveWordAudioWebViewUrl(
-              model,
-              expression,
-              reading,
-              matched: matched,
-            );
+          : await resolveWordAudioWebViewUrl(model, request);
     }
   } on Exception catch (e, st) {
     glog('audio: EXCEPTION $e\n$st');
@@ -405,17 +398,11 @@ Future<void> _handleAudioListBridge(
   final int? id = _bridgeIdOf(message);
   Object? reply = const <Map<String, String>>[];
   try {
-    final Map<Object?, Object?> data = _firstMapArg(message);
-    final String expression = data['expression']?.toString() ?? '';
-    final String reading = data['reading']?.toString() ?? '';
-    final String matched = data['matched']?.toString() ?? '';
-    if (model != null && expression.isNotEmpty) {
-      reply = await listWordAudioWebViewChoices(
-        model,
-        expression,
-        reading,
-        matched: matched,
-      );
+    final WordAudioRequest request = WordAudioRequest.fromJson(
+      _firstMapArg(message),
+    );
+    if (model != null && !request.isEmpty) {
+      reply = await listWordAudioWebViewChoices(model, request);
     }
   } on Exception catch (e, st) {
     glog('audio list: EXCEPTION $e $st');

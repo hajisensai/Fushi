@@ -34,10 +34,8 @@ class _NoLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 Future<(int, String, Map<String, String>)> _send(

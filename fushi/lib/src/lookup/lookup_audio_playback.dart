@@ -22,7 +22,8 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/word_audio_cache.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show Dictionary, DictionaryEntry, FushiDicts;
+    show Dictionary, FushiDicts;
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show DictionaryMediaRequest, parseDictionaryMediaUrl;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -30,6 +31,8 @@ import 'package:fushi/src/storage/app_paths.dart';
 
 export 'package:fushi/src/utils/misc/word_audio_cache.dart'
     show kWordAudioCacheMaxFiles;
+export 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
+export 'package:fushi_engine/dictionary/word_audio_request.dart';
 
 /// 单次本地音频库查询的**预算**上限：超过就不再等，把控制权还给 UI
 /// （自动发音不能为了一个库把查词卡住）。
@@ -56,31 +59,24 @@ abstract interface class LookupAudioHost {
   /// 把某份偏好里存的音频源配置 [saved] 合入本机本地音频库条目（浏览器扩展所选配置用）。
   List<AudioSourceConfig> audioSourceConfigsFrom(List<AudioSourceConfig> saved);
 
-  /// 已装词典声明的词头语言（系统语音兜底定语言用）。
-  List<String?> get installedDictionarySourceLanguages;
+  /// 已装词典（系统语音兜底定语言用：词条所在那本的词头语言，其次各本声明的词头语言）。
+  List<Dictionary> get installedDictionaries;
 
   /// 互联远端发音（`fushiRemote` 源启用时才调）。
   Future<String?> lookupRemoteAudio(String expression, String reading);
 }
 
-/// Resolves and plays the audio for [expression] / [reading]: enabled sources,
-/// then the user-chosen TTS fallback voice (see [resolveLookupAudioUrl]).
+/// Resolves and plays the audio for [request]: enabled sources, then the
+/// user-chosen TTS fallback voice (see [resolveLookupAudioUrl]).
 ///
 /// 单一真相：收口自 base_source_page._playAutoReadWord 与
 /// dictionary_page_mixin._playAutoReadWord 两份逐行相同的实现。两者唯一差异是
 /// AppModel 的取法（[host] 现作参数），装配/超时/解析/播放完全一致。
 Future<void> playLookupAudio(
   LookupAudioHost host,
-  String expression,
-  String reading, {
-  String matched = '',
-}) async {
-  final String? url = await resolveLookupAudioUrl(
-    host,
-    expression,
-    reading,
-    matched: matched,
-  );
+  WordAudioRequest request,
+) async {
+  final String? url = await resolveLookupAudioUrl(host, request);
   if (url == null || url.isEmpty) return;
 
   // Plays remote URLs and local file paths uniformly, including Windows
@@ -91,8 +87,8 @@ Future<void> playLookupAudio(
   );
 }
 
-/// Resolves (but does not play) the word audio URL/path for [expression] /
-/// [reading]: enabled sources first, then — when [ttsFallback] and the user
+/// Resolves (but does not play) the word audio URL/path for [request]: enabled
+/// sources first (looked up by its expression / reading), then — when [ttsFallback] and the user
 /// explicitly picked a fallback voice (see [lookupTtsFallbackVoiceOf]) — a TTS
 /// clip synthesized with that voice. Single source of truth shared by
 /// [playLookupAudio], auto-read, the popup / overlay `resolveWordAudio` bridge
@@ -106,31 +102,24 @@ Future<void> playLookupAudio(
 /// [profileView]（反馈 biLEesNqWb）：浏览器扩展所选的非激活配置——音频源配置、TTS 兜底
 /// 声音与系统语音的语言判据都取它；null = App 当前生效的设置。
 ///
-/// [matched]（反馈 WJFhjUGaTn）：查词命中的原文。只影响 TTS 兜底念的字（词头带替换
-/// 写法时念原文，见 [wordAudioTtsText]）；音频源照旧按词头 / 读音查。
+/// [request] 的其余字段只影响 TTS 兜底（BUG-5946：整个词条上下文是一个值，见
+/// [WordAudioRequest]）：命中原文决定念什么（反馈 WJFhjUGaTn，[wordAudioTtsText]），
+/// 词典名决定系统语音用什么语言念（[wordAudioTtsLanguageTag]）。
 Future<String?> resolveLookupAudioUrl(
   LookupAudioHost host,
-  String expression,
-  String reading, {
+  WordAudioRequest request, {
   bool ttsFallback = true,
   ProfileSettingsView? profileView,
-  String matched = '',
 }) async {
   final String? configured = await _buildLookupAudioResolver(host)
       .resolveConfigured(
-        expression: expression,
-        reading: reading,
+        expression: request.expression,
+        reading: request.reading,
         sources: _lookupAudioSourceConfigs(host, profileView),
       );
   if (configured != null && configured.isNotEmpty) return configured;
   if (!ttsFallback) return configured;
-  return _synthesizeLookupTtsFallback(
-    host,
-    expression,
-    reading,
-    profileView: profileView,
-    matched: matched,
-  );
+  return synthesizeLookupTtsFallback(host, request, profileView: profileView);
 }
 
 List<AudioSourceConfig> _lookupAudioSourceConfigs(
@@ -140,42 +129,37 @@ List<AudioSourceConfig> _lookupAudioSourceConfigs(
     ? host.audioSourceConfigs
     : host.audioSourceConfigsFrom(profileView.prefs.audioSourceConfigs);
 
-/// 查词 TTS 兜底：用户显式选过的兜底声音合成 [reading]（空则 [expression]；词头带
-/// 替换写法时念命中原文 [matched]——与制卡兜底同一取词口径 [wordAudioTtsText]），
-/// 返回本地文件路径。没选过 / 选了「不使用」返回 null；合成
+/// 查词 TTS 兜底：用户显式选过的兜底声音合成 [request] 的读音（空则词头；词头带
+/// 替换写法时念命中原文——与制卡兜底同一取词口径 [wordAudioTtsText]），语言按
+/// [wordAudioTtsLanguageTag]，返回本地文件路径。没选过 / 选了「不使用」返回 null；合成
 /// 失败（服务没起、凭据缺失……）记错误日志后返回 null，调用方照常显示「暂无发音」。
-Future<String?> _synthesizeLookupTtsFallback(
+///
+/// 「选择音频源」菜单在已配置源一条都没给出时补这一项：app 内弹窗
+/// （[listWordAudioWebViewChoices]）与浏览器扩展（`/api/lookup/audio/list`）共用，
+/// 菜单不能说「暂无发音」而单击 ♪ 却能播。
+Future<String?> synthesizeLookupTtsFallback(
   LookupAudioHost host,
-  String expression,
-  String reading, {
+  WordAudioRequest request, {
   ProfileSettingsView? profileView,
-  String matched = '',
 }) async {
   // 兜底只认用户显式选过的声音，那个选择存在偏好里（查词界面只在偏好装载后出现）。
   final PreferencesRepository prefs = profileView?.prefs ?? host.prefsRepo;
   final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(prefs);
   if (choice == null) return null;
   final String text = wordAudioTtsText(
-    expression: expression,
-    reading: reading,
-    matched: matched,
+    expression: request.expression,
+    reading: request.reading,
+    matched: request.matched,
   );
   try {
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
       audioFormat: prefs.miningAudioFormat,
-      // 系统语音念哪种语言（BUG-3669，判据见 [resolveSystemTtsLanguageTag]）：
-      // 查词播放不知道词条出自哪本词典，只看文字（词头 + 读音，日语汉字词的
-      // 假名在读音里）与已装词典声明的词头语言。
-      languageTag: resolveSystemTtsLanguageTag(
-        text: '$expression $reading',
-        installedDictionaryLanguages: profileView == null
-            ? host.installedDictionarySourceLanguages
-            : <String?>[
-                for (final Dictionary d in profileView.dictionaries)
-                  d.effectiveSourceLanguage,
-              ],
+      languageTag: wordAudioTtsLanguageTag(
+        host,
+        request,
+        profileView: profileView,
       ),
       outputDir: await AppPaths.areaDirectory(AppStorageArea.lookupTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
@@ -196,6 +180,45 @@ Future<String?> _synthesizeLookupTtsFallback(
   }
 }
 
+/// 单词音频 TTS 兜底的系统语音语言（BUG-3669 / BUG-5946，判据见
+/// [resolveSystemTtsLanguageTag]）：查词兜底与制卡兜底（`LocalAudioEnhancement`）
+/// 共用这一个决定。词典按 [profileView]（浏览器扩展所选的非激活配置）或 App 当前
+/// 的已装词典取。
+String? wordAudioTtsLanguageTag(
+  LookupAudioHost host,
+  WordAudioRequest request, {
+  ProfileSettingsView? profileView,
+}) => wordAudioTtsLanguageTagFor(
+  request,
+  profileView?.dictionaries ?? host.installedDictionaries,
+);
+
+/// [wordAudioTtsLanguageTag] 的纯函数半段：词条出自的那本词典（[dictionaries] 里名为
+/// [WordAudioRequest.dictionaryName] 的）声明的词头语言是第 1 级判据；其次看文字
+/// （词头 + 读音：日语汉字词的词头只有中日共用的汉字，假名在读音里）；再看已装词典
+/// 是否只有一种词头语言。
+String? wordAudioTtsLanguageTagFor(
+  WordAudioRequest request,
+  Iterable<Dictionary> dictionaries,
+) {
+  String? dictionaryLanguage;
+  if (request.dictionaryName.isNotEmpty) {
+    for (final Dictionary d in dictionaries) {
+      if (d.name == request.dictionaryName) {
+        dictionaryLanguage = d.effectiveSourceLanguage;
+        break;
+      }
+    }
+  }
+  return resolveSystemTtsLanguageTag(
+    text: '${request.expression} ${request.reading}',
+    dictionaryLanguage: dictionaryLanguage,
+    installedDictionaryLanguages: <String?>[
+      for (final Dictionary d in dictionaries) d.effectiveSourceLanguage,
+    ],
+  );
+}
+
 /// 「选择音频源」菜单的数据源：每个启用源各自解析出的全部候选（按配置顺序，
 /// 远端列表型源展开成多个变体）。与 [resolveLookupAudioUrl] 共用同一个装配好的
 /// [WordAudioResolver]（同样的本地库预算、远端冷却、互联查询），所以首项就是
@@ -204,13 +227,12 @@ Future<String?> _synthesizeLookupTtsFallback(
 /// [profileView]：同 [resolveLookupAudioUrl]。
 Future<List<WordAudioCandidate>> listLookupAudioCandidates(
   LookupAudioHost host,
-  String expression,
-  String reading, {
+  WordAudioRequest request, {
   ProfileSettingsView? profileView,
 }) {
   return _buildLookupAudioResolver(host).listConfigured(
-    expression: expression,
-    reading: reading,
+    expression: request.expression,
+    reading: request.reading,
     sources: _lookupAudioSourceConfigs(host, profileView),
   );
 }
@@ -250,22 +272,15 @@ const String kWordAudioChoiceKindKey = 'kind';
 /// 弹窗 `<audio>` 可直接播放。转不出可播 URL 的候选（本地文件已不在）直接跳过。
 Future<List<Map<String, String>>> listWordAudioWebViewChoices(
   LookupAudioHost host,
-  String expression,
-  String reading, {
-  String matched = '',
-}) async {
+  WordAudioRequest request,
+) async {
   final List<Map<String, String>> choices = await _webViewChoicesOf(
-    await listLookupAudioCandidates(host, expression, reading),
+    await listLookupAudioCandidates(host, request),
   );
   if (choices.isNotEmpty) return choices;
   // 与单击 ♪ 同一兜底（[resolveLookupAudioUrl]）：菜单不能说「暂无发音」而单击却能播。
   final String? ttsUrl = await audioRefToWebViewUrl(
-    await _synthesizeLookupTtsFallback(
-      host,
-      expression,
-      reading,
-      matched: matched,
-    ),
+    await synthesizeLookupTtsFallback(host, request),
   );
   return <Map<String, String>>[
     if (ttsUrl != null && ttsUrl.isNotEmpty)
@@ -284,14 +299,13 @@ Future<List<Map<String, String>>> listWordAudioWebViewChoices(
 /// （TODO-766），其余源的 URL 不会过期，不必把全部源再跑一遍。
 Future<List<Map<String, String>>> listWordAudioWebViewChoicesForSource(
   LookupAudioHost host,
-  String expression,
-  String reading,
+  WordAudioRequest request,
   int sourceIndex,
 ) async {
   return _webViewChoicesOf(
     await _buildLookupAudioResolver(host).listConfiguredSource(
-      expression: expression,
-      reading: reading,
+      expression: request.expression,
+      reading: request.reading,
       sources: _lookupAudioSourceConfigs(host, null),
       sourceIndex: sourceIndex,
     ),
@@ -380,20 +394,13 @@ WordAudioResolver _buildLookupAudioResolver(LookupAudioHost host) {
 /// caller-side dedupe window must not stay occupied by a silent failure).
 Future<bool> autoReadWordUnified(
   LookupAudioHost host,
-  String expression,
-  String reading, {
+  WordAudioRequest request, {
   required Future<bool> Function(String url)? playInWebView,
-  String matched = '',
 }) async {
-  final String? ref = await resolveLookupAudioUrl(
-    host,
-    expression,
-    reading,
-    matched: matched,
-  );
+  final String? ref = await resolveLookupAudioUrl(host, request);
   return playResolvedLookupAudio(
     ref,
-    label: expression,
+    label: request.expression,
     playInWebView: playInWebView,
   );
 }
@@ -569,26 +576,8 @@ String _audioExtensionForMime(String mime) {
 /// enabled source resolves.
 Future<String?> resolveWordAudioWebViewUrl(
   LookupAudioHost host,
-  String expression,
-  String reading, {
-  String matched = '',
-}) async => audioRefToWebViewUrl(
-  await resolveLookupAudioUrl(host, expression, reading, matched: matched),
-);
-
-/// 词条的查词命中原文（引擎随结果放在 `extra` JSON 的 `matched`，即查询串里实际
-/// 匹配上的那段）；没有 / 解析不了时为空串。自动发音与预览发音把它交给
-/// [resolveLookupAudioUrl] 的 `matched`。
-String lookupEntryMatchedText(DictionaryEntry entry) {
-  if (entry.extra.isEmpty) return '';
-  try {
-    final Object? decoded = jsonDecode(entry.extra);
-    if (decoded is! Map) return '';
-    return decoded['matched']?.toString() ?? '';
-  } on FormatException {
-    return '';
-  }
-}
+  WordAudioRequest request,
+) async => audioRefToWebViewUrl(await resolveLookupAudioUrl(host, request));
 
 /// Converts a resolved audio ref (from [resolveLookupAudioUrl] /
 /// [WordAudioResolver], i.e. a remote `http(s)://` URL **or** a local file path)

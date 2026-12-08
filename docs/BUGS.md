@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5224 条。点号进各自文件。
+> 共 5227 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -53,6 +53,9 @@
 | [BUG-5965](bugs/BUG-5965-itest-apple-shell-wait-for-home.md) | ✅ | ✅ | Windows 集成测试：Apple 设计冷启动等不到首页，测试失败后进程不退出、吃满内存 |
 | [BUG-5948](bugs/BUG-5948-book-finished-mark-not-synced.md) | ✅ | ✅ | 书的读完标记不跨设备同步：桌面标了读完，手机只拿到阅读位置 |
 | [BUG-5947](bugs/BUG-5947-glookup-log-sync-write-blocks-platform-thread.md) | ✅ | ✅ | 查词卡关闭时日志同步写文件，阻塞平台线程并延迟查词恢复 |
+| [BUG-5946](bugs/BUG-5946-word-audio-tts-ignores-entry-dictionary-language.md) | ✅ | ✅ | 单词音频 TTS 兜底（系统语音）不认词条出自的词典：中日词典都装着时中文词按日语念 |
+| [BUG-5945](bugs/BUG-5945-word-audio-tts-reads-romanized-reading.md) | ✅ | ✅ | 单词音频 TTS 兜底念读音栏的转写：中文词条念拼音（qiǎng）而不是汉字（搶） |
+| [BUG-5944](bugs/BUG-5944-lookup-audio-button-hidden-with-tts-fallback.md) | ✅ | ✅ | 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响 |
 | [BUG-5939](bugs/BUG-5939-windows-webview-texture-half-pixel.md) | ✅ | ✅ | Windows 分数 DPI 下 WebView 纹理原点落在半像素，弹窗偶发发糊错位 |
 | [BUG-5938](bugs/BUG-5938-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5937](bugs/BUG-5937-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |

@@ -21,10 +21,8 @@ class _FloodLookupService implements FushiRemoteLookupService {
   final Uint8List _bytes;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => RemoteAudioLookup(bytes: _bytes, contentType: 'audio/mpeg');
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      RemoteAudioLookup(bytes: _bytes, contentType: 'audio/mpeg');
 
   @override
   Future<LookupOutcome> lookup(LookupQuery query) async =>

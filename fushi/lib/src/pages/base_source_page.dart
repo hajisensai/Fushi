@@ -545,15 +545,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       final bool arEnabled = ReaderFushiSource.instance.autoReadOnLookup;
       if (arEnabled && dictionaryResult.entries.isNotEmpty) {
         final entry = dictionaryResult.entries.first;
-        final expression = entry.word;
-        final reading = entry.reading;
-        if (expression.isNotEmpty) {
-          _autoReadWord(
-            item,
-            expression,
-            reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+        if (entry.word.isNotEmpty) {
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
 
@@ -670,12 +663,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           result.entries.isNotEmpty) {
         final DictionaryEntry entry = result.entries.first;
         if (entry.word.isNotEmpty) {
-          _autoReadWord(
-            item,
-            entry.word,
-            entry.reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
     } finally {
@@ -856,19 +844,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }
 
   /// 查词自动发音：解析启用的音频源（[autoReadWordUnified]），优先交给**本次查词
-  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[matched] 是查词命中原文：
-  /// 词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）。
+  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[request] 是整个词条上下文
+  /// （BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
   Future<void> _autoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          _playAutoReadWord(item, expression, reading, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => _playAutoReadWord(item, request),
     );
   }
 
@@ -879,19 +864,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// [DictionaryPopupWebViewState.lazyWordAudioPlayer]；层已被关时回落 Dart 播放器。
   Future<bool> _playAutoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) {
+    WordAudioRequest request,
+  ) {
     return autoReadWordUnified(
       appModel,
-      expression,
-      reading,
+      request,
       playInWebView: DictionaryPopupWebViewState.lazyWordAudioPlayer(
         () =>
             _popup.entries.contains(item) ? item.webViewKey.webViewState : null,
       ),
-      matched: matched,
     );
   }
 
@@ -1425,13 +1406,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 int entryIndex,
                 String matched,
                 String expression,
-                String reading,
+                WordAudioRequest wordAudio,
               ) => _openAdvancedMiningDialog(
                 webViewKey: item.webViewKey,
                 entryIndex: entryIndex,
                 matched: matched,
                 expression: expression,
-                reading: reading,
+                wordAudio: wordAudio,
               )
             : null,
       ),
@@ -1485,7 +1466,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
   }) async {
     if (!mounted) return;
     await runWithLookupPopupHidden<void>(() async {
@@ -1520,16 +1501,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],

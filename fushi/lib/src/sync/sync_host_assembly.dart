@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -1211,12 +1212,15 @@ class SyncHostAssembly extends ChangeNotifier
       mining: service,
       themeColorsProvider: (String? colorScheme) => _browserExtension
           .browserExtensionThemeColorsForView(view, colorScheme),
-      audioSourcesProvider: () => _context.enabledAudioSourcesFrom(
-        _context
-            .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
-            .where((AudioSourceConfig source) => source.enabled)
-            .toList(growable: false),
-        view.prefs.audioSources,
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: _context.enabledAudioSourcesFrom(
+          _context
+              .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
+              .where((AudioSourceConfig source) => source.enabled)
+              .toList(growable: false),
+          view.prefs.audioSources,
+        ),
+        prefs: view.prefs,
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),

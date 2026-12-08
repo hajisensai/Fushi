@@ -2,6 +2,8 @@ import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
     show VideoSubtitleRegistry;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
+    show LookupWordAudioEntries;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart'
     show BrowserVideoSample, BrowserVideoStudyActivitySink;
@@ -22,7 +24,7 @@ class FushiApiServerManager {
     FushiRemoteMiningService? miningService,
     FushiRemoteHistoryService? historyService,
     RemoteThemeColorsProvider? themeColorsProvider,
-    List<String> Function()? audioSourcesProvider,
+    LookupWordAudioEntries Function()? audioSourcesProvider,
     bool Function()? autoReadOnLookupProvider,
     bool Function()? dictionaryUnifiedStyleProvider,
     String? Function()? extensionBuildProvider,
@@ -71,7 +73,7 @@ class FushiApiServerManager {
   // BUG-530：主题 CSS 变量供给器，透传给 [FushiApiServer]，随查词响应下发给扩展弹窗。
   final RemoteThemeColorsProvider? _themeColorsProvider;
   // 单词音频：已启用音频源供给器，透传给 [FushiApiServer]，随查词响应下发给扩展。
-  final List<String> Function()? _audioSourcesProvider;
+  final LookupWordAudioEntries Function()? _audioSourcesProvider;
   final bool Function()? _autoReadOnLookupProvider;
   // 「统一词典样式」偏好供给器，透传给 [FushiApiServer]，随查词响应下发给扩展弹窗。
   final bool Function()? _dictionaryUnifiedStyleProvider;
