@@ -230,9 +230,9 @@ void main() {
       );
       final int workId = (await repo.getBookProfileId(book))!;
       expect(
-        (await decoded(
-          workId,
-        )).document.splits[FushiComboNode.appearanceFonts]![pref(font)],
+        (await decoded(workId))
+            .document
+            .splits[FushiComboNode.appearanceFonts]![pref(font)],
         PrefCodec.encode('["Mincho"]'),
       );
     });
@@ -298,10 +298,9 @@ void main() {
 
       await repo.restoreComboNode(combo, FushiComboNode.appearanceFonts);
       await repo.splitComboSrsLibrary(combo);
-      expect(
-        (await decoded(combo)).document.splitLeafIds,
-        <String>{FushiComboNode.srsLibrary},
-      );
+      expect((await decoded(combo)).document.splitLeafIds, <String>{
+        FushiComboNode.srsLibrary,
+      });
 
       expect(await repo.replaceComboSplits(combo, before), isFalse);
       final DecodedComboRows after = await decoded(combo);
