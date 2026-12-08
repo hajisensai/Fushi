@@ -42,10 +42,17 @@ void main() {
     final String shell = srsCardShellHtml(
       themeCss: '',
       classes: '',
-      bridgeScript: srsCardBridgeKeysScript(const <String>[' ']),
+      bridgeScript: srsCardBridgeKeysScript(
+        const <String>[' '],
+        popupKeys: const <String>['Ctrl+Enter'],
+      ),
     );
     expect(shell, isNot(contains(cap.secret)));
-    expect(shell, contains('window.$kSrsCardKeysGlobal([" "])'));
+    // 两张表一起下发：恒截获键表 + 只在查词弹窗可见时截获的弹窗键表（BUG-5968）。
+    expect(
+      shell,
+      contains('window.$kSrsCardKeysGlobal([" "], ["Ctrl+Enter"])'),
+    );
   });
 
   test('按前缀装：不给前缀时判据与加参数前逐字相同；前缀必须写到路径', () {
