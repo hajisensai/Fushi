@@ -2702,13 +2702,46 @@ RepoSourceReader diskReader(String repoRoot) => (String repoPath) {
 };
 
 /// 从磁盘判目录（`''` 是仓库根）。
+///
+/// 每一段都要与磁盘上的名字逐字相同：Windows 的路径归一化会让 `existsSync` 认下并不存在的
+/// 名字（大小写不同的 `Fushi`、末尾带空格 / 点的 `fushi/   `），同一份源码在 Windows 与 POSIX
+/// 上就追出不同的根，守卫的判定随平台变。
 RepoDirProbe diskDirProbe(String repoRoot) {
   final Map<String, bool> cache = <String, bool>{};
+  final Map<String, Set<String>> children = <String, Set<String>>{};
+  Set<String> namesIn(String dir) => children.putIfAbsent(dir, () {
+    try {
+      return <String>{
+        for (final FileSystemEntity e in Directory(
+          dir,
+        ).listSync(followLinks: false))
+          e.path.substring(e.path.lastIndexOf(RegExp(r'[/\\]')) + 1),
+      };
+    } on FileSystemException {
+      return <String>{};
+    }
+  });
+  bool exactNames(String repoPath) {
+    String dir = repoRoot;
+    for (final String seg in repoPath.split('/')) {
+      if (seg.isEmpty || seg == '.') continue;
+      if (seg == '..') {
+        if (dir == repoRoot) return false;
+        dir = dir.substring(0, dir.lastIndexOf('/'));
+        continue;
+      }
+      if (!namesIn(dir).contains(seg)) return false;
+      dir = '$dir/$seg';
+    }
+    return true;
+  }
+
   bool probe(String repoPath) {
     try {
       return Directory(
-        repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
-      ).existsSync();
+            repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
+          ).existsSync() &&
+          exactNames(repoPath);
     } on FileSystemException {
       // 不是合法路径的字符串（`Deck::Sub` 这种在 Windows 上 existsSync 直接抛）：不是目录。
       return false;

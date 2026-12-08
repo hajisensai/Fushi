@@ -11,5 +11,6 @@
 2. **迁移约 300 个守卫**：断言一条没删、没放宽；扫描面唯一的变化是默认不再收生成文件，逐个守卫确认过。
 3. **棘轮**：`scan_scope_check.dart` 加 `isWholeSourceTreeRoot` / `isWholeSourceTreeScan`，`checkScanScopes(sharedCorpus:, treeListings:)` 把不经语料、自己递归列 `fushi/lib`、`fushi/lib/src`、`packages/*/lib` 的列目录按文件计数，对 `scan_scope_ledger.dart` 的 `kWholeTreeListings`（现有 3 条，各写了理由）只减不增，条目过期也判红。
 4. **随迁移暴露并修掉的两个判据盲区**：
-   - 扫描面追踪器（`scan_scope_scan.dart`）的递归深度上限是写死的数字。语料层本身占两级（形参 → 调用点实参），超过上限后有的分支被判成追不到（ffi_guard_first 因此报未追到），有的列目录干脆没被看见，后一种等于 fail-open。现在上限收成具名常量 `_kEvalDepth` / `_kElementsDepth`，各加 2。加完后多看到一处原先被上限藏住的列目录（`legacy_support_dir_test_isolation_test.dart`，列的是测试自建的 fixture 目录），已登记进账本。
+   - 扫描面追踪器（`scan_scope_scan.dart`）的递归深度上限是写死的数字。语料层本身占两级（形参 → 调用点实参），超过上限后有的分支被判成追不到（ffi_guard_first 因此报未追到），有的列目录干脆没被看见，后一种等于 fail-open。现在上限收成具名常量 `_kEvalDepth` / `_kElementsDepth`，各加 2。
+   - 加深之后，Windows 上多冒出一处「追不到」（`legacy_support_dir_test_isolation_test.dart:99`），POSIX 上没有，同一份源码两个平台判得不一样。根因是 `diskDirProbe` 直接用 `existsSync`：Windows 会去掉路径末尾的空格，大小写也不敏感，测试里的 `'   '` 拼出来的 `fushi/   ` 就被当成真实目录。现在探测要求每一段都和磁盘上的名字逐字相同。
    - 正则抠值守卫的数据流（`dart_source_regex_scan.dart`）原先不追两条路：实例字段的初值（`late final text = File(path).readAsStringSync()`，字段的隐式 getter 不是函数）和 `sync*` 生成器 `yield` 出来的值。迁到语料后，读盘的 Dart 源码因此被判成「纯内存字符串」，4 个文件的捕获数假性下降。现在两条路都追，捕获数回到迁移前的值，账本不动。
