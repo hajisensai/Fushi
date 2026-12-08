@@ -983,7 +983,7 @@ Future<String> snapshot(Runner run) async {
         dartSourceRegexCapturesIn(<String, String>{
           'test/helpers/h.dart': "import 'dart:io';\n$helper\n",
           'test/a/a_test.dart':
-              "import '../../helpers/h.dart';\n"
+              "import '../helpers/h.dart';\n"
               'void main() {\n$use\n}\n',
         }, 'test/a/a_test.dart');
     expect(
