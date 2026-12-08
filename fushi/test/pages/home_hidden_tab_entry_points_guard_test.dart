@@ -59,11 +59,20 @@ void main() {
     ) {
       calls.add(i);
     }
+    // 测试钩子 debugOpenBrowseTab（initState 里赋值、dispose 清空）故意绕过可达性门控直切
+    // tab，是第三处调用；它只服务测试，不算生产端口，单独钉死只能有这一处。
+    const String debugHook =
+        'HomePage.debugOpenBrowseTab = (BrowseTab tab) => _openBrowseTab(tab);';
     expect(
-      calls.length,
+      RegExp(RegExp.escape(debugHook)).allMatches(source).length,
+      1,
+      reason: '测试钩子只能有一处',
+    );
+    expect(
+      calls.length - 1,
       2,
       reason:
-          '期望恰好两处：声明 + _popToBrowseTab 内。'
+          '期望恰好两处（不含上面的测试钩子）：声明 + _popToBrowseTab 内。'
           '所有端口都必须经 _popToBrowseTab —— 它同时管可达性门控与「先回到 '
           'home 这一层路由」，而 _openBrowseTab 只 setState 切 tab、不动导航栈。'
           '新增调用点必须走 _popToBrowseTab，然后更新本守卫。',

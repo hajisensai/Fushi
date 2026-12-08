@@ -86,6 +86,53 @@ void main() {
     });
   });
 
+  group('merge permission', () {
+    test('ALLOWED_AUTHORS parses; a missing line is null', () {
+      expect(parseMergeAllowlist("  ALLOWED_AUTHORS: 'a  B'\n"), <String>[
+        'a',
+        'B',
+      ]);
+      expect(parseMergeAllowlist('nothing here'), isNull);
+    });
+
+    test('allowlisted (case-insensitive) or labelled passes, else refused', () {
+      const List<String> list = <String>['hajisensai', 'W1ght'];
+      expect(
+        mergeNotPermittedReason(
+          author: 'w1ght',
+          labels: const <String>[],
+          allowlist: list,
+        ),
+        isNull,
+      );
+      expect(
+        mergeNotPermittedReason(
+          author: 'outsider',
+          labels: const <String>['merge-approved'],
+          allowlist: list,
+        ),
+        isNull,
+      );
+      expect(
+        mergeNotPermittedReason(
+          author: 'outsider',
+          labels: const <String>['full-ci'],
+          allowlist: list,
+        ),
+        contains("'outsider' is not on the merge allowlist"),
+      );
+      // No allowlist readable from the base: nobody passes without the label.
+      expect(
+        mergeNotPermittedReason(
+          author: 'hajisensai',
+          labels: const <String>[],
+          allowlist: null,
+        ),
+        isNotNull,
+      );
+    });
+  });
+
   group('statusCommand', () {
     test('posts local-gate/<item> on the commit', () {
       expect(

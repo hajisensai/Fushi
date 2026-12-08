@@ -1901,7 +1901,12 @@ void main() {
       return (p as FileImage).file.path;
     }
 
-    expect(images.map(pathOf), everyElement(poster.path));
+    // 根外路径存的是规范形（canonicalExternalPath，v187 / BUG-5878：Windows 盘符路径收成反斜杠），
+    // 首页按存的路径解出来的文件就是规范形，与临时目录拼出来的原样字符串不必逐字相同。
+    expect(
+      images.map(pathOf),
+      everyElement(canonicalExternalPath(poster.path)),
+    );
   });
 
   // 反馈 5CTpiVJ7-v：合集主封面指向的文件不在时，主角卡掉成「图标 + 名字」占位，
@@ -1958,7 +1963,7 @@ void main() {
       return (p as FileImage).file.path;
     }
 
-    expect(images.map(pathOf), everyElement(frame.path));
+    expect(images.map(pathOf), everyElement(canonicalExternalPath(frame.path)));
   });
 
   Future<void> pumpDecoded(WidgetTester tester, Widget app) async {
@@ -2101,7 +2106,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(syncCalls, isEmpty, reason: 'build 路径不得对封面做同步文件调用');
     // 海报确实经 async 探测过（不在 → 退回占位），而且候选不变时只探一次。
-    expect(asyncProbes, <String>[netPoster]);
+    expect(asyncProbes, <String>[canonicalExternalPath(netPoster)]);
     expect(
       find.byKey(const ValueKey<String>('home-continue-cover-fallback')),
       findsWidgets,
