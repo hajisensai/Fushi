@@ -198,7 +198,7 @@ void main() {
       expect(distExitMarkerLine('$kDistExitMarker 255'), 255);
       expect(distExitMarkerLine('  $kDistExitMarker 0\r'), 0);
       expect(distExitMarkerLine('$kDistExitMarker 143'), 143);
-      expect(distExitMarkerLine('$kDistExitMarker'), isNull);
+      expect(distExitMarkerLine(kDistExitMarker), isNull);
       expect(distExitMarkerLine('$kDistExitMarker x'), isNull);
       expect(distExitMarkerLine('{"type":"done"}'), isNull);
       expect(distExitMarkerLine('$kDistPeakMarker 12'), isNull);
