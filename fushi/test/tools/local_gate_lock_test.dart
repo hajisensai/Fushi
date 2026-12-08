@@ -46,7 +46,11 @@ Future<void> main(List<String> args) async {
       .transform(utf8.decoder)
       .transform(const LineSplitter())
       .first;
-  if (line == 'release') a.lock.release();
+  if (line == 'release') {
+    // A clean end: its worktree removed (never created here), then release.
+    a.lock.disown(args[1]);
+    a.lock.release();
+  }
   exit(0);
 }
 ''');
