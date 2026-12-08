@@ -1065,7 +1065,13 @@ void main() {
       test('a batch whose ssh log passes its bound while it runs is ended, '
           'no verdict', () async {
         final SshSchedRemote flooded = SshSchedRemote(
-          other,
+          const DistWorkerConfig(
+            name: 'friend5',
+            kind: DistWorkerKind.sshShim,
+            platform: DistPlatform.linux,
+            host: 'u@friend5',
+            concurrency: 4,
+          ),
           slotScript: _slotScript,
           workerFiles: _haveFiles,
           claims: claims,
@@ -1079,7 +1085,6 @@ void main() {
           exitLine: () => DistExitLine(_nonce),
         );
         addTearDown(flooded.close);
-        await logged.close();
         await flooded.ready(0, _snapA, log: log);
         t.reply = (_Call c) {
           if (c.isGit || !c.step.startsWith('run ')) return _happy(c);
