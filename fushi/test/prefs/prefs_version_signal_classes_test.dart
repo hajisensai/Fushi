@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 
 /// 架构重构 F5 第一步在 app 登记表上的落点：写偏好抬不抬跨进程水位 `prefs_version` 按
 /// 键类别（`PrefKeyRegistry.signalsOtherProcesses`）。别的进程（`:popup`、悬浮词典、
@@ -93,13 +94,14 @@ void main() {
 /// 直接失败——不让「换了个写法」悄悄漏出扫描。
 Set<String> _perChannelBasesUsedInSource() {
   final Map<String, String> sources = <String, String>{
-    for (final String dir in <String>['lib', '../packages/fushi_engine/lib'])
-      for (final File f
-          in Directory(dir)
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart')))
-        f.path: f.readAsStringSync(),
+    for (final SourceFile f in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ])
+      f.path: f.text,
   };
   // （文件名, 实参原文, 唯一的位置实参——不是恰好一个位置实参时为 null，照报未解析）。
   final List<(String, String, Expression?)>

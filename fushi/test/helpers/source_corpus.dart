@@ -13,7 +13,9 @@
 /// ## 契约
 ///
 /// - **列目录只在这里**：扫描整棵源码树（`fushi/lib`、`fushi/lib/src`、`packages/<包>/lib`）
-///   的守卫一律经 [dartSourcesUnder] / [dartSourcesUnderAll] 取文件，不自己 `listSync`。
+///   的守卫一律经 [dartSourcesUnder] 取文件，不自己 `listSync`。多个根由调用方自己逐根取
+///   （`[for (final String r in roots) ...dartSourcesUnder(r)]`）：扫描面判据按调用点实参求根，
+///   在本文件里替调用方遍历一个根列表的形参会让没调用它的测试也多出一处追不到根的列目录。
 ///   `scan_scope_declaration_guard_test.dart` 的「整树扫描只经共享语料」用例按扫描面判据
 ///   （与选测同一份数据流求值）逐处核对，自己列的会红。
 /// - **扫描面声明不变**：本文件不写任何源码根字面量，根由调用方传进来；扫描面判据把列目录
@@ -26,13 +28,12 @@
 ///   / 跨次运行顺序确定）。
 /// - 同一个文件被多个根覆盖（`lib` 与 `lib/src`）时共享同一个 [SourceFile] 实例，只读一次。
 ///
-/// 纯 Dart（不 import flutter_test），工具与守卫都能用。
+/// 只依赖 `dart:io` 与 [maskComments]（不 import flutter_test / analyzer），app 的守卫、
+/// 纯 Dart 包（如 `packages/fushi_server/test`）的守卫都能用；语法树在
+/// `source_corpus_ast.dart` 的扩展 `SourceFileAst.unit` 上（同样按文件缓存一次）。
 library;
 
 import 'dart:io';
-
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 
 import 'source_mask.dart';
 
@@ -76,13 +77,6 @@ final class SourceFile {
 
   /// [maskCommentsAndStrings] 后的文本：注释与字符串内容都换成等长空白。
   late final String maskedCode = maskCommentsAndStrings(text);
-
-  /// 未解析语法树（`parseString`，不因诊断抛错）。
-  late final CompilationUnit unit = parseString(
-    content: text,
-    path: File(path).absolute.path,
-    throwIfDiagnostics: false,
-  ).unit;
 
   @override
   String toString() => path;
@@ -131,15 +125,6 @@ List<SourceFile> dartSourcesUnder(
         ];
 }
 
-/// 多个根的 [dartSourcesUnder] 依次拼接（根的顺序保留，同一文件只出现一次）。
-List<SourceFile> dartSourcesUnderAll(
-  Iterable<String> roots, {
-  GeneratedSources generated = GeneratedSources.exclude,
-}) {
-  final Set<String> seen = <String>{};
-  return <SourceFile>[
-    for (final String root in roots)
-      for (final SourceFile f in dartSourcesUnder(root, generated: generated))
-        if (seen.add(f.path)) f,
-  ];
-}
+/// 已经被某次 [dartSourcesUnder] 列进语料的 [path]（相对 `fushi/`）；没列过返回 null。
+/// 给按路径持有原文的旧 helper 复用语料里的掩码缓存，不触发列目录。
+SourceFile? listedSourceFile(String path) => _files[_slashes(path)];

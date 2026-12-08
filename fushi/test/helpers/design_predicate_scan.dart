@@ -1,6 +1,7 @@
 // tests-for-changes: fushi/lib/**
 import 'dart:io';
 
+import 'source_corpus.dart';
 import 'source_guard.dart';
 
 // 「外观判据」类棘轮共用的扫描件（`test/widgets/glass/` 下的皮肤分支外泄棘轮与
@@ -18,17 +19,9 @@ import 'source_guard.dart';
 
 /// `lib/` 下全部手写 Dart 源码（跳过 `.g.dart`）：路径（`lib/` 开头、正斜杠）→
 /// 原文。
-Map<String, String> readLibSources({String root = 'lib'}) {
-  final Map<String, String> sources = <String, String>{};
-  for (final FileSystemEntity entity in Directory(
-    root,
-  ).listSync(recursive: true)) {
-    if (entity is! File || !entity.path.endsWith('.dart')) continue;
-    if (entity.path.endsWith('.g.dart')) continue;
-    sources[entity.path.replaceAll(r'\', '/')] = entity.readAsStringSync();
-  }
-  return sources;
-}
+Map<String, String> readLibSources({String root = 'lib'}) => <String, String>{
+  for (final SourceFile f in dartSourcesUnder(root)) f.path: f.text,
+};
 
 /// 按需遮蔽并缓存：整库逐文件做词法遮蔽很贵，绝大多数文件一个判据都不提。
 class MaskedSources {
@@ -39,8 +32,16 @@ class MaskedSources {
   final Map<String, String> _code = <String, String>{};
 
   /// [path] 遮掉注释与字符串内容后的代码（与原文等长）。
-  String code(String path) =>
-      _code.putIfAbsent(path, () => maskCommentsAndStrings(raw[path]!));
+  ///
+  /// 原文就是共享语料里那份（[readLibSources] 读出来的）时直接用语料缓存的掩码，同一进程里
+  /// 别的守卫已经掩过的文件不再重掩。
+  String code(String path) => _code.putIfAbsent(path, () {
+    final String source = raw[path]!;
+    final SourceFile? shared = listedSourceFile(path);
+    return shared != null && identical(shared.text, source)
+        ? shared.maskedCode
+        : maskCommentsAndStrings(source);
+  });
 }
 
 /// [offset] 在 [text] 里的行号（1 起）。

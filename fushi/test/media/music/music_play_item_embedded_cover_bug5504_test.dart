@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/music_ctl_fakes.dart';
+import '../../helpers/source_corpus.dart';
 
 /// BUG-5504（反馈 qGNRXaXNEv / EMjx7gJftH）：只有内嵌封面、没有目录封面的本地曲目，
 /// 曲目行有图，播放页 / 迷你播放条 / 队列却是占位音符——播放项只带目录封面。
@@ -254,13 +255,10 @@ void main() {
       'lib/src/media/music/music_history.dart',
     };
     final List<String> missing = <String>[];
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String path = f.path.replaceAll(r'\', '/');
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String path = f.path;
       if (exempt.contains(path)) continue;
-      final String src = f.readAsStringSync();
+      final String src = f.text;
       int from = 0;
       while (true) {
         final int at = src.indexOf('musicPlayItemOf(', from);

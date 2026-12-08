@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart' show managedLedgerAreaIds;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/storage_derivation_scan.dart';
 
 /// 第 3 批 D3 守卫（BUG-5825）：受管文件账本覆盖的区域只有一个删除者——回收器
@@ -53,8 +54,8 @@ void main() {
   const String reclaimer =
       'fushi_engine/lib/foundation/managed_file_keeper.dart';
 
-  late final List<File> sources = <File>[
-    for (final String root in scanRoots) ...dartSourcesUnder(root),
+  late final List<SourceFile> sources = <SourceFile>[
+    for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),
   ];
 
   test('扫描规模哨兵（cwd = fushi/）', () {
@@ -74,18 +75,16 @@ void main() {
       r'|MangaStorage\.deleteBookDir\b',
     );
     final List<String> hits = <String>[
-      for (final File f in <File>[
+      for (final SourceFile f in <SourceFile>[
         ...sources,
         ...dartSourcesUnder('test'),
         ...dartSourcesUnder('../packages/fushi_engine/test'),
         ...dartSourcesUnder('../packages/fushi_audio/test'),
         ...dartSourcesUnder('../packages/fushi_core/test'),
       ])
-        if (retired.hasMatch(codeOf(f)) &&
-            !posixPath(
-              f,
-            ).endsWith('managed_area_single_deleter_guard_test.dart'))
-          posixPath(f),
+        if (retired.hasMatch(f.masked) &&
+            !f.path.endsWith('managed_area_single_deleter_guard_test.dart'))
+          f.path,
     ];
     expect(
       hits,
@@ -97,13 +96,10 @@ void main() {
   test('派生受管区域路径的文件里，每一处递归删都是会话临时目录或白名单里说明过的', () {
     final ManagedTokens tokens = ManagedTokens.derive();
     final Map<String, Set<String>> found = <String, Set<String>>{};
-    for (final File f in sources) {
-      final String path = posixPath(f);
+    for (final SourceFile f in sources) {
+      final String path = f.path;
       if (path.endsWith(reclaimer)) continue;
-      for (final String receiver in managedRecursiveDeletes(
-        codeOf(f),
-        tokens,
-      )) {
+      for (final String receiver in managedRecursiveDeletes(f.masked, tokens)) {
         (found[_key(path)] ??= <String>{}).add(receiver);
       }
     }

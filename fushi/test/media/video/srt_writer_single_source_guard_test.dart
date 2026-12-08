@@ -6,7 +6,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 守卫：生产代码里 SRT 块（`序号 / 起 --> 止 / 正文 / 空行`）只由
 /// `packages/fushi_engine/lib/media/video/subtitle/srt_writer.dart` 写出。
@@ -28,33 +29,20 @@ void main() {
   );
 
   test('lib 里只有 srt_writer.dart 手拼 SRT 时间轴', () {
-    final Directory repoRoot = Directory('..');
-    final List<Directory> libDirs = <Directory>[
-      Directory('${repoRoot.path}/fushi/lib'),
-      for (final FileSystemEntity e in Directory(
-        '${repoRoot.path}/packages',
-      ).listSync())
-        if (e is Directory && Directory('${e.path}/lib').existsSync())
-          Directory('${e.path}/lib'),
-    ];
-    expect(libDirs.length, greaterThan(3));
+    expect(productSourceRoots().length, greaterThan(3));
 
     final List<String> offenders = <String>[];
     bool writerSeen = false;
-    for (final Directory dir in libDirs) {
-      for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String rel = e.path
-            .replaceAll(r'\', '/')
-            .replaceFirst('${repoRoot.path}/', '');
-        if (rel.endsWith('.g.dart')) continue;
-        final String code = maskComments(e.readAsStringSync());
-        if (!handBuiltArrow.hasMatch(code)) continue;
-        if (rel == writerPath) {
-          writerSeen = true;
-        } else {
-          offenders.add(rel);
-        }
+    for (final SourceFile e in productDartSources()) {
+      final String rel = e.path.startsWith('../')
+          ? e.path.substring(3)
+          : 'fushi/${e.path}';
+      final String code = e.masked;
+      if (!handBuiltArrow.hasMatch(code)) continue;
+      if (rel == writerPath) {
+        writerSeen = true;
+      } else {
+        offenders.add(rel);
       }
     }
     expect(writerSeen, isTrue, reason: '守卫自身失效：没在 $writerPath 里认出箭头');

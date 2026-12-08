@@ -32,6 +32,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/gen_platform_channels.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 import '../../tool/platform_channels/manifest.dart';
 
@@ -986,6 +987,18 @@ const Set<String> _scanExtensions = <String>{
 String _rel(FileSystemEntity f) => f.path.replaceAll(r'\', '/');
 
 List<File> _sources(String root) {
+  // 整棵 app `lib` 走共享语料（同一进程里只列一次，[_code] 复用它缓存的去注释文本）。lib 下
+  // 只有 `.dart` 在 [_scanExtensions] 里，也没有 ephemeral / build 目录，与下面的枚举等价。
+  // 生成文件也收：开通道的生成器产物（如 pigeon 的 `*.g.dart`）同样要追到生成常量。
+  if (root == 'lib') {
+    return <File>[
+      for (final SourceFile f in dartSourcesUnder(
+        'lib',
+        generated: GeneratedSources.include,
+      ))
+        f.file,
+    ];
+  }
   final Directory dir = Directory(root);
   if (!dir.existsSync()) return const <File>[];
   final bool package = root.startsWith('../packages/');
@@ -1020,6 +1033,18 @@ String _snake(String camel) => _upperSnake(camel).toLowerCase();
 /// 字符串词法，串里的 `//`——如 URL——不受影响；等长，下标仍对得上原文）。
 String _stripComments(String src) => maskComments(src);
 
+/// 本进程里各文件去注释后的文本（[_stripComments]），每个文件只读、只掩一次：一条用例扫完全部
+/// 根，下一条用例不再重读重掩。共享语料里已有的文件（整棵 `lib`）直接用语料的掩码缓存。
+final Map<String, String> _codeCache = <String, String>{};
+
+String _code(File f) {
+  final String rel = _rel(f);
+  return _codeCache.putIfAbsent(
+    rel,
+    () => listedSourceFile(rel)?.masked ?? _code(f),
+  );
+}
+
 /// 从 [open]（左圆括号或左花括号下标）起配对到对应的右括号，返回括号内的参数原文。
 String _callArgs(String src, int open) {
   final String l = src[open];
@@ -1044,7 +1069,7 @@ void main() {
   Iterable<File> handWritten(Iterable<String> roots) =>
       roots.expand(_sources).where((File f) => !generated.contains(_rel(f)));
   String readAll(Iterable<File> files) =>
-      files.map((File f) => _stripComments(f.readAsStringSync())).join('\n');
+      files.map((File f) => _code(f)).join('\n');
 
   test('清单自检通过', () {
     expect(validateChannelSpecs(kChannelSpecs), isEmpty);
@@ -1083,7 +1108,7 @@ void main() {
     int scanned = 0;
     for (final File f in handWritten(_scanRoots)) {
       scanned++;
-      final String src = _stripComments(f.readAsStringSync());
+      final String src = _code(f);
       for (final RegExpMatch m in _appChannelLiteral.allMatches(src)) {
         final String name = m[1]!;
         if (kPluginOwnedChannels.containsKey(name)) continue;
@@ -1147,8 +1172,7 @@ void main() {
     final List<String> offenders = <String>[];
     int ctorCalls = 0;
     final Map<String, String> sources = <String, String>{
-      for (final File f in handWritten(_scanRoots))
-        _rel(f): _stripComments(f.readAsStringSync()),
+      for (final File f in handWritten(_scanRoots)) _rel(f): _code(f),
     };
     final _ScanContext ctx = _ScanContext.of(sources);
     for (final MapEntry<String, String> e in sources.entries) {
@@ -1646,9 +1670,7 @@ void main() {
     }
     // 生产代码不许绕开类型化入口拿底层 MethodChannel（那只给测试装 mock handler）。
     for (final File f in dartFiles) {
-      if (_stripComments(
-        f.readAsStringSync(),
-      ).contains('.debugMethodChannel')) {
+      if (_code(f).contains('.debugMethodChannel')) {
         problems.add('${_rel(f)}: 生产代码用了 debugMethodChannel');
       }
     }
@@ -1684,7 +1706,7 @@ void main() {
     final List<String> unbound = <String>[];
     int sites = 0;
     for (final File f in handWritten(<String>['android/app/src/main'])) {
-      final String src = _stripComments(f.readAsStringSync());
+      final String src = _code(f);
       boundEngines.addAll(
         _androidBind.allMatches(src).map((RegExpMatch m) => m[1]!),
       );
@@ -1705,10 +1727,7 @@ void main() {
     // 手写代码与各 AndroidManifest 都不自己选 Dart 入口。
     final List<String> handExecuted = <String>[
       for (final File f in handWritten(<String>['android/app/src/main']))
-        ..._androidEntrypointOverrides(
-          _rel(f),
-          _stripComments(f.readAsStringSync()),
-        ),
+        ..._androidEntrypointOverrides(_rel(f), _code(f)),
       for (final File f
           in Directory('android/app/src')
               .listSync(recursive: true)
@@ -1871,7 +1890,7 @@ void main() {
     final Set<String> pluginSeen = <String>{};
     final List<String> undeclared = <String>[];
     for (final File f in handWritten(<String>['lib'])) {
-      final String src = _stripComments(f.readAsStringSync());
+      final String src = _code(f);
       for (final RegExpMatch m in RegExp(
         r'''^@pragma\(['"]vm:entry-point['"]\)\s*'''
         r'(?:@\w+(?:\([^()]*\))?\s*)*'

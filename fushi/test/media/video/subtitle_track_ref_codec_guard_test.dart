@@ -2,13 +2,15 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/product_source_roots.dart';
 import '../../helpers/scan_scale.dart';
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
 /// H3 `SubtitleTrackRef`（审计 subtitle-slot-typed-source）：字幕选择的冻结字符串编码
 /// （`off:` / `embedded:<n>` / `hostsidecar:<名>` / 路径）只由
@@ -33,26 +35,10 @@ void main() {
     r'''['"](?:embedded|hostsidecar):(?:\$|['"])|['"]off:['"]''',
   );
 
-  List<File> productFiles() {
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repoRoot, 'fushi', 'lib')),
-      ...Directory(p.join(repoRoot, 'packages'))
-          .listSync()
-          .whereType<Directory>()
-          .map((Directory d) => Directory(p.join(d.path, 'lib')))
-          .where((Directory d) => d.existsSync()),
-    ];
-    return <File>[
-      for (final Directory root in roots)
-        ...root
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File f) => f.path.endsWith('.dart')),
-    ];
-  }
+  List<SourceFile> productFiles() => productDartSources();
 
   test('字幕选择编码只由 SubtitleTrackRefCodec 解释，产品代码不再嗅前缀', () {
-    final List<File> files = productFiles();
+    final List<SourceFile> files = productFiles();
     expectScanScale(
       files.length,
       what: 'fushi/lib + packages/*/lib 的 Dart 文件',
@@ -60,14 +46,15 @@ void main() {
       measured: 4994,
     );
     final List<String> offenders = <String>[];
-    for (final File file in files) {
-      final String rel = p
-          .relative(file.path, from: repoRoot)
-          .replaceAll(r'\', '/');
+    for (final SourceFile file in files) {
+      // 语料路径相对 fushi/；这里的 rel 相对仓库根（`fushi/lib/...`、`packages/<包>/lib/...`）。
+      final String rel = file.path.startsWith('../')
+          ? file.path.substring(3)
+          : 'fushi/${file.path}';
       if (rel == codecFile) continue;
-      final List<String> lines = file.readAsLinesSync();
+      final List<String> lines = const LineSplitter().convert(file.text);
       // 注释掩成等长空白（行尾 / 块注释也算），按行与原文对齐。
-      final List<String> code = maskComments(lines.join('\n')).split('\n');
+      final List<String> code = const LineSplitter().convert(file.masked);
       for (int i = 0; i < lines.length; i++) {
         if (frozenPrefixLiteral.hasMatch(code[i])) {
           offenders.add('$rel:${i + 1}: ${lines[i].trim()}');

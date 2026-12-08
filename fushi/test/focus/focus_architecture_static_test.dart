@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 final RegExp _rawReveal = RegExp(
@@ -33,10 +34,7 @@ void main() {
   });
 
   test('focus-driven scrolling is centralized in the focus package', () {
-    final Iterable<File> dartFiles = Directory('lib/src')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File file) => file.path.endsWith('.dart'));
+    final List<SourceFile> dartFiles = dartSourcesUnder('lib/src');
     expectScanScale(
       dartFiles.length,
       what: 'lib/src 下的 .dart',
@@ -44,9 +42,9 @@ void main() {
       measured: 930,
     );
 
-    for (final File file in dartFiles) {
-      final String normalized = file.path.replaceAll('\\', '/');
-      final String source = file.readAsStringSync();
+    for (final SourceFile file in dartFiles) {
+      final String normalized = file.path;
+      final String source = file.text;
       if (normalized == 'lib/src/focus/fushi_focus_scroll.dart') {
         expect(_hasRawReveal(source), isTrue);
         continue;

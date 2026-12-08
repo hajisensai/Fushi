@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-5605：视频播放在 UI isolate 上的路径不许同步碰文件系统。
@@ -133,22 +134,28 @@ Directory _repo() =>
 String _rel(Directory repo, String path) =>
     p.relative(path, from: repo.path).replaceAll('\\', '/');
 
-Iterable<File> _dartFiles(Directory repo, String entry) sync* {
+/// 一个被扫的文件：仓库相对路径 + 原文。
+typedef _Src = ({String rel, String text});
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
+
+Iterable<_Src> _dartFiles(Directory repo, String entry) sync* {
   if (entry.endsWith('/')) {
-    final Directory dir = Directory(p.join(repo.path, entry));
-    expect(dir.existsSync(), isTrue, reason: '扫描根不存在：${dir.path}');
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is File &&
-          e.path.endsWith('.dart') &&
-          !e.path.endsWith('.g.dart')) {
-        yield e;
-      }
+    final String dirEntry = entry.substring(0, entry.length - 1);
+    final String root = dirEntry.startsWith('fushi/')
+        ? dirEntry.substring('fushi/'.length)
+        : '../$dirEntry';
+    for (final SourceFile s in dartSourcesUnder(root)) {
+      yield (rel: _repoRel(s.path), text: s.text);
     }
     return;
   }
   final File file = File(p.join(repo.path, entry));
   expect(file.existsSync(), isTrue, reason: '扫描目标不存在：${file.path}');
-  yield file;
+  yield (rel: _rel(repo, file.path), text: file.readAsStringSync());
 }
 
 void main() {
@@ -197,10 +204,10 @@ void main() {
     int scanned = 0;
     final Map<String, List<String>> offenders = <String, List<String>>{};
     for (final String entry in _uiPathFiles) {
-      for (final File f in _dartFiles(repo, entry)) {
+      for (final _Src f in _dartFiles(repo, entry)) {
         scanned++;
-        final List<String> hits = findSyncFileIo(f.readAsStringSync());
-        if (hits.isNotEmpty) offenders[_rel(repo, f.path)] = hits;
+        final List<String> hits = findSyncFileIo(f.text);
+        if (hits.isNotEmpty) offenders[f.rel] = hits;
       }
     }
     expectScanScale(
@@ -228,11 +235,11 @@ void main() {
     final Set<String> allowedSeen = <String>{};
     final Set<String> seen = <String>{};
     for (final String entry in _mediaScanRoots) {
-      for (final File f in _dartFiles(repo, entry)) {
-        final String rel = _rel(repo, f.path);
+      for (final _Src f in _dartFiles(repo, entry)) {
+        final String rel = f.rel;
         if (!seen.add(rel)) continue;
         scanned++;
-        final List<String> hits = findSyncMediaProbes(f.readAsStringSync());
+        final List<String> hits = findSyncMediaProbes(f.text);
         if (hits.isEmpty) continue;
         if (_mediaAllowed.containsKey(rel)) {
           allowedSeen.add(rel);
@@ -289,10 +296,10 @@ void main() {
     final Map<String, List<String>> offenders = <String, List<String>>{};
     final Set<String> allowedSeen = <String>{};
     for (final String entry in _boundedProbeRoots) {
-      for (final File f in _dartFiles(repo, entry)) {
+      for (final _Src f in _dartFiles(repo, entry)) {
         scanned++;
-        final String rel = _rel(repo, f.path);
-        final List<String> hits = findBoundedProbeCalls(f.readAsStringSync());
+        final String rel = f.rel;
+        final List<String> hits = findBoundedProbeCalls(f.text);
         if (hits.isEmpty) continue;
         if (_boundedProbeCallers.containsKey(rel)) {
           allowedSeen.add(rel);

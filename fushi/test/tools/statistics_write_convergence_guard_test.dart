@@ -35,6 +35,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// ① legacy 表的 OVERWRITE 写入口：只有同步落地面可调。
@@ -132,14 +133,9 @@ void main() {
     '../packages/fushi_server/lib',
   ];
 
-  List<File> dartFiles() => <File>[
-    for (final String rel in scanRoots)
-      if (Directory(rel).existsSync())
-        ...Directory(rel)
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File f) => f.path.endsWith('.dart')),
-  ]..sort((File a, File b) => a.path.compareTo(b.path));
+  List<SourceFile> dartFiles() => <SourceFile>[
+    for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),
+  ];
 
   String norm(String path) => p.split(path).join('/');
   String read(String path) => maskComments(File(path).readAsStringSync());
@@ -155,10 +151,10 @@ void main() {
 
   test('① legacy 表 OVERWRITE 写入口只许 lib/src/sync/ 调（本地写入面零直写）', () {
     final List<String> offenders = <String>[];
-    for (final File f in dartFiles()) {
+    for (final SourceFile f in dartFiles()) {
       final String path = norm(f.path);
       if (_isSyncDomain(path)) continue;
-      final String src = f.readAsStringSync();
+      final String src = f.text;
       for (final String name in kLegacySyncOnlyWriters) {
         if (containsIdentifierCall(src, name, allowNamedConstructor: false)) {
           offenders.add('$path → $name');
@@ -177,10 +173,10 @@ void main() {
 
   test('② upsertStudySegment 只有一个写入方：StudyClock', () {
     final List<String> offenders = <String>[];
-    for (final File f in dartFiles()) {
+    for (final SourceFile f in dartFiles()) {
       final String path = norm(f.path);
       if (containsIdentifierCall(
-        f.readAsStringSync(),
+        f.text,
         'upsertStudySegment',
         allowNamedConstructor: false,
       )) {
@@ -227,11 +223,11 @@ void main() {
     // stat_period_detail_sheet 就是这么漏进来的。修法不是「记得手加」，是让漏登记
     // 本身变红：谁用了 StatWindow 谁就在做窗口统计，谁就必须受 ④ 管辖。
     final List<String> unregistered = <String>[];
-    for (final File f in dartFiles()) {
+    for (final SourceFile f in dartFiles()) {
       final String path = norm(f.path);
       // StatWindow 的定义方与它自己的测试语料不在管辖范围内。
       if (path.startsWith('lib/src/stats/')) continue;
-      if (!containsIdentifier(f.readAsStringSync(), 'StatWindow')) continue;
+      if (!containsIdentifier(f.text, 'StatWindow')) continue;
       if (!kStatPages.contains(path)) unregistered.add(path);
     }
     expect(
@@ -527,10 +523,10 @@ void main() {
   test('⑩ upsertStudySegmentsIfNewer（外来段落地）只许 sync 域调', () {
     final List<String> offenders = <String>[];
     final List<String> callers = <String>[];
-    for (final File f in dartFiles()) {
+    for (final SourceFile f in dartFiles()) {
       final String path = norm(f.path);
       if (!containsIdentifierCall(
-        f.readAsStringSync(),
+        f.text,
         'upsertStudySegmentsIfNewer',
         allowNamedConstructor: false,
       )) {

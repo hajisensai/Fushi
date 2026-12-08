@@ -17,6 +17,7 @@ import '../pages/reader_history_source_corpus.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../sync/sync_settings_schema_source_corpus.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   const Map<String, List<String>> requiredComponentTokens =
@@ -2052,21 +2053,15 @@ class AnotherPopupPart {
     final Set<String> liveAllowlistKeys = <String>{};
     // TODO-2715：逐 token 的实际命中，用来抓「登记了却不再命中」的过期 token。
     final Map<String, Set<String>> liveTokens = <String, Set<String>>{};
-    final List<File> dartFiles =
-        Directory('lib/src')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File file) => file.path.endsWith('.dart'))
-            .toList(growable: false)
-          ..sort((File a, File b) => a.path.compareTo(b.path));
+    final List<SourceFile> dartFiles = dartSourcesUnder('lib/src');
     expectScanScale(
       dartFiles.length,
       what: 'lib/src 下的 .dart',
       atLeast: 750,
       measured: 930,
     );
-    for (final File file in dartFiles) {
-      final String path = file.path.replaceAll(r'\', '/');
+    for (final SourceFile file in dartFiles) {
+      final String path = file.path;
       // Apple 专属文件（`isGlassDesign` 分派后才渲染的 Cupertino 版面 / 原语）
       // 不画 M3E chrome，本守卫的「M3E 决策」无从谈起，不在扫描面内；它们由
       // apple_design_tokens_guard_test 按 Apple 令牌审（判据两边共用）。
@@ -2074,9 +2069,7 @@ class AnotherPopupPart {
       final String? reason = allowedFiles[path];
       // TODO-2715：先剥注释。判据是禁止型（isNot），注释里写着 `fontSize:` 的说明
       // 文字会被当成命中——既制造假红，又会把一条注释登记进豁免范围。
-      final String source = _withoutSharedComponentNames(
-        maskComments(file.readAsStringSync()),
-      );
+      final String source = _withoutSharedComponentNames(file.masked);
       final List<String> hits = _m3eChromeHits(source, forbidden);
       if (hits.isEmpty) continue;
       if (reason != null && reason.isNotEmpty) {

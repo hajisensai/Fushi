@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 有意结束进程只经 `AppExitCoordinator`（先写退出意图 / 标 clean，再结束）。
@@ -29,22 +30,16 @@ void main() {
     r'FlutterExitApp\.exitApp\(|Restart\.restartApp\(',
   );
 
-  List<File> libDartFiles() => Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where(
-        (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
-      )
-      .toList();
+  List<SourceFile> libDartFiles() => dartSourcesUnder('lib');
 
-  String rel(File f) => f.path.replaceAll(r'\', '/');
+  String rel(SourceFile f) => f.path;
 
   test('lib/ 下只有退出协调器能裸调 exit(', () {
     final List<String> offenders = <String>[];
-    for (final File f in libDartFiles()) {
+    for (final SourceFile f in libDartFiles()) {
       final String path = rel(f);
       if (path.endsWith(coordinator)) continue;
-      final List<String> lines = maskComments(f.readAsStringSync()).split('\n');
+      final List<String> lines = f.masked.split('\n');
       for (int i = 0; i < lines.length; i++) {
         if (bareExit.hasMatch(lines[i])) offenders.add('$path:${i + 1}');
       }
@@ -58,9 +53,9 @@ void main() {
 
   test('插件式结束进程只在移动端生命周期服务里、且经 terminateVia', () {
     final List<String> offenders = <String>[];
-    for (final File f in libDartFiles()) {
+    for (final SourceFile f in libDartFiles()) {
       final String path = rel(f);
-      final String code = maskComments(f.readAsStringSync());
+      final String code = f.masked;
       if (!pluginKill.hasMatch(code)) continue;
       final bool owner = pluginKillOwners.any(path.endsWith);
       if (!owner ||

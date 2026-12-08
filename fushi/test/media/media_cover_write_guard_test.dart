@@ -39,10 +39,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 封面目的地派生标记：三岛目录/文件名的唯一派生入口。
 final RegExp kCoverDestMarker = RegExp(
@@ -316,20 +316,13 @@ void main() {
   // 封面写盘的两半现在跨两棵树：app `lib/`（收口 API、UI 派生点）与
   // `../packages/fushi_engine/lib`（writer 本体、ffmpeg 抽帧、库服务）。只扫一棵
   // 就会让另一棵上的登记全部「dead」、新裸写点全部漏网。
-  final List<Directory> scanRoots = <Directory>[
-    Directory('lib'),
-    Directory('../packages/fushi_engine/lib'),
+  List<SourceFile> dartFiles() => <SourceFile>[
+    for (final String corpusRoot in <String>[
+      'lib',
+      '../packages/fushi_engine/lib',
+    ])
+      ...dartSourcesUnder(corpusRoot),
   ];
-
-  List<File> dartFiles() => <File>[
-    for (final Directory root in scanRoots)
-      ...root
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart')),
-  ]..sort((File a, File b) => a.path.compareTo(b.path));
-
-  String norm(String path) => p.split(path).join('/');
 
   test('扫描规模哨兵：lib/ 与 fushi_engine/lib 确实被枚举到了', () {
     expectScanScale(
@@ -340,9 +333,8 @@ void main() {
     );
     expect(
       dartFiles().any(
-        (File f) => norm(
-          f.path,
-        ).endsWith('fushi_engine/lib/media/cover_file_writer.dart'),
+        (SourceFile f) =>
+            f.path.endsWith('fushi_engine/lib/media/cover_file_writer.dart'),
       ),
       isTrue,
       reason: '引擎树没被枚举到：写盘本体在那边，漏扫等于守卫真空',
@@ -361,10 +353,10 @@ void main() {
       'lib/src/engine_bindings.dart',
     };
     final List<String> offenders = <String>[];
-    for (final File f in dartFiles()) {
-      final String path = norm(f.path);
+    for (final SourceFile f in dartFiles()) {
+      final String path = f.path;
       if (allowed.contains(path)) continue;
-      if (f.readAsStringSync().contains('evictLocalCoverCache(')) {
+      if (f.text.contains('evictLocalCoverCache(')) {
         offenders.add(path);
       }
     }
@@ -380,9 +372,9 @@ void main() {
 
   test('封面目的地派生点是封闭集合（跨文件「派生在 A、裸写在 B」的结构洞，TODO-2715）', () {
     final Map<String, String> actual = <String, String>{};
-    for (final File f in dartFiles()) {
-      final String path = norm(f.path);
-      final String src = maskComments(f.readAsStringSync());
+    for (final SourceFile f in dartFiles()) {
+      final String path = f.path;
+      final String src = f.masked;
       if (!kCoverDestMarker.hasMatch(src)) continue;
       // 「经收口」= app 的 MediaCoverService.applyCover* 或引擎的 writer 本体
       // （前者只是后者的薄委派；引擎里的调用方没有 MediaCoverService 可用）。
@@ -485,8 +477,8 @@ void main() {
       '../packages/fushi_engine/lib/media/video/video_cover_extractor.dart',
     };
     final List<String> offenders = <String>[];
-    for (final File f in dartFiles()) {
-      final String path = norm(f.path);
+    for (final SourceFile f in dartFiles()) {
+      final String path = f.path;
       if (allowed.contains(path)) continue;
       // rawWritesNonCoverAssets 档：这些文件确实派生了封面目的地，但裸写搬的是
       // 别的资产（上传的视频本体、字幕 sidecar、torrent metainfo）。它们的边界不是
@@ -502,7 +494,7 @@ void main() {
           path.startsWith('../packages/fushi_engine/lib/sync/')) {
         continue;
       }
-      final String src = maskComments(f.readAsStringSync());
+      final String src = f.masked;
       if (!destMarker.hasMatch(src)) continue;
       if (!rawWrite.hasMatch(src)) continue;
       if (_viaCoverSink(src)) continue;

@@ -35,6 +35,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
 
@@ -166,19 +167,15 @@ const Map<String, String> kCustomFileTypeAllowlist = <String, String>{
 /// 匹配 `dart format` 折出来的 `FilePicker.platform\n    .pickFiles(`。
 /// [_filesCalling] 的枚举面，单独抽出来只为了让「扫描规模哨兵」能断言**同一条**
 /// 扫描路径（哨兵另写一份枚举只能证明磁盘上有文件，证明不了守卫真的读到了它们）。
-List<File> _scannedDartFiles() => Directory('lib')
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'))
-    .toList();
+List<SourceFile> _scannedDartFiles() => dartSourcesUnder('lib');
 
 /// 扫 `lib/` 下所有 .dart，返回**正文里**出现 [literal] 的文件相对路径集合。
 /// 与 [_filesCalling] 共用同一条枚举 + 注释掩码路径（注释里的举例不算数）。
 Set<String> _filesContaining(String literal) {
   final Set<String> hits = <String>{};
-  for (final File e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.readAsStringSync());
-    if (code.contains(literal)) hits.add(e.path.replaceAll(r'\', '/'));
+  for (final SourceFile e in _scannedDartFiles()) {
+    final String code = maskCommentsAndScriptLines(e.text);
+    if (code.contains(literal)) hits.add(e.path);
   }
   return hits;
 }
@@ -186,9 +183,9 @@ Set<String> _filesContaining(String literal) {
 Set<String> _filesCalling(String member) {
   final RegExp call = RegExp(r'\.\s*' + member + r'\s*\(');
   final Set<String> hits = <String>{};
-  for (final File e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.readAsStringSync());
-    if (call.hasMatch(code)) hits.add(e.path.replaceAll(r'\', '/'));
+  for (final SourceFile e in _scannedDartFiles()) {
+    final String code = maskCommentsAndScriptLines(e.text);
+    if (call.hasMatch(code)) hits.add(e.path);
   }
   return hits;
 }

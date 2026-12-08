@@ -31,6 +31,7 @@ import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/source_corpus.dart';
 import '../../../pages/media_server/fake_media_server_browser.dart';
 
 /// 剧集带上剧名合集归属（与 Jellyfin / Plex 实现同口径），否则收养无从验证。
@@ -280,13 +281,8 @@ void main() {
 
   test('lib 里不再有第二份「在库」真相源（jellyfin_library_items）', () {
     final List<String> hits = <String>[
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            e.readAsStringSync().contains('jellyfin_library_items'))
-          e.path,
+      for (final SourceFile e in dartSourcesUnder('lib'))
+        if (e.text.contains('jellyfin_library_items')) e.path,
     ];
     expect(hits, isEmpty);
   });

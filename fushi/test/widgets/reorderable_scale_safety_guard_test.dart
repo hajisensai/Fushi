@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
 
@@ -38,11 +39,10 @@ void main() {
 
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
       scanned++;
-      final String relative = entity.path.replaceAll(r'\', '/');
-      final String content = entity.readAsStringSync();
+      final String relative = entity.path;
+      final String content = entity.text;
       // 注释换成**等长空白**（共享原语）。旧写法是「整行 `//` 或 `*` 开头就跳过」：
       // - doc 续行的 `*` 分支不再需要——`/** ... */` / `/* ... */` 整块（含续行）
       //   已被词法掩码吃掉，而「行首是 `*`」本来就是个凭形状猜词法状态的近似规则；

@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 架构重构 H5（审计 video-library-projection）的类守卫：视频库行只有一个读缓存。
 ///
@@ -33,19 +33,9 @@ void main() {
   const String projectionFile =
       '../packages/fushi_engine/lib/media/video/library/video_library_projection.dart';
 
-  Iterable<File> dartSources() sync* {
-    for (final String root in roots) {
-      for (final FileSystemEntity entity in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (entity is File &&
-            entity.path.endsWith('.dart') &&
-            !entity.path.endsWith('.g.dart')) {
-          yield entity;
-        }
-      }
-    }
-  }
+  List<SourceFile> dartSources() => <SourceFile>[
+    for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+  ];
 
   String normalized(String path) => path.replaceAll(r'\', '/');
 
@@ -95,11 +85,11 @@ void main() {
 
   /// 注释掩成空白后的源码（注释里讲历史沿革可以提旧名字；行注释、行尾注释、
   /// 块注释一起掩，字符串照留）。
-  String code(File file) => maskComments(file.readAsStringSync());
+  String code(SourceFile file) => file.masked;
 
   test('只有书库行读缓存对 video_books 挂表级监听', () {
     final List<String> offenders = <String>[
-      for (final File file in dartSources())
+      for (final SourceFile file in dartSources())
         if (normalized(file.path) != projectionFile &&
             watchesVideoBooks(code(file)))
           normalized(file.path),
@@ -145,7 +135,7 @@ void main() {
       r'listForShelf|listForShelfByUids|mergeVideoShelfRows)\b',
     );
     final List<String> offenders = <String>[
-      for (final File file in dartSources())
+      for (final SourceFile file in dartSources())
         if (removed.hasMatch(code(file))) normalized(file.path),
     ];
     expect(offenders, isEmpty);
@@ -158,7 +148,7 @@ void main() {
     // 把基线调小，多了少了都红。
     const int baseline = 65;
     int count = 0;
-    for (final File file in dartSources()) {
+    for (final SourceFile file in dartSources()) {
       final String path = normalized(file.path);
       if (path == projectionFile) continue;
       if (path.startsWith('../packages/fushi_core/')) continue;

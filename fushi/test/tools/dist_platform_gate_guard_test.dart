@@ -32,6 +32,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
+import '../helpers/source_corpus.dart';
 
 /// test/ 下全部 *_test.dart（相对 fushi/，正斜杠）。
 List<String> _testFiles() => <String>[
@@ -134,21 +135,27 @@ typedef _Shared = ({Set<String> any, Set<String> predicates});
 _Shared _sharedPlatformNames() {
   final List<_Decl> decls = <_Decl>[];
   final Set<String> boolTyped = <String>{};
-  for (final String dir in <String>['lib', 'test']) {
-    for (final FileSystemEntity e in Directory(
-      dir,
-    ).listSync(recursive: true, followLinks: false)) {
-      if (e is! File ||
-          !e.path.endsWith('.dart') ||
-          e.path.endsWith('_test.dart')) {
-        continue;
-      }
-      final String src = e.readAsStringSync();
-      if (!src.contains('Platform.')) continue;
-      final CompilationUnit unit = _parse(src);
-      decls.addAll(_topLevel(unit));
-      boolTyped.addAll(_boolTypedTopLevel(unit));
+  void collect(String src) {
+    if (!src.contains('Platform.')) return;
+    final CompilationUnit unit = _parse(src);
+    decls.addAll(_topLevel(unit));
+    boolTyped.addAll(_boolTypedTopLevel(unit));
+  }
+
+  for (final SourceFile e in dartSourcesUnder('lib')) {
+    if (e.path.endsWith('_test.dart')) continue;
+    collect(e.text);
+  }
+  // `test/` 不在源码语料范围，照旧自己列。
+  for (final FileSystemEntity e in Directory(
+    'test',
+  ).listSync(recursive: true, followLinks: false)) {
+    if (e is! File ||
+        !e.path.endsWith('.dart') ||
+        e.path.endsWith('_test.dart')) {
+      continue;
     }
+    collect(e.readAsStringSync());
   }
   final Set<String> any = _platformNames(
     decls,

@@ -4,9 +4,13 @@
 // tests-for-changes: packages/**
 // tests-for-changes: packages/*/lib/**
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 源码注释里写「由 `xxx_test.dart` 守卫 / 钉住」的，那个测试文件必须真的存在。
 ///
@@ -47,23 +51,14 @@ void main() {
     int scanned = 0;
     // app 与 packages/ 下每个包的 lib/（含 fushi_core / fushi_audio / fushi_lints），
     // 不按包名列：新加的包自动纳入。
-    for (final String lib in <String>[
-      'lib',
-      for (final FileSystemEntity pkg in Directory('../packages').listSync())
-        if (pkg is Directory && Directory('${pkg.path}/lib').existsSync())
-          '${pkg.path}/lib',
-    ]) {
-      for (final File f in dartFilesUnder(lib)) {
-        scanned++;
-        final List<String> lines = f.readAsLinesSync();
-        for (int i = 0; i < lines.length; i++) {
-          for (final RegExpMatch m in ref.allMatches(lines[i])) {
-            final String name = m[1]!;
-            if (known.contains(name)) continue;
-            (stale[name] ??= <String>[]).add(
-              '${f.path.replaceAll(r'\', '/')}:${i + 1}',
-            );
-          }
+    for (final SourceFile f in productDartSources()) {
+      scanned++;
+      final List<String> lines = const LineSplitter().convert(f.text);
+      for (int i = 0; i < lines.length; i++) {
+        for (final RegExpMatch m in ref.allMatches(lines[i])) {
+          final String name = m[1]!;
+          if (known.contains(name)) continue;
+          (stale[name] ??= <String>[]).add('${f.path}:${i + 1}');
         }
       }
     }

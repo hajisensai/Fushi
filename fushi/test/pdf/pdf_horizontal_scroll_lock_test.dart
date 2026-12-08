@@ -7,13 +7,14 @@
 // pdfrx 的平移有三条入口（手势 panAxis / 滚轮委托 / 方向键），锁只接一条就会从另两条
 // 漏。这里既验锁派生出的三项参数，又守住 lib 里每个 `PdfViewerParams(` 都把三项一起
 // 从 `PdfHorizontalScrollLock` 取——新加一个 PDF 视图漏接任何一项就红。
-import 'dart:io';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
+
+import '../helpers/source_corpus.dart';
 
 class _RecordingDelegate implements PdfViewerScrollInteractionDelegate {
   final List<Offset> pans = <Offset>[];
@@ -135,12 +136,10 @@ void main() {
   });
 
   test('every PdfViewerParams in lib wires all three lock params', () {
-    final Directory lib = Directory('lib');
     final List<String> offenders = <String>[];
     int viewers = 0;
-    for (final FileSystemEntity entity in lib.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String source = entity.text;
       int from = 0;
       while (true) {
         final int at = source.indexOf('PdfViewerParams(', from);

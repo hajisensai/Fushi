@@ -14,19 +14,20 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 宿主主文件 + 它 `part` 进来的文件 + 它从自己目录树里 import 的文件（页面持有的
 /// controller），掩掉注释后折叠空白。part / import 指令按语法树取（注释掉的指令不算）。
-String _hostCorpus(File host) {
-  final String source = host.readAsStringSync();
+String _hostCorpus(SourceFile host) {
+  final String source = host.text;
   final StringBuffer corpus = StringBuffer(compactCode(source));
   final CompilationUnit unit = parseString(
     content: source.replaceAll('\r\n', '\n'),
     throwIfDiagnostics: false,
   ).unit;
   final String hostDir = p.posix.normalize(
-    p.relative(host.parent.path, from: 'lib').replaceAll(r'\', '/'),
+    p.relative(host.file.parent.path, from: 'lib').replaceAll(r'\', '/'),
   );
   const String fushiPackage = 'package:fushi/';
   for (final Directive d in unit.directives) {
@@ -38,7 +39,9 @@ String _hostCorpus(File host) {
     if (uri == null) continue;
     if (d is PartDirective) {
       corpus.write(
-        compactCode(File(p.join(host.parent.path, uri)).readAsStringSync()),
+        compactCode(
+          File(p.join(host.file.parent.path, uri)).readAsStringSync(),
+        ),
       );
     } else if (uri.startsWith(fushiPackage)) {
       final String rel = uri.substring(fushiPackage.length);
@@ -53,13 +56,9 @@ void main() {
   test(
     'every source page that mines from the popup also overwrites for real',
     () {
-      final List<File> hosts = Directory('lib')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart'))
+      final List<SourceFile> hosts = dartSourcesUnder('lib')
           .where(
-            (File f) =>
-                f.readAsStringSync().contains('extends BaseSourcePageState<'),
+            (SourceFile f) => f.text.contains('extends BaseSourcePageState<'),
           )
           .toList();
       // 防目录枚举失效假绿：已知至少有 EPUB / 漫画 / PDF / 音乐歌词四个宿主。
@@ -71,7 +70,7 @@ void main() {
           '@overrideFuture<MinePopupResult>onUpdateFromPopup(';
       final List<String> offenders = <String>[];
       int miningHosts = 0;
-      for (final File host in hosts) {
+      for (final SourceFile host in hosts) {
         final String corpus = _hostCorpus(host);
         if (!corpus.contains(mineOverride)) continue;
         miningHosts++;

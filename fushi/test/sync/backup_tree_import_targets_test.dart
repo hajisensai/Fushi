@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart' show nodesOf;
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 import '../helpers/test_storage_roots.dart';
 
@@ -174,12 +175,8 @@ void main() {
       'gameCoversRootDirectory',
     };
     final List<String> problems = <String>[
-      for (final File f
-          in Directory('lib')
-              .listSync(recursive: true, followLinks: false)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart')))
-        for (final NamedArgument arg in nodesOf<NamedArgument>(unitOf(f.path)))
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        for (final NamedArgument arg in nodesOf<NamedArgument>(f.unit))
           if (passed.contains(arg.name.lexeme))
             '${f.path}: ${arg.name.lexeme}:',
     ];

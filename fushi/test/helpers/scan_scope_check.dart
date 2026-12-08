@@ -282,7 +282,7 @@ ScanScopeReport checkScanScopes({
       if (entry == null) {
         problems.add(
           '${e.key} 自己递归列了整棵源码树（行 ${lines.join('、')}）：改用共享语料 '
-          '$sharedCorpus 的 dartSourcesUnder / dartSourcesUnderAll（进程内只读一次、'
+          '$sharedCorpus 的 dartSourcesUnder（进程内只读一次、'
           '默认不读生成文件），或登记进 kWholeTreeListings 写明为什么不能用',
         );
       } else if (entry.sites != lines.length) {

@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
@@ -368,15 +369,11 @@ void main() {
       int checked = 0;
       // 共享入口的函数体范围（只在 gamepad_service.dart 里有）。
       ({int start, int end})? entryBody;
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String src = maskComments(f.readAsStringSync());
+      // 生成文件（strings.g.dart 等）不会构造 GamepadShortcutInput，语料默认不收。
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String src = f.masked;
         ({int start, int end})? entry;
-        if (f.path
-            .replaceAll(r'\', '/')
-            .endsWith('lib/src/shortcuts/gamepad_service.dart')) {
+        if (f.path.endsWith('lib/src/shortcuts/gamepad_service.dart')) {
           final int decl = src.indexOf('? resolveSurfaceGamepadButton(\n');
           if (decl >= 0) {
             entry = (start: decl, end: src.indexOf('\n}\n', decl));

@@ -36,11 +36,6 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/test/build/ffi_guard_first_guard_test.dart': (
-    sites: 1,
-    reason:
-        '接了 ffi_exports! 的绑定包 lib（运行时按 spec 筛出），由本文件声明的 packages/*/lib/** 覆盖',
-  ),
   'fushi/test/build/native_always_no_fallback_guard_test.dart': (
     sites: 1,
     reason:
@@ -457,4 +452,25 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
 /// 文件 → 处数与理由。整树扫描一律走 `source_corpus.dart`（进程内只读一次、默认不读生成文件）；
 /// 只有它确实给不了的才登记在这里。
 const Map<String, UnscopedListing> kWholeTreeListings =
-    <String, UnscopedListing>{};
+    <String, UnscopedListing>{
+      'fushi/test/build/windows_junction_sites_guard_test.dart': (
+        sites: 1,
+        reason:
+            '一次 git ls-files 取 12 棵树（fushi/lib 只是其一，另有 packages 整层、native、tool、'
+            '.github 下的 sh / ps1 / py / rs / kt 等脚本与原生源码），按扩展名分给 Dart 与脚本两套判据；'
+            '只取已跟踪文件，未入库的 strings.g.dart 本来不在内',
+      ),
+      'fushi/test/platform/platform_channel_manifest_guard_test.dart': (
+        sites: 1,
+        reason:
+            '_sources 对 lib 根已在函数入口分流到共享语料（判据按值求根、不分路径，仍把 lib 算进这处'
+            '列目录）；这处实际列的是原生工程与各包整包目录里的 Dart / Java / Kotlin / Swift / '
+            'ObjC / C++ 源码，去注释文本由本文件按路径缓存一次',
+      ),
+      'fushi/test/tools/fushi_rename_guard_test.dart': (
+        sites: 1,
+        reason:
+            '路径形态扫描要连 lib 下的 .json / .md（i18n 源文案等）一起扫，语料只收 .dart；'
+            '它的 .dart 扫描（setUpAll）已走共享语料',
+      ),
+    };

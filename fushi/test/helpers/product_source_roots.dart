@@ -24,4 +24,7 @@ List<String> productSourceRoots() => <String>[
 /// 不收（见 [GeneratedSources]）。
 List<SourceFile> productDartSources({
   GeneratedSources generated = GeneratedSources.exclude,
-}) => dartSourcesUnderAll(productSourceRoots(), generated: generated);
+}) => <SourceFile>[
+  for (final String corpusRoot in productSourceRoots())
+    ...dartSourcesUnder(corpusRoot, generated: generated),
+];

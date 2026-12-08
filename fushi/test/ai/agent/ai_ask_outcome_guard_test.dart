@@ -23,6 +23,9 @@ import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
+
 const String _definition = '../packages/fushi_cli/lib/src/agent_ask.dart';
 
 /// 过线面：用到 `kAgentAskIdKey` / `kAgentAsksKey` 的文件，和它在这条线上的角色。
@@ -73,31 +76,15 @@ String _code(String source) => source
     .join('\n');
 
 Map<String, String> _loadLibSources() {
-  final Map<String, String> sources = <String, String>{};
-  void addTree(String root) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) return;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      sources[entity.path.replaceAll(r'\', '/')] = _code(
-        entity.readAsStringSync(),
-      );
-    }
-  }
-
   expect(
     Directory('lib/src/ai/agent').existsSync(),
     isTrue,
     reason: '守卫要在 fushi/ 下跑',
   );
-  addTree('lib');
-  for (final FileSystemEntity package in Directory('../packages').listSync()) {
-    if (package is Directory) {
-      addTree('${package.path.replaceAll(r'\', '/')}/lib');
-    }
-  }
-  return sources;
+  return <String, String>{
+    for (final SourceFile src in productDartSources())
+      src.path: _code(src.text),
+  };
 }
 
 Set<String> _filesMatching(Map<String, String> sources, RegExp pattern) =>

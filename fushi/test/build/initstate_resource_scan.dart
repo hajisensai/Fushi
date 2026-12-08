@@ -23,6 +23,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
 import '../helpers/ast_receiver.dart';
+import '../helpers/source_corpus.dart';
 
 /// 一处没有登记撤销的裸挂资源。
 final class RawAttachment {
@@ -85,31 +86,12 @@ const Set<String> _wrappers = <String>{
 
 final RegExp _ctorName = RegExp(r'^[A-Z]');
 
-/// `lib/` 下所有裸挂资源（登记器本身除外）。
-List<RawAttachment> scanLifecycleRawAttachments(Directory lib) {
-  final List<File> files =
-      lib
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (File f) =>
-                f.path.endsWith('.dart') &&
-                !f.path.endsWith('.g.dart') &&
-                !f.path.endsWith('.freezed.dart') &&
-                !f.path
-                    .replaceAll(r'\', '/')
-                    .endsWith('utils/state_resource_scope.dart'),
-          )
-          .toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
-  return <RawAttachment>[
-    for (final File f in files)
-      ...rawAttachmentsInSource(
-        f.readAsStringSync(),
-        path: f.path.replaceAll(r'\', '/'),
-      ),
-  ];
-}
+/// [root]（`lib`）下所有裸挂资源（登记器本身除外）。经共享语料取文件（生成文件不收）。
+List<RawAttachment> scanLifecycleRawAttachments(String root) => <RawAttachment>[
+  for (final SourceFile f in dartSourcesUnder(root))
+    if (!f.path.endsWith('utils/state_resource_scope.dart'))
+      ...rawAttachmentsInSource(f.text, path: f.path),
+];
 
 /// 单个源文件里的裸挂资源。
 List<RawAttachment> rawAttachmentsInSource(String source, {String path = ''}) {

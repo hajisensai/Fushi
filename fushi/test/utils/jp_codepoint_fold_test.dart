@@ -23,7 +23,9 @@ import 'package:fushi_compute/fushi_compute.dart'
 import 'package:test/test.dart';
 
 import '../helpers/ast_receiver.dart';
+import '../helpers/product_source_roots.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// G7：日文归一化码点原语（`fushi_compute` `jp_codepoint_fold.dart`）。
@@ -146,24 +148,19 @@ void main() {
     // （不在本扫描范围），与 Dart 表的逐项一致由上面的 parity 锁钉住。
     const String owner =
         'packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart';
-    final List<Directory> scanRoots = <Directory>[
-      Directory('../fushi/lib'),
-      for (final FileSystemEntity pkg in Directory('../packages').listSync())
-        if (pkg is Directory && Directory('${pkg.path}/lib').existsSync())
-          Directory('${pkg.path}/lib'),
-    ];
+    final List<String> scanRoots = productSourceRoots();
     final List<String> offenders = <String>[];
-    for (final Directory dir in scanRoots) {
-      for (final FileSystemEntity f in dir.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String rel = f.path.replaceAll(r'\', '/').substring(3);
-        if (rel == owner) continue;
-        if (rel.endsWith('.g.dart')) continue;
-        for (final int line in fullwidthShiftLinesInDart(
-          f.readAsStringSync(),
-        )) {
-          offenders.add('$rel:$line');
-        }
+    for (final SourceFile f in <SourceFile>[
+      for (final String corpusRoot in scanRoots)
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
+      // 语料路径相对 fushi/（`lib/...`、`../packages/...`）；这里的名字相对仓库根。
+      final String rel = f.path.startsWith('../')
+          ? f.path.substring(3)
+          : 'fushi/${f.path}';
+      if (rel == owner) continue;
+      for (final int line in fullwidthShiftLinesInDart(f.text)) {
+        offenders.add('$rel:$line');
       }
     }
     expect(scanRoots.length, greaterThan(5));

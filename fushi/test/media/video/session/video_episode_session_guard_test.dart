@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../../helpers/source_corpus.dart';
+
 /// 架构重构 H2 的守卫：「现在是哪一程起播」是 [VideoEpisodeSession] 对象，本集状态挂在
 /// 会话的 `VideoEpisodeState` 上。再往视频页加一个手工比较的换集计数器、或把本集状态
 /// 加回页面 State 再去换集处补一行复位，就红。
@@ -24,12 +26,9 @@ void main() {
 
   test('换集计数器 _episodeLoadSeq 已删，lib/ 里不再出现', () {
     final List<String> hits = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.readAsStringSync().contains('_episodeLoadSeq')) {
-        hits.add(entity.path.replaceAll(r'\', '/'));
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      if (entity.text.contains('_episodeLoadSeq')) {
+        hits.add(entity.path);
       }
     }
     expect(

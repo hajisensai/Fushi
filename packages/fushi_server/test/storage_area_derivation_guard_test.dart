@@ -7,6 +7,7 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:test/test.dart';
 
 // 与 app 侧守卫共用同一套扫描口径（只依赖 dart:io 的纯函数）。
+import '../../../fushi/test/helpers/source_corpus.dart';
 import '../../../fushi/test/helpers/storage_derivation_scan.dart';
 
 /// D1 守卫（服务端半边）：`data_dir` 下的目录从登记表（[kServerStorageAreas]）派生。
@@ -16,7 +17,7 @@ import '../../../fushi/test/helpers/storage_derivation_scan.dart';
 /// 在引擎，服务端独有的在 [ServerStorageArea]）；剩下的派生点按原因列在
 /// [_knownRootDerivations]，只许减。
 void main() {
-  late final List<File> sources = dartSourcesUnder('lib');
+  late final List<SourceFile> sources = dartSourcesUnder('lib');
 
   test('扫描规模哨兵（cwd = packages/fushi_server/）', () {
     expect(sources.length, greaterThanOrEqualTo(80), reason: '实测 110 左右');

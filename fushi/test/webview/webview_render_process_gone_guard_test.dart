@@ -1,9 +1,8 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 源码守卫：`lib/` 下**每一处** WebView 构造都必须传非 null 的
@@ -175,18 +174,11 @@ List<_WebViewHost> _discoverHosts(
   List<String> anchorErrors,
 ) {
   final List<_WebViewHost> hosts = <_WebViewHost>[];
-  final List<File> files =
-      Directory('lib')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart'))
-          .toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
-  for (final File file in files) {
-    final String source = file.readAsStringSync();
+  for (final SourceFile file in dartSourcesUnder('lib')) {
+    final String source = file.text;
     // 先做词法掩码再找：注释里写着 `InAppWebView(` 不算构造点。掩码等长，
     // 下标可直接回原串取切片。
-    final String masked = maskCommentsAndStrings(source);
+    final String masked = file.maskedCode;
     for (final String name in constructorNames) {
       // allowNamedConstructor: false —— 只认裸构造。负向后顾保证
       // `HeadlessInAppWebView(` 不会被 `InAppWebView` 这条规则重复命中。
@@ -200,12 +192,7 @@ List<_WebViewHost> _discoverHosts(
         }
         final int line =
             '\n'.allMatches(source.substring(0, call.start)).length + 1;
-        hosts.add(
-          _WebViewHost(
-            where: '${file.path.replaceAll(r'\', '/')}:$line $name',
-            call: call,
-          ),
-        );
+        hosts.add(_WebViewHost(where: '${file.path}:$line $name', call: call));
       }
     }
   }

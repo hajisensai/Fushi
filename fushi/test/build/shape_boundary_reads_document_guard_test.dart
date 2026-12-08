@@ -26,6 +26,8 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 final Directory _repo = Directory.current.parent;
 
@@ -44,17 +46,20 @@ const Set<String> _kDefinitions = <String>{
 
 Map<String, String> _libSources() {
   final Map<String, String> sources = <String, String>{};
-  final List<Directory> roots = <Directory>[
-    Directory(p.join(_repo.path, 'fushi', 'lib')),
-    for (final Directory pkg in Directory(
-      p.join(_repo.path, 'packages'),
-    ).listSync().whereType<Directory>())
-      for (final String sub in const <String>['lib', 'bin'])
-        Directory(p.join(pkg.path, sub)),
-  ];
-  for (final Directory root in roots) {
-    if (!root.existsSync()) continue;
-    for (final File f in root.listSync(recursive: true).whereType<File>()) {
+  // app 的 lib 与各包的 lib 走共享语料。
+  for (final SourceFile f in productDartSources()) {
+    sources[f.path.startsWith('../')
+            ? f.path.substring('../'.length)
+            : 'fushi/${f.path}'] =
+        f.text;
+  }
+  // 各包的 bin/ 不在共享语料的根里（语料只收 lib），照旧自己列。
+  for (final Directory pkg in Directory(
+    p.join(_repo.path, 'packages'),
+  ).listSync().whereType<Directory>()) {
+    final Directory bin = Directory(p.join(pkg.path, 'bin'));
+    if (!bin.existsSync()) continue;
+    for (final File f in bin.listSync(recursive: true).whereType<File>()) {
       if (!f.path.endsWith('.dart')) continue;
       sources[p.relative(f.path, from: _repo.path).replaceAll(r'\', '/')] = f
           .readAsStringSync();

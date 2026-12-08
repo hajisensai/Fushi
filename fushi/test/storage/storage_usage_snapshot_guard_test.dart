@@ -1,12 +1,10 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/product_source_roots.dart';
 import '../helpers/scratch_root_reach.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// D4 守卫：存储占用只有一份遍历实现、一份占用快照，所有出口都经快照服务。
 ///
@@ -18,22 +16,12 @@ import '../helpers/source_guard.dart';
 /// 判据按**机制**枚举、扫全部产品代码（app 与各个包的 lib），不按文件名单：新文件里
 /// 写出来的第二份实现同样红。
 void main() {
-  String normalized(File f) => f.path.replaceAll(r'\', '/');
+  String normalized(SourceFile f) => f.path;
 
   /// 全部产品代码（app 与各个包的 lib；生成文件除外）。
-  final List<File> sources = <File>[
-    for (final String root in productSourceRoots())
-      for (final FileSystemEntity e in Directory(
-        root,
-      ).listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            !e.path.endsWith('.g.dart'))
-          e,
-  ];
+  final List<SourceFile> sources = productDartSources();
   final Map<String, String> code = <String, String>{
-    for (final File f in sources)
-      normalized(f): maskComments(f.readAsStringSync()),
+    for (final SourceFile f in sources) normalized(f): f.masked,
   };
 
   test('规则作用域外的包也不自己写占用遍历（兜底）', () {

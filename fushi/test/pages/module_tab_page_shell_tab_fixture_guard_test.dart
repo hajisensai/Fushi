@@ -30,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/control_dependence_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/dart_decl_ast.dart' show nodesOf, variableInitializerIn;
 
 /// [node] 是不是一句（可带 await 的）`showShellTabForTest(HomeTab.<tab>)`。
@@ -265,11 +266,8 @@ void main() {
   /// `HomeTab get shellTab => HomeTab.X;`，注释掉的声明不是 AST 节点。
   Map<String, String> shellTabPages() {
     final Map<String, String> pages = <String, String>{};
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String text = e.readAsStringSync();
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String text = e.text;
       if (!text.contains('BaseModuleTabPageState')) continue;
       for (final ClassDeclaration c in nodesOf<ClassDeclaration>(
         parseDartUnit(text),

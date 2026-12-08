@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 「某个 scope 开放了某个输入通道，就必须真的存在该通道的解析入口」。
 ///
@@ -114,16 +115,10 @@ void main() {
     return byScope;
   }
 
-  List<File> consumerFiles() {
-    return Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.dart'))
-        .where((File f) {
-          final String p = f.path.replaceAll('\\', '/');
-          return !definitionOnly.any((String d) => p.startsWith(d));
-        })
-        .toList();
+  List<SourceFile> consumerFiles() {
+    return dartSourcesUnder('lib').where((SourceFile f) {
+      return !definitionOnly.any((String d) => f.path.startsWith(d));
+    }).toList();
   }
 
   test('扫描规模哨兵：消费方文件确实被枚举到了', () {
@@ -139,8 +134,8 @@ void main() {
   Set<String> consumedPairs() {
     final Map<ShortcutScope, List<ShortcutAction>> byScope = actionsByScope();
     final Set<String> consumed = <String>{};
-    for (final File file in consumerFiles()) {
-      final String source = file.readAsStringSync();
+    for (final SourceFile file in consumerFiles()) {
+      final String source = file.text;
       final Set<ShortcutChannel> used = <ShortcutChannel>{
         for (final MapEntry<ShortcutChannel, List<String>> ch
             in channelTokens.entries)

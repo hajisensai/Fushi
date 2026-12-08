@@ -30,6 +30,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
 Directory _repoRoot() {
@@ -45,6 +46,9 @@ Directory _repoRoot() {
 
 /// 随 app 出货的代码根。**不含** tool/ 与 .github/：那些是开发期/CI 脚本。
 const List<String> _shippedRoots = <String>['fushi/lib', 'fushi/windows'];
+
+/// [_shippedRoots] 里自己列目录的根（原生源码与安装脚本）；`fushi/lib` 只有 `.dart`，经共享语料取。
+const List<String> _shippedNativeRoots = <String>['fushi/windows'];
 
 /// 只看文本源码；二进制与生成物跳过。
 bool _isTextSource(String path) {
@@ -71,22 +75,36 @@ void main() {
     final List<String> offenders = <String>[];
     int scanned = 0;
 
+    void check(String path, String text) {
+      scanned++;
+      if (!text.contains(_needle)) return;
+      for (final String line in text.split('\n')) {
+        if (line.contains(_needle)) {
+          offenders.add('$path: ${line.trim()}');
+        }
+      }
+    }
+
     for (final String rel in _shippedRoots) {
-      final Directory dir = Directory('${root.path}/$rel');
-      if (!dir.existsSync()) {
+      if (!Directory('${root.path}/$rel').existsSync()) {
         fail('扫描根不存在：$rel —— 守卫的路径常量过期了，先修守卫');
       }
-      for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
+    }
+    // `fushi/lib` 下只有 .dart（没有 .iss / .cpp / .ps1 等），经共享语料取。随包出货的代码
+    // 连生成文件（`*.g.dart`）也算，所以 `generated: include`。
+    for (final SourceFile src in dartSourcesUnder(
+      'lib',
+      generated: GeneratedSources.include,
+    )) {
+      check(src.path, src.text);
+    }
+    for (final String rel in _shippedNativeRoots) {
+      for (final FileSystemEntity entity in Directory(
+        '${root.path}/$rel',
+      ).listSync(recursive: true)) {
         if (entity is! File) continue;
         if (!_isTextSource(entity.path)) continue;
-        scanned++;
-        final String text = entity.readAsStringSync();
-        if (!text.contains(_needle)) continue;
-        for (final String line in text.split('\n')) {
-          if (line.contains(_needle)) {
-            offenders.add('${entity.path}: ${line.trim()}');
-          }
-        }
+        check(entity.path, entity.readAsStringSync());
       }
     }
 

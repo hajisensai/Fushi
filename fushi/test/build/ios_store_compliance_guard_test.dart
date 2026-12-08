@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// iOS 版按 App Store 审核指南剔除三类能力：内置外部发现源与各库页的发现视图、
@@ -1390,21 +1391,15 @@ void main() {
       );
       expect(appModel, contains('builtInBangumi:!isBangumiServedByPlugin,'));
       final List<String> askers = <String>[
-        for (final FileSystemEntity entity in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (entity is File &&
-              entity.path.endsWith('.dart') &&
-              !entity.path
-                  .replaceAll(r'\', '/')
-                  .endsWith(
-                    'media/tracking/plugin/tracking_plugin_gate.dart',
-                  ) &&
+        for (final SourceFile entity in dartSourcesUnder('lib'))
+          if (!entity.path.endsWith(
+                'media/tracking/plugin/tracking_plugin_gate.dart',
+              ) &&
               RegExp(
                 r'^(?!\s*///).*\bisBangumiServedByPlugin\b',
                 multiLine: true,
-              ).hasMatch(entity.readAsStringSync()))
-            entity.path.replaceAll(r'\', '/'),
+              ).hasMatch(entity.text))
+            entity.path,
       ];
       expect(askers, <String>['lib/src/models/app_model.dart']);
       final List<String> offenders = <String>[
@@ -1430,14 +1425,8 @@ void main() {
             '第三方 WASM 源」这条能力接回来，必须先过 onlineMangaSource 合规门。',
       );
       final List<String> offenders = <String>[
-        for (final FileSystemEntity entity in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (entity is File &&
-              entity.path.endsWith('.dart') &&
-              entity.readAsStringSync().contains(
-                'package:fushi/src/media/manga/aidoku/',
-              ))
+        for (final SourceFile entity in dartSourcesUnder('lib'))
+          if (entity.text.contains('package:fushi/src/media/manga/aidoku/'))
             entity.path,
       ];
       expect(offenders, isEmpty);
@@ -1561,18 +1550,15 @@ void main() {
 
     test('外部打赏链接常量只在设置 schema 里被引用（新入口必须过同一道门）', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String normalized = e.path.replaceAll(r'\', '/');
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String normalized = e.path;
         if (normalized.endsWith('lib/src/utils/misc/official_links.dart') ||
             normalized.endsWith(
               'lib/src/settings/settings_schema_system.dart',
             )) {
           continue;
         }
-        final String src = e.readAsStringSync();
+        final String src = e.text;
         if (src.contains('kGitHubSponsorsUrl') ||
             src.contains('kKoFiUrl') ||
             src.contains('ko-fi.com') ||

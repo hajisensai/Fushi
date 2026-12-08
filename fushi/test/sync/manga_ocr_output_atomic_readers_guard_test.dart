@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 锁外探测目标的调用：`exists` / `stat` / `length`（含同步版）在 Windows 内核里
@@ -140,27 +142,15 @@ void main() {
   });
 
   test('全仓原子读之前不在锁外探测目标（exists / stat / length）', () {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
-      for (final FileSystemEntity package in Directory(
-        '../packages',
-      ).listSync())
-        if (package is Directory &&
-            Directory(p.join(package.path, 'lib')).existsSync())
-          Directory(p.join(package.path, 'lib')),
-    ];
     final Map<String, List<String>> offenders = <String, List<String>>{};
     int callers = 0;
-    for (final Directory root in roots) {
-      for (final FileSystemEntity entity in root.listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        if (p.basename(entity.path) == 'atomic_text_file.dart') continue;
-        final String source = entity.readAsStringSync();
-        if (!_atomicRead.hasMatch(source)) continue;
-        callers += 1;
-        final List<String> hits = outsideLockProbesBeforeAtomicReads(source);
-        if (hits.isNotEmpty) offenders[entity.path] = hits;
-      }
+    for (final SourceFile entity in productDartSources()) {
+      if (p.basename(entity.path) == 'atomic_text_file.dart') continue;
+      final String source = entity.text;
+      if (!_atomicRead.hasMatch(source)) continue;
+      callers += 1;
+      final List<String> hits = outsideLockProbesBeforeAtomicReads(source);
+      if (hits.isNotEmpty) offenders[entity.path] = hits;
     }
     expect(callers, greaterThanOrEqualTo(6), reason: '扫描范围不对：没找到调用方');
     expect(offenders, isEmpty);

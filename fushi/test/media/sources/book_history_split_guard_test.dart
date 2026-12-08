@@ -43,7 +43,7 @@ import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
 void main() {
   test('三个书族源恒 implementsHistory:false（翻了就把一本书的历史劈成两条）', () {
@@ -106,16 +106,11 @@ void main() {
       r'class\s+(\w+)\s+extends\s+ReaderMediaSource',
     );
     final Set<String> found = <String>{};
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
       // 走共享掩码：注释里写「EPUB / 漫画 / PDF 都 extends ReaderMediaSource」这类
       // 说明是资产，不该被当成一个真的声明（`media_item_edit_dialog_page.dart`
       // 里就有一句）。掩码与原文等长，正则窗口语义不变。
-      for (final RegExpMatch match in declaration.allMatches(
-        maskComments(entity.readAsStringSync()),
-      )) {
+      for (final RegExpMatch match in declaration.allMatches(entity.masked)) {
         found.add(match.group(1)!);
       }
     }

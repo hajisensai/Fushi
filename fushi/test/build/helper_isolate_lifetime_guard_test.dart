@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/scratch_root_reach.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// lib 里的辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），`spawnJobScopedIsolate`（不绑所有者）只留给
@@ -42,27 +43,26 @@ void main() {
     // fushi_lints 规则自己的提示文案）提到这个名字不是调用。根从 `packages/` 的目录
     // 枚举出来再按名单筛（扫描面 `packages/*/lib/**` 追得到根，选测才选得中本守卫）。
     final Set<String> reach = scratchRootReachPackages();
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
+    final List<String> roots = <String>[
+      'lib',
       for (final Directory pkg in Directory(
         '../packages',
       ).listSync().whereType<Directory>())
         if (reach.contains(p.basename(pkg.path)) &&
             Directory(p.join(pkg.path, 'lib')).existsSync())
-          Directory(p.join(pkg.path, 'lib')),
+          p.join(pkg.path, 'lib').replaceAll(r'\', '/'),
     ];
     final Set<String> seen = <String>{};
     int owned = 0;
-    for (final Directory root in roots) {
-      for (final FileSystemEntity f in root.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String text = f.readAsStringSync();
-        if (containsIdentifierCall(text, 'spawnOwnedIsolate')) owned++;
-        String rel = f.path.replaceAll(r'\', '/');
-        rel = rel.startsWith('../') ? rel.substring(3) : 'fushi/$rel';
-        if (rel == _helper || !_spawns(text)) continue;
-        seen.add(rel);
-      }
+    for (final SourceFile f in <SourceFile>[
+      for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+    ]) {
+      final String text = f.text;
+      if (containsIdentifierCall(text, 'spawnOwnedIsolate')) owned++;
+      String rel = f.path;
+      rel = rel.startsWith('../') ? rel.substring(3) : 'fushi/$rel';
+      if (rel == _helper || !_spawns(text)) continue;
+      seen.add(rel);
     }
     expect(
       seen.difference(_jobScoped).toList()..sort(),

@@ -21,6 +21,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
+
 DictionaryEntry _entry(
   String dictionary,
   String word,
@@ -262,8 +265,12 @@ void main() {
 
     test('宿主不再往 JS 注入隐藏名单；浏览器扩展的壳也不设', () {
       final List<String> offenders = <String>[];
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        if (f.text.contains('window.hiddenDictionaryNames')) {
+          offenders.add(_repoRel(f.path));
+        }
+      }
       for (final String dir in <String>[
-        'fushi/lib',
         'fushi/assets/browser_extension',
         'tools/browser-extension',
       ]) {
@@ -296,32 +303,22 @@ void main() {
     test('词典开关的判据只有 Dictionary.isTermHidden 一处', () {
       final List<String> offenders = <String>[];
       // 产品代码：app 的 lib/ 与各包的 lib/。
-      final List<Directory> roots = <Directory>[
-        Directory('$root/fushi/lib'),
-        for (final Directory pkg in Directory(
-          '$root/packages',
-        ).listSync().whereType<Directory>())
-          Directory('${pkg.path}/lib'),
-      ];
-      for (final Directory dir in roots) {
-        if (!dir.existsSync()) continue;
-        for (final FileSystemEntity f in dir.listSync(recursive: true)) {
-          if (f is! File || !f.path.endsWith('.dart')) continue;
-          final String path = f.path.replaceAll('\\', '/');
-          if (path.contains('/.dart_tool/') || path.contains('/build/')) {
-            continue;
-          }
-          final String source = f.readAsStringSync();
-          if (RegExp(r'\.isHidden\(\s*JapaneseLanguage').hasMatch(source) ||
-              RegExp(r'bool isHidden\(Language').hasMatch(source)) {
-            offenders.add(path.substring(root.length + 1));
-          }
+      for (final SourceFile f in productDartSources()) {
+        final String source = f.text;
+        if (RegExp(r'\.isHidden\(\s*JapaneseLanguage').hasMatch(source) ||
+            RegExp(r'bool isHidden\(Language').hasMatch(source)) {
+          offenders.add(_repoRel(f.path));
         }
       }
       expect(offenders, isEmpty);
     });
   });
 }
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 String _repoRoot() {
   Directory dir = Directory.current;

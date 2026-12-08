@@ -2,8 +2,6 @@
 // tests-for-changes: packages/fushi_engine/lib/**
 // 有声书字幕格式只有一份真相源（kAudiobookSubtitleExtensions）：各入口引用它而不是
 // 各写一份。此前同一组 srt/lrc/vtt/ass/ssa 手抄了七处，加一种格式就得记得改七处。
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/import/sidecar_finder.dart';
@@ -13,6 +11,8 @@ import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// 手抄的有声书字幕集合：一个集合 / 列表字面量（`{...}` 或 `[...]`，不论左边有没有
 /// 类型标注、字面量带不带 `<String>`）里同时出现 `'srt'` 与 `'lrc'`（带不带点都算）。
@@ -89,16 +89,17 @@ void main() {
   test('app 与引擎源码里没有手抄的有声书字幕集合', () {
     const String truth = 'media/audiobook/audiobook_subtitle_formats.dart';
     final List<String> offenders = <String>[];
-    for (final String root in <String>['lib', '../packages/fushi_engine/lib']) {
-      for (final FileSystemEntity entity in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll('\\', '/');
-        if (path.endsWith(truth) || path.endsWith('.g.dart')) continue;
-        if (_handCopiedSet.hasMatch(entity.readAsStringSync())) {
-          offenders.add(path);
-        }
+    for (final SourceFile entity in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
+      final String path = entity.path;
+      if (path.endsWith(truth)) continue;
+      if (_handCopiedSet.hasMatch(entity.text)) {
+        offenders.add(path);
       }
     }
     expect(offenders, isEmpty);

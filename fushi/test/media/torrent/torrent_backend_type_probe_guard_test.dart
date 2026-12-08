@@ -10,30 +10,26 @@
 // false，详情页的网络诊断横幅曾因此在下载任务页整片消失。本守卫钉死：lib 里
 // 不得对 TorrentBackend 的具体实现做 is / as / case / whereType 判断。
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
-const List<String> _roots = <String>[
-  'fushi/lib',
-  'packages/fushi_engine/lib',
-  'packages/fushi_server/lib',
-];
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 Map<String, String> _libSources() {
-  final Directory repo = Directory.current.parent;
   final Map<String, String> sources = <String, String>{};
-  for (final String root in _roots) {
-    for (final FileSystemEntity e in Directory(
-      p.join(repo.path, root),
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      sources[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
-          maskComments(e.readAsStringSync());
-    }
+  for (final SourceFile e in <SourceFile>[
+    for (final String corpusRoot in <String>[
+      'lib',
+      '../packages/fushi_engine/lib',
+      '../packages/fushi_server/lib',
+    ])
+      ...dartSourcesUnder(corpusRoot),
+  ]) {
+    sources[_repoRel(e.path)] = e.masked;
   }
   return sources;
 }
