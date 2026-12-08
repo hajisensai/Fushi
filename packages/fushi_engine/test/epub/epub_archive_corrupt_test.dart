@@ -147,7 +147,10 @@ void main() {
         reason: 'peak RSS ${report.baseline} -> ${report.peak}',
       );
     });
-  });
+    // 每条用例都起一个全新 Dart VM（从源码 JIT 编 EPUB 解析器）再解压 / 落盘 512 MiB，
+    // 量的是峰值内存、不是耗时；package:test 默认的 30 秒单测上限是给进程内用例的，
+    // CI 分片并发时这一套稳定超过它（run 48061244317 的超时）。按这组的实际工作量给上限。
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('intact EPUB still parses', () {
     final File ok = File(p.join(tmp.path, 'ok.epub'))

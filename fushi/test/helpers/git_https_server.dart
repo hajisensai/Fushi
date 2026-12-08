@@ -43,29 +43,45 @@ class GitHttpsServer {
     for (final String v in <String>[real, from, to]) {
       if (v.contains("'")) throw ArgumentError.value(v, 'quote');
     }
+    writeFakeCommand(
+      path,
+      bash: bash,
+      script:
+          '#!/usr/bin/env bash\n'
+          // Out of PATH for what the real git starts (a partial clone\'s
+          // lazy fetch): Git for Windows would find this script and fail on
+          // its #! line. The children keep the -c options anyway.
+          'self=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)\n'
+          'IFS=: read -ra dirs <<< "\$PATH"\n'
+          'keep=\n'
+          'for d in "\${dirs[@]}"; do\n'
+          '  [ "\$d" = "\$self" ] || keep="\${keep:+\$keep:}\$d"\n'
+          'done\n'
+          'export PATH="\$keep"\n'
+          "from='$from'\n"
+          "to='$to'\n"
+          'args=()\n'
+          'for a in "\$@"; do\n'
+          '  case "\$a" in "\$from"*) a="\$to\${a#"\$from"}" ;; esac\n'
+          '  args+=("\$a")\n'
+          'done\n'
+          "exec '$real' -c http.sslVerify=false \"\${args[@]}\"\n",
+    );
+  }
+
+  /// 在 [path] 写一个假命令（bash 脚本 [script]）并设可执行位，放进 PATH 前面顶替真命令。
+  ///
+  /// 写与 chmod 是同一步：只写不 chmod 的脚本，Linux / macOS 上 bash 按 PATH 找命令时
+  /// 直接跳过（Git for Windows 不看可执行位，于是只在 POSIX 上红——dist_shim_update 的
+  /// 假 `df` 曾因此失效、跑的是真 df）。
+  static void writeFakeCommand(
+    String path, {
+    required String bash,
+    required String script,
+  }) {
     File(path)
       ..parent.createSync(recursive: true)
-      ..writeAsStringSync(
-        '#!/usr/bin/env bash\n'
-        // Out of PATH for what the real git starts (a partial clone\'s
-        // lazy fetch): Git for Windows would find this script and fail on
-        // its #! line. The children keep the -c options anyway.
-        'self=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)\n'
-        'IFS=: read -ra dirs <<< "\$PATH"\n'
-        'keep=\n'
-        'for d in "\${dirs[@]}"; do\n'
-        '  [ "\$d" = "\$self" ] || keep="\${keep:+\$keep:}\$d"\n'
-        'done\n'
-        'export PATH="\$keep"\n'
-        "from='$from'\n"
-        "to='$to'\n"
-        'args=()\n'
-        'for a in "\$@"; do\n'
-        '  case "\$a" in "\$from"*) a="\$to\${a#"\$from"}" ;; esac\n'
-        '  args+=("\$a")\n'
-        'done\n'
-        "exec '$real' -c http.sslVerify=false \"\${args[@]}\"\n",
-      );
+      ..writeAsStringSync(script);
     final ProcessResult mode = Process.runSync(bash, <String>[
       '-c',
       r'chmod +x "$1"',

@@ -4703,8 +4703,9 @@ html.eink.global-lookup body {
 }
 
 /* 拍板台 b1JDe8McbS：Apple 设计系统下的额外制卡按钮（覆盖上面统一的 44pt 圆形图标按钮）。
-   html.fushi-glass-host 开头，生成器整条丢弃（扩展没有 Apple 设计系统）。 */
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button {
+   与 Apple 层其余规则同根（html.fushi-apple:not(.eink)，用户 2026-11-29：桌面全局查词窗、
+   扩展、app 内弹窗同一层，宿主透不透明不影响设计系统外观）。 */
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button {
     width: auto;
     min-width: 44px;
     padding: 6px 10px;
@@ -4714,19 +4715,19 @@ html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-s
     color: var(--md-primary, var(--primary-color));
 }
 
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
     border-radius: 22px;
 }
 
 /* 方案按钮的制卡态在 Apple 下与「+」同口径：✓ 回前景色，最新可改 ✓↩ 用系统绿。 */
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
     color: var(--text-color);
 }
 
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.latest {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button.latest {
     color: #34c759;
 }
 
-html.fushi-glass-host.fushi-apple[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
+html.fushi-apple:not(.eink)[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
     color: #30d158;
 }

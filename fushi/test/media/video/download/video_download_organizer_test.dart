@@ -122,6 +122,19 @@ void main() {
     expect(mapping.remoteToLocal('/srv/downloads-other/E01.mkv'), isNull);
   });
 
+  test('远端根是文件系统根 `/` 时回程不拼出 `//` 开头的 UNC 形路径', () {
+    final VideoDownloadPathMapping mapping = VideoDownloadPathMapping(
+      remoteRoot: '/',
+      localRoot: _localRoot,
+    );
+    expect(mapping.remoteRoot, '/');
+    expect(
+      mapping.localToRemote(p.joinAll(<String>[_localRoot, 'Show', 'E01.mkv'])),
+      '/Show/E01.mkv',
+    );
+    expect(mapping.localToRemote(_localRoot), '/');
+  });
+
   test(
     'episodic organizer uses managed naming and backend-only mutation',
     () async {
