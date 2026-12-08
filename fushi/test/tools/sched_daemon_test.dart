@@ -519,7 +519,7 @@ void main() {
       final _FakeRemote r1 = _FakeRemote('r1')
         ..autoFinish = true
         // Warm on every other read, as a record another scheduler rewrites.
-        ..warmOf = (int slot) => reads++.isEven ? 'abcdef0123456789' : null;
+        ..warmOf = (int slot) => (reads++).isEven ? 'abcdef0123456789' : null;
       final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
