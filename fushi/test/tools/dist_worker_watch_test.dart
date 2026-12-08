@@ -987,13 +987,27 @@ kill "$live"
       expect(err, contains('its process is gone'));
     });
 
-    test('a prepare ends with its exit code as the last stdout line, also '
-        'one of its command\'s own 255 (BUG-5974)', () async {
-      final ProcessResult r = await watch('echo ran; exit 255');
+    test('a prepare ends with its exit code and the step\'s nonce as the '
+        'last stdout line, also one of its command\'s own 255; the command '
+        'never sees the nonce; with none sent, no line (BUG-5974)', () async {
+      const String nonce = '0123456789abcdef0123456789abcdef';
+      final ProcessResult r = await watch(
+        r'echo "ran nonce=${DIST_EXIT_NONCE:-}"; exit 255',
+        env: <String, String>{'DIST_EXIT_NONCE': nonce},
+      );
       expect(r.exitCode, 255, reason: '${r.stderr}');
       final List<String> out = '${r.stdout}'.trim().split('\n');
-      expect(out, contains('ran'));
-      expect(out.last, '$kDistExitMarker 255');
+      expect(out, contains('ran nonce='));
+      expect(out.last, '$kDistExitMarker $nonce 255');
+
+      for (final String sent in <String>['', 'not-hex']) {
+        final ProcessResult n = await watch(
+          'echo ran; exit 3',
+          env: <String, String>{'DIST_EXIT_NONCE': sent},
+        );
+        expect(n.exitCode, 3, reason: '${n.stderr}');
+        expect('${n.stdout}', isNot(contains(kDistExitMarker)), reason: sent);
+      }
     });
   });
 

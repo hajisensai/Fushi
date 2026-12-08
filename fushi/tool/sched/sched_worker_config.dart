@@ -12,6 +12,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import '../test_flow/dist_plan.dart'
     show DistPlatform, kDistItestCapability, kDistToolchainMissing;
@@ -98,36 +99,108 @@ int distRemoteExitCode(
 
 /// The line a worker script writes to **stdout** as the last thing before
 /// it exits from work it started (worker_proc.sh `WP_EXIT`, `wp_exit`):
-/// `<marker> <exit code>` -- at the end of a batch / analyze / build /
-/// prepare (worker_watch.sh) and in its TERM / INT / HUP trap. On stdout, after everything the work printed
-/// there, so whoever reads it has the work's whole output (BUG-5974). Not
-/// written when the script turns the work down before it starts (busy,
-/// refused, short of memory, toolchain missing): those keep their tags
-/// ([distRemoteExitCode]). Not part of the step's output.
+/// `<marker> <nonce> <exit code>` -- at the end of a batch / analyze /
+/// build / prepare (worker_watch.sh) and in its TERM / INT / HUP trap. On stdout, after everything the
+/// work printed there, so whoever reads it has the work's whole output
+/// (BUG-5974). Not written when the script turns the work down before it
+/// starts (busy, refused, short of memory, toolchain missing): those keep
+/// their tags ([distRemoteExitCode]). Not part of the step's output. Read
+/// with [DistExitLine] only.
 const String kDistExitMarker = '::fushi-dist exit::';
 
-/// The exit code a [kDistExitMarker] line carries; null for any other line.
-int? distExitMarkerLine(String line) {
-  final String l = line.trim();
-  if (!l.startsWith('$kDistExitMarker ')) return null;
-  return int.tryParse(l.substring(kDistExitMarker.length).trim());
-}
-
-/// A step's whole stdout read at once (a prepare under worker_watch.sh):
-/// the code of its last [kDistExitMarker] line (null: none came) and the
-/// output without those lines, which are no output of the step.
-({int? marked, String out}) distSplitExitMarker(String stdout) {
-  int? marked;
-  final StringBuffer out = StringBuffer();
-  for (final String line in const LineSplitter().convert(stdout)) {
-    final int? said = distExitMarkerLine(line);
-    if (said != null) {
-      marked = said;
-    } else {
-      out.writeln(line);
+/// The exit line one remote step may end with ([kDistExitMarker]), and the
+/// only reader of it. The scheduler makes a [nonce] for each step and sends
+/// it in the step's environment (`DIST_EXIT_NONCE`, [env]); worker_proc.sh
+/// takes it out of the environment before the work starts, so nothing the
+/// work prints can know it. A line counts only when it is, byte for byte,
+/// `<marker> <nonce> <code>` and the **last line** of the step's stdout:
+/// a test or a build log that prints a marker line (its own nonce, an old
+/// one, padded, or followed by more output) is output, not the step's end,
+/// and a session cut after such a line has no exit line -- the link, not a
+/// verdict (BUG-5974).
+final class DistExitLine {
+  DistExitLine(this.nonce) : _prefix = '$kDistExitMarker $nonce ' {
+    if (!_nonceShape.hasMatch(nonce)) {
+      throw ArgumentError.value(nonce, 'nonce', 'not 16-64 lowercase hex');
     }
   }
-  return (marked: marked, out: out.toString());
+
+  /// A fresh line for one step: 128 bits from a secure source.
+  factory DistExitLine.fresh([Random? random]) {
+    final Random r = random ?? Random.secure();
+    return DistExitLine(
+      <String>[
+        for (int i = 0; i < 16; i++)
+          r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ].join(),
+    );
+  }
+
+  static final RegExp _nonceShape = RegExp(r'^[0-9a-f]{16,64}$');
+  static final RegExp _code = RegExp(r'^-?[0-9]{1,9}$');
+
+  final String nonce;
+  final String _prefix;
+
+  /// The environment word that sends [nonce] to the worker script.
+  String get env => 'DIST_EXIT_NONCE=$nonce';
+
+  /// The code [line] says when it is this step's exit line, exactly (no
+  /// trimming: a padded line is output); null for any other line. Whether
+  /// it is the last line is the caller's to know ([DistExitTail], [split]).
+  int? code(String line) {
+    if (!line.startsWith(_prefix)) return null;
+    final String c = line.substring(_prefix.length);
+    return _code.hasMatch(c) ? int.parse(c) : null;
+  }
+
+  /// A step's whole stdout read at once: the code of its exit line when its
+  /// last line is one (null otherwise) and the output without that line.
+  ({int? marked, String out}) split(String stdout) {
+    final List<String> lines = const LineSplitter().convert(stdout);
+    final int? marked = lines.isEmpty ? null : code(lines.last);
+    if (marked == null) return (marked: null, out: stdout);
+    lines.removeLast();
+    return (marked: marked, out: lines.map((String l) => '$l\n').join());
+  }
+}
+
+/// [DistExitLine] over a step's stdout as it streams, line by line: a line
+/// that looks like the exit line is held back until the next one comes (it
+/// was output, and goes on as such) or the stream ends (it was the last:
+/// [marked]).
+final class DistExitTail {
+  DistExitTail(this.line, this.onOutput);
+
+  /// Null: the step was sent no nonce, so it has no exit line.
+  final DistExitLine? line;
+
+  /// Every line of the step's output, in order.
+  final void Function(String line) onOutput;
+
+  String? _held;
+  int? _heldCode;
+
+  /// The next stdout line.
+  void add(String l) {
+    final String? held = _held;
+    if (held != null) {
+      _held = null;
+      _heldCode = null;
+      onOutput(held);
+    }
+    final int? c = line?.code(l);
+    if (c != null) {
+      _held = l;
+      _heldCode = c;
+      return;
+    }
+    onOutput(l);
+  }
+
+  /// The exit line's code once stdout has ended: the last line's when it
+  /// was the exit line.
+  int? get marked => _heldCode;
 }
 
 /// The line worker_run.sh writes to stderr when, as its batch ends, its own
@@ -199,8 +272,13 @@ final class DistRemoteUnmarked extends DistRemoteEnd {
   final int code;
 }
 
-/// How a remote step ended: [marked] is the code of its [kDistExitMarker]
-/// line (the last one), null when none came; [sshExit] is ssh's exit code.
+/// How a remote step ended: [marked] is the code of its exit line
+/// ([DistExitLine]: this step's nonce, the last line of its stdout), null
+/// when none came; [sshExit] is ssh's exit code. Every ssh step is read
+/// through this -- batches, prepares and the control steps (lock, kill,
+/// install, probe), which have no exit line -- so a dropped link or a
+/// remote process ended by a signal is never taken for an exit code of the
+/// far end's script.
 DistRemoteEnd distRemoteEnd(
   int sshExit, {
   required int? marked,
@@ -216,6 +294,18 @@ DistRemoteEnd distRemoteEnd(
     distRemoteExitCode(sshExit, printedNothing: printedNothing, stderr: stderr),
   );
 }
+
+/// What a session that brought no exit code of the far end's script was
+/// ([DistRemoteConnectionLost], [DistRemoteAbnormal]), in words; null for
+/// one that did ([DistRemoteMarked], [DistRemoteUnmarked]).
+String? distRemoteNoAnswer(DistRemoteEnd end) => switch (end) {
+  DistRemoteConnectionLost(sshExit: final int e) =>
+    'ssh connection failed (exit $e, no exit line from the worker)',
+  DistRemoteAbnormal(sshExit: final int e) =>
+    'the remote process ended abnormally (ssh exit $e: ended by a signal, '
+        'no exit line from the worker)',
+  DistRemoteMarked() || DistRemoteUnmarked() => null,
+};
 
 enum DistWorkerKind {
   /// This checkout (the scheduler's local node).
@@ -247,6 +337,7 @@ class DistWorkerConfig {
     this.identity,
     this.workdir = 'fushi-dist/work',
     this.seedRepo,
+    this.scratchDir,
     this.path = const <String>[],
     this.prepareEnv = const <String, String>{},
     this.concurrency,
@@ -288,6 +379,13 @@ class DistWorkerConfig {
   /// fresh [workdir] through `objects/info/alternates`, so the first push only
   /// sends what that clone lacks.
   final String? seedRepo;
+
+  /// `"scratchDir"` (ssh-trusted only): the absolute directory on the worker
+  /// its batches' temp roots go in (worker_run.sh DIST_SCRATCH_DIR,
+  /// BUG-5982) -- on disk, never a tmpfs. Null: the worker's own setting
+  /// (~/.fushi-dist/scratch-dir), else /var/tmp. A shim worker's is its
+  /// owner's setting there.
+  final String? scratchDir;
 
   /// Entries prepended to the remote PATH (a non-interactive ssh shell does
   /// not read the login profile). `$HOME` is expanded remotely.
@@ -331,6 +429,7 @@ class DistWorkerConfig {
     identity: identity,
     workdir: '$workdir-$index',
     seedRepo: workdir,
+    scratchDir: scratchDir,
     path: path,
     prepareEnv: prepareEnv,
     concurrency: concurrency,
@@ -345,6 +444,7 @@ class DistWorkerConfig {
   static final RegExp _relPath = RegExp(r'^[A-Za-z0-9_./-]+$');
   static final RegExp _pathEntry = RegExp(r'^[A-Za-z0-9_./$~-]+$');
   static final RegExp _envKey = RegExp(r'^[A-Z_][A-Z0-9_]*$');
+  static final RegExp _absPath = RegExp(r'^/[A-Za-z0-9_./-]*$');
 
   static DistWorkerConfig fromJson(Map<String, Object?> json) {
     String str(String key, {bool required = false}) {
@@ -383,6 +483,7 @@ class DistWorkerConfig {
       for (final String key in <String>[
         'workdir',
         'seedRepo',
+        'scratchDir',
         'path',
         'prepareEnv',
       ]) {
@@ -438,6 +539,20 @@ class DistWorkerConfig {
         throw DistConfigError(
           'worker $name: "$p" must be a plain path '
           'relative to the remote home',
+        );
+      }
+    }
+    final String scratch = str('scratchDir');
+    if (scratch.isNotEmpty) {
+      if (kind != DistWorkerKind.sshTrusted) {
+        throw DistConfigError(
+          'worker $name: "scratchDir" is for ssh-trusted workers (a local '
+          'batch uses this machine\'s temp dir)',
+        );
+      }
+      if (!_absPath.hasMatch(scratch) || scratch.split('/').contains('..')) {
+        throw DistConfigError(
+          'worker $name: "scratchDir" must be a plain absolute path',
         );
       }
     }
@@ -498,6 +613,7 @@ class DistWorkerConfig {
       identity: identity.isEmpty ? null : identity,
       workdir: workdir,
       seedRepo: seed.isEmpty ? null : seed,
+      scratchDir: scratch.isEmpty ? null : scratch,
       path: path,
       prepareEnv: prepareEnv,
       concurrency: concurrency as int?,
