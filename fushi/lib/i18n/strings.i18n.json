@@ -11961,6 +11961,7 @@
   "srs_note_types_templates_hint": "Each template makes one card; open one to change its layout",
   "srs_note_types_term_chip": "Lookup matches: $name",
   "srs_note_types_term_field": "Word field",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Review marks in the lookup popup match words against this field",
   "srs_note_types_term_field_none": "None",
   "srs_note_types_title": "Note types",

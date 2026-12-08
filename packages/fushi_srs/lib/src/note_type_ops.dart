@@ -433,9 +433,11 @@ class SrsNoteTypeChangePlan {
 /// 算一条笔记从 [from] 换到 [to] 要写的东西。
 ///
 /// [fieldMap]：新 fieldId → 旧 fieldId（null = 留空；一个旧字段可以给多个新字段）。
-/// [templateMap]：新 templateId → 旧 templateId（null = 新卡从头学；一个旧模板最多给一个新模板），
-/// 只在普通 → 普通时使用。涉及填空类型时按 Anki 的口径「卡片序号不变」：
-/// 普通 → 填空：第 i 个旧模板的卡 → c(i+1)；填空 → 填空：cN → cN；填空 → 普通：cN → 第 N 个新模板。
+/// 卡片部分见 [srsPlanCardLinks]。
+///
+/// 这是判定的参照口径：真正的写入由内核逐条笔记做（`SrsDbStore.writeRetype`，
+/// native/fushi_fsrs/src/store/gen4/cmd/writes_retype.rs 与这里逐条相同，等价性测试
+/// packages/fushi_engine/test/srs/srs_bulk_ops_equivalence_test.dart 钉住）；宿主不再整批物化笔记来算它（BUG-5176 / BUG-5940）。
 SrsNoteTypeChangePlan srsPlanNoteTypeChange({
   required SrsNoteView note,
   required SrsNoteTypeView from,
@@ -450,11 +452,42 @@ SrsNoteTypeChangePlan srsPlanNoteTypeChange({
     final String want = src == null ? '' : note.field(src);
     if (want != note.field(f.id)) values[f.id] = want;
   }
+  final SrsCardLinkPlan cards = srsPlanCardLinks(
+    noteId: note.id,
+    from: from,
+    to: to,
+    templateMap: templateMap,
+    existingCards: existingCards,
+  );
+  return SrsNoteTypeChangePlan(
+    noteId: note.id,
+    fieldValues: values,
+    cardLinks: cards.links,
+    droppedCards: cards.dropped,
+  );
+}
 
+/// 一条笔记换类型时卡片的去向：[links] 新 cardId → 旧 cardId（新卡继承旧卡的复习历史与标志），
+/// [dropped] 没有去处的旧卡（原本可见的）。
+typedef SrsCardLinkPlan = ({Map<String, String> links, List<String> dropped});
+
+/// 只看卡片（不看字段正文）算一条笔记换类型后卡的去向。「更改笔记类型」的预演只要这一部分（会接走 /
+/// 丢掉几张卡），所以预演只读卡片缓存的几列，不物化笔记（BUG-5940）。
+///
+/// [templateMap]：新 templateId → 旧 templateId（null = 新卡从头学；一个旧模板最多给一个新模板），
+/// 只在普通 → 普通时使用。涉及填空类型时按 Anki 的口径「卡片序号不变」：
+/// 普通 → 填空：第 i 个旧模板的卡 → c(i+1)；填空 → 填空：cN → cN；填空 → 普通：cN → 第 N 个新模板。
+SrsCardLinkPlan srsPlanCardLinks({
+  required String noteId,
+  required SrsNoteTypeView from,
+  required SrsNoteTypeView to,
+  required Map<String, String?> templateMap,
+  required List<SrsExistingCard> existingCards,
+}) {
   final Map<String, String> links = <String, String>{};
   final Set<String> linkedOld = <String>{};
   void link(String newTemplateId, int newClozeOrd, SrsExistingCard old) {
-    final String newCard = SrsIds.card(note.id, newTemplateId, newClozeOrd);
+    final String newCard = SrsIds.card(noteId, newTemplateId, newClozeOrd);
     if (newCard == old.cardId || linkedOld.contains(old.cardId)) return;
     links[newCard] = old.cardId;
     linkedOld.add(old.cardId);
@@ -498,11 +531,9 @@ SrsNoteTypeChangePlan srsPlanNoteTypeChange({
       }
     }
   }
-  return SrsNoteTypeChangePlan(
-    noteId: note.id,
-    fieldValues: values,
-    cardLinks: links,
-    droppedCards: <String>[
+  return (
+    links: links,
+    dropped: <String>[
       for (final SrsExistingCard c in cards)
         if (!c.hidden && !linkedOld.contains(c.cardId)) c.cardId,
     ],

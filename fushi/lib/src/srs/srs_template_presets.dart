@@ -113,7 +113,7 @@ bool _isContent(SrsFieldDef f) => switch (srsFieldKind(f)) {
 
 SrsFieldDef? _termField(SrsNoteTypeView type) =>
     type.fields
-        .where((SrsFieldDef f) => f.id == type.termFieldId)
+        .where((SrsFieldDef f) => f.id == type.effectiveTermFieldId)
         .firstOrNull ??
     type.fields.where(_isContent).firstOrNull;
 

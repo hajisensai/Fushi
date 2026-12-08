@@ -156,7 +156,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'syncConflicts': '{edits:map,items:list}',
   'instantDueCardIds': 'null',
   'previewNoteTypeChange':
-      '{from:{id:str,tag:str},plans:[{dropped:list,fields:map,links:map,note:str}],to:{id:str,tag:str}}',
+      '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
+  'sourceTypeOf': '{type:{id:str,tag:str}}',
   'editHistory':
       '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
   'canonicalIds': '[str]',
@@ -381,6 +382,9 @@ void main() {
             'ids': <String>[note],
           },
           SrsCollectionOp.noteIdsOfType: <String, Object?>{'type': type},
+          SrsCollectionOp.sourceTypeOf: <String, Object?>{
+            'ids': <String>[note],
+          },
           SrsCollectionOp.browseCommand: <String, Object?>{
             'request': <String, Object?>{'op': SrsKernelOp.browseClose.wire},
           },
@@ -1075,18 +1079,19 @@ void main() {
             }),
           ),
           (
-            'result.plans[0].dropped',
+            'result.dropped',
             () => SrsRemoteWire.noteTypeChangeFrom(<String, Object?>{
               'from': <String, Object?>{'id': 'a', 'tag': 't'},
               'to': <String, Object?>{'id': 'b', 'tag': 't'},
-              'plans': <Object?>[
-                <String, Object?>{
-                  'note': 'n',
-                  'fields': <String, Object?>{},
-                  'links': <String, Object?>{},
-                  'dropped': 'x',
-                },
-              ],
+              'linked': 0,
+              'dropped': 'x',
+            }),
+          ),
+          (
+            'result',
+            () => SrsRemoteWire.sourceTypeFrom(<String, Object?>{
+              'type': <String, Object?>{'id': 'a', 'tag': 't'},
+              'mixed': true,
             }),
           ),
           (

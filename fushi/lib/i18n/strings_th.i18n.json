@@ -11961,6 +11961,7 @@
   "srs_note_types_templates_hint": "แต่ละเทมเพลตสร้างการ์ดหนึ่งใบ เปิดเทมเพลตเพื่อเปลี่ยนเลย์เอาต์",
   "srs_note_types_term_chip": "การค้นหาจับคู่: $name",
   "srs_note_types_term_field": "ฟิลด์คำศัพท์",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "เครื่องหมายการทบทวนในป๊อปอัปค้นหาจะจับคู่คำกับฟิลด์นี้",
   "srs_note_types_term_field_none": "ไม่มี",
   "srs_note_types_title": "ประเภทโน้ต",

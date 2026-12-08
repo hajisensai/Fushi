@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5227 条。点号进各自文件。
+> 共 5231 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -56,6 +56,10 @@
 | [BUG-5946](bugs/BUG-5946-word-audio-tts-ignores-entry-dictionary-language.md) | ✅ | ✅ | 单词音频 TTS 兜底（系统语音）不认词条出自的词典：中日词典都装着时中文词按日语念 |
 | [BUG-5945](bugs/BUG-5945-word-audio-tts-reads-romanized-reading.md) | ✅ | ✅ | 单词音频 TTS 兜底念读音栏的转写：中文词条念拼音（qiǎng）而不是汉字（搶） |
 | [BUG-5944](bugs/BUG-5944-lookup-audio-button-hidden-with-tts-fallback.md) | ✅ | ✅ | 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响 |
+| [BUG-5943](bugs/BUG-5943-srs-imported-note-type-no-word-field.md) | ✅ | ✅ | srs-imported-note-type-no-word-field |
+| [BUG-5942](bugs/BUG-5942-alias-gate-per-op-query.md) | ✅ | ✅ | 批量写入时别名闸对同一个实体的每条修改各查一次索引「出现过没有」：换笔记类型一条笔记二十几次 |
+| [BUG-5941](bugs/BUG-5941-retype-apply-slow.md) | ✅ | ✅ | 「更改笔记类型」执行一万多条笔记要两分多钟：内核换类型段每条笔记把整条笔记的修改行按类拼好几遍、逐键整份重解析 |
+| [BUG-5940](bugs/BUG-5940-change-note-type-oom.md) | ✅ | ✅ | 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退 |
 | [BUG-5939](bugs/BUG-5939-windows-webview-texture-half-pixel.md) | ✅ | ✅ | Windows 分数 DPI 下 WebView 纹理原点落在半像素，弹窗偶发发糊错位 |
 | [BUG-5938](bugs/BUG-5938-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
 | [BUG-5937](bugs/BUG-5937-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |

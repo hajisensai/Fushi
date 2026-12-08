@@ -909,7 +909,7 @@ Map<String, String> srsRepositionRoleFields(
 
   final String? expression =
       byToken('{expression}') ??
-      noteType.termFieldId ??
+      noteType.effectiveTermFieldId ??
       noteType.fields.firstOrNull?.id;
   final String? reading = byToken('{reading}');
   final String? rank = byToken('{frequency-harmonic-rank}');

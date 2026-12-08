@@ -11961,6 +11961,7 @@
   "srs_note_types_templates_hint": "每個範本產生一張卡；點進去修改它的版面",
   "srs_note_types_term_chip": "查詞按：$name",
   "srs_note_types_term_field": "詞條欄位",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "查詞彈出視窗按這個欄位比對單詞、顯示複習標記",
   "srs_note_types_term_field_none": "不參與",
   "srs_note_types_title": "筆記類型",

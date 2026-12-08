@@ -11961,6 +11961,7 @@
   "srs_note_types_templates_hint": "各テンプレートから 1 枚のカードが作られます。開くとレイアウトを変更できます",
   "srs_note_types_term_chip": "検索の照合：$name",
   "srs_note_types_term_field": "単語フィールド",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "検索ポップアップの復習マークは、このフィールドで単語を照合します",
   "srs_note_types_term_field_none": "なし",
   "srs_note_types_title": "ノートタイプ",

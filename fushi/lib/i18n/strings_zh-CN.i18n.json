@@ -11961,6 +11961,7 @@
   "srs_note_types_templates_hint": "每个模板生成一张卡；点进去改它的版面",
   "srs_note_types_term_chip": "查词按：$name",
   "srs_note_types_term_field": "词条字段",
+  "srs_note_types_term_field_auto": "自动（按字段名）",
   "srs_note_types_term_field_hint": "查词弹窗按这个字段匹配单词、显示复习标记",
   "srs_note_types_term_field_none": "不参与",
   "srs_note_types_title": "笔记类型",

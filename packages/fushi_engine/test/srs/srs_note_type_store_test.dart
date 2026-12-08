@@ -409,7 +409,6 @@ void main() {
       final SrsNoteTypeChangePreview p = await a.previewNoteTypeChange(
         noteIds: <String>[note],
         targetTypeId: to,
-        fieldMap: fieldMap,
         templateMap: tplMap,
       );
       expect(p.droppedCards, 1);
