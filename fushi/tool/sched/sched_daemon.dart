@@ -2058,7 +2058,7 @@ class SchedDaemon {
           },
           warm: <int, String>{
             for (int i = 0; i < n.remote.slots; i++)
-              if (n.remote.warmCommit(i) != null) i: n.remote.warmCommit(i)!,
+              if (n.remote.warmCommit(i) case final String c) i: c,
           },
         ),
     ];
@@ -4022,8 +4022,8 @@ class SchedDaemon {
           .length;
       final List<String> warm = <String>[
         for (int i = 0; i < n.remote.slots; i++)
-          if (n.remote.warmCommit(i) != null)
-            '${schedSlotMark(i)} ${n.remote.warmCommit(i)!.substring(0, n.remote.warmCommit(i)!.length.clamp(0, 10))}',
+          if (n.remote.warmCommit(i) case final String c)
+            '${schedSlotMark(i)} ${c.substring(0, c.length.clamp(0, 10))}',
       ];
       final String scripts = schedScriptsStatus(
         n.scripts,
