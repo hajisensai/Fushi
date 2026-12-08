@@ -8,8 +8,6 @@
 // tests-for-changes: packages/fushi_engine/test/**
 // tests-for-changes: packages/fushi_server/lib/**
 
-import 'dart:io';
-
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -18,7 +16,6 @@ import 'package:fushi_core/fushi_core.dart' show managedLedgerAreaIds;
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/storage_derivation_scan.dart';
 
 /// 第 3 批 D3 守卫（BUG-5825）：受管文件账本覆盖的区域只有一个删除者——回收器
 /// `ManagedFileKeeper`。
