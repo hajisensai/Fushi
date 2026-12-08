@@ -1129,6 +1129,10 @@ jobs:
   # 任选其一、谁先绿谁算（ruleset 表达不了「或」，两边写同一个 context）。只写 success，绝不写
   # pending / failure：那会盖掉另一边先到的绿；红的细节看 ci-required 与各 job。fork PR 的
   # GITHUB_TOKEN 只读、写不了 status，跳过：外部 PR 只能在许可后跑 local_gate。
+  # `gate` 两边同一含义（2026-12-08）：这次改动不带进新红。本机门对 merge-base 比，只挡新红，
+  # 既有红须有开着的 BUG 文件登记；这里不做基线比较，要求托管快门全绿——全绿蕴含无新红，是同一
+  # 含义下更严的证明。develop 带着既有红时这里写不出 gate，走本机门。改语义两边一起改
+  # （local_gate.dart 文件头、docs/agent/rules-detail.md「合并走集成 PR」）。
   gate-status:
     needs: [ci-required]
     if: ${{ success() && github.event.pull_request.head.repo.fork != true }}
@@ -1149,5 +1153,5 @@ jobs:
         set -euo pipefail
         gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
           -f state=success -f context=gate \
-          -f "description=hosted: main.yml fast gate green (ci-required)" \
+          -f "description=hosted: main.yml fast gate all green (ci-required), so no new red" \
           -f "target_url=$RUN_URL"
