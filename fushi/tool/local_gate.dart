@@ -1073,12 +1073,7 @@ Future<int> _gate(LocalGateOptions o) async {
     );
     if (r == null) continue;
     final GateItemRecord i = r.items[k.key]!;
-    found[k.key] = GateVerdict(
-      true,
-      'reused from ${r.sha.substring(0, 10)} (same inputs): ${i.summary}',
-      reds: i.reds,
-      key: k.value,
-    );
+    found[k.key] = GateVerdict(true, i.summary, reds: i.reds, key: k.value);
     reusedFrom[k.key] = r.sha;
   }
   final GatePrior? prior = _priorFor(root, sha, records);
@@ -1095,8 +1090,7 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     found[item] = GateVerdict(
       true,
-      'reused from ${prior.record.sha.substring(0, 10)} (same tree): '
-      '${i.summary}',
+      i.summary,
       reds: i.reds,
       suites: i.suites,
       packages: i.packages,
@@ -1155,7 +1149,8 @@ Future<int> _gate(LocalGateOptions o) async {
       name,
       checked.ok ? GateState.success : GateState.failure,
       reusedFrom.containsKey(name)
-          ? checked.summary
+          ? 'reused from ${reusedFrom[name]!.substring(0, 10)} (same inputs): '
+                '${checked.summary}'
           : '${checked.summary} (${_elapsed(t.elapsed)})',
     );
   }
