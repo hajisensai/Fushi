@@ -16,6 +16,7 @@ import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/book_stream_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
@@ -128,6 +129,7 @@ void main() {
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
+      completedEpubBookKeysOneShotOverride(),
       srtBooksProvider.overrideWith(
         (ref) => Future<List<SrtBook>>.value(srtBooks),
       ),
