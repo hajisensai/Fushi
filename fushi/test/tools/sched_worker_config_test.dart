@@ -68,6 +68,38 @@ void main() {
     );
     expect(mac.platform, DistPlatform.macos);
     expect(mac.workdir, 'fushi-dist/work');
+    expect(mac.scratchDir, isNull);
+    final DistWorkerConfig linux = workers.firstWhere(
+      (DistWorkerConfig w) => w.name == 'self-linux',
+    );
+    expect(linux.scratchDir, '/var/tmp');
+    expect(linux.slot(2).scratchDir, '/var/tmp');
+  });
+
+  test('scratchDir (BUG-5982): an absolute plain path, ssh-trusted only', () {
+    DistWorkerConfig one(String kind, String scratch) => readDistWorkers(
+      '{"workers": [{"name": "n", "kind": "$kind", "os": "linux", '
+      '"host": "u@h", "scratchDir": "$scratch"}]}',
+    ).single;
+    expect(one('ssh-trusted', '/data/scratch').scratchDir, '/data/scratch');
+    for (final String bad in <String>['rel/dir', '/a/../b', r'/a b', r'/$x']) {
+      expect(
+        () => one('ssh-trusted', bad),
+        throwsA(isA<DistConfigError>()),
+        reason: bad,
+      );
+    }
+    expect(
+      () => one('ssh-shim', '/data/scratch'),
+      throwsA(isA<DistConfigError>()),
+    );
+    expect(
+      () => readDistWorkers(
+        '{"workers": [{"name": "n", "kind": "local", "os": "linux", '
+        '"scratchDir": "/x"}]}',
+      ),
+      throwsA(isA<DistConfigError>()),
+    );
   });
 
   group('rejects', () {

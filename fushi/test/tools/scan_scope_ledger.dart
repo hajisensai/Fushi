@@ -247,6 +247,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/tools/sched_batch_logs_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
@@ -291,6 +292,7 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
     reason:

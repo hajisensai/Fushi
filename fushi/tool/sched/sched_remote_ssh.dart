@@ -109,6 +109,10 @@ import 'sched_worker_config.dart'
 import 'sched_work.dart';
 import 'sched_worker_scripts.dart' show SchedWorkerFiles, SchedWorkerScripts;
 
+/// How long a batch's stdout / stderr may stay open after its ssh exited
+/// (a survivor holding the pipes) before what arrived is all there is.
+const Duration kSchedOutputDrain = Duration(seconds: 10);
+
 /// Starts a local process of a remote step (ssh, `git push` with its ssh
 /// child): StepProcesses.start; tests hand in a fake transport.
 typedef SchedProcessStart =
@@ -476,9 +480,11 @@ class SshSchedRemote implements SchedRemote {
     SchedProcessStart? start,
     SchedProcessKill? killTree,
     DateTime Function()? clock,
+    Duration outputDrain = kSchedOutputDrain,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
        _batchLogs = batchLogs,
+       _outputDrain = outputDrain,
        _startGiven = start,
        _endGiven = killTree,
        _clock = clock ?? DateTime.now,
@@ -499,6 +505,9 @@ class SshSchedRemote implements SchedRemote {
   /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
   /// kept when it does not end clean; null: none are written.
   final SchedBatchLogs? _batchLogs;
+
+  /// [kSchedOutputDrain]; tests shorten it.
+  final Duration _outputDrain;
 
   /// worker_slot.sh with LF line ends (see [createSchedRemotes]).
   final String _slotScript;
@@ -1508,6 +1517,7 @@ class SshSchedRemote implements SchedRemote {
     DistMemShort? memShort;
     int? marked;
     String? tmpGone;
+    bool outEnded = false;
     final Future<void> out = p.stdout
         .map((List<int> bytes) {
           transcript?.out(bytes);
@@ -1529,7 +1539,8 @@ class SshSchedRemote implements SchedRemote {
           }
           printed = true;
           onLine(line);
-        });
+        })
+        .whenComplete(() => outEnded = true);
     final Future<void> err = p.stderr
         .map((List<int> bytes) {
           transcript?.err(bytes);
@@ -1597,16 +1608,22 @@ class SshSchedRemote implements SchedRemote {
     // holds the pipes drained below.
     await _end(p);
     try {
-      await Future.wait(<Future<void>>[
-        out,
-        err,
-      ]).timeout(const Duration(seconds: 10));
+      await Future.wait(<Future<void>>[out, err]).timeout(_outputDrain);
     } on TimeoutException {
       // Held open by a survivor: keep what arrived.
     }
     s.process = null;
     s.confirmed = _clock();
     if (s.killed && ended == null) ended = 'killed';
+    // ssh is gone and its stdout still has not ended: what arrived is cut
+    // short, no verdict (2026-12-08: a re-run on self-mac stopped mid-suite,
+    // every test so far a success, and went down as "red on both").
+    if (!outEnded && ended == null) {
+      ended =
+          'its output did not arrive in full (stdout still open '
+          '${_outputDrain.inSeconds}s after ssh exited $exitCode): cut '
+          'on the way, no verdict';
+    }
 
     final SchedRemoteResult judged = ended != null
         ? infra(ended!)
@@ -1791,11 +1808,16 @@ class SshSchedRemote implements SchedRemote {
     // The worker admits the work by the machine's available memory and its
     // sampler ends it past these (worker_proc.sh wp_mem_admit /
     // wp_mem_watch); the shim takes no environment from here.
-    final String cap = memory == null
+    final String mem = memory == null
         ? ''
         : 'DIST_MEM_CAP_MB=${memory.capMb} '
               'DIST_MEM_NEED_MB=${memory.needMb} '
               'DIST_MEM_FLOOR_MB=${memory.floorMb} ';
+    // Where its batches' temp roots go, when the config says (worker_run.sh
+    // DIST_SCRATCH_DIR, BUG-5982); the worker's own setting otherwise.
+    final String? scratch = config.scratchDir;
+    final String cap =
+        '$mem${scratch == null ? '' : 'DIST_SCRATCH_DIR=${shellQuote(scratch)} '}';
     switch (work) {
       case SchedTestWork():
         for (final String f in units) {

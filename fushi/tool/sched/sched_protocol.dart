@@ -315,7 +315,10 @@ const int kSchedProtocol = 1;
 /// that does not end clean keeps its ssh log, stdout and stderr under
 /// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
 /// in daemon.log; a batch whose temp directory was gone at its end says so
-/// to the job (SchedRemoteResult.tmpGone, BUG-5973).
+/// to the job (SchedRemoteResult.tmpGone, BUG-5973). A batch whose stdout
+/// is still open kSchedOutputDrain after its ssh exited is infra (cut on
+/// the way, BUG-5983), and a trusted worker's `"scratchDir"` goes to its
+/// batches as DIST_SCRATCH_DIR (BUG-5982).
 const int kSchedGeneration = 37;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the

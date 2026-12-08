@@ -119,10 +119,13 @@ class _FakeProcess implements Process {
 
   void exit(int code) {
     if (_code.isCompleted) return;
-    unawaited(_out.close());
+    if (!holdStdout) unawaited(_out.close());
     unawaited(_err.close());
     _code.complete(code);
   }
+
+  /// Exits with stdout left open (a survivor on the far end holding it).
+  bool holdStdout = false;
 
   bool killed = false;
 
@@ -143,6 +146,9 @@ class _Transport {
 
   _Reply Function(_Call call) reply;
   final List<_Call> calls = <_Call>[];
+
+  /// Batches (`run ...`) whose stdout stays open after they exit.
+  bool holdRunStdout = false;
 
   /// Calls whose remote starts with `verb` do not start (Process.start does
   /// not return) until `gate` completes.
@@ -169,6 +175,8 @@ class _Transport {
         : Future<void>.value();
     late final _FakeProcess p;
     p = _FakeProcess((String input) {
+      p.holdStdout =
+          holdRunStdout && !call.isGit && call.step.startsWith('run ');
       call.stdin = input;
       final _Reply r = reply(call);
       unawaited(
@@ -827,6 +835,41 @@ void main() {
       );
     });
 
+    test('a batch whose stdout is still open after its ssh exited is cut '
+        'short: infra, never a verdict on what arrived', () async {
+      const DistWorkerConfig other = DistWorkerConfig(
+        name: 'friend3',
+        kind: DistWorkerKind.sshShim,
+        platform: DistPlatform.linux,
+        host: 'u@friend3',
+        concurrency: 4,
+      );
+      final SshSchedRemote quick = SshSchedRemote(
+        other,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: claims,
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+        outputDrain: const Duration(milliseconds: 100),
+      );
+      addTearDown(quick.close);
+      await quick.ready(0, _snapA, log: log);
+      t.holdRunStdout = true;
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+          ? _ok('{"type":"testDone","result":"success"}\n')
+          : _happy(c);
+      final SchedRemoteResult r = await quick.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        const <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (String _) {},
+        log: log,
+      );
+      expect(r.infra, contains('did not arrive in full'));
+    });
+
     group('batch transcripts', () {
       late Directory logsDir;
       late SshSchedRemote logged;
@@ -1456,6 +1499,47 @@ void main() {
     setUp(() {
       t.reply = trusted;
       node = make(mac);
+    });
+
+    test('a scratchDir in the config goes to the batch as DIST_SCRATCH_DIR; '
+        'none: the worker\'s own setting (BUG-5982)', () async {
+      await node.ready(0, _snapA, log: log);
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        const <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(t.calls.last.step, contains('worker_run.sh'));
+      expect(t.calls.last.step, isNot(contains('DIST_SCRATCH_DIR')));
+      await node.close();
+
+      final SshSchedRemote scratched = make(
+        const DistWorkerConfig(
+          name: 'linux',
+          kind: DistWorkerKind.sshTrusted,
+          platform: DistPlatform.linux,
+          host: 'me@linux',
+          scratchDir: '/data/scratch',
+        ),
+      );
+      addTearDown(scratched.close);
+      await scratched.ready(0, _snapA, log: log);
+      await scratched.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        const <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(t.calls.last.step, contains('worker_run.sh'));
+      expect(
+        t.calls.last.step,
+        contains('DIST_SCRATCH_DIR=${shellQuote('/data/scratch')} '),
+      );
     });
 
     test('a take worker_slot.sh refused for leftovers it could not end is '

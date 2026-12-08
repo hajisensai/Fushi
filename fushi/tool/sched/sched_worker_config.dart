@@ -230,6 +230,7 @@ class DistWorkerConfig {
     this.identity,
     this.workdir = 'fushi-dist/work',
     this.seedRepo,
+    this.scratchDir,
     this.path = const <String>[],
     this.prepareEnv = const <String, String>{},
     this.concurrency,
@@ -271,6 +272,13 @@ class DistWorkerConfig {
   /// fresh [workdir] through `objects/info/alternates`, so the first push only
   /// sends what that clone lacks.
   final String? seedRepo;
+
+  /// `"scratchDir"` (ssh-trusted only): the absolute directory on the worker
+  /// its batches' temp roots go in (worker_run.sh DIST_SCRATCH_DIR,
+  /// BUG-5982) -- on disk, never a tmpfs. Null: the worker's own setting
+  /// (~/.fushi-dist/scratch-dir), else /var/tmp. A shim worker's is its
+  /// owner's setting there.
+  final String? scratchDir;
 
   /// Entries prepended to the remote PATH (a non-interactive ssh shell does
   /// not read the login profile). `$HOME` is expanded remotely.
@@ -314,6 +322,7 @@ class DistWorkerConfig {
     identity: identity,
     workdir: '$workdir-$index',
     seedRepo: workdir,
+    scratchDir: scratchDir,
     path: path,
     prepareEnv: prepareEnv,
     concurrency: concurrency,
@@ -328,6 +337,7 @@ class DistWorkerConfig {
   static final RegExp _relPath = RegExp(r'^[A-Za-z0-9_./-]+$');
   static final RegExp _pathEntry = RegExp(r'^[A-Za-z0-9_./$~-]+$');
   static final RegExp _envKey = RegExp(r'^[A-Z_][A-Z0-9_]*$');
+  static final RegExp _absPath = RegExp(r'^/[A-Za-z0-9_./-]*$');
 
   static DistWorkerConfig fromJson(Map<String, Object?> json) {
     String str(String key, {bool required = false}) {
@@ -366,6 +376,7 @@ class DistWorkerConfig {
       for (final String key in <String>[
         'workdir',
         'seedRepo',
+        'scratchDir',
         'path',
         'prepareEnv',
       ]) {
@@ -421,6 +432,20 @@ class DistWorkerConfig {
         throw DistConfigError(
           'worker $name: "$p" must be a plain path '
           'relative to the remote home',
+        );
+      }
+    }
+    final String scratch = str('scratchDir');
+    if (scratch.isNotEmpty) {
+      if (kind != DistWorkerKind.sshTrusted) {
+        throw DistConfigError(
+          'worker $name: "scratchDir" is for ssh-trusted workers (a local '
+          'batch uses this machine\'s temp dir)',
+        );
+      }
+      if (!_absPath.hasMatch(scratch) || scratch.split('/').contains('..')) {
+        throw DistConfigError(
+          'worker $name: "scratchDir" must be a plain absolute path',
         );
       }
     }
@@ -481,6 +506,7 @@ class DistWorkerConfig {
       identity: identity.isEmpty ? null : identity,
       workdir: workdir,
       seedRepo: seed.isEmpty ? null : seed,
+      scratchDir: scratch.isEmpty ? null : scratch,
       path: path,
       prepareEnv: prepareEnv,
       concurrency: concurrency as int?,
