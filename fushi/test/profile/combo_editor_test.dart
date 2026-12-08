@@ -230,9 +230,9 @@ void main() {
       );
       final int workId = (await repo.getBookProfileId(book))!;
       expect(
-        (await decoded(workId))
-            .document
-            .splits[FushiComboNode.appearanceFonts]![pref(font)],
+        (await decoded(
+          workId,
+        )).document.splits[FushiComboNode.appearanceFonts]![pref(font)],
         PrefCodec.encode('["Mincho"]'),
       );
     });
