@@ -212,7 +212,7 @@ fi
 # A per-user quota is not in df: where the mount has one, ask the
 # filesystem for the space as this account.
 if [ "$(uname -s)" = Linux ] && command -v fallocate > /dev/null 2>&1 &&
-   findmnt -n -o OPTIONS -T "$sys_tmp" 2> /dev/null | grep -Eq '(^|,)(usr|u|grp|g|prj)?quota(,|$)'; then
+   grep -Eq '(^|,)(usr|u|grp|g|prj)?quota(,|$)' < <(findmnt -n -o OPTIONS -T "$sys_tmp" 2> /dev/null); then
   probe="$tmp_root/.space-probe.$$"
   if ! fallocate -l "${scratch_need}M" "$probe" 2> /dev/null; then
     rm -f "$probe"
