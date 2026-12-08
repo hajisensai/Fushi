@@ -1,4 +1,4 @@
-## BUG-5908 · 切 Profile 把本机同步 / 互联开关剪回默认
+## BUG-5990 · 切 Profile 把本机同步 / 互联开关剪回默认
 - **报告**：2026-12-06（用户：打开 app 时同步和「Fushi 互联」都是关的，配对还在）
 - **真实性**：✅ 真 bug。`sync_` / `interconnect_` / `backup_` / `network_` / `update_` … 这几族键大多没有逐个登记，生效策略来自名字形状兜底 `NonPortableSettingShapeRule`（`fushi/lib/src/prefs/non_portable_setting_shape.dart`，旧版 `policy: PrefPolicy.profileUnsynced`）。那条规则只想收紧「跨设备同步」，却把 `profileScoped` 留成 true，于是同步总开关、互联开关、各上传开关、代理、更新通道都进 Profile 快照。切到一个快照里没有这些键的 Profile（建于开同步之前，或别处新建的）时，`ProfileRepository.applyProfile` 的剪枝（`fushi/lib/src/profile/profile_repository.dart:253-255`）把 live 里「快照没有」的键删掉，开关回到默认值「关」；配对凭据是设备本地键（`PrefPolicy.local`），不受影响——所以表现为「配对还在、开关却关了」。登记过的同类键（`sync_last_sync_ms`、按通道分槽的同步游标 / 目录缓存、`desktop_close_to_tray`、`update_check_cache`）照抄了同一份策略，切 Profile 时同样被剪。
 - **[x] ① 已修复** — 设备通道前缀拆成独立的形状规则 `DeviceChannelShapeRule`（`PrefPolicy.unscoped`：不随 Profile、不跨设备同步、照旧进备份设置类），`NonPortableSettingShapeRule` 只留平台状态前缀与切词（Anki / Jellyfin / 窗口这类切词也命中真正随 Profile 的设置，不能整体挪出 Profile）。登记表构造期的「声明不得比自己的名字宽」校验让这几族前缀下以后再声明成随 Profile 的键直接红；存量声明改成 `unscoped`。快照解码本来就按 `isExcludedPref` 过滤，修复前存下的旧快照里的「关」不会再被写回，不需要迁移。

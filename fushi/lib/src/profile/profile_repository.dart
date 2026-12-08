@@ -754,7 +754,7 @@ class ProfileRepository {
 
   /// 判断一个 pref key 是否不属于 Profile，导出时必须剔除：凭据 / 设备本地
   /// （`PrefRedactionPolicy.isDeviceLocalOrCredential`，构造期断言保证它们都不随
-  /// Profile）之外，还有同步 / 互联开关这类设备通道键（BUG-5908）。
+  /// Profile）之外，还有同步 / 互联开关这类设备通道键（BUG-5990）。
   ///
   /// 判定与快照 / 剪枝 / 解码同源（[ProfileKeys.isExcludedPref]）：非激活 Profile 直读
   /// 已有快照，修复前存下的快照行里可能还带着后来才排除的键，apply 不会写回它们，

@@ -164,7 +164,7 @@ void main() {
       },
     );
 
-    test('BUG-5908: export of a non-active profile drops device channel rows '
+    test('BUG-5990: export of a non-active profile drops device channel rows '
         'its pre-fix snapshot still carries', () async {
       final db = await _openDb();
       final repo = _repo(db);

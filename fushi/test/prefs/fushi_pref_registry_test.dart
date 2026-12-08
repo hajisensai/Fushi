@@ -85,10 +85,10 @@ void main() {
       expect(p.redacted, isFalse);
     });
 
-    // BUG-5908：设备通道前缀下的键（未登记的靠形状兜底，登记的靠构造期「声明不得比名字
+    // BUG-5990：设备通道前缀下的键（未登记的靠形状兜底，登记的靠构造期「声明不得比名字
     // 宽」）一个都不随 Profile——否则切到一个没开过同步的 Profile，剪枝就把本机的同步 /
     // 互联开关删回默认。按类守：真实登记表里每个这样的名字、每个前缀造的新名字都查。
-    test('BUG-5908：设备通道前缀下的键全部不随 Profile、不跨设备同步、照旧进备份', () {
+    test('BUG-5990：设备通道前缀下的键全部不随 Profile、不跨设备同步、照旧进备份', () {
       final List<String> keys = <String>[
         for (final String key in sampleKeys())
           if (kDeviceChannelShapeRule.matches(key)) key,

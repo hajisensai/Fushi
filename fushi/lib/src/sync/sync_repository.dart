@@ -2152,7 +2152,7 @@ class SyncRepository implements InterconnectPairingSource {
   static final List<PrefKeyDef> prefKeyDefs = <PrefKeyDef>[
     // 不分槽的旧冷却戳：拆成按通道分槽的键后只作 [getLastSyncMs] 的读回退，不再写。
     // 不在设备本地清单里（冷却戳随备份恢复）；名字是 `sync_` 设备通道的形状，不跨设备
-    // 同步、不随 Profile（BUG-5908）。
+    // 同步、不随 Profile（BUG-5990）。
     PrefKey.raw(
       _keyLastSyncMs,
       policy: PrefPolicy.unscoped,

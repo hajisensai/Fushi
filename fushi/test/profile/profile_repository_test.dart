@@ -264,7 +264,7 @@ void main() {
       );
     });
 
-    // BUG-5908：同步 / 互联开关是这台设备的通道状态。以前它们随 Profile 走，切到一个
+    // BUG-5990：同步 / 互联开关是这台设备的通道状态。以前它们随 Profile 走，切到一个
     // 从没开过同步的 Profile（快照里没有这些键）时 apply 的剪枝把它们删回默认（关）：
     // 配对还在，开关却关了。
     const Map<String, String> deviceChannelPrefs = <String, String>{
@@ -280,7 +280,7 @@ void main() {
       'desktop_close_to_tray': 'b:true',
     };
 
-    test('BUG-5908: switching to a profile that never had sync on keeps this '
+    test('BUG-5990: switching to a profile that never had sync on keeps this '
         "device's sync / interconnect switches", () async {
       final db = await _openDb();
       final repo = _repo(db);
@@ -315,7 +315,7 @@ void main() {
       expect(await db.getPref('font_size'), '16', reason: '普通设置照常随 Profile');
     });
 
-    test('BUG-5908: a snapshot captured before the fix cannot write its stale '
+    test('BUG-5990: a snapshot captured before the fix cannot write its stale '
         'sync switch values back', () async {
       final db = await _openDb();
       final repo = _repo(db);

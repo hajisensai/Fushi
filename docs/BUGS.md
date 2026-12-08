@@ -41,6 +41,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5990](bugs/BUG-5990-profile-switch-resets-device-channels.md) | ✅ | ✅ | 切 Profile 把本机同步 / 互联开关剪回默认 |
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
@@ -108,7 +109,6 @@
 | [BUG-5910](bugs/BUG-5910-engine-rss-assert-process-wide.md) | ✅ | ✅ | 引擎测试用整个测试进程的 maxRss / currentRss 断言单次操作的峰值内存，并发伪红、早有高峰时假绿 |
 | [BUG-5909](bugs/BUG-5909-libwebrtc-zero-byte-zip-cached.md) | 🚧 | 🚧 | 下载失败留下的 0 字节 / 半截 libwebrtc zip 被下次构建当成已下载 |
 | [BUG-5908](bugs/BUG-5908-combo-merge-absorbed-ops-unpublished.md) | ✅ | ✅ | 合并进共享复习库后，被并入独立库的操作不发布到共享库的位置，没有独立库的设备收不到、此后的修改被扣住 |
-| [BUG-5908](bugs/BUG-5908-profile-switch-resets-device-channels.md) | ✅ | ✅ | 切 Profile 把本机同步 / 互联开关剪回默认 |
 | [BUG-5907](bugs/BUG-5907-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5906](bugs/BUG-5906-ext-action-popup-i18n-race.md) | ✅ | ✅ | ext-action-popup-i18n-race |
 | [BUG-5905](bugs/BUG-5905-server-ext-popup-theme.md) | ✅ | ✅ | 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405 |

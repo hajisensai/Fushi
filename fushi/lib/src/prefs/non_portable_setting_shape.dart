@@ -1,10 +1,10 @@
-/// 偏好键登记表的两条名字形状兜底（反馈 AWp-0BtDDv 的排除清单；BUG-5908）：
+/// 偏好键登记表的两条名字形状兜底（反馈 AWp-0BtDDv 的排除清单；BUG-5990）：
 ///
 /// - [DeviceChannelShapeRule]：同步 / 备份 / 互联 / 网络 / 更新通道与本机文件系统、窗口
 ///   这几族前缀。值描述的是**这台设备**的通道与状态，不是某个 Profile 的偏好，所以既不跨
 ///   设备同步，也不进 Profile 快照（[PrefPolicy.unscoped]）。以前它们随 Profile 走：切到
 ///   一个从没开过同步的 Profile，快照里没有这几个键，`applyProfile` 的剪枝就把本机的同步 /
-///   互联开关删回默认（关），配对还在、开关却关了（BUG-5908）。
+///   互联开关删回默认（关），配对还在、开关却关了（BUG-5990）。
 /// - [NonPortableSettingShapeRule]：名字里带本机路径、窗口几何、平台专属、外部工具连接
 ///   切词的键，只收紧「跨设备同步」（[PrefPolicy.profileUnsynced]，其它通道一概不动）——
 ///   这些切词也会命中真正随 Profile 走的设置（Anki、Jellyfin 的选择），不能整体挪出 Profile。
@@ -30,7 +30,7 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 
-/// 设备通道与本机状态：不跨设备同步，也不随 Profile（BUG-5908，见文件头）。
+/// 设备通道与本机状态：不跨设备同步，也不随 Profile（BUG-5990，见文件头）。
 ///
 /// 值是这台设备怎么连、往哪存、窗口在哪——切 Profile 换的是「怎么学、怎么读」，不该顺手
 /// 把本机的同步 / 互联开关、备份位置、代理、更新通道换掉或剪回默认。备份照旧带着它们
