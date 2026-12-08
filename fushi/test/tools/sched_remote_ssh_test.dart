@@ -1749,7 +1749,9 @@ void main() {
             node.ready(0, _snapA, log: log),
             throwsA(isA<SchedRemoteFailure>()),
           );
-          final String tenure = node.tenureOf(0)!;
+          // Not held (lost): the tenure is the one its lock was taken under.
+          expect(node.tenureOf(0), isNull);
+          final String tenure = t.where('lock').last.step.split(' ')[2];
           await node.yieldSlot(0);
           expect(
             claims
