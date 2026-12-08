@@ -37,10 +37,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5194 条。点号进各自文件。
+> 共 5198 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5978](bugs/BUG-5978-sched-mem-refusal-fit-forgotten-after-run.md) | ✅ | ✅ | 调度器：内存拒收后算出的「能放下几个单元」在缩小的批次跑成后就被丢掉，下一批又按原尺寸发出去再被拒 |
+| [BUG-5977](bugs/BUG-5977-sched-stats-memory-refusal-counted-busy.md) | ✅ | ✅ | `heavy.dart --stats`：worker 的内存拒收被算成「busy (slot held by another run, never ran)」 |
+| [BUG-5976](bugs/BUG-5976-sched-local-dist-batch-books-ceiling.md) | ✅ | ✅ | 调度器：本机的 dist_test 批次一律按测试上限 12288 MB 记账，实测峰值中位只有 1–5 GB |
+| [BUG-5975](bugs/BUG-5975-sched-node-quarantine-infra-streak.md) | ✅ | ✅ | 调度器：一个节点连续 infra 失败照样接批次（wight-win 7 天 207 批 205 批 infra） |
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |

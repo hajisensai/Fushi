@@ -1,0 +1,22 @@
+## BUG-5975 · 调度器：一个节点连续 infra 失败照样接批次（wight-win 7 天 207 批 205 批 infra）
+- **报告**：2026-12-08（用户：`dart tool/heavy.dart --stats` 最近 7 天 wight-win 207 批，205 批 infra、2 取消，仍在持续接活）
+- **真实性**：✅ 真 bug。tasks.jsonl 原文分类（7 天，wight-win 218 条）：`other: prepare on wight-win#1 failed (exit 1): error: no Python 3 on this worker (tried python3, python, py -3)` 123 次（12-05 08:16–11:32 每 35–60 s 一批，3.5 小时）；`prepare: … native libraries (tool/native_libs.ps1) failed (exit 1): + FullyQualifiedErrorId : fushidicts cmake configure failed (exit 1)` 及同一 prepare 截断成空尾行的 41 次（12-07 14:07 起至今，约每 30 分钟一批、每批卡 1–12 分钟，批大小 1–120 个 suite）；其余是 vendored binaries / patched packages / pub get 失败与 ssh 断连。调度器对节点的「歇」只有三种，没有一种能挡住这一类：
+  - `sched_daemon.dart:3161`（修前，`_remoteFailed` 的 `case SchedRemoteFailureKind.other`）：`other` 只把**这一批的单元**记进该作业的 `avoid`，下一个作业照样派过去——"no Python 3" 被 `sched_remote_ssh.dart:1336-1339` 判成 `other`（worker 回的是 refused 码的 prepare 失败），于是 123 个作业各撞一次；
+  - `sched_daemon.dart:3150`（修前，`case SchedRemoteFailureKind.prepare`）：prepare 失败只按 **prepare key** 歇 30 分钟（`kSchedCannotPrepareFor`），develop 每合一次 PR 就换 key，新 key 立刻再派；
+  - `sched_daemon.dart:3146` + `sched_worker_config.dart:667`（修前）：整节点歇 6 小时只认 `distMachineFailureLine` 里写死的 errno 448 / "untrusted mount point" 文本——换一种机器环境故障（缺 Python、缺 MSVC）就认不出来；健康探测（`hello`）只看连得上、Flutter 版本、内存，从不跑 prepare，所以节点一直是 healthy。
+  机制缺口：「节点坏了」只能靠失败文本的特例匹配来发现，没有按**证据**（跨作业的连续 infra 失败）判节点的通用机制，所以每出一种新的环境故障就再吃一轮批次。
+- **wight-win 本身**（朋友的机器，只读排查，ssh `hello` 正常：`os=windows flutter=3.50.0 mem_total_mb=32627 scripts_from=0b3c038f5a`）：当前失败是 `native/fushidicts/build_windows_dll.ps1:37` 的 `cmake -S … -B … -A x64` 配置失败。cmake 本身在（脚本第 30 行的 "cmake not found" 没触发），配置失败最常见的是找不到 Visual Studio 2022 的 "Desktop development with C++" 工作负载（`-A x64` 走 VS 生成器）——**推测**：daemon.log 修前只留失败的最后一行，cmake 的原始错误没留下。fushidicts 在 `1dc0495629`（2026-11-29）登记为主机测试库后，每个 Windows worker 的 prepare 都要编它，wight-win 自那之后没有成功过。需要在节点上手动做（本仓改不了）：
+  1. 在 wight-win 上（`fushitest` 账户）打开 Visual Studio Installer，给 VS 2022（Build Tools 亦可）装 "Desktop development with C++"（含 MSVC v143 与 Windows SDK）；确认 `cmake --version` ≥ 3.21。
+  2. 在 worker 的 checkout（`~/.fushi-worker/work`）里跑 `powershell -NoProfile -ExecutionPolicy Bypass -File native/fushidicts/build_windows_dll.ps1`，看 cmake 原文；通过后 `bash ~/.fushi-worker/worker_shim.sh status` 看节点正常。
+  3. 修好后不用动调度器：隔离到期后的试探批次一成功就自动解除。
+  12-05 的 "no Python 3" 已在节点侧解决（12-06 起失败已走到 prepare 后段）。
+- **[x] ① 已修复** — 节点隔离（熔断）收进机器共享的节点记录 `SchedRemoteNodeState`（`sched_remote_nodes.dart`），本机所有调度器共用：
+  - 任一批在该节点以「是该节点的事」的失败结束（`_remoteFailed` 里除 busy / taken / leftovers / memory、被本调度器杀掉、超内存上限之外的**全部**种类，不看文本）就 `noteInfra`；**连续 3 次、来自至少 2 个作业**（`kSchedQuarantineAfter`）即隔离：节点在 `unhealthyWhy` 里显示「quarantined after N infra failure(s) in a row (last: …); a one-unit trial batch from …」，策略视其为不健康，一批也不派，单元按 stalled 计（不会判 never）。
+  - 隔离 10 分钟起（`kSchedQuarantineFor`），每连续隔离一次翻倍，封顶 6 小时（`kSchedQuarantineMax`，即原 machine failure 的时长）；到期后进入试探：`SchedNode.trialOnly`，策略只切 **1 个单元**（`sched_policy.dart` `_cut`，不选 pinned 单元，也不往试探节点放推测副本），派出前在记录里 `claimTrial`（写锁下），本机所有调度器同一时刻只有一个试探批次；试探批次失败 → 隔离翻倍；任何一批在该节点得到判决（绿或红）→ `noteVerdict` 全部清零、自动解除；试探批次没结论就结束（取消 / busy / 内存拒收）→ 释放试探，下一个可以再试；持有者消失时 2 小时后过期（`kSchedQuarantineTrialFor`）。
+  - 原 `machine` 失败不再是另一套歇法，而是隔离的立即触发；记录删掉 `machineWhy / machineUntilUs`（旧记录里的键忽略），`kSchedMachineFailureFor` 删除。健康探测不再碰隔离（探测通了 ≠ 能 prepare）。
+  - `--status` 节点行显示隔离 / 试探原因；`heavy.dart --stats` 末尾按节点记录列出「now: quarantined …」或「N infra failure(s) in a row」（`schedNodeHealthNow`）。
+  - 顺带补证据链：`_runRemote` 保留 ready()（push + prepare）最后 200 行，失败时写进 daemon.log（`kSchedReadyLogKept`），以后 cmake 这类错误原文不再只剩最后一行。
+  - 调度器升到第 37 代（旧代守护进程不认隔离）。
+  - **回放**（同一套规则跑 7 天全部 journal：`sched/tasks.jsonl` + `sched-dev/*/tasks.jsonl`）：wight-win 353 批里 345 批 infra → 规则下只派出 22 批（其中 19 批是 1 个单元的试探），少派 331 批、10338 个单元不再卡在它上面；self-linux（2892 批 / 105 infra）、self-mac（1577 / 36）**一次也不隔离**；wight-mac（363 / 54，多为 `Connection closed`）隔离 6 次、3 次自动恢复（代价：18 批本可得到判决的批次被推迟到别的节点）。
+- **[x] ② 已加自动化测试** — `test/tools/sched_remote_nodes_test.dart`（阈值与「同一作业不算」、machine 立即隔离、试探只给一个调度器、失败翻倍与封顶、判决解除、试探过期、记录跨调度器与旧键忽略、`schedNodeHealthNow`）；`sched_policy_test.dart`「node quarantine (BUG-5975)」组（试探节点只切 1 个单元、隔离节点单元是 stalled 不是 never、推测副本不去试探节点）；`sched_daemon_test.dart`「a node whose batches keep failing … is quarantined for every job …」「a failed trial batch puts the node back for twice the rest …」，原 machine failure 用例改为隔离语义。
+- **备注**：`sched_remote_ssh.dart` 把 shim 的 refused（exit 2）一律判 `other` 属任务 B 的失败分类范围；隔离不看种类，分类怎么改都不影响本修复。

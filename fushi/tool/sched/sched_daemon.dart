@@ -109,6 +109,10 @@ typedef SchedLocalExesFn = Future<Set<String>> Function();
 /// probe starts a headless Chrome, so not every health probe asks).
 const Duration kSchedExeProbeEvery = Duration(minutes: 30);
 
+/// How many lines of a remote batch's getting ready (prepare, push) the
+/// daemon keeps for daemon.log should the step fail.
+const int kSchedReadyLogKept = 200;
+
 /// With no session and no task for this long the daemon exits.
 const Duration kSchedIdleExit = Duration(minutes: 30);
 
@@ -2926,13 +2930,31 @@ class SchedDaemon {
 
   Future<void> _runRemote(_Task t, _RemoteNode n, _Job j) async {
     final SchedWork work = j.work!;
-    void say(String line) => _send(j, 'note', <String, Object?>{
-      'text': '${schedSlotLabel(n.name, t.slot)}: $line',
-    });
+    // What the node printed getting ready goes to the client; the end of it
+    // is also kept here, for daemon.log when the step fails: the failure's
+    // message is its last line only, and the client that saw the rest may
+    // be gone (BUG-5975: wight-win's "fushidicts cmake configure failed"
+    // 40 times with no trace of why cmake failed).
+    final List<String> said = <String>[];
+    void say(String line) {
+      said.add(line);
+      if (said.length > kSchedReadyLogKept) said.removeAt(0);
+      _send(j, 'note', <String, Object?>{
+        'text': '${schedSlotLabel(n.name, t.slot)}: $line',
+      });
+    }
+
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
       n.busyStreak.remove(t.slot);
     } on SchedRemoteFailure catch (f) {
+      if (f.kind != SchedRemoteFailureKind.busy &&
+          f.kind != SchedRemoteFailureKind.taken) {
+        _log(
+          '${schedSlotLabel(n.name, t.slot)} ${t.id} getting ready failed; '
+          'its last ${said.length} line(s):\n${said.join('\n')}',
+        );
+      }
       _guard('remote failure', () => _remoteFailed(t, n, f.kind, f.message));
       return;
     } on Object catch (e, st) {

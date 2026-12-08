@@ -80,7 +80,7 @@ void main() {
   });
 
   test('a machine without the file starts it from the daemons\' journals, '
-      'remote measured batches only, once', () {
+      'every measured batch -- this machine\'s too (BUG-5976) -- once', () {
     final int now = DateTime.now().microsecondsSinceEpoch;
     final File shared = File('${heavy.path}/sched/tasks.jsonl')
       ..createSync(recursive: true);
@@ -114,12 +114,13 @@ void main() {
     final List<SchedPeak>? all = s.readIfChanged(window: _window);
     expect(all?.map((SchedPeak p) => '${p.node} ${p.peakMb}'), <String>[
       'r1 3000',
+      'local 9000',
       'r2 13000',
     ]);
     expect(all?.last.overCapMb, 12288);
     // Each batch's size comes along (BUG-5917: a test batch books by the
     // batches of its size).
-    expect(all?.map((SchedPeak p) => p.units), <int?>[1, 1]);
+    expect(all?.map((SchedPeak p) => p.units), <int?>[1, 1, 1]);
     // Once: an existing file (even emptied) is the record.
     File('${heavy.path}/$kSchedPeaksFile').writeAsStringSync('');
     s.seed(<File>[shared, private], window: _window);
