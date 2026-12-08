@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5196 条。点号进各自文件。
+> 共 5198 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -45,7 +45,9 @@
 | [BUG-5979](bugs/BUG-5979-local-gate-preexisting-red-deadlock.md) | 🚧 | ✅ | local_gate 合并门被 develop 既有红死锁、head 一变全项重跑 |
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
+| [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |
+| [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
 | [BUG-5969](bugs/BUG-5969-sched-mem-refusal-node-wide-rest.md) | ✅ | ✅ | 调度器：一个作业的批次被 worker 内存拒收，整个节点对本机所有调度器的所有作业都歇着 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
