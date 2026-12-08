@@ -1,11 +1,13 @@
 // tool/local_gate.dart: the command line, the commit status it posts and the
 // verdicts it reads (a test item in which nothing ran is red, never green).
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/test_flow/local_gate_baseline.dart';
 
 void main() {
   const String sha = '0123456789abcdef0123456789abcdef01234567';
@@ -470,6 +472,90 @@ void main() {
           'fushi/lib/e.dart',
         ], (String p) => p != 'packages/no_tests'),
         <String>['packages/fushi_engine'],
+      );
+    });
+  });
+
+  group('baseline verdict', () {
+    GateRed red(
+      String subject,
+      GateRedKind kind, {
+      String detail = 'test: t',
+    }) => GateRed(
+      item: 'tests',
+      subject: subject,
+      detail: detail,
+      kind: kind,
+      why: '',
+      node: 'local',
+    );
+
+    test('a new red keeps the item red, pre-existing ones counted beside', () {
+      final GateVerdict v = verdictFromReds(<GateRed>[
+        red('test/a_test.dart', GateRedKind.fresh),
+        red('test/b_test.dart', GateRedKind.preexisting),
+      ], ran: '2 suite(s) ran');
+      expect(v.ok, isFalse);
+      expect(v.summary, contains('1 new red(s) in 1: test/a_test.dart'));
+      expect(v.summary, contains('1 pre-existing'));
+      expect(v.reds, hasLength(2));
+    });
+
+    test('only pre-existing reds: green, and every one in an open BUG', () {
+      final GateVerdict v = verdictFromReds(<GateRed>[
+        red('test/b_test.dart', GateRedKind.preexisting),
+      ], ran: '2 suite(s) ran');
+      expect(v.ok, isTrue);
+      expect(v.summary, 'no new red (2 suite(s) ran); 1 pre-existing');
+
+      final GateVerdict registered = withRegistry(
+        v,
+        GateBugRegistry(<String, String>{
+          'BUG-9001-x': '[ ] ① `fushi/test/b_test.dart`',
+        }),
+      );
+      expect(registered.ok, isTrue);
+      expect(registered.summary, endsWith('(BUG-9001)'));
+
+      final GateVerdict unregistered = withRegistry(
+        v,
+        GateBugRegistry(const <String, String>{}),
+      );
+      expect(unregistered.ok, isFalse);
+      expect(
+        unregistered.summary,
+        startsWith('1 pre-existing red(s) in no open BUG'),
+      );
+      expect(unregistered.summary, contains('test/b_test.dart'));
+    });
+
+    test('a green run without reds needs no register', () {
+      const GateVerdict v = GateVerdict.pass('12 tests passed');
+      expect(
+        withRegistry(v, GateBugRegistry(const <String, String>{})).ok,
+        isTrue,
+      );
+    });
+
+    test('git cat-file --batch answers parse per requested path', () {
+      final String body = 'BUG ① ok';
+      final List<int> utf = utf8.encode(body);
+      final List<int> answer = <int>[
+        ...'1111 blob ${utf.length}\n'.codeUnits,
+        ...utf,
+        10,
+        ...'docs/bugs/missing.md missing\n'.codeUnits,
+        ...'2222 blob 2\n'.codeUnits,
+        ...'hi'.codeUnits,
+        10,
+      ];
+      expect(
+        parseCatFileBatch(answer, <String>[
+          'docs/bugs/a.md',
+          'docs/bugs/missing.md',
+          'docs/bugs/b.md',
+        ]),
+        <String, String>{'docs/bugs/a.md': body, 'docs/bugs/b.md': 'hi'},
       );
     });
   });

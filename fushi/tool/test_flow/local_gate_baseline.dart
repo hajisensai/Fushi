@@ -1,0 +1,488 @@
+// The merge gate's baseline: which reds of a commit are new, and which the
+// merge base already had (tool/local_gate.dart, 2026-12-08).
+//
+// Why: `gate`, develop's one required status, was "every item green". With 17
+// suites red on develop itself no integration PR could get it, and neither
+// could the PRs fixing those reds -- the same reds blocked them (#5013: one
+// gate run of 356 minutes, 12931 tests, 22 red suites of which 17 were
+// develop's). The contract is now "the change brings no new red": a red the
+// merge base has as well is pre-existing, it does not block, but it is listed
+// and has to be on the books (an open BUG file names it, [GateBugRegistry]).
+//
+// What counts as the same red (a new red must never pass as pre-existing):
+//  - tests / packages: per failing *test*, not per suite. A suite red at the
+//    head is re-run at the merge base on the node it was red on (dist_test
+//    --workers=<node>), so a node's own trouble is compared with the same
+//    node and a red the head's code causes cannot hide behind a different
+//    node's red. A failing test of the head is pre-existing only when the same
+//    test fails at the merge base on that node; a suite that does not exist at
+//    the merge base, a merge-base run that did not complete, or a failure that
+//    cannot be pinned to a test is new. A suite that fails to load is compared
+//    by its compile errors (paths and line numbers left out), so a new compile
+//    error in a suite that already failed to load is still new.
+//  - analyze: per diagnostic (severity, file, rule, message; not the line,
+//    which moves with every edit above it), as a multiset: one more of the
+//    same diagnostic than the merge base has is new.
+//
+// Pure apart from reading a dist_test output directory; unit-tested in
+// test/tools/local_gate_baseline_test.dart.
+import 'dart:convert';
+import 'dart:io';
+
+import '../../../tool/bug.dart' as bug;
+import 'dist_results.dart';
+import 'flutter_test_failure_filter.dart';
+import 'suite_timings.dart';
+
+/// The key of a failure that cannot be pinned to a test of its suite (the
+/// batch crashed before any error event): never pre-existing.
+const String kGateUnattributedFailure = '<unattributed batch failure>';
+
+/// The key of a suite that produced no events at all in its batch.
+const String kGateNoEvents = '<no events>';
+
+/// One suite's fair run (a batch that ran to a verdict, not an infrastructure
+/// failure) in a dist_test output directory.
+class GateSuiteRun {
+  const GateSuiteRun({
+    required this.suite,
+    required this.node,
+    required this.ok,
+    this.failing = const <String>{},
+  });
+
+  final String suite;
+  final String node;
+  final bool ok;
+
+  /// The failing tests ([gateTestKey]); empty when [ok].
+  final Set<String> failing;
+}
+
+/// What a dist_test test run left in its output directory (`batches.jsonl`,
+/// `batch-<n>.<node>.jsonl` / `rerun-<n>.<node>.jsonl`, `run.log`).
+class GateDistRun {
+  const GateDistRun({
+    required this.suites,
+    required this.reruns,
+    required this.noFairRun,
+    required this.leftToCi,
+    this.unplaceable = const <String>{},
+  });
+
+  /// Suites with a fair first (or retried) run.
+  final Map<String, GateSuiteRun> suites;
+
+  /// The classification re-runs dist_test made of red suites on another node.
+  final Map<String, List<GateSuiteRun>> reruns;
+
+  /// Suites whose every run was an infrastructure failure / lost.
+  final Set<String> noFairRun;
+
+  /// Suites no configured node can run (left to the hosted CI).
+  final Set<String> leftToCi;
+
+  /// Suites the scheduler handed back unrun for any other reason (a node
+  /// exists but may not / could not run them): not run, so not comparable.
+  final Set<String> unplaceable;
+
+  /// Suites that ran and were red.
+  List<GateSuiteRun> get red => <GateSuiteRun>[
+    for (final GateSuiteRun r in suites.values)
+      if (!r.ok) r,
+  ]..sort((GateSuiteRun a, GateSuiteRun b) => a.suite.compareTo(b.suite));
+
+  /// [requested] suites that got neither a fair run nor are left to CI: when
+  /// any, the run cannot be compared with a baseline at all.
+  List<String> unaccounted(Iterable<String> requested) => <String>[
+    for (final String s in requested)
+      if (!suites.containsKey(s) && !leftToCi.contains(s)) s,
+  ];
+}
+
+final RegExp _leftToCiLine = RegExp(
+  r'NO WORKER CAN RUN: (\S+) needs .*\(left to CI, which runs on Linux\)',
+);
+
+final RegExp _unplacedLine = RegExp(
+  r'NO WORKER (?:CAN RUN|AVAILABLE): (\S+) needs (.*)$',
+  multiLine: true,
+);
+
+/// Reads the output directory [dir] of a dist_test test run; [filtered] as
+/// the run's `--name` / `--tags` / `--exclude-tags` made it
+/// ([distTestFilterActive]).
+GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
+  final Map<String, GateSuiteRun> suites = <String, GateSuiteRun>{};
+  final Map<String, List<GateSuiteRun>> reruns = <String, List<GateSuiteRun>>{};
+  final Set<String> infra = <String>{};
+  final File batches = File('${dir.path}/batches.jsonl');
+  final List<String> entries = batches.existsSync()
+      ? batches.readAsLinesSync()
+      : const <String>[];
+  for (final String line in entries) {
+    if (line.trim().isEmpty) continue;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (decoded is! Map<String, Object?>) continue;
+    final String outcome = '${decoded['outcome']}';
+    if (outcome == 'ignored') continue;
+    final String purpose = '${decoded['purpose']}';
+    final String node = '${decoded['node']}';
+    final Object? batch = decoded['batch'];
+    final List<String> paths = <String>[
+      for (final Object? p
+          in (decoded['paths'] as List<Object?>? ?? <Object?>[]))
+        '$p',
+    ];
+    final bool rerun = purpose == 'rerun';
+    if (outcome != 'ok' && outcome != 'failed') {
+      if (!rerun) infra.addAll(paths);
+      continue;
+    }
+    final File events = File(
+      '${dir.path}/${rerun ? 'rerun' : 'batch'}-$batch.$node.jsonl',
+    );
+    final DistBatchResult r = DistBatchResult(
+      batchId: batch is int ? batch : -1,
+      worker: node,
+      files: paths,
+      exitCode: (decoded['exitCode'] as int?) ?? -1,
+      lines: events.existsSync() ? events.readAsLinesSync() : const <String>[],
+      elapsed: Duration(milliseconds: (decoded['ms'] as int?) ?? 0),
+      filtered: filtered,
+    );
+    // The journal's outcome is the scheduler's verdict on the batch; the
+    // event stream is read for which suite / test failed.
+    final Set<String> failed = outcome == 'ok'
+        ? <String>{}
+        : failedSuitesOf(r).toSet();
+    if (outcome == 'failed' && failed.isEmpty) failed.addAll(paths);
+    for (final String path in paths) {
+      final bool ok = !failed.contains(path);
+      final GateSuiteRun run = GateSuiteRun(
+        suite: path,
+        node: node,
+        ok: ok,
+        failing: ok ? const <String>{} : failingTestKeys(r, path),
+      );
+      if (rerun) {
+        reruns.putIfAbsent(path, () => <GateSuiteRun>[]).add(run);
+      } else {
+        suites[path] = run;
+      }
+    }
+  }
+  final File log = File('${dir.path}/run.log');
+  final String text = log.existsSync() ? log.readAsStringSync() : '';
+  final Set<String> leftToCi = <String>{
+    for (final RegExpMatch m in _leftToCiLine.allMatches(text)) m.group(1)!,
+  };
+  final Set<String> unplaceable = <String>{
+    for (final RegExpMatch m in _unplacedLine.allMatches(text))
+      if (!leftToCi.contains(m.group(1))) m.group(1)!,
+  };
+  return GateDistRun(
+    suites: suites,
+    reruns: reruns,
+    noFairRun: infra.difference(suites.keys.toSet()),
+    leftToCi: leftToCi,
+    unplaceable: unplaceable.difference(suites.keys.toSet()),
+  );
+}
+
+/// The failing tests of [suite] in batch [r], as [gateTestKey]s.
+Set<String> failingTestKeys(DistBatchResult r, String suite) {
+  if (r.missingSuites.contains(suite)) return <String>{kGateNoEvents};
+  final Set<String> files = r.files.toSet();
+  final Set<String> keys = <String>{
+    for (final FlutterTestErrorEvent e in r.summary.errors)
+      if (matchKnownSuite(e.suitePath, files) == suite)
+        gateTestKey(e.testName, e.error),
+  };
+  return keys.isEmpty ? <String>{kGateUnattributedFailure} : keys;
+}
+
+/// A failing test as compared across commits: `test: <full name>`, or for a
+/// suite that did not load `load: <its compile errors>` ([gateLoadFingerprint]).
+String gateTestKey(String testName, String error) {
+  if (testName.startsWith('loading ') ||
+      testName.startsWith('compiling ') ||
+      testName == '<load error>') {
+    return 'load: ${gateLoadFingerprint(error)}';
+  }
+  return 'test: $testName';
+}
+
+/// The compile errors of a load failure without what differs between two
+/// checkouts of the same source: absolute path prefixes (up to `fushi/` or a
+/// package directory) and `:line:col`.
+String gateLoadFingerprint(String error) {
+  String norm(String line) => line
+      .replaceAll(r'\', '/')
+      .replaceAll(RegExp(r'\S*/(?=(?:fushi|packages)/)'), '')
+      .replaceAll(RegExp(r':\d+:\d+'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final List<String> lines = const LineSplitter()
+      .convert(error)
+      .where((String l) => l.contains('Error:'))
+      .map(norm)
+      .toSet()
+      .toList();
+  if (lines.isEmpty) {
+    final String first = const LineSplitter()
+        .convert(error)
+        .firstWhere((String l) => l.trim().isNotEmpty, orElse: () => '');
+    return norm(first);
+  }
+  lines.sort();
+  return lines.join(' | ');
+}
+
+/// Whether a red is new (blocks the merge) or the merge base had it too.
+enum GateRedKind { fresh, preexisting }
+
+/// One red of the head: a failing test (tests / packages) or an analyzer
+/// diagnostic (analyze).
+class GateRed {
+  const GateRed({
+    required this.item,
+    required this.subject,
+    required this.detail,
+    required this.kind,
+    required this.why,
+    this.node,
+  });
+
+  factory GateRed.fromJson(Map<String, Object?> j) => GateRed(
+    item: '${j['item']}',
+    subject: '${j['subject']}',
+    detail: '${j['detail']}',
+    kind: j['kind'] == 'preexisting'
+        ? GateRedKind.preexisting
+        : GateRedKind.fresh,
+    why: '${j['why']}',
+    node: j['node'] as String?,
+  );
+
+  /// `tests`, `packages` or `analyze`.
+  final String item;
+
+  /// The suite (fushi/-relative for tests, `packages/<p>/test/...` for
+  /// packages) or the analyzed file (fushi/-relative).
+  final String subject;
+
+  /// The failing test key, or `<severity> <rule>: <message>`.
+  final String detail;
+  final GateRedKind kind;
+  final String why;
+
+  /// The node it was red on (tests / packages).
+  final String? node;
+
+  /// What an open BUG file must name for this red to count as registered:
+  /// every one of these strings.
+  List<String> get registryTokens => item == 'analyze'
+      ? <String>[subject, detail.split(':').first.split(' ').last]
+      : <String>[subject];
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'item': item,
+    'subject': subject,
+    'detail': detail,
+    'kind': kind.name,
+    'why': why,
+    if (node != null) 'node': node,
+  };
+
+  @override
+  String toString() =>
+      '$subject: $detail${node == null ? '' : ' [$node]'} ($why)';
+}
+
+/// Classifies every failing test of [head]'s red suites against the merge
+/// base: [base] maps a node to the merge-base re-run of the suites that were
+/// red on that node; [absentAtBase] are the red suites the merge base does
+/// not have. [subjectOf] turns a suite path of the run into the red's subject
+/// (the package prefix for package runs).
+List<GateRed> classifyTestReds({
+  required String item,
+  required GateDistRun head,
+  required Map<String, GateDistRun?> base,
+  required Set<String> absentAtBase,
+  String Function(String suite)? subjectOf,
+}) {
+  final List<GateRed> out = <GateRed>[];
+  for (final GateSuiteRun h in head.red) {
+    final String subject = subjectOf == null ? h.suite : subjectOf(h.suite);
+    final List<String> greenOn = <String>[
+      for (final GateSuiteRun r in head.reruns[h.suite] ?? <GateSuiteRun>[])
+        if (r.ok) r.node,
+    ];
+    final String nodeNote = greenOn.isEmpty
+        ? ''
+        : '; node-dependent: green on ${greenOn.join(', ')} at the head';
+    GateRed red(String key, GateRedKind kind, String why) => GateRed(
+      item: item,
+      subject: subject,
+      detail: key,
+      kind: kind,
+      why: '$why$nodeNote',
+      node: h.node,
+    );
+    final GateSuiteRun? b = absentAtBase.contains(h.suite)
+        ? null
+        : base[h.node]?.suites[h.suite];
+    for (final String key in h.failing.toList()..sort()) {
+      if (absentAtBase.contains(h.suite)) {
+        out.add(red(key, GateRedKind.fresh, 'suite not at the merge base'));
+      } else if (b == null || b.node != h.node) {
+        out.add(
+          red(
+            key,
+            GateRedKind.fresh,
+            'no completed merge-base run on ${h.node}',
+          ),
+        );
+      } else if (key == kGateUnattributedFailure) {
+        out.add(red(key, GateRedKind.fresh, 'not attributable to a test'));
+      } else if (!b.ok && b.failing.contains(key)) {
+        out.add(
+          red(
+            key,
+            GateRedKind.preexisting,
+            'red at the merge base on ${h.node} too',
+          ),
+        );
+      } else {
+        out.add(
+          red(
+            key,
+            GateRedKind.fresh,
+            b.ok
+                ? 'suite green at the merge base on ${h.node}'
+                : 'this test passes at the merge base on ${h.node}',
+          ),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/// One analyzer diagnostic as `flutter analyze` / `dart analyze` print it:
+/// `  error - <message> - <file>:<line>:<col> - <rule>`.
+class AnalyzerDiagnostic {
+  const AnalyzerDiagnostic({
+    required this.severity,
+    required this.message,
+    required this.file,
+    required this.rule,
+  });
+
+  final String severity;
+  final String message;
+  final String file;
+  final String rule;
+
+  /// What two commits' diagnostics are compared by (no line / column).
+  String get key => '$file\u0000$severity $rule: $message';
+
+  @override
+  String toString() => '$severity $rule: $message - $file';
+}
+
+final RegExp _diagnosticLine = RegExp(
+  r'^\s*(error|warning|info|lint) - (.+) - (\S+?):\d+:\d+ - ([\w-]+)\s*$',
+  multiLine: true,
+);
+
+/// Every diagnostic in [output], files `/`-separated.
+List<AnalyzerDiagnostic> parseAnalyzerDiagnostics(String output) =>
+    <AnalyzerDiagnostic>[
+      for (final RegExpMatch m in _diagnosticLine.allMatches(output))
+        AnalyzerDiagnostic(
+          severity: m.group(1)!,
+          message: m.group(2)!.trim(),
+          file: m.group(3)!.replaceAll(r'\', '/'),
+          rule: m.group(4)!,
+        ),
+    ];
+
+/// The analyzer's `N issue(s) found` count in [output], or null.
+int? analyzerIssueCount(String output) {
+  final RegExpMatch? m = RegExp(
+    r'^(\d+) issues? found',
+    multiLine: true,
+  ).firstMatch(output);
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
+/// [head]'s diagnostics against [base] (null: the merge base gave no
+/// verdict, so every one is new), as multisets.
+List<GateRed> classifyDiagnostics({
+  required List<AnalyzerDiagnostic> head,
+  required List<AnalyzerDiagnostic>? base,
+}) {
+  final Map<String, int> left = <String, int>{};
+  for (final AnalyzerDiagnostic d in base ?? <AnalyzerDiagnostic>[]) {
+    left[d.key] = (left[d.key] ?? 0) + 1;
+  }
+  final List<GateRed> out = <GateRed>[];
+  for (final AnalyzerDiagnostic d in head) {
+    final int n = left[d.key] ?? 0;
+    final bool had = n > 0;
+    if (had) left[d.key] = n - 1;
+    out.add(
+      GateRed(
+        item: 'analyze',
+        subject: d.file,
+        detail: '${d.severity} ${d.rule}: ${d.message}',
+        kind: had ? GateRedKind.preexisting : GateRedKind.fresh,
+        why: base == null
+            ? 'no merge-base analyze verdict'
+            : had
+            ? 'the merge base has it too'
+            : 'not at the merge base',
+      ),
+    );
+  }
+  return out;
+}
+
+/// The pre-existing reds' one register: the open BUG files
+/// (`docs/bugs/BUG-*.md` with a `[ ] ①` line, tool/bug.dart's own
+/// [bug.statusIcons]). A pre-existing red is registered when one open BUG
+/// file names every one of its [GateRed.registryTokens]; one that is not
+/// keeps its item red until it is, so a red develop carries can never be
+/// passed over without a BUG that tracks it.
+class GateBugRegistry {
+  GateBugRegistry(this.openBugs);
+
+  /// BUG id (file name without `.md`) -> body, open ones only.
+  final Map<String, String> openBugs;
+
+  /// Whether the BUG [body] is still open.
+  static bool isOpen(String body) => bug.statusIcons(body).$1 == '🚧';
+
+  /// The open BUG that registers [red], or null.
+  String? bugFor(GateRed red) {
+    final List<String> tokens = red.registryTokens;
+    for (final MapEntry<String, String> e in openBugs.entries) {
+      if (tokens.every(e.value.contains)) return e.key;
+    }
+    return null;
+  }
+}
+
+/// The open BUG files among [files] (path -> body).
+Map<String, String> openBugsOf(Map<String, String> files) => <String, String>{
+  for (final MapEntry<String, String> e in files.entries)
+    if (GateBugRegistry.isOpen(e.value))
+      e.key.split('/').last.replaceFirst(RegExp(r'\.md$'), ''): e.value,
+};

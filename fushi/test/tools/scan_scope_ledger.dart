@@ -338,6 +338,12 @@ kUnscopedListings = <String, UnscopedListing>{
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
+  'fushi/test/tools/local_gate_reuse_test.dart': (
+    globs: <String>{'fushi/**/*.dart', 'packages/**/*.dart'},
+    reason:
+        '守 local_gate 的 analyze 复用键：递归扫 fushi/ 与 packages/ 的全部 Dart 源码与 pubspec，'
+        '断言没有 import / part / path 依赖伸进 docs/、.github/、.claude/（这些路径不进 analyze 键）',
+  ),
   'fushi/test/helpers/scan_scope_check.dart': (
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
