@@ -15,6 +15,12 @@ import 'package:test/test.dart';
 /// 再起一个 Dart 进程像 flutter_tester 那样 `WebSocket.connect('ws://127.0.0.1:<端口>')`。
 /// 不经 worker_proc.sh 时必须连不上（对照：证明这个代理环境真的会坏事），经它之后必须
 /// 连得上，且原来的 no_proxy 条目保留。
+///
+/// Windows 上变量名不分大小写（BUG-5975）：Git Bash 会把 `no_proxy` 与 `NO_PROXY`
+/// 两个都传给子进程，.NET 的 `ProcessStartInfo.EnvironmentVariables` 是不分大小写的
+/// 表，插第二个就抛 ArgumentException。MSBuild 就是这样起 CL.exe 的，于是 CMake 的
+/// 编译器检查失败、wight-win 上每个 Windows 构建都死在 configure。所以 Windows 上
+/// worker_proc.sh 每个代理变量只留大写一个名字（两种都有时取小写的值）。
 String _bash() {
   if (!Platform.isWindows) return 'bash';
   final String exec =
@@ -84,9 +90,8 @@ Future<void> main(List<String> a) async {
   // Async: the server above answers on this isolate's event loop, which a
   // Process.runSync would block.
   Future<ProcessResult> connect({required bool viaWorkerProc}) {
-    final String proc = File(
-      'tool/dist_test/worker_proc.sh',
-    ).absolute.path.replaceAll(r'\', '/');
+    final String proc = File('tool/dist_test/worker_proc.sh').absolute.path
+        .replaceAll(r'\', '/');
     return Process.run(
       _bash(),
       <String>[
@@ -132,11 +137,10 @@ Future<void> main(List<String> a) async {
       _bash(),
       <String>[
         '-c',
-        '. "\$1" && echo "\$no_proxy"',
+        '. "\$1" && echo "\$NO_PROXY"',
         '-',
-        File(
-          'tool/dist_test/worker_proc.sh',
-        ).absolute.path.replaceAll(r'\', '/'),
+        File('tool/dist_test/worker_proc.sh').absolute.path
+            .replaceAll(r'\', '/'),
       ],
       environment: <String, String>{
         'PATH': ?Platform.environment['PATH'],
@@ -148,4 +152,56 @@ Future<void> main(List<String> a) async {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect('${r.stdout}'.trim(), '127.0.0.1,localhost,::1,[::1]');
   });
+
+  test('Windows：每个代理变量只留一个名字，.NET 能读环境（MSBuild 起 CL.exe 的同一调用）', () {
+    // PowerShell 5.1 跑在 .NET Framework 上，和 BuildTools 的 MSBuild 同一套
+    // ProcessStartInfo；属性 getter 的异常会被 PowerShell 吞成 $null，所以显式
+    // 调 get_EnvironmentVariables()。
+    const String probe =
+        r"powershell.exe -NoProfile -Command '(New-Object Diagnostics.ProcessStartInfo cmd).get_EnvironmentVariables().Count' 2>&1; "
+        r"echo; env | grep -i -E '^(no|http|https)_proxy=' | sort";
+    ProcessResult run({required bool viaWorkerProc}) => Process.runSync(
+      _bash(),
+      <String>[
+        '-c',
+        // bash 区分大小写，在这里两种拼写都设上，就是 wight-win 当时的环境。
+        'export no_proxy=lower.example NO_PROXY=upper.example '
+            'http_proxy=http://lower:1 HTTP_PROXY=http://upper:2; '
+            '${viaWorkerProc ? '. "\$1" && ' : ''}$probe',
+        '-',
+        File('tool/dist_test/worker_proc.sh').absolute.path
+            .replaceAll(r'\', '/'),
+      ],
+      environment: <String, String>{
+        for (final MapEntry<String, String> e in Platform.environment.entries)
+          if (!e.key.toLowerCase().endsWith('_proxy')) e.key: e.value,
+      },
+      includeParentEnvironment: false,
+    );
+
+    final ProcessResult before = run(viaWorkerProc: false);
+    expect(
+      '${before.stdout}',
+      contains('ArgumentException'),
+      reason: '对照：两种拼写并存时 .NET 起不了进程\n${before.stdout}${before.stderr}',
+    );
+
+    final ProcessResult after = run(viaWorkerProc: true);
+    expect(after.exitCode, 0, reason: '${after.stdout}${after.stderr}');
+    final String out = '${after.stdout}';
+    expect(out, isNot(contains('Exception')), reason: out);
+    expect(
+      RegExp(r'^\d+$', multiLine: true).hasMatch(out),
+      isTrue,
+      reason: out,
+    );
+    final List<String> vars = out
+        .split('\n')
+        .where((String l) => l.contains('_PROXY=') || l.contains('_proxy='))
+        .toList();
+    expect(vars, <String>[
+      'HTTP_PROXY=http://lower:1',
+      'NO_PROXY=lower.example,upper.example,localhost,127.0.0.1,::1,[::1]',
+    ]);
+  }, skip: Platform.isWindows ? false : '只有 Windows 的变量名不分大小写');
 }
