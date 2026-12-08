@@ -34,7 +34,6 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart'
 import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show rebaseFontCatalogJson, rebaseFontListJson;
-import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
     show SyncRepository, remoteDictionaryLookupHostIdsOf;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
@@ -753,15 +752,18 @@ class ProfileRepository {
 
   // ── 导出 / 导入（单 Profile JSON 序列化）────────────────────────────
 
-  /// 判断一个 pref key 是否属于「设备本地 / 凭据」，导出时必须剔除。
+  /// 判断一个 pref key 是否不属于 Profile，导出时必须剔除：凭据 / 设备本地
+  /// （`PrefRedactionPolicy.isDeviceLocalOrCredential`，构造期断言保证它们都不随
+  /// Profile）之外，还有同步 / 互联开关这类设备通道键（BUG-5908）。
   ///
-  /// 判定本身收敛到 [PrefRedactionPolicy]（备份 zip / Profile 快照 / 本分享
-  /// JSON 三条出境通道共用的唯一真相源）。此前这里是一份独立实现，兜底被
+  /// 判定与快照 / 剪枝 / 解码同源（[ProfileKeys.isExcludedPref]）：非激活 Profile 直读
+  /// 已有快照，修复前存下的快照行里可能还带着后来才排除的键，apply 不会写回它们，
+  /// 分享 JSON 也不该带出去。此前这里是一份独立实现，兜底被
   /// `if (!lower.startsWith('sync_')) return false;` 锁死在 `sync_` 家族，于是
   /// `media_source_secret_*`（SFTP/FTP 密码 + 私钥 PEM）、`qb_connection_config`
   /// （明文密码）与 `*_api_key` 全部漏网 —— 分享一个 Profile 就把它们一起送出去。
-  static bool _isCredentialOrDeviceLocalPref(String key) =>
-      PrefRedactionPolicy.isDeviceLocalOrCredential(key);
+  static bool _isOutsideProfilePref(String key) =>
+      ProfileKeys.isExcludedPref(key);
 
   /// 把单个 Profile 序列化成可分享的 JSON 字符串。
   ///
@@ -769,8 +771,8 @@ class ProfileRepository {
   ///   偏好写进快照再读，保证导出的是最新状态。
   /// - 非激活 Profile：直读其已有快照，**不** snapshot（否则会用当前活偏好
   ///   污染那个 Profile 的快照）。
-  /// - 凭据红线：导出前按 [_isCredentialOrDeviceLocalPref] 剔除全部凭据 /
-  ///   设备本地 key（白名单为主、LIKE 兜底），绝不让 base64 凭据进文件。
+  /// - 凭据红线：导出前按 [_isOutsideProfilePref] 剔除全部凭据 / 设备本地 /
+  ///   设备通道 key（白名单为主、LIKE 兜底），绝不让 base64 凭据进文件。
   /// - 字体路径（A1）：把 `font_catalog` / 旧 shadow 列表里指向本机
   ///   `custom_fonts/` 的绝对路径剥成相对（rebase 到空根），导到别的设备时
   ///   该字体文件缺失则优雅降级（条目在、文件找不到、加载器跳过），不泄漏
@@ -813,9 +815,9 @@ class ProfileRepository {
 
     final List<ProfileSettingEntry> settings = <ProfileSettingEntry>[];
     for (final ({String category, String key, String value}) row in rows) {
-      // 凭据红线：唯一前置防线，剔除全部凭据 / 设备本地 key。
+      // 凭据红线：唯一前置防线，剔除全部不随 Profile 的 key（含凭据 / 设备本地）。
       if (row.category == ProfileKeys.categoryPref &&
-          _isCredentialOrDeviceLocalPref(row.key)) {
+          _isOutsideProfilePref(row.key)) {
         continue;
       }
       // 服务器词典的配置行 key 是 `<host 身份键>/<真名>`；学不到 hostId 的老 host 的身份键
@@ -1601,7 +1603,8 @@ class ProfileRepository {
     return loadComboMigrationReport();
   }
 
-  /// 迁移前把每份 Profile 的原行（剔掉凭据 / 设备本地偏好）写成一个 JSON 文件。
+  /// 迁移前把每份 Profile 的原行（按 [_isOutsideProfilePref] 剔掉凭据 / 设备本地 / 设备通道偏好）
+  /// 写成一个 JSON 文件。
   Future<void> _writeComboMigrationBackup(
     List<ComboMigrationProfile> profiles,
   ) async {
@@ -1626,7 +1629,7 @@ class ProfileRepository {
               'rows': <Object?>[
                 for (final MapEntry<SettingKey, String> r in p.rows.entries)
                   if (!(r.key.category == ProfileKeys.categoryPref &&
-                      _isCredentialOrDeviceLocalPref(r.key.key)))
+                      _isOutsideProfilePref(r.key.key)))
                     <String>[r.key.category, r.key.key, r.value],
               ],
             },

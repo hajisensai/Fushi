@@ -2151,24 +2151,24 @@ class SyncRepository implements InterconnectPairingSource {
   /// 而是静默泄漏——基线会随备份跨设备携带。
   static final List<PrefKeyDef> prefKeyDefs = <PrefKeyDef>[
     // 不分槽的旧冷却戳：拆成按通道分槽的键后只作 [getLastSyncMs] 的读回退，不再写。
-    // 策略与拆键前一致：不在设备本地清单里（冷却戳随备份恢复），名字是 `sync_` 通道
-    // 配置的形状，不跨设备同步。
+    // 不在设备本地清单里（冷却戳随备份恢复）；名字是 `sync_` 设备通道的形状，不跨设备
+    // 同步、不随 Profile（BUG-5908）。
     PrefKey.raw(
       _keyLastSyncMs,
-      policy: PrefPolicy.profileUnsynced,
+      policy: PrefPolicy.unscoped,
       kind: PrefKind.state,
     ),
     // 已废弃 SMB 后端的存量键（见 [migrateSmbToWebDav]）：迁移读完即删。策略是它们
-    // 未登记时按名字形状得到的那一份（`sync_` 不同步；密码按凭据不出境），登记不改变
-    // 任何通道的行为。
+    // 未登记时按名字形状得到的那一份（`sync_` 设备通道：不同步、不随 Profile；密码按
+    // 凭据不出境），登记不改变任何通道的行为。
     PrefKey.raw(
       _keyLegacySmbUrl,
-      policy: PrefPolicy.profileUnsynced,
+      policy: PrefPolicy.unscoped,
       kind: PrefKind.setting,
     ),
     PrefKey.raw(
       _keyLegacySmbUsername,
-      policy: PrefPolicy.profileUnsynced,
+      policy: PrefPolicy.unscoped,
       kind: PrefKind.setting,
     ),
     PrefKey.raw(
@@ -3241,13 +3241,13 @@ class SyncRepository implements InterconnectPairingSource {
         ),
     // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelRawSyncStateBases]）：只把类别登记
     // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
-    // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
+    // 生效策略（未登记起算 + `sync_` 设备通道形状兜底 = unscoped），各通道判定不变。
     // 这三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
     for (final String base in _perChannelRawSyncStateBases)
       for (final SyncChannelScope scope in SyncChannelScope.all)
         PrefKey.raw(
           scope.key(base),
-          policy: PrefPolicy.profileUnsynced,
+          policy: PrefPolicy.unscoped,
           kind: PrefKind.state,
         ),
     // 聚合快照的上次上传哈希：引擎 `AggregateSyncService` 每轮上传后写，类别与策略同上，
@@ -3257,7 +3257,7 @@ class SyncRepository implements InterconnectPairingSource {
       PrefKey<String>(
         scope.key(kAggregateLastPushedHashPrefBase),
         defaultValue: '',
-        policy: PrefPolicy.profileUnsynced,
+        policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
   ];

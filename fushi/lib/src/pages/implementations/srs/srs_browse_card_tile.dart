@@ -95,13 +95,15 @@ String? srsBrowseSourceLocator(SrsSourceRef? source) {
   return null;
 }
 
-/// 下次到期的短文字（「今天」「3 天后」「新卡」…）。
-String srsBrowseDueText(SrsBrowseRow c) {
-  if (c.isNew) return t.srs_status_new;
-  final int? days = c.dueInDays;
-  if (days == null || days <= 0) return t.srs_browse_due_today;
-  return t.srs_status_review_in(n: days);
-}
+/// 下次到期的短文字（「今天」「3 天后」「新卡」「复习中（RWKV）」…）。按 [SrsBrowseRow.due] 穷举：按 RWKV
+/// 回忆率排队的复习卡只有 RWKV 此刻会出时才是「今天」。
+String srsBrowseDueText(SrsBrowseRow c) => switch (c.due) {
+  SrsBrowseDueNone() => c.isNew ? t.srs_status_new : '—',
+  SrsBrowseDueInDays(:final int days) =>
+    days <= 0 ? t.srs_browse_due_today : t.srs_status_review_in(n: days),
+  SrsBrowseDueByRecall(:final bool dueNow) =>
+    dueNow ? t.srs_browse_due_today : t.srs_status_review_by_recall,
+};
 
 /// 保持率条：细轨道 + 按保持率着色的填充（长度动画）。
 class SrsBrowseRetentionBar extends StatelessWidget {

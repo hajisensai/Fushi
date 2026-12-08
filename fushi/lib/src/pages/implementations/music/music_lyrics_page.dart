@@ -1251,7 +1251,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
     // 试听借走了播放头：对话框算一个按住播放的持有者（此刻在播就记一次欠的续播），
     // 关窗时放手。还有别的持有者（查词浮层）按着就不会自己播起来。
-    _lookupHolds.acquire(PlaybackHoldReason.dialog);
+    _lookupHolds.acquire(PlaybackHoldReason.dialog, pause: true);
     return _rangePreview.play(start, end);
   }
 

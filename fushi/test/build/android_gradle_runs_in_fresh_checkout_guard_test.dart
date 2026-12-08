@@ -105,4 +105,41 @@ void main() {
     );
     expect(script, contains('[switch]\$Android'));
   });
+
+  // BUG-5932：`flutter build apk` 不显示 Gradle 的 lifecycle 日志，native_libs.ps1 说出的失败原因
+  // （缺哪个工具、哪个 crate 编不过）以前只剩一句笼统的「要 Rust + cargo-ndk + NDK」。
+  test('备库失败时，报错里带着 native_libs.ps1 的最后一段输出', () {
+    final String gradle = read('android/app/build.gradle');
+    final int ensure = gradle.indexOf(
+      'tasks.register("ensureFushiAndroidNative")',
+    );
+    final int end = gradle.indexOf('\n}\n', ensure);
+    expect(ensure, greaterThan(0));
+    expect(end, greaterThan(ensure));
+    // 下面几处都按位置落在 ensureFushiAndroidNative 这个任务块里（不切片）。
+    // 每行既照常打日志，也进尾部缓冲……
+    expect(
+      gradle.indexOf('tail.addLast(line)', ensure),
+      inExclusiveRange(ensure, end),
+    );
+    // ……失败时缓冲进异常消息。
+    final int thrown = gradle.indexOf('throw new GradleException(', ensure);
+    expect(thrown, inExclusiveRange(ensure, end));
+    expect(
+      gradle.indexOf("tail.join('\\n')", thrown),
+      inExclusiveRange(thrown, end),
+    );
+  });
+
+  // BUG-5932：fushi_music 的 Android 构建要本机 libclang（bindgen；Windows 版 NDK 不带）。缺了要在
+  // 编译前就说清楚，而不是让 cargo 编完一长串依赖后死在 rquickjs-sys 的 build script 里。
+  test('fushi_music 的 Android 构建在调 cargo 之前先找 libclang', () {
+    final String script = read('../native/fushi_music/build_android_so.ps1');
+    final int find = script.indexOf(r'$libclangDir = Find-Libclang');
+    final int cargo = script.indexOf(r'& cargo @cargoArgs');
+    expect(find, greaterThan(0));
+    expect(cargo, greaterThan(find));
+    expect(script, contains('winget install LLVM.LLVM'));
+    expect(script, contains('LIBCLANG_PATH'));
+  });
 }

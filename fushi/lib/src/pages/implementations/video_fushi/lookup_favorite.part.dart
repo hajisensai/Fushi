@@ -162,15 +162,19 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     return graphemeCount;
   }
 
-  /// 查词按住播放（页内浮层、副屏查词页、选词光标同一入口，各是一个
-  /// [PlaybackHoldReason]）：视频正在播才暂停并欠一次续播，全部放手后据此恢复
-  /// （BUG-072）。查词前本就暂停 / 递归查词（已暂停）时不暂停也不欠，重复调用无副作用
+  /// 查词按住播放（页内浮层、副屏查词页同一入口，各是一个 [PlaybackHoldReason]）：
+  /// 「查词时暂停」开着且视频正在播才暂停并欠一次续播，全部放手后据此恢复（BUG-072）；
+  /// 开关关着只登记持有、照常播放（BUG-5934，开关与阅读器 / 漫画朗读共用）。
+  /// 查词前本就暂停 / 递归查词（已暂停）时不暂停也不欠，重复调用无副作用
   /// （副屏接手查词时调一次，副屏回报「查词已打开」再调一次）。
   /// 性能（弹窗弹出慢）：暂停是副作用，不该卡住弹窗推送。media_kit/libmpv 的
   /// pause() 在桌面有 IPC 往返延迟，所以 [PlaybackHoldTarget.pause] 不等它。
   void _pauseForLookup(PlaybackHoldReason reason) {
     if (_controller == null) return;
-    _playbackHolds.acquire(reason);
+    _playbackHolds.acquire(
+      reason,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
   }
 
   /// 副屏查词页上为本页打开的查词关闭了（[resume]：用户关的）或随副屏一起消失

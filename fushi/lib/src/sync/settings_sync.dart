@@ -40,8 +40,9 @@ import 'package:meta/meta.dart';
 ///    这台设备的界面布局（缩放、语言、导航栏、页签顺序）、更新通道与代理。
 /// 2. 内容注册表（`backupContentPrefKeyDefs`）——收藏句 / 本地音频库 / 音频来源 /
 ///    字体目录：各有自己的资产通道，值里是本机文件路径。
-/// 3. 名字形状兜底 [NonPortableSettingShapeRule]（登记表的一条形状规则）——整族设备 /
-///    通道 / 平台状态的前缀，以及本机路径、窗口几何、平台专属、外部工具连接的切词。
+/// 3. 名字形状兜底（登记表的形状规则）——[DeviceChannelShapeRule] 的设备通道 / 本机状态
+///    前缀（同时不随 Profile），[NonPortableSettingShapeRule] 的平台状态前缀与本机路径、
+///    窗口几何、平台专属、外部工具连接的切词。
 abstract final class PortableSettingsPolicy {
   /// [key] 能否作为设置跨设备流动。
   static bool isPortable(String key) =>
@@ -53,7 +54,8 @@ abstract final class PortableSettingsPolicy {
     final PrefPolicy policy = kFushiPrefRegistry.policyOf(key);
     if (policy.syncable) return null;
     if (!policy.profileScoped) {
-      return 'device-local / credential / per-item state (ProfileKeys)';
+      return kDeviceChannelShapeRule.reasonFor(key) ??
+          'device-local / credential / per-item state (ProfileKeys)';
     }
     if (policy.backup != PrefBackup.settings) {
       return 'content registry with its own sync channel';

@@ -124,8 +124,9 @@ void main() {
               section: VideoLibrarySection.allVideos,
               // 互联 client 缺省 → _resolveRemoteVideoClient 返 null，走云后端分支。
               cloudRemoteVideoClientLoader: () async => cloud,
-              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async => File(
+                '${pathProviderDir.path}${Platform.pathSeparator}${v.id.hashCode}.mp4',
+              ),
             ),
           ),
         ),
@@ -259,7 +260,8 @@ void main() {
     expect(row!.title, 'Cloud Vid');
     expect(
       rootRegistry.resolveNullable(row.videoPath),
-      '${pathProviderDir.path}/${'cloud/vid1'.hashCode}.mp4',
+      '${pathProviderDir.path}${Platform.pathSeparator}'
+      '${'cloud/vid1'.hashCode}.mp4',
     );
     // 下载委托 client.getRemoteVideo 拉整文件（勿双重导入：只建单行）。
     expect(cloud.downloadedUids, contains('cloud/vid1'));

@@ -130,6 +130,31 @@ List<String> srsBrowseFieldNames(List<SrsNoteTypeView> noteTypes) {
   return out;
 }
 
+/// 一行主卡的到期状态（[SrsBrowseRow.due]）。浏览页的到期列、状态标签与检查器的「下次复习」都按它穷举分支：
+/// 「没有到期天数」不再是一个 null，按 RWKV 回忆率排队的复习卡有自己的分支，不会被当成今天到期。
+sealed class SrsBrowseDue {
+  const SrsBrowseDue();
+}
+
+/// 没有到期：新卡，或这一行的卡在取行之前已被删掉。
+final class SrsBrowseDueNone extends SrsBrowseDue {
+  const SrsBrowseDueNone();
+}
+
+/// 按到期日排队（FSRS 复习卡、学习 / 重学卡；RWKV 不可用时的 RWKV 牌组也是）：[days] = 距今天的天数，
+/// ≤ 0 = 今天到期或已逾期（Anki 浏览器的「到期」列口径）。
+final class SrsBrowseDueInDays extends SrsBrowseDue {
+  const SrsBrowseDueInDays(this.days);
+  final int days;
+}
+
+/// 按 RWKV-Instant 此刻回忆率排队的复习卡：没有到期日；[dueNow] = RWKV 此刻会出它（回忆率到今天结束会降到
+/// 目标保留率以下，与 `is:due` / 复习页同口径），否则要等回忆率降下来。
+final class SrsBrowseDueByRecall extends SrsBrowseDue {
+  const SrsBrowseDueByRecall({required this.dueNow});
+  final bool dueNow;
+}
+
 /// 浏览列表的一行（列表 / 预览要显示的列）。卡片模式是一张卡；笔记模式是一条笔记，主卡 [cardId] 是命中
 /// 搜索的第一张，[cardCount] 是该笔记的全部可见卡数。
 class SrsBrowseRow {
@@ -143,7 +168,7 @@ class SrsBrowseRow {
     required this.templateName,
     required this.templateCount,
     required this.queue,
-    required this.dueInDays,
+    required this.due,
     required this.flag,
     required this.isSuspended,
     required this.isBuried,
@@ -189,8 +214,15 @@ class SrsBrowseRow {
   /// 主卡的队列；null = 这一行的卡在取行之前已被删掉（列表下次刷新时消失）。
   final SrsQueue? queue;
 
+  /// 主卡的到期状态：显示一律按它穷举（[SrsBrowseDueByRecall] 不是「今天到期」）。
+  final SrsBrowseDue due;
+
   /// 到期天数（Anki 浏览器的「到期」列口径）；null = 没有到期日（新卡 / 按此刻回忆率排队的复习卡）。
-  final int? dueInDays;
+  /// 只给要裸天数的出口（ctl JSON）；显示用 [due]。
+  int? get dueInDays => switch (due) {
+    SrsBrowseDueInDays(:final int days) => days,
+    SrsBrowseDueNone() || SrsBrowseDueByRecall() => null,
+  };
   final int flag;
   final bool isSuspended;
   final bool isBuried;
@@ -710,7 +742,12 @@ class SrsBrowseSession {
             templateName: t[6]! as String,
             templateCount: t[15]! as int,
             queue: q < 0 ? null : SrsQueue.values[q],
-            dueInDays: due == none ? null : due,
+            // 位 8 = 按 RWKV 回忆率排队（没有到期天数），位 16 = 其中 RWKV 此刻会出（内核 `browse.rs` rows）。
+            due: bits & 8 != 0
+                ? SrsBrowseDueByRecall(dueNow: bits & 16 != 0)
+                : due == none
+                ? const SrsBrowseDueNone()
+                : SrsBrowseDueInDays(due),
             flag: at(2),
             isSuspended: bits & 1 != 0,
             isBuried: bits & 2 != 0,

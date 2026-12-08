@@ -459,10 +459,12 @@ final class VideoRemotePlaybackBinding {
 final class VideoRemoteHost implements VideoRemoteService {
   VideoRemoteHost({
     required FavoriteSentenceRepository Function() favorites,
+    required bool Function() pauseOnLookup,
     Stream<void> Function()? favoriteChanges,
     VideoRemoteLibrary? library,
     DateTime Function()? now,
   }) : _favorites = favorites,
+       _pauseOnLookup = pauseOnLookup,
        _favoriteChanges = favoriteChanges,
        _library = library,
        _now = now ?? DateTime.now {
@@ -473,6 +475,10 @@ final class VideoRemoteHost implements VideoRemoteService {
     );
   }
   final FavoriteSentenceRepository Function() _favorites;
+
+  /// The "Pause on lookup" setting (shared with the video page and the
+  /// reader), read when a phone lookup begins.
+  final bool Function() _pauseOnLookup;
   final Stream<void> Function()? _favoriteChanges;
   StreamSubscription<void>? _favoriteSubscription;
   final VideoRemoteLibrary? _library;
@@ -1176,9 +1182,14 @@ final class VideoRemoteHost implements VideoRemoteService {
       }
       final Map<String, Object?> before = binding.state();
       // The lookup holds playback in the player's hold set (pausing it when it
-      // is playing). A handed-over lookup already holds it.
+      // is playing and "Pause on lookup" is on; with it off only a passive
+      // hold, BUG-5934). A handed-over lookup already holds it.
+      final bool pause = handedOver?.holdsPlayback ?? _pauseOnLookup();
       if (handedOver == null &&
-          binding.lookupHolds.acquire(PlaybackHoldReason.remoteLookup)) {
+          binding.lookupHolds.acquire(
+            PlaybackHoldReason.remoteLookup,
+            pause: pause,
+          )) {
         await binding.lookupHoldsSettled();
         // The lookup's own pause moves the revision by exactly one. Anything
         // more happened at the desktop while the pause was in flight: the
@@ -1200,6 +1211,7 @@ final class VideoRemoteHost implements VideoRemoteService {
           handedOver != null
               ? handedOver.pausedAtMs
               : (before['positionMs'] as num?)?.toInt(),
+          holdsPlayback: pause,
         ),
       );
       try {
@@ -1422,6 +1434,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         final Future<bool> Function(VideoRemoteCue, int, int)? preview =
             lookup.binding.previewAudio;
         try {
+          await _borrowPlayback(lookup);
           played =
               preview != null &&
               selection.endMs > selection.startMs &&
@@ -1433,6 +1446,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         lookup.previewed = true;
         final Future<void> Function()? stop = lookup.binding.stopAudio;
         try {
+          await _borrowPlayback(lookup);
           if (stop != null) {
             await stop();
           } else {
@@ -1686,6 +1700,26 @@ final class VideoRemoteHost implements VideoRemoteService {
     lookup.controlRevision = _controlRevision(lookup.binding.state());
   }
 
+  /// An audition borrows the desktop player (it seeks, plays and stops it). A
+  /// lookup begun with "Pause on lookup" off left the video playing under a
+  /// passive hold; before its first audition it takes the hold for real:
+  /// pauses a playing video (owing the resume) and records the playhead there,
+  /// so closing puts the video back and plays on exactly as with the setting
+  /// on ([_reclaimPause], [_resume]). The caller's [_adoptAudition] moves the
+  /// baseline past this pause.
+  Future<void> _borrowPlayback(_RemoteLookup lookup) async {
+    if (lookup.holdsPlayback) return;
+    lookup.holdsPlayback = true;
+    final VideoRemotePlaybackBinding binding = lookup.binding;
+    lookup.pausedAtMs = (binding.state()['positionMs'] as num?)?.toInt();
+    if (binding.lookupHolds.acquire(
+      PlaybackHoldReason.remoteLookup,
+      pause: true,
+    )) {
+      await binding.lookupHoldsSettled();
+    }
+  }
+
   Future<void> dispose() async {
     await releaseController();
     _binding?.removeListener(_changed);
@@ -1779,8 +1813,9 @@ final class _RemoteLookup {
     this.binding,
     this.cue,
     this.controlRevision,
-    this.pausedAtMs,
-  );
+    this.pausedAtMs, {
+    required this.holdsPlayback,
+  });
   final String id, peerId, sessionId;
   final int subtitleVersion;
   final VideoRemotePlaybackBinding binding;
@@ -1794,8 +1829,17 @@ final class _RemoteLookup {
   int controlRevision;
 
   /// Desktop playhead before the lookup chain paused it (null if the binding
-  /// reports none). A handed-over lookup keeps its predecessor's value.
-  final int? pausedAtMs;
+  /// reports none). A handed-over lookup keeps its predecessor's value. A
+  /// lookup that began without pausing ("Pause on lookup" off) moves it to the
+  /// playhead where its first audition takes the player
+  /// ([VideoRemoteHost._borrowPlayback]).
+  int? pausedAtMs;
+
+  /// The lookup chain holds playback for real (it pauses, and owes the resume)
+  /// rather than only passively: from `lookupBegin` with "Pause on lookup" on,
+  /// otherwise from the first audition. A handed-over lookup keeps its
+  /// predecessor's value.
+  bool holdsPlayback;
 
   /// Set once the phone auditions audio (`previewAudio` / `stopAudio`). Those
   /// seeks and plays move the playhead, so closing puts back the pre-lookup

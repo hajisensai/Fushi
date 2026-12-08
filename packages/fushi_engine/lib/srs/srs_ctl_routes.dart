@@ -223,6 +223,17 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
     if (note == null) throw CtlFailure.notFound('没有这条笔记：$id');
     final SrsNoteTypeView? type = await store.noteType(note.noteTypeId);
     final SrsDeckTree tree = await store.deckTree();
+    final List<SrsCardCacheRow> cards = <SrsCardCacheRow>[
+      for (final SrsCardCacheRow c in await store.cardsOfNote(id))
+        if (!c.hidden) c,
+    ];
+    bool byRecall(SrsCardCacheRow c) =>
+        c.queue == SrsQueue.review.wire &&
+        store.instantActiveFor(tree, c.deckId);
+    // RWKV 此刻会出的卡（与复习页 / `is:due` 同口径）：只有这条笔记有按回忆率排队的卡才跑一次排队。
+    final Set<String>? dueNow = cards.any(byRecall)
+        ? await store.instantDueCardIds()
+        : null;
     return <String, Object?>{
       'id': note.id,
       'noteType': type?.name ?? note.noteTypeId,
@@ -237,8 +248,13 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
       if (note.deletedAt != null) 'deletedAt': note.deletedAt,
       if (note.hasPendingDecision) 'pendingDecision': true,
       'cards': <Map<String, Object?>>[
-        for (final SrsCardCacheRow c in await store.cardsOfNote(id))
-          if (!c.hidden) _cardJson(c, tree),
+        for (final SrsCardCacheRow c in cards)
+          _cardJson(
+            c,
+            tree,
+            recallDue: byRecall(c) ? dueNow?.contains(c.id) : null,
+            byRecall: byRecall(c),
+          ),
       ],
     };
   }),
@@ -698,25 +714,39 @@ Map<String, Object?> _browseItemJson(SrsBrowseRow c, SrsBrowseMode mode) =>
         'template': c.templateName,
         'queue': c.queue?.name,
         'dueInDays': c.dueInDays,
+        // RWKV 回忆率排队的复习卡没有到期天数（null 不等于今天到期）：dueNow = RWKV 此刻会出。
+        if (c.due case SrsBrowseDueByRecall(:final bool dueNow)) ...{
+          'byRecall': true,
+          'dueNow': dueNow,
+        },
         'reps': c.reps,
         'lapses': c.lapses,
       } else
         'cards': c.cardCount,
     };
 
-Map<String, Object?> _cardJson(SrsCardCacheRow c, SrsDeckTree tree) =>
-    <String, Object?>{
-      'id': c.id,
-      'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
-      'queue': c.queue,
-      if (c.dueDay != null) 'dueDay': c.dueDay,
-      if (c.dueAt != null) 'dueAt': c.dueAt,
-      'intervalDays': c.scheduledDays,
-      'reps': c.reps,
-      'lapses': c.lapses,
-      if (c.suspended) 'suspended': true,
-      if (c.flag != 0) 'flag': c.flag,
-    };
+/// [byRecall]：复习卡所在牌组此刻按 RWKV 回忆率排队（[SrsDbStore.instantActiveFor]）。这时存下的 `dueDay`
+/// 不排队、不给出去，免得调用方把它当到期日（浏览页曾因此把整个 RWKV 牌组显示成今天到期）；[recallDue] =
+/// RWKV 此刻会不会出它（null = 不知道，不给 `dueNow`）。
+Map<String, Object?> _cardJson(
+  SrsCardCacheRow c,
+  SrsDeckTree tree, {
+  required bool byRecall,
+  bool? recallDue,
+}) => <String, Object?>{
+  'id': c.id,
+  'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
+  'queue': c.queue,
+  if (byRecall) 'byRecall': true,
+  if (byRecall && recallDue != null) 'dueNow': recallDue,
+  if (c.dueDay != null && !byRecall) 'dueDay': c.dueDay,
+  if (c.dueAt != null) 'dueAt': c.dueAt,
+  'intervalDays': c.scheduledDays,
+  'reps': c.reps,
+  'lapses': c.lapses,
+  if (c.suspended) 'suspended': true,
+  if (c.flag != 0) 'flag': c.flag,
+};
 
 Map<String, Object?> _editJson(SrsFieldEdit e) => <String, Object?>{
   'value': e.value,

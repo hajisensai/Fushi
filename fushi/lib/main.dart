@@ -132,6 +132,7 @@ import 'package:fushi/src/lookup/desktop_lookup_startup.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_theme_sync.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
+import 'package:fushi/src/diagnostics/java_heap_probe.dart';
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
 import 'package:fushi/src/diagnostics/interaction_trail.dart';
@@ -817,6 +818,7 @@ void main([List<String> args = const <String>[]]) {
       // 开始采样时立即采的那一次要同步读一遍 /proc（各线程 CPU、匿名映射分组…），小米
       // 平板 5 上占启动 60-70 ms：等首帧上屏、入场动效跑完再采（周期采样照旧立即开始）。
       // 启动即闪退由会话标记另行判定，不靠这一次采样。
+      JavaHeapProbe.start();
       PreviousExitLog.startMemorySampling(
         firstSampleAfter: binding.waitUntilFirstFrameRasterized.then(
           (_) => waitForUiIdle(),
@@ -824,6 +826,8 @@ void main([List<String> args = const <String>[]]) {
         probes: const <MemoryProbe>[
           processRssBreakdownProbe,
           nativeHeapProbe,
+          // Java 堆（BUG-5938）：WebView 拦截响应的页图在 Java 堆各拷一份，堆顶满即 OOM 闪退。
+          JavaHeapProbe.probe,
           processThreadCountProbe,
           // Windows 没有 anon/file/malloc 分项：私有提交 + 系统内存 / 提交余量；解码图缓存各平台都记。
           windowsMemoryProbe,

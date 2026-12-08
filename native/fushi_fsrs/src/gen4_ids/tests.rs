@@ -382,6 +382,8 @@ fn small_collection(salt: rules::Salt<'_>) -> (Evidence, Vec<(Id, Id)>) {
         anki_revlog_id: Some(1_650_000_000_123),
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     ev.logs.push(LogEv {
         id: anchor,
@@ -389,9 +391,98 @@ fn small_collection(salt: rules::Salt<'_>) -> (Evidence, Vec<(Id, Id)>) {
         anki_revlog_id: None,
         anchor_at: Some(1_650_000_000_999),
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     let pairs = at(salt).into_iter().zip(at(CANONICAL)).collect();
     (ev, pairs)
+}
+
+/// 已删除 Anki 卡（`rules::deleted_anki_card`）：日志带着来源卡 id 时验得上，规范 ID 按规范默认牌组重算（旧库默认牌组
+/// 带盐的也归到同一个规范卡）；不带、或带的 id 算不出这张卡的，验不上。挂在上面的导入日志随卡的规范 ID 派生。
+#[test]
+fn a_deleted_anki_card_named_by_its_logs_derives_from_the_default_deck() {
+    let mut ev = evidence(&[U1]);
+    let canonical_deck = rules::builtin_default_deck(CANONICAL);
+    let salted_deck = rules::builtin_default_deck(Some(U1));
+    let (cid, revlog) = (1_500_000_000_001, 1_650_000_000_001);
+    let plain = rules::deleted_anki_card(&canonical_deck, cid);
+    let salted = rules::deleted_anki_card(&salted_deck, cid + 1);
+    let bare = rules::deleted_anki_card(&canonical_deck, cid + 2);
+    let forged = rules::deleted_anki_card(&canonical_deck, cid + 3);
+    for (card, named) in [
+        (plain, Some(cid)),
+        (salted, Some(cid + 1)),
+        (bare, None),
+        (forged, Some(cid + 99)),
+    ] {
+        ev.cards.push(card);
+        ev.logs.push(LogEv {
+            id: rules::imported_revlog(&card, revlog),
+            card,
+            anki_revlog_id: Some(revlog),
+            anchor_at: None,
+            revokes: None,
+            remap_of: None,
+            deleted_anki_card: named,
+        });
+    }
+    let a = resolve(&ev, &Limits::default());
+    assert_eq!(a.how(&plain), How::Derived);
+    assert_eq!(a.canonical(&plain), plain);
+    assert_eq!(a.how(&salted), How::Derived);
+    let salted_canonical = rules::deleted_anki_card(&canonical_deck, cid + 1);
+    assert_eq!(a.canonical(&salted), salted_canonical);
+    assert_eq!(
+        a.canonical(&rules::imported_revlog(&salted, revlog)),
+        rules::imported_revlog(&salted_canonical, revlog)
+    );
+    for card in [bare, forged] {
+        assert!(
+            matches!(a.how(&card), How::Unverified(_)),
+            "{:?}",
+            a.how(&card)
+        );
+        assert_eq!(a.canonical(&card), card);
+    }
+}
+
+/// 重映射日志（fushi-ext 导入到别的 profile，`rules::remapped_log`）带着原日志 ID 时随卡派生：规范 ID 按规范卡重算；
+/// 不带原 ID、或带的原 ID 算不出它的，验不上（BUG-5768：以前一律验不上，增量证明每次退回整表重算）。
+#[test]
+fn a_remapped_log_carrying_its_origin_derives_from_its_card() {
+    const ORIGIN: &str = "0193a1b2-0000-7000-8000-0000000000f1";
+    let (mut ev, pairs) = small_collection(Some(U1));
+    let (card, canonical_card) = pairs[5];
+    assert_ne!(card, canonical_card);
+    let remapped = rules::remapped_log(&card, ORIGIN);
+    let bare = rules::remapped_log(&card, "0193a1b2-0000-7000-8000-0000000000f2");
+    let forged = rules::remapped_log(&card, "0193a1b2-0000-7000-8000-0000000000f3");
+    for (id, remap_of) in [
+        (remapped, Some(ORIGIN.to_owned())),
+        (bare, None),
+        (forged, Some(ORIGIN.to_owned())),
+    ] {
+        ev.logs.push(LogEv {
+            id,
+            card,
+            anki_revlog_id: None,
+            anchor_at: None,
+            revokes: None,
+            remap_of,
+            deleted_anki_card: None,
+        });
+    }
+    let a = resolve(&ev, &Limits::default());
+    assert_eq!(a.how(&remapped), How::Derived);
+    assert_eq!(
+        a.canonical(&remapped),
+        rules::remapped_log(&canonical_card, ORIGIN)
+    );
+    for id in [bare, forged] {
+        assert!(matches!(a.how(&id), How::Unverified(_)), "{:?}", a.how(&id));
+        assert_eq!(a.canonical(&id), id);
+    }
 }
 
 /// 没并入过的单盐集合：每个 ID 都验上，带盐 ID 与规范 ID 一一对应。
@@ -504,6 +595,8 @@ fn unverifiable_ids_stay_themselves() {
         anki_revlog_id: Some(77),
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     ev.other_ids.push(other);
     let a = resolve(&ev, &Limits::default());
@@ -552,6 +645,8 @@ fn children_of_unverified_parents_follow_the_verified_part() {
         anki_revlog_id: Some(5),
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     let a = resolve(&ev, &Limits::default());
     let want = rules::card(&note, &tpl_canonical, 0);
@@ -582,6 +677,8 @@ fn merge_fallback_of_an_id_that_is_no_longer_in_the_collection() {
         anki_revlog_id: Some(1_650_000_000_123),
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     let (card, card_canonical) = pairs[5];
     let (log1, log_canonical) = pairs[9];
@@ -633,6 +730,8 @@ fn merge_fallback_chains_and_observed_originals() {
             anki_revlog_id: None,
             anchor_at: None,
             revokes: None,
+            remap_of: None,
+            deleted_anki_card: None,
         });
         ev.other_ids.push(note_fallback);
         let limits = Limits {
@@ -1362,6 +1461,8 @@ fn mixed_collection() -> Evidence {
         anki_revlog_id: None,
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     ev.logs.push(LogEv {
         id: Id::new_v7(1_700_000_000_003),
@@ -1369,6 +1470,8 @@ fn mixed_collection() -> Evidence {
         anki_revlog_id: None,
         anchor_at: None,
         revokes: None,
+        remap_of: None,
+        deleted_anki_card: None,
     });
     ev.other_ids.push(Id::parse(U2).unwrap());
     ev.writers = vec![

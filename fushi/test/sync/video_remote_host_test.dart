@@ -19,6 +19,8 @@ void main() {
   late DateTime now;
   late Map<String, Object?> snapshot;
   int serial = 0;
+  // The desktop's "Pause on lookup" setting (BUG-5934).
+  bool pauseOnLookupSetting = true;
 
   Future<Map<String, Object?>> call(
     String operation, [
@@ -35,7 +37,12 @@ void main() {
     favorites = _BlockingFavorites(db);
     now = DateTime(2026, 10, 12);
     player = _Player();
-    host = VideoRemoteHost(favorites: () => favorites, now: () => now);
+    pauseOnLookupSetting = true;
+    host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => pauseOnLookupSetting,
+      now: () => now,
+    );
     host.register(player.binding);
     snapshot = await host.handle('snapshot', <String, dynamic>{}, 'phone');
   });
@@ -68,6 +75,22 @@ void main() {
     });
     expect(player.playing, false);
     expect(player.commands, <String>['pause', 'play']);
+  });
+
+  test('with "Pause on lookup" off a lookup leaves playback running '
+      '(BUG-5934)', () async {
+    pauseOnLookupSetting = false;
+    final Map<String, Object?> lookup = await call(
+      'lookupBegin',
+      <String, dynamic>{'cueId': 'primary'},
+    );
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
+    await call('lookupEnd', <String, dynamic>{
+      'contextId': lookup['contextId'],
+    });
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
   });
 
   test(
@@ -464,6 +487,28 @@ void main() {
       },
     );
 
+    test('with "Pause on lookup" off the first audition takes the player and '
+        'closing puts it back where the audition took it (BUG-5934)', () async {
+      pauseOnLookupSetting = false;
+      player.seekMs = 1500;
+      final String id = await begin('p1');
+      expect(player.playing, isTrue);
+      expect(player.commands, isEmpty);
+      // The video plays on while the phone reads the entry.
+      player.seekMs = 4000;
+      await context(id, 'previewAudio');
+      expect(player.commands, <String>['pause']);
+      expect(player.previews, <String>['p1:1000-1900']);
+      // The audition stops by itself at the span end.
+      player.playing = false;
+      player.seekMs = 1900;
+      player.commands.clear();
+      await call('lookupEnd', <String, dynamic>{'contextId': id});
+      expect(player.commands, <String>['seek', 'play']);
+      expect(player.seekMs, 4000);
+      expect(player.playing, isTrue);
+    });
+
     test(
       'closing mid-audition stops it and keeps a paused video paused',
       () async {
@@ -623,6 +668,7 @@ void main() {
     final _Player restartedPlayer = _Player();
     final VideoRemoteHost restarted = VideoRemoteHost(
       favorites: () => favorites,
+      pauseOnLookup: () => true,
       now: () => now,
     );
     addTearDown(restarted.dispose);

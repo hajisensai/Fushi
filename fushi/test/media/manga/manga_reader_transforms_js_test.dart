@@ -105,7 +105,7 @@ assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
     () async {
       final String inspect = section(
         '  function _layoutSource(page){',
-        "  document.querySelectorAll('.manga-page').forEach(function(page){",
+        '  var _pagesLaidOut = false;',
       );
       await runJs('''
 const assert=require('node:assert/strict');
@@ -259,6 +259,7 @@ function mk(prev, slots){
 const window={innerWidth:2221,innerHeight:1157,devicePixelRatio:1.25};
 function _refitPage(){}
 function _updateCrisp(){}
+function _viewportReady(){ return true; }
 const ROTATE_WIDE=false,IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
 const SPREAD_GUTTER=$gutter;
 $layout

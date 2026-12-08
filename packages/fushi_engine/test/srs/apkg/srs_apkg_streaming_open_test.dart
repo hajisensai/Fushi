@@ -169,6 +169,7 @@ void main() {
       zstd: _noZstd,
       zstdFile: _noZstdFile,
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isFalse);
     expect(p.collectionBytes, isEmpty);
@@ -199,6 +200,7 @@ void main() {
         return true;
       },
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isTrue);
     expect(p.collectionFile!.readAsBytesSync(), col);
@@ -213,6 +215,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(
@@ -232,6 +235,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(

@@ -981,8 +981,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'note type id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart#SrsAnkiCollection.presets':
       'preset id from the Anki package',
-  '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._extLogsByCard':
-      'card id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._fsrsOfPreset':
       'preset id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._nts':

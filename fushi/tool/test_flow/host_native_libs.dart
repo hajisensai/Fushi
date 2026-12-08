@@ -71,7 +71,9 @@ enum HostNativeStatus {
 
   /// The caller built what this run loads from this source and said so
   /// (`host-test-env`'s FUSHI_HOST_LIBS_BUILT, with every `<CRATE>_LIB` of
-  /// its scope): nothing to check or prepare.
+  /// its scope; or a CI platform job's FUSHI_HOST_LIBS_BUILT=app, for the
+  /// packaged prebuilts it built and then runs the app with): nothing to
+  /// check or prepare.
   external,
 }
 
@@ -224,8 +226,9 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
       ok: true,
       prepared: prepared,
       message:
-          'native libraries come from <CRATE>_LIB (built by the caller from '
-          'this source, FUSHI_HOST_LIBS_BUILT)',
+          'native libraries were built by the caller from this source '
+          '(FUSHI_HOST_LIBS_BUILT: <CRATE>_LIB for a test host, the packaged '
+          'prebuilts for an app run)',
     ),
     HostNativeStatus.prepare || HostNativeStatus.dirty => null,
   };
