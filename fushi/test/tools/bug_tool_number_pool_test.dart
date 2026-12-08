@@ -1065,7 +1065,10 @@ void main() {
 
     repoTest('无撞号、在 PR 分支上：settle 不碰索引', () async {
       final root = makeCollisionFixture();
-      scrambleIndex(root);
+      // feature 不写索引，它的索引区停在分叉点（只有 BUG-004 一行）；弄乱计数行当记号。
+      final index = readFile(root, 'docs/BUGS.md');
+      expect(index, contains('> 共 1 条'));
+      writeFile(root, 'docs/BUGS.md', index.replaceFirst('> 共 1 条', '> 共 9 条'));
       final scrambled = readFile(root, 'docs/BUGS.md');
 
       expect(await runBug(() => bug.cmdSettle(<String>['--base', 'main'])), 0);
