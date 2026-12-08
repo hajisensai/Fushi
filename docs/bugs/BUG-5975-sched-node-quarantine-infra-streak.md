@@ -16,7 +16,7 @@
   - 原 `machine` 失败不再是另一套歇法，而是隔离的立即触发；记录删掉 `machineWhy / machineUntilUs`（旧记录里的键忽略），`kSchedMachineFailureFor` 删除。健康探测不再碰隔离（探测通了 ≠ 能 prepare）。
   - `--status` 节点行显示隔离 / 试探原因；`heavy.dart --stats` 末尾按节点记录列出「now: quarantined …」或「N infra failure(s) in a row」（`schedNodeHealthNow`）。
   - 顺带补证据链：`_runRemote` 保留 ready()（push + prepare）最后 200 行，失败时写进 daemon.log（`kSchedReadyLogKept`），以后 cmake 这类错误原文不再只剩最后一行。
-  - 调度器升到第 37 代（旧代守护进程不认隔离）。
+  - 调度器升到第 38 代（旧代守护进程不认隔离）。
   - **回放**（同一套规则跑 7 天全部 journal：`sched/tasks.jsonl` + `sched-dev/*/tasks.jsonl`）：wight-win 353 批里 345 批 infra → 规则下只派出 22 批（其中 19 批是 1 个单元的试探），少派 331 批、10338 个单元不再卡在它上面；self-linux（2892 批 / 105 infra）、self-mac（1577 / 36）**一次也不隔离**；wight-mac（363 / 54，多为 `Connection closed`）隔离 6 次、3 次自动恢复（代价：18 批本可得到判决的批次被推迟到别的节点）。
 - **[x] ② 已加自动化测试** — `test/tools/sched_remote_nodes_test.dart`（阈值与「同一作业不算」、machine 立即隔离、试探只给一个调度器、失败翻倍与封顶、判决解除、试探过期、记录跨调度器与旧键忽略、`schedNodeHealthNow`）；`sched_policy_test.dart`「node quarantine (BUG-5975)」组（试探节点只切 1 个单元、隔离节点单元是 stalled 不是 never、推测副本不去试探节点）；`sched_daemon_test.dart`「a node whose batches keep failing … is quarantined for every job …」「a failed trial batch puts the node back for twice the rest …」，原 machine failure 用例改为隔离语义。
 - **备注**：`sched_remote_ssh.dart` 把 shim 的 refused（exit 2）一律判 `other` 属任务 B 的失败分类范围；隔离不看种类，分类怎么改都不影响本修复。
