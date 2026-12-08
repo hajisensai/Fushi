@@ -531,7 +531,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true）：制卡提示——成功 / 制卡中 / 已存入待发卡片的 toast
   // （反馈 zNuGKLIhmT：阅读时挡住正文）。
   'mine_notice_success',
-  'mine_to_server',
   // bool（默认 false = 循环）：制卡动图（视频 cue / galgame 窗口，GIF·WebP·AVIF）只播放
   // 一次（反馈 ZxyIMK-C5V）。经 `miningAnimatedPlayOnceReader` 交给 ffmpeg 的 `-loop`。
   'mining_animated_play_once',
