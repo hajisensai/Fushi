@@ -562,6 +562,45 @@ void main() {
       },
     );
 
+    test('a prepare whose own command exits 255 says so on its exit line: a '
+        'failed prepare, not a dropped link (BUG-5974); ssh 255 with no exit '
+        'line is the link; ssh -1 with none is a signal, no verdict', () async {
+      expect(
+        await kindOf(
+          (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+              ? _fail(
+                  255,
+                  'error: prepare (pub get) failed (exit 255): crashed\n',
+                  '==> prepare under watch\n::fushi-dist exit:: 255\n',
+                )
+              : _happy(c),
+        ),
+        SchedRemoteFailureKind.prepare,
+      );
+      expect(
+        await kindOf(
+          (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+              ? _fail(255, '', '==> prepare under watch\n')
+              : _happy(c),
+        ),
+        SchedRemoteFailureKind.unreachable,
+      );
+      expect(
+        await kindOf(
+          (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+              ? _fail(-1, '', '==> prepare under watch\n')
+              : _happy(c),
+        ),
+        SchedRemoteFailureKind.other,
+      );
+      // The line closes a prepare that went well, whatever ssh then said.
+      t.reply = (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+          ? _fail(255, '', '==> prepare under watch\n::fushi-dist exit:: 0\n')
+          : _happy(c);
+      await node.ready(0, _snapA, log: log);
+      expect(node.warmCommit(0), _a);
+    });
+
     test('push rejected, checkout refused: other', () async {
       expect(
         await kindOf(

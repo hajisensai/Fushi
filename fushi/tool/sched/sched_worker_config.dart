@@ -98,8 +98,8 @@ int distRemoteExitCode(
 
 /// The line a worker script writes to **stdout** as the last thing before
 /// it exits from work it started (worker_proc.sh `WP_EXIT`, `wp_exit`):
-/// `<marker> <exit code>` -- at the end of a batch / analyze / build and in
-/// its TERM / INT / HUP trap. On stdout, after everything the work printed
+/// `<marker> <exit code>` -- at the end of a batch / analyze / build /
+/// prepare (worker_watch.sh) and in its TERM / INT / HUP trap. On stdout, after everything the work printed
 /// there, so whoever reads it has the work's whole output (BUG-5974). Not
 /// written when the script turns the work down before it starts (busy,
 /// refused, short of memory, toolchain missing): those keep their tags
@@ -111,6 +111,23 @@ int? distExitMarkerLine(String line) {
   final String l = line.trim();
   if (!l.startsWith('$kDistExitMarker ')) return null;
   return int.tryParse(l.substring(kDistExitMarker.length).trim());
+}
+
+/// A step's whole stdout read at once (a prepare under worker_watch.sh):
+/// the code of its last [kDistExitMarker] line (null: none came) and the
+/// output without those lines, which are no output of the step.
+({int? marked, String out}) distSplitExitMarker(String stdout) {
+  int? marked;
+  final StringBuffer out = StringBuffer();
+  for (final String line in const LineSplitter().convert(stdout)) {
+    final int? said = distExitMarkerLine(line);
+    if (said != null) {
+      marked = said;
+    } else {
+      out.writeln(line);
+    }
+  }
+  return (marked: marked, out: out.toString());
 }
 
 /// The line worker_run.sh writes to stderr when, as its batch ends, its own

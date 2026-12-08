@@ -204,6 +204,17 @@ void main() {
       expect(distExitMarkerLine('$kDistPeakMarker 12'), isNull);
     });
 
+    test('a prepare\'s whole stdout: its last exit line, and the output '
+        'without it', () {
+      final ({int? marked, String out}) said = distSplitExitMarker(
+        '==> prepare\r\n$kDistExitMarker 3\nfetching\n$kDistExitMarker 255\n',
+      );
+      expect(said.marked, 255);
+      expect(said.out, '==> prepare\nfetching\n');
+      expect(distSplitExitMarker('==> prepare\n').marked, isNull);
+      expect(distSplitExitMarker('').out, isEmpty);
+    });
+
     test('with an exit line, its code is the verdict whatever ssh said: the '
         'work\'s own 255 is red, not a dropped link', () {
       expect(end(255, marked: 255), isA<DistRemoteMarked>());

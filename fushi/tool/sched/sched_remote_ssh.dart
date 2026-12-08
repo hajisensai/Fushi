@@ -85,6 +85,7 @@ import 'sched_worker_config.dart'
         distExitMarkerLine,
         distMachineFailureLine,
         distRemoteEnd,
+        distSplitExitMarker,
         distRemoteExitCode,
         distWorkerTmpLine,
         distSshExecutable,
@@ -1304,9 +1305,14 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     final ProcessResult r = done.result;
+    // worker_watch.sh's last stdout line is the prepare's own exit code
+    // (wp_exit): the verdict, whatever ssh's code says; without it, ssh's
+    // 255 / negative codes are the link / a signal (distRemoteEnd).
+    final ({int? marked, String out}) said = distSplitExitMarker('${r.stdout}');
     log(
-      '== $step ${s.index + 1} (exit ${r.exitCode}, '
-      '${watch.elapsed.inSeconds}s)\n${r.stdout}${r.stderr}',
+      '== $step ${s.index + 1} (exit ${r.exitCode}'
+      '${said.marked == null ? ', no exit line' : ', its own ${said.marked}'}, '
+      '${watch.elapsed.inSeconds}s)\n${said.out}${r.stderr}',
     );
     final String where = '$step on ${_label(s)}';
     if (done.stalled || done.overran) {
@@ -1315,15 +1321,15 @@ class SshSchedRemote implements SchedRemote {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
         '$where made no progress and was killed '
-        '(${distLastProgressLine('${r.stderr}${r.stdout}')})',
+        '(${distLastProgressLine('${r.stderr}${said.out}')})',
       );
     }
-    if (r.exitCode == 0) return;
+    final int exit = said.marked ?? r.exitCode;
+    if (exit == 0) return;
     final String err = '${r.stderr}';
     final String tail = _tail(err);
     if (err.contains(kSchedLockLostMarker)) throw _LockLost(tail);
-    if (distWorkerSaidStalled(r.exitCode, err) ||
-        r.exitCode == kDistWorkerStalledExit) {
+    if (distWorkerSaidStalled(exit, err) || exit == kDistWorkerStalledExit) {
       // worker_watch.sh gave the lock up.
       s.lost();
       throw SchedRemoteFailure(
@@ -1331,17 +1337,38 @@ class SshSchedRemote implements SchedRemote {
         '$where stalled: $tail',
       );
     }
-    final int code = _remoteCode(r);
+    final int code;
+    switch (distRemoteEnd(
+      r.exitCode,
+      marked: said.marked,
+      printedNothing: said.out.trim().isEmpty,
+      stderr: err,
+    )) {
+      case DistRemoteMarked(code: final int c):
+        code = c;
+      case DistRemoteConnectionLost():
+        throw SchedRemoteFailure(
+          SchedRemoteFailureKind.unreachable,
+          '$where: ssh connection failed (exit ${r.exitCode}, no exit line '
+          'from the worker): $tail',
+        );
+      case DistRemoteAbnormal():
+        // No exit code of the prepare's own ever came: no verdict on it, and
+        // what it left on the checkout is not to be trusted.
+        s.lost();
+        throw SchedRemoteFailure(
+          SchedRemoteFailureKind.other,
+          '$where: the remote process ended abnormally (ssh exit '
+          '${r.exitCode}: ended by a signal, no exit line from the worker): '
+          '$tail',
+        );
+      case DistRemoteUnmarked(code: final int c):
+        code = c;
+    }
     if (code == kDistShimBusy) {
       throw SchedRemoteFailure(SchedRemoteFailureKind.busy, '$where: $tail');
     }
-    if (r.exitCode == kSshConnectionFailure) {
-      throw SchedRemoteFailure(
-        SchedRemoteFailureKind.unreachable,
-        '$where: $tail',
-      );
-    }
-    final String? machine = distMachineFailureLine('${r.stdout}\n$err');
+    final String? machine = distMachineFailureLine('${said.out}\n$err');
     if (machine != null) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.machine,
@@ -1351,12 +1378,12 @@ class SshSchedRemote implements SchedRemote {
     if (code != kDistShimRefused) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.prepare,
-        '$where failed (exit ${r.exitCode}): $tail',
+        '$where failed (exit $code): $tail',
       );
     }
     throw SchedRemoteFailure(
       SchedRemoteFailureKind.other,
-      '$where failed (exit ${r.exitCode}): $tail',
+      '$where failed (exit $code): $tail',
     );
   }
 

@@ -181,25 +181,19 @@ batch_tmp_check() {
 # starts (worker_proc.sh: the holder record and the lock's heartbeat).
 trap '[ -n "$pid" ] && wp_kill "$pid"; batch_tmp_check; wp_work_end "$state"; rm -rf "$tmp"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" run
-# Only now, holding the checkout, may another batch's temp dirs go: an
-# invocation that is turned away (lock lost, memory short) must not remove
-# the temp root of the batch that does hold it. Each one removed is said on
-# stderr with the stamp of the batch it was made for and whether that batch's
-# process still runs: if it does, this is who took its temp dir (BUG-5973).
-for d in "$state"/tmp-* "$tmp_root"/tmp-*; do
-  [ -e "$d" ] || [ -L "$d" ] || continue
-  owner=$(tr '\n' ' ' < "$d/.fushi-batch" 2> /dev/null)
-  owner_pid=${d##*/tmp-}
-  alive=gone
-  case "$owner_pid" in
-    ''|*[!0-9]*) alive=unknown ;;
-    *) kill -0 "$owner_pid" 2> /dev/null && alive=running ;;
-  esac
-  wp_report "$WP_SWEPT $d (by pid $$; ${owner:-no stamp }pid $owner_pid $alive)"
-  rm -rf "$d"
-done
+# Only now, holding the checkout, may another batch's temp dirs go, and only
+# those of batches that are gone (wp_sweep_dead: judged by the stamp each
+# one carries, never by the name alone). An invocation that is turned away
+# (lock lost, memory short, another work still on the checkout) has removed
+# nothing; a batch that still runs keeps its directory whoever sweeps
+# (BUG-5973). Each removal is said on stderr with the stamp it had.
+wp_sweep_dead "$state" tmp- report
+wp_sweep_dead "$tmp_root" tmp- report
 mkdir -p "$tmp"
-printf 'pid=%s started=%s\n' "$$" "$(date +%s)" > "$tmp/.fushi-batch"
+# The stamp the sweep judges this directory's owner by: this script, as the
+# kernel knows it (wp_start), so a later process with the same pid is not it.
+printf 'pid=%s start=%s started=%s\n' "$$" "$(wp_start $$)" "$(date +%s)" \
+  > "$tmp/.fushi-batch"
 tmp_made=1
 export TMPDIR="$tmp"
 if [ -n "$windows" ]; then
@@ -237,10 +231,10 @@ rc=0
 if [ -n "$itest" ]; then
   entry=integration_test/.dist/entry.dart
   app=build/macos/Build/Products/Debug/fushi.app
-  log="$state/itest.log"
+  log="$tmp/itest.log"
   mkdir -p "$(dirname "$entry")"
-  bash tool/dist_test/itest_entry.sh > "$state/entry.new" || exit 2
-  cmp -s "$state/entry.new" "$entry" || cp "$state/entry.new" "$entry"
+  bash tool/dist_test/itest_entry.sh > "$tmp/entry.new" || exit 2
+  cmp -s "$tmp/entry.new" "$entry" || cp "$tmp/entry.new" "$entry"
   # Built once per checkout state: the prepared commit plus the entry.
   stamp="$(git rev-parse HEAD) $(cksum < "$entry")"
   built=
@@ -261,7 +255,7 @@ if [ -n "$itest" ]; then
     if [ -n "$built" ]; then
       status=1
     else
-      root="$state/itest-root"
+      root="$tmp/itest-root"
       rm -rf "$root" && mkdir -p "$root"
       echo "== $f" >&2
       FUSHI_TEST_HIDDEN=1 FUSHI_TEST_ROOT="$root" \
@@ -289,7 +283,7 @@ else
   if [ "$concurrency" -gt 0 ]; then
     args+=("--concurrency=$concurrency")
   fi
-  cov="$state/coverage.info"
+  cov="$tmp/coverage.info"
   covarg=()
   if [ -n "$coverage" ]; then
     # flutter on Windows takes a Windows path.

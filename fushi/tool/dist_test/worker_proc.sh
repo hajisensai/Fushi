@@ -53,6 +53,10 @@ WP_PEAK_NONE='::fushi-dist peak-none::'
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# Another work is still at work on the checkout (wp_claim): turned away
+# before anything started, `busy: ` on stderr -- the scheduler's
+# kDistShimBusy, a "for now", never a verdict on the work.
+WP_BUSY_EXIT=75
 # The kernel's OOM killer ended processes on the machine while the work ran
 # (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
 # to stderr as the work ends; a red result then is no verdict.
@@ -543,9 +547,41 @@ wp_holder_clear() {
 # was. That is safe: such a caller never takes a lock with handover, so its
 # lock goes to nobody while it is held. DIST_TENURE is set to that owner
 # (possibly none, as before), so the rest reads one way.
+#
+# One work per checkout, enforced here and nowhere else (BUG-5973): the
+# lock's owner is a tenure, which every scheduler of one coordinator shares
+# (worker_slot.sh), so "the lock is the caller's" does not say that nothing
+# else works on the checkout -- a second step of the same tenure (another
+# scheduler there, or the next batch sent while the last one's script still
+# runs after its ssh session dropped) passed this check and overwrote the
+# holder record, and whatever it then cleared as "a killed batch's" (temp
+# directories, peak files) was the live one's. Refused (exit WP_BUSY_EXIT,
+# the scheduler's kDistShimBusy, `busy: ` tag) while <state>/holder names
+# another process that is alive as itself (wp_alive_as: a reused pid is not
+# it); the check and the new record are made under an flock(2) of
+# <state>/claim.lock, so of two steps that come at once one sees the other.
 wp_claim() {
-  local owner
+  local owner hp hs hw
+  # The kernel lock, through perl as in worker_slot.sh mutex_take (Git for
+  # Windows has no flock(1)): perl locks the open file description fd 8
+  # shares, which holds it until fd 8 is closed below -- before anything
+  # that could outlive this function is started.
+  exec 8>> "$1/claim.lock" ||
+    { echo "error: cannot open $1/claim.lock" >&2; exit 2; }
+  if ! perl -e 'use Fcntl qw(:flock); open(my $f, ">>&=", 8) or exit 2;
+                exit(flock($f, LOCK_EX) ? 0 : 1)'; then
+    exec 8>&-
+    echo "error: cannot lock $1/claim.lock (perl flock)" >&2
+    exit 2
+  fi
+  if [ -f "$1/holder" ] && read -r hp hs hw _ 2>/dev/null < "$1/holder" &&
+     [ "$hp" != "$$" ] && wp_alive_as "$hp" "$hs"; then
+    exec 8>&-
+    echo "busy: $hw (pid $hp) still works on this checkout" >&2
+    exit "$WP_BUSY_EXIT"
+  fi
   wp_holder "$1" "$2"
+  exec 8>&-
   owner=$(cat "$1/lock/owner" 2>/dev/null)
   if [ -z "${DIST_TENURE:-}" ]; then
     DIST_TENURE=$owner
@@ -578,8 +614,11 @@ wp_work_begin() {
   wp_mem_admit || { wp_holder_clear "$state"; exit "$WP_MEM_SHORT_EXIT"; }
   wp_peak_file="$state/peak.$$"
   wp_oom_from=$(wp_oom_kills)
-  # One work per checkout at a time: any other peak file is a killed one's.
-  rm -f "$state"/peak.*
+  # A peak file (and its .over / .none) whose script is gone is a killed
+  # work's; one whose script still runs is that script's (wp_claim keeps a
+  # second work off the checkout, but its files are never this one's to
+  # remove: BUG-5973).
+  wp_sweep_dead "$state" peak.
   touch -c "$state/lock" 2>/dev/null
   (
     trap '' PIPE
@@ -628,6 +667,40 @@ wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
 wp_exit() {
   ( trap '' PIPE; echo "$WP_EXIT $1" 2> /dev/null )
   exit "$1"
+}
+
+# wp_sweep_dead <dir> <prefix> [report]: removes what a work that is gone
+# left in <dir> under its own name, `<prefix><pid>[...]` (peak.<pid>,
+# peak.<pid>.over, worker_run.sh's tmp-<pid>), and never what a work that is
+# still alive has there (BUG-5973: a batch's temp directory was taken from
+# under it by a sweep that took every name it matched for a killed one's).
+# The owner is judged by the stamp a directory carries (<dir>/<name>/
+# .fushi-batch: `pid=<pid> start=<wp_start token> ...`, worker_run.sh),
+# exactly; without one, by its pid being alive (this script's own pid only
+# names a stamp-less leftover of an earlier process). With [report], each
+# removal is said on stderr (WP_SWEPT) with the stamp it had.
+wp_sweep_dead() {
+  local e rest p start stamp
+  for e in "$1/$2"*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    rest=${e#"$1/$2"}
+    p=${rest%%[!0-9]*}
+    stamp=
+    [ -L "$e" ] || [ ! -f "$e/.fushi-batch" ] ||
+      stamp=$(tr '\n' ' ' < "$e/.fushi-batch" 2> /dev/null)
+    stamp=${stamp% }
+    start=$(sed -n 's/^.* start=\([^ ]*\).*$/\1/p' <<< " $stamp")
+    if [ -n "$p" ]; then
+      if [ -n "$start" ]; then
+        wp_alive_as "$p" "$start" && continue
+      elif [ "$p" != "$$" ] && kill -0 "$p" 2> /dev/null; then
+        continue
+      fi
+    fi
+    [ -z "${3:-}" ] ||
+      wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
+    rm -rf "$e"
+  done
 }
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's
