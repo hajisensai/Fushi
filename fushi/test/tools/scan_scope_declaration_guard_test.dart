@@ -18,7 +18,10 @@
 //   pathspec 按模式本身造探针）；
 // - 只追到临时目录来源（`Directory.systemTemp`、`createTemp*`）的不算扫描；
 // - 追不到的一律进 [kUnscopedListings]（逐文件处数与理由，多了少了都红）；
-// - 宽泛声明（`**`、`fushi/**`、`packages/**` 这类）进 [kBroadScopeGlobs] 写明理由。
+// - 宽泛声明（`**`、`fushi/**`、`packages/**` 这类）进 [kBroadScopeGlobs] 写明理由；
+// - 递归列整棵源码树（`fushi/lib`、`fushi/lib/src`、`packages/<包>/lib`）的只许是共享语料
+//   `test/helpers/source_corpus.dart`（进程内只读一次、默认不读生成文件）；别处自己列的进
+//   [kWholeTreeListings] 写明为什么不能用（逐文件处数，多了少了都红）。
 //
 // 判定要全仓库的文件清单（根下出现了哪些扩展名），所以本守卫随任何改动都跑。
 // tests-for-changes: **
@@ -29,6 +32,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/tests_for_changes.dart';
+import '../helpers/scan_scale.dart';
 import '../helpers/scan_scope_check.dart';
 import '../helpers/scan_scope_scan.dart';
 import 'scan_scope_ledger.dart';
@@ -983,8 +987,16 @@ void main() {
       broad: kBroadScopeGlobs,
       summaries: summaries,
       parsed: repo.parsed,
+      sharedCorpus: 'fushi/test/helpers/source_corpus.dart',
+      treeListings: kWholeTreeListings,
     );
     expect(report.scanned, greaterThan(3000), reason: '测试文件枚举塌了');
+    expectScanScale(
+      report.corpusUsers,
+      what: '经共享语料扫整棵源码树的测试',
+      atLeast: 80,
+      measured: 0,
+    );
     expect(
       report.scanning,
       greaterThan(500),

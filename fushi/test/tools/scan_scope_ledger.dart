@@ -5,6 +5,8 @@
 //   还是「写明为什么不用声明」。
 // - [kBroadScopeGlobs]：声明了宽泛扫描面（整个仓库 / 整个 fushi/ / 整个 packages/）的文件 →
 //   这些 glob 与理由。宽泛声明让这个测试随那棵树里的任何改动都跑，写在这里供复核。
+// - [kWholeTreeListings]：不经共享语料（`test/helpers/source_corpus.dart`）、自己递归列整棵
+//   源码树的文件 → 处数与理由。棘轮：只减不增。
 library;
 
 import '../helpers/scan_scope_check.dart';
@@ -450,3 +452,9 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
         '仓库根就是工作目录 fushi/',
   ),
 };
+
+/// 不经共享语料、自己递归列整棵源码树（`fushi/lib`、`fushi/lib/src`、`packages/<包>/lib`）的
+/// 文件 → 处数与理由。整树扫描一律走 `source_corpus.dart`（进程内只读一次、默认不读生成文件）；
+/// 只有它确实给不了的才登记在这里。
+const Map<String, UnscopedListing> kWholeTreeListings =
+    <String, UnscopedListing>{};
