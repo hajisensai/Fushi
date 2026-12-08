@@ -130,6 +130,31 @@ void main() {
     expect(File('PWNED').existsSync(), isFalse);
   });
 
+  test('exit-line <nonce> goes ahead of a working step only, the nonce '
+      'checked; hello says the shim takes it (BUG-5974)', () {
+    const String nonce = '0123456789abcdef0123456789abcdef';
+    expect('${shim('hello').stdout}', contains('exit_line=yes\n'));
+    for (final String request in <String>[
+      'exit-line',
+      'exit-line $nonce',
+      'exit-line abc run 1 0',
+      'exit-line ${nonce.toUpperCase()} run 1 0',
+      'exit-line $nonce hello',
+      'exit-line $nonce lock 1 $_runA',
+      'exit-line $nonce kill 1',
+      'exit-line $nonce finish 1 $_runA',
+      'exit-line $nonce update',
+      'exit-line $nonce exit-line $nonce run 1 0',
+    ]) {
+      refused(request);
+    }
+    // The step itself is checked as it would be alone (here: no lock).
+    final ProcessResult plain = shim('run 1 0');
+    final ProcessResult lined = shim('exit-line $nonce run 1 0');
+    expect(lined.exitCode, plain.exitCode);
+    expect('${lined.stderr}', '${plain.stderr}');
+  });
+
   test('every later step needs the run\'s lock', () {
     refused("git-receive-pack 'work'");
     refused('prepare 1 ${'a' * 40}');
@@ -678,6 +703,8 @@ void main() {
     final Directory bin = Directory('${co.path}/bin')..createSync();
     File('${bin.path}/flutter').writeAsStringSync(
       '#!/usr/bin/env bash\n'
+      // What the work sees of the exit line's nonce: nothing.
+      'echo "nonce=\${DIST_EXIT_NONCE:-}"\n'
       'echo \'{"type":"done"}\'\n'
       '[ -n "\${FAKE_RM:-}" ] && rm -rf "\$TMPDIR"\n'
       'exit "\${FAKE_RC:-0}"\n',
@@ -685,9 +712,12 @@ void main() {
     if (!Platform.isWindows) {
       Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
     }
+    const String sent = '0123456789abcdef0123456789abcdef';
+    const String exit = '$kDistExitMarker $sent';
     Future<({int code, List<String> out, String err})> runBatch(
-      Map<String, String> fake,
-    ) async {
+      Map<String, String> fake, {
+      String nonce = sent,
+    }) async {
       final Process p = await Process.start(
         bash,
         <String>[
@@ -700,6 +730,7 @@ void main() {
         environment: workerScriptEnv(<String, String>{
           'DIST_TENURE': _runA,
           'TMPDIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_EXIT_NONCE': nonce,
           ...fake,
         }),
       );
@@ -722,7 +753,7 @@ void main() {
       <String, String>{'FAKE_RC': '255'},
     );
     expect(red.code, 255, reason: red.err);
-    expect(red.out, <String>['{"type":"done"}', '$kDistExitMarker 255']);
+    expect(red.out, <String>['nonce=', '{"type":"done"}', '$exit 255']);
     expect(red.err, isNot(contains(kDistTmpGoneMarker)));
 
     // The checkout's temp root is there now; an earlier batch's temp dir
@@ -736,7 +767,7 @@ void main() {
       <String, String>{'FAKE_RM': '1'},
     );
     expect(gone.code, 0, reason: gone.err);
-    expect(gone.out.last, '$kDistExitMarker 0');
+    expect(gone.out.last, '$exit 0');
     final String swept = gone.err
         .split('\n')
         .singleWhere((String l) => l.startsWith(kDistSweptMarker));
@@ -748,6 +779,16 @@ void main() {
         .singleWhere((String l) => l.startsWith(kDistTmpGoneMarker));
     expect(tmpGone, contains("the batch's TMPDIR"));
     expect(left.existsSync(), isFalse);
+
+    // No nonce sent (an older scheduler) or a malformed one: no exit line.
+    for (final String bad in <String>['', 'not-hex']) {
+      final ({int code, List<String> out, String err}) plain = await runBatch(
+        <String, String>{},
+        nonce: bad,
+      );
+      expect(plain.code, 0, reason: plain.err);
+      expect(plain.out, <String>['nonce=', '{"type":"done"}'], reason: bad);
+    }
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test(
@@ -1019,6 +1060,7 @@ wait "\$pid"
               ? '${bin.path};$pathNow'
               : '${bin.path}:$pathNow',
           'FAKE_RC': '$rc',
+          'DIST_EXIT_NONCE': '0123456789abcdef',
         },
       );
 
@@ -1032,7 +1074,7 @@ wait "\$pid"
       final List<String> dOut = (d.stdout as String).trim().split('\n');
       // The last line says the analyzer's exit code (worker_proc.sh
       // wp_exit, BUG-5974), after everything it printed.
-      expect(dOut.removeLast(), '$kDistExitMarker 3');
+      expect(dOut.removeLast(), '$kDistExitMarker 0123456789abcdef 3');
       expect(
         dOut[dOut.length - 2],
         'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
@@ -1051,7 +1093,7 @@ wait "\$pid"
       ], 1);
       expect(f.exitCode, 1, reason: '${f.stderr}');
       final List<String> fOut = (f.stdout as String).trim().split('\n');
-      expect(fOut.removeLast(), '$kDistExitMarker 1');
+      expect(fOut.removeLast(), '$kDistExitMarker 0123456789abcdef 1');
       expect(
         fOut[fOut.length - 2],
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',

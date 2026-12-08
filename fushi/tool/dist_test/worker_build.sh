@@ -7,7 +7,7 @@
 # test_flow/dist_plan.dart (distBuildOf); anything else is refused (exit 2).
 # Nothing built here leaves this machine: stdout is the build's log, the exit
 # code the build's (once the build has started, its last stdout line is
-# `::fushi-dist exit:: <code>`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
+# `::fushi-dist exit:: <nonce> <code>`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
 # An Android release build needs a signing key and the app's Rust libraries

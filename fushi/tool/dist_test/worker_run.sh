@@ -6,7 +6,7 @@
 # test/<...>_test.dart (integration_test/<...>_test.dart in itest mode) and
 # exist, nothing else is accepted. stdout is the `flutter test --reporter json`
 # event stream, the exit code is flutter's; once the batch has started, the
-# last stdout line is `::fushi-dist exit:: <code>` (worker_proc.sh wp_exit).
+# last stdout line is `::fushi-dist exit:: <nonce> <code>` (worker_proc.sh wp_exit).
 #
 # Two options are this script's own, taken off before the runner starts
 # (they reach it through any shim as plain `--name[=value]` options):

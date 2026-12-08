@@ -10,11 +10,20 @@
 // no infrastructure failure, nothing reported missing) removes its directory
 // at once. A kept one is bounded: each stream keeps its first and its last
 // [SchedBatchLogs.maxStreamBytes] / 2 bytes (the middle is cut and the cut
-// says how much), ssh's log the same. Every keep prunes the directory:
-// batches older than [SchedBatchLogs.keepFor] go, then the oldest until the
-// whole is under [SchedBatchLogs.maxTotalBytes]. The schedulers of this
-// machine share the directory; one pruning what another just pruned is
-// harmless (a vanished entry is skipped).
+// says how much), ssh's log the same. ssh writes its log itself, so while
+// the batch runs it is checked every [SchedBatchLogs.sshLogCheckEvery] and
+// cut back to its first half (and a note) once past
+// [SchedBatchLogs.maxStreamBytes]: ssh appends, so it goes on after the cut
+// (measured 2026-12-08, Git for Windows' OpenSSH 10.3, -E file truncated in
+// place while ssh wrote to it). Every keep prunes the directory: batches
+// older than [SchedBatchLogs.keepFor] go, then the oldest until the whole
+// is under [SchedBatchLogs.maxTotalBytes]. A batch still running is never
+// pruned: its directory carries [kSchedBatchOpenMark] from the moment it
+// appears (made under `.staging/` with the mark, then renamed into place)
+// until it finishes; a mark older than [SchedBatchLogs.keepFor] is a
+// scheduler that died mid-batch, and that directory goes like any old one.
+// The schedulers of this machine share the directory; one pruning what
+// another just pruned is harmless (a vanished entry is skipped).
 
 import 'dart:async';
 import 'dart:collection';
@@ -25,6 +34,9 @@ import 'dart:math';
 /// batch transcripts in.
 const String kSchedBatchLogsDir = 'dist-batch-logs';
 
+/// The file a batch's directory carries while the batch runs.
+const String kSchedBatchOpenMark = '.open';
+
 /// What a scheduler keeps of its remote batches (see the file comment).
 class SchedBatchLogs {
   SchedBatchLogs(
@@ -32,6 +44,7 @@ class SchedBatchLogs {
     this.maxStreamBytes = 8 << 20,
     this.maxTotalBytes = 512 << 20,
     this.keepFor = const Duration(days: 14),
+    this.sshLogCheckEvery = const Duration(seconds: 5),
     DateTime Function()? clock,
     Random? random,
   }) : _clock = clock ?? DateTime.now,
@@ -49,6 +62,9 @@ class SchedBatchLogs {
   /// How long a kept batch stays.
   final Duration keepFor;
 
+  /// How often a running batch's ssh log is held to [maxStreamBytes].
+  final Duration sshLogCheckEvery;
+
   final DateTime Function() _clock;
   final Random _random;
 
@@ -65,19 +81,29 @@ class SchedBatchLogs {
         .nextInt(1 << 24)
         .toRadixString(16)
         .padLeft(6, '0');
-    final Directory d = Directory(
-      '${dir.path}/$stamp-$safe-s${slot + 1}-$rand',
-    );
+    final String name = '$stamp-$safe-s${slot + 1}-$rand';
+    final Directory staged = Directory('${dir.path}/.staging/$name');
+    final Directory d = Directory('${dir.path}/$name');
     try {
-      d.createSync(recursive: true);
+      staged.createSync(recursive: true);
+      File(
+        '${staged.path}/$kSchedBatchOpenMark',
+      ).writeAsStringSync('pid=$pid opened=${now.toIso8601String()}\n');
+      staged.renameSync(d.path);
     } on FileSystemException {
+      try {
+        staged.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Nothing was made.
+      }
       return null;
     }
     return SchedBatchLog._(this, d);
   }
 
   /// Removes kept batches older than [keepFor], then the oldest until the
-  /// directory is under [maxTotalBytes]; [spare] is never removed.
+  /// directory is under [maxTotalBytes]; [spare] and a batch still running
+  /// ([kSchedBatchOpenMark] younger than [keepFor]) are never removed.
   void prune({Directory? spare}) {
     final List<({Directory d, DateTime at, int bytes})> kept =
         <({Directory d, DateTime at, int bytes})>[];
@@ -88,17 +114,22 @@ class SchedBatchLogs {
     } on FileSystemException {
       return;
     }
+    final DateTime cutoff = _clock().subtract(keepFor);
+    int total = 0;
     for (final FileSystemEntity e in entries) {
-      if (e is! Directory) continue;
+      // .staging: directories on their way into place (open).
+      if (e is! Directory || _name(e).startsWith('.')) continue;
       // When it was last written: its newest file (the directory's own
       // time when it has none).
       int bytes = 0;
       DateTime? at;
+      DateTime? opened;
       try {
         for (final FileSystemEntity f in e.listSync(followLinks: false)) {
           if (f is File) {
             bytes += f.lengthSync();
             final DateTime m = f.lastModifiedSync();
+            if (_name(f) == kSchedBatchOpenMark) opened = m;
             if (at == null || m.isAfter(at)) at = m;
           }
         }
@@ -106,11 +137,12 @@ class SchedBatchLogs {
       } on FileSystemException {
         continue;
       }
+      total += bytes;
+      // Running (its own ssh log bounded as it runs): counted, not removed.
+      if (opened != null && !opened.isBefore(cutoff)) continue;
       kept.add((d: e, at: at, bytes: bytes));
     }
     kept.sort((a, b) => a.at.compareTo(b.at));
-    final DateTime cutoff = _clock().subtract(keepFor);
-    int total = kept.fold<int>(0, (int s, var k) => s + k.bytes);
     for (final ({Directory d, DateTime at, int bytes}) k in kept) {
       if (k.d.absolute.path == spared) continue;
       if (!k.at.isBefore(cutoff) && total <= maxTotalBytes) continue;
@@ -122,6 +154,9 @@ class SchedBatchLogs {
       }
     }
   }
+
+  static String _name(FileSystemEntity e) =>
+      e.path.replaceAll(r'\', '/').split('/').last;
 }
 
 /// One batch's transcript (see the file comment).
@@ -134,13 +169,16 @@ class SchedBatchLog {
       _err = _BoundedStream(
         File('${dir.path}/stderr.log'),
         _logs.maxStreamBytes,
-      );
+      ) {
+    _sshCheck = Timer.periodic(_logs.sshLogCheckEvery, (_) => holdSshLog());
+  }
 
   final SchedBatchLogs _logs;
   final Directory dir;
   final _BoundedStream _out;
   final _BoundedStream _err;
   bool _done = false;
+  late final Timer _sshCheck;
 
   /// Where ssh writes its own log (`-E`).
   String get sshLogPath => File('${dir.path}/ssh.log').absolute.path;
@@ -193,13 +231,43 @@ class SchedBatchLog {
     );
   }
 
+  /// Holds ssh's log, which ssh writes itself while the batch runs, to
+  /// [SchedBatchLogs.maxStreamBytes]: past it, cut back to its first half
+  /// and a note of the cut, in place (ssh appends after it). Run every
+  /// [SchedBatchLogs.sshLogCheckEvery] until [finish].
+  void holdSshLog() {
+    final File f = File(sshLogPath);
+    final int half = _logs.maxStreamBytes ~/ 2;
+    try {
+      final int len = f.lengthSync();
+      if (len <= _logs.maxStreamBytes) return;
+      final RandomAccessFile r = f.openSync(mode: FileMode.append);
+      try {
+        r.truncateSync(half);
+        r.setPositionSync(half);
+        r.writeFromSync(_cutNote(len - half));
+      } finally {
+        r.closeSync();
+      }
+    } on FileSystemException {
+      // Not there yet, or gone: nothing to hold.
+    }
+  }
+
   /// Ends the transcript: kept ([keep], returns its directory's path, and
-  /// prunes the others) or removed (returns null).
+  /// prunes the others) or removed (returns null). Either way the batch is
+  /// no longer running ([kSchedBatchOpenMark] goes).
   Future<String?> finish({required bool keep}) async {
     if (_done) return keep ? dir.path : null;
     _done = true;
+    _sshCheck.cancel();
     await _out.close();
     await _err.close();
+    try {
+      File('${dir.path}/$kSchedBatchOpenMark').deleteSync();
+    } on FileSystemException {
+      // Already gone.
+    }
     if (!keep) {
       try {
         dir.deleteSync(recursive: true);

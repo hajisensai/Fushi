@@ -21,7 +21,15 @@ void main() {
     }
   });
 
-  List<Directory> batches() => dir.listSync().whereType<Directory>().toList();
+  // The batches' directories (`.staging` is where they are made).
+  List<Directory> batches() => dir
+      .listSync()
+      .whereType<Directory>()
+      .where(
+        (Directory d) =>
+            !d.path.replaceAll(r'\', '/').split('/').last.startsWith('.'),
+      )
+      .toList();
 
   test('a clean batch removes its transcript', () async {
     final SchedBatchLog log = SchedBatchLogs(dir).open('self-mac', 1)!;
@@ -86,6 +94,90 @@ void main() {
     expect(w.exitSignal, isTrue);
     expect(w.exitStatus, isFalse);
     expect(w.said, <String>['Connection to host closed.']);
+    log.finish(keep: false);
+  });
+
+  test('a running batch is marked from the moment its directory appears '
+      'until it finishes, and no prune takes it -- by age or by size; one '
+      'whose mark outlived keepFor (its scheduler died) goes', () async {
+    DateTime now = DateTime(2026, 12, 8, 12);
+    final SchedBatchLogs logs = SchedBatchLogs(
+      dir,
+      maxTotalBytes: 5,
+      keepFor: const Duration(days: 1),
+      clock: () => now,
+    );
+    final SchedBatchLog running = logs.open('run', 0)!;
+    final File mark = File('${running.dir.path}/$kSchedBatchOpenMark');
+    expect(mark.existsSync(), isTrue);
+    mark.setLastModifiedSync(now);
+    running.out(List<int>.filled(50, 120));
+    File(running.sshLogPath).writeAsStringSync('x' * 50);
+    // Over the total and (by its files) old: still running, so kept.
+    for (final FileSystemEntity f in running.dir.listSync()) {
+      if (f is File && f.path != mark.path) {
+        f.setLastModifiedSync(now.subtract(const Duration(days: 3)));
+      }
+    }
+    final SchedBatchLog other = logs.open('other', 0)!;
+    other.out(List<int>.filled(50, 120));
+    final Directory kept = Directory((await other.finish(keep: true))!);
+    expect(running.dir.existsSync(), isTrue);
+    expect(kept.existsSync(), isTrue, reason: 'the one just kept is spared');
+    logs.prune();
+    expect(kept.existsSync(), isFalse, reason: 'over the total, finished');
+    expect(running.dir.existsSync(), isTrue);
+
+    // Its scheduler died: the mark stays, and ages past keepFor.
+    now = now.add(const Duration(days: 2));
+    logs.prune();
+    expect(running.dir.existsSync(), isFalse);
+    await running.finish(keep: false);
+
+    final SchedBatchLog done = logs.open('done', 0)!;
+    final String path = (await done.finish(keep: true))!;
+    expect(File('$path/$kSchedBatchOpenMark').existsSync(), isFalse);
+  });
+
+  test('ssh\'s log is held to its bound while the batch runs: cut back to '
+      'its first half in place, ssh appending after the cut', () async {
+    final SchedBatchLog log = SchedBatchLogs(
+      dir,
+      maxStreamBytes: 10,
+      sshLogCheckEvery: const Duration(hours: 1),
+    ).open('n', 0)!;
+    // ssh's -E: a file it keeps open and appends to.
+    final RandomAccessFile ssh = File(
+      log.sshLogPath,
+    ).openSync(mode: FileMode.append);
+    ssh.writeStringSync('ABCDEFGHIJ');
+    log.holdSshLog();
+    expect(
+      File(log.sshLogPath).readAsStringSync(),
+      'ABCDEFGHIJ',
+      reason: 'at the bound: left as it is',
+    );
+    ssh.writeStringSync('KL');
+    log.holdSshLog();
+    const String cut = 'ABCDE\n[... 7 bytes cut by the scheduler ...]\n';
+    expect(File(log.sshLogPath).readAsStringSync(), cut);
+    ssh
+      ..writeStringSync('MN')
+      ..closeSync();
+    expect(File(log.sshLogPath).readAsStringSync(), '${cut}MN');
+    await log.finish(keep: false);
+  });
+
+  test('the check runs on its own every sshLogCheckEvery', () async {
+    final SchedBatchLog log = SchedBatchLogs(
+      dir,
+      maxStreamBytes: 10,
+      sshLogCheckEvery: const Duration(milliseconds: 20),
+    ).open('n', 0)!;
+    File(log.sshLogPath).writeAsStringSync('x' * 1000);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(File(log.sshLogPath).lengthSync(), lessThan(100));
+    await log.finish(keep: false);
   });
 
   test('keeping prunes batches past their age, then the oldest past the '
