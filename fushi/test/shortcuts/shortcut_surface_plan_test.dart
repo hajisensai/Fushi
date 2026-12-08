@@ -12,6 +12,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_mask.dart';
 
@@ -390,11 +391,8 @@ void main() {
         ) =>
           constructorName.name == null &&
               constructorName.type.name.lexeme == 'GamepadShortcutInput',
-        ast.MethodInvocation(
-          :final ast.Expression? target,
-          :final ast.SimpleIdentifier methodName,
-        ) =>
-          target == null && methodName.name == 'GamepadShortcutInput',
+        final ast.MethodInvocation call =>
+          isBareCall(call) && call.methodName.name == 'GamepadShortcutInput',
         _ => false,
       };
 

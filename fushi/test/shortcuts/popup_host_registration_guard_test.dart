@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 
+import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart'
     show DartSource, namedArgumentOf, nodesOf;
 import '../helpers/source_guard.dart';
@@ -27,11 +28,8 @@ bool _isPopupConstruction(Expression e) => switch (e) {
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.name == null &&
         _popupTypes.contains(constructorName.type.name.lexeme),
-  MethodInvocation(
-    :final Expression? target,
-    :final SimpleIdentifier methodName,
-  ) =>
-    target == null && _popupTypes.contains(methodName.name),
+  final MethodInvocation call =>
+    isBareCall(call) && _popupTypes.contains(call.methodName.name),
   _ => false,
 };
 
