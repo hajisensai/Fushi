@@ -74,7 +74,7 @@ abstract final class OpsGateReads {
     Allowance(
       'fushi/lib/src/ops/ctl_settings_body_anki.dart',
       platform,
-      12,
+      6,
       '设置项可见性：哪些 Anki 设置项在本平台出现',
     ),
     Allowance(
