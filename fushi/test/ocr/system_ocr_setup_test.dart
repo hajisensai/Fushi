@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 
@@ -346,7 +348,7 @@ void main() {
 
     String diagnosticsText(WidgetTester tester) =>
         tester
-            .widget<SelectableText>(byKey('system_ocr_setup_diagnostics'))
+            .widget<FushiSelectableText>(byKey('system_ocr_setup_diagnostics'))
             .data ??
         '';
 
