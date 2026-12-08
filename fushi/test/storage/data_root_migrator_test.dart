@@ -298,9 +298,10 @@ void main() {
             File(rootRegistry.resolve(vb.coverPath!)).existsSync(),
             isTrue,
           );
+          // 根外路径存规范形（v187，BUG-5878），按路径自己的形态归一、不看本机平台。
           expect(
             rootRegistry.resolveNullable(vb.videoPath),
-            equals(p.join('E:', 'anime', 'Bk.mkv')),
+            equals(canonicalExternalPath(p.join('E:', 'anime', 'Bk.mkv'))),
           );
 
           // 低层读口交库内形态；按本机路径断言经同一个读出换算。
