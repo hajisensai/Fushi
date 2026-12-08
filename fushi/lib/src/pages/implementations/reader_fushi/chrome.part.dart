@@ -1879,6 +1879,20 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
+  /// 桌面顶栏的 ⋮：布局「更多」槽（[_overflowControlActions]）之后跟恒在的「本作品配置」
+  /// （[_workComboMenuItem]）。悬浮顶栏把后者放进 `menu:` 固定区，两处取的是同一个来源。
+  List<ReaderHeaderAction> _desktopHeaderOverflowActions() =>
+      <ReaderHeaderAction>[
+        ..._overflowControlActions(),
+        if (_workComboMenuItem() case final FushiToolbarItem combo)
+          ReaderHeaderAction(
+            key: combo.key,
+            icon: combo.icon,
+            label: combo.label,
+            onPressed: combo.onPressed,
+          ),
+      ];
+
   FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => FushiToolbarItem(
     icon: a.icon,
     label: a.label,
@@ -3402,16 +3416,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ],
           // 布局的「更多」槽（2026-10 精简：中频按钮）恒在 ⋮ 菜单；「跳转记录」是
           // 布局里的一颗按钮（[ReaderControlItem.jumpHistory]），不再另外追加。
-          overflowActions: <ReaderHeaderAction>[
-            ..._overflowControlActions(),
-            if (_workComboMenuItem() case final FushiToolbarItem combo)
-              ReaderHeaderAction(
-                key: combo.key,
-                icon: combo.icon,
-                label: combo.label,
-                onPressed: combo.onPressed,
-              ),
-          ],
+          overflowActions: _desktopHeaderOverflowActions(),
         ),
       ),
     );

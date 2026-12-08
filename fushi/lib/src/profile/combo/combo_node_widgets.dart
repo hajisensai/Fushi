@@ -2,7 +2,7 @@
 /// 节点名、来源层名、「继承 / 单独设置」状态胶囊、可展开看生效值的叶子行。
 ///
 /// MD3 与 Apple 两套：颜色取随设计系统解析的语义角色色（[FushiRoleColors]，与配置管理页的行内
-/// 按钮同一口径），按压缩放 [FushiPressScale]，展开收起 [AnimatedSize]（时长取
+/// 按钮同一口径），按压缩放 [FushiPressScale]，展开收起 [FushiAnimatedSize]（时长取
 /// [fushiMotionDuration]，减弱动态效果时瞬间到位）。
 library;
 
@@ -13,11 +13,13 @@ import 'package:fushi/src/profile/combo/combo_migration_report_dialog.dart'
     show comboLeafLabel;
 import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart'
     show FushiRoleColors;
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
@@ -63,8 +65,6 @@ class ComboStateChip extends StatelessWidget {
     // 强调色 / 次要文字色随设计系统解析（Apple 系统色板 / MD3 色彩角色），不在这里分支。
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color fg = split ? roles.accent : roles.secondaryLabel;
-    final TextStyle base =
-        Theme.of(context).textTheme.labelMedium ?? const TextStyle();
     return AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.short),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -74,7 +74,7 @@ class ComboStateChip extends StatelessWidget {
       ),
       child: Text(
         split ? t.profile_combo_state_split : t.profile_combo_state_inherited,
-        style: base.copyWith(fontSize: 12, color: fg),
+        style: context.fushiType.labelMedium.copyWith(color: fg),
       ),
     );
   }
@@ -153,9 +153,9 @@ class _ComboLeafTileState extends State<ComboLeafTile> {
               ],
             ),
           ),
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.medium),
-            curve: Curves.easeOutCubic,
+            curve: FushiMotion.standard,
             alignment: Alignment.topCenter,
             child: !_expanded
                 ? const SizedBox(width: double.infinity)
@@ -183,8 +183,7 @@ class _ComboLeafValues extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextStyle style = TextStyle(
-      fontSize: 12,
+    final TextStyle style = context.fushiType.bodySmall.copyWith(
       height: 1.35,
       color: color,
       fontFamily: 'monospace',
