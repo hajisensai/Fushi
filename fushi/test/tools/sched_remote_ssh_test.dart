@@ -763,10 +763,6 @@ void main() {
         contains('refused'),
       );
       expect(
-        (await run((_Call c) => _fail(255, 'Connection reset\n'))).infra,
-        contains('ssh connection failed'),
-      );
-      expect(
         (await run(
           (_Call c) => _fail(1, 'toolchain: no Android NDK\n'),
           work: const SchedBuildWork(
@@ -778,6 +774,12 @@ void main() {
         contains('no Android NDK'),
       );
       expect(t.where('build').single.step, 'build 1 flutter apk --debug');
+      // Last: a dropped link leaves the slot unsettled until a ready
+      // reclaims it (BUG-5980).
+      expect(
+        (await run((_Call c) => _fail(255, 'Connection reset\n'))).infra,
+        contains('ssh connection failed'),
+      );
     });
 
     group('the exit line (BUG-5974)', () {
@@ -1395,6 +1397,168 @@ void main() {
       expect(t.where('kill'), hasLength(2));
     });
 
+    // BUG-5980: a batch whose ssh dropped (or whose remote process ended
+    // by a signal) let its claim go while its worker_run still ran there
+    // (until its heartbeat write failed, up to 30 s); the next batch --
+    // this scheduler's 23 ms later, or another scheduler's here -- went
+    // straight in beside it under the same tenure.
+    group('a batch whose far end was not seen to end', () {
+      Future<SchedRemoteResult> runOn(
+        SshSchedRemote n,
+        _Reply Function(_Call) reply,
+      ) {
+        t.reply = (_Call c) =>
+            !c.isGit && c.step.startsWith('run ') ? reply(c) : _happy(c);
+        return n.run(
+          0,
+          const SchedTestWork(package: 'fushi'),
+          <String>['test/a_test.dart'],
+          timeout: const Duration(minutes: 1),
+          onLine: (_) {},
+          log: log,
+        );
+      }
+
+      List<String> stepsFrom(int from) => <String>[
+        for (final _Call c in t.calls.skip(from))
+          c.isGit ? 'push' : c.step.split(' ').take(2).join(' '),
+      ];
+
+      for (final ({String what, _Reply reply}) end
+          in <({String what, _Reply reply})>[
+            (
+              what: 'ssh 255 and no exit line',
+              reply: _fail(255, 'Connection reset\n', '{"type":"start"}\n'),
+            ),
+            (what: 'ended by a signal', reply: _fail(-1, '', '')),
+          ]) {
+        test('${end.what}: whoever here takes the slot next ends what is '
+            'left before anything runs, warm, under the same tenure', () async {
+          await node.ready(0, _snapA, log: log);
+          final String tenure = node.tenureOf(0)!;
+          final SchedRemoteResult r = await runOn(node, (_) => end.reply);
+          expect(r.infra, isNotNull);
+          await node.yieldSlot(0);
+          expect(
+            claims
+                .slot(node: 'friend', host: 'u@friend', checkout: 'work')
+                .read()
+                .unsettled,
+            allOf(contains('a batch'), contains('scheduler A')),
+            reason: "on the machine's record, for every scheduler here",
+          );
+
+          // Another scheduler of this machine: reclaims first.
+          t.reply = _happy;
+          int from = t.calls.length;
+          await other.ready(0, _snapA, log: log);
+          expect(stepsFrom(from), <String>['lock 1', 'kill 1']);
+          expect(t.where('lock').last.step, 'lock 1 $tenure 0 handover');
+          expect(other.warmCommit(0), _a, reason: 'nothing to prepare again');
+          final SchedRemoteResult ok = await runOn(other, _happy);
+          expect(ok.infra, isNull);
+          expect(ok.exitCode, 0);
+          await other.yieldSlot(0);
+
+          // Settled: the next batch sends no kill.
+          from = t.calls.length;
+          await node.ready(0, _snapA, log: log);
+          expect(stepsFrom(from), isEmpty);
+          await node.yieldSlot(0);
+        });
+      }
+
+      test('the same scheduler reclaims before its own next batch; a run '
+          'without that ready is refused', () async {
+        await node.ready(0, _snapA, log: log);
+        await runOn(node, (_) => _fail(255, '', ''));
+        final SchedRemoteResult refused = await runOn(node, _happy);
+        expect(refused.infra, contains('ready() it first'));
+        expect(t.where('run'), hasLength(1), reason: 'nothing was sent');
+        final int from = t.calls.length;
+        await node.ready(0, _snapA, log: log);
+        expect(stepsFrom(from), <String>['lock 1', 'kill 1']);
+        expect((await runOn(node, _happy)).exitCode, 0);
+      });
+
+      test('a reclaim whose kill fails keeps the slot unsettled: nothing '
+          'runs until one succeeds', () async {
+        await node.ready(0, _snapA, log: log);
+        await runOn(node, (_) => _fail(255, '', ''));
+        t.reply = (_Call c) => !c.isGit && c.step.startsWith('kill ')
+            ? _fail(1, 'error: could not end pid 123\n')
+            : _happy(c);
+        await expectLater(
+          node.ready(0, _snapA, log: log),
+          throwsA(isA<SchedRemoteFailure>()),
+        );
+        expect((await runOn(node, _happy)).infra, contains('ready() it first'));
+        t.reply = _happy;
+        final int from = t.calls.length;
+        await node.ready(0, _snapA, log: log);
+        expect(stepsFrom(from).take(2), <String>['lock 1', 'kill 1']);
+      });
+
+      test('a batch ended by a kill the far end confirmed is settled; one '
+          'whose kill went unanswered is not', () async {
+        await node.ready(0, _snapA, log: log);
+        t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+            ? (out: '', err: '', exit: null)
+            : _happy(c);
+        Future<SchedRemoteResult> started = node.run(
+          0,
+          const SchedTestWork(package: 'fushi'),
+          <String>['test/a_test.dart'],
+          timeout: const Duration(minutes: 1),
+          onLine: (_) {},
+          log: log,
+        );
+        await Future<void>.delayed(Duration.zero);
+        await node.kill(0);
+        expect((await started).infra, 'killed');
+        int from = t.calls.length;
+        await node.ready(0, _snapA, log: log);
+        expect(stepsFrom(from), isEmpty, reason: 'the kill said it was over');
+
+        t.reply = (_Call c) => !c.isGit && c.step.startsWith('run ')
+            ? (out: '', err: '', exit: null)
+            : !c.isGit && c.step.startsWith('kill ')
+            ? _fail(255, 'ssh: connect to host friend: timed out\n')
+            : _happy(c);
+        started = node.run(
+          0,
+          const SchedTestWork(package: 'fushi'),
+          <String>['test/a_test.dart'],
+          timeout: const Duration(minutes: 1),
+          onLine: (_) {},
+          log: log,
+        );
+        await Future<void>.delayed(Duration.zero);
+        await node.kill(0);
+        expect((await started).infra, 'killed');
+        t.reply = _happy;
+        from = t.calls.length;
+        await node.ready(0, _snapA, log: log);
+        expect(stepsFrom(from), <String>['lock 1', 'kill 1']);
+      });
+
+      test('a release forgets it: the next lock is new, and a new lock ends '
+          'what is left anyway (worker_slot.sh cmd_take)', () async {
+        await node.ready(0, _snapA, log: log);
+        await runOn(node, (_) => _fail(255, '', ''));
+        await node.yieldSlot(0);
+        await node.release(0);
+        expect(t.where('finish'), hasLength(1));
+        expect(
+          claims
+              .slot(node: 'friend', host: 'u@friend', checkout: 'work')
+              .read()
+              .unsettled,
+          isNull,
+        );
+      });
+    });
+
     test('an idle release leaves a slot another used within idleFor, and a '
         "closing scheduler leaves another's warm slot", () async {
       await node.ready(0, _snapA, log: log);
@@ -1544,6 +1708,40 @@ void main() {
       expect(takes, hasLength(2));
       expect(takes[0], contains(' 20261204-120000-dddd 0 reclaim'));
       expect(takes[1], isNot(contains('reclaim')));
+    });
+
+    test('a batch whose ssh dropped makes the next take a reclaim of its own '
+        'held lock (BUG-5980)', () async {
+      await node.ready(0, _snapA, log: log);
+      t.reply = (_Call c) => !c.isGit && c.step.contains('worker_run.sh')
+          ? _fail(255, '', '{"type":"start"}\n')
+          : trusted(c);
+      final SchedRemoteResult r = await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(r.infra, contains('ssh connection failed'));
+      t.reply = trusted;
+      await node.ready(0, _snapA, log: log);
+      final List<String> takes = <String>[
+        for (final _Call c in t.calls)
+          if (!c.isGit && c.step.contains('bash -s -- take')) c.step,
+      ];
+      expect(takes, hasLength(2));
+      expect(takes[0], isNot(contains('reclaim')));
+      expect(takes[1], contains(' 0 reclaim handover'));
+      await node.ready(0, _snapA, log: log);
+      expect(
+        t.calls.where(
+          (_Call c) => !c.isGit && c.step.contains('bash -s -- take'),
+        ),
+        hasLength(2),
+        reason: 'settled by the reclaim: no further take',
+      );
     });
 
     test('take sends worker_slot.sh; every step checks the tenure owns the '

@@ -373,6 +373,11 @@ class _Slot {
   /// The lock is held under [tenure].
   bool held = false;
 
+  /// Why the last remote step's far end is not known to have ended
+  /// ([SchedRemoteSlotRecord.unsettled]): the next take reclaims, ending
+  /// what may still run there before anything else is sent.
+  String? unsettled;
+
   /// [held] with consent to hand it over between batches (worker_slot.sh
   /// `take ... handover`): another machine may have it once nobody worked
   /// on the checkout for a while, so every shim step goes as `as <tenure>`
@@ -390,6 +395,10 @@ class _Slot {
 
   /// kill() was asked for the run in flight.
   bool killed = false;
+
+  /// The kill of the run in flight (kill(), or the run's own timeout /
+  /// stall): completes with whether the far end confirmed it. One per run.
+  Future<bool>? killing;
 
   /// Serializes ready / prefetch / release on this slot.
   Future<void> tail = Future<void>.value();
@@ -421,6 +430,9 @@ class _Slot {
   void forget() {
     lost();
     tenure = null;
+    // A new lock ends what is left there before it is handed out
+    // (worker_slot.sh cmd_take), so the next take settles it too.
+    unsettled = null;
     scripts = null;
     handover = false;
   }
@@ -447,6 +459,7 @@ class _Slot {
     lastUser = r.inUse ? null : r.user;
     lastUserToken = r.userToken;
     handover = r.handover;
+    unsettled = r.unsettled;
     if (r.inUse) lost();
   }
 
@@ -464,6 +477,7 @@ class _Slot {
     userToken: lastUserToken,
     inUse: inUse,
     handover: handover,
+    unsettled: unsettled,
   );
 }
 
@@ -905,7 +919,13 @@ class SshSchedRemote implements SchedRemote {
     final bool stale =
         s.confirmed == null ||
         _clock().difference(s.confirmed!) > kSchedLockRefresh;
-    if (s.held && s.warm == snapshot.commit && !stale) {
+    if (s.unsettled != null) {
+      // The last step's far end may still run (BUG-5980): ended by the
+      // reclaim before this batch goes, whichever scheduler here left it.
+      log('${_label(s)}: ${s.unsettled}; ending what is left there first');
+      await _take(s, log);
+      if (_closed) throw _closedFailure(s);
+    } else if (s.held && s.warm == snapshot.commit && !stale) {
       if (_shim || s.scripts == _workerFiles().files?.version) {
         return;
       }
@@ -993,7 +1013,10 @@ class SshSchedRemote implements SchedRemote {
     // A trusted worker gets develop's worker files first: slot.sh ends a
     // dead holder's leftovers with the installed worker_kill.sh.
     final String? scripts = _shim ? null : await _ensureScripts(log);
-    final bool reclaim = s.tenure != null && !s.held;
+    // A step whose far end was not seen to end (unsettled) is a reclaim
+    // even while the lock is held: the far end, finding its own owner,
+    // would only refresh it and let the next batch start beside the last.
+    final bool reclaim = s.tenure != null && (!s.held || s.unsettled != null);
     final String tenure = s.tenure ?? schedTenureId();
     final String step = _shim ? 'lock' : 'take';
     final Stopwatch watch = Stopwatch()..start();
@@ -1080,12 +1103,15 @@ class SshSchedRemote implements SchedRemote {
       if (_shim && handover) _shimHandover = true;
       // Trusted: the reclaim's kill ran in the take.
       if (reclaim && _shim) await _endLeftovers(s, log);
+      // A new lock or a reclaim ended what was left (worker_slot.sh
+      // cmd_take / own_lock, or the shim's kill above).
       s
         ..tenure = tenure
         ..held = true
         ..handover = handover
         ..confirmed = _clock()
-        ..scripts = scripts;
+        ..scripts = scripts
+        ..unsettled = null;
       return;
     }
     final String tail = _tail('${r.stderr}');
@@ -1101,7 +1127,8 @@ class SshSchedRemote implements SchedRemote {
           ..held = true
           // A shim that turns its own owner away predates the handover.
           ..handover = false
-          ..confirmed = _clock();
+          ..confirmed = _clock()
+          ..unsettled = reclaim ? null : s.unsettled;
         return;
       }
       s.lost();
@@ -1347,6 +1374,8 @@ class SshSchedRemote implements SchedRemote {
       case DistRemoteMarked(code: final int c):
         code = c;
       case DistRemoteConnectionLost():
+        // The prepare may still run there: ended before the next step.
+        _unsettle(s, '$where: ssh connection failed (exit ${r.exitCode})');
         throw SchedRemoteFailure(
           SchedRemoteFailureKind.unreachable,
           '$where: ssh connection failed (exit ${r.exitCode}, no exit line '
@@ -1455,13 +1484,15 @@ class SshSchedRemote implements SchedRemote {
     // On record before the first await, so a kill() from here on is kept.
     s
       ..running = true
-      ..killed = false;
+      ..killed = false
+      ..killing = null;
     try {
       return await _run(s, work, units, timeout, onLine, log, memory);
     } finally {
       s
         ..running = false
-        ..killed = false;
+        ..killed = false
+        ..killing = null;
     }
   }
 
@@ -1489,6 +1520,12 @@ class SshSchedRemote implements SchedRemote {
         '${schedSlotLabel(name, slot)} is not held; ready() it first',
       );
     }
+    // Never beside a step whose far end may still run (BUG-5980).
+    if (s.unsettled != null) {
+      return infra(
+        '${schedSlotLabel(name, slot)}: ${s.unsettled}; ready() it first',
+      );
+    }
     final ({String remote, String input}) request;
     try {
       request = _request(s, tenure, work, units, memory);
@@ -1512,10 +1549,12 @@ class SshSchedRemote implements SchedRemote {
     }
     s.process = p;
     String? ended;
+    // Whether the kill of [end] was confirmed by the far end (worker_kill.sh
+    // / the shim's kill exited 0): what ran there is over.
     Future<void> end(String why) async {
       if (ended != null) return;
       ended = why;
-      await _killRemote(s);
+      await (s.killing ??= _killRemote(s));
     }
 
     // kill() came while ssh was starting: it found no process to kill.
@@ -1634,6 +1673,34 @@ class SshSchedRemote implements SchedRemote {
     s.process = null;
     s.confirmed = _clock();
     if (s.killed && ended == null) ended = 'killed';
+    // The ssh may end (the far end killed) before the kill's own answer
+    // is in: waited for, it says whether what ran there is over.
+    final Future<bool>? killing = s.killing;
+    final bool killConfirmed = killing != null && await killing;
+    // Whether the far end is known to have ended (BUG-5980): its exit
+    // status came back over ssh, or the kill was confirmed there. Else what
+    // the batch started may still run on the checkout (a worker_run whose
+    // ssh dropped runs on until its heartbeat write fails, up to 30 s; one
+    // ended by a signal can leave its test process behind): the slot is
+    // unsettled, and the next take -- by this scheduler or another one
+    // here, whoever claims it next -- ends what is left before any batch.
+    final String? unsettledWhy = ended != null
+        ? (killConfirmed
+              ? null
+              : 'the kill of a batch ($ended) was not confirmed')
+        : switch (distRemoteEnd(
+            exitCode,
+            marked: marked,
+            printedNothing: !printed,
+            stderr: errors.toString(),
+          )) {
+            DistRemoteMarked() || DistRemoteUnmarked() => null,
+            DistRemoteConnectionLost() =>
+              'a batch\'s ssh connection failed (exit $exitCode)',
+            DistRemoteAbnormal() =>
+              'a batch\'s remote process ended by a signal (ssh exit $exitCode)',
+          };
+    if (unsettledWhy != null) _unsettle(s, unsettledWhy);
 
     final SchedRemoteResult judged = ended != null
         ? infra(ended!)
@@ -1912,22 +1979,43 @@ class SshSchedRemote implements SchedRemote {
         '${work.paths.map((String p) => '$p\n').join()}';
   }
 
-  Future<void> _killRemote(_Slot s) async {
+  /// Ends the batch in flight on [s]: the far end first (worker_kill.sh,
+  /// the shim's `kill`), then the local ssh. True when the far end
+  /// confirmed it (exit 0 in time); false leaves it to the next take's
+  /// reclaim ([_Slot.unsettled]).
+  Future<bool> _killRemote(_Slot s) async {
     final Process? p = s.process;
+    bool confirmed = false;
     try {
-      await _ssh(
-        _shim
-            ? shimRequest('kill', <String>['${s.index + 1}'])
-            : s.scripts == null
-            ? 'true'
-            : '${_prefix(s)}${_trustedScript(s, 'worker_kill.sh')}',
-        ceiling: kSchedControlCeiling,
-      );
+      final ({ProcessResult result, bool stalled, bool overran}) done =
+          await _ssh(
+            _shim
+                ? shimRequest('kill', <String>['${s.index + 1}'])
+                : s.scripts == null
+                ? 'true'
+                : '${_prefix(s)}${_trustedScript(s, 'worker_kill.sh')}',
+            ceiling: kSchedControlCeiling,
+          );
+      // A trusted slot without its scripts pinned ran `true`: nothing
+      // was ended, nothing confirmed.
+      confirmed =
+          (_shim || s.scripts != null) &&
+          !done.overran &&
+          done.result.exitCode == 0;
     } on Object {
-      // Unreachable: the local end goes below, the worker's own probe of
-      // the session ends the rest.
+      // Unreachable: the local end goes below; the slot stays unsettled
+      // until a take ends what is left.
     }
     if (p != null) await _end(p);
+    return confirmed;
+  }
+
+  /// Marks [s] unsettled ([_Slot.unsettled]) by this scheduler, on the
+  /// machine's record at once (the claim is still held), so whoever here
+  /// claims it next reclaims it first.
+  void _unsettle(_Slot s, String why) {
+    s.unsettled = '$why under ${s.claim.claims.owner}';
+    _save(s);
   }
 
   @override
@@ -1937,7 +2025,7 @@ class SshSchedRemote implements SchedRemote {
     s.killed = true;
     // Not started yet: run() sees killed before or right after it starts.
     if (s.process == null) return;
-    await _killRemote(s);
+    await (s.killing ??= _killRemote(s));
   }
 
   @override

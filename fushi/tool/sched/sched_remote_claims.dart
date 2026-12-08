@@ -115,6 +115,7 @@ class SchedRemoteSlotRecord {
     this.userToken,
     this.inUse = false,
     this.handover = false,
+    this.unsettled,
   });
 
   /// The run id this machine's lock on the slot goes under (kept when the
@@ -156,6 +157,17 @@ class SchedRemoteSlotRecord {
   /// (worker_slot.sh `handover`): a shim gets every step as `as <tenure>`.
   final bool handover;
 
+  /// Set when a remote step on the slot ended without this machine knowing
+  /// that its far end did (the connection lost, the remote process ended
+  /// by a signal, a kill that was not confirmed): which scheduler, which
+  /// step, why. What it started may still run there, under the same
+  /// tenure, so no scheduler here sends the slot anything until a take
+  /// has ended it (a reclaim, SshSchedRemote._take), which clears this.
+  /// Without it the claim let go at the batch's end handed the slot to the
+  /// next batch -- this scheduler's or another one's here -- while the
+  /// last one still ran there (BUG-5973, BUG-5980).
+  final String? unsettled;
+
   static const SchedRemoteSlotRecord empty = SchedRemoteSlotRecord();
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -170,6 +182,7 @@ class SchedRemoteSlotRecord {
     'userToken': userToken,
     'inUse': inUse,
     'handover': handover,
+    'unsettled': unsettled,
   };
 
   /// [empty] for anything unreadable: a slot nobody knows anything about
@@ -194,6 +207,7 @@ class SchedRemoteSlotRecord {
       userToken: str('userToken'),
       inUse: data['inUse'] == true,
       handover: data['handover'] == true,
+      unsettled: str('unsettled'),
     );
   }
 }

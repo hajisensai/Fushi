@@ -326,6 +326,12 @@ const int kSchedProtocol = 1;
 /// This machine's dist_test batches book what batches of their memory key
 /// measured here, not the test ceiling (BUG-5976): an older daemon books
 /// 12 GB for each and leaves this machine's slots idle behind its budget.
+/// A remote step whose far end was not seen to end (ssh 255 without the
+/// exit line, a signal, a kill the far end did not confirm) leaves its slot
+/// unsettled on the machine's record (SchedRemoteSlotRecord.unsettled), and
+/// whichever scheduler here takes it next reclaims it -- ends what is left
+/// there -- before any batch (BUG-5980): an older daemon let the next batch
+/// start beside the last one under the same tenure.
 const int kSchedGeneration = 38;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
