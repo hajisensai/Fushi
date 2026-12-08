@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-5946 守卫：「这段单词音频是给哪个词条的」是**一个值**，只有一个构造点与一个
@@ -195,7 +197,13 @@ void main() {
         ]) {
           final int at = bg.indexOf('fetch(base + $path');
           expect(at, greaterThanOrEqualTo(0), reason: '找不到 $path 请求');
-          final String call = bg.substring(at, bg.indexOf('}));', at));
+          // 请求选项对象（fetch 的第二个实参）按花括号配对取。
+          final String call = balancedBlockFrom(
+            bg,
+            at,
+            lexicon: SourceLexicon.js,
+            what: '$path 请求选项',
+          );
           expect(call, contains('body: JSON.stringify(msg.request || {})'));
           expect(call.contains('msg.expression'), isFalse);
         }
@@ -204,11 +212,20 @@ void main() {
   });
 
   group('Dart：单词音频请求只经 WordAudioRequest.fromJson 解析', () {
-    String handlerBlock(String src, String handler) {
-      final int at = src.indexOf("handlerName: '$handler'");
-      expect(at, greaterThanOrEqualTo(0), reason: '找不到 $handler 处理器');
-      final int end = src.indexOf('controller.addJavaScriptHandler(', at);
-      return src.substring(at, end < 0 ? src.length : end);
+    /// [src] 里以 [handler] 注册的每一处 `addJavaScriptHandler(...)` 调用（注释已掩码）。
+    List<String> handlerBlocks(DartSource src, String handler) {
+      final List<String> blocks = <String>[
+        for (final CompilationUnit unit in src.units)
+          for (final Expression call in callsNamed(
+            unit,
+            'addJavaScriptHandler',
+          ))
+            if (namedArgumentOf(call, 'handlerName') case final StringLiteral n
+                when n.stringValue == handler)
+              src.code(call),
+      ];
+      expect(blocks, isNotEmpty, reason: '找不到 $handler 处理器');
+      return blocks;
     }
 
     void expectParsedByOneParser(String block, String what) {
@@ -232,16 +249,20 @@ void main() {
     }
 
     test('应用内弹窗桥', () {
-      final String src = maskComments(
-        read('lib/src/pages/implementations/dictionary_popup_webview.dart'),
+      final DartSource src = DartSource.library(
+        'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
       for (final String handler in wordAudioBridges) {
-        expectParsedByOneParser(handlerBlock(src, handler), handler);
+        for (final String block in handlerBlocks(src, handler)) {
+          expectParsedByOneParser(block, handler);
+        }
       }
-      expect(
-        handlerBlock(src, 'openAdvancedMining'),
-        contains("WordAudioRequest.fromJson(data?['wordAudio'])"),
-      );
+      for (final String block in handlerBlocks(src, 'openAdvancedMining')) {
+        expect(
+          block,
+          contains("WordAudioRequest.fromJson(data?['wordAudio'])"),
+        );
+      }
     });
 
     test('app 外查词窗桥', () {
@@ -270,15 +291,22 @@ void main() {
         methodBody(routes, 'Future<shelf.Response> audioList('),
         'audioList',
       );
-      final String companion = maskComments(
-        read('lib/src/sync/game_stream_companion_bridge.dart'),
+      // 副屏消息解码的 `GameStreamCompanionAudioRequest.type => ...` 分支。
+      final DartSource companion = DartSource.library(
+        'lib/src/sync/game_stream_companion_bridge.dart',
       );
-      final int at = companion.indexOf(
-        'GameStreamCompanionAudioRequest.type => GameStreamCompanionAudioRequest(',
-      );
-      expect(at, greaterThanOrEqualTo(0));
+      final List<SwitchExpressionCase> audioCases = <SwitchExpressionCase>[
+        for (final CompilationUnit unit in companion.units)
+          for (final SwitchExpressionCase c in nodesOf<SwitchExpressionCase>(
+            unit,
+          ))
+            if (c.guardedPattern.pattern.toSource() ==
+                'GameStreamCompanionAudioRequest.type')
+              c,
+      ];
+      expect(audioCases, hasLength(1), reason: '找不到副屏 wordAudio 消息的解码分支');
       expectParsedByOneParser(
-        companion.substring(at, companion.indexOf('final Object? other', at)),
+        companion.code(audioCases.single.expression),
         '副屏 wordAudio 消息',
       );
     });
