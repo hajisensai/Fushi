@@ -911,8 +911,14 @@ CtlRequestSpec _buildAnkiSync(CtlCommandContext c) =>
 
 String _renderAnkiStatus(Object? data) {
   if (data is! Map) return renderCtlJson(data);
+  // `mineToServer` 是生效值；开关开着却不转发（本机不是已配对的互联客户端）单独说明。
+  final String forwarding = data['mineToServer'] == true
+      ? '（制卡转发到互联主机）'
+      : data['mineToServerSwitch'] == true
+      ? '（「制卡到互联服务端」开着，但本机不是已配对的互联客户端，制卡留在本机）'
+      : '';
   final List<String> lines = <String>[
-    '后端：${data['backend']}${data['mineToServer'] == true ? '（制卡转发到互联主机）' : ''}',
+    '后端：${data['backend']}$forwarding',
     '牌组：${data['deck'] ?? '（未选）'}',
     '笔记类型：${data['model'] ?? '（未选）'}',
   ];
