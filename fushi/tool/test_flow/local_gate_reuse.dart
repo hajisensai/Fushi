@@ -297,6 +297,61 @@ GateRecord? reusableByKey(
   return null;
 }
 
+/// The suites of a tests / packages run that still have to run: [all] --
+/// every suite the item covers at the head (the tests selection; every
+/// `test/**_test.dart` of a package, as dist_test --package enumerates them)
+/// -- less those [reused] answers. Derived from [all], never from a record:
+/// a record lists only the suites that got a fair run, so one that did not
+/// (an infrastructure failure, handed back unplaced, a batch that crashed
+/// before batches.jsonl had it) is in no record and still has to run.
+List<String> gateSuitesToRun(
+  Iterable<String> all,
+  Map<String, String> reused,
+) => <String>[
+  for (final String s in all)
+    if (!reused.containsKey(s)) s,
+];
+
+/// The suite map a run records: [reused] plus every suite of [head] that got
+/// a fair run ([kSuitePass] / [kSuiteRed]; the verdict later turns a red into
+/// [kSuitePreexisting]) or is left to CI. A suite without a fair run
+/// ([GateDistRun.noFairRun], [GateDistRun.unplaceable], or absent from
+/// batches.jsonl altogether) gets no entry: nothing about it is known.
+Map<String, String> gateSuiteStatuses(
+  GateDistRun head,
+  Map<String, String> reused,
+) => <String, String>{
+  ...reused,
+  for (final GateSuiteRun s in head.suites.values)
+    s.suite: s.ok ? kSuitePass : kSuiteRed,
+  for (final String s in head.leftToCi) s: kSuiteLeftToCi,
+};
+
+/// What a tests / packages run does with [all] (see [gateSuitesToRun]) given
+/// the suite map [prior] of a record (null: none usable): the suites that
+/// answer from it, and the rest, which run. The arguments past [all] are
+/// [reusableSuites]'.
+({Map<String, String> reused, List<String> run}) planGateSuites({
+  required List<String> all,
+  required Map<String, String>? prior,
+  required String priorMergeBase,
+  required String mergeBase,
+  required List<String> changedSince,
+  required Set<String> affected,
+}) {
+  final Map<String, String> reused = prior == null
+      ? const <String, String>{}
+      : reusableSuites(
+          selected: all,
+          prior: prior,
+          priorMergeBase: priorMergeBase,
+          mergeBase: mergeBase,
+          changedSince: changedSince,
+          affected: affected,
+        );
+  return (reused: reused, run: gateSuitesToRun(all, reused));
+}
+
 /// The suites of [selected] that can answer from [prior] (a record's suite
 /// map, its merge base [priorMergeBase]) at a head whose merge base is
 /// [mergeBase], given that the files changed from that record's commit to

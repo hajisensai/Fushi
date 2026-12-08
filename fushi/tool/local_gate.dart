@@ -89,6 +89,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_dist_job.dart' show schedDiscoverSuites;
 import 'test_flow/git_bash.dart';
 import 'test_flow/local_gate_baseline.dart';
 import 'test_flow/local_gate_reuse.dart';
@@ -1277,12 +1278,13 @@ Future<int> _gate(LocalGateOptions o) async {
       );
     }
 
-    /// Runs [files] (or the whole package when null) and judges them against
-    /// the merge base; [reused] are the suites answered from a record.
+    /// Runs [files] -- always the explicit list, so that every suite asked
+    /// for is accounted for in the verdict -- and judges them against the
+    /// merge base; [reused] are the suites answered from a record.
     Future<GateVerdict> runSuites({
       required String item,
       required String? package,
-      required List<String>? files,
+      required List<String> files,
       required Map<String, String> reused,
       required List<GateRed> reusedReds,
       required String reusedNote,
@@ -1295,27 +1297,18 @@ Future<int> _gate(LocalGateOptions o) async {
       final List<String> args = <String>[
         'tool/dist_test.dart',
         if (package != null) '--package=$package',
-        if (files != null) '--files-from=${logs.path}/$tag.txt',
+        '--files-from=${logs.path}/$tag.txt',
         '--output-dir=$out',
         if (package == null) ...<String>['--exclude-tags', 'golden'],
       ];
-      if (files != null) {
-        File(
-          '${logs.path}/$tag.txt',
-        ).writeAsStringSync('${files.join('\n')}\n');
-      }
+      File('${logs.path}/$tag.txt').writeAsStringSync('${files.join('\n')}\n');
       _fresh(out);
       final _Ran r = await _run(dart, args, cwd: app, log: log);
       final GateDistRun head = readGateDistRun(
         Directory(out),
         filtered: package == null,
       );
-      final Map<String, String> suites = <String, String>{
-        ...reused,
-        for (final GateSuiteRun s in head.suites.values)
-          s.suite: s.ok ? kSuitePass : kSuiteRed,
-        for (final String s in head.leftToCi) s: kSuiteLeftToCi,
-      };
+      final Map<String, String> suites = gateSuiteStatuses(head, reused);
       final GateVerdict v = judgeDistTest(r.exitCode, r.output);
       if (v.ok) {
         return GateVerdict(
@@ -1328,7 +1321,7 @@ Future<int> _gate(LocalGateOptions o) async {
       final List<String> unaccounted = <String>{
         ...head.noFairRun,
         ...head.unplaceable,
-        if (files != null) ...head.unaccounted(files),
+        ...head.unaccounted(files),
       }.toList();
       // Compared only as "these suites ran and are red": dist_test's red exit
       // with a FAILED verdict, every suite accounted for.
@@ -1538,14 +1531,14 @@ Future<int> _gate(LocalGateOptions o) async {
             }
             affected = parsePathList(hit.output).toSet();
           }
-          reused = reusableSuites(
-            selected: files,
+          reused = planGateSuites(
+            all: files,
             prior: was.suites,
             priorMergeBase: prior.record.mergeBase,
             mergeBase: mergeBase,
             changedSince: prior.changed,
             affected: affected,
-          );
+          ).reused;
           reusedReds = <GateRed>[
             for (final GateRed r in was.reds)
               if (r.kind == GateRedKind.preexisting &&
@@ -1558,10 +1551,7 @@ Future<int> _gate(LocalGateOptions o) async {
                 '${prior.record.sha.substring(0, 10)}';
           }
         }
-        final List<String> run = <String>[
-          for (final String f in files)
-            if (!reused.containsKey(f)) f,
-        ];
+        final List<String> run = gateSuitesToRun(files, reused);
         if (run.isEmpty) {
           return GateVerdict(
             true,
@@ -1596,21 +1586,36 @@ Future<int> _gate(LocalGateOptions o) async {
         final List<String> summaries = <String>[];
         bool ok = true;
         for (final String p in packages) {
+          // The package's every suite at the head -- the same enumeration
+          // dist_test --package runs -- is what has to be covered; a record
+          // only knows the suites that got a fair run.
+          final List<String> all = schedDiscoverSuites(
+            '$workdir/$p',
+            const <String>['test'],
+          ).keys.toList();
+          if (all.isEmpty) {
+            each[p] = GateVerdict.fail('no test/**_test.dart').toRecord();
+            ok = false;
+            summaries.add('${p.substring('packages/'.length)} no suites');
+            continue;
+          }
           final GateItemRecord? was =
               prior?.record.items['packages']?.packages[p];
-          Map<String, String> reused = const <String, String>{};
-          if (prior != null &&
-              was != null &&
-              !packageReadsChanged(p, prior.changed, fs)) {
-            reused = reusableSuites(
-              selected: was.suites.keys,
-              prior: was.suites,
-              priorMergeBase: prior.record.mergeBase,
-              mergeBase: mergeBase,
-              changedSince: prior.changed,
-              affected: const <String>{},
-            );
-          }
+          final ({Map<String, String> reused, List<String> run}) plan =
+              planGateSuites(
+                all: all,
+                prior:
+                    prior != null &&
+                        was != null &&
+                        !packageReadsChanged(p, prior.changed, fs)
+                    ? was.suites
+                    : null,
+                priorMergeBase: prior?.record.mergeBase ?? '',
+                mergeBase: mergeBase,
+                changedSince: prior?.changed ?? const <String>[],
+                affected: const <String>{},
+              );
+          final Map<String, String> reused = plan.reused;
           final List<GateRed> reusedReds = <GateRed>[
             for (final GateRed r in was?.reds ?? const <GateRed>[])
               if (r.kind == GateRedKind.preexisting &&
@@ -1618,15 +1623,12 @@ Future<int> _gate(LocalGateOptions o) async {
                       kSuitePreexisting)
                 r,
           ];
-          final List<String> left = <String>[
-            for (final String s in was?.suites.keys ?? const <String>[])
-              if (!reused.containsKey(s)) s,
-          ];
+          final List<String> run = plan.run;
           final String note = reused.isEmpty
               ? ''
               : '; ${reused.length} suite(s) reused from '
                     '${prior!.record.sha.substring(0, 10)}';
-          final GateVerdict v = reused.isNotEmpty && left.isEmpty
+          final GateVerdict v = run.isEmpty
               ? GateVerdict(
                   true,
                   'all ${reused.length} suites reused from '
@@ -1637,7 +1639,7 @@ Future<int> _gate(LocalGateOptions o) async {
               : await runSuites(
                   item: 'packages',
                   package: p,
-                  files: reused.isEmpty ? null : left,
+                  files: run,
                   reused: reused,
                   reusedReds: reusedReds,
                   reusedNote: note,

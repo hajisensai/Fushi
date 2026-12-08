@@ -2,11 +2,13 @@
 // Re-using merge gate results (tool/test_flow/local_gate_reuse.dart): a result
 // answers for a new head only when what it read is the same; and the input
 // sets the keys are built from still cover what the items really read.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/sched/sched_dist_job.dart' show schedDiscoverSuites;
 import '../../tool/test_flow/local_gate_baseline.dart';
 import '../../tool/test_flow/local_gate_reuse.dart';
 import '../../tool/tests_for_changes.dart' show RepoFs;
@@ -247,6 +249,90 @@ void main() {
           affected: const <String>{},
         ),
         <String, String>{'test/a_test.dart': kSuitePass},
+      );
+    });
+
+    test('a package re-run covers its every suite, not the recorded ones: '
+        'suites without a fair run are run, never counted as reused', () {
+      // packages/fushi_cli: 40 suites; 30 ran green, 6 were infrastructure
+      // failures (ssh 255), 2 handed back unplaceable, 2 never reached
+      // batches.jsonl (dist_test crashed). Then a docs-only commit.
+      final Directory pkg = Directory.systemTemp.createTempSync('lg_pkg_');
+      addTearDown(() => pkg.deleteSync(recursive: true));
+      final List<String> names = <String>[
+        for (int i = 0; i < 40; i++)
+          i.isEven ? 'test/s${i}_test.dart' : 'test/sub/s${i}_test.dart',
+      ];
+      for (final String n in names) {
+        File('${pkg.path}/$n')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('void main() {}\n');
+      }
+      File('${pkg.path}/test/helper.dart').writeAsStringSync('');
+      final List<String> all = schedDiscoverSuites(pkg.path, const <String>[
+        'test',
+      ]).keys.toList();
+      expect(all, hasLength(40));
+      final GateDistRun head = GateDistRun(
+        suites: <String, GateSuiteRun>{
+          for (final String s in all.take(30))
+            s: GateSuiteRun(suite: s, node: 'self-linux', ok: true),
+        },
+        reruns: const <String, List<GateSuiteRun>>{},
+        noFairRun: all.skip(30).take(6).toSet(),
+        leftToCi: const <String>{},
+        unplaceable: all.skip(36).take(2).toSet(),
+      );
+      // The record as the gate writes it, through its JSON.
+      final GateItemRecord was = GateItemRecord.fromJson(
+        jsonDecode(
+              jsonEncode(
+                GateItemRecord(
+                  ok: false,
+                  summary: '',
+                  suites: gateSuiteStatuses(head, const <String, String>{}),
+                ).toJson(),
+              ),
+            )
+            as Map<String, Object?>,
+      );
+      expect(was.suites, hasLength(30));
+
+      final ({Map<String, String> reused, List<String> run}) plan =
+          planGateSuites(
+            all: all,
+            prior: was.suites,
+            priorMergeBase: 'm',
+            mergeBase: 'm',
+            changedSince: const <String>['docs/bugs/BUG-1-x.md'],
+            affected: const <String>{},
+          );
+      expect(plan.reused.keys, all.take(30));
+      expect(plan.run, all.skip(30));
+
+      // The same commit again (nothing changed since): still those 10.
+      expect(
+        planGateSuites(
+          all: all,
+          prior: was.suites,
+          priorMergeBase: 'm',
+          mergeBase: 'm',
+          changedSince: const <String>[],
+          affected: const <String>{},
+        ).run,
+        all.skip(30),
+      );
+      // No usable record: everything runs.
+      expect(
+        planGateSuites(
+          all: all,
+          prior: null,
+          priorMergeBase: '',
+          mergeBase: 'm',
+          changedSince: const <String>[],
+          affected: const <String>{},
+        ).run,
+        all,
       );
     });
   });
