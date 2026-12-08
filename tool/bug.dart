@@ -28,8 +28,8 @@
 //   没 push 的号也看不见），收口还是得靠合并时改号。那套扫描保留为 `--scan`，只做诊断。
 //
 // 索引是派生物，只有一个写入方（2026-12-08）：`docs/BUGS.md` marker 之间的索引表只由 develop
-// 上的 `bug-number-settle.yml` 重建并推送（`settle` 站在基线尖端时才 reindex）。PR 分支上
-// `new` / `renumber` / `settle` 都不写它，`reindex` 不在基线尖端就拒跑，`check` 报出本分支改过
+// 上的 `bug-number-settle.yml` 重建并推送（`settle` 站在基线分支尖端时才 reindex）。PR 分支上
+// `new` / `renumber` / `settle` 都不写它，`reindex` 不在基线分支尖端就拒跑，`check` 报出本分支改过
 // 的索引区。起因：GitHub 网页合并不认本地合并驱动 `fushi-bugs-index`，只要 develop 上有人改过
 // 索引，所有同样改过它的 PR 都变成 CONFLICTING，合一次 develop 就要在新 head 上重跑一整轮
 // gate，重跑期间 develop 又前进（#5017 两次 gate 全绿仍卡在合并）。单写入方之后，PR 与 develop
@@ -45,12 +45,12 @@
 //   dart run tool/bug.dart settle [--base <ref>] [--dry-run] [--scan]
 //                                                     # 合并 / rebase 之后收口撞号
 //                                                     #（最早进入基线首父链者保留原号）；
-//                                                     # 只有 HEAD 站在基线尖端（develop 上的 CI）才 reindex
+//                                                     # 只有站在基线分支尖端（develop 上的 CI）才 reindex
 //   dart run tool/bug.dart renumber <old> <new> [--base <ref>] [--dry-run] [--scan]
 //                                                     # 改号：文件名 + 正文 H2 + 代码/测试引用一把改，
 //                                                     #      改完自校验零残留（不写索引）
 //   dart run tool/bug.dart reindex [--base <ref>]      # 扫 docs/bugs/*.md 重建 docs/BUGS.md 索引；
-//                                                     # HEAD 不在基线尖端就拒跑（PR 分支不改索引）
+//                                                     # 不站在基线分支尖端就拒跑（PR 分支不改索引）
 //   dart tool/bug.dart merge-index %O %A %B           # git 合并驱动（`.gitattributes` 的
 //                                                     # merge=fushi-bugs-index，注册在 tool/git_hooks/install.sh）
 //   dart run tool/bug.dart migrate                     # 一次性：把旧单文件 BUGS.md 拆成 per-file
@@ -743,7 +743,7 @@ void cmdReindex() {
   logOut('reindex 完成：${entries.length} 条 → $indexFile');
 }
 
-/// `reindex [--base <ref>]` 命令行入口：HEAD 不在基线尖端就拒跑。
+/// `reindex [--base <ref>]` 命令行入口：不站在基线分支尖端就拒跑。
 ///
 /// 索引只有一个写入方——develop 上的 `bug-number-settle.yml`（见文件头）。在 PR 分支上
 /// 重建索引，提交进去就是 PR 改了索引区，develop 一前进 GitHub 就判 CONFLICTING。
@@ -761,10 +761,10 @@ Future<int> cmdReindexCli(List<String> args) async {
     }
   }
   final String? baseName = await resolveBaseRef(baseOpt);
-  if (baseName == null || !await headIsAt(baseName)) {
+  if (baseName == null || !await standsOnBase(baseName)) {
     throw BugToolError(
-      'reindex 只在基线尖端（develop 上的 bug-number-settle.yml）跑：'
-      'HEAD 不在 ${baseName ?? baseOpt ?? defaultBaseRefCandidates.first} 上。'
+      'reindex 只在基线分支的尖端（develop 上的 bug-number-settle.yml）跑：'
+      '当前不是站在 ${baseName ?? baseOpt ?? defaultBaseRefCandidates.first} 上的那个分支。'
       'PR 分支不改 docs/BUGS.md，合进 develop 后由 CI 统一重建',
     );
   }
@@ -772,12 +772,12 @@ Future<int> cmdReindexCli(List<String> args) async {
   return 0;
 }
 
-/// 本分支（相对与 [baseRef] 的分叉点）有没有改 docs/BUGS.md 的索引区。返回问题描述，
-/// 没改 / 判不了（HEAD 就在基线尖端、读不到分叉点上的索引）返回 null。
+/// 本分支（相对与 [baseRef] 的分叉点）有没有改 docs/BUGS.md 的索引区（含未提交的改动）。
+/// 返回问题描述；没改 / 判不了（站在基线分支本身上、读不到分叉点上的索引）返回 null。
 ///
 /// 只比 marker 之间：头部约定是人写的流程说明，PR 可以改。
 Future<String?> branchIndexEdit(String baseRef) async {
-  if (await headIsAt(baseRef)) return null;
+  if (await standsOnBase(baseRef)) return null;
   final ProcessResult? mb = await runGit(<String>[
     'merge-base',
     'HEAD',
@@ -2345,6 +2345,38 @@ Future<bool> headIsAt(String ref) async {
   return head != null && head == await commitSha(ref);
 }
 
+/// 基线 ref 对应的本地分支名：`origin/develop` → `develop`，`refs/remotes/origin/x` → `x`，
+/// `refs/heads/x` → `x`，本地分支名原样。
+String baseBranchName(String ref) {
+  final String remote = Platform.environment['FUSHI_BUG_REMOTE'] ?? 'origin';
+  var r = ref;
+  if (r.startsWith('refs/heads/')) return r.substring('refs/heads/'.length);
+  if (r.startsWith('refs/remotes/')) {
+    r = r.substring('refs/remotes/'.length);
+    final int slash = r.indexOf('/');
+    return slash < 0 ? r : r.substring(slash + 1);
+  }
+  if (r.startsWith('$remote/')) return r.substring(remote.length + 1);
+  return r;
+}
+
+/// 是不是站在基线**分支本身**的尖端上：HEAD 就是 [baseName] 那个提交，且检出的分支就是基线
+/// 分支（develop 上的 settle workflow 是 `checkout -B develop origin/develop`）。
+///
+/// 索引只在这里写（见文件头）。只比提交不够：刚从 develop 尖端开出来、还没提交的 PR 分支
+/// HEAD 也在尖端上，在那里重建索引再提交，就是 PR 改了索引区。
+Future<bool> standsOnBase(String baseName) async {
+  if (!await headIsAt(baseName)) return false;
+  final ProcessResult? r = await runGit(<String>[
+    'symbolic-ref',
+    '--quiet',
+    '--short',
+    'HEAD',
+  ], timeout: const Duration(seconds: 15));
+  if (r == null || r.exitCode != 0) return false;
+  return (r.stdout as String).trim() == baseBranchName(baseName);
+}
+
 /// 取短 sha（错误信息里用，避免整行 40 位）。
 String shortSha(String sha) => sha.length <= 9 ? sha : sha.substring(0, 9);
 
@@ -2493,7 +2525,7 @@ void requireUsableScope(
 
 /// renumber 的落盘部分（`renumber` 与 `settle` 共用）：在已经消歧好的前提下，把 [oldPath]
 /// 这份 bug 文件及其引用从 [oldNumber] 改到 [newNumber]，并做两道自校验。不写索引：
-/// 站在基线尖端的 `settle` 收口完再整体 reindex（见文件头）。
+/// 站在基线分支尖端的 `settle` 收口完再整体 reindex（见文件头）。
 ///
 /// [collisionScope] 非 null 即撞号态：替换范围限定在它里面，[foreignBugFiles]（同号的
 /// 其它 bug 文件）与范围外文件一律不碰、改号前后断言一字未变。null 表示 old 号唯一、全仓替换。
@@ -2935,7 +2967,7 @@ void requireDisjointGroups(Map<int, List<String>> groups) {
 ///     撞号一并收口；被 concurrency 取消、乱序的 run 留下的撞号也在这里收掉。
 /// 新号取「本地 + 基线 + （`--scan` 时）全部分支 / 工作区」已占最大号之后。
 /// 作用域与自校验全部复用 renumber 撞号态（[applyRenumber]），没有第二套逻辑。
-/// 索引只在 HEAD 站在基线尖端时重建（develop 上的 CI，见文件头）：PR 分支上 settle 不写索引。
+/// 索引只在站在基线分支（develop）尖端时重建（develop 上的 CI，见文件头）：PR 分支上 settle 不写索引。
 Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
   String? baseOpt;
   var dryRun = false;
@@ -2960,8 +2992,8 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
   final groups = collidedBugGroups();
   final baseName = await resolveBaseRef(baseOpt);
   if (groups.isEmpty) {
-    // 索引只在基线尖端（develop 上的 CI）重建；PR 分支上不碰它（见文件头）。
-    final bool tip = baseName != null && await headIsAt(baseName);
+    // 索引只在基线分支的尖端（develop 上的 CI）重建；PR 分支上不碰它（见文件头）。
+    final bool tip = baseName != null && await standsOnBase(baseName);
     if (!dryRun && tip) cmdReindex();
     logOut('settle：无撞号');
     return dryRun ? 0 : cmdCheck(index: tip);
@@ -3058,9 +3090,10 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
     );
   }
   if (dryRun) return 0;
-  // 改号全部落盘后整体重建一次索引——只在基线尖端（develop 上的 CI）；PR 分支不写索引。
-  if (atTip) cmdReindex();
-  return cmdCheck(index: atTip);
+  // 改号全部落盘后整体重建一次索引——只在基线分支的尖端（develop 上的 CI）；PR 分支不写索引。
+  final bool onBase = await standsOnBase(baseName);
+  if (onBase) cmdReindex();
+  return cmdCheck(index: onBase);
 }
 
 const String usage =
@@ -3069,12 +3102,12 @@ const String usage =
     '                                       （不写索引：docs/BUGS.md 只由 develop 上的 settle 重建）\n'
     '  settle [--base <ref>] [--dry-run] [--scan]\n'
     '                                       合并 / rebase 之后收口撞号：每组同号里最早进入基线\n'
-    '                                       首父链的保留，其余改到下一个空号；HEAD 在基线尖端时\n'
+    '                                       首父链的保留，其余改到下一个空号；站在基线分支尖端时\n'
     '                                       再 reindex + check --index（develop push 时 CI 在最新尖端上自动跑）\n'
     '  renumber <old> <new> [--base <ref>] [--dry-run] [--scan]\n'
     '                                       改号：文件名 / 正文 H2 / 代码引用 / 测试名 /\n'
     '                                       测试文件名内嵌号 五类一把改 + 自校验（不写索引）\n'
-    '  reindex [--base <ref>]               重建 docs/BUGS.md 索引；HEAD 不在基线尖端就拒跑\n'
+    '  reindex [--base <ref>]               重建 docs/BUGS.md 索引；不站在基线分支尖端就拒跑\n'
     '  merge-index <base> <ours> <theirs>   git 合并驱动 fushi-bugs-index：按索引行三方合并\n'
     '  migrate                             一次性：旧单文件拆 per-file\n'
     '  check [--index] [--scan] [--strict]  守卫：号唯一 / 文件名与 H2 一致 / 本分支没改索引区；\n'
