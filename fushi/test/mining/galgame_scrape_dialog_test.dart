@@ -242,7 +242,7 @@ void main() {
     expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(
       coverPath,
-      isNot(oldCover.path),
+      isNot(canonicalExternalPath(oldCover.path)),
       reason: '显式刮削应用后 coverPath 必须指向新下载的封面。',
     );
     expect(File(coverPath!).readAsBytesSync(), imageBytes);
@@ -314,7 +314,7 @@ void main() {
     expect(await applied(), isTrue);
     expect(http.requests, 1, reason: '候选摘要没带图时取详情里的完整封面 URL 下载。');
     final GalgameEntry after = repo.byId('g1')!;
-    expect(after.coverPath, isNot(oldCover.path));
+    expect(after.coverPath, isNot(canonicalExternalPath(oldCover.path)));
     expect(after.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(File(after.coverPath!).readAsBytesSync(), imageBytes);
     // 只取图：不落源快照、不改显示名与主显示源。
@@ -356,7 +356,7 @@ void main() {
 
     expect(outcome, GalgameCandidateCoverOutcome.noCover);
     expect(http.requests, 0);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
 
@@ -396,7 +396,7 @@ void main() {
         );
 
     expect(outcome, GalgameCandidateCoverOutcome.failed);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(oldCover.readAsBytesSync(), <int>[1, 2, 3]);
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
@@ -442,7 +442,7 @@ void main() {
 
     expect(applied, isTrue);
     expect(await repo.sourcesOf('g1'), hasLength(1));
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(http.requests, 0);
   });
 
@@ -500,7 +500,11 @@ void main() {
       reason: '封面下载失败不得打断刮削流程（元数据已成功）。',
     );
     expect(await applied(), isTrue);
-    expect(repo.byId('g1')!.coverPath, cover.path, reason: '下载失败时旧封面必须原样保留。');
+    expect(
+      repo.byId('g1')!.coverPath,
+      canonicalExternalPath(cover.path),
+      reason: '下载失败时旧封面必须原样保留。',
+    );
     expect(cover.readAsBytesSync(), <int>[1, 2, 3]);
     await tester.pump(const Duration(seconds: 4)); // 放掉桌面 toast 计时器
   });
