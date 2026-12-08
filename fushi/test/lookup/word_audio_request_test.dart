@@ -2,7 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show WordAudioRequest, wordAudioTtsLanguageTagFor;
+    show
+        WordAudioRequest,
+        dictionaryLanguagesByName,
+        wordAudioTtsLanguageTagFor;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry;
 
@@ -89,10 +92,10 @@ void main() {
       order: 0,
       metadata: <String, String>{'sourceLanguage': sourceLanguage},
     );
-    final List<Dictionary> zhAndJa = <Dictionary>[
+    final Map<String, String?> zhAndJa = dictionaryLanguagesByName(<Dictionary>[
       dict('萌典', 'zh'),
       dict('JMdict', 'ja'),
-    ];
+    ]);
 
     test('报告场景：中日词典都装着，查中文词典的「搶」→ 用词典声明的 zh 念', () {
       expect(
@@ -133,7 +136,7 @@ void main() {
             reading: '',
             dictionaryName: '已删的词典',
           ),
-          <Dictionary>[dict('Oxford', 'en')],
+          dictionaryLanguagesByName(<Dictionary>[dict('Oxford', 'en')]),
         ),
         'en',
       );
@@ -148,7 +151,10 @@ void main() {
             reading: 'sik6',
             dictionaryName: '粤典',
           ),
-          <Dictionary>[overridden, dict('JMdict', 'ja')],
+          dictionaryLanguagesByName(<Dictionary>[
+            overridden,
+            dict('JMdict', 'ja'),
+          ]),
         ),
         'yue',
       );

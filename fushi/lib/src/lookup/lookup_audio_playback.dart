@@ -10,7 +10,6 @@ import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/utils/misc/audio_mime.dart';
@@ -60,9 +59,13 @@ abstract interface class LookupAudioHost {
   /// 把某份偏好里存的音频源配置 [saved] 合入本机本地音频库条目（浏览器扩展所选配置用）。
   List<AudioSourceConfig> audioSourceConfigsFrom(List<AudioSourceConfig> saved);
 
-  /// App 当前生效的词典仓库：已装词典（[DictionaryRepository.dictionaries]）给系统语音兜底
-  /// 定语言用——词条所在那本的词头语言，其次各本声明的词头语言。没装载就抛（不当成「没装词典」）。
-  DictionaryRepository get dictRepo;
+  /// App 当前生效的已装词典：词典名 → 声明的词头语言（[Dictionary.effectiveSourceLanguage]，
+  /// 未声明为 null），形状同 [dictionaryLanguagesByName]。系统语音兜底定语言用——词条所在那本的
+  /// 词头语言，其次各本声明的词头语言。词典仓库没装载就抛（不当成「没装词典」）。
+  ///
+  /// 只要这份派生数据、不要整个词典仓库：窄接口不把域服务再开一个入口给调用方
+  /// （`app_model_domain_access_ratchet_test`）。
+  Map<String, String?> get installedDictionaryLanguages;
 
   /// 互联远端发音（`fushiRemote` 源启用时才调）。
   Future<String?> lookupRemoteAudio(String expression, String reading);
@@ -192,34 +195,34 @@ String? wordAudioTtsLanguageTag(
   ProfileSettingsView? profileView,
 }) => wordAudioTtsLanguageTagFor(
   request,
-  profileView?.dictionaries ?? host.dictRepo.dictionaries,
+  profileView == null
+      ? host.installedDictionaryLanguages
+      : dictionaryLanguagesByName(profileView.dictionaries),
 );
 
-/// [wordAudioTtsLanguageTag] 的纯函数半段：词条出自的那本词典（[dictionaries] 里名为
+/// 词典名 → 声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为 null）：
+/// [wordAudioTtsLanguageTagFor] 的词典入参形状，宿主（[LookupAudioHost.installedDictionaryLanguages]）
+/// 与浏览器扩展所选配置（[ProfileSettingsView.dictionaries]）都折成它。
+Map<String, String?> dictionaryLanguagesByName(
+  Iterable<Dictionary> dictionaries,
+) => <String, String?>{
+  for (final Dictionary d in dictionaries) d.name: d.effectiveSourceLanguage,
+};
+
+/// [wordAudioTtsLanguageTag] 的纯函数半段：词条出自的那本词典（[dictionaryLanguages] 里名为
 /// [WordAudioRequest.dictionaryName] 的）声明的词头语言是第 1 级判据；其次看文字
 /// （词头 + 读音：日语汉字词的词头只有中日共用的汉字，假名在读音里）；再看已装词典
 /// 是否只有一种词头语言。
 String? wordAudioTtsLanguageTagFor(
   WordAudioRequest request,
-  Iterable<Dictionary> dictionaries,
-) {
-  String? dictionaryLanguage;
-  if (request.dictionaryName.isNotEmpty) {
-    for (final Dictionary d in dictionaries) {
-      if (d.name == request.dictionaryName) {
-        dictionaryLanguage = d.effectiveSourceLanguage;
-        break;
-      }
-    }
-  }
-  return resolveSystemTtsLanguageTag(
-    text: '${request.expression} ${request.reading}',
-    dictionaryLanguage: dictionaryLanguage,
-    installedDictionaryLanguages: <String?>[
-      for (final Dictionary d in dictionaries) d.effectiveSourceLanguage,
-    ],
-  );
-}
+  Map<String, String?> dictionaryLanguages,
+) => resolveSystemTtsLanguageTag(
+  text: '${request.expression} ${request.reading}',
+  dictionaryLanguage: request.dictionaryName.isEmpty
+      ? null
+      : dictionaryLanguages[request.dictionaryName],
+  installedDictionaryLanguages: dictionaryLanguages.values,
+);
 
 /// 「选择音频源」菜单的数据源：每个启用源各自解析出的全部候选（按配置顺序，
 /// 远端列表型源展开成多个变体）。与 [resolveLookupAudioUrl] 共用同一个装配好的
