@@ -117,7 +117,7 @@ void main() {
       'r2 13000',
       'local 9000',
     ]);
-    expect(all?.last.overCapMb, 12288);
+    expect(all?[1].overCapMb, 12288);
     // Each batch's size comes along (BUG-5917: a test batch books by the
     // batches of its size).
     expect(all?.map((SchedPeak p) => p.units), <int?>[1, 1, 1]);
