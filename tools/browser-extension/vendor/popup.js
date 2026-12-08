@@ -198,17 +198,17 @@ const audioUrls = {};
 // 手拼，漏一个字段就静默退化（词典名就是全漏了：系统语音只能按文字猜语言）。
 //   expression：词头；reading：读音，缺省回落词头（♪ 一直如此）；
 //   matched：查词命中的原文，词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）；
-//   dictionary：词条第一条未隐藏释义所属的词典（与释义渲染同一 hiddenDictionaryNames
-//   过滤口径），系统语音兜底按它声明的词头语言念。
+//   dictionary：词条第一条释义所属的词典，系统语音兜底按它声明的词头语言念。关掉的词典的
+//   释义在宿主组弹窗 JSON 时已经摘掉（LookupDocument.withoutDictionaries，词典可见性的唯一
+//   实现），这里不再按隐藏名单过滤。
 // 音频源只按 expression / reading 查；不认新键的旧宿主原样忽略。
 function wordAudioRequestOf(entry) {
     const source = entry || {};
     const expression = String(source.expression || '');
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     let dictionary = '';
     for (const g of (Array.isArray(source.glossaries) ? source.glossaries : [])) {
         const name = g?.dictionary;
-        if (typeof name === 'string' && name && !hiddenDictionaryNames.includes(name)) {
+        if (typeof name === 'string' && name) {
             dictionary = name;
             break;
         }

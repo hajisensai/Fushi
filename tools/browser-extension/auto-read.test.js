@@ -107,12 +107,12 @@ test('没有词条 / 首条没有词形：不发起', async () => {
   assert.strictEqual(h.resolved.length, 0);
 });
 
-test('请求带上首条词的词典（首个未隐藏释义）与命中原文：TTS 兜底按词典语言念（BUG-5946）', async () => {
+// 关掉的词典的释义在宿主组 JSON 时已摘掉（词典可见性只在 Dart 一处），JS 只取首条释义的词典。
+test('请求带上首条词的词典（首条释义）与命中原文：TTS 兜底按词典语言念（BUG-5946）', async () => {
   const h = load();
-  h.window.hiddenDictionaryNames = ['隐藏的'];
   h.read([{
     expression: '搶', reading: 'qiǎng', matched: '搶',
-    glossaries: [{ dictionary: '隐藏的' }, { dictionary: '萌典' }],
+    glossaries: [{ dictionary: '' }, { dictionary: '萌典' }, { dictionary: '其他' }],
   }], { enabled: true, audioSources: ['x'] });
   assert.strictEqual(h.resolved.length, 1);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(h.resolved[0])),
