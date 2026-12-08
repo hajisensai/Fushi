@@ -113,7 +113,9 @@ class SchedBatchLogs {
   void prune({Directory? spare}) {
     final List<({Directory d, DateTime at, int bytes})> kept =
         <({Directory d, DateTime at, int bytes})>[];
-    final String? spared = spare?.absolute.path;
+    // By name: every batch is a child of [dir], and a path made here
+    // ('<dir>/<name>') is not spelled as listSync spells it on Windows.
+    final String? spared = spare == null ? null : _name(spare);
     List<FileSystemEntity> entries;
     try {
       entries = dir.listSync(followLinks: false);
@@ -150,7 +152,7 @@ class SchedBatchLogs {
     }
     kept.sort((a, b) => a.at.compareTo(b.at));
     for (final ({Directory d, DateTime at, int bytes}) k in kept) {
-      if (k.d.absolute.path == spared) continue;
+      if (_name(k.d) == spared) continue;
       if (!k.at.isBefore(cutoff) && total <= maxTotalBytes) continue;
       try {
         k.d.deleteSync(recursive: true);
