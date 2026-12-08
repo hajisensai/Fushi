@@ -731,7 +731,10 @@ void main() {
         ],
         environment: workerScriptEnv(<String, String>{
           'DIST_TENURE': _runA,
-          'TMPDIR': sysTmp.path.replaceAll(r'\', '/'),
+          // The node's declared scratch directory (BUG-5982): TMPDIR is
+          // read only on Windows, /var/tmp is the default elsewhere.
+          'DIST_SCRATCH_DIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_SCRATCH_MIN_MB': '1',
           'DIST_EXIT_NONCE': nonce,
           ...fake,
         }),
