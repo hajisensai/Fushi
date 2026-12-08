@@ -50,17 +50,23 @@ void main() {
         'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
       ).readAsStringSync();
       expect(subtitle, contains('_driver.canRunPageSubtitlePipeline;'));
+      // 面板入口多带 autoFetchAudio（在线流 / 网页档「打开就生成字幕」）；换行位置由
+      // dart format 决定，归一化空白后再比。
       expect(
-        subtitle,
+        subtitle.replaceAll(RegExp(r'\s+'), ' '),
         contains(
-          'return _driver.subtitleStudioPanel(controller, inApp: inApp);',
+          'return _driver.subtitleStudioPanel( controller, inApp: inApp, '
+          'autoFetchAudio: autoFetchAudio, );',
         ),
       );
       expect(subtitle, contains('await _driver.openSubtitlePipeline('));
       // 网页档 driver 的这两项落到网页档自己的面板 / 管线。
       expect(
-        webSource,
-        contains('}) async => _webSubtitleStudioPanel(controller);'),
+        webSource.replaceAll(RegExp(r'\s+'), ' '),
+        contains(
+          '}) async => _webSubtitleStudioPanel(controller, '
+          'autoFetchAudio: autoFetchAudio);',
+        ),
       );
       expect(
         webSource,

@@ -8,8 +8,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
+import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 
 SrsCardFace _face({void Function(SrsCardSelection)? onEditSelection}) =>
@@ -22,6 +24,17 @@ SrsCardFace _face({void Function(SrsCardSelection)? onEditSelection}) =>
       onBridgeKey: (_) {},
       onEditSelection: onEditSelection,
     );
+
+/// 朗读合成替身：被调到合成就是测试写错了（本文件只播普通媒体文件）。
+class _NoTts extends SrsCardTtsAudio {
+  _NoTts()
+    : super(
+        plan: (SrsTtsSound s) => throw UnimplementedError(),
+        synthesize: (SrsTtsPlan plan, Directory out) =>
+            throw UnimplementedError(),
+        scratch: () => throw UnimplementedError(),
+      );
+}
 
 void main() {
   group('srsPlayCardSoundFile', () {
@@ -43,6 +56,10 @@ void main() {
           key: UniqueKey(),
           overrides: <Override>[
             srsMediaStoreProvider.overrideWith((Ref ref) => store()),
+            // 发音键先问朗读合成器认不认这个名字（srsResolveTtsSound）；普通 [sound:]
+            // 文件名不是朗读键、不会走到合成，所以给一个碰不得的替身，免得生产实现去拉整个
+            // AppModel（本测试不起 app）。
+            srsCardTtsAudioProvider.overrideWithValue(_NoTts()),
             srsSoundPlayerProvider.overrideWithValue((String path) async {
               played.add(path);
               return true;
