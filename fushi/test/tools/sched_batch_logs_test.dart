@@ -128,11 +128,24 @@ void main() {
     expect(kept.existsSync(), isFalse, reason: 'over the total, finished');
     expect(running.dir.existsSync(), isTrue);
 
-    // Its scheduler died: the mark stays, and ages past keepFor.
+    await running.finish(keep: false);
+    expect(running.dir.existsSync(), isFalse);
+
+    // A batch whose scheduler died: nothing holds its files any more, and
+    // its mark stays; kept while the mark is within keepFor, gone after.
+    final Directory dead = Directory('${dir.path}/20261208-120000-dead-s1-0')
+      ..createSync();
+    File('${dead.path}/$kSchedBatchOpenMark')
+      ..writeAsStringSync('pid=1\n')
+      ..setLastModifiedSync(now);
+    File('${dead.path}/stdout.log')
+      ..writeAsStringSync('x' * 50)
+      ..setLastModifiedSync(now.subtract(const Duration(days: 3)));
+    logs.prune();
+    expect(dead.existsSync(), isTrue, reason: 'marked within keepFor');
     now = now.add(const Duration(days: 2));
     logs.prune();
-    expect(running.dir.existsSync(), isFalse);
-    await running.finish(keep: false);
+    expect(dead.existsSync(), isFalse);
 
     final SchedBatchLog done = logs.open('done', 0)!;
     final String path = (await done.finish(keep: true))!;
