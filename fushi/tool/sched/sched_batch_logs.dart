@@ -90,17 +90,19 @@ class SchedBatchLogs {
     }
     for (final FileSystemEntity e in entries) {
       if (e is! Directory) continue;
+      // When it was last written: its newest file (the directory's own
+      // time when it has none).
       int bytes = 0;
-      DateTime at;
+      DateTime? at;
       try {
-        at = e.statSync().modified;
         for (final FileSystemEntity f in e.listSync(followLinks: false)) {
           if (f is File) {
             bytes += f.lengthSync();
             final DateTime m = f.lastModifiedSync();
-            if (m.isAfter(at)) at = m;
+            if (at == null || m.isAfter(at)) at = m;
           }
         }
+        at ??= e.statSync().modified;
       } on FileSystemException {
         continue;
       }

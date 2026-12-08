@@ -181,6 +181,87 @@ void main() {
     expect(code(0, 'busy: x\n'), 0);
   });
 
+  group('how a remote step ended (BUG-5974)', () {
+    DistRemoteEnd end(
+      int ssh, {
+      int? marked,
+      String stderr = '',
+      bool printedNothing = false,
+    }) => distRemoteEnd(
+      ssh,
+      marked: marked,
+      printedNothing: printedNothing,
+      stderr: stderr,
+    );
+
+    test('the exit line is read back, nothing else is one', () {
+      expect(distExitMarkerLine('$kDistExitMarker 255'), 255);
+      expect(distExitMarkerLine('  $kDistExitMarker 0\r'), 0);
+      expect(distExitMarkerLine('$kDistExitMarker 143'), 143);
+      expect(distExitMarkerLine('$kDistExitMarker'), isNull);
+      expect(distExitMarkerLine('$kDistExitMarker x'), isNull);
+      expect(distExitMarkerLine('{"type":"done"}'), isNull);
+      expect(distExitMarkerLine('$kDistPeakMarker 12'), isNull);
+    });
+
+    test('with an exit line, its code is the verdict whatever ssh said: the '
+        'work\'s own 255 is red, not a dropped link', () {
+      expect(end(255, marked: 255), isA<DistRemoteMarked>());
+      expect((end(255, marked: 255) as DistRemoteMarked).code, 255);
+      // The link dropped after the work said how it ended.
+      expect((end(255, marked: 0) as DistRemoteMarked).code, 0);
+      expect((end(-1, marked: 1) as DistRemoteMarked).code, 1);
+      // A Windows sshd squashing the code to 1 does not matter either.
+      expect((end(1, marked: 3) as DistRemoteMarked).code, 3);
+      // Nor does a tag: the work ran.
+      expect(
+        (end(1, marked: 1, stderr: 'busy: x\n', printedNothing: true)
+                as DistRemoteMarked)
+            .code,
+        1,
+      );
+    });
+
+    test('ssh 255 with no exit line: the connection, a node failure', () {
+      expect(end(255), isA<DistRemoteConnectionLost>());
+      expect(
+        end(255, stderr: 'busy: x\n', printedNothing: true),
+        isA<DistRemoteConnectionLost>(),
+      );
+    });
+
+    test('a negative ssh code with no exit line: the remote process ended '
+        'abnormally (a signal), never a test exit code', () {
+      expect(end(-1), isA<DistRemoteAbnormal>());
+      expect((end(-1) as DistRemoteAbnormal).sshExit, -1);
+      expect(end(-9, printedNothing: true), isA<DistRemoteAbnormal>());
+    });
+
+    test('no exit line otherwise: ssh\'s code, read back from the tag', () {
+      expect((end(1) as DistRemoteUnmarked).code, 1);
+      expect((end(0) as DistRemoteUnmarked).code, 0);
+      expect(
+        (end(1, stderr: 'busy: paused\n', printedNothing: true)
+                as DistRemoteUnmarked)
+            .code,
+        kDistShimBusy,
+      );
+    });
+
+    test('temp directory lines are read back (BUG-5973)', () {
+      expect(
+        distWorkerTmpLine('$kDistTmpGoneMarker /tmp/x/tmp-1 (the TMPDIR)'),
+        (tmpGone: '/tmp/x/tmp-1 (the TMPDIR)', swept: null),
+      );
+      expect(distWorkerTmpLine('$kDistSweptMarker /tmp/x/tmp-2 (by pid 3)'), (
+        tmpGone: null,
+        swept: '/tmp/x/tmp-2 (by pid 3)',
+      ));
+      expect(distWorkerTmpLine('$kDistExitMarker 0'), isNull);
+      expect(distWorkerTmpLine('some line'), isNull);
+    });
+  });
+
   group('ssh-shim workers', () {
     test('parse, and address their checkouts by slot', () {
       final DistWorkerConfig fw = readDistWorkers(

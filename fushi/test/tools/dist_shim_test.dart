@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_worker_config.dart'
+    show kDistExitMarker, kDistSweptMarker, kDistTmpGoneMarker;
 import '../helpers/dist_worker_scripts.dart';
 
 const String _shim = 'tool/dist_test/worker_shim.sh';
@@ -659,6 +661,95 @@ void main() {
     );
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  test('worker_run.sh ends with the exit line of the runner\'s code, says '
+      'when its TMPDIR was gone at the end and which earlier batch\'s temp '
+      'directory it swept (BUG-5973, BUG-5974)', () async {
+    final Directory co = Directory('${home.path}/co');
+    installWorkerScript('worker_run.sh', co);
+    Directory('${co.path}/fushi/test').createSync(recursive: true);
+    File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+    final Directory state = Directory('${co.path}/.git/fushi-dist')
+      ..createSync(recursive: true);
+    Directory('${state.path}/lock').createSync();
+    File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+    final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+    // A runner that prints an event, exits FAKE_RC and, with FAKE_RM, takes
+    // its own TMPDIR away as something outside the batch would.
+    final Directory bin = Directory('${co.path}/bin')..createSync();
+    File('${bin.path}/flutter').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      'echo \'{"type":"done"}\'\n'
+      '[ -n "\${FAKE_RM:-}" ] && rm -rf "\$TMPDIR"\n'
+      'exit "\${FAKE_RC:-0}"\n',
+    );
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+    }
+    Future<({int code, List<String> out, String err})> runBatch(
+      Map<String, String> fake,
+    ) async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'TMPDIR': sysTmp.path.replaceAll(r'\', '/'),
+          ...fake,
+        }),
+      );
+      p.stdin.write('test/a_test.dart\n');
+      await p.stdin.close();
+      final Future<String> err = p.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final Future<String> out = p.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      return (
+        code: await p.exitCode,
+        out: (await out).trim().split('\n'),
+        err: await err,
+      );
+    }
+
+    final ({int code, List<String> out, String err}) red = await runBatch(
+      <String, String>{'FAKE_RC': '255'},
+    );
+    expect(red.code, 255, reason: red.err);
+    expect(red.out, <String>['{"type":"done"}', '$kDistExitMarker 255']);
+    expect(red.err, isNot(contains(kDistTmpGoneMarker)));
+
+    // The checkout's temp root is there now; an earlier batch's temp dir
+    // left in it is swept by the next batch, which says so.
+    final Directory root = sysTmp.listSync().whereType<Directory>().single;
+    final Directory left = Directory('${root.path}/tmp-999999')..createSync();
+    File(
+      '${left.path}/.fushi-batch',
+    ).writeAsStringSync('pid=999999 started=1\n');
+    final ({int code, List<String> out, String err}) gone = await runBatch(
+      <String, String>{'FAKE_RM': '1'},
+    );
+    expect(gone.code, 0, reason: gone.err);
+    expect(gone.out.last, '$kDistExitMarker 0');
+    final String swept = gone.err
+        .split('\n')
+        .singleWhere((String l) => l.startsWith(kDistSweptMarker));
+    expect(swept, contains('/tmp-999999'));
+    expect(swept, contains('pid=999999 started=1'));
+    expect(swept, contains('pid 999999 gone'));
+    final String tmpGone = gone.err
+        .split('\n')
+        .singleWhere((String l) => l.startsWith(kDistTmpGoneMarker));
+    expect(tmpGone, contains("the batch's TMPDIR"));
+    expect(left.existsSync(), isFalse);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   test(
     'worker_run.sh never uses a temp root that is a link or not its own, '
     'and a refused batch sweeps nothing',
@@ -939,6 +1030,9 @@ wait "\$pid"
       ], 3);
       expect(d.exitCode, 3, reason: '${d.stderr}');
       final List<String> dOut = (d.stdout as String).trim().split('\n');
+      // The last line says the analyzer's exit code (worker_proc.sh
+      // wp_exit, BUG-5974), after everything it printed.
+      expect(dOut.removeLast(), '$kDistExitMarker 3');
       expect(
         dOut[dOut.length - 2],
         'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
@@ -957,6 +1051,7 @@ wait "\$pid"
       ], 1);
       expect(f.exitCode, 1, reason: '${f.stderr}');
       final List<String> fOut = (f.stdout as String).trim().split('\n');
+      expect(fOut.removeLast(), '$kDistExitMarker 1');
       expect(
         fOut[fOut.length - 2],
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',

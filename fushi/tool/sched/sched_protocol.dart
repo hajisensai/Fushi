@@ -304,7 +304,19 @@ const int kSchedProtocol = 1;
 /// congested, waited out for kSchedCongestedFor (60 min) instead of being
 /// handed back after kSchedStalledFor: an older daemon would end Mac-only
 /// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
-const int kSchedGeneration = 36;
+///
+/// 37: a remote batch is judged by the exit line its worker script writes
+/// last on stdout (sched_worker_config.dart kDistExitMarker, distRemoteEnd;
+/// BUG-5974): with it, its code is the verdict (the work's own 255 is red);
+/// without it, ssh's 255 is a lost connection and a negative code a remote
+/// process ended abnormally (a signal), both infra. An older daemon took
+/// every 255 for a lost connection and passed a -1 on as the tests' exit
+/// code. Each batch's ssh runs with `-E <file> -o LogLevel=DEBUG1`; a batch
+/// that does not end clean keeps its ssh log, stdout and stderr under
+/// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
+/// in daemon.log; a batch whose temp directory was gone at its end says so
+/// to the job (SchedRemoteResult.tmpGone, BUG-5973).
+const int kSchedGeneration = 37;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

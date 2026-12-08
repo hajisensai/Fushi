@@ -188,8 +188,7 @@ wp_work_begin "$state" run
 # process still runs: if it does, this is who took its temp dir (BUG-5973).
 for d in "$state"/tmp-* "$tmp_root"/tmp-*; do
   [ -e "$d" ] || [ -L "$d" ] || continue
-  owner=$(cat "$d/.fushi-batch" 2> /dev/null | tr '
-' ' ')
+  owner=$(tr '\n' ' ' < "$d/.fushi-batch" 2> /dev/null)
   owner_pid=${d##*/tmp-}
   alive=gone
   case "$owner_pid" in
@@ -200,8 +199,7 @@ for d in "$state"/tmp-* "$tmp_root"/tmp-*; do
   rm -rf "$d"
 done
 mkdir -p "$tmp"
-printf 'pid=%s started=%s
-' "$$" "$(date +%s)" > "$tmp/.fushi-batch"
+printf 'pid=%s started=%s\n' "$$" "$(date +%s)" > "$tmp/.fushi-batch"
 tmp_made=1
 export TMPDIR="$tmp"
 if [ -n "$windows" ]; then

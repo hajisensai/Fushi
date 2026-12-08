@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_batch_logs.dart';
 import '../../tool/sched/sched_exes.dart';
 import '../../tool/sched/sched_launch.dart'
     show SchedResources, kSchedResourceFiles, schedBundleResources;
@@ -738,6 +739,231 @@ void main() {
         contains('no Android NDK'),
       );
       expect(t.where('build').single.step, 'build 1 flutter apk --debug');
+    });
+
+    group('the exit line (BUG-5974)', () {
+      test('says the verdict: a 255 of the work\'s own is red, never a '
+          'dropped link, and the line is no output of the step', () async {
+        final List<String> lines = <String>[];
+        final SchedRemoteResult r = await run(
+          (_Call c) =>
+              _fail(255, 'Some tests failed.\n', 'one\n$kDistExitMarker 255\n'),
+          lines: lines,
+        );
+        expect(r.infra, isNull);
+        expect(r.exitCode, 255);
+        expect(lines, <String>['one']);
+      });
+
+      test('rules over ssh\'s own code: the link dropped after the work '
+          'said it was green', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(255, '', 'one\n$kDistExitMarker 0\n'),
+        );
+        expect(r.infra, isNull);
+        expect(r.exitCode, 0);
+      });
+
+      test('rules over a turn-down tag: the work ran', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(75, 'busy: x\n', '$kDistExitMarker 75\n'),
+        );
+        expect(r.infra, isNull);
+        expect(r.exitCode, 75);
+      });
+
+      test('ssh 255 and no exit line: the connection failed, infra (the '
+          'units go elsewhere)', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(255, '', '{"type":"start"}\n'),
+        );
+        expect(r.infra, contains('ssh connection failed (exit 255'));
+        expect(r.infra, contains('no exit line'));
+        expect(r.infraKind, isNull);
+      });
+
+      test('ssh -1 and no exit line: the remote process ended abnormally, '
+          'infra -- never a test exit code of -1', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(-1, '', '{"type":"start"}\n'),
+        );
+        expect(r.infra, contains('ended abnormally'));
+        expect(r.infra, contains('ssh exit -1'));
+        expect(r.infra, isNot(contains('connection failed')));
+      });
+
+      test('no exit line and a plain code (a worker whose scripts predate '
+          'it): that code, as before', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(1, 'Some tests failed.\n', '{"type":"x"}\n'),
+        );
+        expect(r.infra, isNull);
+        expect(r.exitCode, 1);
+      });
+    });
+
+    test('a batch whose temp directory was gone at its end says what was '
+        'gone; an earlier batch\'s temp directory swept is logged '
+        '(BUG-5973)', () async {
+      final SchedRemoteResult r = await run(
+        (_Call c) => _fail(
+          1,
+          '$kDistSweptMarker /tmp/r/tmp-5 (by pid 9; pid 5 gone)\n'
+              '$kDistTmpGoneMarker /tmp/r/tmp-9 (the batch\'s TMPDIR)\n'
+              'PathNotFoundException\n',
+          '{"type":"x"}\n$kDistExitMarker 1\n',
+        ),
+      );
+      expect(r.exitCode, 1);
+      expect(r.infra, isNull);
+      expect(r.tmpGone, '/tmp/r/tmp-9 (the batch\'s TMPDIR)');
+      expect(
+        logs,
+        contains('$kDistSweptMarker /tmp/r/tmp-5 (by pid 9; pid 5 gone)'),
+      );
+      expect(
+        logs.where((String l) => l.contains('temp directory was gone')),
+        hasLength(1),
+      );
+    });
+
+    group('batch transcripts', () {
+      late Directory logsDir;
+      late SshSchedRemote logged;
+      const DistWorkerConfig other = DistWorkerConfig(
+        name: 'friend2',
+        kind: DistWorkerKind.sshShim,
+        platform: DistPlatform.linux,
+        host: 'u@friend2',
+        concurrency: 4,
+      );
+
+      setUp(() async {
+        logsDir = Directory.systemTemp.createTempSync('sched_batch_logs_');
+        logged = SshSchedRemote(
+          other,
+          slotScript: _slotScript,
+          workerFiles: _haveFiles,
+          claims: claims,
+          batchLogs: SchedBatchLogs(logsDir),
+          start: t.start,
+          killTree: (Process p) async => p.kill(),
+        );
+        await logged.ready(0, _snapA, log: log);
+      });
+
+      tearDown(() async {
+        await logged.close();
+        try {
+          logsDir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Left in the temp directory.
+        }
+      });
+
+      /// A batch on [logged] whose ssh writes [sshLog] to its -E file.
+      Future<SchedRemoteResult> runLogged(_Reply reply, String sshLog) {
+        t.reply = (_Call c) {
+          if (c.isGit || !c.step.startsWith('run ')) return _happy(c);
+          final int e = c.args.indexOf('-E');
+          expect(e, greaterThanOrEqualTo(0), reason: '${c.args}');
+          expect(c.args[e + 2], '-o');
+          expect(c.args[e + 3], 'LogLevel=DEBUG1');
+          expect(
+            c.args.indexOf('u@friend2'),
+            greaterThan(e),
+            reason: 'ssh options come before the host',
+          );
+          File(c.args[e + 1]).writeAsStringSync(sshLog);
+          return reply;
+        };
+        return logged.run(
+          0,
+          const SchedTestWork(package: 'fushi'),
+          const <String>['test/a_test.dart'],
+          timeout: const Duration(minutes: 1),
+          onLine: (String _) {},
+          log: log,
+        );
+      }
+
+      List<Directory> kept() =>
+          logsDir.listSync().whereType<Directory>().toList();
+
+      test('a clean batch leaves nothing', () async {
+        final SchedRemoteResult r = await runLogged(
+          _ok('{"type":"done"}\n$kDistExitMarker 0\n'),
+          'debug1: client_input_channel_req: channel 0 rtype exit-status '
+          'reply 0\n',
+        );
+        expect(r.transcript, isNull);
+        expect(kept(), isEmpty);
+      });
+
+      test('a red batch keeps its ssh log, stdout and stderr, and says '
+          'where', () async {
+        final SchedRemoteResult r = await runLogged(
+          _fail(1, 'boom\n', '{"type":"x"}\n$kDistExitMarker 1\n'),
+          'debug1: client_input_channel_req: channel 0 rtype exit-status '
+          'reply 0\n',
+        );
+        expect(r.exitCode, 1);
+        final Directory d = kept().single;
+        expect(r.transcript, d.path.replaceAll(r'\', '/'));
+        expect(
+          File('${d.path}/stdout.log').readAsStringSync(),
+          '{"type":"x"}\n$kDistExitMarker 1\n',
+        );
+        expect(File('${d.path}/stderr.log').readAsStringSync(), 'boom\n');
+        expect(
+          File('${d.path}/ssh.log').readAsStringSync(),
+          contains('rtype exit-status'),
+        );
+        expect(
+          logs,
+          contains(
+            'batch transcript (ssh log, stdout, stderr) kept at '
+            '${r.transcript}',
+          ),
+        );
+      });
+
+      test('a lost connection says what ssh\'s log says (its own errors go '
+          'there with -E) and where the transcript is', () async {
+        final SchedRemoteResult r = await runLogged(
+          _fail(255, '', '{"type":"start"}\n'),
+          'debug1: Sending command: x\n'
+          'Timeout, server friend2 not responding.\n',
+        );
+        expect(r.infra, contains('ssh connection failed'));
+        expect(r.infra, contains('the far end sent no exit status'));
+        expect(r.infra, contains('Timeout, server friend2 not responding.'));
+        expect(r.infra, contains('[transcript: ${r.transcript}]'));
+        expect(kept(), hasLength(1));
+      });
+
+      test(
+        'an abnormal end says whether the far end sent exit-signal',
+        () async {
+          final SchedRemoteResult r = await runLogged(
+            _fail(-1, '', ''),
+            'debug1: client_input_channel_req: channel 0 rtype exit-signal '
+            'reply 0\n',
+          );
+          expect(r.infra, contains('ended abnormally'));
+          expect(r.infra, contains('the far end sent exit-signal'));
+        },
+      );
+
+      test('a batch turned down before it started keeps nothing', () async {
+        final SchedRemoteResult r = await runLogged(
+          _fail(75, 'busy: paused by the owner\n'),
+          '',
+        );
+        expect(r.infraKind, SchedRemoteFailureKind.busy);
+        expect(r.transcript, isNull);
+        expect(kept(), isEmpty);
+      });
     });
 
     test(
