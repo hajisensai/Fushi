@@ -124,6 +124,7 @@ abstract final class BackupMergeDatabaseHandle {
       'GameIdentityUnknown',
     },
     'package:fushi_engine/sync/kinds/manifest_kind.dart': <String>{
+      'BookFinishMarksManifestKind',
       'CollectionsManifestKind',
       'HostedManifestKind',
       'ManifestKind',

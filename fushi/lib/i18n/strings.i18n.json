@@ -13348,6 +13348,7 @@
   "sync_password": "Password",
   "sync_peer_book_delete_confirm": "Delete \"$name\" from the peer device? Its files and reading progress there are removed for good, and this device has no copy. This cannot be undone.",
   "sync_peer_gap_dim_aggregate": "Statistics and favorites",
+  "sync_peer_gap_dim_book_finish_marks": "Finished marks on books",
   "sync_peer_gap_dim_collections": "Collections",
   "sync_peer_gap_dim_deletion_tombstones": "Deletions made on the host",
   "sync_peer_gap_dim_local_audio": "Local audio (matched by display name only)",

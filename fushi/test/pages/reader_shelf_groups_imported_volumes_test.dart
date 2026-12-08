@@ -17,6 +17,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-4521: two manga volumes imported one after the other while the shelf
 /// is open (mokuro catalog downloads, import dialog, drag and drop) became
@@ -73,6 +74,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

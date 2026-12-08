@@ -20,8 +20,15 @@
 ///    [canonicalizeExternalStoredPaths]：唯一键列按清单的留行顺序并掉重复缓存，其余列（含
 ///    `video_books`）两行都留、不删任何条目。改写幂等（规范形再收一次不变）。
 ///
-/// 段 1 / 2 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的 `_createDeclaredIndexes`
-/// 建齐。
+/// 4. DDL + 数据（外部 PR #4958，书的读完标记跨设备同步）：`epub_books.completed_stamp_at`
+///    ——`completed_at` 这一标记的 LWW 戳（epoch 毫秒，NOT NULL DEFAULT 0），与视频的
+///    `video_progress.completed_stamp_at` 同形：同步按「严格较新的戳胜」逐书合并，带戳的 NULL
+///    标记 = 显式取消过。加列后把存量已读完的行回填成 `completed_at` 的毫秒值（drift 的
+///    `DateTime` 列存 epoch 秒）——旧版里标的读完首次同步就能压过从没标过的设备（戳 0），而
+///    不是被当成「从没写过」；没读完的行保持 0。回填只改 `completed_stamp_at = 0` 的行，重跑幂等。
+///
+/// 段 1 / 2 / 4 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// `_createDeclaredIndexes` 建齐。
 library;
 
 import 'package:drift/drift.dart';
@@ -54,4 +61,15 @@ Future<void> runV187Upgrade({
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));
+  // 段 4：书读完标记的 LWW 戳列 + 存量回填。
+  if (!await columnExists('epub_books', 'completed_stamp_at')) {
+    await migrator.addColumn(db.epubBooks, db.epubBooks.completedStampAt);
+  }
+  await db.customStatement(kV187BookFinishStampBackfillSql);
 }
+
+/// 段 4 的存量回填（见库文档）：已读完、戳还是 0 的行，戳 = 标记时刻的毫秒值。
+const String kV187BookFinishStampBackfillSql = '''
+UPDATE epub_books SET completed_stamp_at = completed_at * 1000
+WHERE completed_at IS NOT NULL AND completed_at > 0 AND completed_stamp_at = 0
+''';

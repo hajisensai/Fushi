@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/feedback/feedback_gal_lookup_log.dart';
+import 'package:fushi/src/lookup/global_lookup_log.dart';
 
 /// 反馈 Ny1bK1hFeJ：游戏内查词 / attached 表面的状态行只写进 hibiki_glookup.log，
 /// 反馈附带的日志里一行都没有，表面隐藏几十秒的报告因此无从定位。反馈日志现在
@@ -45,26 +46,48 @@ void main() {
   group('readGalLookupDiagnosticLines', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('gal_log_test'));
-    tearDown(() => dir.deleteSync(recursive: true));
+    tearDown(() => dir.delete(recursive: true));
 
-    test('missing file yields nothing', () {
+    test('missing file yields nothing', () async {
       expect(
-        readGalLookupDiagnosticLines(file: File('${dir.path}/absent.log')),
+        await readGalLookupDiagnosticLines(
+          file: File('${dir.path}/absent.log'),
+        ),
         isEmpty,
       );
     });
 
-    test('reads only the tail and drops the cut first line', () {
+    test('reads only the tail and drops the cut first line', () async {
       final File file = File('${dir.path}/hibiki_glookup.log');
       const String early = '2026-11-06T00:00:00  gal-click: early\n';
       final String filler = '${'x' * 200}\n';
       const String late = '2026-11-06T00:00:09  gal-shield: late\n';
       file.writeAsBytesSync(utf8.encode('$early$filler$late'));
-      final List<String> lines = readGalLookupDiagnosticLines(
+      final List<String> lines = await readGalLookupDiagnosticLines(
         file: file,
         tailBytes: late.length + 20,
       );
       expect(lines, <String>['2026-11-06T00:00:09  gal-shield: late']);
     });
+
+    test(
+      'reads pending asynchronous glog lines after flushing the queue',
+      () async {
+        final File file = File('${dir.path}/hibiki_glookup.log');
+        debugSetGlookupLogFile(file);
+        addTearDown(() async {
+          await flushGlookupLog();
+          debugSetGlookupLogFile(null);
+        });
+
+        glog('gal-click: pending queue line');
+        final List<String> lines = await readGalLookupDiagnosticLines(
+          file: file,
+        );
+
+        expect(lines, hasLength(1));
+        expect(lines.single, endsWith('  gal-click: pending queue line'));
+      },
+    );
   });
 }

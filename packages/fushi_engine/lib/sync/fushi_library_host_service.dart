@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show SidecarAudioTrackFile;
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
@@ -3711,6 +3712,22 @@ abstract interface class MediaLinkSyncHost {
 
   /// 把 client 上报的清单按 LWW 并入 host DB，返回并入后的 host 清单。
   Future<MediaLinkManifest> mergeMediaLinkManifest(MediaLinkManifest incoming);
+}
+
+/// host 端「书读完标记清单」的**可选**能力（BUG-5948，`book_finish_mark_sync.dart`）。
+///
+/// 与 [MediaLinkSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 →
+/// `/api/library/book-finish-marks` 404，能力位 `liveLibrary.bookFinishMarks=false`，client 记
+/// 一条「对端版本过旧」后跳过这一项。
+abstract interface class BookFinishMarkSyncHost {
+  /// host 书库里写过读完标记的书（含显式取消过的）的清单。纯读。
+  Future<BookFinishMarkManifest> getBookFinishMarkManifest();
+
+  /// 把 client 上报的清单逐书按戳并入 host 的 `epub_books`（同一个落地写口），返回并入后的
+  /// host 清单。
+  Future<BookFinishMarkManifest> mergeBookFinishMarkManifest(
+    BookFinishMarkManifest incoming,
+  );
 }
 
 /// host 端「收下对端注册的流媒体书」的**可选**能力（拍板台 Z2OhxAjKVv，

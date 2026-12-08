@@ -29,6 +29,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import '../helpers/memory_prefs.dart' show unwiredTestDatabase;
 import '../helpers/test_platform_services.dart';
 import '../helpers/no_background_update_checks.dart';
+import '../helpers/book_stream_overrides.dart';
 
 class _HostAppModel extends AppModel {
   _HostAppModel(this._dir) : super(testPlatformServices());
@@ -143,6 +144,7 @@ Future<_HostAppModel> _pumpWizard(
         // 欢迎页的库页布局选择卡（#3515）用书架封面作预览，订阅 fushiBooksProvider；
         // 真库的 drift 流查询在 fake async 里既取不回来、拆树时又留下零延迟
         // 定时器。全新安装书架本就是空的。
+        completedEpubBookKeysOneShotOverride(),
         fushiBooksProvider.overrideWith(
           (ref, language) async => const <MediaItem>[],
         ),

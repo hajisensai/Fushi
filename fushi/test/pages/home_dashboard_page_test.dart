@@ -89,6 +89,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
@@ -179,6 +180,7 @@ void main() {
     List<MediaItem> books = const <MediaItem>[],
     Map<String, int> lastReadAt = const <String, int>{},
   }) => <Override>[
+    completedEpubBookKeysOneShotOverride(),
     fushiBooksProvider.overrideWith((ref, language) async => books),
     bookLastReadAtProvider.overrideWith((ref) async => lastReadAt),
     // 空表 ⇒ `lastReadByKey[epubUidByKey[bookKey] ?? bookKey]` 走 bookKey 回退，

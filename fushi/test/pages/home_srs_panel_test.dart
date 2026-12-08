@@ -55,6 +55,7 @@ import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 const String _kProfile = '01928c3e-0000-7000-8000-0000000000bb';
 
@@ -272,6 +273,7 @@ void main() {
     srsCardFaceBuilderProvider.overrideWithValue(
       (BuildContext context, SrsCardFace face) => SrsPlainCardFace(face: face),
     ),
+    completedEpubBookKeysOneShotOverride(),
     fushiBooksProvider.overrideWith((ref, language) async => <MediaItem>[]),
     bookLastReadAtProvider.overrideWith((ref) async => <String, int>{}),
     epubBookUidByKeyProvider.overrideWith((ref) async => <String, String>{}),

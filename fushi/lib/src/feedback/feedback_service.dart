@@ -220,7 +220,7 @@ class FeedbackService extends ChangeNotifier {
     required LeaderboardClient Function() client,
     Future<Map<String, Object?>> Function()? meta,
     Future<InstallAttestation?> Function()? installId,
-    String Function({required bool includeDebugLog})? logText,
+    FutureOr<String> Function({required bool includeDebugLog})? logText,
     Uint8List Function(String log)? logEncoder,
     FeedbackVideoPreparer? prepareVideo,
     this.onSubmitted,
@@ -254,7 +254,7 @@ class FeedbackService extends ChangeNotifier {
     }
   }
 
-  final String Function({required bool includeDebugLog}) _logText;
+  final FutureOr<String> Function({required bool includeDebugLog}) _logText;
   final Uint8List Function(String log) _logEncoder;
   final FeedbackVideoPreparer _prepareVideo;
 
@@ -727,10 +727,10 @@ class FeedbackService extends ChangeNotifier {
       onStage?.call(FeedbackSubmitStage.logs);
       Uint8List? gz;
       try {
-        final Uint8List encoded = await computeWithRoots(
-          _logEncoder,
-          _logText(includeDebugLog: draft.includeDebugLog),
+        final String logText = await _logText(
+          includeDebugLog: draft.includeDebugLog,
         );
+        final Uint8List encoded = await computeWithRoots(_logEncoder, logText);
         gz = encoded;
         await client.uploadFeedbackAttachment(
           receipt.id,

@@ -552,24 +552,31 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  /// 阅读状态筛选命中判据，本地 EPUB / 漫画卡与 SRT 有声书卡共用：读完看
-  /// [_completedBookKeys]，在读 / 未读看进度（无进度 = 未读），口径即
-  /// [classifyShelfReadStatus]（与书架概览统计同一判据）。
+  /// 本地书（EPUB / 漫画 / SRT 有声书的配对 bookKey）的阅读状态，本页唯一的读完
+  /// 判据：读完看 [_completedBookKeys]（`EpubBooks.completedAt`），否则看位置是否
+  /// 到达末尾，在读 / 未读看进度（无进度 = 未读），口径即 [classifyShelfReadStatus]。
+  /// 状态筛选、书架概览统计、合集成员信息（[_collectionMemberInfo] /
+  /// [_slotContinueInfo]）与合集进度条都从这里取，不各自再判。
+  ShelfReadStatus _bookReadStatus({
+    required String? bookKey,
+    required ({int position, int duration})? progress,
+  }) => classifyShelfReadStatus(
+    completed:
+        bookKey != null &&
+        bookKey.isNotEmpty &&
+        _completedBookKeys.contains(bookKey),
+    position: progress?.position ?? 0,
+    duration: progress?.duration ?? 0,
+  );
+
+  /// 阅读状态筛选命中判据，本地 EPUB / 漫画卡与 SRT 有声书卡共用（[_bookReadStatus]）。
   bool _matchesReadStatusFilter({
     required String? bookKey,
     required ({int position, int duration})? progress,
   }) {
     final ShelfReadStatus? filter = _readStatusFilter;
     if (filter == null) return true;
-    return classifyShelfReadStatus(
-          completed:
-              bookKey != null &&
-              bookKey.isNotEmpty &&
-              _completedBookKeys.contains(bookKey),
-          position: progress?.position ?? 0,
-          duration: progress?.duration ?? 0,
-        ) ==
-        filter;
+    return _bookReadStatus(bookKey: bookKey, progress: progress) == filter;
   }
 
   String _readStatusLabel(ShelfReadStatus status) => switch (status) {
@@ -1138,14 +1145,17 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       fushiBooksProvider(JapaneseLanguage.instance),
       (_, __) => _bumpMemberInfoRevision(),
     );
-    // 读到末尾阅读器写 completedAt、关书时该 provider 失效：同步本页的读完集，
-    // 「继续阅读」才会跳过刚读完的那本。
+    // 读完集的唯一驱动：[completedEpubBookKeysProvider] 是 `epub_books.completed_at`
+    // 的 drift watch 流，任何写口（本页菜单 / 批量、阅读器读到末尾、ctl / AI ops、
+    // 互联同步）写库后都会推新值。这里同步本页镜像并重绘（卡片角标 / 概览统计 /
+    // 状态筛选），再通知合集详情页重算成员信息；各写点不再各自失效或手改镜像。
     ref.listen<AsyncValue<Set<String>>>(completedEpubBookKeysProvider, (
       _,
       AsyncValue<Set<String>> next,
     ) {
       final Set<String>? keys = next.valueOrNull;
-      if (keys != null) _completedBookKeys = keys;
+      if (keys == null) return;
+      if (mounted) _rebuild(() => _completedBookKeys = keys);
       _bumpMemberInfoRevision();
     });
     final AsyncValue<List<MediaItem>> books = ref.watch(
@@ -3673,7 +3683,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     ) {
       final CollectionMemberInfo? info = _slotContinueInfo(it.payload);
       return info != null &&
-          (info.completed ||
+          (info.finished ||
               info.lastReadAt != null ||
               (info.progress ?? 0) > 0);
     });
@@ -3724,7 +3734,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         _epubUidByKey,
         bookKey,
       ),
-      completed: _completedBookKeys.contains(bookKey),
+      finished:
+          _bookReadStatus(bookKey: bookKey, progress: progress) ==
+          ShelfReadStatus.finished,
     );
   }
 
@@ -3751,7 +3763,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           ? (position: epub.position, duration: epub.duration)
           : _epubProgressByBookKey[bookKey];
       counted++;
-      if (_completedBookKeys.contains(bookKey)) {
+      if (_bookReadStatus(bookKey: bookKey, progress: progress) ==
+          ShelfReadStatus.finished) {
         sum += 1;
       } else if (progress != null && progress.duration > 0) {
         sum += (progress.position / progress.duration).clamp(0.0, 1.0);
@@ -3990,7 +4003,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           lastReadAt: bookKey.isEmpty
               ? null
               : lastReadAtForBookKey(lastRead, _epubUidByKey, bookKey),
-          completed: bookKey.isNotEmpty && _completedBookKeys.contains(bookKey),
+          finished:
+              _bookReadStatus(bookKey: bookKey, progress: p) ==
+              ShelfReadStatus.finished,
         );
       }
     }
@@ -4010,7 +4025,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               ? (item.position / item.duration).clamp(0.0, 1.0)
               : null,
           lastReadAt: lastReadAtForBookKey(lastRead, _epubUidByKey, bookKey),
-          completed: _completedBookKeys.contains(bookKey),
+          finished:
+              _bookReadStatus(
+                bookKey: bookKey,
+                progress: (position: item.position, duration: item.duration),
+              ) ==
+              ShelfReadStatus.finished,
         );
       }
     }
@@ -4070,13 +4090,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       bookKeys: bookKeys,
       finished: completed,
     );
-    if (!mounted) return;
-    setState(() {
-      _completedBookKeys = completed
-          ? <String>{..._completedBookKeys, ...bookKeys}
-          : _completedBookKeys.difference(bookKeys);
-      _shelfMapsFuture = _loadShelfMaps();
-    });
+    // 读完集由 [completedEpubBookKeysProvider]（drift watch）驱动：写库后流自己
+    // 推新值，build 里的 listen 同步 [_completedBookKeys] 并通知合集详情页重算。
   }
 
   /// 「删除合集」时连同成员本体一起删：按 (mediaType, entryKey) 分派到删书/删视频。
@@ -5388,9 +5403,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       bookKeys: <String>[bookKey],
       finished: !wasCompleted,
     );
+    // 不手动改 [_completedBookKeys]、不失效 provider：读完集是 drift watch 流
+    // （[completedEpubBookKeysProvider]），写库后由 build 里的 listen 同步并重绘。
     if (!mounted) return;
-    _shelfMapsFuture = _loadShelfMaps();
-    _rebuild(() {});
     FushiToast.show(
       msg: wasCompleted ? t.book_marked_uncompleted : t.book_marked_completed,
       severity: ToastSeverity.success,

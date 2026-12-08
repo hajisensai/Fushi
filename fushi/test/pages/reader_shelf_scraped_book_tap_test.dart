@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 书架点书卡（2026-11-16 所有者「有元数据的都要有详情页，小说也是」）：刮削过的
 /// 单本书先进元数据详情页（主按钮再开书），没刮削的书照旧直接开书；书卡菜单
@@ -151,6 +152,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),

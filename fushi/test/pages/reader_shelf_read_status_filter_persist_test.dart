@@ -31,6 +31,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:transparent_image/transparent_image.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 MediaItem _book(String title, {required int position}) => MediaItem(
   mediaIdentifier: 'shelf-test-$title',
@@ -106,6 +107,7 @@ void main() {
   }) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(books),
       ),

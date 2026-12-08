@@ -62,7 +62,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -81,7 +81,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
@@ -1251,6 +1251,21 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'MKCOL /api/library/media-links':
       '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/media-links':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'HEAD /api/library/book-finish-marks': '401 / 404',
+  'POST /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/library/book-finish-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'OPTIONS /api/library/book-finish-marks':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/online-items':
       '401 denied:unauthorized / 404 denied:not_available',
@@ -2499,6 +2514,17 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'MKCOL /api/library/media-links': '401 denied:unauthorized / 405',
   'OPTIONS /api/library/media-links':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/book-finish-marks':
+      '401 denied:unauthorized / 500 Internal Server Error',
+  'HEAD /api/library/book-finish-marks': '401 / 405',
+  'POST /api/library/book-finish-marks':
+      '401 denied:unauthorized / 400 Invalid JSON',
+  'PUT /api/library/book-finish-marks': '401 denied:unauthorized / 405',
+  'DELETE /api/library/book-finish-marks': '401 denied:unauthorized / 405',
+  'PROPFIND /api/library/book-finish-marks': '401 denied:unauthorized / 405',
+  'MKCOL /api/library/book-finish-marks': '401 denied:unauthorized / 405',
+  'OPTIONS /api/library/book-finish-marks':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/online-items':
       '401 denied:unauthorized / 500 Internal Server Error',
   'HEAD /api/library/online-items': '401 / 405',
@@ -2763,6 +2789,7 @@ const List<String> _kProbePaths = <String>[
   '/api/library/collections',
   '/api/library/tags',
   '/api/library/media-links',
+  '/api/library/book-finish-marks',
   '/api/library/online-items',
   '/api/library/other',
   '/api/interconnect/service-config',
@@ -2799,6 +2826,7 @@ class _Library
         TagSyncHost,
         PdfBookImportHost,
         MediaLinkSyncHost,
+        BookFinishMarkSyncHost,
         OnlineLibrarySyncHost,
         StreamVideoSyncHost,
         DeletionTombstoneHost,

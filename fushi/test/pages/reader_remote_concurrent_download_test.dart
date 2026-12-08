@@ -35,6 +35,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 void main() {
   group('① 并发下载的临时落点', () {
@@ -136,6 +137,7 @@ void main() {
   }) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) =>
             books?.call(ref) ??

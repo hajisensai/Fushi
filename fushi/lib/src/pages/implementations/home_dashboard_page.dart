@@ -1240,8 +1240,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // 新进度。频度由写入端自身的 debounce + 本 400ms 防抖兜住。
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(bookLastReadAtProvider);
-    // BUG-2918：读完标记（EpubBooks.completedAt）变更同样经表级信号到达。
-    ref.invalidate(completedEpubBookKeysProvider);
+    // BUG-2918：读完标记（EpubBooks.completedAt）由 completedEpubBookKeysProvider
+    // 的 drift watch 流自己推送，这里不再失效。
     unawaited(_loadDashboardData());
   }
 

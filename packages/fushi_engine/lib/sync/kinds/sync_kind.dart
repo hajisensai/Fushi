@@ -90,6 +90,7 @@ enum SyncKindId {
   collections,
   tags,
   mediaLinks,
+  bookFinishMarks,
   videoMetadata,
   deletionTombstones,
   pendingMines,
@@ -209,6 +210,10 @@ enum SyncStageId {
   tagsCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
   mediaLinksLive(SyncStageFlow()),
   mediaLinksCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  bookFinishMarksLive(SyncStageFlow()),
+  bookFinishMarksCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
   videoMetadataLive(SyncStageFlow()),
   deletionTombstonesLive(SyncStageFlow()),
   deletionTombstonesCloud(
@@ -560,6 +565,22 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
       ),
     ),
     fileStore: SyncBound(SyncStageId.mediaLinksCloud),
+  ),
+  // 书的读完标记（BUG-5948）：逐书带戳的 LWW 清单，只落本机有的书——排在书内容（推本机
+  // 独有书 / 补回丢失的书）与在线源条目（对端的在线书行先落到本机）之后，同一轮刚到的书
+  // 就能接上标记。与阅读位置是两只独立的戳，不进书进度阶段。
+  SyncKind(
+    SyncKindId.bookFinishMarks,
+    dependsOn: <SyncKindId>{SyncKindId.bookContent, SyncKindId.onlineLibrary},
+    manifest: kBookFinishMarksManifestKind,
+    liveHost: SyncBound(
+      SyncStageId.bookFinishMarksLive,
+      endpoint: SyncLiveEndpoint(
+        '/api/library/book-finish-marks',
+        capability: HostCapability.bookFinishMarks,
+      ),
+    ),
+    fileStore: SyncBound(SyncStageId.bookFinishMarksCloud),
   ),
   // 刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
   SyncKind(
