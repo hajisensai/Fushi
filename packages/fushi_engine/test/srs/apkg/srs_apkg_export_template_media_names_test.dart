@@ -46,8 +46,8 @@ void main() {
 
   setUp(() => library = <String, Uint8List>{});
 
-  Future<String> sink(String name, Uint8List bytes) async {
-    final String stored = await contentAddressedSink(name, bytes);
+  Future<String> sink(String name, Uint8List bytes, String digest) async {
+    final String stored = await contentAddressedSink(name, bytes, digest);
     library[stored] = bytes;
     return stored;
   }

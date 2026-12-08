@@ -27,8 +27,18 @@ String storedNameOf(String name, List<int> bytes) {
 }
 
 /// 导入用的媒体落盘：按内容寻址（同内容同名，不同内容不同名）。
-Future<String> contentAddressedSink(String name, Uint8List bytes) async =>
-    storedNameOf(name, bytes);
+///
+/// 与 SrsMediaStore.storeHashed 一样直接拿导入器在媒体 worker 里算好的 [digest] 定名、不自己再算
+/// （BUG-5927）；断言里的期望名用 [storedNameOf] 独立按字节算，所以 [digest] 算错会直接对不上。
+Future<String> contentAddressedSink(
+  String name,
+  Uint8List bytes,
+  String digest,
+) async {
+  final int dot = name.lastIndexOf('.');
+  final String ext = dot < 0 ? '' : name.substring(dot);
+  return '$digest$ext';
+}
 
 /// 两个字段（Front / Back）、一张模板的普通笔记类型。
 Map<String, Object?> aliasModel(
