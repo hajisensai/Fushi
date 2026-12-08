@@ -396,7 +396,8 @@ void main() {
       );
     });
 
-    test('node-dependent reds say so; package subjects carry the package', () {
+    test('a red the head passes on another node is a node false red: never '
+        'pre-existing, even when the merge base is red there too', () {
       final GateDistRun h = readGateDistRun(
         _distDir(<
           ({
@@ -436,9 +437,37 @@ void main() {
         absentAtBase: const <String>{},
         subjectOf: (String s) => 'packages/fushi_core/$s',
       ).single;
-      expect(r.kind, GateRedKind.preexisting);
+      expect(r.kind, GateRedKind.fresh);
       expect(r.subject, 'packages/fushi_core/test/a_test.dart');
       expect(r.why, contains('node-dependent: green on self-mac'));
+      expect(gateNeedsBaseRun(h, h.red.single), isFalse);
+    });
+
+    test('a suite that never started is not attributable: new even when '
+        'the merge base did not start it either', () {
+      final GateDistRun silent = GateDistRun(
+        suites: <String, GateSuiteRun>{
+          'test/a_test.dart': const GateSuiteRun(
+            suite: 'test/a_test.dart',
+            node: 'self-linux',
+            ok: false,
+            failing: <String>{kGateNoEvents},
+          ),
+        },
+        reruns: const <String, List<GateSuiteRun>>{},
+        noFairRun: const <String>{},
+        leftToCi: const <String>{},
+      );
+      expect(gateNeedsBaseRun(silent, silent.red.single), isFalse);
+      expect(
+        classifyTestReds(
+          item: 'tests',
+          head: silent,
+          base: <String, GateDistRun?>{'self-linux': silent},
+          absentAtBase: const <String>{},
+        ).single.kind,
+        GateRedKind.fresh,
+      );
     });
   });
 

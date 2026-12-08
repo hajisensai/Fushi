@@ -14,8 +14,13 @@
 //    head is re-run at the merge base on the node it was red on (dist_test
 //    --workers=<node>), so a node's own trouble is compared with the same
 //    node and a red the head's code causes cannot hide behind a different
-//    node's red. A failing test of the head is pre-existing only when the same
-//    test fails at the merge base on that node; a suite that does not exist at
+//    node's red. A red that is not the code's -- the head itself passes it
+//    on another node (dist_test's classification re-run: a node's false red
+//    or a flake), or the suite never started / the batch crashed -- is never
+//    pre-existing, however the merge base fares on that node: it is not
+//    develop's red to register, it is the node's to fix. A failing test of
+//    the head is pre-existing only when the same test fails at the merge
+//    base on that node; a suite that does not exist at
 //    the merge base, a merge-base run that did not complete, or a failure that
 //    cannot be pinned to a test is new. A suite that fails to load is compared
 //    by its compile errors (paths and line numbers left out), so a new compile
@@ -305,6 +310,21 @@ class GateRed {
       '$subject: $detail${node == null ? '' : ' [$node]'} ($why)';
 }
 
+/// Whether a failing-test key can be compared with the merge base at all: a
+/// batch crash or a suite that never produced an event says nothing about
+/// the code, and is never pre-existing.
+bool gateKeyComparable(String key) =>
+    key != kGateUnattributedFailure && key != kGateNoEvents;
+
+/// Whether [h], red in [head], is worth re-running at the merge base: some
+/// failing test of it could turn out pre-existing ([classifyTestReds] calls
+/// it new without looking otherwise).
+bool gateNeedsBaseRun(GateDistRun head, GateSuiteRun h) =>
+    !(head.reruns[h.suite] ?? const <GateSuiteRun>[]).any(
+      (GateSuiteRun r) => r.ok,
+    ) &&
+    h.failing.any(gateKeyComparable);
+
 /// Classifies every failing test of [head]'s red suites against the merge
 /// base: [base] maps a node to the merge-base re-run of the suites that were
 /// red on that node; [absentAtBase] are the red suites the merge base does
@@ -324,22 +344,41 @@ List<GateRed> classifyTestReds({
       for (final GateSuiteRun r in head.reruns[h.suite] ?? <GateSuiteRun>[])
         if (r.ok) r.node,
     ];
-    final String nodeNote = greenOn.isEmpty
-        ? ''
-        : '; node-dependent: green on ${greenOn.join(', ')} at the head';
     GateRed red(String key, GateRedKind kind, String why) => GateRed(
       item: item,
       subject: subject,
       detail: key,
       kind: kind,
-      why: '$why$nodeNote',
+      why: why,
       node: h.node,
     );
     final GateSuiteRun? b = absentAtBase.contains(h.suite)
         ? null
         : base[h.node]?.suites[h.suite];
     for (final String key in h.failing.toList()..sort()) {
-      if (absentAtBase.contains(h.suite)) {
+      if (greenOn.isNotEmpty) {
+        // Red on one node, green on another at the same commit: a node's
+        // false red (or a flake). Never registered as the merge base's red,
+        // whatever the merge base does on that node.
+        out.add(
+          red(
+            key,
+            GateRedKind.fresh,
+            'node-dependent: green on ${greenOn.join(', ')} at the head; '
+            'fix the node / triage the flake, it is not a red of develop',
+          ),
+        );
+      } else if (!gateKeyComparable(key)) {
+        out.add(
+          red(
+            key,
+            GateRedKind.fresh,
+            key == kGateNoEvents
+                ? 'the suite never started: not attributable to the code'
+                : 'not attributable to a test',
+          ),
+        );
+      } else if (absentAtBase.contains(h.suite)) {
         out.add(red(key, GateRedKind.fresh, 'suite not at the merge base'));
       } else if (b == null || b.node != h.node) {
         out.add(
@@ -349,8 +388,6 @@ List<GateRed> classifyTestReds({
             'no completed merge-base run on ${h.node}',
           ),
         );
-      } else if (key == kGateUnattributedFailure) {
-        out.add(red(key, GateRedKind.fresh, 'not attributable to a test'));
       } else if (!b.ok && b.failing.contains(key)) {
         out.add(
           red(

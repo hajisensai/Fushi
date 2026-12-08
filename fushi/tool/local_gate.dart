@@ -1236,7 +1236,7 @@ Future<int> _gate(LocalGateOptions o) async {
       };
       final Map<String, List<String>> byNode = <String, List<String>>{};
       for (final GateSuiteRun r in red) {
-        if (!absent.contains(r.suite)) {
+        if (!absent.contains(r.suite) && gateNeedsBaseRun(head, r)) {
           byNode.putIfAbsent(r.node, () => <String>[]).add(r.suite);
         }
       }
