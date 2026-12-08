@@ -565,7 +565,8 @@ void main() {
     },
   );
 
-  test('worker_run.sh gives each batch its own TMPDIR in the system temp dir, '
+  test('worker_run.sh gives each batch its own TMPDIR in the node\'s scratch '
+      'dir, '
       'off the checkout, and removes it', () async {
     // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
     // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
@@ -587,7 +588,7 @@ void main() {
     final Directory staleOld = Directory('${state.path}/tmp-1')
       ..createSync(recursive: true);
     File('${staleOld.path}/leak').writeAsStringSync('x');
-    // The account's system temp dir.
+    // The node's declared scratch directory (DIST_SCRATCH_DIR, BUG-5982).
     final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
     final Directory out = Directory('${home.path}/out')..createSync();
     // A stand-in flutter that records where it was told to put temp files
@@ -617,7 +618,8 @@ void main() {
         ],
         environment: workerScriptEnv(<String, String>{
           'DIST_TENURE': _runA,
-          'TMPDIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_SCRATCH_DIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_SCRATCH_MIN_MB': '1',
           'FAKE_OUT': out.path.replaceAll(r'\', '/'),
         }),
       );
@@ -639,7 +641,7 @@ void main() {
     expect(
       seen,
       matches(RegExp(r'/systmp/fushi-dist-\d+-\d+/tmp-\d+$')),
-      reason: 'the batch temp root belongs in the system temp dir',
+      reason: 'the batch temp root belongs in the scratch dir',
     );
     expect(
       seen.contains('/co/'),
@@ -828,7 +830,8 @@ void main() {
         ],
         environment: workerScriptEnv(<String, String>{
           'DIST_TENURE': _runA,
-          'TMPDIR': sysTmp.path,
+          'DIST_SCRATCH_DIR': sysTmp.path,
+          'DIST_SCRATCH_MIN_MB': '1',
         }),
       );
 
@@ -886,6 +889,128 @@ void main() {
         : false,
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  group('worker_run.sh scratch directory (BUG-5982)', () {
+    // The node declares where batches' scratch goes; it is never guessed
+    // from TMPDIR / /tmp (self-linux's /tmp: a tmpfs with a per-user quota
+    // the kernels went past, 14 suites failed to load).
+    late Directory co;
+    late Directory state;
+    late Directory bin;
+    late Directory userHome;
+    setUp(() {
+      co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      Directory('${co.path}/fushi/test').createSync(recursive: true);
+      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+      state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+      bin = Directory('${co.path}/bin')..createSync();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\necho "\$TMPDIR" > "\$HOME/seen"\n',
+      );
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+      }
+      userHome = Directory('${home.path}/user')..createSync();
+    });
+
+    String slash(String p) => p.replaceAll(r'\', '/');
+
+    Future<ProcessResult> runBatch(Map<String, String> env) async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          slash('${co.path}/fushi/tool/dist_test/worker_run.sh'),
+          slash(bin.path),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'HOME': slash(userHome.path),
+          ...env,
+        }),
+      );
+      p.stdin.write('test/a_test.dart\n');
+      await p.stdin.close();
+      final Future<String> out = p.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final Future<String> err = p.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      return ProcessResult(p.pid, await p.exitCode, await out, await err);
+    }
+
+    test('comes from ~/.fushi-dist/scratch-dir; a missing one, or one short '
+        'of DIST_SCRATCH_MIN_MB, refuses the batch before it starts', () async {
+      final Directory scratch = Directory('${home.path}/scratch')..createSync();
+      final File setting = File('${userHome.path}/.fushi-dist/scratch-dir')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('${slash(scratch.path)}\n');
+
+      ProcessResult r = await runBatch(<String, String>{
+        'DIST_SCRATCH_MIN_MB': '1',
+      });
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${userHome.path}/seen').readAsStringSync().trim(),
+        matches(RegExp(r'/scratch/fushi-dist-\d+-\d+/tmp-\d+$')),
+      );
+
+      // Short of space: refused before anything ran, and nothing swept.
+      final String root = File(
+        '${state.path}/batch-tmp-root',
+      ).readAsStringSync().trim();
+      final Directory live = Directory('$root/tmp-99')..createSync();
+      r = await runBatch(<String, String>{'DIST_SCRATCH_MIN_MB': '999999999'});
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(
+        '${r.stderr}'.trim().split('\n').last,
+        allOf(startsWith('error: scratch directory '), contains('MB free')),
+      );
+      expect(live.existsSync(), isTrue, reason: 'refused: swept nothing');
+
+      // Declared but not there.
+      setting.writeAsStringSync('${slash(home.path)}/no-such-dir\n');
+      r = await runBatch(<String, String>{'DIST_SCRATCH_MIN_MB': '1'});
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(
+        '${r.stderr}'.trim().split('\n').last,
+        allOf(startsWith('error: scratch directory '), contains('no-such-dir')),
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test(
+      'a tmpfs is refused before the batch starts',
+      () async {
+        final ProcessResult r = await runBatch(<String, String>{
+          'DIST_SCRATCH_DIR': '/dev/shm',
+          'DIST_SCRATCH_MIN_MB': '1',
+        });
+        expect(r.exitCode, 2, reason: '${r.stderr}');
+        expect(
+          '${r.stderr}'.trim().split('\n').last,
+          allOf(startsWith('error: scratch directory '), contains('tmpfs')),
+        );
+      },
+      skip:
+          Platform.isLinux &&
+              Process.runSync('stat', <String>[
+                    '-f',
+                    '-c',
+                    '%T',
+                    '/dev/shm',
+                  ]).stdout.toString().trim() ==
+                  'tmpfs'
+          ? false
+          : 'Linux with /dev/shm on tmpfs only',
+    );
+  });
 
   test(
     'worker_kill.sh takes down a batch whose processes ignore TERM',
