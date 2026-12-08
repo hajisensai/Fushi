@@ -14,7 +14,11 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_batch_logs.dart';
 import '../../tool/sched/sched_exes.dart';
 import '../../tool/sched/sched_launch.dart'
-    show SchedResources, kSchedResourceFiles, schedBundleResources;
+    show
+        SchedResources,
+        kSchedResourceFiles,
+        schedBundleResources,
+        schedSweepBin;
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_claims.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
@@ -2168,6 +2172,37 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('the bin sweep keeps the build being launched however its path is '
+      'spelled, and deletes only the others older than the cutoff', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('sched_bin_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    // Made as the launcher makes them: '<bin>/<name>' (on Windows the
+    // temp directory is spelled with '\', listSync adds '\<name>').
+    final Directory bin = Directory('${tmp.path}/sched/bin')
+      ..createSync(recursive: true);
+    final DateTime old = DateTime.now().subtract(const Duration(days: 30));
+    final File dill = File('${bin.path}/h.dill')
+      ..writeAsStringSync('x')
+      ..setLastModifiedSync(old);
+    final Directory res = Directory('${bin.path}/h.res')..createSync();
+    File('${res.path}/slot.sh')
+      ..writeAsStringSync('x')
+      ..setLastModifiedSync(old);
+    final File gone = File('${bin.path}/g.dill')
+      ..writeAsStringSync('x')
+      ..setLastModifiedSync(old);
+    final File fresh = File('${bin.path}/f.dill')..writeAsStringSync('x');
+    schedSweepBin(
+      bin,
+      keep: <FileSystemEntity>[dill, res],
+      cutoff: DateTime.now().subtract(const Duration(days: 7)),
+    );
+    expect(dill.existsSync(), isTrue);
+    expect(res.existsSync(), isTrue);
+    expect(gone.existsSync(), isFalse);
+    expect(fresh.existsSync(), isTrue);
   });
 
   test('the daemon takes a trusted slot with its bundled worker_slot.sh '
