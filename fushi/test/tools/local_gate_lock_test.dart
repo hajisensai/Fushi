@@ -13,9 +13,10 @@ import '../helpers/sdk_dart_executable.dart';
 const String _sha = '0123456789abcdef0123456789abcdef01234567';
 
 /// Another process that takes the lock of [_sha] in [locks], records
-/// [worktree] as its own and prints `HELD`; on a line on stdin it releases
-/// cleanly when [release], else it just exits holding it.
-Future<Process> _holder(
+/// [worktree] as its own and prints `HELD <its pid>` (the pid of the VM
+/// itself: the `dart` launcher may be another process). On the stdin line
+/// `release` it releases cleanly; on any other it exits holding the lock.
+Future<(Process, int)> _holder(
   Directory scratch,
   Directory locks,
   String worktree,
@@ -39,7 +40,7 @@ Future<void> main(List<String> args) async {
     exit(3);
   }
   a.lock.own(args[1]);
-  stdout.writeln('HELD');
+  stdout.writeln('HELD \$pid');
   final String line = await stdin
       .transform(utf8.decoder)
       .transform(const LineSplitter())
@@ -53,11 +54,13 @@ Future<void> main(List<String> args) async {
     locks.path,
     worktree,
   ]);
-  final Completer<void> held = Completer<void>();
+  final Completer<int> held = Completer<int>();
   p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
     String l,
   ) {
-    if (l == 'HELD' && !held.isCompleted) held.complete();
+    if (l.startsWith('HELD ') && !held.isCompleted) {
+      held.complete(int.parse(l.substring(5)));
+    }
   });
   p.stderr.transform(utf8.decoder).listen(stderr.write);
   unawaited(
@@ -65,8 +68,7 @@ Future<void> main(List<String> args) async {
       if (!held.isCompleted) held.completeError('holder exited $c');
     }),
   );
-  await held.future.timeout(const Duration(seconds: 60));
-  return p;
+  return (p, await held.future.timeout(const Duration(seconds: 60)));
 }
 
 ProcessResult _git(String cwd, List<String> args) {
@@ -99,12 +101,12 @@ void main() {
   test('a second run of the head is refused while the first lives, and '
       'is told who holds it', () async {
     final String wt = '${scratch.path}/wt-first';
-    final Process first = await _holder(scratch, locks, wt);
+    final (Process first, int firstPid) = await _holder(scratch, locks, wt);
     addTearDown(first.kill);
     final GateLockAttempt second = acquireGateRunLock(dir: locks, sha: _sha);
     expect(second, isA<GateLockBusy>());
     final GateLockHolder holder = (second as GateLockBusy).holder!;
-    expect(holder.pid, first.pid);
+    expect(holder.pid, firstPid);
     expect(holder.worktrees, <String>[wt]);
     expect(kLocalGateAlreadyRunning, isNot(anyOf(0, 1, 64, 70, 77)));
 
@@ -124,7 +126,7 @@ void main() {
 
   test('a holder that died is taken over, with what it recorded', () async {
     final String wt = '${scratch.path}/wt-dead';
-    final Process dead = await _holder(scratch, locks, wt);
+    final (Process dead, int deadPid) = await _holder(scratch, locks, wt);
     dead.kill(ProcessSignal.sigkill);
     await dead.exitCode;
     final GateLockAttempt next = acquireGateRunLock(dir: locks, sha: _sha);
@@ -132,7 +134,7 @@ void main() {
     final GateRunLock lock = (next as GateLockAcquired).lock;
     addTearDown(lock.release);
     expect(lock.died, isNotNull);
-    expect(lock.died!.pid, dead.pid);
+    expect(lock.died!.pid, deadPid);
     expect(lock.died!.worktrees, <String>[wt]);
     expect(lock.owned, isEmpty);
   });
