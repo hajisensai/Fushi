@@ -649,6 +649,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'shortcut action id',
   'lib/src/shortcuts/window_fullscreen_hosts.dart#WindowFullscreenHosts._hosts':
       'owner token object (in-process identity)',
+  // Linux 卡面回环服务：键是登记卡面时 Random.secure 取的 128 位令牌，只认本进程这一个
+  // 服务、进程重启即作废（就是要它作废），不是自增号。
+  'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._origins':
+      'secure-random card face token',
+  'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._routes':
+      'secure-random card face token',
   'lib/src/srs/srs_card_video_channel.dart#SrsCardVideoChannel._handles':
       'card video key of the open card',
   'lib/src/srs/srs_device_view.dart#SrsDeviceDirectory._byKey':
@@ -767,6 +773,16 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'browser tab id (time-based)',
 
   // ── 操作层 import 得到的文件（包） ──
+  // 内置的 WebView2 插件（webview_new_window.dart 直接 import 它的控制器）：键是调用方给的
+  // 菜单项 id / JS handler 名 / 注入脚本 id / DevTools 事件名，插件不发号。
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_browser/in_app_browser.dart#WindowsInAppBrowser._menuItems':
+      'menu item id chosen by the caller',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._devToolsProtocolEventListenerMap':
+      'DevTools protocol event name',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._injectedScriptsFromURL':
+      'script tag id chosen by the caller',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._javaScriptHandlersMap':
+      'JavaScript handler name chosen by the caller',
   // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
   // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。
   '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':

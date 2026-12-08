@@ -88,12 +88,6 @@ const Map<String, Map<String, (String, int)>> _notDartSource =
           1,
         ),
       },
-      'test/srs/srs_card_appearance_test.dart': <String, (String, int)>{
-        r'--fushi-srs-accent:(#[0-9a-f]{6});': (
-          'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
-          1,
-        ),
-      },
       'test/utils/system_tts_voices_test.dart': <String, (String, int)>{
         r"\$fushiToken = '([0-9a-f]+)'": (
           'PowerShell（startProcess 回调收到的 -EncodedCommand 解码出的 worker 启动脚本）',

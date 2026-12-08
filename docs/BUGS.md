@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5231 条。点号进各自文件。
+> 共 5245 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -51,6 +51,20 @@
 | [BUG-5967](bugs/BUG-5967-picker-copy-no-feedback.md) | ✅ | ✅ | 安卓选大文件后页面几十秒毫无反应：选择器在把文件复制进缓存，没有任何提示 |
 | [BUG-5966](bugs/BUG-5966-reader-position-unchanged-save.md) | ✅ | ✅ | 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度 |
 | [BUG-5965](bugs/BUG-5965-itest-apple-shell-wait-for-home.md) | ✅ | ✅ | Windows 集成测试：Apple 设计冷启动等不到首页，测试失败后进程不退出、吃满内存 |
+| [BUG-5964](bugs/BUG-5964-linux-card-page-media-custom-scheme.md) | ✅ | ✅ | Linux：WebView 卡面里页面自己的 `<audio>` / `<video>` 指向卡面媒体时放不出来 |
+| [BUG-5963](bugs/BUG-5963-windows-webview-new-window-decline.md) | ✅ | ✅ | WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方 |
+| [BUG-5962](bugs/BUG-5962-srs-card-handlers-callable-without-gesture.md) | ✅ | ✅ | 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设 |
+| [BUG-5961](bugs/BUG-5961-linux-unwind-interposition.md) | ✅ | ✅ | Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩） |
+| [BUG-5960](bugs/BUG-5960-windows-create-window-deferral-leak.md) | ✅ | ✅ | Windows：`onCreateWindow` 答「已处理」却不建窗时，NewWindowRequested 的 deferral 永不完成、窗口表项泄漏 |
+| [BUG-5959](bugs/BUG-5959-inappwebview-callhandler-leaks-to-page-hooks.md) | ✅ | ✅ | flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌 |
+| [BUG-5958](bugs/BUG-5958-srs-export-template-media-hash-names.md) | ✅ | ✅ | 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包 |
+| [BUG-5956](bugs/BUG-5956-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
+| [BUG-5954](bugs/BUG-5954-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
+| [BUG-5953](bugs/BUG-5953-srs-card-links-open-without-gesture.md) | ✅ | ✅ | 卡面里模板脚本合成的 `a.click()` 不经用户操作就打开外链 / 跳来源 / 查词 |
+| [BUG-5952](bugs/BUG-5952-srs-card-key-bridge-synthetic-events.md) | ✅ | ✅ | 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销） |
+| [BUG-5951](bugs/BUG-5951-srs-card-remote-audio-ssrf.md) | ✅ | ✅ | 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF） |
+| [BUG-5950](bugs/BUG-5950-srs-card-runtime-media-unresolvable.md) | ✅ | ✅ | 卡片脚本运行时拼出的媒体文件名（_ 开头的模板素材）解析不到：卡面无 base URL，导入又把文件改成哈希名且不留原名 |
+| [BUG-5949](bugs/BUG-5949-srs-card-media-rewrite-breaks-script.md) | ✅ | ✅ | 导入模板的卡片脚本被媒体改写弄坏：CSS url() 改写不分语境，把 JS 的 glyphUrl( 改成字符串，整段脚本语法错误 |
 | [BUG-5948](bugs/BUG-5948-book-finished-mark-not-synced.md) | ✅ | ✅ | 书的读完标记不跨设备同步：桌面标了读完，手机只拿到阅读位置 |
 | [BUG-5947](bugs/BUG-5947-glookup-log-sync-write-blocks-platform-thread.md) | ✅ | ✅ | 查词卡关闭时日志同步写文件，阻塞平台线程并延迟查词恢复 |
 | [BUG-5946](bugs/BUG-5946-word-audio-tts-ignores-entry-dictionary-language.md) | ✅ | ✅ | 单词音频 TTS 兜底（系统语音）不认词条出自的词典：中日词典都装着时中文词按日语念 |

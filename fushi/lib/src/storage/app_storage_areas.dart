@@ -382,6 +382,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
+  /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
+  /// `localStorage` 才留得住；丢了只是换个端口。
+  srsCardLoopbackPort(
+    id: 'srs_card_loopback_port',
+    root: StorageRootId.support,
+    relativePath: 'srs_card_loopback_port',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 有声书渲染队列 `<support>/tts_render_jobs.json`（单个状态文件）。
   ttsRenderJobs(
     id: 'tts_render_jobs',

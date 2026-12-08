@@ -181,6 +181,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
         showingAnswer: widget.showAnswer,
         bodyHtml: widget.showAnswer ? rendered.answer : rendered.question,
         css: rendered.css,
+        mediaAliases: rendered.mediaAliases,
         languageCode: language.isEmpty ? null : language,
         fushiCard: detail.noteType.builtinKey == kSrsBuiltinFushiCardKey,
         bridgeKeys: kSrsBrowseBridgeKeys,

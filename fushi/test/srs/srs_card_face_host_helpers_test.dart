@@ -64,6 +64,15 @@ void main() {
               played.add(path);
               return true;
             }),
+            // 朗读键的合成器（真的那份要 appProvider）；这里播的都是媒体库文件名，走不到合成。
+            srsCardTtsAudioProvider.overrideWithValue(
+              SrsCardTtsAudio(
+                plan: (SrsTtsSound sound) => fail('不该规划朗读：$sound'),
+                synthesize: (SrsTtsPlan plan, Directory out) =>
+                    fail('不该合成朗读：${plan.text}'),
+                scratch: () async => tmp,
+              ),
+            ),
           ],
           child: Consumer(
             builder: (BuildContext context, WidgetRef r, Widget? child) {
