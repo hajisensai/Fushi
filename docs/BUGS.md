@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5196 条。点号进各自文件。
+> 共 5199 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -46,6 +46,7 @@
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |
+| [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
 | [BUG-5969](bugs/BUG-5969-sched-mem-refusal-node-wide-rest.md) | ✅ | ✅ | 调度器：一个作业的批次被 worker 内存拒收，整个节点对本机所有调度器的所有作业都歇着 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
@@ -58,6 +59,7 @@
 | [BUG-5911](bugs/BUG-5911-game-cover-writer-deletes-managed-files.md) | ✅ | ✅ | 换游戏封面的写口绕过账本直接删受管封面文件，新图写失败时指针指着已删的文件 |
 | [BUG-5910](bugs/BUG-5910-engine-rss-assert-process-wide.md) | ✅ | ✅ | 引擎测试用整个测试进程的 maxRss / currentRss 断言单次操作的峰值内存，并发伪红、早有高峰时假绿 |
 | [BUG-5909](bugs/BUG-5909-libwebrtc-zero-byte-zip-cached.md) | 🚧 | 🚧 | 下载失败留下的 0 字节 / 半截 libwebrtc zip 被下次构建当成已下载 |
+| [BUG-5908](bugs/BUG-5908-combo-merge-absorbed-ops-unpublished.md) | ✅ | ✅ | 合并进共享复习库后，被并入独立库的操作不发布到共享库的位置，没有独立库的设备收不到、此后的修改被扣住 |
 | [BUG-5907](bugs/BUG-5907-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5906](bugs/BUG-5906-ext-action-popup-i18n-race.md) | ✅ | ✅ | ext-action-popup-i18n-race |
 | [BUG-5905](bugs/BUG-5905-server-ext-popup-theme.md) | ✅ | ✅ | 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405 |
@@ -515,6 +517,7 @@
 | [BUG-5445](bugs/BUG-5445-media-server-add-row-dead-when-services-off.md) | ✅ | ✅ | 媒体服务器列表「去设置添加服务器」在线服务模块关着时点了没反应 |
 | [BUG-5444](bugs/BUG-5444-home-edit-jiggle-semantics-saturates-ui.md) | ✅ | ✅ | Cupertino 首页编辑态主线程被占满（「一进编辑首页就卡死」） |
 | [BUG-5424](bugs/BUG-5424-lyrics-illustration-viewer-right-click.md) | ✅ | ✅ | lyrics-illustration-viewer-right-click |
+| [BUG-5423](bugs/BUG-5423-combo-srs-library-import-cycle.md) | ✅ | ✅ | combo-srs-library-import-cycle |
 | [BUG-5422](bugs/BUG-5422-video-cover-backfill-watch-in-initstate.md) | ✅ | ✅ | video-cover-backfill-watch-in-initstate |
 | [BUG-5421](bugs/BUG-5421-web-video-page-screenshot-noop.md) | 🚧 | 🚧 | 内置网页播放器页（WebVideoFushiPage）按 S / Shift+S 截图、识别画面文字静默无反应 |
 | [BUG-5420](bugs/BUG-5420-web-video-page-arrow-seek-noop.md) | 🚧 | 🚧 | 内置网页播放器页（WebVideoFushiPage）放 YouTube 时 ←/→ 快退快进没反应 |

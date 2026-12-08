@@ -191,9 +191,8 @@ void main() {
       expect(find.byType(MagpieUpscalingModeDialog), findsOneWidget);
       if (tapLabel == null) {
         // 点遮罩取消。
-        Navigator.of(
-          tester.element(find.byType(MagpieUpscalingModeDialog)),
-        ).pop();
+        Navigator.of(tester.element(find.byType(MagpieUpscalingModeDialog)))
+            .pop();
       } else {
         await tester.tap(find.text(tapLabel));
       }
@@ -273,12 +272,15 @@ void main() {
 
     test('不得再有全局超分偏好读写或 UI/AppModel 入口', () async {
       const String obsoleteKey = 'galgame_magpie_upscaling_mode';
+      const List<String> obsoleteConstants = <String>[
+        'kObsoleteGalgameUpscalingModePrefKey',
+      ];
       // 扫描面跟着偏好读写入口走（唯一清单 test/helpers/pref_entry_points.dart），不跟着
       // 某个方法名：`getPref` / `prefOf` / `prefOrNull` / `setPref` / 删除 / 监听，键写成
       // 字面量或经引擎里的旧键常量都算。
       final RegExp anyAccess = prefKeyCall(
         obsoleteKey,
-        constantNames: <String>['kObsoleteGalgameUpscalingModePrefKey'],
+        constantNames: obsoleteConstants,
       );
       // 自检：扫描式认得出各种读写写法，免得它塌了以后照样绿。
       for (final String probe in <String>[
@@ -293,7 +295,13 @@ void main() {
       // 不调 getPref / setPref）。
       final List<String> hits = <String>[
         for (final SourceFile f in productDartSources())
-          if (anyAccess.hasMatch(f.masked)) f.path,
+          if (mayHavePrefKeyCall(
+                f.masked,
+                obsoleteKey,
+                constantNames: obsoleteConstants,
+              ) &&
+              anyAccess.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         hits,
@@ -303,9 +311,8 @@ void main() {
             '（登记表里那条 untyped / unscoped 登记只为让存量行不进 Profile）',
       );
 
-      final String appModel = await File(
-        'lib/src/models/app_model.dart',
-      ).readAsString();
+      final String appModel = await File('lib/src/models/app_model.dart')
+          .readAsString();
       expect(
         appModel.contains(obsoleteKey),
         isFalse,
@@ -353,9 +360,8 @@ void main() {
       // 同一个名字。这样「改布局漏改一处」会红，而「改布局两处都改了」不会假红。
       // 按语法树取常量初值（注释掉的诱饵声明不算）；不是单一字符串常量就 fail。
       final String bundledDirName = stringValue(
-        DartSource.file(
-          'lib/src/mining/galgame_helper_installer.dart',
-        ).initializer('kGalgameHelperInstallDirectoryName'),
+        DartSource.file('lib/src/mining/galgame_helper_installer.dart')
+            .initializer('kGalgameHelperInstallDirectoryName'),
       );
       final String installScript = await File(
         '../native/galgame_hook/tools/install_into_bundle.ps1',
