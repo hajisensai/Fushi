@@ -119,6 +119,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - 提交前 `git status --short`，**只 stage 本轮相关文件（禁止 `git add -A`）**，再 `git diff --cached --check`；提交信息简洁写真实改动；提交后回复里给出哈希和仍存在的无关未提交改动。
 - 改完（`dart format` + 定向测试）就直接 push + 开 PR，**不问**；只有方案取舍、范围扩大、风险判断才问。
 - 合并 PR 看作者：只有 `hajisensai` 与 `W1ght` 的 PR 可审查后直接合，其他人一律先问用户（许可形态是 `merge-approved` 标签）。合并任务合并前对每条 PR 读一次 CI 的现成结论（`gh pr checks <N>`，不 `--watch`）：红了就在合并任务里按根因修，还没跑完的不等；批量合并不逐条等 PR CI，等的是集成 PR 的必过检查，合完看 `develop` 尖端整体 CI，红了按根因修，不回滚、不跳过。（[细则](docs/agent/rules-detail.md#合并-pr-看作者)）
+- **合并任务先把 PR 合进去，不顺手修流程**（用户 2026-12-08）：合并 / 集成任务的第一目标是把手上的 PR 合进 `develop`。途中发现的门、调度器、节点、守卫写法、CI 基础设施等流程 / 工具问题，**只有直接挡住手上 PR 合并的才当场修**；不挡的只登记（BUG 文件或拍板台）并在汇报里列出，等手上的 PR 合完再开单，不另起新的修复单、不让 PR 排在流程改进后面等。
 - **`develop` 只收 PR，CI 红就不能合**（2026-12-07 起 ruleset，拍板 infra-develop-required-checks）：直推 / 强推 `develop` 一律被拒（`GH013: Repository rule violations`），人和 agent 都没有绕过权。必过检查只有 commit status `gate`，托管快门（main.yml `gate-status`）与本机门（`fushi/tool/local_gate.dart`）谁先绿算谁：合并任务推 `integ/<名字>` 分支 → `gh pr create --base develop` → `fushi/` 下 `dart tool/local_gate.dart --pr=<N>` → `gate` 绿了 `gh pr merge <N> --merge`（不 squash / rebase，被集成的 PR 才会自动标 MERGED）。被拒了改走这条路，不找绕过。（[细则](docs/agent/rules-detail.md#合并走集成-prdevelop-有必过检查)）
 - 版本号、发布通道（push 只进 debug / prerelease，正式版只能手动触发）、跨 workflow release 序列：见 [build.md](docs/agent/build.md)。
 - **TestFlight 不用人管**：`develop` 每次 push 的 `release-desktop.yml` 都自动传 debug 包（用户 2026-11-02 拍板），合并后不查序列、不补发；`main` 的 push 不传。（[细则](docs/agent/rules-detail.md#testflight-每次-push-自动传)）
