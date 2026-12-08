@@ -190,6 +190,24 @@ void main() {
       isEmpty,
       reason: 'onUpgrade 里的台阶头要写 `if (due(N))`，不要写 `if (from < N)`',
     );
+    // 自检：锁包装层与阶梯同在时，判据认得出阶梯里的裸台阶头、不被包装层带偏。
+    expect(
+      _MigrationIndex.rawFromHeads('''
+class FushiDatabase {
+  MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, to) => lock(() => _upgradeLadderMigration.onUpgrade(m, from, to)),
+  );
+  MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
+    onUpgrade: (m, from, to) async {
+      bool due(int version) => from < version && version <= to;
+      if (due(7)) {}
+      if (from < 9) {}
+    },
+  );
+}
+'''),
+      <String>['from < 9'],
+    );
   });
 
   test('tables.dart 里确实有一批 doc 声明了版本号（判据塌成空集必须红）', () {
@@ -612,9 +630,18 @@ class _MigrationIndex {
   /// 按语法树取 `onUpgrade:` 闭包里的比较表达式：`due(N)` 自身的
   /// `from < version`（右侧是形参）与 `kMinSupportedSchemaVersion` 门槛不是字面量，不算；
   /// 注释里的 `from < 87` 不是 AST 节点，不算。
+  ///
+  /// 阶梯认 `_upgradeLadderMigration` 的 `onUpgrade:`：`migration` 那层把它包进跨进程升级锁
+  /// （`runUnderV183UpgradeLock`），全文件因此有两处 `onUpgrade:`，包装层只拿锁转交、没有台阶
+  /// （与 before_open_one_shot_guard_test 同一口径）。
   static List<String> rawFromHeads(String databaseSrc) => <String>[
     for (final BinaryExpression e in nodesOf<BinaryExpression>(
-      DartSource(databaseSrc).namedArgument('onUpgrade'),
+      namedArgumentOf(
+        DartSource(
+          databaseSrc,
+        ).arrowExpression('_upgradeLadderMigration', owner: 'FushiDatabase'),
+        'onUpgrade',
+      )!,
     ))
       if (e.operator.lexeme == '<' &&
           e.leftOperand is SimpleIdentifier &&
