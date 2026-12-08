@@ -639,6 +639,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'download source name holding the keep-alive',
   'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport._pending':
       'download id is dict-<microseconds>-<seq>: time-based',
+  'lib/src/profile/work_profile_scope.dart#WorkProfileScope._contexts':
+      'owner object (in-process identity)',
   'lib/src/profile/work_profile_scope.dart#WorkProfileScope._endWatchers':
       'owner object (in-process identity)',
   'lib/src/reader/reader_audiobook_panel.dart#_ReaderAudiobookPanelState._entryCueMemo':

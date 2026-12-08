@@ -215,12 +215,12 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   /// 已发起进入、视图尚未解析完的持有者：解析期间持有者就离开了，迟到的视图不得再装上。
   final Set<Object> _pending = Set<Object>.identity();
 
-  /// [leaveWhen] 挂的结束监听（持有者 → 撤监听）。
   /// 持有者 → 它进入作品会话时的解析入参（[enterCombos] 给了才有）。会话为 null（作品没有不同于
   /// 激活配置的绑定）时也留着：「本作品配置」此时显示跟随默认，生效值表照样按它打开。
   final Map<Object, WorkComboContext> _contexts =
       Map<Object, WorkComboContext>.identity();
 
+  /// [leaveWhen] 挂的结束监听（持有者 → 撤监听）。
   final Map<Object, VoidCallback> _endWatchers =
       Map<Object, VoidCallback>.identity();
 
