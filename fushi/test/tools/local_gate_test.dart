@@ -538,7 +538,7 @@ void main() {
     });
 
     test('git cat-file --batch answers parse per requested path', () {
-      final String body = 'BUG ① ok';
+      const String body = 'BUG ① ok';
       final List<int> utf = utf8.encode(body);
       final List<int> answer = <int>[
         ...'1111 blob ${utf.length}\n'.codeUnits,
