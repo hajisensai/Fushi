@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
-import '../../tool/sched/sched_dist_job.dart' show schedDiscoverSuites;
+import '../../tool/sched/sched_suites.dart' show schedDiscoverSuites;
 import '../../tool/test_flow/local_gate_baseline.dart';
 import '../../tool/test_flow/local_gate_reuse.dart';
 import '../../tool/tests_for_changes.dart' show RepoFs;

@@ -297,7 +297,8 @@ kUnscopedListings = <String, UnscopedListing>{
         '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
         '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
   ),
-  'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_dist_job.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_suites.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,
     reason: _toolRuntime,

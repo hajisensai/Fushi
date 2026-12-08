@@ -107,7 +107,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'sched/sched_dist_job.dart' show schedDiscoverSuites;
+import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/git_bash.dart';
 import 'test_flow/local_gate_baseline.dart';
 import 'test_flow/local_gate_lock.dart';
@@ -1606,8 +1606,9 @@ Future<int> _gate(LocalGateOptions o) async {
               ...parsePrePushList(selected.output),
               ...parsePathList(scoped.output),
             }.toList()..sort();
-            if (files.isEmpty)
+            if (files.isEmpty) {
               return const GateVerdict.fail('no test selected');
+            }
             Map<String, String> reused = const <String, String>{};
             List<GateRed> reusedReds = const <GateRed>[];
             String note = '';
