@@ -73,6 +73,7 @@ void main() {
     Duration busyBackoff = kSchedBusyBackoff,
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
     Duration stalledFor = kSchedStalledFor,
+    Duration congestedFor = kSchedCongestedFor,
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
@@ -112,6 +113,7 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      congestedFor: congestedFor,
       officialScripts: officialScripts,
       stepProcessesWhy: stepProcessesWhy ?? () => null,
       onLog: onLog,
@@ -1530,7 +1532,7 @@ void main() {
           schedRemoteReserveMb(16384),
         ),
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(r1.running, isEmpty, reason: 'nothing ran');
       expect(ev.whereType<SchedJobDone>(), isEmpty);
       // The backoff over, the same node takes the unit: no avoid.
@@ -1538,7 +1540,7 @@ void main() {
         () => r1.running.containsKey(0) || r1.running.containsKey(1),
       );
       expect(r1.runCount, 2);
-      expect(d.debugWorld().nodes.last.memShortWhy, isNull);
+      expect(_memRest(d, 'r1'), isNull);
       r1.finish(r1.running.keys.single, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
       expect(ev.whereType<SchedRemoteDone>(), hasLength(1));
@@ -1549,6 +1551,39 @@ void main() {
           jsonDecode(l) as Map<String, Object?>,
       ];
       expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
+    });
+
+    test('a memory refusal rests the node for the job refused, not for '
+        'another job: its batch goes there at once (BUG-5969)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+        ..memTotalMb = 16384
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(minutes: 5),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> first = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => _memRest(d, 'r1') != null);
+      expect(r1.runCount, 1);
+      expect(r1.running, isEmpty, reason: 'the refused batch did not run');
+      final List<SchedJobEvent> second = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.runCount, 2);
+      final List<SchedJob> jobs = d.debugWorld().jobs;
+      expect(
+        jobs.where((SchedJob j) => j.memShortWhy.containsKey('r1')),
+        hasLength(1),
+        reason: 'only the refused job rests there',
+      );
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => second.whereType<SchedJobDone>().isNotEmpty);
+      expect(first.whereType<SchedJobDone>(), isEmpty);
     });
 
     test('a batch turned down for memory the machine did not have available '
@@ -1570,7 +1605,7 @@ void main() {
       final List<SchedJobEvent> ev = collect(
         c.submit(jobReq(1, localAllowed: false)),
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(r1.runCount, 1);
       final SchedNodeWait w = schedWaits(
         d.debugWorld(),
@@ -1631,9 +1666,9 @@ void main() {
     });
 
     test('a node that keeps refusing for what other admitted work holds '
-        'cannot keep a unit forever: a refused batch never ran, so the stall '
-        'clock goes on across the backoffs and the unit comes back after '
-        'stalledFor', () async {
+        'is congestion: the unit is not handed back after stalledFor, it '
+        'queues on, bounded by congestedFor; a refused batch never ran, so '
+        'that clock goes on across the backoffs (BUG-5969)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
         ..memTotalMb = 16384
         ..shortAlways = (
@@ -1643,12 +1678,50 @@ void main() {
           floorMb: 2048,
         );
       // Every backoff (50 ms, doubling to at most 400 ms) is shorter than
-      // stalledFor: only time summed over the backoffs reaches it.
+      // either bound: only time summed over the backoffs reaches it.
       final SchedDaemon d = await startDaemon(
         place: schedPlace,
         remotes: <SchedRemote>[r1],
         busyBackoff: const Duration(milliseconds: 50),
-        stalledFor: const Duration(milliseconds: 1500),
+        stalledFor: const Duration(milliseconds: 600),
+        congestedFor: const Duration(milliseconds: 3000),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final Stopwatch sw = Stopwatch()..start();
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        sw.elapsed,
+        greaterThanOrEqualTo(const Duration(milliseconds: 3000)),
+        reason: 'not handed back after stalledFor: it was only congested',
+      );
+      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.why, contains('short of memory'));
+      expect(u.why, contains('congested for 3 s'));
+      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
+    });
+
+    test('a node that refuses with nothing else admitted or running there has '
+        'no room for the batch even idle: not congestion, the unit comes '
+        'back after stalledFor (BUG-5969)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..shortAlways = (
+          needMb: 13056,
+          availMb: 11786,
+          heldMb: 0,
+          floorMb: 2048,
+        );
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+        stalledFor: const Duration(milliseconds: 600),
+        congestedFor: const Duration(minutes: 5),
       );
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
@@ -1656,11 +1729,10 @@ void main() {
         c.submit(jobReq(1, localAllowed: false)),
       );
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
-      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.why, contains('short of memory'));
-      expect(u.why, contains('stalled for'));
-      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
+      expect(u.why, contains('stalled for 0 s'));
+      expect(u.stalled, isTrue);
     });
 
     test('a batch the machine\'s memory ended twice on the same node (OOM '
@@ -1733,9 +1805,9 @@ void main() {
         peakMb: 11900,
         oomKills: 1,
       );
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(d.debugWorld().nodes.last.memShortWhy, contains('OOM killer'));
+      expect(_memRest(d, 'r1'), contains('OOM killer'));
       final Map<String, Object?> first =
           jsonDecode(
                 File('${tmp.path}/sched/tasks.jsonl').readAsLinesSync().first,
@@ -1766,9 +1838,9 @@ void main() {
       );
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
-      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      await _until(() => _memRest(d, 'r1') != null);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
-      expect(d.debugWorld().nodes.last.memShortWhy, contains('SIGKILL'));
+      expect(_memRest(d, 'r1'), contains('SIGKILL'));
       await _until(() => r1.running.isNotEmpty);
       r1.finish(r1.running.keys.single, exitCode: 1, oomKills: 1);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
@@ -2073,8 +2145,9 @@ void main() {
       expect(ev.whereType<SchedRunLocal>(), isEmpty);
     });
 
-    test('a unit stalled on unhealthy / foreign-busy nodes comes back after '
-        'stalledFor; busy is no failure and another slot is used', () async {
+    test('a unit kept off by foreign-busy slots is congested and comes back '
+        'after congestedFor, not stalledFor; busy is no failure and another '
+        'slot is used (BUG-5969)', () async {
       // Busy: slot 0 answers busy, slot 1 of the same node takes the unit;
       // the unit is not avoided there.
       final _FakeRemote two = _FakeRemote('two', slots: 2);
@@ -2083,7 +2156,8 @@ void main() {
       );
       final SchedDaemon d = await startDaemon(
         remotes: <SchedRemote>[two],
-        stalledFor: const Duration(milliseconds: 600),
+        stalledFor: const Duration(milliseconds: 300),
+        congestedFor: const Duration(milliseconds: 1500),
       );
       final SchedClient c = await connect();
       await _until(() => d.debugWorld().nodes.last.healthy);
@@ -2103,11 +2177,18 @@ void main() {
           const SchedRemoteFailure(SchedRemoteFailureKind.busy, 'another run'),
         );
       }
+      final Stopwatch sw = Stopwatch()..start();
       final SchedJobHandle h2 = c.submit(jobReq(1, localAllowed: false));
       final List<SchedJobEvent> ev2 = collect(h2);
       await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        sw.elapsed,
+        greaterThanOrEqualTo(const Duration(milliseconds: 1500)),
+        reason: 'other runs holding the slots is congestion',
+      );
       final SchedUnplaceable u2 = ev2.whereType<SchedUnplaceable>().single;
       expect(u2.why, contains('every slot busy'));
+      expect(u2.why, contains('congested for'));
       expect(u2.noNode, isFalse);
     });
 
@@ -2651,7 +2732,7 @@ class _GreedyPolicy {
           }
           if (!n.local && n.flutterVersion == null) continue;
           // Its worker just found the machine short (sched_policy _nodeBar).
-          if (n.memShortWhy != null) continue;
+          if (j.memShortWhy.containsKey(n.name)) continue;
           final Set<int> used = busy[n.name] ??= <int>{};
           final int taken =
               used.where((int s) => s < kLightSlotBase).length +
@@ -3012,3 +3093,13 @@ void main(List<String> args) {
   f.closeSync();
 }
 ''';
+
+/// Why some job of [d] rests on [node] after a memory refusal of its batch
+/// (SchedJob.memShortWhy), or null when none does.
+String? _memRest(SchedDaemon d, String node) {
+  for (final SchedJob j in d.debugWorld().jobs) {
+    final String? why = j.memShortWhy[node];
+    if (why != null) return why;
+  }
+  return null;
+}

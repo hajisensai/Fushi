@@ -538,46 +538,62 @@ void main() {
     },
   );
 
-  test(
-    'worker_run.sh gives each batch its own TMPDIR and removes it',
-    () async {
-      // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
-      // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
-      final Directory co = Directory('${home.path}/co');
-      installWorkerScript('worker_run.sh', co);
-      Directory('${co.path}/fushi/test').createSync(recursive: true);
-      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
-      final Directory state = Directory('${co.path}/.git/fushi-dist')
-        ..createSync(recursive: true);
-      // A batch of run A, on its lock (worker_proc.sh wp_claim).
-      Directory('${state.path}/lock').createSync();
-      File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
-      // Left by a batch killed before its cleanup ran.
-      final Directory stale = Directory('${state.path}/tmp-1')
-        ..createSync(recursive: true);
-      File('${stale.path}/leak').writeAsStringSync('x');
-      // A stand-in flutter that records where it was told to put temp files
-      // and leaks into it, as the real tool does.
-      final Directory bin = Directory('${co.path}/bin')..createSync();
-      File('${bin.path}/flutter').writeAsStringSync(
-        '#!/usr/bin/env bash\n'
-        'echo "\$TMPDIR" > "\$TMPDIR/../seen"\n'
-        // The worker's controls it was started with (worker_run.sh
-        // unset_own): a suite must never see them.
-        'echo "\${DIST_TENURE-unset} \${DIST_CHECKOUT-unset}" '
-        '> "\$TMPDIR/../controls"\n'
-        'mkdir "\$TMPDIR/flutter_tools.leak"\n',
+  test('worker_run.sh gives each batch its own TMPDIR in the system temp dir, '
+      'off the checkout, and removes it', () async {
+    // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
+    // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
+    // And the batch's scratch must not be on the checkout: flutter_tools
+    // streams two ~420 MB kernels per test file through it, which on
+    // self-linux's checkout disk pushed fsync-heavy suites past flutter's
+    // 30 s timeout (BUG-5971).
+    final Directory co = Directory('${home.path}/co');
+    installWorkerScript('worker_run.sh', co);
+    Directory('${co.path}/fushi/test').createSync(recursive: true);
+    File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+    final Directory state = Directory('${co.path}/.git/fushi-dist')
+      ..createSync(recursive: true);
+    // A batch of run A, on its lock (worker_proc.sh wp_claim).
+    Directory('${state.path}/lock').createSync();
+    File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+    // Left by a batch killed before its cleanup ran, where batches kept
+    // their temp root before BUG-5971.
+    final Directory staleOld = Directory('${state.path}/tmp-1')
+      ..createSync(recursive: true);
+    File('${staleOld.path}/leak').writeAsStringSync('x');
+    // The account's system temp dir.
+    final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+    final Directory out = Directory('${home.path}/out')..createSync();
+    // A stand-in flutter that records where it was told to put temp files
+    // and leaks into it, as the real tool does.
+    final Directory bin = Directory('${co.path}/bin')..createSync();
+    File('${bin.path}/flutter').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      'echo "\$TMPDIR" > "\$FAKE_OUT/seen"\n'
+      // The worker's controls it was started with (worker_run.sh
+      // unset_own): a suite must never see them.
+      'echo "\${DIST_TENURE-unset} \${DIST_CHECKOUT-unset}" '
+      '> "\$FAKE_OUT/controls"\n'
+      'mkdir "\$TMPDIR/flutter_tools.leak"\n',
+    );
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+    }
+    Future<void> runBatch() async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'TMPDIR': sysTmp.path.replaceAll(r'\', '/'),
+          'FAKE_OUT': out.path.replaceAll(r'\', '/'),
+        }),
       );
-      if (!Platform.isWindows) {
-        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
-      }
-      final Process p = await Process.start(bash, <String>[
-        '-c',
-        r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
-            r'PATH="$b:$PATH" exec bash "$0" 0',
-        '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
-        bin.path.replaceAll(r'\', '/'),
-      ], environment: workerScriptEnv(<String, String>{'DIST_TENURE': _runA}));
       p.stdin.write('test/a_test.dart\n');
       await p.stdin.close();
       final Future<String> err = p.stderr
@@ -586,29 +602,156 @@ void main() {
       await p.stdout.drain<void>();
       final int code = await p.exitCode;
       expect(code, 0, reason: await err);
+    }
 
-      final String seen = File('${state.path}/seen').readAsStringSync().trim();
-      expect(seen, matches(RegExp(r'/\.git/fushi-dist/tmp-\d+$')));
-      expect(
-        File('${state.path}/controls').readAsStringSync().trim(),
-        'unset unset',
-        reason:
-            'the tests a batch runs must not inherit DIST_TENURE / '
-            'DIST_CHECKOUT: a suite that runs the worker scripts went to work '
-            'on the real checkout (2026-12-07, self-mac batch exit 143)',
+    String lastSegment(FileSystemEntity e) =>
+        e.uri.pathSegments.lastWhere((String s) => s.isNotEmpty);
+
+    await runBatch();
+    final String seen = File('${out.path}/seen').readAsStringSync().trim();
+    expect(
+      seen,
+      matches(RegExp(r'/systmp/fushi-dist-\d+-\d+/tmp-\d+$')),
+      reason: 'the batch temp root belongs in the system temp dir',
+    );
+    expect(
+      seen.contains('/co/'),
+      isFalse,
+      reason: 'the batch temp root must not be on the checkout',
+    );
+    expect(
+      File('${out.path}/controls').readAsStringSync().trim(),
+      'unset unset',
+      reason:
+          'the tests a batch runs must not inherit DIST_TENURE / '
+          'DIST_CHECKOUT: a suite that runs the worker scripts went to work '
+          'on the real checkout (2026-12-07, self-mac batch exit 143)',
+    );
+    final List<Directory> roots = sysTmp
+        .listSync()
+        .whereType<Directory>()
+        .toList();
+    expect(roots.map(lastSegment), <Matcher>[startsWith('fushi-dist-')]);
+    final Directory root = roots.single;
+    expect(
+      root.listSync(),
+      isEmpty,
+      reason: 'the batch removes its own temp root when it ends',
+    );
+    expect(
+      state.listSync().where(
+        (FileSystemEntity e) => lastSegment(e).startsWith('tmp-'),
+      ),
+      isEmpty,
+      reason: 'a killed batch\'s root at the old place is swept',
+    );
+
+    // A batch killed before its cleanup ran left its root here; the next
+    // batch of this checkout sweeps it and reuses the same directory.
+    final Directory staleNew = Directory('${root.path}/tmp-1')..createSync();
+    File('${staleNew.path}/leak').writeAsStringSync('x');
+    await runBatch();
+    expect(sysTmp.listSync().whereType<Directory>().length, 1);
+    expect(
+      root.listSync(),
+      isEmpty,
+      reason: 'the stale and the batch temp roots must both be gone',
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test(
+    'worker_run.sh never uses a temp root that is a link or not its own, '
+    'and a refused batch sweeps nothing',
+    () async {
+      // The temp root's name in the shared /tmp is predictable: another
+      // account could plant a symlink there to make the sweep
+      // (`rm -rf <root>/tmp-*`) delete inside the link's target. And the
+      // sweep may only run once the batch holds the checkout: one turned
+      // away must not remove the temp root of the batch that holds it.
+      final Directory co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      Directory('${co.path}/fushi/test').createSync(recursive: true);
+      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+      final Directory state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      final File owner = File('${state.path}/lock/owner')
+        ..writeAsStringSync('$_runA\n');
+      final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+      final Directory bin = Directory('${co.path}/bin')..createSync();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\nmkdir "\$TMPDIR/flutter_tools.leak"\n',
       );
-      expect(
-        // By name: the test's own temp dir sits under a batch's tmp-<pid>
-        // when it runs on a worker (self-mac, 2026-12-07).
-        state.listSync().where(
-          (FileSystemEntity e) => e.uri.pathSegments
-              .lastWhere((String s) => s.isNotEmpty)
-              .startsWith('tmp-'),
-        ),
-        isEmpty,
-        reason: 'the batch and the stale temp roots must both be gone',
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+      Future<ProcessResult> runBatch() => Process.run(
+        bash,
+        <String>[
+          '-c',
+          r'PATH="$1:$PATH" exec bash "$0" 0 < "$2"',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh',
+          bin.path,
+          (File(
+            '${home.path}/files',
+          )..writeAsStringSync('test/a_test.dart\n')).path,
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'TMPDIR': sysTmp.path,
+        }),
       );
+
+      // Another account's link sits at the predictable name.
+      // The name worker_run.sh derives: fushi-dist-<uid>-<cksum of the
+      // checkout's physical path>, computed by the same shell tools.
+      final String planted =
+          '${Process.runSync(bash, <String>['-c', r'c=$(cd "$0" && pwd); '
+                  r'printf "fushi-dist-%s-%s" "$(id -u)" '
+                  r'"$(printf %s "$c" | cksum | cut -d" " -f1)"', co.path]).stdout}'
+              .trim();
+      expect(planted, matches(RegExp(r'^fushi-dist-\d+-\d+$')));
+      final Directory victim = Directory('${home.path}/victim')..createSync();
+      File('${victim.path}/tmp-1')
+        ..createSync()
+        ..writeAsStringSync('keep');
+      Link('${sysTmp.path}/$planted').createSync(victim.path);
+
+      ProcessResult r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${victim.path}/tmp-1').existsSync(),
+        isTrue,
+        reason: 'the sweep must not follow a planted link',
+      );
+      final String root = File(
+        '${state.path}/batch-tmp-root',
+      ).readAsStringSync().trim();
+      expect(root, isNot('${sysTmp.path}/$planted'));
+      expect(FileSystemEntity.isLinkSync(root), isFalse);
+      expect(Directory(root).existsSync(), isTrue);
+
+      // Another run holds the checkout now: this batch is turned away and
+      // the holder's temp dirs stay.
+      final Directory live = Directory('$root/tmp-99')..createSync();
+      final Directory liveOld = Directory('${state.path}/tmp-98')..createSync();
+      owner.writeAsStringSync('$_runB\n');
+      r = await runBatch();
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(live.existsSync(), isTrue, reason: 'refused: swept nothing');
+      expect(liveOld.existsSync(), isTrue, reason: 'refused: swept nothing');
+
+      // Back on its own lock, the next batch reuses the recorded root.
+      owner.writeAsStringSync('$_runA\n');
+      r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${state.path}/batch-tmp-root').readAsStringSync().trim(),
+        root,
+      );
+      expect(Directory(root).listSync(), isEmpty);
     },
+    skip: Platform.isWindows
+        ? 'POSIX: the shared /tmp and its symlinks (Windows uses %TEMP%)'
+        : false,
     timeout: const Timeout(Duration(seconds: 60)),
   );
 

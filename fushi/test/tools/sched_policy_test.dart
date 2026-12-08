@@ -52,8 +52,6 @@ SchedNode _remote(
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   Map<String, int> measuredMb = const <String, int>{},
-  String? memShortWhy,
-  int? memShortUnits,
 }) => SchedNode(
   name: name,
   platform: platform,
@@ -68,8 +66,6 @@ SchedNode _remote(
   cannotPrepare: cannotPrepare,
   warm: warm,
   busySlots: busySlots,
-  memShortWhy: memShortWhy,
-  memShortUnits: memShortUnits,
 );
 
 SchedUnit _u(
@@ -109,6 +105,9 @@ SchedJob _job(
   String? prepareKey,
   int? blockedSinceUs,
   List<SchedUnit> runningUnits = const <SchedUnit>[],
+  Map<String, String> memShortWhy = const <String, String>{},
+  Map<String, int> memShortUnits = const <String, int>{},
+  Set<String> memShortCongested = const <String>{},
 }) => SchedJob(
   id: id,
   session: 's-$id',
@@ -133,6 +132,9 @@ SchedJob _job(
   prepareKey: prepareKey,
   blockedSinceUs: blockedSinceUs,
   runningUnits: runningUnits,
+  memShortWhy: memShortWhy,
+  memShortUnits: memShortUnits,
+  memShortCongested: memShortCongested,
 );
 
 SchedRunning _run(
@@ -597,20 +599,18 @@ void main() {
         'self-mac / self-linux took nothing for 40 min beside another '
         'coordinator\'s slot)', () {
       final int budget = defaultHeavyBudgetMb(16384);
-      SchedNode linux({String? short}) => _remote(
-        'L',
-        memBudgetMb: budget,
-        busySlots: <int>{0},
-        memShortWhy: short,
-      );
-      final SchedJob unmeasured = _job(
+      SchedNode linux() =>
+          _remote('L', memBudgetMb: budget, busySlots: <int>{0});
+      SchedJob unmeasuredJob({String? short}) => _job(
         'T',
         pending: <SchedUnit>[_u(1, 1000), _u(2, 1000)],
         localAllowed: false,
         remoteAllowed: true,
         memMb: 5632,
         capMb: 12288,
+        memShortWhy: <String, String>{if (short != null) 'L': short},
       );
+      final SchedJob unmeasured = unmeasuredJob();
       final SchedPlacement p = schedPlace(
         _world(<SchedNode>[_local(), linux()], <SchedJob>[unmeasured]),
       ).single;
@@ -618,17 +618,17 @@ void main() {
       expect(
         schedPlace(
           _world(
-            <SchedNode>[_local(), linux(short: 'short')],
-            <SchedJob>[unmeasured],
+            <SchedNode>[_local(), linux()],
+            <SchedJob>[unmeasuredJob(short: 'short')],
           ),
         ),
         isEmpty,
         reason: 'its worker just found the machine short: it rests',
       );
       expect(
-        schedUnitOutlet(unmeasured, _u(1, 1000), <SchedNode>[
+        schedUnitOutlet(unmeasuredJob(short: 'short'), _u(1, 1000), <SchedNode>[
           _local(),
-          linux(short: 'short'),
+          linux(),
         ]).stalled,
         isNotNull,
         reason: 'waits, does not give up',
@@ -2132,36 +2132,38 @@ void main() {
         platforms: <DistPlatform>{DistPlatform.macos},
       );
       final int limit = schedRemoteLimitMb(16384, share: (num: 4, den: 5));
-      final SchedJob job = _job(
+      const String short =
+          '7680 MB needed, 8608 MB available, 0 MB held, 2048 MB kept free';
+      SchedJob jobOf({String? short}) => _job(
         'J',
         pending: <SchedUnit>[macOnly],
         remoteAllowed: true,
         memMb: 7680,
+        memShortWhy: <String, String>{if (short != null) 'mac': short},
       );
-      SchedNode mac({String? short, int? measured}) => _remote(
+      final SchedJob job = jobOf();
+      final SchedJob refused = jobOf(short: short);
+      SchedNode mac({int? measured}) => _remote(
         'mac',
         platform: DistPlatform.macos,
         memBudgetMb: limit,
-        memShortWhy: short,
         measuredMb: measured == null
             ? const <String, int>{}
             : <String, int>{job.memKey: measured},
       );
-      const String short =
-          '7680 MB needed, 8608 MB available, 0 MB held, 2048 MB kept free';
-      final List<SchedNode> resting = <SchedNode>[_local(), mac(short: short)];
-      expect(schedPlace(_world(resting, <SchedJob>[job])), isEmpty);
-      final SchedOutlet o = schedUnitOutlet(job, macOnly, resting);
+      final List<SchedNode> resting = <SchedNode>[_local(), mac()];
+      expect(schedPlace(_world(resting, <SchedJob>[refused])), isEmpty);
+      final SchedOutlet o = schedUnitOutlet(refused, macOnly, resting);
       expect(o.never, isNull, reason: 'it may run once the machine has it');
       expect(o.stalled, contains('mac: short of memory: $short'));
       expect(
         schedWaits(
-          _world(resting, <SchedJob>[job]),
+          _world(resting, <SchedJob>[refused]),
           'J',
         ).singleWhere((SchedNodeWait w) => w.node == 'mac').kind,
         SchedWaitKind.unavailable,
       );
-      expect(schedRemoteCandidates(job, resting), <String>{'mac'});
+      expect(schedRemoteCandidates(refused, resting), <String>{'mac'});
       // The rest over, the same node takes it.
       expect(
         schedPlace(
@@ -2463,20 +2465,14 @@ void main() {
       ];
       List<int> cut(int? most) => schedPlace(
         _world(
-          <SchedNode>[
-            _remote(
-              'mac',
-              platform: DistPlatform.macos,
-              slots: 1,
-              memShortUnits: most,
-            ),
-          ],
+          <SchedNode>[_remote('mac', platform: DistPlatform.macos, slots: 1)],
           <SchedJob>[
             _job(
               'J',
               remoteAllowed: true,
               localAllowed: false,
               pending: pending,
+              memShortUnits: <String, int>{if (most != null) 'mac': most},
             ),
           ],
         ),
@@ -2493,6 +2489,115 @@ void main() {
       expect(schedHalfBatch(22), 11);
       expect(schedHalfBatch(1), 1);
     });
+
+    test('a memory refusal rests the node for the job it refused, not for '
+        'every job: another job still goes there with its usual batch '
+        '(BUG-5969: one fat job kept a 16 GB Mac off for every job all '
+        'night)', () {
+      const String short =
+          'the machine has 11786 MB available, 0 MB of it held for other '
+          'admitted work, and keeps 2048 MB free: short of the 13056 MB '
+          'this batch is estimated to take';
+      final SchedJob fat = _job(
+        'fat',
+        remoteAllowed: true,
+        localAllowed: false,
+        pending: _units(30, 10000),
+        memShortWhy: <String, String>{'mac': short},
+        memShortUnits: <String, int>{'mac': 1},
+      );
+      final SchedJob other = _job(
+        'other',
+        submittedUs: 1,
+        remoteAllowed: true,
+        localAllowed: false,
+        pending: _units(30, 10000, from: 101),
+      );
+      final List<SchedNode> nodes = <SchedNode>[
+        _remote('mac', platform: DistPlatform.macos, slots: 2),
+      ];
+      final SchedWorld world = _world(nodes, <SchedJob>[fat, other]);
+      final List<SchedPlacement> placed = schedPlace(world);
+      expect(placed.map((SchedPlacement p) => p.job).toSet(), <String>{
+        'other',
+      });
+      expect(
+        placed.first.units.length,
+        greaterThan(1),
+        reason: "the cut to what fits was the refused job's, not its own",
+      );
+      expect(
+        schedWaits(
+          world,
+          'fat',
+        ).singleWhere((SchedNodeWait w) => w.node == 'mac').kind,
+        SchedWaitKind.unavailable,
+      );
+      expect(
+        schedWaits(world, 'other').where((SchedNodeWait w) => w.node == 'mac'),
+        isEmpty,
+        reason: 'nothing keeps the other job off it',
+      );
+    });
+
+    test(
+      'a unit kept off only by other work on a healthy node is congested '
+      '(the daemon waits kSchedCongestedFor); a node down, failing the '
+      'prepare, or refusing with nothing else there is a stall (BUG-5969)',
+      () {
+        final SchedUnit macOnly = _u(
+          1,
+          1000,
+          platforms: <DistPlatform>{DistPlatform.macos},
+        );
+        const String short = 'short of the 7168 MB this batch';
+        SchedJob job({bool congested = false, bool refused = true}) => _job(
+          'J',
+          pending: <SchedUnit>[macOnly],
+          remoteAllowed: true,
+          prepareKey: 'k',
+          memShortWhy: <String, String>{if (refused) 'mac': short},
+          memShortCongested: <String>{if (refused && congested) 'mac'},
+        );
+        SchedNode mac({
+          bool healthy = true,
+          Set<int> busySlots = const <int>{},
+          Set<String> cannotPrepare = const <String>{},
+        }) => _remote(
+          'mac',
+          platform: DistPlatform.macos,
+          healthy: healthy,
+          busySlots: busySlots,
+          cannotPrepare: cannotPrepare,
+        );
+        SchedOutlet outlet(SchedJob j, SchedNode n) =>
+            schedUnitOutlet(j, macOnly, <SchedNode>[_local(), n]);
+
+        final SchedOutlet held = outlet(job(congested: true), mac());
+        expect(held.stalled, contains('short of memory'));
+        expect(held.congested, isTrue, reason: 'other admitted work held it');
+        final SchedOutlet idle = outlet(job(), mac());
+        expect(idle.stalled, isNotNull);
+        expect(idle.congested, isFalse, reason: 'no room even idle');
+        final SchedOutlet slots = outlet(
+          job(refused: false),
+          mac(busySlots: <int>{0, 1}),
+        );
+        expect(slots.stalled, contains('every slot busy'));
+        expect(slots.congested, isTrue);
+        expect(
+          outlet(job(congested: true), mac(healthy: false)).congested,
+          isFalse,
+        );
+        expect(
+          outlet(
+            job(congested: true),
+            mac(cannotPrepare: <String>{'k'}),
+          ).congested,
+          isFalse,
+        );
+      },
+    );
 
     test('too few batches of the class: the next class with enough books it; '
         'sizes not recorded: none, and the key\'s measurement over every '

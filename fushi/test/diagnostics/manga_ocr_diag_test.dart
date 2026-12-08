@@ -250,11 +250,19 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       );
       expect(src, contains("VideoFrameTimingProbe(\n    label: 'manga',"));
-      final int stop = src.indexOf('_frameProbe.stop();');
-      final int dispose = src.lastIndexOf('void dispose() {', stop);
-      expect(dispose, greaterThan(0));
-      expect(stop - dispose, lessThan(80), reason: '停探针排在 dispose 开头');
-      expect(src, contains('_frameProbe.start();'));
+      // 起停配对由 onTeardown 登记：initState 起探针并登记 stop，dispose 开头第一件事
+      // 就释放这条登记（停探针排在 dispose 开头）。
+      final int start = src.indexOf('_frameProbe.start();');
+      final int register = src.indexOf(
+        '_frameProbeRelease = onTeardown(_frameProbe.stop);',
+      );
+      expect(start, greaterThan(-1));
+      expect(register, greaterThan(start), reason: '起探针之后登记 stop');
+      final int dispose = src.indexOf('void dispose() {');
+      final int release = src.indexOf('_frameProbeRelease.release();', dispose);
+      expect(dispose, greaterThan(-1));
+      expect(release, greaterThan(dispose));
+      expect(release - dispose, lessThan(80), reason: '停探针排在 dispose 开头');
     });
 
     test('翻页快照与热替换计时都在，且先判开关再拼串', () {

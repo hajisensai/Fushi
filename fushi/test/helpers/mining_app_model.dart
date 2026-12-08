@@ -2,6 +2,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'fake_platform_services.dart';
+import 'memory_prefs.dart';
 
 /// 制卡落进 [repo] 的 [AppModel]，接线与 `main.dart` 同形。
 ///
@@ -15,6 +16,11 @@ import 'fake_platform_services.dart';
 /// 这里两头都接到同一个 [repo]：按配置视图建仓库的路径（`createAnkiRepository`）与本机
 /// 制卡链（`ankiRepositoryReader`）看到的是同一个后端。装饰器链本身由
 /// `test/anki/mining_chain_test.dart` 覆盖，这里不重复。
+///
+/// 偏好也按生产时序接好：`main.dart` 先 `await appModel.initialise()`（偏好装载）、首帧后才
+/// `startDesktopLookupSurfaces` 起覆盖窗，所以覆盖窗桥收到制卡消息时 [AppModel.prefsRepo]
+/// 必已装载，桥在接所有失败的 try 之前读句子音频格式（09707225aa）。这里接只读出厂值视图
+/// （[fixedTestPrefs]）；用例要读写真偏好再自己接内存库。
 AppModel appModelMiningTo(BaseAnkiRepository repo) {
   final AppModel model = AppModel(
     fakePlatformServices(
@@ -22,5 +28,6 @@ AppModel appModelMiningTo(BaseAnkiRepository repo) {
     ),
   );
   model.ankiRepositoryReader = () => repo;
+  model.wirePreferencesForTesting(fixedTestPrefs());
   return model;
 }
