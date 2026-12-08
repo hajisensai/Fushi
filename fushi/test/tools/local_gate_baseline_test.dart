@@ -275,15 +275,14 @@ void main() {
   });
 
   group('classifyTestReds', () {
-    final GateDistRun head = _single(
-      'self-linux',
-      <String, Map<String, String?>>{
-        'test/a_test.dart': <String, String?>{'a1': 'x', 'a2': 'y'},
-        'test/new_test.dart': <String, String?>{'n1': 'x'},
-      },
-    );
-
     test('new red: the test passes at the merge base on the same node', () {
+      final GateDistRun head = _single(
+        'self-linux',
+        <String, Map<String, String?>>{
+          'test/a_test.dart': <String, String?>{'a1': 'x', 'a2': 'y'},
+          'test/new_test.dart': <String, String?>{'n1': 'x'},
+        },
+      );
       final List<GateRed> reds = classifyTestReds(
         item: 'tests',
         head: head,

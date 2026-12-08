@@ -1,4 +1,4 @@
-// tests-for-changes: tools/browser-extension/** fushi/**/*.dart packages/**/*.dart fushi/pubspec.yaml packages/*/pubspec.yaml
+// tests-for-changes: tools/browser-extension/** fushi/** packages/**
 // Re-using merge gate results (tool/test_flow/local_gate_reuse.dart): a result
 // answers for a new head only when what it read is the same; and the input
 // sets the keys are built from still cover what the items really read.

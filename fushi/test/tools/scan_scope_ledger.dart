@@ -323,8 +323,20 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/tests_for_changes.dart': (
+    sites: 2,
+    reason:
+        'RepoFs 按需列仓库里任意目录（选测器的文件系统视图），由本文件声明的 ** 覆盖；'
+        '根由调用方运行时给（local_gate 拿门的临时 worktree、local_gate_reuse_test 拿 fixture 目录建 RepoFs）',
+  ),
+  'fushi/tool/local_gate.dart': (
     sites: 1,
-    reason: 'RepoFs 按需列仓库里任意目录（选测器的文件系统视图），由本文件声明的 ** 覆盖',
+    reason:
+        'packageReadsChanged 列门的临时 worktree 里被改动的那个包（路径运行时给），'
+        '读的是该包自己的源码；被测时用的是 local_gate_reuse_test 建的 fixture 目录',
+  ),
+  'fushi/tool/test_flow/local_gate_reuse.dart': (
+    sites: 2,
+    reason: _toolRuntime,
   ),
   'fushi/tool/worktree_seed/test_kernel_seed.dart': (
     sites: 1,
@@ -339,7 +351,7 @@ kUnscopedListings = <String, UnscopedListing>{
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/test/tools/local_gate_reuse_test.dart': (
-    globs: <String>{'fushi/**/*.dart', 'packages/**/*.dart'},
+    globs: <String>{'fushi/**', 'packages/**'},
     reason:
         '守 local_gate 的 analyze 复用键：递归扫 fushi/ 与 packages/ 的全部 Dart 源码与 pubspec，'
         '断言没有 import / part / path 依赖伸进 docs/、.github/、.claude/（这些路径不进 analyze 键）',
