@@ -142,6 +142,10 @@ int schedBusyBackoffFactor(int streak) {
 /// A node that failed to prepare a prepare key is skipped for it this long.
 const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
 
+/// How many prepare keys a daemon remembers where it saw prepared
+/// (SchedDaemon._preparedOn): a key per develop merge and branch in flight.
+const int kSchedPreparedKeysKept = 64;
+
 /// A pending unit no node may take now, though one could later
 /// (sched_policy.dart SchedOutlet.stalled: every node that could is
 /// unhealthy, failed to prepare the job, or has every slot busy with
@@ -871,6 +875,15 @@ class SchedDaemon {
 
   final Map<String, _Session> _sessions = <String, _Session>{};
   final Map<String, _Job> _jobs = <String, _Job>{};
+
+  /// Where each prepare key ([_Job.prepareKey]) was seen prepared: the
+  /// remote nodes that got ready for one of its jobs, and this machine
+  /// ([kSchedLocalNode]) when one of its batches came to a verdict here.
+  /// A failed prepare is the snapshot's (its dependencies, its build
+  /// files) until this says the same key prepares elsewhere: only then is
+  /// it the node's ([_remoteFailed]). The newest [kSchedPreparedKeysKept]
+  /// keys are kept.
+  final Map<String, Set<String>> _preparedOn = <String, Set<String>>{};
   final Map<String, _Task> _tasks = <String, _Task>{};
   final Map<String, _RemoteNode> _remotes = <String, _RemoteNode>{};
 
@@ -1638,9 +1651,22 @@ class SchedDaemon {
         j.kind,
       ).record(wallMs: ran.inMilliseconds, weightMs: _weight(j, t.units));
     }
+    _prepared(j, kSchedLocalNode);
     _resolved(j, t);
     _maybeDone(j);
     _kick();
+  }
+
+  /// [j]'s prepare key was prepared on [node] ([_preparedOn]).
+  void _prepared(_Job j, String node) {
+    final String? key = j.prepareKey;
+    if (key == null) return;
+    // Newest last: a key seen again moves to the end.
+    final Set<String> on = _preparedOn.remove(key) ?? <String>{};
+    _preparedOn[key] = on..add(node);
+    while (_preparedOn.length > kSchedPreparedKeysKept) {
+      _preparedOn.remove(_preparedOn.keys.first);
+    }
   }
 
   void _onMore(_Session s, Map<String, Object?> m) {
@@ -2188,6 +2214,12 @@ class SchedDaemon {
     if (n == null) return;
     n.update((SchedRemoteNodeState s) => s.quarantineUntilUs = 0);
     _kick();
+  }
+
+  /// Tests: [key] was prepared on [node] ([_preparedOn]).
+  void debugPrepared(String key, String node) {
+    final Set<String> on = _preparedOn.remove(key) ?? <String>{};
+    _preparedOn[key] = on..add(node);
   }
 
   /// Tests: probes every remote node now.
@@ -2954,6 +2986,7 @@ class SchedDaemon {
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
       n.busyStreak.remove(t.slot);
+      _prepared(j, n.name);
     } on SchedRemoteFailure catch (f) {
       if (f.kind != SchedRemoteFailureKind.busy &&
           f.kind != SchedRemoteFailureKind.taken) {
@@ -3200,11 +3233,23 @@ class SchedDaemon {
     DistMemShort? memShort,
   }) {
     _log('${schedSlotLabel(n.name, t.slot)} ${t.id} ${kind.name}: $message');
+    // A failed prepare is the snapshot's -- its dependencies, its build
+    // files -- unless its prepare key is known to prepare elsewhere (another
+    // node, or this machine): only then does it say the node cannot. The
+    // key rests on this node either way (cannotPrepareUntilUs below).
+    // Counted against the node, one broken branch would quarantine every
+    // node it reached, and every other job with them (review of #5028).
+    final String? prepareKey = _jobs[t.job]?.prepareKey;
+    final bool preparedElsewhere =
+        prepareKey != null &&
+        (_preparedOn[prepareKey] ?? const <String>{}).any(
+          (String o) => o != n.name,
+        );
     // Busy, taken, leftovers: another run holds the slot. Memory: what this
     // job needs against what the machine has (refused) or could give (a
     // kill, past the ceiling). Killed: this scheduler stopped it. None of it
     // says the node cannot run work; every other failure does, whatever its
-    // kind or text.
+    // kind or text -- a prepare only as above.
     final bool againstNode =
         !t.killed &&
         overCapMb == null &&
@@ -3213,9 +3258,9 @@ class SchedDaemon {
           SchedRemoteFailureKind.taken ||
           SchedRemoteFailureKind.leftovers ||
           SchedRemoteFailureKind.memory => false,
+          SchedRemoteFailureKind.prepare => preparedElsewhere,
           SchedRemoteFailureKind.unreachable ||
           SchedRemoteFailureKind.machine ||
-          SchedRemoteFailureKind.prepare ||
           SchedRemoteFailureKind.other => true,
         };
     _noteNodeHealth(
@@ -3441,6 +3486,7 @@ class SchedDaemon {
               why ?? 'infra',
               job: _machineWide(t.job),
               nowUs: _nowUs,
+              startedUs: t.startedUs,
               machine: machine,
               base: quarantineFor,
             );

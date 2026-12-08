@@ -24,6 +24,12 @@
 //               machine's lock on the slot goes under, whether it is held,
 //               what was pushed and prepared there, when it was last
 //               used, and who uses it now / used it last.
+//   <key>.unsettled.{a,b}.json
+//               [SchedRemoteSlotRecord.unsettled], in a record of its
+//               own: a daemon of generation 37 or older writes the slot's
+//               record back whole with only the keys it knows, which would
+//               wipe it (review of #5028); those daemons never open this
+//               one. Written by the claim holder with the record.
 //   <key>.lock  an exclusive OS lock held by the scheduler that uses the
 //               slot right now ([SchedRemoteSlotClaim.tryClaim]): from the
 //               take of a batch until its end, or for one prefetch push or
@@ -101,6 +107,10 @@ String schedRemoteSlotKey(String node, String host, String checkout) {
   return '$safe-$where';
 }
 
+/// What a slot's unsettled record's stem adds to its record's
+/// (`<key>.unsettled.{a,b}.json`, see the file comment).
+const String kSchedSlotUnsettledStem = '.unsettled';
+
 /// One remote checkout's record ([SchedRemoteClaims]).
 class SchedRemoteSlotRecord {
   const SchedRemoteSlotRecord({
@@ -170,6 +180,22 @@ class SchedRemoteSlotRecord {
 
   static const SchedRemoteSlotRecord empty = SchedRemoteSlotRecord();
 
+  /// This record with [why] as its [unsettled].
+  SchedRemoteSlotRecord withUnsettled(String? why) => SchedRemoteSlotRecord(
+    tenure: tenure,
+    held: held,
+    confirmedMs: confirmedMs,
+    have: have,
+    warm: warm,
+    scripts: scripts,
+    usedAtMs: usedAtMs,
+    user: user,
+    userToken: userToken,
+    inUse: inUse,
+    handover: handover,
+    unsettled: why,
+  );
+
   Map<String, Object?> toJson() => <String, Object?>{
     'tenure': tenure,
     'held': held,
@@ -223,6 +249,9 @@ class SchedRemoteSlotClaim {
   late final SchedMachineRecord _record = SchedMachineRecord(
     '${claims.dir.path}/$key',
   );
+  late final SchedMachineRecord _unsettled = SchedMachineRecord(
+    '${claims.dir.path}/$key$kSchedSlotUnsettledStem',
+  );
 
   RandomAccessFile? _held;
 
@@ -272,15 +301,34 @@ class SchedRemoteSlotClaim {
     return read().user ?? 'another scheduler on this machine';
   }
 
-  /// The record ([SchedRemoteSlotRecord.empty] when there is none).
-  SchedRemoteSlotRecord read() =>
-      SchedRemoteSlotRecord.fromJson(_record.read()?.data);
+  /// The record ([SchedRemoteSlotRecord.empty] when there is none), its
+  /// [SchedRemoteSlotRecord.unsettled] from its own record (from the
+  /// slot's, for one written before it had one).
+  SchedRemoteSlotRecord read() {
+    final SchedRemoteSlotRecord r = SchedRemoteSlotRecord.fromJson(
+      _record.read()?.data,
+    );
+    final Object? side = _unsettled.read()?.data;
+    if (side is! Map) return r;
+    final Object? why = side['unsettled'];
+    return r.withUnsettled(why is String ? why : null);
+  }
 
-  /// Replaces the record; only while [claimed].
+  /// Replaces the record; only while [claimed]. Keys a newer generation
+  /// wrote there are kept (schedKeepUnknown).
   void write(SchedRemoteSlotRecord record) {
     if (_held == null) {
       throw StateError('remote slot record $key written without its claim');
     }
-    _record.write(record.toJson());
+    final Map<String, Object?> main = schedKeepUnknown(
+      _record.read()?.data,
+      record.toJson(),
+    )..remove('unsettled');
+    _record.write(main);
+    _unsettled.write(
+      schedKeepUnknown(_unsettled.read()?.data, <String, Object?>{
+        'unsettled': record.unsettled,
+      }),
+    );
   }
 }

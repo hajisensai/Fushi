@@ -1263,6 +1263,7 @@ void main() {
           'machine: errno = 448 untrusted mount point',
           job: 'another scheduler:s1/j1',
           nowUs: DateTime.now().microsecondsSinceEpoch,
+          startedUs: DateTime.now().microsecondsSinceEpoch,
           machine: true,
         ),
       );
@@ -1648,9 +1649,11 @@ void main() {
         'trial that ends with no word on the node (cancelled) lets the '
         'next trial go (BUG-5975)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 65536;
+      // Not a prepare failure: that is the snapshot's unless its key
+      // prepares elsewhere (the next test).
       r1.readyFault = () => const SchedRemoteFailure(
-        SchedRemoteFailureKind.prepare,
-        'fushidicts cmake configure failed (exit 1)',
+        SchedRemoteFailureKind.other,
+        'no Python 3 on this machine',
       );
       final SchedDaemon d = await startDaemon(
         place: schedPlace,
@@ -1697,6 +1700,59 @@ void main() {
       await _until(() => store.read().state.trialBy == null);
       expect(store.read().state.quarantineLevel, 2);
       expect(d.debugWorld().nodes.last.trialOnly, isTrue);
+    });
+
+    test('a failed prepare is the snapshot\'s: its key rests on the node, '
+        'the node is not quarantined -- unless that key prepares elsewhere '
+        '(review of #5028)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 65536;
+      r1.readyFault = () => const SchedRemoteFailure(
+        SchedRemoteFailureKind.prepare,
+        'fushidicts cmake configure failed (exit 1)',
+      );
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        quarantineFor: const Duration(hours: 1),
+        stalledFor: const Duration(milliseconds: 300),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      );
+      // A broken branch: every job of its key fails to prepare, here and
+      // (as far as anyone knows) anywhere.
+      for (int i = 0; i < 3; i++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false, prepareKey: 'broken')),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+      expect(d.debugWorld().nodes.last.cannotPrepare, contains('broken'));
+      expect(store.read().state.infraStreak, 0);
+      expect(store.read().state.quarantineLevel, 0);
+      expect(d.debugWorld().nodes.last.healthy, isTrue);
+
+      // A key that prepares on another node and fails here: the node's.
+      d.debugPrepared('fine', 'r2');
+      for (int i = 0; i < 3; i++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false, prepareKey: 'fine')),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        if (i == 0) {
+          // The key rests on the node after its first failure: the next
+          // jobs of it would never reach it, so the rest goes.
+          expect(store.read().state.infraStreak, 1);
+        }
+        store.update(
+          (SchedRemoteNodeState s) => s.cannotPrepareUntilUs.clear(),
+        );
+      }
+      expect(store.read().state.quarantineLevel, 1);
     });
 
     test('this machine books a dist_test batch by what batches of its memory '

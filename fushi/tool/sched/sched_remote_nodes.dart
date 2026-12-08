@@ -32,6 +32,15 @@
 // Now, under <heavyDir>/remote-nodes/:
 //   <key>.{a,b}.json  the record ([SchedRemoteNodeState], two copies:
 //                     sched_machine_record.dart);
+//   <key>.health.{a,b}.json
+//                     its infra streak, quarantine and trial
+//                     ([SchedRemoteNodeState.healthToJson]): a record of
+//                     their own, because a daemon of generation 37 or
+//                     older reads the node's record and writes it back
+//                     whole with only the keys it knows -- kept there,
+//                     the quarantine would be wiped by every such write
+//                     (review of #5028). Those daemons never open this
+//                     one. Both are written under the same write lock;
 //   <key>.write.lock  held for one read-modify-write of it
 //                     ([SchedRemoteNodeStore.update]), so two schedulers'
 //                     changes never overwrite each other;
@@ -85,9 +94,11 @@ class SchedRemoteNodeState {
   String? infraWhy;
   List<String> infraJobs = <String>[];
 
-  /// Quarantines in a row (0: not quarantined) and until when the current
-  /// one rests the node ([schedQuarantineFor] of the level).
+  /// Quarantines in a row (0: not quarantined), when the current one took
+  /// effect, and until when it rests the node ([schedQuarantineFor] of the
+  /// level).
   int quarantineLevel = 0;
+  int quarantineSinceUs = 0;
   int quarantineUntilUs = 0;
 
   /// The trial batch sent once the rest ended: who holds it ([trialBy]) and
@@ -121,19 +132,45 @@ class SchedRemoteNodeState {
         'update_error': s.updateError ?? '',
         'prepare_env_ignored': s.prepareEnvIgnored ?? '',
       },
+    'cannotPrepareUntilUs': cannotPrepareUntilUs,
+  };
+
+  /// The node's health -- infra streak, quarantine, trial -- for its own
+  /// record (`<key>.health`, see the file comment).
+  Map<String, Object?> healthToJson() => <String, Object?>{
     'infraStreak': infraStreak,
     'infraWhy': infraWhy,
     'infraJobs': infraJobs,
     'quarantineLevel': quarantineLevel,
+    'quarantineSinceUs': quarantineSinceUs,
     'quarantineUntilUs': quarantineUntilUs,
     'trialUntilUs': trialUntilUs,
     'trialBy': trialBy,
-    'cannotPrepareUntilUs': cannotPrepareUntilUs,
   };
 
   /// A fresh state ([SchedRemoteNodeState.new]) for anything unreadable.
-  static SchedRemoteNodeState fromJson(Object? data) {
+  /// [health]: the node's health record; none (written before it had one)
+  /// reads the health keys from [data].
+  static SchedRemoteNodeState fromJson(Object? data, {Object? health}) {
     final SchedRemoteNodeState s = SchedRemoteNodeState();
+    final Object? h = health is Map ? health : data;
+    if (h is Map) {
+      String? hs(String k) => h[k] is String ? h[k] as String : null;
+      int hi(String k) => h[k] is int ? h[k] as int : 0;
+      s
+        ..infraStreak = hi('infraStreak')
+        ..infraWhy = hs('infraWhy')
+        ..infraJobs = <String>[
+          if (h['infraJobs'] is List)
+            for (final Object? e in h['infraJobs'] as List<Object?>)
+              if (e is String) e,
+        ]
+        ..quarantineLevel = hi('quarantineLevel')
+        ..quarantineSinceUs = hi('quarantineSinceUs')
+        ..quarantineUntilUs = hi('quarantineUntilUs')
+        ..trialUntilUs = hi('trialUntilUs')
+        ..trialBy = hs('trialBy');
+    }
     if (data is! Map) return s;
     String? str(String k) => data[k] is String ? data[k] as String : null;
     int integer(String k) => data[k] is int ? data[k] as int : 0;
@@ -161,17 +198,6 @@ class SchedRemoteNodeState {
                   e.key! as String: e.value! as String,
             })
           : null
-      ..infraStreak = integer('infraStreak')
-      ..infraWhy = str('infraWhy')
-      ..infraJobs = <String>[
-        if (data['infraJobs'] is List)
-          for (final Object? e in data['infraJobs'] as List<Object?>)
-            if (e is String) e,
-      ]
-      ..quarantineLevel = integer('quarantineLevel')
-      ..quarantineUntilUs = integer('quarantineUntilUs')
-      ..trialUntilUs = integer('trialUntilUs')
-      ..trialBy = str('trialBy')
       ..cannotPrepareUntilUs = <String, int>{
         if (data['cannotPrepareUntilUs'] is Map)
           for (final MapEntry<Object?, Object?> e
@@ -213,16 +239,25 @@ class SchedRemoteNodeState {
     );
   }
 
-  /// A batch sent here ended in an infra failure that is no fault of other
-  /// work there (sched_daemon.dart _remoteFailed: not busy, taken,
-  /// leftovers or memory). [job] identifies the job across the schedulers
-  /// of this machine; [machine]: the prepare said the machine itself refuses
-  /// it (distMachineFailureLine), which quarantines at once. Returns true
-  /// when this put the node in (or back into) quarantine.
+  /// A batch sent here at [startedUs] ended in an infra failure that is no
+  /// fault of other work there (sched_daemon.dart _remoteFailed: not busy,
+  /// taken, leftovers or memory). [job] identifies the job across the
+  /// schedulers of this machine; [machine]: the prepare said the machine
+  /// itself refuses it (distMachineFailureLine), which quarantines at once.
+  /// Returns true when this put the node in (or back into) quarantine.
+  ///
+  /// A batch sent before the current quarantine took effect adds to the
+  /// streak and nothing more: it failed with the others of its moment, and
+  /// those already quarantined the node. Only a batch sent since -- the
+  /// trial -- that fails says the node failed again, and doubles the rest
+  /// (review of #5028: six batches out at once that lost their connection
+  /// together took the rest from 10 minutes to the 6-hour cap at one
+  /// stroke, and the Mac-only suites went NOT RUN).
   bool noteInfra(
     String why, {
     required String job,
     required int nowUs,
+    required int startedUs,
     bool machine = false,
     Duration base = kSchedQuarantineFor,
   }) {
@@ -232,6 +267,7 @@ class SchedRemoteNodeState {
       infraJobs = <String>[...infraJobs, job];
       if (infraJobs.length > kSchedQuarantineAfter) infraJobs.removeAt(0);
     }
+    if (quarantineLevel > 0 && startedUs < quarantineSinceUs) return false;
     final bool due =
         machine ||
         // On trial or resting already: whatever failed now, the node has
@@ -240,6 +276,7 @@ class SchedRemoteNodeState {
         (infraStreak >= kSchedQuarantineAfter && infraJobs.length >= 2);
     if (!due) return false;
     quarantineLevel++;
+    quarantineSinceUs = nowUs;
     quarantineUntilUs =
         nowUs + schedQuarantineFor(quarantineLevel, base: base).inMicroseconds;
     trialUntilUs = 0;
@@ -257,6 +294,7 @@ class SchedRemoteNodeState {
     infraWhy = null;
     infraJobs = <String>[];
     quarantineLevel = 0;
+    quarantineSinceUs = 0;
     quarantineUntilUs = 0;
     trialUntilUs = 0;
     trialBy = null;
@@ -342,6 +380,10 @@ String _clock(int us) {
       '${two(t.hour)}:${two(t.minute)}';
 }
 
+/// What a node's health record's stem adds to its record's
+/// (`<key>.health.{a,b}.json`, see the file comment).
+const String kSchedNodeHealthStem = '.health';
+
 /// The record of one remote node ([node] at [address]) under [dir]
 /// (<heavyDir>/remote-nodes).
 class SchedRemoteNodeStore {
@@ -355,6 +397,9 @@ class SchedRemoteNodeStore {
   late final SchedMachineRecord _record = SchedMachineRecord(
     '${dir.path}/$key',
   );
+  late final SchedMachineRecord _health = SchedMachineRecord(
+    '${dir.path}/$key$kSchedNodeHealthStem',
+  );
   File get _writeLock => File('${dir.path}/$key.write.lock');
   File get _probeLock => File('${dir.path}/$key.probe.lock');
 
@@ -363,7 +408,13 @@ class SchedRemoteNodeStore {
   /// The newest state and its sequence number (0: none yet).
   ({int seq, SchedRemoteNodeState state}) read() {
     final ({int seq, Object? data})? r = _record.read();
-    return (seq: r?.seq ?? 0, state: SchedRemoteNodeState.fromJson(r?.data));
+    final ({int seq, Object? data})? h = _health.read();
+    return (
+      // Every update writes both: the node's record's number moves on with
+      // either.
+      seq: r?.seq ?? 0,
+      state: SchedRemoteNodeState.fromJson(r?.data, health: h?.data),
+    );
   }
 
   /// Applies [change] to the newest state under the write lock and writes
@@ -376,11 +427,20 @@ class SchedRemoteNodeStore {
     final RandomAccessFile gate = _writeLock.openSync(mode: FileMode.append);
     try {
       gate.lockSync(FileLock.blockingExclusive);
-      final SchedRemoteNodeState s = read().state;
+      final Object? before = _record.read()?.data;
+      final Object? healthBefore = _health.read()?.data;
+      final SchedRemoteNodeState s = SchedRemoteNodeState.fromJson(
+        before,
+        health: healthBefore,
+      );
       change(s);
       s.node = node;
-      final int seq = _record.write(s.toJson());
-      return (seq: seq, state: s);
+      // The health keys a record written before the split still carries
+      // are its health record's now.
+      final Map<String, Object?> main = schedKeepUnknown(before, s.toJson())
+        ..removeWhere((String k, Object? _) => s.healthToJson().containsKey(k));
+      _health.write(schedKeepUnknown(healthBefore, s.healthToJson()));
+      return (seq: _record.write(main), state: s);
     } finally {
       gate.closeSync();
     }
@@ -425,10 +485,14 @@ Map<String, String> schedNodeHealthNow(Directory dir, {required int nowUs}) {
   }
   for (final FileSystemEntity f in files) {
     final String name = f.uri.pathSegments.last;
-    if (!name.endsWith('.a.json')) continue;
+    if (!name.endsWith('.a.json') ||
+        name.endsWith('$kSchedNodeHealthStem.a.json')) {
+      continue;
+    }
     final String stem = f.path.substring(0, f.path.length - '.a.json'.length);
     final SchedRemoteNodeState s = SchedRemoteNodeState.fromJson(
       SchedMachineRecord(stem).read()?.data,
+      health: SchedMachineRecord('$stem$kSchedNodeHealthStem').read()?.data,
     );
     final String who =
         s.node ?? name.substring(0, name.length - '.a.json'.length);

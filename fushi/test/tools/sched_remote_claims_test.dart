@@ -228,4 +228,35 @@ void main() {
     }
     c.unclaim();
   });
+
+  test('unsettled has a record of its own: an older daemon that rewrites '
+      'the slot\'s record with the keys it knows leaves it; keys a newer '
+      'one wrote are kept by this one (review of #5028)', () {
+    final SchedRemoteSlotClaim c = slotOf('scheduler A');
+    expect(c.tryClaim(), isTrue);
+    c.write(
+      const SchedRemoteSlotRecord(
+        tenure: '20261208-120000-aaaa',
+        held: true,
+        unsettled: 'scheduler A: run 1: ssh exit -1',
+      ),
+    );
+    final SchedMachineRecord main = SchedMachineRecord(
+      '${tmp.path}/remote-slots/${c.key}',
+    );
+    final Map<String, Object?> seen = Map<String, Object?>.of(
+      main.read()!.data! as Map<String, Object?>,
+    );
+    expect(seen.containsKey('unsettled'), isFalse);
+    // A generation 37 daemon writes the keys it knows, and one more key
+    // stands for a newer generation's.
+    main.write(<String, Object?>{...seen, 'held': false, 'future': 1});
+    final SchedRemoteSlotRecord back = c.read();
+    expect(back.unsettled, 'scheduler A: run 1: ssh exit -1');
+    expect(back.held, isFalse);
+    c.write(back.withUnsettled(null));
+    expect(c.read().unsettled, isNull);
+    expect((main.read()!.data! as Map)['future'], 1);
+    c.unclaim();
+  });
 }
