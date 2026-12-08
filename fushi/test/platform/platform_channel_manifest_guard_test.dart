@@ -1041,7 +1041,7 @@ String _code(File f) {
   final String rel = _rel(f);
   return _codeCache.putIfAbsent(
     rel,
-    () => listedSourceFile(rel)?.masked ?? _code(f),
+    () => listedSourceFile(rel)?.masked ?? _stripComments(f.readAsStringSync()),
   );
 }
 

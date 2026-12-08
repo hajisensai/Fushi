@@ -1895,6 +1895,10 @@ class _Flow {
       for (final ReturnStatement r in _all<ReturnStatement>(body))
         if (r.expression != null && _enclosingFunctionBody(r) == body)
           r.expression!,
+      // 生成器（`sync*` / `async*`）的值是 `yield` 出去的元素（`yield (rel: …, text:
+      // f.readAsStringSync())`）：调用方 for-in 取的就是它们，不收就把读盘的文本判成纯内存。
+      for (final YieldStatement y in _all<YieldStatement>(body))
+        if (_enclosingFunctionBody(y) == body) y.expression,
     ];
   }
 
@@ -2307,6 +2311,36 @@ class _Flow {
         getter: true,
       ))
         for (final AstNode r in _returnsOf(f)) (r, b),
+      for (final Expression init in _instanceFieldInitializers(id))
+        (init, bound),
+    ];
+  }
+
+  /// 实例字段读取 `x.f` 的名字 [id] 经解析树落到树里声明的非 static 字段时，那个字段的初值
+  /// （`late final String text = File(path).readAsStringSync()` 这类按需读盘的语料字段：
+  /// 字段的隐式 getter 不是函数，[_callees] 找不到，不补这一支就会把读盘的文本判成纯内存
+  /// 字符串）。初值里的同类字段（`path`）按类体里的定义继续追到构造调用点。没有初值的字段、
+  /// 解析不到元素的给空表（内容随 target 走）。
+  List<Expression> _instanceFieldInitializers(SimpleIdentifier id) {
+    final CompilationUnit? cu = program.tree.unit(program.unitOf(id).path);
+    if (cu == null) return const <Expression>[];
+    final Element? e = _sameRange<SimpleIdentifier>(
+      cu,
+      id.offset,
+      id.end,
+    )?.element;
+    if (e == null) return const <Expression>[];
+    final Element field = canonicalElement(e);
+    if (field is! FieldElement || field.isStatic) return const <Expression>[];
+    final String? path = program.tree.pathOfElement(field);
+    final _Unit? u = path == null ? null : program.load(path);
+    if (u == null) return const <Expression>[];
+    final int? offset = field.firstFragment.nameOffset;
+    return <Expression>[
+      for (final FieldDeclaration f in _all<FieldDeclaration>(u.cu))
+        if (!f.isStatic)
+          for (final VariableDeclaration v in f.fields.variables)
+            if (v.name.offset == offset) ?v.initializer,
     ];
   }
 
