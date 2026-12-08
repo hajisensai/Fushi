@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5192 条。点号进各自文件。
+> 共 5193 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5971](bugs/BUG-5971-device-role-prefs-synced.md) | ✅ | ✅ | device-role-prefs-synced |
 | [BUG-5970](bugs/BUG-5970-mine-to-server-synced-to-host.md) | ✅ | ✅ | mine-to-server-synced-to-host |
 | [BUG-5969](bugs/BUG-5969-sched-mem-refusal-node-wide-rest.md) | ✅ | ✅ | 调度器：一个作业的批次被 worker 内存拒收，整个节点对本机所有调度器的所有作业都歇着 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |

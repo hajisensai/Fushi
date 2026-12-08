@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -219,6 +221,32 @@ void main() {
         "'src:reader_fushi:srs_card_fonts') "
         "AND instr(key, 'override_title://') = 0",
       );
+    });
+
+    // 名字没命中不可移植形状、以前按普通设置同步 / 随 Profile 的设备角色键（与
+    // `mine_to_server` 同类，#4911）：点名登记后的生效策略。
+    test('设备角色键：本机对外开的服务设备本地，通道开关不同步不随 Profile', () {
+      for (final String key in <String>[
+        PreferencesRepository.fushiApiServerEnabledKey,
+        PreferencesRepository.fushiApiPortKey,
+        PreferencesRepository.fushiApiAccessModeKey,
+        PreferencesRepository.fushiApiAllowedNetworksKey,
+      ]) {
+        expect(kFushiPrefRegistry.policyOf(key), PrefPolicy.local, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
+      for (final String key in <String>[
+        'leaderboard_follow_paired_login',
+        'srs_sync_auto',
+      ]) {
+        expect(
+          kFushiPrefRegistry.policyOf(key),
+          PrefPolicy.unscoped,
+          reason: key,
+        );
+        expect(ProfileKeys.isExcludedPref(key), isTrue, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
     });
   });
 
