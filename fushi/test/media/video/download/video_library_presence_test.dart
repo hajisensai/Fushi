@@ -494,4 +494,119 @@ void main() {
     }, reason: '任务扫描与作品身份查询都用归一后的 provider / externalId');
     expect(presence.inLibrary, isTrue);
   });
+
+  test(
+    '0-based files bound to canonical episodes 1..12 report S01E01..S01E12',
+    () async {
+      final FushiDatabase database = await _openDatabase();
+      final List<String> files = <String>[
+        for (int i = 0; i < 12; i++)
+          '[VCB-Studio] kiss×sis OAD [${i.toString().padLeft(2, '0')}].mkv',
+      ];
+      final ({int workId, int collectionId}) ids = await _insertLibraryWork(
+        database,
+        videoFileNames: files,
+      );
+      await database.replaceVideoMetadataSeasons(
+        ids.workId,
+        <VideoMetadataSeasonsCompanion>[
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 1,
+            title: const Value<String?>('Season 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final int seasonId = (await database.getVideoMetadataSeasons(
+        ids.workId,
+      )).single.id;
+      await database.replaceVideoMetadataEpisodes(
+        seasonId,
+        <VideoMetadataEpisodesCompanion>[
+          for (int i = 0; i < 12; i++)
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonId,
+              bookUid: Value<String?>('video/${files[i].toLowerCase()}'),
+              episodeNumber: i + 1,
+              title: Value<String?>('第$i話'),
+              updatedAt: _nowAt,
+            ),
+        ],
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{
+        for (int i = 1; i <= 12; i++) 'S01E${i.toString().padLeft(2, '0')}',
+      });
+      expect(presence.highestEpisode, 12);
+      expect(presence.highestEpisodeOf(1), 12);
+    },
+  );
+
+  test(
+    'files bound only to Season 0 specials do not fall back to filenames',
+    () async {
+      final FushiDatabase database = await _openDatabase();
+      final ({int workId, int collectionId}) ids = await _insertLibraryWork(
+        database,
+        videoFileNames: <String>['Example [01].mkv', 'Special [09].mkv'],
+      );
+      await database.replaceVideoMetadataSeasons(
+        ids.workId,
+        <VideoMetadataSeasonsCompanion>[
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 0,
+            title: const Value<String?>('Specials'),
+            updatedAt: _nowAt,
+          ),
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 1,
+            title: const Value<String?>('Season 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final List<VideoMetadataSeasonRow> seasons = await database
+          .getVideoMetadataSeasons(ids.workId);
+      final int season0Id = seasons
+          .firstWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 0)
+          .id;
+      final int season1Id = seasons
+          .firstWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 1)
+          .id;
+      await database.replaceVideoMetadataEpisodes(
+        season0Id,
+        <VideoMetadataEpisodesCompanion>[
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: season0Id,
+            bookUid: const Value<String?>('video/special [09].mkv'),
+            episodeNumber: 1,
+            title: const Value<String?>('OVA 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      await database.replaceVideoMetadataEpisodes(
+        season1Id,
+        <VideoMetadataEpisodesCompanion>[
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: season1Id,
+            bookUid: const Value<String?>('video/example [01].mkv'),
+            episodeNumber: 1,
+            title: const Value<String?>('Episode 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{'S01E01'});
+      expect(presence.highestEpisode, 1);
+    },
+  );
 }
