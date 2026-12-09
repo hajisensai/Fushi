@@ -437,7 +437,7 @@ void main() {
       expect(
         check.script.join('\n'),
         contains(
-          'tool/unit_status_ci.dart check --file-shard=\${{ matrix.shard }}/4',
+          'tool/unit_status_ci.dart check --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
         ),
       );
       final CiStep run = stepOf(
@@ -470,7 +470,7 @@ void main() {
       expect(
         post.script.join('\n'),
         contains(
-          'tool/unit_status_ci.dart post --file-shard=\${{ matrix.shard }}/4',
+          'tool/unit_status_ci.dart post --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
         ),
       );
       expect(post.script.join('\n'), contains(r'"--digest=$DIGEST"'));
@@ -480,12 +480,16 @@ void main() {
         isFalse,
         reason: '单元 status 只许经 unit_status_ci.dart 写 success',
       );
-      // 分片数与单元总数一处改、处处改：矩阵、--file-shard 分母、gate 的 --total。
+      // 分片数只在矩阵写一次：--file-shard 分母取 strategy.job-total，units-green 从 workflow
+      // 读矩阵（parseUnitShardCount），不再另写一个总数。
       expect(
         job('units-green'),
-        contains('unit_status_ci.dart gate --total=4'),
+        contains(
+          'unit_status_ci.dart gate --workflow=.github/workflows/main.yml',
+        ),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3]'));
+      expect(job('units-green'), isNot(contains('--total=')));
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
     });
 
     test('units-green：按 status 核每个单元同一 digest 全绿，进 ci-required，gate 才能写', () {
@@ -507,7 +511,10 @@ void main() {
       );
       expect(
         step.script.join('\n'),
-        contains('dart fushi/tool/unit_status_ci.dart gate --total=4'),
+        contains(
+          'dart fushi/tool/unit_status_ci.dart gate '
+          '--workflow=.github/workflows/main.yml',
+        ),
       );
       // 它红 -> ci-required 红 -> gate-status 不写 gate。
       expect(job('ci-required'), contains('units-green'));

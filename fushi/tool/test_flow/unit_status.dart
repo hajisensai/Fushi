@@ -37,7 +37,7 @@ library;
 
 import 'dart:convert';
 
-import '../patched_pub.dart' show sha256Hex;
+import 'sha256_hex.dart';
 
 /// Prefix of every unit status context.
 const String kUnitContextPrefix = 'unit-tests/';
