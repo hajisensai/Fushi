@@ -1,12 +1,15 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiModalSheetFrame;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:image/image.dart' as img;
 import '../helpers/real_until.dart';
@@ -807,6 +810,97 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(jumped, <String>['img4.png']);
+  });
+
+  testWidgets('右键卡片 → 指针处的统一右键菜单，不是居中面板（反馈 FE1HAf43Nb）', (tester) async {
+    final List<String> jumped = <String>[];
+    await tester.pumpWidget(
+      _host(
+        ReaderGalleryPage(
+          images: _images(6),
+          currentChapter: 1,
+          fileForRef: (_) => null,
+          onOpenImage: (_) {},
+          onJumpTo: (EpubImageRef ref) => jumped.add(ref.src),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final Offset at = tester.getCenter(_card('img4.png'));
+    final TestGesture mouse = await tester.startGesture(
+      at,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await mouse.up();
+    await tester.pumpAndSettle();
+
+    final Finder jump = find.byKey(
+      const ValueKey<String>('fushi_gallery_menu_jump'),
+    );
+    expect(jump, findsOneWidget);
+    expect(find.byType(FushiModalSheetFrame), findsNothing);
+    // 菜单从指针处展开（旧实现是屏幕正中的面板）。
+    final Offset topLeft = tester.getTopLeft(jump);
+    expect((topLeft.dx - at.dx).abs(), lessThan(80));
+    expect((topLeft.dy - at.dy).abs(), lessThan(120));
+
+    await tester.tap(jump);
+    await tester.pumpAndSettle();
+    expect(jumped, <String>['img4.png']);
+  });
+
+  testWidgets('查看器打开时网格卡片退出焦点树，方向键走不到被盖住的卡（反馈 8igm9GDbRo）', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        ReaderGalleryPage(
+          images: _images(6),
+          currentChapter: 1,
+          fileForRef: (_) => null,
+          onOpenImage: (_) {},
+          onJumpTo: (_) {},
+        ),
+      ),
+    );
+    await _pumpAtTop(tester);
+
+    // 键盘走到一张卡上再 Enter 打开查看器（焦点原本就停在网格里）。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fushi_gallery_viewer')),
+      findsOneWidget,
+    );
+
+    bool focusInGrid() {
+      final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      bool inCard = false;
+      focused.visitAncestorElements((Element e) {
+        final Key? key = e.widget.key;
+        if (key is ValueKey<String> &&
+            key.value.startsWith('fushi_gallery_card_')) {
+          inCard = true;
+          return false;
+        }
+        return true;
+      });
+      return inCard;
+    }
+
+    expect(focusInGrid(), isFalse, reason: '打开查看器后焦点不能留在被盖住的卡片上');
+    for (final LogicalKeyboardKey key in <LogicalKeyboardKey>[
+      LogicalKeyboardKey.tab,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.tab,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(focusInGrid(), isFalse, reason: '${key.keyLabel} 把焦点走进了被盖住的网格');
+    }
   });
 
   testWidgets('长按已揭开的卡 →「恢复遮罩」：回写 onUnrevealImage、计数 -1、模糊层回来', (tester) async {

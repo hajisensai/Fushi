@@ -659,10 +659,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 在 [globalPosition] 处弹外挂字幕档案的上下文菜单：目前只有「删除字幕文件」
-  /// 一项（[_deleteSubtitleFile]）。照仓库既有长按 / 右键菜单范式
-  /// （tag_management_page `_showTagMenu`）：[globalPosition] 是手势报的真实视口
-  /// 坐标，而 [showMenu] 的 [RelativeRect] 落在根 Navigator 的 Overlay 坐标系，界面
-  /// 大小≠100% 时要经 `Overlay.globalToLocal` 换算才不偏移（BUG-781 同族）。
+  /// 一项（[_deleteSubtitleFile]）。走统一的右键菜单入口 [showFushiContextMenu]：
+  /// [globalPosition] 是窗口坐标，换算到菜单路由所在 Overlay（界面大小≠100% 时
+  /// 不偏移，BUG-781 同族）由它统一做。
   /// 字幕抽取进行中（[_subtitleLoadingShown]）不弹：与行本身 `enabled: false` 一致，
   /// 避免删掉正在抽取 / 解析的那个档案。菜单是压在本页之上的覆盖层、会夺焦，按
   /// docs/agent/focus-ownership.md 用 [PageFocusOwnership.guardOverlay] 包 `await`
@@ -674,19 +673,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     Offset globalPosition,
   ) async {
     if (_subtitleLoadingShown) return;
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(globalPosition);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool? delete = await _focusOwnership.guardOverlay(
-      () => showFushiMenu<bool>(
+      () => showFushiContextMenu<bool>(
         context: context,
-        position: RelativeRect.fromRect(
-          Rect.fromLTWH(anchor.dx, anchor.dy, 1, 1),
-          Offset.zero & overlay.size,
-        ),
+        globalPosition: globalPosition,
         items: <PopupMenuEntry<bool>>[
           FushiPopupMenuItem<bool>(
             value: true,

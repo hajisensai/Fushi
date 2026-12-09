@@ -15081,33 +15081,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlayerController? controller = _controller;
     final BuildContext? ctx = _videoControlsContext;
     if (controller == null || ctx == null || !ctx.mounted) return;
-    final RenderObject? renderObject = ctx.findRenderObject();
-    if (renderObject is! RenderBox || !renderObject.hasSize) return;
-    // showMenu 用 [ctx] 最近的 Navigator（rootNavigator:false）的 Overlay 作菜单宿主；
-    // [RelativeRect] 须落在该 Overlay 的坐标系。取同一个 Overlay 的 RenderBox 作变换
-    // 目标，使锚点与菜单宿主同系（FittedBox 缩放残差被 ancestor 变换吸收，BUG-260）。
-    final RenderObject? overlayObject = Overlay.of(
-      ctx,
-    ).context.findRenderObject();
-    if (overlayObject is! RenderBox || !overlayObject.hasSize) return;
-    // 右键点：globalPosition 先回 controls 本地（真实空间），再沿真实渲染变换链映射到
-    // Overlay 坐标系（吃掉中和器还原 + 全局 FittedBox 缩放的所有变换）。
-    final Offset localInControls = renderObject.globalToLocal(globalPosition);
-    final Offset anchor = renderObject.localToGlobal(
-      localInControls,
-      ancestor: overlayObject,
-    );
-    final Size overlaySize = overlayObject.size;
-    final RelativeRect position = RelativeRect.fromLTRB(
-      anchor.dx,
-      anchor.dy,
-      overlaySize.width - anchor.dx,
-      overlaySize.height - anchor.dy,
-    );
+    // 锚点只给窗口坐标：showFushiContextMenu 在菜单路由实际所在的 Overlay 上沿真实
+    // 渲染变换链换算（中和器还原 + 全局 FittedBox 缩放都被吸收，BUG-260 同族收口）。
     unawaited(
-      showFushiMenu<VoidCallback>(
+      showFushiContextMenu<VoidCallback>(
         context: ctx,
-        position: position,
+        globalPosition: globalPosition,
         items: _buildVideoContextMenuItems(controller),
       ).then((VoidCallback? action) {
         action?.call();
@@ -15131,22 +15110,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<PopupMenuEntry<VoidCallback>> _buildVideoContextMenuItems(
     VideoPlayerController controller,
   ) {
-    PopupMenuItem<VoidCallback> item(
+    FushiPopupMenuItem<VoidCallback> item(
       IconData icon,
       String label,
       VoidCallback onSelected,
-    ) {
-      return PopupMenuItem<VoidCallback>(
-        value: onSelected,
-        child: Row(
-          children: <Widget>[
-            FushiIcon(icon, size: _videoControlIconSize),
-            const SizedBox(width: 12),
-            Expanded(child: Text(label)),
-          ],
-        ),
-      );
-    }
+    ) => FushiPopupMenuItem<VoidCallback>(
+      value: onSelected,
+      icon: icon,
+      label: label,
+    );
 
     return <PopupMenuEntry<VoidCallback>>[
       if (controller

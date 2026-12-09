@@ -1,4 +1,3 @@
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +14,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 
 /// 合集详情页「相关作品」横滚区（TODO-2484 UI）。
 ///
@@ -118,45 +119,27 @@ class _CollectionRelationsSectionState
     }
   }
 
-  /// 未绑定边的点击菜单：去下载 / 绑定到已有合集。坐标经 Overlay
-  /// globalToLocal 消掉 FushiAppUiScale 缩放（BUG-781 同族纪律）。
+  /// 未绑定边的点击菜单：去下载 / 绑定到已有合集。锚点换算由
+  /// [showFushiContextMenu] 在菜单路由的 Overlay 里做（BUG-781 同族收口）。
   Future<void> _showUnboundMenu(
     CollectionRelationRow relation,
     Offset globalPosition,
   ) async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(globalPosition);
     final _RelationMenuAction? action =
-        await showFushiMenu<_RelationMenuAction>(
+        await showFushiContextMenu<_RelationMenuAction>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromPoints(anchor, anchor),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: globalPosition,
           items: <PopupMenuEntry<_RelationMenuAction>>[
             if (widget.onDownload != null)
-              PopupMenuItem<_RelationMenuAction>(
+              FushiPopupMenuItem<_RelationMenuAction>(
                 value: _RelationMenuAction.download,
-                child: Row(
-                  children: <Widget>[
-                    const FushiIcon(Icons.download_outlined, size: 20),
-                    const SizedBox(width: 12),
-                    Text(t.collection_relation_download),
-                  ],
-                ),
+                icon: Icons.download_outlined,
+                label: t.collection_relation_download,
               ),
-            PopupMenuItem<_RelationMenuAction>(
+            FushiPopupMenuItem<_RelationMenuAction>(
               value: _RelationMenuAction.bind,
-              child: Row(
-                children: <Widget>[
-                  const FushiIcon(Icons.link, size: 20),
-                  const SizedBox(width: 12),
-                  Text(t.collection_relation_bind),
-                ],
-              ),
+              icon: Icons.link,
+              label: t.collection_relation_bind,
             ),
           ],
         );

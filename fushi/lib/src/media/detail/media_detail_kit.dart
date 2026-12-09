@@ -1216,18 +1216,13 @@ class _MediaDetailMoreButtonState extends State<MediaDetailMoreButton> {
     BuildContext context,
     List<MediaDetailMenuItem> items,
   ) async {
-    final RenderObject? box = context.findRenderObject();
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
-    final Rect anchor = Rect.fromPoints(
-      box.localToGlobal(Offset(0, box.size.height), ancestor: overlay),
-      box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-    );
     final int? index = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+      // 锚在按钮底边（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        context,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, size.width, 0),
+      ),
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < items.length; i++)
           PopupMenuItem<int>(

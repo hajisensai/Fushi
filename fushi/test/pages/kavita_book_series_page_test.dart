@@ -189,8 +189,9 @@ void main() {
     await mouse.up();
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('kavita-chapter-menu')),
+      find.byKey(const ValueKey<String>('kavita-chapter-mark-read')),
       findsOneWidget,
+      reason: '右键在指针处弹统一右键菜单（不是居中对话框）',
     );
 
     await tester.tap(

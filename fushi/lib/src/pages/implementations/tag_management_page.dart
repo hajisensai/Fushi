@@ -155,27 +155,17 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
     ref.invalidate(collectionTagMapProvider);
   }
 
-  /// 长按（原地松手）/ 右键 / 行尾「更多」弹出上下文菜单：编辑 + 合并 + 删除。照
-  /// 仓库既有卡片长按菜单范式（showMenu + Overlay.globalToLocal 换算）。桌面端鼠标
+  /// 长按（原地松手）/ 右键 / 行尾「更多」弹出上下文菜单：编辑 + 合并 + 删除。走
+  /// 全应用统一的右键菜单入口 [showFushiContextMenu]。桌面端鼠标
   /// 既无 swipe 又无 gamepad，删除此前无入口——本菜单补齐，同时保留 tap→编辑、
   /// swipe→删除、gamepad X→删除。
   Future<void> _showTagMenu(BookTagRow tag, Offset globalPosition) async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    // 与 media_collection_grid_detail_page 同理：globalPosition 是真实视口坐标，
-    // 需经 Overlay 的 RenderBox 换算到根 Navigator Overlay 坐标系，界面缩放≠100%
-    // 时才不偏移（scale=1 时为单位阵，逐像素等价）。
-    final Offset anchor = overlay.globalToLocal(globalPosition);
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(anchor, anchor),
-      Offset.zero & overlay.size,
-    );
+    // globalPosition 是窗口坐标，换算到菜单路由所在 Overlay 由
+    // [showFushiContextMenu] 统一做（界面缩放≠100% 时不偏移）。
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final _TagMenuAction? action = await showFushiMenu<_TagMenuAction>(
+    final _TagMenuAction? action = await showFushiContextMenu<_TagMenuAction>(
       context: context,
-      position: position,
+      globalPosition: globalPosition,
       // 共享菜单行（MD3 圆角高亮行 / Apple 玻璃菜单行），删除走危险色。
       items: <PopupMenuEntry<_TagMenuAction>>[
         FushiPopupMenuItem<_TagMenuAction>(

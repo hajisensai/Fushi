@@ -37,6 +37,9 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
+import 'package:fushi/src/utils/fushi_icons.dart' show FushiIcons;
 
 /// MD3 tab 的左右内边距（逻辑像素，单侧）。
 ///
@@ -397,6 +400,29 @@ class _OrderableSectionTabsState<T extends Object>
   List<String> _storedIds(SectionTabOrderStore? store) =>
       _pending ?? store?.read(widget.orderKey) ?? const <String>[];
 
+  /// 桌面右键：指针处弹统一右键菜单，唯一一项「调整顺序」再进排序面板；长按直接
+  /// 进面板。此前右键也直接弹居中 / 底部面板，与其它右键菜单不一致（守卫
+  /// `context_menu_unified_guard_test.dart`）。
+  Future<void> _openContextMenu(
+    SectionTabOrderStore store,
+    List<LibrarySectionTab<T>> shown,
+  ) async {
+    final bool? reorder = await showFushiActionMenu<bool>(
+      context: context,
+      title: t.section_tabs_order_title,
+      actions: <FushiMenuAction<bool>>[
+        FushiMenuAction<bool>(
+          key: ValueKey<String>('section-tab-order-menu-${widget.orderKey}'),
+          value: true,
+          icon: FushiIcons.dragHandle,
+          label: t.section_tabs_order_title,
+        ),
+      ],
+    );
+    if (reorder != true || !mounted) return;
+    await _openSheet(store, shown);
+  }
+
   Future<void> _openSheet(
     SectionTabOrderStore store,
     List<LibrarySectionTab<T>> shown,
@@ -473,7 +499,9 @@ class _OrderableSectionTabsState<T extends Object>
       // 被用户改绑时不双触发。
       child: ContextMenuTrigger(
         key: ValueKey<String>('section-tab-order-trigger-${widget.orderKey}'),
-        onInvoke: contextMenuInvoker(() => unawaited(_openSheet(store, shown))),
+        onInvoke: contextMenuInvoker(
+          () => unawaited(_openContextMenu(store, shown)),
+        ),
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onLongPress: () => unawaited(_openSheet(store, shown)),
@@ -1179,23 +1207,9 @@ class _FushiSectionTabBarState<T extends Object>
     BuildContext anchorContext,
     List<int> visible,
   ) async {
-    final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-            as RenderBox;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        button.localToGlobal(Offset.zero, ancestor: overlay),
-        button.localToGlobal(
-          button.size.bottomRight(Offset.zero),
-          ancestor: overlay,
-        ),
-      ),
-      Offset.zero & overlay.size,
-    );
     final int? picked = await showFushiMenu<int>(
       context: anchorContext,
-      position: position,
+      positionBuilder: fushiMenuAnchorPosition(anchorContext),
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < widget.tabs.length; i++)
           if (!visible.contains(i))

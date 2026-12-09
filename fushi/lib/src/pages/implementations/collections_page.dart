@@ -67,6 +67,8 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 enum _CollectionType { sentence, mined, word }
 
@@ -1451,6 +1453,99 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         _audioFileMap.containsKey(item.bookKey);
   }
 
+  /// 跳回原文按钮 / 菜单项的图标（对话框与右键菜单同一份）。
+  static IconData _originIcon(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => FushiIcons.video,
+    SentenceSourceKind.audiobook => FushiIcons.audio,
+    SentenceSourceKind.lyrics => FushiIcons.lyrics,
+    SentenceSourceKind.book => FushiIcons.books,
+    SentenceSourceKind.game => FushiIcons.games,
+    SentenceSourceKind.manga => FushiIcons.manga,
+    SentenceSourceKind.music => FushiIcons.music,
+    SentenceSourceKind.web => FushiIcons.openInNew,
+  };
+
+  /// 跳回原文按钮 / 菜单项的文字（对话框与右键菜单同一份）。
+  static String _originLabel(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => t.nav_video,
+    SentenceSourceKind.game => t.nav_game,
+    SentenceSourceKind.music => t.nav_music,
+    SentenceSourceKind.web => t.collection_web_page_open,
+    SentenceSourceKind.book ||
+    SentenceSourceKind.audiobook ||
+    SentenceSourceKind.lyrics ||
+    SentenceSourceKind.manga => t.dialog_read,
+  };
+
+  /// 桌面右键：在指针处弹统一右键菜单，动作与详情对话框底部那排按钮一一对应，
+  /// 外加「详情」打开对话框本身。此前右键直接弹屏幕居中的详情对话框，与其它页面的
+  /// 右键菜单不一致（同类问题见反馈 FE1HAf43Nb，守卫 `context_menu_unified_guard_test`）。
+  /// 长按 / 手柄 / 点按仍进详情对话框。
+  Future<void> _showItemContextMenu(
+    _CollectionItem item,
+    Offset globalPosition,
+  ) async {
+    final SentenceSourceKind kind = item.sourceKind;
+    final bool canNavigate = _canNavigateTo(item);
+    final FavoriteMiningItem? miningItem = _miningItemOf(item);
+    final bool canMine = miningItem != null && _cardCreationEnabled;
+    final bool canPlay = _hasAudio(item) && _playingItemKey != _itemKey(item);
+    final String? text = item.text;
+    final Color error = Theme.of(context).colorScheme.error;
+    final VoidCallback? picked = await showFushiActionMenu<VoidCallback>(
+      context: context,
+      title: text ?? '',
+      anchor: globalPosition,
+      actions: <FushiMenuAction<VoidCallback>>[
+        if (canNavigate)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-open'),
+            value: () => _openOrigin(item, kind),
+            icon: _originIcon(kind),
+            label: _originLabel(kind),
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-details'),
+          value: () => unawaited(_showItemDialog(item)),
+          icon: FushiIcons.info,
+          label: t.collection_item_details,
+        ),
+        if (canPlay)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-play'),
+            value: () => _playItemAudio(item),
+            icon: FushiIcons.volumeUp,
+            label: t.dialog_play,
+          ),
+        if (text != null)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-copy'),
+            value: () => Clipboard.setData(ClipboardData(text: text)),
+            icon: FushiIcons.copy,
+            label: t.copy,
+          ),
+        if (canMine)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-mine'),
+            value: () => showFavoriteBatchMining(context, <FavoriteMiningItem>[
+              miningItem,
+            ]),
+            icon: FushiIcons.ankiCard,
+            label: t.collection_mine_card,
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-delete'),
+          value: () => _deleteItem(item),
+          icon: FushiIcons.delete,
+          label: t.dialog_delete,
+          color: error,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    picked?.call();
+  }
+
   Future<void> _showItemDialog(_CollectionItem item) async {
     // BUG-1120：四值来源穷尽 switch（旧 isVideoSentence bool 把 audiobook/lyrics
     // 静默展示成书）。audiobook/lyrics 的 bookKey 共享 hoshi://book/ 身份，打开
@@ -1584,26 +1679,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           ),
           if (canNavigate)
             FushiFilledButton.icon(
-              icon: FushiIcon(switch (kind) {
-                SentenceSourceKind.video => FushiIcons.video,
-                SentenceSourceKind.audiobook => FushiIcons.audio,
-                SentenceSourceKind.lyrics => FushiIcons.lyrics,
-                SentenceSourceKind.book => FushiIcons.books,
-                SentenceSourceKind.game => FushiIcons.games,
-                SentenceSourceKind.manga => FushiIcons.manga,
-                SentenceSourceKind.music => FushiIcons.music,
-                SentenceSourceKind.web => FushiIcons.openInNew,
-              }, size: 18),
-              label: Text(switch (kind) {
-                SentenceSourceKind.video => t.nav_video,
-                SentenceSourceKind.game => t.nav_game,
-                SentenceSourceKind.music => t.nav_music,
-                SentenceSourceKind.web => t.collection_web_page_open,
-                SentenceSourceKind.book ||
-                SentenceSourceKind.audiobook ||
-                SentenceSourceKind.lyrics ||
-                SentenceSourceKind.manga => t.dialog_read,
-              }),
+              icon: FushiIcon(_originIcon(kind), size: 18),
+              label: Text(_originLabel(kind)),
               onPressed: () {
                 Navigator.pop(ctx);
                 _openOrigin(item, kind);
@@ -2106,9 +2183,11 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         // Gamepad: hold-A opens the same item menu a mouse long-press does.
         onLongPress: () => _showItemDialog(item),
         child: ContextMenuTrigger(
-          // 桌面右键打开与触屏长按相同的条目菜单。菜单是居中模态框，不需要按下坐标。
-          // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
-          onInvoke: (Offset _) => _showItemDialog(item),
+          // 桌面右键在指针处弹条目菜单（动作同详情对话框，外加「详情」），长按 / 手柄
+          // 进详情对话框。右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的
+          // 动作占用时自动让位。
+          onInvoke: (Offset position) =>
+              unawaited(_showItemContextMenu(item, position)),
           child: GestureDetector(
             onLongPress: () => _showItemDialog(item),
             child: FushiListItem(

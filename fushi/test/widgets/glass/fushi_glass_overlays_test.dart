@@ -496,7 +496,7 @@ void main() {
         glass: true,
         onOpen: (BuildContext c) => result = showFushiMenu<int>(
           context: c,
-          position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+          positionBuilder: fushiMenuPointerPosition(const Offset(10, 10)),
           items: const <PopupMenuEntry<int>>[
             PopupMenuItem<int>(value: 7, child: Text('seven')),
             PopupMenuDivider(),
@@ -536,7 +536,9 @@ void main() {
                     child: ElevatedButton(
                       onPressed: () => showFushiMenu<int>(
                         context: context,
-                        position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+                        positionBuilder: fushiMenuPointerPosition(
+                          const Offset(10, 10),
+                        ),
                         items: const <PopupMenuEntry<int>>[
                           PopupMenuItem<int>(value: 1, child: Text('one')),
                         ],

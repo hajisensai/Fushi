@@ -2370,6 +2370,7 @@
   "collection_group_extras": "PV·特典",
   "collection_group_season": "第 $n 季",
   "collection_hero_total_episodes": "全 $count 话",
+  "collection_item_details": "详情",
   "collection_loading_hint": "正在加载收藏并匹配音频文件…",
   "collection_manage_count": "$n 个合集",
   "collection_manage_empty_hint": "这里还没有合集。在库页选中条目后即可加入合集。",

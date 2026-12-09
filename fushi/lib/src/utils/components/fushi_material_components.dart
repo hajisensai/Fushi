@@ -5278,23 +5278,12 @@ Future<void> _showHeaderOverflowMenu(
   BuildContext anchorContext,
   List<FushiIconButton> collapsed,
 ) async {
-  final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-  final RenderBox overlay =
-      Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-          as RenderBox;
-  final RelativeRect position = RelativeRect.fromRect(
-    Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: overlay),
-      button.localToGlobal(
-        button.size.bottomRight(Offset.zero),
-        ancestor: overlay,
-      ),
-    ),
-    Offset.zero & overlay.size,
+  final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+    anchorContext,
   );
   final FushiIconButton? choice = await showFushiMenu<FushiIconButton>(
     context: anchorContext,
-    position: position,
+    positionBuilder: position,
     items: <PopupMenuEntry<FushiIconButton>>[
       for (final FushiIconButton action in collapsed)
         PopupMenuItem<FushiIconButton>(
@@ -7097,17 +7086,9 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
       ),
     ];
     // BUG-1438（与 BUG-129/261/381/781 同族）：[_lastPointerDownGlobalPosition] 是
-    // 真实屏幕坐标，而本 toolbar 由 SelectionOverlay 挂进根 Overlay——后者落在全局
-    // FushiAppUiScale 的 FittedBox 缩放画布内，锚点被当画布坐标解读。界面大小≠100%
-    // 时工具条会偏到「右键点 × scale」处（离屏幕原点越远偏得越多）。经 Overlay 的
-    // RenderBox 沿真实渲染变换链换算，缩放被 render transform 自动吸收；scale=1 时
-    // 为单位阵，逐像素等价。
-    final Offset rawAnchor = _lastPointerDownGlobalPosition ?? Offset.zero;
-    final RenderBox? overlayBox =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    final Offset anchor = overlayBox != null && overlayBox.hasSize
-        ? overlayBox.globalToLocal(rawAnchor)
-        : rawAnchor;
+    // 窗口坐标；换算到菜单所在 Overlay 的本地坐标由 [FushiTextContextMenu] 统一做
+    // （`textContextMenuAnchorsInOverlay`），这里只给窗口坐标，不再自己换算一遍。
+    final Offset anchor = _lastPointerDownGlobalPosition ?? Offset.zero;
     return FushiTextContextMenu(
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点

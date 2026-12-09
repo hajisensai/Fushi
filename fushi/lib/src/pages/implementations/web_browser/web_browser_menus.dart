@@ -100,30 +100,15 @@ Future<void> showWebBrowserMenu({
     }
   }
   if (entries.isEmpty) return;
-  final RelativeRect position;
-  final RenderBox overlay =
-      Overlay.of(context).context.findRenderObject()! as RenderBox;
-  if (globalPosition != null) {
-    final Offset local = overlay.globalToLocal(globalPosition);
-    position = RelativeRect.fromRect(
-      local & const Size(1, 1),
-      Offset.zero & overlay.size,
-    );
-  } else {
-    final RenderBox button =
-        (anchor ?? context).findRenderObject()! as RenderBox;
-    // 锚点就是按钮自己的矩形：showFushiMenu 自己把菜单排在锚点下沿（放不下翻到
-    // 上沿）。旧写法把锚点整体下移了一个按钮高，菜单和按钮之间空出一截（2026-10-26
-    // 用户截图「三个点出来的和上面有很大的空隙」）。
-    final Offset topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
-    position = RelativeRect.fromRect(
-      topLeft & button.size,
-      Offset.zero & overlay.size,
-    );
-  }
+  // 右键 = 指针点；否则锚点就是按钮自己的矩形：showFushiMenu 自己把菜单排在锚点
+  // 下沿（放不下翻到上沿）。旧写法把锚点整体下移了一个按钮高，菜单和按钮之间空出
+  // 一截（2026-10-26 用户截图「三个点出来的和上面有很大的空隙」）。坐标换算交给
+  // 菜单路由（它所在的 Overlay），调用点不再自取 Overlay。
   final String? picked = await showFushiMenu<String>(
     context: context,
-    position: position,
+    positionBuilder: globalPosition != null
+        ? fushiMenuPointerPosition(globalPosition)
+        : fushiMenuAnchorPosition(anchor ?? context),
     items: entries,
     constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
   );
