@@ -134,6 +134,18 @@ String ttsRenderFailureCodeFor(TtsRenderJob job, TtsFailure failure) =>
     ? 'rate_limited_paused'
     : 'tts_${failure.code.name}';
 
+/// 合成失败 → 任务失败（码见 [ttsRenderFailureCodeFor]）。参数不被支持时 detail 只放
+/// 服务端指认的参数名（白名单 ASCII），没指认就留空：界面按它拼「不支持某参数」、决定
+/// 给不给「关闭语气指令」（`ttsPresetsNeedingDeliveryOff`），不能把 `HTTP 400` 这类
+/// 诊断当成参数名。
+TtsRenderFailure ttsRenderFailureFor(TtsRenderJob job, TtsFailure failure) =>
+    TtsRenderFailure(
+      ttsRenderFailureCodeFor(job, failure),
+      failure.code == TtsFailureCode.unsupportedParameter
+          ? failure.param
+          : failure.detail,
+    );
+
 class AppTtsRenderRunner implements TtsRenderRunner {
   AppTtsRenderRunner({required this.appModel});
 
@@ -874,10 +886,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     final Object? error = firstError;
     if (error != null) {
       if (error is TtsFailure) {
-        throw TtsRenderFailure(
-          ttsRenderFailureCodeFor(job, error),
-          error.detail,
+        ErrorLogService.instance.log(
+          'TtsRender.synth',
+          'job=${job.id} code=${error.code.name}'
+              '${error.param != null ? ' param=${error.param}' : ''}'
+              '${error.detail != null ? ' detail=${error.detail}' : ''}',
+          firstStack,
         );
+        throw ttsRenderFailureFor(job, error);
       }
       Error.throwWithStackTrace(error, firstStack ?? StackTrace.current);
     }

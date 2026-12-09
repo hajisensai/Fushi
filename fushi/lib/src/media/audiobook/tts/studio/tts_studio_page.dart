@@ -13,6 +13,7 @@ import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -2369,6 +2370,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     final bool retryable =
         job.status == TtsRenderJobStatus.failed ||
         job.status == TtsRenderJobStatus.cancelled;
+    final List<TtsVoicePreset> deliveryOffTargets =
+        ttsPresetsNeedingDeliveryOff(
+          job: job,
+          allPresets: _presets,
+          cast: _cast,
+          series: _series,
+        );
     final Color statusColor = switch (job.status) {
       TtsRenderJobStatus.failed => fushiStatusColor(
         context,
@@ -2415,6 +2423,19 @@ class _TtsStudioPageState extends State<TtsStudioPage>
             title: t.audiobook_studio_cancel,
             onTap: () => unawaited(_queue.cancel(job.id)),
           ),
+        if (deliveryOffTargets.isNotEmpty)
+          AdaptiveSettingsRow(
+            key: const ValueKey<String>(
+              'tts-studio-job-disable-delivery-instructions',
+            ),
+            icon: FushiIcons.settings,
+            showIcon: true,
+            title: t.audiobook_studio_disable_delivery_instructions,
+            subtitle: t.audiobook_studio_disable_delivery_instructions_hint,
+            onTap: () => unawaited(
+              _disableDeliveryInstructionsAndRetry(job, deliveryOffTargets),
+            ),
+          ),
         if (retryable)
           AdaptiveSettingsRow(
             key: const ValueKey<String>('tts-studio-job-retry'),
@@ -2427,6 +2448,37 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           ),
       ],
     );
+  }
+
+  Future<void> _disableDeliveryInstructionsAndRetry(
+    TtsRenderJob job,
+    List<TtsVoicePreset> targets,
+  ) async {
+    final Set<String> targetIds = <String>{
+      for (final TtsVoicePreset p in targets) p.id,
+    };
+    final List<TtsVoicePreset> stored = _tts.store.loadPresets();
+    final List<TtsVoicePreset> updated = <TtsVoicePreset>[
+      for (final TtsVoicePreset p in stored)
+        if (targetIds.contains(p.id))
+          p.copyWith(
+            params: <String, String>{
+              ...p.params,
+              OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey:
+                  OpenAiCompatibleTtsDescriptor.deliveryOff,
+            },
+          )
+        else
+          p,
+    ];
+    await _tts.store.savePresets(updated);
+    if (mounted) {
+      setState(_reloadPresets);
+      FushiToast.show(
+        msg: t.audiobook_studio_disable_delivery_instructions_done,
+      );
+    }
+    await _queue.retry(job.id);
   }
 
   void _toggleRegen(int sentence) {
