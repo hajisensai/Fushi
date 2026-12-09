@@ -11,9 +11,12 @@ import 'package:fushi/src/pages/implementations/srs/srs_field_ai_prompt_editor_p
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_formatted_text.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiRoleColors;
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -100,7 +103,7 @@ Future<void> _tap(WidgetTester tester, String key) async {
 }
 
 String _selectable(WidgetTester tester, String key) =>
-    tester.widget<SelectableText>(_key(key)).data!;
+    tester.widget<FushiSelectableText>(_key(key)).data!;
 
 /// 带格式预览（Text.rich）的纯文字。
 String _richText(WidgetTester tester, String key) =>
@@ -1011,16 +1014,25 @@ void main() {
     final FushiCard errorCard = tester.widget<FushiCard>(
       _key('srs-field-ai-reply-error'),
     );
-    expect(errorCard.tone, FushiCardTone.error);
-    // MD3：柔和错误底（抽屉面 + 12% 错误色），不是饱和的 errorContainer 大色块。
-    final ColorScheme scheme = Theme.of(
-      tester.element(_key('srs-field-ai-reply-error')),
-    ).colorScheme;
+    // 柔和错误底：抬升面 + 12% 危险色、半透明危险色描边，不是饱和的 errorContainer 大色块；
+    // 颜色只经语义色 FushiRoleColors（MD3 抬升面 = surfaceContainerHigh、危险色 = error）。
+    final BuildContext cardContext = tester.element(
+      _key('srs-field-ai-reply-error'),
+    );
+    final FushiRoleColors roles = FushiRoleColors.of(cardContext);
+    final ColorScheme scheme = Theme.of(cardContext).colorScheme;
     expect(
       errorCard.color,
       Color.alphaBlend(
         scheme.error.withValues(alpha: 0.12),
         scheme.surfaceContainerHigh,
+      ),
+    );
+    expect(
+      errorCard.color,
+      Color.alphaBlend(
+        roles.destructive.withValues(alpha: 0.12),
+        roles.raisedSurface,
       ),
     );
     expect(errorCard.color, isNot(scheme.errorContainer));
@@ -1079,7 +1091,7 @@ void main() {
     await _tap(tester, 'srs-field-ai-show-reply');
     expect(
       tester
-          .widget<SelectableText>(_key('srs-field-ai-raw-reply'))
+          .widget<FushiSelectableText>(_key('srs-field-ai-raw-reply'))
           .style
           ?.fontFamily,
       mono,
@@ -1094,7 +1106,7 @@ void main() {
     );
     expect(
       tester
-          .widget<SelectableText>(_key('srs-field-ai-prompt-preview-user'))
+          .widget<FushiSelectableText>(_key('srs-field-ai-prompt-preview-user'))
           .style
           ?.fontFamily,
       mono,
