@@ -169,6 +169,150 @@ class SrsDeckSummary {
   final bool rwkvScheduled;
 }
 
+/// 学习 / 重学卡的提前窗口：`dueAt` 不晚于「此刻 + 这么久」的学习卡就算进牌组计数的学习数（[SrsDeckSummary.learnCount]）
+/// 并可以出卡（与 Anki 的 learn ahead limit 同为 20 分钟）。值归内核（`native/fushi_fsrs/src/store/queue.rs`
+/// `LEARN_AHEAD_MS`）；这里的副本只给「学习卡哪一刻进入计数」的预排用（桌面小组件的到期预排），与内核的一致由
+/// `packages/fushi_engine/test/srs/srs_deck_summaries_at_test.dart` 按计数行为钉住。
+const Duration kSrsLearnAhead = Duration(minutes: 20);
+
+/// 每张待复习卡做完的期望用时（毫秒），按卡所在的队列（[SrsDbStore.dueCost]，内核读 `due_cost`）。取样（最近 10 个
+/// 有作答的 SRS 日）与估算（平均作答用时、实测的学习步数、通过率，样本少时向先验收缩）只在内核
+/// `native/fushi_fsrs/src/store/due_cost.rs` 里做；这里只把计数乘上去，各处（小组件、首页）不另写一份估算。
+class SrsDueCost {
+  const SrsDueCost({
+    required this.newMs,
+    required this.learnMs,
+    required this.reviewMs,
+    required this.samples,
+  });
+
+  /// 内核 `due_cost` 读的结果（`{new, learn, review, samples}`，也是远程存储的回包形状）。
+  factory SrsDueCost.fromJson(Map<String, Object?> j) => SrsDueCost(
+    newMs: j['new']! as int,
+    learnMs: j['learn']! as int,
+    reviewMs: j['review']! as int,
+    samples: j['samples']! as int,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'new': newMs,
+    'learn': learnMs,
+    'review': reviewMs,
+    'samples': samples,
+  };
+
+  final int newMs;
+  final int learnMs;
+  final int reviewMs;
+
+  /// 估算用到的最近作答条数；0 = 还没有作答，三个数都是默认值。
+  final int samples;
+
+  /// 新卡 [newCount]、学习中 [learnCount]、复习 [reviewCount] 张都做完的期望用时。
+  Duration etaFor({
+    required int newCount,
+    required int learnCount,
+    required int reviewCount,
+  }) {
+    int nonNeg(int n) => n < 0 ? 0 : n;
+    return Duration(
+      milliseconds:
+          nonNeg(newCount) * newMs +
+          nonNeg(learnCount) * learnMs +
+          nonNeg(reviewCount) * reviewMs,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SrsDueCost &&
+      other.newMs == newMs &&
+      other.learnMs == learnMs &&
+      other.reviewMs == reviewMs &&
+      other.samples == samples;
+
+  @override
+  int get hashCode => Object.hash(newMs, learnMs, reviewMs, samples);
+
+  @override
+  String toString() =>
+      'SrsDueCost(new: $newMs, learn: $learnMs, review: $reviewMs, samples: $samples)';
+}
+
+/// 每张待复习卡做完的期望用时，整个 profile 一份（[all]）、每个顶层牌组一份（[roots]）：慢的汉字牌组与快的词汇牌组
+/// 各用各的（[SrsDbStore.dueCost]，内核读 `due_cost`）。顶层牌组的那份由它子树里的作答估算、向 [all] 收缩，所以
+/// 答得少的牌组接近整体；取样里没有作答的顶层牌组不在 [roots] 里，用 [all]。
+class SrsDueCosts {
+  const SrsDueCosts({
+    required this.all,
+    this.roots = const <String, SrsDueCost>{},
+  });
+
+  /// 内核 `due_cost` 读的结果（`{all: {...}, roots: {顶层牌组 ID: {...}}}`，也是远程存储的回包形状）。
+  factory SrsDueCosts.fromJson(Map<String, Object?> j) => SrsDueCosts(
+    all: SrsDueCost.fromJson(j['all']! as Map<String, Object?>),
+    roots: <String, SrsDueCost>{
+      for (final MapEntry<String, Object?> e
+          in (j['roots']! as Map<String, Object?>).entries)
+        e.key: SrsDueCost.fromJson(e.value! as Map<String, Object?>),
+    },
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'all': all.toJson(),
+    'roots': <String, Object?>{
+      for (final MapEntry<String, SrsDueCost> e in roots.entries)
+        e.key: e.value.toJson(),
+    },
+  };
+
+  /// 整个 profile 的每卡用时：不知道卡在哪个牌组时用它（小组件预排里陆续进入计数的学习卡）。
+  final SrsDueCost all;
+
+  /// 顶层牌组 ID → 它的每卡用时。
+  final Map<String, SrsDueCost> roots;
+
+  /// 顶层牌组 [rootDeckId] 的每卡用时（没有自己的作答 = [all]）。
+  SrsDueCost of(String rootDeckId) => roots[rootDeckId] ?? all;
+
+  /// 牌组列表的行（[SrsDbStore.deckSummaries] / [SrsDbStore.deckSummariesAt]）里的卡都做完的期望用时：只看顶层行
+  /// （[SrsDeckSummary.depth] 为 0，计数已含整棵子树，子牌组的行不再加），每个顶层牌组的计数乘它自己的每卡用时。
+  Duration etaFor(Iterable<SrsDeckSummary> decks) {
+    Duration out = Duration.zero;
+    for (final SrsDeckSummary d in decks) {
+      if (d.depth != 0) continue;
+      out += of(d.deck.id).etaFor(
+        newCount: d.newCount,
+        learnCount: d.learnCount,
+        reviewCount: d.reviewCount,
+      );
+    }
+    return out;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SrsDueCosts &&
+      other.all == all &&
+      other.roots.length == roots.length &&
+      roots.entries.every(
+        (MapEntry<String, SrsDueCost> e) => other.roots[e.key] == e.value,
+      );
+
+  @override
+  int get hashCode => Object.hash(
+    all,
+    Object.hashAllUnordered(
+      roots.entries.map(
+        (MapEntry<String, SrsDueCost> e) => Object.hash(e.key, e.value),
+      ),
+    ),
+  );
+
+  @override
+  String toString() => 'SrsDueCosts(all: $all, roots: $roots)';
+}
+
 /// 今天（[SrsDbStore.dayContext] 的日界）已做的复习：首页复习条的「今日」一行。口径与复习统计页
 /// 「今天」一节（内核 `stats_report` 的 `todayStats`，不按牌组筛选）相同：有效复习投影里的评分复习。
 class SrsTodayReviewSummary {
@@ -5194,16 +5338,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 一次排队命令的请求（Rust `study`，native/fushi_fsrs/src/store/study.rs）：牌组计数（每日上限、子树截断、
   /// 今天已学量）与出卡都在内核的一个读快照里算，Dart 只给「此刻」、日界与 RWKV 分数（[_instantInput]）。
-  /// [deckId] 为 null = 全部牌组（牌组列表），不出卡。
+  /// [deckId] 为 null = 全部牌组（牌组列表），不出卡。[atMs] 为 null = 此刻（[now]）；给了就按那一刻排队
+  /// （[deckSummariesAt]）：日界、今天已学量、RWKV 分数都按那一刻取。
   Future<Map<String, Object?>> _studyRequest(
     SrsDeckTree tree,
     String? deckId, {
     bool pick = false,
     Set<String> exclude = const <String>{},
     SrsCustomStudy? custom,
+    int? atMs,
   }) async {
     final SrsDayContext day = await dayContext();
-    final (int nowMs, _) = now();
+    final int nowMs = atMs ?? now().$1;
     final List<String> decks = deckId == null
         ? <String>[for (final SrsDeckView d in tree.decks) d.id]
         : tree.subtree(deckId);
@@ -5376,9 +5522,25 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 牌组列表：每个牌组（含子树）的新卡 / 学习 / 到期数（一次排队命令）。
   @override
-  Future<List<SrsDeckSummary>> deckSummaries() async {
+  Future<List<SrsDeckSummary>> deckSummaries() => _deckSummaries(null);
+
+  /// 假如在 [atMs]（epoch 毫秒，不早于此刻）打开牌组列表会看到的计数：与 [deckSummaries] 同一条排队命令，只是
+  /// 「此刻」换成 [atMs]。内核据此按那一天算每日上限与子树截断（那天还没学过：新卡额度重新放出，复习上限从头算）、
+  /// 到期复习（含今天没做完、那天仍到期的积压）与学习卡（`dueAt` 不晚于 [atMs] + [kSrsLearnAhead]）；RWKV 牌组的
+  /// 回忆率也按那一天取（[_instantInput]）。给桌面小组件预排「明天开始时」的待复习数用（复习统计一类，不过线：
+  /// 远程复习库没有这个能力）。
+  ///
+  /// 只是当前数据的投影：在那之前做的复习、改的设置都不在里面。
+  Future<List<SrsDeckSummary>> deckSummariesAt(int atMs) =>
+      _deckSummaries(atMs);
+
+  Future<List<SrsDeckSummary>> _deckSummaries(int? atMs) async {
     final SrsDeckTree tree = await deckTree();
-    final Map<String, Object?> request = await _studyRequest(tree, null);
+    final Map<String, Object?> request = await _studyRequest(
+      tree,
+      null,
+      atMs: atMs,
+    );
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
     final Map<String, Object?> studied = await _sync2(
@@ -5438,6 +5600,20 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       durationMs: row['ms']! as int,
       again: row['again']! as int,
     );
+  }
+
+  /// 每张待复习卡做完的期望用时，整体一份、每个顶层牌组一份（[SrsDueCosts]）：内核读 `due_cost` 从现在往回取最近
+  /// 10 个有作答的 SRS 日（日界按 [dayContext]）的有效作答估算，沿 `(profile, 时刻)` 索引倒着扫、够数就停，不读整库；
+  /// 作答按卡现在的顶层牌组归类（内核自己的牌组树）。
+  @override
+  Future<SrsDueCosts> dueCost() async {
+    final SrsDayContext day = await dayContext();
+    final int nowMs = now().$1;
+    final Map<String, Object?> row = (await _read('due_cost', <String, Object?>{
+      'todayStart': day.dayStartMs(day.dayIndexOf(nowMs)),
+      'to': nowMs + 1,
+    })).json;
+    return SrsDueCosts.fromJson(row);
   }
 
   /// 每日上限单位的存量牌组：还没写过单位（[SrsDeckView.limitUnitSet]），且自己或子树里有卡在**本机第一次跑懂单位

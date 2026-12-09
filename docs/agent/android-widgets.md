@@ -127,7 +127,8 @@ All user-visible strings are already localized and formatted in Dart.
     "new": 20, "learn": 18, "review": 90,            // fushi only
     "reviewedToday": 52,                             // fushi only
     "dueTomorrow": 75,                               // fushi only
-    "timeline": [ { "at": 1793603600000, "due": 131 } ],  // fushi only: future change points only
+    "etaShort": "12m", "etaLong": "~12 min",          // fushi only, due > 0 and the estimate setting on
+    "timeline": [ { "at": 1793603600000, "due": 131, "etaShort": "13m", "etaLong": "~13 min" } ],  // fushi only: future change points only
     "ankiPackage": "com.ichi2.anki"                  // anki only: package to query / launch
   },
 
@@ -177,17 +178,41 @@ All user-visible strings are already localized and formatted in Dart.
 
 ### Time-dependent fields (resolved natively, never recomputed)
 
-- `srs.timeline` (`buildWidgetSrsDueTimeline`): learning / relearning cards ripen at their exact
-  `dueAt` (merged per minute, per hour past 40 points); at the SRS day boundary (store's
-  `dayIndexOf`, binary-searched on the epoch-minute grid, i.e. the true boundary rounded up to
-  the whole minute and independent of the sample time) the reviews due on the next SRS day are
-  added. That increment is an approximation: it ignores the daily review limit (may
-  over-count) and the next day's new-card allowance / today's unfinished backlog (may
-  under-count); the next sample's `srs.due` is exact. Horizon 24 h. Only points after
-  `generatedAt` whose count differs are sent ("now" is `srs.due`), and every point is
-  minute-aligned, so snapshots sampled seconds apart sign the same and the publisher's
-  signature dedup still works. Native: the count shown at time
-  *t* is the last point with `at <= t`, else `srs.due`.
+- `srs.timeline` (`buildWidgetSrsDueTimeline`): every point is the count the deck list would show
+  at that moment. Learning / relearning cards are added one by one when they enter the kernel's
+  learn-ahead window (`dueAt - 20 min`, Dart `kSrsLearnAhead` = Rust `queue.rs` `LEARN_AHEAD_MS`;
+  cards already inside it are part of `srs.due`), merged per minute, per hour past 40 points. At
+  the next SRS day start (`widgetSrsNextDayStart`: the store's `SrsDayContext.dayStartMs`,
+  configurable rollover, always on a whole minute, independent of the sample time) the count is
+  replaced by the kernel's own deck counts for that moment (`SrsDbStore.deckSummariesAt`, the same
+  `study` command the deck list uses with `now` = the boundary: that day's daily limits and
+  subtree caps, the new-card allowance opened again, today's unfinished backlog, learning cards
+  already in the window, RWKV decks scored for that day); learning cards entering later still add
+  one each. If those counts are unknown (RWKV not ready) the timeline stops before the boundary.
+  Horizon 24 h. Only points after `generatedAt` whose count differs are sent ("now" is
+  `srs.due`), and every point is minute-aligned, so snapshots sampled seconds apart sign the same
+  and the publisher's signature dedup still works. Native: the count shown at time *t* is the last
+  point with `at <= t`, else `srs.due`; the time estimate is taken from the same point (one
+  resolver for both, so count and estimate never disagree).
+- Time to finish (`srs.etaShort` / `etaLong`): the kernel read `due_cost`
+  (`native/fushi_fsrs/src/store/due_cost.rs`, Dart `SrsDbStore.dueCost`) samples the answers of the
+  last 10 SRS days that have any (so a break does not drop the history) and turns them into an
+  expected time per due card for new / learning / review cards: average answer time (capped at
+  60 s per answer; untimed imported answers only count for rates), learning steps per new card and
+  relearning steps per lapse measured from the history, pass rates. Every quantity is shrunk toward
+  a prior worth 10 answers (20 s per answer, 85 % step pass, 90 % review pass, one step per new
+  card / lapse), so a few answers on day one do not swing it. The result is one cost for the whole
+  profile (`all`) and one per top-level deck (`roots`): each answer is attributed to the top-level
+  deck its card is in now (the kernel's own deck tree, `DeckTree::root_of`), and a deck's costs are
+  shrunk toward the profile-wide ones (hierarchical prior; the profile-wide ones toward the fixed
+  prior), so a slow kanji deck and a fast vocab deck no longer share one average; top-level decks
+  without answers use `all`. Dart (`SrsDueCosts.etaFor`, shared with the Home panel) multiplies
+  each top-level deck row's counts (they include the subtree) by that deck's costs: now from the
+  current deck rows, at the next SRS day start from that moment's rows; each learning card entering
+  the window along the timeline adds `all.learn` (its deck is not known there). It formats the
+  text (`formatSrsDueEta`). Native code only displays it. Hidden while RWKV due counts are still pending. Off with Settings →
+  Widgets → "Show time to finish" (pref `widget_show_srs_eta`). Not available for AnkiDroid (its
+  provider API has no answer history).
 - `rollover`: the day-dependent blocks (`today`, `goals`, `week`, `month`, `streak`, `heatmap`)
   re-run by the same Dart builder for the next stat day — today zeroed, the streak kept when
   today had activity and broken otherwise, arrays shifted by one. Native swaps them in once
@@ -218,7 +243,7 @@ missing keys (own English fallback).
 
 - v1: `kind_book kind_manga kind_video resume today streak srsDue srsOff review srsDone recent weekly books manga video lookup openToSetUp`
 - dashboard: `dashboardTitle reading listening watching games goal ofGoal longest vsLastWeek thisMonth activeDays`
-- review: `providerFushi providerAnki srsNew srsLearn reviewedToday dueTomorrow reviewNow openAnki allCaughtUp srsSetup ankiPermission`
+- review: `providerFushi providerAnki srsNew srsLearn reviewedToday dueTomorrow reviewNow openAnki allCaughtUp srsSetup ankiPermission srsEtaHint`
 - vocabulary / goals / shortcuts: `vocabTitle nextWord lookUp noVocab goalsTitle noGoals vocab stats settings`
 - time templates: `updatedAgo agoNow agoMinutes agoHours agoDays`
 - extras: `openToRefresh zeroTime streakSrs weekReviews weekGoalDays recentDays`

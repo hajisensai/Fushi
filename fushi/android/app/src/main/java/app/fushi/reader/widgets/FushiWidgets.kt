@@ -49,7 +49,7 @@ class ContinueWidget : FushiGlanceWidget() {
 @Composable
 private fun ContinueContent(snapshot: WidgetSnapshot, item: WidgetMedia, bitmap: android.graphics.Bitmap?, hide: Boolean) {
     val size = sizeClass()
-    val kindLabel = snapshot.label("kind_${item.kind}", item.kind.replaceFirstChar { it.uppercase() })
+    val kindLabel = snapshot.kindLabel(item.kind)
     // Privacy: the kind label stands in for the title, and there is no cover.
     val title = if (hide) kindLabel else item.title
     val percent = (item.progress * 100).roundToInt().let { if (it == 0 && item.progress > 0f) 1 else it }
@@ -60,7 +60,7 @@ private fun ContinueContent(snapshot: WidgetSnapshot, item: WidgetMedia, bitmap:
                 Spacer(GlanceModifier.width(12.dp))
             }
             Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                Label(if (hide) snapshot.label("resume", "Continue") else kindLabel, GlanceTheme.colors.primary)
+                Label(if (hide) snapshot.label("resume") else kindLabel, GlanceTheme.colors.primary)
                 Title(title, maxLines = if (size.tall) 3 else 2)
                 if (!hide && item.subtitle.isNotEmpty()) Label(item.subtitle)
                 Spacer(GlanceModifier.height(8.dp))
@@ -87,7 +87,7 @@ private fun ContinueContent(snapshot: WidgetSnapshot, item: WidgetMedia, bitmap:
                 }
                 Spacer(GlanceModifier.height(4.dp))
                 Text(
-                    snapshot.label("resume", "Resume"),
+                    snapshot.label("resume"),
                     style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
                 )
             }
@@ -130,7 +130,7 @@ private fun ShelfContent(
     val shown = if (size.wide) covers else covers.take(2)
     WidgetRoot(url = null) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
-            Label(snapshot.label("recent", "Recently opened"), GlanceTheme.colors.primary)
+            Label(snapshot.label("recent"), GlanceTheme.colors.primary)
             Spacer(GlanceModifier.height(6.dp))
             Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                 shown.forEachIndexed { index, (media, bitmap) ->
@@ -142,7 +142,7 @@ private fun ShelfContent(
                         Cover(media, bitmap, GlanceModifier.fillMaxWidth().defaultWeight(), hidden = hide)
                         Spacer(GlanceModifier.height(3.dp))
                         Text(
-                            if (hide) snapshot.label("kind_${media.kind}", media.kind) else media.title,
+                            if (hide) snapshot.kindLabel(media.kind) else media.title,
                             maxLines = 1,
                             style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 11.sp),
                         )

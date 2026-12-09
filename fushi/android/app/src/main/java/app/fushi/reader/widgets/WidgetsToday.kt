@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
 class TodayWidget : FushiGlanceWidget() {
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
-        if (snapshot == null) SetupHint(null, "Open Fushi to set up this widget")
+        if (snapshot == null) SetupHint(null)
         else TodayContent(context, snapshot)
     }
 }
@@ -88,7 +88,7 @@ private fun CategoryRow(context: Context, cat: WidgetCategory, ms: Long, time: S
 private fun TodayContent(context: Context, s: WidgetSnapshot) {
     val size = sizeClass()
     val fresh = isFresh(s)
-    val zero = s.label("zeroTime", "0m")
+    val zero = s.label("zeroTime")
     val total = if (fresh) s.todayTotalMs else 0L
     val totalText = if (fresh) s.todayTime.ifEmpty { zero } else zero
     val hasTimeGoal = s.goalMs > 0
@@ -97,13 +97,13 @@ private fun TodayContent(context: Context, s: WidgetSnapshot) {
     val all = s.categories.filter { categoryVisible(s, it.id) }
     // Compact (narrow) widgets hide zero categories and cap the list so the total stays readable.
     val cats = if (size.wide) all else all.filter { fresh && it.ms > 0 }.take(if (size.tall) 4 else 2)
-    val streakText = s.label("streak", "Streak") + " " + s.streak
+    val streakText = s.label("streak") + " " + s.streak
 
-    WidgetRoot(url = "fushi://widget/stats") {
+    WidgetRoot(url = WidgetLinks.STATS) {
         if (size.wide && !size.tall) {
             Row(modifier = GlanceModifier.fillMaxSize()) {
                 Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                    Label(s.withProfile(s.label("today", "Today")), GlanceTheme.colors.primary)
+                    Label(s.withProfile(s.label("today")), GlanceTheme.colors.primary)
                     Text(
                         totalText,
                         maxLines = 1,
@@ -130,7 +130,7 @@ private fun TodayContent(context: Context, s: WidgetSnapshot) {
         } else {
             Column(modifier = GlanceModifier.fillMaxSize()) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Label(s.withProfile(s.label("today", "Today")), GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
+                    Label(s.withProfile(s.label("today")), GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
                     if (size.wide) Label(streakText)
                 }
                 Text(
@@ -179,9 +179,9 @@ class GoalsWidget : FushiGlanceWidget() {
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         if (snapshot == null) {
-            SetupHint(null, "Open Fushi to set up this widget")
+            SetupHint(null)
         } else if (snapshot.goals.isEmpty()) {
-            SetupHint(null, snapshot.label("noGoals", "Set goals in Fushi"), "fushi://widget/settings/widgets")
+            MessageHint(snapshot.label("noGoals"), WidgetLinks.SETTINGS_WIDGETS)
         } else {
             GoalsContent(snapshot)
         }
@@ -392,11 +392,11 @@ private fun GoalsContent(s: WidgetSnapshot) {
     val cellW = GoalsLayoutPolicy.cellWidth(size.width.value, layout.columns)
     val listTextW = GoalsLayoutPolicy.listTextWidth(size.width.value, layout.columns)
     val title = if (GoalsLayoutPolicy.allDaily(s.goals.map { it.period })) {
-        s.label("goalsTitle", "Daily goals")
+        s.label("goalsTitle")
     } else {
-        s.label("goalsTitleMixed", "Goals")
+        s.label("goalsTitleMixed")
     }
-    WidgetRoot(url = "fushi://widget/stats") {
+    WidgetRoot(url = WidgetLinks.STATS) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Label(title, GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
@@ -446,7 +446,7 @@ private fun GoalsContent(s: WidgetSnapshot) {
             }
             if (layout.more > 0) {
                 Label(
-                    s.template("goalsMore", "+{n} more", "n" to layout.more.toString()),
+                    s.template("goalsMore", "n" to layout.more.toString()),
                     GlanceTheme.colors.primary,
                     GlanceModifier.fillMaxWidth(),
                     11,
@@ -467,7 +467,7 @@ class GoalsReceiver : GlanceAppWidgetReceiver() {
 class StreakWidget : FushiGlanceWidget() {
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
-        if (snapshot == null) SetupHint(null, "Open Fushi to set up this widget")
+        if (snapshot == null) SetupHint(null)
         else StreakContent(snapshot)
     }
 }
@@ -534,13 +534,13 @@ internal fun Heatmap(minutes: List<Int>, cell: Dp, gap: Dp = 3.dp, todayColumn: 
 @Composable
 private fun StreakContent(s: WidgetSnapshot) {
     val size = sizeClass()
-    val longest = s.label("longest", "Longest") + " " + s.streakLongest
-    val srs = s.streakSrsCurrent?.let { s.label("streakSrs", "Reviews") + " " + it }
-    WidgetRoot(url = "fushi://widget/stats") {
+    val longest = s.label("longest") + " " + s.streakLongest
+    val srs = s.streakSrsCurrent?.let { s.label("streakSrs") + " " + it }
+    WidgetRoot(url = WidgetLinks.STATS) {
         if (size.wide && !size.tall) {
             Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
-                    Label(s.label("streak", "Streak"), GlanceTheme.colors.primary)
+                    Label(s.label("streak"), GlanceTheme.colors.primary)
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             s.streak.toString(),
@@ -558,7 +558,7 @@ private fun StreakContent(s: WidgetSnapshot) {
             Column(modifier = GlanceModifier.fillMaxSize()) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
-                        Label(s.label("streak", "Streak"), GlanceTheme.colors.primary)
+                        Label(s.label("streak"), GlanceTheme.colors.primary)
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 s.streak.toString(),
@@ -604,7 +604,7 @@ class StreakReceiver : GlanceAppWidgetReceiver() {
 class WeekWidget : FushiGlanceWidget() {
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
-        if (snapshot == null || snapshot.weekMinutes.isEmpty()) SetupHint(snapshot, "Open Fushi to set up this widget")
+        if (snapshot == null || snapshot.weekMinutes.isEmpty()) SetupHint(snapshot)
         else WeekContent(snapshot)
     }
 }
@@ -632,14 +632,14 @@ private fun WeekContent(s: WidgetSnapshot) {
     val barMax = if (size.large) 64.dp else if (size.wide) 44.dp else 36.dp
     val barMin = 4.dp
     val extras = buildList {
-        s.weekGoalDays?.let { add(s.label("weekGoalDays", "Goal days") + " " + it + "/7") }
-        s.weekReviews?.let { add(s.label("weekReviews", "Reviews") + " " + it) }
+        s.weekGoalDays?.let { add(s.label("weekGoalDays") + " " + it + "/7") }
+        s.weekReviews?.let { add(s.label("weekReviews") + " " + it) }
     }
-    WidgetRoot(url = "fushi://widget/stats") {
+    WidgetRoot(url = WidgetLinks.STATS) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
-                    Label(s.label("weekly", "Study time"), GlanceTheme.colors.primary)
+                    Label(s.label("weekly"), GlanceTheme.colors.primary)
                     Text(
                         s.weekTime,
                         maxLines = 1,
@@ -649,7 +649,7 @@ private fun WeekContent(s: WidgetSnapshot) {
                 Column(horizontalAlignment = Alignment.End) {
                     DeltaText(s)
                     if (size.wide && s.weekPrevTime.isNotEmpty()) {
-                        Label(s.label("vsLastWeek", "vs") + " " + s.weekPrevTime, size = 11)
+                        Label(s.label("vsLastWeek") + " " + s.weekPrevTime, size = 11)
                     }
                 }
             }
@@ -684,7 +684,7 @@ private fun WeekContent(s: WidgetSnapshot) {
             if (size.large && s.monthMinutes.isNotEmpty()) {
                 Gap(8)
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Label(s.label("recentDays", "Last 35 days"), GlanceTheme.colors.onSurfaceVariant, GlanceModifier.defaultWeight(), 11)
+                    Label(s.label("recentDays"), GlanceTheme.colors.onSurfaceVariant, GlanceModifier.defaultWeight(), 11)
                     if (s.monthTime.isNotEmpty()) Label(s.monthTime, size = 11)
                 }
                 Gap(3)

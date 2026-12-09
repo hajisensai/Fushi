@@ -113,6 +113,18 @@ SettingsDestination buildWidgetsDestination() {
               );
             },
           ),
+          SettingsSwitchItem(
+            id: 'widgets.show_srs_eta',
+            title: t.widget_settings_show_eta,
+            subtitle: t.widget_settings_show_eta_hint,
+            icon: FushiIcons.schedule,
+            defaultValue: true,
+            value: (SettingsContext c) => c.appModel.prefsRepo.widgetShowSrsEta,
+            onChanged: (SettingsContext c, bool v) async {
+              await c.appModel.setWidgetShowSrsEta(v);
+              c.refresh();
+            },
+          ),
         ],
       ),
     ],

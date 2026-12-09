@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart'
+    show SrsDbStore, kSrsLearnAhead;
+import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 
 import 'package:fushi/src/pages/implementations/stat_summary.dart'
     show computeWeekOverWeekPercent;
@@ -95,6 +98,7 @@ const List<String> kWidgetLabelKeys = <String>[
   'allCaughtUp',
   'srsSetup',
   'ankiPermission',
+  'srsEtaHint',
   // 词汇 / 目标 / 快捷入口
   'vocabTitle',
   'nextWord',
@@ -261,91 +265,121 @@ class WidgetImmersionInput {
   }
 }
 
-/// 复习到期预排的一个节点：从 [at]（epoch 毫秒）起待复习数是 [due]。
-typedef WidgetSrsDueStep = ({int at, int due});
+/// 复习到期预排的一个节点：从 [at]（epoch 毫秒）起待复习数是 [due]，做完它们的期望用时是 [etaMs]（0 = 不估算）。
+typedef WidgetSrsDueStep = ({int at, int due, int etaMs});
 
-/// 不打开 app 时待复习数怎么变（纯函数，给 `srs.timeline` 用）：
+/// 「做完还要多久」的两种写法（调用方按 i18n 排好）：1×1 / 锁屏圆形用 [short]（"12m"），别处用 [long]（"~12 min"）。
+typedef WidgetEtaText = ({String short, String long});
+
+/// 下一个 SRS 日开始那一刻的待复习数 [due] 与做完它们的期望用时 [etaMs]（0 = 不估算）。取自内核按那一刻排队
+/// 算的牌组汇总（[SrsDbStore.deckSummariesAt]，与首页复习条同一口径的顶层行之和）：含那天的每日上限与子树截断、
+/// 重新放出的新卡额度、今天没做完的积压，以及那一刻已进入提前窗口的学习卡。
+typedef WidgetSrsDayStart = ({int due, int etaMs});
+
+/// 「现在」之后第一个 SRS 日的开始时刻：store 的日界（[SrsDayContext.dayStartMs]，可配翻日时刻，落在整分钟上），
+/// 只取决于那一天本身、不随采集时刻漂移。超出 [horizon] 时为 null。
+int? widgetSrsNextDayStart(
+  SrsDayContext day,
+  int nowMs, {
+  Duration horizon = kWidgetSrsTimelineHorizon,
+}) {
+  final int at = day.dayStartMs(day.dayIndexOf(nowMs) + 1);
+  return at > nowMs && at <= nowMs + horizon.inMilliseconds ? at : null;
+}
+
+/// 不打开 app 时待复习数怎么变（纯函数，给 `srs.timeline` 用）。每个节点的数 = 那一刻打开牌组列表会看到的数：
 ///
 /// - 第一项 = 现在，[dueNow] 原样（与首页复习条同一份牌组汇总，含每日上限）。
-/// - 学习中 / 重学卡按各自精确到毫秒的 `dueAt` 陆续到期，逐张加上。
-/// - 跨过 SRS 日边界（[dayIndexOf] 换日的那一刻，二分到分钟）时再加上新一天到期的
-///   复习卡 [reviewsDueNextDay]——日边界按 store 的口径（可配重置时刻），不假设零点。
+/// - 学习中 / 重学卡在**进入提前窗口**的那一刻（`dueAt` − [learnAhead]，与内核计数的学习数同一判据，
+///   [kSrsLearnAhead]）逐张加上；此刻已在窗口里的已经算在 [dueNow] 里，不再加。
+/// - 到了下一个 SRS 日的开始 [nextDayAt]（[widgetSrsNextDayStart]），数换成内核按那一刻算的 [nextDay]；之后进入
+///   窗口的学习卡照样逐张加在它上面（那一刻已进窗口的已含在 [nextDay] 里）。[nextDayAt] 给了而 [nextDay] 为 null
+///   = 那一刻的数不知道（RWKV 还没准备好 / 读失败）：只排到日边界之前，不拿今天的数顶。
 ///
-/// 节点只在计数变化时产生，同一分钟到期的合成一个；超过 [maxSteps] 个时合并到整点，
-/// 仍超出就截断（日边界那一点总保留）。到期时刻都向上取整：小组件宁可晚一分钟显示，
-/// 不提前显示还没到期的卡。
+/// 节点只在计数变化时产生，同一分钟进入的合成一个；超过 [maxSteps] 个时合并到整点，仍超出就截断（日边界那一点
+/// 总保留）。学习卡的时刻都向上取整：小组件宁可晚一分钟显示，不提前显示还没到的卡；日边界本身就在整分钟上。
+///
+/// 期望用时跟着计数走：现在是 [etaNowMs]，日边界是 `nextDay.etaMs`，此后每张进入窗口的学习卡加 [learnStepMs]
+/// （整体的每卡用时 `SrsDueCosts.all`：进入计数的学习卡不知道在哪个牌组）。[learnStepMs] 为 null = 不估算，
+/// 各节点的 `etaMs` 都是 0。
 List<WidgetSrsDueStep> buildWidgetSrsDueTimeline({
   required int nowMs,
   required int dueNow,
   required Iterable<int> learningDueAts,
-  required int Function(int ms) dayIndexOf,
-  required int reviewsDueNextDay,
+  int? nextDayAt,
+  WidgetSrsDayStart? nextDay,
+  int etaNowMs = 0,
+  int? learnStepMs,
+  Duration learnAhead = kSrsLearnAhead,
   Duration horizon = kWidgetSrsTimelineHorizon,
   int maxSteps = kWidgetSrsTimelineMaxSteps,
 }) {
   final int end = nowMs + horizon.inMilliseconds;
-  final int? boundary = _nextSrsDayBoundary(nowMs, end, dayIndexOf);
-  final List<int> ripening = <int>[
-    for (final int at in learningDueAts)
-      if (at > nowMs && at <= end) at,
+  final int? boundary =
+      nextDayAt != null && nextDayAt > nowMs && nextDayAt <= end
+      ? nextDayAt
+      : null;
+  final WidgetSrsDayStart? dayStart = boundary == null ? null : nextDay;
+  // 日边界之后的数不知道时，只排到边界之前。
+  final int until = boundary != null && dayStart == null ? boundary - 1 : end;
+  final int ahead = learnAhead.inMilliseconds;
+  final List<int> entering = <int>[
+    for (final int dueAt in learningDueAts)
+      if (dueAt - ahead > nowMs && dueAt - ahead <= until) dueAt - ahead,
   ]..sort();
 
   int roundUp(int at, int unit) => ((at + unit - 1) ~/ unit) * unit;
   List<int> stepTimes(int unit) {
     final Set<int> times = <int>{
-      for (final int at in ripening) roundUp(at, unit),
+      for (final int at in entering) roundUp(at, unit),
     };
-    if (boundary != null) times.add(boundary);
-    return times.toList()..sort();
+    if (dayStart != null) times.add(boundary!);
+    return <int>[
+      for (final int t in times)
+        if (t <= until || dayStart != null) t,
+    ]..sort();
   }
 
   List<int> times = stepTimes(60 * 1000);
   if (times.length > maxSteps) times = stepTimes(3600 * 1000);
   if (times.length > maxSteps) {
     times = times.take(maxSteps).toList();
-    if (boundary != null && !times.contains(boundary)) {
-      times = <int>[...times.take(maxSteps - 1), boundary]..sort();
+    if (dayStart != null && !times.contains(boundary)) {
+      times = <int>[...times.take(maxSteps - 1), boundary!]..sort();
     }
   }
 
+  final bool estimate = learnStepMs != null;
+  final int learnMs = estimate ? _nonNegative(learnStepMs) : 0;
   final int base = _nonNegative(dueNow);
-  final int nextDay = _nonNegative(reviewsDueNextDay);
-  final List<WidgetSrsDueStep> out = <WidgetSrsDueStep>[(at: nowMs, due: base)];
-  int ripeIndex = 0;
+  final int etaBase = estimate ? _nonNegative(etaNowMs) : 0;
+  // 日边界那一刻已进窗口的学习卡含在 nextDay 里。
+  final int enteredByBoundary = dayStart == null
+      ? 0
+      : entering.where((int at) => at <= boundary!).length;
+  final List<WidgetSrsDueStep> out = <WidgetSrsDueStep>[
+    (at: nowMs, due: base, etaMs: etaBase),
+  ];
+  int entered = 0;
   for (final int t in times) {
     if (t <= nowMs) continue;
-    while (ripeIndex < ripening.length && ripening[ripeIndex] <= t) {
-      ripeIndex++;
+    while (entered < entering.length && entering[entered] <= t) {
+      entered++;
     }
-    final bool pastBoundary = boundary != null && t >= boundary;
-    final int due = base + ripeIndex + (pastBoundary ? nextDay : 0);
-    if (due != out.last.due) out.add((at: t, due: due));
+    final ({int due, int etaMs}) step = dayStart != null && t >= boundary!
+        ? (
+            due: _nonNegative(dayStart.due) + entered - enteredByBoundary,
+            etaMs: estimate
+                ? _nonNegative(dayStart.etaMs) +
+                      (entered - enteredByBoundary) * learnMs
+                : 0,
+          )
+        : (due: base + entered, etaMs: etaBase + entered * learnMs);
+    if (step.due != out.last.due) {
+      out.add((at: t, due: step.due, etaMs: step.etaMs));
+    }
   }
   return out;
-}
-
-/// (from, to] 之后第一个 [dayIndexOf] 比 from 大的**整分钟**时刻；区间内不换日为 null。
-///
-/// 只在整分钟网格（epoch 分钟）上二分，所以结果只取决于真实换日点本身——真实换日
-/// 点向上取整到分钟（与学习步的 roundUp 同一口径），不随 [from] 漂移。否则每次采集
-/// 的 nowMs 不同，`srs.timeline` 就会不同，快照签名去重随之失效。
-int? _nextSrsDayBoundary(int from, int to, int Function(int ms) dayIndexOf) {
-  final int today = dayIndexOf(from);
-  if (dayIndexOf(to) <= today) return null;
-  const int minute = 60 * 1000;
-  // 不变量：dayIndexOf(lo * minute) <= today < dayIndexOf(hi * minute)。
-  // lo * minute <= from（向下取整），hi * minute >= to（向上取整）。
-  int lo = from ~/ minute;
-  int hi = (to + minute - 1) ~/ minute;
-  while (hi - lo > 1) {
-    final int mid = lo + (hi - lo) ~/ 2;
-    if (dayIndexOf(mid * minute) > today) {
-      hi = mid;
-    } else {
-      lo = mid;
-    }
-  }
-  return hi * minute;
 }
 
 /// 热力图一格的档位（0…4）：没学 0；学了但没计时（只有字数 / 页数）1；
@@ -441,6 +475,7 @@ class WidgetSrsInput {
     this.streakLongest = 0,
     this.reviewsByDay = const <int>[],
     this.timeline = const <WidgetSrsDueStep>[],
+    this.etaMs,
   });
 
   final WidgetSrsProvider provider;
@@ -462,6 +497,10 @@ class WidgetSrsInput {
   /// 待复习数的预排（[buildWidgetSrsDueTimeline]）；空 = 不会自己变。快照里只留晚于
   /// 生成时刻、且与前一个计数不同的点（「现在」就是 `srs.due`）。
   final List<WidgetSrsDueStep> timeline;
+
+  /// 此刻的待复习卡做完的期望用时（毫秒）；null = 不估算（设置关了 / 内核没给每卡用时），这时 [timeline] 各节点的
+  /// `etaMs` 也不用。
+  final int? etaMs;
 }
 
 /// 每日词汇的原始输入（释义是未清洗的 HTML / 文本）。
@@ -714,6 +753,7 @@ Map<String, Object?> buildWidgetSnapshot({
   required String Function(int epochMs) formatAge,
   required String Function(String dateKey) weekdayLabel,
   String Function(int ms)? formatTimeLeft,
+  WidgetEtaText Function(int etaMs)? formatEta,
   WidgetDownloadsInput downloads = const WidgetDownloadsInput(),
   WidgetOnDeckInput onDeck = const WidgetOnDeckInput(),
   Map<WidgetImmersionCategory, String> categoryLabels =
@@ -748,6 +788,10 @@ Map<String, Object?> buildWidgetSnapshot({
     0,
   );
   final int reviewedToday = fushi ? _nonNegative(srs.reviewedToday) : 0;
+  // 估算只给 Fushi 复习（AnkiDroid 的公开接口没有作答历史）；设置关了 / 内核没给每卡用时 = null。
+  final WidgetEtaText Function(int etaMs)? eta = fushi && srs.etaMs != null
+      ? formatEta
+      : null;
   final int due = fushi
       ? _nonNegative(srs.newCount) +
             _nonNegative(srs.learnCount) +
@@ -814,7 +858,8 @@ Map<String, Object?> buildWidgetSnapshot({
         'review': _nonNegative(srs.reviewCount),
         'reviewedToday': reviewedToday,
         'dueTomorrow': _nonNegative(srs.dueTomorrow),
-        'timeline': _srsTimelineJson(srs.timeline, generatedAt, due),
+        ..._srsEtaJson(due, srs.etaMs ?? 0, eta),
+        'timeline': _srsTimelineJson(srs.timeline, generatedAt, due, eta),
       },
       if (srs.provider == WidgetSrsProvider.anki)
         'ankiPackage': srs.ankiPackage,
@@ -845,15 +890,27 @@ Map<String, Object?> buildWidgetSnapshot({
   };
 }
 
+/// 「做完还要多久」的两个字段（`etaShort` / `etaLong`，排好的文案）：没有待复习卡、不估算（[eta] 为 null）时不带。
+Map<String, Object?> _srsEtaJson(
+  int due,
+  int etaMs,
+  WidgetEtaText Function(int etaMs)? eta,
+) {
+  if (eta == null || due <= 0) return const <String, Object?>{};
+  final WidgetEtaText text = eta(_nonNegative(etaMs));
+  return <String, Object?>{'etaShort': text.short, 'etaLong': text.long};
+}
+
 /// `srs.timeline`：只留晚于生成时刻、与前一个计数不同的变化点（「现在」= `srs.due`，
 /// 不进数组）。不带生成时刻：否则每次采集签名都变，发布器去重失效。原生侧取
-/// `at <= now` 的最后一点，一点都没过就显示 `srs.due`。
-List<Map<String, int>> _srsTimelineJson(
+/// `at <= now` 的最后一点，一点都没过就显示 `srs.due`（期望用时同样跟着这一点取）。
+List<Map<String, Object?>> _srsTimelineJson(
   List<WidgetSrsDueStep> steps,
   int generatedAt,
   int due,
+  WidgetEtaText Function(int etaMs)? eta,
 ) {
-  final List<Map<String, int>> out = <Map<String, int>>[];
+  final List<Map<String, Object?>> out = <Map<String, Object?>>[];
   int last = due;
   final List<WidgetSrsDueStep> later = <WidgetSrsDueStep>[
     for (final WidgetSrsDueStep s in steps)
@@ -863,7 +920,11 @@ List<Map<String, int>> _srsTimelineJson(
     final int value = _nonNegative(s.due);
     if (value == last) continue;
     last = value;
-    out.add(<String, int>{'at': s.at, 'due': value});
+    out.add(<String, Object?>{
+      'at': s.at,
+      'due': value,
+      ..._srsEtaJson(value, s.etaMs, eta),
+    });
   }
   return out;
 }

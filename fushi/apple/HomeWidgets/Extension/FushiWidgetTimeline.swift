@@ -12,10 +12,11 @@ struct FushiWidgetEntry: TimelineEntry {
   let date: Date
   let snapshot: FushiWidgetSnapshot?
 
-  /// 快照里 Dart 预翻译好的文案（跟随 app 语言）；没有快照时用英文兜底。
-  func label(_ key: String, _ fallback: String) -> String {
-    snapshot?.label(key, fallback) ?? fallback
-  }
+  /// 快照里 Dart 预翻译好的文案（跟随 app 语言）；没有快照时用 app 自己的英文（[fushiWidgetLabelFallbacks]）。
+  func label(_ key: String) -> String { fushiWidgetLabel(key, in: snapshot?.labels) }
+
+  /// `kind_<kind>` 种类名；app 没有这个种类的文案时首字母大写显示。
+  func kindLabel(_ kind: String) -> String { fushiWidgetKindLabel(kind, in: snapshot?.labels) }
 }
 
 /// 所有小组件共用一份快照（与 Android Glance 同一份 JSON）。数据变化时 app 主动
@@ -64,7 +65,9 @@ enum FushiWidgetPreview {
       month: .init(
         minutes: (0..<35).map { ($0 * 37 + 11) % 90 }, time: "21 h", activeDays: 29, firstWeekday: 1),
       streak: .init(current: 17, longest: 40, week: [true, true, false, true, true, true, false]),
-      srs: .init(provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20),
+      srs: .init(
+        provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20,
+        etaShort: "9m", etaLong: "~9 min"),
       vocab: [.init(term: "言葉", definition: "word; language")],
       nowPlaying: .init(
         kind: "audiobook", title: "Audiobook", subtitle: "Author", positionMs: 30, durationMs: 100,

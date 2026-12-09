@@ -25,6 +25,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'deckSummaries': false,
   'limitUnitLegacyDecks': false,
   'todayReviewSummary': false,
+  'dueCost': false,
   'deckSummary': false,
   'studyState': false,
   'cardRow': false,
@@ -127,6 +128,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
   ),
   SrsCollectionOp.todayReviewSummary => (
     SrsCollectionOp.todayReviewSummary.encodeRequest(null),
+    '{}',
+  ),
+  SrsCollectionOp.dueCost => (
+    SrsCollectionOp.dueCost.encodeRequest(null),
     '{}',
   ),
   SrsCollectionOp.deckSummary => (
@@ -458,6 +463,7 @@ List<String>? _resultGoldens(
   SrsCollectionOp.dayContext ||
   SrsCollectionOp.deckSummaries ||
   SrsCollectionOp.todayReviewSummary ||
+  SrsCollectionOp.dueCost ||
   SrsCollectionOp.deckSummary ||
   SrsCollectionOp.studyState ||
   SrsCollectionOp.cardRow ||

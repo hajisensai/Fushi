@@ -2329,6 +2329,12 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    PrefKey<bool>(
+      PreferencesRepository.widgetShowSrsEtaKey,
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 复习同步 v2 的文件夹存储位置：路径是这台设备的磁盘 / 挂载点，换设备恢复带过去没有意义。
     PrefKey<String>(
       PreferencesRepository.srsFolderLocationsKey,
