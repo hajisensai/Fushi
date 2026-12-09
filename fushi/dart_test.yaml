@@ -15,3 +15,5 @@ tags:
     description: Renders the UI redesign preview images; self-skips unless FUSHI_DESIGN_PREVIEW_OUT is set (tool/design_preview/render_previews.sh).
   flutter-gpu:
     description: Renders through package:flutter_gpu; needs `flutter test --enable-impeller --enable-flutter-gpu` and self-skips without it (FUSHI_REQUIRE_FLUTTER_GPU=1 turns the skip into a failure). CI runs them in the "Flutter GPU tests" step.
+  mem-heavy:
+    description: A suite whose own tester takes several GB (a guard that parses the whole repo's sources into syntax trees). Any node runs it; the scheduler cuts batches so that no more of them than the node's memory ceiling holds run in one flutter test (tool/test_flow/dist_plan.dart kDistMemHeavyTag, tool/sched/sched_policy.dart schedMemHeavyMost; BUG-5993).

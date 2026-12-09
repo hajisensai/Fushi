@@ -2073,8 +2073,16 @@ class SchedDaemon {
   /// A test batch of [units] suites needs what batches of its size took
   /// there ([_batchMeasuredOn]) when that is less than the key's
   /// measurement over every size (BUG-5917): the latter is its fattest
-  /// batches' and kept a 16 GB Mac from ever admitting 2 suites.
-  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n, {int? units}) {
+  /// batches' and kept a 16 GB Mac from ever admitting 2 suites. One holding
+  /// [heavy] heavy suites (SchedUnit.memHeavy) needs at least what those
+  /// take (schedMemHeavyNeedMb), however small its size class measured
+  /// (BUG-5993).
+  SchedRemoteMemory _remoteMemory(
+    _Job j,
+    _RemoteNode n, {
+    int? units,
+    int heavy = 0,
+  }) {
     _refreshPeaks();
     final int capMb = schedRemoteCapMb(
       j.localCapMb,
@@ -2091,6 +2099,7 @@ class SchedDaemon {
         ),
         memMb: j.memMb,
         capMb: capMb,
+        heavyMb: schedMemHeavyNeedMb(heavy),
       ),
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
@@ -3031,7 +3040,14 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: _remoteMemory(j, n, units: t.units.length),
+        memory: _remoteMemory(
+          j,
+          n,
+          units: t.units.length,
+          heavy: t.units
+              .where((int id) => j.units[id]?.memHeavy ?? false)
+              .length,
+        ),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{

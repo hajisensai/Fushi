@@ -807,13 +807,17 @@ List<SchedUnit> _cut(
       ),
     ];
   }
+  // No more heavy suites than the batch's ceiling there holds
+  // (schedMemHeavyMost): the rest wait for the next batches.
+  final int heavyMost = schedMemHeavyMost(_batchCeilingMb(job, node));
+  final List<SchedUnit> pool = _heavyHeld(eligible, heavyMost);
   final int budget = distChunkBudgetMs(
     remainingEligibleMs: _weightOf(eligible),
     speed: _speedOf(node.speed),
     liveSpeedSum: otherSpeedSum + 1 / node.speed,
   );
   final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
-  for (final SchedUnit u in eligible) {
+  for (final SchedUnit u in pool) {
     back[DistUnit(
           path: u.path,
           weightMs: u.weightMs,
@@ -831,10 +835,28 @@ List<SchedUnit> _cut(
   if (most == null) return units;
   // Its worker refused a bigger batch of this job for memory: what fits,
   // the units only some nodes may run first (SchedJob.memShortUnits).
-  return <SchedUnit>[
-    ...eligible.where((SchedUnit u) => u.pinned),
+  return _heavyHeld(<SchedUnit>[
+    ...pool.where((SchedUnit u) => u.pinned),
     ...units.where((SchedUnit u) => !u.pinned),
-  ].take(most).toList();
+  ], heavyMost).take(most).toList();
+}
+
+/// The ceiling a batch of [job] runs under on [node]: the kind's, held to
+/// the node's budget (sched_model.dart schedRemoteCapMb, whose limit the
+/// budget is; this machine: its budget too).
+int _batchCeilingMb(SchedJob job, SchedNode node) {
+  final int? budget = node.memBudgetMb;
+  return budget != null && budget < job.capMb ? budget : job.capMb;
+}
+
+/// [units] in order, without the [SchedUnit.memHeavy] ones past the first
+/// [most].
+List<SchedUnit> _heavyHeld(List<SchedUnit> units, int most) {
+  int heavy = 0;
+  return <SchedUnit>[
+    for (final SchedUnit u in units)
+      if (!u.memHeavy || ++heavy <= most) u,
+  ];
 }
 
 // ---------------------------------------------------------------------------

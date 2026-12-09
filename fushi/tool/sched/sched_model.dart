@@ -10,7 +10,12 @@
 // state; the policy turns it into [SchedPlacement]s; `--replay` builds worlds
 // from history and runs the same policy.
 
-import '../test_flow/dist_plan.dart' show DistPlatform, distAnalyzeScopeParent;
+import '../test_flow/dist_plan.dart'
+    show
+        DistPlatform,
+        distAnalyzeScopeParent,
+        kDistMemHeavySuiteMb,
+        kDistTestBatchBaseMb;
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
 import '../test_flow/heavy_history.dart'
@@ -165,6 +170,7 @@ class SchedUnit {
     required this.weightMs,
     this.platforms,
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Unique within its job.
@@ -178,6 +184,11 @@ class SchedUnit {
   /// Null: any platform.
   final Set<DistPlatform>? platforms;
   final Set<String> capabilities;
+
+  /// Its tester alone takes dist_plan.dart kDistMemHeavySuiteMb
+  /// (DistUnit.memHeavy): a batch holds no more of them than its ceiling
+  /// does (sched_policy.dart schedMemHeavyMost).
+  final bool memHeavy;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -343,12 +354,18 @@ int schedRemoteLimitMb(
 /// checks the estimate against what the machine really has, and its sampler
 /// ends a batch that outgrows it once the machine runs short -- reported,
 /// its peak measured, so the next estimate is the measurement.
+/// [heavyMb]: what the batch's heavy suites take at least
+/// ([schedMemHeavyNeedMb]), a floor under the measurement.
 int schedRemoteNeedMb({
   required int? measuredMb,
   required int memMb,
   required int capMb,
+  int heavyMb = 0,
 }) {
-  final int need = measuredMb ?? memMb;
+  final int sized = measuredMb ?? memMb;
+  // What its heavy suites take (schedMemHeavyNeedMb) is a floor whatever
+  // its size class measured (BUG-5993).
+  final int need = sized < heavyMb ? heavyMb : sized;
   return need < capMb ? need : capMb;
 }
 
@@ -413,6 +430,24 @@ int? schedBatchMeasuredMb(List<SchedPeakSample> samples, int units) {
     if (c >= most) return least;
   }
 }
+
+/// How many [SchedUnit.memHeavy] suites one test batch may hold under a
+/// ceiling of [ceilingMb] (the batch's DIST_MEM_CAP_MB there, or this
+/// machine's kind ceiling): what is left after kDistTestBatchBaseMb, at
+/// kDistMemHeavySuiteMb each, and always one -- a node that cannot hold even
+/// that ends it past its ceiling, and its peak books the key from then on.
+/// The count, not the batch's size, is what takes such a batch past its
+/// ceiling (BUG-5993: five whole-repo AST guards in one `--concurrency=5`
+/// batch on self-mac's 12 GB, booked by its size class like any other).
+int schedMemHeavyMost(int ceilingMb) {
+  final int most = (ceilingMb - kDistTestBatchBaseMb) ~/ kDistMemHeavySuiteMb;
+  return most < 1 ? 1 : most;
+}
+
+/// What a test batch holding [heavy] [SchedUnit.memHeavy] suites takes at
+/// least, in MB (0 for none: its size class's measurement stands alone).
+int schedMemHeavyNeedMb(int heavy) =>
+    heavy <= 0 ? 0 : kDistTestBatchBaseMb + heavy * kDistMemHeavySuiteMb;
 
 /// Half a refused batch of [units], at least one (SchedJob.memShortUnits).
 int schedHalfBatch(int units) => units > 1 ? units ~/ 2 : 1;

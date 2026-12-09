@@ -453,29 +453,44 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
-    test('the work ends by saying what it took: its peak, and that it was '
-        'ended past its ceiling', () async {
+    test('the work ends by saying what it took (its peak, on stderr) and, in '
+        'its exit line with the code, that it was ended past its ceiling '
+        '(BUG-5993: the stderr line was lost, flutter\'s 0 went down as a '
+        'verdict)', () async {
+      const String nonce = '00112233445566778899aabbccddeeff';
       File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_work_begin "\$1" run
 echo 4321 > "\$wp_peak_file"
 echo "4000 4321" > "\$wp_peak_file.over"
-wp_work_end "\$1"
+wp_over && echo over
+wp_work_end "\$1" 0
 ls "\$1" | grep -c '^peak' || true
+wp_exit 0
 ''');
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
         environment: workerScriptEnv(<String, String>{
           'DIST_ALIVE_EVERY': '60',
+          'DIST_EXIT_NONCE': nonce,
         }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final List<String> err = '${r.stderr}'.trim().split('\n');
-      expect(err, contains('$kDistOverCapMarker 4000 4321'));
       expect(err, contains('$kDistPeakMarker 4321'));
-      expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
+      expect('${r.stderr}', isNot(contains('over-cap')));
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      expect(out, <String>[
+        'over',
+        '0',
+        '$kDistExitMarker $nonce 0 $kDistExitOverCapField=4000/4321',
+      ], reason: 'its files are gone, the exit line is last');
+      expect(
+        DistExitLine(nonce).status(out.last),
+        const DistExitStatus(code: 0, overCap: (capMb: 4000, seenMb: 4321)),
+      );
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a work with no peak measured says so in its place: not sampled is '
@@ -599,19 +614,23 @@ wp_work_end "\$state"
     test(
       'the sampler keeps the peak of the work\'s process group and ends it '
       'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
-      'instead)',
+      'instead), and the exit line says so even when the work exits 0 on '
+      'its TERM as flutter test does (BUG-5993)',
       () async {
+        const String nonce = '00112233445566778899aabbccddeeff';
         File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 wp_work_begin "\$state" run
-wp_spawn bash -c 'x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60' < /dev/null
+wp_spawn bash -c 'trap "exit 0" TERM; x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60 & wait' < /dev/null
 pid=\$wp_child
 wait "\$pid"
-echo "rc=\$?"
+rc=\$?
+echo "rc=\$rc"
 wp_reap "\$pid"
-wp_work_end "\$state"
+wp_work_end "\$state" "\$rc"
+wp_exit "\$rc"
 ''');
         final Stopwatch sw = Stopwatch()..start();
         final ProcessResult r = await Process.run(
@@ -621,19 +640,19 @@ wp_work_end "\$state"
             'DIST_ALIVE_EVERY': '60',
             'DIST_MEM_EVERY': '1',
             'DIST_MEM_CAP_MB': '100',
+            'DIST_EXIT_NONCE': nonce,
           }),
         );
-        expect('${r.stdout}', isNot(contains('rc=0')), reason: '${r.stderr}');
+        // The work took the TERM and exited 0, as flutter test does.
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        expect(r.exitCode, 0, reason: '${r.stderr}');
         expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
-        final String over = '${r.stderr}'
-            .split('\n')
-            .firstWhere((String l) => l.startsWith(kDistOverCapMarker));
-        final List<String> w = over
-            .substring(kDistOverCapMarker.length)
-            .trim()
-            .split(' ');
-        expect(w.first, '100');
-        expect(int.parse(w.last), greaterThan(100));
+        final DistExitStatus? said = DistExitLine(
+          nonce,
+        ).status('${r.stdout}'.trim().split('\n').last);
+        expect(said?.code, 0, reason: '${r.stdout}');
+        expect(said?.overCap?.capMb, 100, reason: '${r.stdout}');
+        expect(said!.overCap!.seenMb, greaterThan(100));
         expect('${r.stderr}', contains(kDistPeakMarker));
       },
       // Git Bash cannot see the resident memory of the Windows programs it

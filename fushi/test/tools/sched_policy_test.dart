@@ -10,8 +10,14 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyBookFromPeaks;
 import '../../tool/sched/sched_policy.dart';
+import '../../tool/sched/sched_protocol.dart'
+    show schedUnitFromJson, schedUnitToJson;
 import '../../tool/test_flow/dist_plan.dart'
-    show DistPlatform, distAnalyzeScopeParent;
+    show
+        DistPlatform,
+        distAnalyzeScopeParent,
+        kDistMemHeavySuiteMb,
+        kDistTestBatchBaseMb;
 import '../../tool/test_flow/heavy_budget.dart'
     show defaultHeavyBudgetMb, kLightSlotBase;
 
@@ -2488,6 +2494,104 @@ void main() {
       expect(cut(1).length, 1);
       expect(schedHalfBatch(22), 11);
       expect(schedHalfBatch(1), 1);
+    });
+
+    test('a batch holds no more heavy suites than its ceiling there does, '
+        'whatever its time budget lets in; the rest go in later batches '
+        '(BUG-5993: five whole-repo AST guards in one batch passed self-mac\'s '
+        '12 GB every time)', () {
+      expect(schedMemHeavyMost(12288), 1);
+      expect(
+        schedMemHeavyMost(kDistTestBatchBaseMb + 3 * kDistMemHeavySuiteMb),
+        3,
+      );
+      expect(schedMemHeavyMost(2048), 1, reason: 'always one');
+      expect(schedMemHeavyNeedMb(0), 0);
+      expect(
+        schedMemHeavyNeedMb(2),
+        kDistTestBatchBaseMb + 2 * kDistMemHeavySuiteMb,
+      );
+      // The worker's estimate is at least what the heavy suites take, and
+      // never past the ceiling.
+      expect(
+        schedRemoteNeedMb(measuredMb: 3000, memMb: 2000, capMb: 12288),
+        3000,
+      );
+      expect(
+        schedRemoteNeedMb(
+          measuredMb: 3000,
+          memMb: 2000,
+          capMb: 12288,
+          heavyMb: schedMemHeavyNeedMb(1),
+        ),
+        schedMemHeavyNeedMb(1),
+      );
+      expect(
+        schedRemoteNeedMb(
+          measuredMb: null,
+          memMb: 2000,
+          capMb: 12288,
+          heavyMb: schedMemHeavyNeedMb(3),
+        ),
+        12288,
+      );
+
+      SchedUnit heavy(int id) => SchedUnit(
+        id: id,
+        path: 'test/heavy${id}_test.dart',
+        weightMs: 60000,
+        memHeavy: true,
+      );
+      final List<SchedUnit> pending = <SchedUnit>[
+        for (int i = 1; i <= 5; i++) heavy(i),
+        ..._units(20, 10000, from: 101),
+      ];
+      List<int> cut({int? budget, int capMb = 12288}) => schedPlace(
+        _world(
+          <SchedNode>[_remote('mac', slots: 1, memBudgetMb: budget)],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              capMb: capMb,
+              pending: pending,
+            ),
+          ],
+        ),
+      ).single.units;
+      int heavyIn(List<int> ids) => ids.where((int id) => id <= 5).length;
+      final List<int> first = cut();
+      expect(heavyIn(first), 1, reason: '$first');
+      expect(first.length, greaterThan(1), reason: 'light ones beside it');
+      // A node whose budget is below the kind's ceiling holds its batch to
+      // that budget.
+      expect(heavyIn(cut(budget: 8192)), 1);
+      // A ceiling with room for more takes more.
+      expect(
+        heavyIn(cut(capMb: kDistTestBatchBaseMb + 3 * kDistMemHeavySuiteMb)),
+        3,
+      );
+      // Refused for memory: what fits, still under the heavy count.
+      final List<int> refused = schedPlace(
+        _world(
+          <SchedNode>[_remote('mac', slots: 1)],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              pending: pending,
+              memShortUnits: const <String, int>{'mac': 4},
+            ),
+          ],
+        ),
+      ).single.units;
+      expect(refused.length, lessThanOrEqualTo(4));
+      expect(heavyIn(refused), lessThanOrEqualTo(1));
+      // The flag goes over the wire and back.
+      expect(schedUnitFromJson(schedUnitToJson(heavy(1))).memHeavy, isTrue);
+      expect(schedUnitToJson(_u(2, 1)).containsKey('memHeavy'), isFalse);
     });
 
     test('a memory refusal rests the node for the job it refused, not for '

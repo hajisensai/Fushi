@@ -1,5 +1,10 @@
 // tests-for-changes: fushi/test/**
 
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';

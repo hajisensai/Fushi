@@ -3,6 +3,11 @@
 // `.github/workflows` 与裸 `test` 只是判据自检的合成语料 / 豁免说明里的字面量，不触发。
 // tests-for-changes: fushi/test/**.dart fushi/integration_test/**.dart fushi/tool/**.dart
 // tests-for-changes-ignore: fushi/test fushi/integration_test fushi/tool fushi/lib fushi/assets .github/workflows
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
