@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import '../anki_models.dart';
@@ -81,7 +83,7 @@ class AnkiConnectService {
   /// no HTTP request exists yet, so only failures raised there receive the
   /// explicit [AnkiConnectPreDeliveryException] marker.
   static http.Client _defaultClient(Duration connectionTimeout) {
-    final HttpClient ioClient = HttpClient()
+    final HttpClient ioClient = createTrustedHttpClient()
       ..connectionTimeout = null
       ..connectionFactory = (Uri url, String? proxyHost, int? proxyPort) async {
         final String targetHost = proxyHost ?? url.host;

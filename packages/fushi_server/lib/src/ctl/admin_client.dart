@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -48,7 +49,9 @@ class AdminClient {
     this.timeout = const Duration(seconds: 30),
   }) : interconnect = false,
        _authorization = 'Bearer $token',
-       _http = withCredentialProxyPolicy(httpClient ?? HttpClient());
+       _http = withCredentialProxyPolicy(
+         httpClient ?? createTrustedHttpClient(),
+       );
   // 每个请求都带 admin_token：回环 / 明文目标恒直连，绝不交给环境代理
   // （见 credential_http_proxy.dart）。
 
@@ -62,7 +65,9 @@ class AdminClient {
   }) : interconnect = true,
        token = password,
        _authorization = 'Basic ${base64Encode(utf8.encode('fushi:$password'))}',
-       _http = withCredentialProxyPolicy(httpClient ?? HttpClient());
+       _http = withCredentialProxyPolicy(
+         httpClient ?? createTrustedHttpClient(),
+       );
 
   /// 连 [url] 上的互联 host。
   ///
@@ -96,7 +101,7 @@ class AdminClient {
         ),
       );
     }
-    final HttpClient http = HttpClient();
+    final HttpClient http = createTrustedHttpClient();
     if (baseUri.scheme == 'https') {
       final String? pin = _nonEmpty(fingerprint);
       http.badCertificateCallback =
@@ -164,7 +169,7 @@ class AdminClient {
         port: config.adminPort,
       );
     }
-    final HttpClient http = HttpClient();
+    final HttpClient http = createTrustedHttpClient();
     if (baseUri.scheme == 'https') {
       final String pin =
           _nonEmpty(fingerprint) ?? await _localFingerprint(config);

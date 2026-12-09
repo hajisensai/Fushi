@@ -37,6 +37,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fushi_core/fushi_core.dart' show DatabaseWorkToken;
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
@@ -51,12 +52,15 @@ const Duration kAppHttpConnectionTimeout = Duration(seconds: 20);
 
 /// 建一个走应用代理出口的 [HttpClient]。同步，可直接用在构造函数初始化列表里。
 ///
+/// 底层经 [createTrustedHttpClient] 构造：本 isolate 的默认 TLS 上下文先装好随包 Mozilla
+/// 根（BUG-5994），后台 isolate 里建的出站 client 也认得系统存储里缺的根。
+///
 /// [connectionTimeout] 传 null 表示不设（沿用 Dart 默认的「不超时」），用于确实需要
 /// 长握手的场景；省略则用 [kAppHttpConnectionTimeout]。
 HttpClient createAppHttpClient({
   Duration? connectionTimeout = kAppHttpConnectionTimeout,
 }) {
-  final HttpClient client = HttpClient();
+  final HttpClient client = createTrustedHttpClient();
   if (connectionTimeout != null) client.connectionTimeout = connectionTimeout;
   applyAppProxySync(client);
   return client;

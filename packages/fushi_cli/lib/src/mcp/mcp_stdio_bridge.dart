@@ -16,6 +16,7 @@ import 'package:fushi_cli/src/cli_output.dart' show ExitCode, kExitOk;
 import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/mcp/mcp_http.dart';
 import 'package:fushi_cli/src/mcp/mcp_server.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 配对令牌的环境变量（MCP 客户端配置里的 `env`）。
 const String kMcpTokenEnv = 'FUSHI_MCP_TOKEN';
@@ -33,7 +34,7 @@ class McpStdioBridge {
     HttpClient? httpClient,
   }) : _http =
            httpClient ??
-           (HttpClient()
+           (createTrustedHttpClient()
              ..connectionTimeout = const Duration(seconds: 3)
              // 只连 127.0.0.1：永远直连，别把令牌送进用户的全局代理。
              ..findProxy = (Uri _) => 'DIRECT'),
