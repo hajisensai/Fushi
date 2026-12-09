@@ -14,7 +14,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
 
-import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show VoidCallback, immutable, visibleForTesting;
 
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
@@ -89,6 +90,7 @@ bool maybeHandleOverlayDeferredBridge({
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 }) {
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
@@ -127,6 +129,7 @@ bool maybeHandleOverlayDeferredBridge({
           isOriginOnScreen,
           sentenceAudio,
           preMineSentenceEditor,
+          onMineAccepted,
         ),
       );
       return true;
@@ -502,6 +505,7 @@ Future<void> _handleMineBridge(
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -610,6 +614,19 @@ Future<void> _handleMineBridge(
         );
       } catch (error, stack) {
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+      }
+    }
+    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
+    // 之后——按钮先翻成已制，再关窗。
+    if (reply['ankiConnect'] == true || reply['queued'] == true) {
+      try {
+        onMineAccepted?.call();
+      } catch (error, stack) {
+        ErrorLogService.instance.log(
+          'overlay.mine.afterAccepted',
+          error,
+          stack,
+        );
       }
     }
   }

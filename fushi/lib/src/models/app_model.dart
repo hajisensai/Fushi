@@ -2060,6 +2060,7 @@ class AppModel
       text: text,
       index: index,
       wordRect: wordRect,
+      hostModule: hostModule,
     )) {
       // 全局查词卡确实弹出来了：关卡回调（onHidden）只对弹出过的卡触发。
       onShown?.call();
