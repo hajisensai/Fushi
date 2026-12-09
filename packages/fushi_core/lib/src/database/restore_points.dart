@@ -21,11 +21,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../storage/root_registry.dart' show computeWithRoots;
 import '../utils/fushi_debug_print.dart';
 import 'database.dart'
     show FushiDatabase, fushiDatabaseFileName, kMinSupportedSchemaVersion;
@@ -393,7 +393,7 @@ class RestorePointStore {
       Directory(pointDir).createSync();
       final String dest = p.join(pointDir, database.fileName);
       await writeSnapshot(dest);
-      await Isolate.run(() => _quickCheckSync(dest));
+      await computeWithRoots(_quickCheckSync, dest);
       final RestorePoint point = RestorePoint(
         id: id,
         directory: pointDir,
@@ -653,7 +653,7 @@ class RestorePointStore {
     if (hasPendingRollback) await _recoverPendingRollbackLocked();
     for (final RestorePointRollbackPlan plan in plans) {
       final String snapshot = plan.target.snapshotPath;
-      await Isolate.run(() => _quickCheckSync(snapshot));
+      await computeWithRoots(_quickCheckSync, snapshot);
     }
     // 活库还被别的句柄占着（Windows 上改不了名）时在写日志之前就失败：否则日志落了盘，
     // 下次启动会把一次用户以为失败了的回滚补完。
@@ -669,7 +669,7 @@ class RestorePointStore {
       int liveSchema = 0;
       if (File(live).existsSync()) {
         try {
-          liveSchema = await Isolate.run(() => readSqliteUserVersionSync(live));
+          liveSchema = await computeWithRoots(readSqliteUserVersionSync, live);
         } on Object {
           liveSchema = 0; // 损坏的库读不出版本，照样整份留进回滚前还原点。
         }

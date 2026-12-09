@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_core/src/database/migrations/v183/ledger.dart'
-    show kBatch3SchemaVersion;
 import 'package:fushi_core/src/database/migrations/v183/i1_audiobook_identity_sql.dart'
     show audiobookIdentityTriggers;
 import 'package:fushi_core/src/database/migrations/v183/z99_verify.dart'
