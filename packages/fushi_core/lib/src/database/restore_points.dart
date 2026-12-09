@@ -506,33 +506,54 @@ class RestorePointStore {
       fushiDebugPrint('[restore-points] legacy snapshot unreadable: $e');
     }
     final int createdAtMs = legacy.lastModifiedSync().millisecondsSinceEpoch;
-    Directory(root).createSync(recursive: true);
-    final String id = _uniqueId(
-      createdAtMs,
-      RestorePointDatabase.fushi,
-      RestorePointKind.preUpdate,
-    );
-    final String pointDir = p.join(root, id);
-    Directory(pointDir).createSync();
-    final String dest = p.join(pointDir, RestorePointDatabase.fushi.fileName);
-    legacy.renameSync(dest);
-    final RestorePoint point = RestorePoint(
-      id: id,
-      directory: pointDir,
-      kind: RestorePointKind.preUpdate,
-      database: RestorePointDatabase.fushi,
-      createdAtMs: createdAtMs,
-      fromSchema: fromSchema,
-      toSchema: kBatch3SchemaVersion,
-      appVersion: null,
-      files: _restorePointManifestOf(pointDir, <String>[
-        RestorePointDatabase.fushi.fileName,
-      ]),
-    );
-    _writeAtomicSync(
-      p.join(pointDir, kRestorePointMetaFileName),
-      jsonEncode(point.toJson()),
-    );
+    final RestorePoint point;
+    String? pointDir;
+    final String fileName = RestorePointDatabase.fushi.fileName;
+    try {
+      Directory(root).createSync(recursive: true);
+      final String id = _uniqueId(
+        createdAtMs,
+        RestorePointDatabase.fushi,
+        RestorePointKind.preUpdate,
+      );
+      pointDir = p.join(root, id);
+      Directory(pointDir).createSync();
+      legacy.renameSync(p.join(pointDir, fileName));
+      point = RestorePoint(
+        id: id,
+        directory: pointDir,
+        kind: RestorePointKind.preUpdate,
+        database: RestorePointDatabase.fushi,
+        createdAtMs: createdAtMs,
+        fromSchema: fromSchema,
+        toSchema: kBatch3SchemaVersion,
+        appVersion: null,
+        files: _restorePointManifestOf(pointDir, <String>[fileName]),
+      );
+      _writeAtomicSync(
+        p.join(pointDir, kRestorePointMetaFileName),
+        jsonEncode(point.toJson()),
+      );
+    } on Object catch (e) {
+      // 收编不成（目录建不出来、改名失败……）：旧快照放回原处、不留半截目录，下次再试；
+      // 不能因为它挡住开库或升级——它只是一份旧副本。
+      fushiDebugPrint('[restore-points] could not adopt legacy snapshot: $e');
+      if (pointDir != null) {
+        final File moved = File(p.join(pointDir, fileName));
+        if (moved.existsSync() && !legacy.existsSync()) {
+          try {
+            moved.renameSync(legacyPath);
+          } on Object catch (e) {
+            fushiDebugPrint(
+              '[restore-points] could not restore $legacyPath: $e',
+            );
+            return;
+          }
+        }
+        _deleteDirQuietly(pointDir);
+      }
+      return;
+    }
     int liveSchema = -1;
     try {
       if (File(dbFilePath).existsSync()) {
@@ -542,7 +563,9 @@ class RestorePointStore {
       fushiDebugPrint('[restore-points] live user_version probe failed: $e');
     }
     if (fromSchema > 0 && liveSchema == fromSchema) markUpgradePending(point);
-    fushiDebugPrint('[restore-points] adopted legacy pre-v183 snapshot: $id');
+    fushiDebugPrint(
+      '[restore-points] adopted legacy pre-v183 snapshot: ${point.id}',
+    );
     prune(RestorePointDatabase.fushi);
   }
 
