@@ -13,6 +13,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 
 import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart';
 
 const String _helperPath = 'lib/src/webview/webview_resource_response.dart';
 const String _androidJava =
@@ -94,10 +95,7 @@ void main() {
       final WebViewFileBodyResponse file = r as WebViewFileBodyResponse;
       expect(file.deleteAfterOpen, isTrue);
       expect(File(file.bodyFile).readAsBytesSync(), data);
-      expect(
-        File(file.bodyFile).parent.path,
-        endsWith('fushi_webview_body'),
-      );
+      expect(File(file.bodyFile).parent.path, endsWith('fushi_webview_body'));
 
       // 通道上真正发出去的 map：没有字节，只有路径与删除标记，其余字段原样。
       final Map<String, dynamic> wire = r.toMap();
@@ -140,16 +138,28 @@ void main() {
       expect(wire['fushiBodyFileDelete'], isFalse);
     });
 
-    test('第一次使用清掉上个进程留下的一次性文件', () async {
+    test('第一次使用只清过期残留，不删别的进程的在途文件', () async {
       debugWebViewBodySpillOverride = true;
       final Directory dir = Directory(
         '${temp.path}${Platform.pathSeparator}fushi_webview_body',
       )..createSync();
+      // 上个进程留下的：比 TTL 旧。
       final File stale = File('${dir.path}${Platform.pathSeparator}old.body')
-        ..writeAsBytesSync(_bytes(4));
+        ..writeAsBytesSync(_bytes(4))
+        ..setLastModifiedSync(
+          DateTime.now().subtract(
+            kWebViewBodySpillTtl + const Duration(minutes: 1),
+          ),
+        );
+      // Android 上 `:popup` / `:second_screen` 是独立进程、共用这个目录：它刚写好、
+      // 原生侧还没打开的文件不能被本进程第一次使用时的清扫删掉。
+      final File inFlight = File(
+        '${dir.path}${Platform.pathSeparator}peer.body',
+      )..writeAsBytesSync(_bytes(4));
       await webViewResponse(data: _bytes(kWebViewBodySpillThreshold));
       expect(stale.existsSync(), isFalse);
-      expect(dir.listSync(), hasLength(1));
+      expect(inFlight.existsSync(), isTrue);
+      expect(dir.listSync(), hasLength(2));
     });
 
     test('目录被「清除缓存」删掉后重建，且不再清在途文件', () async {
@@ -175,9 +185,8 @@ void main() {
     test('落盘失败退回字节（不丢响应）', () async {
       debugWebViewBodySpillOverride = true;
       // 目录位置被一个普通文件占住，建不了目录。
-      final File blocker = File(
-        '${temp.path}${Platform.pathSeparator}blocker',
-      )..writeAsStringSync('x');
+      final File blocker = File('${temp.path}${Platform.pathSeparator}blocker')
+        ..writeAsStringSync('x');
       debugWebViewBodySpillDirectory = () async =>
           Directory('${blocker.path}${Platform.pathSeparator}sub');
       debugResetWebViewBodySpill();
@@ -195,7 +204,9 @@ void main() {
       if (f.path == _helperPath) continue;
       final String code = f.maskedCode;
       for (final Match m in ctor.allMatches(code)) {
-        offenders.add('${f.path}:${code.substring(0, m.start).split('\n').length}');
+        offenders.add(
+          '${f.path}:${code.substring(0, m.start).split('\n').length}',
+        );
       }
     }
     expect(
@@ -232,13 +243,11 @@ void main() {
       final String src = File(
         '$_androidJava/webview/in_app_webview/$client',
       ).readAsStringSync();
-      final int start = src.indexOf(
+      final String handler = methodBody(
+        src,
         'public WebResourceResponse shouldInterceptRequest(WebView view, '
         'WebResourceRequestExt request)',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: client);
-      final int end = src.indexOf('final String url = request.getUrl();', start);
-      final String handler = src.substring(start, end);
       expect(
         handler,
         contains('FushiResponseBody.toWebResourceResponse('),

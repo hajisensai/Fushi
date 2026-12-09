@@ -28,7 +28,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 const int kWebViewBodySpillThreshold = 128 * 1024;
 
 /// 一次性响应体文件的兜底删除延时：原生侧打开后立即删除；没打开（WebView 在等回包时
-/// 被销毁、回包被丢弃）的由这里收尾。
+/// 被销毁、回包被丢弃）的由这里收尾。也是启动清扫的判据：比它旧的文件一定已过期
+/// （见 [_prepareSpillDirectory]）。
 const Duration kWebViewBodySpillTtl = Duration(minutes: 2);
 
 /// 测试用：强制开 / 关落盘交接（缺省只在 Android 开）。
@@ -182,10 +183,15 @@ Future<Uint8List> webViewResponseBody(WebResourceResponse response) async {
 
 Future<Directory>? _spillDirectory;
 
-/// 本进程是否已清过上个进程的残留（只清一次：之后重建目录不能删掉在途文件）。
+/// 本进程是否已清扫过残留（只扫一次：之后重建目录只建不扫）。
 bool _spillLeftoversCleared = false;
 
-/// 本进程的一次性响应体目录：第一次用时清掉上个进程留下的残留再建。
+/// 本进程的一次性响应体目录：第一次用时清掉过期残留再建。
+///
+/// 只删比 [kWebViewBodySpillTtl] 旧的文件，不整目录删：Android 上 `:popup`（词典弹窗）、
+/// `:second_screen`（副屏）是独立进程，与主进程共用同一个 cacheDir 和这个目录。哪个进程
+/// 先来都整目录删的话，会删掉别的进程刚写好、原生侧还没打开的文件，那一张图 / 一章就
+/// 404。比 TTL 旧的文件，写它的进程自己的兜底删除也早该删了，删掉不会误伤在途文件。
 Future<Directory> _prepareSpillDirectory() async {
   final Directory dir =
       await (debugWebViewBodySpillDirectory?.call() ??
@@ -195,15 +201,30 @@ Future<Directory> _prepareSpillDirectory() async {
             ),
           ));
   if (!_spillLeftoversCleared && dir.existsSync()) {
-    try {
-      await dir.delete(recursive: true);
-    } on FileSystemException {
-      // 清不掉的残留不挡这次使用：文件名随机，不会撞。
-    }
+    await _sweepExpiredSpillFiles(dir);
   }
   _spillLeftoversCleared = true;
   await dir.create(recursive: true);
   return dir;
+}
+
+/// 删掉 [dir] 里修改时间早于 [kWebViewBodySpillTtl] 之前的一次性文件。
+Future<void> _sweepExpiredSpillFiles(Directory dir) async {
+  final DateTime expiredBefore = DateTime.now().subtract(kWebViewBodySpillTtl);
+  try {
+    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      try {
+        if ((await entity.stat()).modified.isBefore(expiredBefore)) {
+          await entity.delete();
+        }
+      } on FileSystemException {
+        // 别的进程刚好打开后删掉了它，或清不掉：文件名随机，不会撞，下次启动再扫。
+      }
+    }
+  } on FileSystemException {
+    // 目录被「清除缓存」并发删掉：下面重建。
+  }
 }
 
 final Random _random = Random.secure();
@@ -228,7 +249,11 @@ Future<String?> _spill(Uint8List data) async {
       return await _spillInto(await _spillDir(), data);
     }
   } on Object catch (error, stackTrace) {
-    ErrorLogService.instance.log('WebView.spillResponseBody', error, stackTrace);
+    ErrorLogService.instance.log(
+      'WebView.spillResponseBody',
+      error,
+      stackTrace,
+    );
     return null;
   }
 }
