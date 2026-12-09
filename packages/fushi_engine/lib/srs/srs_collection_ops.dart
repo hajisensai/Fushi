@@ -186,6 +186,24 @@ enum SrsCollectionOp<Req, Res> {
     _asIs,
     _optStringsFrom,
   ),
+
+  /// 卡 id → 此刻 RWKV 回忆率（只有有限值）；null = RWKV 用不了。
+  instantRecallNow<void, Map<String, double>?>(
+    'instantRecallNow',
+    _noArgs,
+    _noReq,
+    _asIs,
+    _optDoubleMapFrom,
+  ),
+
+  /// 一张按 RWKV 排队的卡在各个时刻的 RWKV 回忆率（与请求的时刻同序）；null = 画不了。
+  instantRecallAt<SrsRecallAtRequest, List<double>?>(
+    'instantRecallAt',
+    _recallAtArgs,
+    _recallAtReq,
+    _asIs,
+    _optDoublesFrom,
+  ),
   previewNoteTypeChange<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
     'previewNoteTypeChange',
     _typeChangeArgs,
@@ -523,6 +541,7 @@ typedef SrsStudyQuery = ({
   Set<String> exclude,
   SrsCustomStudy? custom,
 });
+typedef SrsRecallAtRequest = ({String cardId, List<int> atMs});
 typedef SrsExpandFieldsRequest = ({
   Map<String, String> fields,
   bool dropMissing,
@@ -651,6 +670,19 @@ SrsEntityRef? _conflictReq(_Args a) {
   final String? id = a.optStr('entityId');
   return id == null ? null : (kind: a.kind('entityKind'), id: id);
 }
+
+Map<String, Object?> _recallAtArgs(SrsRecallAtRequest r) => <String, Object?>{
+  'cardId': r.cardId,
+  'at': r.atMs,
+};
+SrsRecallAtRequest _recallAtReq(_Args a) => (
+  cardId: a.str('cardId'),
+  atMs: <int>[
+    for (final Object? v
+        in (a.raw('at') as List<Object?>?) ?? const <Object?>[])
+      (v! as num).toInt(),
+  ],
+);
 
 Map<String, Object?> _expandArgs(SrsExpandFieldsRequest r) => <String, Object?>{
   'fields': r.fields,
@@ -911,6 +943,20 @@ bool _boolFrom(Object? json) => json == true;
 
 List<String>? _optStringsFrom(Object? json) =>
     json == null ? null : SrsRemoteWire.stringsFrom(json);
+
+List<double>? _optDoublesFrom(Object? json) => json == null
+    ? null
+    : <double>[
+        for (final Object? v in json as List<Object?>) (v! as num).toDouble(),
+      ];
+
+Map<String, double>? _optDoubleMapFrom(Object? json) => json == null
+    ? null
+    : <String, double>{
+        for (final MapEntry<String, Object?> e
+            in (json as Map<String, Object?>).entries)
+          e.key: (e.value! as num).toDouble(),
+      };
 
 Object? _viewsRes(List<SrsKernelView> views) => <Object?>[
   for (final SrsKernelView v in views) SrsRemoteWire.kernelView(v),

@@ -879,6 +879,23 @@ class SrsRemoteStore implements SrsCollection {
   Future<Set<String>?> instantDueCardIds() async =>
       (await _invoke(SrsCollectionOp.instantDueCardIds, null))?.toSet();
 
+  /// 主机不认这个操作（比它旧）时 null：浏览页的保持率照旧 FSRS，不报错。
+  @override
+  Future<Map<String, double>?> instantRecallNow() async =>
+      supports(SrsCollectionOp.instantRecallNow)
+      ? await _invoke(SrsCollectionOp.instantRecallNow, null)
+      : null;
+
+  /// 同上：主机不认时 null，检查器照旧画 FSRS 曲线。
+  @override
+  Future<List<double>?> instantRecallAt(String cardId, List<int> atMs) async =>
+      supports(SrsCollectionOp.instantRecallAt)
+      ? await _invoke(SrsCollectionOp.instantRecallAt, (
+          cardId: cardId,
+          atMs: atMs,
+        ))
+      : null;
+
   @override
   Future<SrsSync2Result> browseCommand(
     SrsKernelOp op, [

@@ -6021,6 +6021,60 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     };
   }
 
+  @override
+  Future<Map<String, double>?> instantRecallNow() async {
+    final SrsRwkvScheduling? source = rwkv;
+    if (source == null || !source.ready) return null;
+    final SrsDeckTree tree = await deckTree();
+    final Map<String, double> targets = _instantTargets(tree, <String>[
+      for (final SrsDeckView d in tree.decks) d.id,
+    ]);
+    if (targets.isEmpty) return const <String, double>{};
+    final SrsDayContext day = await dayContext();
+    final Map<String, _RwkvCandidate> rows = await _rwkvCandidates(
+      day.dayIndexOf(now().$1),
+      targets.keys,
+    );
+    final Map<String, double>? r = await instantRetrievabilityOf(
+      <SrsRwkvCandidate>[for (final _RwkvCandidate c in rows.values) c.card],
+    );
+    if (r == null) return null;
+    return <String, double>{
+      for (final MapEntry<String, double> e in r.entries)
+        if (e.value.isFinite) e.key: e.value,
+    };
+  }
+
+  @override
+  Future<List<double>?> instantRecallAt(String cardId, List<int> atMs) async {
+    final SrsRwkvScheduling? source = rwkv;
+    if (source == null || !source.ready) return null;
+    final SrsCardCacheRow? row = await cardRow(cardId);
+    if (row == null ||
+        row.queue != SrsQueue.review.wire ||
+        !instantActiveFor(await deckTree(), row.deckId)) {
+      return null;
+    }
+    final List<SrsRwkvCandidate> card = <SrsRwkvCandidate>[
+      SrsRwkvCandidate(
+        id: row.id,
+        noteId: row.noteId,
+        deckId: row.deckId,
+        lastLogId: row.lastLogId,
+      ),
+    ];
+    final List<double> out = <double>[];
+    for (final int at in atMs) {
+      final List<double>? r = await source.currentRetrievability(
+        card,
+        nowMs: at,
+      );
+      if (r == null || r.length != 1 || !r.single.isFinite) return null;
+      out.add(r.single);
+    }
+    return out;
+  }
+
   /// [cards]（RWKV 牌组的复习卡）此刻的 RWKV 回忆率：统计页的可提取度用。RWKV 用不了时 null。不经排队的
   /// 常驻分数表（[SrsRwkvScheduling.currentRetrievability]）：那张表按今天结束的时刻维护。
   Future<Map<String, double>?> instantRetrievabilityOf(
