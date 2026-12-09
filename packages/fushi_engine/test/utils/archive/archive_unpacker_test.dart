@@ -1,7 +1,9 @@
 // ArchiveUnpacker：导入链路唯一的解包点的口令流程。zip / 7z 用真 7-Zip 打包的加密夹具
 // （packages/fushi_compute/test/fixtures/archive，口令 `fushi-pw`）走真原生库；RAR 走注入的
 // 假 7-Zip 进程。
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
@@ -275,16 +277,19 @@ void main() {
         ..writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0]);
     });
 
-    const String listing = '''
-Path = book.rar
-Type = Rar5
-
-----------
-Path = pages\\001.png
-Size = 3
-Attributes = A
-Encrypted = +
-''';
+    const String listing =
+        'Path = book.rar\n'
+        'Type = Rar5\n\n'
+        '----------\n'
+        'Path = pages\\001.png\n'
+        'Folder = -\n'
+        'Size = 3\n'
+        'Attributes = A\n'
+        'Alternate Stream = -\n'
+        'Encrypted = +\n'
+        'Symbolic Link = \n'
+        'Hard Link = \n'
+        'Copy Link = \n';
 
     // 两种口令通道：标准输入（Windows 缺省，口令不进命令行）与 `-p`（类 Unix）。
     for (final bool viaStdin in <bool>[true, false]) {
@@ -416,6 +421,148 @@ Encrypted = +
         ),
       );
     });
+
+    test('RAR5 空 Symbolic Link / Hard Link 放行，非空符号链接、备用流与越界硬链接拒收', () async {
+      ArchiveUnpacker unpackerWithListing(String listOutput) => ArchiveUnpacker(
+        sevenZipOverride: 'fake-7z',
+        runProcess: (String exe, List<String> args, {String? stdin}) async {
+          if (args.first == 'l') return ProcessResult(1, 0, listOutput, '');
+          final String outDir = args
+              .firstWhere((String a) => a.startsWith('-o'))
+              .substring(2);
+          File(p.join(outDir, 'game', 'game.exe'))
+            ..createSync(recursive: true)
+            ..writeAsStringSync('mz');
+          return ProcessResult(1, 0, '', '');
+        },
+      );
+
+      const String safeListing =
+          'Path = game.rar\nType = Rar5\n\n----------\n'
+          'Path = game\\game.exe\nFolder = -\nSize = 2\nAttributes = A\n'
+          'Alternate Stream = -\nEncrypted = -\n'
+          'Symbolic Link = \nHard Link = \nCopy Link = \n\n'
+          'Path = game\\dup.exe\nFolder = -\nSize = 2\nAttributes = A\n'
+          'Alternate Stream = -\nEncrypted = -\n'
+          'Symbolic Link = \nHard Link = game\\game.exe\nCopy Link = \n';
+      final String out = p.join(tmp.path, 'safe_out');
+      final ArchiveUnpackResult result = await unpackerWithListing(
+        safeListing,
+      ).extract(rar.path, intoDir: out);
+      expect(result.files, 1);
+      expect(File(p.join(out, 'game', 'game.exe')).existsSync(), isTrue);
+
+      for (final String unsafeField in <String>[
+        'Symbolic Link = ..\\secret.txt',
+        'Alternate Stream = +',
+        'Hard Link = ..\\outside.txt',
+        'Copy Link = /etc/passwd',
+      ]) {
+        final String badListing =
+            'Path = bad.rar\nType = Rar5\n\n----------\n'
+            'Path = game\\bad.exe\nFolder = -\nSize = 2\nAttributes = A\n'
+            'Alternate Stream = -\nEncrypted = -\n'
+            'Symbolic Link = \nHard Link = \nCopy Link = \n'
+            '$unsafeField\n';
+        await expectLater(
+          unpackerWithListing(
+            badListing,
+          ).extract(rar.path, intoDir: p.join(tmp.path, 'bad_out')),
+          throwsA(
+            isA<ArchiveUnpackException>().having(
+              (ArchiveUnpackException e) => e.failure,
+              'failure',
+              ArchiveUnpackFailure.unsafeEntry,
+            ),
+          ),
+          reason: unsafeField,
+        );
+      }
+      expectNoStagingLeft();
+    });
+
+    test('旧版 7-Zip 不支持 -smemx2g（exit 7）时自动去掉该开关并记住', () async {
+      final List<List<String>> extractArgs = <List<String>>[];
+      const String plainListing =
+          'Path = book.rar\nType = Rar5\n\n----------\n'
+          'Path = pages\\001.png\nFolder = -\nSize = 3\nAttributes = A\n'
+          'Alternate Stream = -\nEncrypted = -\n'
+          'Symbolic Link = \nHard Link = \nCopy Link = \n';
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        sevenZipOverride: 'old-7z',
+        runProcess: (String exe, List<String> args, {String? stdin}) async {
+          if (args.first == 'l') {
+            return ProcessResult(1, 0, plainListing, '');
+          }
+          extractArgs.add(args);
+          if (args.contains('-smemx2g')) {
+            return ProcessResult(
+              1,
+              7,
+              '',
+              'Command Line Error:\nUnknown switch:\n-smemx2g\n',
+            );
+          }
+          final String outDir = args
+              .firstWhere((String a) => a.startsWith('-o'))
+              .substring(2);
+          File(p.join(outDir, 'pages', '001.png'))
+            ..createSync(recursive: true)
+            ..writeAsStringSync('png');
+          return ProcessResult(1, 0, '', '');
+        },
+      );
+
+      final String out1 = p.join(tmp.path, 'out1');
+      final ArchiveUnpackResult r1 = await unpacker.extract(
+        rar.path,
+        intoDir: out1,
+      );
+      expect(r1.files, 1);
+      expect(File(p.join(out1, 'pages', '001.png')).existsSync(), isTrue);
+
+      final String out2 = p.join(tmp.path, 'out2');
+      final ArchiveUnpackResult r2 = await unpacker.extract(
+        rar.path,
+        intoDir: out2,
+      );
+      expect(r2.files, 1);
+      expect(extractArgs, hasLength(3));
+      expect(extractArgs[0], contains('-smemx2g'));
+      expect(extractArgs[1], isNot(contains('-smemx2g')));
+      expect(extractArgs[2], isNot(contains('-smemx2g')));
+      expectNoStagingLeft();
+    });
+
+    test('真实 7-Zip 解包 RAR5（含非 ASCII 路径与真实空 Symbolic Link 输出）', () async {
+      final String? sevenZip = await SevenZipLocator().find();
+      if (sevenZip == null) return;
+      final File realRar = File(p.join(tmp.path, 'real_rar5.rar'))
+        ..writeAsBytesSync(
+          _buildMinimalRar5('测试游戏/主程序.txt', utf8.encode('hello rar5')),
+        );
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        sevenZipOverride: sevenZip,
+      );
+      final List<String>? names = await unpacker.listEntryNamesWithCli(
+        realRar.path,
+      );
+      expect(names, isNotNull);
+      expect(names!.single.replaceAll('\\', '/'), '测试游戏/主程序.txt');
+
+      final String out = p.join(tmp.path, 'real_out');
+      final ArchiveUnpackResult result = await unpacker.extract(
+        realRar.path,
+        intoDir: out,
+      );
+      expect(result.encrypted, isFalse);
+      expect(result.files, 1);
+      expect(
+        File(p.join(out, '测试游戏', '主程序.txt')).readAsStringSync(),
+        'hello rar5',
+      );
+      expectNoStagingLeft();
+    });
   });
 
   test('不认识的格式 → unsupported', () async {
@@ -431,4 +578,76 @@ Encrypted = +
       ),
     );
   });
+}
+
+/// 构造一个最小合法 RAR5（Store 无压缩，单文件，UTF-8 条目名），用于端到端验证真实 7-Zip 输出。
+Uint8List _buildMinimalRar5(String entryName, List<int> content) {
+  List<int> vint(int value) {
+    final List<int> out = <int>[];
+    int v = value;
+    while (true) {
+      final int byte = v & 0x7F;
+      v >>= 7;
+      if (v != 0) {
+        out.add(byte | 0x80);
+      } else {
+        out.add(byte);
+        break;
+      }
+    }
+    return out;
+  }
+
+  List<int> u32le(int value) => <int>[
+    value & 0xFF,
+    (value >> 8) & 0xFF,
+    (value >> 16) & 0xFF,
+    (value >> 24) & 0xFF,
+  ];
+
+  List<int> block(
+    int type,
+    int flags,
+    List<int> body, [
+    List<int> data = const <int>[],
+  ]) {
+    final List<int> header = <int>[
+      ...vint(type),
+      ...vint(flags),
+      if ((flags & 0x0002) != 0) ...vint(data.length),
+      ...body,
+    ];
+    final List<int> sizePrefix = vint(header.length);
+    final int crc = _crc32(<int>[...sizePrefix, ...header]);
+    return <int>[...u32le(crc), ...sizePrefix, ...header, ...data];
+  }
+
+  final List<int> nameBytes = utf8.encode(entryName);
+  final List<int> fileBody = <int>[
+    ...vint(0x04), // 文件标志：含 CRC32
+    ...vint(content.length), // 解压后大小
+    ...vint(0x20), // Windows Archive 属性
+    ...u32le(_crc32(content)),
+    ...vint(0), // 压缩信息：v0 Store
+    ...vint(0), // 宿主系统：Windows
+    ...vint(nameBytes.length),
+    ...nameBytes,
+  ];
+  return Uint8List.fromList(<int>[
+    0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 魔数
+    ...block(1, 0, vint(0)), // 主归档头
+    ...block(2, 0x0002, fileBody, content), // 文件头 + 数据
+    ...block(5, 0, vint(0)), // 结束头
+  ]);
+}
+
+int _crc32(List<int> bytes) {
+  int crc = 0xFFFFFFFF;
+  for (final int byte in bytes) {
+    crc ^= byte;
+    for (int i = 0; i < 8; i++) {
+      crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xEDB88320 : (crc >>> 1);
+    }
+  }
+  return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }
