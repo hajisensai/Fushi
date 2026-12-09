@@ -37,7 +37,14 @@ enum TrackingSeriesMemberState {
   noNumber,
 
   /// Its title names another series than the rest of the card.
-  otherSeries,
+  otherSeries;
+
+  /// The series link cannot count this volume until the user acts (renumber
+  /// it, track it separately or leave it out). The one split behind the
+  /// Tracking page's "Needs attention" volumes
+  /// (`MediaTrackingService.seriesVolumesNeedingAttention`) and the volume
+  /// rows a series card keeps outside its fold.
+  bool get needsUser => this == noNumber || this == otherSeries;
 }
 
 /// What is known about one volume of a series card, for one site.
