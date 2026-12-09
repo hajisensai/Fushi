@@ -741,6 +741,40 @@ echo started
         expect(File('$state/holder').existsSync(), isFalse);
       }, timeout: const Timeout(Duration(minutes: 2)));
 
+      // Decision infra-sched-remote-limit-vs-admission: the scheduler's
+      // limit came from the RAM, the admission from what is available.
+      test('what the machine would have with no fushi work (mem_idle_mb, '
+          'what the scheduler holds a batch to): available now plus what '
+          'the live reservations have taken; dead or stale ones add '
+          'nothing', () async {
+        Directory('$checkout/.mem').createSync(recursive: true);
+        final ProcessResult gone = await Process.run(bash, <String>[
+          '-c',
+          'echo \$\$',
+        ], environment: workerScriptEnv());
+        final String dead = '${gone.stdout}'.trim();
+        File(
+          '$checkout/.mem/res.$dead',
+        ).writeAsStringSync('$dead 1 6000 4000 9999999999\n');
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+start=\$(wp_start \$\$)
+echo "\$\$ \$start 6000 2500 9999999999" > "\$DIST_MEM_DIR/res.live"
+echo "\$\$ \$start 6000 3000 1" > "\$DIST_MEM_DIR/res.stale"
+wp_mem_idle_mb
+ls "\$DIST_MEM_DIR" | grep -c '^res'
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+        ], environment: workerScriptEnv(env(5000, 0)));
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect('${r.stdout}'.trim().split('\n'), <String>[
+          '7500',
+          '3',
+        ], reason: 'read only: the next admission drops the dead');
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
       test('a reservation whose owner is gone, or that nobody renewed, '
           'holds nothing back', () async {
         Directory('$checkout/.mem').createSync(recursive: true);

@@ -72,6 +72,15 @@ class SchedRemoteNodeState {
   String? flutterVersion;
   int? memTotalMb;
 
+  /// What its last probe that said so found it would have available with
+  /// no fushi work on it (SchedProbe.memIdleMb), and when that probe came
+  /// back: the node's room (sched_model.dart schedRemoteRoomMb) goes by it
+  /// while it is fresh (kSchedMemIdleFresh). A record an older scheduler
+  /// wrote last keeps the value it does not know of without renewing it, so
+  /// the time is what tells it is stale.
+  int? memIdleMb;
+  int memIdleUs = 0;
+
   /// When the last probe started, and when one last came back.
   int lastProbeUs = 0;
   int probedUs = 0;
@@ -119,6 +128,8 @@ class SchedRemoteNodeState {
     'unhealthyWhy': unhealthyWhy,
     'flutterVersion': flutterVersion,
     'memTotalMb': memTotalMb,
+    'memIdleMb': memIdleMb,
+    'memIdleUs': memIdleUs,
     'lastProbeUs': lastProbeUs,
     'probedUs': probedUs,
     'exes': exes.toList()..sort(),
@@ -181,6 +192,8 @@ class SchedRemoteNodeState {
       ..memTotalMb = data['memTotalMb'] is int
           ? data['memTotalMb'] as int
           : null
+      ..memIdleMb = data['memIdleMb'] is int ? data['memIdleMb'] as int : null
+      ..memIdleUs = integer('memIdleUs')
       ..lastProbeUs = integer('lastProbeUs')
       ..probedUs = integer('probedUs')
       ..exes = <String>{
