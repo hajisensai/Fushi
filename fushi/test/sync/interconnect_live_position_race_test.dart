@@ -74,6 +74,7 @@ class _GatedLiveWrites extends DelegatingLivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
     _owner.puts++;
     final Completer<void>? g = _owner.gate;
@@ -84,6 +85,7 @@ class _GatedLiveWrites extends DelegatingLivePositionWriteHost {
       updatedAtMs,
       episodeIndex: episodeIndex,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: createProgressOnly,
     );
   }
 }

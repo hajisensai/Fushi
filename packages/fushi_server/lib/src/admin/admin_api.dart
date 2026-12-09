@@ -48,6 +48,7 @@ import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
+import 'package:fushi_server/src/admin/admin_progress_only.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
@@ -171,6 +172,12 @@ class AdminApi {
     uploads: uploads,
   );
 
+  /// progress-only 记录端点（`/api/admin/progress-only*`，见 admin_progress_only.dart）：
+  /// 与互联推送同一个库服务实例的同一个模块槽位。
+  late final AdminProgressOnly progressOnly = AdminProgressOnly(
+    () => ctx.host.libraryService.modules.progressOnly,
+  );
+
   late final AdminRouteTable _table = _buildTable();
 
   /// `/api/admin/*` 的路由表：每条端点 = 一个声明（admin_endpoints.dart）+ 处理器。
@@ -198,6 +205,7 @@ class AdminApi {
       ),
     );
     dictionaries.register(t);
+    progressOnly.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
     String id(CtlCall c) => c.params['id']!;

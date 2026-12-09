@@ -26,7 +26,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     required LibraryVideoCoverExtractor videoCoverExtractor,
     required String Function() videoSubtitleExplicitLanguage,
     required String Function() videoDefaultContentLanguage,
+    required LocalProgressOnlyHost progressOnly,
   }) : _uploadedVideoRoot = uploadedVideoRoot,
+       _progressOnly = progressOnly,
        _videoCoversDirectory = videoCoversDirectory,
        _extractVideoCover = videoCoverExtractor,
        _videoSubtitleExplicitLanguage = videoSubtitleExplicitLanguage,
@@ -40,6 +42,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 全局默认内容语言（现读，空串 = 没设）。
   final String Function() _videoDefaultContentLanguage;
+
+  /// 视频不在库时整条（第 0 集）的断点记录（progress-only，与书 / 有声书模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
 
   /// client→host 上传视频的落盘根目录。生产传 `<documents>/remote_videos`
   /// （[AppPaths.remoteVideosDirectory] 同目录，与 client 下载远端视频落点一致）。
@@ -723,12 +728,29 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 读 host 端 [id] 视频的播放断点（TODO-653 / TODO-816 断点②）。
   ///
   /// 真相源是 `video_progress` 的 `(id, episodeIndex)`（[VideoProgressStore]）：host
-  /// 本机播放、client 上报与远端回灌都落这一行。
+  /// 本机播放、client 上报与远端回灌都落这一行。整条（第 0 集）在库时读前先收养同 uid 的
+  /// progress-only 记录（[ProgressOnlyHost]）；不在库的记录由端点经 [ProgressOnlyHost] 读。
   @override
   Future<({int positionMs, int updatedAtMs})> getVideoPosition(
     String id, {
     int episodeIndex = 0,
-  }) async => (await VideoProgressStore.of(
+  }) async {
+    if (episodeIndex > 0) return _videoPositionOf(id, episodeIndex);
+    await _progressOnly._ensureAdopted();
+    return _runSyncStateExclusive(
+      () => _db.transaction(() async {
+        if (await _db.getVideoBookByBookUid(id) != null) {
+          await _progressOnly._adoptVideo(id);
+        }
+        return _videoPositionOf(id, 0);
+      }),
+    );
+  }
+
+  Future<({int positionMs, int updatedAtMs})> _videoPositionOf(
+    String id,
+    int episodeIndex,
+  ) async => (await VideoProgressStore.of(
     _db,
   ).read(VideoProgressKey(id, episodeIndex: episodeIndex))).position;
 
@@ -750,15 +772,21 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的视频断点写入（BUG-4431，[LivePositionWriteHost]）。判定
-  /// 口径只在 [resolveRegisterWrite] 一处；host 当前值取 [getVideoPosition]
-  /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复。
+  /// 口径只在 [resolveRegisterWrite] 一处；host 当前值取 [getVideoPosition] 同一份读
+  /// （与清单同一派生函数，BUG-4430）。分集的存在性闸门在端点（404），这里不重复。
+  ///
+  /// 整条（第 0 集）：视频在库 → 先收养同 uid 的 progress-only 记录再写；不在库 → 写这个 uid
+  /// 的记录（已有就照常更新；没有且 [createProgressOnly] → 新建，受上限约束；否则 missing，
+  /// 规则见 [ProgressOnlyHost]）。
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
     int positionMs,
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
+    if (episodeIndex <= 0) await _progressOnly._ensureAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -767,8 +795,22 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     late LivePositionWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
+        if (episodeIndex <= 0) {
+          if (await _db.getVideoBookByBookUid(id) == null) {
+            outcome = await _progressOnly._putPosition(
+              ProgressOnlyPositionKind.video,
+              id,
+              positionMs: positionMs,
+              updatedAtMs: updatedAtMs,
+              expectedPositionsMs: expectedPositionsMs,
+              createProgressOnly: createProgressOnly,
+            );
+            return;
+          }
+          await _progressOnly._adoptVideo(id);
+        }
         final ({int positionMs, int updatedAtMs}) current =
-            await getVideoPosition(id, episodeIndex: episodeIndex);
+            await _videoPositionOf(id, episodeIndex);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。
         final ({
           LiveWriteResult result,

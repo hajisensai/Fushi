@@ -13,11 +13,16 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   LocalAudiobookLibraryHost({
     required LibraryHostContext context,
     required Directory audioDatabaseRoot,
+    required LocalProgressOnlyHost progressOnly,
   }) : _audioDatabaseRoot = audioDatabaseRoot,
+       _progressOnly = progressOnly,
        super(context);
 
   /// importAudiobook 音频文件落盘根目录。
   final Directory _audioDatabaseRoot;
+
+  /// 有声书不在库时的位置记录（progress-only，与书 / 视频模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
 
   /// host 当前可导出的有声书清单：按有声书单一身份（`audiobook_identities`，v183 I1）
   /// 逐个列出，wire 身份 = `progress_key`（有正文书是 bookKey、独立字幕书是 uid）。
@@ -230,17 +235,34 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// 戳 0 = 时刻未知（v182 只写位置不写时间戳的旧数据），被任何带时间戳的对端进度在
   /// [resolvePositionLww] 中盖过。
   ///
-  /// [identity] 是 wire 身份（[AudiobookIdentity.progressKey]）；host 库没有这本有声书时
-  /// 恒为 `(0, 0)`（存在性判据同 [audiobookExists]），不读任意键的残留进度。
+  /// [identity] 是 wire 身份（[AudiobookIdentity.progressKey]）。host 库有这本有声书 → 先收养
+  /// 同身份的 progress-only 记录（[ProgressOnlyHost]）再读；没有 → 它的记录；都没有恒为
+  /// `(0, 0)`（存在性判据同 [audiobookExists]），不读任意键的残留进度。
   @override
   Future<({int positionMs, int updatedAtMs})> getAudiobookPosition(
     String identity,
   ) async {
-    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
-      identity,
+    await _progressOnly._ensureAdopted();
+    return _runSyncStateExclusive(
+      () => _db.transaction(() async {
+        final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+          identity,
+        );
+        if (resolved == null) {
+          final ProgressOnlyPositionRow? record = await _db
+              .getProgressOnlyPosition(
+                ProgressOnlyPositionKind.audiobook,
+                identity,
+              );
+          return (
+            positionMs: record?.positionMs ?? 0,
+            updatedAtMs: record?.updatedAt ?? 0,
+          );
+        }
+        await _progressOnly._adoptAudiobook(identity, resolved);
+        return AudiobookStateStore(_db).position(resolved.progressKey);
+      }),
     );
-    if (resolved == null) return (positionMs: 0, updatedAtMs: 0);
-    return AudiobookStateStore(_db).position(resolved.progressKey);
   }
 
   /// 把 client 上报的有声书 [bookKey] 断点写入 host（BUG-471）。旧口径（无前置
@@ -256,37 +278,43 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
 
   /// 带回执与可选前置条件的有声书断点写入（BUG-4431，[LivePositionWriteHost]）。
   ///
-  /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
-  /// 不写孤儿进度行（与视频「视频不存在不写脏」、书「书不存在不写孤儿行」同语义）。
-  /// 判定口径只在 [resolveRegisterWrite] 一处。
+  /// host 库有这本有声书 → 先收养同身份的 progress-only 记录，再写身份的 progress_key（正文书
+  /// 绑定是正文 bookKey、独立字幕书是 uid），不写调用方传来的原串。没有 → 写这个 wire 身份的
+  /// 记录：已有就照常更新；没有且 [createProgressOnly] → 新建（受上限约束）；否则
+  /// [LiveWriteResult.missing]，不写（规则见 [ProgressOnlyHost]）。`audiobook_progress` 从不
+  /// 写库里没有的身份（与视频、书同语义）。判定口径只在 [resolveRegisterWrite] 一处。
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
-    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏进度表）。判据与
-    // [audiobookExists] 是同一个函数；写进身份的 progress_key（正文书绑定是正文 bookKey、
-    // 独立字幕书是 uid），不写调用方传来的原串。
-    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
-      identity,
-    );
-    if (resolved == null) {
-      return const LivePositionWriteOutcome(
-        result: LiveWriteResult.missing,
-        positionMs: 0,
-        updatedAtMs: 0,
-      );
-    }
-    final String bookKey = resolved.progressKey;
+    await _progressOnly._ensureAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
     // 的读-比较-写也须原子，否则出站落地插在「读 current」与「写 winner」之间会被
-    // 按旧 current 算出的 winner 盖掉。前置条件也在同一事务里比较。
+    // 按旧 current 算出的 winner 盖掉。前置条件也在同一事务里比较；在不在库也在事务里判。
     late LivePositionWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
+        final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+          identity,
+        );
+        if (resolved == null) {
+          outcome = await _progressOnly._putPosition(
+            ProgressOnlyPositionKind.audiobook,
+            identity,
+            positionMs: positionMs,
+            updatedAtMs: updatedAtMs,
+            expectedPositionsMs: expectedPositionsMs,
+            createProgressOnly: createProgressOnly,
+          );
+          return;
+        }
+        await _progressOnly._adoptAudiobook(identity, resolved);
+        final String bookKey = resolved.progressKey;
         final ({int positionMs, int updatedAtMs}) current =
             await AudiobookStateStore(_db).position(bookKey);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。

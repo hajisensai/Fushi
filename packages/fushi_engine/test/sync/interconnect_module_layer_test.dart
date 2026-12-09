@@ -57,7 +57,7 @@ const String _kLegacyCapabilitiesJson =
     'ameStream":false,"hostUpdate":false,"webdav":{"treeListingLevels":2}'
     ',"liveLibrary":{"dictionaries":false,"books":false,"audio":false,"lo'
     'calAudioContentIdV2":false,"videos":false,"manga":false,"videoMetada'
-    'ta":false,"tags":false,"pdfBooks":false,"mediaLinks":false,"onlineItems":false,"streamVi'
+    'ta":false,"tags":false,"progressOnly":false,"pdfBooks":false,"mediaLinks":false,"onlineItems":false,"streamVi'
     'deos":false,"deletionTombstones":false,"videoDeletion":false,"videoT'
     'ranscode":false,"videoSubtitleDefault":false,"videoSubtitleDefaultEp'
     'isode":false,"videoSubtitleClear":false,"videoSidecarSubtitles":fals'
@@ -2027,6 +2027,7 @@ void main() {
       'libraryDictionaries: * /api/library/dictionaries/** → credential @library',
       'libraryBooks: * /api/library/book-progress → credential @bookProgressBatch',
       'libraryBooks: * /api/library/books/** → credential @library',
+      'libraryProgressOnly: GET /api/library/progress-only-positions → credential @progressOnly',
       'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
       'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
       'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',

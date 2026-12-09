@@ -89,6 +89,44 @@ mixin _LivePushEndpoints
     InterconnectHostPin? pin,
   }) => _pinned(pin, () => remoteAudiobookPosition(identity));
 
+  /// 钉住 [pin] 一次取齐 host 替配对设备记着的 [kind] 位置 progress-only 记录（`GET`
+  /// [kProgressOnlyPositionsPath]，设计稿 2026-11-28 progress-only §3.2）：键 → 位置。只在
+  /// host 宣告 `liveLibrary.progressOnly` 后调；失败（404 / 网络 / 鉴权 / 5xx / 回包形状不对）
+  /// 照常抛，不降级成「全都没进度」。
+  Future<Map<String, LivePosition>> getProgressOnlyPositions(
+    ProgressOnlyPositionKind kind, {
+    InterconnectHostPin? pin,
+  }) => _pinned(pin, () async {
+    await _resolvedForLive();
+    final String label =
+        'GET $kProgressOnlyPositionsPath?kind=${kind.wireValue}';
+    final _HostReply res = await _send(
+      _request(
+        'GET',
+        '$_apiBase$kProgressOnlyPositionsPath?kind=${kind.wireValue}',
+      ),
+    );
+    if (res.statusCode >= 300) {
+      _checkStatus(res.statusCode, label, serverReason: res.errorBody);
+    }
+    return res.decodeObject((Map<String, dynamic> json) {
+      final Object? positions = json[kProgressOnlyPositionsKey];
+      if (positions is! Map) {
+        throw FormatException(
+          '$label: expected {"$kProgressOnlyPositionsKey": {...}}',
+        );
+      }
+      return <String, LivePosition>{
+        for (final MapEntry<Object?, Object?> e in positions.entries)
+          if (e.value case final Map<Object?, Object?> v)
+            e.key.toString(): (
+              positionMs: (v['positionMs'] as num?)?.toInt() ?? 0,
+              updatedAtMs: (v['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+            ),
+      };
+    });
+  });
+
   // ── live 写入（三方同步专用，BUG-4431）──────────────────────────────────────
 
   /// 三方同步向 host 写视频 [id] 的播放位置：带前置条件 [expectedPositionsMs]
@@ -103,6 +141,7 @@ mixin _LivePushEndpoints
     int updatedAtMs, {
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required List<int> expectedPositionsMs,
+    bool createProgressOnly = false,
     InterconnectHostPin? pin,
   }) {
     final String query = episodeIndex.isPlaylistEpisode
@@ -126,6 +165,7 @@ mixin _LivePushEndpoints
           'positionMs': positionMs,
           'positionUpdatedAtMs': updatedAtMs,
           kLiveExpectedPositionsKey: expectedPositionsMs,
+          if (createProgressOnly) kLiveCreateProgressOnlyKey: true,
         },
         label: 'PUT /api/library/videos/$id/position',
         parseReceipt: _parsePositionReceipt,
@@ -139,6 +179,7 @@ mixin _LivePushEndpoints
     int positionMs,
     int updatedAtMs, {
     required List<int> expectedPositionsMs,
+    bool createProgressOnly = false,
     InterconnectHostPin? pin,
   }) => _pinned(
     pin,
@@ -158,6 +199,7 @@ mixin _LivePushEndpoints
         'positionMs': positionMs,
         'positionUpdatedAtMs': updatedAtMs,
         kLiveExpectedPositionsKey: expectedPositionsMs,
+        if (createProgressOnly) kLiveCreateProgressOnlyKey: true,
       },
       label: 'PUT /api/library/audiobooks/$identity/position',
       parseReceipt: _parsePositionReceipt,
@@ -166,10 +208,15 @@ mixin _LivePushEndpoints
 
   /// 书进度版 [putLiveVideoPosition]：前置条件是 host 进度落在 [expected] 某个
   /// 位置上（[BookProgressBaseline.matches]），「停在上报位置」按 [sameBookPosition]。
+  ///
+  /// [createProgressOnly]：host 库里没有这本书时请它建一条 progress-only 记录（只对
+  /// `progressOnlyEligibleBook` 的书传 true；旧 host 忽略这个字段，照旧回 missing）。
+  /// 视频 / 有声书版同名参数同义。
   Future<LiveBookProgressPush> putLiveBookProgress(
     String bookKey,
     RemoteBookProgress progress, {
     required List<BookProgressBaseline> expected,
+    bool createProgressOnly = false,
     InterconnectHostPin? pin,
   }) => _pinned(
     pin,
@@ -200,25 +247,32 @@ mixin _LivePushEndpoints
               'normCharOffset': b.normCharOffset,
             },
         ],
+        if (createProgressOnly) kLiveCreateProgressOnlyKey: true,
       },
       label: 'PUT /api/library/books/$bookKey/progress',
       parseReceipt: (Object? json) {
         final LiveBookProgressWriteOutcome? o =
             LiveBookProgressWriteOutcome.tryParse(json);
-        return o == null ? null : (result: o.result, now: o.current);
+        return o == null
+            ? null
+            : (
+                result: o.result,
+                now: o.current,
+                limitReached: o.progressOnlyLimitReached,
+              );
       },
     ),
   );
 
-  static ({LiveWriteResult result, LivePosition now})? _parsePositionReceipt(
-    Object? json,
-  ) {
+  static ({LiveWriteResult result, LivePosition now, bool limitReached})?
+  _parsePositionReceipt(Object? json) {
     final LivePositionWriteOutcome? o = LivePositionWriteOutcome.tryParse(json);
     return o == null
         ? null
         : (
             result: o.result,
             now: (positionMs: o.positionMs, updatedAtMs: o.updatedAtMs),
+            limitReached: o.progressOnlyLimitReached,
           );
   }
 
@@ -242,8 +296,9 @@ mixin _LivePushEndpoints
   /// - host 未宣告新契约（未知或已知不支持）：先 [read] 一次（同时从响应头学到能力）。
   ///   host 此刻的值不在期望集合里 → [LivePushStatus.superseded]，不发 PUT。
   /// - 学到 host 支持：发带前置条件的 PUT，按回执——`applied` → confirmed；
-  ///   `unchanged` → host 停在上报位置才 confirmed，否则 rejected；`stale` /
-  ///   `missing` → rejected；`preconditionFailed`（409）→ superseded；回执解析不了 →
+  ///   `unchanged` → host 停在上报位置才 confirmed，否则 rejected；`stale` →
+  ///   rejected；`missing` → hostMissing（回执带 progressOnlyLimitReached →
+  ///   hostLimitReached）；`preconditionFailed`（409）→ superseded；回执解析不了 →
   ///   rejected 并记诊断。200 空体 = host 已降级：清掉能力缓存，按兼容层再 [read]
   ///   一次确认。
   /// - 兼容层（旧 host）：[legacyPut]（收到前置 GET 读到的值，据此抬戳，见
@@ -260,7 +315,9 @@ mixin _LivePushEndpoints
     required String Function() path,
     required Map<String, Object?> body,
     required String label,
-    required ({LiveWriteResult result, T now})? Function(Object? json)
+    required ({LiveWriteResult result, T now, bool limitReached})? Function(
+      Object? json,
+    )
     parseReceipt,
   }) async {
     Future<({LivePushStatus status, T? hostNow})> confirmByRead() async {
@@ -299,9 +356,8 @@ mixin _LivePushEndpoints
       if (host != null) _liveWriteSupport[host] = false;
       return confirmByRead();
     }
-    final ({LiveWriteResult result, T now})? receipt = res.tryDecode(
-      parseReceipt,
-    );
+    final ({LiveWriteResult result, T now, bool limitReached})? receipt = res
+        .tryDecode(parseReceipt);
     if (receipt == null) {
       debugPrint('[sync] $label: unrecognised live write receipt: $text');
       return (status: LivePushStatus.rejected, hostNow: null);
@@ -312,8 +368,11 @@ mixin _LivePushEndpoints
         landed(receipt.now)
             ? LivePushStatus.confirmed
             : LivePushStatus.rejected,
-      LiveWriteResult.stale ||
-      LiveWriteResult.missing => LivePushStatus.rejected,
+      LiveWriteResult.stale => LivePushStatus.rejected,
+      LiveWriteResult.missing =>
+        receipt.limitReached
+            ? LivePushStatus.hostLimitReached
+            : LivePushStatus.hostMissing,
       LiveWriteResult.preconditionFailed => LivePushStatus.superseded,
     };
     return (status: status, hostNow: receipt.now);

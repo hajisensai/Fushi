@@ -1232,6 +1232,13 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
   ], 'Profile 快照里的偏好值：同 preferences.value，由 d2/profile_settings 段改写。'),
   NotStoredPathText('profile_settings', <String>['category', 'key'], _kPlain),
   NotStoredPathText('profiles', <String>['name', 'uid'], _kPlain),
+  NotStoredPathText('progress_only_books', <String>[
+    'book_key',
+  ], 'client 上报的 wire 书键（sanitize 过的书名），不是路径。'),
+  NotStoredPathText('progress_only_positions', <String>[
+    'kind',
+    'item_key',
+  ], '条目种类名，与有声书 bookKey / 视频 bookUid（文件名派生的身份，不含目录），不是路径。'),
   NotStoredPathText('reader_positions', <String>['book_uid'], _kPlain),
   NotStoredPathText('reading_hourly_logs', <String>[
     'date_key',

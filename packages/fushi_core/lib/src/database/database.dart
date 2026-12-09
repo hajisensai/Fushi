@@ -109,6 +109,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_progress_only.part.dart';
 part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
@@ -1335,6 +1336,8 @@ void _requireOneVideoMetadataOwner({
     EpubSpreadCache,
     GalgameCaptureMemories,
     GalgameLookupSurfaces,
+    ProgressOnlyBooks,
+    ProgressOnlyPositions,
   ],
   // 第 3 批 H1：视频库读模型 `video_book_entries`（`video_books` 左连 `(book_uid, 0)`
   // 的进度投影，见 video_book_entries_view.dart）。
@@ -1351,6 +1354,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbCollectionIdentity,
         _FushiDbRemoteSeriesPrune,
         _FushiDbPrefsMedia,
+        _FushiDbProgressOnly,
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
@@ -4229,13 +4233,15 @@ base class FushiDatabase extends _$FushiDatabase
         // design-bug5878-video-path-index）、书读完标记的 LWW 戳列 `epub_books.completed_stamp_at`
         // + 存量回填（外部 PR #4958，段 4）、删有声书漏下的配对行存量修复（BUG-5955 同类，
         // 段 5）、收藏句 / 收藏词的主 / 副字幕原文列（拍板台
-        // design-favorite-mining-subtitle-tracks，存量 NULL 不回填，段 6）。见
+        // design-favorite-mining-subtitle-tracks，存量 NULL 不回填，段 6）、互联 host 的
+        // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 7）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
           migrator: m,
           host: hostContext,
           columnExists: _columnExists,
+          tableExists: _tableExists,
         );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
