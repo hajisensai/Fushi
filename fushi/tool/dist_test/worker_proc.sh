@@ -100,8 +100,7 @@ WP_SWEPT='::fushi-dist swept::'
 # with errno 1225 (wight-win 2026-12-02, HTTP_PROXY=http://127.0.0.1:7890,
 # BUG-5809). Every step on a checkout sources this file (worker_watch.sh for
 # the prepare, worker_run / analyze / build.sh), after its environment is
-# set, so the loopback names are added here to both spellings, to whatever
-# list is there.
+# set, so the loopback names are added here, to whatever list is there.
 wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
   local list="$1" h
   for h in localhost 127.0.0.1 ::1 '[::1]'; do
@@ -110,8 +109,36 @@ wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
   echo "$list"
 }
 no_proxy=$(wp_loopback_no_proxy "${no_proxy:-}${no_proxy:+${NO_PROXY:+,}}${NO_PROXY:-}")
-NO_PROXY=$no_proxy
-export no_proxy NO_PROXY
+
+# On Windows a variable's name has no case: one environment holds one of
+# http_proxy / HTTP_PROXY. Git Bash's does not care and hands a child both
+# when both are set, and .NET then fails to start any process -- its
+# ProcessStartInfo.EnvironmentVariables is a case-blind table, and adding
+# the second spelling throws ArgumentException. MSBuild starts CL.exe that
+# way, so CMake's compiler check failed and every Windows build died at
+# configure (wight-win 2026-12-03..08: the two no_proxy spellings this file
+# used to export, BUG-5975). Here each proxy variable leaves with one name,
+# upper case as Windows writes it; where both were set, the lower-case value
+# wins, as it does for curl and in the shim's prepare.env. Elsewhere names
+# have case and tools read either, so both spellings go out.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    for wp_v in http_proxy:HTTP_PROXY https_proxy:HTTPS_PROXY \
+                all_proxy:ALL_PROXY no_proxy:NO_PROXY; do
+      wp_u=${wp_v#*:}
+      wp_v=${wp_v%%:*}
+      if [ -n "${!wp_v+x}" ]; then
+        export "$wp_u=${!wp_v}"
+        unset "$wp_v"
+      fi
+    done
+    unset wp_v wp_u
+    ;;
+  *)
+    NO_PROXY=$no_proxy
+    export no_proxy NO_PROXY
+    ;;
+esac
 
 # How many processes the kernel's OOM killer has ended since boot (Linux
 # /proc/vmstat oom_kill); empty where the machine does not say.

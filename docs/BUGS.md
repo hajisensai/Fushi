@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5260 条。点号进各自文件。
+> 共 5261 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -52,6 +52,7 @@
 | [BUG-5977](bugs/BUG-5977-sched-stats-memory-refusal-counted-busy.md) | ✅ | ✅ | `heavy.dart --stats`：worker 的内存拒收被算成「busy (slot held by another run, never ran)」 |
 | [BUG-5976](bugs/BUG-5976-sched-local-dist-batch-books-ceiling.md) | ✅ | ✅ | 调度器：本机的 dist_test 批次一律按测试上限 12288 MB 记账，实测峰值中位只有 1–5 GB |
 | [BUG-5975](bugs/BUG-5975-sched-node-quarantine-infra-streak.md) | ✅ | ✅ | 调度器：一个节点连续 infra 失败照样接批次（wight-win 7 天 207 批 205 批 infra） |
+| [BUG-5975](bugs/BUG-5975-worker-windows-dup-case-no-proxy-msbuild.md) | ✅ | ✅ | worker-windows-dup-case-no-proxy-msbuild |
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | ✅ | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | ✅ | ✅ | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
