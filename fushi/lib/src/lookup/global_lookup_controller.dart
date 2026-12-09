@@ -40,6 +40,8 @@ import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
@@ -1648,6 +1650,24 @@ class GlobalLookupController {
   /// BUG-3652 续：制卡回包时「发起它的那张卡还在不在」——[origin] 是派发时捕获的
   /// 查词 route；真正关窗（[_onOverlayHidden]）与下一次查词（[_activateRoute]）都会
   /// 作废它，所以「仍是当前 route 且有效」就是这张卡还在屏上。
+  /// 「制卡后行为」（拍板台 8ldy3d8XFA）在顶层查词窗口上的出口：[origin] 那张卡收下后，
+  /// 按它所属模块那一行的设置关窗。游戏内查词卡（galCard）归「游戏」行，其余顶层查词
+  /// （热键 / 悬浮球 / 截屏识字等）归「查词」行。卡已关 / 换了词就不动（别把后来的
+  /// 查词关掉）。顶层窗口没有「因查词暂停」的标记可撤，续播由各暂停方自己的关窗信号管。
+  VoidCallback _afterMineAcceptedFor(GlobalLookupRoute origin) => () {
+    if (!mineOriginOnScreen(origin)) return;
+    final ModuleId? hostModule = origin.source == 'galCard'
+        ? ModuleId.games
+        : null;
+    applyAfterMiningPopupAction(
+      ReaderFushiSource.instance.afterMiningPopupAction(
+        afterMiningPopupModuleFor(hostModule),
+      ),
+      dropPauseMark: () {},
+      closeAll: () => unawaited(GlobalLookupChannel.hide()),
+    );
+  };
+
   MineOriginOnScreen _mineOriginProbe(GlobalLookupRoute origin) =>
       () => mineOriginOnScreen(origin);
 
@@ -2539,6 +2559,7 @@ class GlobalLookupController {
           _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)
           ? _editMineSentenceInMainWindow
           : null,
+      onMineAccepted: _afterMineAcceptedFor(GlobalLookupChannel.currentRoute),
     )) {
       return;
     }
