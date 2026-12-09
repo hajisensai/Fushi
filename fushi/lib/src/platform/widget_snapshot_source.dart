@@ -70,6 +70,8 @@ import 'package:fushi/src/stats/study_goal_language_scope.dart'
 import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, encodeStudyGoals;
 import 'package:fushi/src/stats/study_goals.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart'
+    show mineToServerForwards;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, ServerContinueSource;
@@ -487,13 +489,14 @@ class WidgetSnapshotSource {
         window: window,
         minedByDay: minedByDay,
       );
-      // 与 [miningDestinationProvider] 同一个解析函数；模块开关是整台设备的（live）。
+      // 与 [miningDestinationProvider] 同一个解析函数与转发判据（mineToServerForwards）；模块
+      // 开关、「制卡到已配对设备」与互联 / 主机开关都是整台设备的（设备本地键，视图里就是 live 值）。
       final WidgetSrsProvider srsProvider = widgetSrsProviderFor(
         resolveMiningDestination(
           MiningInputs(
             srsModuleEnabled: modules.isEnabled(ModuleId.srs),
             target: prefs.srsMiningTarget,
-            forwardToPairedHost: prefs.mineToServer,
+            forwardToPairedHost: mineToServerForwards(modules, prefs),
           ),
         ),
       );
