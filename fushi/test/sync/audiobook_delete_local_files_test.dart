@@ -317,6 +317,50 @@ void main() {
       expect(await tombstones(), isEmpty);
     });
 
+    test('勾选框判据与删除范围同源：两行登记分叉时，只有 audiobooks 行登记了原件也算', () async {
+      // 删除确认框据 identityHasLocalFiles 决定摆不摆「同时删除本地文件」。以前调用方
+      // 只拿某一行（工作台拿 audiobooks 行、书架卡拿配对行）的音频列表判，两行登记分叉
+      // 时会出现「勾了就会删的原件，勾选框却不给」。
+      final File original = File(p.join(tmp.path, 'orig-D.mp3'))
+        ..writeAsStringSync('1');
+      await insertAudiobook(bookKey: 'D', audioPaths: <String>[original.path]);
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: '${kEpubBackedSrtUidPrefix}D',
+          title: 'D',
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'D.srt')),
+          importedAt: 1,
+          bookKey: const Value<String>('D'),
+        ),
+      );
+
+      expect(await repo.identityHasLocalFiles(audiobookIdForBook('D')), isTrue);
+      final LocalFileDeleteReport report = await repo.deleteAudiobookIdentity(
+        audiobookIdForBook('D'),
+        deleteLocalFiles: true,
+      );
+      expect(report.removedSet, <String>{original.path});
+      expect(original.existsSync(), isFalse);
+    });
+
+    test('勾选框判据：只剩配对行时看配对行登记；身份不存在 / 只有持久目录副本时为 false', () async {
+      await insertPairedRow('Q');
+      expect(await repo.identityHasLocalFiles(audiobookIdForBook('Q')), isTrue);
+
+      final Directory persist = await AudiobookStorage.ensurePersistDir('R');
+      final File copy = File(p.join(persist.path, 'copy.mp3'))
+        ..writeAsStringSync('1');
+      await insertAudiobook(bookKey: 'R', audioPaths: <String>[copy.path]);
+      expect(
+        await repo.identityHasLocalFiles(audiobookIdForBook('R')),
+        isFalse,
+      );
+      expect(
+        await repo.identityHasLocalFiles(audiobookIdForBook('missing')),
+        isFalse,
+      );
+    });
+
     test('身份不存在：什么都不做', () async {
       final LocalFileDeleteReport report = await repo.deleteAudiobookIdentity(
         audiobookIdForBook('missing'),

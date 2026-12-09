@@ -905,7 +905,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       context: context,
       repo: AudiobookRepository(appModel.database),
       bookKey: book.bookKey,
-      audioPaths: book.audioPaths,
       message: t.audiobook_card_remove_confirm,
     );
     if (!removed || !mounted) return;

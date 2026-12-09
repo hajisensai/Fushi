@@ -317,9 +317,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
                 child: adaptiveDialogAction(
                   context: context,
                   isDestructiveAction: true,
-                  onPressed: importing || _exporting
-                      ? null
-                      : () => _removeAudiobook(existing),
+                  onPressed: importing || _exporting ? null : _removeAudiobook,
                   child: Text(t.audiobook_delete),
                 ),
               ),
@@ -1277,7 +1275,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     });
   }
 
-  Future<void> _removeAudiobook(Audiobook ab) async {
+  Future<void> _removeAudiobook() async {
     final NavigatorState outerNavigator = Navigator.of(
       context,
       rootNavigator: true,
@@ -1286,7 +1284,6 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       context: context,
       repo: widget.repo,
       bookKey: widget.bookKey,
-      audioPaths: ab.audioPaths,
       message: t.audiobook_delete_confirm,
     );
     if (removed && mounted) {
@@ -1304,15 +1301,14 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
 ///
 /// 有声书工作台里的「删除有声书」与书架有声书卡菜单的「移除有声书」共用这一个实现：
 /// 都走 [AudiobookRepository.deleteAudiobookIdentity]（按 `bk:<bookKey>` 身份，名下的
-/// 配对行与 cue 一起走），不会因为入口不同而删出不同范围。[audioPaths] 只用来判断要不要
-/// 摆「同时删除本地文件」勾选框；没有 `audiobooks` 行（只剩配对行）的卡传 null。
-/// 返回是否真的删了（取消 / 失败为 false）。
+/// 配对行与 cue 一起走），不会因为入口不同而删出不同范围；「同时删除本地文件」勾选框也按
+/// 同一身份的删前快照判（[AudiobookRepository.identityHasLocalFiles]），不由调用方挑某一行
+/// 的音频列表传进来。返回是否真的删了（取消 / 失败为 false）。
 Future<bool> confirmAndRemoveAudiobook({
   required BuildContext context,
   required AudiobookRepository repo,
   required String bookKey,
   required String message,
-  List<String>? audioPaths,
 }) async {
   final AppModel appModel = ProviderScope.containerOf(
     context,
@@ -1320,7 +1316,9 @@ Future<bool> confirmAndRemoveAudiobook({
   ).read(appProvider);
   // 显式登记、且落在 app 持久目录之外的音频才是用户原件；纯 audioRoot 的旧行
   // 与「导入时复制进来」的副本都没有可安全删除的清单，不摆勾选框。
-  final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(audioPaths);
+  final bool hasLocalFiles = await repo.identityHasLocalFiles(
+    audiobookIdForBook(bookKey),
+  );
   if (!context.mounted) return false;
   final DeleteDecision? decision = await showDeleteScopeConfirm(
     context,
