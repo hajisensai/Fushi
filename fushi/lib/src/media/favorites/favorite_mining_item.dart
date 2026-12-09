@@ -1,4 +1,6 @@
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show FavoriteWordRow;
 
 /// 收藏夹批量制卡的一条输入：一个词 + 它被收藏时的上下文。
 ///
@@ -22,6 +24,7 @@ class FavoriteMiningItem {
     this.sectionIndex,
     this.normCharOffset,
     this.normCharLength,
+    this.subtitleTracks,
   });
 
   final String expression;
@@ -33,6 +36,12 @@ class FavoriteMiningItem {
   final int? sectionIndex;
   final int? normCharOffset;
   final int? normCharLength;
+
+  /// 收藏那一刻 [sentence] 时间窗内的主 / 副字幕原文（v187），落卡渲染
+  /// `{primary-subtitle}` / `{secondary-subtitle}`，与即时制卡、网页档队列同一份载体。
+  /// 无字幕流的来源与 v187 之前的旧收藏为 null（两个占位符照旧是空串）。从收藏行取一律经
+  /// [FavoriteSentenceSubtitleTracks] / [FavoriteWordSubtitleTracks]。
+  final SubtitleTrackTexts? subtitleTracks;
 
   SentenceSourceKind get sourceKind => sentenceSourceKindOf(source);
 
@@ -58,5 +67,24 @@ FavoriteMiningItem? favoriteMiningItemOfSentence(
     sectionIndex: favorite.sectionIndex,
     normCharOffset: favorite.normCharOffset,
     normCharLength: favorite.normCharLength,
+    subtitleTracks: favorite.subtitleTracks,
+  );
+}
+
+/// 收藏句上冻结的主 / 副字幕原文（[FavoriteSentence.primarySubtitle] /
+/// [FavoriteSentence.secondarySubtitle]）。收藏句的唯一读取口。
+extension FavoriteSentenceSubtitleTracks on FavoriteSentence {
+  SubtitleTrackTexts? get subtitleTracks => SubtitleTrackTexts.ofStored(
+    primary: primarySubtitle,
+    secondary: secondarySubtitle,
+  );
+}
+
+/// 收藏词上下文里冻结的主 / 副字幕原文（`favorite_words.primary_subtitle` /
+/// `secondary_subtitle`，v187）。收藏词的唯一读取口。
+extension FavoriteWordSubtitleTracks on FavoriteWordRow {
+  SubtitleTrackTexts? get subtitleTracks => SubtitleTrackTexts.ofStored(
+    primary: primarySubtitle,
+    secondary: secondarySubtitle,
   );
 }

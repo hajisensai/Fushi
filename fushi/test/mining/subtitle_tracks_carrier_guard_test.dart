@@ -35,12 +35,6 @@ void main() {
     // galgame 外部窗口制卡：句子来自 Hook 文本，没有字幕流。
     'fushi/lib/src/mining/external_window_mining.dart:ImmersionMiningRequest':
         'galgame Hook 文本，无字幕流',
-    // 收藏批量制卡：收藏行只记了一句文本，不记它出自主 / 副哪条流，也不记另一条流的原文；
-    // 补上要改收藏的持久化形状（拍板台 design-di6Ket2Np7-web-queue 的回报里登记为后续项）。
-    'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart:ImmersionMiningRequest':
-        '收藏行不记字幕流',
-    'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart:AnkiMiningContext':
-        '收藏行不记字幕流',
   };
 
   final RegExp cueSentenceArg = RegExp(r'(?<![A-Za-z0-9_$])cueSentence\s*:');

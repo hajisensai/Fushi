@@ -360,6 +360,9 @@ Future<ExtensionVideoFavoriteState> handleExtensionVideoFavorite({
               : null,
           source: kFavoriteSentenceSourceWeb,
           dateKey: FushiDatabase.statDateKeyOf(at),
+          // v187：扩展只跟一条字幕流，它就是主字幕（与 `/api/mine` 的 primarySubtitle 同口径），
+          // 收藏的这句就是那条流此刻的字幕行；没有副字幕流。收藏视频本身没有句子，不记。
+          primarySubtitle: isVideo ? null : request.text,
         ),
       );
       favorite = true;

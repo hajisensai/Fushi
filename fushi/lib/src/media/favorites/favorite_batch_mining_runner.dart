@@ -173,6 +173,8 @@ class FavoriteBatchMiningRunner {
         stillFrameAtMs: plan.startMs,
         sentence: item.sentence,
         cueSentence: item.sentence.isEmpty ? null : item.sentence,
+        // 收藏那一刻冻结的主 / 副字幕原文（v187）：与视频页即时制卡同一份载体。
+        subtitleTracks: item.subtitleTracks,
         documentTitle: plan.documentTitle.isEmpty ? null : plan.documentTitle,
         source: AnkiMiningSource.video,
         bookTitleTag: tagTitles
@@ -564,6 +566,9 @@ class _TextContext {
     cueSentence: sentenceAudioPath != null && item.sentence.isNotEmpty
         ? item.sentence
         : null,
+    // 收藏那一刻冻结的主 / 副字幕原文（v187）。视频收藏纯文字落卡（文件不在 / 网页视频）
+    // 也照样带：字幕原文是收藏时记下的文本，不依赖媒体还在不在。
+    subtitleTracks: item.subtitleTracks,
     documentTitle: documentTitle.isEmpty ? null : documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
