@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 930 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 962 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -16,6 +16,8 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `appearance.language` | Interface language | 界面语言 | Language | choice | `en-US`, `zh-CN`, `zh-HK`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `vi`, `th`, `id`, `ar`, `nl`, `it`, `tr` | `en-US` |  |
+| `appearance.content_language` | Default content language | 默认内容语言 | Language | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | Fallback language for content that does not declare one. Per-book, per-video, per-game and per-dictionary settings override this. Screen OCR (floating ball, camera lookup) also reads text in this language; Japanese when not set. · none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
+| `library.content_language.cli.item` | Content language | 内容语言 | Language › Default content language | action |  |  | Decides which font renders this book's text. Automatic uses the language declared in the EPUB. |
 | `system.focus_navigation` | Keyboard & gamepad focus navigation | 键盘/手柄焦点导航 | Keyboard and gamepad | bool |  | `false` | Move focus with arrow keys or a gamepad and show a focus ring. |
 | `appearance.controller_lookup_style` | Controller lookup mode | 手柄查词模式 | Keyboard and gamepad | choice | `holdL1`, `selectToggle`, `off` | `holdL1` | Move a lookup cursor over text with the controller. Default: hold L1. |
 | `reading.stats_idle_timeout_minutes` | Idle timeout | 空闲判定时长 | Study timer | number | 1.0 – 120.0 | `10.0` | Stop counting study time after this many minutes without turning a page, scrolling, looking up a word or playing video. Applies to novels, PDFs, manga and video; video always counts while it plays. |
@@ -39,8 +41,6 @@ How to read this:
 | `system.recommended_pack_download` | Recommended pack | 推荐包 | Performance and getting started | custom |  |  | Japanese dictionaries, pitch accent, word frequency and JA/EN pronunciation audio in one download. Learning another language? Skip this and import your own dictionaries. |
 | `appearance.steam_shortcut` | Add to Steam | 添加到 Steam | Performance and getting started | action |  |  | Show Fushi in your Steam library, so you can start it in Steam Deck Game Mode · *destructive* |
 | `appearance.steam_shortcut_remove` | Remove from Steam | 从 Steam 移除 | Performance and getting started | action |  |  | Removes Fushi's entry and artwork from your Steam library · *destructive* |
-| `appearance.content_language.cli.value` | Default content language | 默认内容语言 |  | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
-| `library.content_language.cli.item` | Content language | 内容语言 |  | action |  |  | Decides which font renders this book's text. Automatic uses the language declared in the EPUB. |
 
 ## Appearance (外观)
 
@@ -48,6 +48,7 @@ How to read this:
 |---|---|---|---|---|---|---|---|
 | `appearance.design_system` | Design system | 设计系统 | Theme | choice | `auto`, `material`, `glass` | `auto` |  |
 | `appearance.theme` | Theme | 主题 | Theme | choice | `system-theme`, `m3-baseline`, `m3-indigo`, `m3-blue`, `m3-teal`, `m3-green`, `m3-yellow`, `m3-orange`, `m3-red`, `m3-pink`, `m3-neutral` | `system-theme` |  |
+| `appearance.custom_themes.cli.themes` | Theme | 主题 | Theme › Theme | list |  |  |  |
 | `appearance.brightness` | Dark mode | 深色模式 | Theme | choice | `light`, `system`, `dark` | `system` |  |
 | `appearance.reader_paper_light` | Light reading paper | 浅色阅读纸色 | Theme | text | `follow`, `ecru-theme`, `water-theme`, `eyecare-theme` | `follow` | follow \| ecru-theme \| water-theme \| eyecare-theme |
 | `appearance.reader_paper_dark` | Dark reading paper | 深色阅读纸色 | Theme | text | `follow`, `gray-theme`, `dark-theme`, `black-theme` | `follow` | follow \| gray-theme \| dark-theme \| black-theme |
@@ -82,23 +83,46 @@ How to read this:
 | `appearance.page_backdrop.module.web.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browser › Style | custom |  |  |  |
 | `appearance.page_backdrop.module.settings.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Settings › Style | custom |  |  |  |
 | `appearance.app_ui_scale` | UI size | 界面大小 | Background and scaling | number | 0.3 – 3.0 | `1.0` | Scales the whole interface (text, icons and controls together), 30% to 300%. |
+| `appearance.font_catalog.cli.fonts` | Font library | 字体库 | Fonts › Font library | list |  |  |  |
+| `appearance.font_catalog.cli.target.appUi` | Font library · appUi | 字体库 · appUi | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.body` | Font library · body | 字体库 · body | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.dictionary` | Font library · dictionary | 字体库 · dictionary | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.videoSubtitle` | Font library · videoSubtitle | 字体库 · videoSubtitle | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.gameLookup` | Font library · gameLookup | 字体库 · gameLookup | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.floatingLyric` | Font library · floatingLyric | 字体库 · floatingLyric | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.target.srsCard` | Font library · srsCard | 字体库 · srsCard | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
+| `appearance.font_catalog.cli.download` | Downloading... | 正在下载… | Fonts › Font library | action |  |  | 后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消 |
+| `appearance.font_catalog.cli.recommended` | Recommended fonts | 推荐字体 | Fonts › Font library | action |  |  | 列出推荐字体表（name 可作 items add --arg recommended=…） |
+| `appearance.font_catalog.cli.system_fonts` | Add system font | 添加系统字体 | Fonts › Font library | action |  |  | 列出本机系统字体族（family 可作 items add --arg system=…） |
+| `appearance.page_title_size` | Title size | 标题字号 | Page titles | number | 0.6 – 1.2 | `1.0` | Scales the large title at the top of each page |
+| `appearance.page_title_weight` | Title weight | 标题粗细 | Page titles | choice | `regular`, `bold`, `heavy` | `heavy` |  |
+| `appearance.page_title_color` | Title color | 标题颜色 | Page titles | choice | `accent`, `body` | `body` |  |
+| `appearance.app_icon.cli.icon` | Presets | 预设 | App icon › App icon › Presets | text | `default` | `default` | 预设图标 key（default）；自定义图片用 `config run appearance.app_icon.cli.set_custom` · *only on android, windows* |
+| `appearance.app_icon.cli.set_custom` | Custom | 自定义 | App icon › App icon › Presets › Presets | action |  |  | This will create a home screen shortcut with your chosen image. Continue? · *only on android, windows* |
 | `appearance.tint_app_logo` | Logo follows theme color | 图标跟随主题色 | App icon | bool |  | `false` | Recolor the built-in mascot icon to match the accent color. When off, the original artwork is always shown. |
 | `appearance.mascot_glow` | Mascot glow | 吉祥物光晕 | App icon | bool |  | `false` | A soft breathing glow around the mascot on the floating ball. It brightens and speeds up while background sync is running. |
 | `appearance.follow_app_icon_accent` | Theme color follows custom icon | 主题色跟随图标 | App icon | bool |  | `false` | Take the accent color from your custom icon image. Turn off to return to the theme you picked. |
-| `appearance.font_catalog.cli.fonts` | Font library | 字体库 | Font library | list |  |  |  |
-| `appearance.font_catalog.cli.target.appUi` | Font library · appUi | 字体库 · appUi | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.body` | Font library · body | 字体库 · body | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.dictionary` | Font library · dictionary | 字体库 · dictionary | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.videoSubtitle` | Font library · videoSubtitle | 字体库 · videoSubtitle | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.gameLookup` | Font library · gameLookup | 字体库 · gameLookup | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.floatingLyric` | Font library · floatingLyric | 字体库 · floatingLyric | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.target.srsCard` | Font library · srsCard | 字体库 · srsCard | Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
-| `appearance.font_catalog.cli.download` | Downloading... | 正在下载… | Font library | action |  |  | 后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消 |
-| `appearance.font_catalog.cli.recommended` | Recommended fonts | 推荐字体 | Font library | action |  |  | 列出推荐字体表（name 可作 items add --arg recommended=…） |
-| `appearance.font_catalog.cli.system_fonts` | Add system font | 添加系统字体 | Font library | action |  |  | 列出本机系统字体族（family 可作 items add --arg system=…） |
-| `appearance.custom_themes.cli.themes` | Theme | 主题 | Theme | list |  |  |  |
-| `appearance.app_icon.cli.icon` | Presets | 预设 | App icon | text | `default` | `default` | 预设图标 key（default）；自定义图片用 `config run appearance.app_icon.cli.set_custom` · *only on android, windows* |
-| `appearance.app_icon.cli.set_custom` | Custom | 自定义 | App icon | action |  |  | This will create a home screen shortcut with your chosen image. Continue? · *only on android, windows* |
+| `reading_controls.controls_editor` | Reader button layout | 阅读器按钮布局 | Custom layouts › Custom layouts › Novel reader › Reader button layout | text |  | `{"wide":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":["navigation","audiobook","settings"],"bottomLeft":[],"bottomCenter":[],"bottomRight":[],"overflow":["modeToggle","statistics","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]},"compact":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":[],"bottomLeft":[],"bottomCenter":["navigation","audiobook","settings","statistics"],"bottomRight":[],"overflow":["modeToggle","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
+| `reading_controls.reset_control_layout` | Restore default reader button layout | 恢复默认阅读器按钮布局 | Custom layouts › Custom layouts › Novel reader › Reader button layout | action |  |  | *destructive* |
+| `reading_controls.status_bar_editor` | Header and footer | 页眉与页脚 | Custom layouts › Custom layouts › Novel reader › Header and footer | text |  | `{"version":1,"slots":{"header_left":[],"header_center":[],"header_right":[],"footer_left":[],"footer_center":[],"footer_right":[]}}` |  |
+| `reading_controls.reset_status_bar` | Reset header and footer | 重置页眉与页脚 | Custom layouts › Custom layouts › Novel reader › Header and footer | action |  |  | *destructive* |
+| `reading_controls.status_bar_action.header_left.tap` | Header left · Tap | 页眉左 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.header_left.long_press` | Header left · Long press | 页眉左 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.header_center.tap` | Header center · Tap | 页眉中 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.header_center.long_press` | Header center · Long press | 页眉中 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.header_right.tap` | Header right · Tap | 页眉右 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.header_right.long_press` | Header right · Long press | 页眉右 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_left.tap` | Footer left · Tap | 页脚左 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_left.long_press` | Footer left · Long press | 页脚左 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_center.tap` | Footer center · Tap | 页脚中 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_center.long_press` | Footer center · Long press | 页脚中 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_right.tap` | Footer right · Tap | 页脚右 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `reading_controls.status_bar_action.footer_right.long_press` | Footer right · Long press | 页脚右 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
+| `listening.lyrics.control_layout_editor` | Lyrics mode buttons | 歌词模式按钮 | Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons | custom |  |  |  |
+| `manga.controls_editor` | Toolbar layout | 工具栏布局 | Custom layouts › Custom layouts › Manga reader › Toolbar layout | text |  | `{"wide":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}},"compact":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
+| `video.controls.layout_editor` | Control bar layout | 控制条布局 | Custom layouts › Custom layouts › Video player › Control bar layout | text |  | `{"layout":{"version":3,"slots":{"bottomLeft":["playPause","positionIndicator"],"bottomCenter":[],"bottomRight":["volume","subtitleTrack","liveChat","speed","fullscreen"],"screenLeft":["immersiveLock"],"screenRight":["subtitleList"],"topLeft":["back"],"topCenter":["title"],"topRight":["episodeList","chapterList","screenshot","settings"]},"removed":["favoriteSentence","seekBackward","seekForward","longSeekBackward","longSeekForward","frameBackward","frameForward","previousCue","nextCue","replayCue","clipExport","audioTrack","previousEpisode","nextEpisode","previousChapter","nextChapter","danmaku","ocrFrame","statistics","studyTimer","customAction1","customAction2","customAction3","customAction4"]},"customActions":""}` | {"layout": <布局 JSON，含 version 与 slots>, "customActions": "动作key,动作key,,"}（config get 的输出可改后原样写回） |
+| `video.controls.immersive_layout_editor` | Immersive mode buttons | 沉浸模式按钮 | Custom layouts › Custom layouts › Video player › Immersive mode buttons | text |  | `{"version":1,"slots":{"screenLeft":["immersiveLock"],"screenRight":[]},"removed":["previousCue","replayCue","nextCue","favoriteSentence","playPause","seekBackward","seekForward","longSeekBackward","longSeekForward"]}` | <沉浸布局 JSON，含 version 与 slots>；空串 = 恢复默认 |
+| `video.remote.control_layout_editor` | Remote control buttons | 遥控器按钮 | Custom layouts › Custom layouts › Video player › Remote control buttons | custom |  |  |  |
 
 ## Navigation and home (导航与首页)
 
@@ -127,6 +151,8 @@ How to read this:
 | `floating_ball.system` | Show over other apps | 应用外显示 | Display | bool |  | `false` | Keep the ball on screen after switching to other apps. Needs the display-over-other-apps permission · *only on android, windows, macos* |
 | `floating_ball.tap_action` | Tap the ball to | 点按悬浮球 | Display | choice | `expand`, `clipboard`, `screenOcr`, `ai` | `expand` | Outside the app, tapping the collapsed ball runs the chosen action right away; long-press it to open the buttons |
 | `floating_ball.show_labels` | Show button labels | 显示按钮文字 | Display | bool |  | `true` | Show text beside expanded buttons. Turn off to show icons only |
+| `floating_ball.size` | Ball size | 悬浮球大小 | Display | number | 40.0 – 80.0 | `48.0` | Size of the in-app floating ball. The off-app ball keeps its fixed size. |
+| `floating_ball.idle_opacity` | Ball opacity | 悬浮球不透明度 | Display | number | 0.2 – 1.0 | `0.42` | How opaque the in-app ball is when collapsed. |
 | `floating_ball.auto_restore` | Auto-restore floating ball | 自动恢复悬浮球 | Display | choice | `both`, `inApp`, `off` | `inApp` | Whether the floating ball comes back automatically when you return to Fushi after closing it |
 | `floating_ball.screen_ocr_card_image` | Add screenshot to cards | 截屏识字制卡带截图 | Screen OCR | bool |  | `true` | When making a card, put the text block around the tapped text into the card's image field |
 | `floating_ball.screen_ocr_card_frame_on_mine` | Frame the screenshot when adding a card | 制卡时框选截图 | Screen OCR | bool |  | `false` | Before each card is added, choose how much of the screenshot goes on it, such as the poster and post time around the text |
@@ -258,8 +284,6 @@ How to read this:
 | `reading_controls.status_footer_persistent` | Keep readouts when controls hide | 收起控制栏时保留读数 | Toolbar | bool |  | `true` | Off: only a thin progress line stays at the bottom |
 | `reading_controls.hide_toolbars` | Hide top and bottom bars | 隐藏顶栏和底栏 | Toolbar | bool |  | `false` |  |
 | `reading_display.reverse_reader_bottom_bar` | Reverse reader bottom bar | 反转阅读器底栏 | Toolbar | bool |  | `false` | Swap the order of the bottom bar buttons left to right. |
-| `reading_controls.controls_editor` | Reader button layout | 阅读器按钮布局 | Toolbar | text |  | `{"wide":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":["navigation","audiobook","settings"],"bottomLeft":[],"bottomCenter":[],"bottomRight":[],"overflow":["modeToggle","statistics","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]},"compact":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":[],"bottomLeft":[],"bottomCenter":["navigation","audiobook","settings","statistics"],"bottomRight":[],"overflow":["modeToggle","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
-| `reading_controls.reset_control_layout` | Restore default reader button layout | 恢复默认阅读器按钮布局 | Toolbar | action |  |  | *destructive* |
 | `reading_controls.show_top_progress_bar` | Reading progress indicator | 顶部阅读进度 | Readouts and screen | bool |  | `true` |  |
 | `reading_controls.show_reading_timer` | Show reading timer | 显示阅读计时器 | Readouts and screen | bool |  | `true` |  |
 | `reading_controls.show_session_chars` | Show characters read this session | 显示本次字数 | Readouts and screen | bool |  | `false` |  |
@@ -329,7 +353,6 @@ How to read this:
 | `manga.zoom_sensitivity` | Zoom sensitivity | 缩放灵敏度 | Display and zoom | number | 25.0 – 400.0 | `100.0` |  |
 | `manga.background` | Background | 背景色 | Display and zoom | choice | `black`, `white`, `gray`, `theme` | `black` |  |
 | `manga.chrome_floating` | Floating toolbar | 悬浮工具栏 | Display and zoom | bool |  | `true` | Hide the toolbar over the page; tap the middle of the page or hover at the top edge to reveal it. Off keeps the toolbar pinned above the page. |
-| `manga.controls_editor` | Toolbar layout | 工具栏布局 | Display and zoom | text |  | `{"wide":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}},"compact":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
 | `manga.spread_offset` | Spread offset | 跨页偏移 | Spreads and panels | choice | `1`, `0` | `1` | Which page the two-page pairing starts from |
 | `manga.wide_page_solo` | Wide pages alone | 宽页独占一屏 | Spreads and panels | bool |  | `true` | Show a double-width spread page on its own |
 | `manga.panel_navigation` | AI panel navigation | AI 分镜逐格导航 | Spreads and panels | bool |  | `false` | Focus detected panels before turning the page |
@@ -422,6 +445,7 @@ How to read this:
 | `video.playback.tap_toggles_playback` | Tap video to play/pause | 点击画面播放/暂停 | Controls and gestures | bool |  | `true` | Turn off so tapping the video only reveals the controls · *only on windows, macos* |
 | `video.playback.double_tap_toggles_playback` | Double-tap video to play/pause | 双击画面播放/暂停 | Controls and gestures | bool |  | `true` | On touch screens, double-tapping the middle of the video (or anywhere when double-tap seek is off) toggles playback |
 | `video.playback.long_press_speed` | Long-press speed | 长按倍速 | Controls and gestures | number | 1.0 – 4.0 | `2.0` | Temporarily use this speed while holding the video. |
+| `video.playback.hold_seek_forward_speed` | Hold → for temporary speed | 长按 → 临时倍速 | Controls and gestures | bool |  | `true` | Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released. |
 | `video.playback.seek_seconds` | Seek seconds | 快进/快退步长（秒） | Controls and gestures | number | 1.0 – 30.0 | `3.0` |  |
 | `video.playback.long_seek_seconds` | Long seek step | 长步进秒数 | Controls and gestures | number | 5.0 – 300.0 | `30.0` |  |
 | `video.playback.drag_seek_sensitivity` | Drag-to-seek sensitivity | 拖动调进度灵敏度 | Controls and gestures | choice | `low`, `medium`, `high` | `medium` | How much time a full-width swipe covers: Low about 45s, Medium about 90s, High about 180s. · *only on android, ios* |
@@ -457,6 +481,9 @@ How to read this:
 | `video.subtitle.no_background` | No background | 无背景 |  | action |  |  | Make the subtitle background transparent. |
 | `video.player.subtitle_style_reset` | Reset to default | 恢复默认 |  | action |  |  |  |
 | `video.player.shaders` | video.player.shaders | video.player.shaders |  | list |  |  |  |
+| `video.player.shader_tier` | Quality enhancement | 画质增强 | video.player.shaders | text | `off`, `low`, `medium`, `high`, `ultra` | `low` | 一键选档：缺的 Anime4K 着色器先下载，再启用（custom = 手工勾选，只读） |
+| `video.player.mpv_shader_dir` | Choose mpv folder | 选择 mpv 目录 | video.player.shaders | text |  |  | 本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找） |
+| `video.player.shader_discover` | Import from local mpv | 从本机 mpv 导入 | video.player.shaders | action |  |  | Search local mpv automatically, or choose an mpv folder when none is found. |
 | `video.player.mpv_raw` | video.player.mpv_raw | video.player.mpv_raw |  | text |  |  | 多行 mpv.conf 文本（key=value，每行一条） |
 | `video.player.mpv_reset` | Reset all | 全部恢复默认 |  | action |  |  |  |
 | `video.danmaku.font_scale` | Font size | 字号 |  | number | 0.5 – 2.0 | `1.0` | Scale the danmaku text size. |
@@ -592,6 +619,7 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `lookup.custom_css` | Dictionary styling | 词典样式 | Dictionaries | action |  |  | Adjust how entries look with custom CSS |
+| `lookup.custom_css.cli.visual_rules` | Dictionary styling | 词典样式 | Dictionaries › Dictionary styling | list |  |  |  |
 | `lookup.dictionary_unified_style` | Unify dictionary styles | 统一词典样式 | Dictionaries | bool |  | `false` | Recolor imported dictionaries' tags, highlights and borders with the current accent color (Material). Turn off to keep each dictionary's original colors. |
 | `lookup.chinese_script_variants` | Match simplified and traditional Chinese | 简繁互查 | Dictionaries | bool |  | `false` | When looking up Chinese, also find entries written in the other script (这个 ↔ 這個) |
 | `lookup.auto_search` | Auto search | 自动搜索 | Lookup page | bool |  | `true` | Search as you type, no need to press Enter |
@@ -600,6 +628,8 @@ How to read this:
 | `lookup.page_pull_to_clear` | Pull down at the top to clear the search | 结果顶部下拉清空查询 | Lookup page | bool |  | `true` | Pulling down past the top of the results clears the query and returns to search history |
 | `lookup.maximum_terms` | Maximum dictionary headwords in result | 结果中的词头数量上限 | Lookup page | number | 0 –  | `10` | Maximum headwords listed per lookup; lower is faster |
 | `lookup.scan_length` | Scan window length | 扫描窗口长度 | Lookup page | number | 8 – 32 | `16` | How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16). Larger values match longer phrases but make each lookup slower. |
+| `lookup.ime_language` | Lookup input language | 查词输入法语言 | Lookup page | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | Which language the keyboard switches to when typing in the lookup box. · none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
+| `lookup.ime_language.cli.check` | Lookup input language · check | 查词输入法语言 · check | Lookup page › Lookup input language | action |  |  | 查询当前设定的输入法语言在系统里是否有可用输入法 |
 | `lookup.scan_non_japanese` | Scan non-Japanese text | 扫描非日文文本 | Selection and hover | bool |  | `true` | When off, selection stops at non-Japanese characters |
 | `lookup.hover_auto_lookup` | Look up on hover | 悬停即查词 | Selection and hover | bool |  | `false` | Look up words automatically when the mouse hovers over text, without clicking or holding a modifier key. · *only on windows, macos* |
 | `lookup.hover_lookup_modifier` | Hover lookup key | 悬停查词按键 | Selection and hover | choice | `shift`, `ctrl`, `alt` | `shift` | Hold this key and move the mouse over text to look it up (readers, subtitles, web pages) · *only on windows, macos* |
@@ -614,6 +644,9 @@ How to read this:
 | `lookup.dictionary_font_size` | Dictionary font size | 词典字号 | Entry display | number | 0 –  | `16.0` | Ctrl + scroll wheel zooms the popup content |
 | `lookup.popup_ui_scale` | Popup UI scale | 查词弹窗缩放 | Entry display | number | 0.5 – 2.0 | `1.0` | Scales popup content and buttons on top of the app UI size; the popup window size is unchanged |
 | `lookup.audio_sources` | Manage audio sources | 管理音频来源 | Pronunciation and playback | action |  |  | Where word pronunciations come from and in what order |
+| `lookup.audio_sources.items` | Manage audio sources | 管理音频来源 | Pronunciation and playback › Manage audio sources | list |  |  |  |
+| `lookup.audio_sources.reset` | Manage audio sources | 管理音频来源 | Pronunciation and playback › Manage audio sources | action |  |  | *destructive* |
+| `lookup.audio_sources.local_sources` | Manage audio sources | 管理音频来源 | Pronunciation and playback › Manage audio sources | action |  |  |  |
 | `lookup.auto_read_on_lookup` | Auto read word on lookup | 查词时自动朗读 | Pronunciation and playback | bool |  | `true` | Play the first available pronunciation after a lookup |
 | `lookup.audio_volume` | Lookup audio volume | 查词音量 | Pronunciation and playback | number | 0.0 – 100.0 | `100.0` | Volume of word pronunciations, separate from media volume |
 | `lookup.pause_on_lookup` | Pause on lookup | 查词时暂停 | Pronunciation and playback | bool |  | `true` | Pause audiobooks / videos during a lookup and resume when the popup closes |
@@ -650,14 +683,6 @@ How to read this:
 | `lookup.block_capture` | Block screen capture | 防截屏 / 防录屏 | Lookup outside the app | bool |  | `false` | Exclude the lookup overlay from screenshots, recordings and live streams. |
 | `lookup.texthooker` | Texthooker (receive text) | 文本钩子（接收文本） | Text hooks | bool |  | `false` | Connect to Textractor/mpv/agent and look up incoming text |
 | `lookup.texthooker_urls` | Text endpoint URLs | 文本端点地址 | Text hooks | text |  | `ws://localhost:6677, ws://localhost:9001, ws://localhost:2333` | WebSocket addresses to receive text from, separated by commas or spaces. |
-| `lookup.ime_language.cli.value` | Lookup input language | 查词输入法语言 |  | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
-| `lookup.ime_language.cli.check` | Lookup input language · check | 查词输入法语言 · check |  | action |  |  | 查询当前设定的输入法语言在系统里是否有可用输入法 |
-| `lookup.browser_extension.cli.status` | Extension version | 扩展版本 | Extension | action |  |  | *only on windows, macos* |
-| `lookup.browser_extension.cli.prepare` | Prepare extension files | 准备扩展文件 | Extension | action |  |  | Starts the lookup server and unpacks the extension locally; the folder path is copied to the clipboard. · *only on windows, macos* |
-| `lookup.browser_extension.cli.verify` | Check connection | 检测连接 | Extension | action |  |  | Verify the extension is loaded and connected · *only on windows, macos* |
-| `lookup.browser_extension.cli.open_test_page` | Open the test page | 打开试用网页 | Extension | action |  |  | Opens a page served by Fushi in your browser to check the toolbar popup and Shift lookup. · *only on windows, macos* |
-| `lookup.browser_extension.cli.open_extensions_page` | Open the browser extensions page: | 打开浏览器扩展管理页： | Extension | action |  |  | *only on windows, macos* |
-| `lookup.custom_css.cli.visual_rules` | Dictionary styling | 词典样式 | Dictionary styling | list |  |  |  |
 
 ## Card creation (制卡)
 
@@ -669,24 +694,47 @@ How to read this:
 | `card_creation.anki.configured_rows` | card_creation.anki.configured_rows | card_creation.anki.configured_rows | Anki | custom |  |  |  |
 | `card_creation.anki.delivery_rows` | card_creation.anki.delivery_rows | card_creation.anki.delivery_rows | Sending & pending cards | custom |  |  |  |
 | `card_creation.content.rows` | card_creation.content.rows | card_creation.content.rows | Card content | custom |  |  |  |
+| `card_creation.popup_buttons.list` | Lookup popup buttons | 查词弹窗按钮 | Lookup popup buttons | custom |  |  | Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings |
 | `card_creation.notices.rows` | card_creation.notices.rows | card_creation.notices.rows | Mining notifications | custom |  |  |  |
 | `card_creation.tags.rows` | card_creation.tags.rows | card_creation.tags.rows | Default tags | custom |  |  |  |
+| `card_creation.anki.mining_image_quality` | Image / GIF quality | 图片 / GIF 清晰度 | Card media › Card media | number | 0.0 – 3.0 | `1.0` | Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable. |
+| `card_creation.anki.mining_audio_quality` | Audio quality | 音频质量 | Card media › Card media | number | 0.0 – 2.0 | `0.0` | Higher bitrate is clearer but makes larger cards. |
+| `card_creation.anki.mining_audio_format` | Sentence audio format | 句子音频格式 | Card media › Card media | choice | `aac`, `mp3` | `aac` | AAC is smaller at the same quality. Pick MP3 if you review on AnkiWeb, which does not play AAC or M4A. |
+| `card_creation.anki.mining_audio_head_pad` | Audio padding before sentence | 句子音频开头余量 | Card media › Card media | number | 0.0 – 1000.0 | `120.0` | Extra audio kept before the subtitle starts, so the first syllable is not clipped. Never runs into the previous line. |
+| `card_creation.anki.mining_audio_tail_pad` | Audio padding after sentence | 句子音频结尾余量 | Card media › Card media | number | 0.0 – 1000.0 | `200.0` | Extra audio kept after the subtitle ends, so trailing sounds are not cut short. Never runs into the next line. |
+| `card_creation.anki.mining_untimed_audio` | Sentence audio without subtitle timing | 无字幕时间时的句子音频 | Card media › Card media | choice | `off`, `fixedWindow`, `voiceDetection` | `off` | When you look up on-screen OCR text in a video without a subtitle track (such as galgame playthroughs or hardsubs), cut audio around the paused position. It may catch half a sentence or someone else's line; adjust it in advanced card creation. |
+| `card_creation.anki.mining_untimed_audio_window` | Window length | 窗口长度 | Card media › Card media | number | 2000.0 – 15000.0 | `6000.0` | Taken around the paused position, biased earlier: 2/3 before and 1/3 after. |
+| `card_creation.anki.mining_audio_follow_playback_speed` | Match sentence audio to playback speed | 句子音频跟随播放倍速 | Card media › Card media | bool |  | `true` | When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed. |
+| `card_creation.anki.mining_audio_follow_playback_volume` | Match sentence audio to playback volume | 句子音频跟随播放音量 | Card media › Card media | bool |  | `true` | Sentence audio on song, audiobook, audio manga and video cards gets the gain you hear while playing: the song's ReplayGain plus the current volume slider. Turn off to always cut at the source file's original level. Muted playback is ignored. |
+| `card_creation.anki.video_mining_audio_source` | Sentence audio source | 句子音频来源 | Card media › Card media | choice | `current`, `front_center`, `track:0`, `track:1`, `track:2`, `track:3`, `track:4`, `track:5` | `current` | Where video cards take sentence audio from. If the choice isn't available for a video, the playing track is used and you're told. |
+| `card_creation.anki.video_mining_image_mode` | Video card image | 视频卡片图片 | Card media › Card media | choice | `gif`, `videoClip`, `currentFrame`, `subtitleStart` | `videoClip` |  |
+| `card_creation.anki.video_mining_clip_format` | Video clip format | 视频片段格式 | Card media › Card media | choice | `webmVp9`, `webmAv1`, `mp4H264` | `webmVp9` (android, windows, macos) · `mp4H264` (ios) | WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4. |
+| `card_creation.anki.video_mining_animated_format` | Video card animation format | 视频制卡动图格式 | Card media › Card media | choice | `avif`, `webp`, `gif` | `avif` |  |
+| `card_creation.anki.mining_animated_play_once` | Play animated images once | 动图只播放一次 | Card media › Card media | bool |  | `false` | Animated card images (GIF / WebP / AVIF) play through once in Anki instead of looping, like video clips. Applies to newly mined cards. |
+| `card_creation.anki.video_mining_still_format` | Video card screenshot format | 视频卡片截图格式 | Card media › Card media | choice | `jpg`, `png` | `jpg` | Encoding used when the card image is a still screenshot. JPG is much smaller; PNG is lossless but several times larger. Animated covers are unaffected — they follow the animation format setting. |
+| `card_creation.anki.video_online_mining_mode` | Online video mining | 在线视频制卡 | Card media › Card media | choice | `background`, `deferred` | `background` |  |
+| `card_creation.anki.gal_mining_image_mode` | Galgame card image | Galgame 制卡配图 | Card media › Card media | choice | `gif`, `currentFrame`, `videoClip` | `gif` | *only on windows* |
+| `card_creation.anki.gal_mining_clip_format` | Game clip format | 游戏片段格式 | Card media › Card media | choice | `webmVp9`, `webmAv1`, `mp4H264` | `webmVp9` (android, windows, macos) · `mp4H264` (ios) | WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4. · *only on windows* |
+| `card_creation.anki.gal_mining_animated_format` | Game card animation format | 游戏制卡动图格式 | Card media › Card media | choice | `avif`, `webp`, `gif` | `avif` | *only on windows* |
+| `card_creation.anki.gal_mining_still_format` | Game card screenshot format | 游戏卡片截图格式 | Card media › Card media | choice | `jpg`, `png` | `jpg` | *only on windows* |
+| `card_creation.anki.gal_mining_audio_mode` | Game card sentence audio | 游戏卡片句子音频 | Card media › Card media | choice | `auto`, `maxLength`, `fixedLength`, `off` | `auto` | For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed. · *only on windows* |
+| `card_creation.anki.gal_mining_audio_seconds` | Game card audio length | 游戏卡片音频时长 | Card media › Card media | number | 1.0 – 60.0 | `8.0` | Used by Max length and Fixed length. Fixed length pads shorter audio with silence. · *only on windows* |
 | `models.tts_fallback_voice` | Fallback voice | 兜底声音 | Pronunciation fallback | action |  |  | Voice used to generate word audio when none is found |
 | `models.tts_fallback_speed` | Fallback voice speed | 兜底发音倍速 | Pronunciation fallback | number | 0.25 – 3.0 | `1.0` | Playback speed of TTS word pronunciations (pitch preserved), independent of audiobook speed. |
 | `card_creation.anki.cli.fetch` | Refresh decks & note types | 刷新牌组与笔记类型 | Anki › Anki | action |  |  | After creating or renaming a deck or note type in Anki, tap here to refresh. |
 | `card_creation.anki.cli.create_lapis` | Create and use Lapis | 创建并选用 Lapis | Anki › Anki | action |  |  | Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target. |
-| `card_creation.anki.cli.batch_mining` | Batch mining | 批量制卡 | Anki › Anki | bool |  |  | Save cards on this device first and send them to Anki together later, instead of one at a time. |
-| `card_creation.anki.cli.queue_undelivered_mines` | Hold cards when Anki is unreachable | 连不上 Anki 时暂存卡片 | Anki › Anki | bool |  |  | When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure |
+| `card_creation.anki.cli.batch_mining` | Batch mining | 批量制卡 | Anki › Anki | bool |  | `false` | Save cards on this device first and send them to Anki together later, instead of one at a time. |
+| `card_creation.anki.cli.queue_undelivered_mines` | Hold cards when Anki is unreachable | 连不上 Anki 时暂存卡片 | Anki › Anki | bool |  | `false` | When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure |
 | `card_creation.anki.cli.pending_mine_landing` | Receive cards from other devices | 接收其他设备的卡片 | Anki › Anki | action |  |  | Cards mined on devices without Anki are passed to this device through sync (such as Google Drive or WebDAV) and added to Anki here. Only one device receives them at a time. |
 | `card_creation.anki.cli.pending_mines` | Pending cards | 待发卡片 | Anki › Anki | action |  |  | Cards saved while Anki was unreachable or while batch mining was on |
 | `card_creation.anki.cli.srs_mining_target` | Mining target | 挖词目标 | Anki › Anki | choice | `anki`, `srs` | `anki` | Where a card goes when you mine a word |
 | `card_creation.anki.cli.srs_mining_background` | Background card creation | 后台制卡 | Anki › Anki | bool |  | `false` | Creating a card returns right away; cards are written to Fushi review one by one in the background, and a failure is reported in a notice |
-| `card_creation.anki.cli.connect_host` | Host | 主机 | Anki › AnkiConnect | text |  |  | *user only* |
-| `card_creation.anki.cli.connect_port` | Port | 端口 | Anki › AnkiConnect | number |  |  |  |
-| `card_creation.anki.cli.connect_api_key` | API Key | API 密钥 | Anki › AnkiConnect | secret |  |  | Required for remote AnkiConnect; must match the key configured in the add-on · *user only* |
+| `card_creation.anki.cli.connect_host` | Host | 主机 | Anki › AnkiConnect | text |  | `localhost` | *user only* |
+| `card_creation.anki.cli.connect_port` | Port | 端口 | Anki › AnkiConnect | number | 1 – 65535 | `8765` |  |
+| `card_creation.anki.cli.connect_api_key` | API Key | API 密钥 | Anki › AnkiConnect | secret |  |  | Only if the AnkiConnect add-on config sets apiKey: enter the same value. Otherwise leave it empty · *user only* |
 | `card_creation.anki.cli.connect_port_auto_fix` | Switch to a free port | 换一个空闲端口 | Anki › AnkiConnect | action |  |  | Picks a free port and writes it to both Fushi and the AnkiConnect add-on config. Restart Anki to apply. · *only on windows, macos* |
 | `card_creation.anki.cli.connect_addon_install` | Install AnkiConnect | 安装 AnkiConnect | Anki › AnkiConnect | action |  |  | Downloads AnkiConnect from AnkiWeb and hands it to the running Anki. Anki will ask you to confirm, then advise a restart. · *only on windows* |
-| `card_creation.anki.cli.desktop_auto_launch` | Launch Anki when Fushi starts | 启动 Fushi 时自动启动 Anki | Anki › AnkiConnect | bool |  |  | If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically. |
+| `card_creation.anki.cli.desktop_auto_launch` | Launch Anki when Fushi starts | 启动 Fushi 时自动启动 Anki | Anki › AnkiConnect | bool |  | `false` | If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically. |
 | `card_creation.anki.cli.desktop_executable` | Anki program | Anki 程序路径 | Anki › AnkiConnect | text |  |  | Not set. The system's default Anki will be used. |
 | `card_creation.anki.cli.desktop_executable_detect` | Detect from running Anki | 从运行中的 Anki 检测 | Anki › AnkiConnect | action |  |  | *only on windows* |
 | `card_creation.anki.cli.desktop_launch` | Launch Anki now | 立即启动 Anki | Anki › AnkiConnect | action |  |  |  |
@@ -695,51 +743,32 @@ How to read this:
 | `card_creation.anki.cli.reposition_preview` | Reorder new cards by frequency · Preview | 按词频重排新卡 · 预览 | Anki › Deck | action |  |  | Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched. |
 | `card_creation.anki.cli.reposition` | Reorder new cards by frequency | 按词频重排新卡 | Anki › Deck | action |  |  | Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched. · *destructive* |
 | `card_creation.anki.cli.reposition_undo` | Undo last reorder | 撤销上次重排 | Anki › Deck | action |  |  | Restores the positions saved before the last reorder (). Cards studied since then are left alone. · *destructive* |
-| `card_creation.anki.cli.reposition_auto` | Auto-reposition after mining | 制卡后自动重排 | Anki › Deck | bool |  |  | Reposition new cards by frequency about 30 seconds after the last card is mined. |
-| `card_creation.anki.cli.allow_duplicates` | Allow duplicates | 允许重复 | Anki › Deck | bool |  |  | Skip duplicate check when adding cards |
-| `card_creation.anki.cli.duplicate_scope` | Duplicate check scope | 查重范围 | Anki › Deck | choice |  |  | Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection. |
-| `card_creation.anki.cli.overwrite_scope` | Overwrite range | 覆写范围 | Anki › Deck | choice |  |  | Which already-made cards the green ✓ can overwrite |
-| `card_creation.anki.cli.compact_glossaries` | Compact glossaries | 紧凑释义 | Anki › Deck | bool |  |  | Use compact format for glossary entries |
+| `card_creation.anki.cli.reposition_auto` | Auto-reposition after mining | 制卡后自动重排 | Anki › Deck | bool |  | `false` | Reposition new cards by frequency about 30 seconds after the last card is mined. |
+| `card_creation.anki.cli.allow_duplicates` | Allow duplicates | 允许重复 | Anki › Deck | bool |  | `false` | Skip duplicate check when adding cards |
+| `card_creation.anki.cli.duplicate_scope` | Duplicate check scope | 查重范围 | Anki › Deck | choice | `deck`, `deckRoot`, `collection` | `deck` | Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection. |
+| `card_creation.anki.cli.overwrite_scope` | Overwrite range | 覆写范围 | Anki › Deck | choice | `latest`, `all` | `latest` | Which already-made cards the green ✓ can overwrite |
+| `card_creation.anki.cli.compact_glossaries` | Compact glossaries | 紧凑释义 | Anki › Deck | bool |  | `false` | Use compact format for glossary entries |
 | `card_creation.anki.cli.tag_char_position` | Write mining position to MiscInfo | 制卡位置写入 MiscInfo | Anki › Deck | bool |  | `false` | Records how many characters into the book each card was mined in the MiscInfo field (Lapis), or in a field named MiscInfo / Source on other note types; nothing is written when there is none. Not added as a tag. |
 | `card_creation.anki.cli.notice_success` | Show mining confirmations | 制卡成功提示 | Anki › Deck | bool |  | `true` | Show a notification when a card is added, being created, or saved to pending cards. Failures and missing-audio warnings are always shown. |
 | `card_creation.anki.cli.notice_duplicate` | Show duplicate-card notices | 重复制卡提示 | Anki › Deck | bool |  | `true` | Show a notification when a card is skipped because it is already in Anki. |
 | `card_creation.anki.cli.backup_import` | Import Anki backup for duplicate check | 导入 Anki 备份用于查重 | Anki › Deck | action |  |  | 0 words imported. Export a .colpkg or .apkg backup from AnkiMobile and import it here so lookups recognize cards already in Anki. Re-import now and then to stay current. |
 | `card_creation.anki.cli.global_tags` | Tags for all profiles | 全局标签 | Anki › Default tags | text |  |  | Added to every card, whichever profile is active. |
 | `card_creation.anki.cli.tags` | Tags | 标签 | Anki › Default tags | text |  |  | Space-separated tags added to every card |
-| `card_creation.anki.cli.tag_include_hibiki` | Add "fushi" tag | 添加「fushi」标签 | Anki › Default tags | bool |  |  | Mark every card mined by Fushi |
-| `card_creation.anki.cli.tag_include_category` | Add source category tag | 添加来源分类标签 | Anki › Default tags | bool |  |  | Books get "book", videos get "video", games get "game", music gets "music", manga gets "manga" |
-| `card_creation.anki.cli.tag_nest_title_under_category` | Nest title tags under the category tag | 作品名标签挂在分类标签下 | Anki › Default tags | bool |  |  | Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category |
+| `card_creation.anki.cli.tag_include_hibiki` | Add "fushi" tag | 添加「fushi」标签 | Anki › Default tags | bool |  | `true` | Mark every card mined by Fushi |
+| `card_creation.anki.cli.tag_include_category` | Add source category tag | 添加来源分类标签 | Anki › Default tags | bool |  | `true` | Books get "book", videos get "video", games get "game", music gets "music", manga gets "manga" |
+| `card_creation.anki.cli.tag_nest_title_under_category` | Nest title tags under the category tag | 作品名标签挂在分类标签下 | Anki › Default tags | bool |  | `false` | Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category |
 | `card_creation.anki.cli.tag_book_name` | Auto-add work title to tags | 自动添加作品名到标签 | Anki › Default tags | bool |  | `true` |  |
-| `card_creation.anki.cli.lapis_font_scale` | Card font scale | 卡片字号缩放 | Anki › Lapis card style | choice |  |  | Scales every Lapis font size; takes effect via "Apply style to Anki". |
+| `card_creation.anki.cli.lapis_font_scale` | Card font scale | 卡片字号缩放 | Anki › Lapis card style | choice | `80`, `90`, `100`, `110`, `125`, `150` | `100` | Scales every Lapis font size; takes effect via "Apply style to Anki". |
 | `card_creation.anki.cli.lapis_custom_css` | Visual editor · CSS | 可视化编辑 · CSS | Anki › Lapis card style | text |  |  | 自定义 CSS 文本（多行建议走 --stdin）；写入后用 lapis_apply 才会推到 Anki |
-| `card_creation.anki.cli.lapis_custom_blocks` | Visual editor · blocks | 可视化编辑 · blocks | Anki › Lapis card style | text |  |  | JSON 数组，每项 {"id":"b1","anchor":"…","fields":["字段"],"rule":{…}}；写入后用 lapis_apply 才会推到 Anki |
+| `card_creation.anki.cli.lapis_custom_blocks` | Visual editor · blocks | 可视化编辑 · blocks | Anki › Lapis card style | text |  | `[]` | JSON 数组，每项 {"id":"b1","anchor":"…","fields":["字段"],"rule":{…}}；写入后用 lapis_apply 才会推到 Anki |
 | `card_creation.anki.cli.lapis_visual_editor` | Visual editor | 可视化编辑 | Anki › Lapis card style | action |  |  | Preview the Lapis card, then change each area's style, position and field mapping without writing CSS. |
 | `card_creation.anki.cli.lapis_apply` | Apply style to Anki | 应用样式到 Anki | Anki › Lapis card style | action |  |  |  |
 | `card_creation.anki.cli.lapis_backup` | Back up Lapis template | 备份 Lapis 模板 | Anki › Lapis card style | action |  |  |  |
 | `card_creation.anki.cli.lapis_backup_list` | Restore from backup · list | 从备份恢复 · list | Anki › Lapis card style | action |  |  |  |
 | `card_creation.anki.cli.lapis_restore` | Restore from backup | 从备份恢复 | Anki › Lapis card style | action |  |  | *destructive* |
 | `card_creation.anki.cli.lapis_restore_factory` | Restore factory Lapis | 恢复出厂 Lapis | Anki › Lapis card style | action |  |  | Overwrite the Lapis note type in Anki with the version bundled in Fushi and clear every customisation here. · *destructive* |
-| `card_creation.anki.cli.mining_image_quality` | Image / GIF quality | 图片 / GIF 清晰度 | Anki › Card media | number | 0.0 – 3.0 | `1.0` | Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable. |
-| `card_creation.anki.cli.mining_audio_quality` | Audio quality | 音频质量 | Anki › Card media | number | 0.0 – 2.0 | `0.0` | Higher bitrate is clearer but makes larger cards. |
-| `card_creation.anki.cli.mining_audio_head_pad` | Audio padding before sentence | 句子音频开头余量 | Anki › Card media | number | 0.0 – 1000.0 | `120.0` | Extra audio kept before the subtitle starts, so the first syllable is not clipped. Never runs into the previous line. |
-| `card_creation.anki.cli.mining_audio_tail_pad` | Audio padding after sentence | 句子音频结尾余量 | Anki › Card media | number | 0.0 – 1000.0 | `200.0` | Extra audio kept after the subtitle ends, so trailing sounds are not cut short. Never runs into the next line. |
-| `card_creation.anki.cli.mining_audio_follow_playback_speed` | Match sentence audio to playback speed | 句子音频跟随播放倍速 | Anki › Card media | bool |  | `true` | When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed. |
-| `card_creation.anki.cli.mining_audio_follow_playback_volume` | Match sentence audio to playback volume | 句子音频跟随播放音量 | Anki › Card media | bool |  | `true` | Sentence audio on song, audiobook, audio manga and video cards gets the gain you hear while playing: the song's ReplayGain plus the current volume slider. Turn off to always cut at the source file's original level. Muted playback is ignored. |
-| `card_creation.anki.cli.video_mining_audio_source` | Sentence audio source | 句子音频来源 | Anki › Card media | choice | `current`, `front_center`, `track:0`, `track:1`, `track:2`, `track:3`, `track:4`, `track:5` | `current` | Where video cards take sentence audio from. If the choice isn't available for a video, the playing track is used and you're told. |
-| `card_creation.anki.cli.video_mining_image_mode` | Video card image | 视频卡片图片 | Anki › Card media | choice | `gif`, `videoClip`, `currentFrame`, `subtitleStart` | `videoClip` |  |
-| `card_creation.anki.cli.video_mining_clip_format` | Video clip format | 视频片段格式 | Anki › Card media | choice | `webmVp9`, `webmAv1`, `mp4H264` | `webmVp9` (android, windows, macos) · `mp4H264` (ios) | WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4. |
-| `card_creation.anki.cli.video_mining_animated_format` | Video card animation format | 视频制卡动图格式 | Anki › Card media | choice | `avif`, `webp`, `gif` | `avif` |  |
-| `card_creation.anki.cli.mining_animated_play_once` | Play animated images once | 动图只播放一次 | Anki › Card media | bool |  | `false` | Animated card images (GIF / WebP / AVIF) play through once in Anki instead of looping, like video clips. Applies to newly mined cards. |
-| `card_creation.anki.cli.video_mining_still_format` | Video card screenshot format | 视频卡片截图格式 | Anki › Card media | choice | `jpg`, `png` | `jpg` | Encoding used when the card image is a still screenshot. JPG is much smaller; PNG is lossless but several times larger. Animated covers are unaffected — they follow the animation format setting. |
-| `card_creation.anki.cli.video_online_mining_mode` | Online video mining | 在线视频制卡 | Anki › Card media | choice | `background`, `deferred` | `background` |  |
-| `card_creation.anki.cli.gal_mining_image_mode` | Galgame card image | Galgame 制卡配图 | Anki › Card media | choice | `gif`, `currentFrame`, `videoClip` | `gif` | *only on windows* |
-| `card_creation.anki.cli.gal_mining_clip_format` | Game clip format | 游戏片段格式 | Anki › Card media | choice | `webmVp9`, `webmAv1`, `mp4H264` | `webmVp9` (android, windows, macos) · `mp4H264` (ios) | WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4. · *only on windows* |
-| `card_creation.anki.cli.gal_mining_animated_format` | Game card animation format | 游戏制卡动图格式 | Anki › Card media | choice | `avif`, `webp`, `gif` | `avif` | *only on windows* |
-| `card_creation.anki.cli.gal_mining_still_format` | Game card screenshot format | 游戏卡片截图格式 | Anki › Card media | choice | `jpg`, `png` | `jpg` | *only on windows* |
-| `card_creation.anki.cli.gal_mining_audio_mode` | Game card sentence audio | 游戏卡片句子音频 | Anki › Card media | choice | `auto`, `maxLength`, `fixedLength`, `off` | `auto` | For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed. · *only on windows* |
-| `card_creation.anki.cli.gal_mining_audio_seconds` | Game card audio length | 游戏卡片音频时长 | Anki › Card media | number | 1.0 – 60.0 | `8.0` | Used by Max length and Fixed length. Fixed length pads shorter audio with silence. · *only on windows* |
-| `card_creation.anki.cli.dedup_auto` | Automatic processing | 自动处理 | Anki › Anki media storage optimization | bool |  |  | Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm. |
-| `card_creation.anki.cli.dedup_auto_delete` | Delete automatically without asking | 自动直接删除（不再询问） | Anki › Anki media storage optimization | bool |  |  | Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone. |
+| `card_creation.anki.cli.dedup_auto` | Automatic processing | 自动处理 | Anki › Anki media storage optimization | bool |  | `false` | Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm. |
+| `card_creation.anki.cli.dedup_auto_delete` | Delete automatically without asking | 自动直接删除（不再询问） | Anki › Anki media storage optimization | bool |  | `false` | Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone. |
 | `card_creation.anki.cli.dedup_scan` | Scan for duplicates (no changes) | 扫描重复项（不做改动） | Anki › Anki media storage optimization | action |  |  |  |
 | `card_creation.anki.cli.dedup_run` | Deduplicate now | 立即去重 | Anki › Anki media storage optimization | action |  |  | Scans first and lists exactly what would be deleted; nothing is removed until you confirm. · *destructive* |
 | `card_creation.anki.cli.field_mappings` | Field mappings | 字段映射 | Anki › Field mappings | list |  |  |  |
@@ -798,6 +827,7 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `services.subtitle_preferences` | AJATT subtitle library | AJATT 字幕库 | Subtitle sources | bool |  | `true` | Off means the AJATT archive is skipped when searching subtitles. |
+| `services.discovery_sources.cli.sources` | Discovery sources | 发现来源 | Resource indexers › Discovery sources | list |  |  | *only on android, windows, macos* |
 | `services.metadata.anidb_hash_enabled` | Identify files with AniDB ED2K | 通过 AniDB ED2K 识别文件 | Metadata sources › AniDB | bool |  | `true` | Requires an AniDB account, its UDP API key and a registered client. Uploads only file size and hash; the UDP login is encrypted. |
 | `services.metadata.anidb_username` | AniDB username | AniDB 用户名 | Metadata sources › AniDB | text |  |  |  |
 | `services.metadata.anidb_password` | AniDB password | AniDB 密码 | Metadata sources › AniDB | secret |  |  | *user only* |
@@ -810,11 +840,10 @@ How to read this:
 | `services.metadata.rakuten_application_id` | Application ID | 应用 ID（applicationId） | Metadata sources › 楽天ブックス | secret |  |  | Register an app at Rakuten Web Service to get both values. Stored on this device only; never backed up or synced. · *user only* |
 | `services.metadata.rakuten_access_key` | Access key | 访问密钥（accessKey） | Metadata sources › 楽天ブックス | secret |  |  | Register an app at Rakuten Web Service to get both values. Stored on this device only; never backed up or synced. · *user only* |
 | `services.media_server.jellyfin` | Jellyfin · Emby · Media server (Jellyfin / Emby) | Jellyfin · Emby · 媒体服务器（Jellyfin / Emby） | Media servers | list |  |  |  |
+| `services.media_server.jellyfin.show_in_library` | Show in video library | 在视频库中混排显示 | Media servers › Jellyfin · Emby | bool |  | `false` | Mix media server items into Home, Series and All videos. Off: browse them only in the Media servers section. |
+| `services.media_server.jellyfin.auto_list_videos` | Auto-list items on entering Video | 进入视频页时自动列出条目 | Media servers › Jellyfin · Emby | bool |  | `true` | Off: entering the video page sends no request to the media server; pull to refresh in the video library to list items manually. Recommended for very large servers, where automatic enumeration looks like scraping and can trip abuse detection. |
 | `services.media_server.plex` | Plex · Media servers | Plex · 媒体服务器 | Media servers | list |  |  |  |
-| `services.audiobookshelf.show_in_home` | Show in Home Continue | 在首页「继续」中显示 | Media servers › Audiobookshelf servers | bool |  | `false` | Mix in-progress Audiobookshelf items into the Continue row on Home. Off: find them in the Audiobookshelf tab only. |
-| `services.music_servers.bitrate` | Server streaming quality | 服务器播放音质 | Media servers › Server libraries | choice | `0`, `320`, `192`, `128` | `0` | Original plays the file as stored (lossless stays lossless); a cap asks the server to transcode |
-| `services.danmaku.server_url` | Danmaku server URL | 弹幕服务器地址 | Danmaku › Dandanplay | text |  |  |  |
-| `services.discovery_sources.cli.sources` | Discovery sources | 发现来源 | Resource indexers › Discovery sources | list |  |  | *only on android, windows, macos* |
+| `services.media_server.plex.sign_in` | Sign in with Plex | 使用 Plex 账号登录 | Media servers › Plex · Media servers | action |  |  | Waiting for you to approve Fushi in the browser… |
 | `services.opds_servers.cli.servers` | OPDS catalogs | OPDS 书目服务器 | Media servers › OPDS catalogs | list |  |  |  |
 | `services.opds_servers.cli.test` | Test connection | 测试连接 | Media servers › OPDS catalogs | action |  |  |  |
 | `services.alist_sites.cli.sites` | AList / OpenList sites | AList / OpenList 站点 | Media servers › AList / OpenList sites | list |  |  |  |
@@ -823,6 +852,9 @@ How to read this:
 | `services.audiobookshelf_servers.cli.sign_in` | Sign in | 登录 | Media servers › Audiobookshelf servers | action |  |  | With an API key, username and password are not needed |
 | `services.audiobookshelf_servers.cli.sign_out` | Sign out | 退出登录 | Media servers › Audiobookshelf servers | action |  |  | *destructive* |
 | `services.audiobookshelf_servers.cli.test` | Test connection | 测试连接 | Media servers › Audiobookshelf servers | action |  |  |  |
+| `services.audiobookshelf.show_in_home` | Show in Home Continue | 在首页「继续」中显示 | Media servers › Audiobookshelf servers | bool |  | `false` | Mix in-progress Audiobookshelf items into the Continue row on Home. Off: find them in the Audiobookshelf tab only. |
+| `services.music_servers.bitrate` | Server streaming quality | 服务器播放音质 | Media servers › Server libraries | choice | `0`, `320`, `192`, `128` | `0` | Original plays the file as stored (lossless stays lossless); a cap asks the server to transcode |
+| `services.danmaku.server_url` | Danmaku server URL | 弹幕服务器地址 | Danmaku › Dandanplay | text |  |  |  |
 | `services.jimaku.cli.enabled` | Jimaku · Enabled | Jimaku · 已启用 | Jimaku | bool |  | `true` | Off means Jimaku is skipped even when an API key is saved. |
 | `services.jimaku.cli.api_key` | Jimaku API key | Jimaku API 密钥 | Jimaku | secret |  |  | Get a free API key at jimaku.cc/account · *user only* |
 | `services.opensubtitles.cli.enabled` | OpenSubtitles · Enabled | OpenSubtitles · 已启用 | OpenSubtitles | text | `true`, `false` | `true` | true / false |
@@ -837,6 +869,17 @@ How to read this:
 | `services.bt_sites.cli.sites` | BT sites | BT 站 | BT sites | list |  |  | *only on android, windows, macos* |
 | `services.torznab.cli.indexers` | Torznab indexers | Torznab 索引器 | Torznab indexers | list |  |  | *only on android, windows, macos* |
 
+## Media tracking (媒体记录)
+
+| Key | Name | 名称 | Where | Type | Values | Default | Notes |
+|---|---|---|---|---|---|---|---|
+| `media_tracking.cli.status` | Tracking status | 追踪状态 |  | action |  |  | Sync |
+| `media_tracking.cli.connect` | Connect and verify | 连接并验证 |  | action |  |  | Create a personal access token with write permission |
+| `media_tracking.cli.sync_now` | Sync now | 立即同步 |  | action |  |  |  |
+| `media_tracking.cli.search` | Search a tracking site | 搜索追踪站点 |  | action |  |  |  |
+| `media_tracking.cli.local_targets` | Local item | 本地条目 |  | action |  |  |  |
+| `media_tracking.cli.mappings` | Item mappings | 条目映射 |  | list |  |  |  |
+
 ## Local services (本机服务)
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
@@ -847,6 +890,11 @@ How to read this:
 | `local_services.fushi_api_allowed_networks` | Allowed networks | 允许的网段 | Fushi API server | status |  |  |  |
 | `local_services.fushi_api_port` | Port | 端口 | Fushi API server | status |  |  |  |
 | `local_services.fushi_api_key` | Fushi API key | Fushi API 密钥 | Fushi API server | secret |  |  | Every tool that connects to Fushi (Yomitan, AnkiConnect clients, Fushi on another device) enters this key, on this computer too. The browser extension is configured automatically. · *user only* |
+| `lookup.browser_extension.cli.status` | Extension version | 扩展版本 | Connected tools › Extension | action |  |  | *only on android, windows, macos* |
+| `lookup.browser_extension.cli.prepare` | Prepare extension files | 准备扩展文件 | Connected tools › Extension | action |  |  | Starts the lookup server and unpacks the extension locally; the folder path is copied to the clipboard. · *only on android, windows, macos* |
+| `lookup.browser_extension.cli.verify` | Check connection | 检测连接 | Connected tools › Extension | action |  |  | Verify the extension is loaded and connected · *only on android, windows, macos* |
+| `lookup.browser_extension.cli.open_test_page` | Open the test page | 打开试用网页 | Connected tools › Extension | action |  |  | Opens a page served by Fushi in your browser to check the toolbar popup and Shift lookup. · *only on android, windows, macos* |
+| `lookup.browser_extension.cli.open_extensions_page` | Open the browser extensions page: | 打开浏览器扩展管理页： | Connected tools › Extension | action |  |  | *only on android, windows, macos* |
 | `local_services.srs_ankiconnect` | AnkiConnect for Fushi review | AnkiConnect（Fushi 复习） | Connected tools | status |  |  |  |
 
 ## Configuration presets (配置方案)
@@ -878,6 +926,7 @@ How to read this:
 | `sync.server_mode_note` | This device is a sync server | 本机作为同步服务端 | When to sync | status |  |  | Connected clients start the sync — no manual sync needed here. |
 | `sync.sync_now` | sync.sync_now | sync.sync_now | When to sync | custom |  |  |  |
 | `sync.compare` | Compare data | 对比数据 | When to sync | action |  |  | Compare this device with the cloud item by item, then decide which side wins |
+| `sync.compare_apply` | Compare data | 对比数据 | When to sync › Compare data | action |  |  | *destructive* |
 | `sync.asset_legacy_notice` | Dictionary and audio sync is now manual | 词典与本地音频改为手动传输 | Dictionaries, audio & fonts transfer | custom |  |  |  |
 | `sync.dictionary_transfer` | Dictionaries | 词典 | Dictionaries, audio & fonts transfer | custom |  |  |  |
 | `sync.local_audio_transfer` | Local audio databases | 本地音频数据库 | Dictionaries, audio & fonts transfer | custom |  |  |  |
@@ -925,20 +974,21 @@ How to read this:
 | `interconnect.profile_upload` | Upload configuration to host | 上传配置到对端 | Use the host's capabilities | custom |  |  |  |
 | `interconnect.profile_download` | Download configuration from host | 从对端下载配置 | Use the host's capabilities | custom |  |  |  |
 | `interconnect.host_update` | Host version | 主机版本 | Use the host's capabilities | custom |  |  |  |
+| `interconnect.remote_debug` | Remote debugging | 远程调试 | Remote debugging | custom |  |  |  |
+| `interconnect.remote_debug_viewer.sources` | interconnect.remote_debug_viewer.sources | interconnect.remote_debug_viewer.sources | Remote debugging › Remote debug logs | custom |  |  |  |
 
 ## Storage (存储)
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
+| `storage.cli.categories` | Disk usage | 磁盘占用 |  | list |  |  |  |
+| `storage.cli.entries` | Disk usage · entries | 磁盘占用 · entries |  | list |  |  |  |
+| `storage.cli.bundled` | Bundled components | 随包组件 |  | list |  |  |  |
 | `sync.data_storage_location` | sync.data_storage_location | sync.data_storage_location | Data storage location | custom |  |  | *only on windows, macos* |
 | `storage.db_check` | Check database | 检查数据库 | Database maintenance | action |  |  | Check integrity, repair known damaged data and compact. A full backup is made first. · *destructive* |
 | `storage.library_recovery` | Recover library | 恢复书库 | Database maintenance | action |  |  | Restore books from the snapshot taken before an overwrite import, or re-register book folders left on disk |
 | `storage.srs_retained_copy` | Delete old-version retained copy | 删除旧版本保留副本 | Database maintenance | action |  |  | The review library from before the upgrade, kept so you can go back to the old version. It still holds the original text of anything purged since the upgrade. · *destructive* |
 | `storage.srs_retained_copy_unreadable` | Old-version retained copy is damaged | 旧版本保留副本已损坏 | Database maintenance | status |  |  | The review library from before the upgrade is no longer a readable file, so it can no longer be used to go back to the old version. Your current review data is not affected. |
-| `storage.cli.categories` | Disk usage | 磁盘占用 |  | list |  |  |  |
-| `storage.cli.entries` | Disk usage · entries | 磁盘占用 · entries |  | list |  |  |  |
-| `storage.cli.bundled` | Bundled components | 随包组件 |  | list |  |  |  |
-| `storage.cli.anime4k_delete` | Delete Anime4K shaders | 删除 Anime4K 着色器 |  | action |  |  | Can be downloaded again anytime in video settings · *destructive* |
 
 ## Home-screen widgets (主屏幕小组件)
 
@@ -957,12 +1007,16 @@ How to read this:
 | `system.update_channel` | Update channel | 更新通道 | App updates | choice | `stable`, `beta`, `debug` | `stable` | Stable is the most reliable; beta gets new features sooner but is more likely to have problems |
 | `system.update_download_source` | Preferred download source | 首选下载源 | App updates | choice | `auto`, `r2`, `github`, `proxy:https://ghfast.top/`, `proxy:https://gh-proxy.com/`, `proxy:https://ghproxy.net/`, `proxy:https://ghproxy.cc/`, `proxy:https://gh.llkk.cc/` | `auto` | The selected source is tried first; unavailable sources still fall back automatically. |
 | `system.check_update_now` | Check for updates | 检查更新 | App updates | action |  |  |  |
+| `system.update.download` | Download | 下载 | App updates › Check for updates | action |  |  |  |
+| `system.update.cancel` | Cancel | 取消 | App updates › Check for updates | action |  |  |  |
+| `system.update.install` | Installing… | 正在安装… | App updates › Check for updates | action |  |  | *destructive* |
 | `system.update_never_remind` | Don't remind me about updates | 不再提醒自动更新 | App updates | bool |  | `false` | Don't pop up a reminder when a new version is found; you can still check for updates manually |
 | `system.update_auto_install` | Auto-install updates | 自动安装更新 | App updates | bool |  | `false` | Download and install new versions automatically when found |
 | `system.updates.videoEpisode` | Notify about new anime episodes | 番剧新集提醒 | Notifications | bool |  | `true` | Alert when a subscribed series finishes downloading a new episode, or a show in your video library gets new episodes. |
 | `system.updates.mangaChapter` | Notify about new manga chapters | 漫画新章提醒 | Notifications | bool |  | `true` | Check followed online manga for new chapters in the background. |
 | `system.updates.mangaExtension` | Notify about manga extension updates | 漫画扩展更新提醒 | Notifications | bool |  | `true` | Alert when an installed extension has a newer version in its repository. |
 | `system.updates.animeExtension` | Notify about video extension updates | 视频扩展更新提醒 | Notifications | bool |  | `true` | Alert when an installed video extension has a newer version in its repository. |
+| `system.updates.novelExtension` | Notify about novel plugin updates | 小说插件更新提醒 | Notifications | bool |  | `true` | Alert when an installed novel plugin has a newer version in its repository. |
 | `system.updates.appRelease` | Notify about app releases | 应用新版提醒 | Notifications | bool |  | `true` | Alert when a newer Fushi release is available. |
 | `system.updates.system_notifications` | System notifications | 系统通知 | Notifications | bool |  | `false` | Also send a system notification. Turning this off keeps the in-app badge. |
 | `system.updates.feedback_replies` | Notify me of feedback replies | 反馈有新回复时通知我 | Notifications | bool |  | `true` | Check in the background for new replies to feedback sent from this device |
@@ -977,9 +1031,11 @@ How to read this:
 | `system.network_proxy_p2p` | P2P (torrent) proxy | P2P（torrent）代理 | Network | choice | `direct`, `proxy`, `mixed` | `direct` | Direct by default. A proxy may slow things down and many proxies forbid BitTorrent; mixed mode only fixes connectivity and still exposes your real IP. |
 | `system.usage_stats_enabled` | Share usage statistics | 发送使用统计 | Privacy | bool |  | `true` | Once a day, sends an anonymous install ID, version and platform to fushi.moe to count active users. No account, library or reading content. |
 | `system.updates.crash_report_auto_send` | Automatically send crash logs | 自动发送闪退日志 | Privacy | bool |  | `false` | After a crash, send the log to the developers on next launch without asking |
+| `diagnostics.jank_black_box` | Stutter black box | 卡顿黑匣子 | Diagnostics | bool |  | `false` | Keeps recording stutters with the page and your recent actions (typed text is never recorded) and attaches them to feedback. Very low overhead. |
+| `diagnostics.jank_deep_attribution` | Deep attribution | 深度归因 | Diagnostics | bool |  | `false` | Also records which line of code queued each slow task or triggered each slow frame. It shows where a stutter starts, not always the slowest step. Adds some CPU overhead, so turn it on only while troubleshooting. |
 | `diagnostics.debug_log_enabled` | Enable debug log | 启用调试日志 | Diagnostics | bool |  | `false` | Record more detailed logs; turn on only while troubleshooting |
 | `diagnostics.study_diag_export` | Export study diagnostics log | 导出统计诊断日志 | Diagnostics | action |  |  | Page credits, segment open/close, audiobook resume and jump trace, for troubleshooting reading-speed anomalies. Saved as a text file. |
-| `diagnostics.video_diag_log_enabled` | Video & lookup diagnostics log | 视频 / 查词诊断日志 | Diagnostics | bool |  | `false` | Records frame timings, libmpv playback stats and per-stage lookup timings. Off by default; turn it on, reproduce the stutter or slow lookup, then export. |
+| `diagnostics.video_diag_log_enabled` | Video, manga OCR & lookup diagnostics log | 视频 / 漫画 OCR / 查词诊断日志 | Diagnostics | bool |  | `false` | Records frame timings, libmpv playback stats, per-stage lookup timings and manga OCR queue / per-page timings. Off by default; turn it on, reproduce the stutter or slowdown, then export. |
 | `diagnostics.video_diag_export` | Export video diagnostics log | 导出视频诊断日志 | Diagnostics | action |  |  | Timeline plus libmpv's own verbose log |
 | `system.app_version` | system.app_version | system.app_version | About | custom |  |  |  |
 | `system.website` | Visit the official website | 访问官网 | About | action |  |  |  |
@@ -988,44 +1044,6 @@ How to read this:
 | `system.ko_fi` | Support Fushi on Ko-fi | 在 Ko-fi 上赞助 Fushi | About | action |  |  | *only on android, windows, macos* |
 | `system.tmdb_attribution` | TMDB | TMDB | About | custom |  |  | This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. |
 | `system.mangabaka_attribution` | MangaBaka | MangaBaka | About | action |  |  | Manga and light novel series data and covers come from MangaBaka, used under CC BY-NC-SA 4.0. |
-| `system.update.download` | Download | 下载 | App updates | action |  |  |  |
-| `system.update.cancel` | Cancel | 取消 | App updates | action |  |  |  |
-| `system.update.install` | Installing… | 正在安装… | App updates | action |  |  | *destructive* |
-
-## Jellyfin · Emby
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `services.media_server.jellyfin.show_in_library` | Show in video library | 在视频库中混排显示 |  | bool |  | `false` | Mix media server items into Home, Series and All videos. Off: browse them only in the Media servers section. |
-| `services.media_server.jellyfin.auto_list_videos` | Auto-list items on entering Video | 进入视频页时自动列出条目 |  | bool |  | `true` | Off: entering the video page sends no request to the media server; pull to refresh in the video library to list items manually. Recommended for very large servers, where automatic enumeration looks like scraping and can trip abuse detection. |
-
-## Manage audio sources (管理音频来源)
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `lookup.audio_sources.items` | Manage audio sources | 管理音频来源 |  | list |  |  |  |
-| `lookup.audio_sources.reset` | Manage audio sources | 管理音频来源 |  | action |  |  | *destructive* |
-| `lookup.audio_sources.local_sources` | Manage audio sources | 管理音频来源 |  | action |  |  |  |
-
-## Compare data (对比数据)
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `sync.compare_apply` | Compare data | 对比数据 |  | action |  |  | *destructive* |
-
-## Quality enhancement (画质增强)
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `video.player.shader_tier` | Quality enhancement | 画质增强 |  | text | `off`, `low`, `medium`, `high`, `ultra` | `low` | 一键选档：缺的 Anime4K 着色器先下载，再启用（custom = 手工勾选，只读） |
-| `video.player.mpv_shader_dir` | Choose mpv folder | 选择 mpv 目录 |  | text |  |  | 本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找） |
-| `video.player.shader_discover` | Import from local mpv | 从本机 mpv 导入 |  | action |  |  | Search local mpv automatically, or choose an mpv folder when none is found. |
-
-## Plex
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `services.media_server.plex.sign_in` | Sign in with Plex | 使用 Plex 账号登录 |  | action |  |  | Waiting for you to approve Fushi in the browser… |
 
 ## Anki sync (no Anki needed) (Anki 同步（无需安装 Anki）)
 
@@ -1084,14 +1102,3 @@ How to read this:
 | `downloads.routing.cli.path_mappings` | qBittorrent path mappings | qBittorrent 路径映射 | Completed downloads | list |  |  | *only on android, windows, macos* |
 | `downloads.routing.cli.target_source` | Default folder | 默认文件夹 | Completed downloads | text |  | `none` | none = 不指定；或本机视频来源 id（候选见 `config run downloads.routing.cli.target_source_candidates`） · *only on android, windows, macos* |
 | `downloads.routing.cli.target_source_candidates` | Default folder · candidates | 默认文件夹 · candidates | Completed downloads | action |  |  | *only on android, windows, macos* |
-
-## Media tracking (媒体记录)
-
-| Key | Name | 名称 | Where | Type | Values | Default | Notes |
-|---|---|---|---|---|---|---|---|
-| `media_tracking.cli.status` | Tracking status | 追踪状态 |  | action |  |  | Sync |
-| `media_tracking.cli.connect` | Connect and verify | 连接并验证 |  | action |  |  | Create a personal access token with write permission |
-| `media_tracking.cli.sync_now` | Sync now | 立即同步 |  | action |  |  |  |
-| `media_tracking.cli.search` | Search a tracking site | 搜索追踪站点 |  | action |  |  |  |
-| `media_tracking.cli.local_targets` | Local item | 本地条目 |  | action |  |  |  |
-| `media_tracking.cli.mappings` | Item mappings | 条目映射 |  | list |  |  |  |

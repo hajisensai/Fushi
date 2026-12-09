@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 930,
+ "count": 962,
  "settings": [
   {
    "key": "appearance.language",
@@ -149,6 +149,81 @@
     }
    ],
    "default": "en-US"
+  },
+  {
+   "key": "appearance.content_language",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Default content language",
+    "zh-CN": "默认内容语言"
+   },
+   "path": {
+    "en": "General › Language",
+    "zh-CN": "通用 › 语言"
+   },
+   "description": {
+    "en": "Fallback language for content that does not declare one. Per-book, per-video, per-game and per-dictionary settings override this. Screen OCR (floating ball, camera lookup) also reads text in this language; Japanese when not set.",
+    "zh-CN": "内容没有声明语言时用的默认值。书/视频/游戏/词典各自的设置会覆盖它。 截屏识字（悬浮球、拍照查词）也按这个语言识别；未设置时按日语。"
+   },
+   "options": [
+    {
+     "value": "none",
+     "label": {}
+    },
+    {
+     "value": "ja",
+     "label": {}
+    },
+    {
+     "value": "zh-Hans",
+     "label": {}
+    },
+    {
+     "value": "zh-Hant",
+     "label": {}
+    },
+    {
+     "value": "ko",
+     "label": {}
+    },
+    {
+     "value": "en",
+     "label": {}
+    }
+   ],
+   "default": "none",
+   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
+  },
+  {
+   "key": "library.content_language.cli.item",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Content language",
+    "zh-CN": "内容语言"
+   },
+   "path": {
+    "en": "General › Language › Default content language",
+    "zh-CN": "通用 › 语言 › 默认内容语言"
+   },
+   "description": {
+    "en": "Decides which font renders this book's text. Automatic uses the language declared in the EPUB.",
+    "zh-CN": "决定这本书的正文用哪种字体渲染。自动 = 用 EPUB 里声明的语言。"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "key",
+     "help": "条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）",
+     "required": true
+    },
+    {
+     "name": "language",
+     "help": "ja / zh-Hans / zh-Hant / ko / en 或 auto（恢复自动）；省略 = 只查询",
+     "required": false
+    }
+   ]
   },
   {
    "key": "system.focus_navigation",
@@ -862,6 +937,107 @@
     }
    ],
    "default": "system-theme"
+  },
+  {
+   "key": "appearance.custom_themes.cli.themes",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Theme",
+    "zh-CN": "主题"
+   },
+   "path": {
+    "en": "Appearance › Theme › Theme",
+    "zh-CN": "外观 › 主题 › 主题"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "name",
+     "help": "主题名（可留空）",
+     "required": false
+    },
+    {
+     "name": "accent",
+     "help": "主题色 #RRGGBB；派生色都从它出发。新建省略 = 品牌默认色",
+     "required": false
+    },
+    {
+     "name": "auto_tone",
+     "help": "true = 主题色只作种子、由配色算法自动调色调；false = 钉死原色（新建默认）",
+     "required": false
+    },
+    {
+     "name": "surface",
+     "help": "界面底色（页面 / 卡片 / 菜单），整套容器梯度从它推；不给 = 由主题色派生；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "bg",
+     "help": "阅读器背景色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "font",
+     "help": "阅读器文字色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "selection",
+     "help": "选中高亮色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "selection_text",
+     "help": "查词高亮文字色（不给 = 跟随正文字色；配深色高亮可做反色）；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "link",
+     "help": "链接色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "secondary",
+     "help": "次要强调色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "tertiary",
+     "help": "点缀色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "container",
+     "help": "控件底色（primaryContainer）；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "audio_highlight",
+     "help": "有声书当前句高亮色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
+     "required": false
+    },
+    {
+     "name": "neutral",
+     "help": "true = 派生色（标签 / 选中项 / 菜单 / 表面）用中性灰",
+     "required": false
+    },
+    {
+     "name": "follow_system",
+     "help": "true = 主题色跟随系统取色",
+     "required": false
+    },
+    {
+     "name": "select",
+     "help": "true = 写完后切换到该主题（新建默认 true）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "appearance.brightness",
@@ -1668,6 +1844,386 @@
    "default": 1.0
   },
   {
+   "key": "appearance.font_catalog.cli.fonts",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Font library",
+    "zh-CN": "字体库"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "path",
+     "help": "新增来源①：本机字体文件或压缩包（ttf/otf/ttc/woff/woff2/zip…）",
+     "required": false,
+     "path": true
+    },
+    {
+     "name": "url",
+     "help": "新增来源②：字体文件 / 压缩包的 http(s) 下载地址；多个镜像用 | 分隔",
+     "required": false
+    },
+    {
+     "name": "recommended",
+     "help": "新增来源③：推荐字体名（config run appearance.font_catalog.cli.recommended 列出）",
+     "required": false
+    },
+    {
+     "name": "system",
+     "help": "新增来源④：系统字体族名（config run appearance.font_catalog.cli.system_fonts 列出）",
+     "required": false
+    },
+    {
+     "name": "name",
+     "help": "新增时覆盖显示名（path / url 来源）",
+     "required": false
+    },
+    {
+     "name": "targets",
+     "help": "用途，逗号分隔：appUi / body / dictionary / videoSubtitle / gameLookup / floatingLyric / srsCard；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）",
+     "required": false
+    },
+    {
+     "name": "position",
+     "help": "修改：挪到目录第 N 位（0 起）。目录顺序 = 各用途的字体链 / 缺字回退顺序",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.appUi",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · appUi",
+    "zh-CN": "字体库 · appUi"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.body",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · body",
+    "zh-CN": "字体库 · body"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.dictionary",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · dictionary",
+    "zh-CN": "字体库 · dictionary"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.videoSubtitle",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · videoSubtitle",
+    "zh-CN": "字体库 · videoSubtitle"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.gameLookup",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · gameLookup",
+    "zh-CN": "字体库 · gameLookup"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.floatingLyric",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · floatingLyric",
+    "zh-CN": "字体库 · floatingLyric"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.target.srsCard",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Font library · srsCard",
+    "zh-CN": "字体库 · srsCard"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
+  },
+  {
+   "key": "appearance.font_catalog.cli.download",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Downloading...",
+    "zh-CN": "正在下载…"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "description": {
+    "en": "后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消",
+    "zh-CN": "后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "url",
+     "help": "字体文件 / 压缩包的 http(s) 地址；多个镜像用 | 分隔（与 recommended 二选一）",
+     "required": false
+    },
+    {
+     "name": "recommended",
+     "help": "推荐字体名（config run appearance.font_catalog.cli.recommended 列出）",
+     "required": false
+    },
+    {
+     "name": "name",
+     "help": "覆盖显示名（url 来源）",
+     "required": false
+    },
+    {
+     "name": "targets",
+     "help": "用途，逗号分隔：appUi / body / dictionary / videoSubtitle / gameLookup / floatingLyric / srsCard；省略 = body",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "appearance.font_catalog.cli.recommended",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Recommended fonts",
+    "zh-CN": "推荐字体"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "description": {
+    "en": "列出推荐字体表（name 可作 items add --arg recommended=…）",
+    "zh-CN": "列出推荐字体表（name 可作 items add --arg recommended=…）"
+   },
+   "runnable": true
+  },
+  {
+   "key": "appearance.font_catalog.cli.system_fonts",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Add system font",
+    "zh-CN": "添加系统字体"
+   },
+   "path": {
+    "en": "Appearance › Fonts › Font library",
+    "zh-CN": "外观 › 字体 › 字体库"
+   },
+   "description": {
+    "en": "列出本机系统字体族（family 可作 items add --arg system=…）",
+    "zh-CN": "列出本机系统字体族（family 可作 items add --arg system=…）"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "query",
+     "help": "按族名子串过滤（不分大小写）",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "appearance.page_title_size",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Title size",
+    "zh-CN": "标题字号"
+   },
+   "path": {
+    "en": "Appearance › Page titles",
+    "zh-CN": "外观 › 页面标题"
+   },
+   "description": {
+    "en": "Scales the large title at the top of each page",
+    "zh-CN": "按比例调整各页顶部大标题的字号"
+   },
+   "min": 0.6,
+   "max": 1.2,
+   "default": 1.0
+  },
+  {
+   "key": "appearance.page_title_weight",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Title weight",
+    "zh-CN": "标题粗细"
+   },
+   "path": {
+    "en": "Appearance › Page titles",
+    "zh-CN": "外观 › 页面标题"
+   },
+   "options": [
+    {
+     "value": "regular",
+     "label": {
+      "en": "Regular",
+      "zh-CN": "常规"
+     }
+    },
+    {
+     "value": "bold",
+     "label": {
+      "en": "Bold",
+      "zh-CN": "粗"
+     }
+    },
+    {
+     "value": "heavy",
+     "label": {
+      "en": "Heavy",
+      "zh-CN": "特粗"
+     }
+    }
+   ],
+   "default": "heavy"
+  },
+  {
+   "key": "appearance.page_title_color",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Title color",
+    "zh-CN": "标题颜色"
+   },
+   "path": {
+    "en": "Appearance › Page titles",
+    "zh-CN": "外观 › 页面标题"
+   },
+   "options": [
+    {
+     "value": "accent",
+     "label": {
+      "en": "Accent",
+      "zh-CN": "强调色"
+     }
+    },
+    {
+     "value": "body",
+     "label": {
+      "en": "Text color",
+      "zh-CN": "正文色"
+     }
+    }
+   ],
+   "default": "body"
+  },
+  {
+   "key": "appearance.app_icon.cli.icon",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Presets",
+    "zh-CN": "预设"
+   },
+   "path": {
+    "en": "Appearance › App icon › App icon › Presets",
+    "zh-CN": "外观 › 应用图标 › 应用图标 › 预设"
+   },
+   "options": [
+    {
+     "value": "default",
+     "label": {}
+    }
+   ],
+   "default": "default",
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "help": "预设图标 key（default）；自定义图片用 `config run appearance.app_icon.cli.set_custom`"
+  },
+  {
+   "key": "appearance.app_icon.cli.set_custom",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Custom",
+    "zh-CN": "自定义"
+   },
+   "path": {
+    "en": "Appearance › App icon › App icon › Presets › Presets",
+    "zh-CN": "外观 › 应用图标 › 应用图标 › 预设 › 预设"
+   },
+   "description": {
+    "en": "This will create a home screen shortcut with your chosen image. Continue?",
+    "zh-CN": "将使用所选图片创建主屏幕快捷方式。是否继续？"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "runnable": true,
+   "params": [
+    {
+     "name": "path",
+     "help": "图标图片绝对路径（按正方形渲染，非正方形会被拉伸，请先裁好）",
+     "required": true,
+     "path": true
+    }
+   ]
+  },
+  {
    "key": "appearance.tint_app_logo",
    "kind": "value",
    "type": "bool",
@@ -1720,6 +2276,2176 @@
     "zh-CN": "从自定义图标图片取强调色；关闭后恢复你原先选择的主题色。"
    },
    "default": false
+  },
+  {
+   "key": "reading_controls.controls_editor",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Reader button layout",
+    "zh-CN": "阅读器按钮布局"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Reader button layout",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 阅读器按钮布局"
+   },
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[\"navigation\",\"audiobook\",\"settings\"],\"bottomLeft\":[],\"bottomCenter\":[],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"statistics\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]},\"compact\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[],\"bottomLeft\":[],\"bottomCenter\":[\"navigation\",\"audiobook\",\"settings\",\"statistics\"],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]}}",
+   "help": "{\"wide\": <布局 JSON，含 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
+  },
+  {
+   "key": "reading_controls.reset_control_layout",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Restore default reader button layout",
+    "zh-CN": "恢复默认阅读器按钮布局"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Reader button layout",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 阅读器按钮布局"
+   },
+   "runnable": true,
+   "destructive": true
+  },
+  {
+   "key": "reading_controls.status_bar_editor",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Header and footer",
+    "zh-CN": "页眉与页脚"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚"
+   },
+   "default": "{\"version\":1,\"slots\":{\"header_left\":[],\"header_center\":[],\"header_right\":[],\"footer_left\":[],\"footer_center\":[],\"footer_right\":[]}}"
+  },
+  {
+   "key": "reading_controls.reset_status_bar",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Reset header and footer",
+    "zh-CN": "重置页眉与页脚"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚"
+   },
+   "runnable": true,
+   "destructive": true
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_left.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header left · Tap",
+    "zh-CN": "页眉左 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_left.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header left · Long press",
+    "zh-CN": "页眉左 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_center.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header center · Tap",
+    "zh-CN": "页眉中 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_center.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header center · Long press",
+    "zh-CN": "页眉中 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_right.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header right · Tap",
+    "zh-CN": "页眉右 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.header_right.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Header right · Long press",
+    "zh-CN": "页眉右 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_left.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer left · Tap",
+    "zh-CN": "页脚左 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_left.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer left · Long press",
+    "zh-CN": "页脚左 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_center.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer center · Tap",
+    "zh-CN": "页脚中 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_center.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer center · Long press",
+    "zh-CN": "页脚中 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_right.tap",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer right · Tap",
+    "zh-CN": "页脚右 · 点按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "reading_controls.status_bar_action.footer_right.long_press",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Footer right · Long press",
+    "zh-CN": "页脚右 · 长按"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 页眉与页脚 › 点按与长按"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Default",
+      "zh-CN": "默认"
+     }
+    },
+    {
+     "value": "reader_dismiss_dict",
+     "label": {
+      "en": "Dismiss dictionary",
+      "zh-CN": "关闭词典"
+     }
+    },
+    {
+     "value": "reader_page_forward",
+     "label": {
+      "en": "Next page",
+      "zh-CN": "下一页"
+     }
+    },
+    {
+     "value": "reader_page_backward",
+     "label": {
+      "en": "Previous page",
+      "zh-CN": "上一页"
+     }
+    },
+    {
+     "value": "reader_toggle_furigana",
+     "label": {
+      "en": "Toggle furigana",
+      "zh-CN": "切换振假名"
+     }
+    },
+    {
+     "value": "reader_toggle_chrome",
+     "label": {
+      "en": "Toggle controls",
+      "zh-CN": "显示/隐藏控制栏"
+     }
+    },
+    {
+     "value": "reader_open_menu",
+     "label": {
+      "en": "Open settings menu",
+      "zh-CN": "打开设置菜单"
+     }
+    },
+    {
+     "value": "reader_open_navigation",
+     "label": {
+      "en": "Open navigation",
+      "zh-CN": "打开导航"
+     }
+    },
+    {
+     "value": "reader_open_gallery",
+     "label": {
+      "en": "Open illustrations gallery",
+      "zh-CN": "打开插图画廊"
+     }
+    },
+    {
+     "value": "reader_open_statistics",
+     "label": {
+      "en": "Open reading statistics",
+      "zh-CN": "打开阅读统计"
+     }
+    },
+    {
+     "value": "reader_open_audiobook",
+     "label": {
+      "en": "Open audiobook panel",
+      "zh-CN": "打开有声书面板"
+     }
+    },
+    {
+     "value": "reader_toggle_study_clock",
+     "label": {
+      "en": "Pause / resume reading timer",
+      "zh-CN": "暂停 / 继续阅读计时"
+     }
+    },
+    {
+     "value": "audiobook_play_pause",
+     "label": {
+      "en": "Play / pause",
+      "zh-CN": "播放/暂停"
+     }
+    },
+    {
+     "value": "audiobook_prev_sentence",
+     "label": {
+      "en": "Previous sentence",
+      "zh-CN": "上一句"
+     }
+    },
+    {
+     "value": "audiobook_next_sentence",
+     "label": {
+      "en": "Next sentence",
+      "zh-CN": "下一句"
+     }
+    },
+    {
+     "value": "audiobook_replay_sentence",
+     "label": {
+      "en": "Replay current sentence",
+      "zh-CN": "重播当前句"
+     }
+    },
+    {
+     "value": "audiobook_seek_backward",
+     "label": {
+      "en": "Rewind 10 seconds",
+      "zh-CN": "快退 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_seek_forward",
+     "label": {
+      "en": "Forward 10 seconds",
+      "zh-CN": "快进 10 秒"
+     }
+    },
+    {
+     "value": "audiobook_speed_up",
+     "label": {
+      "en": "Speed up playback",
+      "zh-CN": "加快倍速"
+     }
+    },
+    {
+     "value": "audiobook_speed_down",
+     "label": {
+      "en": "Slow down playback",
+      "zh-CN": "减慢倍速"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mode",
+     "label": {
+      "en": "Toggle lyrics mode",
+      "zh-CN": "切换歌词模式"
+     }
+    },
+    {
+     "value": "audiobook_toggle_lyrics_mask",
+     "label": {
+      "en": "Toggle lyrics blur",
+      "zh-CN": "切换歌词模糊"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "listening.lyrics.control_layout_editor",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Lyrics mode buttons",
+    "zh-CN": "歌词模式按钮"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 有声书歌词模式 › 歌词模式按钮"
+   }
+  },
+  {
+   "key": "manga.controls_editor",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Toolbar layout",
+    "zh-CN": "工具栏布局"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Manga reader › Toolbar layout",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 漫画阅读器 › 工具栏布局"
+   },
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"ocrCancel\",\"fullscreen\",\"bookmarks\",\"settings\",\"ocrVolume\",\"statistics\",\"studyTimer\",\"textStrip\",\"backToStart\",\"ocrRerun\",\"hideChrome\"],\"toolbar\":[\"chapters\",\"pageGrid\",\"readingMode\",\"spreadPreference\",\"direction\",\"quickSettings\",\"readAloud\",\"ocrBoxes\"],\"overflow\":[]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"ocrCancel\",\"fullscreen\",\"bookmarks\",\"settings\",\"ocrVolume\",\"statistics\",\"studyTimer\",\"textStrip\",\"backToStart\",\"ocrRerun\",\"hideChrome\"],\"toolbar\":[\"chapters\",\"pageGrid\",\"readingMode\",\"spreadPreference\",\"direction\",\"quickSettings\",\"readAloud\",\"ocrBoxes\"],\"overflow\":[]}}}",
+   "help": "{\"wide\": <布局 JSON，含 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
+  },
+  {
+   "key": "video.controls.layout_editor",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Control bar layout",
+    "zh-CN": "控制条布局"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Video player › Control bar layout",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 视频播放器 › 控制条布局"
+   },
+   "default": "{\"layout\":{\"version\":3,\"slots\":{\"bottomLeft\":[\"playPause\",\"positionIndicator\"],\"bottomCenter\":[],\"bottomRight\":[\"volume\",\"subtitleTrack\",\"liveChat\",\"speed\",\"fullscreen\"],\"screenLeft\":[\"immersiveLock\"],\"screenRight\":[\"subtitleList\"],\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[\"episodeList\",\"chapterList\",\"screenshot\",\"settings\"]},\"removed\":[\"favoriteSentence\",\"seekBackward\",\"seekForward\",\"longSeekBackward\",\"longSeekForward\",\"frameBackward\",\"frameForward\",\"previousCue\",\"nextCue\",\"replayCue\",\"clipExport\",\"audioTrack\",\"previousEpisode\",\"nextEpisode\",\"previousChapter\",\"nextChapter\",\"danmaku\",\"ocrFrame\",\"statistics\",\"studyTimer\",\"customAction1\",\"customAction2\",\"customAction3\",\"customAction4\"]},\"customActions\":\"\"}",
+   "help": "{\"layout\": <布局 JSON，含 version 与 slots>, \"customActions\": \"动作key,动作key,,\"}（config get 的输出可改后原样写回）"
+  },
+  {
+   "key": "video.controls.immersive_layout_editor",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Immersive mode buttons",
+    "zh-CN": "沉浸模式按钮"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Video player › Immersive mode buttons",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 视频播放器 › 沉浸模式按钮"
+   },
+   "default": "{\"version\":1,\"slots\":{\"screenLeft\":[\"immersiveLock\"],\"screenRight\":[]},\"removed\":[\"previousCue\",\"replayCue\",\"nextCue\",\"favoriteSentence\",\"playPause\",\"seekBackward\",\"seekForward\",\"longSeekBackward\",\"longSeekForward\"]}",
+   "help": "<沉浸布局 JSON，含 version 与 slots>；空串 = 恢复默认"
+  },
+  {
+   "key": "video.remote.control_layout_editor",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Remote control buttons",
+    "zh-CN": "遥控器按钮"
+   },
+   "path": {
+    "en": "Appearance › Custom layouts › Custom layouts › Video player › Remote control buttons",
+    "zh-CN": "外观 › 自定义布局 › 自定义布局 › 视频播放器 › 遥控器按钮"
+   }
   },
   {
    "key": "appearance.nav_module_order",
@@ -2179,6 +4905,46 @@
     "zh-CN": "展开时在按钮旁显示文字，关闭后只显示图标"
    },
    "default": true
+  },
+  {
+   "key": "floating_ball.size",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Ball size",
+    "zh-CN": "悬浮球大小"
+   },
+   "path": {
+    "en": "Floating ball › Display",
+    "zh-CN": "悬浮球 › 显示"
+   },
+   "description": {
+    "en": "Size of the in-app floating ball. The off-app ball keeps its fixed size.",
+    "zh-CN": "应用内悬浮球的直径；应用外悬浮球保持固定大小。"
+   },
+   "min": 40.0,
+   "max": 80.0,
+   "default": 48.0
+  },
+  {
+   "key": "floating_ball.idle_opacity",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Ball opacity",
+    "zh-CN": "悬浮球不透明度"
+   },
+   "path": {
+    "en": "Floating ball › Display",
+    "zh-CN": "悬浮球 › 显示"
+   },
+   "description": {
+    "en": "How opaque the in-app ball is when collapsed.",
+    "zh-CN": "应用内悬浮球收起时的不透明度。"
+   },
+   "min": 0.2,
+   "max": 1.0,
+   "default": 0.42
   },
   {
    "key": "floating_ball.auto_restore",
@@ -4463,36 +7229,6 @@
    "default": false
   },
   {
-   "key": "reading_controls.controls_editor",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Reader button layout",
-    "zh-CN": "阅读器按钮布局"
-   },
-   "path": {
-    "en": "Reading › Toolbar",
-    "zh-CN": "阅读 › 工具栏"
-   },
-   "default": "{\"wide\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[\"navigation\",\"audiobook\",\"settings\"],\"bottomLeft\":[],\"bottomCenter\":[],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"statistics\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]},\"compact\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[],\"bottomLeft\":[],\"bottomCenter\":[\"navigation\",\"audiobook\",\"settings\",\"statistics\"],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]}}",
-   "help": "{\"wide\": <布局 JSON，含 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
-  },
-  {
-   "key": "reading_controls.reset_control_layout",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Restore default reader button layout",
-    "zh-CN": "恢复默认阅读器按钮布局"
-   },
-   "path": {
-    "en": "Reading › Toolbar",
-    "zh-CN": "阅读 › 工具栏"
-   },
-   "runnable": true,
-   "destructive": true
-  },
-  {
    "key": "reading_controls.show_top_progress_bar",
    "kind": "value",
    "type": "bool",
@@ -5853,21 +8589,6 @@
     "zh-CN": "工具栏收起不遮挡页面，点页面中央或鼠标移到顶边唤出；关闭则常驻在页面上方"
    },
    "default": true
-  },
-  {
-   "key": "manga.controls_editor",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Toolbar layout",
-    "zh-CN": "工具栏布局"
-   },
-   "path": {
-    "en": "Manga › Display and zoom",
-    "zh-CN": "漫画 › 显示与缩放"
-   },
-   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"ocrCancel\",\"fullscreen\",\"bookmarks\",\"settings\",\"ocrVolume\",\"statistics\",\"studyTimer\",\"textStrip\",\"backToStart\",\"ocrRerun\",\"hideChrome\"],\"toolbar\":[\"chapters\",\"pageGrid\",\"readingMode\",\"spreadPreference\",\"direction\",\"quickSettings\",\"readAloud\",\"ocrBoxes\"],\"overflow\":[]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"ocrCancel\",\"fullscreen\",\"bookmarks\",\"settings\",\"ocrVolume\",\"statistics\",\"studyTimer\",\"textStrip\",\"backToStart\",\"ocrRerun\",\"hideChrome\"],\"toolbar\":[\"chapters\",\"pageGrid\",\"readingMode\",\"spreadPreference\",\"direction\",\"quickSettings\",\"readAloud\",\"ocrBoxes\"],\"overflow\":[]}}}",
-   "help": "{\"wide\": <布局 JSON，含 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
   },
   {
    "key": "manga.spread_offset",
@@ -8013,6 +10734,24 @@
    "default": 2.0
   },
   {
+   "key": "video.playback.hold_seek_forward_speed",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Hold → for temporary speed",
+    "zh-CN": "长按 → 临时倍速"
+   },
+   "path": {
+    "en": "Video › Controls and gestures",
+    "zh-CN": "视频 › 操控与手势"
+   },
+   "description": {
+    "en": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
+    "zh-CN": "短按快进键（默认 →）快进，按住则按「长按倍速」播放，松开恢复。"
+   },
+   "default": true
+  },
+  {
    "key": "video.playback.seek_seconds",
    "kind": "value",
    "type": "number",
@@ -8734,6 +11473,89 @@
     {
      "name": "enabled",
      "help": "true / false：启用或停用（add 时缺省 true）",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "video.player.shader_tier",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Quality enhancement",
+    "zh-CN": "画质增强"
+   },
+   "path": {
+    "en": "Video › video.player.shaders",
+    "zh-CN": "视频 › video.player.shaders"
+   },
+   "options": [
+    {
+     "value": "off",
+     "label": {}
+    },
+    {
+     "value": "low",
+     "label": {}
+    },
+    {
+     "value": "medium",
+     "label": {}
+    },
+    {
+     "value": "high",
+     "label": {}
+    },
+    {
+     "value": "ultra",
+     "label": {}
+    }
+   ],
+   "default": "low",
+   "help": "一键选档：缺的 Anime4K 着色器先下载，再启用（custom = 手工勾选，只读）"
+  },
+  {
+   "key": "video.player.mpv_shader_dir",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Choose mpv folder",
+    "zh-CN": "选择 mpv 目录"
+   },
+   "path": {
+    "en": "Video › video.player.shaders",
+    "zh-CN": "视频 › video.player.shaders"
+   },
+   "default": "",
+   "help": "本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找）"
+  },
+  {
+   "key": "video.player.shader_discover",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Import from local mpv",
+    "zh-CN": "从本机 mpv 导入"
+   },
+   "path": {
+    "en": "Video › video.player.shaders",
+    "zh-CN": "视频 › video.player.shaders"
+   },
+   "description": {
+    "en": "Search local mpv automatically, or choose an mpv folder when none is found.",
+    "zh-CN": "自动搜索本机 mpv；未找到时可手动选择 mpv 目录。"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "dir",
+     "help": "先把这个目录记成 mpv 目录再扫（同手动指定目录）",
+     "required": false,
+     "path": true
+    },
+    {
+     "name": "import",
+     "help": "all 或逗号分隔的文件名：导入到着色器目录；省略 = 只列出",
      "required": false
     }
    ]
@@ -10952,6 +13774,72 @@
    ]
   },
   {
+   "key": "lookup.custom_css.cli.visual_rules",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Dictionary styling",
+    "zh-CN": "词典样式"
+   },
+   "path": {
+    "en": "Lookup › Dictionaries › Dictionary styling",
+    "zh-CN": "查词 › 词典 › 词典样式"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "part",
+     "help": "部位（仅 add）：entryCard / expression / ruby / expressionTag / deinflectionTag / frequency / pitch / dictionaryLabel / glossaryContent / glossaryTag",
+     "required": false
+    },
+    {
+     "name": "dictionary",
+     "help": "词典名（仅 add；省略 = 全部词典；只有 glossaryContent / glossaryTag 可限定）",
+     "required": false
+    },
+    {
+     "name": "text_color",
+     "help": "文字颜色 #RRGGBB / #AARRGGBB；none = 清除",
+     "required": false
+    },
+    {
+     "name": "background_color",
+     "help": "背景（高亮）色 #RRGGBB / #AARRGGBB；none = 清除",
+     "required": false
+    },
+    {
+     "name": "bold",
+     "help": "true / false；none = 清除",
+     "required": false
+    },
+    {
+     "name": "italic",
+     "help": "true / false；none = 清除",
+     "required": false
+    },
+    {
+     "name": "underline",
+     "help": "true / false；none = 清除",
+     "required": false
+    },
+    {
+     "name": "font_scale",
+     "help": "字号倍数 0.6–2.4；none = 清除",
+     "required": false
+    },
+    {
+     "name": "corner_radius",
+     "help": "圆角像素 0–24（配合背景色）；none = 清除",
+     "required": false
+    }
+   ]
+  },
+  {
    "key": "lookup.dictionary_unified_style",
    "kind": "value",
    "type": "bool",
@@ -11098,6 +13986,69 @@
    "min": 8,
    "max": 32,
    "default": 16
+  },
+  {
+   "key": "lookup.ime_language",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Lookup input language",
+    "zh-CN": "查词输入法语言"
+   },
+   "path": {
+    "en": "Lookup › Lookup page",
+    "zh-CN": "查词 › 查词页"
+   },
+   "description": {
+    "en": "Which language the keyboard switches to when typing in the lookup box.",
+    "zh-CN": "在查词输入框打字时键盘切到哪种语言。"
+   },
+   "options": [
+    {
+     "value": "none",
+     "label": {}
+    },
+    {
+     "value": "ja",
+     "label": {}
+    },
+    {
+     "value": "zh-Hans",
+     "label": {}
+    },
+    {
+     "value": "zh-Hant",
+     "label": {}
+    },
+    {
+     "value": "ko",
+     "label": {}
+    },
+    {
+     "value": "en",
+     "label": {}
+    }
+   ],
+   "default": "none",
+   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
+  },
+  {
+   "key": "lookup.ime_language.cli.check",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Lookup input language · check",
+    "zh-CN": "查词输入法语言 · check"
+   },
+   "path": {
+    "en": "Lookup › Lookup page › Lookup input language",
+    "zh-CN": "查词 › 查词页 › 查词输入法语言"
+   },
+   "description": {
+    "en": "查询当前设定的输入法语言在系统里是否有可用输入法",
+    "zh-CN": "查询当前设定的输入法语言在系统里是否有可用输入法"
+   },
+   "runnable": true
   },
   {
    "key": "lookup.scan_non_japanese",
@@ -11392,6 +14343,104 @@
     "zh-CN": "单词发音从哪些来源取、按什么顺序"
    },
    "runnable": true
+  },
+  {
+   "key": "lookup.audio_sources.items",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Manage audio sources",
+    "zh-CN": "管理音频来源"
+   },
+   "path": {
+    "en": "Lookup › Pronunciation and playback › Manage audio sources",
+    "zh-CN": "查词 › 发音与播放 › 管理音频来源"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "kind",
+     "help": "add：remote / fushi_remote / local（缺省按给的 url / path 推断）",
+     "required": false
+    },
+    {
+     "name": "url",
+     "help": "远端地址，含 {term} / {reading}，如 https://…?term={term}",
+     "required": false
+    },
+    {
+     "name": "label",
+     "help": "显示名",
+     "required": false
+    },
+    {
+     "name": "path",
+     "help": "本地音频库文件（.db）；set 时 = 换成另一个库文件",
+     "required": false,
+     "path": true
+    },
+    {
+     "name": "reference",
+     "help": "true = 引用原文件不复制（缺省复制进库目录）",
+     "required": false
+    },
+    {
+     "name": "enabled",
+     "help": "true / false",
+     "required": false
+    },
+    {
+     "name": "position",
+     "help": "放到第几位（0 = 最高优先级；add 缺省 0）",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "lookup.audio_sources.reset",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Manage audio sources",
+    "zh-CN": "管理音频来源"
+   },
+   "path": {
+    "en": "Lookup › Pronunciation and playback › Manage audio sources",
+    "zh-CN": "查词 › 发音与播放 › 管理音频来源"
+   },
+   "runnable": true,
+   "destructive": true
+  },
+  {
+   "key": "lookup.audio_sources.local_sources",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Manage audio sources",
+    "zh-CN": "管理音频来源"
+   },
+   "path": {
+    "en": "Lookup › Pronunciation and playback › Manage audio sources",
+    "zh-CN": "查词 › 发音与播放 › 管理音频来源"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "path",
+     "help": "本地音频库路径（items ls 里 local 行的 path 原样给）",
+     "required": true
+    },
+    {
+     "name": "value",
+     "help": "子来源顺序与启停：name1,!name2,…（! = 停用）；省略 = 只查询",
+     "required": false
+    }
+   ]
   },
   {
    "key": "lookup.auto_read_on_lookup",
@@ -12242,6 +15291,23 @@
    }
   },
   {
+   "key": "card_creation.popup_buttons.list",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Lookup popup buttons",
+    "zh-CN": "查词弹窗按钮"
+   },
+   "path": {
+    "en": "Card creation › Lookup popup buttons",
+    "zh-CN": "制卡 › 查词弹窗按钮"
+   },
+   "description": {
+    "en": "Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings",
+    "zh-CN": "调整每个词条上按钮的顺序和显隐，或添加各用一套字段设置的制卡按钮"
+   }
+  },
+  {
    "key": "card_creation.notices.rows",
    "kind": "custom",
    "type": "custom",
@@ -12266,6 +15332,738 @@
     "en": "Card creation › Default tags",
     "zh-CN": "制卡 › 默认标签"
    }
+  },
+  {
+   "key": "card_creation.anki.mining_image_quality",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Image / GIF quality",
+    "zh-CN": "图片 / GIF 清晰度"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable.",
+    "zh-CN": "越高越清晰，卡片体积也越大。最高档的截图保留源分辨率；动图有上限，避免卡片大到不可用。"
+   },
+   "min": 0.0,
+   "max": 3.0,
+   "default": 1.0
+  },
+  {
+   "key": "card_creation.anki.mining_audio_quality",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Audio quality",
+    "zh-CN": "音频质量"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Higher bitrate is clearer but makes larger cards.",
+    "zh-CN": "比特率越高越清晰，卡片体积也越大。"
+   },
+   "min": 0.0,
+   "max": 2.0,
+   "default": 0.0
+  },
+  {
+   "key": "card_creation.anki.mining_audio_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Sentence audio format",
+    "zh-CN": "句子音频格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "AAC is smaller at the same quality. Pick MP3 if you review on AnkiWeb, which does not play AAC or M4A.",
+    "zh-CN": "同等音质下 AAC 更小。要在 AnkiWeb 上复习就选 MP3（AnkiWeb 不播 AAC / M4A）。"
+   },
+   "options": [
+    {
+     "value": "aac",
+     "label": {
+      "en": "AAC",
+      "zh-CN": "AAC"
+     }
+    },
+    {
+     "value": "mp3",
+     "label": {
+      "en": "MP3",
+      "zh-CN": "MP3"
+     }
+    }
+   ],
+   "default": "aac"
+  },
+  {
+   "key": "card_creation.anki.mining_audio_head_pad",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Audio padding before sentence",
+    "zh-CN": "句子音频开头余量"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Extra audio kept before the subtitle starts, so the first syllable is not clipped. Never runs into the previous line.",
+    "zh-CN": "字幕开始前多保留这么多音频，避免首音被切掉；不会越过上一句。"
+   },
+   "min": 0.0,
+   "max": 1000.0,
+   "default": 120.0
+  },
+  {
+   "key": "card_creation.anki.mining_audio_tail_pad",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Audio padding after sentence",
+    "zh-CN": "句子音频结尾余量"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Extra audio kept after the subtitle ends, so trailing sounds are not cut short. Never runs into the next line.",
+    "zh-CN": "字幕结束后多保留这么多音频，避免句尾被切短；不会越过下一句。"
+   },
+   "min": 0.0,
+   "max": 1000.0,
+   "default": 200.0
+  },
+  {
+   "key": "card_creation.anki.mining_untimed_audio",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Sentence audio without subtitle timing",
+    "zh-CN": "无字幕时间时的句子音频"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "When you look up on-screen OCR text in a video without a subtitle track (such as galgame playthroughs or hardsubs), cut audio around the paused position. It may catch half a sentence or someone else's line; adjust it in advanced card creation.",
+    "zh-CN": "画面 OCR 查词但视频没有字幕轨（如 galgame 实况、硬字幕）时，从暂停位置附近截一段音频。可能截到半句或别人的台词，可在高级制卡里调整。"
+   },
+   "options": [
+    {
+     "value": "off",
+     "label": {
+      "en": "Don't cut",
+      "zh-CN": "不截取"
+     }
+    },
+    {
+     "value": "fixedWindow",
+     "label": {
+      "en": "Fixed window",
+      "zh-CN": "固定窗口"
+     }
+    },
+    {
+     "value": "voiceDetection",
+     "label": {
+      "en": "Voice detection",
+      "zh-CN": "人声检测"
+     }
+    }
+   ],
+   "default": "off"
+  },
+  {
+   "key": "card_creation.anki.mining_untimed_audio_window",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Window length",
+    "zh-CN": "窗口长度"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Taken around the paused position, biased earlier: 2/3 before and 1/3 after.",
+    "zh-CN": "以暂停位置为准，偏向往前取：前 2/3、后 1/3。"
+   },
+   "min": 2000.0,
+   "max": 15000.0,
+   "default": 6000.0
+  },
+  {
+   "key": "card_creation.anki.mining_audio_follow_playback_speed",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Match sentence audio to playback speed",
+    "zh-CN": "句子音频跟随播放倍速"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed.",
+    "zh-CN": "有声书以非 1 倍速播放时，卡片的句子音频按同一倍率变速不变调；对有声书制卡生效；卡片的 TTS 单词发音按「兜底发音倍速」变速。"
+   },
+   "default": true
+  },
+  {
+   "key": "card_creation.anki.mining_audio_follow_playback_volume",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Match sentence audio to playback volume",
+    "zh-CN": "句子音频跟随播放音量"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Sentence audio on song, audiobook, audio manga and video cards gets the gain you hear while playing: the song's ReplayGain plus the current volume slider. Turn off to always cut at the source file's original level. Muted playback is ignored.",
+    "zh-CN": "歌曲、有声书、有声漫画和视频卡片里的句子音频套用播放时听到的增益：歌曲的 ReplayGain 加上当前音量滑块。关掉则一律按源文件原始音量截取。静音时不跟随。"
+   },
+   "default": true
+  },
+  {
+   "key": "card_creation.anki.video_mining_audio_source",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Sentence audio source",
+    "zh-CN": "句子音频来源"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Where video cards take sentence audio from. If the choice isn't available for a video, the playing track is used and you're told.",
+    "zh-CN": "视频卡的句子音频从哪里取。某个视频没有所选来源时，改用当前播放音轨并提示。"
+   },
+   "options": [
+    {
+     "value": "current",
+     "label": {
+      "en": "Playing track",
+      "zh-CN": "当前播放音轨"
+     }
+    },
+    {
+     "value": "front_center",
+     "label": {
+      "en": "Center channel (dialogue, 5.1/7.1)",
+      "zh-CN": "中置声道（人声，5.1/7.1）"
+     }
+    },
+    {
+     "value": "track:0",
+     "label": {
+      "en": "Audio track 1",
+      "zh-CN": "第 1 条音轨"
+     }
+    },
+    {
+     "value": "track:1",
+     "label": {
+      "en": "Audio track 2",
+      "zh-CN": "第 2 条音轨"
+     }
+    },
+    {
+     "value": "track:2",
+     "label": {
+      "en": "Audio track 3",
+      "zh-CN": "第 3 条音轨"
+     }
+    },
+    {
+     "value": "track:3",
+     "label": {
+      "en": "Audio track 4",
+      "zh-CN": "第 4 条音轨"
+     }
+    },
+    {
+     "value": "track:4",
+     "label": {
+      "en": "Audio track 5",
+      "zh-CN": "第 5 条音轨"
+     }
+    },
+    {
+     "value": "track:5",
+     "label": {
+      "en": "Audio track 6",
+      "zh-CN": "第 6 条音轨"
+     }
+    }
+   ],
+   "default": "current"
+  },
+  {
+   "key": "card_creation.anki.video_mining_image_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Video card image",
+    "zh-CN": "视频卡片图片"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "gif",
+     "label": {
+      "en": "Animated GIF (subtitle clip)",
+      "zh-CN": "动图 GIF（字幕片段）"
+     }
+    },
+    {
+     "value": "videoClip",
+     "label": {
+      "en": "Video clip with sound",
+      "zh-CN": "带声音的视频片段"
+     }
+    },
+    {
+     "value": "currentFrame",
+     "label": {
+      "en": "Screenshot at mining",
+      "zh-CN": "制卡时截图"
+     }
+    },
+    {
+     "value": "subtitleStart",
+     "label": {
+      "en": "Screenshot at subtitle start",
+      "zh-CN": "字幕开头截图"
+     }
+    }
+   ],
+   "default": "videoClip"
+  },
+  {
+   "key": "card_creation.anki.video_mining_clip_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Video clip format",
+    "zh-CN": "视频片段格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4.",
+    "zh-CN": "WebM 在卡片内播放，但 iPhone 上的 AnkiMobile 放不了——在 iPhone 复习请选 MP4。WebM 在本机编不出来时自动退回 MP4。"
+   },
+   "options": [
+    {
+     "value": "webmVp9",
+     "label": {
+      "en": "WebM · VP9 (plays inside the card, recommended)",
+      "zh-CN": "WebM · VP9（卡片内播放，推荐）"
+     }
+    },
+    {
+     "value": "webmAv1",
+     "label": {
+      "en": "WebM · AV1 (plays inside the card; smallest file, about 2× the encode time of VP9)",
+      "zh-CN": "WebM · AV1（卡片内播放；体积最小，编码耗时约为 VP9 的 2 倍）"
+     }
+    },
+    {
+     "value": "mp4H264",
+     "label": {
+      "en": "MP4 · H.264 (Anki's own player; use for AnkiMobile)",
+      "zh-CN": "MP4 · H.264（Anki 自带播放器；AnkiMobile 用这个）"
+     }
+    }
+   ],
+   "defaultByPlatform": {
+    "android": "webmVp9",
+    "ios": "mp4H264",
+    "windows": "webmVp9",
+    "macos": "webmVp9"
+   }
+  },
+  {
+   "key": "card_creation.anki.video_mining_animated_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Video card animation format",
+    "zh-CN": "视频制卡动图格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "avif",
+     "label": {
+      "en": "AVIF (smallest)",
+      "zh-CN": "AVIF（体积最小，最推荐）"
+     }
+    },
+    {
+     "value": "webp",
+     "label": {
+      "en": "WebP (wider support)",
+      "zh-CN": "WebP（兼容性更广）"
+     }
+    },
+    {
+     "value": "gif",
+     "label": {
+      "en": "GIF (most compatible)",
+      "zh-CN": "GIF（兼容性最好，体积最大，无压缩）"
+     }
+    }
+   ],
+   "default": "avif"
+  },
+  {
+   "key": "card_creation.anki.mining_animated_play_once",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Play animated images once",
+    "zh-CN": "动图只播放一次"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Animated card images (GIF / WebP / AVIF) play through once in Anki instead of looping, like video clips. Applies to newly mined cards.",
+    "zh-CN": "卡片里的动图（GIF / WebP / AVIF）在 Anki 中只播放一遍，不再循环，和视频片段一样。只对之后新制的卡生效。"
+   },
+   "default": false
+  },
+  {
+   "key": "card_creation.anki.video_mining_still_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Video card screenshot format",
+    "zh-CN": "视频卡片截图格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Encoding used when the card image is a still screenshot. JPG is much smaller; PNG is lossless but several times larger. Animated covers are unaffected — they follow the animation format setting.",
+    "zh-CN": "选「制卡时截图」或「字幕开头截图」时那张图用什么编码。JPG 体积小得多；PNG 无损但大好几倍。动图封面不受影响，它跟随「动图格式」那一项。"
+   },
+   "options": [
+    {
+     "value": "jpg",
+     "label": {
+      "en": "JPG (smaller)",
+      "zh-CN": "JPG（体积更小）"
+     }
+    },
+    {
+     "value": "png",
+     "label": {
+      "en": "PNG (lossless)",
+      "zh-CN": "PNG"
+     }
+    }
+   ],
+   "default": "jpg"
+  },
+  {
+   "key": "card_creation.anki.video_online_mining_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Online video mining",
+    "zh-CN": "在线视频制卡"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "background",
+     "label": {
+      "en": "In the background",
+      "zh-CN": "后台制卡"
+     }
+    },
+    {
+     "value": "deferred",
+     "label": {
+      "en": "After watching",
+      "zh-CN": "看完再制卡"
+     }
+    }
+   ],
+   "default": "background"
+  },
+  {
+   "key": "card_creation.anki.gal_mining_image_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Galgame card image",
+    "zh-CN": "Galgame 制卡配图"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "gif",
+     "label": {
+      "en": "Animated GIF (subtitle clip)",
+      "zh-CN": "动图 GIF（字幕片段）"
+     }
+    },
+    {
+     "value": "currentFrame",
+     "label": {
+      "en": "Screenshot",
+      "zh-CN": "静态截图"
+     }
+    },
+    {
+     "value": "videoClip",
+     "label": {
+      "en": "Video clip",
+      "zh-CN": "视频片段"
+     }
+    }
+   ],
+   "default": "gif",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_clip_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Game clip format",
+    "zh-CN": "游戏片段格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4.",
+    "zh-CN": "WebM 在卡片内播放，但 iPhone 上的 AnkiMobile 放不了——在 iPhone 复习请选 MP4。WebM 在本机编不出来时自动退回 MP4。"
+   },
+   "options": [
+    {
+     "value": "webmVp9",
+     "label": {
+      "en": "WebM · VP9 (plays inside the card, recommended)",
+      "zh-CN": "WebM · VP9（卡片内播放，推荐）"
+     }
+    },
+    {
+     "value": "webmAv1",
+     "label": {
+      "en": "WebM · AV1 (plays inside the card; smallest file, about 2× the encode time of VP9)",
+      "zh-CN": "WebM · AV1（卡片内播放；体积最小，编码耗时约为 VP9 的 2 倍）"
+     }
+    },
+    {
+     "value": "mp4H264",
+     "label": {
+      "en": "MP4 · H.264 (Anki's own player; use for AnkiMobile)",
+      "zh-CN": "MP4 · H.264（Anki 自带播放器；AnkiMobile 用这个）"
+     }
+    }
+   ],
+   "defaultByPlatform": {
+    "android": "webmVp9",
+    "ios": "mp4H264",
+    "windows": "webmVp9",
+    "macos": "webmVp9"
+   },
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_animated_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Game card animation format",
+    "zh-CN": "游戏制卡动图格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "avif",
+     "label": {
+      "en": "AVIF (smallest)",
+      "zh-CN": "AVIF（体积最小，最推荐）"
+     }
+    },
+    {
+     "value": "webp",
+     "label": {
+      "en": "WebP (wider support)",
+      "zh-CN": "WebP（兼容性更广）"
+     }
+    },
+    {
+     "value": "gif",
+     "label": {
+      "en": "GIF (most compatible)",
+      "zh-CN": "GIF（兼容性最好，体积最大，无压缩）"
+     }
+    }
+   ],
+   "default": "avif",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_still_format",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Game card screenshot format",
+    "zh-CN": "游戏卡片截图格式"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "options": [
+    {
+     "value": "jpg",
+     "label": {
+      "en": "JPG (smaller)",
+      "zh-CN": "JPG（体积更小）"
+     }
+    },
+    {
+     "value": "png",
+     "label": {
+      "en": "PNG (lossless)",
+      "zh-CN": "PNG"
+     }
+    }
+   ],
+   "default": "jpg",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_audio_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Game card sentence audio",
+    "zh-CN": "游戏卡片句子音频"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed.",
+    "zh-CN": "无配音的游戏只能截到背景音乐，可以限制时长或不截取。游戏自带的语音文件不受影响。"
+   },
+   "options": [
+    {
+     "value": "auto",
+     "label": {
+      "en": "Automatic",
+      "zh-CN": "自动"
+     }
+    },
+    {
+     "value": "maxLength",
+     "label": {
+      "en": "Max length",
+      "zh-CN": "最长时长"
+     }
+    },
+    {
+     "value": "fixedLength",
+     "label": {
+      "en": "Fixed length",
+      "zh-CN": "固定时长"
+     }
+    },
+    {
+     "value": "off",
+     "label": {
+      "en": "No audio",
+      "zh-CN": "不截取"
+     }
+    }
+   ],
+   "default": "auto",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_audio_seconds",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Game card audio length",
+    "zh-CN": "游戏卡片音频时长"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Used by Max length and Fixed length. Fixed length pads shorter audio with silence.",
+    "zh-CN": "用于「最长时长」和「固定时长」。固定时长会在较短音频的末尾补静音。"
+   },
+   "min": 1.0,
+   "max": 60.0,
+   "default": 8.0,
+   "platforms": [
+    "windows"
+   ]
   },
   {
    "key": "models.tts_fallback_voice",
@@ -13379,6 +17177,35 @@
    "default": true
   },
   {
+   "key": "services.discovery_sources.cli.sources",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Discovery sources",
+    "zh-CN": "发现来源"
+   },
+   "path": {
+    "en": "Online services › Resource indexers › Discovery sources",
+    "zh-CN": "在线服务 › 资源索引器 › 发现来源"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "listOps": [
+    "ls",
+    "set"
+   ],
+   "fields": [
+    {
+     "name": "enabled",
+     "help": "true/false：是否进「全部源」聚合",
+     "required": true
+    }
+   ]
+  },
+  {
    "key": "services.metadata.anidb_hash_enabled",
    "kind": "value",
    "type": "bool",
@@ -13626,6 +17453,42 @@
    ]
   },
   {
+   "key": "services.media_server.jellyfin.show_in_library",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show in video library",
+    "zh-CN": "在视频库中混排显示"
+   },
+   "path": {
+    "en": "Online services › Media servers › Jellyfin · Emby",
+    "zh-CN": "在线服务 › 媒体服务器 › Jellyfin · Emby"
+   },
+   "description": {
+    "en": "Mix media server items into Home, Series and All videos. Off: browse them only in the Media servers section.",
+    "zh-CN": "把媒体服务器条目混排进首页、系列与全部视频。关闭后只在「媒体服务器」分区浏览。"
+   },
+   "default": false
+  },
+  {
+   "key": "services.media_server.jellyfin.auto_list_videos",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Auto-list items on entering Video",
+    "zh-CN": "进入视频页时自动列出条目"
+   },
+   "path": {
+    "en": "Online services › Media servers › Jellyfin · Emby",
+    "zh-CN": "在线服务 › 媒体服务器 › Jellyfin · Emby"
+   },
+   "description": {
+    "en": "Off: entering the video page sends no request to the media server; pull to refresh in the video library to list items manually. Recommended for very large servers, where automatic enumeration looks like scraping and can trip abuse detection.",
+    "zh-CN": "关闭后：进入视频页不向媒体服务器发任何请求，需在视频库下拉刷新手动列出。超大服务器建议关闭——自动枚举看起来像刮削，可能触发服务器的滥用检测。"
+   },
+   "default": true
+  },
+  {
    "key": "services.media_server.plex",
    "kind": "list",
    "type": "list",
@@ -13659,6 +17522,319 @@
      "name": "switch_route",
      "help": "set：切换当前连接（已存在的连接地址）",
      "required": false
+    }
+   ]
+  },
+  {
+   "key": "services.media_server.plex.sign_in",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sign in with Plex",
+    "zh-CN": "使用 Plex 账号登录"
+   },
+   "path": {
+    "en": "Online services › Media servers › Plex · Media servers",
+    "zh-CN": "在线服务 › 媒体服务器 › Plex · 媒体服务器"
+   },
+   "description": {
+    "en": "Waiting for you to approve Fushi in the browser…",
+    "zh-CN": "等待在浏览器中授权 Fushi…"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "open",
+     "help": "true = 在本机默认浏览器里打开授权页（同设置页）；缺省只返回链接",
+     "required": false
+    },
+    {
+     "name": "timeout",
+     "help": "最多等多少秒（60…1800，缺省 600，同设置页）",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "services.opds_servers.cli.servers",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "OPDS catalogs",
+    "zh-CN": "OPDS 书目服务器"
+   },
+   "path": {
+    "en": "Online services › Media servers › OPDS catalogs",
+    "zh-CN": "在线服务 › 媒体服务器 › OPDS 书目服务器"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "url",
+     "help": "目录地址（如 https://host/opds）",
+     "required": true
+    },
+    {
+     "name": "name",
+     "help": "显示名；省略 = 用主机名",
+     "required": false
+    },
+    {
+     "name": "username",
+     "help": "账号（HTTP Basic；Komga 填登录邮箱）",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码；空串 = 清除",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "api_key",
+     "help": "API key（经 X-API-Key 头发送，Komga 用）；空串 = 清除",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "enabled",
+     "help": "true/false，默认 true",
+     "required": false
+    },
+    {
+     "name": "allow_http",
+     "help": "true/false：放行明文 HTTP（局域网自建），默认 false",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "services.opds_servers.cli.test",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Test connection",
+    "zh-CN": "测试连接"
+   },
+   "path": {
+    "en": "Online services › Media servers › OPDS catalogs",
+    "zh-CN": "在线服务 › 媒体服务器 › OPDS 书目服务器"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "id",
+     "help": "记录 id（config items <列表键> ls 查看）",
+     "required": true
+    }
+   ]
+  },
+  {
+   "key": "services.alist_sites.cli.sites",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "AList / OpenList sites",
+    "zh-CN": "AList / OpenList 站点"
+   },
+   "path": {
+    "en": "Online services › Media servers › AList / OpenList sites",
+    "zh-CN": "在线服务 › 媒体服务器 › AList / OpenList 站点"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "url",
+     "help": "站点根地址（如 https://alist.example.com）",
+     "required": true
+    },
+    {
+     "name": "name",
+     "help": "显示名；省略 = 用主机名",
+     "required": false
+    },
+    {
+     "name": "kinds",
+     "help": "显示在哪些库，逗号分隔：novel,audiobook,game,manga；省略 = 默认",
+     "required": false
+    },
+    {
+     "name": "username",
+     "help": "账号；空 = 游客",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码；空串 = 清除",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "enabled",
+     "help": "true/false，默认 true",
+     "required": false
+    },
+    {
+     "name": "allow_http",
+     "help": "true/false：放行明文 HTTP，默认 false",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "services.alist_sites.cli.test",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Test connection",
+    "zh-CN": "测试连接"
+   },
+   "path": {
+    "en": "Online services › Media servers › AList / OpenList sites",
+    "zh-CN": "在线服务 › 媒体服务器 › AList / OpenList 站点"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "id",
+     "help": "记录 id（config items <列表键> ls 查看）",
+     "required": true
+    }
+   ]
+  },
+  {
+   "key": "services.audiobookshelf_servers.cli.servers",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Audiobookshelf servers",
+    "zh-CN": "Audiobookshelf 服务器"
+   },
+   "path": {
+    "en": "Online services › Media servers › Audiobookshelf servers",
+    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "url",
+     "help": "服务器根地址（可带子路径，如 http://nas:13378）",
+     "required": true
+    },
+    {
+     "name": "name",
+     "help": "显示名；省略 = 用主机名",
+     "required": false
+    },
+    {
+     "name": "enabled",
+     "help": "true/false，默认 true",
+     "required": false
+    },
+    {
+     "name": "allow_http",
+     "help": "true/false：放行明文 HTTP，默认 false；改地址会退出登录",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "services.audiobookshelf_servers.cli.sign_in",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sign in",
+    "zh-CN": "登录"
+   },
+   "path": {
+    "en": "Online services › Media servers › Audiobookshelf servers",
+    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
+   },
+   "description": {
+    "en": "With an API key, username and password are not needed",
+    "zh-CN": "填了 API key 就不需要用户名和密码"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "id",
+     "help": "记录 id（config items <列表键> ls 查看）",
+     "required": true
+    },
+    {
+     "name": "username",
+     "help": "账号（与 password 一起用）",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码（只用来换令牌，不落盘）",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "api_key",
+     "help": "API key（与账号密码二选一）",
+     "required": false,
+     "secret": true
+    }
+   ]
+  },
+  {
+   "key": "services.audiobookshelf_servers.cli.sign_out",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sign out",
+    "zh-CN": "退出登录"
+   },
+   "path": {
+    "en": "Online services › Media servers › Audiobookshelf servers",
+    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
+   },
+   "runnable": true,
+   "destructive": true,
+   "params": [
+    {
+     "name": "id",
+     "help": "记录 id（config items <列表键> ls 查看）",
+     "required": true
+    }
+   ]
+  },
+  {
+   "key": "services.audiobookshelf_servers.cli.test",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Test connection",
+    "zh-CN": "测试连接"
+   },
+   "path": {
+    "en": "Online services › Media servers › Audiobookshelf servers",
+    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "id",
+     "help": "记录 id（config items <列表键> ls 查看）",
+     "required": true
     }
    ]
   },
@@ -13741,6 +17917,176 @@
     "zh-CN": "在线服务 › 弹幕 › Dandanplay"
    },
    "default": ""
+  },
+  {
+   "key": "media_tracking.cli.status",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Tracking status",
+    "zh-CN": "追踪状态"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "description": {
+    "en": "Sync",
+    "zh-CN": "同步"
+   },
+   "runnable": true
+  },
+  {
+   "key": "media_tracking.cli.connect",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Connect and verify",
+    "zh-CN": "连接并验证"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "description": {
+    "en": "Create a personal access token with write permission",
+    "zh-CN": "创建具有写入权限的个人访问令牌"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "token",
+     "help": "Bangumi personal access token (create one at https://next.bgm.tv/demo/access-token)",
+     "required": true,
+     "secret": true
+    }
+   ]
+  },
+  {
+   "key": "media_tracking.cli.sync_now",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sync now",
+    "zh-CN": "立即同步"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "runnable": true
+  },
+  {
+   "key": "media_tracking.cli.search",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Search a tracking site",
+    "zh-CN": "搜索追踪站点"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "keyword",
+     "help": "Search keyword (a title), a subject id or a site link",
+     "required": true
+    },
+    {
+     "name": "kind",
+     "help": "anime | novel | manga | game; default anime",
+     "required": false
+    },
+    {
+     "name": "site",
+     "help": "Tracking site id: bangumi or a tracking plugin site; default bangumi",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "media_tracking.cli.local_targets",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Local item",
+    "zh-CN": "本地条目"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "query",
+     "help": "Filter by title (contains, case-insensitive); omit for all",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "media_tracking.cli.mappings",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Item mappings",
+    "zh-CN": "条目映射"
+   },
+   "path": {
+    "en": "Media tracking",
+    "zh-CN": "媒体记录"
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "media_type",
+     "help": "Local item type: video | video_collection | book | game (see local_targets)",
+     "required": true
+    },
+    {
+     "name": "media_key",
+     "help": "Local item key (the key column of local_targets)",
+     "required": true
+    },
+    {
+     "name": "subject_id",
+     "help": "Subject id on the site (see search)",
+     "required": true
+    },
+    {
+     "name": "subject_name",
+     "help": "Subject name; omit to look it up on the site by subject_id",
+     "required": false
+    },
+    {
+     "name": "kind",
+     "help": "anime | novel | manga | game; omit for the local type default",
+     "required": false
+    },
+    {
+     "name": "progress_mode",
+     "help": "episode | chapter | volume | status; omit for the local type default",
+     "required": false
+    },
+    {
+     "name": "progress_offset",
+     "help": "Local 0-based number plus this offset = remote progress; always 0 in status mode",
+     "required": false
+    },
+    {
+     "name": "site",
+     "help": "Tracking site id: bangumi or a tracking plugin site; default bangumi",
+     "required": false
+    }
+   ]
   },
   {
    "key": "local_services.fushi_api_server",
@@ -13861,6 +18207,127 @@
    },
    "secret": true,
    "userOnly": true
+  },
+  {
+   "key": "lookup.browser_extension.cli.status",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Extension version",
+    "zh-CN": "扩展版本"
+   },
+   "path": {
+    "en": "Local services › Connected tools › Extension",
+    "zh-CN": "本机服务 › 接入的工具 › 浏览器扩展"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "runnable": true
+  },
+  {
+   "key": "lookup.browser_extension.cli.prepare",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Prepare extension files",
+    "zh-CN": "准备扩展文件"
+   },
+   "path": {
+    "en": "Local services › Connected tools › Extension",
+    "zh-CN": "本机服务 › 接入的工具 › 浏览器扩展"
+   },
+   "description": {
+    "en": "Starts the lookup server and unpacks the extension locally; the folder path is copied to the clipboard.",
+    "zh-CN": "会自动开启查词服务并把扩展解压到本机，扩展文件夹路径已复制到剪贴板。"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "runnable": true
+  },
+  {
+   "key": "lookup.browser_extension.cli.verify",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Check connection",
+    "zh-CN": "检测连接"
+   },
+   "path": {
+    "en": "Local services › Connected tools › Extension",
+    "zh-CN": "本机服务 › 接入的工具 › 浏览器扩展"
+   },
+   "description": {
+    "en": "Verify the extension is loaded and connected",
+    "zh-CN": "验证插件已加载并连上本机"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "runnable": true,
+   "params": [
+    {
+     "name": "timeout",
+     "help": "最多等待秒数（1–120，默认 8）",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "lookup.browser_extension.cli.open_test_page",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Open the test page",
+    "zh-CN": "打开试用网页"
+   },
+   "path": {
+    "en": "Local services › Connected tools › Extension",
+    "zh-CN": "本机服务 › 接入的工具 › 浏览器扩展"
+   },
+   "description": {
+    "en": "Opens a page served by Fushi in your browser to check the toolbar popup and Shift lookup.",
+    "zh-CN": "在浏览器里打开一张由 Fushi 提供的网页，验证右上角弹窗与 Shift 查词。"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "runnable": true
+  },
+  {
+   "key": "lookup.browser_extension.cli.open_extensions_page",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Open the browser extensions page:",
+    "zh-CN": "打开浏览器扩展管理页："
+   },
+   "path": {
+    "en": "Local services › Connected tools › Extension",
+    "zh-CN": "本机服务 › 接入的工具 › 浏览器扩展"
+   },
+   "platforms": [
+    "android",
+    "windows",
+    "macos"
+   ],
+   "runnable": true,
+   "params": [
+    {
+     "name": "browser",
+     "help": "chrome | edge | brave | vivaldi | opera；省略 = 系统默认浏览器",
+     "required": false
+    }
+   ]
   },
   {
    "key": "local_services.srs_ankiconnect",
@@ -14197,6 +18664,33 @@
     "zh-CN": "逐项比较本机与云端的差异，再决定以哪边为准"
    },
    "runnable": true
+  },
+  {
+   "key": "sync.compare_apply",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Compare data",
+    "zh-CN": "对比数据"
+   },
+   "path": {
+    "en": "Sync & backup › When to sync › Compare data",
+    "zh-CN": "同步与备份 › 何时同步 › 对比数据"
+   },
+   "runnable": true,
+   "destructive": true,
+   "params": [
+    {
+     "name": "keep",
+     "help": "没点名的书：auto（缺省，同对话框默认：两端已一致的跳过，其余按时间戳取较新的一侧）/ local / remote / skip",
+     "required": false
+    },
+    {
+     "name": "items",
+     "help": "逐条选择，JSON：{\"<id>\":\"local|remote|skip\"}（id 见 sync compare；远端独有的书给 remote = 下载）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.asset_legacy_notice",
@@ -14884,6 +19378,81 @@
    }
   },
   {
+   "key": "interconnect.remote_debug",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Remote debugging",
+    "zh-CN": "远程调试"
+   },
+   "path": {
+    "en": "Fushi Interconnect › Remote debugging",
+    "zh-CN": "Fushi 互联 › 远程调试"
+   }
+  },
+  {
+   "key": "interconnect.remote_debug_viewer.sources",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "interconnect.remote_debug_viewer.sources",
+    "zh-CN": "interconnect.remote_debug_viewer.sources"
+   },
+   "path": {
+    "en": "Fushi Interconnect › Remote debugging › Remote debug logs",
+    "zh-CN": "Fushi 互联 › 远程调试 › 远程调试日志"
+   }
+  },
+  {
+   "key": "storage.cli.categories",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Disk usage",
+    "zh-CN": "磁盘占用"
+   },
+   "path": {
+    "en": "Storage",
+    "zh-CN": "存储"
+   },
+   "listOps": [
+    "ls"
+   ]
+  },
+  {
+   "key": "storage.cli.entries",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Disk usage · entries",
+    "zh-CN": "磁盘占用 · entries"
+   },
+   "path": {
+    "en": "Storage",
+    "zh-CN": "存储"
+   },
+   "listOps": [
+    "ls",
+    "rm"
+   ]
+  },
+  {
+   "key": "storage.cli.bundled",
+   "kind": "list",
+   "type": "list",
+   "title": {
+    "en": "Bundled components",
+    "zh-CN": "随包组件"
+   },
+   "path": {
+    "en": "Storage",
+    "zh-CN": "存储"
+   },
+   "listOps": [
+    "ls"
+   ]
+  },
+  {
    "key": "sync.data_storage_location",
    "kind": "custom",
    "type": "custom",
@@ -15209,6 +19778,49 @@
    "runnable": true
   },
   {
+   "key": "system.update.download",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Download",
+    "zh-CN": "下载"
+   },
+   "path": {
+    "en": "System and about › App updates › Check for updates",
+    "zh-CN": "系统与关于 › 应用更新 › 检查更新"
+   },
+   "runnable": true
+  },
+  {
+   "key": "system.update.cancel",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Cancel",
+    "zh-CN": "取消"
+   },
+   "path": {
+    "en": "System and about › App updates › Check for updates",
+    "zh-CN": "系统与关于 › 应用更新 › 检查更新"
+   },
+   "runnable": true
+  },
+  {
+   "key": "system.update.install",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Installing…",
+    "zh-CN": "正在安装…"
+   },
+   "path": {
+    "en": "System and about › App updates › Check for updates",
+    "zh-CN": "系统与关于 › 应用更新 › 检查更新"
+   },
+   "runnable": true,
+   "destructive": true
+  },
+  {
    "key": "system.update_never_remind",
    "kind": "value",
    "type": "bool",
@@ -15313,6 +19925,24 @@
    "description": {
     "en": "Alert when an installed video extension has a newer version in its repository.",
     "zh-CN": "已装视频扩展在仓库里有更高版本时提醒。"
+   },
+   "default": true
+  },
+  {
+   "key": "system.updates.novelExtension",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Notify about novel plugin updates",
+    "zh-CN": "小说插件更新提醒"
+   },
+   "path": {
+    "en": "System and about › Notifications",
+    "zh-CN": "系统与关于 › 通知"
+   },
+   "description": {
+    "en": "Alert when an installed novel plugin has a newer version in its repository.",
+    "zh-CN": "已装小说插件在仓库里有更高版本时提醒。"
    },
    "default": true
   },
@@ -15622,6 +20252,42 @@
    "default": false
   },
   {
+   "key": "diagnostics.jank_black_box",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Stutter black box",
+    "zh-CN": "卡顿黑匣子"
+   },
+   "path": {
+    "en": "System and about › Diagnostics",
+    "zh-CN": "系统与关于 › 诊断"
+   },
+   "description": {
+    "en": "Keeps recording stutters with the page and your recent actions (typed text is never recorded) and attaches them to feedback. Very low overhead.",
+    "zh-CN": "常驻记录卡顿，附上当时所在的页面和卡顿前的操作（不记录输入的文字），提交反馈时自动附带。开销很小。"
+   },
+   "default": false
+  },
+  {
+   "key": "diagnostics.jank_deep_attribution",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Deep attribution",
+    "zh-CN": "深度归因"
+   },
+   "path": {
+    "en": "System and about › Diagnostics",
+    "zh-CN": "系统与关于 › 诊断"
+   },
+   "description": {
+    "en": "Also records which line of code queued each slow task or triggered each slow frame. It shows where a stutter starts, not always the slowest step. Adds some CPU overhead, so turn it on only while troubleshooting.",
+    "zh-CN": "额外记下慢任务是哪行代码排进来的、慢帧是哪行代码触发的。它指出的是卡顿从哪里开始，不一定是最慢的那一步。会增加少量 CPU 开销，排查时再开。"
+   },
+   "default": false
+  },
+  {
    "key": "diagnostics.debug_log_enabled",
    "kind": "value",
    "type": "bool",
@@ -15675,16 +20341,16 @@
    "kind": "value",
    "type": "bool",
    "title": {
-    "en": "Video & lookup diagnostics log",
-    "zh-CN": "视频 / 查词诊断日志"
+    "en": "Video, manga OCR & lookup diagnostics log",
+    "zh-CN": "视频 / 漫画 OCR / 查词诊断日志"
    },
    "path": {
     "en": "System and about › Diagnostics",
     "zh-CN": "系统与关于 › 诊断"
    },
    "description": {
-    "en": "Records frame timings, libmpv playback stats and per-stage lookup timings. Off by default; turn it on, reproduce the stutter or slow lookup, then export.",
-    "zh-CN": "记录帧耗时、libmpv 播放统计与查词各阶段耗时。默认关闭；打开后复现卡顿或查词慢，再导出。"
+    "en": "Records frame timings, libmpv playback stats, per-stage lookup timings and manga OCR queue / per-page timings. Off by default; turn it on, reproduce the stutter or slowdown, then export.",
+    "zh-CN": "记录帧耗时、libmpv 播放统计、查词各阶段耗时与漫画 OCR 排队 / 逐页耗时。默认关闭；打开后复现卡顿或变慢，再导出。"
    },
    "default": false
   },
@@ -15884,7 +20550,8 @@
    "description": {
     "en": "Save cards on this device first and send them to Anki together later, instead of one at a time.",
     "zh-CN": "制卡先存在本机，之后一次性发送到 Anki，而不是每张单独发送"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.queue_undelivered_mines",
@@ -15901,7 +20568,8 @@
    "description": {
     "en": "When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure",
     "zh-CN": "连不上 Anki 时不报失败，而是把卡存进「待发卡片」稍后补发"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.pending_mine_landing",
@@ -16010,6 +20678,7 @@
     "en": "Card creation › Anki › AnkiConnect",
     "zh-CN": "制卡 › Anki › AnkiConnect"
    },
+   "default": "localhost",
    "userOnly": true
   },
   {
@@ -16023,7 +20692,10 @@
    "path": {
     "en": "Card creation › Anki › AnkiConnect",
     "zh-CN": "制卡 › Anki › AnkiConnect"
-   }
+   },
+   "min": 1,
+   "max": 65535,
+   "default": 8765
   },
   {
    "key": "card_creation.anki.cli.connect_api_key",
@@ -16038,8 +20710,8 @@
     "zh-CN": "制卡 › Anki › AnkiConnect"
    },
    "description": {
-    "en": "Required for remote AnkiConnect; must match the key configured in the add-on",
-    "zh-CN": "远程 AnkiConnect 必填；必须与插件中配置的 key 一致"
+    "en": "Only if the AnkiConnect add-on config sets apiKey: enter the same value. Otherwise leave it empty",
+    "zh-CN": "仅当 AnkiConnect 插件配置里设置了 apiKey 时填写同一个值，没设就留空"
    },
    "secret": true,
    "userOnly": true
@@ -16102,7 +20774,8 @@
    "description": {
     "en": "If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically.",
     "zh-CN": "启动时若本机 AnkiConnect 没有响应，就自动打开 Anki 桌面版。"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.desktop_executable",
@@ -16119,7 +20792,8 @@
    "description": {
     "en": "Not set. The system's default Anki will be used.",
     "zh-CN": "未设置，将使用系统默认的 Anki。"
-   }
+   },
+   "default": ""
   },
   {
    "key": "card_creation.anki.cli.desktop_executable_detect",
@@ -16164,6 +20838,8 @@
     "en": "Card creation › Anki › Deck",
     "zh-CN": "制卡 › Anki › 牌组"
    },
+   "options": [],
+   "default": "",
    "help": "牌组名（先用 fetch 刷新牌组列表）"
   },
   {
@@ -16178,6 +20854,8 @@
     "en": "Card creation › Anki › Deck",
     "zh-CN": "制卡 › Anki › 牌组"
    },
+   "options": [],
+   "default": "",
    "help": "笔记类型名（先用 fetch 刷新列表）；换笔记类型会重置字段映射"
   },
   {
@@ -16312,7 +20990,8 @@
    "description": {
     "en": "Reposition new cards by frequency about 30 seconds after the last card is mined.",
     "zh-CN": "最后一张卡制好约 30 秒后，自动按词频重排该牌组的新卡。"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.allow_duplicates",
@@ -16329,7 +21008,8 @@
    "description": {
     "en": "Skip duplicate check when adding cards",
     "zh-CN": "添加卡片时跳过重复检查"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.duplicate_scope",
@@ -16346,7 +21026,31 @@
    "description": {
     "en": "Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection.",
     "zh-CN": "查询「这个词是否已经有卡」时搜索哪些卡组。仅 AnkiConnect（桌面 Anki）生效；AnkiDroid 始终整库查重。"
-   }
+   },
+   "options": [
+    {
+     "value": "deck",
+     "label": {
+      "en": "Selected deck (and its subdecks)",
+      "zh-CN": "所选卡组（含子卡组）"
+     }
+    },
+    {
+     "value": "deckRoot",
+     "label": {
+      "en": "Root deck (all subdecks)",
+      "zh-CN": "根卡组（含全部子卡组）"
+     }
+    },
+    {
+     "value": "collection",
+     "label": {
+      "en": "Whole collection",
+      "zh-CN": "整个收藏集"
+     }
+    }
+   ],
+   "default": "deck"
   },
   {
    "key": "card_creation.anki.cli.overwrite_scope",
@@ -16363,7 +21067,24 @@
    "description": {
     "en": "Which already-made cards the green ✓ can overwrite",
     "zh-CN": "绿色 ✓ 能覆写哪些已制卡片"
-   }
+   },
+   "options": [
+    {
+     "value": "latest",
+     "label": {
+      "en": "Latest card only",
+      "zh-CN": "仅最近一张"
+     }
+    },
+    {
+     "value": "all",
+     "label": {
+      "en": "All matching cards",
+      "zh-CN": "全部匹配的卡片"
+     }
+    }
+   ],
+   "default": "latest"
   },
   {
    "key": "card_creation.anki.cli.compact_glossaries",
@@ -16380,7 +21101,8 @@
    "description": {
     "en": "Use compact format for glossary entries",
     "zh-CN": "使用紧凑格式显示释义"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.tag_char_position",
@@ -16469,7 +21191,8 @@
    "description": {
     "en": "Added to every card, whichever profile is active.",
     "zh-CN": "无论当前是哪个配置，每张卡片都会添加。"
-   }
+   },
+   "default": ""
   },
   {
    "key": "card_creation.anki.cli.tags",
@@ -16486,7 +21209,8 @@
    "description": {
     "en": "Space-separated tags added to every card",
     "zh-CN": "空格分隔，每张卡片都会添加"
-   }
+   },
+   "default": ""
   },
   {
    "key": "card_creation.anki.cli.tag_include_hibiki",
@@ -16503,7 +21227,8 @@
    "description": {
     "en": "Mark every card mined by Fushi",
     "zh-CN": "为每张 Fushi 制出的卡片打上标记"
-   }
+   },
+   "default": true
   },
   {
    "key": "card_creation.anki.cli.tag_include_category",
@@ -16520,7 +21245,8 @@
    "description": {
     "en": "Books get \"book\", videos get \"video\", games get \"game\", music gets \"music\", manga gets \"manga\"",
     "zh-CN": "书籍标「book」、视频标「video」、游戏标「game」、音乐标「music」、漫画标「manga」"
-   }
+   },
+   "default": true
   },
   {
    "key": "card_creation.anki.cli.tag_nest_title_under_category",
@@ -16537,7 +21263,8 @@
    "description": {
     "en": "Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category",
     "zh-CN": "书名、番名、游戏名标签输出为 video::<作品名> 这类层级标签，Anki 标签树里归到对应分类下"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.tag_book_name",
@@ -16568,7 +21295,52 @@
    "description": {
     "en": "Scales every Lapis font size; takes effect via \"Apply style to Anki\".",
     "zh-CN": "整体缩放 Lapis 卡片全部字号；点「应用样式到 Anki」后生效。"
-   }
+   },
+   "options": [
+    {
+     "value": "80",
+     "label": {
+      "en": "80%",
+      "zh-CN": "80%"
+     }
+    },
+    {
+     "value": "90",
+     "label": {
+      "en": "90%",
+      "zh-CN": "90%"
+     }
+    },
+    {
+     "value": "100",
+     "label": {
+      "en": "100%",
+      "zh-CN": "100%"
+     }
+    },
+    {
+     "value": "110",
+     "label": {
+      "en": "110%",
+      "zh-CN": "110%"
+     }
+    },
+    {
+     "value": "125",
+     "label": {
+      "en": "125%",
+      "zh-CN": "125%"
+     }
+    },
+    {
+     "value": "150",
+     "label": {
+      "en": "150%",
+      "zh-CN": "150%"
+     }
+    }
+   ],
+   "default": "100"
   },
   {
    "key": "card_creation.anki.cli.lapis_custom_css",
@@ -16582,6 +21354,7 @@
     "en": "Card creation › Anki › Lapis card style",
     "zh-CN": "制卡 › Anki › Lapis 卡片样式"
    },
+   "default": "",
    "help": "自定义 CSS 文本（多行建议走 --stdin）；写入后用 lapis_apply 才会推到 Anki"
   },
   {
@@ -16596,6 +21369,7 @@
     "en": "Card creation › Anki › Lapis card style",
     "zh-CN": "制卡 › Anki › Lapis 卡片样式"
    },
+   "default": "[]",
    "help": "JSON 数组，每项 {\"id\":\"b1\",\"anchor\":\"…\",\"fields\":[\"字段\"],\"rule\":{…}}；写入后用 lapis_apply 才会推到 Anki"
   },
   {
@@ -16714,643 +21488,6 @@
    "destructive": true
   },
   {
-   "key": "card_creation.anki.cli.mining_image_quality",
-   "kind": "value",
-   "type": "number",
-   "title": {
-    "en": "Image / GIF quality",
-    "zh-CN": "图片 / GIF 清晰度"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable.",
-    "zh-CN": "越高越清晰，卡片体积也越大。最高档的截图保留源分辨率；动图有上限，避免卡片大到不可用。"
-   },
-   "min": 0.0,
-   "max": 3.0,
-   "default": 1.0
-  },
-  {
-   "key": "card_creation.anki.cli.mining_audio_quality",
-   "kind": "value",
-   "type": "number",
-   "title": {
-    "en": "Audio quality",
-    "zh-CN": "音频质量"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Higher bitrate is clearer but makes larger cards.",
-    "zh-CN": "比特率越高越清晰，卡片体积也越大。"
-   },
-   "min": 0.0,
-   "max": 2.0,
-   "default": 0.0
-  },
-  {
-   "key": "card_creation.anki.cli.mining_audio_head_pad",
-   "kind": "value",
-   "type": "number",
-   "title": {
-    "en": "Audio padding before sentence",
-    "zh-CN": "句子音频开头余量"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Extra audio kept before the subtitle starts, so the first syllable is not clipped. Never runs into the previous line.",
-    "zh-CN": "字幕开始前多保留这么多音频，避免首音被切掉；不会越过上一句。"
-   },
-   "min": 0.0,
-   "max": 1000.0,
-   "default": 120.0
-  },
-  {
-   "key": "card_creation.anki.cli.mining_audio_tail_pad",
-   "kind": "value",
-   "type": "number",
-   "title": {
-    "en": "Audio padding after sentence",
-    "zh-CN": "句子音频结尾余量"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Extra audio kept after the subtitle ends, so trailing sounds are not cut short. Never runs into the next line.",
-    "zh-CN": "字幕结束后多保留这么多音频，避免句尾被切短；不会越过下一句。"
-   },
-   "min": 0.0,
-   "max": 1000.0,
-   "default": 200.0
-  },
-  {
-   "key": "card_creation.anki.cli.mining_audio_follow_playback_speed",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Match sentence audio to playback speed",
-    "zh-CN": "句子音频跟随播放倍速"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed.",
-    "zh-CN": "有声书以非 1 倍速播放时，卡片的句子音频按同一倍率变速不变调；对有声书制卡生效；卡片的 TTS 单词发音按「兜底发音倍速」变速。"
-   },
-   "default": true
-  },
-  {
-   "key": "card_creation.anki.cli.mining_audio_follow_playback_volume",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Match sentence audio to playback volume",
-    "zh-CN": "句子音频跟随播放音量"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Sentence audio on song, audiobook, audio manga and video cards gets the gain you hear while playing: the song's ReplayGain plus the current volume slider. Turn off to always cut at the source file's original level. Muted playback is ignored.",
-    "zh-CN": "歌曲、有声书、有声漫画和视频卡片里的句子音频套用播放时听到的增益：歌曲的 ReplayGain 加上当前音量滑块。关掉则一律按源文件原始音量截取。静音时不跟随。"
-   },
-   "default": true
-  },
-  {
-   "key": "card_creation.anki.cli.video_mining_audio_source",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Sentence audio source",
-    "zh-CN": "句子音频来源"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Where video cards take sentence audio from. If the choice isn't available for a video, the playing track is used and you're told.",
-    "zh-CN": "视频卡的句子音频从哪里取。某个视频没有所选来源时，改用当前播放音轨并提示。"
-   },
-   "options": [
-    {
-     "value": "current",
-     "label": {
-      "en": "Playing track",
-      "zh-CN": "当前播放音轨"
-     }
-    },
-    {
-     "value": "front_center",
-     "label": {
-      "en": "Center channel (dialogue, 5.1/7.1)",
-      "zh-CN": "中置声道（人声，5.1/7.1）"
-     }
-    },
-    {
-     "value": "track:0",
-     "label": {
-      "en": "Audio track 1",
-      "zh-CN": "第 1 条音轨"
-     }
-    },
-    {
-     "value": "track:1",
-     "label": {
-      "en": "Audio track 2",
-      "zh-CN": "第 2 条音轨"
-     }
-    },
-    {
-     "value": "track:2",
-     "label": {
-      "en": "Audio track 3",
-      "zh-CN": "第 3 条音轨"
-     }
-    },
-    {
-     "value": "track:3",
-     "label": {
-      "en": "Audio track 4",
-      "zh-CN": "第 4 条音轨"
-     }
-    },
-    {
-     "value": "track:4",
-     "label": {
-      "en": "Audio track 5",
-      "zh-CN": "第 5 条音轨"
-     }
-    },
-    {
-     "value": "track:5",
-     "label": {
-      "en": "Audio track 6",
-      "zh-CN": "第 6 条音轨"
-     }
-    }
-   ],
-   "default": "current"
-  },
-  {
-   "key": "card_creation.anki.cli.video_mining_image_mode",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Video card image",
-    "zh-CN": "视频卡片图片"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "gif",
-     "label": {
-      "en": "Animated GIF (subtitle clip)",
-      "zh-CN": "动图 GIF（字幕片段）"
-     }
-    },
-    {
-     "value": "videoClip",
-     "label": {
-      "en": "Video clip with sound",
-      "zh-CN": "带声音的视频片段"
-     }
-    },
-    {
-     "value": "currentFrame",
-     "label": {
-      "en": "Screenshot at mining",
-      "zh-CN": "制卡时截图"
-     }
-    },
-    {
-     "value": "subtitleStart",
-     "label": {
-      "en": "Screenshot at subtitle start",
-      "zh-CN": "字幕开头截图"
-     }
-    }
-   ],
-   "default": "videoClip"
-  },
-  {
-   "key": "card_creation.anki.cli.video_mining_clip_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Video clip format",
-    "zh-CN": "视频片段格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4.",
-    "zh-CN": "WebM 在卡片内播放，但 iPhone 上的 AnkiMobile 放不了——在 iPhone 复习请选 MP4。WebM 在本机编不出来时自动退回 MP4。"
-   },
-   "options": [
-    {
-     "value": "webmVp9",
-     "label": {
-      "en": "WebM · VP9 (plays inside the card, recommended)",
-      "zh-CN": "WebM · VP9（卡片内播放，推荐）"
-     }
-    },
-    {
-     "value": "webmAv1",
-     "label": {
-      "en": "WebM · AV1 (plays inside the card; smallest file, about 2× the encode time of VP9)",
-      "zh-CN": "WebM · AV1（卡片内播放；体积最小，编码耗时约为 VP9 的 2 倍）"
-     }
-    },
-    {
-     "value": "mp4H264",
-     "label": {
-      "en": "MP4 · H.264 (Anki's own player; use for AnkiMobile)",
-      "zh-CN": "MP4 · H.264（Anki 自带播放器；AnkiMobile 用这个）"
-     }
-    }
-   ],
-   "defaultByPlatform": {
-    "android": "webmVp9",
-    "ios": "mp4H264",
-    "windows": "webmVp9",
-    "macos": "webmVp9"
-   }
-  },
-  {
-   "key": "card_creation.anki.cli.video_mining_animated_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Video card animation format",
-    "zh-CN": "视频制卡动图格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "avif",
-     "label": {
-      "en": "AVIF (smallest)",
-      "zh-CN": "AVIF（体积最小，最推荐）"
-     }
-    },
-    {
-     "value": "webp",
-     "label": {
-      "en": "WebP (wider support)",
-      "zh-CN": "WebP（兼容性更广）"
-     }
-    },
-    {
-     "value": "gif",
-     "label": {
-      "en": "GIF (most compatible)",
-      "zh-CN": "GIF（兼容性最好，体积最大，无压缩）"
-     }
-    }
-   ],
-   "default": "avif"
-  },
-  {
-   "key": "card_creation.anki.cli.mining_animated_play_once",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Play animated images once",
-    "zh-CN": "动图只播放一次"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Animated card images (GIF / WebP / AVIF) play through once in Anki instead of looping, like video clips. Applies to newly mined cards.",
-    "zh-CN": "卡片里的动图（GIF / WebP / AVIF）在 Anki 中只播放一遍，不再循环，和视频片段一样。只对之后新制的卡生效。"
-   },
-   "default": false
-  },
-  {
-   "key": "card_creation.anki.cli.video_mining_still_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Video card screenshot format",
-    "zh-CN": "视频卡片截图格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Encoding used when the card image is a still screenshot. JPG is much smaller; PNG is lossless but several times larger. Animated covers are unaffected — they follow the animation format setting.",
-    "zh-CN": "选「制卡时截图」或「字幕开头截图」时那张图用什么编码。JPG 体积小得多；PNG 无损但大好几倍。动图封面不受影响，它跟随「动图格式」那一项。"
-   },
-   "options": [
-    {
-     "value": "jpg",
-     "label": {
-      "en": "JPG (smaller)",
-      "zh-CN": "JPG（体积更小）"
-     }
-    },
-    {
-     "value": "png",
-     "label": {
-      "en": "PNG (lossless)",
-      "zh-CN": "PNG"
-     }
-    }
-   ],
-   "default": "jpg"
-  },
-  {
-   "key": "card_creation.anki.cli.video_online_mining_mode",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Online video mining",
-    "zh-CN": "在线视频制卡"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "background",
-     "label": {
-      "en": "In the background",
-      "zh-CN": "后台制卡"
-     }
-    },
-    {
-     "value": "deferred",
-     "label": {
-      "en": "After watching",
-      "zh-CN": "看完再制卡"
-     }
-    }
-   ],
-   "default": "background"
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_image_mode",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Galgame card image",
-    "zh-CN": "Galgame 制卡配图"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "gif",
-     "label": {
-      "en": "Animated GIF (subtitle clip)",
-      "zh-CN": "动图 GIF（字幕片段）"
-     }
-    },
-    {
-     "value": "currentFrame",
-     "label": {
-      "en": "Screenshot",
-      "zh-CN": "静态截图"
-     }
-    },
-    {
-     "value": "videoClip",
-     "label": {
-      "en": "Video clip",
-      "zh-CN": "视频片段"
-     }
-    }
-   ],
-   "default": "gif",
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_clip_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Game clip format",
-    "zh-CN": "游戏片段格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4.",
-    "zh-CN": "WebM 在卡片内播放，但 iPhone 上的 AnkiMobile 放不了——在 iPhone 复习请选 MP4。WebM 在本机编不出来时自动退回 MP4。"
-   },
-   "options": [
-    {
-     "value": "webmVp9",
-     "label": {
-      "en": "WebM · VP9 (plays inside the card, recommended)",
-      "zh-CN": "WebM · VP9（卡片内播放，推荐）"
-     }
-    },
-    {
-     "value": "webmAv1",
-     "label": {
-      "en": "WebM · AV1 (plays inside the card; smallest file, about 2× the encode time of VP9)",
-      "zh-CN": "WebM · AV1（卡片内播放；体积最小，编码耗时约为 VP9 的 2 倍）"
-     }
-    },
-    {
-     "value": "mp4H264",
-     "label": {
-      "en": "MP4 · H.264 (Anki's own player; use for AnkiMobile)",
-      "zh-CN": "MP4 · H.264（Anki 自带播放器；AnkiMobile 用这个）"
-     }
-    }
-   ],
-   "defaultByPlatform": {
-    "android": "webmVp9",
-    "ios": "mp4H264",
-    "windows": "webmVp9",
-    "macos": "webmVp9"
-   },
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_animated_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Game card animation format",
-    "zh-CN": "游戏制卡动图格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "avif",
-     "label": {
-      "en": "AVIF (smallest)",
-      "zh-CN": "AVIF（体积最小，最推荐）"
-     }
-    },
-    {
-     "value": "webp",
-     "label": {
-      "en": "WebP (wider support)",
-      "zh-CN": "WebP（兼容性更广）"
-     }
-    },
-    {
-     "value": "gif",
-     "label": {
-      "en": "GIF (most compatible)",
-      "zh-CN": "GIF（兼容性最好，体积最大，无压缩）"
-     }
-    }
-   ],
-   "default": "avif",
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_still_format",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Game card screenshot format",
-    "zh-CN": "游戏卡片截图格式"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "options": [
-    {
-     "value": "jpg",
-     "label": {
-      "en": "JPG (smaller)",
-      "zh-CN": "JPG（体积更小）"
-     }
-    },
-    {
-     "value": "png",
-     "label": {
-      "en": "PNG (lossless)",
-      "zh-CN": "PNG"
-     }
-    }
-   ],
-   "default": "jpg",
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_audio_mode",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Game card sentence audio",
-    "zh-CN": "游戏卡片句子音频"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed.",
-    "zh-CN": "无配音的游戏只能截到背景音乐，可以限制时长或不截取。游戏自带的语音文件不受影响。"
-   },
-   "options": [
-    {
-     "value": "auto",
-     "label": {
-      "en": "Automatic",
-      "zh-CN": "自动"
-     }
-    },
-    {
-     "value": "maxLength",
-     "label": {
-      "en": "Max length",
-      "zh-CN": "最长时长"
-     }
-    },
-    {
-     "value": "fixedLength",
-     "label": {
-      "en": "Fixed length",
-      "zh-CN": "固定时长"
-     }
-    },
-    {
-     "value": "off",
-     "label": {
-      "en": "No audio",
-      "zh-CN": "不截取"
-     }
-    }
-   ],
-   "default": "auto",
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
-   "key": "card_creation.anki.cli.gal_mining_audio_seconds",
-   "kind": "value",
-   "type": "number",
-   "title": {
-    "en": "Game card audio length",
-    "zh-CN": "游戏卡片音频时长"
-   },
-   "path": {
-    "en": "Card creation › Anki › Card media",
-    "zh-CN": "制卡 › Anki › 制卡媒体"
-   },
-   "description": {
-    "en": "Used by Max length and Fixed length. Fixed length pads shorter audio with silence.",
-    "zh-CN": "用于「最长时长」和「固定时长」。固定时长会在较短音频的末尾补静音。"
-   },
-   "min": 1.0,
-   "max": 60.0,
-   "default": 8.0,
-   "platforms": [
-    "windows"
-   ]
-  },
-  {
    "key": "card_creation.anki.cli.dedup_auto",
    "kind": "value",
    "type": "bool",
@@ -17365,7 +21502,8 @@
    "description": {
     "en": "Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm.",
     "zh-CN": "默认关闭。打开后 Fushi 会在启动时扫描（最多每周一次）并展示清单。"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.dedup_auto_delete",
@@ -17382,7 +21520,8 @@
    "description": {
     "en": "Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone.",
     "zh-CN": "跳过确认弹窗。仍然只删字节完全相同的多余副本、绝不重编码，但删除不可撤销。"
-   }
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.cli.dedup_scan",
@@ -17491,323 +21630,6 @@
    },
    "runnable": true,
    "destructive": true
-  },
-  {
-   "key": "services.media_server.jellyfin.show_in_library",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Show in video library",
-    "zh-CN": "在视频库中混排显示"
-   },
-   "path": {
-    "en": "Jellyfin · Emby",
-    "zh-CN": "Jellyfin · Emby"
-   },
-   "description": {
-    "en": "Mix media server items into Home, Series and All videos. Off: browse them only in the Media servers section.",
-    "zh-CN": "把媒体服务器条目混排进首页、系列与全部视频。关闭后只在「媒体服务器」分区浏览。"
-   },
-   "default": false
-  },
-  {
-   "key": "services.media_server.jellyfin.auto_list_videos",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Auto-list items on entering Video",
-    "zh-CN": "进入视频页时自动列出条目"
-   },
-   "path": {
-    "en": "Jellyfin · Emby",
-    "zh-CN": "Jellyfin · Emby"
-   },
-   "description": {
-    "en": "Off: entering the video page sends no request to the media server; pull to refresh in the video library to list items manually. Recommended for very large servers, where automatic enumeration looks like scraping and can trip abuse detection.",
-    "zh-CN": "关闭后：进入视频页不向媒体服务器发任何请求，需在视频库下拉刷新手动列出。超大服务器建议关闭——自动枚举看起来像刮削，可能触发服务器的滥用检测。"
-   },
-   "default": true
-  },
-  {
-   "key": "system.update.download",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Download",
-    "zh-CN": "下载"
-   },
-   "path": {
-    "en": "System and about › App updates",
-    "zh-CN": "系统与关于 › 应用更新"
-   },
-   "runnable": true
-  },
-  {
-   "key": "system.update.cancel",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Cancel",
-    "zh-CN": "取消"
-   },
-   "path": {
-    "en": "System and about › App updates",
-    "zh-CN": "系统与关于 › 应用更新"
-   },
-   "runnable": true
-  },
-  {
-   "key": "system.update.install",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Installing…",
-    "zh-CN": "正在安装…"
-   },
-   "path": {
-    "en": "System and about › App updates",
-    "zh-CN": "系统与关于 › 应用更新"
-   },
-   "runnable": true,
-   "destructive": true
-  },
-  {
-   "key": "lookup.audio_sources.items",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "path": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "kind",
-     "help": "add：remote / fushi_remote / local（缺省按给的 url / path 推断）",
-     "required": false
-    },
-    {
-     "name": "url",
-     "help": "远端地址，含 {term} / {reading}，如 https://…?term={term}",
-     "required": false
-    },
-    {
-     "name": "label",
-     "help": "显示名",
-     "required": false
-    },
-    {
-     "name": "path",
-     "help": "本地音频库文件（.db）；set 时 = 换成另一个库文件",
-     "required": false,
-     "path": true
-    },
-    {
-     "name": "reference",
-     "help": "true = 引用原文件不复制（缺省复制进库目录）",
-     "required": false
-    },
-    {
-     "name": "enabled",
-     "help": "true / false",
-     "required": false
-    },
-    {
-     "name": "position",
-     "help": "放到第几位（0 = 最高优先级；add 缺省 0）",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "lookup.audio_sources.reset",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "path": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "runnable": true,
-   "destructive": true
-  },
-  {
-   "key": "lookup.audio_sources.local_sources",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "path": {
-    "en": "Manage audio sources",
-    "zh-CN": "管理音频来源"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "path",
-     "help": "本地音频库路径（items ls 里 local 行的 path 原样给）",
-     "required": true
-    },
-    {
-     "name": "value",
-     "help": "子来源顺序与启停：name1,!name2,…（! = 停用）；省略 = 只查询",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "sync.compare_apply",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Compare data",
-    "zh-CN": "对比数据"
-   },
-   "path": {
-    "en": "Compare data",
-    "zh-CN": "对比数据"
-   },
-   "runnable": true,
-   "destructive": true,
-   "params": [
-    {
-     "name": "keep",
-     "help": "没点名的书：auto（缺省，同对话框默认：两端已一致的跳过，其余按时间戳取较新的一侧）/ local / remote / skip",
-     "required": false
-    },
-    {
-     "name": "items",
-     "help": "逐条选择，JSON：{\"<id>\":\"local|remote|skip\"}（id 见 sync compare；远端独有的书给 remote = 下载）",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "video.player.shader_tier",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Quality enhancement",
-    "zh-CN": "画质增强"
-   },
-   "path": {
-    "en": "Quality enhancement",
-    "zh-CN": "画质增强"
-   },
-   "options": [
-    {
-     "value": "off",
-     "label": {}
-    },
-    {
-     "value": "low",
-     "label": {}
-    },
-    {
-     "value": "medium",
-     "label": {}
-    },
-    {
-     "value": "high",
-     "label": {}
-    },
-    {
-     "value": "ultra",
-     "label": {}
-    }
-   ],
-   "default": "low",
-   "help": "一键选档：缺的 Anime4K 着色器先下载，再启用（custom = 手工勾选，只读）"
-  },
-  {
-   "key": "video.player.mpv_shader_dir",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Choose mpv folder",
-    "zh-CN": "选择 mpv 目录"
-   },
-   "path": {
-    "en": "Quality enhancement",
-    "zh-CN": "画质增强"
-   },
-   "default": "",
-   "help": "本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找）"
-  },
-  {
-   "key": "video.player.shader_discover",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Import from local mpv",
-    "zh-CN": "从本机 mpv 导入"
-   },
-   "path": {
-    "en": "Quality enhancement",
-    "zh-CN": "画质增强"
-   },
-   "description": {
-    "en": "Search local mpv automatically, or choose an mpv folder when none is found.",
-    "zh-CN": "自动搜索本机 mpv；未找到时可手动选择 mpv 目录。"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "dir",
-     "help": "先把这个目录记成 mpv 目录再扫（同手动指定目录）",
-     "required": false,
-     "path": true
-    },
-    {
-     "name": "import",
-     "help": "all 或逗号分隔的文件名：导入到着色器目录；省略 = 只列出",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "services.media_server.plex.sign_in",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Sign in with Plex",
-    "zh-CN": "使用 Plex 账号登录"
-   },
-   "path": {
-    "en": "Plex",
-    "zh-CN": "Plex"
-   },
-   "description": {
-    "en": "Waiting for you to approve Fushi in the browser…",
-    "zh-CN": "等待在浏览器中授权 Fushi…"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "open",
-     "help": "true = 在本机默认浏览器里打开授权页（同设置页）；缺省只返回链接",
-     "required": false
-    },
-    {
-     "name": "timeout",
-     "help": "最多等多少秒（60…1800，缺省 600，同设置页）",
-     "required": false
-    }
-   ]
   },
   {
    "key": "card_creation.anki.sync_client.enabled",
@@ -17936,318 +21758,6 @@
     "zh-CN": "Anki 同步（无需安装 Anki）"
    },
    "runnable": true
-  },
-  {
-   "key": "services.discovery_sources.cli.sources",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Discovery sources",
-    "zh-CN": "发现来源"
-   },
-   "path": {
-    "en": "Online services › Resource indexers › Discovery sources",
-    "zh-CN": "在线服务 › 资源索引器 › 发现来源"
-   },
-   "platforms": [
-    "android",
-    "windows",
-    "macos"
-   ],
-   "listOps": [
-    "ls",
-    "set"
-   ],
-   "fields": [
-    {
-     "name": "enabled",
-     "help": "true/false：是否进「全部源」聚合",
-     "required": true
-    }
-   ]
-  },
-  {
-   "key": "services.opds_servers.cli.servers",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "OPDS catalogs",
-    "zh-CN": "OPDS 书目服务器"
-   },
-   "path": {
-    "en": "Online services › Media servers › OPDS catalogs",
-    "zh-CN": "在线服务 › 媒体服务器 › OPDS 书目服务器"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "url",
-     "help": "目录地址（如 https://host/opds）",
-     "required": true
-    },
-    {
-     "name": "name",
-     "help": "显示名；省略 = 用主机名",
-     "required": false
-    },
-    {
-     "name": "username",
-     "help": "账号（HTTP Basic；Komga 填登录邮箱）",
-     "required": false
-    },
-    {
-     "name": "password",
-     "help": "密码；空串 = 清除",
-     "required": false,
-     "secret": true
-    },
-    {
-     "name": "api_key",
-     "help": "API key（经 X-API-Key 头发送，Komga 用）；空串 = 清除",
-     "required": false,
-     "secret": true
-    },
-    {
-     "name": "enabled",
-     "help": "true/false，默认 true",
-     "required": false
-    },
-    {
-     "name": "allow_http",
-     "help": "true/false：放行明文 HTTP（局域网自建），默认 false",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "services.opds_servers.cli.test",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Test connection",
-    "zh-CN": "测试连接"
-   },
-   "path": {
-    "en": "Online services › Media servers › OPDS catalogs",
-    "zh-CN": "在线服务 › 媒体服务器 › OPDS 书目服务器"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "id",
-     "help": "记录 id（config items <列表键> ls 查看）",
-     "required": true
-    }
-   ]
-  },
-  {
-   "key": "services.alist_sites.cli.sites",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "AList / OpenList sites",
-    "zh-CN": "AList / OpenList 站点"
-   },
-   "path": {
-    "en": "Online services › Media servers › AList / OpenList sites",
-    "zh-CN": "在线服务 › 媒体服务器 › AList / OpenList 站点"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "url",
-     "help": "站点根地址（如 https://alist.example.com）",
-     "required": true
-    },
-    {
-     "name": "name",
-     "help": "显示名；省略 = 用主机名",
-     "required": false
-    },
-    {
-     "name": "kinds",
-     "help": "显示在哪些库，逗号分隔：novel,audiobook,game,manga；省略 = 默认",
-     "required": false
-    },
-    {
-     "name": "username",
-     "help": "账号；空 = 游客",
-     "required": false
-    },
-    {
-     "name": "password",
-     "help": "密码；空串 = 清除",
-     "required": false,
-     "secret": true
-    },
-    {
-     "name": "enabled",
-     "help": "true/false，默认 true",
-     "required": false
-    },
-    {
-     "name": "allow_http",
-     "help": "true/false：放行明文 HTTP，默认 false",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "services.alist_sites.cli.test",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Test connection",
-    "zh-CN": "测试连接"
-   },
-   "path": {
-    "en": "Online services › Media servers › AList / OpenList sites",
-    "zh-CN": "在线服务 › 媒体服务器 › AList / OpenList 站点"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "id",
-     "help": "记录 id（config items <列表键> ls 查看）",
-     "required": true
-    }
-   ]
-  },
-  {
-   "key": "services.audiobookshelf_servers.cli.servers",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Audiobookshelf servers",
-    "zh-CN": "Audiobookshelf 服务器"
-   },
-   "path": {
-    "en": "Online services › Media servers › Audiobookshelf servers",
-    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "url",
-     "help": "服务器根地址（可带子路径，如 http://nas:13378）",
-     "required": true
-    },
-    {
-     "name": "name",
-     "help": "显示名；省略 = 用主机名",
-     "required": false
-    },
-    {
-     "name": "enabled",
-     "help": "true/false，默认 true",
-     "required": false
-    },
-    {
-     "name": "allow_http",
-     "help": "true/false：放行明文 HTTP，默认 false；改地址会退出登录",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "services.audiobookshelf_servers.cli.sign_in",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Sign in",
-    "zh-CN": "登录"
-   },
-   "path": {
-    "en": "Online services › Media servers › Audiobookshelf servers",
-    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
-   },
-   "description": {
-    "en": "With an API key, username and password are not needed",
-    "zh-CN": "填了 API key 就不需要用户名和密码"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "id",
-     "help": "记录 id（config items <列表键> ls 查看）",
-     "required": true
-    },
-    {
-     "name": "username",
-     "help": "账号（与 password 一起用）",
-     "required": false
-    },
-    {
-     "name": "password",
-     "help": "密码（只用来换令牌，不落盘）",
-     "required": false,
-     "secret": true
-    },
-    {
-     "name": "api_key",
-     "help": "API key（与账号密码二选一）",
-     "required": false,
-     "secret": true
-    }
-   ]
-  },
-  {
-   "key": "services.audiobookshelf_servers.cli.sign_out",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Sign out",
-    "zh-CN": "退出登录"
-   },
-   "path": {
-    "en": "Online services › Media servers › Audiobookshelf servers",
-    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
-   },
-   "runnable": true,
-   "destructive": true,
-   "params": [
-    {
-     "name": "id",
-     "help": "记录 id（config items <列表键> ls 查看）",
-     "required": true
-    }
-   ]
-  },
-  {
-   "key": "services.audiobookshelf_servers.cli.test",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Test connection",
-    "zh-CN": "测试连接"
-   },
-   "path": {
-    "en": "Online services › Media servers › Audiobookshelf servers",
-    "zh-CN": "在线服务 › 媒体服务器 › Audiobookshelf 服务器"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "id",
-     "help": "记录 id（config items <列表键> ls 查看）",
-     "required": true
-    }
-   ]
   },
   {
    "key": "downloads.cli.execution_host",
@@ -19479,950 +22989,6 @@
     "macos"
    ],
    "runnable": true
-  },
-  {
-   "key": "media_tracking.cli.status",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Tracking status",
-    "zh-CN": "追踪状态"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "description": {
-    "en": "Sync",
-    "zh-CN": "同步"
-   },
-   "runnable": true
-  },
-  {
-   "key": "media_tracking.cli.connect",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Connect and verify",
-    "zh-CN": "连接并验证"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "description": {
-    "en": "Create a personal access token with write permission",
-    "zh-CN": "创建具有写入权限的个人访问令牌"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "token",
-     "help": "Bangumi personal access token (create one at https://next.bgm.tv/demo/access-token)",
-     "required": true,
-     "secret": true
-    }
-   ]
-  },
-  {
-   "key": "media_tracking.cli.sync_now",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Sync now",
-    "zh-CN": "立即同步"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "runnable": true
-  },
-  {
-   "key": "media_tracking.cli.search",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Search a tracking site",
-    "zh-CN": "搜索追踪站点"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "keyword",
-     "help": "Search keyword (a title), a subject id or a site link",
-     "required": true
-    },
-    {
-     "name": "kind",
-     "help": "anime | novel | manga | game; default anime",
-     "required": false
-    },
-    {
-     "name": "site",
-     "help": "Tracking site id: bangumi or a tracking plugin site; default bangumi",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "media_tracking.cli.local_targets",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Local item",
-    "zh-CN": "本地条目"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "query",
-     "help": "Filter by title (contains, case-insensitive); omit for all",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "media_tracking.cli.mappings",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Item mappings",
-    "zh-CN": "条目映射"
-   },
-   "path": {
-    "en": "Media tracking",
-    "zh-CN": "媒体记录"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "media_type",
-     "help": "Local item type: video | video_collection | book | game (see local_targets)",
-     "required": true
-    },
-    {
-     "name": "media_key",
-     "help": "Local item key (the key column of local_targets)",
-     "required": true
-    },
-    {
-     "name": "subject_id",
-     "help": "Subject id on the site (see search)",
-     "required": true
-    },
-    {
-     "name": "subject_name",
-     "help": "Subject name; omit to look it up on the site by subject_id",
-     "required": false
-    },
-    {
-     "name": "kind",
-     "help": "anime | novel | manga | game; omit for the local type default",
-     "required": false
-    },
-    {
-     "name": "progress_mode",
-     "help": "episode | chapter | volume | status; omit for the local type default",
-     "required": false
-    },
-    {
-     "name": "progress_offset",
-     "help": "Local 0-based number plus this offset = remote progress; always 0 in status mode",
-     "required": false
-    },
-    {
-     "name": "site",
-     "help": "Tracking site id: bangumi or a tracking plugin site; default bangumi",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "storage.cli.categories",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Disk usage",
-    "zh-CN": "磁盘占用"
-   },
-   "path": {
-    "en": "Storage",
-    "zh-CN": "存储"
-   },
-   "listOps": [
-    "ls"
-   ]
-  },
-  {
-   "key": "storage.cli.entries",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Disk usage · entries",
-    "zh-CN": "磁盘占用 · entries"
-   },
-   "path": {
-    "en": "Storage",
-    "zh-CN": "存储"
-   },
-   "listOps": [
-    "ls",
-    "rm"
-   ]
-  },
-  {
-   "key": "storage.cli.bundled",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Bundled components",
-    "zh-CN": "随包组件"
-   },
-   "path": {
-    "en": "Storage",
-    "zh-CN": "存储"
-   },
-   "listOps": [
-    "ls"
-   ]
-  },
-  {
-   "key": "storage.cli.anime4k_delete",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Delete Anime4K shaders",
-    "zh-CN": "删除 Anime4K 着色器"
-   },
-   "path": {
-    "en": "Storage",
-    "zh-CN": "存储"
-   },
-   "description": {
-    "en": "Can be downloaded again anytime in video settings",
-    "zh-CN": "可随时在视频设置的画质增强里重新下载"
-   },
-   "runnable": true,
-   "destructive": true
-  },
-  {
-   "key": "appearance.font_catalog.cli.fonts",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Font library",
-    "zh-CN": "字体库"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "path",
-     "help": "新增来源①：本机字体文件或压缩包（ttf/otf/ttc/woff/woff2/zip…）",
-     "required": false,
-     "path": true
-    },
-    {
-     "name": "url",
-     "help": "新增来源②：字体文件 / 压缩包的 http(s) 下载地址；多个镜像用 | 分隔",
-     "required": false
-    },
-    {
-     "name": "recommended",
-     "help": "新增来源③：推荐字体名（config run appearance.font_catalog.cli.recommended 列出）",
-     "required": false
-    },
-    {
-     "name": "system",
-     "help": "新增来源④：系统字体族名（config run appearance.font_catalog.cli.system_fonts 列出）",
-     "required": false
-    },
-    {
-     "name": "name",
-     "help": "新增时覆盖显示名（path / url 来源）",
-     "required": false
-    },
-    {
-     "name": "targets",
-     "help": "用途，逗号分隔：appUi / body / dictionary / videoSubtitle / gameLookup / floatingLyric / srsCard；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）",
-     "required": false
-    },
-    {
-     "name": "position",
-     "help": "修改：挪到目录第 N 位（0 起）。目录顺序 = 各用途的字体链 / 缺字回退顺序",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.appUi",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · appUi",
-    "zh-CN": "字体库 · appUi"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.body",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · body",
-    "zh-CN": "字体库 · body"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.dictionary",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · dictionary",
-    "zh-CN": "字体库 · dictionary"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.videoSubtitle",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · videoSubtitle",
-    "zh-CN": "字体库 · videoSubtitle"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.gameLookup",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · gameLookup",
-    "zh-CN": "字体库 · gameLookup"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.floatingLyric",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · floatingLyric",
-    "zh-CN": "字体库 · floatingLyric"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.target.srsCard",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Font library · srsCard",
-    "zh-CN": "字体库 · srsCard"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "help": "该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空"
-  },
-  {
-   "key": "appearance.font_catalog.cli.download",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Downloading...",
-    "zh-CN": "正在下载…"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "description": {
-    "en": "后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消",
-    "zh-CN": "后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "url",
-     "help": "字体文件 / 压缩包的 http(s) 地址；多个镜像用 | 分隔（与 recommended 二选一）",
-     "required": false
-    },
-    {
-     "name": "recommended",
-     "help": "推荐字体名（config run appearance.font_catalog.cli.recommended 列出）",
-     "required": false
-    },
-    {
-     "name": "name",
-     "help": "覆盖显示名（url 来源）",
-     "required": false
-    },
-    {
-     "name": "targets",
-     "help": "用途，逗号分隔：appUi / body / dictionary / videoSubtitle / gameLookup / floatingLyric / srsCard；省略 = body",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "appearance.font_catalog.cli.recommended",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Recommended fonts",
-    "zh-CN": "推荐字体"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "description": {
-    "en": "列出推荐字体表（name 可作 items add --arg recommended=…）",
-    "zh-CN": "列出推荐字体表（name 可作 items add --arg recommended=…）"
-   },
-   "runnable": true
-  },
-  {
-   "key": "appearance.font_catalog.cli.system_fonts",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Add system font",
-    "zh-CN": "添加系统字体"
-   },
-   "path": {
-    "en": "Appearance › Font library",
-    "zh-CN": "外观 › 字体库"
-   },
-   "description": {
-    "en": "列出本机系统字体族（family 可作 items add --arg system=…）",
-    "zh-CN": "列出本机系统字体族（family 可作 items add --arg system=…）"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "query",
-     "help": "按族名子串过滤（不分大小写）",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "appearance.custom_themes.cli.themes",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Theme",
-    "zh-CN": "主题"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "name",
-     "help": "主题名（可留空）",
-     "required": false
-    },
-    {
-     "name": "accent",
-     "help": "主题色 #RRGGBB；派生色都从它出发。新建省略 = 品牌默认色",
-     "required": false
-    },
-    {
-     "name": "auto_tone",
-     "help": "true = 主题色只作种子、由配色算法自动调色调；false = 钉死原色（新建默认）",
-     "required": false
-    },
-    {
-     "name": "surface",
-     "help": "界面底色（页面 / 卡片 / 菜单），整套容器梯度从它推；不给 = 由主题色派生；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "bg",
-     "help": "阅读器背景色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "font",
-     "help": "阅读器文字色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "selection",
-     "help": "选中高亮色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "selection_text",
-     "help": "查词高亮文字色（不给 = 跟随正文字色；配深色高亮可做反色）；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "link",
-     "help": "链接色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "secondary",
-     "help": "次要强调色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "tertiary",
-     "help": "点缀色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "container",
-     "help": "控件底色（primaryContainer）；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "audio_highlight",
-     "help": "有声书当前句高亮色；#RRGGBB / #AARRGGBB，空串或 none = 清除",
-     "required": false
-    },
-    {
-     "name": "neutral",
-     "help": "true = 派生色（标签 / 选中项 / 菜单 / 表面）用中性灰",
-     "required": false
-    },
-    {
-     "name": "follow_system",
-     "help": "true = 主题色跟随系统取色",
-     "required": false
-    },
-    {
-     "name": "select",
-     "help": "true = 写完后切换到该主题（新建默认 true）",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "appearance.content_language.cli.value",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Default content language",
-    "zh-CN": "默认内容语言"
-   },
-   "path": {
-    "en": "General",
-    "zh-CN": "通用"
-   },
-   "options": [
-    {
-     "value": "none",
-     "label": {}
-    },
-    {
-     "value": "ja",
-     "label": {}
-    },
-    {
-     "value": "zh-Hans",
-     "label": {}
-    },
-    {
-     "value": "zh-Hant",
-     "label": {}
-    },
-    {
-     "value": "ko",
-     "label": {}
-    },
-    {
-     "value": "en",
-     "label": {}
-    }
-   ],
-   "default": "none",
-   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
-  },
-  {
-   "key": "library.content_language.cli.item",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Content language",
-    "zh-CN": "内容语言"
-   },
-   "path": {
-    "en": "General",
-    "zh-CN": "通用"
-   },
-   "description": {
-    "en": "Decides which font renders this book's text. Automatic uses the language declared in the EPUB.",
-    "zh-CN": "决定这本书的正文用哪种字体渲染。自动 = 用 EPUB 里声明的语言。"
-   },
-   "runnable": true,
-   "params": [
-    {
-     "name": "key",
-     "help": "条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）",
-     "required": true
-    },
-    {
-     "name": "language",
-     "help": "ja / zh-Hans / zh-Hant / ko / en 或 auto（恢复自动）；省略 = 只查询",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "lookup.ime_language.cli.value",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Lookup input language",
-    "zh-CN": "查词输入法语言"
-   },
-   "path": {
-    "en": "Lookup",
-    "zh-CN": "查词"
-   },
-   "options": [
-    {
-     "value": "none",
-     "label": {}
-    },
-    {
-     "value": "ja",
-     "label": {}
-    },
-    {
-     "value": "zh-Hans",
-     "label": {}
-    },
-    {
-     "value": "zh-Hant",
-     "label": {}
-    },
-    {
-     "value": "ko",
-     "label": {}
-    },
-    {
-     "value": "en",
-     "label": {}
-    }
-   ],
-   "default": "none",
-   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
-  },
-  {
-   "key": "lookup.ime_language.cli.check",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Lookup input language · check",
-    "zh-CN": "查词输入法语言 · check"
-   },
-   "path": {
-    "en": "Lookup",
-    "zh-CN": "查词"
-   },
-   "description": {
-    "en": "查询当前设定的输入法语言在系统里是否有可用输入法",
-    "zh-CN": "查询当前设定的输入法语言在系统里是否有可用输入法"
-   },
-   "runnable": true
-  },
-  {
-   "key": "appearance.app_icon.cli.icon",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Presets",
-    "zh-CN": "预设"
-   },
-   "path": {
-    "en": "Appearance › App icon",
-    "zh-CN": "外观 › 应用图标"
-   },
-   "options": [
-    {
-     "value": "default",
-     "label": {}
-    }
-   ],
-   "default": "default",
-   "platforms": [
-    "android",
-    "windows"
-   ],
-   "help": "预设图标 key（default）；自定义图片用 `config run appearance.app_icon.cli.set_custom`"
-  },
-  {
-   "key": "appearance.app_icon.cli.set_custom",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Custom",
-    "zh-CN": "自定义"
-   },
-   "path": {
-    "en": "Appearance › App icon",
-    "zh-CN": "外观 › 应用图标"
-   },
-   "description": {
-    "en": "This will create a home screen shortcut with your chosen image. Continue?",
-    "zh-CN": "将使用所选图片创建主屏幕快捷方式。是否继续？"
-   },
-   "platforms": [
-    "android",
-    "windows"
-   ],
-   "runnable": true,
-   "params": [
-    {
-     "name": "path",
-     "help": "图标图片绝对路径（按正方形渲染，非正方形会被拉伸，请先裁好）",
-     "required": true,
-     "path": true
-    }
-   ]
-  },
-  {
-   "key": "lookup.browser_extension.cli.status",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Extension version",
-    "zh-CN": "扩展版本"
-   },
-   "path": {
-    "en": "Lookup › Extension",
-    "zh-CN": "查词 › 浏览器扩展"
-   },
-   "platforms": [
-    "windows",
-    "macos"
-   ],
-   "runnable": true
-  },
-  {
-   "key": "lookup.browser_extension.cli.prepare",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Prepare extension files",
-    "zh-CN": "准备扩展文件"
-   },
-   "path": {
-    "en": "Lookup › Extension",
-    "zh-CN": "查词 › 浏览器扩展"
-   },
-   "description": {
-    "en": "Starts the lookup server and unpacks the extension locally; the folder path is copied to the clipboard.",
-    "zh-CN": "会自动开启查词服务并把扩展解压到本机，扩展文件夹路径已复制到剪贴板。"
-   },
-   "platforms": [
-    "windows",
-    "macos"
-   ],
-   "runnable": true
-  },
-  {
-   "key": "lookup.browser_extension.cli.verify",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Check connection",
-    "zh-CN": "检测连接"
-   },
-   "path": {
-    "en": "Lookup › Extension",
-    "zh-CN": "查词 › 浏览器扩展"
-   },
-   "description": {
-    "en": "Verify the extension is loaded and connected",
-    "zh-CN": "验证插件已加载并连上本机"
-   },
-   "platforms": [
-    "windows",
-    "macos"
-   ],
-   "runnable": true,
-   "params": [
-    {
-     "name": "timeout",
-     "help": "最多等待秒数（1–120，默认 8）",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "lookup.browser_extension.cli.open_test_page",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Open the test page",
-    "zh-CN": "打开试用网页"
-   },
-   "path": {
-    "en": "Lookup › Extension",
-    "zh-CN": "查词 › 浏览器扩展"
-   },
-   "description": {
-    "en": "Opens a page served by Fushi in your browser to check the toolbar popup and Shift lookup.",
-    "zh-CN": "在浏览器里打开一张由 Fushi 提供的网页，验证右上角弹窗与 Shift 查词。"
-   },
-   "platforms": [
-    "windows",
-    "macos"
-   ],
-   "runnable": true
-  },
-  {
-   "key": "lookup.browser_extension.cli.open_extensions_page",
-   "kind": "action",
-   "type": "action",
-   "title": {
-    "en": "Open the browser extensions page:",
-    "zh-CN": "打开浏览器扩展管理页："
-   },
-   "path": {
-    "en": "Lookup › Extension",
-    "zh-CN": "查词 › 浏览器扩展"
-   },
-   "platforms": [
-    "windows",
-    "macos"
-   ],
-   "runnable": true,
-   "params": [
-    {
-     "name": "browser",
-     "help": "chrome | edge | brave | vivaldi | opera；省略 = 系统默认浏览器",
-     "required": false
-    }
-   ]
-  },
-  {
-   "key": "lookup.custom_css.cli.visual_rules",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Dictionary styling",
-    "zh-CN": "词典样式"
-   },
-   "path": {
-    "en": "Lookup › Dictionary styling",
-    "zh-CN": "查词 › 词典样式"
-   },
-   "listOps": [
-    "ls",
-    "add",
-    "set",
-    "rm"
-   ],
-   "fields": [
-    {
-     "name": "part",
-     "help": "部位（仅 add）：entryCard / expression / ruby / expressionTag / deinflectionTag / frequency / pitch / dictionaryLabel / glossaryContent / glossaryTag",
-     "required": false
-    },
-    {
-     "name": "dictionary",
-     "help": "词典名（仅 add；省略 = 全部词典；只有 glossaryContent / glossaryTag 可限定）",
-     "required": false
-    },
-    {
-     "name": "text_color",
-     "help": "文字颜色 #RRGGBB / #AARRGGBB；none = 清除",
-     "required": false
-    },
-    {
-     "name": "background_color",
-     "help": "背景（高亮）色 #RRGGBB / #AARRGGBB；none = 清除",
-     "required": false
-    },
-    {
-     "name": "bold",
-     "help": "true / false；none = 清除",
-     "required": false
-    },
-    {
-     "name": "italic",
-     "help": "true / false；none = 清除",
-     "required": false
-    },
-    {
-     "name": "underline",
-     "help": "true / false；none = 清除",
-     "required": false
-    },
-    {
-     "name": "font_scale",
-     "help": "字号倍数 0.6–2.4；none = 清除",
-     "required": false
-    },
-    {
-     "name": "corner_radius",
-     "help": "圆角像素 0–24（配合背景色）；none = 清除",
-     "required": false
-    }
-   ]
   },
   {
    "key": "music.effects.enabled",
