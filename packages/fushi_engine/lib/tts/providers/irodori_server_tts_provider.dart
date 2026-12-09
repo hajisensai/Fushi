@@ -118,11 +118,23 @@ class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
   static IrodoriServerModelVersion versionOf(TtsVoicePreset preset) =>
       IrodoriServerModelVersion.parse(preset.param(modelVersionKey));
 
+  /// 与 [irodoriServerSpeechRequest] 同一规则：说法只有 v5 用；声音描述 v4 总用，
+  /// v5 只配内置 [noReferenceVoice]（服务端不许它和参考音频同用）。
+  @override
+  bool paramApplies(TtsVoicePreset preset, String key) => switch (key) {
+    styleCaptionKey => versionOf(preset) == IrodoriServerModelVersion.v5,
+    captionKey =>
+      versionOf(preset) == IrodoriServerModelVersion.v4 ||
+          preset.param(voiceKey, fallback: noReferenceVoice).trim() ==
+              noReferenceVoice,
+    _ => true,
+  };
+
   /// 声音 id 只在一台服务上有意义：端口进身份（与工作台引擎同一做法），换端口后
-  /// 不复用另一台服务合成的缓存。
+  /// 不复用另一台服务合成的缓存。用不上的参数（[paramApplies]）不进身份。
   ///
-  /// [modelVersionKey] 与 [styleCaptionKey] 是后加的参数：v4 预设（默认值、没有说法）
-  /// 的身份不带这两项，与加参数之前逐字节相同，已合成的缓存继续命中；v5 才进身份。
+  /// [modelVersionKey] 与 [styleCaptionKey] 是后加的参数：v4 预设的身份不带这两项，
+  /// 与加参数之前逐字节相同，已合成的缓存继续命中；v5 才进身份。
   @override
   Map<String, Object?> audioIdentity(TtsVoicePreset preset) {
     final Uri? uri = Uri.tryParse(
@@ -131,11 +143,9 @@ class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
     final Map<String, Object?> identity = <String, Object?>{
       ...super.audioIdentity(preset),
       'port': uri?.port ?? 0,
-    };
+    }..removeWhere((String key, Object? _) => !paramApplies(preset, key));
     if (versionOf(preset) == IrodoriServerModelVersion.v4) {
-      identity
-        ..remove(modelVersionKey)
-        ..remove(styleCaptionKey);
+      identity.remove(modelVersionKey);
     } else {
       identity[modelVersionKey] = IrodoriServerModelVersion.v5.name;
     }

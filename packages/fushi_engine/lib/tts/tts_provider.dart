@@ -116,6 +116,11 @@ abstract class TtsProviderDescriptor {
     return problems;
   }
 
+  /// 参数 [key] 在这份预设下用不用得上（设置页只显示用得上的）。一个引擎的参数随别的
+  /// 参数变得无效时覆盖（Irodori 官方服务：说法只有 v5 用）。用不上的值照样留在预设
+  /// 里，切回来还在；合成与缓存身份由引擎自己按同一规则忽略它。
+  bool paramApplies(TtsVoicePreset preset, String key) => true;
+
   /// 用户在 [paramKey] 的选择列表里选中 [option]（`null` = 清空）时，连同 [paramKey]
   /// 一起写进预设的其他参数；值为 `null` 表示删掉该键。用来把合成要用、但只有服务端
   /// 知道的属性（克隆声音的参考文字稿 / 参考语言）快照进预设，让 [audioIdentity]
