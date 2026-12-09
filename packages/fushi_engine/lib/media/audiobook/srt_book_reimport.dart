@@ -191,15 +191,10 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     if (failure == null) return;
     final String key = await repo.stateKeyOf(uid);
     if (key == uid) return;
-    final AudiobookRepository audiobooks = AudiobookRepository(db);
-    final Audiobook? ab = await audiobooks.registrationForBook(key);
-    if (ab == null) return;
-    await audiobooks.writeHealth(
+    await degradeRegisteredAudiobookHealthForCueSplit(
+      db,
       bookKey: key,
-      health: healthWithCueFileSplit(
-        AudiobookHealth.fromAudiobook(ab),
-        failure,
-      ),
+      failure: failure,
     );
   }
 
