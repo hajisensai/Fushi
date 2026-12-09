@@ -1186,7 +1186,10 @@ wp_work_end "\$1"
           '$tool/worker_kill.sh',
         ], environment: workerScriptEnv());
         expect(r.exitCode, 0, reason: '${r.stderr}');
-        await p.exitCode.timeout(const Duration(seconds: 20));
+        // 挂死兜底，不是预算：等的是 watch 进程真的退出。Windows 本机满载批次里
+        // （#5075 门，193 个 suite 同批）Git Bash 起 taskkill / ps 都慢，20 秒等不到
+        // 而单跑 3 秒；用例超时 2 分钟，这里给到 90 秒。
+        await p.exitCode.timeout(const Duration(seconds: 90));
         expect(alive(grandchild), isFalse);
         expect(File('$state/holder').existsSync(), isFalse);
       },
