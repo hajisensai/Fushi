@@ -1308,6 +1308,12 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'language',
     'audiobook_id',
   ], _kPlain),
+  NotStoredPathText(
+    'srt_books',
+    <String>['cues_not_split_files_json'],
+    'cue 没能分到各音频文件时探不出时长的那几个**文件名**（basename 的 JSON 数组，只用来给用户'
+        '说是哪几个文件），不是文件引用：不经根解析、不随根搬家改写（拍板台 pr4882b）。',
+  ),
   NotStoredPathText('statistics_tombstones', <String>[
     'title',
     'source_type',
