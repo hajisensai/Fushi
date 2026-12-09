@@ -1706,7 +1706,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     BlurayClipLease lease,
     shelf.Request request,
   ) async {
-    final HttpClient client = HttpClient()
+    final HttpClient client = createTrustedHttpClient()
       ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = const Duration(seconds: 30);
     void finish() {

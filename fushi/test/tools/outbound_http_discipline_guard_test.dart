@@ -161,12 +161,18 @@ const int kRegisteredOutboundFileCount = 23;
 ///
 /// 容忍 `dart format` 折行：`\s*` 跨行匹配 `http\n    .Client(`。
 ///
+/// `createTrustedHttpClient(`（`fushi_net_trust`，BUG-5994）与裸 `HttpClient(` 同判：
+/// 它是全应用唯一的 `HttpClient` 构造点，只装 TLS 信任根、**不装代理**——对代理纪律而言
+/// 它就是裸构造（`tls_trust_single_factory_guard_test.dart` 保证产品代码里不再有字面的
+/// `HttpClient(`）。
+///
 /// `http.<verb>(`：`package:http` 顶层便捷函数（按惯用前缀 `http` 认）。左边界同样排除
 /// 成员访问（`client.http.get(`）与更长的标识符（`_http.get(` / `myhttp.get(`）；名叫
 /// `http` 的**局部变量 / 参数**调 `.get(` 会被一并抓到——那种写法本身就让人分不清是不是
 /// 顶层函数，改个名字即可。
 const Map<String, String> kBareOutboundPatterns = <String, String>{
-  'HttpClient(': r'(?<![A-Za-z0-9_$.])HttpClient\s*\(',
+  'HttpClient(':
+      r'(?<![A-Za-z0-9_$.])(?:HttpClient|createTrustedHttpClient)\s*\(',
   'http.Client(': r'(?<![A-Za-z0-9_$])http\s*\.\s*Client\s*\(',
   'IOClient(': r'(?<![A-Za-z0-9_$.])IOClient\s*\(',
   'Dio(': r'(?<![A-Za-z0-9_$.])Dio\s*\(',
@@ -313,6 +319,11 @@ void main() {
       // （第五种判据 `http.<verb>(` 见下一条。）
       expect(
         _matchedPatternsIn('final c = HttpClient();'),
+        contains('HttpClient('),
+      );
+      // 唯一构造点只装信任根不装代理：对代理纪律仍是裸构造。
+      expect(
+        _matchedPatternsIn('final c = createTrustedHttpClient();'),
         contains('HttpClient('),
       );
       expect(

@@ -171,7 +171,8 @@ void main() {
   // 放到别的目录的互联 client 就绕过去了。
   test('碰互联的文件不自建传输：一律经 InterconnectHostChannel', () {
     final RegExp ownTransport = RegExp(
-      r'\bHttpClient\(|\bhttp\.Client\(|\bIOClient\(|\bcreatePinnedHttpClient\('
+      r'\bHttpClient\(|\bcreateTrustedHttpClient\(|\bhttp\.Client\(|\bIOClient\('
+      r'|\bcreatePinnedHttpClient\('
       r'|\bcreatePinnedHttpPackageClient\(|\bWebDavOps\(|\.openUrl\('
       r'|\bcreateAppHttpClient\(|\bcreateAppHttpIoClient\(',
     );

@@ -16,6 +16,9 @@ environment:
   sdk: ">=3.8.0 <4.0.0"
 
 dependencies:
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../fushi_net_trust
   # 限速器读时间的唯一口（`clock.now()`）：fake_async 测试里与定时器同一个虚拟时间源，
   # 节流断言不再依赖墙钟（负载下定时器晚醒会让真实时间差低于间隔，BUG 见 dlsite / 书目节流用例）。
   clock: ^1.1.1
