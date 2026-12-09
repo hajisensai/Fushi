@@ -17,6 +17,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-1008：标签筛选下的矛盾空态回归。
 ///
@@ -128,6 +129,7 @@ void main() {
   Widget buildApp({required Set<int> selectedTagIds}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),

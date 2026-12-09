@@ -165,13 +165,13 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
-    test('出口统一脱敏', () {
+    test('出口统一脱敏', () async {
       ErrorLogService.instance.log(
         'feedback.redact_probe',
         StateError(r'open C:\Users\alice\x.db token=1 ?api_key=SEKRET'),
         StackTrace.empty,
       );
-      final String log = collectFeedbackLogText(includeDebugLog: false);
+      final String log = await collectFeedbackLogText(includeDebugLog: false);
       expect(log, contains('feedback.redact_probe'));
       expect(log, contains(r'~\x.db'));
       expect(log, contains('?api_key=***'));
@@ -179,14 +179,16 @@ void main() {
       expect(log, isNot(contains('SEKRET')));
     });
 
-    test('includeDebugLog: false 时不带调试日志（即使开着）', () {
+    test('includeDebugLog: false 时不带调试日志（即使开着）', () async {
       debugPrint('debug-probe-line bob@example.com');
-      final String withDebug = collectFeedbackLogText(includeDebugLog: true);
+      final String withDebug = await collectFeedbackLogText(
+        includeDebugLog: true,
+      );
       expect(withDebug, contains('==== debug log ===='));
       expect(withDebug, contains('debug-probe-line ***@***'));
       expect(withDebug, isNot(contains('bob@example.com')));
 
-      final String crash = collectFeedbackLogText(includeDebugLog: false);
+      final String crash = await collectFeedbackLogText(includeDebugLog: false);
       expect(crash, contains('==== error log ===='));
       expect(crash, isNot(contains('==== debug log ====')));
       expect(crash, isNot(contains('debug-probe-line')));
@@ -196,12 +198,14 @@ void main() {
       await StudyDiagLog.instance.init(directoryOverride: tmp);
       studyDiag('reader', r'study-probe C:\Users\carol\book.epub');
       await StudyDiagLog.instance.flush();
-      final String withDebug = collectFeedbackLogText(includeDebugLog: true);
+      final String withDebug = await collectFeedbackLogText(
+        includeDebugLog: true,
+      );
       expect(withDebug, contains('==== study diagnostics ===='));
       expect(withDebug, contains('[reader] study-probe'));
       expect(withDebug, isNot(contains('carol')));
 
-      final String crash = collectFeedbackLogText(includeDebugLog: false);
+      final String crash = await collectFeedbackLogText(includeDebugLog: false);
       expect(crash, isNot(contains('==== study diagnostics ====')));
       expect(crash, isNot(contains('study-probe')));
     });

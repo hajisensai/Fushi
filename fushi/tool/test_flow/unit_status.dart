@@ -355,15 +355,25 @@ List<String> tablePinCommand({
   ];
 }
 
-/// The unit shard count of main.yml's `unit-tests` matrix, read from its
-/// `--file-shard=${{ matrix.shard }}/<n>` line; null when absent (a commit
-/// from before units, or a malformed workflow).
+/// The unit shard count of main.yml's `unit-tests` matrix -- the one place
+/// it is written (the job's name, `--file-shard` and the unit contexts all
+/// take `strategy.job-total`): the `shard: [0, 1, ...]` list right above the
+/// job's `name: unit-tests (` line. Null when absent (a commit from before
+/// units, or a malformed workflow) or not `0..n-1`.
 int? parseUnitShardCount(String mainWorkflow) {
   final RegExpMatch? m = RegExp(
-    r'flutter_test_failures\.dart --file-shard=\$\{\{ matrix\.shard \}\}/(\d+)',
+    r'^\s*shard: \[([\d,\s]*)\]\s*\n\s*name: unit-tests \(',
+    multiLine: true,
   ).firstMatch(mainWorkflow);
-  final int? n = m == null ? null : int.tryParse(m.group(1)!);
-  return n == null || n < 1 ? null : n;
+  if (m == null) return null;
+  final List<int?> shards = <int?>[
+    for (final String e in m.group(1)!.split(','))
+      if (e.trim().isNotEmpty) int.tryParse(e.trim()),
+  ];
+  for (int i = 0; i < shards.length; i++) {
+    if (shards[i] != i) return null;
+  }
+  return shards.isEmpty ? null : shards.length;
 }
 
 void _checkSha(String sha) {

@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/test_flow/local_gate_baseline.dart';
+import '../../tool/test_flow/local_gate_reuse.dart';
 import '../../tool/test_flow/unit_status.dart';
 
 CommitStatus _s(
@@ -251,9 +253,16 @@ void main() {
     ).readAsStringSync();
 
     test('reads the shard count and the full-suite pattern of main.yml', () {
-      expect(parseUnitShardCount(mainYml), 4);
-      expect(mainYml, contains('shard: [0, 1, 2, 3]'));
+      expect(parseUnitShardCount(mainYml), 6);
+      expect(mainYml, contains('shard: [0, 1, 2, 3, 4, 5]'));
       expect(parseUnitShardCount('jobs: {}'), isNull);
+      expect(
+        parseUnitShardCount(
+          '        shard: [0, 2]\n    name: unit-tests (x)\n',
+        ),
+        isNull,
+        reason: 'not 0..n-1',
+      );
       final RegExp? pattern = parseFullSuitePattern(mainYml);
       expect(pattern, isNotNull);
       expect(pattern!.hasMatch('fushi/tool/local_gate.dart'), isTrue);
@@ -317,40 +326,63 @@ void main() {
       );
     });
 
-    test('a unit is green only when every one of its suites ran', () {
-      expect(
-        judgeUnitRun(
-          0,
-          'DIST TEST VERDICT: PASSED - 3 of 3 suites, 9 tests ran on 2 worker(s) in 5s',
-          files: 3,
-        ).ok,
-        isTrue,
-      );
-      expect(
-        judgeUnitRun(
-          0,
-          'DIST TEST VERDICT: PASSED - 2 of 3 suites, 9 tests ran on 2 worker(s) in 5s',
-          files: 3,
-        ).ok,
-        isFalse,
-      );
-      expect(
-        judgeUnitRun(
-          0,
-          'DIST TEST VERDICT: PASSED - 3 of 3 suites, 9 tests ran on 1 worker(s) '
-          'in 5s; 1 suite(s) not run here, no worker can run them (left to CI): x',
-          files: 3,
-        ).ok,
-        isFalse,
-      );
-      expect(
-        judgeUnitRun(
-          1,
-          'DIST TEST VERDICT: FAILED - 1 failed (tests completed: 8)',
-          files: 3,
-        ).ok,
-        isFalse,
-      );
-    });
+    test(
+      'a unit is green only when every one of its suites ran and passed',
+      () {
+        const List<String> files = <String>[
+          'test/a_test.dart',
+          'test/b_test.dart',
+        ];
+        GateVerdict run(
+          Map<String, String> suites, {
+          List<GateRed> reds = const <GateRed>[],
+          bool ok = true,
+        }) => GateVerdict(ok, 's', reds: reds, suites: suites);
+        expect(
+          unitWhollyGreen(
+            run(<String, String>{files[0]: kSuitePass, files[1]: kSuitePass}),
+            files,
+          ),
+          isTrue,
+        );
+        // A suite no node here could run.
+        expect(
+          unitWhollyGreen(
+            run(<String, String>{
+              files[0]: kSuitePass,
+              files[1]: kSuiteLeftToCi,
+            }),
+            files,
+          ),
+          isFalse,
+        );
+        // A suite missing from the run.
+        expect(
+          unitWhollyGreen(run(<String, String>{files[0]: kSuitePass}), files),
+          isFalse,
+        );
+        // Pre-existing reds pass the gate but are no green unit.
+        expect(
+          unitWhollyGreen(
+            run(<String, String>{
+              files[0]: kSuitePass,
+              files[1]: kSuitePreexisting,
+            }),
+            files,
+          ),
+          isFalse,
+        );
+        expect(
+          unitWhollyGreen(
+            run(<String, String>{
+              files[0]: kSuitePass,
+              files[1]: kSuiteRed,
+            }, ok: false),
+            files,
+          ),
+          isFalse,
+        );
+      },
+    );
   });
 }

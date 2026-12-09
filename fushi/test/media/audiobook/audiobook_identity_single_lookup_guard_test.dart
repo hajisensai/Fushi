@@ -7,7 +7,14 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 /// 源码守卫（v183 I1 / BUG-5782）：「按正文 bookKey 找有声书 / 字幕书」只有一个入口，
 /// 即 `packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart` 的身份换算
@@ -31,34 +38,16 @@ import '../../helpers/source_guard.dart';
 void main() {
   final Directory repoRoot = Directory.current.parent;
 
-  List<File> libDartFiles() {
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repoRoot.path, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(repoRoot.path, 'packages'),
-      ).listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          Directory(p.join(e.path, 'lib')),
-    ];
-    return <File>[
-      for (final Directory root in roots)
-        for (final FileSystemEntity f in root.listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              !f.path.endsWith('.g.dart'))
-            f,
-    ];
-  }
+  List<SourceFile> libDartFiles() => productDartSources();
 
-  String rel(File f) =>
-      p.relative(f.path, from: repoRoot.path).replaceAll(r'\', '/');
+  String rel(SourceFile f) => _repoRel(f.path);
 
   test('lib 里 getSrtBookByBookKey 只剩 fushi_core 的定义', () {
-    final List<File> files = libDartFiles();
+    final List<SourceFile> files = libDartFiles();
     expect(files.length, greaterThan(100), reason: '扫描根找错了');
     final List<String> offenders = <String>[
-      for (final File f in files)
-        if (f.readAsStringSync().contains('getSrtBookByBookKey(') &&
+      for (final SourceFile f in files)
+        if (f.text.contains('getSrtBookByBookKey(') &&
             rel(f) !=
                 'packages/fushi_core/lib/src/database/database_library.part.dart')
           rel(f),
@@ -90,8 +79,8 @@ void main() {
     // （`AudiobookRepository.findByBookKey`）已删，读登记只剩
     // `AudiobookRepository.registrationForBook`。
     final List<String> offenders = <String>[
-      for (final File f in libDartFiles())
-        if (f.readAsStringSync().contains('findByBookKey(')) rel(f),
+      for (final SourceFile f in libDartFiles())
+        if (f.text.contains('findByBookKey(')) rel(f),
     ];
     expect(
       offenders,
@@ -124,9 +113,9 @@ void main() {
       'fushi/lib/src/ops/ctl_tts_routes.dart': '漫画有声成品导入判是否覆盖已登记的清单行',
     };
     final List<String> offenders = <String>[
-      for (final File f in libDartFiles())
+      for (final SourceFile f in libDartFiles())
         if (!rowLevel.containsKey(rel(f)) &&
-            f.readAsStringSync().contains('getAudiobookByBookKey('))
+            f.text.contains('getAudiobookByBookKey('))
           rel(f),
     ];
     expect(
@@ -166,11 +155,10 @@ void main() {
           '删书前快照 audiobooks 行登记的原件路径、判有没有原件（两表的行逐一看）',
     };
     final RegExp field = RegExp(r'\baudiobooksRow\b');
-    bool usesField(File f) =>
-        field.hasMatch(maskComments(f.readAsStringSync()));
+    bool usesField(String text) => field.hasMatch(maskComments(text));
     final List<String> offenders = <String>[
-      for (final File f in libDartFiles())
-        if (!rowLevel.containsKey(rel(f)) && usesField(f)) rel(f),
+      for (final SourceFile f in libDartFiles())
+        if (!rowLevel.containsKey(rel(f)) && usesField(f.text)) rel(f),
     ];
     expect(
       offenders,
@@ -182,7 +170,11 @@ void main() {
     for (final String path in rowLevel.keys) {
       final File f = File(p.join(repoRoot.path, path));
       expect(f.existsSync(), isTrue, reason: '白名单里的 $path 已不存在，删掉这一条');
-      expect(usesField(f), isTrue, reason: '$path 已不再读 audiobooksRow，从白名单删掉');
+      expect(
+        usesField(f.readAsStringSync()),
+        isTrue,
+        reason: '$path 已不再读 audiobooksRow，从白名单删掉',
+      );
     }
   });
 
@@ -204,10 +196,8 @@ void main() {
     };
     final RegExp create = RegExp(r'\b(?:ensureAudiobookRow|upsertAudiobook)\(');
     final List<String> offenders = <String>[
-      for (final File f in libDartFiles())
-        if (!direct.containsKey(rel(f)) &&
-            create.hasMatch(f.readAsStringSync()))
-          rel(f),
+      for (final SourceFile f in libDartFiles())
+        if (!direct.containsKey(rel(f)) && create.hasMatch(f.text)) rel(f),
     ];
     expect(
       offenders,

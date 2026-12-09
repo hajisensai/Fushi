@@ -1481,6 +1481,31 @@ class HostStaleTest(FixtureTest):
         proc = self.stale(FUSHI_A_LIB=server_env["FUSHI_A_LIB"])
         self.assertEqual(self.status(proc), "prepare")
 
+    def test_app_scope_is_the_packaged_prebuilts(self) -> None:
+        # A CI platform job builds the release form of every library `flutter build` packages (no
+        # test_features, no stamp, no id_audit variant) and then runs the app (ci/comprehensive-test). It
+        # declares FUSHI_HOST_LIBS_BUILT=app: those packaged prebuilts are what the run loads.
+        packaged = {
+            "native/fushi_a/prebuilt/linux-x64/libfushi_a.so": "fushi_a",
+            "native/fushi_b/prebuilt/linux-x64/libfushi_b.so": "fushi_b",
+        }
+        for rel in packaged:
+            lib = self.tmp / rel
+            lib.parent.mkdir(parents=True, exist_ok=True)
+            lib.write_bytes(b"release build, no stamp")
+        # Undeclared, the same files are stale test libraries (and the id_audit variant is missing).
+        self.assertEqual(self.status(self.stale()), "prepare")
+        proc = self.stale(FUSHI_HOST_LIBS_BUILT="app")
+        self.assertEqual(self.status(proc), "external", proc.stdout.decode())
+        # Only the packaged libraries, never the id_audit variant (it is not bundled).
+        self.assertEqual(self.states(proc), {rel: "external" for rel in packaged})
+        # A declaration whose files are not there is a broken caller, not a check result.
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/libfushi_b.so").unlink()
+        broken = self.tool("host-stale", self.PLATFORM, check=False, env=clean_env(FUSHI_HOST_LIBS_BUILT="app"))
+        self.assertEqual(broken.returncode, 1)
+        self.assertNotIn(b"status\t", broken.stdout)
+        self.assertIn(b"libfushi_b.so", broken.stderr)
+
     def test_override_is_the_callers_and_always_listed(self) -> None:
         self.build_all()
         other = self.tmp / "elsewhere" / "libfushi_b.so"

@@ -7,6 +7,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
+
 /// 自更新栈合一（架构重构 Q1 / update-stack-fork）的结构守卫。
 ///
 /// 收口之后每类事实只有一个**归属**，这里按「白名单归属」守，而不是黑名单字面量：
@@ -48,17 +51,11 @@ void main() {
 
   String rel(File f) => f.path.replaceAll(r'\', '/');
 
-  final List<File> libFiles = <File>[
-    ...dartFilesUnder('lib'),
-    for (final Directory pkg in Directory(
-      '../packages',
-    ).listSync().whereType<Directory>())
-      if (Directory('${pkg.path}/lib').existsSync())
-        ...dartFilesUnder('${pkg.path}/lib'),
-  ];
+  // `lib` + 各包的 `lib`：经共享语料（生成文件不收）。
+  final List<SourceFile> libFiles = productDartSources();
 
   final Map<String, _Scan> scans = <String, _Scan>{
-    for (final File f in libFiles) rel(f): _scan(f.readAsStringSync()),
+    for (final SourceFile f in libFiles) f.path: _scan(f.text),
   };
   _Scan scanOf(String path) =>
       scans[path] ?? _scan(File(path).readAsStringSync());

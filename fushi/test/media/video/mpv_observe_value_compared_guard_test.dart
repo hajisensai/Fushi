@@ -1,8 +1,10 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:test/test.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// 守卫（BUG-3315）：app 代码订阅 libmpv 属性一律走比值订阅
 /// `observePropertyChanges`，不得直接调用无格式的 `observeProperty`。
@@ -20,11 +22,8 @@ void main() {
   test('lib/ 下没有直接调用无格式 observeProperty', () {
     final RegExp bare = RegExp(r'\.observeProperty\(');
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final List<String> lines = e.readAsLinesSync();
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final List<String> lines = const LineSplitter().convert(e.text);
       for (int i = 0; i < lines.length; i++) {
         final String code = lines[i].split('//').first;
         if (bare.hasMatch(code)) offenders.add('${e.path}:${i + 1}');

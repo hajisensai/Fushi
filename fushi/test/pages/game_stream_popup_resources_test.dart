@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -133,7 +134,7 @@ class _StubResources implements DictionaryPopupResourceSource {
   @override
   Future<DictionaryPopupMedia?> mediaFile(String d, String p) async => null;
   @override
-  Future<String?> wordAudioRef(String e, String r) async => null;
+  Future<String?> wordAudioRef(WordAudioRequest request) async => null;
 }
 
 class _HostLookup implements GameStreamDictionaryLookup {

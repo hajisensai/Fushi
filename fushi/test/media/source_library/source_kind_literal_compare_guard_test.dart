@@ -2,12 +2,13 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
 
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 /// 来源种类只有一份登记（[SourceLibraryKind]，架构重构 E2）：代码里判「这个来源是什么种类
@@ -35,26 +36,14 @@ void main() {
     ].join('|');
     final RegExp forward = _forward(kinds);
     final RegExp backward = _backward(kinds);
-    final List<String> roots = <String>[
-      'lib',
-      for (final FileSystemEntity e in Directory('../packages').listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          p.join(e.path, 'lib'),
-    ];
     final List<String> hits = <String>[];
-    for (final String root in roots) {
-      for (final FileSystemEntity f in Directory(
-        root,
-      ).listSync(recursive: true, followLinks: false)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        if (f.path.endsWith('.g.dart')) continue;
-        final List<String> lines = f.readAsLinesSync();
-        // 注释掩成等长空白（字符串里的 `//` 不当注释），按行与原文对齐。
-        final List<String> code = maskComments(lines.join('\n')).split('\n');
-        for (int i = 0; i < lines.length; i++) {
-          if (forward.hasMatch(code[i]) || backward.hasMatch(code[i])) {
-            hits.add('${f.path}:${i + 1}: ${lines[i].trim()}');
-          }
+    for (final SourceFile f in productDartSources()) {
+      final List<String> lines = const LineSplitter().convert(f.text);
+      // 注释掩成等长空白（字符串里的 `//` 不当注释），按行与原文对齐。
+      final List<String> code = maskComments(lines.join('\n')).split('\n');
+      for (int i = 0; i < lines.length; i++) {
+        if (forward.hasMatch(code[i]) || backward.hasMatch(code[i])) {
+          hits.add('${f.path}:${i + 1}: ${lines[i].trim()}');
         }
       }
     }

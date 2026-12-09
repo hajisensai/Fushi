@@ -23,6 +23,7 @@ import 'deck.dart';
 import 'entities.dart';
 import 'ffi/fushi_fsrs_library.dart';
 import 'field_edit.dart';
+import 'media_aliases.dart';
 import 'scheduler.dart';
 import 'source_ref.dart';
 
@@ -397,6 +398,7 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
       ],
       css: v['css']! as String,
       termFieldId: v['tf'] as String?,
+      effectiveTermFieldId: v['te'] as String?,
       freqFieldId: v['qf'] as String?,
       effectiveFreqFieldId: v['qe'] as String?,
       sortFieldId: v['sf'] as String?,
@@ -409,6 +411,7 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
       },
       deletedAt: v['da'] as int?,
       builtinKey: v['bk'] as String?,
+      mediaAliases: SrsMediaAliases.fromWire(v['ma']),
       edits: _edits(reply, edits),
     );
   });

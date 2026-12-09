@@ -9,6 +9,7 @@ import 'package:fushi/src/ai/agent/ai_agent_entry.dart'
     show openAiAgentFromShortcut;
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart' show buildAiMcpHttpEndpoint;
 import 'package:fushi/src/platform/desktop/windows_owned_file_picker.dart';
+import 'package:fushi/src/platform/mobile/file_picker_copy_notice.dart';
 import 'package:fushi/src/media/video/windows_hwdec_capability.dart';
 import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
@@ -132,6 +133,7 @@ import 'package:fushi/src/lookup/desktop_lookup_startup.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_theme_sync.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
+import 'package:fushi/src/diagnostics/java_heap_probe.dart';
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
 import 'package:fushi/src/diagnostics/interaction_trail.dart';
@@ -477,6 +479,8 @@ void main([List<String> args = const <String>[]]) {
       // BUG-3286：Windows 系统文件对话框以主窗为 owner，视频全屏（TOPMOST）时不被压住。
       StartupTimeline.mark('gpu-runtime');
       installWindowsOwnedFilePicker();
+      // BUG-5967：安卓 / iOS 选择器把选中文件复制进缓存期间弹「正在准备所选文件…」。
+      installFilePickerCopyNotice();
       // BUG-3315：按 DXGI 显卡身份判定 NVDEC 能否硬解 H.264 High 10，确认支持才在
       // auto-safe 候选表末尾加 nvdec-copy（resolvePlatformHwdec 同步读这份装配值）。
       installWindowsHwdecCapability();
@@ -817,6 +821,7 @@ void main([List<String> args = const <String>[]]) {
       // 开始采样时立即采的那一次要同步读一遍 /proc（各线程 CPU、匿名映射分组…），小米
       // 平板 5 上占启动 60-70 ms：等首帧上屏、入场动效跑完再采（周期采样照旧立即开始）。
       // 启动即闪退由会话标记另行判定，不靠这一次采样。
+      JavaHeapProbe.start();
       PreviousExitLog.startMemorySampling(
         firstSampleAfter: binding.waitUntilFirstFrameRasterized.then(
           (_) => waitForUiIdle(),
@@ -824,6 +829,8 @@ void main([List<String> args = const <String>[]]) {
         probes: const <MemoryProbe>[
           processRssBreakdownProbe,
           nativeHeapProbe,
+          // Java 堆（BUG-5938）：WebView 拦截响应的页图在 Java 堆各拷一份，堆顶满即 OOM 闪退。
+          JavaHeapProbe.probe,
           processThreadCountProbe,
           // Windows 没有 anon/file/malloc 分项：私有提交 + 系统内存 / 提交余量；解码图缓存各平台都记。
           windowsMemoryProbe,
@@ -1106,12 +1113,12 @@ void main([List<String> args = const <String>[]]) {
       // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
-      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收
-      /// （[installTopLevelErrorHooks]，四个入口同一份）。
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
+      /// 再交宿主原有处理器展示（BUG-5965，[installTopLevelErrorHooks]，入口共用同一份），
+      /// 这里只管落盘。
       installTopLevelErrorHooks(
         onFlutterError: (FlutterErrorDetails details) {
           final msg = details.exceptionAsString();
-          FlutterError.presentError(details);
           // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
           // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
           // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。

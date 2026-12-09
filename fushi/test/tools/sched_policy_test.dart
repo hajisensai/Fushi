@@ -2804,4 +2804,116 @@ void main() {
       expect(schedBatchMeasuredMb(samples, 1), two);
     });
   });
+  group('node quarantine (BUG-5975)', () {
+    SchedNode trialNode({bool trial = true}) => SchedNode(
+      name: 'win',
+      platform: DistPlatform.windows,
+      capabilities: const <String>{},
+      slots: 2,
+      flutterVersion: _flutter,
+      trialOnly: trial,
+    );
+
+    test('a node on trial gets one unit, not a batch cut for a working '
+        'node', () {
+      final SchedJob j = _job(
+        'J',
+        remoteAllowed: true,
+        localAllowed: false,
+        pending: _units(120, 10000),
+      );
+      final List<SchedPlacement> placed = schedPlace(
+        _world(<SchedNode>[trialNode()], <SchedJob>[j]),
+      );
+      expect(placed.map((SchedPlacement p) => p.units.length), <int>[1, 1]);
+    });
+
+    test('a quarantined node (unhealthy) takes nothing; its units are '
+        'stalled, not never placeable', () {
+      final SchedJob j = _job(
+        'J',
+        remoteAllowed: true,
+        localAllowed: false,
+        pending: _units(3, 10000),
+      );
+      final List<SchedNode> nodes = <SchedNode>[_remote('win', healthy: false)];
+      expect(schedPlace(_world(nodes, <SchedJob>[j])), isEmpty);
+      final SchedOutlet o = schedUnitOutlet(j, j.pending.first, nodes);
+      expect(o.never, isNull);
+      expect(o.stalled, isNotNull);
+    });
+
+    test('a speculative copy (a whole batch) never goes to a node on '
+        'trial', () {
+      // An analyze: test batches never get copies (schedKindSpeculates).
+      final SchedJob j = _job(
+        'J',
+        kind: SchedJobKind.analyze,
+        remoteAllowed: true,
+        localAllowed: false,
+        running: 1,
+        runningUnits: <SchedUnit>[_u(1, 6000000)],
+      );
+      SchedWorld w({required bool trial}) => _world(
+        <SchedNode>[
+          trialNode(trial: trial),
+          _remote('lin', slots: 1, speed: 4.0),
+        ],
+        <SchedJob>[j],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'J',
+            'lin',
+            0,
+            units: <int>[1],
+            estMs: 24000000,
+            startedUs: _now - 60 * 60 * _sec,
+          ),
+        ],
+      );
+      expect(
+        schedPlace(
+          w(trial: false),
+        ).where((SchedPlacement p) => p.node == 'win' && p.duplicateOf != null),
+        isNotEmpty,
+        reason: 'a working node gets the copy',
+      );
+      expect(
+        schedPlace(w(trial: true)).where((SchedPlacement p) => p.node == 'win'),
+        isEmpty,
+      );
+    });
+  });
+
+  test('this machine books a job its client did not measure by what its '
+      'memory key measured here, the client\'s number only without that '
+      '(BUG-5976)', () {
+    final SchedJob dist = _job(
+      'D',
+      pending: _units(4, 1000),
+      memMb: 12288,
+      memScope: 'dir',
+    );
+    final String key = schedMemKey(SchedJobKind.test, 'dir');
+    final SchedNode measured = SchedNode(
+      name: kSchedLocalNode,
+      platform: DistPlatform.windows,
+      capabilities: const <String>{},
+      slots: 3,
+      memBudgetMb: 48640,
+      measuredMb: <String, int>{key: 8704},
+    );
+    expect(dist.memMbOn(_local(memBudgetMb: 48640)), 12288);
+    expect(dist.memMbOn(measured), 8704);
+    // A client's own measurement of runs here stands (heavy.dart).
+    final SchedJob leased = _job(
+      'L',
+      pending: _units(1, 1000),
+      memMb: 5000,
+      memMeasured: true,
+      memScope: 'dir',
+    );
+    expect(leased.memMbOn(measured), 5000);
+  });
 }

@@ -79,7 +79,7 @@ void main() {
 
             final String? ref = await FushiRemoteLookupClient(
               repo: repo,
-            ).lookupAudioUrl(expression: '猫', reading: 'ねこ');
+            ).lookupAudioUrl(WordAudioRequest(expression: '猫', reading: 'ねこ'));
             expect(ref, isNotNull);
             expect(
               ref!.startsWith('http'),
@@ -154,8 +154,6 @@ class _FixtureAudioLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => RemoteAudioLookup(bytes: bytes, contentType: 'audio/mp4');
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      RemoteAudioLookup(bytes: bytes, contentType: 'audio/mp4');
 }

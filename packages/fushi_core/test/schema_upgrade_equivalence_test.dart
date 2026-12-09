@@ -11,6 +11,11 @@ import 'package:test/test.dart';
 
 import 'support/real_schema_seed.dart';
 
+// 整条升级链（v75 / 各快照 → 当前版本）在调度器满载的节点上会超过默认 30 秒
+// （self-linux 上多个集成分支的 local_gate 都撞过，单独重跑即绿）；按
+// concurrent_upgrade_test 的先例给足时间。
+const Timeout _kUpgradeChainTimeout = Timeout(Duration(minutes: 3));
+
 /// F8 守卫：每一份「老库起点」按生产开库路径升到当前版本后，库的形状必须与新装库
 /// **完全等价**——表、列（类型 / NOT NULL / 默认值 / 主键位 / CHECK / COLLATE）、表选项
 /// （WITHOUT ROWID / STRICT）、外键、索引（含唯一约束生成的自动索引）逐项相等，且开库
@@ -47,7 +52,7 @@ void main() {
       seed: seedRealV75Schema,
       fromVersion: kMinSupportedSchemaVersion,
     );
-  });
+  }, timeout: _kUpgradeChainTimeout);
 
   final List<({int version, File file})> snapshots = _schemaSnapshots();
   for (final ({int version, File file}) snapshot in snapshots) {
@@ -69,7 +74,7 @@ void main() {
         },
         fromVersion: snapshot.version,
       );
-    });
+    }, timeout: _kUpgradeChainTimeout);
   }
 
   group('开库对账的测试态严格模式', () {

@@ -247,8 +247,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     clearDictionaryResult();
   }
 
-  /// 本页面的快捷键作用域。非空即启用「弹窗内输入交回宿主」的桥
-  /// （[dictionaryPopupForwardedActions] 决定交回哪些）。
+  /// 本页面的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的四个动作，
+  /// 还交回本页的 [dictionaryPopupForwardedActions]，并按本界面的计划解析；为空时桥只
+  /// 交回弹窗自己的键（BUG-5968：弹窗持焦时它们只有这一条路回到 Dart）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标
@@ -268,16 +269,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
       const <ShortcutAction>{};
 
-  /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉
-  /// 热槽 WebView 上残留的旧表。
+  /// 当前要下发给弹窗的输入表：恒含弹窗自己四个动作的键；作用域缺席时只有它们。
+  /// 每次都注入，顺带清掉热槽 WebView 上残留的旧表。
   @protected
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputSurface == null
-      ? const DictionaryPopupInputSpec()
-      : dictionaryPopupInputSpecFor(
-          registry: appModel.shortcutRegistry,
-          actions: dictionaryPopupForwardedActions,
-        );
+      dictionaryPopupInputSpecFor(
+        registry: appModel.shortcutRegistry,
+        actions: dictionaryPopupInputSurface == null
+            ? const <ShortcutAction>{}
+            : dictionaryPopupForwardedActions,
+      );
 
   /// 弹窗回传 token 的落地点。默认行为：解析出的动作只要属于
   /// [dictionaryPopupForwardedActions] 就关掉整条弹窗栈——「关闭词典」是这条桥的
@@ -291,13 +292,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   bool onDictionaryPopupInputToken(String token) {
     final ShortcutSurface? surface = dictionaryPopupInputSurface;
     if (surface == null) return false;
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: surface,
     );
-    if (action == null) return false;
-    if (!dictionaryPopupForwardedActions.contains(action)) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (!dictionaryPopupForwardedActions.contains(hit.action)) return false;
     clearDictionaryResult();
     return true;
   }
@@ -543,15 +545,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       final bool arEnabled = ReaderFushiSource.instance.autoReadOnLookup;
       if (arEnabled && dictionaryResult.entries.isNotEmpty) {
         final entry = dictionaryResult.entries.first;
-        final expression = entry.word;
-        final reading = entry.reading;
-        if (expression.isNotEmpty) {
-          _autoReadWord(
-            item,
-            expression,
-            reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+        if (entry.word.isNotEmpty) {
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
 
@@ -668,12 +663,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           result.entries.isNotEmpty) {
         final DictionaryEntry entry = result.entries.first;
         if (entry.word.isNotEmpty) {
-          _autoReadWord(
-            item,
-            entry.word,
-            entry.reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
     } finally {
@@ -854,19 +844,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }
 
   /// 查词自动发音：解析启用的音频源（[autoReadWordUnified]），优先交给**本次查词
-  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[matched] 是查词命中原文：
-  /// 词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）。
+  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[request] 是整个词条上下文
+  /// （BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
   Future<void> _autoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          _playAutoReadWord(item, expression, reading, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => _playAutoReadWord(item, request),
     );
   }
 
@@ -877,19 +864,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// [DictionaryPopupWebViewState.lazyWordAudioPlayer]；层已被关时回落 Dart 播放器。
   Future<bool> _playAutoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) {
+    WordAudioRequest request,
+  ) {
     return autoReadWordUnified(
       appModel,
-      expression,
-      reading,
+      request,
       playInWebView: DictionaryPopupWebViewState.lazyWordAudioPlayer(
         () =>
             _popup.entries.contains(item) ? item.webViewKey.webViewState : null,
       ),
-      matched: matched,
     );
   }
 
@@ -1205,6 +1188,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       },
       screen: screen,
       child: DictionaryPopupLayer(
+        // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+        shortcutRouting: DictionaryPopupShortcutRouting.stack,
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
         lookupSession: item.lookupSession,
@@ -1274,12 +1259,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 焦点，一个被绑的键就能把对话框背后的整条浮层栈关掉。与 `visible:` 的
         // `_popupHidingDialogDepth == 0` 共用判据。
         mineShortcutAction: dictionaryPopupMineShortcutAction,
-        onHostInputToken: dictionaryPopupInputSurface == null
-            ? null
-            : (String token) {
-                if (_popupHidingDialogDepth != 0) return;
-                onDictionaryPopupInputToken(token);
-              },
+        onHostInputToken: (String token) {
+          if (_popupHidingDialogDepth != 0) return;
+          routeDictionaryPopupInputToken(
+            registry: appModel.shortcutRegistry,
+            token: token,
+            hostSurface: dictionaryPopupInputSurface,
+            onHostToken: onDictionaryPopupInputToken,
+          );
+        },
         headerWidget: index == 0 ? buildPopupAudioControls() : null,
         topBarScale: dictionaryPopupTopBarScale(
           appUiScale: appModel.popupDictionary.popupUiScale,
@@ -1418,13 +1406,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 int entryIndex,
                 String matched,
                 String expression,
-                String reading,
+                WordAudioRequest wordAudio,
               ) => _openAdvancedMiningDialog(
                 webViewKey: item.webViewKey,
                 entryIndex: entryIndex,
                 matched: matched,
                 expression: expression,
-                reading: reading,
+                wordAudio: wordAudio,
               )
             : null,
       ),
@@ -1478,7 +1466,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
   }) async {
     if (!mounted) return;
     await runWithLookupPopupHidden<void>(() async {
@@ -1513,16 +1501,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],

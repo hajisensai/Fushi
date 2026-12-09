@@ -246,7 +246,8 @@ Widget _helpBody(
   );
 }
 
-/// 一张卡的状态文字（暂停 / 搁置 / 新卡 / 学习中 / 今天到期 / N 天后）。
+/// 一张卡的状态文字（暂停 / 搁置 / 新卡 / 学习中 / 今天到期 / N 天后 / 复习中（RWKV））。到期部分按
+/// [SrsBrowseRow.due] 穷举，与 [srsBrowseDueText] 同口径。
 String srsBrowseCardStatus(SrsBrowseRow c) {
   if (c.isSuspended) return t.srs_status_suspended;
   if (c.isBuried) return t.srs_browse_status_buried;
@@ -254,9 +255,13 @@ String srsBrowseCardStatus(SrsBrowseRow c) {
   if (c.queue == SrsQueue.learning || c.queue == SrsQueue.relearning) {
     return t.srs_status_learning;
   }
-  final int? days = c.dueInDays;
-  if (days == null || days <= 0) return t.srs_status_due;
-  return t.srs_status_review_in(n: days);
+  return switch (c.due) {
+    SrsBrowseDueNone() => '—',
+    SrsBrowseDueInDays(:final int days) =>
+      days <= 0 ? t.srs_status_due : t.srs_status_review_in(n: days),
+    SrsBrowseDueByRecall(:final bool dueNow) =>
+      dueNow ? t.srs_status_due : t.srs_status_review_by_recall,
+  };
 }
 
 /// 卡片状态的标签色调：浏览页手机行把状态画成行首小标签（不再拼进副标题末尾被省略号吃掉）。
@@ -266,9 +271,13 @@ FushiTagTone srsBrowseCardStatusTone(SrsBrowseRow c) {
   if (c.queue == SrsQueue.learning || c.queue == SrsQueue.relearning) {
     return FushiTagTone.warning;
   }
-  final int? days = c.dueInDays;
-  if (days == null || days <= 0) return FushiTagTone.success;
-  return FushiTagTone.neutral;
+  return switch (c.due) {
+    SrsBrowseDueInDays(:final int days) when days <= 0 => FushiTagTone.success,
+    SrsBrowseDueByRecall(dueNow: true) => FushiTagTone.success,
+    SrsBrowseDueNone() ||
+    SrsBrowseDueInDays() ||
+    SrsBrowseDueByRecall() => FushiTagTone.neutral,
+  };
 }
 
 /// 旗标颜色（0 = 无）。与 Anki 的七色同序。

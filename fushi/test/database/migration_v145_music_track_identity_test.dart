@@ -306,7 +306,11 @@ void main() {
       expect(remap, <String, String>{'new': 'old'});
       final List<MusicTrackRow> rows = await db.select(db.musicTracks).get();
       expect(rows.single.trackUid, 'old');
-      expect(rootRegistry.resolveNullable(rows.single.path), x.b);
+      // 根外路径存规范形（v187，BUG-5878）：新拼法写进来，读出的是它的规范形。
+      expect(
+        rootRegistry.resolveNullable(rows.single.path),
+        canonicalExternalPath(x.b),
+      );
       expect(rows.single.albumUid, 'albOld');
       expect(rows.single.addedAt, 1, reason: '入库时刻不被冲掉');
       expect(await _col(db, 'SELECT album_uid FROM music_albums'), <String>[

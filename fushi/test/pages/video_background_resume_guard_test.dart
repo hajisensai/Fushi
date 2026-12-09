@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -180,7 +181,7 @@ void main() {
       );
       expect(
         pauseBody.contains(
-          '_playbackHolds.acquire(PlaybackHoldReason.background)',
+          '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
         ),
         isTrue,
         reason: '续播判据在 PlaybackHoldSet 里，页面只登记持有（BUG-2544）',
@@ -197,14 +198,10 @@ void main() {
       // 参数就会悄悄退回「后台暂停、回来不续」的构造器默认值，本条即为此而设。
       final List<String> sites = <String>[];
       final List<String> missing = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
-        // 生成文件不归这类守卫管（Slang 的 strings.g.dart 里恰好有个同名 getter）。
-        if (path.endsWith('.g.dart')) continue;
-        final String raw = entity.readAsStringSync();
+      // 生成文件不归这类守卫管（Slang 的 strings.g.dart 里恰好有个同名 getter），语料默认不收。
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
+        final String raw = entity.text;
         // 先廉价子串预筛再掩码：lib/ 上千个文件，全量掩码要一分钟。
         if (!raw.contains('Video(')) continue;
         // 只看真正拿得到 media_kit `Video` 的文件：直接 import 的，或视频页的 part

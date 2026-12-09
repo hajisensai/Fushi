@@ -417,7 +417,14 @@ enum FieldRoleConsumer {
   /// 裸「意思 / 释义 / Back」按全部释义认。
   templatePreset(
     FieldRolePreference(<FushiFieldRole>[FushiFieldRole.glossary]),
-  );
+  ),
+
+  /// 复习笔记类型没显式设「单词字段」、也不是内置类型时，按字段名认单词字段（查词弹窗的复习标记、
+  /// 「不允许重复」的查重都按它匹配，BUG-5943）。只认 [FushiFieldRole.term] 的名字，`kanji` 不认
+  /// （汉字卡组的字段是单个汉字，不是挖过的词）。真正做判断的是 Rust 内核
+  /// （`native/fushi_fsrs/src/registers.rs` 的 `WORD_FIELD_NAMES`），它与本消费方的投影由
+  /// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表。
+  reviewWordField(FieldRolePreference(<FushiFieldRole>[FushiFieldRole.term]));
 
   const FieldRoleConsumer(this.preference, {this.ownNames = true});
 
@@ -557,6 +564,12 @@ const Set<FieldRoleConsumer> _cLG = <FieldRoleConsumer>{_l, _g};
 const Set<FieldRoleConsumer> _cLGT = <FieldRoleConsumer>{_l, _g, _t};
 const Set<FieldRoleConsumer> _cMG = <FieldRoleConsumer>{_m, _g};
 const Set<FieldRoleConsumer> _cMGT = <FieldRoleConsumer>{_m, _g, _t};
+const FieldRoleConsumer _w = FieldRoleConsumer.reviewWordField;
+const Set<FieldRoleConsumer> _cMW = <FieldRoleConsumer>{_m, _w};
+const Set<FieldRoleConsumer> _cGW = <FieldRoleConsumer>{_g, _w};
+const Set<FieldRoleConsumer> _cLGW = <FieldRoleConsumer>{_l, _g, _w};
+const Set<FieldRoleConsumer> _cMGW = <FieldRoleConsumer>{_m, _g, _w};
+const Set<FieldRoleConsumer> _cMLGW = <FieldRoleConsumer>{_m, _l, _g, _w};
 const Set<FieldRoleConsumer> _cML = <FieldRoleConsumer>{_m, _l};
 const Set<FieldRoleConsumer> _cMLG = <FieldRoleConsumer>{_m, _l, _g};
 const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
@@ -568,8 +581,8 @@ const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
 const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   // 猜映射（[FieldRoleConsumer.noteTypeMapping]）不整体认角色自己的字段名，只认这几个
   // （其余消费方走 [_roleByNormalizedOwnName]，到不了这里）。
-  'expression': FieldRoleAlias(_term, _cM),
-  'term': FieldRoleAlias(_term, _cM),
+  'expression': FieldRoleAlias(_term, _cMW),
+  'term': FieldRoleAlias(_term, _cMW),
   'expressionreading': FieldRoleAlias(_reading, _cM),
   'expressionfurigana': FieldRoleAlias(_furigana, _cM),
   'expressionaudio': FieldRoleAlias(_termAudio, _cM),
@@ -584,26 +597,26 @@ const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   'source': FieldRoleAlias(_source, _cM),
   'miscinfo': FieldRoleAlias(_source, _cM),
   // 词条
-  'word': FieldRoleAlias(_term, _cMLG),
-  'vocab': FieldRoleAlias(_term, _cMLG),
-  'vocabulary': FieldRoleAlias(_term, _cMLG),
-  'headword': FieldRoleAlias(_term, _cM),
-  'front': FieldRoleAlias(_term, _cMG),
-  'target': FieldRoleAlias(_term, _cM),
-  'targetword': FieldRoleAlias(_term, _cMLG),
-  '单词': FieldRoleAlias(_term, _cMLG),
-  '單詞': FieldRoleAlias(_term, _cM),
-  '生词': FieldRoleAlias(_term, _cLG),
-  '词语': FieldRoleAlias(_term, _cMG),
-  '詞語': FieldRoleAlias(_term, _cM),
-  '単語': FieldRoleAlias(_term, _cMLG),
-  '見出し語': FieldRoleAlias(_term, _cLG),
+  'word': FieldRoleAlias(_term, _cMLGW),
+  'vocab': FieldRoleAlias(_term, _cMLGW),
+  'vocabulary': FieldRoleAlias(_term, _cMLGW),
+  'headword': FieldRoleAlias(_term, _cMW),
+  'front': FieldRoleAlias(_term, _cMGW),
+  'target': FieldRoleAlias(_term, _cMW),
+  'targetword': FieldRoleAlias(_term, _cMLGW),
+  '单词': FieldRoleAlias(_term, _cMLGW),
+  '單詞': FieldRoleAlias(_term, _cMW),
+  '生词': FieldRoleAlias(_term, _cLGW),
+  '词语': FieldRoleAlias(_term, _cMGW),
+  '詞語': FieldRoleAlias(_term, _cMW),
+  '単語': FieldRoleAlias(_term, _cMLGW),
+  '見出し語': FieldRoleAlias(_term, _cLGW),
   'kanji': FieldRoleAlias(_term, _cG),
-  '词汇': FieldRoleAlias(_term, _cG),
-  '語彙': FieldRoleAlias(_term, _cG),
-  '正面': FieldRoleAlias(_term, _cG),
-  '表面': FieldRoleAlias(_term, _cG),
-  '단어': FieldRoleAlias(_term, _cM),
+  '词汇': FieldRoleAlias(_term, _cGW),
+  '語彙': FieldRoleAlias(_term, _cGW),
+  '正面': FieldRoleAlias(_term, _cGW),
+  '表面': FieldRoleAlias(_term, _cGW),
+  '단어': FieldRoleAlias(_term, _cMW),
   // 词条注音
   'furigana': FieldRoleAlias(_furigana, _cMLG),
   'wordfurigana': FieldRoleAlias(_furigana, _cLG),

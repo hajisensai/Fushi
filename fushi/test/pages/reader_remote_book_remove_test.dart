@@ -30,6 +30,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 反馈 nvlhtczbro：云端（互联）书从书架移除给两个明确的按钮。
 ///
@@ -97,6 +98,7 @@ void main() {
   Widget buildApp(RemoteBookClient client) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

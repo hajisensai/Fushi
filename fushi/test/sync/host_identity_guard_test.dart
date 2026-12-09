@@ -23,7 +23,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 final List<RegExp> _patterns = <RegExp>[
   // `x.hostId ==` / `!=` / `??` / `!` / `?.`
@@ -103,15 +104,6 @@ const Map<String, ({int count, String why})> _allowed =
       ),
     };
 
-List<Directory> _roots(Directory repo) => <Directory>[
-  Directory(p.join(repo.path, 'fushi', 'lib')),
-  for (final FileSystemEntity e in Directory(
-    p.join(repo.path, 'packages'),
-  ).listSync())
-    if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-      Directory(p.join(e.path, 'lib')),
-];
-
 bool _generated(String path) =>
     path.endsWith('.g.dart') ||
     path.endsWith('.freezed.dart') ||
@@ -127,25 +119,20 @@ void main() {
     );
     final Map<String, List<String>> hits = <String, List<String>>{};
     int scanned = 0;
-    for (final Directory root in _roots(repo)) {
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart') || _generated(e.path)) {
-          continue;
-        }
-        final String rel = p
-            .relative(e.path, from: repo.path)
-            .replaceAll(r'\', '/');
-        if (rel == _home) continue;
-        scanned++;
-        // 注释掩成等长空白，行号不变。
-        final List<String> lines = maskComments(
-          e.readAsStringSync(),
-        ).split('\n');
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i].trimLeft();
-          if (_hit(line)) {
-            (hits[rel] ??= <String>[]).add('$rel:${i + 1}: ${line.trim()}');
-          }
+    for (final SourceFile e in productDartSources()) {
+      // 语料路径相对 fushi/（`lib/...`、`../packages/...`），白名单键相对仓库根。
+      final String rel = e.path.startsWith('../')
+          ? e.path.substring(3)
+          : 'fushi/${e.path}';
+      if (_generated(rel)) continue;
+      if (rel == _home) continue;
+      scanned++;
+      // 注释掩成等长空白，行号不变。
+      final List<String> lines = e.masked.split('\n');
+      for (int i = 0; i < lines.length; i++) {
+        final String line = lines[i].trimLeft();
+        if (_hit(line)) {
+          (hits[rel] ??= <String>[]).add('$rel:${i + 1}: ${line.trim()}');
         }
       }
     }

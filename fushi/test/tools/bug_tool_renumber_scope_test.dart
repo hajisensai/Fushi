@@ -1,8 +1,8 @@
 // 行为测试：`tool/bug.dart renumber` 在**撞号态**下的作用域框定。
 //
 // 下面两个路径只是临时 git 仓库里的 fixture，不是本测试守的东西（守的是
-// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因 reindex 改了真仓库的
-// `docs/BUGS.md` 把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
+// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因新增 `docs/bugs/` 下的
+// 文件把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
 // tests-for-changes-ignore: docs/BUGS.md docs/bugs
 //
 // 背景（PR#607 那次改了 66 处手工改号）：撞号是每个 PR 合并前的必经步骤，而 renumber
@@ -309,15 +309,22 @@ void main() {
       }
     });
 
-    repoTest('base 侧条目在改号后仍在索引里，且 check 通过', () async {
+    repoTest('改号不写索引；develop 上重建后 base 侧条目仍在，且 check 通过', () async {
       final root = makeCollisionFixture(temps);
+      final before = readFile(root, 'docs/BUGS.md');
       await runBug(
         () => bug.cmdRenumber(<String>[
           '9246',
           '9250',
         ], scanner: stubScanner(<int>{9246})),
       );
+      expect(
+        readFile(root, 'docs/BUGS.md'),
+        before,
+        reason: '索引只由 develop 尖端上的 settle 重建，PR 分支上改号不写它',
+      );
 
+      bug.cmdReindex(); // develop 上的 settle 收口后重建
       final index = readFile(root, 'docs/BUGS.md');
       expect(
         index,
@@ -325,7 +332,7 @@ void main() {
         reason: 'base 侧那条不能从索引里消失',
       );
       expect(index, contains('[BUG-9250](bugs/BUG-9250-reader-restore.md)'));
-      expect(bug.cmdCheck(), 0);
+      expect(bug.cmdCheck(index: true), 0);
     });
 
     repoTest('base 侧那条即使被本 PR 顺手改过（落进了 diff 作用域），也绝不改号', () async {
@@ -354,7 +361,7 @@ void main() {
       expect(bug.cmdCheck(), 0);
     });
 
-    repoTest('reindex 幂等：改号后再跑一次索引不变', () async {
+    repoTest('reindex 幂等：改号后重建一次，再跑一次索引不变', () async {
       final root = makeCollisionFixture(temps);
       await runBug(
         () => bug.cmdRenumber(<String>[
@@ -362,10 +369,11 @@ void main() {
           '9250',
         ], scanner: stubScanner(<int>{9246})),
       );
-      final afterRenumber = readFile(root, 'docs/BUGS.md');
       bug.cmdReindex();
-      expect(readFile(root, 'docs/BUGS.md'), afterRenumber);
-      expect(bug.cmdCheck(), 0);
+      final rebuilt = readFile(root, 'docs/BUGS.md');
+      bug.cmdReindex();
+      expect(readFile(root, 'docs/BUGS.md'), rebuilt);
+      expect(bug.cmdCheck(index: true), 0);
     });
   });
 

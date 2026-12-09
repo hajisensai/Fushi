@@ -190,6 +190,30 @@ void main() {
       expect((await store.chapter(bookUid: uid, chapterKey: ch))?.page, 8);
     });
 
+    // BUG-5966：没有别的写者、开章不翻页就关：不写、不换戳（同一条裁决，fushi_core）。
+    test('没有别的写者、没翻过：关章 flush 不写、戳原样', () async {
+      final MangaChapterSession session = store.openChapterSession(
+        bookUid: uid,
+        chapterKey: ch,
+        opened: opened,
+        fractionOf: _paged,
+      );
+      addTearDown(session.close);
+      final MangaChapterCommitOutcome outcome = await session.commit(
+        page: opened.page,
+        fraction: 0,
+      );
+      expect(outcome, isA<MangaChapterAligned>());
+      expect(
+        (await store.chapter(bookUid: uid, chapterKey: ch))?.updatedAt,
+        opened.updatedAt,
+      );
+      expect(
+        await session.commit(page: opened.page + 1, fraction: 0),
+        isA<MangaChapterWritten>(),
+      );
+    });
+
     test('外部落地已是会话的位置：只挪基线；读到末页的读完标记照常写', () async {
       final MangaChapterSession session = store.openChapterSession(
         bookUid: uid,

@@ -116,11 +116,11 @@ void main() {
     ]);
   });
 
-  test('反馈日志：数据位置段排在最末尾（尾部截断时最后才丢），且只出现一次', () {
+  test('反馈日志：数据位置段排在最末尾（尾部截断时最后才丢），且只出现一次', () async {
     svc.log('Reader.parse', 'FormatException: bad epub');
     svc.logDiagnostic('UpdateChecker.httpGet', 'timeout');
     svc.logDataLocation('AppPaths.androidLocation', 'MARK-DATA-LOCATION');
-    final String text = collectFeedbackLogText(includeDebugLog: false);
+    final String text = await collectFeedbackLogText(includeDebugLog: false);
     final int section = text.indexOf('==== data location diagnostics ====');
     expect(section, greaterThan(text.indexOf('FormatException')));
     expect(section, greaterThan(text.indexOf('timeout')));

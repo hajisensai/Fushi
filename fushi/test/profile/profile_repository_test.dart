@@ -264,6 +264,90 @@ void main() {
       );
     });
 
+    // BUG-5990：同步 / 互联开关是这台设备的通道状态。以前它们随 Profile 走，切到一个
+    // 从没开过同步的 Profile（快照里没有这些键）时 apply 的剪枝把它们删回默认（关）：
+    // 配对还在，开关却关了。
+    const Map<String, String> deviceChannelPrefs = <String, String>{
+      'sync_interconnect_enabled': 'b:true',
+      'sync_server_enabled': 'b:true',
+      'sync_auto_enabled': 'b:true',
+      'interconnect_sync_auto': 'b:true',
+      'interconnect_sync_content': 'b:true',
+      'interconnect_sync_manga_content': 'b:true',
+      'backup_merge_import_settings': 'b:true',
+      'network_proxy_mode': 's:system',
+      'update_auto_install': 'b:true',
+      'desktop_close_to_tray': 'b:true',
+    };
+
+    test('BUG-5990: switching to a profile that never had sync on keeps this '
+        "device's sync / interconnect switches", () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      // 老 Profile 建于开同步之前：快照里只有普通设置。
+      final older = await repo.createProfile('Older');
+      await db.setPref('font_size', '16');
+      await repo.snapshotCurrentSettings(older);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        await db.setPref(e.key, e.value);
+      }
+      final current = await repo.createProfile('Current');
+      await repo.snapshotCurrentSettings(current);
+      expect(
+        (await _prefKeys(
+          db,
+          current,
+        )).intersection(deviceChannelPrefs.keys.toSet()),
+        isEmpty,
+        reason: '设备通道键不进 Profile 快照',
+      );
+
+      await repo.applyProfile(older);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        expect(
+          await db.getPref(e.key),
+          e.value,
+          reason: '${e.key} 被切 Profile 剪回了默认',
+        );
+      }
+      expect(await db.getPref('font_size'), '16', reason: '普通设置照常随 Profile');
+    });
+
+    test('BUG-5990: a snapshot captured before the fix cannot write its stale '
+        'sync switch values back', () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      final pid = await repo.createProfile('Legacy');
+      // 修复前的快照：那时设备通道键随 Profile，快照里存着「关」。
+      await db.replaceProfileSettings(pid, <ProfileSettingsCompanion>[
+        for (final String key in deviceChannelPrefs.keys)
+          ProfileSettingsCompanion.insert(
+            profileId: pid,
+            category: 'pref',
+            key: key,
+            value: 'b:false',
+          ),
+        ProfileSettingsCompanion.insert(
+          profileId: pid,
+          category: 'pref',
+          key: 'font_size',
+          value: '20',
+        ),
+      ]);
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        await db.setPref(e.key, e.value);
+      }
+
+      await repo.applyProfile(pid);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        expect(await db.getPref(e.key), e.value, reason: e.key);
+      }
+      expect(await db.getPref('font_size'), '20');
+    });
+
     test(
       'BUG-1019: audiobook progress/speed + override_title survive a '
       'profile switch (not snapshotted, not pruned, not restored stale)',

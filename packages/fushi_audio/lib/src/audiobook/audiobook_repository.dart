@@ -485,16 +485,9 @@ class AudiobookRepository {
                   : null,
           };
 
-    final int deleted = await _db.transaction(() async {
-      int rows = 0;
-      for (final SrtBookRow srt in srtRows) {
-        rows += await _db.deleteSrtBookByUid(srt.uid);
-      }
-      // 正文书绑定：cue 在正文 bookKey 命名空间（没有 audiobooks 行、只剩配对行时也在
-      // 那里），一并删；它也清 bookKey 的书架登记。
-      if (bookKey != null) rows += await _db.deleteAudiobookByBookKey(bookKey);
-      return rows;
-    });
+    // 行的删除只有 fushi_core 一份（[FushiDatabase.deleteAudiobookIdentityRows]）：备份
+    // 筛选与 v187 存量修复在裸库上走同一个；这里只多墓碑与本地文件两件 app 侧的事。
+    final int deleted = await _db.deleteAudiobookIdentityRows(audiobookId);
     if (deleted > 0 && tombstone != null) {
       try {
         await _db.writeSyncDeletionTombstone(

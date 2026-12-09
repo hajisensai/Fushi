@@ -14,6 +14,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 拍板台 `design-b3-d3-playlist-ledger` 守卫：选择器副本（导入链：选择器 / iOS 收件箱）的
@@ -82,13 +83,16 @@ void main() {
     expect(src, contains('enginePaths.pickedVideoCopiesDirectory()'));
     // 写入口唯一：别处不许拿到区域目录自己往里写。
     final List<String> writers = <String>[
-      for (final File f in <File>[
-        ..._dartUnder('lib'),
-        ..._dartUnder('../packages/fushi_engine/lib'),
+      for (final SourceFile f in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ])
         if (!f.path.endsWith('engine_paths.dart') &&
-            _code(f).contains('pickedVideoCopiesDirectory()'))
-          _rel(f),
+            f.masked.contains('pickedVideoCopiesDirectory()'))
+          _rel(f.path),
     ];
     expect(writers, <String>[
       'packages/fushi_engine/lib/media/video/video_local_files.dart',
@@ -97,8 +101,8 @@ void main() {
 
   test('收件箱批次根只取 AppPaths.inboxImportsDirectory()', () {
     int calls = 0;
-    for (final File f in _dartUnder('lib')) {
-      final String code = _code(f);
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String code = f.masked;
       if (!RegExp(
         r'ImportInbox\.(?:takeBatch|unfinishedBatches)\(',
       ).hasMatch(code)) {
@@ -120,7 +124,7 @@ void main() {
                 ),
           ),
           isTrue,
-          reason: '${_rel(f)} 的 stagingRoot: $name 不是收件箱批次区域',
+          reason: '${_rel(f.path)} 的 stagingRoot: $name 不是收件箱批次区域',
         );
       }
     }
@@ -133,17 +137,25 @@ void main() {
       r'_pickerImportCopyDirsBestEffort|keepLocalFiles)\b',
     );
     final List<String> hits = <String>[
+      for (final SourceFile f in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+          '../packages/fushi_core/lib',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
+      ])
+        if (!f.path.endsWith('picked_video_copy_landing_guard_test.dart') &&
+            retired.hasMatch(f.masked))
+          _rel(f.path),
       for (final File f in <File>[
-        ..._dartUnder('lib'),
         ..._dartUnder('test'),
-        ..._dartUnder('../packages/fushi_engine/lib'),
         ..._dartUnder('../packages/fushi_engine/test'),
-        ..._dartUnder('../packages/fushi_core/lib'),
-        ..._dartUnder('../packages/fushi_server/lib'),
       ])
         if (!f.path.endsWith('picked_video_copy_landing_guard_test.dart') &&
             retired.hasMatch(_code(f)))
-          _rel(f),
+          _rel(f.path),
     ];
     expect(hits, isEmpty);
   });
@@ -165,7 +177,7 @@ Iterable<File> _dartUnder(String root) sync* {
 String _code(File f) => maskComments(f.readAsStringSync());
 
 /// cwd 是 `fushi/`：`../packages/...` 去掉 `../`，本包的加上 `fushi/`。
-String _rel(File f) {
-  final String posix = f.path.replaceAll(r'\', '/');
+String _rel(String path) {
+  final String posix = path.replaceAll(r'\', '/');
   return posix.startsWith('../') ? posix.substring(3) : 'fushi/$posix';
 }

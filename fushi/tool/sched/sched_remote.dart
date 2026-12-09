@@ -153,7 +153,8 @@ enum SchedRemoteFailureKind {
   unreachable,
 
   /// The machine refuses what every prepare needs (distMachineFailureLine):
-  /// the node takes no work for kSchedMachineFailureFor.
+  /// the node is quarantined at once (sched_remote_nodes.dart
+  /// SchedRemoteNodeState.noteInfra), until a trial batch comes to a verdict.
   machine,
 
   /// worker_prepare failed for this snapshot's dependencies (pub get could
@@ -185,9 +186,13 @@ class SchedRemoteResult {
     this.oomKills,
     this.killedExit,
     this.infraKind,
+    this.tmpGone,
+    this.transcript,
   });
 
-  /// The worker's exit code (distRemoteExitCode applied).
+  /// The worker's exit code: the one its exit line said
+  /// (sched_worker_config.dart kDistExitMarker), else ssh's with
+  /// distRemoteExitCode applied.
   final int exitCode;
   final Duration ran;
 
@@ -227,6 +232,16 @@ class SchedRemoteResult {
   /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
   /// kDistKilledMarker).
   final int? killedExit;
+
+  /// Non-null: the batch's own temp directory, or what it put there, was
+  /// gone when the batch ended -- removed from outside while it ran
+  /// (worker_run.sh, sched_worker_config.dart kDistTmpGoneMarker,
+  /// BUG-5973); what was gone.
+  final String? tmpGone;
+
+  /// Non-null: where this machine kept the batch's ssh log, stdout and
+  /// stderr (sched_batch_logs.dart), as it did not end clean.
+  final String? transcript;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).
@@ -284,7 +299,11 @@ abstract class SchedRemote {
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
 
-  /// The commit slot [slot] holds checked out and prepared, if any.
+  /// The commit slot [slot] holds checked out and prepared, if any. Read
+  /// from the machine's record when this scheduler does not hold the slot,
+  /// so another scheduler here may change it between two calls: read it
+  /// once per use (2026-12-08: `!= null` then `!` on a second read threw in
+  /// a placement round while another scheduler released the slot).
   String? warmCommit(int slot);
 
   /// The slots whose checkout lock this node holds now: taken by [ready] or

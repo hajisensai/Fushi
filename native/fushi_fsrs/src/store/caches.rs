@@ -329,6 +329,11 @@ pub(crate) struct TypeInfo {
 }
 
 impl TypeInfo {
+    /// 这个类型的笔记有没有词条键可算（单词字段或读音字段至少一个）：都没有时 [term_keys] 恒为两个空串。
+    pub(crate) fn has_term_keys(&self) -> bool {
+        self.term_field.is_some() || self.reading_field.is_some()
+    }
+
     fn of(view: &Value, cfg: &CacheConfig) -> TypeInfo {
         let s = |v: &Value| v.as_str().unwrap_or("").to_owned();
         let fields: Vec<(String, String)> = view["fs"]
@@ -363,7 +368,8 @@ impl TypeInfo {
             sort_field: view["se"].as_str().map(str::to_owned),
             fields,
             templates,
-            term_field: view["tf"].as_str().map(str::to_owned),
+            // 生效值（registers.rs `note_type_view` 的 `te`：显式 / 内置默认，否则按字段名认）。
+            term_field: view["te"].as_str().map(str::to_owned),
             reading_field: view["bk"]
                 .as_str()
                 .and_then(|k| cfg.builtins.get(k))
@@ -611,15 +617,15 @@ fn load_types<'a>(
     Ok(())
 }
 
-/// 本 profile 全部笔记类型（含已删除的）物化视图里的文本：每个现行模板的正面、背面，再加 CSS（媒体回收的存活引用
-/// 扫这些，store/media_gc.rs）。与 Dart `SrsDbStore.noteTypesById` 物化出的 `templates` / `css` 同一份视图（内置类型的
-/// 代码默认值取缓存配置）。
+/// 本 profile 全部笔记类型（含已删除的）物化视图里媒体回收要算的存活引用来源（[NoteTypeMedia]，store/media_gc.rs）。
+/// 与 Dart `SrsDbStore.noteTypesById` 物化出的 `templates` / `css` / `mediaAliases` 同一份视图（内置类型的代码默认值取
+/// 缓存配置）。
 #[cfg(test)]
-pub(crate) fn note_type_texts(
+pub(crate) fn note_type_media(
     c: &Connection,
     profile: &str,
     cfg: &CacheConfig,
-) -> Result<Vec<String>, String> {
+) -> Result<NoteTypeMedia, String> {
     let ids = strings(
         c,
         "SELECT srs_idt(id) AS id FROM srs_entities WHERE profile_uid = srs_id(?1) AND kind = 'notetype' ORDER BY rowid",
@@ -627,7 +633,7 @@ pub(crate) fn note_type_texts(
     )?;
     let rows = entity_rows(c, &ids)?;
     let edits = edits_of(c, "notetype", &ids)?;
-    let mut out = Vec::new();
+    let mut out = NoteTypeMedia::default();
     for id in &ids {
         let Some(payload) = rows.get(id) else {
             continue;
@@ -645,13 +651,41 @@ pub(crate) fn note_type_texts(
             .and_then(|k| cfg.builtins.get(k))
             .map_or(Value::Null, |b| b.0.clone());
         let view = registers::note_type_view_of(payload, &es, &builtin)?;
-        note_type_view_texts(&view, &mut out);
+        out.add_view(&view);
     }
     Ok(out)
 }
 
-/// 一份笔记类型物化视图里媒体回收要扫的文本（[note_type_texts]）：每个现行模板的正面、背面，再加 CSS。新代的
-/// 存活引用（`gen4/cmd/media_gc.rs`）用同一份。
+/// 笔记类型给媒体回收的存活引用来源（协议 3 [note_type_media] 与新代 `gen4/cmd/media_gc.rs` 共用）：要扫引用的文本
+/// [NoteTypeMedia::texts]，与直接给出名字、不必再扫的 [NoteTypeMedia::names]。
+#[derive(Debug, Default)]
+pub(crate) struct NoteTypeMedia {
+    /// [note_type_view_texts]：模板与 CSS。
+    pub(crate) texts: Vec<String>,
+    /// [note_type_view_media_names]：媒体别名表的存储名。
+    pub(crate) names: BTreeSet<String>,
+}
+
+impl NoteTypeMedia {
+    /// 并进一份笔记类型物化视图（`registers::note_type_view_of`）。
+    pub(crate) fn add_view(&mut self, view: &Value) {
+        note_type_view_texts(view, &mut self.texts);
+        note_type_view_media_names(view, &mut self.names);
+    }
+}
+
+/// 一份笔记类型物化视图里直接点名的媒体（[NoteTypeMedia::names]）：媒体别名表（视图键 `ma`，内核已校验成裸文件名，
+/// registers.rs `media_aliases`）的存储名。模板 JS 运行时拼出原名、再经别名表解析到这些文件，模板文本里扫不到它们，
+/// 不算进存活引用就会被回收删掉（BUG-5950）。
+pub(crate) fn note_type_view_media_names(view: &Value, out: &mut BTreeSet<String>) {
+    for pair in view["ma"].as_array().into_iter().flatten() {
+        if let Some(stored) = pair[1].as_str() {
+            out.insert(stored.to_owned());
+        }
+    }
+}
+
+/// 一份笔记类型物化视图里媒体回收要扫的文本（[NoteTypeMedia::texts]）：每个现行模板的正面、背面，再加 CSS。
 pub(crate) fn note_type_view_texts(view: &Value, out: &mut Vec<String>) {
     for t in view["ts"].as_array().into_iter().flatten() {
         for side in ["front", "back"] {
@@ -788,15 +822,19 @@ pub(crate) struct NoteRow {
     pub(crate) gone: bool,
 }
 
+/// 笔记缓存行的 (`term_key`, `reading_key`)：生效的单词字段 / 读音字段的值按 [card_cache::note_term_key] 归一，没有
+/// 那个字段 = 空串。[note_row] 与 `CACHE_RULES` 8 的就地补做（store/gen4/cache.rs `refresh_term_keys`）共用。
+pub(crate) fn term_keys(n: &NoteInfo, t: Option<&TypeInfo>) -> (String, String) {
+    let key =
+        |f: Option<&str>| f.map_or_else(String::new, |f| card_cache::note_term_key(n.field(f)));
+    (
+        key(t.and_then(|t| t.term_field.as_deref())),
+        key(t.and_then(|t| t.reading_field.as_deref())),
+    )
+}
+
 pub(crate) fn note_row(n: &NoteInfo, t: Option<&TypeInfo>) -> Result<NoteRow, String> {
-    let term = match t.and_then(|t| t.term_field.as_deref()) {
-        Some(f) => card_cache::normalize_term(n.field(f)),
-        None => String::new(),
-    };
-    let reading = match t.and_then(|t| t.reading_field.as_deref()) {
-        Some(f) => card_cache::normalize_term(n.field(f)),
-        None => String::new(),
-    };
+    let (term, reading) = term_keys(n, t);
     let sort = match t.and_then(|t| t.sort_field.as_deref()) {
         Some(f) => card_cache::sort_field(n.field(f)),
         None => String::new(),

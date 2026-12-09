@@ -246,10 +246,7 @@ namespace flutter_inappwebview_plugin
           }
 
           if (windowId.has_value() && map_contains(windowWebViews, windowId.value())) {
-            auto windowWebViewArgs = windowWebViews.at(windowId.value()).get();
-            windowWebViewArgs->args->put_NewWindow(inAppWebView->webView.get());
-            windowWebViewArgs->args->put_Handled(TRUE);
-            windowWebViewArgs->deferral->Complete();
+            windowWebViews.at(windowId.value())->complete(inAppWebView->webView.get());
             windowWebViews.erase(windowId.value());
           }
 

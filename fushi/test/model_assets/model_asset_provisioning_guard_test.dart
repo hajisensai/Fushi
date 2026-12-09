@@ -51,6 +51,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
+
 /// 模型专用下载原语：出现就算模型下载。
 final RegExp _modelPrimitive = RegExp(
   r'ModelFileDownloader\(|MangaOcrModelDownloader\(|\.downloadModel\(',
@@ -193,24 +196,6 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   '../packages/fushi_server/lib/src/self_update/server_self_updater.dart':
       '服务端更新包',
 };
-
-List<String> _libRoots() => <String>[
-  'lib',
-  for (final FileSystemEntity package in Directory('../packages').listSync())
-    if (package is Directory && Directory('${package.path}/lib').existsSync())
-      '${package.path.replaceAll(r'\', '/')}/lib',
-];
-
-Iterable<String> _dartFiles(String root) sync* {
-  for (final FileSystemEntity entity in Directory(
-    root,
-  ).listSync(recursive: true)) {
-    if (entity is! File) continue;
-    final String path = entity.path.replaceAll(r'\', '/');
-    if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
-    yield path;
-  }
-}
 
 /// Dart 源码的极简词法扫描：注释（行注释、可嵌套的块注释）抹成空格；
 /// [blankStrings] 时字符串字面量的内容也抹成空格（引号与插值 `${…}` 里的代码保留）。
@@ -758,9 +743,7 @@ void main() {
     final List<String> providersStillRegistered = <String>[];
     final Set<String> seen = <String>{};
     final Map<String, String> sources = <String, String>{
-      for (final String root in _libRoots())
-        for (final String path in _dartFiles(root))
-          path: File(path).readAsStringSync(),
+      for (final SourceFile f in productDartSources()) f.path: f.text,
     };
     // 注解核对不依附「本文件下载到盘」：委托出去下载的 provider 也要核。
     final List<String> installsCallable = _openInstalls(sources);

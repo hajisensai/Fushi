@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_mask.dart';
 
 /// 在线源宿主（Mihon / LNReader / 以后的宿主）的扩展管理只有一套：仓库 / 目录 /
@@ -14,7 +15,7 @@ import '../../helpers/source_mask.dart';
 /// `OnlineSourceHost` 契约并提供自己的卡片。审计 online-host-twin-stacks 记录的
 /// 问题是两套各写一份、一边修了另一边漏——这里把「再长出第二份」判红。
 void main() {
-  final Directory lib = Directory('lib/src');
+  List<SourceFile> libSources() => dartSourcesUnder('lib/src');
 
   List<File> dartFiles(Directory dir) => dir.existsSync()
       ? dir
@@ -110,10 +111,10 @@ void main() {
       'lib/src/media/online/host/online_installed_sources_section.dart',
     };
     final List<String> offenders = <String>[
-      for (final File file in dartFiles(lib))
-        if (!allowed.contains(rel(file)))
+      for (final SourceFile file in libSources())
+        if (!allowed.contains(file.path))
           for (final String token in mechanisms)
-            if (file.readAsStringSync().contains(token)) '${rel(file)}: $token',
+            if (file.text.contains(token)) '${file.path}: $token',
     ];
     expect(offenders, isEmpty);
   });
@@ -136,21 +137,21 @@ void main() {
 
     // 反向：实现了宿主契约的类都在登记表里有对应的域（按 updateFeedKind 取）。
     final RegExp feedKind = RegExp(r'UpdateFeedKind\.(\w+Extension)\b');
-    for (final File file in dartFiles(lib)) {
-      final String text = file.readAsStringSync();
+    for (final SourceFile file in libSources()) {
+      final String text = file.text;
       if (!RegExp(
         r'implements\s+(DirectInstall|VerifiedInstall)SourceHost<',
       ).hasMatch(text)) {
         continue;
       }
       final int getter = text.indexOf('UpdateFeedKind get updateFeedKind');
-      expect(getter, isNot(-1), reason: '${rel(file)} 没有 updateFeedKind');
+      expect(getter, isNot(-1), reason: '${file.path} 没有 updateFeedKind');
       final String tail = text.substring(getter, getter + 400);
       for (final Match match in feedKind.allMatches(tail)) {
         expect(
           registry.contains('UpdateFeedKind.${match.group(1)}:'),
           isTrue,
-          reason: '${rel(file)} 的 ${match.group(1)} 没登记进宿主登记表',
+          reason: '${file.path} 的 ${match.group(1)} 没登记进宿主登记表',
         );
       }
     }
@@ -533,8 +534,7 @@ void main() {
 
   test('宿主只经 OnlineHostSlot 取，不标在用的取法只在白名单成员里', () {
     final Set<String> hosts = <String>{
-      for (final File file in dartFiles(lib))
-        ...hostClassNames(file.readAsStringSync()),
+      for (final SourceFile file in libSources()) ...hostClassNames(file.text),
     };
     expect(hosts, isNotEmpty, reason: '没找到实现宿主契约的类');
     final String appModel = stripComments(
@@ -550,13 +550,13 @@ void main() {
     }
     // 在线源域服务（OnlineSourcesHost，F7 从 AppModel 拆出）与定义处之外：宿主不另开槽位，
     // 也不用不标在用的取法。
-    for (final File file in dartFiles(lib)) {
-      final String path = rel(file);
+    for (final SourceFile file in libSources()) {
+      final String path = file.path;
       if (path.endsWith('src/models/online_sources_host.dart') ||
           path.endsWith('src/media/online/host/online_host_usage.dart')) {
         continue;
       }
-      final String source = stripComments(file.readAsStringSync());
+      final String source = file.masked;
       for (final String host in hosts) {
         expect(
           RegExp('\\bOwnedSlot<$host>').hasMatch(source),

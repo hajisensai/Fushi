@@ -44,6 +44,7 @@ import '../../integration_test/helpers/focus_driver.dart';
 import '../../integration_test/helpers/schema_settings_verifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 这些设置在 widget/unit 覆盖 harness 里观测不到「真生效」（消费点在真实
 /// WebView popup.js / 原生通知 / Android-only 更新路径 / 音量键回调 / 单例
@@ -2346,6 +2347,7 @@ void main() {
             // `StreamQueryStore.markAsClosed` 排一个零延时 timer，紧接着的
             // pending-timer 校验必红并挂到 10 分钟超时（同 home_dashboard_page_test
             // 的 bookStreamOverrides）。harness 设置页不测书封，打桩成空书架。
+            completedEpubBookKeysOneShotOverride(),
             fushiBooksProvider.overrideWith(
               (ref, language) async => const <MediaItem>[],
             ),

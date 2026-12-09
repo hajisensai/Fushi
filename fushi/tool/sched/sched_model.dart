@@ -101,6 +101,7 @@ class SchedNode {
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
+    this.trialOnly = false,
   });
 
   final String name;
@@ -169,12 +170,19 @@ class SchedNode {
   /// stayed busy, for six minutes.
   final Set<int> busySlots;
 
-  /// Remote nodes: per memory key ([schedMemKey]: the kind, and the scope
-  /// of an analyze), what one batch needs here by its measured peaks
+  /// Per memory key ([schedMemKey]: the kind, and the scope of an analyze),
+  /// what one batch needs here (this machine too, since BUG-5976) by its measured peaks
   /// (sched_stats.dart schedMeasuredBookMb) -- or more, when a batch of it
   /// was ended past this node's limit (sched_daemon.dart _measuredOn). A
   /// key without such a measurement is not in the map ([schedBookMbOn]).
   final Map<String, int> measuredMb;
+
+  /// A remote node coming out of quarantine (sched_remote_nodes.dart
+  /// SchedQuarantineState.trialOpen): healthy, but its next batch is a
+  /// single unit, so a node that still fails holds one unit, not a batch
+  /// cut for a working node (BUG-5975: wight-win took batches of up to 120
+  /// suites and failed every one).
+  final bool trialOnly;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -255,7 +263,11 @@ int? schedMeasuredOrPrior(Map<String, int> measuredMb, List<String> keys) {
 ///
 /// Measured: this machine -- the client's booking [memMb] when it is a
 /// measurement of runs here ([memMeasured], heavy_history
-/// heavyMeasuredBookMb / heavyPastCapMb); another machine -- what batches of
+/// heavyMeasuredBookMb / heavyPastCapMb), else what this scheduler's
+/// batches of the job's memory key took here ([SchedNode.measuredMb] of
+/// this machine, the same rule as another's: BUG-5976, dist_test sent the
+/// test ceiling for every batch and they booked 12288 MB at a median peak
+/// of 1-5 GB); another machine -- what batches of
 /// the job's own memory key, the first of [keys] ([schedMemKeyChain]),
 /// measured there ([SchedNode.measuredMb]: p95 + 10% of the peaks its
 /// worker reported, heavy_history heavyBookFromPeaks, or more once one was
@@ -282,7 +294,7 @@ int schedBookMbOn(
   required SchedNode node,
 }) {
   final int? measured = node.local
-      ? (memMeasured ? memMb : null)
+      ? (memMeasured ? memMb : node.measuredMb[keys.first])
       : node.measuredMb[keys.first];
   if (measured != null) return measured;
   final int prior = node.local

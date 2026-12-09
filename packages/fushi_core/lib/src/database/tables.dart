@@ -789,6 +789,19 @@ class EpubBooks extends Table {
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   DateTimeColumn get completedAt => dateTime().nullable()();
 
+  /// v187 段 4（外部 PR #4958）：[completedAt] 这一标记最后一次被写的时刻（epoch 毫秒），跨设备
+  /// 同步「读完」标记的 LWW 戳——与视频的 `video_progress.completed_stamp_at` 同形。
+  /// 0 = 本机从没写过这本书的标记；带戳的 null [completedAt] = 显式取消过读完，清除因此
+  /// 也能跨设备收敛。
+  ///
+  /// 只经数据库层的读完标记写口写（`setEpubBookCompleted` / `markEpubBookCompletedIfUnset`
+  /// / `landEpubBookCompleted`；`insertEpubBook` 收到带标记的行时同样盖戳）：本机写盖
+  /// `localSyncStampAfter`，落地对端值取对端戳（`syncStampToLand`），标记与戳在同一条语句
+  /// 里落，没有不盖戳的写法（守卫 `epub_book_finish_mark_single_writer_test.dart`）。v187
+  /// 迁移段 4 把存量已读完的行回填成 `completed_at` 的毫秒值，旧版里标的读完首次同步就能压过
+  /// 从没标过的设备。
+  IntColumn get completedStampAt => integer().withDefault(const Constant(0))();
+
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留书目（归 NULL），不连坐删条目。
   IntColumn get sourceId => integer().nullable().references(
@@ -1063,6 +1076,14 @@ class FavoriteWords extends Table {
   IntColumn get normCharOffset => integer().nullable()();
   IntColumn get normCharLength => integer().nullable()();
 
+  /// v187：收藏那一刻 [sentence] 时间窗内主 / 副字幕流的原文（`{primary-subtitle}` /
+  /// `{secondary-subtitle}`，拍板台 `design-favorite-mining-subtitle-tracks`）。批量制卡据此
+  /// 与即时制卡一样带双字幕。只有带字幕流的来源（视频页）写；其余来源与 v187 之前的存量行
+  /// 为 NULL（不回填）。口径与 `FavoriteSentences.primarySubtitle` 相同，设备本地（同
+  /// [sentence]，收藏词的上下文不进同步 wire）。
+  TextColumn get primarySubtitle => text().nullable()();
+  TextColumn get secondarySubtitle => text().nullable()();
+
   @override
   List<Set<Column>> get uniqueKeys => [
     {expression, reading, sourceType},
@@ -1118,6 +1139,16 @@ class FavoriteSentences extends Table {
   /// `video_books.stream_spec_json` 同形的 JSON（`AnimeSourceBookSpec`）。媒体服务器 /
   /// 互联对端 / 云盘按条目 id 就能找回，恒 NULL。NULL 也包括 v180 之前的旧收藏。
   TextColumn get originLocator => text().nullable()();
+
+  /// v187：收藏那一刻这句时间窗内**主字幕流**的原文（`{primary-subtitle}`，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）。收藏句本身出自主流还是副流，看它落在哪一列
+  /// 即可；另一列是另一条流同一时间窗的原文。批量制卡据此与即时制卡、网页档队列一样带
+  /// 双字幕。只有带字幕流的来源（视频页 / 网页视频）写；其余来源与 v187 之前的存量行为
+  /// NULL（不回填）。wire 可选字段 `primarySubtitle`，旧版本读到会忽略。
+  TextColumn get primarySubtitle => text().nullable()();
+
+  /// v187：同一时间窗内**副字幕流**的原文（`{secondary-subtitle}`），口径同 [primarySubtitle]。
+  TextColumn get secondarySubtitle => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};

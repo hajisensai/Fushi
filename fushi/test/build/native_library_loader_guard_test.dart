@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/dynamic_library_open_scan.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 守卫：第一方原生库（登记表 `native/crates.json` 里的 Rust crate 与 C/C++ 模块）的
 /// `DynamicLibrary.open` / `DynamicLibrary.process` 只许出现在唯一的加载器
@@ -34,28 +36,38 @@ void main() {
   final Map<String, List<DynamicLibraryOpen>> opens =
       <String, List<DynamicLibraryOpen>>{};
   final Map<String, String> sources = <String, String>{};
-  final List<Directory> roots = <Directory>[
-    Directory(p.join(repo, 'fushi', 'lib')),
-    for (final Directory pkg in Directory(
-      p.join(repo, 'packages'),
-    ).listSync().whereType<Directory>())
-      for (final String sub in const <String>['lib', 'bin'])
-        Directory(p.join(pkg.path, sub)),
-  ];
   int scanned = 0;
-  for (final Directory root in roots) {
-    if (!root.existsSync()) continue;
-    for (final File f in root.listSync(recursive: true).whereType<File>()) {
+  void scanOne(String rel, String src) {
+    scanned++;
+    // 先按文本粗筛（几千个文件逐个解析 AST 太慢），提到 DynamicLibrary 的再按 AST 判。
+    if (!src.contains('DynamicLibrary')) return;
+    final List<DynamicLibraryOpen> found = dynamicLibraryOpens(src);
+    if (found.isEmpty) return;
+    opens[rel] = found;
+    sources[rel] = src;
+  }
+
+  // app 的 lib 与各包的 lib 走共享语料（路径相对仓库根；生成文件不看）。
+  for (final SourceFile f in productDartSources()) {
+    scanOne(
+      f.path.startsWith('../')
+          ? f.path.substring('../'.length)
+          : 'fushi/${f.path}',
+      f.text,
+    );
+  }
+  // 各包的 bin/ 不在共享语料的根里（语料只收 lib），照旧自己列。
+  for (final Directory pkg in Directory(
+    p.join(repo, 'packages'),
+  ).listSync().whereType<Directory>()) {
+    final Directory bin = Directory(p.join(pkg.path, 'bin'));
+    if (!bin.existsSync()) continue;
+    for (final File f in bin.listSync(recursive: true).whereType<File>()) {
       if (!f.path.endsWith('.dart')) continue;
-      scanned++;
-      final String src = f.readAsStringSync();
-      // 先按文本粗筛（几千个文件逐个解析 AST 太慢），提到 DynamicLibrary 的再按 AST 判。
-      if (!src.contains('DynamicLibrary')) continue;
-      final List<DynamicLibraryOpen> found = dynamicLibraryOpens(src);
-      if (found.isEmpty) continue;
-      final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
-      opens[rel] = found;
-      sources[rel] = src;
+      scanOne(
+        p.relative(f.path, from: repo).replaceAll(r'\', '/'),
+        f.readAsStringSync(),
+      );
     }
   }
 

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_corpus.dart';
+
 /// BUG-2782：「默认缩放」偏好（`manga_zoom_percent`）只能由设置项写。
 ///
 /// 此前漫画页把捏合 / Ctrl+滚轮 / 双击 / 右键 ± 的会话缩放回写进这个偏好，
@@ -22,12 +24,11 @@ void main() {
     final RegExp call = RegExp(r'setMangaZoomPercent\b');
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity entity in lib.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
       scanned++;
-      final String path = entity.path.replaceAll(r'\', '/');
+      final String path = entity.path;
       if (allowed.contains(path)) continue;
-      if (call.hasMatch(entity.readAsStringSync())) offenders.add(path);
+      if (call.hasMatch(entity.text)) offenders.add(path);
     }
     expect(scanned, greaterThan(100), reason: '扫描面不能是空的');
     expect(offenders, isEmpty);

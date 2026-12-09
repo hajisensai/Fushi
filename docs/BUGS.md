@@ -7,14 +7,21 @@
 > 这样并发 agent 各写各的文件，永不在同一处产生 git 冲突；撞号也只是两个不同文件名，
 > 改个名即可，不再有冲突标记手术。
 >
-> 新建一条：`dart run tool/bug.dart new <slug> [标题...]`（取「本地 + origin/develop + 本机已预留」最大号 + 1、生成骨架、重建索引；
-> 不 fetch、不遍历其它分支；本机并行工作区共用 `.git/` 里的预留计数，取到的号互不相同）。与别的机器撞号不用提前防、不用汇报：把 develop 合进来 / rebase 之后跑
-> `dart run tool/bug.dart settle`，每组同号文件里**最早进入 develop 首父链**的那份保留原号，develop 上没有的
-> 那一份改到下一个空号并重建索引；develop 收到 push 时 CI（`bug-number-settle.yml`）在最新的 develop 尖端上
-> 跑同一判据并提交（推送被拒就整轮重算），被取消 / 乱序的 run 留下的撞号由下一次一并收口。
+> 新建一条：`dart run tool/bug.dart new <slug> [标题...]`（取「本地 + origin/develop + 本机已预留」最大号 + 1、生成骨架；
+> 不 fetch、不遍历其它分支；本机并行工作区共用 `.git/` 里的预留计数，取到的号互不相同）。
+>
+> **索引是派生物，PR 不改它。** 下面 marker 之间的索引表只由 develop 上的 `bug-number-settle.yml` 重建并推送
+> （develop 每收到一次改 `docs/bugs/` 的 push，就在最新尖端上跑 `bug.dart settle`：收口撞号 + reindex + `check --index`）。
+> PR 只增改 `docs/bugs/` 下的单文件：`new` / `renumber` / `settle` 在分支上都不写索引，`reindex` 不在 develop 尖端就拒跑，
+> `bug.dart check` 发现本分支改过索引区就报错。原因：GitHub 网页合并不认本地合并驱动，PR 与 develop 两边都改索引，
+> PR 就变成 CONFLICTING，合一次 develop 又要重跑整轮 gate。分支上的索引区被改过（旧流程留下的）时，丢掉它、只留单文件：
+> `git checkout "$(git merge-base HEAD origin/develop)" -- docs/BUGS.md`（先 `git fetch origin develop`）。
+>
+> 与别的机器撞号不用提前防、不用汇报：把 develop 合进来 / rebase 之后跑 `dart run tool/bug.dart settle`，每组同号文件里
+> **最早进入 develop 首父链**的那份保留原号，develop 上没有的那一份改到下一个空号；develop 收到 push 时 CI 在最新的
+> develop 尖端上跑同一判据并提交（推送被拒就整轮重算），被取消 / 乱序的 run 留下的撞号由下一次一并收口。
 > 手动改号用 `dart run tool/bug.dart renumber <old> <new>`
 > （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——只改文件名不改正文 H2 会让 `bugs_per_file_guard_test` 变红）。
-> 改完某条 bug 文件后：`dart run tool/bug.dart reindex` 重建下面的索引表。
 > **自动进反馈**：develop 收到 push 时 `bug-feedback-sync.yml`（`tool/bug_feedback_sync.mjs`）把「① 未修复」的条目按 BUG 号
 > 幂等同步成应用内反馈里的一条（开发者处理台可见）；勾上 `[x] ①` 自动标已修复，文件删掉 / 改号 / 标 ❌ 未复现自动结案。
 > 不用再为仓库 BUG 手动 `fushi_cli feedback submit`（细节见 `docs/agent/build.md`「仓库 BUG 同步进反馈」）。
@@ -35,18 +42,85 @@
 
 ---
 
-<!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
+<!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5198 条。点号进各自文件。
+> 共 5267 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
-| [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
+| [BUG-5993](bugs/BUG-5993-dist-mem-watch-kill-read-as-test-red.md) | 🚧 | 🚧 | dist 内存看门狗杀掉的 flutter test 以 0 退出、超限报告丢失，被当成测试红 |
+| [BUG-5992](bugs/BUG-5992-engine-interconnect-surface-stdout-pipe-closed.md) | 🚧 | 🚧 | fushi_engine interconnect_host_surface_test 在 Windows 本机偶发红：shelf 往已关闭的 stdout 管道写错误日志 |
+| [BUG-5991](bugs/BUG-5991-worker-windows-dup-case-no-proxy-msbuild.md) | ✅ | ✅ | worker-windows-dup-case-no-proxy-msbuild |
+| [BUG-5990](bugs/BUG-5990-profile-switch-resets-device-channels.md) | ✅ | ✅ | 切 Profile 把本机同步 / 互联开关剪回默认 |
+| [BUG-5988](bugs/BUG-5988-dist-flutter-tool-harness-crash-no-done.md) | 🚧 | 🚧 | dist 批次的 flutter test 进程中途崩溃，没有 done 事件，整批记红 |
+| [BUG-5987](bugs/BUG-5987-dist-lost-batch-strands-platform-only-units.md) | 🚧 | 🚧 | 批次在唯一能跑某平台的节点上断线后，这些 unit 被永久排除、作业以「没跑」结束 |
+| [BUG-5986](bugs/BUG-5986-sched-warm-commit-double-read.md) | ✅ | ✅ | 调度器放置轮次两次读槽记录、中途被别的调度器改掉后空断言崩溃 |
+| [BUG-5985](bugs/BUG-5985-guard-scan-whole-tree-timeout.md) | ✅ | ✅ | 全仓扫描型源码守卫在慢节点贴着 30 秒超时 |
+| [BUG-5984](bugs/BUG-5984-local-gate-concurrent-runs.md) | ✅ | ✅ | local_gate 同一 head 能并发跑两轮，互删 worktree、状态被改回 pending |
+| [BUG-5983](bugs/BUG-5983-dist-rerun-cut-stream-red.md) | ✅ | ✅ | dist-rerun-cut-stream-red |
+| [BUG-5982](bugs/BUG-5982-dist-scratch-tmpfs-quota.md) | ✅ | ✅ | dist-scratch-tmpfs-quota |
+| [BUG-5981](bugs/BUG-5981-migrator-test-host-join-drive-path.md) | ✅ | ✅ | data_root_migrator_test 用宿主 p.join 拼盘符路径，Linux 上与根外规范形对不上 |
+| [BUG-5980](bugs/BUG-5980-sched-slot-reused-before-remote-end.md) | ✅ | ✅ | sched-slot-reused-before-remote-end |
+| [BUG-5979](bugs/BUG-5979-local-gate-preexisting-red-deadlock.md) | 🚧 | ✅ | local_gate 合并门被 develop 既有红死锁、head 一变全项重跑 |
+| [BUG-5978](bugs/BUG-5978-sched-mem-refusal-fit-forgotten-after-run.md) | ✅ | ✅ | 调度器：内存拒收后算出的「能放下几个单元」在缩小的批次跑成后就被丢掉，下一批又按原尺寸发出去再被拒 |
+| [BUG-5977](bugs/BUG-5977-sched-stats-memory-refusal-counted-busy.md) | ✅ | ✅ | `heavy.dart --stats`：worker 的内存拒收被算成「busy (slot held by another run, never ran)」 |
+| [BUG-5976](bugs/BUG-5976-sched-local-dist-batch-books-ceiling.md) | ✅ | ✅ | 调度器：本机的 dist_test 批次一律按测试上限 12288 MB 记账，实测峰值中位只有 1–5 GB |
+| [BUG-5975](bugs/BUG-5975-sched-node-quarantine-infra-streak.md) | ✅ | ✅ | 调度器：一个节点连续 infra 失败照样接批次（wight-win 7 天 207 批 205 批 infra） |
+| [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | ✅ | dist-ssh-255-silent-exit |
+| [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | ✅ | ✅ | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |
 | [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
 | [BUG-5969](bugs/BUG-5969-sched-mem-refusal-node-wide-rest.md) | ✅ | ✅ | 调度器：一个作业的批次被 worker 内存拒收，整个节点对本机所有调度器的所有作业都歇着 |
+| [BUG-5968](bugs/BUG-5968-popup-keyboard-shortcuts-dead-in-app.md) | ✅ | ✅ | popup-keyboard-shortcuts-dead-in-app |
+| [BUG-5967](bugs/BUG-5967-picker-copy-no-feedback.md) | ✅ | ✅ | 安卓选大文件后页面几十秒毫无反应：选择器在把文件复制进缓存，没有任何提示 |
+| [BUG-5966](bugs/BUG-5966-reader-position-unchanged-save.md) | ✅ | ✅ | 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度 |
+| [BUG-5965](bugs/BUG-5965-itest-apple-shell-wait-for-home.md) | ✅ | ✅ | Windows 集成测试：Apple 设计冷启动等不到首页，测试失败后进程不退出、吃满内存 |
+| [BUG-5964](bugs/BUG-5964-linux-card-page-media-custom-scheme.md) | ✅ | ✅ | Linux：WebView 卡面里页面自己的 `<audio>` / `<video>` 指向卡面媒体时放不出来 |
+| [BUG-5963](bugs/BUG-5963-windows-webview-new-window-decline.md) | ✅ | ✅ | WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方 |
+| [BUG-5962](bugs/BUG-5962-srs-card-handlers-callable-without-gesture.md) | ✅ | ✅ | 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设 |
+| [BUG-5961](bugs/BUG-5961-linux-unwind-interposition.md) | ✅ | ✅ | Linux：引擎库导出半套 _Unwind_*，插件里的 C++ 异常一律 std::terminate（缺 /dev/input 时启动即崩） |
+| [BUG-5960](bugs/BUG-5960-windows-create-window-deferral-leak.md) | ✅ | ✅ | Windows：`onCreateWindow` 答「已处理」却不建窗时，NewWindowRequested 的 deferral 永不完成、窗口表项泄漏 |
+| [BUG-5959](bugs/BUG-5959-inappwebview-callhandler-leaks-to-page-hooks.md) | ✅ | ✅ | flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌 |
+| [BUG-5958](bugs/BUG-5958-srs-export-template-media-hash-names.md) | ✅ | ✅ | 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包 |
+| [BUG-5957](bugs/BUG-5957-audiobook-cue-split-silent-failure.md) | ✅ | ✅ | Multi-file audiobook subtitle sync breaks silently when a file length cannot be read |
+| [BUG-5956](bugs/BUG-5956-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
+| [BUG-5955](bugs/BUG-5955-audiobook-delete-leaves-paired-srt-row.md) | ✅ | ✅ | 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删） |
+| [BUG-5954](bugs/BUG-5954-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
+| [BUG-5953](bugs/BUG-5953-srs-card-links-open-without-gesture.md) | ✅ | ✅ | 卡面里模板脚本合成的 `a.click()` 不经用户操作就打开外链 / 跳来源 / 查词 |
+| [BUG-5952](bugs/BUG-5952-srs-card-key-bridge-synthetic-events.md) | ✅ | ✅ | 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销） |
+| [BUG-5951](bugs/BUG-5951-srs-card-remote-audio-ssrf.md) | ✅ | ✅ | 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF） |
+| [BUG-5950](bugs/BUG-5950-srs-card-runtime-media-unresolvable.md) | ✅ | ✅ | 卡片脚本运行时拼出的媒体文件名（_ 开头的模板素材）解析不到：卡面无 base URL，导入又把文件改成哈希名且不留原名 |
+| [BUG-5949](bugs/BUG-5949-srs-card-media-rewrite-breaks-script.md) | ✅ | ✅ | 导入模板的卡片脚本被媒体改写弄坏：CSS url() 改写不分语境，把 JS 的 glyphUrl( 改成字符串，整段脚本语法错误 |
+| [BUG-5948](bugs/BUG-5948-book-finished-mark-not-synced.md) | ✅ | ✅ | 书的读完标记不跨设备同步：桌面标了读完，手机只拿到阅读位置 |
+| [BUG-5947](bugs/BUG-5947-glookup-log-sync-write-blocks-platform-thread.md) | ✅ | ✅ | 查词卡关闭时日志同步写文件，阻塞平台线程并延迟查词恢复 |
+| [BUG-5946](bugs/BUG-5946-word-audio-tts-ignores-entry-dictionary-language.md) | ✅ | ✅ | 单词音频 TTS 兜底（系统语音）不认词条出自的词典：中日词典都装着时中文词按日语念 |
+| [BUG-5945](bugs/BUG-5945-word-audio-tts-reads-romanized-reading.md) | ✅ | ✅ | 单词音频 TTS 兜底念读音栏的转写：中文词条念拼音（qiǎng）而不是汉字（搶） |
+| [BUG-5944](bugs/BUG-5944-lookup-audio-button-hidden-with-tts-fallback.md) | ✅ | ✅ | 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响 |
+| [BUG-5943](bugs/BUG-5943-srs-imported-note-type-no-word-field.md) | ✅ | ✅ | srs-imported-note-type-no-word-field |
+| [BUG-5942](bugs/BUG-5942-alias-gate-per-op-query.md) | ✅ | ✅ | 批量写入时别名闸对同一个实体的每条修改各查一次索引「出现过没有」：换笔记类型一条笔记二十几次 |
+| [BUG-5941](bugs/BUG-5941-retype-apply-slow.md) | ✅ | ✅ | 「更改笔记类型」执行一万多条笔记要两分多钟：内核换类型段每条笔记把整条笔记的修改行按类拼好几遍、逐键整份重解析 |
+| [BUG-5940](bugs/BUG-5940-change-note-type-oom.md) | ✅ | ✅ | 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退 |
+| [BUG-5939](bugs/BUG-5939-windows-webview-texture-half-pixel.md) | ✅ | ✅ | Windows 分数 DPI 下 WebView 纹理原点落在半像素，弹窗偶发发糊错位 |
+| [BUG-5938](bugs/BUG-5938-manga-fit-request-loop.md) | ✅ | ✅ | 漫画阅读器在 0×0 视口解析文档，所有页原图 + 降采样图一齐请求，黑屏并撑爆 Java 堆 |
+| [BUG-5937](bugs/BUG-5937-srs-browse-rwkv-due-today.md) | ✅ | ✅ | 浏览页把 RWKV 牌组的复习卡全显示成「今天到期」，复习页却一张不出 |
+| [BUG-5936](bugs/BUG-5936-dict-sandbox-dark-canvas-blank-swap.md) | ✅ | ✅ | 深色主题下带脚本的词典词条换入沙箱后白底、换入时整块空白 |
+| [BUG-5935](bugs/BUG-5935-remote-dual-subtitle-lag.md) | ✅ | ✅ | remote-dual-subtitle-lag |
+| [BUG-5934](bugs/BUG-5934-video-pause-on-lookup-ignored.md) | ✅ | ✅ | 视频查词不遵守「查词时暂停」：开关关着也照停 |
+| [BUG-5933](bugs/BUG-5933-musicbrainz-recording-labels.md) | ✅ | ✅ | MusicBrainz 录音详情请求因 labels 返回 HTTP 400 |
+| [BUG-5932](bugs/BUG-5932-android-native-build-hidden-libclang.md) | ✅ | ✅ | Windows 出 Android 包：fushi_music 缺 libclang，Gradle 只报一句笼统的「要 Rust + cargo-ndk + NDK」 |
+| [BUG-5931](bugs/BUG-5931-srs-deleted-card-alias-rebuild.md) | ✅ | ✅ | 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算 |
+| [BUG-5930](bugs/BUG-5930-srs-remapped-log-alias-rebuild.md) | ✅ | ✅ | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
+| [BUG-5929](bugs/BUG-5929-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
+| [BUG-5928](bugs/BUG-5928-ankidroid-parallel-build-deck-ignored.md) | ✅ | ✅ | ankidroid-parallel-build-deck-ignored |
+| [BUG-5927](bugs/BUG-5927-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
+| [BUG-5926](bugs/BUG-5926-apkg-import-progress-weights.md) | ✅ | ✅ | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
+| [BUG-5925](bugs/BUG-5925-apkg-fushi-ext-whole-heap.md) | ✅ | ✅ | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
+| [BUG-5924](bugs/BUG-5924-video-page-server-series-art.md) | ✅ | ✅ | 视频页里不在本机库的媒体服务器剧没有背景图 / 艺术字 |
+| [BUG-5923](bugs/BUG-5923-continue-skips-marked-watched.md) | ✅ | ✅ | 「继续看」落在已标看完的集上（锚点看完只取 +1，不跳过之后已看的集） |
+| [BUG-5922](bugs/BUG-5922-masthead-title-descender-clip.md) | ✅ | ✅ | 二级页页头大字页名下伸部被裁掉（「Page background」的 g） |
+| [BUG-5921](bugs/BUG-5921-home-server-continue-art.md) | ✅ | ✅ | 首页「继续」里的服务器条目没有背景图 / 艺术字 |
+| [BUG-5920](bugs/BUG-5920-srs-browse-edit-tab-backdrop.md) | ✅ | ✅ | 复习浏览页检查器「编辑」页签的字段直接压在自定义背景图上，字看不清 |
 | [BUG-5919](bugs/BUG-5919-worker-controls-leak-into-suites-kill-real-batch.md) | ✅ | ✅ | worker 控制变量漏进被测 suite：跑 worker 脚本的测试在真 worker 上打掉所在批次 |
 | [BUG-5918](bugs/BUG-5918-local-gate-step-job-crashes-dist-clients.md) | ✅ | 🚧 | local_gate 经 StepProcesses 起 dist_test 客户端：analyze 与 tests 客户端运行中崩溃 |
 | [BUG-5917](bugs/BUG-5917-local-gate-tests-stall-on-macos-only-suite.md) | ✅ | ✅ | local_gate 的 tests 项卡在只能 macOS 跑的 onnx 守卫（self-mac 内存不够、wight-mac 不可达） |
@@ -137,6 +211,7 @@
 | [BUG-5830](bugs/BUG-5830-playlist-entry-position-dead-field.md) | ✅ | ✅ | 播放列表条目的逐集 positionMs 是没有写入方的死字段，video_position_restore 集成测试按它断言必红 |
 | [BUG-5829](bugs/BUG-5829-server-book-prune-test-keeper.md) | ✅ | ✅ | server-book-prune-test-keeper |
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | ✅ | ✅ | v183-pending-segment-gate-test-premise-gone |
+| [BUG-5827](bugs/BUG-5827-audiobook-card-studio-unreachable.md) | ✅ | ✅ | audiobook-card-studio-unreachable |
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
@@ -327,6 +402,7 @@
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5638](bugs/BUG-5638-ui-dbready-gates-as-test-seams.md) | 🚧 | 🚧 | 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回） |
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
+| [BUG-5636](bugs/BUG-5636-lookup-hide-capture-hang.md) | 🚧 | ✅ | 游戏制卡抓帧无上限且查词卡隐藏阻塞平台线程 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |

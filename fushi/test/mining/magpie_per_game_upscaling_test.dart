@@ -25,7 +25,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pref_entry_points.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -291,26 +292,17 @@ void main() {
       ]) {
         expect(anyAccess.hasMatch(probe), isTrue, reason: probe);
       }
+      // 生成文件不收：偏好读写入口只出现在手写代码里（slang 文案、drift 表定义的生成物
+      // 不调 getPref / setPref）。
       final List<String> hits = <String>[
-        for (final Directory root in <Directory>[
-          Directory('lib'),
-          for (final Directory pkg in Directory(
-            '../packages',
-          ).listSync().whereType<Directory>())
-            Directory('${pkg.path}/lib'),
-        ])
-          if (root.existsSync())
-            for (final File f
-                in root.listSync(recursive: true).whereType<File>())
-              if (f.path.endsWith('.dart'))
-                if (f.readAsStringSync() case final String src
-                    when mayHavePrefKeyCall(
-                          src,
-                          obsoleteKey,
-                          constantNames: obsoleteConstants,
-                        ) &&
-                        anyAccess.hasMatch(maskComments(src)))
-                  f.path,
+        for (final SourceFile f in productDartSources())
+          if (mayHavePrefKeyCall(
+                f.masked,
+                obsoleteKey,
+                constantNames: obsoleteConstants,
+              ) &&
+              anyAccess.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         hits,

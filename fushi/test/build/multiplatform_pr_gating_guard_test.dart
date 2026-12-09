@@ -674,9 +674,10 @@ void main() {
       'lib.fushidicts_create.restype',
       'cp -a fushi/assets/transforms',
       'fushi_server dict add',
-      '"lookup":{"dictionary":true',
+      // #4998：冒烟判据按 JSON 结构判（jq -e），不按 CLI 的紧凑排版 grep。
+      "jq -e '.lookup.dictionary == true'",
       'fushi_server serve --config',
-      '"backend":"embedded"',
+      "jq -e '.downloads.backend == \"embedded\"'",
       'name: fushi_server-linux-x64',
     ]) {
       expect(server, contains(needle), reason: 'linux-server 丢了：$needle');

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// Anti-recurrence guard. A Google OAuth client secret (`GOCSPX-...`) was once
 /// hardcoded in `google_drive_auth.dart` and leaked to a public mirror, where
@@ -33,11 +34,14 @@ void main() {
     final List<String> offenders = <String>[];
 
     int scanned = 0;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.uri.pathSegments.last == ignoredBasename) continue;
+    // 生成文件也扫：密钥泄漏守卫要管所有入库源码，生成物里出现密钥一样算泄漏。
+    for (final SourceFile entity in dartSourcesUnder(
+      'lib',
+      generated: GeneratedSources.include,
+    )) {
+      if (entity.path.split('/').last == ignoredBasename) continue;
       scanned++;
-      final String content = entity.readAsStringSync();
+      final String content = entity.text;
       for (final RegExpMatch m in googleSecret.allMatches(content)) {
         final int line =
             '\n'.allMatches(content.substring(0, m.start)).length + 1;

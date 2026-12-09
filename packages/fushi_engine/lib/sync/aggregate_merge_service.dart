@@ -303,8 +303,20 @@ class AggregateMergeService {
             originLocator: other.originLocator,
           )
         : identity;
-    if (!otherColorWins) return withOrigin;
-    return withOrigin.withColor(other.color, other.colorClock);
+    // The primary / secondary subtitle texts frozen at favorite time (v187,
+    // design-favorite-mining-subtitle-tracks) are write-once too: a side
+    // without them (an older device, or a favorite written before v187)
+    // borrows the pair from the side that recorded it. Never mixed across
+    // sides — the two were frozen together at one moment.
+    final FavoriteSentence withTracks =
+        !withOrigin.hasSubtitleTracks && other.hasSubtitleTracks
+        ? withOrigin.withSubtitleTracks(
+            primarySubtitle: other.primarySubtitle,
+            secondarySubtitle: other.secondarySubtitle,
+          )
+        : withOrigin;
+    if (!otherColorWins) return withTracks;
+    return withTracks.withColor(other.color, other.colorClock);
   }
 
   /// Content identity of a favorite sentence — delegates to the single source of

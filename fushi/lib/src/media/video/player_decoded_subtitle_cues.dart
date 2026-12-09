@@ -1,4 +1,5 @@
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 
 /// 远端直出容器里服务器抽不出的内嵌**文本**字幕轨（BUG-2590 的兼容层场景）：
 /// libmpv 正在 demux 这条流，本就会把这条轨解码成文本。与其让它把字画进画面
@@ -170,20 +171,31 @@ mergeGraphicSubtitleLiveTiming(
 ///
 /// 两边的 cue 对象原样复用（制卡流按身份认 cue）；结果按起点升序、
 /// [AudioCue.sentenceIndex] 按位置重排。
+///
+/// 「与抽取结果重叠」= 起点相同，或时间区间相交（单趟扫描，[overlappingSubtitleSpans]）。
+/// 边播边记的句子随播放增长、每记一句都重算一次，逐句扫整张抽取表会越播越慢
+/// （BUG-5935 同类）。
 List<AudioCue> mergeGraphicSubtitleTimingTables({
   required List<AudioCue> extracted,
   required List<AudioCue> live,
 }) {
   if (extracted.isEmpty) return List<AudioCue>.unmodifiable(live);
-  bool overlapsExtracted(AudioCue cue) => extracted.any(
-    (AudioCue e) =>
-        e.startMs == cue.startMs ||
-        (cue.startMs < e.endMs && e.startMs < cue.endMs),
+  final Set<int> extractedStarts = <int>{
+    for (final AudioCue e in extracted) e.startMs,
+  };
+  final List<List<int>> overlaps = overlappingSubtitleSpans(
+    primary: <SubtitleTimeSpan>[
+      for (final AudioCue cue in live) (startMs: cue.startMs, endMs: cue.endMs),
+    ],
+    secondary: <SubtitleTimeSpan>[
+      for (final AudioCue e in extracted) (startMs: e.startMs, endMs: e.endMs),
+    ],
   );
   final List<AudioCue> merged = <AudioCue>[
     ...extracted,
-    for (final AudioCue cue in live)
-      if (!overlapsExtracted(cue)) cue,
+    for (int i = 0; i < live.length; i++)
+      if (overlaps[i].isEmpty && !extractedStarts.contains(live[i].startMs))
+        live[i],
   ]..sort((AudioCue a, AudioCue b) => a.startMs.compareTo(b.startMs));
   for (int i = 0; i < merged.length; i++) {
     merged[i].sentenceIndex = i;

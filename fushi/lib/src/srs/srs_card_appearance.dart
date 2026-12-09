@@ -518,14 +518,8 @@ const String kSrsCardDefaultFontZh =
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
 
-/// 卡面字体文件的 URL 路径前缀（与媒体同域：`https://srs.local/fonts/…` 或
-/// `fushi-srs://srs.local/fonts/…`）。
+/// 卡面字体文件的 URL 路径前缀（与媒体同源，地址由 `SrsCardOrigin.fontUrl` 拼）。
 const String kSrsFontPath = '/fonts/';
-
-/// 字体文件 → 卡面虚拟域上的 URL（路径整段 percent-encode）。
-String srsCardFontUrl(String path, {required bool customScheme}) =>
-    '${customScheme ? kSrsMediaScheme : 'https'}://$kSrsMediaHost$kSrsFontPath'
-    '${Uri.encodeComponent(path)}';
 
 /// 拦截到的 URL 是不是卡面字体请求；是则返回解码后的本机路径，否则 null。
 String? srsFontPathFromUrl(Uri url) {
@@ -540,12 +534,6 @@ String? srsFontPathFromUrl(Uri url) {
     return null;
   }
 }
-
-/// 卡面虚拟域上笔顺数据的 URL 前缀（`<scheme>://srs.local/kanjivg/`，后接 KanjiVG 文件名）：
-/// 注入成 `--fushi-srs-kanjivg-base`，模板笔顺脚本有它就从本机数据取，没有（导出到 Anki）
-/// 就走 CDN。
-String srsKanjiVgUrlBase({required bool customScheme}) =>
-    '${customScheme ? kSrsMediaScheme : 'https'}://$kSrsMediaHost$kKanjiVgUrlPath';
 
 /// 拦截到的 URL 是不是笔顺数据请求；是则返回对应的字，否则 null。
 String? srsKanjiVgCharFromUrl(Uri url) {

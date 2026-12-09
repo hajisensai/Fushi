@@ -1393,6 +1393,8 @@ mixin _FushiDbStatistics
     int? sectionIndex,
     int? normCharOffset,
     int? normCharLength,
+    String? primarySubtitle,
+    String? secondarySubtitle,
   }) => transaction(() async {
     final existing =
         await (select(favoriteWords)..where(
@@ -1426,6 +1428,17 @@ mixin _FushiDbStatistics
         sectionIndex: Value(sectionIndex),
         normCharOffset: Value(normCharOffset),
         normCharLength: Value(normCharLength),
+        // v187：收藏那一刻 [sentence] 时间窗内的主 / 副字幕原文（只有视频页给），空串存 NULL。
+        primarySubtitle: Value(
+          primarySubtitle == null || primarySubtitle.isEmpty
+              ? null
+              : primarySubtitle,
+        ),
+        secondarySubtitle: Value(
+          secondarySubtitle == null || secondarySubtitle.isEmpty
+              ? null
+              : secondarySubtitle,
+        ),
         dateKey: dateKey,
         createdAt: DateTime.now().millisecondsSinceEpoch,
       ),

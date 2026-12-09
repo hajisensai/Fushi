@@ -7,6 +7,7 @@ import 'package:analyzer/dart/ast/ast.dart'
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 /// 「临时按住播放」只在 [PlaybackHoldSet] 里记账（架构重构 H6）。
@@ -24,19 +25,9 @@ import '../../helpers/source_guard.dart';
 /// 2. **「记住原来在不在播 / 是谁停的」这类名字是登记清单**，新增一个就红；
 /// 3. 每种媒体持有一个 [PlaybackHoldSet]，手机遥控查词经播放页自己的那一个。
 void main() {
-  final List<File> sources = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where(
-        (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
-      )
-      .toList();
-
-  String rel(File f) => f.path.replaceAll('\\', '/');
-
   Map<String, String> masked() => <String, String>{
-    for (final File f in sources)
-      rel(f): maskComments(f.readAsStringSync().replaceAll('\r\n', '\n')),
+    for (final SourceFile f in dartSourcesUnder('lib'))
+      f.path: maskComments(f.text.replaceAll('\r\n', '\n')),
   };
 
   test('已删的标志位、组合谓词与各媒体自备的小抽象不再写回来', () {
@@ -144,7 +135,9 @@ void main() {
     final String host = code['lib/src/sync/video_remote_host.dart']!;
     expect(
       host.contains(
-        'binding.lookupHolds.acquire(PlaybackHoldReason.remoteLookup)',
+        'binding.lookupHolds.acquire(\n'
+        '            PlaybackHoldReason.remoteLookup,\n'
+        '            pause: pause,',
       ),
       isTrue,
     );
@@ -288,5 +281,63 @@ void main() {
       code['lib/src/sync/video_remote_host.dart'],
       contains('PlaybackHoldSet('),
     );
+  });
+
+  // BUG-5934：视频页 / 网页视频页 / 手机遥控查词不看「查词时暂停」，关了照停。
+  // `acquire` 的 `pause` 已改成必填（漏传编不过）；这里再守两件编译器管不到的事。
+  group('查词类持有跟「查词时暂停」设置走', () {
+    test('查词类来源不把 pause 写死成 true', () {
+      final RegExp hardcoded = RegExp(
+        r'acquire\(\s*PlaybackHoldReason\.'
+        r'(?:lookup|companionLookup|remoteLookup|desktopLyricsLookup)\s*,\s*'
+        r'pause:\s*true',
+      );
+      // 路径 → 写死的次数 + 为什么这里本就该停。
+      const Map<String, (int, String)> allowed = <String, (int, String)>{
+        'lib/src/sync/video_remote_host.dart': (
+          1,
+          '_borrowPlayback：手机试听借走电脑播放器（seek / 播 / 停），开关关着开的'
+              '查词在第一次试听时才真正按住，关查词时回到原位续播',
+        ),
+      };
+      final Map<String, int> hits = <String, int>{};
+      masked().forEach((String path, String code) {
+        final int n = hardcoded.allMatches(code).length;
+        if (n > 0) hits[path] = n;
+      });
+      expect(hits, <String, int>{
+        for (final MapEntry<String, (int, String)> e in allowed.entries)
+          e.key: e.value.$1,
+      });
+    });
+
+    test('每个查词入口把设置传进 acquire', () {
+      final Map<String, String> code = masked();
+      // 路径 → 该处 acquire 必须带的 `pause:` 实参。
+      const Map<String, String> sites = <String, String>{
+        'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/pages/implementations/web_video_fushi_page.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/pages/implementations/reader_fushi/lookup.part.dart':
+            'pause: ReaderFushiSource.instance.pauseOnLookup',
+        'lib/src/media/manga/reader/manga_lookup_pause.dart': 'pause: enabled',
+        'lib/src/pages/implementations/music/music_lyrics_page.dart':
+            'pause: appModel.prefsRepo.musicLyricsLookupPause',
+        'lib/src/models/music_host.dart':
+            'pause: _prefsRepo.musicLyricsLookupPause',
+        'lib/src/sync/video_remote_host.dart': 'pause: pause',
+      };
+      sites.forEach((String path, String arg) {
+        expect(code[path], contains(arg), reason: path);
+      });
+      // 手机遥控查词的开关由互联域装配注入宿主。
+      expect(
+        code['lib/src/sync/sync_host_assembly.dart'],
+        contains(
+          'pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup',
+        ),
+      );
+    });
   });
 }

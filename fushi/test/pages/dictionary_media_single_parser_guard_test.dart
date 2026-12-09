@@ -7,7 +7,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 词典媒体 URL（`image://` / `dictmedia://`）只能经 fushi_engine 的
 /// `parseDictionaryMediaUrl` 解析，取到的字节只能经 `DictionaryMediaRequest.finish`
@@ -20,38 +21,19 @@ void main() {
   const String singleParser =
       '../packages/fushi_engine/lib/dictionary/dictionary_media_types.dart';
 
-  List<File> dartSources() =>
-      <Directory>[
-            Directory('lib'),
-            ...Directory('../packages')
-                .listSync()
-                .whereType<Directory>()
-                .map((Directory d) => Directory('${d.path}/lib'))
-                .where((Directory d) => d.existsSync()),
-          ]
-          .expand(
-            (Directory d) => d
-                .listSync(recursive: true)
-                .whereType<File>()
-                .where((File f) => f.path.endsWith('.dart')),
-          )
-          .toList();
-
   test('no hand-written image:// / dictmedia:// parser outside the engine', () {
     final RegExp handParse = RegExp(
       r'''scheme\s*[!=]=\s*'(image|dictmedia)'|'''
       r'''queryParameters\[\s*'dictionary'\s*\]''',
     );
     final List<String> offenders = <String>[];
-    for (final File f in dartSources()) {
-      final String norm = f.path.replaceAll(r'\', '/');
+    for (final SourceFile f in productDartSources()) {
+      final String norm = f.path;
       if (norm.endsWith(singleParser.substring(2))) continue;
       // 浏览器扩展的 HTTP 端点 `GET /api/media/dictionary?dictionary=&path=&ink=`
       // 是另一种 URL 形状（同一个 inkDictionaryMedia 出口）。
       if (norm.endsWith('fushi_sync_server/lookup.part.dart')) continue;
-      final List<String> lines = const LineSplitter().convert(
-        maskComments(f.readAsStringSync()),
-      );
+      final List<String> lines = const LineSplitter().convert(f.masked);
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i].trimLeft();
         if (handParse.hasMatch(line)) offenders.add('$norm:${i + 1}: $line');

@@ -296,7 +296,9 @@ void main() {
       final String src = File(
         'lib/src/creator/enhancements/local_audio_enhancement.dart',
       ).readAsStringSync();
-      expect(src, contains('tempo: ttsFallbackSpeedOf(appModel.prefsRepo),'));
+      // 只钉「tempo 取自 ttsFallbackSpeedOf」，不钉实参写法：偏好从哪个变量来
+      // 是调用点自己的事（3f0cff6520 改成局部 prefs 后旧钉法就伪红了）。
+      expect(src, matches(RegExp(r'tempo:\s*ttsFallbackSpeedOf\(')));
       expect(src, isNot(contains('miningAudioFollowPlaybackSpeed')));
     });
 

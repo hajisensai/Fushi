@@ -70,7 +70,25 @@ enum MangaReaderInputAction {
   readAloudPlayPause,
   readAloudPrevious,
   readAloudNext,
+
+  /// 查词弹窗自己的四个动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
+  /// 发音）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
+  /// controller 在可见弹窗上执行（BUG-5968，与手柄同一个执行体）。
+  popupNextEntry,
+  popupPrevEntry,
+  popupMineEntry,
+  popupPlayAudio,
 }
+
+/// [MangaReaderInputAction] 里查词弹窗动作 ↔ [ShortcutAction] 的一一对应（两个方向都从
+/// 这一张表派生，新增弹窗动作只改这里）。
+const Map<ShortcutAction, MangaReaderInputAction> kMangaPopupInputActions =
+    <ShortcutAction, MangaReaderInputAction>{
+      ShortcutAction.popupNextEntry: MangaReaderInputAction.popupNextEntry,
+      ShortcutAction.popupPrevEntry: MangaReaderInputAction.popupPrevEntry,
+      ShortcutAction.popupMineEntry: MangaReaderInputAction.popupMineEntry,
+      ShortcutAction.popupPlayAudio: MangaReaderInputAction.popupPlayAudio,
+    };
 
 /// 一次键盘平移移动的视口比例。按比例而非像素，1080p 与 4K 手感一致。
 const double kMangaPanStepFraction = 0.15;
@@ -136,6 +154,9 @@ MangaReaderInputAction? mangaInputActionForShortcut({
   required MangaReadingMode mode,
 }) {
   if (action == null) return null;
+  // 查词弹窗动作只在弹窗可见时由覆盖层解析出来，不受下面任何翻页 / 视野门控。
+  final MangaReaderInputAction? popupAction = kMangaPopupInputActions[action];
+  if (popupAction != null) return popupAction;
   if (action == ShortcutAction.globalToggleFullscreen) {
     return MangaReaderInputAction.toggleFullscreen;
   }
@@ -330,15 +351,43 @@ List<String> mangaCommandKeyBridgeTokens(FushiShortcutRegistry registry) {
   return tokens;
 }
 
+/// 查词弹窗自己四个动作（[kMangaPopupInputActions] 的键）当前键盘绑定的桥 token：正文
+/// WebView 持焦时弹窗的键也要回到 Dart（BUG-5968）。走命令键桥的 `popupKeys`，**只在
+/// 有可见弹窗时**截获——不然绑在弹窗动作上的 ↑ / ↓ 平时也被截走，webtoon 就失去原生
+/// 滚动，与 [kMangaCommandKeyActions]「不抢原生滚动」的前提相悖。剔除规则与
+/// [mangaCommandKeyBridgeTokens] 相同，且不与它重复。
+List<String> mangaPopupKeyBridgeTokens(FushiShortcutRegistry registry) {
+  final List<String> command = mangaCommandKeyBridgeTokens(registry);
+  final List<String> tokens = <String>[];
+  for (final ShortcutAction action in kMangaPopupInputActions.keys) {
+    for (final InputBinding binding
+        in registry.bindingsFor(action).keyboardBindings) {
+      final String token = binding.bridgeToken;
+      if (_kNavigationBridgeKeys.contains(token) ||
+          _kPanBridgeKeys.contains(token) ||
+          command.contains(token) ||
+          tokens.contains(token)) {
+        continue;
+      }
+      tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
 /// 命令键桥脚本。`forwardRepeats: false`：按住 B 不该来回加删书签；
-/// `stopPropagation: true`：与翻页桥同样独占给 Dart。
-String mangaCommandKeyBridgeScript(List<String> tokens) =>
-    webViewKeyBridgeScript(
-      handlerName: 'onMangaCommandKey',
-      keys: tokens,
-      forwardRepeats: false,
-      stopPropagation: true,
-    );
+/// `stopPropagation: true`：与翻页桥同样独占给 Dart。[popupKeys] 见
+/// [mangaPopupKeyBridgeTokens]。
+String mangaCommandKeyBridgeScript(
+  List<String> tokens, {
+  List<String> popupKeys = const <String>[],
+}) => webViewKeyBridgeScript(
+  handlerName: 'onMangaCommandKey',
+  keys: tokens,
+  popupKeys: popupKeys,
+  forwardRepeats: false,
+  stopPropagation: true,
+);
 
 /// [button] 这次按下归不归「跳到点击句」：绑定解析到它，且漫画页自己的分派计划
 /// （[ShortcutSurface.manga]）没把这个键派给别的动作。

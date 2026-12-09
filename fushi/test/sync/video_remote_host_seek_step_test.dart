@@ -18,7 +18,10 @@ void main() {
 
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    host = VideoRemoteHost(favorites: () => FavoriteSentenceRepository(db));
+    host = VideoRemoteHost(
+      favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
+    );
   });
   tearDown(() async {
     await host.dispose();

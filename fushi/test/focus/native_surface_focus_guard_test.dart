@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 架构守卫：原生表面（WebView / media_kit 画面 / 平台视图）抢走键盘焦点这一类
@@ -418,7 +419,8 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
 };
 
 class _Source {
-  _Source(this.path, this.raw) : code = maskCommentsAndStrings(raw) {
+  _Source(this.path, this.raw, {String? maskedCode})
+    : code = maskedCode ?? maskCommentsAndStrings(raw) {
     final RegExpMatch? partOf = _partOfDirective.firstMatch(raw);
     library = partOf == null
         ? path
@@ -436,12 +438,8 @@ class _Source {
 }
 
 List<_Source> _libSources() => <_Source>[
-  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true))
-    if (e is File &&
-        e.path.endsWith('.dart') &&
-        !e.path.endsWith('.g.dart') &&
-        !e.path.endsWith('.freezed.dart'))
-      _Source(e.path.replaceAll(r'\', '/'), e.readAsStringSync()),
+  for (final SourceFile e in dartSourcesUnder('lib'))
+    _Source(e.path, e.text, maskedCode: e.maskedCode),
 ];
 
 final RegExp _partOfDirective = RegExp(r"^part of '([^']+)';", multiLine: true);

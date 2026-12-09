@@ -486,13 +486,16 @@ void main() {
       File('$home/slot.sh').deleteSync();
       // The update begins right after the shim's `updating` check: df (its
       // disk check, the next step) starts it.
-      final File df = File('$fakeBin/df')
-        ..writeAsStringSync(
-          '#!/usr/bin/env bash\n'
-          'mkdir -p "\$FUSHI_WORKER_HOME/update/lock"\n'
-          'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
-          'echo "x 1 1 999999999 1% /"\n',
-        );
+      final File df = File('$fakeBin/df');
+      GitHttpsServer.writeFakeCommand(
+        df.path,
+        bash: bash,
+        script:
+            '#!/usr/bin/env bash\n'
+            'mkdir -p "\$FUSHI_WORKER_HOME/update/lock"\n'
+            'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+            'echo "x 1 1 999999999 1% /"\n',
+      );
       final ProcessResult turned = await shim('lock 1 20261025-120000-aaaa');
       df.deleteSync();
       expect(turned.exitCode, 75, reason: '${turned.stdout}${turned.stderr}');

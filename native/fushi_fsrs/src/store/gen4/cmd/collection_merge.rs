@@ -448,6 +448,7 @@ fn reassert(
                     chg: true,
                     compact: true,
                     origin: Origin::Synthesized,
+                    known: None,
                 },
             )?;
             if v["landed"]

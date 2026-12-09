@@ -190,6 +190,24 @@ void main() {
       isEmpty,
       reason: 'onUpgrade 里的台阶头要写 `if (due(N))`，不要写 `if (from < N)`',
     );
+    // 自检：锁包装层与阶梯同在时，判据认得出阶梯里的裸台阶头、不被包装层带偏。
+    expect(
+      _MigrationIndex.rawFromHeads('''
+class FushiDatabase {
+  MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, to) => lock(() => _upgradeLadderMigration.onUpgrade(m, from, to)),
+  );
+  MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
+    onUpgrade: (m, from, to) async {
+      bool due(int version) => from < version && version <= to;
+      if (due(7)) {}
+      if (from < 9) {}
+    },
+  );
+}
+'''),
+      <String>['from < 9'],
+    );
   });
 
   test('tables.dart 里确实有一批 doc 声明了版本号（判据塌成空集必须红）', () {
@@ -609,12 +627,13 @@ class _MigrationIndex {
 
   /// 阶梯里还写成裸 `from < N`（N 为整数字面量）的台阶判据（应为空）：这种台阶不看
   /// 本次目标版 `to`，测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
-  /// 按语法树取 `onUpgrade:` 闭包里的比较表达式：`due(N)` 自身的
-  /// `from < version`（右侧是形参）与 `kMinSupportedSchemaVersion` 门槛不是字面量，不算；
-  /// 注释里的 `from < 87` 不是 AST 节点，不算。
+  /// 按语法树取阶梯（`_upgradeLadderMigration` 里那个 `onUpgrade:` 闭包）里的比较表达式：
+  /// `due(N)` 自身的 `from < version`（右侧是形参）与 `kMinSupportedSchemaVersion` 门槛
+  /// 不是字面量，不算；注释里的 `from < 87` 不是 AST 节点，不算。`migration` getter 里
+  /// 还有一个 `onUpgrade:`（把整条阶梯包进跨进程升级锁，d249ec8），它不含台阶，不看。
   static List<String> rawFromHeads(String databaseSrc) => <String>[
     for (final BinaryExpression e in nodesOf<BinaryExpression>(
-      DartSource(databaseSrc).namedArgument('onUpgrade'),
+      _ladderOnUpgrade(databaseSrc),
     ))
       if (e.operator.lexeme == '<' &&
           e.leftOperand is SimpleIdentifier &&
@@ -622,6 +641,18 @@ class _MigrationIndex {
           e.rightOperand is IntegerLiteral)
         e.toSource(),
   ];
+
+  /// `_upgradeLadderMigration` 里唯一的 `onUpgrade:` 实参（阶梯闭包）。
+  static Expression _ladderOnUpgrade(String databaseSrc) {
+    final List<NamedArgument> found = <NamedArgument>[
+      for (final NamedArgument a in nodesOf<NamedArgument>(
+        DartSource(databaseSrc).body('_upgradeLadderMigration'),
+      ))
+        if (a.name.lexeme == 'onUpgrade') a,
+    ];
+    expect(found, hasLength(1), reason: '阶梯 getter 里应恰有一个 onUpgrade:');
+    return found.single.argumentExpression;
+  }
 
   static _MigrationIndex parse(String databaseSrc, _TableModel model) {
     // 阶梯窗口用结构原语定边界，别用「从 onUpgrade 往后数 N 个字符」——方法体一

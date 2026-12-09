@@ -21,9 +21,9 @@ class DistBatchResult {
     required this.exitCode,
     required this.lines,
     required this.elapsed,
-    this.infraError,
+    String? infraError,
     this.filtered = false,
-  });
+  }) : _infraGiven = infraError;
 
   /// The run selects tests by name / tag ([distTestFilterActive]): a suite
   /// with no matching test is fine, so this batch may run none of its tests
@@ -40,8 +40,24 @@ class DistBatchResult {
   final Duration elapsed;
 
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
-  /// worker died) and retries were exhausted.
-  final String? infraError;
+  /// worker died) and retries were exhausted -- or its event stream was cut
+  /// on the way ([streamCut]).
+  late final String? infraError = _infraGiven ?? streamCut;
+  final String? _infraGiven;
+
+  /// Why the event stream is no verdict although nothing failed in it: the
+  /// runner exited 0 -- which `flutter test` / `dart test` do only after
+  /// writing `done` -- yet no `done` arrived and no test reported an error.
+  /// The output was cut between the runner and here (a stream that stopped
+  /// mid-suite, every test so far a success: 2026-12-08 rerun-34 on
+  /// self-mac, called "red on both"), a failure of the node, not of the
+  /// tests. Null otherwise.
+  late final String? streamCut =
+      exitCode == 0 && summary.success == null && summary.errors.isEmpty
+      ? 'the event stream ended without its done event although the runner '
+            'exited 0 (${summary.testsCompleted} test(s) completed, none '
+            'failed): the output was cut on the way, no verdict'
+      : null;
 
   /// One summary over every `flutter test` process of the batch (the local
   /// worker may run a batch as several; IDs restart at each `start` event).

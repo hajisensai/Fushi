@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show SidecarAudioTrackFile;
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
@@ -2640,6 +2641,8 @@ class RemoteVideoInfo {
     this.coverUrl,
     this.coverPath,
     this.seriesCoverUrl,
+    this.workBackdropItemId,
+    this.workLogoItemId,
     this.positionMs = 0,
     this.positionUpdatedAtMs = 0,
     this.delayMs = 0,
@@ -2738,6 +2741,14 @@ class RemoteVideoInfo {
   /// [coverUrl] 对单集是截图，剧 / 合集卡片应优先用本字段。只在 client
   /// 本地由服务器条目派生，不进 wire。
   final String? seriesCoverUrl;
+
+  /// 作品级背景图 / 标题 logo 所在的服务器条目 id（仅媒体服务器填写；其余来源恒
+  /// null）：集取所属剧的、剧没有才取集自己的，电影取自身的（与服务器页、首页
+  /// 「继续」同一判据 `mediaServerWorkImageItemId`）。存 id 不存地址——地址带
+  /// 访问令牌、换线路就变，展示时经服务器自己的取图器现拼（BUG-5924）。只在
+  /// client 本地由服务器条目派生，不进 wire。
+  final String? workBackdropItemId;
+  final String? workLogoItemId;
 
   /// 远端播放列表的剧集（TODO-885）。空 = 单视频（向后兼容）；length>1 = 多集播放列表。
   final List<RemoteVideoEpisode> episodes;
@@ -2859,6 +2870,8 @@ class RemoteVideoInfo {
     coverUrl: coverUrl,
     coverPath: coverPath,
     seriesCoverUrl: seriesCoverUrl,
+    workBackdropItemId: workBackdropItemId,
+    workLogoItemId: workLogoItemId,
     positionMs: positionMs,
     positionUpdatedAtMs: positionUpdatedAtMs,
     delayMs: delayMs,
@@ -2941,6 +2954,8 @@ class RemoteVideoInfo {
     String? coverUrl,
     String? coverPath,
     String? seriesCoverUrl,
+    String? workBackdropItemId,
+    String? workLogoItemId,
     String? subtitleFileName,
     List<RemoteVideoEmbeddedSubtitleTrack>? embeddedSubtitleTracks,
     int? positionMs,
@@ -2970,6 +2985,8 @@ class RemoteVideoInfo {
     coverUrl: coverUrl ?? this.coverUrl,
     coverPath: coverPath ?? this.coverPath,
     seriesCoverUrl: seriesCoverUrl ?? this.seriesCoverUrl,
+    workBackdropItemId: workBackdropItemId ?? this.workBackdropItemId,
+    workLogoItemId: workLogoItemId ?? this.workLogoItemId,
     positionMs: positionMs ?? this.positionMs,
     positionUpdatedAtMs: positionUpdatedAtMs ?? this.positionUpdatedAtMs,
     delayMs: delayMs ?? this.delayMs,
@@ -3695,6 +3712,22 @@ abstract interface class MediaLinkSyncHost {
 
   /// 把 client 上报的清单按 LWW 并入 host DB，返回并入后的 host 清单。
   Future<MediaLinkManifest> mergeMediaLinkManifest(MediaLinkManifest incoming);
+}
+
+/// host 端「书读完标记清单」的**可选**能力（BUG-5948，`book_finish_mark_sync.dart`）。
+///
+/// 与 [MediaLinkSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 →
+/// `/api/library/book-finish-marks` 404，能力位 `liveLibrary.bookFinishMarks=false`，client 记
+/// 一条「对端版本过旧」后跳过这一项。
+abstract interface class BookFinishMarkSyncHost {
+  /// host 书库里写过读完标记的书（含显式取消过的）的清单。纯读。
+  Future<BookFinishMarkManifest> getBookFinishMarkManifest();
+
+  /// 把 client 上报的清单逐书按戳并入 host 的 `epub_books`（同一个落地写口），返回并入后的
+  /// host 清单。
+  Future<BookFinishMarkManifest> mergeBookFinishMarkManifest(
+    BookFinishMarkManifest incoming,
+  );
 }
 
 /// host 端「收下对端注册的流媒体书」的**可选**能力（拍板台 Z2OhxAjKVv，

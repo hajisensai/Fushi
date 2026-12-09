@@ -1,12 +1,12 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
-import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_custom_layouts.dart';
+
+import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// 「外观 › 自定义布局」集中入口的守卫（拍板台 JONk4qmF8V：自定义布局拆出来统一
 /// 管理）。
@@ -28,15 +28,8 @@ void main() {
 
   Set<String> scanEditors() {
     final Set<String> found = <String>{};
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final CompilationUnit unit = parseString(
-        content: entity.readAsStringSync(),
-        throwIfDiagnostics: false,
-      ).unit;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final CompilationUnit unit = entity.unit;
       for (final CompilationUnitMember d in unit.declarations) {
         if (d is! ClassDeclaration) continue;
         final String name = d.namePart.typeName.lexeme;

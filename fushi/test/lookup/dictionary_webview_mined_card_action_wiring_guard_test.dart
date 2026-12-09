@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// 反馈 -xJWu33WgJ / pcBy9h7D3_：查词页结果区点 ✓（这个词以前就制过卡）静默无反应。
 ///
 /// app 内的弹窗 WebView 一律注入 `window.__fushiMinedCardActionNative = true`
@@ -42,11 +44,8 @@ void main() {
   test('能制卡的 app 内弹窗 WebView 都接了 ✓ / ☆ / ↗ 的宿主回调', () {
     final List<String> violations = <String>[];
     int mining = 0;
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String source = f.readAsStringSync();
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String source = f.text;
       for (final String args in constructorArgs(source)) {
         // 类自身的构造函数声明（`const DictionaryPopupWebView({`）不是调用点。
         if (args.startsWith('DictionaryPopupWebView({')) continue;

@@ -6,6 +6,11 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
+
+// [resolveDictionaryPopupInputToken] 的返回类型，宿主直接用。
+export 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show SurfaceShortcutHit;
 
 /// 查词弹窗（纯原生 WebView）要交回宿主页面的输入集合。
 ///
@@ -56,42 +61,35 @@ class DictionaryPopupInputSpec {
       'DictionaryPopupInputSpec(keys: $keyTokens, mouse: $mouseButtons)';
 }
 
-/// 把 [actions] 在 [scope] 下的**当前**键盘/鼠标绑定导出成弹窗 token 表。
+/// 把 [actions] 的**当前**键盘/鼠标绑定导出成弹窗 token 表，并恒带上查词弹窗自己四个
+/// 动作（[ShortcutScope.dictionaryPopup]）的键盘绑定。
 ///
-/// 顺序按 [actions] 的迭代序 + 各自绑定序，稳定可比较（widget 的 `didUpdateWidget`
-/// 靠 spec 相等性决定要不要重新注入，顺序抖动会造成无谓的重复注入）。同一 token
-/// 在多个 action 上重复绑定时只保留一次。
+/// 顺序：弹窗动作在前，其后按 [actions] 的迭代序 + 各自绑定序，稳定可比较（widget 的
+/// `didUpdateWidget` 靠 spec 相等性决定要不要重新注入，顺序抖动会造成无谓的重复注入）。
+/// 同一 token 在多个 action 上重复绑定时只保留一次。
 ///
-/// **恒减去 [ShortcutScope.dictionaryPopup] 已占用的绑定**：切词条 / 制卡是**弹窗内**
-/// 的动作，必须在弹窗里生效，宿主不能把它们抢走。这条是不变式而不是各宿主的选项——
-/// 视频页尤其需要：它的 dismiss 语义是「浮层可见时**任一**已映射的视频快捷键先关浮层」
-/// （BUG-924），整个 video scope 都要转发，与弹窗内动作撞键的概率最高。放在数据层做
-/// 减法，JS 侧就不必再判一次 scope。
+/// **弹窗动作的键必须交回宿主**（BUG-5968）：app 内宿主给 popup.js 注入的键盘绑定是
+/// `null`（同一次按键不能让 JS 与 Flutter 各制一张卡，Dart 是唯一消费者），所以弹窗持焦
+/// 时它的键只能经这座桥回到宿主，再按宿主界面的分派计划解析——计划里弹窗是一层条件
+/// 覆盖层，命中就在弹窗上执行（[resolveDictionaryPopupInputToken]）。此前这里反而把弹窗
+/// 的键从转发表里**减掉**，指望 JS 自己处理，于是弹窗一持焦，词条导航 / 制卡 / 发音的
+/// 键盘绑定就全部失效。与宿主动作撞键时谁赢由计划里覆盖层的位置决定，这里不判。
 DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
   required FushiShortcutRegistry registry,
   required Iterable<ShortcutAction> actions,
 }) {
-  final Set<String> reservedKeys = <String>{};
-  final Set<int> reservedButtons = <int>{};
-  for (final ShortcutAction action in ShortcutAction.actionsForScope(
-    ShortcutScope.dictionaryPopup,
-  )) {
-    final ShortcutBindingSet bindings = registry.bindingsFor(action);
-    reservedKeys.addAll(bindings.keyboardBindings.map((b) => b.serialize()));
-    reservedButtons.addAll(bindings.mouseBindings.map((b) => b.button));
-  }
-
   final List<String> keys = <String>[];
   final List<int> buttons = <int>[];
-  for (final ShortcutAction action in actions) {
+  for (final ShortcutAction action in <ShortcutAction>[
+    ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+    ...actions,
+  ]) {
     final ShortcutBindingSet bindings = registry.bindingsFor(action);
     for (final InputBinding kb in bindings.keyboardBindings) {
       final String token = kb.serialize();
-      if (reservedKeys.contains(token)) continue;
       if (!keys.contains(token)) keys.add(token);
     }
     for (final MouseBinding mb in bindings.mouseBindings) {
-      if (reservedButtons.contains(mb.button)) continue;
       if (!buttons.contains(mb.button)) buttons.add(mb.button);
     }
   }
@@ -108,34 +106,29 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
 /// 动作的**全部**键位（PageDown / ↓ / 空格 …）都从弹窗里截走，弹窗就没法用这些键
 /// 滚动释义。本统一只针对左右键，所以只追加 ← / →，且只在该键此刻在宿主 [surface]
 /// 上仍解析成 [pageTurnActions] 之一时追加——用户把左右键改绑到别处，弹窗里的左右键
-/// 原样留给弹窗。[ShortcutScope.dictionaryPopup] 自己占用的键恒不追加（与
-/// [dictionaryPopupInputSpecFor] 同一条不变式）。
+/// 原样留给弹窗。判定按弹窗**可见**时的计划（含查词弹窗覆盖层）：用户把 ← / → 绑给了
+/// 弹窗动作、且该界面的覆盖层排在页面层之前时，它此刻解析成弹窗动作而不是翻页，不追加
+/// （它已作为弹窗动作的键在表里）。
 DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
   DictionaryPopupInputSpec base, {
   required FushiShortcutRegistry registry,
   required ShortcutSurface surface,
   required Set<ShortcutAction> pageTurnActions,
 }) {
-  final Set<String> reserved = <String>{
-    for (final ShortcutAction action in ShortcutAction.actionsForScope(
-      ShortcutScope.dictionaryPopup,
-    ))
-      for (final InputBinding kb
-          in registry.bindingsFor(action).keyboardBindings)
-        kb.serialize(),
-  };
   final List<String> keys = List<String>.of(base.keyTokens);
   for (final LogicalKeyboardKey arrow in const <LogicalKeyboardKey>[
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
   ]) {
-    final ShortcutAction? bound = registry.resolve(
-      surface,
+    // 本表只在弹窗可见时生效，故显式按「弹窗可见」的层序问（不读运行时可见性：spec
+    // 在弹窗显示之前就要算好注入）。
+    final ShortcutAction? bound = registry.resolveInLayers(
+      surface.resolutionLayers(dictionaryPopupVisible: true),
       KeyboardShortcutInput(arrow, modifiers: const <ModifierKey>{}),
     );
     if (!pageTurnActions.contains(bound)) continue;
     final String token = InputBinding(key: arrow).serialize();
-    if (reserved.contains(token) || keys.contains(token)) continue;
+    if (keys.contains(token)) continue;
     keys.add(token);
   }
   if (keys.length == base.keyTokens.length) return base;
@@ -174,7 +167,7 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
   );
 }
 
-/// 弹窗回传的 token → 动作。键盘与鼠标 token 的取值域天然不相交
+/// 弹窗回传的 token → 命中。键盘与鼠标 token 的取值域天然不相交
 /// （`MouseBinding.deserialize('Escape')` 与 `InputBinding.deserialize('Mouse3')`
 /// 都是 null），故先试哪个都一样，不需要额外的类型标记位。
 ///
@@ -184,20 +177,54 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
 /// 按宿主 [surface] 的分派计划解析，与页面派发路径同一张表（页面专属键优先，其后
 /// 才是「返回上一级」）。每个宿主界面都含 universal 层：默认的 Esc 关词典在**弹窗
 /// 持焦时**也走得到 globalBack——BUG-1071 修好的正是这条弹窗持焦路径，不能重开。
-ShortcutAction? resolveDictionaryPopupInputToken({
+///
+/// 键盘 token 经共享入口 [resolveSurfaceShortcut] 解析：计划里的查词弹窗覆盖层参与，
+/// 命中弹窗动作（词条导航 / 制卡 / 发音）就地在弹窗上执行并返回 `ranOnPopup: true`，
+/// 宿主据此直接认领、不再按自己的动作处理（BUG-5968）。鼠标通道没有弹窗动作。
+SurfaceShortcutHit? resolveDictionaryPopupInputToken({
   required FushiShortcutRegistry registry,
   required String token,
   required ShortcutSurface surface,
 }) {
   final MouseBinding? mouse = MouseBinding.deserialize(token);
   if (mouse != null) {
-    return registry.resolve(surface, MouseShortcutInput(mouse.button));
+    final ShortcutAction? action = registry.resolve(
+      surface,
+      MouseShortcutInput(mouse.button),
+    );
+    return action == null ? null : (action: action, ranOnPopup: false);
   }
   final InputBinding? keyboard = InputBinding.deserialize(token);
   if (keyboard != null) {
-    return registry.resolve(surface, KeyboardShortcutInput.binding(keyboard));
+    return resolveSurfaceShortcut(
+      registry,
+      surface,
+      KeyboardShortcutInput.binding(keyboard),
+    );
   }
   return null;
+}
+
+/// 弹窗回传 token 在宿主侧的统一落地点（[DictionaryPopupInputSpec] 的另一端）。
+///
+/// 每个 app 内宿主都要接这座桥，不论它有没有声明自己的界面：弹窗自己的四个动作（词条
+/// 导航 / 制卡 / 发音）在弹窗持焦时只能经这里回到 Dart（app 内 popup.js 的键盘判定是
+/// 关的）。声明了界面的宿主（[hostSurface] 非 null）交给它自己的 [onHostToken]——那里
+/// 经 [resolveDictionaryPopupInputToken] 按界面计划解析，弹窗动作同样落在覆盖层上；没
+/// 声明界面的宿主（首页各 tab、texthooker……）只问弹窗覆盖层（BUG-5968）。
+bool routeDictionaryPopupInputToken({
+  required FushiShortcutRegistry registry,
+  required String token,
+  required ShortcutSurface? hostSurface,
+  required bool Function(String token) onHostToken,
+}) {
+  if (hostSurface != null) return onHostToken(token);
+  final InputBinding? keyboard = InputBinding.deserialize(token);
+  return keyboard != null &&
+      tryDictionaryPopupShortcut(
+        registry,
+        KeyboardShortcutInput.binding(keyboard),
+      );
 }
 
 /// 弹窗侧桥的 `callHandler` 名。宿主 [DictionaryPopupWebView] 注册同名 handler。

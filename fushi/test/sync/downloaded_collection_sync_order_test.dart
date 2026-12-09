@@ -350,10 +350,14 @@ void main() {
           (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
         ),
     ];
+    // 根外路径读出的是规范形（v187，BUG-5878）。
     expect(paths, <String>[
-      'D:/anime/Show/Season 1/01.mkv',
-      'D:/anime/Show/Season 1/02.mkv',
-      'D:/anime/Show/Season 2/01.mkv',
+      for (final String path in <String>[
+        'D:/anime/Show/Season 1/01.mkv',
+        'D:/anime/Show/Season 1/02.mkv',
+        'D:/anime/Show/Season 2/01.mkv',
+      ])
+        canonicalExternalPath(path),
     ]);
   });
 

@@ -77,6 +77,61 @@ Remove when upstream ships an equivalent per-frame / per-page bridge
 authorization (e.g. `WebViewCompat.addWebMessageListener` with `isMainFrame`)
 and Fushi's popup moves to it.
 
+## Closure-safe `callHandler` (2026-11-29)
+
+The app calls sensitive JS handlers under per-WebView secret names through a
+`callHandler` reference captured at document parse time, while untrusted page
+scripts (imported Anki card templates, EPUB scripts) run later in the same
+realm. Invariant: once the bridge script has run, no later page script can
+observe or alter the handler name, the arguments or the bridge-lock token of
+such a call.
+
+`plugin_scripts_js/JavaScriptBridgeJS.java` (`JAVASCRIPT_BRIDGE_JS_SOURCE`,
+same core as the Windows / Apple / Linux bridges):
+
+- The bridge IIFE is strict. `UTIL_JS_SOURCE` moved into a second, sloppy
+  IIFE after it (same condition, same semantics).
+- Captured when the script runs: `Function.prototype.call` / `bind`
+  (uncurried), `Object.create`, `JSON.stringify`, `setTimeout` and
+  `addEventListener` (bound to `window`), `Promise`, and the Java methods of
+  the bridge object, bound to it (`_callHandler`, `_fushiCallHandler`,
+  `_hideContextMenu`, `_fushiHideContextMenu`, `_fushiLockBridge`), so a page
+  script overwriting `flutter_inappwebview._callHandler` etc. (properties added
+  from JS shadow the Java ones) is not consulted. A method that is not a
+  function when the script runs falls back to the upstream call-time lookup
+  for that call only.
+- Arguments are serialized by `_fushiArgsJson` (element-wise, same JSON as
+  `JSON.stringify(Array.prototype.slice.call(arguments, 1))`, no
+  `Array.prototype` / inherited-index / built-in-prototype `toJSON` lookups;
+  see the Windows fork's PATCHES.md for the exact rules).
+- `callHandler` dispatches to the closure functions `_fushiInvokeImpl` /
+  `_fushiHideContextMenuImpl`; the public `_fushiInvoke` /
+  `_fushiHideContextMenuCall` properties are still assigned (same functions)
+  for `PluginScriptsUtil` and subframes. The lock's platform-ready listener
+  gets a null-prototype `{once: true}`.
+- Subframes: the top frame's `_fushiInvoke` / `_fushiHideContextMenuCall` are
+  read once, when the subframe's script runs, instead of on every call; a
+  frame without its own Java object also captures the top Java
+  `_callHandler` (bound) when the top has no invoker. Later scripts in either
+  frame replacing them are not consulted. Limit: top-document scripts that ran
+  before the subframe existed can already have replaced the top's
+  `_fushiInvoke` (or `window.flutter_inappwebview` itself); the subframe cannot
+  tell, so secret handlers should be called from the top frame. A frame that
+  could not read the top at injection keeps the upstream call-time path (which
+  throws for a cross-origin top).
+
+Bridge-lock semantics (previous section) are unchanged; the reply path
+(`flutter_inappwebview[id] = {resolve, reject}`, resolved by native) stays
+page-reachable as upstream. The lock token itself never transits page state
+here (`_fushiLockBridge()` returns it synchronously into the closure).
+
+Not verified on a device here: that the WebView's Java bridge methods are
+functions `Function.prototype.bind` accepts (the fallback keeps upstream
+behaviour if not). Guard (executes the real script in node against a fake
+Java bridge, top frame + both subframe kinds):
+`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`; the bridge-lock
+source guard is `fushi/test/build/inappwebview_bridge_lock_android_guard_test.dart`.
+
 ## Named WebView profiles (incognito isolation)
 
 Upstream's `incognito: true` on Android calls

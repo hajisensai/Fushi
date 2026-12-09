@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 在线源「合规门 × 宿主平台门」只组合一次（[OnlineSourceKind.availability]）。
 ///
@@ -53,14 +53,9 @@ void main() {
   test('消费端不直接引用在线源宿主平台门', () {
     final List<String> offenders = <String>[];
     final Map<String, int> counts = <String, int>{};
-    for (final File file in Directory(
-      'lib/src',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
-      final String rel = file.path
-          .replaceAll(r'\', '/')
-          .replaceFirst('lib/src/', '');
-      final String code = maskComments(file.readAsStringSync());
+    for (final SourceFile file in dartSourcesUnder('lib/src')) {
+      final String rel = file.path.replaceFirst('lib/src/', '');
+      final String code = file.masked;
       final int n = platformGate.allMatches(code).length;
       if (n == 0) continue;
       if (allowed.containsKey(rel)) {

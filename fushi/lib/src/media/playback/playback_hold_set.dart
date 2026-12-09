@@ -147,7 +147,11 @@ class PlaybackHoldSet {
   /// [pause] 为 false 时只登记持有、不碰播放（「查词时暂停」设置关着），也不挡别的
   /// 持有者续播。此刻在播就暂停并记一次欠的续播；本来停着就不动。返回这次调用有
   /// 没有暂停播放。
-  bool acquire(PlaybackHoldReason reason, {bool pause = true}) {
+  ///
+  /// [pause] 必填（BUG-5934）：原先默认 true，视频页、网页视频页、手机遥控查词都
+  /// 没传「查词时暂停」，开关关着也照停。查词类来源传各自的设置；进后台、编辑对话框、
+  /// 选词光标这类本就必须停的来源明写 `pause: true`。
+  bool acquire(PlaybackHoldReason reason, {required bool pause}) {
     if (pause) {
       _passive.remove(reason);
     } else if (!_held.contains(reason)) {
@@ -223,9 +227,9 @@ void applyAudioInterruption(
       case AudioInterruptionType.duck:
         return;
       case AudioInterruptionType.pause:
-        holds.acquire(PlaybackHoldReason.audioInterruption);
+        holds.acquire(PlaybackHoldReason.audioInterruption, pause: true);
       case AudioInterruptionType.unknown:
-        if (holds.acquire(PlaybackHoldReason.audioInterruption)) {
+        if (holds.acquire(PlaybackHoldReason.audioInterruption, pause: true)) {
           holds.surrender();
         }
     }

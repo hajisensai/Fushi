@@ -99,6 +99,7 @@ import 'sched/sched_client.dart';
 import 'sched/sched_entry.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
+import 'test_flow/git_changed_paths.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
@@ -968,17 +969,22 @@ Future<void> main(List<String> args) async {
     return out;
   }
 
+  // 一次 dart analyze 带上全部包：每起一次分析服务都要重新加载整个 pub workspace
+  // 和 fushi_lints 插件（实测每包约 5 分钟），逐包起是 CI 上 build job 超时的根因。
   Future<List<_Step>> packageAnalyzeSteps() async => <_Step>[
-    for (final String p in analyzePackages)
+    if (analyzePackages.isNotEmpty)
       await _timed(
-        'dart analyze (packages/$p)',
-        () => gate.run(HeavyKind.analyze, 'packages/$p analyze', (
+        'dart analyze (${analyzePackages.map((String p) => 'packages/$p').join(' ')})',
+        () => gate.run(HeavyKind.analyze, 'packages analyze', (
           StepProcesses steps,
         ) async {
           final int code = await _stream(
             dart,
-            <String>['analyze'],
-            '$root/packages/$p',
+            <String>[
+              'analyze',
+              for (final String p in analyzePackages) 'packages/$p',
+            ],
+            root,
             steps: steps,
           );
           return (code == 0, 'exit $code');
@@ -1316,18 +1322,19 @@ List<String> _changedFromGit(String root, String? base) {
       '(give --base=<ref>)',
     );
   }
-  final ProcessResult diff = Process.runSync('git', <String>[
-    'diff',
-    '--name-only',
-    mergeBase,
-  ], workingDirectory: root);
+  final List<String> diff;
+  try {
+    diff = gitChangedPathsBetween(root, mergeBase);
+  } on ProcessException catch (e) {
+    _fail('git diff against the merge base $mergeBase failed: ${e.message}');
+  }
   final ProcessResult untracked = Process.runSync('git', <String>[
     'ls-files',
     '--others',
     '--exclude-standard',
   ], workingDirectory: root);
   return <String>[
-    ...(diff.stdout as String).split(RegExp(r'\r?\n')),
+    ...diff,
     ...(untracked.stdout as String).split(RegExp(r'\r?\n')),
   ].map((String s) => s.trim()).where((String s) => s.isNotEmpty).toList();
 }

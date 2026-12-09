@@ -47,6 +47,7 @@ final List<String> _keys = <String>[
   SrsFieldKeys.freqField,
   SrsFieldKeys.sortField,
   SrsFieldKeys.browseFields,
+  SrsFieldKeys.mediaAliases,
   SrsFieldKeys.suspended,
   SrsFieldKeys.buriedUntilDay,
   SrsFieldKeys.flag,

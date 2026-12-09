@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_logo_title.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart';
+import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show FushiMotion;
 import 'package:fushi/i18n/strings.g.dart';
@@ -88,6 +89,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
@@ -178,6 +180,7 @@ void main() {
     List<MediaItem> books = const <MediaItem>[],
     Map<String, int> lastReadAt = const <String, int>{},
   }) => <Override>[
+    completedEpubBookKeysOneShotOverride(),
     fushiBooksProvider.overrideWith((ref, language) async => books),
     bookLastReadAtProvider.overrideWith((ref) async => lastReadAt),
     // 空表 ⇒ `lastReadByKey[epubUidByKey[bookKey] ?? bookKey]` 走 bookKey 回退，
@@ -963,7 +966,7 @@ void main() {
   ) async {
     dashboardLayout = ShellContentLayout.collage;
     useSize(tester, const Size(1280, 900));
-    final File logo = File('${storeDir.path}/logo.png')
+    final File logo = File('${storeDir.path}${Platform.pathSeparator}logo.png')
       ..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
       e1: VideoBooksCompanion(
@@ -1037,7 +1040,7 @@ void main() {
     dashboardLayout = ShellContentLayout.collage;
     useSize(tester, const Size(1280, 900));
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final File logo = File('${storeDir.path}/logo.png')
+    final File logo = File('${storeDir.path}${Platform.pathSeparator}logo.png')
       ..writeAsBytesSync(_kLandscapePng);
     // 新加进来、还没看过的两集合集 → 「最近添加」里的一项（不进「继续」）。
     final int cid = await seedCollectionTwoEpisodes(
@@ -1407,8 +1410,9 @@ void main() {
   testWidgets('「继续」主角卡 + 带标题的横滑行：最近读的放大成主角卡（波浪进度 + '
       '「继续阅读」），其余卡封面下挂标题，副行 = 阅读进度（封面不压角标）', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
-    final File cover = File('${storeDir.path}/book_cover.png')
-      ..writeAsBytesSync(_kOnePixelPng);
+    final File cover = File(
+      '${storeDir.path}${Platform.pathSeparator}book_cover.png',
+    )..writeAsBytesSync(_kOnePixelPng);
     final MediaItem a = readingBook(
       '书A',
       '有封面的书',
@@ -1776,8 +1780,9 @@ void main() {
     WidgetTester tester,
   ) async {
     useSize(tester, const Size(1280, 900));
-    final File cover = File('${storeDir.path}/landscape_cover.png')
-      ..writeAsBytesSync(_kLandscapePng);
+    final File cover = File(
+      '${storeDir.path}${Platform.pathSeparator}landscape_cover.png',
+    )..writeAsBytesSync(_kLandscapePng);
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('continue-landscape'),
@@ -1856,10 +1861,12 @@ void main() {
 
   testWidgets('精简 · 视频竖卡优先用作品海报（合集主封面），不用集的横版截帧', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
-    final File poster = File('${storeDir.path}/poster.png')
-      ..writeAsBytesSync(_kOnePixelPng);
-    final File frame = File('${storeDir.path}/frame.png')
-      ..writeAsBytesSync(_kLandscapePng);
+    final File poster = File(
+      '${storeDir.path}${Platform.pathSeparator}poster.png',
+    )..writeAsBytesSync(_kOnePixelPng);
+    final File frame = File(
+      '${storeDir.path}${Platform.pathSeparator}frame.png',
+    )..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
@@ -1908,8 +1915,9 @@ void main() {
   // 而视频页同一部作品照样有封面——要回落到这一集 / 同合集其它集的封面。
   testWidgets('精简 · 作品海报文件不在时回落到集封面，不画占位', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
-    final File frame = File('${storeDir.path}/frame.png')
-      ..writeAsBytesSync(_kLandscapePng);
+    final File frame = File(
+      '${storeDir.path}${Platform.pathSeparator}frame.png',
+    )..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
@@ -1926,7 +1934,9 @@ void main() {
     );
     await db.updateMediaCollectionCoverPath(
       cid,
-      rootRegistry.toStored('${storeDir.path}/gone/poster.png'),
+      rootRegistry.toStored(
+        '${storeDir.path}${Platform.pathSeparator}gone/poster.png',
+      ),
     );
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
@@ -1983,8 +1993,9 @@ void main() {
     WidgetTester tester,
   ) async {
     useSize(tester, const Size(1280, 900));
-    final File frame = File('${storeDir.path}/hero_frame.png')
-      ..writeAsBytesSync(_kLandscapePng);
+    final File frame = File(
+      '${storeDir.path}${Platform.pathSeparator}hero_frame.png',
+    )..writeAsBytesSync(_kLandscapePng);
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('hero-landscape'),
@@ -2020,10 +2031,12 @@ void main() {
 
   testWidgets('主角卡：作品竖版海报 → 2:3 竖封面槽，横卡不出现', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
-    final File poster = File('${storeDir.path}/hero_poster.png')
-      ..writeAsBytesSync(_kOnePixelPng);
-    final File frame = File('${storeDir.path}/hero_frame2.png')
-      ..writeAsBytesSync(_kLandscapePng);
+    final File poster = File(
+      '${storeDir.path}${Platform.pathSeparator}hero_poster.png',
+    )..writeAsBytesSync(_kOnePixelPng);
+    final File frame = File(
+      '${storeDir.path}${Platform.pathSeparator}hero_frame2.png',
+    )..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
@@ -2056,7 +2069,9 @@ void main() {
     // 作品海报落在「网络盘」：rclone / SMB 挂载目录缓存过期时一次同步 stat 要数秒，
     // 旧实现在 build 里 existsSync，统计表每写一次首页就重建一次 → 主 isolate
     // （含同 isolate 的互联 host 端点）一起冻结。这里任何同步文件 API 都记账。
-    final String netPoster = '${storeDir.path}/__fushi_net_mount__/poster.jpg';
+    final String sep = Platform.pathSeparator;
+    final String netPoster =
+        '${storeDir.path}${sep}__fushi_net_mount__${sep}poster.jpg';
     final List<String> syncCalls = <String>[];
     final List<String> asyncProbes = <String>[];
     final int cid = await seedCollectionTwoEpisodes(
@@ -2463,6 +2478,74 @@ void main() {
       await pumpDashboard(tester);
 
       expect(hero(), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    // BUG-5921：不在本机库里的服务器条目，从前首页查不到本机刮削就只剩封面取色的
+    // 平铺色块；现在用服务器自己的背景图 / 艺术字画系列色块（与本地视频同一摆法）。
+    testWidgets('色块「继续」：服务器条目带背景图 / logo 时画系列色块（BUG-5921）', (
+      WidgetTester tester,
+    ) async {
+      dashboardLayout = ShellContentLayout.collage;
+      useSize(tester, const Size(1280, 900));
+      final ImageProvider backdrop = MemoryImage(
+        Uint8List.fromList(_kLandscapePng),
+      );
+      final ImageProvider logo = MemoryImage(
+        Uint8List.fromList(_kLandscapePng),
+      );
+      final _BytesCoverFetcher fetcher = _BytesCoverFetcher();
+      await tester.pumpWidget(
+        buildApp(
+          serverContinueLoader: () async => <ServerContinueCandidate>[
+            ServerContinueCandidate(
+              source: ServerContinueSource.mediaServer,
+              serverId: 'srv',
+              serverName: 'MyServer',
+              itemId: 'jf-ep',
+              title: 'S01E02 Pilot',
+              collectionName: 'Show',
+              recentMs: now - 100,
+              progress: 0.4,
+              badgeLabel: 'S01E02',
+              coverUrl: 'show-poster',
+              coverFetcher: fetcher,
+              coverIsPoster: true,
+              backdrop: backdrop,
+              logo: logo,
+              isEpisode: true,
+              open: (BuildContext _) async {},
+            ),
+          ],
+        ),
+      );
+      await pumpDashboard(tester);
+      final Finder block = find.byKey(
+        const ValueKey<String>('home-continue-block/0'),
+      );
+      expect(block, findsOneWidget);
+      expect(
+        find.descendant(
+          of: block,
+          matching: find.byWidgetPredicate(
+            (Widget w) => w is Image && w.image == backdrop,
+          ),
+        ),
+        findsOneWidget,
+        reason: 'the server backdrop fills the end side of the block',
+      );
+      final Finder logoTitle = find.descendant(
+        of: block,
+        matching: find.byType(FushiLogoTitle),
+      );
+      // 艺术字先经 ImageStream 量宽高比再上屏：按「已上屏」这个状态等真实解码。
+      await pumpRealUntil(
+        tester,
+        () => logoTitle.evaluate().isNotEmpty,
+        what: 'server logo title on the continue block',
+      );
+      expect(logoTitle, findsOneWidget);
+      expect(fetcher.fetched, contains('show-poster'));
       expect(tester.takeException(), isNull);
     });
 
@@ -5687,3 +5770,17 @@ class _NetMountFile implements File {
 /// H8，按 `parseBookSeriesKey` 认卷号），书名尾巴是数字（「新书1」「新书2」）会被认成
 /// 同一系列的不同卷而合并；只测排序 / 条数的用例用字母后缀，每本各成一张。
 String _seriesFreeSuffix(int i) => String.fromCharCode(0x40 + i);
+
+/// 服务器封面取图器桩：任何地址都回一张 1×1 PNG，并记下取过哪些地址。
+class _BytesCoverFetcher implements RemoteCoverFetcher {
+  final List<String> fetched = <String>[];
+
+  @override
+  String get coverCacheNamespace => 'test-server';
+
+  @override
+  Future<Uint8List> fetchRemoteCover(String coverUrl) async {
+    fetched.add(coverUrl);
+    return Uint8List.fromList(_kOnePixelPng);
+  }
+}

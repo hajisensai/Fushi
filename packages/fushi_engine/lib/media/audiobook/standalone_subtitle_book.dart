@@ -39,7 +39,24 @@ typedef StandaloneSubtitleBookProgress =
       String? fileName,
     );
 
-/// 导入一本独立字幕书，返回落库的 [SrtBook]。
+/// [importStandaloneSubtitleBook] 的结果。
+class StandaloneSubtitleBookImport {
+  const StandaloneSubtitleBookImport({
+    required this.book,
+    required this.cuesNotSplit,
+  });
+
+  /// 落库的字幕书。
+  final SrtBook book;
+
+  /// 单时间轴字幕 + 多个音频文件、却有文件探不出时长：落库的 cue 留在第 0 个文件、
+  /// 全书时间（BUG-5957）。null = cue 已正确归文件或不需要归。字幕书没有健康度列，
+  /// 调用方必须把它报给用户 / 写进任务结果。
+  final CueFileSplitFailed? cuesNotSplit;
+}
+
+/// 导入一本独立字幕书，返回落库的 [SrtBook] 与 cue 归文件的结果
+/// （[StandaloneSubtitleBookImport]）。
 ///
 /// - [policy]：正文 EPUB 同名时的处置。取消/跳过以
 ///   `DuplicateImportCancelledException` 冒泡，**不会**落任何行。
@@ -64,7 +81,7 @@ typedef StandaloneSubtitleBookProgress =
 /// 字幕解析出 0 条 cue 时与对话框历史行为一致：不生成正文，仍落一条只有字幕
 /// 与音频的书（`bookKey` 为空串）。需要「0 条即失败」语义的调用方（转录产物）
 /// 自己在调用前判。
-Future<SrtBook> importStandaloneSubtitleBook({
+Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
   required String title,
@@ -90,15 +107,33 @@ Future<SrtBook> importStandaloneSubtitleBook({
       : await parseCuesForFormat(File(subtitlePath), uid, 0);
   // 有 cueTransform 的调用方（Audiobookshelf：按服务器音轨偏移切）自己管 cue 归哪
   // 条轨；其余按本机音频的实测时长切（BUG-4279，单时间轴字幕 + 多个音频文件）。
-  final List<AudioCue> cues =
-      cueTransform?.call(parsed) ??
-      (subtitlePath == null
-          ? parsed
-          : await splitSingleTimelineCuesAcrossAudioFiles(
-              cues: parsed,
-              subtitlePath: subtitlePath,
-              audioPaths: audioPaths,
-            ));
+  final List<AudioCue> cues;
+  CueFileSplitFailed? cuesNotSplit;
+  if (cueTransform != null) {
+    cues = cueTransform(parsed);
+  } else if (subtitlePath == null) {
+    cues = parsed;
+  } else {
+    final CueFileSplitOutcome split =
+        await splitSingleTimelineCuesAcrossAudioFiles(
+          cues: parsed,
+          subtitlePath: subtitlePath,
+          audioPaths: audioPaths,
+        );
+    switch (split) {
+      case CueFileSplitNotNeeded(cues: final List<AudioCue> kept):
+        cues = kept;
+      case CueFileSplitDone(cues: final List<AudioCue> placed):
+        cues = placed;
+      case CueFileSplitFailed(cues: final List<AudioCue> kept):
+        cues = kept;
+        cuesNotSplit = split;
+        engineLog.logDiagnostic(
+          'importStandaloneSubtitleBook',
+          '$uid: ${split.reason}',
+        );
+    }
+  }
   fushiDebugPrint('[fushi-import] subtitleBook: parsed ${cues.length} cues');
 
   String bookKey = '';
@@ -198,7 +233,7 @@ Future<SrtBook> importStandaloneSubtitleBook({
     savedBook = true;
     await repo.saveCues(uid: uid, cues: cues);
     report(1, StandaloneSubtitleBookStep.done);
-    return book;
+    return StandaloneSubtitleBookImport(book: book, cuesNotSplit: cuesNotSplit);
   } catch (e, stack) {
     engineLog.log('importStandaloneSubtitleBook.persist', e, stack);
     await rollbackStandaloneSubtitleBook(

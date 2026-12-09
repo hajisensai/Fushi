@@ -689,6 +689,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'expression',
     'reading',
     'origin_source_id',
+    'primary_subtitle',
+    'secondary_subtitle',
   ], _kPlain),
   NotStoredPathText('favorite_words', <String>[
     'expression',
@@ -699,6 +701,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'title',
     'date_key',
     'sentence',
+    'primary_subtitle',
+    'secondary_subtitle',
   ], _kPlain),
   NotStoredPathText('fushi_paired_peers', <String>[
     'peer_id',

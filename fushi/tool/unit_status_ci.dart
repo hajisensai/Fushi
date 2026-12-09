@@ -23,9 +23,10 @@
 //       A hosted shard whose tests passed: recomputes the digest (it must be
 //       --digest: the tree did not change under the job) and posts the unit
 //       success.
-//   dart tool/unit_status_ci.dart gate --total=<n>
-//       main.yml gate-status: exit 0 when every unit of HEAD_SHA is success
-//       for one digest, else 1.
+//   dart tool/unit_status_ci.dart gate --workflow=<main.yml>
+//       main.yml units-green: exit 0 when every unit of HEAD_SHA is success
+//       for one digest, else 1. The unit count is the workflow's unit-tests
+//       matrix (parseUnitShardCount), never written a second time.
 //   dart tool/unit_status_ci.dart partition --total=<n> [--suite-timings=<table.json>]
 //       Prints {"digest": d, "shards": [[paths]...]} of the suites under
 //       test/ (run from fushi/).
@@ -43,7 +44,7 @@ const String _usage =
     'usage: dart tool/unit_status_ci.dart '
     '(pin --picked=<id> | check --file-shard=i/n --suite-timings=F --table=L | '
     'post --file-shard=i/n --suite-timings=F --table=L --digest=D | '
-    'gate --total=n | partition --total=n [--suite-timings=F]) [--read-only]';
+    'gate --workflow=main.yml | partition --total=n [--suite-timings=F]) [--read-only]';
 
 Future<void> main(List<String> args) async {
   if (args.isEmpty) _fail(_usage, 64);
@@ -69,7 +70,13 @@ Future<void> main(List<String> args) async {
     case 'post':
       await _post(o);
     case 'gate':
-      await _gate(_int(o, 'total'));
+      final String? workflow = o['workflow'];
+      if (workflow == null) _fail('gate needs --workflow=<main.yml>', 64);
+      final int? total = parseUnitShardCount(File(workflow).readAsStringSync());
+      if (total == null) {
+        _fail('no unit-tests shard matrix in $workflow', 65);
+      }
+      await _gate(total);
     case 'partition':
       final ({String digest, List<List<String>> shards}) p = _partition(
         _int(o, 'total'),

@@ -10,7 +10,7 @@
 // | editFieldsBatch（3 张卡） | (1, 1) | (0, 1) |
 // | writeEdits（3 条笔记） | (1, 1) | (0, 1) |
 // | createNote | (1, 1) | (0, 1) |
-// | changeNoteType（6 条笔记） | (7, 1) | (5, 1)：少现值预读 2 条（笔记、卡片各一条）；BUG-5572 后 (4, 1)：批量读笔记由身份记录 + 修改记录两条预读并成一条内核 `read note_views` |
+// | changeNoteType（6 条笔记） | (7, 1) | (5, 1)：少现值预读 2 条（笔记、卡片各一条）；BUG-5572 后 (4, 1)：批量读笔记由身份记录 + 修改记录两条预读并成一条内核 `read note_views`；BUG-5940 后 (2, 1)：笔记不再经 Dart 物化（认源类型只读笔记缓存的类型列，内核逐条算） |
 // | migrateLegacyLapis（6 条笔记） | (15, 1) | (11, 1)：少第二遍物化 2 条 + 现值预读 2 条；BUG-5176 后 (8, 1)：笔记不再经 Dart 物化，内核逐条算 |
 // | applyLapisBackfill（2 条要补） | (9, 1) | (8, 1)：少现值预读 1 条；BUG-5176 后 (6, 1)：候选不再经 Dart 物化 |
 // | srsPurgeNotesNow（5 条 / 205 条笔记） | (0, 5) / (0, 205) | (0, 1) / (0, 2) |
@@ -368,6 +368,8 @@ void main() {
 /// 记录、修改记录两条预读再物化）：换笔记类型再少 1 条。
 /// 笔记类型的物化视图改由内核一跳给（`read note_type_views`，以前是实体原料、修改记录两条读再在 Dart 里物化）：
 /// 换笔记类型再少 1 条、迁移再少 3 条、补迁再少 2 条。
-const int kChangeNoteTypeStatements = 3;
+/// BUG-5940 起换笔记类型也走内核 `retype`：认源类型只读笔记缓存的类型列（一块一条，6 条笔记一块），不物化笔记、
+/// 不读卡片，再少 1 条。
+const int kChangeNoteTypeStatements = 2;
 const int kMigrateLegacyLapisStatements = 5;
 const int kApplyLapisBackfillStatements = 4;

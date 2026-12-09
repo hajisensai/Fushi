@@ -50,6 +50,7 @@ void main() {
     chaptersJson: chaptersJson,
     tocJson: tocJson,
     importedAt: 1,
+    completedStampAt: 0,
     format: 'epub',
   );
 

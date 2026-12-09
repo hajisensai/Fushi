@@ -7,11 +7,13 @@
 // tests-for-changes: packages/*/test/**
 // tests-for-changes: packages/*/bin/**
 // tests-for-changes: packages/*/tool/**
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// `Pointer.asTypedList` 只能经 `package:fushi_ffi_view` 的 `asTypedListOutOfLine` 调。
 ///
@@ -38,39 +40,40 @@ void main() {
     'fushi_ffi_view',
   };
 
-  List<Directory> roots() {
-    final List<Directory> out = <Directory>[
+  List<String> roots() {
+    final List<String> out = <String>[
       for (final String d in <String>[
         'lib',
         'test',
         'integration_test',
         'tool',
       ])
-        Directory(d),
+        d,
     ];
     for (final FileSystemEntity pkg in Directory('../packages').listSync()) {
       if (pkg is! Directory) continue;
       final String name = pkg.uri.pathSegments.where((s) => s.isNotEmpty).last;
       if (notOwned.contains(name)) continue;
       for (final String d in <String>['lib', 'test', 'bin', 'tool']) {
-        out.add(Directory('${pkg.path}/$d'));
+        out.add('${pkg.path}/$d');
       }
     }
-    return out.where((Directory d) => d.existsSync()).toList();
+    return out.where((String d) => Directory(d).existsSync()).toList();
   }
 
   test('no raw Pointer.asTypedList outside package:fushi_ffi_view', () {
     int scanned = 0;
     final List<String> offenders = <String>[];
-    for (final Directory root in roots()) {
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        scanned++;
-        final List<String> lines = e.readAsLinesSync();
-        for (int i = 0; i < lines.length; i++) {
-          if (lines[i].contains(raw)) {
-            offenders.add('${e.path.replaceAll('\\', '/')}:${i + 1}');
-          }
+    // 生成文件也收：裸 asTypedList 的 JIT 去优化崩溃与代码是否手写无关，生成器输出里出现同样会崩。
+    for (final SourceFile src in <SourceFile>[
+      for (final String corpusRoot in roots())
+        ...dartSourcesUnder(corpusRoot, generated: GeneratedSources.include),
+    ]) {
+      scanned++;
+      final List<String> lines = const LineSplitter().convert(src.text);
+      for (int i = 0; i < lines.length; i++) {
+        if (lines[i].contains(raw)) {
+          offenders.add('${src.path}:${i + 1}');
         }
       }
     }

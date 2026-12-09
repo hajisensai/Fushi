@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff_gate.dart';
 
@@ -69,11 +70,17 @@ const AdvancedMiningHandoff _a = AdvancedMiningHandoff(
   expression: '生',
   reading: 'なま',
   matched: '生',
+  wordAudio: WordAudioRequest(expression: '生', reading: 'なま', matched: '生'),
 );
 const AdvancedMiningHandoff _b = AdvancedMiningHandoff(
   expression: '晴れる',
   reading: 'はれる',
   matched: '晴れた',
+  wordAudio: WordAudioRequest(
+    expression: '晴れる',
+    reading: 'はれる',
+    matched: '晴れた',
+  ),
 );
 
 void main() {

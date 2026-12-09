@@ -33,6 +33,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
 
@@ -81,29 +82,20 @@ String _codeOf(String path) => maskComments(File(path).readAsStringSync());
 /// 掩码等长且不改行数，`i + 1` 仍是原文真实行号。
 /// [_codeHits] 的枚举面，单独抽出来只为了让「扫描规模哨兵」能断言**同一条**扫描路径。
 /// 哨兵另写一份枚举只能证明「磁盘上有文件」，证明不了守卫真的读到了它们。
-List<File> _scannedDartFiles(List<String> roots) {
-  final List<File> files = <File>[];
-  for (final String root in roots) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) continue;
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String rel = e.path.replaceAll(r'\', '/');
-      if (rel.endsWith('.g.dart') || rel.endsWith(kSelfPath)) continue;
-      if (_kFrozenHistoryValueFiles.any(rel.endsWith)) continue;
-      files.add(e);
-    }
-  }
-  return files;
-}
+List<SourceFile> _scannedDartFiles(List<String> roots) => <SourceFile>[
+  for (final SourceFile e in <SourceFile>[
+    for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+  ])
+    if (!e.path.endsWith(kSelfPath) &&
+        !_kFrozenHistoryValueFiles.any(e.path.endsWith))
+      e,
+];
 
 List<String> _codeHits(List<String> roots, RegExp pattern) {
   final List<String> hits = <String>[];
-  for (final File e in _scannedDartFiles(roots)) {
-    final String rel = e.path.replaceAll(r'\', '/');
-    final List<String> lines = maskCommentsAndScriptLines(
-      e.readAsStringSync(),
-    ).split('\n');
+  for (final SourceFile e in _scannedDartFiles(roots)) {
+    final String rel = e.path;
+    final List<String> lines = maskCommentsAndScriptLines(e.text).split('\n');
     for (int i = 0; i < lines.length; i++) {
       if (pattern.hasMatch(lines[i])) hits.add('$rel:${i + 1}');
     }

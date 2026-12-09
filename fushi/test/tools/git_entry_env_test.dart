@@ -4694,6 +4694,8 @@ String? _calleeNameBefore(String src, int open) => RegExp(
 final RegExp _inertKey = RegExp(
   r'^(?:user\.(?:name|email)|commit\.gpgsign|safe\.directory'
   r'|core\.(?:autocrlf|symlinks|trustctime|longpaths|quotepath|protectntfs)'
+  // 改名检测开关（true / false / copies），只影响 diff 列路径的方式。
+  r'|diff\.renames'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。

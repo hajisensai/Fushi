@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/field_declaration_scan.dart';
 import '../helpers/path_discrimination_scan.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 架构守卫（G5 `OpenedEpubBook`，审查项 epub-model-logic-in-page）：书内 href → 解压根
@@ -54,16 +56,6 @@ void main() {
     '../packages/fushi_engine/lib/media/manga',
     'lib/src/media/manga/reader',
     'lib/src/media/manga/mihon/manga_page_provider.dart',
-  ];
-
-  /// 按 [touchesBookTree] 派生范围时扫的源码树（相对 fushi/）：app 本体 + 每个包的 lib。
-  List<String> derivedScanRoots() => <String>[
-    'lib',
-    for (final Directory pkg in Directory(
-      '../packages',
-    ).listSync().whereType<Directory>())
-      if (Directory(p.join(pkg.path, 'lib')).existsSync())
-        p.join(pkg.path, 'lib'),
   ];
 
   List<File> dartFiles(String root) {
@@ -476,13 +468,12 @@ enum K {
       for (final String root in moduleRoots)
         for (final File f in dartFiles(root)) key(f.path): f.readAsStringSync(),
     };
-    for (final String root in derivedScanRoots()) {
-      for (final File f in dartFiles(root)) {
-        final String rel = key(f.path);
-        if (guarded.containsKey(rel)) continue;
-        final String source = f.readAsStringSync();
-        if (touchesBookTree(source)) guarded[rel] = source;
-      }
+    // 按 touchesBookTree 派生范围：app 本体 + 每个包的 lib（共享语料，生成文件不收）。
+    for (final SourceFile f in productDartSources()) {
+      final String rel = key(f.path);
+      if (guarded.containsKey(rel)) continue;
+      final String source = f.text;
+      if (touchesBookTree(source)) guarded[rel] = source;
     }
     // 派生范围确实把模块外摸到解压树的文件带进来了（网文插图落盘、备份恢复…）。
     expect(

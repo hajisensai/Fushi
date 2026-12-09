@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/declaration_name.dart';
+import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 import 'process_local_id_guard_registry.dart';
 
@@ -82,26 +83,13 @@ final RegExp _directive = RegExp(
 /// 全部被扫的源码：路径（相对 `fushi/`）→ 内容。
 Map<String, String> _loadSources() {
   final Map<String, String> sources = <String, String>{};
-  void addTree(String root) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) return;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      sources[entity.path.replaceAll(r'\', '/')] = entity.readAsStringSync();
-    }
-  }
-
   expect(
     Directory('lib/src/ops').existsSync(),
     isTrue,
     reason: '守卫要在 fushi/ 下跑',
   );
-  addTree('lib');
-  for (final FileSystemEntity package in Directory('../packages').listSync()) {
-    if (package is Directory) {
-      addTree('${package.path.replaceAll(r'\', '/')}/lib');
-    }
+  for (final SourceFile src in productDartSources()) {
+    sources[src.path] = src.text;
   }
   return sources;
 }

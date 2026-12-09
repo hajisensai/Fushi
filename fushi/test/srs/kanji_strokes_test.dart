@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/kanji_stroke_data_asset.dart';
 import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/svg_path_data.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -136,18 +137,29 @@ void main() {
       );
       expect(css(), isNot(contains('--fushi-srs-kanjivg-base')));
       expect(
-        css(base: srsKanjiVgUrlBase(customScheme: false)),
+        css(base: SrsCardOrigin.interceptHttps.kanjiVgBase),
         contains('--fushi-srs-kanjivg-base:"https://srs.local/kanjivg/";'),
       );
     });
 
     test('卡面虚拟域 URL ↔ 字', () {
-      for (final bool custom in <bool>[false, true]) {
-        final Uri url = Uri.parse(
-          '${srsKanjiVgUrlBase(customScheme: custom)}05e73.svg',
-        );
+      for (final SrsCardOrigin origin in <SrsCardOrigin>[
+        SrsCardOrigin.interceptHttps,
+        SrsCardOrigin.customScheme,
+      ]) {
+        final Uri url = Uri.parse('${origin.kanjiVgBase}05e73.svg');
         expect(srsKanjiVgCharFromUrl(url), '平');
       }
+      // Linux 回环源：页面地址经 canonical 换成规范地址后同样认得。
+      final SrsCardOrigin loopback = SrsCardOrigin.loopback(
+        port: 4321,
+        token: 'abc',
+      );
+      final Uri? canonical = loopback.canonical(
+        Uri.parse('${loopback.kanjiVgBase}05e73.svg'),
+      );
+      expect(canonical, isNotNull);
+      expect(srsKanjiVgCharFromUrl(canonical!), '平');
       expect(
         srsKanjiVgCharFromUrl(Uri.parse('https://srs.local/media/05e73.svg')),
         isNull,

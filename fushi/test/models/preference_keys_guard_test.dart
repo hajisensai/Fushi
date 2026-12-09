@@ -13,6 +13,7 @@ import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 
 import '../helpers/pref_key_source_scan.dart';
+import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
@@ -48,23 +49,7 @@ import '../helpers/source_guard.dart';
 void main() {
   /// 连名字登记表 [_kNameRegistryPath] 一起给：它也是一批前缀常量的声明处，解析常量要它；
   /// 查「键有没有登记」时调用点不扫它自己（[_scanKeyRegistration] 按完整相对路径跳过）。
-  List<File> libDartFiles() {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
-      ...Directory('../packages').listSync().whereType<Directory>().map(
-        (Directory d) => Directory('${d.path}${Platform.pathSeparator}lib'),
-      ),
-    ].where((Directory d) => d.existsSync()).toList();
-    expect(roots, isNotEmpty);
-    return <File>[
-      for (final Directory root in roots)
-        for (final FileSystemEntity e in root.listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              !e.path.endsWith('.g.dart'))
-            e,
-    ];
-  }
+  List<SourceFile> libDartFiles() => productDartSources();
 
   String describe(Map<String, List<String>> violations) => violations.entries
       .map(
@@ -200,10 +185,9 @@ class Repo {
   });
 
   test('lib 全树：偏好读写入口解析出的常量键（字面量、命名常量、转一手）必须有登记', () {
-    final List<File> files = libDartFiles();
+    final List<SourceFile> files = libDartFiles();
     final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
-      for (final File f in files)
-        f.path.replaceAll(r'\', '/'): sourceOf(f.path, SourceView.comments),
+      for (final SourceFile f in files) f.path: f.masked,
     });
     expect(files.length, greaterThan(100), reason: '扫描面塌了守卫就是假绿');
     expect(scan.literalKeys, greaterThan(300), reason: '字面量键解析塌了守卫就是假绿');
@@ -526,11 +510,11 @@ class Repo {
   });
 
   test('lib 全树：动态键（插值 / 键构造函数拼出来的）必须落在登记的键族里', () {
-    final DynamicPrefKeyScanner scanner =
-        DynamicPrefKeyScanner(<String, String>{
-          for (final File f in libDartFiles())
-            f.path: sourceOf(f.path, SourceView.comments),
-        });
+    final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(
+      <String, String>{
+        for (final SourceFile f in libDartFiles()) f.path: f.masked,
+      },
+    );
     final Map<String, Set<String>> patterns = scanner.patterns();
     expect(
       patterns.length,
@@ -801,8 +785,7 @@ class Repo {
     // （[resolvePrefKeyArgument]），不按表达式形状：解析不出键名、调用点却写了字面量默认值的
     // 一律红，存量只许出 [_kUnverifiableDefaultSites]。
     final _DefaultBindingScan scan = _scanDefaultBindings(<String, String>{
-      for (final File f in libDartFiles())
-        f.path.replaceAll(r'\', '/'): sourceOf(f.path, SourceView.comments),
+      for (final SourceFile f in libDartFiles()) f.path: f.masked,
     });
     expect(
       scan.checked,

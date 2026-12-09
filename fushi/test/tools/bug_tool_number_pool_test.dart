@@ -1,8 +1,8 @@
 // 守卫 + 行为测试：`tool/bug.dart` 的号池并发防撞（跨分支取号）与 `renumber` 改号。
 //
 // 下面两个路径只是临时 git 仓库里的 fixture，不是本测试守的东西（守的是
-// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因 reindex 改了真仓库的
-// `docs/BUGS.md` 把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
+// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因新增 `docs/bugs/` 下的
+// 文件把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
 // tests-for-changes-ignore: docs/BUGS.md docs/bugs
 //
 // 背景：一天内连撞两轮、涉及四个 PR（#461/#462 抢 1138，#463 也 1138，#464 与 #462
@@ -164,15 +164,20 @@ void main() {
       "void main() {\n  test('BUG-005 回归守卫', () {});\n}\n",
     );
     git(root, <String>['init', '-q', '.']);
+    // develop 形态：索引 marker 之间有生成内容（含 BUG-005 / BUG-006 的行）。
+    // 派生索引不在分支上写，改号后这些行必须原样留着、且不被当成残留。
+    bug.bugRepoRoot = root.path;
+    bug.cmdReindex();
+    expect(readFile(root, 'docs/BUGS.md'), contains('BUG-005-foo.md'));
     git(root, <String>['add', '-A']);
     git(root, <String>['commit', '-qm', 'fixture']);
-    bug.bugRepoRoot = root.path;
     return root;
   }
 
   group('bug.dart renumber：一条命令改四处 + 自校验', () {
     repoTest('文件名 / 正文 H2 / 代码引用 / 测试名与测试文件名四处同步改，且 git 记为改名', () async {
       final root = enterRenumberFixture();
+      final beforeIndex = readFile(root, 'docs/BUGS.md');
       await runBug(
         () => bug.cmdRenumber(<String>[
           '5',
@@ -204,12 +209,8 @@ void main() {
         readFile(root, 'docs/bugs/BUG-009-foo.md'),
         contains('fushi/test/tools/bug_009_foo_test.dart'),
       );
-      // 索引自动重建
-      expect(
-        readFile(root, 'docs/BUGS.md'),
-        contains('[BUG-009](bugs/BUG-009-foo.md)'),
-      );
-      expect(readFile(root, 'docs/BUGS.md'), isNot(contains('BUG-005')));
+      // 索引不动：它只由 develop 尖端上的 settle 重建，PR 分支上改号不写索引
+      expect(readFile(root, 'docs/BUGS.md'), beforeIndex);
       // git mv 保留历史（porcelain 里是 R）
       final status = Process.runSync('git', <String>[
         'status',
@@ -230,6 +231,62 @@ void main() {
       );
       expect(await runBug(() => bug.findResidualRefs(5)), isEmpty);
       expect(await runBug(() => bug.findResidualRefs(9)), isNotEmpty);
+    });
+  });
+
+  group('bug.dart renumber：替换范围与残留校验共用同一份扫描面', () {
+    repoTest('索引生成区留着旧号行：改号照样成功，索引原样不变', () async {
+      final root = enterRenumberFixture();
+      final beforeIndex = readFile(root, 'docs/BUGS.md');
+      await runBug(
+        () => bug.cmdRenumber(<String>[
+          '5',
+          '9',
+        ], scanner: stubScanner(bug.BranchScanStatus.fresh, <int>{5, 6})),
+      );
+      expect(exists(root, 'docs/bugs/BUG-009-foo.md'), isTrue);
+      expect(readFile(root, 'docs/BUGS.md'), beforeIndex);
+      expect(readFile(root, 'docs/BUGS.md'), contains('BUG-005-foo.md'));
+    });
+
+    repoTest('生成区之外（含索引头部手写说明）的真实残留仍被抓到', () async {
+      final root = enterRenumberFixture();
+      final String idx = readFile(root, 'docs/BUGS.md');
+      // 头部手写说明里引用旧号：属于扫描面，会被一并改号。
+      writeFile(
+        root,
+        'docs/BUGS.md',
+        idx.replaceFirst('# Bug 跟踪', '# Bug 跟踪\n\n见 BUG-005 的说明'),
+      );
+      await runBug(
+        () => bug.cmdRenumber(<String>[
+          '5',
+          '9',
+        ], scanner: stubScanner(bug.BranchScanStatus.fresh, <int>{5, 6})),
+      );
+      final String after = readFile(root, 'docs/BUGS.md');
+      expect(after, contains('见 BUG-009 的说明'));
+      expect(after, contains('BUG-005-foo.md')); // 生成区未动
+      expect(
+        (await bug.findResidualRefs(5, paths: <String>['docs/BUGS.md'])),
+        isEmpty,
+      );
+      // 别处新冒出的旧号引用，校验照样抓。
+      writeFile(root, 'lib/late.dart', '// BUG-005\n');
+      expect(
+        await bug.findResidualRefs(5, paths: <String>['lib/late.dart']),
+        isNotEmpty,
+      );
+    });
+
+    test('scanViewOf 只抹生成区、保持行数；非索引文件原样', () {
+      const String idx =
+          'head BUG-005\n<!-- BUGS-INDEX:BEGIN -->\n| BUG-005 |\n'
+          '<!-- BUGS-INDEX:END -->\ntail BUG-005\n';
+      final String v = bug.scanViewOf('docs/BUGS.md', idx);
+      expect(v.split('\n').length, idx.split('\n').length);
+      expect(RegExp('BUG-005').allMatches(v).length, 2);
+      expect(bug.scanViewOf('lib/a.dart', idx), idx);
     });
   });
 
@@ -923,7 +980,7 @@ void main() {
   group('bug.dart settle：合并时收口撞号', () {
     /// 基线 main 上有 BUG-005-theirs（lib/theirs.dart 引用它）；feature 分支各自取到 005，
     /// 建了 BUG-005-mine（lib/mine.dart 与同号测试文件引用它）。返回仓库根，停在 feature 上、
-    /// 尚未合并 main。
+    /// 尚未合并 main。main 上每次提交都 reindex（模拟 develop 上的 settle），feature 不写索引。
     Directory makeCollisionFixture() {
       final root = makeBareFixture('bug_settle_');
       temps.add(root);
@@ -948,7 +1005,7 @@ void main() {
         'fushi/test/tools/bug_005_mine_test.dart',
         '// BUG-005 回归守卫\n',
       );
-      bug.cmdReindex();
+      // PR 分支只提交单文件、不写索引（索引只由基线尖端上的 settle 重建）。
       git(root, <String>['add', '-A']);
       git(root, <String>['commit', '-qm', 'mine']);
 
@@ -984,50 +1041,57 @@ void main() {
         contains('BUG-005'),
         reason: '指向基线那条的引用一个字都不能改',
       );
-      expect(readFile(root, 'docs/BUGS.md'), contains('BUG-006-mine.md'));
       expect(bug.cmdCheck(), 0);
     }
 
-    repoTest(
-      '本地：合进基线（docs/BUGS.md 按 union 合并不冲突）后 settle，把我这份改到下一个空号',
-      () async {
-        final root = makeCollisionFixture();
-        writeFile(root, '.gitattributes', 'docs/BUGS.md merge=union\n');
-        git(root, <String>['merge', '-q', '--no-edit', 'main']);
-        expect(bug.collidedBugNumbers(), <int>[5]);
+    repoTest('本地：合进基线（分支不改索引，按行合并也不冲突）后 settle，把我这份改到下一个空号，索引不动', () async {
+      final root = makeCollisionFixture();
+      git(root, <String>['merge', '-q', '--no-edit', 'main']);
+      expect(bug.collidedBugNumbers(), <int>[5]);
+      final index = readFile(root, 'docs/BUGS.md');
 
-        expect(
-          await runBug(() => bug.cmdSettle(<String>['--base', 'main'])),
-          0,
-        );
+      expect(await runBug(() => bug.cmdSettle(<String>['--base', 'main'])), 0);
 
-        expectSettled(root);
-        out.clear();
-        expect(
-          await runBug(() => bug.cmdSettle(<String>['--base', 'main'])),
-          0,
-          reason: '幂等',
-        );
-        expect(out.join('\n'), contains('无撞号'));
-      },
-    );
+      expectSettled(root);
+      expect(
+        readFile(root, 'docs/BUGS.md'),
+        index,
+        reason: 'PR 分支上 settle 不写索引：索引只由 develop 尖端上的 settle 重建',
+      );
+      expect(
+        await runBug(() => bug.cmdCheckAll(const <String>[])),
+        0,
+        reason: '索引区与分叉点一致',
+      );
+      out.clear();
+      expect(
+        await runBug(() => bug.cmdSettle(<String>['--base', 'main'])),
+        0,
+        reason: '幂等',
+      );
+      expect(out.join('\n'), contains('无撞号'));
+    });
 
     repoTest('CI：站在 develop 尖端上（HEAD == 基线）跑，后进入首父链的那份改号', () async {
       final root = makeCollisionFixture();
       git(root, <String>['checkout', '-q', 'main']);
-      // 模拟 PR 合进 develop：一个 merge commit 把 feature 带进来（索引按 union 合并）。
-      // 两份 BUG-005 此时**都已在基线上**——不靠「push 前的 sha」，只看谁先进首父链。
-      writeFile(root, '.gitattributes', 'docs/BUGS.md merge=union\n');
+      // 模拟 PR 合进 develop：一个 merge commit 把 feature 带进来（feature 不改索引，按行合并
+      // 也不冲突）。两份 BUG-005 此时**都已在基线上**——不靠「push 前的 sha」，只看谁先进首父链。
       git(root, <String>['merge', '-q', '--no-ff', '--no-edit', 'feature']);
 
       expect(await runBug(() => bug.cmdSettle(<String>['--base', 'main'])), 0);
 
       expectSettled(root);
+      expect(
+        readFile(root, 'docs/BUGS.md'),
+        contains('BUG-006-mine.md'),
+        reason: '站在基线尖端的 settle 收口完重建索引',
+      );
+      expect(bug.cmdCheck(index: true), 0);
     });
 
     repoTest('--dry-run 一个字节都不落盘', () async {
       final root = makeCollisionFixture();
-      writeFile(root, '.gitattributes', 'docs/BUGS.md merge=union\n');
       git(root, <String>['merge', '-q', '--no-edit', 'main']);
 
       expect(
@@ -1041,10 +1105,9 @@ void main() {
       expect(readFile(root, 'lib/mine.dart'), contains('BUG-005'));
     });
 
-    repoTest('无撞号时只重建索引（union 合并留下的乱序行被理顺）', () async {
-      final root = makeCollisionFixture();
+    /// 把索引的两行表行倒过来（按行合并留下的乱序形状），返回原索引。
+    String scrambleIndex(Directory root) {
       final index = readFile(root, 'docs/BUGS.md');
-      // 把两行索引的顺序倒过来，模拟 union 合并后的行序。
       final lines = index.split('\n');
       final rows = lines.where((String l) => l.startsWith('| [BUG-')).toList();
       expect(rows, hasLength(2));
@@ -1056,11 +1119,147 @@ void main() {
             .replaceFirst(rows[1], rows[0])
             .replaceFirst('@@ROW0@@', rows[1]),
       );
-      expect(bug.cmdCheck(), 1);
+      return index;
+    }
+
+    repoTest('无撞号、站在基线尖端：重建索引（乱序行被理顺）并查同步', () async {
+      final root = makeCollisionFixture();
+      git(root, <String>['checkout', '-q', 'main']);
+      final index = scrambleIndex(root);
+      expect(bug.cmdCheck(index: true), 1);
 
       expect(await runBug(() => bug.cmdSettle(<String>['--base', 'main'])), 0);
 
       expect(readFile(root, 'docs/BUGS.md'), index);
+    });
+
+    repoTest('无撞号、在 PR 分支上：settle 不碰索引', () async {
+      final root = makeCollisionFixture();
+      // feature 不写索引，它的索引区停在分叉点（只有 BUG-004 一行）；弄乱计数行当记号。
+      final index = readFile(root, 'docs/BUGS.md');
+      expect(index, contains('> 共 1 条'));
+      writeFile(root, 'docs/BUGS.md', index.replaceFirst('> 共 1 条', '> 共 9 条'));
+      final scrambled = readFile(root, 'docs/BUGS.md');
+
+      expect(await runBug(() => bug.cmdSettle(<String>['--base', 'main'])), 0);
+
+      expect(readFile(root, 'docs/BUGS.md'), scrambled);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 索引只有一个写入方（2026-12-08）：develop 尖端上的 settle。PR 分支上 new / renumber /
+  // settle 不写索引，reindex 拒跑，check 报出本分支改过的索引区——两边至多一边改索引区，
+  // GitHub 的按行合并就不会把 PR 判成 CONFLICTING。
+  // -------------------------------------------------------------------------
+  group('docs/BUGS.md 索引：PR 分支不写', () {
+    /// main 上一条 BUG-004 并 reindex（模拟 develop），停在从 main 分出的 feature 上。
+    Directory makeBranchFixture() {
+      final root = makeBareFixture('bug_index_branch_');
+      temps.add(root);
+      writeFile(root, 'docs/bugs/BUG-004-old.md', bugDoc(4, '老条目'));
+      git(root, <String>['init', '-q', '-b', 'main', '.']);
+      git(root, <String>['config', 'core.autocrlf', 'false']);
+      git(root, <String>['config', 'user.email', 'fixture@example.com']);
+      git(root, <String>['config', 'user.name', 'fixture']);
+      git(root, <String>['config', 'commit.gpgsign', 'false']);
+      bug.bugRepoRoot = root.path;
+      bug.cmdReindex();
+      git(root, <String>['add', '-A']);
+      git(root, <String>['commit', '-qm', 'seed']);
+      git(root, <String>['checkout', '-q', '-b', 'feature']);
+      return root;
+    }
+
+    repoTest('new 只写单文件，不碰索引', () async {
+      final root = makeBranchFixture();
+      final index = readFile(root, 'docs/BUGS.md');
+
+      await runBug(() => bug.cmdNew(<String>['mine', '标题']));
+
+      expect(exists(root, 'docs/bugs/BUG-005-mine.md'), isTrue);
+      expect(readFile(root, 'docs/BUGS.md'), index);
+      expect(out.join('\n'), contains('不改 docs/BUGS.md'));
+    });
+
+    repoTest('reindex 不在基线尖端就拒跑、一个字节都不写；在尖端照常重建', () async {
+      final root = makeBranchFixture();
+      writeFile(root, 'docs/bugs/BUG-005-mine.md', bugDoc(5, '我这条'));
+      final index = readFile(root, 'docs/BUGS.md');
+
+      await expectLater(
+        runBug(() => bug.cmdReindexCli(<String>['--base', 'main'])),
+        throwsA(isA<bug.BugToolError>()),
+      );
+      expect(readFile(root, 'docs/BUGS.md'), index);
+
+      git(root, <String>['add', '-A']);
+      git(root, <String>['commit', '-qm', 'mine']);
+      git(root, <String>['checkout', '-q', 'main']);
+      git(root, <String>['merge', '-q', '--no-ff', '--no-edit', 'feature']);
+      expect(
+        await runBug(() => bug.cmdReindexCli(<String>['--base', 'main'])),
+        0,
+      );
+      expect(readFile(root, 'docs/BUGS.md'), contains('BUG-005-mine.md'));
+      expect(bug.cmdCheck(index: true), 0);
+    });
+
+    repoTest('check 报出本分支改过的索引区，并给出丢掉它的命令；丢掉后通过', () async {
+      final root = makeBranchFixture();
+      writeFile(root, 'docs/bugs/BUG-005-mine.md', bugDoc(5, '我这条'));
+      expect(
+        await runBug(() => bug.cmdCheckAll(const <String>[])),
+        0,
+        reason: '只加单文件、不改索引是 PR 的正常形状',
+      );
+
+      bug.cmdReindex(); // 旧流程：分支上重建索引并提交
+      expect(
+        await runBug(() => bug.cmdCheckAll(const <String>[])),
+        1,
+        reason: '刚从基线尖端开出、还没提交的分支：HEAD 在尖端上，未提交的索引改动也要报',
+      );
+      git(root, <String>['add', '-A']);
+      git(root, <String>['commit', '-qm', 'old flow']);
+      warn.clear();
+      expect(await runBug(() => bug.cmdCheckAll(const <String>[])), 1);
+      expect(warn.join('\n'), contains('索引区'));
+      expect(warn.join('\n'), contains(bug.restoreIndexHint));
+
+      git(root, <String>['checkout', 'main', '--', 'docs/BUGS.md']);
+      expect(await runBug(() => bug.cmdCheckAll(const <String>[])), 0);
+    });
+
+    repoTest('头部约定是人写的流程说明：PR 改它不算改索引区', () async {
+      final root = makeBranchFixture();
+      final index = readFile(root, 'docs/BUGS.md');
+      writeFile(
+        root,
+        'docs/BUGS.md',
+        index.replaceFirst('# Bug 跟踪', '# Bug 跟踪\n\n新的流程说明。'),
+      );
+
+      expect(await runBug(() => bug.cmdCheckAll(const <String>[])), 0);
+    });
+
+    repoTest('develop 前进后把它合进来：分支索引区跟着基线走，check 照样通过', () async {
+      final root = makeBranchFixture();
+      writeFile(root, 'docs/bugs/BUG-005-mine.md', bugDoc(5, '我这条'));
+      git(root, <String>['add', '-A']);
+      git(root, <String>['commit', '-qm', 'mine']);
+      git(root, <String>['checkout', '-q', 'main']);
+      writeFile(root, 'docs/bugs/BUG-006-theirs.md', bugDoc(6, '别人那条'));
+      bug.cmdReindex();
+      git(root, <String>['add', '-A']);
+      git(root, <String>['commit', '-qm', 'theirs + settle']);
+      git(root, <String>['checkout', '-q', 'feature']);
+
+      // 没有 .gitattributes、没有合并驱动：只有基线一边改了索引区，按行合并不冲突
+      // （git 失败会直接 fail）。
+      git(root, <String>['merge', '-q', '--no-edit', 'main']);
+      expect(readFile(root, 'docs/BUGS.md'), contains('BUG-006-theirs.md'));
+      expect(await runBug(() => bug.cmdCheckAll(const <String>[])), 0);
     });
   });
 

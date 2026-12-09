@@ -5,7 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi/src/mining/galgame_window_gif.dart';
+import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:path/path.dart' as p;
+
+class _TrackingLease implements GalHookCaptureLease {
+  int releases = 0;
+
+  @override
+  Future<void> release() async {
+    releases++;
+  }
+}
 
 /// BUG-2069 审查 B3/B4 守卫：**生产采样循环**本身（不是纯函数 [galAnimatedFrameBudget]）
 /// 必须真的消费整句时长预算，并且**落进 ffmpeg 的帧数**必须等于最终预算。
@@ -186,5 +196,42 @@ void main() {
       3,
     );
     expect(dir.listSync().whereType<File>().length, 3);
+  });
+
+  test('失败帧不断时整段采样仍受墙钟上限，并清理租约与临时目录', () async {
+    final Directory workDir = await Directory.systemTemp.createTemp(
+      'fushi_gal_wall_clock_',
+    );
+    final _TrackingLease lease = _TrackingLease();
+    int calls = 0;
+
+    final GalWindowAnimationFrames? frames =
+        await sampleWindowAnimationFrames(
+          hwnd: 1,
+          frames: 64,
+          intervalMs: 0,
+          targetDuration: Completer<Duration?>().future,
+          captureLeaseFactory: () async => lease,
+          // 每帧都失败且各耗 40 ms（WGC 抓不到帧时的样子）：旧循环会跑满 64 帧
+          // 预算（时长未定时更多），远超注释声明的墙钟上限。
+          capture: (_) async {
+            calls++;
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+            return const WindowCaptureResult(
+              error: 'no frame',
+              captureReason: 'no_frame',
+            );
+          },
+          createTempDirectory: () async => workDir,
+          wallClockLimit: const Duration(milliseconds: 250),
+        ).timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => throw TestFailure('采样没有遵守墙钟上限'),
+        );
+
+    expect(frames, isNull);
+    expect(calls, lessThan(64));
+    expect(lease.releases, 1);
+    expect(workDir.existsSync(), isFalse);
   });
 }

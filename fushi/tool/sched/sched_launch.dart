@@ -655,9 +655,29 @@ Future<SchedBuild> schedCompileKernel({
     );
   }
   tmp.renameSync(dill.path);
-  final DateTime cutoff = DateTime.now().subtract(const Duration(days: 7));
+  schedSweepBin(
+    bin,
+    keep: <FileSystemEntity>[dill, resources],
+    cutoff: DateTime.now().subtract(const Duration(days: 7)),
+  );
+  return (dill: dill, resources: resources);
+}
+
+/// Deletes the builds in [bin] last modified before [cutoff], except
+/// [keep] (the one being launched: its dill, its resources). Matched by
+/// name: a path made here (`<bin>/<name>`) is not spelled as listSync spells
+/// it on Windows (`<bin>\<name>`), so a path compare matched neither and a
+/// reused resources directory older than the cutoff went with the rest.
+void schedSweepBin(
+  Directory bin, {
+  required List<FileSystemEntity> keep,
+  required DateTime cutoff,
+}) {
+  String nameOf(FileSystemEntity e) =>
+      e.path.replaceAll(r'\', '/').split('/').last;
+  final Set<String> current = <String>{for (final e in keep) nameOf(e)};
   for (final FileSystemEntity e in bin.listSync()) {
-    if (e.path == dill.path || e.path == resources.path) continue;
+    if (current.contains(nameOf(e))) continue;
     try {
       if (e.statSync().modified.isBefore(cutoff)) {
         e.deleteSync(recursive: e is Directory);
@@ -666,7 +686,6 @@ Future<SchedBuild> schedCompileKernel({
       // A daemon still runs from it (Windows keeps it open): next time.
     }
   }
-  return (dill: dill, resources: resources);
 }
 
 /// How [schedSpawnDetached] started the daemon (reported in logs / tests).

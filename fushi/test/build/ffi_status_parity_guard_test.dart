@@ -14,7 +14,14 @@ import 'package:analyzer/dart/ast/ast.dart'
     show ClassDeclaration, FieldDeclaration, VariableDeclaration;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
+
+/// 语料路径（相对 `fushi/`）→ 相对仓库根的路径（`packages/…` / `fushi/lib/…`）。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring('../'.length)
+    : 'fushi/$corpusPath';
 
 /// 守卫：原生返回码全库只有一套。
 ///
@@ -302,29 +309,18 @@ void main() {
   test('Dart：负数常量只在 FfiStatus 里（白名单除外，只减不增）', () {
     final List<String> stray = <String>[];
     final Set<String> seen = <String>{};
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repo, 'fushi', 'lib')),
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        Directory(p.join(pkg.path, 'lib')),
-    ];
-    for (final Directory root in roots) {
-      if (!root.existsSync()) continue;
-      for (final File f in root.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
-        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
-        if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final RegExp pattern = bindingPackages.any(rel.startsWith)
-            ? anyDartNegative
-            : staticDartNegative;
-        for (final RegExpMatch m in pattern.allMatches(f.readAsStringSync())) {
-          final String key = '$rel:${m[1]}';
-          if (dartAllowlist.containsKey(key)) {
-            seen.add(key);
-          } else {
-            stray.add(key);
-          }
+    for (final SourceFile f in productDartSources()) {
+      final String rel = _repoRel(f.path);
+      if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
+      final RegExp pattern = bindingPackages.any(rel.startsWith)
+          ? anyDartNegative
+          : staticDartNegative;
+      for (final RegExpMatch m in pattern.allMatches(f.text)) {
+        final String key = '$rel:${m[1]}';
+        if (dartAllowlist.containsKey(key)) {
+          seen.add(key);
+        } else {
+          stray.add(key);
         }
       }
     }
@@ -391,34 +387,17 @@ void main() {
 
   test('Dart：处理返回码的文件里不拿负数字面量比较 / 做模式 / 当返回码交给异常', () {
     final List<String> stray = <String>[];
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repo, 'fushi', 'lib')),
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        Directory(p.join(pkg.path, 'lib')),
-    ];
-    for (final Directory root in roots) {
-      if (!root.existsSync()) continue;
-      final List<File> files = root
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
-          )
-          .toList();
+    for (final String root in productSourceRoots()) {
+      final List<SourceFile> files = dartSourcesUnder(root);
       // 接了 ffi_exports! 的库的绑定包（spec 声明 exportsPrefix）：整个包都算处理返回码。
       final bool bindingPackage = files.any(
-        (File f) =>
-            RegExp(r"exportsPrefix:\s*'").hasMatch(f.readAsStringSync()),
+        (SourceFile f) => RegExp(r"exportsPrefix:\s*'").hasMatch(f.text),
       );
-      for (final File f in files) {
-        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+      for (final SourceFile f in files) {
+        final String rel = _repoRel(f.path);
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
         // 按语句查：`dart format` 在比较运算符处折行（`status ==\n    -6`）照样拼回一段。
-        final List<SourceStatement> statements = dartStatements(
-          f.readAsStringSync(),
-        );
+        final List<SourceStatement> statements = dartStatements(f.text);
         final bool handlesStatus =
             bindingPackage ||
             statements.any(
@@ -444,15 +423,18 @@ void main() {
     final RegExp mirror = RegExp(
       r'abstract final class \w*Status\s*\{[^}]*static const int ok = 0;',
     );
-    for (final String root in <String>['packages', 'fushi/lib']) {
-      for (final File f in Directory(
-        p.join(repo, root),
-      ).listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
-        if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        if (mirror.hasMatch(f.readAsStringSync())) mirrors.add(rel);
-      }
+    // app 的 lib 走共享语料；`packages` 整层（含 example / 平台工程）保持原扫描面。
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String rel = _repoRel(f.path);
+      if (mirror.hasMatch(f.text)) mirrors.add(rel);
+    }
+    for (final File f in Directory(
+      p.join(repo, 'packages'),
+    ).listSync(recursive: true).whereType<File>()) {
+      if (!f.path.endsWith('.dart')) continue;
+      final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+      if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
+      if (mirror.hasMatch(f.readAsStringSync())) mirrors.add(rel);
     }
     expect(
       mirrors,

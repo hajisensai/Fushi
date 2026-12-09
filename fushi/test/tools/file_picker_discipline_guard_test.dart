@@ -35,35 +35,48 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
-import '../helpers/source_corpus.dart';
 
 /// 统一入口自身——它就是那层分流实现，当然要调 file_picker。
 const String kPickerImpl =
     'lib/src/media/import/real_path_directory_picker.dart';
 
-/// file_picker **平台实现的装饰层**（BUG-3286）：Windows 上包住注册的
-/// `FilePicker.platform`，只决定 `lockParentWindow`（让系统对话框以 Fushi 主窗为
-/// owner，视频全屏时不被压住），其余参数原样转给被包住的实现。
+/// file_picker **平台实现的装饰层**：包住注册的 `FilePicker.platform`，只改写一个参数，
+/// 其余参数原样转给被包住的实现。值 = 它唯一许改写的参数 + 安装门（装不装的唯一判据，
+/// 必须出现在文件里）。
+/// - BUG-3286 `WindowsOwnedFilePicker`：只决定 `lockParentWindow`（让系统对话框以 Fushi
+///   主窗为 owner，视频全屏时不被压住），只在 Windows 装。
+/// - BUG-5967 `FilePickerCopyNotice`：只接管 `onFileLoading`（安卓 / iOS 把选中文件复制进
+///   缓存期间弹「正在准备所选文件…」，调用方自己的回调照常收到），只在注册实现是会复制、
+///   会报进度的 `FilePickerIO` 时装。
 ///
-/// 它与 [kPickerImpl] 同类——是「选择器实现」这一层，不是调用点：所有调用点（含统一
-/// 入口）最终都经 `FilePicker.platform` 走到它，它自己不发起任何选择，也不碰安卓 /
-/// iOS 的真实路径分流（只在 Windows 装）。所以它既不进「只减不增」的
-/// [kFilePickerAllowlist]，也不算目录选择器「零豁免」的破例：目录零豁免防的是**调用点**
-/// 绕过统一入口，而它里面的 `inner.getDirectoryPath(` 是把统一入口发出的调用转发
-/// 给真正的平台实现。
+/// 它们与 [kPickerImpl] 同类——是「选择器实现」这一层，不是调用点：所有调用点（含统一
+/// 入口）最终都经 `FilePicker.platform` 走到它们，它们自己不发起任何选择，也不碰安卓 /
+/// iOS 的真实路径分流。所以既不进「只减不增」的 [kFilePickerAllowlist]，也不算目录选择器
+/// 「零豁免」的破例：目录零豁免防的是**调用点**绕过统一入口，而它们里面的
+/// `inner.getDirectoryPath(` 是把统一入口发出的调用转发给真正的平台实现。
 ///
-/// 豁免可证伪：「装饰层只做透传」那条用例钉死它里面的选择器调用全部是 `inner.*`
-/// 的一对一转发、只在 Windows 装、不出现任何平台分流。哪天它开始自己调选择器或
-/// 改了分流，那条会红，而不是被这里的豁免静默放过。
-const String kPickerPlatformDecorator =
-    'lib/src/platform/desktop/windows_owned_file_picker.dart';
+/// 豁免可证伪：「装饰层只做透传」那条用例钉死它们里面的选择器调用全部是 `inner.*`
+/// 的一对一转发、只改写登记的那个参数、按登记的门安装、不出现任何平台分流。哪天
+/// 谁开始自己调选择器或改了分流，那条会红，而不是被这里的豁免静默放过。
+const Map<String, ({String rewrites, String installGate})>
+kPickerPlatformDecorators = <String, ({String rewrites, String installGate})>{
+  'lib/src/platform/desktop/windows_owned_file_picker.dart': (
+    rewrites: 'lockParentWindow',
+    installGate: 'Platform.isWindows',
+  ),
+  'lib/src/platform/mobile/file_picker_copy_notice.dart': (
+    rewrites: 'onFileLoading',
+    installGate: 'is! FilePickerIO',
+  ),
+};
 
 /// 不算调用点、从两条调用点判据里剔除的「选择器实现层」文件。
-const Set<String> kPickerImplementationLayer = <String>{
+final Set<String> kPickerImplementationLayer = <String>{
   kPickerImpl,
-  kPickerPlatformDecorator,
+  ...kPickerPlatformDecorators.keys,
 };
 
 /// 允许裸调 `getDirectoryPath(` 的文件 → 理由。
@@ -167,19 +180,15 @@ const Map<String, String> kCustomFileTypeAllowlist = <String, String>{
 /// 匹配 `dart format` 折出来的 `FilePicker.platform\n    .pickFiles(`。
 /// [_filesCalling] 的枚举面，单独抽出来只为了让「扫描规模哨兵」能断言**同一条**
 /// 扫描路径（哨兵另写一份枚举只能证明磁盘上有文件，证明不了守卫真的读到了它们）。
-List<File> _scannedDartFiles() => Directory('lib')
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'))
-    .toList();
+List<SourceFile> _scannedDartFiles() => dartSourcesUnder('lib');
 
 /// 扫 `lib/` 下所有 .dart，返回**正文里**出现 [literal] 的文件相对路径集合。
 /// 与 [_filesCalling] 共用同一条枚举 + 注释掩码路径（注释里的举例不算数）。
 Set<String> _filesContaining(String literal) {
   final Set<String> hits = <String>{};
-  for (final File e in _scannedDartFiles()) {
-    final String code = sourceOf(e.path, SourceView.commentsAndScriptLines);
-    if (code.contains(literal)) hits.add(e.path.replaceAll(r'\', '/'));
+  for (final SourceFile e in _scannedDartFiles()) {
+    final String code = e.maskedScriptLines;
+    if (code.contains(literal)) hits.add(e.path);
   }
   return hits;
 }
@@ -187,9 +196,9 @@ Set<String> _filesContaining(String literal) {
 Set<String> _filesCalling(String member) {
   final RegExp call = RegExp(r'\.\s*' + member + r'\s*\(');
   final Set<String> hits = <String>{};
-  for (final File e in _scannedDartFiles()) {
-    final String code = sourceOf(e.path, SourceView.commentsAndScriptLines);
-    if (call.hasMatch(code)) hits.add(e.path.replaceAll(r'\', '/'));
+  for (final SourceFile e in _scannedDartFiles()) {
+    final String code = e.maskedScriptLines;
+    if (call.hasMatch(code)) hits.add(e.path);
   }
   return hits;
 }
@@ -262,66 +271,71 @@ void main() {
     }
   });
 
-  test('装饰层只做透传：选择器调用全是 inner.* 一对一转发，只在 Windows 装', () {
-    final String code = maskCommentsAndScriptLines(
-      File(kPickerPlatformDecorator).readAsStringSync(),
-    );
-    const List<String> members = <String>[
-      'pickFiles',
-      'getDirectoryPath',
-      'saveFile',
-      'clearTemporaryFiles',
-    ];
-    for (final String member in members) {
-      final int anyCalls = RegExp(
-        r'\.\s*' + member + r'\s*\(',
-      ).allMatches(code).length;
-      final int innerCalls = RegExp(
-        r'\binner\s*\.\s*' + member + r'\s*\(',
-      ).allMatches(code).length;
+  for (final MapEntry<String, ({String rewrites, String installGate})> decorator
+      in kPickerPlatformDecorators.entries) {
+    final String path = decorator.key;
+    final String rewrites = decorator.value.rewrites;
+    test('装饰层只做透传：$path 的选择器调用全是 inner.* 一对一转发', () {
+      final String code = maskCommentsAndScriptLines(
+        File(path).readAsStringSync(),
+      );
+      const List<String> members = <String>[
+        'pickFiles',
+        'getDirectoryPath',
+        'saveFile',
+        'clearTemporaryFiles',
+      ];
+      for (final String member in members) {
+        final int anyCalls = RegExp(
+          r'\.\s*' + member + r'\s*\(',
+        ).allMatches(code).length;
+        final int innerCalls = RegExp(
+          r'\binner\s*\.\s*' + member + r'\s*\(',
+        ).allMatches(code).length;
+        expect(innerCalls, 1, reason: '$path 必须把 $member 原样转给 inner（恰一次）');
+        expect(
+          anyCalls,
+          innerCalls,
+          reason:
+              '$path 出现了 inner 之外的 $member 调用——'
+              '装饰层不得自己发起选择；要新增调用点请走 $kPickerImpl。',
+        );
+      }
+      // 不碰平台分流：安卓 / iOS 的真实路径分流只属于统一入口。
       expect(
-        innerCalls,
-        1,
-        reason: '$kPickerPlatformDecorator 必须把 $member 原样转给 inner（恰一次）',
+        RegExp(
+          r'\bisAndroid\b|\bisIOS\b|\bisMacOS\b|\bisLinux\b',
+        ).hasMatch(code),
+        isFalse,
+        reason: '装饰层不得做平台分流（分流归 $kPickerImpl）',
       );
       expect(
-        anyCalls,
-        innerCalls,
-        reason:
-            '$kPickerPlatformDecorator 出现了 inner 之外的 $member 调用——'
-            '装饰层不得自己发起选择；要新增调用点请走 $kPickerImpl。',
+        code,
+        contains(decorator.value.installGate),
+        reason: '$path 的安装必须以 ${decorator.value.installGate} 为门',
       );
-    }
-    // 不碰平台分流：安卓 / iOS 的真实路径分流只属于统一入口。
-    expect(
-      RegExp(r'\bisAndroid\b|\bisIOS\b|\bisMacOS\b|\bisLinux\b').hasMatch(code),
-      isFalse,
-      reason: '装饰层不得做平台分流（只在 Windows 装，分流归 $kPickerImpl）',
-    );
-    expect(
-      code,
-      contains('Platform.isWindows'),
-      reason: '装饰层的安装必须以 Windows 为门',
-    );
-    // 唯一改写的参数是 lockParentWindow：其余参数名与被转发值同名（原样透传）。
-    final RegExp namedArg = RegExp(r'(\w+)\s*:\s*([\w.()]+)\s*,');
-    final Iterable<RegExpMatch> forwarded =
-        RegExp(r'\binner\s*\.\s*\w+\s*\(([^;]*?)\)\s*;')
-            .allMatches(code)
-            .expand((RegExpMatch call) => namedArg.allMatches(call.group(1)!));
-    expect(forwarded, isNotEmpty);
-    for (final RegExpMatch arg in forwarded) {
-      final String name = arg.group(1)!;
-      if (name == 'lockParentWindow') continue;
-      expect(
-        arg.group(2),
-        name,
-        reason:
-            '$kPickerPlatformDecorator 改写了参数 $name——装饰层只许决定 '
-            'lockParentWindow，其余必须原样透传',
-      );
-    }
-  });
+      // 唯一改写的参数是登记的那一个：其余参数名与被转发值同名（原样透传）。
+      final RegExp namedArg = RegExp(r'(\w+)\s*:\s*([\w.()]+)\s*,');
+      final Iterable<RegExpMatch> forwarded =
+          RegExp(r'\binner\s*\.\s*\w+\s*\(([^;]*?)\)\s*;')
+              .allMatches(code)
+              .expand(
+                (RegExpMatch call) => namedArg.allMatches(call.group(1)!),
+              );
+      expect(forwarded, isNotEmpty);
+      for (final RegExpMatch arg in forwarded) {
+        final String name = arg.group(1)!;
+        if (name == rewrites) continue;
+        expect(
+          arg.group(2),
+          name,
+          reason:
+              '$path 改写了参数 $name——装饰层只许决定 $rewrites，'
+              '其余必须原样透传',
+        );
+      }
+    });
+  }
 
   test('按扩展名选文件：lib/ 下不得再裸用 FileType.custom（BUG-2099）', () {
     final Set<String> users = _filesContaining('FileType.custom')
@@ -355,7 +369,9 @@ void main() {
 
   test('统一入口文件本身存在（清单里的路径不是拼错的）', () {
     expect(File(kPickerImpl).existsSync(), isTrue);
-    expect(File(kPickerPlatformDecorator).existsSync(), isTrue);
+    for (final String decorator in kPickerPlatformDecorators.keys) {
+      expect(File(decorator).existsSync(), isTrue, reason: '$decorator 不存在');
+    }
     for (final String path in <String>[
       ...kDirectoryPickerAllowlist.keys,
       ...kFilePickerAllowlist.keys,

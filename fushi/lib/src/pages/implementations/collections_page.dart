@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -295,6 +296,7 @@ class _CollectionItem {
     this.headwordReading,
     this.originSourceId,
     this.originLocator,
+    this.subtitleTracks,
   });
 
   /// 收藏句表的一行（收藏夹列表与首页「收藏句子」小组件同一映射）。
@@ -315,6 +317,7 @@ class _CollectionItem {
         headwordReading: fav.reading,
         originSourceId: fav.originSourceId,
         originLocator: fav.originLocator,
+        subtitleTracks: fav.subtitleTracks,
       );
 
   final _CollectionType type;
@@ -364,6 +367,10 @@ class _CollectionItem {
   /// 收藏时远端条目的重开规格（[FavoriteSentence.originLocator]，收藏句专用）：在线
   /// 视频源的一集据此重建播放客户端。
   final String? originLocator;
+
+  /// 收藏那一刻冻结的主 / 副字幕原文（v187，收藏句 / 收藏词；制卡历史没有），批量制卡
+  /// 原样带进 [FavoriteMiningItem.subtitleTracks]。
+  final SubtitleTrackTexts? subtitleTracks;
 
   bool get isWord => type == _CollectionType.word;
 
@@ -595,6 +602,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: w.sectionIndex,
           normCharOffset: w.normCharOffset,
           normCharLength: w.normCharLength,
+          subtitleTracks: w.subtitleTracks,
           wordReading: w.reading,
           wordSourceType: w.sourceType,
           source: w.sourceType,
@@ -1833,6 +1841,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.sentence:
         final String? headword = item.headword;
@@ -1847,6 +1856,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.mined:
         return null;

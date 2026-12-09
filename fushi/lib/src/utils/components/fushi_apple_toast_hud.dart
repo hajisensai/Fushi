@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
@@ -42,11 +43,16 @@ class FushiAppleToastHud extends StatelessWidget {
     this.severity = ToastSeverity.neutral,
     this.backgroundColor,
     this.textColor,
+    this.busy = false,
   });
 
   final String message;
   final IconData? icon;
   final ToastSeverity severity;
+
+  /// 进行中（[FushiToast.showOngoing]）：图标位画系统菊花（iOS HUD 的不定态），优先于
+  /// [icon]。
+  final bool busy;
 
   /// 调用方显式给的底色（优先于 HUD 默认的毛玻璃底）。
   final Color? backgroundColor;
@@ -69,6 +75,7 @@ class FushiAppleToastHud extends StatelessWidget {
     final Color foreground = textColor ?? apple.label;
     final Color? iconColor = _appleSeverityColor(apple, severity);
     final IconData? icon = this.icon;
+    final bool lead = busy || icon != null;
     final Widget content = ConstrainedBox(
       constraints: const BoxConstraints(
         minHeight: _kAppleToastMinHeight,
@@ -76,7 +83,7 @@ class FushiAppleToastHud extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsetsDirectional.only(
-          start: icon != null ? 16 : 20,
+          start: lead ? 16 : 20,
           end: 20,
           top: 12,
           bottom: 12,
@@ -84,14 +91,27 @@ class FushiAppleToastHud extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            if (icon != null) ...<Widget>[
+            if (busy) ...<Widget>[
+              SizedBox.square(
+                dimension: 18,
+                child: FushiCircularProgressIndicator(
+                  constraints: const BoxConstraints.tightFor(
+                    width: 18,
+                    height: 18,
+                  ),
+                  // 不定态菊花取系统灰（null），语义色只在调用方给了 severity 时用。
+                  color: iconColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ] else if (icon != null) ...<Widget>[
               FushiIcon(icon, color: iconColor ?? foreground, size: 18),
               const SizedBox(width: 10),
             ],
             Flexible(
               child: Text(
                 message,
-                textAlign: icon == null ? TextAlign.center : TextAlign.start,
+                textAlign: lead ? TextAlign.start : TextAlign.center,
                 style: (theme.textTheme.bodyMedium ?? const TextStyle())
                     .copyWith(
                       fontSize: 15,

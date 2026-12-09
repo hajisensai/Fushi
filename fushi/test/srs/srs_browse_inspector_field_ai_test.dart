@@ -71,7 +71,7 @@ SrsBrowseRow _row({required String cardId, required String noteId}) =>
       templateName: 'Card 1',
       templateCount: 1,
       queue: null,
-      dueInDays: null,
+      due: const SrsBrowseDueNone(),
       flag: 0,
       isSuspended: false,
       isBuried: false,

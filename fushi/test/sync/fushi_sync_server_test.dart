@@ -576,10 +576,7 @@ class _FakeRemoteLookupService implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
     return RemoteAudioLookup(
       bytes: Uint8List.fromList(<int>[1, 2, 3, 4]),
       contentType: 'audio/mpeg',

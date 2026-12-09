@@ -22,7 +22,7 @@
 
 ## 测试与质量
 
-- `test/flutter_inappwebview_windows_test.dart` -- 基础测试。
+- `test/*_test.dart` -- 各 fork 改动的单测（纹理容量、像素对齐、触控板手势、焦点等），按改动点各一个文件。
 
 ## 相关文件清单
 

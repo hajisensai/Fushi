@@ -4,6 +4,8 @@
 // （列 packages/ 这一层找包、再递归列各包的 lib/；包的增删改变扫描根，所以带 packages/*/*。）
 import 'dart:io';
 
+import 'source_corpus.dart';
+
 /// 产品代码的源码根（工作目录是 `fushi/`）：app 的 `lib` 与 `../packages/<包>/lib`。
 ///
 /// 只列 `packages/` 这一层、再交给调用方递归各包的 `lib/`，不递归整个 `packages/` 再按路径
@@ -16,4 +18,13 @@ List<String> productSourceRoots() => <String>[
         ..sort((Directory a, Directory b) => a.path.compareTo(b.path)))
     if (Directory('${pkg.path}/lib').existsSync())
       '${pkg.path.replaceAll(r'\', '/')}/lib',
+];
+
+/// 全部产品代码（[productSourceRoots] 下的 `.dart`）的共享语料：进程内只读一次，生成文件默认
+/// 不收（见 [GeneratedSources]）。
+List<SourceFile> productDartSources({
+  GeneratedSources generated = GeneratedSources.exclude,
+}) => <SourceFile>[
+  for (final String corpusRoot in productSourceRoots())
+    ...dartSourcesUnder(corpusRoot, generated: generated),
 ];

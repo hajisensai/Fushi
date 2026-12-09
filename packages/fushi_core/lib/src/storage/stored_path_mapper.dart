@@ -101,6 +101,17 @@ bool _isWindowsShaped(String path) =>
 /// 的绝对路径可能来自任何平台。换算器拼接与判根、备份包按源设备根拼根表共用这一个判据。
 p.Context foreignPathContext(String path) =>
     _isWindowsShaped(path) ? p.windows : p.posix;
+
+/// 本机按文本切分 / 拼接库里的路径 [path] 用哪个 path 上下文：Windows 形（盘符或 UNC）
+/// 一律 [p.windows]，其余跟本机平台（[p.context]）。
+///
+/// 与 [foreignPathContext] 的分工：那个给「肯定来自别的设备」的路径，非 Windows 形一律按
+/// POSIX；这个给本机库里的路径——多数是本机写的（本机相对路径照本机规则切），但根外路径
+/// 存规范形（`canonicalExternalPath`，Windows 形一律反斜杠）、也可能是别的平台经互联 /
+/// 备份带来的，POSIX 宿主（fushi_server、Linux / macOS 桌面）用 [p.posix] 切
+/// `D:\Show\BDMV\PLAYLIST\00001.mpls` 只得到一段，认不出任何结构。
+p.Context pathContextFor(String path) =>
+    _isWindowsShaped(path) ? p.windows : p.context;
 final RegExp _iosContainer = RegExp(
   r'^/var/mobile/Containers/Data/Application/([0-9A-Fa-f-]+)(/.*)?$',
 );

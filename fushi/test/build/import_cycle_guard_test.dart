@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// `flutter test` 把测试文件的整个 import 闭包编进内存。2026-11-05 量到
 /// `fushi/lib` 2330 个文件里有 1329 个互相 import 成一个环，主要由
 /// `lib/utils.dart` / `models.dart` / `pages.dart` / `media.dart` /
@@ -371,19 +373,18 @@ final RegExp _directive = RegExp(
 /// `lib/` 下的 import 图：键与值都是 `lib/...` 相对路径（`/` 分隔）。
 Map<String, List<String>> _libGraph() {
   final Map<String, List<String>> graph = <String, List<String>>{};
-  final List<File> files = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-  final Set<String> known = files
-      .map((File f) => f.path.replaceAll(r'\', '/'))
-      .toSet();
-  for (final File f in files) {
-    final String path = f.path.replaceAll(r'\', '/');
+  // 生成文件也收：它们是 import 图里的节点（手写文件 import `strings.g.dart` 等），
+  // 缺了节点会让 `known.contains(target)` 丢边、改变图。
+  final List<SourceFile> files = dartSourcesUnder(
+    'lib',
+    generated: GeneratedSources.include,
+  );
+  final Set<String> known = files.map((SourceFile f) => f.path).toSet();
+  for (final SourceFile f in files) {
+    final String path = f.path;
     final String dir = path.substring(0, path.lastIndexOf('/'));
     final List<String> out = <String>[];
-    for (final RegExpMatch m in _directive.allMatches(f.readAsStringSync())) {
+    for (final RegExpMatch m in _directive.allMatches(f.text)) {
       final String uri = m.group(1)!;
       String? target;
       if (uri.startsWith('package:fushi/')) {
@@ -525,12 +526,10 @@ void main() {
       'integration_test',
       'test_driver',
     ]) {
-      final Directory dir = Directory(root);
-      if (!dir.existsSync()) continue;
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        if (barrelImport.hasMatch(f.readAsStringSync())) {
-          offenders.add(f.path.replaceAll(r'\', '/'));
+      if (!Directory(root).existsSync()) continue;
+      for (final SourceFile f in dartSourcesUnder(root)) {
+        if (barrelImport.hasMatch(f.text)) {
+          offenders.add(f.path);
         }
       }
     }

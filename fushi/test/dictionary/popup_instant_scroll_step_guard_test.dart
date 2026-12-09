@@ -115,29 +115,27 @@ void main() {
         dart,
         contains(
           r'window.__fushiPopupInstantScrollWheelStep = '
-          r'${appModel.prefsRepo.popupInstantScrollWheelStep};',
+          r'${prefs.popupInstantScrollWheelStep};',
         ),
       );
       expect(
         dart,
         contains(
           r'window.__fushiPopupInstantScrollTouchStep = '
-          r'${appModel.prefsRepo.popupInstantScrollTouchStep};',
+          r'${prefs.popupInstantScrollTouchStep};',
         ),
       );
       // BUG-717 ③：静态段有 memo，改设置必须让缓存失效，否则拖完滑杆弹窗不跟。
       expect(
         dart,
         contains(
-          'cached.popupInstantScrollWheelStep ==\n'
-          '          appModel.prefsRepo.popupInstantScrollWheelStep &&',
+          'cached.popupInstantScrollWheelStep == prefs.popupInstantScrollWheelStep &&',
         ),
       );
       expect(
         dart,
         contains(
-          'cached.popupInstantScrollTouchStep ==\n'
-          '          appModel.prefsRepo.popupInstantScrollTouchStep &&',
+          'cached.popupInstantScrollTouchStep == prefs.popupInstantScrollTouchStep &&',
         ),
       );
     });

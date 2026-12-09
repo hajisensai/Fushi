@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressSession;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show BookFormat, FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/opened_epub_book.dart';
@@ -51,6 +51,7 @@ class ReaderBookSession {
 
   EpubExtractRoot? _root;
   String? _uid;
+  BookFormat? _format;
   OpenedEpubBook? _opened;
 
   /// 解压根：书内 href → 盘上路径的唯一越界解析（[EpubExtractRoot.resolve]）。开书
@@ -65,15 +66,24 @@ class ReaderBookSession {
   /// resolveEpubBookUid 的契约一致）。
   String? get uid => _uid;
 
+  /// 本书格式（开书定位时从书行读出；书行缺失为 null）。「有声书工作室」入口按它判
+  /// （`audiobookStudioAvailable`，工作室只认 EPUB 正文，BUG-5827）。
+  BookFormat? get format => _format;
+
   /// 打开的书（[OpenedEpubBook.open]：解析 / 回退 / 路径解析 / 字数口径都在它上面）。
   OpenedEpubBook? get opened => _opened;
   EpubBook? get book => _opened?.book;
 
   /// 定位到书目录：换解压根与 uid（空 uid 视同缺失），并作废上一本的在线取章 /
   /// 缺图补取 / 字数口径与换表账（换书前的都不再有效）。
-  void beginBook({required EpubExtractRoot root, required String? uid}) {
+  void beginBook({
+    required EpubExtractRoot root,
+    required String? uid,
+    required BookFormat? format,
+  }) {
     _root = root;
     _uid = (uid == null || uid.isEmpty) ? null : uid;
+    _format = format;
     _onlineChapterLoader?.dispose();
     _onlineChapterLoader = null;
     _missingImages?.dispose();

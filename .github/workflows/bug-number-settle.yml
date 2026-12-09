@@ -1,13 +1,22 @@
-# 合并时收口 BUG 号撞号（2026-10-13）。
+# 合并时收口 BUG 号撞号（2026-10-13），并且是 docs/BUGS.md 索引唯一的写入方（2026-12-08）。
+#
+# 索引是派生物：PR 只增改 docs/bugs/ 下的单文件，不改 docs/BUGS.md 的索引区（bug.dart 的
+# new / renumber / settle 在分支上都不写它，reindex 不在 develop 尖端就拒跑）。索引只在这里、
+# 站在最新的 develop 尖端上重建。以前每条 PR 各自 reindex，GitHub 网页合并不认本地合并驱动
+# fushi-bugs-index，develop 上一有人改索引，所有同样改过它的 PR 都变成 CONFLICTING，合一次
+# develop 就要在新 head 上重跑一整轮 gate（#5017 两次 gate 全绿仍卡在合并）。
 #
 # 取号（`tool/bug.dart new`）不加锁，也不再遍历全部分支 / 工作区——只看本地与
 # origin/develop。并发分支各自取到同一个号是常态；它们先后合进 develop 后，这里在
 # **最新的 develop 尖端**上跑 `bug.dart settle`：每组同号文件里最早进入 develop 首父链
 # （`git log --first-parent --diff-filter=A`）的那份保留原号，其余依次改到下一个空号
 # （文件名 / 正文 H2 / 它进入 develop 那次合并改动里的引用一起改，范围外文件断言一字未变），
-# 再重建 docs/BUGS.md 索引（本地合并走按索引行的合并驱动 fushi-bugs-index；没注册驱动的合并
-# 留下的乱序 / 重复行在这里一并理顺）。
+# 再重建 docs/BUGS.md 索引并 `check --index`（索引与 docs/bugs/ 逐字同步——这是 develop 上的
+# 索引一致性检查；PR 上不查，PR 的索引区按设计停在分叉点）。旧流程留下、改过索引区的 PR
+# 合进来后留下的乱序 / 重复行也在这里一并理顺。
 # 没有改动就什么都不提交。
+#
+# 触发路径带 tool/bug.dart：索引版式在那里，改了版式也要在 develop 上重建一次。
 #
 # 判据是无状态的，不用 `github.event.before` / `github.sha`：
 #   · concurrency 组只保留一个排队中的 run，挨着来的多次 push 会把中间那次的 run 取消；
@@ -31,6 +40,7 @@ on:
     paths:
       - 'docs/bugs/**'
       - 'docs/BUGS.md'
+      - 'tool/bug.dart'
 
 permissions:
   contents: read
@@ -89,13 +99,14 @@ jobs:
             git reset --quiet --hard origin/develop
             git clean --quiet -fd
             # --scan：新号同时避开其它在飞分支上已占的号，少一轮连环改号。
+            # HEAD 就在 origin/develop 上：settle 收口撞号后重建索引并 check --index（不同步退非 0）。
             dart tool/bug.dart settle --base origin/develop --scan
             if [ -z "$(git status --porcelain)" ]; then
               echo "没有撞号，索引已同步"
               exit 0
             fi
             git add -A
-            git commit --quiet -m "chore(bugs): settle BUG number collisions on $(git rev-parse --short=9 origin/develop) [skip ci]"
+            git commit --quiet -m "chore(bugs): settle BUG numbers and rebuild index on $(git rev-parse --short=9 origin/develop) [skip ci]"
             if git push "$remote" HEAD:refs/heads/develop; then
               exit 0
             fi
