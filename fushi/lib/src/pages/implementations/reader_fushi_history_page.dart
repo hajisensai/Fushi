@@ -1127,7 +1127,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 合集详情页成员信息（最后阅读 / 进度 / 读完）的版本号：源数据 provider 刷新、
   /// 本页重建完之后 +1，详情页订阅它重算「继续阅读」（4h4uGUck4k）。书架映射重载
   /// 完（[_loadShelfMaps]）也 +1：详情页 hero 借的成员刮削资料 / 背景图
-  /// （`collectionSeriesFallback`，含「获取各卷封面与横幅」贴上的横幅，BUG-5609）
+  /// （`collectionSeriesFallback`，含「获取各卷封面与横幅」贴上的横幅，BUG-6012）
   /// 读的就是这些映射。
   final ValueNotifier<int> _memberInfoRevision = ValueNotifier<int>(0);
 

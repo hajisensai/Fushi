@@ -506,7 +506,7 @@ class SrtBookRepository {
   /// [allowCountChange] 时返回 [SrtBookRelocateCountChanged] 让 UI 先确认，确认后带
   /// `allowCountChange: true` 再写（选几个写几个）。原来一个都没登记的不问。
   ///
-  /// 写下的顺序是 [alignRelocatedAudioPaths]（BUG-5843）：同名文件回到它原来的下标上，
+  /// 写下的顺序是 [alignRelocatedAudioPaths]（BUG-6020）：同名文件回到它原来的下标上，
   /// 对不上名字的槽位才按名字顺序补——cue 的 `audioFileIndex` 与断点都按原来的位置算，
   /// 重选时按名字重排会把自定义顺序的书整本打乱。原登记按库里的 [StoredPath] 取名
   /// （[storedPathNamingText]），本机解析不了（文件挪走 / 来源根没了，正是要重新定位的

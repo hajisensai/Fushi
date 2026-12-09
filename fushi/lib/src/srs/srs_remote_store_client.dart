@@ -1239,7 +1239,7 @@ class SrsRemoteStore implements SrsCollection {
     if (writes.isEmpty) {
       return (const <String>{}, const <SrsFieldChange>[]);
     }
-    // 笔记按块读、每块只判它名下的写入（BUG-5651：不整批收齐视图）。
+    // 笔记按块读、每块只判它名下的写入（BUG-6013：不整批收齐视图）。
     final Map<String, List<int>> writesOf = <String, List<int>>{};
     for (final (int i, SrsNoteFieldWrite w) in writes.indexed) {
       (writesOf[w.noteId] ??= <int>[]).add(i);

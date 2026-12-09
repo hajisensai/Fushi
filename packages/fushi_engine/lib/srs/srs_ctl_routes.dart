@@ -497,7 +497,7 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
     if (notes.length < 2) {
       throw const CtlFailure.badRequest('notes 至少给两条笔记');
     }
-    // 只问存不存在：读笔记缓存行，不物化（BUG-5651）。
+    // 只问存不存在：读笔记缓存行，不物化（BUG-6013）。
     final Map<String, SrsNoteState> states = await store.noteStates(notes);
     for (final String id in notes) {
       if (states[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');

@@ -426,7 +426,7 @@ Future<SrsImportReport> runSrsTextImport({
         if (r.guid.isNotEmpty) r.guid: store.kernelIds.note(r.guid),
     };
     if (idOfGuid.isNotEmpty) {
-      // 只看删除与类型：读笔记缓存行，不物化笔记（BUG-5651）。
+      // 只看删除与类型：读笔记缓存行，不物化笔记（BUG-6013）。
       final Map<String, SrsNoteState> found = await store.noteStates(
         idOfGuid.values,
       );
@@ -449,7 +449,7 @@ Future<SrsImportReport> runSrsTextImport({
       ...guidNote.values,
     },
   };
-  // 只要现有标签：读笔记缓存行，不物化笔记（BUG-5651：以前整批读视图连同修改记录）。
+  // 只要现有标签：读笔记缓存行，不物化笔记（BUG-6013：以前整批读视图连同修改记录）。
   final Map<String, SrsNoteState> existing = toUpdate.isEmpty
       ? const <String, SrsNoteState>{}
       : await store.noteStates(toUpdate);

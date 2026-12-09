@@ -23,7 +23,7 @@ class SrtBookEpubAttachPrefill {
   });
 
   /// 按 `AudioCue.audioFileIndex` 口径排好序的音频文件；登记的文件缺了任何一个时
-  /// 为空（BUG-5842：抽掉缺的那个，后面的文件就挪到前一个下标上，对齐导入按这个
+  /// 为空（BUG-6019：抽掉缺的那个，后面的文件就挪到前一个下标上，对齐导入按这个
   /// 顺序切字幕，整本错位）。用户在对话框里会看到音频行为空、需要自己再选。
   final List<String> audioPaths;
 

@@ -14,7 +14,7 @@
 ///   `banner_<sha256>`，同系列各卷的快照共用一份，每次被快照用到就把修改时间刷成
 ///   现在，按修改时间判过期（[snapshot]）。
 ///
-/// **横幅不在本层存**（BUG-5609）：系列横幅就是书的横版背景图，与书籍刮削写的背景图
+/// **横幅不在本层存**（BUG-6012）：系列横幅就是书的横版背景图，与书籍刮削写的背景图
 /// 同一份真相——`item_images` 的 backdrop，只经 [ItemScrapeStore] 写（文件按横幅 URL
 /// 在同系列各卷间共用一份）。书详情页、首页卡片（单本与系列合并卡）、书架系列块、
 /// 合集页都只读那一份。记录里的 [BookArtRecord.bannerKey] / [BookArtRecord.bannerUrl]
@@ -169,7 +169,7 @@ class BookArtRecord {
   /// 书里的封面」时据此删掉它，有了本语言的封面时据此替换（不按清晰度保留它）。
   final bool coverFromOriginalEdition;
 
-  /// 横幅四项说的是书的背景图（BUG-5609 之后的布局；本类新建的记录恒为 true）。
+  /// 横幅四项说的是书的背景图（BUG-6012 之后的布局；本类新建的记录恒为 true）。
   /// false = 旧版记录，横幅还在 `scraped_banners/` 里、没搬进背景图：
   /// [BookArtStore.migrateLegacyBanners] 只搬这种，搬一条就把它改成 true 落盘，
   /// 中途失败重跑也不会把已搬过、之后被用户清掉的横幅再贴回去。
@@ -393,7 +393,7 @@ class BookArtStore extends ChangeNotifier {
   static Directory _coverDirIn(Directory thumbnailsDirectory) =>
       Directory(p.join(thumbnailsDirectory.path, 'scraped'));
 
-  /// 旧版横幅目录（BUG-5609 前横幅单独存在这里）；只有 [migrateLegacyBanners] 读。
+  /// 旧版横幅目录（BUG-6012 前横幅单独存在这里）；只有 [migrateLegacyBanners] 读。
   Directory get _legacyBannerDir =>
       Directory(p.join(thumbnailsDirectory.path, 'scraped_banners'));
   Directory get _backupDir =>
@@ -519,7 +519,7 @@ class BookArtStore extends ChangeNotifier {
 
   /// 把横幅 [banner]（来自 [url]）贴成这本书的背景图（同 URL 的文件各卷共用）。
   ///
-  /// **覆盖策略**（BUG-5609）：只在书没有背景图、或现在那张就是本层贴的（从
+  /// **覆盖策略**（BUG-6012）：只在书没有背景图、或现在那张就是本层贴的（从
   /// [ownedUrl]——调用方传更新记录前的 [BookArtRecord.appliedBannerUrl]——或 [url]
   /// 贴上的共用图，[_isFetched]）时写；书籍刮削 / 手选来的背景图不覆盖，返回 false。
   /// 「获取各卷封面与横幅」是整套系列的批量动作，单本已有的背景图更具体，也是用户
@@ -589,7 +589,7 @@ class BookArtStore extends ChangeNotifier {
 
   Future<void>? _legacyMigration;
 
-  /// 把旧版 `scraped_banners/` 里的横幅搬进书的背景图（BUG-5609），搬完删掉旧目录。
+  /// 把旧版 `scraped_banners/` 里的横幅搬进书的背景图（BUG-6012），搬完删掉旧目录。
   /// 旧目录在就是「还有活」的快速标记：没有它直接返回。
   ///
   /// **逐条推进**：只搬还是旧版布局的记录（[BookArtRecord.bannerOnBackdrop] 为

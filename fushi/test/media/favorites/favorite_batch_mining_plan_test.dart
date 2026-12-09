@@ -265,7 +265,7 @@ void main() {
     });
 
     test('a missing earlier file does not shift the clip onto another file '
-        '(BUG-5842)', () {
+        '(BUG-6019)', () {
       // 01 is gone: the sentence lives in 02 (index 1) and must still be cut
       // from 02, not from whatever now sits at index 1 of a shortened list.
       final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
@@ -280,7 +280,7 @@ void main() {
     });
 
     test('the file holding the sentence missing is text-only, never another '
-        'file (BUG-5842)', () {
+        'file (BUG-6019)', () {
       final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
         item: _item(sectionIndex: 2, normCharOffset: 45, normCharLength: 10),
         cues: cues,

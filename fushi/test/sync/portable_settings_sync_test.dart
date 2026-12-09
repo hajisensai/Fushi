@@ -135,7 +135,7 @@ void main() {
       }
     });
 
-    // 按类守（BUG-5970 / BUG-5971）：「这台设备的角色 / 通道」的唯一登记处是
+    // 按类守（BUG-6021 / BUG-6022）：「这台设备的角色 / 通道」的唯一登记处是
     // `SyncRepository.prefKeyDefs`（`app_pref_keys.dart` 文件头），它和 `sync_repository.dart`
     // 自己读写的键全是本机的同步 / 互联通道配置（通道开关、配对、本机当主机 / 当 client 的
     // 角色）。以前靠 `sync_` / `interconnect_` 前缀被形状兜底挡住，名字不带前缀的就漏成普通

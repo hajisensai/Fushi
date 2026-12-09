@@ -131,7 +131,7 @@ void main() {
     });
   });
 
-  // BUG-5609 审查：合集有资料行（Bangumi 刮过）但没有背景图时，「获取各卷封面与
+  // BUG-6012 审查：合集有资料行（Bangumi 刮过）但没有背景图时，「获取各卷封面与
   // 横幅」贴在每卷上的横幅必须经借来那卷显示；书架 / 合集页 / 首页共用这一个口径。
   group('fushiCollectionSeriesInfo（合集资料 + 借来那卷）', () {
     final ImageProvider ownBackdrop = MemoryImage(Uint8List(1));

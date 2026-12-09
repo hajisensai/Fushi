@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -185,7 +186,7 @@ class _RestorePointRollbackPanelState extends State<RestorePointRollbackPanel> {
           ],
           if (_error case final String error) ...<Widget>[
             const SizedBox(height: 12),
-            SelectableText(
+            FushiSelectableText(
               t.db_restore_point_rollback_failed(error: error),
               style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
               textAlign: TextAlign.center,

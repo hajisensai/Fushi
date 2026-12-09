@@ -110,7 +110,7 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
   }
 
   /// 这个字段里有内容的笔记数（删字段前的提示用）。只读这一个字段键的修改记录（[noteFieldKeyValues]），不物化
-  /// 笔记（BUG-5651：以前把这个类型的全部笔记连同全部修改记录读进来，只为看一个字段空不空）。字段值口径同物化
+  /// 笔记（BUG-6013：以前把这个类型的全部笔记连同全部修改记录读进来，只为看一个字段空不空）。字段值口径同物化
   /// 视图：寄存器值是字符串取它，否则是空串。
   Future<int> notesWithFieldContent(String noteTypeId, String fieldId) async {
     int n = 0;

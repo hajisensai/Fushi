@@ -20,7 +20,7 @@ bool get discordPresenceSettingsVisible =>
 
 bool _visible(SettingsContext _) => discordPresenceSettingsVisible;
 
-bool _enabled(SettingsContext c) => c.appModel.prefsRepo.discordPresenceEnabled;
+bool _enabled(SettingsContext c) => c.prefs.discordPresenceEnabled;
 
 /// 主分区 + 「分享这些活动」分区。
 List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
@@ -38,7 +38,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         icon: FushiIcons.share,
         value: _enabled,
         onChanged: (SettingsContext c, bool value) async {
-          await c.appModel.prefsRepo.setDiscordPresenceEnabled(value);
+          await c.prefs.setDiscordPresenceEnabled(value);
           c.refresh();
         },
         defaultValue: false,
@@ -63,11 +63,10 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
             label: t.discord_presence_detail_kind,
           ),
         ],
-        selected: (SettingsContext c) => DiscordPresenceDetail.parse(
-          c.appModel.prefsRepo.discordPresenceDetail,
-        ),
+        selected: (SettingsContext c) =>
+            DiscordPresenceDetail.parse(c.prefs.discordPresenceDetail),
         onChanged: (SettingsContext c, DiscordPresenceDetail value) async {
-          await c.appModel.prefsRepo.setDiscordPresenceDetail(value.name);
+          await c.prefs.setDiscordPresenceDetail(value.name);
           c.refresh();
         },
         defaultValue: DiscordPresenceDetail.full,
@@ -93,9 +92,9 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
           ),
         ],
         selected: (SettingsContext c) =>
-            DiscordPresenceName.parse(c.appModel.prefsRepo.discordPresenceName),
+            DiscordPresenceName.parse(c.prefs.discordPresenceName),
         onChanged: (SettingsContext c, DiscordPresenceName value) async {
-          await c.appModel.prefsRepo.setDiscordPresenceName(value.name);
+          await c.prefs.setDiscordPresenceName(value.name);
           c.refresh();
         },
         defaultValue: DiscordPresenceName.fushi,
@@ -106,9 +105,9 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         subtitle: t.discord_presence_cover_hint,
         icon: FushiIcons.image,
         enabled: _enabled,
-        value: (SettingsContext c) => c.appModel.prefsRepo.discordPresenceCover,
+        value: (SettingsContext c) => c.prefs.discordPresenceCover,
         onChanged: (SettingsContext c, bool value) async {
-          await c.appModel.prefsRepo.setDiscordPresenceCover(value);
+          await c.prefs.setDiscordPresenceCover(value);
           c.refresh();
         },
         defaultValue: true,
@@ -119,10 +118,9 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         subtitle: t.discord_presence_elapsed_hint,
         icon: FushiIcons.timer,
         enabled: _enabled,
-        value: (SettingsContext c) =>
-            c.appModel.prefsRepo.discordPresenceElapsed,
+        value: (SettingsContext c) => c.prefs.discordPresenceElapsed,
         onChanged: (SettingsContext c, bool value) async {
-          await c.appModel.prefsRepo.setDiscordPresenceElapsed(value);
+          await c.prefs.setDiscordPresenceElapsed(value);
           c.refresh();
         },
         defaultValue: true,
@@ -154,16 +152,15 @@ SettingsSwitchItem _kindItem(PresenceKind kind) => SettingsSwitchItem(
   },
   enabled: _enabled,
   value: (SettingsContext c) =>
-      !c.appModel.prefsRepo.discordPresenceKindsOff.contains(kind.name),
+      !c.prefs.discordPresenceKindsOff.contains(kind.name),
   onChanged: (SettingsContext c, bool value) async {
-    final Set<String> off = c.appModel.prefsRepo.discordPresenceKindsOff
-        .toSet();
+    final Set<String> off = c.prefs.discordPresenceKindsOff.toSet();
     value ? off.remove(kind.name) : off.add(kind.name);
     final List<String> ordered = <String>[
       for (final PresenceKind k in PresenceKind.values)
         if (off.contains(k.name)) k.name,
     ];
-    await c.appModel.prefsRepo.setDiscordPresenceKindsOff(ordered);
+    await c.prefs.setDiscordPresenceKindsOff(ordered);
     c.refresh();
   },
   defaultValue: true,

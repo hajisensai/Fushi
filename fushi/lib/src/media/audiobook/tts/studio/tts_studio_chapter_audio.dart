@@ -27,6 +27,7 @@ Future<bool> ttsStudioLoudnormAvailable() =>
 /// 现有有声书不是制作出来的时不建引擎实例，全部 [TtsChapterAudioState.none]。
 Future<Map<int, TtsChapterAudioState>> loadTtsStudioChapterStates({
   required AudioProductionHost appModel,
+  required TtsServices tts,
   required TtsExistingAudiobook existing,
   required TtsBookPlan basePlan,
   required TtsCastBundle bundle,
@@ -57,7 +58,6 @@ Future<Map<int, TtsChapterAudioState>> loadTtsStudioChapterStates({
     for (final TtsRenderChapter c in chapters)
       if (have.contains(c.section)) c.section: c,
   };
-  final TtsServices tts = TtsServices.of(appModel.prefsRepo);
   final TtsRenderKeying keying = await TtsRenderKeying.open(
     tts: tts,
     presets: ttsProductionPresets(tts, appModel),

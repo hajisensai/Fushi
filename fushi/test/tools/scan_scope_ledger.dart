@@ -375,6 +375,15 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
   ),
+  'fushi/test/android/ankidroid_package_single_source_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason: '共享语料递归列整个 packages/ 再筛各包 lib：AnkiDroid 包名字面量出现在任一包的产品代码里都算违规',
+  ),
+  'fushi/test/media/audiobook/audiobook_file_order_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason:
+        '共享语料递归列整个 packages/（跳过 test）找 compareAudioFilePath 的全部调用点，任一包新增调用都要过棘轮',
+  ),
   'fushi/test/anki/auto_reposition_repository_delegation_test.dart': (
     globs: <String>{'packages/**'},
     reason:

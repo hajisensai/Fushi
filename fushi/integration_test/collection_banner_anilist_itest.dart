@@ -84,7 +84,7 @@ void main() {
       database: db,
     );
 
-    /// 书的横版背景图（item_images backdrop，BUG-5609：横幅只存这一份）。
+    /// 书的横版背景图（item_images backdrop，BUG-6012：横幅只存这一份）。
     Future<ItemImageRow?> backdropOf(String bookKey) async {
       final String? uid = await db.resolveEpubBookUid(bookKey);
       if (uid == null) return null;

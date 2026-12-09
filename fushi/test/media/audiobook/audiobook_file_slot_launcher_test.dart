@@ -12,7 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/memory_prefs.dart';
 
-/// BUG-5842: a multi-file audiobook's play order is positional
+/// BUG-6019: a multi-file audiobook's play order is positional
 /// (`AudioCue.audioFileIndex` points into the stored list). The session used to
 /// be built from "the registered files that still exist", so one missing file
 /// in the middle moved every later file down one index and every later cue
@@ -136,7 +136,7 @@ void main() {
       );
       await saveEpubAudiobook('book-gap', paths);
 
-      // Before BUG-5842 the session started with [01, 03]: index 1 (the cues
+      // Before BUG-6019 the session started with [01, 03]: index 1 (the cues
       // of 02.mp3) played 03.mp3 and index 2 was out of range. Before the
       // refusal carried its reason, the reader opened silently.
       final AudiobookLaunchAudioIncomplete refusal = await refusalFor(

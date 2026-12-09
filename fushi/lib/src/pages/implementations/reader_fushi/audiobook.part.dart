@@ -314,7 +314,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       case AudiobookLaunchNoAudio():
         break;
       case final AudiobookLaunchAudioIncomplete refusal:
-        // 登记的音频缺文件：不起会话（BUG-5842），但要说清楚缺的是哪个、怎么修——
+        // 登记的音频缺文件：不起会话（BUG-6019），但要说清楚缺的是哪个、怎么修——
         // 以前这里静默，书打开了却不出声。
         _audiobookLaunchRefusal = refusal;
         if (mounted) showAudiobookAudioIncomplete(refusal);

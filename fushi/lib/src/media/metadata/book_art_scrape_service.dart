@@ -13,7 +13,7 @@
 /// 才写（不降清晰度）；横幅先取 MangaBaka，没有时回落 AniList（MangaBaka 记的 AniList id
 /// 直取，否则按名搜、只收唯一的严格同名同种类条目，见 anilist_banner.dart），贴成每卷
 /// 的横版背景图（`item_images`，书详情页 / 首页 / 书架 / 合集页读的同一份；书已有别处
-/// 来的背景图时不覆盖，BUG-5609），本次都没拿到时同系列沿用旧横幅。
+/// 来的背景图时不覆盖，BUG-6012），本次都没拿到时同系列沿用旧横幅。
 /// MangaBaka 判待确认时整组待确认（不让 Bangumi 自动采用接管）；Bangumi 补卷要求种类
 /// 与 MangaBaka 系列一致。用户钉死的系列记进刮削层，之后重刮沿用；单本移除的贴错封面
 /// 记为否决，重刮不再选。
@@ -404,7 +404,7 @@ class BookArtScrapeService {
     bool onlyPinnedGroups = false,
     bool recordUndo = true,
   }) async {
-    // 旧版单独存的横幅先搬进书的背景图，之后的判定只看那一份（BUG-5609）。
+    // 旧版单独存的横幅先搬进书的背景图，之后的判定只看那一份（BUG-6012）。
     if (!dryRun) await store.migrateLegacyBanners();
     final Map<String, List<EpubBookRow>> groups = <String, List<EpubBookRow>>{};
     final Map<String, String> groupTitles = <String, String>{};
@@ -833,7 +833,7 @@ class BookArtScrapeService {
 
     // ── 下载与写入 ──
     // 横幅下一次、落到临时文件，各卷经 [BookArtStore.applyBanner] 贴成书的背景图
-    // （item_images，同 URL 只存一份），本组写完删临时文件（BUG-5609）。
+    // （item_images，同 URL 只存一份），本组写完删临时文件（BUG-6012）。
     String? bannerKey;
     File? bannerFile;
     Directory? bannerTemp;
@@ -1032,7 +1032,7 @@ class BookArtScrapeService {
     final bool keepsOldCover = !writesCover && !removeCover && hadCover;
     final bool choiceChanges =
         (previous?.originalEditionCovers ?? false) != ctx.originalEdition;
-    // ── 横幅 = 书的背景图（item_images，只有一份；BUG-5609）──
+    // ── 横幅 = 书的背景图（item_images，只有一份；BUG-6012）──
     // 获取只动自己贴上去的那张（source_url == 记录里的 bannerUrl）：书没有背景图或
     // 背景图是之前获取贴的才贴新横幅；书籍刮削 / 手选来的不覆盖，记录也不认领它。
     final BookArtBannerState bannerState = await store.bannerStateOf(bookKey);

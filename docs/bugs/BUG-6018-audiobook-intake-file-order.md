@@ -1,4 +1,4 @@
-## BUG-5841 · 同一批音频从不同入口进来播放顺序不同（拖放不排序、下载与素材按 code-unit 排）
+## BUG-6018 · 同一批音频从不同入口进来播放顺序不同（拖放不排序、下载与素材按 code-unit 排）
 - **报告**：2026-12-04（维护者：提案 6「文件顺序看不见」调研时沿代码发现）
 - **真实性**：✅ 真 bug。同一批音频从不同入口进来，得到的播放顺序不同；有声书把列表下标当 `AudioCue.audioFileIndex`，顺序错就是字幕挂到别的音频上。
   - 拖放不排序：`fushi/lib/src/media/drag_drop/drop_classification.dart:485`（`audios: audios`，系统拖拽顺序；Windows 资源管理器是选中顺序、以按住的文件打头）→ `import_dialog_drop.dart` 的两个 `resolve*DialogDrop` 与 `reader_shelf_drop_router.dart:140/177` 原样当播放顺序。选择器入口却按 `compareAudioFilePath` 排。

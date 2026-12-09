@@ -1,5 +1,5 @@
-## BUG-5971 · device-role-prefs-synced
-- **报告**：2026-12-07（BUG-5970 / #4911 的同类盘点：名字没命中不可移植形状的设备角色 / 通道键，按普通设置跨设备同步、随 Profile 切换被改写）
+## BUG-6022 · device-role-prefs-synced
+- **报告**：2026-12-07（BUG-6021 / #4911 的同类盘点：名字没命中不可移植形状的设备角色 / 通道键，按普通设置跨设备同步、随 Profile 切换被改写）
 - **真实性**：✅ 真 bug，同一个机制：只在 `kKnownPreferenceKeys` 登记了名字的键按默认策略（随 Profile、可同步、进备份）起算，是不是设备的事全靠名字撞上 `fushi/lib/src/prefs/non_portable_setting_shape.dart:32` 的前缀 / `:59` 的切词。下面这些是这台设备的角色或通道开关，名字没撞上：
   1. `leaderboard_follow_paired_login`（`fushi/lib/src/sync/sync_repository.dart:445`，互联 client 侧「跟随已配对设备自动登录」）：同组互联开关都带 `interconnect_` 前缀走设备通道，只有它按普通设置跨设备同步、进 Profile 快照。
   2. `srs_sync_auto`（`sync_repository.dart:377`，复习数据自动同步开关）：与 `sync_auto_enabled` / `interconnect_sync_auto` 同类的通道开关，前缀是 `srs_sync_` 不是 `srs_sync2_`，一台设备关掉就经设置同步把所有设备一起关掉。

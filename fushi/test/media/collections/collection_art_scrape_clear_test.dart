@@ -138,7 +138,7 @@ void main() {
     expect(store.recordFor('k1'), isNull);
   });
 
-  // BUG-5609：横幅贴在书的背景图上（item_images，与书籍刮削同一份）。「清除已获取
+  // BUG-6012：横幅贴在书的背景图上（item_images，与书籍刮削同一份）。「清除已获取
   // 的封面和横幅」只撤获取贴上的那张：书籍刮削写的背景图哪怕记录里也记着横幅，
   // 也原样保留。
   testWidgets('清除只撤获取贴上的横幅，别处来的背景图不动', (WidgetTester tester) async {

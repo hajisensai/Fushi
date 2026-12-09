@@ -169,11 +169,14 @@ bool showDiscordPresenceOffer({
 }
 
 /// app 根在初始化完成后调用一次；返回的句柄在 app 退出时 [DiscordPresenceHandle.dispose]。
-/// 非桌面端 / 本构建没配应用 ID 时返回 null（什么都不接）。
-DiscordPresenceHandle? startDiscordPresence(AppModel appModel) {
+/// 非桌面端 / 本构建没配应用 ID 时返回 null（什么都不接）。[prefs] 由调用方从
+/// `preferencesRepositoryProvider` 取来传入（不经 AppModel 直取域服务）。
+DiscordPresenceHandle? startDiscordPresence(
+  AppModel appModel, {
+  required PreferencesRepository prefs,
+}) {
   if (!isDesktopPlatform || !discordPresenceConfigured) return null;
   final PresenceHub hub = PresenceHub.instance;
-  final PreferencesRepository prefs = appModel.prefsRepo;
   StudyClock.activitySink = hub.touchStudy;
   hub.setIdleTimeout(prefs.readingIdleTimeout);
   void syncIdle() => hub.setIdleTimeout(prefs.readingIdleTimeout);

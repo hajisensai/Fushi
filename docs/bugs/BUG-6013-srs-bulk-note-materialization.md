@@ -1,4 +1,4 @@
-## BUG-5651 · 浏览器全选一万多条笔记删除 / 改标签 / 批量改字段（及导出、导入、AnkiConnect 批量动作）整批物化笔记，内存涨到几 GB
+## BUG-6013 · 浏览器全选一万多条笔记删除 / 改标签 / 批量改字段（及导出、导入、AnkiConnect 批量动作）整批物化笔记，内存涨到几 GB
 - **报告**：2026-11-30（BUG-5650 复核时按类盘点：同一机制在「更改笔记类型」之外的其余成批路径）
 - **真实性**：✅ 真 bug（同一根因，一个类）。根因（修前行号）：
   - **机制**：`packages/fushi_engine/lib/srs/srs_db_store.dart:3090`（`SrsDbStore.notes`）按 500 条分块读内核 `read note_views`，却把每块 `addAll` 进同一张表交回——任何调用方拿任意大的选区都能一次收齐全部笔记视图（每条：全部字段正文 + 整段修改记录，Fushi 卡片笔记几十 KB）。接口 `SrsCollection.notes` 没有上限，远程 `notes` 操作（`srs_collection_ops.dart:121`）请求也不设上限，客户端（`fushi/lib/src/srs/srs_remote_store_client.dart:807`）一次把全部 ID 发过去、主机把全部视图编进一个 JSON。

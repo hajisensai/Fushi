@@ -45,7 +45,7 @@ bool _isSubtitle(String path) =>
 
 /// `--audio` 的输入（目录 = 其下一层的音频与字幕文件；文件 = 它自己）展开成
 /// 音频清单与目录里找到的字幕候选。目录里的音频按 [orderAudiobookFiles] 排（与 app
-/// 的选择器 / 拖放 / 同步同一个播放顺序，BUG-5841）；逐个给的 `--audio` 文件保持
+/// 的选择器 / 拖放 / 同步同一个播放顺序，BUG-6018）；逐个给的 `--audio` 文件保持
 /// 命令行顺序（调用方明确给出的顺序）。
 ({List<String> audio, List<String> subtitles}) collectAudiobookInputs(
   List<String> inputs,

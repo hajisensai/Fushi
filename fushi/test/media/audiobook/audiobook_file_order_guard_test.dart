@@ -1,5 +1,5 @@
 // tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/**
 
 import 'dart:io';
 
@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
-/// BUG-5841 守卫：一组新进来的音频只由 `orderAudiobookFiles` 定播放顺序，选多个音频
+/// BUG-6018 守卫：一组新进来的音频只由 `orderAudiobookFiles` 定播放顺序，选多个音频
 /// 的入口都把这个顺序画给用户看。
 ///
 /// 此前每个入口各排各的：选择器用 `compareAudioFilePath`，拖放干脆不排（系统拖拽
@@ -59,7 +59,7 @@ void main() {
       isEmpty,
       reason:
           'New audio intake must order files with orderAudiobookFiles, '
-          'not its own sort (BUG-5841).',
+          'not its own sort (BUG-6018).',
     );
     expect(
       allowed.keys.toSet().difference(users),

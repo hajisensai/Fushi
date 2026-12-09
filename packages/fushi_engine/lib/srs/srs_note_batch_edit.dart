@@ -151,7 +151,7 @@ SrsFieldDef? srsFieldByName(SrsNoteTypeView type, String name) {
 /// （记入 skipped），返回空 map = 适用但没有要改的。
 ///
 /// 笔记按块读（[SrsNoteViewChunks.forEachNoteViews]），每块算完只留下要改的字段（改前 / 改后值）就丢掉视图：计划
-/// 的大小只取决于真要改的字段，不再是整批笔记的全部正文与修改记录（BUG-5651：全选一万多条设卡型 / 查找替换）。
+/// 的大小只取决于真要改的字段，不再是整批笔记的全部正文与修改记录（BUG-6013：全选一万多条设卡型 / 查找替换）。
 Future<SrsNoteFieldPlan> _plan(
   SrsCollection store,
   Iterable<String> noteIds,

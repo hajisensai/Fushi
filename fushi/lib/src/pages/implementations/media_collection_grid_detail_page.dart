@@ -1665,7 +1665,7 @@ class _MediaCollectionGridDetailPageState
   /// 背景带优先级：合集自己的背景图 > 借来那卷的背景图 > 没有（hero 用封面模糊
   /// 垫底）；合集有资料行但没有背景图时文字资料用自己的、背景图照样借
   /// （[fushiCollectionSeriesInfo]，与书架 / 首页同一口径）。「获取各卷封面与横幅」
-  /// 的系列横幅就贴在每卷的背景图上（BUG-5609），经借来那卷显示，与书详情页 /
+  /// 的系列横幅就贴在每卷的背景图上（BUG-6012），经借来那卷显示，与书详情页 /
   /// 首页 / 书架同一份，本页不另读第二处。
   ({FushiSeriesMeta meta, String? summary})? _collectionSeries() {
     final String? backdropPath = _backdropPath;

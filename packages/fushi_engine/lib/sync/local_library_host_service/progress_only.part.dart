@@ -418,7 +418,8 @@ RemoteBookProgress _bookProgressOfRecord(ProgressOnlyBookRow r) =>
     );
 
 /// 一条连接上的全量收养：建时跑一次（[initial]），之后书库表每有写入再跑一次；同一时刻
-/// 最多一趟，跑的期间又有写入就在这趟之后再补一趟（不排长队、不漏）。
+/// 最多一趟，跑的期间又有写入就在这趟之后再补一趟（不排长队、不漏）。视频库行走书库行
+/// 读缓存（[VideoLibraryProjection.changes]）：`video_books` 只许读缓存一家挂表级监听。
 final class _ProgressOnlyAdopter {
   _ProgressOnlyAdopter({
     required FushiDatabase db,
@@ -432,15 +433,18 @@ final class _ProgressOnlyAdopter {
               db.audiobooks,
               db.srtBooks,
               db.audiobookIdentities,
-              db.videoBooks,
             ],
           ),
         )
         .listen((_) => _schedule());
+    _videoRows = VideoLibraryProjection.of(
+      db,
+    ).changes().listen((_) => _schedule());
   }
 
   final Future<void> Function() _adoptAll;
   late final StreamSubscription<Set<TableUpdate>> _updates;
+  late final StreamSubscription<VideoLibrarySnapshot> _videoRows;
 
   Future<void>? _initial;
   Future<void>? _running;
@@ -485,5 +489,6 @@ final class _ProgressOnlyAdopter {
   void close() {
     _closed = true;
     unawaited(_updates.cancel());
+    unawaited(_videoRows.cancel());
   }
 }

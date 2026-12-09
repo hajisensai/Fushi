@@ -226,7 +226,7 @@ class DroppedFiles {
 
   /// 拖入的音频，已按播放顺序排好（[orderAudiobookFiles]）：拖放给出的是系统的
   /// 拖拽顺序（Windows 资源管理器里是选中顺序、以按住的那个文件打头），不是名字
-  /// 顺序；有声书导入把这份列表的下标当 `audioFileIndex`（BUG-5841）。
+  /// 顺序；有声书导入把这份列表的下标当 `audioFileIndex`（BUG-6018）。
   final List<String> audios;
   final List<String> playlists;
   final List<String> dictionaries;

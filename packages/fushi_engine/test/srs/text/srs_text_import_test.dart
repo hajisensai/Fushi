@@ -70,7 +70,7 @@ void main() {
 
   Future<List<SrsNoteView>> allNotes() async {
     final List<SrsNoteView> out = <SrsNoteView>[];
-    // notes() 一次至多 kSrsNoteViewsMax 条（BUG-5651）：大文件的用例按块读。
+    // notes() 一次至多 kSrsNoteViewsMax 条（BUG-6013）：大文件的用例按块读。
     await store.forEachNoteViews(await store.entityIds(SrsEntityKind.note), (
       Map<String, SrsNoteView?> m,
     ) {

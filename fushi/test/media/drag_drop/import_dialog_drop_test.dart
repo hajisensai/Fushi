@@ -16,7 +16,7 @@ void main() {
       final BookDialogDropResult r = resolveBookDialogDrop(files);
       expect(r.epubPath, r'C:\b\book.epub');
       expect(r.subtitlePath, r'C:\b\book.srt');
-      // 拖放顺序不算数：音频按播放顺序（orderAudiobookFiles，BUG-5841）。
+      // 拖放顺序不算数：音频按播放顺序（orderAudiobookFiles，BUG-6018）。
       expect(r.audioPaths, <String>[r'C:\b\book 02.mp3', r'C:\b\book 10.mp3']);
       expect(r.isEmpty, isFalse);
     });

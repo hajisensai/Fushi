@@ -12,7 +12,7 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:path/path.dart' as p;
 
 /// M4B 导出的「拷贝 / 重新编码 / 做不到」判定、重新编码参数，以及导出管线在
-/// 拒绝 / 失败 / 取消时不留半成品（BUG-5839 与提案 9：混合格式有声书导出）。
+/// 拒绝 / 失败 / 取消时不留半成品（BUG-6016 与提案 9：混合格式有声书导出）。
 
 AudiobookAudioStreamParams _params(
   String codec, {
@@ -194,7 +194,7 @@ void main() {
       expect((mp3 as AudiobookExportCopy).ipodCompatible, isFalse);
     });
 
-    test('BUG-5839：同编码 / 采样率 / 声道但位深不同的 ALAC 不能拷贝', () {
+    test('BUG-6016：同编码 / 采样率 / 声道但位深不同的 ALAC 不能拷贝', () {
       final AudiobookExportAudioPlan plan = planAudiobookExportAudio(
         sources: <AudiobookAudioStreamParams>[
           _params('alac', format: 's16p'),
@@ -883,7 +883,7 @@ void main() {
       expect((double.parse(third.group(1)!) * 1000 - 2300).abs(), lessThan(30));
       final int total = (await readMp4PresentationDurationMs(out))!;
       expect((total - 2700).abs(), lessThan(60));
-      // 整本解码无错（BUG-5839 的坏文件在这里会报 invalid zero block size 等）。
+      // 整本解码无错（BUG-6016 的坏文件在这里会报 invalid zero block size 等）。
       final FfmpegRunResult decode = await backend.run(<String>[
         '-v',
         'error',

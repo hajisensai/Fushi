@@ -3550,7 +3550,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _listenRemotePush();
         _listenTrackingAutoLinks();
         // Discord 动态（桌面端、配置了应用 ID 时；其余平台返回 null）。
-        _discordPresence ??= startDiscordPresence(ref.read(appProvider));
+        _discordPresence ??= startDiscordPresence(
+          ref.read(appProvider),
+          prefs: ref.read(preferencesRepositoryProvider),
+        );
         // 服务端通知：先展示缓存，再后台拉一次（不支持的平台内部直接跳过）。
         _noticeFeed?.start();
         // 连续收听提醒：开关关着时只挂一个偏好监听，不起计时器。

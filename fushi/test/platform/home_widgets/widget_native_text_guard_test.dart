@@ -94,14 +94,19 @@ void main() {
   void checkGenerated(String path, String expected) {
     final File file = File(path);
     final String source = file.readAsStringSync();
-    final int from = source.indexOf(begin);
-    final int to = source.indexOf(end);
-    expect(from, isNonNegative, reason: '$path lost its "$begin" marker');
-    expect(to, greaterThan(from), reason: '$path lost its "$end" marker');
-    final String current = source.substring(from, to + end.length);
+    // 生成区按首尾两个标记整段匹配（不按文本锚切片，literal_slice_ratchet_guard_test）。
+    final RegExpMatch? region = RegExp(
+      '${RegExp.escape(begin)}[\\s\\S]*?${RegExp.escape(end)}',
+    ).firstMatch(source);
+    expect(
+      region,
+      isNotNull,
+      reason: '$path lost its "$begin" / "$end" markers',
+    );
+    final String current = region!.group(0)!;
     if (write) {
       file.writeAsStringSync(
-        source.replaceRange(from, to + end.length, expected),
+        source.replaceRange(region.start, region.end, expected),
       );
       return;
     }

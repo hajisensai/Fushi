@@ -9,7 +9,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 提案 6 第一步 / BUG-5841：选多个音频时把导入会用的播放顺序画出来。
+/// 提案 6 第一步 / BUG-6018：选多个音频时把导入会用的播放顺序画出来。
 ThemeData _appleTheme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,

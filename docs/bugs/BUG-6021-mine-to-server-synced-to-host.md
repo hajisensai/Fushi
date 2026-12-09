@@ -1,4 +1,4 @@
-## BUG-5970 · mine-to-server-synced-to-host
+## BUG-6021 · mine-to-server-synced-to-host
 - **报告**：2026-12-07（GitHub issue #4911：手机开着「制卡到 Fushi 互联服务端」，开了设置同步后电脑（互联主机，开着「接收其他设备的卡片」）每次制卡都报「连不上 Fushi 互联服务端」，电脑的设置里找不到这个开关，只能关掉设置同步、回手机关开关再同步）
 - **真实性**：✅ 真 bug，两层根因：
   1. `mine_to_server` 只在 `kKnownPreferenceKeys` 里登记名字（`fushi/lib/src/models/preference_keys.dart:534`），策略全靠名字形状兜底：`server` 切词（`fushi/lib/src/prefs/non_portable_setting_shape.dart`）只把它收成 `profileUnsynced`——设置同步通道本身不搬，但仍进 Profile 快照、进备份（含备份合并导入），照样能从手机带到电脑（接手审查时核对：v3.4.2 起设置同步通道就已因 `server` 切词不搬这个键，报告者现场经 Profile 还是备份哪一条带过去未复现，`local` 两条一并关掉）。它是设备角色（这台设备把卡交给它配对的主机），同族的 `mine_to_server_targets` 早就是设备本地（`PrefPolicy.local`）。

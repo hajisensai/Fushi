@@ -67,6 +67,8 @@ _allowed = <String, ({int count, String why})>{
     count: 1,
     why: 'F5b 迁移一次性折叠逐条播放设置的多份快照，不是断点',
   ),
+  '../packages/fushi_engine/lib/sync/local_library_host_service/progress_only.part.dart':
+      (count: 1, why: '只存进度的记录清单（WebUI 管理页 #5063）按更新时刻新到旧排序展示，不是断点的合并'),
   '../packages/fushi_core/lib/src/database/migrations/v183/h1_progress.dart': (
     count: 1,
     why:

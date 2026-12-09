@@ -295,7 +295,7 @@ class _Exporter {
     };
     // 卡片历史按块一次预读；卡按笔记先分好组（以前每条笔记各查三次、每张卡各查四五次，每条笔记还把全部卡片行
     // 过滤一遍——平方级，BUG-3543）。第一趟（范围、类型、牌组、crt）只要类型 / 删除 / 创建时刻：读笔记缓存行；
-    // 字段正文到写笔记行时才按块读视图、写完即丢（BUG-5651：以前整个范围的视图连同修改记录一次收齐）。
+    // 字段正文到写笔记行时才按块读视图、写完即丢（BUG-6013：以前整个范围的视图连同修改记录一次收齐）。
     final Map<String, SrsNoteState> states = await store.noteStates(noteIds);
     final List<String> notes = <String>[
       for (final String id in noteIds)

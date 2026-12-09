@@ -858,7 +858,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       );
       return;
     }
-    // 这句所在的那个文件不在盘上：照实说缺文件，绝不拿别的文件顶上（BUG-5842）。
+    // 这句所在的那个文件不在盘上：照实说缺文件，绝不拿别的文件顶上（BUG-6019）。
     final File? inputFile = audioFiles.fileAt(range.audioFileIndex);
     if (inputFile == null) {
       FushiToast.show(

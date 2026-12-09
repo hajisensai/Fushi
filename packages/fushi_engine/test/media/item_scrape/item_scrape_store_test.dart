@@ -165,7 +165,7 @@ void main() {
     expect(File(pathOf(row)).existsSync(), isTrue);
   });
 
-  // BUG-5609：「获取各卷封面与横幅」把同一张系列横幅贴到每一卷：只存一份文件，
+  // BUG-6012：「获取各卷封面与横幅」把同一张系列横幅贴到每一卷：只存一份文件，
   // 各卷一行指向它；换图 / 清图时随最后一行回收，别的条目还在用就留着。
   test('writeScrapedSharedImageFromFile：同 URL 共用一个文件，最后一行撤掉才回收', () async {
     const String url = 'https://images.mangabaka.dev/banner/1';
@@ -268,7 +268,7 @@ void main() {
     expect(pathOf((await store.firstImage(a, MediaImageKind.backdrop))!), old);
   });
 
-  // BUG-5609 审查：共用文件「已在就复用」与行的登记之间曾有空当——同时撤掉最后
+  // BUG-6012 审查：共用文件「已在就复用」与行的登记之间曾有空当——同时撤掉最后
   // 一行、回收器看到零引用就删文件，复用方随后插进的行指向一个不存在的文件。现在
   // 「登记行 + 确保文件」在一个库事务里（先改行拿写锁），回收器的删除事务要同一把锁、
   // 删前权威核对引用，两者串行。
@@ -318,7 +318,7 @@ void main() {
     }
   });
 
-  // BUG-5609 审查：「书没有背景图才贴」的判断与写入必须原子，不能先读再写——中间
+  // BUG-6012 审查：「书没有背景图才贴」的判断与写入必须原子，不能先读再写——中间
   // 插进来的书籍刮削 / 手选会被覆盖。条件写拿着本格的锁判断。
   test('条件写：判断与写入之间插不进别的写入，先来的单本背景图不被覆盖', () async {
     const String url = 'https://images.mangabaka.dev/banner/cond';
@@ -388,7 +388,7 @@ void main() {
     expect(await store.firstImage(taken, MediaImageKind.backdrop), isNotNull);
   });
 
-  // BUG-5609 审查：批量贴图的归属按共用文件名认，不按 source_url——单本刮削 / 手选
+  // BUG-6012 审查：批量贴图的归属按共用文件名认，不按 source_url——单本刮削 / 手选
   // 恰好用了同一个 URL 也不会被认成共用图（否则「清除」会撤掉用户自己的背景图）。
   test('isItemSharedImageRow：共用文件名才算，同 URL 的单条目图不算', () async {
     const String url = 'https://images.mangabaka.dev/banner/own';
@@ -752,7 +752,7 @@ void main() {
       expect(await db.getItemImages(MediaKind.epub, 'uid-1'), isEmpty);
     });
 
-    // 批量贴横幅（BUG-5609）与旧数据搬家、撤销都走刮削口径的共用写 / 条件清：用户
+    // 批量贴横幅（BUG-6012）与旧数据搬家、撤销都走刮削口径的共用写 / 条件清：用户
     // 选的图在写入事务里、`when` 之前就让路，`when` 根本看不到它，也不留下孤儿共用文件。
     test('共用写 / 条件清（获取横幅）遇用户图整格让路，when 不被调用', () async {
       const String url = 'https://images.mangabaka.dev/banner/locked';

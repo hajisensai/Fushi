@@ -129,7 +129,7 @@ AlignAudiobookPlan? planAudiobookFromMaterials({
   return AlignAudiobookPlan(
     contentPath: content,
     subtitlePath: subtitle,
-    // 播放顺序只由 orderAudiobookFiles 定（BUG-5841：此前是 code-unit 序，
+    // 播放顺序只由 orderAudiobookFiles 定（BUG-6018：此前是 code-unit 序，
     // `Part 10` 排在 `Part 2` 前）。
     audioPaths: orderAudiobookFiles(audioPaths),
   );

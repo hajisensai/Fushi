@@ -1534,7 +1534,7 @@ void main() {
       expect((status, body['error']), (400, SrsRemoteStoreError.badRequest));
     });
 
-    test('notes 一次至多 kSrsNoteViewsMax 条（BUG-5651）；noteStates 与本机同值', () async {
+    test('notes 一次至多 kSrsNoteViewsMax 条（BUG-6013）；noteStates 与本机同值', () async {
       final (SrsDbStore store, SrsRemoteStoreService service, _) =
           await _setUp();
       final (int status, Map<String, Object?> body) = await _route(

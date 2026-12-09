@@ -100,7 +100,7 @@ class SrsNewCardEntry {
   final String noteId;
 
   /// 调用方从笔记里取的那几项（[SrsDbStore.newCardsInDeck] 的 `fieldsOf`）：不留整条笔记视图——一个牌组的新卡
-  /// 可以上万张，整批视图连同修改记录是几 GB（BUG-5651）。
+  /// 可以上万张，整批视图连同修改记录是几 GB（BUG-6013）。
   final Map<String, String> fields;
   final SrsNoteTypeView noteType;
 
@@ -3287,7 +3287,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         )).views,
       );
 
-  /// 一块笔记的内核视图（`read note_views`，一条读命令）。与 [notes] 同样只收一块（[SrsNoteIdChunk]，BUG-5651）。
+  /// 一块笔记的内核视图（`read note_views`，一条读命令）。与 [notes] 同样只收一块（[SrsNoteIdChunk]，BUG-6013）。
   Future<List<SrsKernelView>> kernelNoteViews(SrsNoteIdChunk chunk) async =>
       (await _kernelNoteViews(chunk.ids)).views;
 
@@ -3308,7 +3308,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 一块笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按块内顺序）：一条内核读命令（[_noteViews]）。
   /// 只收一块（[SrsNoteIdChunk]）：以前收任意多的 ID、按块读却把每块 `addAll` 进同一张表，调用方拿任意大的选区一次
-  /// 收齐全部视图与修改记录（BUG-5651）；成批读走 [SrsNoteViewChunks.forEachNoteViews] / [noteStates]。
+  /// 收齐全部视图与修改记录（BUG-6013）；成批读走 [SrsNoteViewChunks.forEachNoteViews] / [noteStates]。
   @override
   Future<Map<String, SrsNoteView?>> notes(SrsNoteIdChunk chunk) async {
     srsDebugMaxNotesPerRead = max(srsDebugMaxNotesPerRead, chunk.ids.length);
@@ -4386,7 +4386,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 写到的键（保留笔记上被吸收笔记带着的字段与标签、保留卡上指向被吸收卡的前身链接、被吸收笔记的删除标记），
     // 实际写了哪些以命令回包的 `edits` 为准。整列表标签内核不报 dot（展开成了 OR-Set 操作），按合并前后的差量记。
     return runExclusive(() async {
-      // 被吸收笔记带着哪些字段：按块读视图、只留字段 ID（BUG-5651：不整批收齐视图）。
+      // 被吸收笔记带着哪些字段：按块读视图、只留字段 ID（BUG-6013：不整批收齐视图）。
       final Map<String, Iterable<String>> absorbedFields =
           <String, Iterable<String>>{};
       await forEachNoteViews(absorbIds.where((String id) => id != keepId), (
@@ -5029,7 +5029,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         }
       }
       if (tags.isNotEmpty) {
-        // 只要现在的标签：读笔记缓存行，不物化笔记（BUG-5651：撤销一次全选改标签要整批物化）。
+        // 只要现在的标签：读笔记缓存行，不物化笔记（BUG-6013：撤销一次全选改标签要整批物化）。
         final Map<String, SrsNoteState> states = await noteStates(<String>{
           for (final SrsEditUndoItem i in tags) i.entityId,
         });
@@ -5080,7 +5080,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// **这个键**的修改记录寄存器（[_keyValues]）。键为 `<kind>/<id>/<key>`。
   ///
   /// 不物化笔记、不读实体的整段修改记录：以前整批 [notes] + 每个实体的全部修改行（只为取其中一个键），浏览器全选
-  /// 一万多条删除 / 改标签、批量暂停 / 改旗标，撤销录制先把整批笔记的正文与历史收进内存（BUG-5651）。寄存器按键
+  /// 一万多条删除 / 改标签、批量暂停 / 改旗标，撤销录制先把整批笔记的正文与历史收进内存（BUG-6013）。寄存器按键
   /// 独立合并，只给一个键的记录与整条物化后取同一个键逐值相同（[noteFieldKeyValues]）。
   Future<Map<String, Object?>> _currentValues(
     List<(SrsEntityKind, String, String)> keys,
@@ -5930,7 +5930,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 「按词频重排新卡」的取卡步，对应 AnkiConnect 的 `deck:… is:new` + `cardsInfo`。
   ///
   /// [fieldsOf] 从每张卡的笔记里取调用方要的几项（记进 [SrsNewCardEntry.fields]，没给 = 空表）：笔记按块读视图、
-  /// 用完即丢，不整批收齐（BUG-5651）。
+  /// 用完即丢，不整批收齐（BUG-6013）。
   Future<List<SrsNewCardEntry>> newCardsInDeck(
     String deckFullName, {
     Map<String, String> Function(SrsNoteView note, SrsNoteTypeView type)?
@@ -6778,7 +6778,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// [sortLabelsOf] 的兜底：排序字段为空的笔记按笔记类型的字段顺序取第一个非空字段（与 `sort_field` 同口径：
   /// [ankiStripHtml] 后去首尾空白、至多 200 个 UTF-16 码元），类型里没有的字段排在后面。读的是物化视图（含已删除的），
-  /// 按块读（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块的视图，只留下标签文字（BUG-5651）。
+  /// 按块读（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块的视图，只留下标签文字（BUG-6013）。
   Future<Map<String, String>> _contentLabelsOf(List<String> noteIds) async {
     final Map<String, String> out = <String, String>{};
     await forEachNoteViews(noteIds, (Map<String, SrsNoteView?> chunk) async {

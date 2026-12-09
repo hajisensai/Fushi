@@ -93,7 +93,7 @@ List<String> _dirSegments(String path) {
 }
 
 /// The order to store a relocated set of audio files in, for a book whose
-/// stored list is [registered] (BUG-5843).
+/// stored list is [registered] (BUG-6020).
 ///
 /// Relocating means "the same files moved", so every file keeps its position:
 /// a picked file whose base name (case-insensitive) matches registered slot

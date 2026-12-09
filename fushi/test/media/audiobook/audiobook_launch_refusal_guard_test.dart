@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../helpers/source_corpus.dart';
 
 /// Every place that asks [AudiobookSessionLauncher] for a session must tell the
-/// user when the book's audio files are incomplete (BUG-5842 made such books
+/// user when the book's audio files are incomplete (BUG-6019 made such books
 /// refuse to start; before the refusal carried its reason the reader opened
 /// with no audio and no explanation). The sealed result forces a `switch`; this
 /// guard makes sure the "incomplete" arm reaches the one shared message instead

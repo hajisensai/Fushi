@@ -26,6 +26,7 @@ library;
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteBookInfo, RemoteVideoInfo;
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -97,7 +98,10 @@ class AdminLibraryContents {
         row.bookKey: row.sourceId,
     };
     final Map<String, int?> videoSources = <String, int?>{
-      for (final VideoBookRow row in await ctx.db.allVideoBooks())
+      // 展示类读取走书库行读缓存（video_library_projection_guard_test：不另整表读）。
+      for (final VideoBookRow row in await VideoLibraryProjection.of(
+        ctx.db,
+      ).rows())
         row.bookUid: row.sourceId,
     };
     final List<RemoteBookInfo> books = await ctx.host.libraryService

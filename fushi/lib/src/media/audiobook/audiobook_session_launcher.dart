@@ -22,7 +22,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
 ///
 /// 结果是 [AudiobookLaunchResult]：起不了会话时说清楚为什么——没有有声书
 /// （[AudiobookLaunchNoAudio]），还是登记的音频文件缺了（[AudiobookLaunchAudioIncomplete]，
-/// 带缺的是哪几个文件，BUG-5842 之后这类书不起会话，调用方必须告诉用户）。
+/// 带缺的是哪几个文件，BUG-6019 之后这类书不起会话，调用方必须告诉用户）。
 class AudiobookSessionLauncher {
   AudiobookSessionLauncher(this._db, {this.remoteResolver});
 
@@ -43,7 +43,7 @@ class AudiobookSessionLauncher {
   /// 退过去就按 uid 身份起播：字幕不跟、进度归零（反馈 XDtB1kYT0C 那一类），现在没有
   /// 第二个命名空间可退。
   ///
-  /// 本机登记了音频但缺文件时不起会话（[AudiobookLaunchAudioIncomplete]，BUG-5842）：
+  /// 本机登记了音频但缺文件时不起会话（[AudiobookLaunchAudioIncomplete]，BUG-6019）：
   /// 缺的文件不能从列表里抽掉——`AudioCue.audioFileIndex` 是位置下标，抽掉一个后面每个
   /// 文件都挪到前一个下标上，cue 播到别的文件上。
   Future<AudiobookLaunchResult> resolve(String bookKey) async {

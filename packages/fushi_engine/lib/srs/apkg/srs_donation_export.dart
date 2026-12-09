@@ -243,7 +243,7 @@ Future<SrsDonationPreview> previewSrsDonation({
   int noteCount = 0;
   int? first;
   final List<SrsDonationWord> words = <SrsDonationWord>[];
-  // 笔记视图与它们的卡片历史按块读、用完即丢（BUG-5651：以前全库视图连同修改记录、全部卡的历史一次收齐）。
+  // 笔记视图与它们的卡片历史按块读、用完即丢（BUG-6013：以前全库视图连同修改记录、全部卡的历史一次收齐）。
   await store.forEachNoteViews(cardsOf.keys, (
     Map<String, SrsNoteView?> chunk,
   ) async {

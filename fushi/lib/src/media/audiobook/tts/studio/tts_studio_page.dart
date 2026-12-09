@@ -331,6 +331,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       final Map<int, TtsChapterAudioState> states =
           await loadTtsStudioChapterStates(
             appModel: widget.appModel,
+            tts: _tts,
             existing: _existing,
             basePlan: plan,
             bundle: (cast: _cast, series: _series),

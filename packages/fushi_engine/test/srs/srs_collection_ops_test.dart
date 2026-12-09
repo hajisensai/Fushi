@@ -460,7 +460,7 @@ List<String>? _resultGoldens(
     '{"mixed":true}',
     '{"missing":"n"}',
   ],
-  // BUG-5651：只读笔记缓存行的几项，不带正文与修改记录。
+  // BUG-6013：只读笔记缓存行的几项，不带正文与修改记录。
   SrsCollectionOp.noteStates => <String>[
     '{"n":{"type":"t","tags":["a"],"deletedAt":null,"createdAt":5}}',
     '{"n":{"type":"t","tags":[],"deletedAt":7,"createdAt":5}}',
@@ -737,7 +737,7 @@ void main() {
       }),
       badRequest(),
     );
-    // BUG-5651：一次物化的笔记视图有上限（与本机 notes() 同一个 kSrsNoteViewsMax）；按不同的 ID 计。
+    // BUG-6013：一次物化的笔记视图有上限（与本机 notes() 同一个 kSrsNoteViewsMax）；按不同的 ID 计。
     final List<String> views = <String>[
       for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i',
     ];

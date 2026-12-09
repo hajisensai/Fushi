@@ -17,7 +17,7 @@ final class AudiobookPlaybackMaterial {
   final List<AudioCue> cues;
 
   /// 登记的音频槽位，下标 = cue 的 `audioFileIndex`；缺失的文件也占着它的下标
-  /// （BUG-5842），按 cue 取文件用 [AudiobookPlaybackFiles.fileAt]。
+  /// （BUG-6019），按 cue 取文件用 [AudiobookPlaybackFiles.fileAt]。
   final AudiobookPlaybackFiles audioFiles;
 }
 

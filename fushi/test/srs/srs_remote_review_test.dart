@@ -751,7 +751,7 @@ void main() {
       hostNote = (await host.store.note(note))!;
       expect(hostNote.deletedAt, isNull);
 
-      // BUG-5651：改标签只读主机的笔记缓存行（noteStates），批量改字段的条件写比对按块读视图。
+      // BUG-6013：改标签只读主机的笔记缓存行（noteStates），批量改字段的条件写比对按块读视图。
       final SrsNoteState state = (await remote.noteStates(<String>[
         note,
         'no-such-note',
@@ -773,7 +773,7 @@ void main() {
       );
       expect((applied.noteCount, applied.conflicts), (1, 0));
       expect((await host.store.note(note))!.field(exprId), '狸');
-      // notes() 只收一块（BUG-5651）；成批走 forEachNoteViews，远程上每块一次往返。
+      // notes() 只收一块（BUG-6013）；成批走 forEachNoteViews，远程上每块一次往返。
       expect(
         (await remote.notes(SrsNoteIdChunk.one(note)))[note]?.field(exprId),
         '狸',

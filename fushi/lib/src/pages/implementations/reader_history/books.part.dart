@@ -1086,7 +1086,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final List<String> selected = await _pickSrtAudioFiles();
     if (selected.isEmpty || !mounted) return;
     final SrtBookRepository repository = SrtBookRepository(appModel.database);
-    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-5843），给用户看
+    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-6020），给用户看
     // 的就是要写下的那个顺序。
     final List<String> picked = await repository.relocationOrder(
       book.uid,

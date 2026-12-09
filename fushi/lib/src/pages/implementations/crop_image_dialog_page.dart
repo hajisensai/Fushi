@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// The content of the dialog when using the crop image enhancement.
 ///
@@ -55,7 +56,8 @@ class CropImageDialogPage extends StatefulWidget {
   State<CropImageDialogPage> createState() => _CropImageDialogPageState();
 }
 
-class _CropImageDialogPageState extends State<CropImageDialogPage> {
+class _CropImageDialogPageState extends State<CropImageDialogPage>
+    with StateResourceScope<CropImageDialogPage> {
   late final CropController _controller = CropController(
     aspectRatio: widget.aspectRatio,
   );
@@ -74,20 +76,14 @@ class _CropImageDialogPageState extends State<CropImageDialogPage> {
     (ImageInfo _, bool __) {},
     onError: _onDecodeError,
   );
-  ImageStream? _stream;
   Object? _decodeError;
 
   @override
   void initState() {
     super.initState();
-    _stream = _provider.resolve(ImageConfiguration.empty)
-      ..addListener(_decodeListener);
-  }
-
-  @override
-  void dispose() {
-    _stream?.removeListener(_decodeListener);
-    super.dispose();
+    final ImageStream stream = _provider.resolve(ImageConfiguration.empty);
+    stream.addListener(_decodeListener);
+    onTeardown(() => stream.removeListener(_decodeListener));
   }
 
   void _onDecodeError(Object error, StackTrace? stack) {

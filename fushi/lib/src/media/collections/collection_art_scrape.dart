@@ -49,7 +49,7 @@ class CollectionArtScrape {
   bool get enabled => servicesEnabled();
 
   /// 刮削层（卷封面 + 来源记录）。横幅不在这里读：获取把它贴成每卷的背景图
-  /// （`item_images`），合集页与书详情页 / 首页 / 书架一样只读那一份（BUG-5609）。
+  /// （`item_images`），合集页与书详情页 / 首页 / 书架一样只读那一份（BUG-6012）。
   BookArtStore get store =>
       BookArtStore.of(thumbnailsDirectory, database: database);
 

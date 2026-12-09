@@ -213,7 +213,7 @@ void main() {
     );
   });
 
-  // BUG-5609：「获取各卷封面与横幅」的横幅贴在每卷的背景图上（item_images），合集页
+  // BUG-6012：「获取各卷封面与横幅」的横幅贴在每卷的背景图上（item_images），合集页
   // 经书架借来的那卷（collectionSeriesFallback）显示，不再另读刮削层的第二份横幅。
   // 书架映射重载后经 memberInfoRefresh 通知，打开着的详情页即时重算。
   group('获取的横幅经借来那卷的背景图显示（单一真相）', () {
@@ -302,7 +302,7 @@ void main() {
       expect(heroBackdrop(tester), isNull);
     });
 
-    // BUG-5609 审查：Bangumi 刮过的合集有资料行、没有背景图——获取贴在每卷上的
+    // BUG-6012 审查：Bangumi 刮过的合集有资料行、没有背景图——获取贴在每卷上的
     // 横幅仍要经借来那卷显示（资料与简介用合集自己的）。
     testWidgets('合集有资料行但没有背景图：背景带借那卷的，简介用自己的', (WidgetTester tester) async {
       final FushiDatabase db = FushiDatabase.forTesting(

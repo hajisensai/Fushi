@@ -570,7 +570,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
     for (final SrsNoteCacheRow r in rows) input(r),
   ];
   final List<int> picked = panoramaSampleNoteIndices(works, all);
-  // 样本数随作品数增长：按块读视图、只留字段值（BUG-5651）。
+  // 样本数随作品数增长：按块读视图、只留字段值（BUG-6013）。
   await srs.forEachNoteViews(
     <String>[
       for (final int i in picked)

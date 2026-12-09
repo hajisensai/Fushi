@@ -44,7 +44,7 @@ final class BackgroundListenNoAudio extends BackgroundListenResult {
   const BackgroundListenNoAudio();
 }
 
-/// 登记了本机音频但缺文件，不起会话（BUG-5842）；[refusal] 说缺的是哪几个。
+/// 登记了本机音频但缺文件，不起会话（BUG-6019）；[refusal] 说缺的是哪几个。
 final class BackgroundListenAudioIncomplete extends BackgroundListenResult {
   const BackgroundListenAudioIncomplete(this.refusal);
 

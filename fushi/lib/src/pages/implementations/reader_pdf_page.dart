@@ -950,7 +950,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         case AudiobookLaunchNoAudio():
           return;
         case final AudiobookLaunchAudioIncomplete refusal:
-          // 登记的音频缺文件：不起会话（BUG-5842），告诉用户缺哪个、怎么修。
+          // 登记的音频缺文件：不起会话（BUG-6019），告诉用户缺哪个、怎么修。
           if (mounted) showAudiobookAudioIncomplete(refusal);
           return;
       }

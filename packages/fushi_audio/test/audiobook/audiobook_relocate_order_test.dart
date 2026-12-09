@@ -1,7 +1,7 @@
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:test/test.dart';
 
-/// BUG-5843: relocating a book's audio keeps every file at its stored position
+/// BUG-6020: relocating a book's audio keeps every file at its stored position
 /// by matching file names, instead of re-sorting the picked files by name.
 void main() {
   group('alignRelocatedAudioPaths', () {

@@ -53,7 +53,7 @@ class SrsBatchOutcome {
 
 /// 浏览页撤销栈的步数上限：与 Anki 相同（rslib/src/undo/mod.rs `UNDO_LIMIT = 30`，`end_step` 先截到 29 步再压入新
 /// 的一步，注释原话是限住内存里留着的步数）。每一步的撤销凭据带着那次改动全部键的改前 / 改后值（全选一万多条
-/// 查找替换就是一万多份字段正文），不设上限时整页会话里做过的每一次大批量都留在内存里（BUG-5651）。
+/// 查找替换就是一万多份字段正文），不设上限时整页会话里做过的每一次大批量都留在内存里（BUG-6013）。
 const int kSrsBatchUndoLimit = 30;
 
 /// 浏览页的撤销栈：后进先出，至多 [kSrsBatchUndoLimit] 步，压入第 31 步时丢掉最老的一步（同 Anki）。
@@ -173,7 +173,7 @@ Future<SrsBatchOutcome> srsBatchEditTags(
     for (final String t in remove) t.toLowerCase(),
   };
   final List<SrsFieldChange> changes = <SrsFieldChange>[];
-  // 只要现有标签：读笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-5651：以前整批读视图连同修改记录，
+  // 只要现有标签：读笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-6013：以前整批读视图连同修改记录，
   // 全选一万多条改标签先把几 GB 的正文与历史收进内存）。按输入顺序出改动。
   final Map<String, SrsNoteState> states = await store.noteStates(noteIds);
   for (final String id in noteIds.toSet()) {

@@ -418,7 +418,7 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
       await splitSingleTimelineCuesAcrossAudioFiles(
         cues: cues,
         subtitlePath: ab?.alignmentPath ?? '',
-        // 登记的全部槽位（缺的文件也占着下标，探不出时长就整组不切，BUG-5842）。
+        // 登记的全部槽位（缺的文件也占着下标，探不出时长就整组不切，BUG-6019）。
         audioPaths: (await resolveAudiobookPlaybackFiles(
           audioPaths: ab?.audioPaths,
         )).paths,

@@ -58,6 +58,7 @@ import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsKitScaffold;
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show kFushiSettingsDialogMaxWidth;
 import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardNoteType;
@@ -342,8 +343,8 @@ class SrsFieldAiPromptEditorPage extends StatefulWidget {
       _SrsFieldAiPromptEditorPageState();
 }
 
-class _SrsFieldAiPromptEditorPageState
-    extends State<SrsFieldAiPromptEditorPage> {
+class _SrsFieldAiPromptEditorPageState extends State<SrsFieldAiPromptEditorPage>
+    with StateResourceScope<SrsFieldAiPromptEditorPage> {
   late SrsFieldAiPromptRef _ref = widget.target;
   late AiSrsFieldActions _actions = widget.store.aiFieldActions;
   final TextEditingController _template = TextEditingController();
@@ -368,12 +369,14 @@ class _SrsFieldAiPromptEditorPageState
       _name,
       _previewInstruction,
     ]) {
-      c.addListener(_onEdit);
+      listenTo(c, _onEdit);
     }
   }
 
   @override
   void dispose() {
+    // 先摘监听再销毁本页自己的 controller（摘一个已销毁的 ChangeNotifier 会断言）。
+    releaseResources();
     _template.dispose();
     _guidance.dispose();
     _name.dispose();

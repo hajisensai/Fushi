@@ -33,7 +33,7 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 ///   - [backupImage] / [restoreImage]：撤销快照（AI 写操作必须可撤销），来源锁与
 ///     共用文件身份原样写回。
 /// - [writeScrapedSharedImageFromFile]：同一张图贴到多个条目（「获取各卷封面与横幅」
-///   的系列横幅，BUG-5609），文件只存一份；它与 [clearScrapedImage] 可带条件
+///   的系列横幅，BUG-6012），文件只存一份；它与 [clearScrapedImage] 可带条件
 ///   `when`，在同一个库事务里原子地「判断当前那张 → 写 / 清」；
 /// - 一格（一个条目一种图）的全部写入只经 fushi_core 的 `replaceItemImageSlot`：来源锁的
 ///   判断、`when` 的检查、改行与文件就位在同一个事务里，插不进别的写入；
@@ -216,7 +216,7 @@ class ItemScrapeStore {
     );
   }
 
-  /// 同 [writeScrapedImageFromFile]，但文件按 [sourceUrl] 在条目间共用（BUG-5609）：
+  /// 同 [writeScrapedImageFromFile]，但文件按 [sourceUrl] 在条目间共用（BUG-6012）：
   /// 同一张系列横幅贴到一整套几十卷时只存一份
   /// `<mediaType>_shared_<url 摘要>_<kind>`，每卷各一行指向它。文件已在就不再复制
   /// （同一来源同一张图；也不在 Windows 上覆盖一张正被背景带读着的文件）。回收由受管

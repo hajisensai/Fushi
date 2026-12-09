@@ -1,4 +1,4 @@
-## BUG-5609 · 获取的 MangaBaka 横幅只在合集页显示，书详情页与首页卡片看不到
+## BUG-6012 · 获取的 MangaBaka 横幅只在合集页显示，书详情页与首页卡片看不到
 - **报告**：2026-11-27（用户：合集上点「获取各卷封面与横幅」后，横幅只出现在合集页，书详情页与首页卡片（单本 / 系列合并卡）都没有）
 - **真实性**：✅ 真 bug。书 / 漫画的横幅有两份真相：
   - 书籍刮削（Bangumi / DLsite / AniList…）把背景图写进 `item_images` backdrop（`fushi/lib/src/media/metadata/book_metadata_scrape_facade.dart:597`，经 `ItemScrapeStore`）；书详情页（`book_detail_page.dart:161` → `ItemScrapeDetail.load`）、首页（`home_dashboard_page.dart` `_querySeriesMeta` 读 `getItemImages`，系列合并卡借代表卷）、书架系列块（`reader_fushi_history_page.dart` `_borrowedCollectionSeries`）都只读这一份。

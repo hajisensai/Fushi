@@ -75,7 +75,7 @@ enum FavoriteTextOnlyReason {
   audioRangeUnresolved,
 
   /// 句子对上了，但它所在的那个音频文件不在盘上（其余文件还在）。不拿别的文件
-  /// 顶上——下标是位置，顶上就是错的声音（BUG-5842）。
+  /// 顶上——下标是位置，顶上就是错的声音（BUG-6019）。
   audioFileMissing,
 }
 

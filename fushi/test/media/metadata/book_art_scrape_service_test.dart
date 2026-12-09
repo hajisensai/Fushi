@@ -147,7 +147,7 @@ void main() {
     ),
   );
 
-  /// 书的横版背景图（item_images backdrop，BUG-5609：横幅只存这一份）。
+  /// 书的横版背景图（item_images backdrop，BUG-6012：横幅只存这一份）。
   Future<ItemImageRow?> backdropOf(String bookKey) async {
     final String? uid = await db.resolveEpubBookUid(bookKey);
     if (uid == null) return null;
@@ -353,7 +353,7 @@ void main() {
       store.recordFor('k2')!.coverUrl,
       'https://images.mangabaka.dev/volume/2',
     );
-    // BUG-5609：横幅贴成两卷的背景图（同一个文件），书详情页 / 首页读同一份。
+    // BUG-6012：横幅贴成两卷的背景图（同一个文件），书详情页 / 首页读同一份。
     expect(await backdropOf('k1'), isNotNull, reason: '${plan.errors}');
     final ItemImageRow banner1 = (await backdropOf('k1'))!;
     final ItemImageRow banner2 = (await backdropOf('k2'))!;
@@ -753,7 +753,7 @@ void main() {
     expect(store.recordFor('k1')!.bannerKey, isNull);
   });
 
-  // BUG-5609：书已有书籍刮削（AniList 等）写的背景图时，获取不覆盖、也不认领；
+  // BUG-6012：书已有书籍刮削（AniList 等）写的背景图时，获取不覆盖、也不认领；
   // 「清除已获取的封面」只撤获取贴上的那张。
   test('覆盖策略：别处来的背景图不覆盖，清除只撤获取贴上的横幅', () async {
     await seed('k1', 'テスト漫画 1');
@@ -803,7 +803,7 @@ void main() {
     expect(File(foreign).existsSync(), isTrue);
   });
 
-  // v187 段 8 × BUG-5609：用户在「横幅…」里选的横幅上了来源锁——哪怕选的正是获取会贴
+  // v187 段 8 × BUG-6012：用户在「横幅…」里选的横幅上了来源锁——哪怕选的正是获取会贴
   // 的同一个 MangaBaka URL，它也是单条目 `_user` 文件、不是共用图：重跑获取不覆盖，
   // 清除 / 撤销（快照在获取前或获取后）都不撤它。
   test('用户选的横幅：重跑获取不覆盖，清除与撤销都不撤', () async {
@@ -1466,7 +1466,7 @@ void main() {
     expect(record.bannerWidth, 57);
     expect(record.bannerHeight, 12);
     expect(store.recordFor('k2')!.bannerKey, 'anilist_555');
-    // 回落来的横幅同样贴成两卷的背景图（同一个文件，BUG-5609 的同一条写入路径）。
+    // 回落来的横幅同样贴成两卷的背景图（同一个文件，BUG-6012 的同一条写入路径）。
     final ItemImageRow banner1 = (await backdropOf('k1'))!;
     expect(banner1.sourceUrl, record.bannerUrl);
     expect((await backdropOf('k2'))!.path, banner1.path);

@@ -433,7 +433,7 @@ void main() {
     expect(removed, <String>['auto']);
     expect(store.hasCover('auto'), isFalse);
     expect(File('$autoCover.json').existsSync(), isFalse);
-    // 横幅不是刮削层的文件（BUG-5609：只存成书的背景图 item_images），这里不列也不删。
+    // 横幅不是刮削层的文件（BUG-6012：只存成书的背景图 item_images），这里不列也不删。
     expect(store.hasCover('pinned'), isTrue);
   });
 

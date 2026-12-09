@@ -217,7 +217,7 @@ void main() {
   const String banner1 = 'https://images.mangabaka.dev/banner/1';
   const String banner2 = 'https://images.mangabaka.dev/banner/2';
 
-  /// 书的横版背景图（BUG-5609：获取的横幅只存这一份）。
+  /// 书的横版背景图（BUG-6012：获取的横幅只存这一份）。
   Future<ItemImageRow?> backdropOf(String bookKey) async =>
       itemScrape.firstImage(
         ItemScrapeKey(MediaKind.epub, (await db.resolveEpubBookUid(bookKey))!),

@@ -145,7 +145,7 @@ final class _NoteFound extends _NoteByNum {
   const _NoteFound(this.id, this.note);
   final String id;
 
-  /// 只为标签：笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-5651）。
+  /// 只为标签：笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-6013）。
   final SrsNoteState note;
 }
 
@@ -1396,7 +1396,7 @@ class SrsAnkiConnectHandler {
   }
 
   /// [_noteByNum] 的成批版本（只为标签）：按序给出每项的 (笔记 ID, [SrsNoteState])（[_NoteFound]），或逐条查时
-  /// 它会抛的错误（[_NoteNotFound]，由调用方按序抛出）。只读笔记缓存行，不物化笔记（BUG-5651：客户端给多少条就
+  /// 它会抛的错误（[_NoteNotFound]，由调用方按序抛出）。只读笔记缓存行，不物化笔记（BUG-6013：客户端给多少条就
   /// 整批物化多少条）。
   Future<List<_NoteByNum>> _notesByNums(
     SrsDbStore store,
@@ -1599,7 +1599,7 @@ class SrsAnkiConnectHandler {
   }
 
   /// cardsInfo：按 id 读卡片缓存行与所属笔记（寄存器物化）。按块（每块 [kSrsNoteViewsMax] 张卡）读：一块的笔记
-  /// 视图用完即丢，不按客户端给的整张单子一次收齐（BUG-5651）。
+  /// 视图用完即丢，不按客户端给的整张单子一次收齐（BUG-6013）。
   Future<List<Object?>> _cardsInfo(List<int> ids) async {
     final _Ctx s = await _ctx();
     final SrsDayContext day = await s.store.dayContext();

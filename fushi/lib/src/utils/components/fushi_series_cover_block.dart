@@ -203,7 +203,7 @@ typedef FushiSeriesInfo = ({FushiSeriesMeta meta, String? summary});
 /// - [own] 有背景图：只用 [own]；
 /// - [own] 有资料行但没有背景图（例如 Bangumi 刮过的合集）：文字资料 / logo / 简介
 ///   仍是 [own] 的，背景图借成员的——「获取各卷封面与横幅」的系列横幅就贴在每卷的
-///   背景图上（BUG-5609），合集有资料行不能让它消失。
+///   背景图上（BUG-6012），合集有资料行不能让它消失。
 ///
 /// [borrowed] 只在需要时调用一次。
 FushiSeriesInfo? fushiCollectionSeriesInfo({

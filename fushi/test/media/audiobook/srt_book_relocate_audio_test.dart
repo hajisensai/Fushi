@@ -429,7 +429,7 @@ void main() {
       expect(srt!.audioPaths, moved);
     });
 
-    test('BUG-5843: a stored order that is not name order keeps every file '
+    test('BUG-6020: a stored order that is not name order keeps every file '
         'at its position (matched by file name)', () async {
       final Directory dir = Directory(p.join(docsDir.path, 'custom'))
         ..createSync(recursive: true);

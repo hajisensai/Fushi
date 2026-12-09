@@ -4,7 +4,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// BUG-5842: the resolved audio list is positional (`AudioCue.audioFileIndex`),
+/// BUG-6019: the resolved audio list is positional (`AudioCue.audioFileIndex`),
 /// so a missing file keeps its slot instead of letting later files move down.
 void main() {
   late Directory tmp;

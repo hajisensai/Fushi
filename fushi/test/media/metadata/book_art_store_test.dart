@@ -14,7 +14,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/managed_file_reclaim.dart';
 
-/// 刮削层存储：写 / 读 / 快照撤销往返；横幅 = 书的背景图（item_images，BUG-5609）：
+/// 刮削层存储：写 / 读 / 快照撤销往返；横幅 = 书的背景图（item_images，BUG-6012）：
 /// 贴上 / 不覆盖别处来的背景图 / 清除只撤本层贴的 / 撤销贴回 / 旧版目录一次性搬家。
 List<int> png(int width, int height, {int shade = 0}) => img.encodePng(
   img.Image(width: width, height: height)
@@ -346,7 +346,7 @@ void main() {
   group('旧版 scraped_banners/ 一次性搬家', () {
     late Directory legacy;
 
-    /// 旧版（BUG-5609 前）写下的记录：没有 `bannerOnBackdrop`，横幅在旧目录里。
+    /// 旧版（BUG-6012 前）写下的记录：没有 `bannerOnBackdrop`，横幅在旧目录里。
     void writeLegacy(String bookKey, {required String bannerKey}) {
       Directory(p.join(thumbs.path, 'scraped')).createSync(recursive: true);
       final Map<String, Object?> json = record(
@@ -417,7 +417,7 @@ void main() {
       expect(legacy.existsSync(), isFalse);
     });
 
-    // BUG-5609 审查：删旧目录失败（文件被占着）后重跑，不能把已搬过、之后被用户
+    // BUG-6012 审查：删旧目录失败（文件被占着）后重跑，不能把已搬过、之后被用户
     // 清掉的横幅再贴回去——进度按记录落盘，不只靠旧目录在不在。
     test('逐条推进：旧目录没删掉时重跑，已搬过又被清掉的横幅不复活', () async {
       final ItemScrapeKey a = await seed('a');
@@ -438,7 +438,7 @@ void main() {
       expect(legacy.existsSync(), isFalse);
     });
 
-    // BUG-5609 审查：「书没有背景图」的判断与贴图必须原子——期间插进来的书籍刮削
+    // BUG-6012 审查：「书没有背景图」的判断与贴图必须原子——期间插进来的书籍刮削
     // 不能被搬家覆盖。各种起跑先后都以书籍刮削那张收场。
     test('搬家与同时进行的书籍刮削：别处来的背景图永不被覆盖', () async {
       for (int round = 0; round < 6; round++) {
@@ -480,7 +480,7 @@ void main() {
     });
   });
 
-  // BUG-5609 审查：归属不单看 source_url。书籍刮削 / 手选恰好用了与获取同一个横幅
+  // BUG-6012 审查：归属不单看 source_url。书籍刮削 / 手选恰好用了与获取同一个横幅
   // URL 时，那张背景图仍是它们的：清除不撤、获取不当成自己的覆盖。
   test('同 URL 的别处背景图不算本层的：清除不撤，指纹能区分', () async {
     final ItemScrapeKey a = await seed('a');
@@ -510,7 +510,7 @@ void main() {
     expect(File(picked).existsSync(), isTrue);
   });
 
-  // BUG-5609 审查：撤销时背景图位置已被别处的图占着，横幅贴不回去——记录也不能
+  // BUG-6012 审查：撤销时背景图位置已被别处的图占着，横幅贴不回去——记录也不能
   // 照快照写回横幅四项（否则署名 / 清除认领一张不是本层写的图）。
   test('撤销时横幅贴不回去（位置被别处占着）：记录不写回横幅', () async {
     final ItemScrapeKey a = await seed('a');
@@ -528,7 +528,7 @@ void main() {
     expect(await store.bannerStateOf('a'), BookArtBannerState.other);
   });
 
-  // BUG-5609 审查：一次获取 / 清除整套几十卷，横幅备份按内容只存一份，各卷快照
+  // BUG-6012 审查：一次获取 / 清除整套几十卷，横幅备份按内容只存一份，各卷快照
   // 共用；恢复完一卷不能删掉别的卷还要用的那份。修改时间随每次被用到刷新，过期
   // 清理照常回收。
   test('横幅备份按内容共用一份，逐卷恢复都拿得到，过期照常清理', () async {
