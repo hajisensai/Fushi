@@ -462,7 +462,9 @@ void main() {
         expect(bodies[0].containsKey('instructions'), isTrue);
         expect(bodies[1].containsKey('instructions'), isFalse);
         expect(bodies[1]['speed'], 0.9);
-        expect(ttsDirectionSupportOf(p).emotion, isFalse);
+        // 学到的能力不进 directionSupport：调用方的演出与缓存键保持稳定，降级只在请求内部。
+        expect(ttsDirectionSupportOf(p).emotion, isTrue);
+        expect(ttsDirectionSupportOf(p).tone, isTrue);
 
         await speak(p, sadStrong, file: 'r2.wav');
         await p.dispose();
@@ -536,8 +538,9 @@ void main() {
         await p.dispose();
         for (int i = 0; i < 10; i++) {
           expect(
-            File('${tmp.path}${Platform.pathSeparator}pool-$i.wav')
-                .existsSync(),
+            File(
+              '${tmp.path}${Platform.pathSeparator}pool-$i.wav',
+            ).existsSync(),
             isTrue,
           );
         }
