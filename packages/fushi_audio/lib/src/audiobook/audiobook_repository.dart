@@ -146,8 +146,9 @@ class AudiobookRepository {
     return rows == null ? null : resolveSession(rows.identity.audiobookId);
   }
 
-  /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频文件；
-  /// 任一为空时 null。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
+  /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频槽位；
+  /// 没有 cue、或本机一个登记文件都没有时 null。部分文件缺失时照常给出：缺的那几格
+  /// [AudiobookPlaybackFiles.fileAt] 是 null，其余句子的下标不挪（BUG-5842）。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
   /// 取它扁平章节下的 cue，正文书绑定取正文 bookKey 下的全部 cue。
   Future<AudiobookPlaybackMaterial?> playbackMaterial(
     AudiobookSessionRecord record,
@@ -161,11 +162,10 @@ class AudiobookRepository {
       BookTextBinding() => await cuesForBook(record.stateKey),
     };
     if (cues.isEmpty) return null;
-    final List<File> files = await resolveAudiobookPlaybackFiles(
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: playback.audioPaths,
-      audioRoot: playback.audioRoot,
     );
-    if (files.isEmpty) return null;
+    if (!files.hasLocalAudio) return null;
     return AudiobookPlaybackMaterial(cues: cues, audioFiles: files);
   }
 
@@ -499,7 +499,6 @@ class AudiobookRepository {
         // best-effort：记账失败不影响有声书已删。
       }
     }
-
     // 持久目录与各行 `audio_root` 落在持久根里的明文目录（同步导入，BUG-1893）不在这里
     // 删：它们是这些行的受管文件（持久目录按键派生登记，BUG-5825；`audio_root` 带账本
     // 声明），删行触发器已释放引用，由唯一回收器 `ManagedFileKeeper` 删；引用导入的外部
@@ -509,17 +508,24 @@ class AudiobookRepository {
     LocalFileDeleteReport report = const LocalFileDeleteReport();
     // 坏掉的登记清单读出即 null（[StoredPathListConverter]）= **没登记**：一次解码失败绝不
     // 能把删除范围升级成别的什么（见 `audiobook_local_files.dart`）。本机解析不了的登记
-    // 路径是空串，删除清单直接跳过。
-    for (final List<StoredPathElement>? registered
-        in <List<StoredPathElement>?>[
-          audiobookRow?.audioPathsJson,
-          for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
+    // 路径是空串，删除清单直接跳过。带 `audio_root` 的行（清单来自目录扫描）一个不删。
+    for (final ({List<StoredPathElement>? registered, StoredPath? root}) row
+        in <({List<StoredPathElement>? registered, StoredPath? root})>[
+          if (audiobookRow != null)
+            (
+              registered: audiobookRow.audioPathsJson,
+              root: audiobookRow.audioRoot,
+            ),
+          for (final SrtBookRow srt in srtRows)
+            (registered: srt.audioPathsJson, root: srt.audioRoot),
         ]) {
+      final List<StoredPathElement>? registered = row.registered;
       report = report.merge(
         await deleteAudiobookLocalFiles(
           registered == null
               ? null
               : rootRegistry.localPathsOrEmpty(registered),
+          fromFolderScan: row.root != null,
         ),
       );
     }
@@ -632,6 +638,7 @@ class AudiobookRepository {
     ab.bookKey = r.bookKey;
     ab.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     ab.storedAudioPaths = r.audioPathsJson;
+    ab.storedAudioRoot = r.audioRoot;
     ab.audioPaths = switch (r.audioPathsJson) {
       final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
         paths,

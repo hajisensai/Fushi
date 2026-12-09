@@ -3,8 +3,7 @@
 /// 对端把有声书转录交给本机时，先按内容哈希问「这些音频你有没有」（见
 /// [HostInputMatcher]）；本机只在自己的有声书（`Audiobooks`）与字幕书
 /// （`SrtBooks`）的音频里找，解析规则与播放端 / 同步资产包同一份
-/// （[resolvePlayableAudiobookAudioPaths]：files 模式取 `audioPathsJson`，folder
-/// 模式枚举 `audioRoot`）。
+/// （[resolvePlayableAudiobookAudioPaths]：存下来的 `audioPathsJson`）。
 library;
 
 import 'package:fushi_core/fushi_core.dart'

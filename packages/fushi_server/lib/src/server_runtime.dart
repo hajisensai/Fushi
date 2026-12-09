@@ -7,6 +7,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show materializeLegacyAudioRoots;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -263,6 +265,9 @@ Future<ExitCode> _withInstalledRuntime(
   await db.interruptStaleVideoSourceScrapeRuns();
   // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
   final DatabaseRootsBinding sourceRoots = await bindDatabaseDefinedRoots(db);
+  // 只有 audioRoot 的旧目录模式有声书行落成文件列表（与 app 启动对偶；幂等）。
+  // 要在来源根绑定之后（落表要把目录解析成本机路径）。服务端没有界面可挡，等它做完再起服务：host 清单 / 内容版本只认存下来的列表。
+  await materializeLegacyAudioRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

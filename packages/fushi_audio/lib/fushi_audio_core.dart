@@ -26,6 +26,7 @@ export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';
 export 'src/audiobook/audiobook_local_files.dart';
 export 'src/audiobook/audiobook_playback_files.dart';
+export 'src/audiobook/legacy_audio_root_repair.dart';
 export 'src/audiobook/audiobook_position_rebase.dart';
 export 'src/audiobook/audio_file_sort.dart';
 export 'src/audiobook/audiobook_track_timeline.dart';

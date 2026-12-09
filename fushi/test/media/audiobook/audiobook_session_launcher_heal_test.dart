@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// TODO-1032 PR2 regression: pins down "re-imported audio is wrong" at the
@@ -84,9 +85,9 @@ void main() {
     );
 
     final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(db);
-    final AudiobookSessionStartRequest? before = await launcher.resolve(
+    final AudiobookSessionStartRequest? before = (await launcher.resolve(
       bookKey,
-    );
+    )).readyRequest;
     expect(before, isNotNull);
     expect(before!.audioFiles.single.path, staleAudio.path);
 
@@ -103,7 +104,7 @@ void main() {
     // v183 I1：两份登记同一事务一起写，不删行（删行会连带删掉 bookKey 下的 cue）。
     final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row, isNotNull);
-    final AudiobookSessionStartRequest? after = await launcher.resolve(bookKey);
+    final AudiobookSessionStartRequest? after = (await launcher.resolve(bookKey)).readyRequest;
     expect(after, isNotNull);
     expect(after!.isSrtBookSource, isFalse);
     expect(after.audioFiles, hasLength(1));
@@ -138,9 +139,9 @@ void main() {
     );
 
     final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(db);
-    final AudiobookSessionStartRequest? request = await launcher.resolve(
+    final AudiobookSessionStartRequest? request = (await launcher.resolve(
       bookKey,
-    );
+    )).readyRequest;
 
     expect(request, isNotNull);
     expect(
@@ -174,7 +175,7 @@ void main() {
       await SrtBookRepository(db).save(book);
 
       final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bookKey);
+          (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
 
       expect(request, isNotNull);
       expect(request!.isSrtBookSource, isFalse);
@@ -205,7 +206,7 @@ void main() {
       );
 
       final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bodyKey);
+          (await AudiobookSessionLauncher(db).resolve(bodyKey)).readyRequest;
 
       expect(request, isNotNull);
       expect(request!.isSrtBookSource, isTrue);

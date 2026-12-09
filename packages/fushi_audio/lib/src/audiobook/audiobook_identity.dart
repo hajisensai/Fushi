@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'audiobook_model.dart';
+import 'audiobook_playback_files.dart' show AudiobookPlaybackFiles;
 import 'srt_book_model.dart';
 
 /// 一本有声书此刻可播放的 cue 与音频文件（[AudiobookRepository.playbackMaterial]）。
@@ -17,8 +18,9 @@ final class AudiobookPlaybackMaterial {
   /// 命名空间 [AudiobookSessionRecord.stateKey] 下的 cue。
   final List<AudioCue> cues;
 
-  /// 解析到的音频文件（按 cue 的 `audioFileIndex` 口径排序）。
-  final List<File> audioFiles;
+  /// 登记的音频槽位，下标 = cue 的 `audioFileIndex`；缺失的文件也占着它的下标
+  /// （BUG-5842），按 cue 取文件用 [AudiobookPlaybackFiles.fileAt]。
+  final AudiobookPlaybackFiles audioFiles;
 }
 
 /// 有声书正文绑定（v183 I1，设计 §3.7）：一本有声书有没有正文书、cue / 进度挂在哪个
@@ -136,6 +138,8 @@ final class AudiobookSessionRecord {
     return Audiobook()
       ..bookKey = stateKey
       ..audioRoot = srt.audioRoot
+      ..storedAudioRoot = srt.storedAudioRoot
+      ..storedAudioPaths = srt.storedAudioPaths
       ..audioPaths = srt.audioPaths
       ..alignmentFormat = 'srt'
       ..alignmentPath = srt.srtPath;

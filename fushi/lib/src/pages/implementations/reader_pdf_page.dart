@@ -22,6 +22,7 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/epub/book_file_location.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
@@ -899,10 +900,20 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   Future<void> _resolveAudiobookSession() async {
     if (!appModel.moduleVisibility.isEnabled(ModuleId.listening)) return;
     try {
-      final AudiobookSessionStartRequest? req = await appModel
-          .newAudiobookSessionLauncher()
-          .resolve(widget.bookKey);
-      if (req == null || !mounted) return;
+      final AudiobookSessionStartRequest req;
+      switch (await appModel.newAudiobookSessionLauncher().resolve(
+        widget.bookKey,
+      )) {
+        case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+          req = request;
+        case AudiobookLaunchNoAudio():
+          return;
+        case final AudiobookLaunchAudioIncomplete refusal:
+          // 登记的音频缺文件：不起会话（BUG-5842），告诉用户缺哪个、怎么修。
+          if (mounted) showAudiobookAudioIncomplete(refusal);
+          return;
+      }
+      if (!mounted) return;
       // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
       await appModel.audioCtrl.initialiseHandler();
       if (!mounted) return;

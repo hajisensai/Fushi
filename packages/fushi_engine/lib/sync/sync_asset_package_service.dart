@@ -265,9 +265,8 @@ class SyncAssetPackageService {
     // TODO-1165：SRT 书标签名（标签每设备本地，跨设备按名带进 manifest）。
     final List<BookTagRow> srtTags = await _db.getTagsForSrtBook(srtBook.uid);
 
-    // 音频按「播放器真正会播的那一份」解析：files 模式取 audioPathsJson，folder
-    // 模式（audioPathsJson 空、音频在 audioRoot 目录下）枚举目录。旧实现只读
-    // audioPathsJson，folder 模式的书导出时**零个音频文件**却照样报成功。
+    // 音频按「播放器真正会播的那一份」解析（存下来的 audioPathsJson；旧目录模式行
+    // 启动时已落表）。没落成表的目录模式行解析不出音频，目录记为缺失（见下）。
     final _EffectiveAudio audiobookAudio = audiobook == null
         ? const _EffectiveAudio.empty()
         : await _resolveEffectiveAudio(
@@ -285,7 +284,7 @@ class SyncAssetPackageService {
       srtAudioPaths: srtAudio.paths,
     );
 
-    // folder 模式目录不存在 / 一个音频文件都没有：没有任何 audioPaths 可登记为
+    // 旧目录模式行没落成表（目录不存在 / 一个音频文件都没有）：没有任何 audioPaths 可登记为
     // 缺失，只能把 audioRoot 自己记下来，否则这个空包「空得毫无痕迹」。
     //
     // 它与「某个具体音频文件缺失」**不是同一类失败**，故除了汇进
@@ -1211,9 +1210,8 @@ class SyncAssetPackageService {
     };
   }
 
-  /// [audioPaths] 是 [_resolveEffectiveAudio] 解出的**真实音频清单**（folder 模式已
-  /// 展开成具体文件），不是裸 `audioPathsJson`：manifest 里的 audioPaths 语义因此统一
-  /// 为「这个包里带了哪些音频」，导入端对它逐个做必需资源校验，folder 模式不再是特例。
+  /// [audioPaths] 是 [_resolveEffectiveAudio] 解出的**真实音频清单**：manifest 里的
+  /// audioPaths 语义是「这个包里带了哪些音频」，导入端对它逐个做必需资源校验。
   Map<String, Object?> _audiobookManifest(
     AudiobookRow row,
     List<String> audioPaths,
@@ -1324,9 +1322,8 @@ String _requireSinglePathSegment(String value, String field) {
 
 /// 一本书要进包的全部资源文件（按路径去重）。
 ///
-/// 音频取已解析的 [audiobookAudioPaths] / [srtAudioPaths]（见 [_resolveEffectiveAudio]），
-/// 不是裸 `audioPathsJson`——folder 模式的书 `audioPathsJson` 为空、音频在 `audioRoot`
-/// 目录下，旧实现因此给这类书打出**零个音频文件**的包（BUG-1577）。
+/// 音频取已解析的 [audiobookAudioPaths] / [srtAudioPaths]（见 [_resolveEffectiveAudio]，
+/// 与播放端同一口径）。
 List<File> _audioPackageFiles({
   required AudiobookRow? audiobook,
   required SrtBookRow srtBook,
@@ -1346,7 +1343,7 @@ List<File> _audioPackageFiles({
   return paths.toSet().map(File.new).toList();
 }
 
-/// 一本书**真正会播**的音频清单（[paths]）+ folder 模式解析失败时的目录路径
+/// 一本书**真正会播**的音频清单（[paths]）+ 旧目录模式行没有文件列表时的目录路径
 /// （[missingRoot]，导出侧据此记 `manifest.missingResources`）。
 class _EffectiveAudio {
   const _EffectiveAudio(this.paths, this.missingRoot);
@@ -1354,22 +1351,25 @@ class _EffectiveAudio {
 
   final List<String> paths;
 
-  /// folder 模式下目录不存在 / 目录里一个音频文件都没有时的 `audioRoot`；
-  /// 其余情况为 null。
+  /// 只有 `audioRoot`、没有文件列表的旧目录模式行（[materializeLegacyAudioRoots]
+  /// 落不成表：目录不在 / 没有音频）的 `audioRoot`；其余情况为 null。
   final String? missingRoot;
 }
 
-/// 与播放端 `AudiobookSessionLauncher._resolveAudioFiles` **同序**解析音频文件：
-/// 优先 `audioPathsJson`（files 模式），为空时枚举 [audioRoot]（folder 模式，
-/// 非递归、只收 [AudiobookStorage.isAudioFile]、按 [compareAudioFilePath] 排序）。
+/// 与播放端同一份解析：只认存下来的 `audioPathsJson`。
 ///
-/// 排序必须与播放端一致：cue 的 `audioFileIndex` 是位置索引，两端顺序不同就整本错位。
+/// 只有 [audioRoot] 的旧目录模式行由 [materializeLegacyAudioRoots] 在启动时落表，
+/// 落表的清单与旧版读取时现排的逐个一致，所以内容版本（按解析出的路径签名）落表
+/// 前后不变。落不成表的行（目录不在，本来也没有音频）= 没有音频，目录记为缺失资源。
+/// 读的时候不再现扫目录：那个目录里加一个、删一个文件，整本书的顺序就悄悄挪位。
+///
+/// 顺序必须与播放端一致：cue 的 `audioFileIndex` 是位置索引，两端顺序不同就整本错位。
 Future<List<String>> resolvePlayableAudiobookAudioPaths(
   List<StoredPathElement>? audioPathsJson,
   String? audioRoot,
 ) async => (await _resolveEffectiveAudio(audioPathsJson, audioRoot)).paths;
 
-/// [resolvePlayableAudiobookAudioPaths] 的完整结果（多带 folder 模式解析失败的目录）。
+/// [resolvePlayableAudiobookAudioPaths] 的完整结果（多带没落成表的目录）。
 Future<_EffectiveAudio> _resolveEffectiveAudio(
   List<StoredPathElement>? audioPathsJson,
   String? audioRoot,
@@ -1382,19 +1382,7 @@ Future<_EffectiveAudio> _resolveEffectiveAudio(
   if (audioRoot == null || audioRoot.isEmpty) {
     return const _EffectiveAudio.empty();
   }
-  final Directory dir = Directory(audioRoot);
-  if (!await dir.exists()) {
-    return _EffectiveAudio(const <String>[], audioRoot);
-  }
-  final List<String> found = <String>[];
-  await for (final FileSystemEntity entity in dir.list()) {
-    if (entity is File && AudiobookStorage.isAudioFile(entity.path)) {
-      found.add(entity.path);
-    }
-  }
-  if (found.isEmpty) return _EffectiveAudio(const <String>[], audioRoot);
-  found.sort(compareAudioFilePath);
-  return _EffectiveAudio(found, null);
+  return _EffectiveAudio(const <String>[], audioRoot);
 }
 
 String _uniqueFileName(File file, Set<String> usedNames) {
@@ -1487,8 +1475,8 @@ List<String> _stringListFrom(Object? raw) {
   ];
 }
 
-/// 一本有声书**当前在磁盘上真的可播**的音频清单：files 模式取 `audioPathsJson`，
-/// folder 模式（清单为空、音频在 [audioRoot] 目录下）枚举目录，顺序与播放端一致。
+/// 一本有声书**当前登记的**音频清单（存下来的 `audioPathsJson`，顺序与播放端一致；
+/// 只有 [audioRoot] 的旧目录模式行见 [resolvePlayableAudiobookAudioPaths]）。
 ///
 /// 导出打包、host 清单的音频能力位、client sweep 的「本端到底有没有这本的音频」
 /// 都必须用同一份解析，否则三处各自推导必然漂开（BUG-2551）。
