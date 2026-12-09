@@ -701,7 +701,6 @@ class _SrsFieldAiSheetState extends State<SrsFieldAiSheet> {
 
   Widget _replyErrorCard(BuildContext context, AiSrsFieldReplyError error) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool malformed = error.kind == AiSrsFieldReplyErrorKind.malformed;
     // 错误色卡：说明、「显示回复」、「把回复当作文字使用」在同一张卡里读作一组（中性卡在
     // 抽屉底色上几乎看不出边界）。不用饱和的错误色块（MD3 errorContainer 暗色下整块深红
@@ -744,11 +743,11 @@ class _SrsFieldAiSheetState extends State<SrsFieldAiSheet> {
               title: Text(t.srs_note_field_ai_show_reply),
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                // 原始回复放进中性底的代码块：错误色卡上直接排等宽字，暗色主题下对比度
-                // 不够，也和标题行贴在一起。
+                // 原始回复放进中性底的代码块（语义色的输入框底，两套设计系统各自解析）：错误色卡上
+                // 直接排等宽字，暗色主题下对比度不够，也和标题行贴在一起。
                 DecoratedBox(
                   decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
+                    color: roles.inputFill,
                     borderRadius: tokens.radii.chipRadius,
                   ),
                   child: Padding(
@@ -757,7 +756,7 @@ class _SrsFieldAiSheetState extends State<SrsFieldAiSheet> {
                       error.raw,
                       key: const ValueKey<String>('srs-field-ai-raw-reply'),
                       style: context.fushiType.bodySmall.monospace.copyWith(
-                        color: scheme.onSurface,
+                        color: roles.label,
                       ),
                     ),
                   ),
