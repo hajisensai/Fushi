@@ -11,6 +11,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -708,6 +709,12 @@ void main() {
       expect(find.byKey(const ValueKey<String>('dlg')), findsOneWidget);
       expect(lookup.isOpen, isTrue);
       expect(closed, 0);
+      // 反馈 F-B3nyup5x：对话框期间浮层（含停靠的弹窗 WebView）必须还挂着，不然对话框
+      // 确认回点「+」时那层弹窗的 State 已释放，制卡报「查词弹窗已经关掉了」。
+      expect(
+        find.byType(LookupOverlayNavigator, skipOffstage: false),
+        findsOneWidget,
+      );
 
       Navigator.of(
         tester.element(find.byKey(const ValueKey<String>('dlg'))),
