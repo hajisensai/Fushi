@@ -1,0 +1,6 @@
+## BUG-5994 · irodori-v5-server-rejects-caption
+- **报告**：2026-12-09（用户：查 Irodori-TTS v5 支持时发现）
+- **真实性**：✅ 真 bug。官方 Irodori-TTS-Server 自 `a469e35d8c`（2026-12-07）起只支持 v5，`src/irodori_openai_tts/app.py` 的 `REMOVED_OPTIONS` 对旧参数 `caption` 直接 `HTTP 400`（「caption is not supported by Irodori-TTS v5. Use voice_caption (who speaks) and style_caption (how it is spoken)」），不是忽略。Fushi 的「Irodori-TTS 服务」声音在预设有声音描述、或这一句带情绪 / 语气演出时都发 `irodori.caption`（develop `packages/fushi_engine/lib/tts/providers/irodori_server_tts_provider.dart:251-252`，`irodoriServerSpeechRequest`），所以指向 2026-12-07 之后更新过的自建官方服务端时，这些句子全部失败（TTS 工作室、漫画朗读、演出朗读）。本机一键部署钉在 v4 的 `61012c760f`，不受影响。根因：服务端有了两套互不兼容的契约，Fushi 只有一种请求格式、也没有任何地方记录一台服务说哪一套；服务端给不出可靠代际（`pyproject` 版本一直 0.1.0，`/health` 只有可改的 checkpoint 名）。
+- **[x] ① 已修复** — 预设记录模型代际（`model_version`，缺省 v4，旧预设请求体与缓存身份逐字节不变）；请求构造按代际出契约：v4 `caption`，v5 `voice_caption`（只配内置 `none` 声音，上游禁止它与参考音频同用）+ `style_caption`（预设说法 + 逐句演出）。从服务的声音列表选声音时按 `/health` 的 checkpoint 名预填代际；本机部署的声音由部署页写代际、托管端口以引擎所选模型为准。设置页只显示当前代际用得上的参数（`TtsProviderDescriptor.paramApplies`）。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/tts/irodori_server_tts_provider_test.dart`「v4 / v5 请求契约」组：v4 请求体与缓存身份不变、v5 + none / 参考声音的字段、代际解析、`/health` 认代际、选声音快照代际、用不上的参数不显示也不进身份，以及经假服务端的 v5 合成与列声音。
+- **备注**：v5 也进了本机一键部署（第二套钉死环境），见同一 PR。
