@@ -864,7 +864,7 @@ GatePrior? _priorFor(String root, String sha, List<GateRecord> records) {
     }
     final List<String> changed;
     try {
-      changed = changedPathsBetween(root, r.sha, sha);
+      changed = gitChangedPathsBetween(root, r.sha, sha);
     } on ProcessException {
       continue; // The recorded commit is gone.
     }
@@ -1047,7 +1047,7 @@ Future<int> _gate(LocalGateOptions o) async {
     base = o.base ?? 'origin/develop';
   }
   final String mergeBase = _git(root, <String>['merge-base', base, sha]);
-  final List<String> changed = changedPathsBetween(root, mergeBase, sha);
+  final List<String> changed = gitChangedPathsBetween(root, mergeBase, sha);
 
   final String commonDir = _git(root, <String>[
     'rev-parse',

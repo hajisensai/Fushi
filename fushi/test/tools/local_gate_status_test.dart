@@ -6,6 +6,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/local_gate_status.dart';
@@ -206,15 +209,28 @@ void main() {
       // gh writes UTF-8; Process.run's default decoding is the ANSI code page
       // on Windows, and a mangled status description crashed the gate before
       // it wrote `gate`. Only the helper itself names the executable.
-      final RegExp ghCall = RegExp(r"""Process\.run(Sync)?\(\s*['"]gh['"]""");
+      // Calls are found in the syntax tree (comments and strings are not
+      // nodes), not by a regex over the source text.
       final List<String> offenders = <String>[
         for (final File f
             in Directory('tool')
                 .listSync(recursive: true)
                 .whereType<File>()
                 .where((File f) => f.path.endsWith('.dart')))
-          for (final RegExpMatch m in ghCall.allMatches(f.readAsStringSync()))
-            '${f.path.replaceAll(r'\', '/')}@${m.start}',
+          for (final MethodInvocation call
+              in (_Calls()..visitAll(
+                    parseString(
+                      content: f.readAsStringSync(),
+                      throwIfDiagnostics: false,
+                    ).unit,
+                  ))
+                  .found)
+            if (call.target case SimpleIdentifier(name: 'Process'))
+              if (call.methodName.name == 'run' ||
+                  call.methodName.name == 'runSync')
+                if (call.argumentList.arguments.firstOrNull
+                    case SimpleStringLiteral(value: 'gh'))
+                  '${f.path.replaceAll(r'\', '/')}@${call.offset}',
       ];
       final List<String> outside = offenders
           .where(
@@ -227,4 +243,17 @@ void main() {
       expect(offenders, hasLength(2), reason: 'the helper itself: $offenders');
     },
   );
+}
+
+/// Every method call in a unit.
+class _Calls extends RecursiveAstVisitor<void> {
+  final List<MethodInvocation> found = <MethodInvocation>[];
+
+  void visitAll(CompilationUnit unit) => unit.accept(this);
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    found.add(node);
+    super.visitMethodInvocation(node);
+  }
 }

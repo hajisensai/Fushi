@@ -1324,7 +1324,7 @@ List<String> _changedFromGit(String root, String? base) {
   }
   final List<String> diff;
   try {
-    diff = changedPathsBetween(root, mergeBase);
+    diff = gitChangedPathsBetween(root, mergeBase);
   } on ProcessException catch (e) {
     _fail('git diff against the merge base $mergeBase failed: ${e.message}');
   }

@@ -670,7 +670,7 @@ List<RepoPath> _changedFromGit(Directory root, String base) {
       ? (mergeBase.stdout as String).trim()
       : base;
   try {
-    out.addAll(changedPathsBetween(root.path, diffBase));
+    out.addAll(gitChangedPathsBetween(root.path, diffBase));
   } on ProcessException catch (e) {
     throw StateError('git diff $diffBase 失败：${e.message}');
   }

@@ -17,20 +17,16 @@ String _git(String dir, List<String> args) {
 }
 
 void main() {
-  group('changedPathsBetween', () {
+  group('gitChangedPathsBetween', () {
     late Directory repo;
     setUp(() {
       repo = Directory.systemTemp.createTempSync('changed_paths_');
-      for (final List<String> a in <List<String>>[
-        <String>['init', '-q'],
-        <String>['config', 'user.email', 't@example.invalid'],
-        <String>['config', 'user.name', 't'],
-        <String>['config', 'core.autocrlf', 'false'],
-        // The defaults a user may have turned on: renames found anyway.
-        <String>['config', 'diff.renames', 'copies'],
-      ]) {
-        _git(repo.path, a);
-      }
+      _git(repo.path, <String>['init', '-q']);
+      _git(repo.path, <String>['config', 'user.email', 't@example.invalid']);
+      _git(repo.path, <String>['config', 'user.name', 't']);
+      _git(repo.path, <String>['config', 'core.autocrlf', 'false']);
+      // The defaults a user may have turned on: renames found anyway.
+      _git(repo.path, <String>['config', 'diff.renames', 'copies']);
     });
     tearDown(() => repo.deleteSync(recursive: true));
 
@@ -53,13 +49,13 @@ void main() {
         'docs/x.dart',
       );
       expect(
-        changedPathsBetween(repo.path, a, b),
+        gitChangedPathsBetween(repo.path, a, b),
         unorderedEquals(<String>['docs/x.dart', 'fushi/x.dart']),
       );
       // Against the working tree as well.
       _git(repo.path, <String>['mv', 'docs/x.dart', 'fushi/y.dart']);
       expect(
-        changedPathsBetween(repo.path, b),
+        gitChangedPathsBetween(repo.path, b),
         unorderedEquals(<String>['docs/x.dart', 'fushi/y.dart']),
       );
     });
@@ -69,14 +65,14 @@ void main() {
       final String a = commit('a');
       File('${repo.path}/日本語.md').writeAsStringSync('b');
       final String b = commit('b');
-      expect(changedPathsBetween(repo.path, a, b), <String>['日本語.md']);
+      expect(gitChangedPathsBetween(repo.path, a, b), <String>['日本語.md']);
     });
 
     test('an unknown revision throws', () {
       File('${repo.path}/a.txt').writeAsStringSync('a');
       final String a = commit('a');
       expect(
-        () => changedPathsBetween(repo.path, 'f' * 40, a),
+        () => gitChangedPathsBetween(repo.path, 'f' * 40, a),
         throwsA(isA<ProcessException>()),
       );
     });
@@ -115,7 +111,7 @@ void main() {
       offenders,
       isEmpty,
       reason:
-          'list changed paths with changedPathsBetween '
+          'list changed paths with gitChangedPathsBetween '
           '(tool/test_flow/git_changed_paths.dart): a bare git diff '
           '--name-only lists a rename by its new path only',
     );
