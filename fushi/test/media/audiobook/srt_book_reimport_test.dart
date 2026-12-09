@@ -387,7 +387,9 @@ void main() {
         bookKey: bookKey,
         title: 'Generated',
         epubPath: 'generated.epub',
-        extractDir: p.join(workDir.path, 'gen-audio-extract'),
+        extractDir: rootRegistry.toStored(
+          p.join(workDir.path, 'gen-audio-extract'),
+        ),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
