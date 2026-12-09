@@ -651,6 +651,44 @@ try {
       `the first height report swaps the static copy for the sandbox (${JSON.stringify(ran.after)})`);
     passed++;
   }
+  step('16');
+  // 16. 沙箱文档跟随宿主（app）明暗，不跟系统：prefers-color-scheme 按宿主 data-theme 求值
+  //     （CSS 媒体查询与脚本里的 matchMedia 两条路都要对），<html data-theme> 也带进沙箱。
+  //     词条两条色带：A 靠 CSS @media，B 靠脚本 matchMedia；深色 = 红、浅色 = 蓝（默认绿）。
+  //     宿主 dark / light 各跑一遍：系统实际是哪个都不影响结果。
+  {
+    const content = '<style>.a,.b{height:30px;background:rgb(0,200,0)}' +
+      '@media (prefers-color-scheme: dark){.a{background:rgb(255,0,0)}}' +
+      '@media (prefers-color-scheme: light){.a{background:rgb(0,0,255)}}' +
+      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{height:30px;background:rgb(0,0,255)}</style>' +
+      '<div class="a"></div><div class="b"></div><div class="c"></div>' +
+      '<script>document.querySelector(".b").style.background=' +
+      'matchMedia("(prefers-color-scheme: dark)").matches?"rgb(255,0,0)":"rgb(0,0,255)";</script>';
+    for (const theme of ['dark', 'light']) {
+      const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+        document.body.replaceChildren();
+        document.documentElement.setAttribute('data-theme', '${theme}');
+        document.body.style.margin = '0';
+        document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        await ${SETTLE};
+        for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+          [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        const box = document.querySelector('iframe').getBoundingClientRect();
+        return { x: box.left, y: box.top, width: box.width };
+      })()`);
+      const expected = theme === 'dark' ? [255, 0, 0] : [0, 0, 255];
+      for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]'].entries()) {
+        const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
+        assert.deepEqual([...pixel].slice(0, 3), expected,
+          `host ${theme}: sandbox ${name} must follow the host theme (got rgb(${pixel}))`);
+      }
+    }
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);
