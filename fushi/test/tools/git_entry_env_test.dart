@@ -2,7 +2,6 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:test/test.dart';
@@ -2588,7 +2587,7 @@ GitConfigVerdict scanRegisteredGitCommands(String repoRoot) {
   final GitConfigVerdict all = GitConfigVerdict();
   final Map<String, String> texts = <String, String>{};
   for (final String rel in _scanSurface(repoRoot)) {
-    final String? text = _readText(File('${repoRoot}/$rel'));
+    final String? text = _readText(File('$repoRoot/$rel'));
     if (text != null) texts[rel] = text;
   }
   // 转发包装跨文件：一个文件里推出来的公共包装（名字不带 `_` 前缀），在 import
