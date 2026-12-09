@@ -28,10 +28,11 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 ///
 /// 引擎经装配点 `ffmpegRemoteInputRouteResolver`（`installEngineHostBindings` 接线）
 /// 按输入地址查这里；与中继自己按原点登记同构。只留最近几条：制卡是一次一张卡，
-/// 但 master 被解析成变体时一张卡占两条（master 与变体各一条），队列里积压的不同集
-/// 若把最早那张的登记挤掉，ffmpeg 就会不带 `-http_proxy` 直连中继形式的明文地址而
-/// 失败——所以按「两条一张卡」留足余量。
-const int _kMaxRelayedInputs = 32;
+/// 但 master 被解析成变体时一路占两条（master 与变体各一条），视频与外挂音轨
+/// （BUG-6008）都经中继时一张卡最多占四条；队列里积压的不同集若把最早那张的登记
+/// 挤掉，ffmpeg 就会不带 `-http_proxy` 直连中继形式的明文地址而失败——所以按
+/// 「四条一张卡」留足 16 张卡的余量。
+const int _kMaxRelayedInputs = 64;
 
 /// 预先取 master 播放列表的时限。登记完成前制卡队列在等，所以必须有界；超时就
 /// 不解析，ffmpeg 照旧自己读 master（慢，但结果一样）。
