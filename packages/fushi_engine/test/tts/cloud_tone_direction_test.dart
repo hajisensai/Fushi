@@ -329,12 +329,10 @@ void main() {
     late Directory tmp;
     late List<Map<String, Object?>> bodies;
     late bool rejectInstructions;
-    late int probeDelayMs;
     setUp(() async {
       OpenAiCompatibleTtsProvider.resetInstructionsSupportCache();
       bodies = <Map<String, Object?>>[];
       rejectInstructions = false;
-      probeDelayMs = 0;
       tmp = await Directory.systemTemp.createTemp('openai_tone_test');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest req) async {
@@ -343,9 +341,6 @@ void main() {
         if (text.isNotEmpty) {
           json = jsonDecode(text) as Map<String, Object?>;
           bodies.add(json);
-        }
-        if (probeDelayMs > 0) {
-          await Future<void>.delayed(Duration(milliseconds: probeDelayMs));
         }
         if (rejectInstructions &&
             json != null &&
@@ -457,71 +452,7 @@ void main() {
     });
 
     test(
-      'auto + probeTtsDirectionSupport: probes once, folds speed, shares capability',
-      () async {
-        rejectInstructions = true;
-        final TtsProvider p1 = make(voice: 'coral');
-        final TtsProvider p2 = make(voice: 'nova');
-
-        final bool changed = await probeTtsDirectionSupport(
-          p1,
-          cancel: TtsCancelToken(),
-        );
-        expect(changed, isTrue);
-        expect(bodies, hasLength(1));
-        expect(bodies.single.containsKey('instructions'), isTrue);
-
-        final TtsDirectionSupport s1 = ttsDirectionSupportOf(p1);
-        final TtsDirectionSupport s2 = ttsDirectionSupportOf(p2);
-        expect((s1.emotion, s1.tone, s1.rate), (false, false, true));
-        expect((s2.emotion, s2.tone, s2.rate), (false, false, true));
-
-        // 第二个实例共享端点能力：探测不再发 HTTP 请求，且生效参数与缓存键一致。
-        final bool changed2 = await probeTtsDirectionSupport(
-          p2,
-          cancel: TtsCancelToken(),
-        );
-        expect(changed2, isFalse);
-        expect(bodies, hasLength(1));
-        expect(
-          effectiveTtsDirection(s1, sadStrong).cacheIdentity,
-          effectiveTtsDirection(s2, sadStrong).cacheIdentity,
-        );
-
-        await speak(p1, sadStrong, file: 's1.wav');
-        await speak(p2, sadStrong, file: 's2.wav');
-        await p1.dispose();
-        await p2.dispose();
-        expect(bodies, hasLength(3));
-        for (final Map<String, Object?> body in bodies.skip(1)) {
-          expect(body.containsKey('instructions'), isFalse);
-          expect(body['speed'], 0.9);
-        }
-      },
-    );
-
-    test(
-      'concurrent probeDirectionSupport calls deduplicate to one probe',
-      () async {
-        rejectInstructions = true;
-        probeDelayMs = 40;
-        final TtsProvider p1 = make(voice: 'coral');
-        final TtsProvider p2 = make(voice: 'nova');
-
-        await Future.wait(<Future<bool>>[
-          probeTtsDirectionSupport(p1, cancel: TtsCancelToken()),
-          probeTtsDirectionSupport(p2, cancel: TtsCancelToken()),
-        ]);
-        expect(bodies, hasLength(1));
-        expect(ttsDirectionSupportOf(p1).emotion, isFalse);
-        expect(ttsDirectionSupportOf(p2).emotion, isFalse);
-        await p1.dispose();
-        await p2.dispose();
-      },
-    );
-
-    test(
-      'auto without pre-probe: runtime fallback catches 400 and remembers',
+      'auto: runtime fallback catches 400, no probe request, remembers',
       () async {
         rejectInstructions = true;
         final TtsProvider p = make();
@@ -566,50 +497,55 @@ void main() {
     );
 
     test(
-      '5-concurrency pool synthesis against VPTTS 400 succeeds with 0 failures',
+      'auto: learned capability expires after the TTL and is retried',
       () async {
         rejectInstructions = true;
-        final TtsProvider probed = make();
-        await probeTtsDirectionSupport(probed, cancel: TtsCancelToken());
-        Future<void> runPool(TtsProvider p, String prefix) async {
-          int next = 0;
-          Future<void> worker() async {
-            while (next < 10) {
-              final int id = next++;
-              await speak(p, sadStrong, file: '$prefix-$id.wav');
-            }
-          }
+        DateTime now = DateTime(2026, 1, 1);
+        OpenAiCompatibleTtsProvider.instructionsCapabilityClock = () => now;
+        final TtsProvider p = make();
+        await speak(p, sadStrong, file: 'a.wav');
+        expect(bodies, hasLength(2)); // 带 instructions 被拒 + 降级重发
+        await speak(p, sadStrong, file: 'b.wav');
+        expect(bodies, hasLength(3)); // 记忆有效：直接不带
+        expect(bodies[2].containsKey('instructions'), isFalse);
 
-          await Future.wait(<Future<void>>[
-            for (int w = 0; w < 5; w++) worker(),
-          ]);
+        now = now.add(OpenAiCompatibleTtsProvider.kInstructionsCapabilityTtl);
+        rejectInstructions = false; // 服务升级后开始接受
+        await speak(p, sadStrong, file: 'c.wav');
+        await p.dispose();
+        expect(bodies, hasLength(4));
+        expect(bodies[3].containsKey('instructions'), isTrue);
+        expect(ttsDirectionSupportOf(p).emotion, isTrue);
+      },
+    );
+
+    test(
+      '5-concurrency pool against a 400 server succeeds with 0 failures',
+      () async {
+        rejectInstructions = true;
+        final TtsProvider p = make();
+        int next = 0;
+        Future<void> worker() async {
+          while (next < 10) {
+            final int id = next++;
+            await speak(p, sadStrong, file: 'pool-$id.wav');
+          }
         }
 
-        await runPool(probed, 'probed');
-        await probed.dispose();
-        // 1 次探测 + 10 句合成，探测后不再发 instructions。
-        expect(bodies, hasLength(11));
-        expect(
-          bodies
-              .skip(1)
-              .where((Map<String, Object?> b) => b.containsKey('instructions')),
-          isEmpty,
-        );
-
-        // 不经预探测直接 5 并发运行，也能靠运行时 1 次降级 + 能力记忆全部成功。
-        OpenAiCompatibleTtsProvider.resetInstructionsSupportCache();
-        bodies.clear();
-        final TtsProvider unprobed = make();
-        await runPool(unprobed, 'unprobed');
-        await unprobed.dispose();
+        await Future.wait(<Future<void>>[for (int w = 0; w < 5; w++) worker()]);
+        await p.dispose();
         for (int i = 0; i < 10; i++) {
           expect(
-            File(
-              '${tmp.path}${Platform.pathSeparator}unprobed-$i.wav',
-            ).existsSync(),
+            File('${tmp.path}${Platform.pathSeparator}pool-$i.wav')
+                .existsSync(),
             isTrue,
           );
         }
+        // 先到的至多 5 个并发各挨一次拒收，其余都直接不带 instructions。
+        final int withInstructions = bodies
+            .where((Map<String, Object?> b) => b.containsKey('instructions'))
+            .length;
+        expect(withInstructions, lessThanOrEqualTo(5));
       },
     );
   });

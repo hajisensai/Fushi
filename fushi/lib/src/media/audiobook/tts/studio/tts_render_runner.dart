@@ -53,7 +53,6 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
-import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -308,22 +307,10 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       job.id,
     );
     await workDir.create(recursive: true);
+    await _dropRegenerated(job, presetOf, keyOf, cache, workDir);
 
     final TtsCancelToken ttsCancel = TtsCancelToken();
     cancel.onCancel(ttsCancel.cancel);
-    cancel.throwIfCancelled();
-    // 先探测需要下发语气/情绪且支持能力探测的引擎（如 OpenAI 兼容 auto 模式），
-    // 再算再生删缓存的 key 与章节清单，保证缓存键口径与实际合成一致。
-    await _probeDirectedProviders(
-      plan: plan,
-      cast: cast,
-      presetOf: presetOf,
-      providers: providers,
-      cancel: ttsCancel,
-    );
-    cancel.throwIfCancelled();
-
-    await _dropRegenerated(job, presetOf, keyOf, cache, workDir);
     // 响度归一化：本机 ffmpeg 没有 loudnorm（桌面捆绑的精简版可能没编进去）时
     // 如实记下跳过，不算失败。
     final bool loudnorm =
@@ -435,46 +422,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       '-filters',
     ], const Duration(seconds: 20));
     return result.isSuccess && ffmpegFiltersListHas(result.output, 'loudnorm');
-  }
-
-  /// 对本次要用且带非中性情绪 / 语气说明的、支持能力探测的引擎（OpenAI 兼容 `auto`），
-  /// 在计算章节与再生缓存键之前先探测一次端点能力，保证所有 worker 与缓存键从第一句起
-  /// 口径一致。探测遇到取消则重抛；其它探测失败静默吞掉，交由后续合成或运行时降级处理。
-  Future<void> _probeDirectedProviders({
-    required TtsBookPlan plan,
-    required TtsCast cast,
-    required Map<int, String> presetOf,
-    required Map<String, TtsProvider> providers,
-    required TtsCancelToken cancel,
-  }) async {
-    final Set<String> needProbe = <String>{};
-    for (final MapEntry<int, String> entry in presetOf.entries) {
-      if (needProbe.contains(entry.value)) continue;
-      if (providers[entry.value] is! TtsDirectionProbe) continue;
-      final TtsPlanSentence s = plan.sentences[entry.key];
-      final TtsCastLine? line = cast.lines[ttsLineKey(s.section, s.matchStart)];
-      if (line == null) continue;
-      final bool hasEmotion =
-          line.emotion != null && line.emotion != CastEmotion.neutral;
-      final bool hasTone = line.tone != null && line.tone!.trim().isNotEmpty;
-      if (hasEmotion || hasTone) {
-        needProbe.add(entry.value);
-      }
-    }
-    if (needProbe.isEmpty) return;
-    await Future.wait(<Future<void>>[
-      for (final String presetId in needProbe)
-        () async {
-          final TtsProvider provider = providers[presetId]!;
-          try {
-            await probeTtsDirectionSupport(provider, cancel: cancel);
-          } on TtsFailure catch (f) {
-            if (f.code == TtsFailureCode.cancelled || cancel.isCancelled) {
-              rethrow;
-            }
-          }
-        }(),
-    ]);
   }
 
   /// 「重新生成」：开始前丢掉这些句的缓存音频（按各句自己的声音算键；不在本次渲染

@@ -140,7 +140,7 @@ Uri? openAiCompatibleBaseUri(String raw) {
 }
 
 class OpenAiCompatibleTtsProvider extends TtsProvider
-    implements TtsDirectedSynthesis, TtsDirectionProbe {
+    implements TtsDirectedSynthesis {
   static OpenAiDeliveryInstructionsMode _resolveDeliveryMode(
     OpenAiDeliveryInstructionsMode? mode,
     bool? legacy,
@@ -164,12 +164,6 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
          deliveryInstructionsMode,
          deliveryInstructions,
        ),
-       _instructionsSupported =
-           _resolveDeliveryMode(
-             deliveryInstructionsMode,
-             deliveryInstructions,
-           ) !=
-           OpenAiDeliveryInstructionsMode.off,
        _model = model.trim(),
        _base = openAiCompatibleBaseUri(endpoint),
        _client = host.httpClientFactory();
@@ -183,22 +177,45 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
   final Uri? _base;
   final HttpClient _client;
 
-  /// 进程内按 `<origin>|<model>` 记忆服务端是否支持 `instructions`：同机多声优共用同一
-  /// 服务时，探测一次即可覆盖所有音色，避免重复试错。
-  static final Map<String, bool> _instructionsSupportCache = <String, bool>{};
-  static final Map<String, Future<bool?>> _inFlightProbes =
-      <String, Future<bool?>>{};
+  /// 端点能力的判据来自服务端的真实回应，不来自 host / 模型名的静态表（兼容服务千差万别，
+  /// 同一 host 背后换模型、网关升级都会变）：真实请求带 `instructions` 被以「不支持的
+  /// 参数」拒收时记下 false 并去掉该字段重发；成功送达则记 true。不发额外的探测请求。
+  /// 记忆按 `<origin>|<model>` 进程内共享（多声优共用一个服务只试错一次），带
+  /// [kInstructionsCapabilityTtl] 过期，服务升级后能自动重新尝试。
+  static final Map<String, ({bool supported, DateTime at})>
+  _instructionsSupportCache = <String, ({bool supported, DateTime at})>{};
+  static const Duration kInstructionsCapabilityTtl = Duration(minutes: 30);
+
+  /// 测试可替换的时钟。
+  static DateTime Function() instructionsCapabilityClock = DateTime.now;
 
   /// 测试用：清空端点 `instructions` 能力缓存。
   static void resetInstructionsSupportCache() {
     _instructionsSupportCache.clear();
-    _inFlightProbes.clear();
+    instructionsCapabilityClock = DateTime.now;
+  }
+
+  static bool? _cachedSupport(String key) {
+    final ({bool supported, DateTime at})? hit = _instructionsSupportCache[key];
+    if (hit == null) return null;
+    if (instructionsCapabilityClock().difference(hit.at) >=
+        kInstructionsCapabilityTtl) {
+      _instructionsSupportCache.remove(key);
+      return null;
+    }
+    return hit.supported;
+  }
+
+  static void _rememberSupport(String key, bool supported) {
+    _instructionsSupportCache[key] = (
+      supported: supported,
+      at: instructionsCapabilityClock(),
+    );
   }
 
   /// model 留空时探到的名字（一个实例只探一次）。
   Future<String>? _resolvedModel;
   String? _resolvedModelValue;
-  bool _instructionsSupported;
 
   String? get _knownModel => _model.isNotEmpty ? _model : _resolvedModelValue;
 
@@ -212,13 +229,10 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
       case OpenAiDeliveryInstructionsMode.on:
         return true;
       case OpenAiDeliveryInstructionsMode.auto:
-        if (!_instructionsSupported) return false;
         final Uri? base = _base;
         final String? model = _knownModel;
         if (base != null && model != null) {
-          final bool? cached =
-              _instructionsSupportCache[_capabilityKey(base, model)];
-          if (cached != null) return cached;
+          return _cachedSupport(_capabilityKey(base, model)) ?? true;
         }
         return true;
     }
@@ -273,84 +287,6 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
     tone: _effectiveInstructionsEnabled,
     rate: true,
   );
-
-  @override
-  Future<bool> probeDirectionSupport({required TtsCancelToken cancel}) async {
-    if (deliveryInstructionsMode != OpenAiDeliveryInstructionsMode.auto) {
-      return false;
-    }
-    final Uri? base = _base;
-    if (base == null || voice.trim().isEmpty) return false;
-    final bool wasEnabled = _effectiveInstructionsEnabled;
-    final String model;
-    try {
-      model = await _modelFor(base, cancel);
-    } on TtsFailure catch (f) {
-      if (f.code == TtsFailureCode.cancelled) rethrow;
-      return false;
-    }
-    final String capKey = _capabilityKey(base, model);
-    if (_instructionsSupportCache.containsKey(capKey)) {
-      final bool supported = _instructionsSupportCache[capKey]!;
-      _instructionsSupported = supported;
-      return wasEnabled != supported;
-    }
-    final Future<bool?> probe = _inFlightProbes.putIfAbsent(
-      capKey,
-      () => _probeEndpointInstructions(base, model, cancel).whenComplete(() {
-        _inFlightProbes.remove(capKey);
-      }),
-    );
-    final bool? supported;
-    try {
-      supported = await probe;
-    } on TtsFailure catch (f) {
-      if (f.code == TtsFailureCode.cancelled && cancel.isCancelled) rethrow;
-      return false;
-    }
-    cancel.throwIfCancelled();
-    if (supported == null) return false;
-    _instructionsSupported = supported;
-    return wasEnabled != supported;
-  }
-
-  Future<bool?> _probeEndpointInstructions(
-    Uri base,
-    String model,
-    TtsCancelToken cancel,
-  ) async {
-    final String capKey = _capabilityKey(base, model);
-    final Directory probeDir = await Directory.systemTemp.createTemp(
-      'fushi_tts_probe_',
-    );
-    final String probePath =
-        '${probeDir.path}${Platform.pathSeparator}probe.wav';
-    try {
-      await _sendSpeechRequest(
-        base: base,
-        model: model,
-        text: 'あ',
-        direction: const TtsDirection(tone: '平静'),
-        outputPath: probePath,
-        cancel: cancel,
-      );
-      _instructionsSupportCache[capKey] = true;
-      return true;
-    } on TtsFailure catch (f) {
-      if (f.code == TtsFailureCode.cancelled) rethrow;
-      if (_isUnsupportedInstructionsFailure(f)) {
-        _instructionsSupportCache[capKey] = false;
-        return false;
-      }
-      return null;
-    } finally {
-      try {
-        await probeDir.delete(recursive: true);
-      } on FileSystemException {
-        // 临时探测目录删除失败不影响主流程。
-      }
-    }
-  }
 
   bool _isUnsupportedInstructionsFailure(TtsFailure failure) =>
       failure.code == TtsFailureCode.unsupportedParameter &&
@@ -414,7 +350,7 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
     TtsDirection effective = direction;
     if (deliveryInstructionsMode == OpenAiDeliveryInstructionsMode.auto &&
         !_effectiveInstructionsEnabled) {
-      _instructionsSupported = false;
+      // 同端点 + 模型刚被证实不收 `instructions`：直接按折算后的演出发，不再白挨一次拒收。
       effective = effectiveTtsDirection(directionSupport, direction);
     }
     try {
@@ -428,15 +364,14 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
       );
       if (deliveryInstructionsMode == OpenAiDeliveryInstructionsMode.auto &&
           ttsDeliveryInstruction(effective) != null) {
-        _instructionsSupportCache[capKey] = true;
+        _rememberSupport(capKey, true);
       }
       return const TtsResult(format: TtsAudioFormat.wav);
     } on TtsFailure catch (f) {
       if (deliveryInstructionsMode == OpenAiDeliveryInstructionsMode.auto &&
           _isUnsupportedInstructionsFailure(f) &&
           ttsDeliveryInstruction(effective) != null) {
-        _instructionsSupportCache[capKey] = false;
-        _instructionsSupported = false;
+        _rememberSupport(capKey, false);
         final TtsDirection fallback = effectiveTtsDirection(
           directionSupport,
           direction,

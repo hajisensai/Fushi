@@ -14,7 +14,6 @@ library;
 
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -255,7 +254,6 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   );
   final Map<String, TtsRenderVoice> voices = <String, TtsRenderVoice>{};
   final TtsCancelToken cancel = TtsCancelToken();
-  final Set<String> probedPresets = <String>{};
   int succeeded = 0;
   int failed = 0;
   try {
@@ -275,27 +273,6 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
           final TtsProvider provider = providers[attempt.presetId] ??= voice
               .descriptor
               .create(voice.preset, tts.host);
-          if (provider is TtsDirectionProbe &&
-              !probedPresets.contains(attempt.presetId)) {
-            final TtsCastLine? line =
-                cast.lines[ttsLineKey(
-                  attempt.sentence.section,
-                  attempt.sentence.matchStart,
-                )];
-            final bool hasDirective =
-                line != null &&
-                ((line.emotion != null &&
-                        line.emotion != CastEmotion.neutral) ||
-                    (line.tone != null && line.tone!.trim().isNotEmpty));
-            if (hasDirective && probedPresets.add(attempt.presetId)) {
-              if (isCancelled?.call() ?? false) break;
-              try {
-                await probeTtsDirectionSupport(provider, cancel: cancel);
-              } on TtsFailure catch (f) {
-                if (f.code == TtsFailureCode.cancelled) rethrow;
-              }
-            }
-          }
           // 与制作任务同一口径（演出参数 + 缓存键），随后排的制作任务才能直接命中这次
           // 补回的音频，而不是按原样再合成一遍。
           final TtsDirection direction = ttsSentenceDirection(
