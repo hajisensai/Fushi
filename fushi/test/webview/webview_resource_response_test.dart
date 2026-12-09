@@ -152,6 +152,26 @@ void main() {
       expect(dir.listSync(), hasLength(1));
     });
 
+    test('目录被「清除缓存」删掉后重建，且不再清在途文件', () async {
+      debugWebViewBodySpillOverride = true;
+      final WebViewFileBodyResponse first =
+          await webViewResponse(data: _bytes(kWebViewBodySpillThreshold))
+              as WebViewFileBodyResponse;
+      final Directory dir = File(first.bodyFile).parent;
+      dir.deleteSync(recursive: true);
+
+      final WebResourceResponse second = await webViewResponse(
+        data: _bytes(kWebViewBodySpillThreshold),
+      );
+      expect(second, isA<WebViewFileBodyResponse>());
+      final String secondPath = (second as WebViewFileBodyResponse).bodyFile;
+      expect(File(secondPath).existsSync(), isTrue);
+
+      // 再来一次：重建目录不能把上一份（可能还没被原生侧打开）删掉。
+      await webViewResponse(data: _bytes(kWebViewBodySpillThreshold));
+      expect(File(secondPath).existsSync(), isTrue);
+    });
+
     test('落盘失败退回字节（不丢响应）', () async {
       debugWebViewBodySpillOverride = true;
       // 目录位置被一个普通文件占住，建不了目录。

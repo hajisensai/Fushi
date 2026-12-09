@@ -42,7 +42,10 @@ Future<Directory> Function()? debugWebViewBodySpillDirectory;
 
 /// 测试用：清掉本进程的目录准备结果（换了 [debugWebViewBodySpillDirectory] 之后调）。
 @visibleForTesting
-void debugResetWebViewBodySpill() => _spillDirectory = null;
+void debugResetWebViewBodySpill() {
+  _spillDirectory = null;
+  _spillLeftoversCleared = false;
+}
 
 bool get _spillEnabled =>
     debugWebViewBodySpillOverride ?? (!kIsWeb && Platform.isAndroid);
@@ -180,6 +183,9 @@ Future<Uint8List> webViewResponseBody(WebResourceResponse response) async {
 
 Future<Directory>? _spillDirectory;
 
+/// 本进程是否已清过上个进程的残留（只清一次：之后重建目录不能删掉在途文件）。
+bool _spillLeftoversCleared = false;
+
 /// 本进程的一次性响应体目录：第一次用时清掉上个进程留下的残留再建。
 Future<Directory> _prepareSpillDirectory() async {
   final Directory dir =
@@ -189,13 +195,14 @@ Future<Directory> _prepareSpillDirectory() async {
               AppStorageArea.webViewResponseBodyTemp.pathUnder(root.path),
             ),
           ));
-  if (dir.existsSync()) {
+  if (!_spillLeftoversCleared && dir.existsSync()) {
     try {
       await dir.delete(recursive: true);
     } on FileSystemException {
       // 清不掉的残留不挡这次使用：文件名随机，不会撞。
     }
   }
+  _spillLeftoversCleared = true;
   await dir.create(recursive: true);
   return dir;
 }
@@ -211,26 +218,40 @@ String _randomName() {
 }
 
 /// 把 [data] 写成一次性文件，返回路径；失败返回 null。
+///
+/// 目录是可清的缓存区域（存储页「清除缓存」会整个删掉）：写失败时重建目录再试一次。
 Future<String?> _spill(Uint8List data) async {
   try {
-    final Future<Directory> pending = _spillDirectory ??=
-        _prepareSpillDirectory();
-    final Directory dir;
     try {
-      dir = await pending;
-    } on Object {
-      if (identical(_spillDirectory, pending)) _spillDirectory = null;
-      rethrow;
+      return await _spillInto(await _spillDir(), data);
+    } on FileSystemException {
+      _spillDirectory = null;
+      return await _spillInto(await _spillDir(), data);
     }
-    final File file = File('${dir.path}${Platform.pathSeparator}'
-        '${_randomName()}.body');
-    await file.writeAsBytes(data, flush: false);
-    Timer(kWebViewBodySpillTtl, () {
-      file.delete().then<void>((_) {}, onError: (Object _) {});
-    });
-    return file.path;
   } on Object catch (error, stackTrace) {
     ErrorLogService.instance.log('WebView.spillResponseBody', error, stackTrace);
     return null;
   }
+}
+
+Future<Directory> _spillDir() async {
+  final Future<Directory> pending = _spillDirectory ??=
+      _prepareSpillDirectory();
+  try {
+    return await pending;
+  } on Object {
+    if (identical(_spillDirectory, pending)) _spillDirectory = null;
+    rethrow;
+  }
+}
+
+Future<String> _spillInto(Directory dir, Uint8List data) async {
+  final File file = File(
+    '${dir.path}${Platform.pathSeparator}${_randomName()}.body',
+  );
+  await file.writeAsBytes(data, flush: false);
+  Timer(kWebViewBodySpillTtl, () {
+    file.delete().then<void>((_) {}, onError: (Object _) {});
+  });
+  return file.path;
 }
