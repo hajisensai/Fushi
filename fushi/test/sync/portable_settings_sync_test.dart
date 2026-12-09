@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
@@ -46,6 +47,14 @@ void main() {
       'backup_merge_import_settings': 'device behaviour of backup import',
       'mine_to_server': 'device role: hand cards to the paired host (#4911)',
       'mine_to_server_targets': 'per paired host of this device',
+      // 名字不带 `sync_` / `interconnect_` 前缀的设备角色 / 通道开关（点名登记）
+      'leaderboard_follow_paired_login':
+          'device role: join the paired host account',
+      'srs_sync_auto': 'sync channel switch of this device',
+      'yomitan_api_server_enabled': 'server this device runs',
+      'yomitan_api_port': 'port of the server this device runs',
+      'fushi_api_access_mode': 'who may connect to this device',
+      'fushi_api_allowed_networks': 'networks allowed to reach this device',
       // 本库状态标记 / 界面布局（ProfileKeys）
       'prefs_version': 'database change counter',
       'first_time_setup': 'install state',
@@ -123,6 +132,40 @@ void main() {
       // 登记成「不同步」的固定键一个都不可移植（旧实现只认 Profile 排除 + 内容固定键）。
       for (final String key in unsyncable.keys) {
         expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
+      }
+    });
+
+    // 按类守：SyncRepository 的键全是这台设备的同步 / 互联通道配置（通道开关、配对、
+    // 本机当主机 / 当 client 的角色）。大多数靠 `sync_` / `interconnect_` 前缀被形状兜底
+    // 挡住，名字不带前缀的就漏成普通设置跨设备同步（`leaderboard_follow_paired_login`、
+    // `srs_sync_auto`）。这里扫源码里的每个键常量，新加的键名字再怎么起都不可同步。
+    test('SyncRepository 的键常量一个都不可移植（名字不靠前缀）', () {
+      final String source = File(
+        'lib/src/sync/sync_repository.dart',
+      ).readAsStringSync();
+      final RegExp constDecl = RegExp(
+        r"static\s+const\s+(?:String\s+)?\w+\s*=\s*'([^'$]+)'\s*;",
+      );
+      final List<String> keys = <String>[
+        for (final RegExpMatch m in constDecl.allMatches(source))
+          if (kFushiPrefRegistry.isDeclared(m.group(1)!) ||
+              kKnownPreferenceKeys.contains(m.group(1)))
+            m.group(1)!,
+      ];
+      expect(keys.length, greaterThan(50), reason: '扫描面塌了守卫就是假绿');
+      expect(
+        keys,
+        containsAll(<String>[
+          'leaderboard_follow_paired_login',
+          'srs_sync_auto',
+        ]),
+      );
+      for (final String key in keys) {
+        expect(
+          PortableSettingsPolicy.isPortable(key),
+          isFalse,
+          reason: '$key 是本机的通道 / 互联配置，不能作为设置跨设备同步',
+        );
       }
     });
 

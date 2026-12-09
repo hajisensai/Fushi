@@ -305,10 +305,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int 0..15：同时显示句数（0 = 按窗口高度自动）。
   'floating_lyric_visible_lines',
   'floating_lyric_width',
-  // String：Fushi API「允许谁连」（FushiApiAccessMode.wireName），缺省 `lan`。
-  'fushi_api_access_mode',
-  // String：「指定网段」模式的白名单原文（每行一个 IP / CIDR），非凭据。
-  'fushi_api_allowed_networks',
   'gal_card_lookup_independent_size',
   'gal_card_lookup_max_height',
   'gal_card_lookup_max_width',
@@ -425,8 +421,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true）：顶栏显示返回 / 前进图标。关掉照样记录，面板与刻度照常。
   'jump_history_toolbar',
   'last_dictionary_update_at',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'leaderboard_follow_paired_login',
   // bool（默认 false）：连续收听提醒开关（反馈 5_mzP54WVx）；int 分钟（15..120，默认
   // 60）：提醒间隔。普通偏好，随 Profile / 备份走。见 media/listening_reminder.dart。
   'listening_reminder_enabled',
@@ -876,8 +870,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // double（默认 1.0，0.6–2.0）：复习页卡面缩放（Ctrl / ⌘ + 滚轮、Ctrl + 加减号 / 0）。
   'srs_review_zoom',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'srs_sync_auto',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_sync_ignored_profile_conflicts',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'stats_day_reset_hour',
@@ -1155,8 +1147,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'web_video_hosting_manual_by_site',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'web_video_shader_tier',
-  'yomitan_api_port',
-  'yomitan_api_server_enabled',
 };
 
 /// 偏好：牌组列表顶部是否提醒「还有旧 Lapis 笔记可迁到 Fushi 卡片」（缺省 = 提醒）。

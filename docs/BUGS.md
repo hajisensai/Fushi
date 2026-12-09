@@ -44,7 +44,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5268 条。点号进各自文件。
+> 共 5269 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -69,6 +69,7 @@
 | [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | ✅ | dist-ssh-255-silent-exit |
 | [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | ✅ | ✅ | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
+| [BUG-5971](bugs/BUG-5971-device-role-prefs-synced.md) | ✅ | ✅ | device-role-prefs-synced |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |
 | [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
 | [BUG-5970](bugs/BUG-5970-mine-to-server-synced-to-host.md) | ✅ | ✅ | mine-to-server-synced-to-host |

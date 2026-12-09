@@ -1458,19 +1458,37 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // ── yomitan-api server ───────────────────────────────────────────────
+  //
+  // 「本机开 Fushi API 服务」与它的端口 / 访问范围 / 网段白名单是这台设备的服务角色
+  // （同互联主机的 `sync_server_enabled` / `sync_server_port`），设备本地
+  // （`SyncRepository.prefKeyDefs`）：不跨设备同步、不随 Profile、备份导入不覆盖。
+  // 跟着同步 / Profile 走时，别的设备上点的「局域网可连」会落到这台机器上，切 Profile
+  // 又会改掉存着的开关 / 端口而不重启正在跑的服务。
+
+  /// 「本机开 Fushi API 服务」开关的偏好键（键名冻结）。
+  static const String fushiApiServerEnabledKey = 'yomitan_api_server_enabled';
+
+  /// Fushi API 服务端口的偏好键（键名冻结）。
+  static const String fushiApiPortKey = 'yomitan_api_port';
+
+  /// Fushi API「允许谁连」的偏好键。
+  static const String fushiApiAccessModeKey = 'fushi_api_access_mode';
+
+  /// Fushi API「指定网段」白名单的偏好键。
+  static const String fushiApiAllowedNetworksKey = 'fushi_api_allowed_networks';
 
   bool get fushiApiServerEnabled =>
-      prefOf<bool>('yomitan_api_server_enabled', false);
+      prefOf<bool>(fushiApiServerEnabledKey, false);
 
   Future<void> setFushiApiServerEnabled(bool value) async {
-    await setPref('yomitan_api_server_enabled', value);
+    await setPref(fushiApiServerEnabledKey, value);
     notifyListeners();
   }
 
-  int get fushiApiPort => prefOf<int>('yomitan_api_port', 19633);
+  int get fushiApiPort => prefOf<int>(fushiApiPortKey, 19633);
 
   Future<void> setFushiApiPort(int value) async {
-    await setPref('yomitan_api_port', value);
+    await setPref(fushiApiPortKey, value);
     notifyListeners();
   }
 
@@ -1484,11 +1502,11 @@ class PreferencesRepository extends ChangeNotifier
   /// Fushi API「允许谁连」（[FushiApiAccessMode.wireName]）。缺省 = `lan`：改造前
   /// 服务恒绑 0.0.0.0，升级的老用户保持原样不断连（用户 2026-10-20 拍板）。
   FushiApiAccessMode get fushiApiAccessMode => FushiApiAccessMode.fromWireName(
-    prefOf<String>('fushi_api_access_mode', 'lan'),
+    prefOf<String>(fushiApiAccessModeKey, 'lan'),
   );
 
   Future<void> setFushiApiAccessMode(FushiApiAccessMode value) async {
-    await setPref('fushi_api_access_mode', value.wireName);
+    await setPref(fushiApiAccessModeKey, value.wireName);
     notifyListeners();
   }
 
@@ -1501,10 +1519,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 「指定网段」模式的白名单原文（每行一个 IP / CIDR）。
   String get fushiApiAllowedNetworks =>
-      prefOf<String>('fushi_api_allowed_networks', '');
+      prefOf<String>(fushiApiAllowedNetworksKey, '');
 
   Future<void> setFushiApiAllowedNetworks(String value) async {
-    await setPref('fushi_api_allowed_networks', value);
+    await setPref(fushiApiAllowedNetworksKey, value);
     notifyListeners();
   }
 

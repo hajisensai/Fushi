@@ -3213,6 +3213,55 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 本仓库的键是这台设备的同步 / 互联通道配置，绝大多数靠 `sync_` / `interconnect_`
+    // 前缀走设备通道的形状兜底；下面两个名字不带前缀，按普通设置跨设备同步、随 Profile
+    // 切换被改写，所以点名登记成同一策略：不同步、不随 Profile，照常进备份。守卫
+    // `portable_settings_sync_test.dart` 查本文件的全部键常量都不可同步。
+    //
+    // 「跟随已配对设备自动登录」：互联 client 侧开关，本机要不要把自己挂到配对主机的账户上
+    // （同组的 host 侧开关是 [_keyInterconnectLeaderboardLinkHost]）。
+    PrefKey<bool>(
+      _keyLeaderboardFollowPairedLogin,
+      defaultValue: true,
+      policy: PrefPolicy.unscoped,
+      kind: PrefKind.setting,
+    ),
+    // 复习数据的自动同步开关：与 [_keyAutoSync] / [_keyInterconnectAutoSync] 同类的通道
+    // 开关。跟着设置同步走时，一台设备关掉就把所有设备的复习自动同步一起关掉。
+    PrefKey<bool>(
+      _keySrsAutoSync,
+      defaultValue: true,
+      policy: PrefPolicy.unscoped,
+      kind: PrefKind.setting,
+    ),
+    // 「本机开 Fushi API 服务」与它的端口 / 访问范围 / 网段白名单：这台设备对外开的服务，
+    // 与互联主机的 [serverEnabledPrefKey] / [_keyServerPort] 同一类。以前开关与端口只因名字
+    // 带 `server` / `port` 不同步、却随 Profile 切换被改写（正在跑的服务不跟着重启），访问
+    // 范围与白名单则按普通设置跨设备同步：别的设备上选的「局域网可连」落到这台机器上。
+    PrefKey<bool>(
+      PreferencesRepository.fushiApiServerEnabledKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<int>(
+      PreferencesRepository.fushiApiPortKey,
+      defaultValue: 19633,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      PreferencesRepository.fushiApiAccessModeKey,
+      defaultValue: 'lan',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      PreferencesRepository.fushiApiAllowedNetworksKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 从互联对端下载的有声书当时的内容版本：记的是「这台设备手上是哪一份」，带到别的
     // 设备上会让它误报 / 漏报「对端有更新」。
     PrefKey.untyped(
