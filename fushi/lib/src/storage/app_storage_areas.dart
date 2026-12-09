@@ -1263,6 +1263,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// Android WebView 拦截响应体的落盘交接 `<临时根>/fushi_webview_body`（BUG-5671）：
+  /// 大响应体写成一次性文件，原生侧打开后即删，字节不过平台通道。目录名与 vendored
+  /// `flutter_inappwebview_android` 的 `FushiResponseBody.SPILL_DIR_NAME` 一致。
+  webViewResponseBodyTemp(
+    id: 'webview_response_body_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_webview_body',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 「选目录导入」的暂存根 `<临时根>/import_staging`。
   importStagingTemp(
     id: 'import_staging_temp',
