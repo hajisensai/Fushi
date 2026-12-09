@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_settings.dart'
     show ReaderCustomFontCss, isValidFontData;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -148,7 +149,8 @@ Future<WebResourceResponse?> dictionaryFontWebResourceResponse(
   if (font == null) return null;
   final Uint8List? data = font.data;
   if (data == null) return _fontDenied();
-  return WebResourceResponse(
+  // CJK 字体十几 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+  return webViewResponse(
     contentType: font.contentType,
     statusCode: 200,
     reasonPhrase: 'OK',
@@ -316,11 +318,10 @@ void _logFontDenial(String reason) {
 /// 语义与内部三道校验的拒绝完全一致：403 而不是 null，理由见 [_fontDenied]。
 WebResourceResponse dictionaryFontDeniedResponse() => _fontDenied();
 
-WebResourceResponse _fontDenied() => WebResourceResponse(
+WebResourceResponse _fontDenied() => webViewEmptyResponse(
   contentType: 'text/plain',
   statusCode: 403,
   reasonPhrase: 'Forbidden',
-  data: Uint8List(0),
 );
 
 /// 制卡前把 JS 负载里的词典媒体（gaiji 外字等）字节落盘到 Anki 媒体缓存目录，
@@ -414,7 +415,7 @@ Future<WebResourceResponse?> dictionaryMediaWebResourceResponse(Uri url) async {
   );
   if (response == null) return null;
 
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,
@@ -466,7 +467,7 @@ Future<WebResourceResponse?> remoteDictionaryMediaWebResourceResponse(
   final _DictionaryMediaResponse? response =
       await _remoteDictionaryMediaResponse(url, source);
   if (response == null) return null;
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,

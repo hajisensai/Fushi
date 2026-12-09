@@ -628,6 +628,10 @@ void main() {
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
+        'fushi_webview_body': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
         'import_staging': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
