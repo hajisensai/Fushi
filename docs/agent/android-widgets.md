@@ -453,16 +453,20 @@ Pure logic and tests: `widget_progress.dart`, `test/platform/widget_snapshot_tes
 - Profiles: a widget follows the **active profile** unless its per-widget settings pin one
   (Android: the widget's settings screen; iOS / macOS: "Edit widget"), offered only on widgets whose
   content depends on the profile (Today, Goals, Week, Streak, SRS; Apple: SRS, Study). A profile only
-  changes the settings-derived blocks (goals and where cards are reviewed: Fushi SRS or Anki); the
-  library, stats, vocabulary, downloads and now playing are one shared library, so the shelf / vocab /
-  media widgets have no profile choice. Dart computes every profile's blocks with the same function
+  changes the settings-derived blocks (goals, where cards are reviewed: Fushi SRS or Anki, and which
+  SRS library: the shared one or the profile's own, combo `srs.library`); the library, stats,
+  vocabulary, downloads and now playing are one shared library, so the shelf / vocab / media widgets
+  have no profile choice. SRS inputs are collected once per (provider, SRS library): profiles on the
+  library the review page shows share the active input; a profile with its own library reads that
+  library's store through `SrsProfileStores.storeFor` (no RWKV runtime there, so RWKV decks count by
+  their stored FSRS-7 due dates, as on the headless server), and the source subscribes to that
+  store's change events to republish. Dart computes every profile's blocks with the same function
   as the top level (`profileBlocks` in `buildWidgetSnapshot`, settings read through
   `ProfileRepository.loadSettingsView`); the native side replaces those top-level keys with the
   pinned profile's `blocks` before resolving `rollover` (`WidgetStore.resolveProfile` /
   `FushiWidgetSnapshot.pinned(to:)`). A pinned profile that no longer exists falls back to the
   active one. Not per profile: the stat day boundary and week start come from the active profile
-  (process-wide `StatWindow`), and the SRS counts are the one shared collection. Taps do not switch
-  the app's profile.
+  (process-wide `StatWindow`). Taps do not switch the app's profile.
 - There is no per-widget language selection: Fushi has no target-language setting and vocabulary
   tables carry no language / profile column.
 - Audiobook listening time is stored as book time (`format=epub`), so it is

@@ -27,8 +27,8 @@ import kotlinx.coroutines.launch
  * Plain Views, no Flutter. Values go into the instance's Glance preferences state
  * ([WidgetPrefs]) keyed by appWidgetId, so every placed widget is independent.
  * Text follows the app language through the snapshot's `labels` (the `config*` keys, see
- * Dart `kWidgetLabelKeys`); before the app has published a snapshot it falls back to the
- * English `strings.xml`.
+ * Dart `kWidgetLabelKeys`); before the app has published a snapshot it is the app's own English
+ * for those keys ([WIDGET_LABEL_FALLBACKS]), like every widget label.
  */
 class WidgetConfigActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -52,15 +52,12 @@ class WidgetConfigActivity : Activity() {
         }
         val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider?.className.orEmpty()
         val widget = WidgetRegistry.forReceiver(provider)
-        val isVocab = provider.endsWith("VocabReceiver")
-        val hasPrivacy = isVocab || provider.endsWith("ContinueReceiver") || provider.endsWith("ShelfReceiver") ||
-            provider.endsWith("NowPlayingReceiver") ||
-            provider.endsWith("DownloadsReceiver") || provider.endsWith("OnDeckReceiver")
-        // Only widgets whose content depends on the profile (goals, where cards are reviewed) get a
-        // profile choice; the shelf / vocab / media widgets show the one shared library.
-        val profileScoped = PROFILE_SCOPED_RECEIVERS.any { provider.endsWith(it) }
+        // What this screen offers is declared by the widget next to the content that honors it
+        // ([FushiGlanceWidget.options]), so a new widget (or a subclass such as the 1x1 review
+        // widget) cannot show a choice it ignores or miss one it reads.
+        val options = (widget as? FushiGlanceWidget)?.options.orEmpty()
         snapshot = WidgetStore.load(this)
-        val profiles = if (profileScoped) snapshot?.profiles.orEmpty() else emptyList()
+        val profiles = if (WidgetOption.PROFILE in options) snapshot?.profiles.orEmpty() else emptyList()
 
         scope.launch {
             val current = try {
@@ -69,7 +66,7 @@ class WidgetConfigActivity : Activity() {
             } catch (_: Throwable) {
                 WidgetConfig()
             }
-            build(current, hasPrivacy, isVocab, profiles) { save(widget) }
+            build(current, options, profiles) { save(widget) }
         }
     }
 
@@ -110,8 +107,7 @@ class WidgetConfigActivity : Activity() {
 
     private fun build(
         current: WidgetConfig,
-        hasPrivacy: Boolean,
-        isVocab: Boolean,
+        options: Set<WidgetOption>,
         profiles: List<WidgetProfileOption>,
         onSave: () -> Unit,
     ) {
@@ -133,7 +129,7 @@ class WidgetConfigActivity : Activity() {
             current.theme,
         )
         column.addView(themeGroup)
-        if (hasPrivacy) {
+        if (WidgetOption.PRIVACY in options) {
             column.addView(heading(label("configPrivacy")))
             privacy = group(
                 listOf(
@@ -155,7 +151,7 @@ class WidgetConfigActivity : Activity() {
                 pinned?.toString() ?: FOLLOW_PROFILE,
             ).also { column.addView(it) }
         }
-        if (isVocab) {
+        if (WidgetOption.VOCAB_SOURCE in options) {
             column.addView(heading(label("configVocabSource")))
             vocabSource = group(
                 listOf(
@@ -215,10 +211,5 @@ class WidgetConfigActivity : Activity() {
 
     private companion object {
         const val FOLLOW_PROFILE = "follow"
-
-        /** Widgets that show goals or review counts (the profile-scoped snapshot blocks). */
-        val PROFILE_SCOPED_RECEIVERS = listOf(
-            "TodayReceiver", "GoalsReceiver", "WeekReceiver", "StreakReceiver", "SrsReceiver",
-        )
     }
 }

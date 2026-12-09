@@ -140,12 +140,13 @@ internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (
  */
 open class SrsWidget : FushiGlanceWidget() {
     override val sizeMode: SizeMode = SIZES_RESPONSIVE_COMPACT
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
 
     private var initialAnki: AnkiDue? = null
 
     override suspend fun prepare(context: Context, id: GlanceId) {
         val profileId = try {
-            WidgetConfig.from(getAppWidgetState<Preferences>(context, PreferencesGlanceStateDefinition, id)).profileId
+            profileOf(WidgetConfig.from(getAppWidgetState<Preferences>(context, PreferencesGlanceStateDefinition, id)))
         } catch (_: Exception) {
             null
         }

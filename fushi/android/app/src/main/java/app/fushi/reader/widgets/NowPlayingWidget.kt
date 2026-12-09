@@ -84,6 +84,8 @@ private val NOW_PLAYING_SIZES: SizeMode = SizeMode.Responsive(
 )
 
 class NowPlayingWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     override val sizeMode: SizeMode = NOW_PLAYING_SIZES
 
     @Composable

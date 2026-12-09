@@ -35,6 +35,8 @@ import app.fushi.reader.R
 // offset in its own Glance state and re-renders; it works without Flutter running.
 
 class VocabWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY, WidgetOption.VOCAB_SOURCE)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val pool = snapshot?.vocab?.filter { cfg.vocabSource == "all" || it.origin == cfg.vocabSource }.orEmpty()

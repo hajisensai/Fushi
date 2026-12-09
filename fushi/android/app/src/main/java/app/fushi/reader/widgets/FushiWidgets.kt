@@ -33,6 +33,8 @@ import kotlin.math.roundToInt
 // ---------------------------------------------------------------------------
 
 class ContinueWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val item = snapshot?.continueItem
@@ -104,6 +106,8 @@ class ContinueReceiver : GlanceAppWidgetReceiver() {
 // ---------------------------------------------------------------------------
 
 class ShelfWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val hide = cfg.hideTitles(snapshot)

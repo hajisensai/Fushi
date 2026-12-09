@@ -121,7 +121,7 @@ SettingsDestination buildWidgetsDestination() {
             defaultValue: true,
             value: (SettingsContext c) => c.appModel.prefsRepo.widgetShowSrsEta,
             onChanged: (SettingsContext c, bool v) async {
-              await c.appModel.setWidgetShowSrsEta(v);
+              await c.appModel.prefsRepo.setWidgetShowSrsEta(v);
               c.refresh();
             },
           ),

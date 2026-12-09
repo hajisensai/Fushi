@@ -41,6 +41,8 @@ import kotlin.math.roundToInt
 // ---------------------------------------------------------------------------
 
 class TodayWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         if (snapshot == null) SetupHint(null)
@@ -173,6 +175,8 @@ class TodayReceiver : GlanceAppWidgetReceiver() {
 // ---------------------------------------------------------------------------
 
 class GoalsWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
+
     /** Exact size: the column / row decision needs the real launcher size, not 4 buckets. */
     override val sizeMode: SizeMode = SizeMode.Exact
 
@@ -465,6 +469,8 @@ class GoalsReceiver : GlanceAppWidgetReceiver() {
 // ---------------------------------------------------------------------------
 
 class StreakWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         if (snapshot == null) SetupHint(null)
@@ -602,6 +608,8 @@ class StreakReceiver : GlanceAppWidgetReceiver() {
 // ---------------------------------------------------------------------------
 
 class WeekWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         if (snapshot == null || snapshot.weekMinutes.isEmpty()) SetupHint(snapshot)

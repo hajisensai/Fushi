@@ -142,6 +142,21 @@ internal object WidgetPrefs {
     val PROFILE = intPreferencesKey("profile")
 }
 
+/** A per-instance choice on the widget settings screen (besides theme). */
+enum class WidgetOption {
+    /** Hide titles / definitions (overrides the app default). */
+    PRIVACY,
+
+    /** Which saved words the vocabulary widget rotates through. */
+    VOCAB_SOURCE,
+
+    /**
+     * Pin a profile: only for widgets whose content is profile-scoped (goals, where and which
+     * library cards are reviewed), see [WidgetStore.resolveProfile].
+     */
+    PROFILE,
+}
+
 data class WidgetConfig(
     val theme: String = "system",
     val privacy: String = "follow",
@@ -249,6 +264,16 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SIZES_RESPONSIVE
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
+    /**
+     * Per-instance choices this widget honors; [WidgetConfigActivity] offers exactly these. Theme is
+     * always offered. [WidgetOption.PROFILE] also decides whether the instance's pinned profile is
+     * applied at all ([profileOf]).
+     */
+    open val options: Set<WidgetOption> = emptySet()
+
+    /** The profile this instance shows: its pinned one if it is profile-scoped, else the active one. */
+    fun profileOf(cfg: WidgetConfig): Int? = if (WidgetOption.PROFILE in options) cfg.profileId else null
+
     /** Extra work before the first frame (e.g. reading AnkiDroid off the main thread). */
     protected open suspend fun prepare(context: Context, id: GlanceId) {}
 
@@ -257,7 +282,7 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
         provideContent {
             val cfg = WidgetConfig.from(currentState<Preferences>())
             FushiTheme(cfg.theme) {
-                Content(context, rememberSnapshot(context, cfg.profileId), cfg)
+                Content(context, rememberSnapshot(context, profileOf(cfg)), cfg)
             }
         }
     }

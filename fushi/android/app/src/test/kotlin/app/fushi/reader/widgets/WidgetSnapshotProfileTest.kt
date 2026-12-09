@@ -3,7 +3,10 @@ package app.fushi.reader.widgets
 import org.json.JSONObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * A widget pinned to a profile reads that profile's `blocks` in place of the profile-scoped
@@ -63,5 +66,18 @@ class WidgetSnapshotProfileTest {
         val out = WidgetStore.resolveRollover(WidgetStore.resolveProfile(snapshot, 2), now = 6000)
         assertEquals("2026-10-24", out.getString("day"))
         assertEquals("reading", out.getJSONArray("goals").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun theProfileChoiceIsDeclaredByTheWidgetAndHonoredOnlyThere() {
+        // The settings screen offers what the widget declares; the 1x1 review widget inherits the
+        // review widget's choice instead of needing its own entry in a receiver-name list.
+        assertTrue(WidgetOption.PROFILE in SrsSmallWidget().options)
+        assertTrue(WidgetOption.PROFILE in StreakWidget().options)
+        assertFalse(WidgetOption.PROFILE in ShelfWidget().options)
+        // A pin left on a widget that is not profile-scoped is ignored (it shows the active profile).
+        val pinned = WidgetConfig(profileId = 2)
+        assertEquals(2, SrsSmallWidget().profileOf(pinned))
+        assertNull(VocabWidget().profileOf(pinned))
     }
 }

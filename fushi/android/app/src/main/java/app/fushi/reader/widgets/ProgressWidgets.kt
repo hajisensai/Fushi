@@ -39,6 +39,8 @@ private const val DOWNLOADS_STALE_MS = 90_000L
 // ---------------------------------------------------------------------------
 
 class DownloadsWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val d = snapshot?.downloads
@@ -149,6 +151,8 @@ class DownloadsReceiver : GlanceAppWidgetReceiver() {
 // ---------------------------------------------------------------------------
 
 class OnDeckWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val deck = snapshot?.onDeck
