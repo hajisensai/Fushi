@@ -6063,14 +6063,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         lastLogId: row.lastLogId,
       ),
     ];
+    final List<Map<String, double>>? r = await rwkvRetrievabilityAt(
+      card,
+      atMs: atMs,
+    );
+    if (r == null) return null;
     final List<double> out = <double>[];
-    for (final int at in atMs) {
-      final List<double>? r = await source.currentRetrievability(
-        card,
-        nowMs: at,
-      );
-      if (r == null || r.length != 1 || !r.single.isFinite) return null;
-      out.add(r.single);
+    for (final Map<String, double> at in r) {
+      final double? v = at[row.id];
+      if (v == null || !v.isFinite) return null;
+      out.add(v);
     }
     return out;
   }
@@ -6094,13 +6096,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// [cards]（RWKV 牌组的复习卡）在 [atMs] 各个时刻的 RWKV 回忆率，与 [atMs] 同序（复习首页「停在这里的话」）。
-  /// 等于 [dayEndMs]（今天结束）的那个时刻走排队的常驻分数表（[SrsRwkvScheduling.instantRetrievability]，与复习页
-  /// 数「今天到期」同一时刻、同一张表，通常已算好），其余时刻直接查询（[SrsRwkvScheduling.currentRetrievability]）。
-  /// RWKV 用不了、或任一时刻打不了分时 null。
+  /// 等于 [dayEndMs]（今天结束；不给 = 没有这个时刻）的那个时刻走排队的常驻分数表（[SrsRwkvScheduling.instantRetrievability]，
+  /// 与复习页数「今天到期」同一时刻、同一张表，通常已算好），其余时刻直接查询（[SrsRwkvScheduling.currentRetrievability]）。
+  /// RWKV 用不了、或任一时刻打不了分时 null。浏览检查器「历史」页的 RWKV 曲线（[instantRecallAt]）也走这里。
   Future<List<Map<String, double>>?> rwkvRetrievabilityAt(
     List<SrsRwkvCandidate> cards, {
     required List<int> atMs,
-    required int dayEndMs,
+    int? dayEndMs,
   }) async {
     final SrsRwkvScheduling? source = rwkv;
     if (source == null || !source.ready) return null;

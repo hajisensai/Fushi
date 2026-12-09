@@ -1440,8 +1440,25 @@ struct Res {
     ctx: Ctx,
     /// 结果之后会话又变过（重读到改动）：同一条查询要重算。
     stale: bool,
-    /// 这次查询的参数原文（与下一次比较：没变、会话也没变就直接复用）。
+    /// 这次查询的复用钥匙（[`reuse_key`]；与下一次比较：没变、会话也没变就直接复用）。
     params: Value,
+}
+
+/// 浏览查询的复用钥匙：决定「同一条查询」的输入——筛选、排序、模式、笔记类型 / 牌组上下文、RWKV 此刻会出的卡、
+/// 调度日。**随时刻连续变的输入不在里面**：此刻 `now`（FSRS 保持率随它变）与按 RWKV 回忆率排队的卡此刻的回忆率
+/// `recall`（每次查询都重新打分，浮点每次都不同）。放进来的话没有写入的刷新（预览返回之类）永远复用不上、整份
+/// 重算重排；它们只在真正重查时更新，与 FSRS 保持率同一口径。查询与复用判断共用这一个函数，两边不会各写一份漂移。
+fn reuse_key(req: &Value, today: i64) -> Value {
+    json!([
+        req.get("node"),
+        req.get("sort").cloned().unwrap_or(Value::Null),
+        req.get("mode").and_then(Value::as_str) != Some("notes"),
+        req.get("types"),
+        req.get("decks"),
+        req.get("fallback"),
+        req.get("instant"),
+        today,
+    ])
 }
 
 /// 各 profile 的浏览会话与它们的持有者。
@@ -2109,18 +2126,7 @@ impl Session {
         let asc = sort.get("asc").and_then(Value::as_bool).unwrap_or(false);
         let field = sort.get("field").and_then(Value::as_str).map(dart_lower);
         let cards_mode = req.get("mode").and_then(Value::as_str) != Some("notes");
-        let params = json!([
-            req.get("node"),
-            sort,
-            cards_mode,
-            req.get("types"),
-            req.get("decks"),
-            req.get("fallback"),
-            req.get("instant"),
-            req.get("recall"),
-            ctx.today,
-            ctx.now
-        ]);
+        let params = reuse_key(req, ctx.today);
 
         // 按修改时间排序要的最后改动时刻、按字段排序要的那一列：与查询要的列一起先装齐再求值。
         let full = column == Column::Modified;
@@ -3281,22 +3287,7 @@ impl Sessions {
                 let since = req.get("since").and_then(Value::as_u64);
                 if let Some(r) = since.and_then(|g| s.results.iter().find(|r| r.gen == g)) {
                     let ctx = Ctx::parse(req)?;
-                    let same = json!([
-                        req.get("node"),
-                        req.get("sort").cloned().unwrap_or(Value::Null),
-                        req.get("mode").and_then(Value::as_str) != Some("notes"),
-                        req.get("types"),
-                        req.get("decks"),
-                        req.get("fallback"),
-                        req.get("instant"),
-                        req.get("recall"),
-                        ctx.today,
-                    ]);
-                    let prev = r
-                        .params
-                        .as_array()
-                        .map(|a| Value::Array(a[..a.len() - 1].to_vec()));
-                    if !r.stale && prev.as_ref() == Some(&same) {
+                    if !r.stale && r.params == reuse_key(req, ctx.today) {
                         return Ok(json!({"gen": r.gen, "count": r.rows.len(), "same": true}));
                     }
                 }
@@ -4257,6 +4248,39 @@ mod tests {
                 rows.float(a, 1)
             );
         }
+    }
+
+    /// 没有写入的重查（`since`）复用上次结果：随时刻连续变的输入（`now`、RWKV 此刻回忆率 `recall`）不算「条件变了」，
+    /// 否则 RWKV 牌组每次刷新都整份重算（回忆率每次重新打分、浮点每次都不同）；真正的条件（RWKV 此刻会出的卡）变了照样重查。
+    #[test]
+    fn requery_reuse_ignores_time_varying_recall() {
+        let (d, _, deck) = rich_library();
+        let n1 = review_n1(&d);
+        let base = |r: f64, now: i64, instant: Value| {
+            browse_req(
+                &deck,
+                json!({
+                    "now": now,
+                    "decks": {&deck: ["Default", true]},
+                    "instant": instant,
+                    "recall": {"ids": [n1], "r": [r]},
+                }),
+            )
+        };
+        let q = call(&d, "browse_query", base(0.42, NOW, json!([n1])));
+        let gen = q["gen"].as_u64().unwrap();
+
+        let mut again = base(0.41, NOW + 60_000, json!([n1]));
+        again["since"] = json!(gen);
+        let r = call(&d, "browse_query", again);
+        assert_eq!(r["same"], json!(true), "{r}");
+        assert_eq!(r["gen"].as_u64(), Some(gen));
+
+        let mut changed = base(0.41, NOW + 60_000, json!([]));
+        changed["since"] = json!(gen);
+        let r = call(&d, "browse_query", changed);
+        assert!(r.get("same").is_none(), "due set changed: {r}");
+        assert_ne!(r["gen"].as_u64(), Some(gen));
     }
 
     /// 按 RWKV 回忆率排队的复习卡没有间隔：存下的 `scheduled_days` 是 FSRS 排的，RWKV 不按它出卡。列给 [DUE_NONE]
