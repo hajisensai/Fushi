@@ -82,6 +82,7 @@ void main() {
     SchedOfficialScriptsFn? officialScripts,
     String? Function()? stepProcessesWhy,
     void Function(String line)? onLog,
+    bool drivesRemotes = true,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -119,6 +120,7 @@ void main() {
       officialScripts: officialScripts,
       stepProcessesWhy: stepProcessesWhy ?? () => null,
       onLog: onLog,
+      drivesRemotes: drivesRemotes,
     );
     await d.start();
     daemons.add(d);
@@ -160,6 +162,8 @@ void main() {
     List<SchedUnit>? unitList,
     SchedJobKind kind = SchedJobKind.test,
     SchedWork work = const SchedTestWork(package: 'fushi'),
+    int bookMb = 1000,
+    int capMb = 1000,
   }) => SchedJobRequest(
     kind: kind,
     label: 'job',
@@ -172,8 +176,8 @@ void main() {
             SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 1000),
         ],
     work: work,
-    localBookMb: 1000,
-    localCapMb: 1000,
+    localBookMb: bookMb,
+    localCapMb: capMb,
     localAllowed: localAllowed,
     worktreeExclusive: false,
     snapshot: remote
@@ -2717,6 +2721,368 @@ void main() {
     });
   });
 
+  // Decision infra-sched-remote-limit-vs-admission: the limit came from
+  // the RAM, the worker admits by what the machine has available; an
+  // unmeasured analyze asked self-mac for its 13056 MB limit against
+  // 11.5 GB available idle and was refused every time.
+  group('a remote node\'s room (what its worker admits with no fushi work '
+      'there)', () {
+    test('an unmeasured job asks for no more than the room, so the worker '
+        'admits it on an idle machine', () async {
+      // 16384 MB: limit 12288 (3/4), floor 2048; idle 11500 -> room 9452.
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..memIdleMb = 11500;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(d.debugWorld().nodes.last.memRoomMb, 9452);
+      expect(d.debugWorld().nodes.last.memBudgetMb, 12288);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            1,
+            localAllowed: false,
+            kind: SchedJobKind.analyze,
+            work: const SchedAnalyzeWork(
+              options: <String>[],
+              paths: <String>['lib'],
+            ),
+            // heavy's own booking of an analyze measured on this machine.
+            bookMb: 19456,
+            capMb: 16384,
+          ),
+        ),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      final SchedRemoteMemory asked = r1.memoryAsked.single!;
+      expect(asked.needMb, 9452, reason: 'held to the room, not the limit');
+      expect(asked.capMb, 12288, reason: 'the ceiling stays the limit');
+      expect(asked.floorMb, 2048);
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+    });
+
+    test('a job whose measurement there is past the room waits for the node '
+        '(unavailable, not "cannot run"), is never sent there to be '
+        'refused, and is handed back after stalledFor', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..memIdleMb = 8000;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        stalledFor: const Duration(milliseconds: 500),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      // Five runs of 7000 MB measure test batches at 7680 MB there (p95 +
+      // 10%): within the limit 12288, past the room 5952.
+      r1.memIdleMb = 16000;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.memRoomMb == 12288);
+      for (int i = 0; i < 5; i++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false, capMb: 16384)),
+        );
+        await _until(() => r1.running.containsKey(0));
+        r1.finish(0, exitCode: 0, peakMb: 7000);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+      r1.memIdleMb = 8000;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.memRoomMb == 5952);
+      final int runs = r1.runCount;
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false, capMb: 16384)),
+      );
+      await _until(() => ev.whereType<SchedUnplaceable>().isNotEmpty);
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.stalled, isTrue, reason: 'unavailable for now, not never');
+      expect(u.why, contains('its room is 5952 MB'));
+      expect(r1.runCount, runs, reason: 'nothing was sent to be refused');
+    });
+  });
+
+  // Decision infra-sched-private-daemon-fairness: a private daemon (a
+  // checkout whose scheduler is not the released one) drove other machines
+  // itself, outside the shared queue's fair order.
+  group('other machines take work only from the shared daemon', () {
+    test('a private daemon probes no other machine and gives none a job; a '
+        'unit only another machine can run is told why', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', platform: DistPlatform.linux)
+        ..memTotalMb = 16384;
+      final SchedDaemon p = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        stateName: 'sched-dev/p',
+        drivesRemotes: false,
+      );
+      p.debugUseConfig(configPath());
+      final SchedClient c = (await schedConnectAt(
+        Directory('${tmp.path}/sched-dev/p'),
+        purpose: 'test',
+        distConfig: configPath(),
+      ))!;
+      clients.add(c);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            1,
+            unitList: const <SchedUnit>[
+              SchedUnit(
+                id: 0,
+                path: 'test/linux_test.dart',
+                weightMs: 1000,
+                platforms: <DistPlatform>{DistPlatform.linux},
+              ),
+            ],
+          ),
+        ),
+      );
+      await _until(() => ev.whereType<SchedUnplaceable>().isNotEmpty);
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.stalled, isFalse);
+      expect(u.noNode, isFalse, reason: 'the machine exists: not left to CI');
+      expect(u.why, contains(kSchedPrivateRemoteWhy));
+      expect(r1.probes, 0);
+      expect(r1.prefetched, isEmpty);
+      expect(
+        await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.analyze,
+            works: <SchedWork>[
+              SchedAnalyzeWork(options: <String>[], paths: <String>['lib']),
+            ],
+            capMb: 1000,
+          ),
+        ),
+        <Set<String>>[<String>{}],
+      );
+    });
+
+    test('the shared daemon serves a delegating client whatever its '
+        'generation, only on the delegate protocol, only its messages; a '
+        'private one takes no delegation', () async {
+      await startDaemon();
+      final SchedDaemon p = await startDaemon(
+        stateName: 'sched-dev/p',
+        drivesRemotes: false,
+      );
+      Future<Map<String, Object?>?> hello(
+        String state,
+        Map<String, Object?> fields, {
+        Map<String, Object?>? then,
+      }) async {
+        final SchedEndpoint ep = SchedEndpoint.read(
+          Directory('${tmp.path}/$state'),
+        )!;
+        final SchedWire w = SchedWire(
+          await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+        );
+        final StreamIterator<Map<String, Object?>> it =
+            StreamIterator<Map<String, Object?>>(w.messages);
+        w.send(
+          schedMessage('hello', <String, Object?>{
+            'proto': kSchedProtocol,
+            'token': ep.token,
+            'pid': pid,
+            'purpose': kSchedDelegatePurpose,
+            ...fields,
+          }),
+        );
+        Map<String, Object?>? last = await it.moveNext() ? it.current : null;
+        if (then != null && last?['t'] == 'welcome') {
+          w.send(then);
+          last = await it.moveNext() ? it.current : null;
+        }
+        await w.close();
+        return last;
+      }
+
+      final Map<String, Object?>? newer = await hello(
+        'sched',
+        <String, Object?>{
+          'generation': kSchedGeneration + 7,
+          'delegate': kSchedDelegateProtocol,
+        },
+      );
+      expect(newer?['t'], 'welcome');
+      expect(newer?['delegate'], kSchedDelegateProtocol);
+      final Map<String, Object?>? older = await hello(
+        'sched',
+        <String, Object?>{'generation': 1, 'delegate': kSchedDelegateProtocol},
+      );
+      expect(older?['t'], 'welcome', reason: 'below the client floor too');
+      final Map<String, Object?>? other = await hello(
+        'sched',
+        <String, Object?>{
+          'generation': kSchedGeneration,
+          'delegate': kSchedDelegateProtocol + 1,
+        },
+      );
+      expect(other?['t'], 'refuse');
+      expect(other?['delegate'], kSchedDelegateProtocol);
+      final Map<String, Object?>? leased = await hello(
+        'sched',
+        <String, Object?>{
+          'generation': kSchedGeneration,
+          'delegate': kSchedDelegateProtocol,
+        },
+        then: schedLeaseMessage(
+          id: 'l1',
+          kind: HeavyKind.test,
+          label: 'l',
+          cwd: tmp.path,
+          worktreeRoot: null,
+          bookMb: 100,
+          bookMeasured: false,
+          capMb: 100,
+          light: false,
+          worktreeExclusive: false,
+          runKey: null,
+          waitMax: null,
+          via: null,
+        ),
+      );
+      expect(leased?['t'], 'failed', reason: 'a lease is no delegate message');
+      final Map<String, Object?>? private = await hello(
+        'sched-dev/p',
+        <String, Object?>{
+          'generation': kSchedGeneration,
+          'delegate': kSchedDelegateProtocol,
+        },
+      );
+      expect(private?['t'], 'refuse');
+      expect(p.statusLines().first, contains(kSchedPrivateRemoteWhy));
+    });
+
+    test('a private checkout\'s client hands a job that may go elsewhere to '
+        'the shared daemon (which runs it on another machine) and keeps its '
+        'leases and its jobs pinned here with its own', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon shared = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedDaemon p = await startDaemon(
+        stateName: 'sched-dev/p',
+        drivesRemotes: false,
+        slots: 2,
+      );
+      final SchedClient own = (await schedConnectAt(
+        Directory('${tmp.path}/sched-dev/p'),
+        purpose: 'test',
+      ))!;
+      int started = 0;
+      final SchedClient c = SchedClient.privateScope(
+        own: own,
+        link: SchedDelegateLink(
+          heavyDir: tmp,
+          toolDir: tmp.path,
+          environment: env(),
+          distConfig: configPath(),
+          released: (String _) =>
+              (generation: kSchedGeneration, behaviourHash: 'x'),
+          ensureReleased:
+              ({
+                required String toolDir,
+                required Directory heavyDir,
+                required Map<String, String> environment,
+                required String? distConfig,
+                void Function(String line)? log,
+              }) async => started++,
+        ),
+      );
+      clients.add(c);
+      // Nothing has connected to the shared daemon yet: the job's delegate
+      // session is its first, which starts its probes.
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.containsKey(0));
+      expect(shared.statusLines().join('\n'), contains(': job on r1#1'));
+      expect(p.statusLines().join('\n'), isNot(contains(': job on ')));
+      r1.finish(0, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(started, 0, reason: 'a shared daemon was running');
+      final SchedLease l = await c.lease(leaseReq('mine'));
+      expect(p.statusLines().join('\n'), contains(': mine on '));
+      expect(shared.statusLines().join('\n'), isNot(contains(': mine on ')));
+      await l.release();
+      final List<SchedJobEvent> here = collect(
+        c.submit(jobReq(1, remote: false)),
+      );
+      await _until(() => here.whereType<SchedRunLocal>().isNotEmpty);
+      expect(p.statusLines().join('\n'), contains(': job on '));
+      expect(here.whereType<SchedRunLocal>().single.units, <int>[0]);
+    });
+
+    test('no shared daemon: the released one is started first; one that '
+        'refuses the delegation leaves the job on this machine, saying '
+        'why', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      await startDaemon(
+        stateName: 'sched-dev/p',
+        drivesRemotes: false,
+        slots: 2,
+      );
+      Future<SchedClient> client(Future<void> Function() ensure) async {
+        final SchedClient own = (await schedConnectAt(
+          Directory('${tmp.path}/sched-dev/p'),
+          purpose: 'test',
+        ))!;
+        final SchedClient c = SchedClient.privateScope(
+          own: own,
+          link: SchedDelegateLink(
+            heavyDir: tmp,
+            toolDir: tmp.path,
+            environment: env(),
+            distConfig: configPath(),
+            released: (String _) =>
+                (generation: kSchedGeneration, behaviourHash: 'x'),
+            ensureReleased:
+                ({
+                  required String toolDir,
+                  required Directory heavyDir,
+                  required Map<String, String> environment,
+                  required String? distConfig,
+                  void Function(String line)? log,
+                }) => ensure(),
+          ),
+        );
+        clients.add(c);
+        return c;
+      }
+
+      SchedDaemon? shared;
+      final SchedClient c = await client(() async {
+        shared = await startDaemon(remotes: <SchedRemote>[r1]);
+      });
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.containsKey(0));
+      expect(shared, isNotNull);
+      r1.finish(0, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      await shared!.stop();
+      daemons.remove(shared);
+      // A shared daemon of the released generation that takes no
+      // delegation (as one of generation 38 would): not replaced.
+      await startDaemon(drivesRemotes: false);
+      int ensured = 0;
+      final SchedClient c2 = await client(() async => ensured++);
+      final List<SchedJobEvent> here = collect(c2.submit(jobReq(1)));
+      await _until(() => here.whereType<SchedRunLocal>().isNotEmpty);
+      expect(ensured, 0);
+      expect(
+        here.whereType<SchedNote>().single.text,
+        contains('other machines are not used'),
+      );
+    });
+  });
+
   group('transition layer and lifecycle', () {
     test(
       'holds slot-N.lock for a grant; counts other holders as foreign',
@@ -3234,6 +3600,9 @@ class _FakeRemote implements SchedRemote {
   String flutterVersion = '3.50.0';
   int? memTotalMb;
 
+  /// What probe() reports as `mem_idle_mb` (SchedProbe.memIdleMb).
+  int? memIdleMb;
+
   /// What probe(executables: true) reports (null: the node cannot say).
   Set<String>? exes;
 
@@ -3298,6 +3667,7 @@ class _FakeRemote implements SchedRemote {
       reachable: true,
       flutterVersion: flutterVersion,
       memTotalMb: memTotalMb,
+      memIdleMb: memIdleMb,
       executables: executables ? exes : null,
       scripts: scripts,
     );

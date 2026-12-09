@@ -473,6 +473,7 @@ class SchedJob {
     this.runningSpeculative = 0,
     this.localAllowed = true,
     this.remoteAllowed = false,
+    this.remoteWhy,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
     required this.memMb,
@@ -507,6 +508,11 @@ class SchedJob {
 
   final bool localAllowed;
   final bool remoteAllowed;
+
+  /// With ![remoteAllowed]: why, when it is something other than the job's
+  /// own (no snapshot): a private daemon's (sched_daemon.dart
+  /// kSchedPrivateRemoteWhy).
+  final String? remoteWhy;
 
   /// Null: every node; else only these node names (dist_test --workers).
   final Set<String>? nodes;

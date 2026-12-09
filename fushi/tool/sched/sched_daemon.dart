@@ -113,6 +113,13 @@ const Duration kSchedExeProbeEvery = Duration(minutes: 30);
 /// daemon keeps for daemon.log should the step fail.
 const int kSchedReadyLogKept = 200;
 
+/// Why a private daemon gives no job another machine (SchedDaemon
+/// .drivesRemotes): the barred remote nodes' reason in its queued lines and
+/// unplaceable answers, and its status.
+const String kSchedPrivateRemoteWhy =
+    'other machines take work only from the shared scheduler, and this '
+    'private one hands them none';
+
 /// With no session and no task for this long the daemon exits.
 const Duration kSchedIdleExit = Duration(minutes: 30);
 
@@ -206,7 +213,14 @@ class SchedDaemonLocked implements Exception {
 }
 
 class _Session {
-  _Session(this.id, this.wire, this.pid, this.purpose, this.generation);
+  _Session(
+    this.id,
+    this.wire,
+    this.pid,
+    this.purpose,
+    this.generation, {
+    this.delegated = false,
+  });
   final String id;
   final SchedWire wire;
   final int pid;
@@ -214,6 +228,12 @@ class _Session {
 
   /// The client's kSchedGeneration (its hello).
   final int generation;
+
+  /// A client of another scheduler generation handing this (the shared)
+  /// daemon its jobs (kSchedDelegatePurpose): it may send only
+  /// kSchedDelegateMessages, the part of the wire every generation of one
+  /// kSchedDelegateProtocol speaks alike.
+  final bool delegated;
   final Set<String> jobs = <String>{};
   bool gone = false;
 }
@@ -694,6 +714,7 @@ class SchedDaemon {
     int? localBudgetMb,
     bool budgetUnlimited = false,
     this.compat = true,
+    this.drivesRemotes = true,
     this.hash = 'dev',
     this.idleExit = kSchedIdleExit,
     this.probeEvery = kSchedProbeEvery,
@@ -835,6 +856,19 @@ class SchedDaemon {
   /// Hold slot-N.lock for local grants and count other holders (the
   /// transition layer, see the file comment).
   final bool compat;
+
+  /// Whether this daemon sends work to other machines: the machine's
+  /// shared daemon does; a private one (sched_launch.dart schedScope,
+  /// `serve --private`) never does -- it runs its checkout's work here only
+  /// and leaves every other machine to the shared daemon, to whose queue
+  /// its checkout's clients hand their jobs that may go elsewhere
+  /// (sched_client.dart, kSchedDelegatePurpose). It still lists the
+  /// configured remote nodes, so a unit only another machine can run is
+  /// told so (barred, [kSchedPrivateRemoteWhy]) instead of looking as if no
+  /// machine had its platform. 2026-12-08 (BUG-5969 survey): a private
+  /// daemon's full dist_test held a 12 GB slot of self-linux outside the
+  /// shared queue's fair order.
+  final bool drivesRemotes;
   final String hash;
   final Duration idleExit;
   final Duration probeEvery;
@@ -1218,11 +1252,12 @@ class SchedDaemon {
   }
 
   _Session? _hello(SchedWire wire, Map<String, Object?> m) {
-    Map<String, Object?> refuse(String why) =>
+    Map<String, Object?> refuse(String why, {bool delegate = false}) =>
         schedMessage('refuse', <String, Object?>{
           'why': why,
           'proto': kSchedProtocol,
           'generation': kSchedGeneration,
+          if (delegate) 'delegate': kSchedDelegateProtocol,
         });
     if (m['t'] != 'hello') {
       wire.send(refuse('expected hello'));
@@ -1243,15 +1278,37 @@ class SchedDaemon {
       }
       return null;
     }
-    if (proto != kSchedProtocol) {
+    // A delegating client is judged by the delegate wire alone: its
+    // generation, whatever it is, does not matter (sched_protocol.dart
+    // kSchedDelegateProtocol).
+    final bool delegated = m['purpose'] == kSchedDelegatePurpose;
+    if (delegated) {
+      final Object? version = m['delegate'];
+      if (!drivesRemotes) {
+        wire.send(
+          refuse('a private scheduler takes no delegated jobs', delegate: true),
+        );
+        return null;
+      }
+      if (version != kSchedDelegateProtocol) {
+        wire.send(
+          refuse(
+            'delegate protocol $version (this scheduler speaks '
+            '$kSchedDelegateProtocol)',
+            delegate: true,
+          ),
+        );
+        return null;
+      }
+    } else if (proto != kSchedProtocol) {
       wire.send(refuse('protocol $proto (this daemon speaks $kSchedProtocol)'));
       return null;
     }
-    if (generation > kSchedGeneration) {
+    if (!delegated && generation > kSchedGeneration) {
       wire.send(refuse('newer generation $generation: retire this daemon'));
       return null;
     }
-    if (generation < kSchedOldestClientGeneration) {
+    if (!delegated && generation < kSchedOldestClientGeneration) {
       wire.send(
         refuse(
           'client generation $generation is older than '
@@ -1273,6 +1330,7 @@ class SchedDaemon {
       m['pid'] is int ? m['pid']! as int : 0,
       '${m['purpose'] ?? '?'}',
       generation,
+      delegated: delegated,
     );
     _sessions[s.id] = s;
     _idleSinceUs = null;
@@ -1283,14 +1341,23 @@ class SchedDaemon {
         'pid': pid,
         'session': s.id,
         'hash': hash,
+        if (delegated) 'delegate': kSchedDelegateProtocol,
       }),
     );
-    _log('session ${s.id} (${s.purpose}, pid ${s.pid}) connected');
+    _log(
+      'session ${s.id} (${s.purpose}, pid ${s.pid}'
+      '${delegated ? ', generation $generation' : ''}) connected',
+    );
     _ensureProbing();
     return s;
   }
 
   void _handle(_Session s, Map<String, Object?> m) {
+    if (s.delegated && !kSchedDelegateMessages.contains(m['t'])) {
+      throw FormatException(
+        'message ${m['t']} is not part of the delegate protocol',
+      );
+    }
     switch (m['t']) {
       case 'lease':
         _onLease(s, SchedLeaseWire.fromJson(m));
@@ -1350,6 +1417,18 @@ class SchedDaemon {
       nodes: nodes is List<Object?> ? nodes.cast<String>().toSet() : null,
       capMb: m['capMb']! as int,
     );
+    if (!drivesRemotes) {
+      // No other machine is this daemon's to give work to.
+      s.wire.send(
+        schedMessage('placeableReply', <String, Object?>{
+          'id': ask.id,
+          'nodes': <List<String>>[
+            for (final SchedWork _ in ask.works) <String>[],
+          ],
+        }),
+      );
+      return;
+    }
     _placeableAsks.add(ask);
     ask.timer = Timer(kSchedPlaceableProbeWait, () {
       ask.due = true;
@@ -1553,7 +1632,8 @@ class SchedDaemon {
       memMeasured: r.localBookMeasured,
       localCapMb: r.localCapMb,
       localAllowed: r.localAllowed,
-      snapshot: r.snapshot,
+      // A private daemon sends nothing elsewhere ([drivesRemotes]).
+      snapshot: drivesRemotes ? r.snapshot : null,
       flutterVersion: r.flutterVersion,
       prepareKey: r.prepareKey,
       nodes: r.nodes,
@@ -1566,7 +1646,7 @@ class SchedDaemon {
       via: null,
     );
     _admit(s, j);
-    final SchedSnapshot? snap = r.snapshot;
+    final SchedSnapshot? snap = j.snapshot;
     if (snap != null) {
       // Ahead of placement, only to the nodes the policy would give this
       // job (schedFeasibleNodes: the same feasibility as placement), not
@@ -2172,6 +2252,7 @@ class SchedDaemon {
       runningSpeculative: speculative,
       localAllowed: j.localAllowed,
       remoteAllowed: j.remoteAllowed,
+      remoteWhy: drivesRemotes ? null : kSchedPrivateRemoteWhy,
       nodes: j.nodes,
       avoid: <String, Set<int>>{
         for (final MapEntry<String, Set<int>> e in j.avoid.entries)
@@ -3621,10 +3702,14 @@ class SchedDaemon {
     // close(), not a release of heldSlots: a lock whose take is in flight
     // (a prefetch) is not held yet and would be left behind with the old
     // node object (sched_remote.dart SchedRemote.close).
-    for (final _RemoteNode n in _remotes.values) {
-      unawaited(
-        n.remote.close().catchError((Object e) => _log('${n.name} close: $e')),
-      );
+    if (drivesRemotes) {
+      for (final _RemoteNode n in _remotes.values) {
+        unawaited(
+          n.remote.close().catchError(
+            (Object e) => _log('${n.name} close: $e'),
+          ),
+        );
+      }
     }
     _remotes.clear();
     try {
@@ -3662,6 +3747,7 @@ class SchedDaemon {
   }
 
   void _ensureProbing() {
+    if (!drivesRemotes) return;
     _probeTimer ??= Timer.periodic(probeEvery, (_) {
       if (_sessions.isNotEmpty) _guard('probe', _probeAll);
     });
@@ -3684,6 +3770,7 @@ class SchedDaemon {
   /// (SchedRemoteNodeStore.tryProbe), the others read its result
   /// ([_syncNodes]).
   void _probeAll({bool force = false}) {
+    if (!drivesRemotes) return;
     _checkOfficialScripts();
     final int now = _nowUs;
     for (final _RemoteNode n in _remotes.values) {
@@ -3902,7 +3989,8 @@ class SchedDaemon {
     if (now - _typicalReadUs > const Duration(hours: 1).inMicroseconds) {
       _readTypical();
     }
-    for (final _RemoteNode n in _remotes.values) {
+    for (final _RemoteNode n
+        in drivesRemotes ? _remotes.values : const <_RemoteNode>[]) {
       final Set<int> held = n.remote.heldSlots;
       n.lastUsedUs.removeWhere((int slot, int _) => !held.contains(slot));
       for (final int slot in held) {
@@ -4029,11 +4117,12 @@ class SchedDaemon {
       _finishTask(t, infra: 'scheduler $why');
     }
     await Future.wait(<Future<void>>[
-      for (final _RemoteNode n in _remotes.values)
-        n.remote
-            .close()
-            .timeout(const Duration(seconds: 60))
-            .catchError((Object e) => _log('${n.name} close: $e')),
+      if (drivesRemotes)
+        for (final _RemoteNode n in _remotes.values)
+          n.remote
+              .close()
+              .timeout(const Duration(seconds: 60))
+              .catchError((Object e) => _log('${n.name} close: $e')),
     ]);
     for (final MapEntry<int, RandomAccessFile> e in _heldSlots.entries) {
       schedProcessLocks.remove(
@@ -4067,7 +4156,8 @@ class SchedDaemon {
       'scheduler pid $pid (proto $kSchedProtocol, generation '
           '$kSchedGeneration, build $hash), up ${mins(now - _startedUs)}, '
           '${_sessions.length} session(s), in a job: '
-          '${schedInJob() ? 'yes' : 'no'}${_retiring ? ', RETIRING' : ''}',
+          '${schedInJob() ? 'yes' : 'no'}${_retiring ? ', RETIRING' : ''}'
+          '${drivesRemotes ? '' : ', private: $kSchedPrivateRemoteWhy'}',
       ?schedNoStepsLine(_stepsWhy()),
     ];
     final List<_Task> local = <_Task>[

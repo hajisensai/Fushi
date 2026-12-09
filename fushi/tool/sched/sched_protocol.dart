@@ -338,7 +338,69 @@ const int kSchedProtocol = 1;
 /// whichever scheduler here takes it next reclaims it -- ends what is left
 /// there -- before any batch (BUG-5980): an older daemon let the next batch
 /// start beside the last one under the same tenure.
-const int kSchedGeneration = 38;
+///
+/// 39: other machines take work only from the machine's shared daemon. A
+/// private daemon (`serve --private`) gives no job another machine
+/// (SchedDaemon.drivesRemotes); its checkout's clients hand every job that
+/// may go elsewhere to the shared daemon over the delegate wire
+/// ([kSchedDelegatePurpose]), which the shared daemon serves whatever the
+/// client's generation, so those jobs queue in the one fair order with
+/// everyone else's (decision infra-sched-private-daemon-fairness: a private
+/// daemon's full dist_test held a 12 GB slot of self-linux outside it). An
+/// older shared daemon refuses delegation (the client then keeps the job
+/// here); an older private daemon still drives other machines. And a
+/// trusted node's probe reports what its admission could grant with no
+/// fushi work there (`mem_idle_mb`, worker_proc.sh wp_mem_idle_mb): its
+/// room (sched_model.dart schedRemoteRoomMb), to which estimates, batch
+/// sizes and the node's budget are held (decision
+/// infra-sched-remote-limit-vs-admission: an unmeasured analyze asked
+/// self-mac for its 13056 MB limit against 11.5 GB available idle and was
+/// refused every time). An older daemon asks for the limit.
+const int kSchedGeneration = 39;
+
+/// The delegate wire's version: the part of the protocol
+/// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
+/// what they carry -- units, work, snapshot) that a client of any
+/// generation uses to hand the machine's shared daemon a job
+/// (sched_client.dart; hello purpose [kSchedDelegatePurpose] with
+/// `delegate` = this). The shared daemon serves such a client whatever its
+/// generation as long as this number is its own. Bump it for any change of
+/// those messages' fields, of what they carry, or of what the daemon does
+/// with them that a client of the other number would get wrong:
+/// test/tools/sched_protocol_test.dart pins the delegate surface per
+/// version. A client whose number differs runs its jobs on this machine
+/// only, saying why, until its branch and the shared daemon agree again.
+const int kSchedDelegateProtocol = 1;
+
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
+const String kSchedDelegatePurpose = 'delegate';
+
+/// The messages of the delegate wire (both ways): a job's, `placeable`
+/// and `status`. Leases are never delegated: a checkout's leases stay with
+/// its own daemon.
+const Set<String> kSchedDelegateMessages = <String>{
+  'submit',
+  'localDone',
+  'more',
+  'cancel',
+  'placeable',
+  'status',
+  'queued',
+  'failed',
+  'runLocal',
+  'cancelLocal',
+  'remoteStarted',
+  'remoteLine',
+  'note',
+  'remoteDone',
+  'remoteLost',
+  'unplaceable',
+  'jobDone',
+  'jobEnded',
+  'statusReply',
+  'placeableReply',
+  'retiring',
+};
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -367,6 +429,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'pid',
     'purpose',
     'distConfig',
+    'delegate',
   ],
   'lease': <String>[
     'id',
@@ -420,8 +483,15 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   ],
   'retire': <String>['generation'],
   // daemon -> client
-  'welcome': <String>['proto', 'generation', 'pid', 'session', 'hash'],
-  'refuse': <String>['why', 'proto', 'generation'],
+  'welcome': <String>[
+    'proto',
+    'generation',
+    'pid',
+    'session',
+    'hash',
+    'delegate',
+  ],
+  'refuse': <String>['why', 'proto', 'generation', 'delegate'],
   'queued': <String>['id', 'ahead', 'etaMs', 'why'],
   'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
   'hopeless': <String>['id', 'etaMs', 'waitedMs'],

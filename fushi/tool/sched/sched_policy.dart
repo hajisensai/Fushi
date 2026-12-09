@@ -577,7 +577,9 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   final Set<String>? only = job.nodes;
   if (only != null && !only.contains(node.name)) return 'not in job nodes';
   if (node.local && !job.localAllowed) return 'local not allowed';
-  if (!node.local && !job.remoteAllowed) return 'remote not allowed';
+  if (!node.local && !job.remoteAllowed) {
+    return job.remoteWhy ?? 'remote not allowed';
+  }
   return null;
 }
 
@@ -1188,6 +1190,7 @@ SchedJob _jobWith(
   runningSpeculative: runningSpeculative,
   localAllowed: j.localAllowed,
   remoteAllowed: j.remoteAllowed,
+  remoteWhy: j.remoteWhy,
   nodes: j.nodes,
   avoid: j.avoid,
   memMb: j.memMb,

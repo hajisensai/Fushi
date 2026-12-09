@@ -266,13 +266,36 @@ Future<int> schedPrintStatus({
   }
   try {
     (await c.status()).lines.forEach(out);
-    return 0;
   } on SchedFailed catch (e) {
     out('heavy: $e');
     return kSchedUnavailableExit;
   } finally {
     await c.close();
   }
+  if (!scope.shared) {
+    // This checkout's jobs for other machines queue in the shared daemon
+    // (sched_client.dart SchedDelegateLink): its view too.
+    final SchedClient? shared = await schedDelegateExisting(scope.heavyDir);
+    if (shared == null) {
+      out(
+        'heavy: the shared scheduler (the one that gives other machines '
+        'work) is not running',
+      );
+    } else {
+      try {
+        out(
+          'heavy: the shared scheduler (where the jobs of this checkout '
+          'that may go to other machines queue):',
+        );
+        (await shared.status()).lines.forEach(out);
+      } on SchedFailed catch (e) {
+        out('heavy: the shared scheduler: $e');
+      } finally {
+        await shared.close();
+      }
+    }
+  }
+  return 0;
 }
 
 /// A local lease plus, when the run writes the checkout's build/, its

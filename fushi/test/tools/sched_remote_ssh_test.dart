@@ -1374,6 +1374,7 @@ void main() {
       isNull,
       reason: 'a shim older than mem_total_mb: RAM unknown',
     );
+    expect(p.memIdleMb, isNull, reason: 'a shim admits by no estimate');
     expect(paused.unhealthyWhy, 'paused by its owner');
 
     t.reply = (_Call c) => _fail(255, 'ssh: Could not resolve hostname\n');
@@ -2286,14 +2287,23 @@ void main() {
     });
 
     test('probe asks flutter and df under the configured PATH', () async {
-      t.reply = (_Call c) =>
-          _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
+      t.reply = (_Call c) => _ok(
+        'flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n'
+        'mem_idle_mb=11500\n',
+      );
       final SchedProbe p = await node.probe();
       // develop's worker files go first (once), then the probe proper.
       expect(t.calls, hasLength(2));
       expect(t.calls.first.stdin, schedTrustedInstallScript(_files));
       expect(t.calls.last.step, contains('mem_total_mb='));
       expect(p.memTotalMb, 16384);
+      // What its admission could grant with no fushi work there, read by
+      // the installed worker_proc.sh (decision
+      // infra-sched-remote-limit-vs-admission).
+      expect(t.calls.last.step, contains('mem_idle_mb='));
+      expect(t.calls.last.step, contains('/worker_proc.sh'));
+      expect(t.calls.last.step, contains('wp_mem_idle_mb'));
+      expect(p.memIdleMb, 11500);
       expect(t.calls.last.step, startsWith('export PATH="\$HOME/flutter/bin'));
       expect(t.calls.last.step, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');
