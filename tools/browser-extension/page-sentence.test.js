@@ -266,14 +266,15 @@ function youtubeWorld(hitNode) {
   `);
   return w;
 }
-// 命中点在站点原生字幕区域里的节点替身（closest 认 YouTube 的字幕选择器）。
-function captionNode() {
+// 命中点在站点原生字幕区域里的节点替身（closest 认 layerSel 这个字幕渲染层选择器）。
+function captionNode(layerSel) {
+  const sel0 = layerSel || '.ytp-caption-window-container';
   return {
     textContent: ARTICLE,
     nodeType: 3,
     parentElement: {
       nodeType: 1,
-      closest: (sel) => (sel === '.ytp-caption-segment' ? {} : null),
+      closest: (sel) => (sel === sel0 ? {} : null),
     },
   };
 }
@@ -314,4 +315,23 @@ test('命中点在自绘字幕覆盖层里：仍取字幕行', () => {
   w.windowObj.fushiSubtitleOverlayContainsNode = (n) => n === ARTICLE_NODE;
   w.hover();
   assert.strictEqual(w.windowObj.fushiMineContext().pageOrigin, false);
+});
+
+test('命中点在 B 站自绘字幕层里（不在 DOM 采样表里的原生渲染层）：仍取字幕行', () => {
+  const w = youtubeWorld(captionNode('.bilibili-player-video-subtitle'));
+  w.hover();
+  const ctx = w.windowObj.fushiMineContext();
+  assert.strictEqual(ctx.pageOrigin, false, '区域判据与原生字幕渲染层登记必须是同一份');
+  assert.strictEqual(ctx.window.text, CUE_TEXT);
+});
+
+test('先在评论区查词、再从 Side Panel 查词：上一次的页面锚点不得跟过来', () => {
+  const w = youtubeWorld(ARTICLE_NODE);
+  w.hover();
+  assert.strictEqual(w.windowObj.fushiMineContext().pageOrigin, true);
+  w.windowObj.fushiPrepareLookupFromSidePanel(null);
+  const ctx = w.windowObj.fushiMineContext();
+  assert.strictEqual(ctx.pageOrigin, false);
+  assert.strictEqual(ctx.window.text, CUE_TEXT);
+  assert.strictEqual(ctx.pageSentence, '', 'Side Panel 查词没有页面命中点，不得带上一个词的页面句');
 });
