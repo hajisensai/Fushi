@@ -41,10 +41,9 @@ wp_python() {
   done
   return 1
 }
-# What the work took (sched_worker_config.dart kDistPeakMarker /
-# kDistOverCapMarker), written to stderr as the work ends.
+# What the work took (sched_worker_config.dart kDistPeakMarker), written to
+# stderr as the work ends: memory accounting only, never a verdict.
 WP_PEAK='::fushi-dist peak-mb::'
-WP_OVER_CAP='::fushi-dist over-cap::'
 # No peak was measured (kDistPeakNoneMarker): `<marker> <why>` in its place,
 # so "not sampled" never reads as a peak of 0 or as a missing line.
 WP_PEAK_NONE='::fushi-dist peak-none::'
@@ -57,22 +56,24 @@ WP_MEM_SHORT_EXIT=77
 # before anything started, `busy: ` on stderr -- the scheduler's
 # kDistShimBusy, a "for now", never a verdict on the work.
 WP_BUSY_EXIT=75
-# The kernel's OOM killer ended processes on the machine while the work ran
-# (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
-# to stderr as the work ends; a red result then is no verdict.
-WP_OOM_KILL='::fushi-dist oom-kill::'
-# The work ended as a SIGKILL from outside ends it -- exit 137, or 247
-# (flutter analyze when its analysis server got -9) -- and wp_mem_watch did
-# not kill it (sched_worker_config.dart kDistKilledMarker): `<marker>
-# <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
-WP_KILLED='::fushi-dist killed::'
-# The work's exit code, the last line on stdout of a script that started
-# work (sched_worker_config.dart kDistExitMarker, DistExitLine):
-# `<marker> <nonce> <exit code>`. The scheduler judges the work by it, so a
-# 255 of the work's own is red and not a dropped link, and a missing line
-# with ssh's 255 / -1 is the link or a signal (BUG-5974). Written by wp_exit
-# only; never on a turn-down before the work starts (busy, refused, short of
-# memory), whose tags stand. <nonce> is the one the scheduler sent for this
+# How the work ended, the last line on stdout of a script that started work
+# (sched_worker_config.dart kDistExitMarker, DistExitLine):
+# `<marker> <nonce> <exit code>[ over-cap=<cap>/<seen>][ oom-kill=<n>]`.
+# The scheduler judges the work by it and by nothing else, so a 255 of the
+# work's own is red and not a dropped link, and a missing line with ssh's
+# 255 / -1 is the link or a signal (BUG-5974). Its fields are what makes
+# the code no verdict, said in the same line as the code (BUG-5993: the
+# sampler's TERM ends `flutter test` with 0, and the stderr line that said
+# "over its ceiling" was lost on self-mac's long batches, so 100+ suites
+# went down as red): over-cap -- this work's sampler ended it past its
+# ceiling (wp_mem_watch: <cap> is the ceiling or the estimate it outgrew
+# while the machine ran short, <seen> what it had then); oom-kill -- the
+# kernel's OOM killer ended processes on the machine while it ran (Linux
+# /proc/vmstat oom_kill before and after). An end by SIGKILL from outside
+# (137, or 247: flutter analyze when its analysis server got -9) is in the
+# code itself. Written by wp_exit only, the fields from wp_work_end; never
+# on a turn-down before the work starts (busy, refused, short of memory),
+# whose tags stand. <nonce> is the one the scheduler sent for this
 # step (DIST_EXIT_NONCE): taken out of the environment here, before any work
 # starts, so nothing the work prints can carry it -- a test or a build log
 # that prints a marker line cannot pass for the step's end. No nonce sent
@@ -727,13 +728,18 @@ wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
 
 # Ends the script with exit code $1 of the work it started, after the line
 # WP_EXIT on stdout -- the last thing there, after all the work printed --
-# when the scheduler sent a nonce. Quietly when the session is gone (as
+# when the scheduler sent a nonce, with what wp_work_end found about how the
+# work ended (wp_end_fields). Quietly when the session is gone (as
 # wp_report).
 wp_exit() {
   [ -z "$WP_EXIT_NONCE" ] ||
-    ( trap '' PIPE; echo "$WP_EXIT $WP_EXIT_NONCE $1" 2> /dev/null )
+    ( trap '' PIPE; echo "$WP_EXIT $WP_EXIT_NONCE $1${wp_end_fields:-}" 2> /dev/null )
   exit "$1"
 }
+
+# Whether this work's sampler has ended it past its ceiling (wp_mem_watch):
+# whatever ran after that is no verdict, so a script with more steps stops.
+wp_over() { [ -n "${wp_peak_file:-}" ] && [ -s "$wp_peak_file.over" ]; }
 
 # wp_sweep_dead <dir> <prefix> [report]: removes what a work that is gone
 # left in <dir> under its own name, `<prefix><pid>[...]` (peak.<pid>,
@@ -770,9 +776,12 @@ wp_sweep_dead() {
 }
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's
-# exit status when it ran to an end.
+# exit status when it ran to an end. Its peak goes to stderr (accounting);
+# what makes its end no verdict -- ended past its ceiling, the OOM killer
+# struck -- goes into wp_end_fields, for the exit line (wp_exit) only.
 wp_work_end() {
-  local peak over none oom rc=${2:-}
+  local peak over none oom
+  wp_end_fields=
   wp_stop "${wp_heartbeat:-}"
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
@@ -780,9 +789,8 @@ wp_work_end() {
     over=$(cat "$wp_peak_file.over" 2>/dev/null || true)
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
     none=$(cat "$wp_peak_file.none" 2>/dev/null || true)
-    [ -z "$over" ] || wp_report "$WP_OVER_CAP $over"
-    if [ -z "$over" ] && { [ "$rc" = 137 ] || [ "$rc" = 247 ]; }; then
-      wp_report "$WP_KILLED $rc"
+    if [[ "$over" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+      wp_end_fields+=" over-cap=${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
     fi
     if [ -n "$peak" ]; then
       wp_report "$WP_PEAK $peak"
@@ -794,7 +802,7 @@ wp_work_end() {
   if [ -n "${wp_oom_from:-}" ]; then
     oom=$(wp_oom_kills)
     if [ -n "$oom" ] && [ "$oom" -gt "$wp_oom_from" ]; then
-      wp_report "$WP_OOM_KILL $((oom - wp_oom_from))"
+      wp_end_fields+=" oom-kill=$((oom - wp_oom_from))"
     fi
   fi
   wp_oom_from=

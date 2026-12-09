@@ -2177,7 +2177,17 @@ class SchedDaemon {
   /// machine (2026-12-08: an unmeasured analyze estimated at self-mac's
   /// 13056 MB limit against 11.5 GB available idle). A measurement past the
   /// room is not cut down: the job waits for the node instead ([_jobView]).
-  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n, {int? units}) {
+  ///
+  /// One holding [heavy] heavy suites (SchedUnit.memHeavy) needs at least
+  /// what those take (schedMemHeavyNeedMb), however small its size class
+  /// measured (BUG-5993); that floor is part of the estimate, so it too is
+  /// held to the room when the job's own key is unmeasured there.
+  SchedRemoteMemory _remoteMemory(
+    _Job j,
+    _RemoteNode n, {
+    int? units,
+    int heavy = 0,
+  }) {
     _refreshPeaks();
     final int capMb = schedRemoteCapMb(
       j.localCapMb,
@@ -2192,6 +2202,7 @@ class SchedDaemon {
       ),
       memMb: j.memMb,
       capMb: capMb,
+      heavyMb: schedMemHeavyNeedMb(heavy),
     );
     final int? room = n.memRoomMbAt(_nowUs);
     final bool measured = _measuredOn(n.name).containsKey(j.memKey);
@@ -3189,7 +3200,14 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: _remoteMemory(j, n, units: t.units.length),
+        memory: _remoteMemory(
+          j,
+          n,
+          units: t.units.length,
+          heavy: t.units
+              .where((int id) => j.units[id]?.memHeavy ?? false)
+              .length,
+        ),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -3285,11 +3303,28 @@ class SchedDaemon {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
       }
+      if (over != null) {
+        // Not a verdict on the units, whatever its code (flutter exits 0
+        // on the sampler's TERM; its exit line says it, BUG-5993): this
+        // node could not give them the memory. They go elsewhere; what it
+        // reached is now what the job's memory key needs here at least
+        // (_pastCap), so past the node's limit it is not placed here again.
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.other,
+          'ended by its worker past its memory ceiling: '
+          '${over.seenMb} MB > ${over.capMb} MB',
+          peakMb: sample,
+          overCapMb: over.capMb,
+        );
+        return;
+      }
       // Ended without a verdict by the machine's memory: a SIGKILL from
-      // outside the worker (the OOM killer, jetsam; WP_KILLED), or a red
-      // that is no verdict of the command (not its 1) while the kernel's
-      // OOM killer struck on the machine -- that counter is the machine's,
-      // so a 1 next to another slot's kill stays a verdict. A memory
+      // outside the worker (the OOM killer, jetsam;
+      // DistExitStatus.killedExit), or a red that is no verdict of the
+      // command (not its 1) while the kernel's OOM killer struck on the
+      // machine -- that counter is the machine's, so a 1 next to another slot's kill stays a verdict. A memory
       // failure of the node: it rests, the units go elsewhere, the peak
       // above was noted for the job's memory key.
       final int? killed = r.killedExit;
@@ -3308,22 +3343,6 @@ class SchedDaemon {
                     'it ran (exit ${r.exitCode}'
                     '${peak == null ? '' : ', peak $peak MB'})',
           peakMb: peak,
-        );
-        return;
-      }
-      if (over != null) {
-        // Not a verdict on the units: this node could not give them the
-        // memory. They go elsewhere; what it reached is now what the job's
-        // memory key needs here at least (_pastCap), so past the node's
-        // limit it is not placed here again.
-        _remoteFailed(
-          t,
-          n,
-          SchedRemoteFailureKind.other,
-          'ended by its worker past its memory ceiling: '
-          '${over.seenMb} MB > ${over.capMb} MB',
-          peakMb: sample,
-          overCapMb: over.capMb,
         );
         return;
       }

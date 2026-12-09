@@ -232,7 +232,9 @@ class SchedRemoteResult {
   /// a 0.
   final String? peakNone;
 
-  /// Non-null: the worker ended the batch for passing its ceiling.
+  /// Non-null: the worker ended the batch for passing its ceiling, as its
+  /// exit line said (sched_worker_config.dart DistExitStatus.overCap; never
+  /// from a stderr line, BUG-5993).
   final ({int capMb, int seenMb})? overCap;
 
   /// Non-null: the machine could not admit the batch; nothing ran ([infra]
@@ -240,12 +242,13 @@ class SchedRemoteResult {
   final DistMemShort? memShort;
 
   /// Non-null: processes on the machine were ended by the kernel's OOM
-  /// killer while the batch ran (how many, worker_proc.sh WP_OOM_KILL).
+  /// killer while the batch ran (how many, its exit line's `oom-kill=`,
+  /// DistExitStatus.oomKills).
   final int? oomKills;
 
   /// Non-null: the work ended as a SIGKILL from outside its worker ends it
-  /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
-  /// kDistKilledMarker).
+  /// (that exit code, 137 / 247, and its sampler did not end it:
+  /// sched_worker_config.dart DistExitStatus.killedExit).
   final int? killedExit;
 
   /// Non-null: the batch's own temp directory, or what it put there, was

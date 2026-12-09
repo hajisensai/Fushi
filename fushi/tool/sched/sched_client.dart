@@ -13,7 +13,7 @@
 // retires or replaces the shared daemon with its own code; it replaces its
 // own private daemon whenever that runs other code (another source hash).
 //
-// Other machines take work only from the shared daemon (generation 39,
+// Other machines take work only from the shared daemon (generation 40,
 // decision infra-sched-private-daemon-fairness): a private daemon gives
 // none (SchedDaemon.drivesRemotes), so a private client hands every job
 // that may go elsewhere -- one with a snapshot and another machine among

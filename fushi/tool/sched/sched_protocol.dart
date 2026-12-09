@@ -339,8 +339,9 @@ const int kSchedProtocol = 1;
 /// there -- before any batch (BUG-5980): an older daemon let the next batch
 /// start beside the last one under the same tenure.
 ///
-/// 39: other machines take work only from the machine's shared daemon. A
-/// private daemon (`serve --private`) gives no job another machine
+/// 40 (two branches each took 39 with different behaviour; neither 39
+/// reached develop, so the union is 40): other machines take work only
+/// from the machine's shared daemon. A private daemon (`serve --private`) gives no job another machine
 /// (SchedDaemon.drivesRemotes); its checkout's clients hand every job that
 /// may go elsewhere to the shared daemon over the delegate wire
 /// ([kSchedDelegatePurpose]), which the shared daemon serves whatever the
@@ -356,7 +357,22 @@ const int kSchedProtocol = 1;
 /// infra-sched-remote-limit-vs-admission: an unmeasured analyze asked
 /// self-mac for its 13056 MB limit against 11.5 GB available idle and was
 /// refused every time). An older daemon asks for the limit.
-const int kSchedGeneration = 39;
+///
+/// Also in 40: how a remote work ended is its exit line's alone
+/// (BUG-5993): the worker writes `over-cap=<cap>/<seen>` (its sampler ended it past its
+/// ceiling) and `oom-kill=<n>` into that line (sched_worker_config.dart
+/// DistExitStatus), a SIGKILL from outside is read from the code, and the
+/// stderr lines `over-cap` / `oom-kill` / `killed` are gone; a step sent a
+/// nonce whose work ran (ssh 0, or output on stdout) and brought no exit
+/// line is infra (DistRemoteNoExitLine). An older daemon read the sampler's
+/// end from a stderr line that self-mac's long batches lost, and took
+/// `flutter test`'s 0 after the sampler's TERM for a verdict: 100+ suites
+/// went down as red. Test units carry `memHeavy` (dist_plan.dart
+/// kDistMemHeavyTag): a batch holds no more of them than its ceiling
+/// (sched_model.dart schedMemHeavyMost) and its worker's estimate is at
+/// least what they take (schedMemHeavyNeedMb); an older daemon cut batches
+/// by time alone and put five whole-repo AST guards in one.
+const int kSchedGeneration = 40;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -543,6 +559,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
     'platforms': <String>[for (final DistPlatform p in unit.platforms!) p.name],
   if (unit.capabilities.isNotEmpty)
     'capabilities': unit.capabilities.toList()..sort(),
+  if (unit.memHeavy) 'memHeavy': true,
 };
 
 /// Decodes a unit encoded by [schedUnitToJson].
@@ -559,6 +576,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
   capabilities: j['capabilities'] == null
       ? const <String>{}
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
+  memHeavy: j['memHeavy'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

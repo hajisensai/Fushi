@@ -69,8 +69,9 @@ class AudiobookRepository {
   /// 返回 null。
   Future<Audiobook?> registrationForBook(String bookKey) async {
     if (bookKey.isEmpty) return null;
-    return (await resolveSession(audiobookIdForBook(bookKey)))
-        ?.playbackAudiobook;
+    return (await resolveSession(
+      audiobookIdForBook(bookKey),
+    ))?.playbackAudiobook;
   }
 
   /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
