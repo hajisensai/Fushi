@@ -115,74 +115,68 @@ void main() {
   );
 
   group('动词 → 请求', () {
-    final Map<List<String>, (String, String)> cases =
-        <List<String>, (String, String)>{
-          <String>['status']: ('GET', '/api/admin/status'),
-          <String>['logs']: ('GET', '/api/admin/logs'),
-          <String>['pairing']: ('GET', '/api/admin/pairing'),
-          <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
-          <String>['pairing', 'revoke', 'peer 1']: (
-            'DELETE',
-            '/api/admin/pairing/peers/peer%201',
-          ),
-          <String>['pairing', 'owner', 'peer 1', 'on']: (
-            'PUT',
-            '/api/admin/pairing/peers/peer%201/owner',
-          ),
-          <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
-          <String>['libraries', 'contents']: (
-            'GET',
-            '/api/admin/library/contents',
-          ),
-          <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
-            'DELETE',
-            '/api/admin/library/contents/books/Some%20Book',
-          ),
-          <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
-            'DELETE',
-            '/api/admin/library/contents/videos/video%2Fa.mkv',
-          ),
-          <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
-          <String>['tasks']: ('GET', '/api/admin/tasks'),
-          <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
-          <String>['downloads']: ('GET', '/api/admin/downloads'),
-          <String>['downloads', 'cancel', 'd1']: (
-            'POST',
-            '/api/admin/downloads/d1/cancel',
-          ),
-          <String>['downloads', 'retry', 'd1']: (
-            'POST',
-            '/api/admin/downloads/d1/retry',
-          ),
-          <String>['downloads', 'rm', 'd1']: (
-            'DELETE',
-            '/api/admin/downloads/d1',
-          ),
-          <String>['subscriptions', 'check']: (
-            'POST',
-            '/api/admin/subscriptions/check',
-          ),
-          <String>['subscriptions', 'check', 's1']: (
-            'POST',
-            '/api/admin/subscriptions/s1/check',
-          ),
-          <String>['subscriptions', 'rm', 's1']: (
-            'DELETE',
-            '/api/admin/subscriptions/s1',
-          ),
-          <String>['models']: ('GET', '/api/admin/models'),
-          <String>['settings']: ('GET', '/api/admin/settings'),
-          <String>['resource-indexers', 'get']: (
-            'GET',
-            '/api/admin/resource-indexers',
-          ),
-          <String>['anki', 'sync']: ('POST', '/api/admin/anki/sync'),
-          <String>['profiles', 'share', '3']: (
-            'POST',
-            '/api/admin/profiles/3/share',
-          ),
-          <String>['p2p']: ('GET', '/api/admin/p2p'),
-        };
+    final Map<List<String>, (String, String)>
+    cases = <List<String>, (String, String)>{
+      <String>['status']: ('GET', '/api/admin/status'),
+      <String>['logs']: ('GET', '/api/admin/logs'),
+      <String>['pairing']: ('GET', '/api/admin/pairing'),
+      <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
+      <String>['pairing', 'revoke', 'peer 1']: (
+        'DELETE',
+        '/api/admin/pairing/peers/peer%201',
+      ),
+      <String>['pairing', 'owner', 'peer 1', 'on']: (
+        'PUT',
+        '/api/admin/pairing/peers/peer%201/owner',
+      ),
+      <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
+      <String>['libraries', 'contents']: ('GET', '/api/admin/library/contents'),
+      <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
+        'DELETE',
+        '/api/admin/library/contents/books/Some%20Book',
+      ),
+      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
+        'DELETE',
+        '/api/admin/library/contents/videos/video%2Fa.mkv',
+      ),
+      <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
+      <String>['tasks']: ('GET', '/api/admin/tasks'),
+      <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
+      <String>['downloads']: ('GET', '/api/admin/downloads'),
+      <String>['downloads', 'cancel', 'd1']: (
+        'POST',
+        '/api/admin/downloads/d1/cancel',
+      ),
+      <String>['downloads', 'retry', 'd1']: (
+        'POST',
+        '/api/admin/downloads/d1/retry',
+      ),
+      <String>['downloads', 'rm', 'd1']: ('DELETE', '/api/admin/downloads/d1'),
+      <String>['subscriptions', 'check']: (
+        'POST',
+        '/api/admin/subscriptions/check',
+      ),
+      <String>['subscriptions', 'check', 's1']: (
+        'POST',
+        '/api/admin/subscriptions/s1/check',
+      ),
+      <String>['subscriptions', 'rm', 's1']: (
+        'DELETE',
+        '/api/admin/subscriptions/s1',
+      ),
+      <String>['models']: ('GET', '/api/admin/models'),
+      <String>['settings']: ('GET', '/api/admin/settings'),
+      <String>['resource-indexers', 'get']: (
+        'GET',
+        '/api/admin/resource-indexers',
+      ),
+      <String>['anki', 'sync']: ('POST', '/api/admin/anki/sync'),
+      <String>['profiles', 'share', '3']: (
+        'POST',
+        '/api/admin/profiles/3/share',
+      ),
+      <String>['p2p']: ('GET', '/api/admin/p2p'),
+    };
     cases.forEach((List<String> args, (String, String) expected) {
       test(args.join(' '), () async {
         expect(await ctl(args), 0, reason: err.toString());
