@@ -546,6 +546,9 @@ void _orphanedPairedSrtRows() {
     );
     addTearDown(db.close);
     expect(await srtUids(db), <String>{'srtbook_epub_A'});
+  });
+}
+
 void _favoriteSubtitleColumns() {
   late Directory tmp;
 
