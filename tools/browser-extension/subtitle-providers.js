@@ -238,6 +238,14 @@ function fushiCaptionLineTextAt(node) {
   }
   return '';
 }
+// 节点是否落在站点原生字幕区域里（只判区域，不要求整轨对得上那一行）。制卡取句据此区分
+// 「词在字幕里」与「词在页面正文里」（YouTube 评论区、网页文章）：后者的例句不能取视频字幕。
+function fushiNodeInCaptionArea(node) {
+  let el = node || null;
+  if (el && el.nodeType !== 1) el = el.parentElement || el.parentNode || null;
+  if (!el || typeof el.closest !== 'function') return false;
+  return FUSHI_CAPTION_SAMPLE_SELECTORS.some((sel) => !!el.closest(sel));
+}
 const FUSHI_LIVE_CUE_MAX_MS = 12000;
 const FUSHI_LIVE_LANG = 'live';
 // 最近定格过的行文本（滚动字幕里它们会挪到上一行继续留在屏上）只记这么多条。
