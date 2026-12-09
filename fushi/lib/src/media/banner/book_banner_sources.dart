@@ -16,7 +16,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
@@ -224,7 +223,7 @@ Future<List<BannerCandidate>> loadBookBannerFromBook(
     case BookFormat.pdf:
       return const <BannerCandidate>[];
     case BookFormat.manga:
-      picks = await compute(scanMangaBookForBanners, (
+      picks = await computeWithRoots(scanMangaBookForBanners, (
         extractDir: extractDir,
         epubPath: row.epubPath,
       ));
@@ -236,7 +235,7 @@ Future<List<BannerCandidate>> loadBookBannerFromBook(
         title: row.title,
       );
       final List<EpubImageRef> refs = await opened.images();
-      picks = await compute(scanEpubImagesForBanners, (
+      picks = await computeWithRoots(scanEpubImagesForBanners, (
         extractDir: extractDir,
         srcs: <String>[for (final EpubImageRef r in refs) r.src],
         cover: <bool>[
@@ -307,7 +306,7 @@ Future<BannerPickerTarget> loadBookBannerPickerTarget({
                   db: db,
                   key: key,
                   bookKey: book?.bookKey,
-                  artStore: BookArtStore.of(thumbnailsDirectory),
+                  artStore: BookArtStore.of(thumbnailsDirectory, database: db),
                 ),
                 title: title,
                 scraper: scraper,

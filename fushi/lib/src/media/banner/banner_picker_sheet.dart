@@ -20,7 +20,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
+
 import 'package:fushi_engine/media/metadata/image_download.dart'
     show downloadImageToTempFile;
 import 'package:material_ui/material_ui.dart';
@@ -521,8 +522,10 @@ Future<File?> _cropDefault(BuildContext context, File file) async {
 }
 
 /// 默认量尺寸：后台 isolate 读文件头（大 EXIF 的 JPEG 会整文件读）。
-Future<ImagePixelSize?> _probeSize(File file) async =>
-    (await compute(probeIllustrationSizes, <String>[file.path]))[file.path];
+Future<ImagePixelSize?> _probeSize(File file) async => (await computeWithRoots(
+  probeIllustrationSizes,
+  <String>[file.path],
+))[file.path];
 
 /// 当前横幅：小预览 + 「当前横幅」，用户选的另起一行写明重新刮削时保留。
 class _CurrentBanner extends StatelessWidget {

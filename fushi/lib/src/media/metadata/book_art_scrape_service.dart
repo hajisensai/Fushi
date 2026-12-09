@@ -857,9 +857,7 @@ class BookArtScrapeService {
               'not a banner (${dims.width}x${dims.height})',
             );
           }
-          bannerTemp = await Directory.systemTemp.createTemp(
-            'fushi_book_banner_',
-          );
+          bannerTemp = await createScratchTemp('fushi_book_banner_');
           final File file = File(p.join(bannerTemp.path, 'banner'));
           await file.writeAsBytes(bytes, flush: true);
           bannerFile = file;
@@ -900,7 +898,7 @@ class BookArtScrapeService {
         try {
           await temp.delete(recursive: true);
         } on FileSystemException catch (e) {
-          // 系统临时目录：删不掉由系统清理。
+          // 临时工作区（scratch 根）：删不掉由会话结束的清理兜底。
           ErrorLogService.instance.logDiagnostic('BookArtScrape.banner', '$e');
         }
       }

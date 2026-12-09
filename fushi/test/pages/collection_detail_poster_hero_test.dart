@@ -12,9 +12,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
-import '../helpers/pump_real_until.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
+
+import '../helpers/pump_real_until.dart';
 
 /// 合集详情页头部（重设计外壳，2026-11-16 所有者「封面显示位置有问题」「合集样式
 /// 都改成这种」）：所有合集都是同一个海报 hero（[MediaPosterDetailHero]）——横版

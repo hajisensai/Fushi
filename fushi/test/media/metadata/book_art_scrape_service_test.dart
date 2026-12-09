@@ -774,7 +774,10 @@ void main() {
       (await backdropOf('k1'))!.sourceUrl,
       'https://images.mangabaka.dev/banner/1',
     );
-    expect((await backdropOf('k2'))!.path, foreign);
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
     expect(store.recordFor('k1')!.bannerKey, isNotNull);
     expect(store.recordFor('k2')!.bannerKey, isNull);
     expect(store.hasCover('k2'), isTrue, reason: '卷封面照写');
@@ -783,13 +786,19 @@ void main() {
     final BookArtScrapeService again = service(mangaBakaOk);
     await again.run(<String>['k1', 'k2']);
     again.close();
-    expect((await backdropOf('k2'))!.path, foreign);
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
 
     for (final String key in <String>['k1', 'k2']) {
       await store.remove(key);
     }
     expect(await backdropOf('k1'), isNull);
-    expect((await backdropOf('k2'))!.path, foreign);
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
     expect(File(foreign).existsSync(), isTrue);
   });
 
@@ -825,7 +834,7 @@ void main() {
     expect(mine, isNot(shared));
     Future<void> expectMineKept(String reason) async {
       final ItemImageRow row = (await backdropOf('k1'))!;
-      expect(row.path, mine, reason: reason);
+      expect(rootRegistry.localPathOrEmpty(row.path), mine, reason: reason);
       expect(row.userChosen, isTrue, reason: reason);
       expect(File(mine).existsSync(), isTrue, reason: reason);
       expect(
@@ -841,7 +850,11 @@ void main() {
     await again.run(<String>['k1', 'k2']);
     again.close();
     await expectMineKept('refetch');
-    expect((await backdropOf('k2'))!.path, shared, reason: '别的卷照常');
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      shared,
+      reason: '别的卷照常',
+    );
 
     await store.restore(afterFetch);
     await expectMineKept('undo to after-fetch');

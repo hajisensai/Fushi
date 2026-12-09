@@ -225,7 +225,7 @@ void main() {
         keys['k2']!,
         MediaImageKind.backdrop,
       );
-      expect(kept?.path, foreign);
+      expect(rootRegistry.tryResolveNullable(kept?.path), foreign);
       expect(File(foreign).existsSync(), isTrue);
     });
     expect(store.recordFor('k1'), isNull);

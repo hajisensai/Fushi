@@ -98,7 +98,7 @@ void main() {
       itemScrape.firstImage(key, MediaImageKind.backdrop);
 
   /// 行里登记的本机路径。
-  String pathOf(ItemImageRow row) => rootRegistry.localPathOrEmpty(pathOf(row));
+  String pathOf(ItemImageRow row) => rootRegistry.localPathOrEmpty(row.path);
 
   /// 别处（书籍刮削）写的背景图。
   Future<String> foreignBackdrop(ItemScrapeKey key) async {
@@ -138,6 +138,27 @@ void main() {
     final BookArtStore reopened = open();
     expect(reopened.hasCover('a'), isTrue);
     expect(reopened.recordFor('a')!.coverUrl, 'https://images.example/a');
+  });
+
+  test('删书收尾只要缩略图目录：开着的存储改索引，没开过的只删盘上文件', () async {
+    await store.write(record: record('a'), coverBytes: png(4, 6));
+    await store.write(record: record('b'), coverBytes: png(4, 6));
+    final String coverA = store.coverPathFor('a');
+    final String coverB = store.coverPathFor('b');
+
+    // 存储开着：经它删，内存索引一起改。
+    await BookArtStore.discardForDeletedBook(thumbs, 'a');
+    expect(store.hasCover('a'), isFalse);
+    expect(store.recordFor('a'), isNull);
+    expect(File(coverA).existsSync(), isFalse);
+    expect(File('$coverA.json').existsSync(), isFalse);
+
+    // 这个目录的存储没开过（互联 host 删书收尾）：只删盘上文件，不要库。
+    BookArtStore.resetForTesting();
+    await BookArtStore.discardForDeletedBook(thumbs, 'b');
+    expect(File(coverB).existsSync(), isFalse);
+    expect(File('$coverB.json').existsSync(), isFalse);
+    expect(open().hasCover('b'), isFalse);
   });
 
   test('解码不了的字节不落盘，旧卷封面不动', () async {

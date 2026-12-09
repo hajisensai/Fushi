@@ -374,7 +374,9 @@ void main() {
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
       ..createSync();
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     BookArtRecord record(String bookKey, {bool pinned = false}) =>
         BookArtRecord(
           bookKey: bookKey,
@@ -440,7 +442,9 @@ void main() {
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
       ..createSync();
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     const BookArtRecord base = BookArtRecord(
       bookKey: 'b',
       source: 'bangumi',

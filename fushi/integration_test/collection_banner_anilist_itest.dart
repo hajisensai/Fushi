@@ -149,7 +149,7 @@ void main() {
     expect(r1?.bannerKey, 'anilist_107237');
     expect(r1?.bannerUrl, contains('anilist.co'));
     expect((r1?.bannerWidth ?? 0) > (r1?.bannerHeight ?? 0) * 1.6, isTrue);
-    final ItemImageRow? banner1 = await tester.runAsync(
+    final ItemImageRow? banner1 = await tester.runAsync<ItemImageRow?>(
       () => backdropOf(keys.first),
     );
     expect(banner1?.sourceUrl, r1?.bannerUrl);
@@ -211,7 +211,9 @@ void main() {
     expect(plan2.banner?.source, BookArtSource.anilist);
     expect(r2?.bannerKey, 'anilist_107237');
     expect(
-      (await tester.runAsync(() => backdropOf(keys.last)))?.sourceUrl,
+      (await tester.runAsync<ItemImageRow?>(
+        () => backdropOf(keys.last),
+      ))?.sourceUrl,
       r2?.bannerUrl,
       reason: '回落的横幅同样贴成每卷的背景图',
     );

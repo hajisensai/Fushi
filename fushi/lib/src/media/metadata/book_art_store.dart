@@ -323,29 +323,42 @@ enum BookArtBannerState {
 
 /// 刮削层的存储 + 内存索引。按缩略图目录取单例（[of]），渲染期只查内存。
 class BookArtStore extends ChangeNotifier {
-  BookArtStore._(this.thumbnailsDirectory, this._now);
+  BookArtStore._(
+    this.thumbnailsDirectory,
+    this._database,
+    this._itemScrape,
+    this._now,
+  );
 
   /// 缩略图目录 → 存储（生产只有一个；测试各用临时目录）。
   static final Map<String, BookArtStore> _instances = <String, BookArtStore>{};
 
-  /// [thumbnailsDirectory] 对应的存储。横幅读写走 [database] 的 `item_images`
-  /// （[itemScrape] 缺省按 [database] 新建；测试注入临时附加图目录）：会动横幅的
-  /// 调用方（获取、清除、否决、撤销、搬家）必须传 [database]，没绑过库时这些方法
-  /// 抛 [StateError]，不静默跳过。只查卷封面的渲染路径（取图链）可以不传。同一
-  /// 目录换了库（数据根迁移后重开）时改绑到新库。
+  /// [thumbnailsDirectory] 对应的存储。横幅就是书的背景图，读写走 [database] 的
+  /// `item_images`（[itemScrape] 缺省按 [database] 新建；测试注入临时附加图目录），
+  /// 所以拿存储就得给库——「没绑库的存储」这种状态不存在，横幅入口不会半路发现缺库。
+  /// 同一目录换了库（数据根迁移后重开）时改绑到新库。只持有缩略图目录的删书收尾不经
+  /// 这里，走静态的 [discardForDeletedBook]。
   static BookArtStore of(
     Directory thumbnailsDirectory, {
-    FushiDatabase? database,
+    required FushiDatabase database,
     ItemScrapeStore? itemScrape,
     DateTime Function() now = DateTime.now,
   }) {
-    final BookArtStore store = _instances.putIfAbsent(
-      p.normalize(thumbnailsDirectory.absolute.path),
-      () => BookArtStore._(thumbnailsDirectory, now),
+    final BookArtStore? live = _instances[_instanceKey(thumbnailsDirectory)];
+    if (live != null) {
+      live._bind(database, itemScrape);
+      return live;
+    }
+    return _instances[_instanceKey(thumbnailsDirectory)] = BookArtStore._(
+      thumbnailsDirectory,
+      database,
+      itemScrape ?? ItemScrapeStore(database),
+      now,
     );
-    if (database != null) store._bind(database, itemScrape);
-    return store;
   }
+
+  static String _instanceKey(Directory thumbnailsDirectory) =>
+      p.normalize(thumbnailsDirectory.absolute.path);
 
   /// 测试接缝：丢掉全部单例（换临时目录后重读）。
   @visibleForTesting
@@ -353,27 +366,19 @@ class BookArtStore extends ChangeNotifier {
 
   final Directory thumbnailsDirectory;
   final DateTime Function() _now;
-  FushiDatabase? _boundDatabase;
-  ItemScrapeStore? _boundItemScrape;
+  FushiDatabase _database;
+  ItemScrapeStore _itemScrape;
 
   void _bind(FushiDatabase database, ItemScrapeStore? itemScrape) {
     if (itemScrape != null) {
-      _boundDatabase = database;
-      _boundItemScrape = itemScrape;
-    } else if (!identical(database, _boundDatabase)) {
-      _boundDatabase = database;
-      _boundItemScrape = ItemScrapeStore(database);
+      _database = database;
+      _itemScrape = itemScrape;
+    } else if (!identical(database, _database)) {
+      _database = database;
+      _itemScrape = ItemScrapeStore(database);
       _legacyMigration = null;
     }
   }
-
-  FushiDatabase get _database =>
-      _boundDatabase ??
-      (throw StateError('BookArtStore.of(…) 没传 database：横幅在 item_images 里'));
-
-  ItemScrapeStore get _itemScrape =>
-      _boundItemScrape ??
-      (throw StateError('BookArtStore.of(…) 没传 database：横幅在 item_images 里'));
 
   /// 刮削层是数据目录里的受管文件：每个改动入口先过存储只读门（与库同一个判据）。
   static void _ensureWritable(String what) =>
@@ -382,7 +387,10 @@ class BookArtStore extends ChangeNotifier {
   /// 撤销备份保留多久（与书元数据写回同口径）。
   static const Duration backupRetention = Duration(days: 30);
 
-  Directory get _coverDir =>
+  Directory get _coverDir => _coverDirIn(thumbnailsDirectory);
+
+  /// 卷封面与来源记录所在目录（`<thumbnails>/scraped`）。
+  static Directory _coverDirIn(Directory thumbnailsDirectory) =>
       Directory(p.join(thumbnailsDirectory.path, 'scraped'));
 
   /// 旧版横幅目录（BUG-5609 前横幅单独存在这里）；只有 [migrateLegacyBanners] 读。
@@ -403,7 +411,10 @@ class BookArtStore extends ChangeNotifier {
 
   /// 卷封面文件路径（不论存在与否）。
   String coverPathFor(String bookKey) =>
-      p.join(_coverDir.path, fileKeyFor(bookKey));
+      _coverPathIn(thumbnailsDirectory, bookKey);
+
+  static String _coverPathIn(Directory thumbnailsDirectory, String bookKey) =>
+      p.join(_coverDirIn(thumbnailsDirectory).path, fileKeyFor(bookKey));
 
   String _recordPathFor(String bookKey) => '${coverPathFor(bookKey)}.json';
 
@@ -752,10 +763,25 @@ class BookArtStore extends ChangeNotifier {
 
   /// 删书收尾：只删本层自己的文件（卷封面 + 元数据）。本层贴在书背景图上的横幅是书的
   /// `item_images` 行，已随删书事务删掉（`deleteEpubBook` 清附加图行），文件由受管文件
-  /// 账本回收——这里不碰库，所以不要求绑定数据库（互联 host 删书收尾只持有缩略图目录）。
-  Future<void> discardForDeletedBook(String bookKey) async {
+  /// 账本回收——这里不碰库，所以只要缩略图目录（互联 host 删书收尾只持有它）。这个目录的
+  /// 存储已经开着就经它删（内存索引一起改、通知监听者）；没开过就只删盘上文件。
+  static Future<void> discardForDeletedBook(
+    Directory thumbnailsDirectory,
+    String bookKey,
+  ) async {
     _ensureWritable('remove');
-    await _deleteLayerFiles(bookKey);
+    final BookArtStore? live = _instances[_instanceKey(thumbnailsDirectory)];
+    if (live != null) {
+      await live._deleteLayerFiles(bookKey);
+      return;
+    }
+    final File cover = File(_coverPathIn(thumbnailsDirectory, bookKey));
+    final File meta = File('${cover.path}.json');
+    if (cover.existsSync()) {
+      await cover.delete();
+      await evictImageCacheForFile(cover);
+    }
+    if (meta.existsSync()) await meta.delete();
   }
 
   Future<void> _deleteLayerFiles(String bookKey) async {

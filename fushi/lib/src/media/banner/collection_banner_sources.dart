@@ -137,7 +137,7 @@ Future<BannerPickerTarget> loadCollectionBannerPickerTarget({
             db: db,
             key: ItemScrapeKey(MediaKind.epub, leadBook),
             bookKey: book?.bookKey,
-            artStore: BookArtStore.of(thumbnailsDirectory),
+            artStore: BookArtStore.of(thumbnailsDirectory, database: db),
           ),
           title: collection.name,
           scraper: scraper,

@@ -8,7 +8,7 @@
 ///   小图（外字、装饰符号）不进。
 ///
 /// 两条扫描都是 isolate 入口（[scanMangaBookForBanners] / [scanEpubImagesForBanners]），
-/// 由调用方经 `compute` 放到后台跑；选择判据是纯函数（[selectWideMangaPages] /
+/// 由调用方经 `computeWithRoots` 放到后台跑；选择判据是纯函数（[selectWideMangaPages] /
 /// [selectEpubBannerImages]），单测直接喂尺寸。候选数封顶 [kBannerBookCandidateLimit]。
 library;
 

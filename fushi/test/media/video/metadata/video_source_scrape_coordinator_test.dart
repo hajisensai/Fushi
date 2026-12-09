@@ -1380,7 +1380,7 @@ void main() {
 
     await scrape();
     final MediaImageRow kept = (await backdrops()).single;
-    expect(kept.path, dest);
+    expect(rootRegistry.localPathOrEmpty(kept.path), dest);
     expect(kept.userChosen, isTrue);
     expect(kept.sourceUrl, 'https://images.test/user-pick.jpg');
     expect(File(dest).existsSync(), isTrue);
@@ -1389,7 +1389,7 @@ void main() {
     await scrape();
     final MediaImageRow rescraped = (await backdrops()).single;
     expect(rescraped.userChosen, isFalse);
-    expect(rescraped.path, isNot(dest));
+    expect(rootRegistry.localPathOrEmpty(rescraped.path), isNot(dest));
   });
 
   // 拍板台 gtpgyff3l7-oneshot-scrape 方案 b：「仅此一次」导入扫完删掉临时来源行后，

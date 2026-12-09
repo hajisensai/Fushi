@@ -1,14 +1,14 @@
 /// 「横幅…」面板里「本地已有的图」这一类候选（视频分集剧照 / 帧缩略图、合集成员的
 /// 横幅）：一批盘上路径 → 只读文件头量尺寸 → 留横版的 → [BannerCandidate]。
 ///
-/// 量尺寸在后台 isolate（[selectWideLocalImages] 经 `compute`），只看文件头、不解码；
+/// 量尺寸在后台 isolate（[selectWideLocalImages] 经 `computeWithRoots`），只看文件头、不解码；
 /// 最多量 [kBannerEpubScanLimit] 张、留 [kBannerBookCandidateLimit] 张，与书中候选
 /// 同一组上限。与设计系统无关（纯数据装配）。
 library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 import 'package:fushi/src/media/banner/banner_book_scan.dart'
     show kBannerBookCandidateLimit, kBannerEpubScanLimit, kBannerWideMinAspect;
@@ -56,10 +56,10 @@ Future<List<BannerCandidate>> loadLocalBannerCandidates(
   required String idPrefix,
 }) async {
   if (images.isEmpty) return const <BannerCandidate>[];
-  final List<({int index, int width, int height})> picked = await compute(
-    selectWideLocalImages,
-    <String>[for (final BannerLocalImage image in images) image.path],
-  );
+  final List<({int index, int width, int height})> picked =
+      await computeWithRoots(selectWideLocalImages, <String>[
+        for (final BannerLocalImage image in images) image.path,
+      ]);
   return <BannerCandidate>[
     for (final ({int index, int width, int height}) pick in picked)
       BannerCandidate(
