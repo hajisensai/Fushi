@@ -21,7 +21,6 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
-import 'package:fushi_engine/srs/srs_canonical_ids.dart' show srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_collection.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
@@ -3173,8 +3172,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// [SrsCollection.noteStates] 的本机实现：按块只读笔记缓存的五列，不物化笔记。缓存行里是规范 ID（`notes` 读不回显
-  /// 别名表）：没对上的 ID 才问一次规范 ID（同步并过来的别名成员）；仍没有缓存行的（不存在的 ID，或身份记录不成形、
-  /// 内核没给它写缓存行的笔记）按块问一次视图，保证与 [notes] 逐条同口径。
+  /// 别名表）：没对上的 ID 按身份记录读一次、由回包的 `canon` 对到规范 ID（同步并过来的别名成员）；有身份记录却仍没有
+  /// 缓存行的（身份记录不成形、内核没给它写缓存行的笔记）按块问一次视图，保证与 [notes] 逐条同口径。
   @override
   Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids) async {
     final List<String> wanted = ids.toSet().toList();
@@ -3220,10 +3219,27 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       }
     }
     if (unmatched.isEmpty) return out;
-    final Map<String, String> canon = await srsCanonicalIdMap(
-      unmatched,
-      canonicalIds,
-    );
+    // 没对上的：别名类的非规范成员（缓存行按规范 ID 存），或不存在的 ID。按身份记录读一次（`entities` + `bare`），
+    // 回包的 `canon` 把请求 ID 对到规范 ID（[srsRowsByRequest]；G9-7：读路径按回包对，不另发 `canonical_ids`）。
+    // 没有身份记录的就是不存在，不出现（与 [notes] 映射到 null 同口径），不再为它读视图。
+    final Map<String, String> canon = <String, String>{};
+    for (final List<String> chunk in _chunks(unmatched)) {
+      final SrsReadResult res = await _read('entities', <String, Object?>{
+        'bare': true,
+        'kind': SrsEntityKind.note.wire,
+        'ids': chunk,
+      });
+      final SrsStringColumn id = res.table.strings('id');
+      canon.addAll(
+        srsRowsByRequest(
+          <String, String>{
+            for (int i = 0; i < res.table.rows; i++) id[i]: id[i],
+          },
+          chunk,
+          res.json,
+        ),
+      );
+    }
     final List<String> aliased = <String>{
       for (final String id in unmatched)
         if (canon[id] case final String c when c != id) c,
@@ -3232,9 +3248,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     for (final List<String> chunk in _chunks(aliased)) {
       byCanon.addAll(await rows(chunk));
     }
+    // 有身份记录却没有缓存行的（身份记录不成形、内核没给它写缓存行）按块问视图，与 [notes] 逐条同口径。
     final List<String> viewless = <String>[];
     for (final String id in unmatched) {
-      final SrsNoteState? st = byCanon[canon[id]];
+      final String? c = canon[id];
+      if (c == null) continue;
+      final SrsNoteState? st = byCanon[c];
       if (st == null) {
         viewless.add(id);
       } else {

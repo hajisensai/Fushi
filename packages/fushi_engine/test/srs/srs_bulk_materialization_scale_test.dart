@@ -157,7 +157,7 @@ void main() {
       0,
     );
     expect(states.keys.toSet(), ids.toSet());
-    // 没有缓存行的 ID（这里是不存在的）才问一次视图，只问它自己。
+    // 没有缓存行的 ID 按身份记录对规范 ID；不存在的（没有身份记录）直接不出现，不为它读视图。
     expect(
       await maxRead(() async {
         expect(
@@ -165,7 +165,7 @@ void main() {
           ids.toSet(),
         );
       }),
-      1,
+      0,
     );
     await s.forEachNoteViews(ids, (Map<String, SrsNoteView?> chunk) {
       for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {

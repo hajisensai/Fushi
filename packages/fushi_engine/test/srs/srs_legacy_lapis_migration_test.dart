@@ -428,7 +428,7 @@ void main() {
             .previewLegacyLapisSource(source, chunk: 3);
         expect(srsDebugMaxNotesPerRead, 3);
         final SrsLegacyLapisMigrationPreview whole = await s
-            .previewLegacyLapisSource(source, chunk: 1000);
+            .previewLegacyLapisSource(source, chunk: kSrsNoteViewsMax);
         expect(chunked.linkedCards, 7);
         expect(chunked.linkedCards, whole.linkedCards);
         expect(chunked.droppedCards, whole.droppedCards);
