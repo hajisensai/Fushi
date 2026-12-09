@@ -321,9 +321,7 @@ class AudiobookSessionLauncher {
             index: i,
             path: files.slots[i].path.isNotEmpty || stored == null
                 ? files.slots[i].path
-                : storedPathNamingText(
-                    i < stored.length ? stored[i] : null,
-                  ),
+                : storedPathNamingText(i < stored.length ? stored[i] : null),
           ),
       ],
       total: files.length,

@@ -73,7 +73,7 @@ void main() {
     await repo.replaceAlignment(
       bookKey: bookKey,
       format: 'srt',
-      path: alignment.path,
+      path: rootRegistry.toStored(alignment.path),
     );
     await repo.replaceAudio(bookKey: bookKey, audioPaths: paths);
   }
@@ -88,6 +88,11 @@ void main() {
       ..audioPaths = paths;
     await SrtBookRepository(db).save(book);
   }
+
+  /// [paths] as the launcher reads them back: stored through the write boundary
+  /// (paths outside every root are kept in canonical form) and resolved again.
+  List<String> readBack(List<String> paths) =>
+      rootRegistry.localPathsOrEmpty(rootRegistry.toStoredAll(paths));
 
   /// The refusal for [bookKey], failing the test on any other outcome.
   Future<AudiobookLaunchAudioIncomplete> refusalFor(String bookKey) async {
@@ -118,7 +123,9 @@ void main() {
       expect(result, isA<AudiobookLaunchReady>());
       final AudiobookSessionStartRequest request =
           (result as AudiobookLaunchReady).request;
-      expect(<String>[for (final File f in request.audioFiles) f.path], paths);
+      expect(<String>[
+        for (final File f in request.audioFiles) f.path,
+      ], readBack(paths));
     });
 
     test('a missing middle file does not shift later files onto earlier '
@@ -228,7 +235,7 @@ void main() {
         for (final File f
             in (result as AudiobookLaunchReady).request.audioFiles)
           f.path,
-      ], paths);
+      ], readBack(paths));
     });
   });
 

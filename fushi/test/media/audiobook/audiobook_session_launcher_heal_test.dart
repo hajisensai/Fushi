@@ -104,7 +104,9 @@ void main() {
     // v183 I1：两份登记同一事务一起写，不删行（删行会连带删掉 bookKey 下的 cue）。
     final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row, isNotNull);
-    final AudiobookSessionStartRequest? after = (await launcher.resolve(bookKey)).readyRequest;
+    final AudiobookSessionStartRequest? after = (await launcher.resolve(
+      bookKey,
+    )).readyRequest;
     expect(after, isNotNull);
     expect(after!.isSrtBookSource, isFalse);
     expect(after.audioFiles, hasLength(1));

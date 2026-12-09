@@ -1301,7 +1301,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     // 不摆勾选框。
     final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(
       ab.audioPaths,
-      audioRoot: ab.audioRoot,
+      fromFolderScan: ab.audioFromFolderScan,
     );
     if (!mounted) return;
     final DeleteDecision? decision = await showDeleteScopeConfirm(

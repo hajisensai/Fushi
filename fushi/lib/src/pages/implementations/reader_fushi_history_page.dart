@@ -112,7 +112,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'
-    show BackgroundListenResult;
+    show
+        BackgroundListenAudioIncomplete,
+        BackgroundListenLoadFailed,
+        BackgroundListenNoAudio,
+        BackgroundListenResult,
+        BackgroundListenStarted;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
 import 'package:fushi/src/models/preferences_repository.dart';

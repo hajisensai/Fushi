@@ -212,7 +212,9 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
           subtitlePath: subtitlePath,
           audioPaths: wantAudio
               ? audioPaths
-              : (await resolveAudiobookPlaybackFiles(audioPaths: book.audioPaths)).paths,
+              : (await resolveAudiobookPlaybackFiles(
+                  audioPaths: book.audioPaths,
+                )).paths,
         ),
       );
     }
@@ -325,7 +327,9 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
           await splitSingleTimelineCuesAcrossAudioFiles(
             cues: parsed,
             subtitlePath: book.srtPath,
-            audioPaths: (await resolveAudiobookPlaybackFiles(audioPaths: updated.audioPaths)).paths,
+            audioPaths: (await resolveAudiobookPlaybackFiles(
+              audioPaths: updated.audioPaths,
+            )).paths,
           ),
         );
         await repo.saveCues(uid: uid, cues: split);

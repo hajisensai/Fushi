@@ -622,7 +622,9 @@ void main() {
           bookKey: const Value('HostAudioBook'),
           audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           audioPathsJson: Value<List<StoredPathElement>?>(<StoredPathElement>[
-            rootRegistry.toStored(p.join(hostAudioRoot.path, 'host_track01.mp3')),
+            rootRegistry.toStored(
+              p.join(hostAudioRoot.path, 'host_track01.mp3'),
+            ),
           ]),
         ),
       );
@@ -633,7 +635,9 @@ void main() {
           bookKey: 'HostAudioBook',
           audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           audioPathsJson: Value<List<StoredPathElement>?>(<StoredPathElement>[
-            rootRegistry.toStored(p.join(hostAudioRoot.path, 'host_track01.mp3')),
+            rootRegistry.toStored(
+              p.join(hostAudioRoot.path, 'host_track01.mp3'),
+            ),
           ]),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(hostSrtFile.path),
@@ -957,7 +961,9 @@ void main() {
           bookKey: const Value('LocalAudioBook'),
           audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
           audioPathsJson: Value<List<StoredPathElement>?>(<StoredPathElement>[
-            rootRegistry.toStored(p.join(localAudioRoot.path, 'local_track01.mp3')),
+            rootRegistry.toStored(
+              p.join(localAudioRoot.path, 'local_track01.mp3'),
+            ),
           ]),
         ),
       );
@@ -966,7 +972,9 @@ void main() {
           bookKey: 'LocalAudioBook',
           audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
           audioPathsJson: Value<List<StoredPathElement>?>(<StoredPathElement>[
-            rootRegistry.toStored(p.join(localAudioRoot.path, 'local_track01.mp3')),
+            rootRegistry.toStored(
+              p.join(localAudioRoot.path, 'local_track01.mp3'),
+            ),
           ]),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(localSrtFile.path),

@@ -110,13 +110,14 @@ void main() {
     await insertAudiobook(bookKey: 'book/b', audioRoot: shared.path);
     expect((await materializeLegacyAudioRoots(db)).filled, 2);
     final AudiobookRow filled = (await db.getAudiobookByBookKey('book/a'))!;
-    expect(jsonDecode(filled.audioPathsJson!), <String>[
-      a.path,
-      b.path,
-    ], reason: '前提：A 的清单里列着 B 的文件');
+    expect(
+      filled.audioPathsJson,
+      rootRegistry.toStoredAll(<String>[a.path, b.path]),
+      reason: '前提：A 的清单里列着 B 的文件',
+    );
 
-    final LocalFileDeleteReport report = await repo.deleteAudiobook(
-      'book/a',
+    final LocalFileDeleteReport report = await repo.deleteAudiobookIdentity(
+      audiobookIdForBook('book/a'),
       deleteLocalFiles: true,
     );
 

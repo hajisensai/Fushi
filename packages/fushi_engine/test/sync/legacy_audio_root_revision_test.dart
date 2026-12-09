@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -58,18 +57,20 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'legacy',
           title: 'legacy',
-          srtPath: srtPath,
+          srtPath: rootRegistry.toStored(srtPath),
           importedAt: 1,
-          audioRoot: Value<String?>(dir.path),
+          audioRoot: Value<StoredPath?>(rootRegistry.toStored(dir.path)),
         ),
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
           uid: 'listed',
           title: 'listed',
-          srtPath: srtPath,
+          srtPath: rootRegistry.toStored(srtPath),
           importedAt: 1,
-          audioPathsJson: Value<String?>(jsonEncode(nameOrder)),
+          audioPathsJson: Value<List<StoredPathElement>?>(
+            rootRegistry.toStoredAll(nameOrder),
+          ),
         ),
       );
 
@@ -80,9 +81,9 @@ void main() {
       expect(
         await resolvePlayableAudiobookAudioPaths(
           legacy.audioPathsJson,
-          legacy.audioRoot,
+          rootRegistry.tryResolveNullable(legacy.audioRoot),
         ),
-        nameOrder,
+        rootRegistry.localPathsOrEmpty(rootRegistry.toStoredAll(nameOrder)),
         reason: 'the stored list is the old name-order enumeration',
       );
       final AudiobookContentState repaired = await audiobookContentState(

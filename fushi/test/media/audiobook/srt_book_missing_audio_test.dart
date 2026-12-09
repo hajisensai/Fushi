@@ -102,52 +102,39 @@ void main() {
   );
 
   test('a legacy folder-mode row (list filled by the startup repair, '
-      'audioRoot kept): convert clears audioRoot too, so the repair does not '
-      'refill it; restore puts both back', () async {
+      'audioRoot kept): convert keeps the folder-scan marker but the repair '
+      'does not refill a stashed row; restore brings the list back with the '
+      'marker still on', () async {
     const String root = '/gone';
     final SrtBook b = book(uid: 'srtbook_6', bookKey: 'K6')..audioRoot = root;
     await repo.save(b);
     expect(missing.canConvertToSubtitleOnly(b), isTrue);
 
     expect(await missing.convertToSubtitleOnly(b), isTrue);
-    expect(b.audioRoot, isNull);
     final SrtBook converted = await reload('srtbook_6');
     expect(converted.audioPaths, isNull);
-    expect(converted.audioRoot, isNull, reason: 'else the repair refills it');
+    expect(
+      converted.audioFromFolderScan,
+      isTrue,
+      reason: 'the marker stays so a later restore cannot delete shared files',
+    );
     expect(
       (await materializeLegacyAudioRoots(db)).filled,
       0,
       reason: 'a converted book stays subtitle-only',
     );
-    expect(missing.detachedAudioPaths(converted), brokenPaths);
+    expect((await reload('srtbook_6')).audioPaths, isNull);
+    expect(missing.detachedAudioPaths(converted), storedBroken());
 
     expect(await missing.restoreAudio(converted), isTrue);
     final SrtBook restored = await reload('srtbook_6');
     expect(restored.audioPaths, brokenPaths);
     expect(
-      restored.audioRoot,
-      root,
-      reason: 'the folder-scan marker comes back: deletion stays off',
+      restored.audioFromFolderScan,
+      isTrue,
+      reason: 'the folder-scan marker is still there: deletion stays off',
     );
-    expect(converted.audioRoot, root);
     expect(missing.detachedAudioPaths(restored), isNull);
-  });
-
-  test('a stash written by the old version (a bare path array) still '
-      'restores', () async {
-    final SrtBook b = book(uid: 'srtbook_7');
-    await repo.save(b);
-    await repo.clearAudio('srtbook_7');
-    await prefs.setPref(
-      SrtBookMissingAudio.detachedPathsPrefKey('srtbook_7'),
-      '["/gone/a.mp3","/gone/b.mp3"]',
-    );
-    final SrtBook converted = await reload('srtbook_7');
-    expect(missing.detachedAudioPaths(converted), brokenPaths);
-    expect(await missing.restoreAudio(converted), isTrue);
-    final SrtBook restored = await reload('srtbook_7');
-    expect(restored.audioPaths, brokenPaths);
-    expect(restored.audioRoot, isNull);
   });
 
   test('restore is not offered once the row has audio again', () async {

@@ -5,8 +5,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/import_dialog_drop.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 提案 6 第一步 / BUG-5841：选多个音频时把导入会用的播放顺序画出来。

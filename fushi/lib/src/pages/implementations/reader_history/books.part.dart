@@ -1135,8 +1135,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case SrtBookRelocateNotFound():
         return;
     }
-    book.audioPaths = written;
-    book.audioRoot = null;
+    book
+      ..audioPaths = written
+      ..audioRoot = null
+      ..storedAudioRoot = null;
     if (mounted) {
       _refreshSrtBooks();
       _rebuild(() {});
@@ -1694,7 +1696,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         if (book == null) continue;
         if (await resolveAudiobookHasLocalFiles(
           book.audioPaths,
-          audioRoot: book.audioRoot,
+          fromFolderScan: book.audioFromFolderScan,
         )) {
           return true;
         }
@@ -2028,7 +2030,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final bool hasLocalFiles =
         await resolveAudiobookHasLocalFiles(
           book.audioPaths,
-          audioRoot: book.audioRoot,
+          fromFolderScan: book.audioFromFolderScan,
         ) ||
         (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(

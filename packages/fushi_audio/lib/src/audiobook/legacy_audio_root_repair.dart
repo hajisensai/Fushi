@@ -86,7 +86,8 @@ Future<LegacyAudioRootRepairResult> materializeLegacyAudioRoots(
   };
 
   for (final AudiobookRow r in await db.getAllAudiobooks()) {
-    if (r.audiobookId.isNotEmpty && detachedIdentities.contains(r.audiobookId)) {
+    if (r.audiobookId.isNotEmpty &&
+        detachedIdentities.contains(r.audiobookId)) {
       continue;
     }
     await repair(
@@ -141,11 +142,14 @@ Future<LegacyAudioRootRepairResult> materializeLegacyAudioRoots(
 bool _hasDetachedAudio(SrtBookRow r) =>
     (r.detachedAudioPathsJson ?? const <StoredPathElement>[]).isNotEmpty;
 
-/// 库里「没有路径清单」的三种写法：NULL、空串、空 JSON 数组。解不开的坏 JSON（读出也是
-/// null）不算空，不碰——那是要如实保留的原值。
+/// 库里「没有路径清单」的三种写法：NULL、空串、空 JSON 数组（按值比，转换器写出的空
+/// 清单就是它）。解不开的坏 JSON（读出也是 null）不算空，不碰——那是要如实保留的原值。
 Expression<bool> _noPathList(
   GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String> column,
-) => column.isNull() | column.equals('') | column.equals('[]');
+) =>
+    column.isNull() |
+    column.length.equals(0) |
+    column.equalsValue(const <StoredPathElement>[]);
 
 /// 目录模式行的音频清单：[audioRoot] 的直接子音频文件（不递归、只收
 /// [AudiobookStorage.isAudioFile]），按 [compareAudioFilePath] 排序——旧版读取时

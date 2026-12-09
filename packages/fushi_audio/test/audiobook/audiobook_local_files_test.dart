@@ -6,7 +6,6 @@
 /// 变成打不开的壳。读的范围可以宽松，删的不行。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -38,7 +37,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: null,
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isEmpty,
@@ -46,7 +45,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: const <String>[],
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isEmpty,
@@ -54,7 +53,7 @@ void main() {
       expect(
         audiobookHasLocalFiles(
           audioPaths: null,
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isFalse,
@@ -67,7 +66,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[copy],
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isEmpty,
@@ -82,7 +81,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[a, b, a, copy, '  ', 'relative/04.mp3'],
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         <String>[a, b],
@@ -94,7 +93,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[p.join(tmp.path, 'music', '01.mp3')],
-          audioRoot: null,
+          fromFolderScan: false,
           persistRoot: '',
         ),
         isEmpty,
@@ -120,7 +119,7 @@ void main() {
 
       final List<String> deletable = audiobookLocalFilePaths(
         audioPaths: <String>[mine1.path, mine2.path],
-        audioRoot: null,
+        fromFolderScan: false,
         persistRoot: persistRoot,
       );
       final LocalFileDeleteReport report = await deleteLocalFiles(deletable);
@@ -152,9 +151,9 @@ void main() {
           SrtBooksCompanion.insert(
             uid: uid,
             title: uid,
-            srtPath: p.join(tmp.path, '$uid.srt'),
+            srtPath: rootRegistry.toStored(p.join(tmp.path, '$uid.srt')),
             importedAt: 1,
-            audioRoot: Value<String?>(shared.path),
+            audioRoot: Value<StoredPath?>(rootRegistry.toStored(shared.path)),
           ),
         );
       }
@@ -162,17 +161,20 @@ void main() {
 
       for (final String uid in <String>['book-a', 'book-b']) {
         final SrtBookRow row = (await db.getSrtBookByUid(uid))!;
-        expect(row.audioRoot, shared.path, reason: '目录标记必须留着');
         expect(
-          (jsonDecode(row.audioPathsJson!) as List<Object?>).length,
-          2,
+          row.audioRoot,
+          rootRegistry.toStored(shared.path),
+          reason: '目录标记必须留着',
+        );
+        expect(
+          row.audioPathsJson,
+          hasLength(2),
           reason: '落表的清单就是目录扫描结果：含另一本书的文件',
         );
         expect(
           audiobookLocalFilePaths(
-            audioPaths: (jsonDecode(row.audioPathsJson!) as List<Object?>)
-                .cast<String>(),
-            audioRoot: row.audioRoot,
+            audioPaths: rootRegistry.localPathsOrEmpty(row.audioPathsJson!),
+            fromFolderScan: row.audioRoot != null,
             persistRoot: persistRoot,
           ),
           isEmpty,
@@ -182,7 +184,7 @@ void main() {
       final LocalFileDeleteReport report = await deleteLocalFiles(
         audiobookLocalFilePaths(
           audioPaths: <String>[a.path, b.path],
-          audioRoot: shared.path,
+          fromFolderScan: true,
           persistRoot: persistRoot,
         ),
       );

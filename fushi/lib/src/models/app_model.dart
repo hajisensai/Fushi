@@ -3898,12 +3898,11 @@ class AppModel
     // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以
     // 不挡启动。书架探断链 [SrtBookRepository.probeMissingAudioUids] 也会跑一次兜住
     // 没落成的行）。
-    session.postResourceCallback(
-      'materializeLegacyAudioRoots',
-      (SessionCallback callback) async {
-        await materializeLegacyAudioRoots(callback.database);
-      },
-    );
+    session.postResourceCallback('materializeLegacyAudioRoots', (
+      SessionCallback callback,
+    ) async {
+      await materializeLegacyAudioRoots(callback.database);
+    });
     _startLibraryEnrichment(session);
     _startManagedFileKeeper(session);
     _installMediaServerRouteFailover(session);
