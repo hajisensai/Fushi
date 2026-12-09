@@ -1,10 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:analyzer/dart/ast/ast.dart'
     show Expression, PrefixedIdentifier, SimpleIdentifier;
 

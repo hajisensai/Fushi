@@ -1,8 +1,4 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:test/test.dart';
-import 'package:path/path.dart' as p;
 import '../../tool/i18n_source.dart';
 
 /// 守卫 zh-CN 文案不再出现 GBK→Latin-1 mojibake（BUG-234 / TODO-289）。

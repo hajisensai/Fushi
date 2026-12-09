@@ -1,9 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
-import 'package:path/path.dart' as p;
 import '../../tool/i18n_source.dart';
 
 /// 守卫统计页大数缩写的**进制按语言选**（承接 BUG-935，替换原

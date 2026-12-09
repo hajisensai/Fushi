@@ -64,10 +64,10 @@ void main() {
         expect(
           value.contains('Local data is kept'),
           isFalse,
-          reason: '$key ($suffix)',
+          reason: '$key ($tag)',
         );
-        expect(value.contains('本地数据保留'), isFalse, reason: '$key ($suffix)');
-        expect(value.contains('本機資料會保留'), isFalse, reason: '$key ($suffix)');
+        expect(value.contains('本地数据保留'), isFalse, reason: '$key ($tag)');
+        expect(value.contains('本機資料會保留'), isFalse, reason: '$key ($tag)');
       }
     }
   });
