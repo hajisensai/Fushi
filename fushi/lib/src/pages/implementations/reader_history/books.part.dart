@@ -357,14 +357,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     ];
   }
 
-  /// 字幕书卡的「重新导入」是不是有声工作台的「导入」位：只有配对行（I1 单一判据
-  /// [isPairedSrtBookRow]，书架上顶替了用户自己那本书的书卡）是——它和「制作有声书」
-  /// 同属一本书的工作台（拍板 Ew0AxAgycu）。正文由字幕生成 / 没有书行的独立字幕书
-  /// 没有工作室，「重新导入」留在原来的快捷位，外观与位置都不变（集成 #4881 时拆出：
-  /// 把它改成高亮的工作台入口是 UI 变化，未拍板）。
-  static bool _srtReimportIsWorkbenchEntry(SrtBook book) =>
-      isPairedSrtBookRow(uid: book.uid, bookKey: book.bookKey);
-
   /// [action] 在 [target] 这张卡上的菜单项（运行时条件不满足时为空）。
   ///
   /// [BookMenuAction.hosts] 已经决定了这张卡上**有没有**这一项；这里只判运行时条件，
@@ -440,21 +432,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         ];
       case BookMenuAction.audioWorkbench:
         return _bookMenuAudioWorkbench(target, modules, offers);
-      case BookMenuAction.reimportAudiobook
-          when book != null && !_srtReimportIsWorkbenchEntry(book):
-        // 「重新导入」：音频 + 字幕两半一起换。旧入口叫「导入音频」且只能换音频，
-        // 字幕书的字幕在首次导入后全仓无处可换（用户报「有声书没办法重新导入 /
-        // 导不了字幕文件」）。对 bookKey 为空的孤儿字幕书同样可见——它们才是最需要
-        // 换字幕的一类（首次导入 cue 解析失败才会落成孤儿）。
-        if (!listening) return const <DialogAction>[];
-        return <DialogAction>[
-          standaloneSrtReimportAction(() async {
-            Navigator.pop(menu);
-            await _openSrtBookReimport(book);
-          }),
-        ];
       case BookMenuAction.importAudiobook ||
           BookMenuAction.reimportAudiobook ||
+          BookMenuAction.removeAudiobook ||
           BookMenuAction.importMangaAudio ||
           BookMenuAction.makeAudiobook ||
           BookMenuAction.mangaAudioWorkbench:
@@ -830,8 +810,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   ///
   /// * 小说书卡：导入有声书 → 制作有声书；
   /// * 有声书卡（配对行）：重新导入（音频 + 字幕两半）→ 制作有声书（同一本书，工作室
-  ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）；独立字幕书
-  ///   的「重新导入」不进工作台（[_srtReimportIsWorkbenchEntry]）；
+  ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）→ 移除有声书
+  ///   （只删有声书、保留书，拍板 pr4880b）；
+  /// * 独立字幕书卡：重新导入（与有声书卡同组同外观，拍板 pr4881c）；
   /// * 漫画卡：导入漫画有声 → 有声漫画工作台（受漫画模块门控，导入与工作台里的导入
   ///   步骤同一个函数 [pickAndImportMangaAudio]）。
   List<DialogAction> _bookMenuAudioWorkbench(
@@ -852,10 +833,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         listening;
     final SrtBook? srtBook = target.srtBook;
     final SrtBook? reimportBook =
-        offers(BookMenuAction.reimportAudiobook) &&
-            listening &&
+        offers(BookMenuAction.reimportAudiobook) && listening ? srtBook : null;
+    // 「移除有声书」只给配对行（I1 单一判据 [isPairedSrtBookRow]）：它名下的有声书
+    // 删掉后书还在；正文由字幕生成 / 没有书行的字幕书没有「另一半」，删它就是
+    // 「删除」。不随听书模块门控：书架上就能处理卡住的书，不用先进阅读器。
+    final SrtBook? removeBook =
+        offers(BookMenuAction.removeAudiobook) &&
             srtBook != null &&
-            _srtReimportIsWorkbenchEntry(srtBook)
+            isPairedSrtBookRow(uid: srtBook.uid, bookKey: srtBook.bookKey)
         ? srtBook
         : null;
     final bool canOpenAudiobookStudio =
@@ -883,6 +868,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
               Navigator.pop(menu);
               await _openSrtBookReimport(reimportBook);
             },
+      removeAudiobook: removeBook == null
+          ? null
+          : () async {
+              Navigator.pop(menu);
+              await _removeAudiobookFromShelf(removeBook);
+            },
       makeAudiobook: canOpenAudiobookStudio
           ? () => _openAudiobookStudio(bookKey)
           : null,
@@ -903,6 +894,24 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       mangaWorkbenchStatus: () =>
           MangaAudioWorkbenchEntry.statusLine(context, bookKey),
     );
+  }
+
+  /// 有声书卡「移除有声书」（拍板 pr4880b）：只删有声书、保留书，走与有声工作台
+  /// 「删除有声书」同一个 [confirmAndRemoveAudiobook]（按身份级联删配对行与 cue）。
+  /// 以「引用原文件」导入、被旧版删掉有声书的存量书，配对行残留、书架上仍是有声书卡，
+  /// 此前只能用整本删除的「删除」。
+  Future<void> _removeAudiobookFromShelf(SrtBook book) async {
+    final bool removed = await confirmAndRemoveAudiobook(
+      context: context,
+      repo: AudiobookRepository(appModel.database),
+      bookKey: book.bookKey,
+      audioPaths: book.audioPaths,
+      message: t.audiobook_card_remove_confirm,
+    );
+    if (!removed || !mounted) return;
+    _refreshSrtBooks();
+    ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    _rebuild(() {});
   }
 
   /// 正文由字幕生成 / 没有书行的字幕书的内容语言（SrtBooks.language，阅读器开书时

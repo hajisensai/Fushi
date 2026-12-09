@@ -17,8 +17,10 @@ part of '../reader_fushi_history_page.dart';
 /// 按「导入在上、制作紧随」排好的有声工作台入口；回调为 null 的入口不出现。
 ///
 /// * [importAudiobook]：小说「导入有声书」（按正文匹配字幕的导入对话框）；
-/// * [reimportAudiobook]：有声书卡「重新导入」（音频 + 字幕两半；书已有有声书时它占
-///   「导入」位，BUG-5827）；
+/// * [reimportAudiobook]：有声书卡 / 字幕书卡「重新导入」（音频 + 字幕两半；书已有有声书
+///   时它占「导入」位，BUG-5827；独立字幕书卡同样进工作台，拍板 pr4881c）；
+/// * [removeAudiobook]：有声书卡「移除有声书」（只删有声书、保留书，拍板 pr4880b），
+///   排在「重新导入」之后，同为工作台级、中性色；
 /// * [makeAudiobook]：小说「制作有声书」（TTS 有声书工作室）；
 /// * [importMangaAudio]：漫画「导入漫画有声」（选成品清单登记，与工作台里
 ///   「导入漫画有声」步骤同一个函数）；
@@ -26,6 +28,7 @@ part of '../reader_fushi_history_page.dart';
 List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   VoidCallback? importAudiobook,
   VoidCallback? reimportAudiobook,
+  VoidCallback? removeAudiobook,
   VoidCallback? makeAudiobook,
   VoidCallback? importMangaAudio,
   VoidCallback? openMangaWorkbench,
@@ -57,6 +60,9 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   if (reimportAudiobook != null) {
     add(t.srt_book_reimport, FushiIcons.audiobook, reimportAudiobook);
   }
+  if (removeAudiobook != null) {
+    add(t.audiobook_card_remove, FushiIcons.delete, removeAudiobook);
+  }
   if (importMangaAudio != null) {
     add(t.manga_audio_import, FushiIcons.importFile, importMangaAudio);
   }
@@ -75,13 +81,3 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   }
   return actions;
 }
-
-/// 独立字幕书卡（正文由字幕生成 / 没有书行，非配对行）的「重新导入」：它没有有声书工作室
-/// 同组，不进有声工作台，仍是原来那一项（内容组，落在「更多」里）。有声入口的文案只在
-/// 本文件排（守卫 `test/pages/book_card_audio_actions_test.dart`），所以它也在这里建。
-DialogQuickAction standaloneSrtReimportAction(VoidCallback onPressed) =>
-    DialogQuickAction(
-      label: t.srt_book_reimport,
-      icon: FushiIcons.audiobook,
-      onPressed: onPressed,
-    );

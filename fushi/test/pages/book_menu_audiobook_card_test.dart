@@ -167,13 +167,21 @@ void main() {
 
   Finder srtCard(String uid) => find.byKey(ValueKey<String>('srt_entry_$uid'));
 
-  /// 独立字幕书的「重新导入」与 develop 一样在「更多 ›」里，不在顶层工作台：把它改成
-  /// 高亮的工作台入口是未拍板的 UI 变化（集成 #4881 时拆出，拍板台 pr4881c）。
-  Future<void> expectReimportInMore(WidgetTester tester) async {
-    expect(find.text(t.srt_book_reimport), findsNothing);
-    await tester.tap(find.byKey(const ValueKey<String>('item_menu_more')));
-    await tester.pumpAndSettle();
+  /// [label] 是不是渲染在有声工作台行里（而不是快捷位）。
+  bool inWorkbenchRow(String label) => find
+      .ancestor(
+        of: find.text(label),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == '_ItemWorkbenchRow',
+        ),
+      )
+      .evaluate()
+      .isNotEmpty;
+
+  /// 所有字幕书卡的「重新导入」都是顶层高亮的有声工作台入口（拍板 pr4881c）。
+  void expectReimportInWorkbench() {
     expect(find.text(t.srt_book_reimport), findsOneWidget);
+    expect(inWorkbenchRow(t.srt_book_reimport), isTrue);
   }
 
   testWidgets('EPUB 有声书卡：工作台是「重新导入」在上、「制作有声书」紧随', (WidgetTester tester) async {
@@ -210,7 +218,7 @@ void main() {
       findsNothing,
       reason: '拿 TTS 给转写稿配音再换掉真实录音没有意义',
     );
-    await expectReimportInMore(tester);
+    expectReimportInWorkbench();
   });
 
   testWidgets('没有书行的纯字幕书卡：没有有声书工作室', (WidgetTester tester) async {
@@ -221,19 +229,13 @@ void main() {
     await openMenu(tester, srtCard(standalone.uid));
 
     expect(find.text(t.audiobook_studio_title), findsNothing);
-    await expectReimportInMore(tester);
+    expectReimportInWorkbench();
+    expect(
+      find.text(t.audiobook_card_remove),
+      findsNothing,
+      reason: '没有书行的字幕书没有「另一半」，移除有声书就是删除',
+    );
   });
-
-  /// [label] 是不是渲染在有声工作台行里（而不是快捷位）。
-  bool inWorkbenchRow(String label) => find
-      .ancestor(
-        of: find.text(label),
-        matching: find.byWidgetPredicate(
-          (Widget w) => w.runtimeType.toString() == '_ItemWorkbenchRow',
-        ),
-      )
-      .evaluate()
-      .isNotEmpty;
 
   testWidgets('从对端下载的配对行（uid 仍是对端键）：照样能进有声书工作室', (WidgetTester tester) async {
     // I1 的配对行判据只看 `srtbook_epub_` 前缀（isPairedSrtBookRow），不比
@@ -249,20 +251,31 @@ void main() {
     expect(inWorkbenchRow(t.srt_book_reimport), isTrue);
   });
 
-  testWidgets('独立字幕书的「重新导入」留在「更多」里，不进有声工作台', (WidgetTester tester) async {
-    await seedEpub('genKey2', 'Generated 2');
+  testWidgets('有声书卡：「移除有声书」排在「重新导入」之后，且与「删除」文案区分', (WidgetTester tester) async {
+    await seedEpub('rmKey', 'Remove Me');
+    final SrtBook paired = seedSrt(uid: 'srtbook_epub_rmKey', bookKey: 'rmKey');
+    await openMenu(tester, srtCard(paired.uid));
+
+    final Finder reimport = find.text(t.srt_book_reimport);
+    final Finder remove = find.text(t.audiobook_card_remove);
+    expect(remove, findsOneWidget);
+    expect(inWorkbenchRow(t.audiobook_card_remove), isTrue);
+    expect(
+      tester.getTopLeft(reimport).dy,
+      lessThan(tester.getTopLeft(remove).dy),
+      reason: '拍板 pr4880b：入口放在「重新导入」之后',
+    );
+    expect(t.audiobook_card_remove, isNot(t.dialog_delete));
+  });
+
+  testWidgets('正文由字幕生成的字幕书卡：没有「移除有声书」', (WidgetTester tester) async {
+    await seedEpub('genKey3', 'Generated 3');
     final SrtBook generated = seedSrt(
-      uid: 'srtbook_1700000000002',
-      bookKey: 'genKey2',
+      uid: 'srtbook_1700000000003',
+      bookKey: 'genKey3',
     );
     await openMenu(tester, srtCard(generated.uid));
-
-    expect(
-      find.byKey(const ValueKey<String>('item_menu_workbench')),
-      findsNothing,
-    );
-    await expectReimportInMore(tester);
-    expect(inWorkbenchRow(t.srt_book_reimport), isFalse);
+    expect(find.text(t.audiobook_card_remove), findsNothing);
   });
 
   testWidgets('书卡：导入有声书在上、制作有声书紧随（与有声书卡同一构建点）', (WidgetTester tester) async {
@@ -281,6 +294,7 @@ void main() {
     expect(import, findsOneWidget);
     expect(studio, findsOneWidget);
     expect(find.text(t.srt_book_reimport), findsNothing);
+    expect(find.text(t.audiobook_card_remove), findsNothing);
     expect(
       tester.getTopLeft(import).dy,
       lessThan(tester.getTopLeft(studio).dy),

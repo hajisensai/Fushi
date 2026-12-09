@@ -1278,70 +1278,18 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   }
 
   Future<void> _removeAudiobook(Audiobook ab) async {
-    final AppModel appModel = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(appProvider);
     final NavigatorState outerNavigator = Navigator.of(
       context,
       rootNavigator: true,
     );
-
-    // 显式登记、且落在 app 持久目录之外的音频才是用户原件；纯 audioRoot 的旧行
-    // 与「导入时复制进来」的副本都没有可安全删除的清单，不摆勾选框。
-    final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(
-      ab.audioPaths,
-    );
-    if (!mounted) return;
-    final DeleteDecision? decision = await showDeleteScopeConfirm(
-      context,
-      title: t.dialog_delete,
+    final bool removed = await confirmAndRemoveAudiobook(
+      context: context,
+      repo: widget.repo,
+      bookKey: widget.bookKey,
+      audioPaths: ab.audioPaths,
       message: t.audiobook_delete_confirm,
-      disclosure: buildDeletionDisclosure(
-        target: DeletionDisclosureTarget.attachedAudiobook,
-      ),
-      db: widget.repo.database,
-      localFilesSubtitle: hasLocalFiles
-          ? t.delete_local_files_audio_desc
-          : null,
     );
-    if (decision == null) return;
-
-    try {
-      if (decision.deleteLocalFiles) {
-        // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-          widget.bookKey,
-        ]);
-      }
-      // 弹窗管的是这本正文书自己的有声书（[_existing] 即 `bk:<bookKey>` 的 audiobooks 行）：
-      // 按身份删，名下的配对行与 cue 一起走。
-      final LocalFileDeleteReport report = await widget.repo
-          .deleteAudiobookIdentity(
-            audiobookIdForBook(widget.bookKey),
-            propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
-            deleteLocalFiles: decision.deleteLocalFiles,
-          );
-      if (mounted) {
-        reportLocalFileDeleteFailures(
-          report,
-          source: 'AudiobookImport.deleteLocalFiles',
-        );
-      }
-      debugPrint('AudiobookImportDialog: deleteAudiobook done');
-    } catch (e, st) {
-      ErrorLogService.instance.log('AudiobookImport.deleteAudiobook', e, st);
-      debugPrint('AudiobookImportDialog: deleteAudiobook failed: $e\n$st');
-      if (mounted) {
-        FushiToast.show(
-          msg: t.audiobook_import_error,
-          severity: ToastSeverity.error,
-        );
-      }
-      return;
-    }
-
-    if (mounted) {
+    if (removed && mounted) {
       outerNavigator.pop(false); // false = no audiobook
     }
   }
@@ -1350,6 +1298,69 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       AudiobookStorage.ensurePersistDir(widget.bookKey);
 
   static String _formatBytes(int bytes) => FushiByteFormat.bytes(bytes);
+}
+
+/// 确认后把 [bookKey] 这本书的有声书整个删掉（只删有声书、保留书）。
+///
+/// 有声书工作台里的「删除有声书」与书架有声书卡菜单的「移除有声书」共用这一个实现：
+/// 都走 [AudiobookRepository.deleteAudiobookIdentity]（按 `bk:<bookKey>` 身份，名下的
+/// 配对行与 cue 一起走），不会因为入口不同而删出不同范围。[audioPaths] 只用来判断要不要
+/// 摆「同时删除本地文件」勾选框；没有 `audiobooks` 行（只剩配对行）的卡传 null。
+/// 返回是否真的删了（取消 / 失败为 false）。
+Future<bool> confirmAndRemoveAudiobook({
+  required BuildContext context,
+  required AudiobookRepository repo,
+  required String bookKey,
+  required String message,
+  List<String>? audioPaths,
+}) async {
+  final AppModel appModel = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
+  // 显式登记、且落在 app 持久目录之外的音频才是用户原件；纯 audioRoot 的旧行
+  // 与「导入时复制进来」的副本都没有可安全删除的清单，不摆勾选框。
+  final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(audioPaths);
+  if (!context.mounted) return false;
+  final DeleteDecision? decision = await showDeleteScopeConfirm(
+    context,
+    title: t.dialog_delete,
+    message: message,
+    disclosure: buildDeletionDisclosure(
+      target: DeletionDisclosureTarget.attachedAudiobook,
+    ),
+    db: repo.database,
+    localFilesSubtitle: hasLocalFiles ? t.delete_local_files_audio_desc : null,
+  );
+  if (decision == null) return false;
+
+  try {
+    if (decision.deleteLocalFiles) {
+      // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
+      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        bookKey,
+      ]);
+    }
+    final LocalFileDeleteReport report = await repo.deleteAudiobookIdentity(
+      audiobookIdForBook(bookKey),
+      propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
+      deleteLocalFiles: decision.deleteLocalFiles,
+    );
+    reportLocalFileDeleteFailures(
+      report,
+      source: 'AudiobookImport.deleteLocalFiles',
+    );
+    debugPrint('AudiobookImport: removeAudiobook done');
+    return true;
+  } catch (e, st) {
+    ErrorLogService.instance.log('AudiobookImport.deleteAudiobook', e, st);
+    debugPrint('AudiobookImport: removeAudiobook failed: $e\n$st');
+    FushiToast.show(
+      msg: t.audiobook_import_error,
+      severity: ToastSeverity.error,
+    );
+    return false;
+  }
 }
 
 @visibleForTesting
