@@ -25,6 +25,7 @@ typedef SrsFieldKind = FushiFieldKind;
 class SrsFieldInfo {
   const SrsFieldInfo({
     required this.role,
+    required this.aiDescription,
     required this.example,
     this.suggestedSize = SrsVisualSize.body,
     this.suggestedFilter = SrsVisualFilter.plain,
@@ -33,6 +34,10 @@ class SrsFieldInfo {
   final FushiFieldRole role;
 
   SrsFieldKind get kind => role.kind;
+
+  /// 交给 AI 的一句英文短语（`{{note}}` 的 `meaning`、`{{target_meaning}}`）：写给模型看的
+  /// 「这个字段装什么」，不是界面帮助（不讲怎么开、点了跳哪）。不走 i18n——它是发给模型的。
+  final String aiDescription;
 
   /// 示例值（纯文字示意；图片 / 音频给的是说明性的占位文字）。
   final String example;
@@ -48,77 +53,115 @@ class SrsFieldInfo {
 SrsFieldInfo srsFieldInfoOf(FushiFieldRole role) => switch (role) {
   FushiFieldRole.term => SrsFieldInfo(
     role: role,
+    aiDescription: 'headword',
     example: '食べる',
     suggestedSize: SrsVisualSize.display,
   ),
   FushiFieldRole.termFurigana => SrsFieldInfo(
     role: role,
+    aiDescription: 'headword with readings in 漢字[かな] form',
     example: '食[た]べる',
     suggestedSize: SrsVisualSize.display,
     suggestedFilter: SrsVisualFilter.furigana,
   ),
   FushiFieldRole.termReading => SrsFieldInfo(
     role: role,
+    aiDescription: 'headword reading (kana)',
     example: 'たべる',
     suggestedSize: SrsVisualSize.small,
   ),
   FushiFieldRole.termAudio => SrsFieldInfo(
     role: role,
+    aiDescription: 'headword audio',
     example: '[sound:taberu.mp3]',
   ),
-  FushiFieldRole.lookupSelection => SrsFieldInfo(role: role, example: 'to eat'),
+  FushiFieldRole.lookupSelection => SrsFieldInfo(
+    role: role,
+    aiDescription: 'part of the dictionary entry the user selected',
+    example: 'to eat',
+  ),
   FushiFieldRole.mainDefinition => SrsFieldInfo(
     role: role,
+    aiDescription: 'dictionary definition',
     example: '食物を口に入れ、かんで飲みこむ。',
   ),
-  FushiFieldRole.definitionMedia => SrsFieldInfo(role: role, example: '<img>'),
+  FushiFieldRole.definitionMedia => SrsFieldInfo(
+    role: role,
+    aiDescription: 'picture for the definition',
+    example: '<img>',
+  ),
   FushiFieldRole.sentence => SrsFieldInfo(
     role: role,
+    aiDescription: 'example sentence; <b> marks the headword',
     example: '毎朝パンを<b>食べる</b>。',
     suggestedSize: SrsVisualSize.title,
   ),
   FushiFieldRole.sentenceFurigana => SrsFieldInfo(
     role: role,
+    aiDescription: 'example sentence with readings in 漢字[かな] form',
     example: '毎朝[まいあさ]パンを 食[た]べる。',
     suggestedFilter: SrsVisualFilter.furigana,
   ),
   FushiFieldRole.sentenceTranslation => SrsFieldInfo(
     role: role,
+    aiDescription: 'translation of the sentence',
     example: 'I eat bread every morning.',
     suggestedSize: SrsVisualSize.small,
   ),
   FushiFieldRole.sentenceAudio => SrsFieldInfo(
     role: role,
+    aiDescription: 'sentence audio',
     example: '[sound:sentence.mp3]',
   ),
-  FushiFieldRole.media => SrsFieldInfo(role: role, example: '<img>'),
+  FushiFieldRole.media => SrsFieldInfo(
+    role: role,
+    aiDescription: 'screenshot or clip from the source',
+    example: '<img>',
+  ),
   FushiFieldRole.glossary => SrsFieldInfo(
     role: role,
+    aiDescription: 'all dictionary entries',
     example: '1. to eat  2. to live on',
     suggestedSize: SrsVisualSize.small,
   ),
   FushiFieldRole.hint => SrsFieldInfo(
     role: role,
+    aiDescription: 'hint shown on the front',
     example: '動詞',
     suggestedFilter: SrsVisualFilter.hint,
   ),
   FushiFieldRole.isWordAndSentenceCard ||
   FushiFieldRole.isClickCard ||
   FushiFieldRole.isSentenceCard ||
-  FushiFieldRole.isAudioCard => SrsFieldInfo(role: role, example: 'x'),
-  FushiFieldRole.pitchPosition => SrsFieldInfo(role: role, example: '2'),
+  FushiFieldRole.isAudioCard => SrsFieldInfo(
+    role: role,
+    aiDescription: 'card-type flag (non-empty = on)',
+    example: 'x',
+  ),
+  FushiFieldRole.pitchPosition => SrsFieldInfo(
+    role: role,
+    aiDescription: 'pitch accent position (number)',
+    example: '2',
+  ),
   FushiFieldRole.pitchCategories => SrsFieldInfo(
     role: role,
+    aiDescription: 'pitch accent pattern names',
     example: 'nakadaka',
   ),
   FushiFieldRole.frequency => SrsFieldInfo(
     role: role,
+    aiDescription: 'frequency ranks by corpus',
     example: 'JPDB: 1234',
     suggestedSize: SrsVisualSize.small,
   ),
-  FushiFieldRole.frequencyRank => SrsFieldInfo(role: role, example: '1234'),
+  FushiFieldRole.frequencyRank => SrsFieldInfo(
+    role: role,
+    aiDescription: 'single frequency rank for sorting',
+    example: '1234',
+  ),
   FushiFieldRole.source => SrsFieldInfo(
     role: role,
+    aiDescription: 'where the sentence came from',
     example: '『作品名』 00:12:34',
     suggestedSize: SrsVisualSize.small,
   ),
@@ -206,6 +249,13 @@ String srsFieldDisplayDescription(SrsFieldDef field) =>
     field.description.isNotEmpty
     ? field.description
     : (srsKnownFieldDescription(field.name) ?? '');
+
+/// 字段交给 AI 的说明：用户自己写的（[SrsFieldDef.description]）优先，其次已知字段的
+/// [SrsFieldInfo.aiDescription]；都没有返回空串（调用方据此不写 `meaning`）。
+String srsFieldModelDescription(SrsFieldDef field) =>
+    field.description.isNotEmpty
+    ? field.description
+    : (srsKnownField(field.name)?.aiDescription ?? '');
 
 /// 字段大类：已知字段按目录；未知字段按名字猜（含 audio / image 字样），猜不到算文字。
 SrsFieldKind srsFieldKind(SrsFieldDef field) {
