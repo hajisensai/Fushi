@@ -840,14 +840,12 @@ class RestorePointStore {
     if (!dir.existsSync()) return;
     if (File(p.join(backupDir, kRestorePointMetaFileName)).existsSync()) return;
     // 第 2 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
-    final List<RestorePointFile> files = _restorePointManifestOf(
-      backupDir,
-      <String>[
-        entry.database.fileName,
-        for (final String suffix in _kSidecarSuffixes)
-          '${entry.database.fileName}$suffix',
-      ],
-    );
+    final List<RestorePointFile> files =
+        _restorePointManifestOf(backupDir, <String>[
+          entry.database.fileName,
+          for (final String suffix in _kSidecarSuffixes)
+            '${entry.database.fileName}$suffix',
+        ]);
     if (files.isEmpty) {
       _deleteDirQuietly(backupDir);
       return;

@@ -133,10 +133,13 @@ void main() {
       expect(store().list(), hasLength(1));
 
       // 元数据的线上格式与 Rust 写的同一份（键名逐个钉住）。
-      final Map<String, Object?> meta = jsonDecode(
-        File(p.join(point.directory, kRestorePointMetaFileName))
-            .readAsStringSync(),
-      ) as Map<String, Object?>;
+      final Map<String, Object?> meta =
+          jsonDecode(
+                File(
+                  p.join(point.directory, kRestorePointMetaFileName),
+                ).readAsStringSync(),
+              )
+              as Map<String, Object?>;
       expect(meta.keys, <String>{
         'format',
         'kind',
@@ -454,8 +457,9 @@ void main() {
 
     test('崩在「moved」之后、旁边还躺着改名前的 hibiki.db：不当成只有旧库拒掉，照样补完', () async {
       final RestorePoint target = await seedRollbackScene();
-      File(p.join(tmp.path, legacyHibikiDatabaseFileName))
-          .writeAsStringSync('stale pre-rename library');
+      File(
+        p.join(tmp.path, legacyHibikiDatabaseFileName),
+      ).writeAsStringSync('stale pre-rename library');
       debugRestorePointRollbackStepForTesting = (String step) {
         if (step == 'moved') throw StateError('crash after $step');
       };
