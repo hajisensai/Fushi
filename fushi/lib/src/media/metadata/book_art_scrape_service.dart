@@ -893,10 +893,9 @@ class BookArtScrapeService {
         committed[plan.bookKey] = await _commit(plan, ctx);
       });
     } finally {
-      final Directory? temp = bannerTemp;
-      if (temp != null) {
+      if (bannerTemp != null) {
         try {
-          await temp.delete(recursive: true);
+          await bannerTemp.delete(recursive: true);
         } on FileSystemException catch (e) {
           // 临时工作区（scratch 根）：删不掉由会话结束的清理兜底。
           ErrorLogService.instance.logDiagnostic('BookArtScrape.banner', '$e');

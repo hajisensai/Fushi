@@ -481,11 +481,13 @@ class ItemScrapeStore {
 /// item_scrape_meta / item_images 的宿主身份（同合集成员的 (mediaType, entryKey)：
 /// epub=EpubBooks.uid / srt=SrtBooks.uid / game=Galgames.id）。
 class ItemScrapeKey {
+  /// 种类不在 [kItemScrapeMediaKinds] 里、或 [entryKey] 为空是调用方违约（宿主身份来自
+  /// 库行，空 uid 在取数处已归成「没有」）：抛 [ContractError]，不当运行期失败吞掉。
   ItemScrapeKey(this.mediaType, this.entryKey) {
     if (!kItemScrapeMediaKinds.contains(mediaType)) {
-      throw ArgumentError.value(mediaType, 'mediaType');
+      throw ContractError.value(mediaType, 'mediaType');
     }
-    if (entryKey.isEmpty) throw ArgumentError.value(entryKey, 'entryKey');
+    if (entryKey.isEmpty) throw ContractError.value(entryKey, 'entryKey');
   }
 
   final MediaKind mediaType;

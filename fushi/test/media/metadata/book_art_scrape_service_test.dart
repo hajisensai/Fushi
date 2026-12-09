@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/metadata/mangabaka/mangabaka_rate_gates.dart'
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
 
 import '../../helpers/managed_file_reclaim.dart';
 
@@ -118,7 +119,7 @@ void main() {
     reclaim = installManagedFileReclaim(db, documents: thumbs.path);
     itemScrape = ItemScrapeStore(
       db,
-      imagesDirectory: Directory('${thumbs.path}/video_covers/items'),
+      imagesDirectory: Directory(p.join(thumbs.path, 'video_covers', 'items')),
     );
     store = BookArtStore.of(thumbs, database: db, itemScrape: itemScrape);
     requests = <Uri>[];

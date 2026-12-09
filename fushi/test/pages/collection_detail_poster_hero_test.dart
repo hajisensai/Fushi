@@ -14,6 +14,7 @@ import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
+import 'package:path/path.dart' as p;
 
 import '../helpers/pump_real_until.dart';
 
@@ -107,13 +108,13 @@ void main() {
         scrapedAt: DateTime(2026, 11, 16),
       ),
     );
-    final File backdrop = File('${dir.path}/backdrop.png')
+    final File backdrop = File(p.join(dir.path, 'backdrop.png'))
       ..writeAsBytesSync(kTransparentImage);
     await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.backdrop.dbValue,
-        path: rootRegistry.toStored('${dir.path}/gone.png'),
+        path: rootRegistry.toStored(p.join(dir.path, 'gone.png')),
       ),
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
@@ -268,7 +269,7 @@ void main() {
       );
       addTearDown(db.close);
       final MediaCollectionRow collection = await seedCollection(db);
-      final File banner = File('${thumbs.path}/epub_shared_banner.png')
+      final File banner = File(p.join(thumbs.path, 'epub_shared_banner.png'))
         ..writeAsBytesSync(kTransparentImage);
       String? memberBackdrop;
       final ValueNotifier<int> refresh = ValueNotifier<int>(0);
@@ -319,7 +320,7 @@ void main() {
           scrapedAt: DateTime(2026, 11, 27),
         ),
       );
-      final File banner = File('${thumbs.path}/epub_shared_banner.png')
+      final File banner = File(p.join(thumbs.path, 'epub_shared_banner.png'))
         ..writeAsBytesSync(kTransparentImage);
       await pumpDetail(
         tester,
@@ -341,9 +342,9 @@ void main() {
       );
       addTearDown(db.close);
       final MediaCollectionRow collection = await seedCollection(db);
-      final File own = File('${thumbs.path}/own.png')
+      final File own = File(p.join(thumbs.path, 'own.png'))
         ..writeAsBytesSync(kTransparentImage);
-      final File banner = File('${thumbs.path}/banner.png')
+      final File banner = File(p.join(thumbs.path, 'banner.png'))
         ..writeAsBytesSync(kTransparentImage);
       await db.replaceMediaImagesForCollection(
         collection.id,

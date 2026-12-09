@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/memory_prefs.dart';
+
 /// 「横幅…」入口：视频剧集合集详情页的管理动作、散装电影详情页的次按钮、书 / 游戏
 /// 合集详情页的页头动作。宿主注入回调才出入口；换了横幅就通知宿主刷新并重读。
 void main() {
@@ -111,18 +113,23 @@ void main() {
       path: rootRegistry.toStored(pick.path),
     );
     final List<MediaImageOwner> owners = <MediaImageOwner>[];
+    // 详情页读「原盘默认进入菜单」走根 ProviderScope（生产里页面都在它之内）。
+    final MemoryHost host = (await tester.runAsync(openMemoryHost))!;
     await tester.runAsync(() async {
       await tester.pumpWidget(
-        app(
-          VideoWorkDetailPage(
-            database: db,
-            repository: VideoBookRepository(db),
-            workRef: const VideoWorkRef.book('movie'),
-            onChanged: () {},
-            onPickBanner: (MediaImageOwner owner) async {
-              owners.add(owner);
-              return false;
-            },
+        memoryHostScope(
+          host,
+          app(
+            VideoWorkDetailPage(
+              database: db,
+              repository: VideoBookRepository(db),
+              workRef: const VideoWorkRef.book('movie'),
+              onChanged: () {},
+              onPickBanner: (MediaImageOwner owner) async {
+                owners.add(owner);
+                return false;
+              },
+            ),
           ),
         ),
       );

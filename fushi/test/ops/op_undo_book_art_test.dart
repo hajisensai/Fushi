@@ -27,6 +27,7 @@ import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/managed_file_reclaim.dart';
 import 'book_metadata_test_fixture.dart';
@@ -162,7 +163,7 @@ void main() {
     reclaim = installManagedFileReclaim(db, documents: thumbs.path);
     itemScrape = ItemScrapeStore(
       db,
-      imagesDirectory: Directory('${thumbs.path}/video_covers/items'),
+      imagesDirectory: Directory(p.join(thumbs.path, 'video_covers', 'items')),
     );
     BookArtStore.of(thumbs, database: db, itemScrape: itemScrape);
     bookArtServiceFactory = (AppModel app) {
