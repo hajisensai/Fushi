@@ -4229,7 +4229,9 @@ base class FushiDatabase extends _$FushiDatabase
         // design-bug5878-video-path-index）、书读完标记的 LWW 戳列 `epub_books.completed_stamp_at`
         // + 存量回填（外部 PR #4958，段 4）、删有声书漏下的配对行存量修复（BUG-5955 同类，
         // 段 5）、收藏句 / 收藏词的主 / 副字幕原文列（拍板台
-        // design-favorite-mining-subtitle-tracks，存量 NULL 不回填，段 6）。见
+        // design-favorite-mining-subtitle-tracks，存量 NULL 不回填，段 6）、附加图来源锁
+        // `item_images.user_chosen` / `media_images.user_chosen`（拍板台 pr4608-chain，
+        // 存量 0 = 刮削来源，段 7）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
