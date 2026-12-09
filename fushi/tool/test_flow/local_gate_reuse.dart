@@ -8,22 +8,23 @@
 //
 // Two ways, by what the existing tools can prove about an item's inputs:
 //
-//  - format / browser-extension / analyze: one key per item, the hash of the
-//    git tree entries (path + blob id) the item reads ([gateItemReads]) plus
-//    the toolchain. A green result with the same key is the result.
+//  - format / analyze: one key per item, the hash of the git tree entries
+//    (path + blob id) the item reads ([gateItemReads]) plus the toolchain. A
+//    green result with the same key is the result.
 //      format             every tracked *.dart, pubspec.yaml and
 //                         analysis_options*.yaml (language version, page
 //                         width) and tool/dart_format.sh;
-//      browser-extension  tools/browser-extension/ and the two asset trees it
-//                         mirrors / is checked against (fushi/assets/
-//                         browser_extension/, fushi/assets/popup/; pinned by
-//                         local_gate_reuse_test.dart against what the node
-//                         suites and sync-mirrors.mjs reach);
 //      analyze            everything but [isGateDocsPath] -- outside every
 //                         analyzed package, and no pubspec / import reaches
 //                         them (pinned by the same test). The analyzer also
 //                         reads asset files (asset_does_not_exist), which is
 //                         why a *.md inside a package is NOT left out.
+//  - browser-extension: by what its run was SEEN to read
+//    (local_gate_reads.dart: every node process runs with a recorder
+//    preloaded). The record keeps the observed paths; a head re-uses the
+//    result when those paths have the same state in its own tree
+//    ([reusableByReads]). No hand-kept list of inputs: a suite that starts
+//    reading another file is keyed on it from its first run.
 //  - tests / packages: per suite. Their selection already decides which
 //    tests a change can affect -- the same trust the gate puts in it for the
 //    whole change -- but its Dart side (pre_push_check's import matching) is
@@ -51,12 +52,13 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'local_gate_baseline.dart';
+import 'local_gate_reads.dart';
 
 /// Bump when the record format changes: older records then answer nothing.
 /// A change to what an item checks or how a result is judged needs no bump:
 /// every record carries [gateCodeHash] of the gate that wrote it, and only
 /// records of the same gate code answer ([readGateRecords]).
-const int kLocalGateRecordVersion = 2;
+const int kLocalGateRecordVersion = 3;
 
 final RegExp _relativeDirective = RegExp(
   r'''^\s*(?:import|export|part)\s+['"]([^'":]+\.dart)['"]'''
@@ -107,13 +109,6 @@ bool isGateDocsPath(String path) =>
     path.startsWith('.claude/') ||
     (!path.contains('/') && path.toLowerCase().endsWith('.md'));
 
-/// The trees browser-extension reads.
-const List<String> kBrowserExtensionInputs = <String>[
-  'tools/browser-extension/',
-  'fushi/assets/browser_extension/',
-  'fushi/assets/popup/',
-];
-
 /// Whether [item] reads the repository file [path].
 bool gateItemReads(String item, String path) {
   switch (item) {
@@ -123,20 +118,15 @@ bool gateItemReads(String item, String path) {
           name == 'pubspec.yaml' ||
           (name.startsWith('analysis_options') && name.endsWith('.yaml')) ||
           path == 'tool/dart_format.sh';
-    case 'browser-extension':
-      return kBrowserExtensionInputs.any(path.startsWith);
     case 'analyze':
       return !isGateDocsPath(path);
   }
   throw ArgumentError.value(item, 'item', 'not a keyed gate item');
 }
 
-/// The items re-used by key.
-const List<String> kGateKeyedItems = <String>[
-  'format',
-  'browser-extension',
-  'analyze',
-];
+/// The items re-used by a key over a fixed set of inputs ([gateItemReads]).
+/// The observed ones ([kGateObservedItems]) are keyed by what their run read.
+const List<String> kGateKeyedItems = <String>['format', 'analyze'];
 
 /// The key of [item] on a commit whose `git ls-tree -r --full-tree` is
 /// [lsTree] (`<mode> <type> <oid>\t<path>` lines), run with [toolchain]
@@ -180,6 +170,7 @@ class GateItemRecord {
     this.suites = const <String, String>{},
     this.reds = const <GateRed>[],
     this.packages = const <String, GateItemRecord>{},
+    this.reads,
   });
 
   factory GateItemRecord.fromJson(Map<String, Object?> j) => GateItemRecord(
@@ -205,13 +196,20 @@ class GateItemRecord {
         if (e.value is Map<String, Object?>)
           e.key: GateItemRecord.fromJson(e.value! as Map<String, Object?>),
     },
+    reads: j['reads'] is Map<String, Object?>
+        ? GateReads.fromJson(j['reads']! as Map<String, Object?>)
+        : null,
   );
 
   final bool ok;
   final String summary;
 
-  /// [gateItemKey] (keyed items).
+  /// [gateItemKey] (keyed items), [gateObservedKey] (observed items).
   final String? key;
+
+  /// Observed items: what the run read ([collectGateReads]); null when it
+  /// could not be observed in full, and then [key] is null too.
+  final GateReads? reads;
 
   /// Suite -> [kSuitePass] / [kSuiteLeftToCi] / [kSuitePreexisting] /
   /// [kSuiteRed] (tests, and each package of packages).
@@ -235,6 +233,7 @@ class GateItemRecord {
         for (final MapEntry<String, GateItemRecord> e in packages.entries)
           e.key: e.value.toJson(),
       },
+    if (reads != null) 'reads': reads!.toJson(),
   };
 }
 
@@ -343,6 +342,34 @@ GateRecord? reusableByKey(
     // Its pre-existing reds were compared with its own merge base.
     if (i.reds.isNotEmpty && r.mergeBase != mergeBase) continue;
     return r;
+  }
+  return null;
+}
+
+/// The newest record whose observed [item] was green and read nothing that
+/// differs in [tree] (the head's): [gateObservedKey] of its own reads over
+/// the head's tree equals the key it recorded. A record without reads (not
+/// observed in full, or written before reads were observed) answers nothing.
+GateRecord? reusableByReads(
+  List<GateRecord> records,
+  String item, {
+  required GateTree tree,
+  required String toolchain,
+  required String mergeBase,
+}) {
+  for (final GateRecord r in records) {
+    final GateItemRecord? i = r.items[item];
+    final GateReads? reads = i?.reads;
+    if (i == null || !i.ok || i.key == null || reads == null) continue;
+    if (i.reds.isNotEmpty && r.mergeBase != mergeBase) continue;
+    final String head = gateObservedKey(
+      item: item,
+      tree: tree,
+      toolchain: toolchain,
+      reads: reads,
+      version: kLocalGateRecordVersion,
+    );
+    if (head == i.key) return r;
   }
   return null;
 }

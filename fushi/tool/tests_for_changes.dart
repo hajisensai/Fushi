@@ -66,6 +66,8 @@
 
 import 'dart:io';
 
+import 'test_flow/git_changed_paths.dart';
+
 /// 仓库根相对路径，一律 POSIX 分隔符、无前导 `./`。
 typedef RepoPath = String;
 
@@ -667,15 +669,11 @@ List<RepoPath> _changedFromGit(Directory root, String base) {
   final String diffBase = mergeBase.exitCode == 0
       ? (mergeBase.stdout as String).trim()
       : base;
-  final ProcessResult diff = Process.runSync('git', <String>[
-    'diff',
-    '--name-only',
-    diffBase,
-  ], workingDirectory: root.path);
-  if (diff.exitCode != 0) {
-    throw StateError('git diff --name-only $diffBase 失败：${diff.stderr}');
+  try {
+    out.addAll(changedPathsBetween(root.path, diffBase));
+  } on ProcessException catch (e) {
+    throw StateError('git diff $diffBase 失败：${e.message}');
   }
-  out.addAll(_lines(diff.stdout as String));
   final ProcessResult untracked = Process.runSync('git', <String>[
     'ls-files',
     '--others',

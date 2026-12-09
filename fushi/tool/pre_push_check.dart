@@ -99,6 +99,7 @@ import 'sched/sched_client.dart';
 import 'sched/sched_entry.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
+import 'test_flow/git_changed_paths.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
@@ -1321,18 +1322,19 @@ List<String> _changedFromGit(String root, String? base) {
       '(give --base=<ref>)',
     );
   }
-  final ProcessResult diff = Process.runSync('git', <String>[
-    'diff',
-    '--name-only',
-    mergeBase,
-  ], workingDirectory: root);
+  final List<String> diff;
+  try {
+    diff = changedPathsBetween(root, mergeBase);
+  } on ProcessException catch (e) {
+    _fail('git diff against the merge base $mergeBase failed: ${e.message}');
+  }
   final ProcessResult untracked = Process.runSync('git', <String>[
     'ls-files',
     '--others',
     '--exclude-standard',
   ], workingDirectory: root);
   return <String>[
-    ...(diff.stdout as String).split(RegExp(r'\r?\n')),
+    ...diff,
     ...(untracked.stdout as String).split(RegExp(r'\r?\n')),
   ].map((String s) => s.trim()).where((String s) => s.isNotEmpty).toList();
 }

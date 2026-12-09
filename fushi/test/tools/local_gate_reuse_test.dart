@@ -30,19 +30,6 @@ String _with(String path, String oid) => _tree
     )
     .join('\n');
 
-/// [path] (`/`-separated) with `.` / `..` segments resolved.
-String _normalize(String path) {
-  final List<String> out = <String>[];
-  for (final String s in path.split('/')) {
-    if (s == '..') {
-      if (out.isNotEmpty) out.removeLast();
-    } else if (s != '.' && s.isNotEmpty) {
-      out.add(s);
-    }
-  }
-  return '${path.startsWith('/') ? '/' : ''}${out.join('/')}';
-}
-
 String _key(String item, String tree, {String toolchain = 'dart 3'}) =>
     gateItemKey(item: item, lsTree: tree, toolchain: toolchain);
 
@@ -69,7 +56,7 @@ void main() {
     });
 
     test('a BUG note changes no keyed item; a Dart change changes analyze '
-        'and format, not the extension', () {
+        'and format', () {
       final String docs = _with('docs/bugs/BUG-1-x.md', 'a');
       final String code = _with('fushi/lib/a.dart', 'b');
       final String asset = _with('fushi/assets/notes.md', 'c');
@@ -78,12 +65,17 @@ void main() {
       }
       expect(_key('analyze', code), isNot(_key('analyze', _tree)));
       expect(_key('format', code), isNot(_key('format', _tree)));
-      expect(_key('browser-extension', code), _key('browser-extension', _tree));
       // The analyzer reads asset files (asset_does_not_exist).
       expect(_key('analyze', asset), isNot(_key('analyze', _tree)));
+    });
+
+    test('browser-extension is keyed by what it was seen to read, not a '
+        'fixed input set', () {
+      // local_gate_reads.dart; covered by local_gate_reads_test.dart.
+      expect(kGateKeyedItems, isNot(contains('browser-extension')));
       expect(
-        _key('browser-extension', _with('tools/browser-extension/x.js', 'd')),
-        isNot(_key('browser-extension', _tree)),
+        () => gateItemReads('browser-extension', 'x'),
+        throwsArgumentError,
       );
     });
 
@@ -471,41 +463,6 @@ void main() {
             '.claude/; local_gate_reuse.dart isGateDocsPath leaves those out '
             'of the analyze key, so a change there would re-use a stale '
             'analyze result',
-      );
-    });
-
-    test('the extension suites and mirror script read nothing outside the '
-        'browser-extension inputs', () {
-      final Directory ext = Directory('$repo/tools/browser-extension');
-      final RegExp rel = RegExp(r'''['"`]((?:\.\./)+[^'"`\s]+)['"`]''');
-      final List<String> outside = <String>[];
-      final List<File> sources = <File>[
-        for (final FileSystemEntity e in ext.listSync())
-          if (e is File && e.path.endsWith('.test.js')) e,
-        File('${ext.path}/scripts/sync-mirrors.mjs'),
-      ];
-      expect(sources.length, greaterThan(3));
-      for (final File f in sources) {
-        final String dir = f.parent.path.replaceAll(r'\', '/');
-        for (final RegExpMatch m in rel.allMatches(f.readAsStringSync())) {
-          final String target = _normalize('$dir/${m.group(1)}');
-          if (!target.startsWith(repo)) continue;
-          final String inRepo = target.substring(repo.length + 1);
-          if (!File(target).existsSync() && !Directory(target).existsSync()) {
-            continue;
-          }
-          if (!gateItemReads('browser-extension', inRepo) &&
-              !gateItemReads('browser-extension', '$inRepo/')) {
-            outside.add('${f.path}: $inRepo');
-          }
-        }
-      }
-      expect(
-        outside,
-        isEmpty,
-        reason:
-            'add these to kBrowserExtensionInputs (local_gate_reuse.dart), '
-            'or the extension result is re-used after they change',
       );
     });
   });
