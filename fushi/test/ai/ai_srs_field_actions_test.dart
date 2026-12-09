@@ -6,7 +6,8 @@ import 'package:fushi/src/ai/ai_srs_field_actions.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
 import 'package:fushi/src/ai/ai_srs_field_reply.dart';
 import 'package:fushi/src/srs/srs_field_catalog.dart'
-    show SrsFieldInfo, kSrsKnownFields;
+    show SrsFieldInfo, srsFieldInfoOf;
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef;
 
 /// 「写的就是发的」：用户消息 = 模板代入占位符，除此之外什么都不加；系统消息 = AI 说明 +
@@ -320,11 +321,12 @@ void main() {
     });
 
     test('目录里每个已知字段都有写给模型的说明（短语，不是界面帮助）', () {
-      for (final MapEntry<String, SrsFieldInfo> e in kSrsKnownFields.entries) {
-        final String d = e.value.aiDescription;
-        expect(d.trim(), isNotEmpty, reason: e.key);
-        expect(d.length, lessThan(60), reason: e.key);
-        expect(d, isNot(contains('tap')), reason: e.key);
+      for (final FushiFieldRole role in FushiFieldRole.values) {
+        final SrsFieldInfo info = srsFieldInfoOf(role);
+        final String d = info.aiDescription;
+        expect(d.trim(), isNotEmpty, reason: role.name);
+        expect(d.length, lessThan(60), reason: role.name);
+        expect(d, isNot(contains('tap')), reason: role.name);
       }
     });
 

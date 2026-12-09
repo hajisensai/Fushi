@@ -54,7 +54,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart'
+    show SettingsKitScaffold;
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
@@ -935,8 +936,8 @@ class _SrsFieldAiPromptEditorPageState
       onPopInvokedWithResult: (bool didPop, AiSrsFieldAction? _) {
         if (!didPop) unawaited(_maybePop());
       },
-      child: AdaptiveSettingsScaffold(
-        title: Text(srsFieldAiPromptTitle(_ref, _actions)),
+      child: SettingsKitScaffold.list(
+        title: srsFieldAiPromptTitle(_ref, _actions),
         subtitle: variant?.task == null
             ? null
             : Text(

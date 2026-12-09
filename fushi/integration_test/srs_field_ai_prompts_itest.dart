@@ -2021,10 +2021,12 @@ void main() {
     expect(await waitForHome(tester), isTrue, reason: 'home within 90 s');
     await tester.pump(const Duration(seconds: 2));
     final AppModel appModel = await readyAppModel(tester);
-    final bool focusNavBefore = appModel.experimentalFocusNavigationEnabled;
+    final bool focusNavBefore =
+        appModel.prefsRepo.experimentalFocusNavigationEnabled;
     await enableFocusNavigation(tester);
 
-    final String designBefore = appModel.themeNotifier.designSystem;
+    final String designBefore =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     final String brightnessBefore = appModel.themeNotifier.brightnessMode;
     final String providersBefore =
         appModel.prefsRepo.getPref('ai_providers', defaultValue: '') as String;
@@ -2057,7 +2059,9 @@ void main() {
         ),
       );
       await appModel.prefsRepo.setAiFieldActions(AiSrsFieldActions.empty);
-      await appModel.themeNotifier.setDesignSystem('material');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'material',
+      );
       await _pumpFor(tester, const Duration(seconds: 1));
       _check(
         appModel.prefsRepo
@@ -2113,7 +2117,9 @@ void main() {
 
       await c.popToRoot();
       c.look = 'apple';
-      await appModel.themeNotifier.setDesignSystem('glass');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'glass',
+      );
       await _pumpFor(tester, const Duration(seconds: 2));
       await _guard(c, 'S12 apple visuals', () => _s12AppleVisuals(c));
       await c.popToRoot();
@@ -2123,21 +2129,27 @@ void main() {
       await _guard(c, 'S13 dark apple', () => _sDark(c));
       await c.popToRoot();
       c.look = 'm3e';
-      await appModel.themeNotifier.setDesignSystem('material');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'material',
+      );
       await _pumpFor(tester, const Duration(seconds: 2));
       await _guard(c, 'S13 dark m3e', () => _sDark(c));
       await c.popToRoot();
     } finally {
       _scenario = 'restore';
       await appModel.themeNotifier.setBrightnessMode(brightnessBefore);
-      await appModel.themeNotifier.setDesignSystem(designBefore);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        designBefore,
+      );
       await appModel.prefsRepo.setPref('ai_providers', providersBefore);
       await appModel.prefsRepo.setAiFeatureAssignments(assignBefore);
       await appModel.prefsRepo.setAiFieldActions(actionsBefore);
       await appModel.prefsRepo.setAiOutputLanguage(outLangBefore);
       await appModel.setModuleEnabled(ModuleId.ai, aiBefore);
       await appModel.setModuleEnabled(ModuleId.srs, srsBefore);
-      await appModel.setExperimentalFocusNavigationEnabled(focusNavBefore);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
+        focusNavBefore,
+      );
       await ai.close();
       FlutterError.onError = oldHandler;
     }
