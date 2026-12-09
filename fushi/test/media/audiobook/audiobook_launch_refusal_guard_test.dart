@@ -25,9 +25,19 @@ void main() {
       if (f.path.endsWith(launcherFile)) continue;
       final String src = f.readAsStringSync();
       final bool callsResolve = RegExp(
-        r'(?:newAudiobookSessionLauncher\(\)|launcher)\s*\.resolve\(',
+        r'(?:newAudiobookSessionLauncher\(\)|launcher)\s*\.resolve\(|'
+        r'\.resolveAudiobookSessionStart\(',
       ).hasMatch(src);
       if (!callsResolve) continue;
+      // A method whose whole body is the launcher call, declared to return the
+      // sealed result, only hands it on (AppModel implementing the session
+      // host's context); its caller (`.resolveAudiobookSessionStart(`) is
+      // checked like any other.
+      final bool forwardsOnly = RegExp(
+        r'Future<AudiobookLaunchResult>\s+\w+\([^)]*\)\s*=>\s*'
+        r'newAudiobookSessionLauncher\(\)\s*\.resolve\(',
+      ).hasMatch(src);
+      if (forwardsOnly) continue;
       callers++;
       final bool handles =
           src.contains('AudiobookLaunchAudioIncomplete') &&

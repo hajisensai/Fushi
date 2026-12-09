@@ -1,5 +1,5 @@
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_result.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 「登记的音频缺文件、有声书不起会话」给用户看的那一句话——所有起会话的入口

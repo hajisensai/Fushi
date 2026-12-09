@@ -310,6 +310,9 @@ class SrtBookRepository {
     final List<StoredPathElement>? storedAudio = book.audioPaths == null
         ? null
         : rootRegistry.toStoredAll(book.audioPaths!);
+    final StoredPath? storedRoot = rootRegistry.toStoredNullable(
+      book.audioRoot,
+    );
     await _db.upsertSrtBook(
       SrtBooksCompanion(
         // Carry the primary key when known so insertOnConflictUpdate (which
@@ -320,7 +323,7 @@ class SrtBookRepository {
         uid: Value(book.uid),
         title: Value(book.title),
         author: Value(book.author),
-        audioRoot: Value(rootRegistry.toStoredNullable(book.audioRoot)),
+        audioRoot: Value<StoredPath?>(storedRoot),
         audioPathsJson: Value<List<StoredPathElement>?>(storedAudio),
         srtPath: Value(rootRegistry.toStoredNullable(book.srtPath)),
         coverPath: Value(rootRegistry.toStoredNullable(book.coverPath)),
@@ -329,7 +332,9 @@ class SrtBookRepository {
       ),
     );
     // 内存模型跟着库：之后按「同一组音频」比对（关提示、暂存）看的是库内形态。
-    book.storedAudioPaths = storedAudio;
+    book
+      ..storedAudioPaths = storedAudio
+      ..storedAudioRoot = storedRoot;
     // 删除传播：重新导入同 uid 的纯字幕书 → 清其 sync 删除墓碑，防「删了又加、墓碑
     // 还在」误判（范式仿 [AudiobookRepository.saveAudiobook] / 书 / 视频的插入清墓碑）。
     await _db.clearSyncDeletionTombstone(
@@ -724,6 +729,9 @@ class SrtBookRepository {
     book.title = r.title;
     book.author = r.author;
     book.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
+    // 「清单来自目录扫描」的标记看库里原值：本机解析不了根时 [audioRoot] 是 null，
+    // 标记照样在（删除本地文件据此一个不删）。
+    book.storedAudioRoot = r.audioRoot;
     book.storedAudioPaths = r.audioPathsJson;
     book.audioPaths = switch (r.audioPathsJson) {
       final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
