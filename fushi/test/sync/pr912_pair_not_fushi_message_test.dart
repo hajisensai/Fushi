@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1741 收尾（PR#912 审查）：`sync_pair_not_fushi` 的后半句是一句**承诺**
 /// （"The address was saved." / 「已保存该地址」），只有手动输入 IP 那条路径成立
@@ -12,13 +13,11 @@ import 'package:test/test.dart';
 /// 这条测试钉的是**两个 key 的文案差异本身**：一旦有人把「已保存该地址」补回
 /// discovered 那条，或把它从手动那条删掉，分流就失去意义。
 void main() {
-  Map<String, dynamic> load(String file) =>
-      (jsonDecode(File('lib/i18n/$file').readAsStringSync())
-          as Map<String, dynamic>);
+  Map<String, dynamic> load(String locale) => appI18nTable(locale);
 
   test('手动路径文案保留「已保存该地址」承诺', () {
-    final Map<String, dynamic> en = load('strings.i18n.json');
-    final Map<String, dynamic> zh = load('strings_zh-CN.i18n.json');
+    final Map<String, dynamic> en = load('en');
+    final Map<String, dynamic> zh = load('zh-CN');
     // 锚点字面量：'saved' / '已保存'
     expect(
       (en['sync_pair_not_fushi'] as String).toLowerCase(),
@@ -29,8 +28,8 @@ void main() {
   });
 
   test('发现路径文案**不得**出现「已保存该地址」（这条分支根本不写库）', () {
-    final Map<String, dynamic> en = load('strings.i18n.json');
-    final Map<String, dynamic> zh = load('strings_zh-CN.i18n.json');
+    final Map<String, dynamic> en = load('en');
+    final Map<String, dynamic> zh = load('zh-CN');
     final String enMsg = en['sync_pair_not_fushi_discovered'] as String;
     final String zhMsg = zh['sync_pair_not_fushi_discovered'] as String;
     expect(enMsg, isNotEmpty);

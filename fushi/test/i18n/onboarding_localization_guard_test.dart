@@ -1,4 +1,3 @@
-// tests-for-changes: fushi/lib/i18n/**
 // tests-for-changes: fushi/lib/src/onboarding/**
 
 import 'dart:convert';
@@ -9,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// 首次启动向导（onboarding）的本地化守卫（issue #2716：非中文系统的用户反馈
 /// 「onboarding 有些地方没翻译」）。
@@ -23,11 +23,7 @@ import '../helpers/source_guard.dart';
 ///     可见位置的字面量，也不得有任何 CJK 字面量（原先 `AnkiConnect（host:port）` 的全角
 ///     括号对所有语言都生效）。
 void main() {
-  final String i18nDir = p.join('lib', 'i18n');
-
-  Map<String, dynamic> readLocale(String fileName) =>
-      jsonDecode(File(p.join(i18nDir, fileName)).readAsStringSync())
-          as Map<String, dynamic>;
+  Map<String, String> readLocale(String locale) => appI18nTable(locale);
 
   List<File> onboardingSources() {
     final List<File> files =
@@ -52,7 +48,7 @@ void main() {
   }
 
   test('onboarding keys are actually translated in every locale', () {
-    final Map<String, dynamic> en = readLocale('strings.i18n.json');
+    final Map<String, String> en = readLocale('en');
     final Set<String> keys = <String>{
       for (final String key in en.keys)
         if (key.startsWith('onboarding_')) key,
@@ -71,17 +67,7 @@ void main() {
       measured: 270,
     );
 
-    final List<File> locales =
-        Directory(i18nDir)
-            .listSync()
-            .whereType<File>()
-            .where(
-              (File f) =>
-                  p.basename(f.path).startsWith('strings_') &&
-                  f.path.endsWith('.i18n.json'),
-            )
-            .toList()
-          ..sort((File a, File b) => a.path.compareTo(b.path));
+    final List<String> locales = appI18nLocales()..remove('en');
     expectScanScale(
       locales.length,
       what: 'translation files',
@@ -90,12 +76,8 @@ void main() {
     );
 
     final List<String> untranslated = <String>[];
-    for (final File file in locales) {
-      final String lang = p
-          .basename(file.path)
-          .replaceFirst('strings_', '')
-          .replaceFirst('.i18n.json', '');
-      final Map<String, dynamic> values = readLocale(p.basename(file.path));
+    for (final String lang in locales) {
+      final Map<String, String> values = readLocale(lang);
       for (final String key in keys.toList()..sort()) {
         final Object? english = en[key];
         if (english is! String || !_hasWords(english)) continue;
@@ -110,22 +92,20 @@ void main() {
       isEmpty,
       reason:
           'onboarding strings still carry the English text in a non-English '
-          'locale. Translate them in strings_<lang>.i18n.json (keep key '
-          'order); only list a key in _kIdenticalAllowed when the word is '
+          'locale. Translate them with dart fushi/tool/i18n_sync.dart --set '
+          '<key> <lang> <text>; only list a key in _kIdenticalAllowed when the word is '
           'genuinely spelled the same in that language.\n'
           '${untranslated.join('\n')}',
     );
   });
 
   test('allowlist entries are still needed (no stale exemptions)', () {
-    final Map<String, dynamic> en = readLocale('strings.i18n.json');
+    final Map<String, String> en = readLocale('en');
     final List<String> stale = <String>[];
     _kIdenticalAllowed.forEach((String key, Set<String> langs) {
       for (final String lang in langs) {
         if (lang == '*') continue;
-        final Map<String, dynamic> values = readLocale(
-          'strings_$lang.i18n.json',
-        );
+        final Map<String, String> values = readLocale(lang);
         if (values[key] != en[key]) stale.add('$lang: $key');
       }
     });

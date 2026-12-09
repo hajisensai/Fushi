@@ -1,7 +1,7 @@
 # Sourced (`. "$(dirname "$0")/git_env.sh"`) by every script git itself runs
 # for this repository -- the post-checkout / post-merge hook target
-# (gen_i18n.sh) and the merge drivers (i18n_merge_driver.sh,
-# bugs_index_merge_driver.sh, both through run_repo_dart.sh). Not executable
+# (gen_i18n.sh) and the merge driver (bugs_index_merge_driver.sh, through
+# run_repo_dart.sh). Not executable
 # on its own. The hook block install.sh writes drops the same variables itself
 # before it calls gen_i18n.sh, so a checked-out ref whose script predates this
 # file is covered too.

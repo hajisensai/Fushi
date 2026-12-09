@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
-/// 守卫 `strings_zh-CN.i18n.json` 不再出现 GBK→Latin-1 mojibake（BUG-234 / TODO-289）。
+/// 守卫 zh-CN 文案不再出现 GBK→Latin-1 mojibake（BUG-234 / TODO-289）。
 ///
 /// 事故特征：把 GBK 字节按 Latin-1 错误解码后，简体中文会被存成一串
 /// Latin-1 Supplement / Latin Extended / spacing-modifier / 组合附加符
@@ -54,22 +55,7 @@ void main() {
     late Map<String, String> zhStrings;
 
     setUpAll(() {
-      final file = File(
-        p.join(
-          Directory.current.path,
-          'lib',
-          'i18n',
-          'strings_zh-CN.i18n.json',
-        ),
-      );
-      expect(
-        file.existsSync(),
-        isTrue,
-        reason: 'strings_zh-CN.i18n.json 应存在于 ${file.path}',
-      );
-      zhStrings = _flattenStrings(
-        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
-      );
+      zhStrings = _flattenStrings(appI18nTable('zh-CN'));
       expect(zhStrings, isNotEmpty);
     });
 

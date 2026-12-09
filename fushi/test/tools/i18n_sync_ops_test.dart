@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/i18n_replay_legacy.dart';
+import '../../tool/i18n_source.dart';
 import '../../tool/i18n_sync.dart';
 
 /// `fushi/tool/i18n_sync.dart` 的命令行契约测试。
@@ -36,8 +38,7 @@ void main() {
     return applyI18nOps(
       json: json,
       ops: command.ops,
-      isZhCn: isZhCn,
-      label: 'strings_test.i18n.json',
+      locale: isZhCn ? 'zh-CN' : 'test',
     );
   }
 
@@ -260,8 +261,7 @@ void main() {
       final I18nApplyResult miss = applyI18nOps(
         json: table(),
         ops: command.ops,
-        isZhCn: false,
-        label: 'lib/i18n/strings_test.i18n.json',
+        locale: 'test',
       );
       expect(miss.changed, isFalse, reason: 'locale 不符的文件一字不改');
       expect(miss.json, table());
@@ -283,8 +283,7 @@ void main() {
       final I18nApplyResult hit = applyI18nOps(
         json: table(),
         ops: ops,
-        isZhCn: false,
-        label: 'strings_test.i18n.json',
+        locale: 'test',
       );
       expect(hit.json, <String, dynamic>{
         'alpha': 'A2',
@@ -296,8 +295,7 @@ void main() {
       final I18nApplyResult miss = applyI18nOps(
         json: table(),
         ops: ops,
-        isZhCn: false,
-        label: 'strings_ja.i18n.json',
+        locale: 'ja',
       );
       expect(miss.changed, isFalse);
     });
@@ -311,8 +309,7 @@ void main() {
             source: '{"alpha": "A2", "nope": "X"}',
             origin: 'f.json',
           ),
-          isZhCn: false,
-          label: 'strings_test.i18n.json',
+          locale: 'test',
         ),
         throwsA(isA<I18nOpError>()),
       );
@@ -347,12 +344,6 @@ void main() {
       );
     });
 
-    test('i18nLocaleOfPath：基准文件是 en，其余取文件名后缀', () {
-      expect(i18nLocaleOfPath('lib/i18n/strings.i18n.json'), 'en');
-      expect(i18nLocaleOfPath(r'lib\i18n\strings_zh-CN.i18n.json'), 'zh-CN');
-      expect(i18nLocaleOfPath('strings_pt-BR.i18n.json'), 'pt-BR');
-    });
-
     test('--rename 到字典序别处的名字 → 挪到新名字的有序位置（不破坏全排序）', () {
       final I18nApplyResult result = run(<String>[
         '--rename',
@@ -363,7 +354,7 @@ void main() {
         'beta',
         'gamma',
         'zeta',
-      ], reason: '就地换键会把 zeta 留在首位，守卫 i18n_keys_sorted_guard_test 必红');
+      ], reason: '源文件只按有序存（i18n_source_layout_guard_test），结果必须有序');
       expect(result.json['zeta'], 'A');
     });
 
@@ -389,10 +380,8 @@ void main() {
     });
   });
 
-  /// 旧实现 `--add` 一律追加到文件末尾：任意两条各加 key 的并发分支都改同一处
-  /// 尾部（新条目 + 给原末行补的逗号），17 份 json 每份都冲突。现在插到字典序
-  /// 前驱之后，不同域的新增落在文件不同位置，git 能自动合并。
-  group('--add 插在字典序前驱之后（避免并发分支的尾部合并冲突）', () {
+  /// 结果表一律按 key 有序：源文件只按有序存，新 key 落在它字典序的位置上。
+  group('--add 的结果按字典序就位', () {
     test('插在比它小的最大 key 之后，而不是末尾', () {
       final I18nApplyResult result = run(<String>[
         '--add',
@@ -417,84 +406,9 @@ void main() {
       ], table());
       expect(result.json.keys.first, 'aaa');
     });
-
-    test('文件未全排序时仍按全局前驱定位（不是二分）', () {
-      final I18nApplyResult result = run(
-        <String>['--add', 'b_new', 'X', 'X中'],
-        <String, dynamic>{'c': '1', 'a': '2', 'z': '3', 'b': '4', 'y': '5'},
-      );
-      expect(result.json.keys.toList(), <String>[
-        'c',
-        'a',
-        'z',
-        'b',
-        'b_new',
-        'y',
-      ]);
-    });
-
-    test('补全缺失 key 按基准文件顺序就位，不堆到末尾', () {
-      final Map<String, dynamic> filled = fillMissingKeysInBaseOrder(
-        <String, dynamic>{'c': 'C', 'a': 'A', 'z': 'Z'},
-        <String>['c', 'b', 'a', 'z', 'y'],
-        (String k) => k.toUpperCase(),
-      );
-      expect(filled.keys.toList(), <String>['c', 'b', 'a', 'z', 'y']);
-    });
-
-    test('两条分支各 --add 一个不同域的 key → git merge-file 无冲突', () {
-      final Map<String, dynamic> base = <String, dynamic>{
-        for (final String domain in <String>['anki', 'reader', 'video'])
-          for (int i = 0; i < 4; i++) '${domain}_item_$i': '$domain $i',
-      };
-      String encode(Map<String, dynamic> json) =>
-          '${const JsonEncoder.withIndent('  ').convert(json)}\n';
-      final Map<String, dynamic> ours = run(<String>[
-        '--add',
-        'anki_item_new',
-        'A',
-        'A中',
-      ], base).json;
-      final Map<String, dynamic> theirs = run(<String>[
-        '--add',
-        'video_item_new',
-        'V',
-        'V中',
-      ], base).json;
-
-      final Directory dir = Directory.systemTemp.createTempSync(
-        'i18n_merge_test_',
-      );
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final File oursFile = File('${dir.path}/ours.json')
-        ..writeAsStringSync(encode(ours));
-      final File baseFile = File('${dir.path}/base.json')
-        ..writeAsStringSync(encode(base));
-      final File theirsFile = File('${dir.path}/theirs.json')
-        ..writeAsStringSync(encode(theirs));
-
-      final ProcessResult merge = Process.runSync('git', <String>[
-        'merge-file',
-        oursFile.path,
-        baseFile.path,
-        theirsFile.path,
-      ]);
-      expect(
-        merge.exitCode,
-        0,
-        reason: 'git merge-file 退出码 = 冲突块数；非 0 说明两条新增又撞在一起了',
-      );
-      final Map<String, dynamic> merged =
-          jsonDecode(oursFile.readAsStringSync()) as Map<String, dynamic>;
-      expect(
-        merged.keys,
-        containsAll(<String>['anki_item_new', 'video_item_new']),
-      );
-      expect(merged.length, base.length + 2);
-    });
   });
 
-  group('mergeI18nThreeWay：按 key 三方合并（git 合并驱动的核心）', () {
+  group('mergeI18nThreeWay：按 key 三方合并（i18n_replay_legacy 的核心）', () {
     Map<String, dynamic> base() => <String, dynamic>{'a': '1', 'b': '2'};
 
     test('两边各加相邻 key → 都保留且结果有序，无冲突', () {
@@ -553,194 +467,238 @@ void main() {
       expect(editDelete.conflicts, <String>['a']);
       expect(editDelete.json.containsKey('a'), isFalse);
     });
+  });
 
-    test('renderI18nMergeResult：无冲突时与 encodeI18nJson 逐字节一致', () {
-      final Map<String, dynamic> ours = <String, dynamic>{
-        ...base(),
-        'a_x': 'X',
-        'n': <String, dynamic>{'one': '1', 'other': 'n'},
-      };
-      final I18nMergeResult r = mergeI18nThreeWay(
-        base: base(),
-        ours: ours,
-        theirs: <String, dynamic>{...base(), 'a_y': 'Y'},
-      );
+  group('I18nSource：按域拆分的源文件读写', () {
+    late Directory app;
+    late I18nSource source;
+
+    setUp(() {
+      app = Directory.systemTemp.createTempSync('i18n_source_test_');
+      source = I18nSource(app.path);
+      for (final String d in <String>['video', 'video_player', '_misc']) {
+        Directory('${app.path}/i18n_src/$d').createSync(recursive: true);
+      }
+    });
+    tearDown(() => app.deleteSync(recursive: true));
+
+    test('key 归最长的域名前缀，没有域认领的进 _misc', () {
+      final List<String> domains = <String>['video', 'video_player', 'ai'];
+      expect(i18nDomainOfKey('video_title', domains), 'video');
+      expect(i18nDomainOfKey('video_player_seek', domains), 'video_player');
+      expect(i18nDomainOfKey('video', domains), 'video');
+      expect(i18nDomainOfKey('videos_tab', domains), kI18nMiscDomain);
+      expect(i18nDomainOfKey('aim_help', domains), kI18nMiscDomain);
+      expect(i18nDomainOfKey('ai_chat', domains), 'ai');
+    });
+
+    test('writeAll 按域分文件、每份有序，readLocale 合回整表', () {
+      final I18nWriteResult r = source.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{
+          'video_title': 'Title',
+          'other_key': 'Other',
+          'video_player_seek': 'Seek',
+          'video_a': 'A',
+        },
+      });
+      expect(r.written, <String>[
+        'i18n_src/_misc/en.json',
+        'i18n_src/video/en.json',
+        'i18n_src/video_player/en.json',
+      ]);
       expect(
-        renderI18nMergeResult(r, ours: ours, theirs: base()),
-        encodeI18nJson(r.json),
+        File('${app.path}/i18n_src/video/en.json').readAsStringSync(),
+        encodeI18nJson(<String, dynamic>{
+          'video_a': 'A',
+          'video_title': 'Title',
+        }),
+      );
+      expect(source.readLocale('en').keys.toList(), <String>[
+        'other_key',
+        'video_a',
+        'video_player_seek',
+        'video_title',
+      ]);
+      expect(source.locales(), <String>['en']);
+
+      final I18nWriteResult again = source.writeAll(
+        <String, Map<String, dynamic>>{'en': source.readLocale('en')},
+      );
+      expect(again.changed, isFalse, reason: '内容不变就一个文件都不写');
+    });
+
+    test('域里的 key 全删光 → 删文件，域目录空了也删', () {
+      source.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{'video_player_seek': 'Seek', 'x': 'X'},
+      });
+      final I18nWriteResult r = source.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{'x': 'X'},
+      });
+      expect(r.deleted, <String>['i18n_src/video_player/en.json']);
+      expect(
+        Directory('${app.path}/i18n_src/video_player').existsSync(),
+        isFalse,
       );
     });
 
-    test('renderI18nMergeResult：冲突 key 两边都写进冲突块，不静默取 ours', () {
-      final Map<String, dynamic> ours = <String, dynamic>{
-        'a': 'ours',
-        'c': 'C',
-      };
-      final Map<String, dynamic> theirs = <String, dynamic>{
-        'a': 'theirs',
-        'b': '2',
-      };
-      final I18nMergeResult r = mergeI18nThreeWay(
-        base: base(),
-        ours: ours,
-        theirs: theirs,
-      );
-      // a：两边改成不同值；b：ours 删、theirs 未动 → 删除生效；c：ours 新增。
-      expect(r.conflicts, <String>['a']);
-      final String text = renderI18nMergeResult(r, ours: ours, theirs: theirs);
-      expect(
-        text,
-        '{\n'
-        '<<<<<<< ours\n'
-        '  "a": "ours",\n'
-        '=======\n'
-        '  "a": "theirs",\n'
-        '>>>>>>> theirs\n'
-        '  "c": "C"\n'
-        '}\n',
-      );
-      expect(
-        () => jsonDecode(text),
-        throwsFormatException,
-        reason: '留着冲突块的文件必须解析失败，误提交时 slang / 守卫当场拦住',
-      );
+    test('同一 key 出现在两个域 / 值不是字符串 → I18nSourceError', () {
+      File(
+        '${app.path}/i18n_src/_misc/en.json',
+      ).writeAsStringSync('{\n  "video_a": "A"\n}\n');
+      File(
+        '${app.path}/i18n_src/video/en.json',
+      ).writeAsStringSync('{\n  "video_a": "B"\n}\n');
+      expect(() => source.readLocale('en'), throwsA(isA<I18nSourceError>()));
+      File(
+        '${app.path}/i18n_src/_misc/en.json',
+      ).writeAsStringSync('{\n  "x": 1\n}\n');
+      expect(() => source.readLocale('en'), throwsA(isA<I18nSourceError>()));
+    });
 
-      // 一边删、一边改：删的那侧在冲突块里是空段。
-      final Map<String, dynamic> deleted = <String, dynamic>{'b': '2'};
-      final I18nMergeResult editDelete = mergeI18nThreeWay(
-        base: base(),
-        ours: deleted,
-        theirs: theirs,
-      );
+    test('assemble 写出 slang 读的整体表（en 是 strings.i18n.json）', () {
+      source.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{'video_a': 'A', 'x': 'X'},
+        'zh-CN': <String, dynamic>{'video_a': '甲', 'x': '叉'},
+      });
+      expect(source.assemble(), <String>[
+        '$kI18nAssembledDir/strings.i18n.json',
+        '$kI18nAssembledDir/strings_zh-CN.i18n.json',
+      ]);
       expect(
-        renderI18nMergeResult(editDelete, ours: deleted, theirs: theirs),
-        '{\n'
-        '<<<<<<< ours\n'
-        '=======\n'
-        '  "a": "theirs",\n'
-        '>>>>>>> theirs\n'
-        '  "b": "2"\n'
-        '}\n',
+        File(
+          '${app.path}/$kI18nAssembledDir/strings_zh-CN.i18n.json',
+        ).readAsStringSync(),
+        encodeI18nJson(<String, dynamic>{'video_a': '甲', 'x': '叉'}),
       );
     });
 
-    test('真 git 仓库：两分支加字典序相邻的 key，驱动接上后 git merge 无冲突', () {
+    test('两条分支各加不同域的 key → 改的是不同文件，互不相碰', () {
+      source.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{'video_a': 'A', 'x': 'X'},
+      });
+      final Map<String, String> base = source.readLocale('en');
+      final I18nWriteResult ours = source.writeAll(
+        <String, Map<String, dynamic>>{
+          'en': applyI18nOps(
+            json: base,
+            ops: parseI18nCommand(<String>['--add', 'video_b', 'B', 'B']).ops,
+            locale: 'en',
+          ).json,
+        },
+        dryRun: true,
+      );
+      final I18nWriteResult theirs = source.writeAll(
+        <String, Map<String, dynamic>>{
+          'en': applyI18nOps(
+            json: base,
+            ops: parseI18nCommand(<String>['--add', 'y', 'Y', 'Y']).ops,
+            locale: 'en',
+          ).json,
+        },
+        dryRun: true,
+      );
+      expect(ours.written, <String>['i18n_src/video/en.json']);
+      expect(theirs.written, <String>['i18n_src/_misc/en.json']);
+    });
+  });
+
+  group('--add-domain', () {
+    test('解析成 AddDomainOp；不像 key 前缀的名字报 usage error', () {
+      final List<I18nOp> ops = parseI18nCommand(<String>[
+        '--add-domain',
+        'video_player',
+      ]).ops;
+      expect(ops.single, isA<AddDomainOp>());
+      expect((ops.single as AddDomainOp).prefix, 'video_player');
+      for (final String bad in <String>['Video', '_misc', 'a-b', 'a__b']) {
+        expect(
+          () => parseI18nCommand(<String>['--add-domain', bad]),
+          throwsA(isA<I18nUsageError>()),
+          reason: bad,
+        );
+      }
+    });
+  });
+
+  group('i18n_replay_legacy：旧整体 json 上的改动搬到 i18n_src', () {
+    test('分支加 / 删 / 改的 key 落到当前源上，develop 自己的改动保留', () {
+      final ({Map<String, Map<String, dynamic>> tables, List<String> conflicts})
+      r = replayLegacyI18n(
+        legacyBase: <String, Map<String, dynamic>>{
+          'en': <String, dynamic>{'a': '1', 'b': '2', 'c': '3'},
+        },
+        legacyHead: <String, Map<String, dynamic>>{
+          'en': <String, dynamic>{'a': '1!', 'c': '3', 'n': 'new'},
+        },
+        current: <String, Map<String, String>>{
+          'en': <String, String>{'a': '1', 'b': '2', 'c': 'dev', 'd': 'D'},
+          'ja': <String, String>{'a': 'ア'},
+        },
+      );
+      expect(r.conflicts, isEmpty);
+      expect(r.tables.keys, <String>['en'], reason: 'ja 分支没动，不写');
+      expect(r.tables['en'], <String, dynamic>{
+        'a': '1!',
+        'c': 'dev',
+        'd': 'D',
+        'n': 'new',
+      });
+    });
+
+    test('两边把同一 key 改成不同值 → 报冲突、保留当前值', () {
+      final ({Map<String, Map<String, dynamic>> tables, List<String> conflicts})
+      r = replayLegacyI18n(
+        legacyBase: <String, Map<String, dynamic>>{
+          'zh-CN': <String, dynamic>{'a': '旧'},
+        },
+        legacyHead: <String, Map<String, dynamic>>{
+          'zh-CN': <String, dynamic>{'a': '分支'},
+        },
+        current: <String, Map<String, String>>{
+          'zh-CN': <String, String>{'a': '主线'},
+        },
+      );
+      expect(r.conflicts, <String>['zh-CN: a']);
+      expect(r.tables, isEmpty);
+    });
+
+    test('readLegacyI18nTables 从 git 提交里读旧布局（没有就是空表）', () {
       final Directory repo = Directory.systemTemp.createTempSync(
-        'i18n_driver_e2e_',
+        'i18n_legacy_repo_',
       );
       addTearDown(() => repo.deleteSync(recursive: true));
-      // 与 tool/setup_worktree.ps1 注册的命令同形：经入口脚本，不直接起 dart。
-      final String entry = File(
-        '../tool/git_hooks/i18n_merge_driver.sh',
-      ).absolute.path.replaceAll('\\', '/');
-
-      ProcessResult git(List<String> args) {
-        final ProcessResult r = Process.runSync('git', <String>[
-          '-c',
-          'user.name=t',
-          '-c',
-          'user.email=t@t',
-          '-c',
-          'commit.gpgsign=false',
-          ...args,
-        ], workingDirectory: repo.path);
-        return r;
-      }
-
-      void write(Map<String, dynamic> json) => File(
-        '${repo.path}/s.i18n.json',
-      ).writeAsStringSync(encodeI18nJson(json));
-
-      expect(git(<String>['init', '-q', '-b', 'main']).exitCode, 0);
-      git(<String>['config', 'core.autocrlf', 'false']);
-      git(<String>[
-        'config',
-        'merge.fushi-i18n-json.driver',
-        'sh "$entry" %O %A %B',
+      ProcessResult git(List<String> args) => Process.runSync('git', <String>[
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'commit.gpgsign=false',
+        '-C',
+        repo.path,
+        ...args,
       ]);
+      expect(git(<String>['init', '-q']).exitCode, 0);
+      File('${repo.path}/README').writeAsStringSync('x\n');
+      expect(git(<String>['add', '.']).exitCode, 0);
+      expect(git(<String>['commit', '-q', '-m', 'empty']).exitCode, 0);
+      expect(readLegacyI18nTables(repo.path, 'HEAD'), isEmpty);
+
+      File('${repo.path}/${legacyI18nPath('en')}')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{\n  "a": "A"\n}\n');
       File(
-        '${repo.path}/.gitattributes',
-      ).writeAsStringSync('*.i18n.json merge=fushi-i18n-json\n');
-      write(<String, dynamic>{'a': '1', 'b': '2'});
-      git(<String>['add', '.']);
-      git(<String>['commit', '-q', '-m', 'base']);
-
-      git(<String>['checkout', '-q', '-b', 'feature']);
-      write(<String, dynamic>{'a': '1', 'a_y': 'Y', 'b': '2'});
-      git(<String>['commit', '-q', '-am', 'theirs']);
-
-      git(<String>['checkout', '-q', 'main']);
-      write(<String, dynamic>{'a': '1', 'a_x': 'X', 'b': '2'});
-      git(<String>['commit', '-q', '-am', 'ours']);
-
-      final ProcessResult merge = git(<String>[
-        'merge',
-        '--no-edit',
-        '-q',
-        'feature',
-      ]);
-      expect(
-        merge.exitCode,
-        0,
-        reason:
-            '相邻 key 按行合并必冲突，驱动没生效才会到这里：'
-            '${merge.stdout}${merge.stderr}',
-      );
-      final Map<String, dynamic> merged =
-          jsonDecode(File('${repo.path}/s.i18n.json').readAsStringSync())
-              as Map<String, dynamic>;
-      expect(merged.keys.toList(), <String>['a', 'a_x', 'a_y', 'b']);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    /// 失败安全：驱动报冲突 / 吃不下输入时，%A 必须同时带着两边的内容。旧实现
-    /// 冲突时把 ours 的值写成一份「看起来已合好」的合法 JSON、非 JSON 输入时
-    /// 原样留下 ours——`git add` 一下 theirs 的改动就静默没了。
-    group('驱动进程（失败安全）', () {
-      final String driver = File('tool/i18n_merge_driver.dart').absolute.path;
-      late Directory dir;
-      setUp(() => dir = Directory.systemTemp.createTempSync('i18n_driver_'));
-      tearDown(() => dir.deleteSync(recursive: true));
-
-      ProcessResult runDriver(String base, String ours, String theirs) {
-        File('${dir.path}/O').writeAsStringSync(base);
-        File('${dir.path}/A').writeAsStringSync(ours);
-        File('${dir.path}/B').writeAsStringSync(theirs);
-        // runInShell：Windows 上 PATH 里的 dart 可能是 dart.bat（Flutter SDK 的
-        // bin/），CreateProcess 直接起不了 .bat。git 起驱动时同样经 shell。
-        return Process.runSync('dart', <String>[
-          driver,
-          '${dir.path}/O',
-          '${dir.path}/A',
-          '${dir.path}/B',
-        ], runInShell: true);
-      }
-
-      test('同 key 两边不同值 → 退出码 1，%A 留冲突块含两边的值', () {
-        final ProcessResult r = runDriver(
-          encodeI18nJson(<String, dynamic>{'a': '1', 'b': '2'}),
-          encodeI18nJson(<String, dynamic>{'a': 'ours', 'b': '2'}),
-          encodeI18nJson(<String, dynamic>{'a': 'theirs', 'b': '2', 'c': 'C'}),
-        );
-        expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
-        final String out = File('${dir.path}/A').readAsStringSync();
-        expect(out, contains('<<<<<<< ours\n  "a": "ours",\n'));
-        expect(out, contains('=======\n  "a": "theirs",\n>>>>>>> theirs\n'));
-        expect(out, contains('  "c": "C"\n'), reason: '非冲突的 theirs 新增照常合入');
-        expect(r.stderr, contains('a'));
-      }, timeout: const Timeout(Duration(minutes: 2)));
-
-      test('输入不是 JSON → 退回 git merge-file 按行合并，%A 带两边的行', () {
-        const String base = '{\n  "a": "1"\n}\n';
-        final ProcessResult r = runDriver(
-          base,
-          '{\n<<<<<<< x\n  "a": "ours"\n=======\n  "a": "o2"\n>>>>>>> y\n}\n',
-          '{\n  "a": "theirs"\n}\n',
-        );
-        expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
-        final String out = File('${dir.path}/A').readAsStringSync();
-        expect(out, contains('"a": "theirs"'), reason: 'theirs 的内容不能被丢掉');
-        expect(out, contains('>>>>>>> theirs'));
-      }, timeout: const Timeout(Duration(minutes: 2)));
+        '${repo.path}/${legacyI18nPath('zh-CN')}',
+      ).writeAsStringSync('{\n  "a": "甲"\n}\n');
+      expect(git(<String>['add', '.']).exitCode, 0);
+      expect(git(<String>['commit', '-q', '-m', 'legacy']).exitCode, 0);
+      expect(readLegacyI18nTables(repo.path, 'HEAD'), <String, Object>{
+        'en': <String, dynamic>{'a': 'A'},
+        'zh-CN': <String, dynamic>{'a': '甲'},
+      });
+      expect(legacyI18nLocale('strings.i18n.json'), 'en');
+      expect(legacyI18nLocale('strings_pt-BR.i18n.json'), 'pt-BR');
+      expect(legacyI18nLocale('strings.g.dart'), isNull);
     });
   });
 }

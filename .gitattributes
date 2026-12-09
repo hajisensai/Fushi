@@ -58,8 +58,8 @@ fushi/assets/attribution/tmdb/blue_square_1.svg binary
 
 # 自定义合并驱动的命令都由 tool/git_hooks/install.sh 写进 git config（setup_worktree.ps1 /
 # bootstrap.sh 调它）。只对本地合并生效，GitHub 网页合并不认；没注册时 git 退回按行合并。
-# i18n json 按 key 三方合并（fushi/tool/i18n_merge_driver.dart）。
-fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json
+# （界面文案不再需要合并驱动：真相源按域拆在 fushi/i18n_src/<域>/<语言>.json，
+# 不同域的改动落在不同文件里，见 fushi/tool/i18n_source.dart。）
 
 # docs/BUGS.md 是生成的索引表，只有一个写入方：develop 上的 bug-number-settle.yml（2026-12-08）。
 # PR 不改索引区，所以 PR 与 develop 两边至多一边改它，GitHub 的按行合并就不冲突——不靠本驱动

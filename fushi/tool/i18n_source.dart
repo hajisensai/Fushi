@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/i18n_src/**
+
 // The one reader / writer of the app's UI strings source: fushi/i18n_src/.
 //
 // Layout (tracked):
