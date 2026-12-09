@@ -889,7 +889,8 @@ abstract final class AdminEndpoints {
     id: 'server.admin.progress-only.delete',
     method: 'DELETE',
     pattern: '$kAdminProgressOnlyPath/:kind/:key',
-    paths: CtlPathStyle.span,
+    // 两个 `:段`，按段匹配、逐段解码（key 里的 `/` 由调用方编码成 %2F）。
+    paths: CtlPathStyle.segments,
     summary:
         'Delete one progress-only record (kind: book / audiobook / video).',
     params: <OpParam>[

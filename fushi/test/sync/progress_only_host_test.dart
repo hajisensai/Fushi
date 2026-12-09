@@ -43,6 +43,23 @@ Future<void> _insertVideo(FushiDatabase db, String uid) => db.upsertVideoBook(
   ),
 );
 
+/// 不经 [FushiDatabase.insertEpubBook] 直接插一整行书（uid 固定 `u-1`，旧版本 / 备份合并
+/// 的整行写入形态）：收养不依赖任何入库点。
+Future<void> _insertBookRow(FushiDatabase db) => db
+    .into(db.epubBooks)
+    .insert(
+      EpubBooksCompanion.insert(
+        bookKey: 'vol 1',
+        uid: const Value<String>('u-1'),
+        title: 'vol 1',
+        epubPath: '/tmp/a.epub',
+        extractDir: StoredPath.external('/tmp/a'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+      ),
+    );
+
 RemoteBookProgress _p(int section, int at) => RemoteBookProgress(
   sectionIndex: section,
   normCharOffset: section * 10,
@@ -211,12 +228,8 @@ void main() {
           createdAt: 100,
         ),
       );
-      // 绕过入库单点直接 SQL 插书（备份合并的形态），再放一条更新的位置。
-      await db.customStatement(
-        'INSERT INTO epub_books (book_key, uid, title, epub_path, extract_dir, '
-        "chapter_count, chapters_json, imported_at) VALUES ('vol 1', 'u-1', "
-        "'vol 1', '/tmp/a.epub', '/tmp/a', 1, '[]', 1)",
-      );
+      // 绕过入库单点直接整行插书（备份合并的形态），再放一条更新的位置。
+      await _insertBookRow(db);
       await db.upsertReaderPosition(
         const ReaderPositionsCompanion(
           bookUid: Value('u-1'),
@@ -240,11 +253,7 @@ void main() {
           createdAt: 100,
         ),
       );
-      await db.customStatement(
-        'INSERT INTO epub_books (book_key, uid, title, epub_path, extract_dir, '
-        "chapter_count, chapters_json, imported_at) VALUES ('vol 1', 'u-1', "
-        "'vol 1', '/tmp/a.epub', '/tmp/a', 1, '[]', 1)",
-      );
+      await _insertBookRow(db);
       await svc.livePositions.putBookProgressChecked('other', _p(1, now));
       expect(await db.getProgressOnlyBook('vol 1'), isNull);
       expect((await db.getReaderPosition('u-1'))!.sectionIndex, 5);

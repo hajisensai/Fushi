@@ -109,6 +109,10 @@ mixin _LivePushEndpoints
     if (res.statusCode >= 300) {
       _checkStatus(res.statusCode, label, serverReason: res.errorBody);
     }
+    // 同其它 live 读口：带 [kLiveWriteHeader] 的成功响应记下 host 支持带回执的写入。host
+    // 库里没有的条目单条 GET 会 404（不带头），不在这里记的话随后的 PUT 会退回旧契约，
+    // 带不上 `createProgressOnly`。
+    _noteLiveWriteSupport(res);
     return res.decodeObject((Map<String, dynamic> json) {
       final Object? positions = json[kProgressOnlyPositionsKey];
       if (positions is! Map) {
