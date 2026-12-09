@@ -1339,7 +1339,6 @@ class MediaTrackingService {
     return (statuses: result, queued: queued);
   }
 
-  /// The home page's view of tracking; see [MediaTrackingHomeSnapshot].
   /// [MediaTrackingHomeSnapshot.seriesVolumeBooks] of [sends]: for each
   /// series-link send, the book the series link numbers as the volume it sent.
   /// One coverage plan per card, without read progress (numbers do not depend
@@ -1392,6 +1391,7 @@ class MediaTrackingService {
     return out;
   }
 
+  /// The home page's view of tracking; see [MediaTrackingHomeSnapshot].
   Future<MediaTrackingHomeSnapshot> loadHomeSnapshot() async {
     final List<MediaTrackingMappingRow> mappings = await _repository
         .listMappings();

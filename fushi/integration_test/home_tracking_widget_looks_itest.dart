@@ -117,8 +117,8 @@ Future<void> _seed(AppModel appModel) async {
       VideoBooksCompanion.insert(
         bookUid: show.key,
         title: show.title,
-        videoPath: 'C:/fixtures/${show.key}.mp4',
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored('C:/fixtures/${show.key}.mp4'),
+        coverPath: Value<StoredPath?>(rootRegistry.toStored(cover.path)),
         language: const Value<String>('ja'),
       ),
     );
@@ -299,7 +299,7 @@ void main() {
         String look,
         HomeWidgetSize size,
       ) async {
-        await appModel.setHomeWidgetLayout(_layout(size));
+        await appModel.prefsRepo.setHomeWidgetLayout(_layout(size));
         HomePage.debugSelectTab?.call(HomeTab.home);
         _register(appModel);
         await _settle(tester, 20);
@@ -332,9 +332,13 @@ void main() {
             ('md3-poster', 'material', ShellContentLayout.collage),
             ('apple', 'glass', ShellContentLayout.grid),
           ]) {
-        await appModel.themeNotifier.setDesignSystem(design);
-        await appModel.setGlassMaterial(FushiGlassMaterial.off);
-        await appModel.setShellContentLayout(layout);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          design,
+        );
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+          FushiGlassMaterial.off,
+        );
+        await appModel.themeNotifier.setShellContentLayout(layout);
 
         await _queue(appModel, const <(String, _Show, int, String?)>[]);
         for (final HomeWidgetSize size in look == 'md3-card' ? all : few) {
@@ -358,8 +362,12 @@ void main() {
         }
       }
 
-      await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.setShellContentLayout(ShellContentLayout.grid);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
+      await appModel.themeNotifier.setShellContentLayout(
+        ShellContentLayout.grid,
+      );
       _log('feed shots: $feedShots');
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {
