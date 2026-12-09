@@ -1627,9 +1627,11 @@ class SrsAnkiConnectHandler {
       s.store,
       ids,
     );
-    final Map<String, SrsNoteView?> notes = await s.store.notes(<String>{
+    // 至多 [kSrsNoteViewsMax] 张卡，笔记也就至多一块视图（[SrsNoteViewChunks.forEachNoteViews]）。
+    final Map<String, SrsNoteView?> notes = <String, SrsNoteView?>{};
+    await s.store.forEachNoteViews(<String>[
       for (final SrsCardCacheRow c in rows.values) c.noteId,
-    });
+    ], notes.addAll);
     final List<Object?> out = <Object?>[];
     for (int k = 0; k < ids.length; k++) {
       final int n = ids[k];

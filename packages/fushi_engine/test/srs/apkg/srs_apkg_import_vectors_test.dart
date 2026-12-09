@@ -220,7 +220,7 @@ Future<Map<String, Object?>> _dump(
   final List<String> noteIds = (await store.entityIds(
     SrsEntityKind.note,
   )).toList()..sort();
-  final Map<String, SrsNoteView?> notes = await store.notes(noteIds);
+  final Map<String, SrsNoteView?> notes = await store.notesForTesting(noteIds);
   final List<SrsCardCacheRow> cards = (await store.allCardRows())
     ..sort((SrsCardCacheRow a, SrsCardCacheRow b) => a.id.compareTo(b.id));
   final Map<String, List<SrsReviewLog>> logs = await store.logsOfCards(<String>[

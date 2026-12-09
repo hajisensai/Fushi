@@ -773,12 +773,21 @@ void main() {
       );
       expect((applied.noteCount, applied.conflicts), (1, 0));
       expect((await host.store.note(note))!.field(exprId), '狸');
-      await expectLater(
-        remote.notes(<String>[
-          for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i',
-        ]),
-        throwsArgumentError,
+      // notes() 只收一块（BUG-5651）；成批走 forEachNoteViews，远程上每块一次往返。
+      expect(
+        (await remote.notes(SrsNoteIdChunk.one(note)))[note]?.field(exprId),
+        '狸',
       );
+      final List<String> seen = <String>[];
+      await remote.forEachNoteViews(<String>[note, 'missing'], (
+        Map<String, SrsNoteView?> chunk,
+      ) {
+        seen.addAll(<String>[
+          for (final MapEntry<String, SrsNoteView?> e in chunk.entries)
+            '${e.key}:${e.value != null}',
+        ]);
+      });
+      expect(seen, <String>['$note:true', 'missing:false']);
 
       final ({int newCards, int reviews}) ext = await remote.extendTodayLimits(
         host.store.defaultDeckId,

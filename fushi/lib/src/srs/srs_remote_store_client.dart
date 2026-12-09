@@ -802,18 +802,16 @@ class SrsRemoteStore implements SrsCollection {
       _invoke(SrsCollectionOp.preview, cardId);
 
   @override
-  Future<SrsNoteView?> note(String id) async => (await notes(<String>[id]))[id];
+  Future<SrsNoteView?> note(String id) async =>
+      (await notes(SrsNoteIdChunk.one(id)))[id];
 
-  /// 一次至多 [kSrsNoteViewsMax] 个 ID（[SrsCollection.notes]；主机的 `notes` 操作按同一上限收请求），成批读走
-  /// [SrsNoteViewChunks.forEachNoteViews]（每块一次往返）。
+  /// 一块一次往返（[SrsCollection.notes] 只收一块；主机的 `notes` 操作按同一上限 [kSrsNoteViewsMax] 收请求），成批读
+  /// 走 [SrsNoteViewChunks.forEachNoteViews]。
   @override
-  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
+  Future<Map<String, SrsNoteView?>> notes(SrsNoteIdChunk chunk) async {
     const SrsCollectionOp<List<String>, List<SrsKernelView>> op =
         SrsCollectionOp.notes;
-    final List<String> list = ids.toSet().toList();
-    srsCheckNoteViewsRead(list.length);
-    if (list.isEmpty) return <String, SrsNoteView?>{};
-    final List<SrsKernelView> wire = await _invoke(op, list);
+    final List<SrsKernelView> wire = await _invoke(op, chunk.ids);
     final Map<String, SrsNoteView> byId = <String, SrsNoteView>{
       for (final SrsNoteView v in _parse(
         op.wire,
@@ -821,7 +819,9 @@ class SrsRemoteStore implements SrsCollection {
       ))
         v.id: v,
     };
-    return <String, SrsNoteView?>{for (final String id in list) id: byId[id]};
+    return <String, SrsNoteView?>{
+      for (final String id in chunk.ids) id: byId[id],
+    };
   }
 
   /// 主机读笔记缓存行（`noteStates`），一次至多 [kSrsEntityViewsBatchMax] 条，多了分批。

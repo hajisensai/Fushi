@@ -456,7 +456,7 @@ void main() {
             matchScope: SrsTextMatchScope.noteType,
           );
       Future<List<String>> guids(SrsDbStore s) async => <String>[
-        for (final SrsNoteView? n in (await s.notes(
+        for (final SrsNoteView? n in (await s.notesForTesting(
           await s.entityIds(SrsEntityKind.note),
         )).values)
           if (n != null && n.deletedAt == null) n.guid,

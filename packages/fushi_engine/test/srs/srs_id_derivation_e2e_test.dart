@@ -260,7 +260,7 @@ void main() {
       contains(expression),
     );
     expect(
-      (await store.notes(<String>[
+      (await store.notesForTesting(<String>[
         saltedNote,
         ids.note('g97-old'),
       ])).values.map((SrsNoteView? v) => v?.field(expression)),

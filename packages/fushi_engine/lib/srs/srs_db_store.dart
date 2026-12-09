@@ -3144,12 +3144,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         )).views,
       );
 
-  /// 一组笔记的内核视图（`read note_views`；按 ID 分块，每块一条读命令）。
-  Future<List<SrsKernelView>> kernelNoteViews(Iterable<String> ids) =>
-      _kernelViewsChunked(
-        ids,
-        (List<String> chunk) async => (await _kernelNoteViews(chunk)).views,
-      );
+  /// 一块笔记的内核视图（`read note_views`，一条读命令）。与 [notes] 同样只收一块（[SrsNoteIdChunk]，BUG-5651）。
+  Future<List<SrsKernelView>> kernelNoteViews(SrsNoteIdChunk chunk) async =>
+      (await _kernelNoteViews(chunk.ids)).views;
 
   Future<List<SrsKernelView>> _kernelViewsChunked(
     Iterable<String> ids,
@@ -3166,17 +3163,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return out;
   }
 
-  /// 一组笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按输入顺序去重）：一条内核读命令（[_noteViews]）。
-  /// 一次至多 [kSrsNoteViewsMax] 个 ID（[SrsCollection.notes]）：以前按块读、却把每块 `addAll` 进同一张表，调用方
-  /// 拿任意大的选区一次收齐全部视图与修改记录（BUG-5651）；成批读走 [SrsNoteViewChunks.forEachNoteViews] /
-  /// [noteStates]。
+  /// 一块笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按块内顺序）：一条内核读命令（[_noteViews]）。
+  /// 只收一块（[SrsNoteIdChunk]）：以前收任意多的 ID、按块读却把每块 `addAll` 进同一张表，调用方拿任意大的选区一次
+  /// 收齐全部视图与修改记录（BUG-5651）；成批读走 [SrsNoteViewChunks.forEachNoteViews] / [noteStates]。
   @override
-  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
-    final List<String> wanted = ids.toSet().toList();
-    srsCheckNoteViewsRead(wanted.length);
-    srsDebugMaxNotesPerRead = max(srsDebugMaxNotesPerRead, wanted.length);
-    if (wanted.isEmpty) return <String, SrsNoteView?>{};
-    return _noteViews(wanted);
+  Future<Map<String, SrsNoteView?>> notes(SrsNoteIdChunk chunk) async {
+    srsDebugMaxNotesPerRead = max(srsDebugMaxNotesPerRead, chunk.ids.length);
+    return _noteViews(chunk.ids);
   }
 
   /// [SrsCollection.noteStates] 的本机实现：按块只读笔记缓存的五列，不物化笔记。缓存行里是规范 ID（`notes` 读不回显
@@ -6514,32 +6507,33 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// [sortLabelsOf] 的兜底：排序字段为空的笔记按笔记类型的字段顺序取第一个非空字段（与 `sort_field` 同口径：
   /// [ankiStripHtml] 后去首尾空白、至多 200 个 UTF-16 码元），类型里没有的字段排在后面。读的是物化视图（含已删除的），
-  /// 不按条读。
+  /// 按块读（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块的视图，只留下标签文字（BUG-5651）。
   Future<Map<String, String>> _contentLabelsOf(List<String> noteIds) async {
-    if (noteIds.isEmpty) return const <String, String>{};
     final Map<String, String> out = <String, String>{};
-    for (final SrsNoteView? n in (await notes(noteIds)).values) {
-      if (n == null) continue;
-      final SrsNoteTypeView? type = await noteType(n.noteTypeId);
-      final List<String> order = <String>[
-        ...?type?.fields.map((SrsFieldDef f) => f.id),
-        for (final String id in n.fields.keys)
-          if (type == null || !type.fields.any((SrsFieldDef f) => f.id == id))
-            id,
-      ];
-      for (final String fieldId in order) {
-        final String text = ankiStripHtml(n.field(fieldId)).trim();
-        if (text.isEmpty) continue;
-        // 截断不劈开代理对。
-        final int cut = text.length <= 200
-            ? text.length
-            : (text.codeUnitAt(199) & 0xFC00) == 0xD800
-            ? 199
-            : 200;
-        out[n.id] = text.substring(0, cut);
-        break;
+    await forEachNoteViews(noteIds, (Map<String, SrsNoteView?> chunk) async {
+      for (final SrsNoteView? n in chunk.values) {
+        if (n == null) continue;
+        final SrsNoteTypeView? type = await noteType(n.noteTypeId);
+        final List<String> order = <String>[
+          ...?type?.fields.map((SrsFieldDef f) => f.id),
+          for (final String id in n.fields.keys)
+            if (type == null || !type.fields.any((SrsFieldDef f) => f.id == id))
+              id,
+        ];
+        for (final String fieldId in order) {
+          final String text = ankiStripHtml(n.field(fieldId)).trim();
+          if (text.isEmpty) continue;
+          // 截断不劈开代理对。
+          final int cut = text.length <= 200
+              ? text.length
+              : (text.codeUnitAt(199) & 0xFC00) == 0xD800
+              ? 199
+              : 200;
+          out[n.id] = text.substring(0, cut);
+          break;
+        }
       }
-    }
+    });
     return out;
   }
 

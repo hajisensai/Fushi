@@ -1422,7 +1422,7 @@ class SrsRemoteStoreService {
     if (d == null) return null;
     return (
       card: d.card,
-      note: (await store.kernelNoteViews(<String>[d.note.id])).single,
+      note: (await store.kernelNoteViews(SrsNoteIdChunk.one(d.note.id))).single,
       type: (await _typeRefs(store, <String>[d.noteType.id])).single,
       templateId: d.template?.id,
       deckName: d.deckName,
@@ -1549,7 +1549,11 @@ class SrsRemoteStoreService {
     ),
     SrsCollectionOp.notes => _Handler<List<String>, List<SrsKernelView>>(
       SrsCollectionOp.notes,
-      (SrsDbStore s, List<String> ids) => s.kernelNoteViews(ids),
+      // 请求解码已按 [kSrsNoteViewsMax] 收（[SrsCollectionOp.notes]），这里至多一块。
+      (SrsDbStore s, List<String> ids) async => <SrsKernelView>[
+        for (final SrsNoteIdChunk c in SrsNoteIdChunk.split(ids))
+          ...await s.kernelNoteViews(c),
+      ],
     ),
     SrsCollectionOp.noteTypeRefs =>
       _Handler<List<String>, List<SrsRemoteTypeRef>>(

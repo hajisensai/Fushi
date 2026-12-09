@@ -2,8 +2,9 @@
 //
 // 机制：`SrsCollection.notes(ids)` 以前按块读、却把每块收进同一张表，任意大的选区一次收齐全部笔记视图（每条
 // 字段正文 + 整段修改记录，几十 KB）——浏览器全选一万多条删除 / 改标签（撤销录制）、批量改字段 / 查找替换、删字段
-// 前的计数、导出、文本导入、AnkiConnect 批量动作都这样，内存涨到几 GB。修后 `notes()` 一次至多 kSrsNoteViewsMax 个
-// ID（超了抛 ArgumentError），成批读者走 `forEachNoteViews`（按块、用完即丢）或 `noteStates`（只读笔记缓存行）。
+// 前的计数、导出、文本导入、AnkiConnect 批量动作都这样，内存涨到几 GB。修后 `notes()` 只收一块
+// （SrsNoteIdChunk，至多 kSrsNoteViewsMax 个 ID，只能由 split / one 得到——整个选区一次物化在类型上写不出来），成批
+// 读者走 `forEachNoteViews`（按块、用完即丢）或 `noteStates`（只读笔记缓存行）。
 //
 // 这里在跨过一块的选区（kSrsNoteViewsMax + 37 条笔记）上跑每个成批动作，钉住 Dart 侧单次物化的笔记数
 // （srsDebugMaxNotesPerRead）：只要标签 / 删除 / 类型的路径为 0，要正文的路径不超过一块；结果照旧正确。
@@ -102,13 +103,39 @@ void main() {
   });
 
   test(
-    'notes() 一次至多 kSrsNoteViewsMax 个 ID；forEachNoteViews 按块读完整个选区',
+    'notes() 只收一块：split 去重保序切成至多 kSrsNoteViewsMax 的块；forEachNoteViews 按块读完整个选区',
     () async {
+      final List<SrsNoteIdChunk> chunks = SrsNoteIdChunk.split(<String>[
+        ...ids,
+        ids.first,
+      ]);
       expect(
-        (await s.notes(ids.sublist(0, kSrsNoteViewsMax))).length,
+        <int>[for (final SrsNoteIdChunk c in chunks) c.ids.length],
+        <int>[kSrsNoteViewsMax, kNotes - kSrsNoteViewsMax],
+      );
+      expect(<String>[for (final SrsNoteIdChunk c in chunks) ...c.ids], ids);
+      expect(SrsNoteIdChunk.split(const <String>[]), isEmpty);
+      expect(
+        SrsNoteIdChunk.split(ids, size: 7).map((SrsNoteIdChunk c) => c.ids),
+        everyElement(hasLength(lessThanOrEqualTo(7))),
+      );
+      expect(
+        () => SrsNoteIdChunk.split(ids, size: kSrsNoteViewsMax + 1),
+        throwsRangeError,
+      );
+      expect(() => SrsNoteIdChunk.split(ids, size: 0), throwsRangeError);
+      expect(() => chunks.first.ids.add('x'), throwsUnsupportedError);
+      expect(
+        await maxRead(() async {
+          final Map<String, SrsNoteView?> first = await s.notes(chunks.first);
+          expect(first.keys, chunks.first.ids);
+        }),
         kSrsNoteViewsMax,
       );
-      await expectLater(s.notes(ids), throwsArgumentError);
+      expect(
+        (await s.notes(SrsNoteIdChunk.one(ids.last)))[ids.last]?.id,
+        ids.last,
+      );
       final List<String> seen = <String>[];
       expect(
         await maxRead(

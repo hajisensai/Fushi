@@ -14,6 +14,7 @@ import 'dart:math' show min;
 
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart' show SrsHistoryEntry;
@@ -99,11 +100,11 @@ abstract interface class SrsCollection {
   Future<SrsAnswerPreview> preview(String cardId);
   Future<SrsNoteView?> note(String id);
 
-  /// 一组笔记的物化视图（全部字段正文 + 全部修改记录；含已删除的，不存在的 ID 映射到 null，按输入顺序去重）。
-  /// **一次至多 [kSrsNoteViewsMax] 个不同的 ID**，多了抛 [ArgumentError]：视图每条几十 KB（字段正文与它的整段修改
-  /// 历史），一次收齐任意大的选区就是几 GB（BUG-5651）。成批的读者按块走 [SrsNoteViewChunks.forEachNoteViews]，只要
+  /// 一块笔记的物化视图（全部字段正文 + 全部修改记录；含已删除的，不存在的 ID 映射到 null，按块内顺序）。
+  /// 只收一块（[SrsNoteIdChunk]，至多 [kSrsNoteViewsMax] 个 ID）：视图每条几十 KB（字段正文与它的整段修改历史），一次
+  /// 收齐任意大的选区就是几 GB（BUG-5651）。成批的读者走 [SrsNoteViewChunks.forEachNoteViews]（一次只持有一块），只要
   /// 类型 / 标签 / 删除 / 创建时刻的走 [noteStates]。
-  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids);
+  Future<Map<String, SrsNoteView?>> notes(SrsNoteIdChunk chunk);
 
   /// 一组笔记的类型 / 标签 / 删除时刻 / 创建时刻（[SrsNoteState]），不读字段正文与修改记录：与 [notes] 里同一条
   /// 笔记的同名项逐值相同，不存在的 ID 不出现（[notes] 映射到 null 的那些）。ID 数不设上限（每条几十字节）。
@@ -249,16 +250,32 @@ abstract interface class SrsCollection {
 /// 操作按同一上限收请求（srs_collection_ops.dart）。
 const int kSrsNoteViewsMax = 500;
 
-/// [SrsCollection.notes] 的上限检查：[count] 个不同的 ID 超了 [kSrsNoteViewsMax] 抛 [ArgumentError]。本机库、远程
-/// 客户端与远程主机的请求解析共用这一处。
-void srsCheckNoteViewsRead(int count) {
-  if (count > kSrsNoteViewsMax) {
-    throw ArgumentError.value(
-      count,
-      'ids',
-      'notes() materializes at most $kSrsNoteViewsMax notes per call; '
-          'iterate with forEachNoteViews or read noteStates',
-    );
+/// [SrsCollection.notes] 一次读的一块笔记 ID：1～[kSrsNoteViewsMax] 个，去重、保序。
+///
+/// 只有两种来法：[SrsNoteIdChunk.split] 把任意多的 ID 切成块，[SrsNoteIdChunk.one] 只要一条。没有「把一整个选区当
+/// 一块」的构造，[SrsCollection.notes] 也不收 `Iterable<String>`，所以不分块地一次物化整个选区在类型上写不出来
+/// （BUG-5651：以前 notes() 收任意多的 ID，内部分块读却把每块收进同一张表，浏览页全选一万多条就是几 GB）。
+final class SrsNoteIdChunk {
+  /// 只要一条笔记。
+  SrsNoteIdChunk.one(String id) : ids = List<String>.unmodifiable(<String>[id]);
+
+  SrsNoteIdChunk._(List<String> ids) : ids = List<String>.unmodifiable(ids);
+
+  /// 块里的笔记 ID（1～[kSrsNoteViewsMax] 个，互不相同）。
+  final List<String> ids;
+
+  /// [ids] 去重保序后每 [size] 个切一块（[size] 取 1～[kSrsNoteViewsMax]，默认取上限；更小的块只给要按自己的
+  /// 块大小同步做别的事的调用方）。没有 ID 时是空列表，不出空块。
+  static List<SrsNoteIdChunk> split(
+    Iterable<String> ids, {
+    int size = kSrsNoteViewsMax,
+  }) {
+    RangeError.checkValueInInterval(size, 1, kSrsNoteViewsMax, 'size');
+    final List<String> all = ids.toSet().toList();
+    return <SrsNoteIdChunk>[
+      for (int at = 0; at < all.length; at += size)
+        SrsNoteIdChunk._(all.sublist(at, min(at + size, all.length))),
+    ];
   }
 }
 
@@ -287,8 +304,8 @@ class SrsNoteState {
   final int createdAt;
 }
 
-/// 成批读笔记视图的唯一入口：按块（每块至多 [kSrsNoteViewsMax] 个 ID 一次 [SrsCollection.notes]）交给访问者，
-/// 一次只持有一块。本机库与远程库共用（远程库上每块一次 `notes` 往返）。
+/// 成批读笔记视图的唯一入口：按块（[SrsNoteIdChunk.split]，每块一次 [SrsCollection.notes]）交给访问者，一次只持有
+/// 一块。本机库与远程库共用（远程库上每块一次 `notes` 往返）。
 extension SrsNoteViewChunks on SrsCollection {
   /// [ids]（去重、保序）的视图按块交给 [visit]，块与块之间按输入顺序。[visit] 不应留着整块视图——只留它要的那几项，
   /// 否则又回到整批收齐（BUG-5651）。
@@ -296,11 +313,19 @@ extension SrsNoteViewChunks on SrsCollection {
     Iterable<String> ids,
     FutureOr<void> Function(Map<String, SrsNoteView?> chunk) visit,
   ) async {
-    final List<String> all = ids.toSet().toList();
-    for (int at = 0; at < all.length; at += kSrsNoteViewsMax) {
-      await visit(
-        await notes(all.sublist(at, min(at + kSrsNoteViewsMax, all.length))),
-      );
+    for (final SrsNoteIdChunk chunk in SrsNoteIdChunk.split(ids)) {
+      await visit(await notes(chunk));
     }
+  }
+
+  /// 测试专用：把 [ids] 的视图按块读齐成一张表（去重、保序）。产品代码不许整批收齐（BUG-5651），所以只给测试
+  /// （analyzer 的 `invalid_use_of_visible_for_testing_member` 拦住 lib 里的调用）。
+  @visibleForTesting
+  Future<Map<String, SrsNoteView?>> notesForTesting(
+    Iterable<String> ids,
+  ) async {
+    final Map<String, SrsNoteView?> out = <String, SrsNoteView?>{};
+    await forEachNoteViews(ids, out.addAll);
+    return out;
   }
 }
