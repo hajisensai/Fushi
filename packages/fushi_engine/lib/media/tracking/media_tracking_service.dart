@@ -2823,9 +2823,7 @@ class MediaTrackingService {
     return <({MediaTrackingMappingRow link, TrackingSeriesMember member})>[
       for (int i = 0; i < links.length; i++)
         for (final TrackingSeriesMember member in coverages[i].members)
-          if (member.state == TrackingSeriesMemberState.noNumber ||
-              member.state == TrackingSeriesMemberState.otherSeries)
-            (link: links[i], member: member),
+          if (member.state.needsUser) (link: links[i], member: member),
     ];
   }
 

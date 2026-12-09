@@ -38,13 +38,6 @@ import 'package:url_launcher/url_launcher.dart';
 /// Above this many volumes, a series link's volume rows fold behind a summary.
 const int kSeriesCardVolumeFoldThreshold = 5;
 
-/// A volume the series link cannot count until the user acts (no number, or
-/// looks like another series): it stays visible when the volume list folds.
-/// Same split as the Tracking page's "Needs attention".
-bool seriesMemberNeedsAttention(TrackingSeriesMember member) =>
-    member.state == TrackingSeriesMemberState.noNumber ||
-    member.state == TrackingSeriesMemberState.otherSeries;
-
 /// The "Tracking" section of series card [collectionId]'s page. Shows
 /// nothing for a card that is not the series card of its books, or when no
 /// site is signed in and the card has no series link.
@@ -375,7 +368,7 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection>
   /// The volume rows of [site]'s series link. A card with more than
   /// [kSeriesCardVolumeFoldThreshold] volumes folds the rows that need
   /// nothing from the user behind one summary row; volumes waiting for the
-  /// user ([seriesMemberNeedsAttention]) stay visible above it.
+  /// user ([TrackingSeriesMemberState.needsUser]) stay visible above it.
   List<Widget> _buildVolumes(
     SeriesCardTracking data,
     SeriesCardTrackingSite site, {
@@ -396,11 +389,11 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection>
     if (members.length <= kSeriesCardVolumeFoldThreshold) return rows(members);
     final List<TrackingSeriesMember> attention = <TrackingSeriesMember>[
       for (final TrackingSeriesMember member in members)
-        if (seriesMemberNeedsAttention(member)) member,
+        if (member.state.needsUser) member,
     ];
     final List<TrackingSeriesMember> rest = <TrackingSeriesMember>[
       for (final TrackingSeriesMember member in members)
-        if (!seriesMemberNeedsAttention(member)) member,
+        if (!member.state.needsUser) member,
     ];
     return <Widget>[
       ...rows(attention),
