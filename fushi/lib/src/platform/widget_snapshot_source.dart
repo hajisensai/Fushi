@@ -22,7 +22,6 @@ import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show MiningInputs, resolveMiningDestination;
-import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -493,7 +492,7 @@ class WidgetSnapshotSource {
         resolveMiningDestination(
           MiningInputs(
             srsModuleEnabled: modules.isEnabled(ModuleId.srs),
-            target: SrsMiningTarget.fromWire(prefs.srsMiningTarget),
+            target: prefs.srsMiningTarget,
             forwardToPairedHost: prefs.mineToServer,
           ),
         ),
