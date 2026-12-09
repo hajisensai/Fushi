@@ -1,6 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart' as ast;
 
@@ -15,7 +14,6 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_corpus.dart';
-import '../helpers/source_mask.dart';
 
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
 /// 推导，默认表在这张表下零冲突。
