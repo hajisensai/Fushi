@@ -47,9 +47,9 @@ enum SchedJobKind { test, itest, analyze, build, other }
 /// kSchedReserveAfter like a [normal] one, and a [normal] job's
 /// reservation never holds memory against it.
 ///
-/// [gate] is the merge gate's (tool/local_gate.dart passes
-/// `dist_test.dart --priority=gate`; nothing else does, which
-/// test/tools/sched_priority_test.dart keeps so): the check that decides
+/// [gate] is the merge gate's (tool/local_gate.dart starts every
+/// dist_test.dart with [kSchedPriorityEnv]`=gate`; nothing else asks,
+/// which test/tools/sched_priority_test.dart keeps so): the check that decides
 /// whether develop may move, which every agent waits for. 2026-12-09: a
 /// gate run took 80 min of wall time of which its batches ran 33 min; the
 /// rest it queued behind ordinary dev-session test / analyze jobs ("7
@@ -67,6 +67,17 @@ enum SchedPriority {
     return null;
   }
 }
+
+/// The environment variable a dist_test.dart client takes its
+/// [SchedPriority] from when no `--priority=` is given.
+///
+/// An environment variable and not only the flag because the merge gate
+/// runs the merge base's own dist_test.dart too, which may predate any
+/// option the head added: 2026-12-09 every base run of a gate exited 64 on
+/// `--priority=gate` (a base without the option), so no red had a baseline
+/// and 2300 old reds counted as new. A variable an older client does not
+/// know it ignores (its job queues as normal) instead of refusing the run.
+const String kSchedPriorityEnv = 'FUSHI_SCHED_PRIORITY';
 
 /// How a slot is named in every log line, note and status: the node and
 /// the slot counted from 1 (`self-linux#1`), the way a worker numbers its

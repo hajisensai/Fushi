@@ -4,7 +4,7 @@
 //
 // Who may ask the scheduler for the merge gate's class (sched_model.dart
 // SchedPriority.gate): the merge gate, tool/local_gate.dart, on every
-// dist_test run it starts -- and nothing else. 2026-12-09: a local gate
+// dist_test run it starts (through FUSHI_SCHED_PRIORITY) -- and nothing else. 2026-12-09: a local gate
 // took 80 min of wall time for 33 min of batches, queued behind ordinary
 // dev-session jobs. A priority every caller could ask for would be no
 // priority, so the callers are pinned here rather than left to habit.
@@ -35,9 +35,11 @@ List<File> _sources(String dir) => <File>[
 String _rel(File f) => f.path.replaceAll(r'\', '/');
 
 void main() {
-  test('only local_gate.dart asks for gate priority, and it asks on every '
-      'dist_test run it starts', () {
-    final RegExp ask = RegExp(r'--priority=gate');
+  test('only local_gate.dart asks for gate priority, and every dist_test '
+      'run it starts goes through the one helper that asks', () {
+    // Asking is setting kSchedPriorityEnv (or passing --priority=gate);
+    // dist_test.dart reads the variable and sched_model.dart declares it.
+    final RegExp ask = RegExp(r'--priority=gate|kSchedPriorityEnv');
     final List<String> askers = <String>[
       for (final File f in <File>[
         ..._sources('tool'),
@@ -46,20 +48,32 @@ void main() {
       ])
         if (_codeLines(f).any(ask.hasMatch)) _rel(f),
     ]..sort();
-    expect(askers, <String>['tool/local_gate.dart']);
+    expect(askers, <String>[
+      'tool/dist_test.dart',
+      'tool/local_gate.dart',
+      'tool/sched/sched_model.dart',
+    ]);
 
-    final List<String> gate = _codeLines(File('tool/local_gate.dart'));
-    int runs = 0;
-    for (int i = 0; i < gate.length; i++) {
-      if (!gate[i].contains("'tool/dist_test.dart'")) continue;
-      runs++;
-      expect(
-        gate[i + 1].trim(),
-        "'--priority=gate',",
-        reason: 'local_gate.dart line ${i + 1}: a dist_test run of the gate',
-      );
-    }
-    expect(runs, greaterThan(0));
+    final String gate = _codeLines(File('tool/local_gate.dart')).join('\n');
+    // Never the flag: the merge base's own dist_test.dart may predate it
+    // and refuse the run (2026-12-09, every base run exited 64).
+    expect(gate, isNot(contains('--priority=')));
+    // One place starts dist_test.dart, and it sets the variable.
+    expect(
+      RegExp(r"'tool/dist_test\.dart'").allMatches(gate).length,
+      1,
+      reason: 'local_gate.dart starts dist_test.dart only in _runDistTest',
+    );
+    expect(
+      gate,
+      contains(
+        "<String>['tool/dist_test.dart', ...args],\n"
+        '  cwd: cwd,\n'
+        '  log: log,\n'
+        "  environment: const <String, String>{kSchedPriorityEnv: 'gate'},",
+      ),
+    );
+    expect(RegExp(r'_runDistTest\(').allMatches(gate).length, greaterThan(1));
   });
 
   test('the class in code is named only where the scheduler judges it', () {
@@ -96,6 +110,38 @@ void main() {
     );
     expect(
       () => parse(<String>['--priority=urgent', 'test/a_test.dart']),
+      throwsFormatException,
+    );
+  });
+
+  test('dist_test priority from FUSHI_SCHED_PRIORITY when no flag; the flag '
+      'wins; an unknown value refused', () {
+    DistTestOptions parse(List<String> args, Map<String, String> env) =>
+        DistTestOptions.parse(
+          args,
+          dartTests: (String _) => false,
+          environment: env,
+        );
+    expect(kSchedPriorityEnv, 'FUSHI_SCHED_PRIORITY');
+    expect(
+      parse(
+        <String>['test/a_test.dart'],
+        <String, String>{kSchedPriorityEnv: 'gate'},
+      ).priority,
+      SchedPriority.gate,
+    );
+    expect(
+      parse(
+        <String>['--priority=normal', 'test/a_test.dart'],
+        <String, String>{kSchedPriorityEnv: 'gate'},
+      ).priority,
+      SchedPriority.normal,
+    );
+    expect(
+      () => parse(
+        <String>['test/a_test.dart'],
+        <String, String>{kSchedPriorityEnv: 'urgent'},
+      ),
       throwsFormatException,
     );
   });

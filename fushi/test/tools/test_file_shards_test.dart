@@ -1,9 +1,13 @@
 // tests-for-changes: fushi/test/**
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import '../../tool/test_flow/suite_timings.dart';
 import '../../tool/test_flow/test_file_shards.dart';
+import '../../tool/test_flow/unit_status.dart' show kUnitExcludeTags;
 
 void main() {
   group('TestFileShard.tryParse', () {
@@ -143,10 +147,25 @@ void main() {
   });
 
   group('the real test/ tree', () {
-    test('partitions it by the checked-in table, every suite exactly once', () {
+    test('partitions it by the checked-in table, every suite that runs '
+        'under the units\' --exclude-tags exactly once', () {
       final TestFilePartition partition = appTestFilePartition(total: 4);
-      final Set<String> onDisk = listTestSuiteBytes().keys.toSet();
-      expect(onDisk.length, greaterThan(1000));
+      final Set<String> all0 = listTestSuiteBytes().keys.toSet();
+      expect(all0.length, greaterThan(1000));
+      // A suite the units' exclusion leaves nothing of is in no unit
+      // (2026-12-09: the golden suites made a unit red with "no events").
+      final Set<String> excluded = <String>{
+        for (final String p in all0)
+          if (distSuiteExcludedWhole(File(p).readAsStringSync(), <String>{
+            kUnitExcludeTags,
+          }))
+            p,
+      };
+      expect(
+        excluded,
+        contains('test/goldens/fushi_icon_button_golden_test.dart'),
+      );
+      final Set<String> onDisk = all0.difference(excluded);
       final List<String> all = <String>[
         for (final List<String> shard in partition.shards) ...shard,
       ];

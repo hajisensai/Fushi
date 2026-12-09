@@ -134,6 +134,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_model.dart' show kSchedPriorityEnv;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/git_bash.dart';
 import 'test_flow/unit_status.dart';
@@ -797,6 +798,28 @@ class _Ran {
   final int exitCode;
   final String output;
 }
+
+/// Runs `dart tool/dist_test.dart [args]` in [cwd] (a checkout's `fushi/`)
+/// at the merge gate's priority -- every dist_test run of the gate goes
+/// through here (test/tools/sched_priority_test.dart).
+///
+/// The priority goes in [kSchedPriorityEnv], not as `--priority=gate`: the
+/// merge base's runs use the base's own dist_test.dart, which may not know
+/// a flag the head added and would refuse the run (exit 64), leaving the
+/// head's reds without a baseline (2026-12-09). A variable it does not know
+/// it ignores.
+Future<_Ran> _runDistTest(
+  String dart,
+  List<String> args, {
+  required String cwd,
+  required File log,
+}) => _run(
+  dart,
+  <String>['tool/dist_test.dart', ...args],
+  cwd: cwd,
+  log: log,
+  environment: const <String, String>{kSchedPriorityEnv: 'gate'},
+);
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
@@ -1531,11 +1554,9 @@ Future<int> _gate(LocalGateOptions o) async {
                   _fresh(out);
                   final File list = File('$out.txt')
                     ..writeAsStringSync('${e.value.join('\n')}\n');
-                  await _run(
+                  await _runDistTest(
                     dart,
                     <String>[
-                      'tool/dist_test.dart',
-                      '--priority=gate',
                       if (package != null) '--package=$package',
                       '--files-from=${list.path}',
                       '--workers=${e.key}',
@@ -1583,8 +1604,6 @@ Future<int> _gate(LocalGateOptions o) async {
               tag ?? (package == null ? 'tests' : package.replaceAll('/', '-'));
           final String out = '${logs.path}/dist-$runTag';
           final List<String> args = <String>[
-            'tool/dist_test.dart',
-            '--priority=gate',
             if (package != null) '--package=$package',
             '--files-from=${logs.path}/$runTag.txt',
             '--output-dir=$out',
@@ -1594,7 +1613,7 @@ Future<int> _gate(LocalGateOptions o) async {
             '${logs.path}/$runTag.txt',
           ).writeAsStringSync('${files.join('\n')}\n');
           _fresh(out);
-          final _Ran r = await _run(dart, args, cwd: app, log: log);
+          final _Ran r = await _runDistTest(dart, args, cwd: app, log: log);
           final GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
@@ -1757,11 +1776,9 @@ Future<int> _gate(LocalGateOptions o) async {
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
             _fresh('${logs.path}/dist-analyze');
-            final _Ran r = await _run(
+            final _Ran r = await _runDistTest(
               dart,
               <String>[
-                'tool/dist_test.dart',
-                '--priority=gate',
                 '--analyze',
                 // The run's logs outlive the throwaway worktree.
                 '--output-dir=${logs.path}/dist-analyze',
@@ -1787,11 +1804,9 @@ Future<int> _gate(LocalGateOptions o) async {
             final String? bw = await baseTree();
             if (bw != null) {
               _fresh('${logs.path}/base-analyze');
-              final _Ran b = await _run(
+              final _Ran b = await _runDistTest(
                 dart,
                 <String>[
-                  'tool/dist_test.dart',
-                  '--priority=gate',
                   '--analyze',
                   '--workers=$node',
                   '--output-dir=${logs.path}/base-analyze',

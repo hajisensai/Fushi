@@ -1040,6 +1040,56 @@ Set<String> _hostExecutablesStarted(
   };
 }
 
+/// The tags of a test file's library: every string of its leading `@Tags`
+/// annotations (package:test reads the tags of the whole file there), not
+/// only the capability ones [scanSuiteRequirement] keeps.
+Set<String> distSuiteLibraryTags(String source) => <String>{
+  for (final (String name, List<_Tok> args) in _leadingAnnotations(
+    _dartTokens(source),
+  ))
+    if (name == 'Tags')
+      for (final _Tok t in args)
+        if (t.string != null) t.string!,
+};
+
+/// The tags `--exclude-tags` / `-x` in [testArgs] exclude (`a,b`, the
+/// option repeated, `--exclude-tags=a`). A value that is a boolean selector
+/// (`a && b`, `!a`) excludes no tag here: only a plain list says for certain
+/// that a tag drops every test carrying it.
+Set<String> distExcludedTags(List<String> testArgs) {
+  final Set<String> out = <String>{};
+  void add(String value) {
+    final List<String> tags = <String>[
+      for (final String t in value.split(',')) t.trim(),
+    ];
+    if (tags.every((String t) => RegExp(r'^[A-Za-z_][\w-]*$').hasMatch(t))) {
+      out.addAll(tags);
+    }
+  }
+
+  for (int i = 0; i < testArgs.length; i++) {
+    final String a = testArgs[i];
+    if ((a == '--exclude-tags' || a == '-x') && i + 1 < testArgs.length) {
+      add(testArgs[++i]);
+    } else if (a.startsWith('--exclude-tags=')) {
+      add(a.substring('--exclude-tags='.length));
+    }
+  }
+  return out;
+}
+
+/// Whether excluding [excluded] leaves nothing of the suite [source] to run:
+/// its library carries one of them, so every test of it is excluded and
+/// `flutter test` reports no event for it at all. Such a suite is not
+/// planned (sched_dist_job.dart) and is in no CI unit (suite_timings.dart
+/// [appTestFilePartition]): 2026-12-09 the full gate placed the two golden
+/// suites under `--exclude-tags golden`, they ran nothing, and "produced no
+/// events" made their batch -- and with it a whole unit -- red.
+bool distSuiteExcludedWhole(String source, Set<String> excluded) =>
+    excluded.isNotEmpty &&
+    source.contains('@Tags') &&
+    distSuiteLibraryTags(source).any(excluded.contains);
+
 /// The `@TestOn` selectors of a test file: those of its leading (library)
 /// annotations, never text in a string or a comment.
 List<String> distSuiteTestOn(String source) =>

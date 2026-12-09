@@ -22,7 +22,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_file_shards.dart';
+import 'unit_status.dart' show kUnitExcludeTags;
 
 /// The checked-in timing table, relative to `fushi/`.
 const String kSuiteTimingsPath = 'tool/test_flow/suite_timings.json';
@@ -249,7 +251,17 @@ TestFilePartition appTestFilePartition({
   required int total,
   String? timingsPath,
 }) {
-  final Map<String, int> bytes = listTestSuiteBytes();
+  // Every shard runs with `--exclude-tags $kUnitExcludeTags` (main.yml,
+  // local_gate.dart): a suite that leaves nothing to run is in no unit, or a
+  // unit could never have every suite of it pass.
+  final Map<String, int> bytes = <String, int>{
+    for (final MapEntry<String, int> e in listTestSuiteBytes().entries)
+      if (!distSuiteExcludedWhole(
+        File(e.key).readAsStringSync(),
+        const <String>{kUnitExcludeTags},
+      ))
+        e.key: e.value,
+  };
   final Map<String, int> timings = readSuiteTimings(
     File(timingsPath ?? kSuiteTimingsPath),
   );
