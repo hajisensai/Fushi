@@ -112,6 +112,15 @@ section.on > :nth-child(2){animation-delay:30ms}section.on > :nth-child(3){anima
 main .card .empty-state{background:none;padding:16px 8px}
 .nav-rail:is(.is-expanded,.is-drawer) .nav-group-label{padding:0 18px}
 .note{margin:0 4px;color:var(--md-sys-color-on-surface-variant);font-size:12px;line-height:1.55}
+/* 「库」页：内容 / 扫描根两个页签；内容页的筛选行与封面缩略图。 */
+#s-libraries > .segmented{align-self:flex-start}
+.lib-pane{display:flex;flex-direction:column;gap:16px}
+.lib-pane[hidden]{display:none}
+.lc-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.lc-search{margin-left:auto;min-width:220px}
+.list-lead.is-cover{width:36px;height:50px;border-radius:6px;overflow:hidden;padding:0}
+.list-lead.is-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.list-lead.is-cover > .msr-slot{display:none}
 .muted{color:var(--md-sys-color-on-surface-variant)}.small{font-size:12px}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .tiles .skeleton{height:104px}
@@ -225,6 +234,13 @@ main{grid-column:1;padding:4px 16px 48px}
 </section>
 
 <section id="s-libraries">
+<div class="segmented" id="lib-view" role="radiogroup" aria-label="库视图"><label><input type="radio" name="lib-view" value="contents" checked><span>内容</span></label><label><input type="radio" name="lib-view" value="roots"><span>扫描根</span></label></div>
+<div class="lib-pane" id="lib-pane-contents">
+<p class="note">已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。</p>
+<div class="lc-filters"><div class="segmented" id="lc-type" role="radiogroup" aria-label="类型"></div><div class="segmented" id="lc-source" role="radiogroup" aria-label="来源"></div><label class="field lc-search"><input type="text" id="lc-q" placeholder="搜索标题" aria-label="搜索标题" spellcheck="false"></label></div>
+<div class="setting-list is-surface" id="lib-contents"><div class="skeleton"></div><div class="skeleton"></div></div>
+</div>
+<div class="lib-pane" id="lib-pane-roots" hidden>
 <h3 class="kit-section-title">扫描根</h3>
 <div class="setting-list is-surface" id="libs"><div class="skeleton"></div><div class="skeleton"></div></div>
 <div class="card"><h2 class="kit-title-medium">添加</h2>
@@ -233,6 +249,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="field is-wide">类型<div class="segmented" id="lib-kind" role="radiogroup"></div><span class="field-hint" id="lib-kind-hint"></span></div>
 <label class="field">id（可空）<input type="text" id="lib-id"></label></div>
 <div class="action-row"><button class="primary-button" id="btn-lib-add"><span class="msr-slot" data-fushi-icon="add"></span>添加</button><span class="field-hint">加完记得在「状态」页点扫描；服务端进程要能读到该目录。</span></div>
+</div>
 </div>
 </section>
 
@@ -755,6 +772,73 @@ async function loadUploadFolders(){
   } catch (e) { list.innerHTML = ''; console.warn('upload folders', e); }
 }
 $('#up-lib').addEventListener('change', loadUploadFolders);
+// ── 库 → 内容：服务端对配对设备提供的全部条目（设备推送的、扫描根扫进来的、代下载的） ──
+const LC_TYPES = [['all', T('全部')], ['book', T('书')], ['manga', T('漫画')], ['pdf', 'PDF'], ['audiobook', T('有声书')], ['video', T('视频')]];
+const LC_SOURCES = [['all', T('全部来源')], ['device', T('设备推送')], ['library', T('扫描根与下载')]];
+const LC_FORMAT_LABEL = {epub:'EPUB', manga:T('漫画'), pdf:'PDF', srt:T('字幕书'), video:T('影片')};
+const LC_FORMAT_ICON = {epub:'book', manga:'manga', pdf:'book', srt:'book', video:'video'};
+let lcItems = [];
+const lcPick = (id) => (document.querySelector(`input[name="${id}"]:checked`)||{}).value || 'all';
+const lcTypeOf = (x) => x.format==='epub'||x.format==='srt' ? 'book' : x.format;
+function lcMatches(x, type, source, q){
+  if (type==='audiobook' ? !x.audiobook : (type!=='all' && lcTypeOf(x)!==type)) return false;
+  if (source==='device' && x.source!=='device') return false;
+  if (source==='library' && x.source==='device') return false;
+  return !q || String(x.title).toLowerCase().includes(q);
+}
+function lcSourceTag(x){
+  switch (x.source){
+    case 'device': return tag('info', T('设备推送'));
+    case 'root': return tag('', T('扫描根：{0}', x.libraryId||''));
+    case 'downloads': return tag('', T('服务端下载'));
+    default: return tag('warn', x.libraryId ? T('已移除的扫描根：{0}', x.libraryId) : T('已移除的扫描根'));
+  }
+}
+function lcRow(x){
+  const lead = x.cover
+    ? `<div class="list-lead is-cover">${icon(LC_FORMAT_ICON[x.format]||'book')}<img src="/api/admin/${esc(x.cover)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('is-cover');this.remove()"></div>`
+    : `<div class="list-lead">${icon(LC_FORMAT_ICON[x.format]||'book')}</div>`;
+  const meta = [x.progressPercent ? T('进度 {0}%', x.progressPercent) : T('未开始'), x.sizeBytes ? fmtBytes(x.sizeBytes) : '', x.addedAt ? T('入库于 {0}', fmtTime(x.addedAt)) : ''].filter(Boolean).join(' · ');
+  const trail = x.deletable
+    ? `<div class="setting-trail more"><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-lc-del="${esc(x.kind)}" data-lc-id="${esc(x.id)}" data-lc-title="${esc(x.title)}">${esc(T('从服务端删除…'))}</button></div></div>`
+    : '';
+  return `<div class="setting-row">${lead}<div class="setting-copy"><strong>${esc(x.title)}${tag('', LC_FORMAT_LABEL[x.format]||x.format)}${x.audiobook?tag('', T('含有声书')):''}${lcSourceTag(x)}</strong><small>${esc(meta)}</small></div>${trail}</div>`;
+}
+function renderContents(){
+  const type = lcPick('lc-type'), source = lcPick('lc-source'), q = $('#lc-q').value.trim().toLowerCase();
+  const count = (t) => lcItems.filter(x=>lcMatches(x, t, source, '')).length;
+  $('#lc-type').innerHTML = LC_TYPES.map(([k,l])=>`<label><input type="radio" name="lc-type" value="${k}"${k===type?' checked':''}><span>${esc(l)} · ${count(k)}</span></label>`).join('');
+  const shown = lcItems.filter(x=>lcMatches(x, type, source, q));
+  const box = $('#lib-contents');
+  box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描'), 'libraries');
+  bindMoreMenus(box);
+  box.querySelectorAll('[data-lc-del]').forEach(b=>b.onclick=guard(async()=>{
+    if (!await ask(T('从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle), true)) return;
+    await del('library/contents/'+(b.dataset.lcDel==='video'?'videos':'books')+'/'+encodeURIComponent(b.dataset.lcId));
+    toast(T('已删除'));
+    await loadContents(true);
+  }));
+}
+// 页面每 2.5 秒轮询一次当前页；整库清单（含封面）不必跟着拉：最多 15 秒拉一次，内容没变就不重绘
+// （重绘会重建封面图、关掉开着的菜单）。删除后 force 立即重拉。
+const LC_REFRESH_MS = 15000;
+let lcFetchedAt = 0, lcSnapshot = '';
+async function loadContents(force){
+  if ($('#lib-contents .kit-menu:not([hidden])')) return;
+  if (!force && Date.now() - lcFetchedAt < LC_REFRESH_MS) return;
+  lcFetchedAt = Date.now();
+  const r = await api('library/contents');
+  const snap = JSON.stringify(r.items || []);
+  if (snap === lcSnapshot && !force) return;
+  lcSnapshot = snap;
+  lcItems = r.items || [];
+  renderContents();
+}
+$('#lc-source').innerHTML = LC_SOURCES.map(([k,l],i)=>`<label><input type="radio" name="lc-source" value="${k}"${i?'':' checked'}><span>${esc(l)}</span></label>`).join('');
+$('#lc-type').addEventListener('change', renderContents);
+$('#lc-source').addEventListener('change', renderContents);
+$('#lc-q').addEventListener('input', renderContents);
+$('#lib-view').addEventListener('change', ()=>{ const roots = lcPick('lib-view')==='roots'; $('#lib-pane-roots').hidden = !roots; $('#lib-pane-contents').hidden = roots; });
 $('#btn-lib-add').onclick = guard(async()=>{ await post('libraries',{path:$('#lib-path').value, kind:libKind(), id:$('#lib-id').value}); $('#lib-path').value=''; $('#lib-id').value=''; toast(T('已添加')); loadLibraries(); });
 
 // ── 上传 ──
@@ -1580,7 +1664,7 @@ document.querySelectorAll('input[name="log-lv"]').forEach(x=>x.onchange=renderLo
 $('#btn-log-refresh').onclick = guard(loadLogs);
 
 // ── 轮询 ──
-const loaders = {status:loadStatus, pairing:loadPairing, libraries:loadLibraries, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(false); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(!settingsCache) await loadSettings(); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
+const loaders = {status:loadStatus, pairing:loadPairing, libraries:async()=>{ await loadLibraries(); await loadContents(); }, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(false); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(!settingsCache) await loadSettings(); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
 let busy=false;
 async function refresh(){ if(busy) return; busy=true; try{ await loaders[current](); }catch(e){ console.warn(e); } finally{ busy=false; } }
 const startPage = location.hash.slice(1);
