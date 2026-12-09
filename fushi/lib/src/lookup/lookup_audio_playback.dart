@@ -12,8 +12,6 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
-import 'package:fushi/src/profile/work_profile_scope.dart'
-    show WorkProfileScope;
 import 'package:fushi/src/utils/misc/audio_mime.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart'
@@ -118,7 +116,6 @@ Future<String?> resolveLookupAudioUrl(
   bool ttsFallback = true,
   ProfileSettingsView? profileView,
 }) async {
-  profileView = lookupAudioProfileView(profileView);
   final String? configured = await _buildLookupAudioResolver(host)
       .resolveConfigured(
         expression: request.expression,
@@ -129,17 +126,6 @@ Future<String?> resolveLookupAudioUrl(
   if (!ttsFallback) return configured;
   return synthesizeLookupTtsFallback(host, request, profileView: profileView);
 }
-
-/// 查词发音（音频源顺序 / TTS 兜底声音与倍速 / 语言判据的词典）按哪份配置读：显式给的
-/// [explicit]（浏览器扩展所选配置）优先，否则跟随当前打开作品的作品级配置会话
-/// （[WorkProfileScope.lookupView]，反馈 6ofWIkd6O1：有声书指定配置后，兜底声音要跟着走），
-/// 都没有 = null，读 App 当前生效的设置。
-///
-/// 兜底声音是设备本地键、各配置自己的值停放在本机，作品会话覆盖层（只覆盖作品级键）接不到
-/// 它；会话视图（`ProfileRepository.loadWorkComboView`）已按最高绑定层取了停放值，所以读音
-/// 相关的取值一律经这里，不各自读 `host.prefsRepo`。
-ProfileSettingsView? lookupAudioProfileView(ProfileSettingsView? explicit) =>
-    explicit ?? WorkProfileScope.instance.lookupView;
 
 List<AudioSourceConfig> _lookupAudioSourceConfigs(
   LookupAudioHost host,
@@ -162,7 +148,6 @@ Future<String?> synthesizeLookupTtsFallback(
   ProfileSettingsView? profileView,
 }) async {
   // 兜底只认用户显式选过的声音，那个选择存在偏好里（查词界面只在偏好装载后出现）。
-  profileView = lookupAudioProfileView(profileView);
   final PreferencesRepository prefs = profileView?.prefs ?? host.prefsRepo;
   final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(prefs);
   if (choice == null) return null;

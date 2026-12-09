@@ -17,12 +17,10 @@ import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart'
     show LocalAudioUnavailableError;
-import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show
         WordAudioRequest,
         kLocalAudioQueryBudget,
-        lookupAudioProfileView,
         resolveLookupAudioUrl,
         wordAudioTtsLanguageTag;
 import 'package:fushi/i18n/strings.g.dart';
@@ -246,9 +244,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
     //    「设置 › 模型 › 语音合成 › 制卡发音兜底」决定：系统语音（默认，沿用
     //    ttsToFile 的既有行为）、任一朗读声音预设，或不使用。选了预设而合成失败时
     //    抛 [WordAudioUnavailable]（带原因），不回退系统语音。
-    final ProfileSettingsView? profileView = lookupAudioProfileView(null);
-    final PreferencesRepository prefs =
-        profileView?.prefs ?? appModel.prefsRepo;
+    final PreferencesRepository prefs = appModel.prefsRepo;
     final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(prefs);
     if (choice.kind == MiningTtsFallbackKind.none) return null;
     final String word = wordAudioTtsText(
@@ -261,11 +257,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
       choice: choice,
       audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言：与查词兜底同一个决定（词条词典 → 文字 → 已装词典）。
-      languageTag: wordAudioTtsLanguageTag(
-        appModel,
-        request,
-        profileView: profileView,
-      ),
+      languageTag: wordAudioTtsLanguageTag(appModel, request),
       // 系统语音沿用支持目录下的固定文件名；预设产物按缓存键命名，放临时目录。
       outputDir: choice.kind == MiningTtsFallbackKind.system
           ? await AppPaths.platformSupportRootDirectory()

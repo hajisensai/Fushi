@@ -33,10 +33,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show
-        lookupAudioProfileView,
-        lookupWordAudioEntries,
-        lookupWordAudioPlaysNatively;
+    show lookupWordAudioEntries, lookupWordAudioPlaysNatively;
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -1081,20 +1078,10 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   );
   final PreferencesRepository prefs = appModel.prefsRepo;
   // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
-  // 打开着带作品配置的作品时按那份配置（反馈 6ofWIkd6O1），与点 ♪ 时的解析同一口径。
-  final ProfileSettingsView? audioView = lookupAudioProfileView(null);
   final String audioSourcesJson = jsonEncode(
     lookupWordAudioEntries(
-      enabledSources: audioView == null
-          ? appModel.enabledAudioSources
-          : appModel.enabledAudioSourcesFrom(
-              appModel
-                  .audioSourceConfigsFrom(audioView.prefs.audioSourceConfigs)
-                  .where((AudioSourceConfig source) => source.enabled)
-                  .toList(growable: false),
-              audioView.prefs.audioSources,
-            ),
-      prefs: audioView?.prefs ?? prefs,
+      enabledSources: appModel.enabledAudioSources,
+      prefs: prefs,
     ).entries,
   );
   final String lookupAudioVolume = ReaderFushiSource
