@@ -369,6 +369,7 @@ import 'package:fushi/src/platform/android/android_notification_channels.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/stats/study_goal_host.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_field_ai_host.dart';
 import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -818,6 +819,7 @@ class AppModel
         MusicContext,
         BrowserExtensionContext,
         OnlineSourcesContext,
+        SrsFieldAiHost,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
