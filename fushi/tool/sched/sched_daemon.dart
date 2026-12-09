@@ -3127,11 +3127,28 @@ class SchedDaemon {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
       }
+      if (over != null) {
+        // Not a verdict on the units, whatever its code (flutter exits 0
+        // on the sampler's TERM; its exit line says it, BUG-5993): this
+        // node could not give them the memory. They go elsewhere; what it
+        // reached is now what the job's memory key needs here at least
+        // (_pastCap), so past the node's limit it is not placed here again.
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.other,
+          'ended by its worker past its memory ceiling: '
+          '${over.seenMb} MB > ${over.capMb} MB',
+          peakMb: sample,
+          overCapMb: over.capMb,
+        );
+        return;
+      }
       // Ended without a verdict by the machine's memory: a SIGKILL from
-      // outside the worker (the OOM killer, jetsam; WP_KILLED), or a red
-      // that is no verdict of the command (not its 1) while the kernel's
-      // OOM killer struck on the machine -- that counter is the machine's,
-      // so a 1 next to another slot's kill stays a verdict. A memory
+      // outside the worker (the OOM killer, jetsam;
+      // DistExitStatus.killedExit), or a red that is no verdict of the
+      // command (not its 1) while the kernel's OOM killer struck on the
+      // machine -- that counter is the machine's, so a 1 next to another slot's kill stays a verdict. A memory
       // failure of the node: it rests, the units go elsewhere, the peak
       // above was noted for the job's memory key.
       final int? killed = r.killedExit;
@@ -3150,22 +3167,6 @@ class SchedDaemon {
                     'it ran (exit ${r.exitCode}'
                     '${peak == null ? '' : ', peak $peak MB'})',
           peakMb: peak,
-        );
-        return;
-      }
-      if (over != null) {
-        // Not a verdict on the units: this node could not give them the
-        // memory. They go elsewhere; what it reached is now what the job's
-        // memory key needs here at least (_pastCap), so past the node's
-        // limit it is not placed here again.
-        _remoteFailed(
-          t,
-          n,
-          SchedRemoteFailureKind.other,
-          'ended by its worker past its memory ceiling: '
-          '${over.seenMb} MB > ${over.capMb} MB',
-          peakMb: sample,
-          overCapMb: over.capMb,
         );
         return;
       }
