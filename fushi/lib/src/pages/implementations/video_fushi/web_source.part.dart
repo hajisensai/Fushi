@@ -1960,6 +1960,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         term,
         sentence: request.sentence,
         autoRead: false,
+        // 「制卡后行为」归视频那一行（拍板台 8ldy3d8XFA）。
+        hostModule: ModuleId.video,
       ),
     );
   }

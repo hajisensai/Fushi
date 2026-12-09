@@ -21,5 +21,14 @@ void main() {
       isTrue,
       reason: '退出必须以「是我们进的全屏」为条件',
     );
+    // 换集接管（BUG-2043）：新集页对上一集切进的全屏再 enter 一次，enter 不得把
+    // 「是我们进的」清掉，否则退出不再切回、窗口停在全屏。
+    final int enter = src.indexOf('func enterNativeFullscreen');
+    expect(enter, greaterThan(0));
+    expect(
+      src.substring(enter, exit).contains('enteredFullscreenByUs = false'),
+      isFalse,
+      reason: 'enter 不得清除「是我们进的全屏」标记',
+    );
   });
 }
