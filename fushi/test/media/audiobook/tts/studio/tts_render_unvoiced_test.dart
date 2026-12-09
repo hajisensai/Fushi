@@ -47,6 +47,12 @@ void main() {
         ttsFailureIsPerLine(const TtsFailure(TtsFailureCode.cancelled)),
         isFalse,
       );
+      expect(
+        ttsFailureIsPerLine(
+          const TtsFailure.unsupportedParameter(param: 'instructions'),
+        ),
+        isFalse,
+      );
       expect(ttsFailureIsPerLine(const FileSystemException('x')), isFalse);
       expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
     });
