@@ -235,7 +235,7 @@ Map<String, int> listTestSuiteBytes() {
       followLinks: false,
     ))
       if (e is File && e.path.endsWith('_test.dart'))
-        'test/${e.path.substring(prefix.length).replaceAll(r'', '/')}': e
+        'test/${e.path.substring(prefix.length).replaceAll(r'\', '/')}': e
             .lengthSync(),
   };
 }

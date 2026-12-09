@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:test/test.dart';
 
 /// 本仓交给 git 去跑的脚本（post-checkout / post-merge 钩子、合并驱动）
@@ -84,7 +85,7 @@ void main() {
   /// 停着等。
   Future<GitConfigVerdict>? scanned;
   Future<GitConfigVerdict> registeredGitCommands() =>
-      scanned ??= Isolate.run(_RegistrationScan(repoRoot.path).call);
+      scanned ??= runIsolateWithRoots(_RegistrationScan(repoRoot.path).call);
 
   /// install.sh 写进钩子块、由钩子调用的脚本。install.sh 是唯一装钩子的地方：
   /// [findGitDirWrites] 按机制（取 git 目录 + 出现 `hooks` 路径段 / 把 git 目录

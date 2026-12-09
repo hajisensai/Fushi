@@ -219,4 +219,22 @@ void main() {
       contains('actions/artifacts?name=suite-timings&'),
     );
   });
+
+  test(
+    'listTestSuiteBytes keys are the repo-relative /-separated suite paths',
+    () {
+      // The keys are what the partition digest hashes and the shards run: one
+      // malformed key makes every unit's digest throw (local_gate 2026-12-09).
+      final Map<String, int> bytes = listTestSuiteBytes();
+      expect(bytes, isNotEmpty);
+      expect(bytes, contains('test/tools/suite_timings_test.dart'));
+      for (final String k in bytes.keys) {
+        expect(k, startsWith('test/'));
+        expect(k, endsWith('_test.dart'));
+        expect(k, isNot(contains(r'\')));
+        expect(k, isNot(contains('//')));
+        expect(File(k).existsSync(), isTrue, reason: k);
+      }
+    },
+  );
 }
