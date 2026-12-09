@@ -24,6 +24,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
+import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/motion_gate_scan.dart' show libraryOf;
 import '../helpers/source_corpus.dart';
@@ -430,8 +431,7 @@ void main() {
           f.unit,
         )) {
           final String name = call.methodName.name;
-          if (call.target == null ||
-              (name != 'resolve' && name != 'resolveAll')) {
+          if (isBareCall(call) || (name != 'resolve' && name != 'resolveAll')) {
             continue;
           }
           final List<ast.Argument> args = call.argumentList.arguments;

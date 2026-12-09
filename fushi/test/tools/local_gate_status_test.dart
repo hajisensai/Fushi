@@ -12,6 +12,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/local_gate_status.dart';
+import '../helpers/ast_receiver.dart' show receiverOf;
 
 const String _repo = 'o/r';
 const String _sha = '0123456789abcdef0123456789abcdef01234567';
@@ -225,7 +226,7 @@ void main() {
                     ).unit,
                   ))
                   .found)
-            if (call.target case SimpleIdentifier(name: 'Process'))
+            if (receiverOf(call) case SimpleIdentifier(name: 'Process'))
               if (call.methodName.name == 'run' ||
                   call.methodName.name == 'runSync')
                 if (call.argumentList.arguments.firstOrNull
