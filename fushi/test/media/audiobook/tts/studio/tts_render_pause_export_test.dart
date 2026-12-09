@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
@@ -631,17 +632,14 @@ void main() {
           '  Duration: 00:01:02.35, start: 0.000000, bitrate: 98 kb/s\n'
           '  Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), '
           '44100 Hz, mono, fltp, 96 kb/s (default)\n';
-      final ({
-        int? durationMs,
-        String? codec,
-        int? sampleRate,
-        String? channels,
-      })
-      info = parseFfmpegInputInfo(out);
+      final ({int? durationMs, AudiobookAudioStreamParams? audio}) info =
+          parseFfmpegInputInfo(out);
       expect(info.durationMs, 62350);
-      expect(info.codec, 'aac');
-      expect(info.sampleRate, 44100);
-      expect(info.channels, 'mono');
+      expect(info.audio?.codec, 'aac');
+      expect(info.audio?.qualifier, 'LC');
+      expect(info.audio?.sampleRate, 44100);
+      expect(info.audio?.channelLayout, 'mono');
+      expect(info.audio?.sampleFormat, 'fltp');
       expect(parseFfmpegInputInfo('nothing').durationMs, isNull);
     });
 

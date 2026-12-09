@@ -31,7 +31,7 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_lines_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
@@ -185,9 +185,6 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   /// 成品选项：沿用本书上一次任务的选择。
   TtsPausePreset _pause = TtsPausePreset.standard;
   bool _loudness = true;
-
-  bool _exporting = false;
-  double? _exportProgress;
 
   /// 当前显示的步骤：本书已有任务时直接落到「结果」，否则从「内容」开始。
   late TtsStudioStep _step = _queue.latestFor(widget.bookKey) == null
@@ -935,35 +932,6 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     final ({EpubBookRow row, EpubBook book})? loaded = _loaded;
     if (loaded == null) return '';
     return ttsStudioBookTitle(loaded.row, loaded.book);
-  }
-
-  /// 导出为 M4B（流程与「已附加有声书」对话框共用，见 [runAudiobookM4bExport]）。
-  Future<void> _export() async {
-    if (_exporting) return;
-    try {
-      await runAudiobookM4bExport(
-        database: widget.appModel.database,
-        bookKey: widget.bookKey,
-        title: _bookTitle,
-        onStart: () {
-          if (!mounted) return;
-          setState(() {
-            _exporting = true;
-            _exportProgress = null;
-          });
-        },
-        onProgress: (double progress) {
-          if (mounted) setState(() => _exportProgress = progress);
-        },
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _exporting = false;
-          _exportProgress = null;
-        });
-      }
-    }
   }
 
   Future<void> _pickPause() async {
@@ -2269,27 +2237,12 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     final bool available =
         _hasAudiobook || job?.status == TtsRenderJobStatus.done;
     if (!available || _loaded == null) return const SizedBox.shrink();
-    final double inset = FushiDesignTokens.of(context).spacing.rowHorizontal;
-    return AdaptiveSettingsSection(
-      key: const ValueKey<String>('tts-studio-export'),
-      children: <Widget>[
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('tts-studio-export-run'),
-          icon: FushiIcons.download,
-          showIcon: true,
-          title: t.audiobook_studio_export,
-          subtitle: _exporting
-              ? t.audiobook_studio_export_running
-              : t.audiobook_studio_export_hint,
-          onTap: _exporting ? null : () => unawaited(_export()),
-        ),
-        if (_exporting)
-          Padding(
-            key: const ValueKey<String>('tts-studio-export-progress'),
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
-            child: FushiLinearProgressIndicator(value: _exportProgress),
-          ),
-      ],
+    // 流程与「已附加有声书」对话框共用（[AudiobookM4bExportSection]）。
+    return AudiobookM4bExportSection(
+      database: widget.appModel.database,
+      bookKey: widget.bookKey,
+      keyPrefix: 'tts-studio-export',
+      title: _bookTitle,
     );
   }
 

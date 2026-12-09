@@ -9,7 +9,7 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart'
     show ImportMatchOptionsCard;
 import 'package:fushi/src/media/import/import_progress_card.dart';
@@ -50,7 +50,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -131,9 +130,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   Audiobook? _existing;
   bool _existingLoaded = false;
 
-  /// 「导出有声书」进行中与进度（null = 不定进度）。
+  /// 「导出有声书」进行中（导出分组 [AudiobookM4bExportSection] 回报；导出时锁住
+  /// 换字幕 / 删除）。
   bool _exporting = false;
-  double? _exportProgress;
   Future<AudiobookHealth>? _healthFuture;
 
   int _searchWindow = EpubSrtMatcher.defaultSearchWindow;
@@ -396,57 +395,15 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
 
   /// 「导出有声书」：整本导出成带章节 / 封面 / 字幕的 M4B。任何已附加的有声书都能
   /// 导出（不只 TTS 制作的），所以出口放在这里，离开制作页后也找得到。
-  Widget _buildExportSection() {
-    final double inset = FushiDesignTokens.of(context).spacing.rowHorizontal;
-    return AdaptiveSettingsSection(
-      key: const ValueKey<String>('audiobook-attached-export'),
-      children: <Widget>[
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('audiobook-attached-export-run'),
-          icon: FushiIcons.download,
-          showIcon: true,
-          title: t.audiobook_studio_export,
-          subtitle: _exporting
-              ? t.audiobook_studio_export_running
-              : t.audiobook_studio_export_hint,
-          onTap: _exporting || importing ? null : () => unawaited(_export()),
-        ),
-        if (_exporting)
-          Padding(
-            key: const ValueKey<String>('audiobook-attached-export-progress'),
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
-            child: FushiLinearProgressIndicator(value: _exportProgress),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _export() async {
-    if (_exporting) return;
-    try {
-      await runAudiobookM4bExport(
-        database: widget.repo.database,
-        bookKey: widget.bookKey,
-        onStart: () {
-          if (!mounted) return;
-          setState(() {
-            _exporting = true;
-            _exportProgress = null;
-          });
-        },
-        onProgress: (double progress) {
-          if (mounted) setState(() => _exportProgress = progress);
-        },
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _exporting = false;
-          _exportProgress = null;
-        });
-      }
-    }
-  }
+  Widget _buildExportSection() => AudiobookM4bExportSection(
+    database: widget.repo.database,
+    bookKey: widget.bookKey,
+    keyPrefix: 'audiobook-attached-export',
+    enabled: !importing,
+    onBusyChanged: (bool busy) {
+      if (mounted) setState(() => _exporting = busy);
+    },
+  );
 
   /// 只有挂了 ttu book 且 alignmentFormat 属于 matcher 管线（有声书字幕格式）
   /// 才显示重跑入口。SMIL/JSON 走信任文件锚点，与 searchWindow 无关。
