@@ -18,6 +18,8 @@
 #   * kills the whole group once a phase made no progress for its stall limit
 #     or ran past its ceiling, and exits 76 with one `stalled: ...` line on
 #     stderr that names the phase;
+#   * once the command ended (whichever way, its trap included), says its
+#     exit code as the last stdout line, `::fushi-dist exit:: <code>`;
 #   * gives the checkout lock its heartbeat only when there was progress, and
 #     gives the lock up when it ends the command itself (stall, ceiling, lost
 #     session) -- if it is still the run's the step is for.
@@ -86,10 +88,14 @@ off=0
 # give up, as for an old caller's step on an unlocked checkout).
 ours() { [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; }
 
+# The step's end, with its exit code as the last stdout line (worker_proc.sh
+# wp_exit): the scheduler judges the prepare by it, so a command of its own
+# that exits 255 (git, pub, a crashed Dart tool) is a failed prepare and not
+# a dropped ssh link (BUG-5974), and ssh's 255 with no such line is the link.
 finish() { # <exit code>
   wp_holder_clear "$state"
   rm -f "$phase_file"
-  exit "$1"
+  wp_exit "$1"
 }
 
 # This script ended the command: the checkout is free for the next run.

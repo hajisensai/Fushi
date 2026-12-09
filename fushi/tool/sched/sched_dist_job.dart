@@ -1284,7 +1284,7 @@ class _TestJob {
       exitCode: exitCode,
       outcome: !live
           ? 'ignored'
-          : infraError != null
+          : r.infraError != null
           ? 'infra'
           : failure == null
           ? 'ok'
@@ -1301,7 +1301,7 @@ class _TestJob {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
         final _Unit u = _units[id]!;
-        final DistRerunOutcome outcome = infraError != null
+        final DistRerunOutcome outcome = r.infraError != null
             ? DistRerunOutcome.rerunInfra
             : failure != null && failedSuitesOf(r).contains(u.unit.path)
             ? DistRerunOutcome.redOnBoth
@@ -1325,7 +1325,7 @@ class _TestJob {
     final bool firstTry = ids.every(
       (int id) => _units[id]!.purpose == _Purpose.first,
     );
-    if (infraError != null && firstTry) {
+    if (r.infraError != null && firstTry) {
       // No fair run here (timed out, could not start): once more on another
       // node, as dist_test requeued such a batch once.
       final List<_Unit> retries = <_Unit>[
@@ -1336,7 +1336,7 @@ class _TestJob {
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
-      log.say('[$node] batch $batch requeued on another node: $infraError');
+      log.say('[$node] batch $batch requeued on another node: ${r.infraError}');
       _handle.more(
         <SchedUnit>[for (final _Unit u in retries) u.sched],
         avoid: <int, String>{for (final _Unit u in retries) u.id: node},

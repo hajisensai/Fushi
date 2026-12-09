@@ -247,6 +247,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
@@ -291,6 +292,8 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
     reason:
@@ -307,7 +310,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '行 404 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是 daemon 启动时由 '
         'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
-        '闭包已随它变）；行 659 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+        '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (

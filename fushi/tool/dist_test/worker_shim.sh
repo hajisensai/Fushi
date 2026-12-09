@@ -37,6 +37,10 @@
 #   as <runId> prepare|run|analyze|build ...
 #                                      that step, refused unless <runId>
 #                                      still holds the slot's lock
+#   exit-line <nonce> run|analyze|build|prepare|as ...
+#                                      that step, its work ending with the
+#                                      exit line under <nonce> (16-64 hex;
+#                                      worker_proc.sh wp_exit, BUG-5974)
 #   kill <slot>                        stop that slot's batch / analyze / build
 #   finish <slot> <runId>              drop the run's ref and lock
 #   update                             only with the owner's AUTO_UPDATE=1:
@@ -331,6 +335,8 @@ cmd_hello() {
   echo "queue=$([ -f "$W/slot.sh" ] && echo yes || echo no)"
   # `lock ... handover` and `as <runId> <verb>` (BUG-5831).
   echo "handover=yes"
+  # `exit-line <nonce> <step>` (BUG-5974).
+  echo "exit_line=yes"
   # With the owner's prepare.env, which a build runs under too.
   echo "build=$(
     load_prepare_env
@@ -941,6 +947,19 @@ grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' <<< "$request" ||
 read -r -a words <<< "$request"
 verb=${words[0]:-}
 args=("${words[@]:1}")
+# The nonce of the step's exit line, for worker_proc.sh (which takes it out
+# of the environment before the work starts); only on a step that works.
+if [ "$verb" = exit-line ]; then
+  [ ${#args[@]} -ge 2 ] && [[ "${args[0]}" =~ ^[0-9a-f]{16,64}$ ]] ||
+    die "usage: exit-line <nonce> <step> ..."
+  case "${args[1]}" in
+    prepare|run|analyze|build|as) ;;
+    *) die "not allowed with an exit line: ${args[1]}" ;;
+  esac
+  export DIST_EXIT_NONCE="${args[0]}"
+  verb=${args[1]}
+  args=("${args[@]:2}")
+fi
 case "$verb" in
   hello) cmd_hello ${args[@]+"${args[@]}"} ;;
   lock) cmd_lock ${args[@]+"${args[@]}"} ;;

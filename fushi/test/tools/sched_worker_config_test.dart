@@ -68,6 +68,38 @@ void main() {
     );
     expect(mac.platform, DistPlatform.macos);
     expect(mac.workdir, 'fushi-dist/work');
+    expect(mac.scratchDir, isNull);
+    final DistWorkerConfig linux = workers.firstWhere(
+      (DistWorkerConfig w) => w.name == 'self-linux',
+    );
+    expect(linux.scratchDir, '/var/tmp');
+    expect(linux.slot(2).scratchDir, '/var/tmp');
+  });
+
+  test('scratchDir (BUG-5982): an absolute plain path, ssh-trusted only', () {
+    DistWorkerConfig one(String kind, String scratch) => readDistWorkers(
+      '{"workers": [{"name": "n", "kind": "$kind", "os": "linux", '
+      '"host": "u@h", "scratchDir": "$scratch"}]}',
+    ).single;
+    expect(one('ssh-trusted', '/data/scratch').scratchDir, '/data/scratch');
+    for (final String bad in <String>['rel/dir', '/a/../b', r'/a b', r'/$x']) {
+      expect(
+        () => one('ssh-trusted', bad),
+        throwsA(isA<DistConfigError>()),
+        reason: bad,
+      );
+    }
+    expect(
+      () => one('ssh-shim', '/data/scratch'),
+      throwsA(isA<DistConfigError>()),
+    );
+    expect(
+      () => readDistWorkers(
+        '{"workers": [{"name": "n", "kind": "local", "os": "linux", '
+        '"scratchDir": "/x"}]}',
+      ),
+      throwsA(isA<DistConfigError>()),
+    );
   });
 
   group('rejects', () {
@@ -179,6 +211,171 @@ void main() {
     expect(code(1, 'busy: x\n', printedNothing: false), 1);
     expect(code(1, 'Some tests failed.\n'), 1);
     expect(code(0, 'busy: x\n'), 0);
+  });
+
+  group('how a remote step ended (BUG-5974)', () {
+    DistRemoteEnd end(
+      int ssh, {
+      int? marked,
+      String stderr = '',
+      bool printedNothing = false,
+    }) => distRemoteEnd(
+      ssh,
+      marked: marked,
+      printedNothing: printedNothing,
+      stderr: stderr,
+    );
+
+    const String nonce = '00112233445566778899aabbccddeeff';
+    final DistExitLine line = DistExitLine(nonce);
+    const String exit = '$kDistExitMarker $nonce';
+
+    test('the exit line is read back exactly under its nonce, nothing '
+        'else is one', () {
+      expect(line.env, 'DIST_EXIT_NONCE=$nonce');
+      expect(line.code('$exit 255'), 255);
+      expect(line.code('$exit 0'), 0);
+      expect(line.code('$exit -1'), -1);
+      // Padded, another nonce, none, no code, something after it.
+      expect(line.code('  $exit 0'), isNull);
+      expect(line.code('$exit 0\r'), isNull);
+      expect(line.code('$exit 0 '), isNull);
+      expect(line.code('$kDistExitMarker ffffffffffffffff 0'), isNull);
+      expect(line.code('$kDistExitMarker 0'), isNull);
+      expect(line.code(exit), isNull);
+      expect(line.code('$exit x'), isNull);
+      expect(line.code('$exit +1'), isNull);
+      expect(line.code('{"type":"done"}'), isNull);
+      expect(line.code('$kDistPeakMarker 12'), isNull);
+    });
+
+    test('a nonce is 16-64 lowercase hex, fresh for each step', () {
+      expect(() => DistExitLine('abc'), throwsArgumentError);
+      expect(() => DistExitLine('0123456789ABCDEF'), throwsArgumentError);
+      expect(() => DistExitLine('0123456789abcdef 1'), throwsArgumentError);
+      final DistExitLine a = DistExitLine.fresh();
+      final DistExitLine b = DistExitLine.fresh();
+      expect(a.nonce, hasLength(32));
+      expect(a.nonce, isNot(b.nonce));
+    });
+
+    test('only the last line of the whole stdout is the exit line', () {
+      expect(line.split('a\nb\n$exit 3\n'), (marked: 3, out: 'a\nb\n'));
+      expect(line.split('$exit 3'), (marked: 3, out: ''));
+      // Printed by the work and followed by more: output, no exit line.
+      expect(line.split('a\n$exit 0\nb\n'), (
+        marked: null,
+        out: 'a\n$exit 0\nb\n',
+      ));
+      expect(line.split('a\n$exit 0\n\n').marked, isNull);
+      expect(line.split('').marked, isNull);
+    });
+
+    test('streamed, a line like the exit line is held until the next one '
+        '(then it was output) or the end (then it was the last)', () {
+      final List<String> out = <String>[];
+      final DistExitTail tail = DistExitTail(line, out.add)
+        ..add('a')
+        ..add('$exit 0');
+      expect(out, <String>['a']);
+      expect(tail.marked, 0);
+      tail.add('b');
+      expect(out, <String>['a', '$exit 0', 'b']);
+      expect(tail.marked, isNull);
+      tail.add('$exit 1');
+      expect(tail.marked, 1);
+      // No nonce sent: nothing is an exit line.
+      final List<String> plain = <String>[];
+      final DistExitTail none = DistExitTail(null, plain.add)..add('$exit 0');
+      expect(plain, <String>['$exit 0']);
+      expect(none.marked, isNull);
+    });
+
+    test('every ssh session that brought no code of the far end is said in '
+        'words; one that did is not', () {
+      expect(
+        distRemoteNoAnswer(const DistRemoteConnectionLost(255)),
+        contains('ssh connection failed (exit 255'),
+      );
+      expect(
+        distRemoteNoAnswer(const DistRemoteAbnormal(-1)),
+        contains('ended abnormally (ssh exit -1'),
+      );
+      expect(distRemoteNoAnswer(const DistRemoteMarked(255)), isNull);
+      expect(distRemoteNoAnswer(const DistRemoteUnmarked(1)), isNull);
+    });
+
+    test('a prepare\'s whole stdout (CRLF from a Windows node): its last '
+        'line with the step\'s nonce, and the output without it; one printed '
+        'earlier is output', () {
+      const String nonce = '0123456789abcdef';
+      final DistExitLine line = DistExitLine(nonce);
+      final ({int? marked, String out}) said = line.split(
+        '==> prepare\r\n$kDistExitMarker $nonce 3\r\nfetching\r\n'
+        '$kDistExitMarker $nonce 255\r\n',
+      );
+      expect(said.marked, 255);
+      expect(said.out, '==> prepare\n$kDistExitMarker $nonce 3\nfetching\n');
+      expect(line.split('==> prepare\n').marked, isNull);
+      expect(line.split('').out, isEmpty);
+    });
+
+    test('with an exit line, its code is the verdict whatever ssh said: the '
+        'work\'s own 255 is red, not a dropped link', () {
+      expect(end(255, marked: 255), isA<DistRemoteMarked>());
+      expect((end(255, marked: 255) as DistRemoteMarked).code, 255);
+      // The link dropped after the work said how it ended.
+      expect((end(255, marked: 0) as DistRemoteMarked).code, 0);
+      expect((end(-1, marked: 1) as DistRemoteMarked).code, 1);
+      // A Windows sshd squashing the code to 1 does not matter either.
+      expect((end(1, marked: 3) as DistRemoteMarked).code, 3);
+      // Nor does a tag: the work ran.
+      expect(
+        (end(1, marked: 1, stderr: 'busy: x\n', printedNothing: true)
+                as DistRemoteMarked)
+            .code,
+        1,
+      );
+    });
+
+    test('ssh 255 with no exit line: the connection, a node failure', () {
+      expect(end(255), isA<DistRemoteConnectionLost>());
+      expect(
+        end(255, stderr: 'busy: x\n', printedNothing: true),
+        isA<DistRemoteConnectionLost>(),
+      );
+    });
+
+    test('a negative ssh code with no exit line: the remote process ended '
+        'abnormally (a signal), never a test exit code', () {
+      expect(end(-1), isA<DistRemoteAbnormal>());
+      expect((end(-1) as DistRemoteAbnormal).sshExit, -1);
+      expect(end(-9, printedNothing: true), isA<DistRemoteAbnormal>());
+    });
+
+    test('no exit line otherwise: ssh\'s code, read back from the tag', () {
+      expect((end(1) as DistRemoteUnmarked).code, 1);
+      expect((end(0) as DistRemoteUnmarked).code, 0);
+      expect(
+        (end(1, stderr: 'busy: paused\n', printedNothing: true)
+                as DistRemoteUnmarked)
+            .code,
+        kDistShimBusy,
+      );
+    });
+
+    test('temp directory lines are read back (BUG-5973)', () {
+      expect(
+        distWorkerTmpLine('$kDistTmpGoneMarker /tmp/x/tmp-1 (the TMPDIR)'),
+        (tmpGone: '/tmp/x/tmp-1 (the TMPDIR)', swept: null),
+      );
+      expect(distWorkerTmpLine('$kDistSweptMarker /tmp/x/tmp-2 (by pid 3)'), (
+        tmpGone: null,
+        swept: '/tmp/x/tmp-2 (by pid 3)',
+      ));
+      expect(distWorkerTmpLine('$kDistExitMarker 0'), isNull);
+      expect(distWorkerTmpLine('some line'), isNull);
+    });
   });
 
   group('ssh-shim workers', () {

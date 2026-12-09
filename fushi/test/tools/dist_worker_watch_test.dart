@@ -871,6 +871,146 @@ wp_reap "\$pid"
     });
   });
 
+  // BUG-5973 (2026-12-08): a batch on self-mac lost its TMPDIR halfway
+  // (PathNotFoundException in its session directory). The checkout lock's
+  // owner is a tenure every scheduler of one coordinator shares, so "the
+  // lock is the caller's" let a second step onto a checkout that a live one
+  // worked on; it overwrote the holder record, and its start-up sweep took
+  // every tmp-* (and peak.*) for a killed batch's.
+  group('one work per checkout (worker_proc.sh wp_claim, wp_sweep_dead)', () {
+    setUp(() => lock(_runA));
+
+    test('a second step of the same run is turned away busy while the first '
+        'still works, and the first keeps its holder record; once the first '
+        'is gone the step goes ahead', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo "started \$\$"
+sleep "\${2:-0}"
+wp_work_end "\$1" 0
+''');
+      final Process first = await Process.start(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+        '300',
+      ], environment: workerScriptEnv());
+      final StringBuffer firstOut = StringBuffer();
+      first.stdout
+          .transform(const SystemEncoding().decoder)
+          .listen(firstOut.write);
+      first.stderr.drain<void>().ignore();
+      await until(() => firstOut.toString().contains('started'));
+      final String holder = read('holder');
+      final ProcessResult second = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ], environment: workerScriptEnv());
+      expect(second.exitCode, kDistShimBusy, reason: '${second.stderr}');
+      expect('${second.stderr}', contains('busy: run (pid '));
+      expect('${second.stderr}', contains('still works on this checkout'));
+      expect('${second.stdout}', isNot(contains('started')));
+      expect(read('holder'), holder, reason: 'the first one\'s record stays');
+      // The first is ended (as the scheduler's reclaim does): its record
+      // now names a process that is gone.
+      Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ], environment: workerScriptEnv());
+      await first.exitCode.timeout(const Duration(seconds: 30));
+      File('$state/holder').writeAsStringSync('$holder\n');
+      final ProcessResult third = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ], environment: workerScriptEnv());
+      expect(third.exitCode, 0, reason: '${third.stderr}');
+      expect('${third.stdout}', contains('started'));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('the start-up sweep removes only what a work that is gone left: a '
+        'live batch\'s temp directory and peak files stay, whatever their '
+        'name says', () async {
+      File('$checkout/sweep.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+d=$2/sweep
+mkdir -p "$d"
+sleep 300 &
+live=$!
+bash -c 'exit 0' &
+dead=$!
+wait "$dead"
+mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-$$" "$d/tmp-$live-reused"
+printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
+  > "$d/tmp-$live/.fushi-batch"
+# The same pid as a live process, the start time of another: gone.
+printf 'pid=%s start=%s started=0\n' "$live" "not-its-start" \
+  > "$d/tmp-$live-reused/.fushi-batch"
+touch "$2/peak.$live" "$2/peak.$live.over" "$2/peak.$dead" "$2/peak.$dead.none"
+wp_sweep_dead "$d" tmp- report
+wp_sweep_dead "$2" peak.
+echo "live=$live dead=$dead self=$$"
+ls "$d"
+ls "$2" | grep '^peak'
+kill "$live"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/sweep.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      final Map<String, String> ids = <String, String>{
+        for (final String w in out.first.split(' '))
+          w.split('=').first: w.split('=').last,
+      };
+      final String live = ids['live']!;
+      final String dead = ids['dead']!;
+      final String self = ids['self']!;
+      expect(out.skip(1), <String>[
+        'tmp-$live',
+        'peak.$live',
+        'peak.$live.over',
+      ]);
+      final String err = '${r.stderr}';
+      for (final String gone in <String>[
+        'tmp-$dead',
+        'tmp-$self',
+        'tmp-$live-reused',
+      ]) {
+        expect(
+          err,
+          contains('$kDistSweptMarker $state/sweep/$gone (by pid $self; '),
+        );
+      }
+      expect(err, isNot(contains('sweep/tmp-$live ')));
+      expect(err, contains('its process is gone'));
+    });
+
+    test('a prepare ends with its exit code and the step\'s nonce as the '
+        'last stdout line, also one of its command\'s own 255; the command '
+        'never sees the nonce; with none sent, no line (BUG-5974)', () async {
+      const String nonce = '0123456789abcdef0123456789abcdef';
+      final ProcessResult r = await watch(
+        r'echo "ran nonce=${DIST_EXIT_NONCE:-}"; exit 255',
+        env: <String, String>{'DIST_EXIT_NONCE': nonce},
+      );
+      expect(r.exitCode, 255, reason: '${r.stderr}');
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      expect(out, contains('ran nonce='));
+      expect(out.last, '$kDistExitMarker $nonce 255');
+
+      for (final String sent in <String>['', 'not-hex']) {
+        final ProcessResult n = await watch(
+          'echo ran; exit 3',
+          env: <String, String>{'DIST_EXIT_NONCE': sent},
+        );
+        expect(n.exitCode, 3, reason: '${n.stderr}');
+        expect('${n.stdout}', isNot(contains(kDistExitMarker)), reason: sent);
+      }
+    });
+  });
+
   // Every scheduler generation installs develop's worker scripts on a
   // trusted machine (sched_worker_scripts.dart), so develop's scripts take
   // the calls of every generation still running (docs/agent/heavy-lease.md).

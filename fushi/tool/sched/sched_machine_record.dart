@@ -87,3 +87,23 @@ class SchedMachineRecord {
     }
   }
 }
+
+/// [known] -- every key the writing code knows, as it would write them --
+/// over what the record held [before]: the keys of [before] this code does
+/// not know (a newer scheduler generation's) are written back as they
+/// were, so no generation drops what a newer one keeps in a record they
+/// share. Only for generations from this one on: an older one writes its
+/// own keys only (BUG-5975 review: a generation 37 daemon wrote a node's
+/// record without the quarantine generation 38 kept there). A newer
+/// generation therefore keeps what an older one must not drop in a record
+/// of its own (see sched_remote_nodes.dart, sched_remote_claims.dart).
+Map<String, Object?> schedKeepUnknown(
+  Object? before,
+  Map<String, Object?> known,
+) => <String, Object?>{
+  if (before is Map)
+    for (final MapEntry<Object?, Object?> e in before.entries)
+      if (e.key is String && !known.containsKey(e.key))
+        e.key! as String: e.value,
+  ...known,
+};
