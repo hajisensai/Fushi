@@ -109,7 +109,6 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
       if (name === 'onEinkScrollPage') { stats.einkPages++; return; }
       assert.equal(name, 'onSelectionCleared'); stats.notifications.push(name);
       assert.equal(selection.selection, null, 'notify only after clearing JS state');
-      assert.equal(native.rangeCount, 0);
       assert.equal(end.style.display, 'none');
     }},
   };
@@ -158,10 +157,10 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     'clearSelectionOnViewportChange', 'endRangeSelection', 'liveSelectionPoint',
     'selectionEndpoints', 'liveDragAnchor', 'notifySelectionDragStarted']) selection[name] = fn('selection', name);
   const clear = fn('selection', 'clearSelection');
-  selection.clearSelection = function() {
+  selection.clearSelection = function(options) {
     stats.clear++;
     stats.clearWhileConnected.push(this.selection?.ranges[0].node.isConnected ?? null);
-    return clear.call(this);
+    return clear.call(this, options);
   };
   function select(parent = body) {
     const text = new Element('text'); text.textContent = 'selected';
@@ -268,8 +267,8 @@ function preserved(f) {
   assert.equal(f.end.style.display, 'block'); assert.equal(f.stats.clear, 0);
   assert.deepEqual(f.stats.notifications, []);
 }
-function cleared(f) {
-  assert.equal(f.selection.selection, null); assert.equal(f.native.rangeCount, 0);
+function cleared(f, nativeRangeCount = 0) {
+  assert.equal(f.selection.selection, null); assert.equal(f.native.rangeCount, nativeRangeCount);
   assert.equal(f.selection.dragAnchor, null); assert.equal(f.selection.activeHandle, null);
   assert.equal(f.end.style.display, 'none'); assert.equal(f.start.style.display, 'none');
   assert.equal(f.highlights.has('fushi-selection'), false);
@@ -305,8 +304,8 @@ for (const css of [true, false]) {
       f.dispatch('scroll'); f.body.scrollTop = 30; f.dispatch('scroll', f.body);
       preserved(f);
       f.move(writingMode === 'vertical-rl' ? -0.5 : 0.5);
-      cleared(f); assert.deepEqual(f.stats.clearWhileConnected, [true]);
-      f.dispatch('scroll'); cleared(f);
+      cleared(f, 1); assert.deepEqual(f.stats.clearWhileConnected, [true]);
+      f.dispatch('scroll'); cleared(f, 1);
     });
     for (const direction of ['forward', 'backward']) {
       test(`${kind}/${writingMode}: continuous ${direction} moves once, pending scroll cannot clear a new selection`, () => {
@@ -356,13 +355,13 @@ for (const [type, fields] of [['wheel', {deltaY: 1}], ['wheel', {deltaY: 0}],
 }
 test('forwarded popup scroll: note alone preserves; actual scroll clears', () => {
   const f = fixture(); f.reader.noteUserScroll(); preserved(f);
-  f.window.scrollBy({top: 60}); f.dispatch('scroll'); cleared(f);
+  f.window.scrollBy({top: 60}); f.dispatch('scroll'); cleared(f, 1);
 });
 test('eink page count follows actual root-axis motion only', () => {
   const f = fixture();
   f.dispatch('scroll'); f.body.scrollTop = 500; f.dispatch('scroll', f.body);
   assert.equal(f.stats.einkPages, 0);
-  f.move(60); assert.equal(f.stats.einkPages, 0); cleared(f);
+  f.move(60); assert.equal(f.stats.einkPages, 0); cleared(f, 1);
   f.move(120); assert.equal(f.stats.einkPages, 1);
   f.move(119); assert.equal(f.stats.einkPages, 1);
   f.move(1000); assert.equal(f.stats.einkPages, 2, 'one multi-screen jump counts at most one page');
@@ -372,7 +371,7 @@ for (const guard of ['dragAnchor', 'activeHandle']) test(`${guard}: motion durin
   const f = fixture(); f.beginDrag(guard);
   f.move(60); preserved(f);
   f.selection[guard] = null; f.dispatch('scroll'); preserved(f);
-  f.move(61); cleared(f);
+  f.move(61); cleared(f, 1);
 });
 for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
   for (const direction of ['forward', 'backward']) test(`${writingMode}/${direction}: continuous and paged limits preserve`, () => {
@@ -409,15 +408,15 @@ test('empty VN and native-selection limit do not clear or detach', () => {
   assert.equal(f.reader.paginate('backward'), 'limit');
   f.reader.renderScreen(0, true); preserved(f); assert(old.isConnected);
 });
-test('native-only desktop selection clears on actual scroll', () => {
+test('native-only desktop selection survives actual scroll', () => {
   const f = fixture(); f.selection.selection = null;
-  f.move(25); cleared(f);
+  f.move(25); cleared(f, 1);
 });
 test('install is idempotent and snapshots a reinstalled continuous shell', () => {
   const f = fixture({initial: 80}); f.install();
   assert.equal(f.doc.listeners.scroll.length, 1);
   assert.equal(f.doc.listeners.touchmove.length, 1);
-  f.move(90); cleared(f); f.select();
+  f.move(90); cleared(f, 1); f.select();
   const replacement = {...f.reader}; delete replacement.__selectionViewportScroll;
   f.window.fushiReader = replacement;
   f.html.scrollTop = 200; f.install(); f.dispatch('scroll');
@@ -448,7 +447,7 @@ for (const css of [true, false]) for (const guard of ['dragAnchor', 'activeHandl
       f.move(writingMode === 'vertical-rl' ? -60 : 60); preserved(f);
       assert.equal(f.selection[guard], session);
       f.selection[guard] = null; f.dispatch('scroll'); preserved(f);
-      f.move(writingMode === 'vertical-rl' ? -61 : 61); cleared(f);
+      f.move(writingMode === 'vertical-rl' ? -61 : 61); cleared(f, 1);
     });
     for (const continuous of [true, false]) for (const direction of ['forward', 'backward']) {
       test(`${label}/${writingMode}/continuous=${continuous}: explicit ${direction} ends drag`, () => {
