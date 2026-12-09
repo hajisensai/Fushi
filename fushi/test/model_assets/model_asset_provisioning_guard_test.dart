@@ -81,7 +81,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 8,
-  nonModel: 52,
+  nonModel: 53,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
@@ -133,6 +133,8 @@ const Map<String, String> _nonModelDownloads = <String, String>{
       'Audiobookshelf 有声书封面（注入的 http.Client，bodyBytes 落盘）',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart': 'Mihon 扩展 / 漫画图片',
   'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': '在线漫画卷',
+  'lib/src/media/metadata/book_art_scrape_service.dart':
+      '书 / 漫画 / 游戏的封面与横幅图片（含 AniList 横幅回落，#5062）',
   'lib/src/media/music/plugin/music_plugin_download.dart': '音乐插件曲目',
   'lib/src/media/music/server/music_server_downloads.dart': '音乐服务器曲目',
   'lib/src/media/novel/online/lnreader_online_book.dart': '在线轻小说章节 / 整本 EPUB',

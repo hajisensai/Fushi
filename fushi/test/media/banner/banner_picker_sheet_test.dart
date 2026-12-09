@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/pump_real_until.dart';
+
 /// 「横幅…」面板：三个来源的分段、在线 / 书中候选网格、选中 → 写进
 /// `item_images`（用户口径、上来源锁）、窄图先裁 16:9、链接与移除。M3E 与 Apple
 /// （玻璃）两套设计系统都走一遍。
@@ -185,13 +187,13 @@ void main() {
     List<bool> results,
   ) async {
     await tester.tap(finder);
-    for (int i = 0; i < 200 && results.isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(results, isNotEmpty, reason: '面板应在写入后关掉');
+    await pumpRealUntil(
+      tester,
+      () => results.isNotEmpty,
+      what: '面板应在写入后关掉',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 16),
+    );
     await tester.pumpAndSettle();
   }
 

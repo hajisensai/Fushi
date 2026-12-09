@@ -209,13 +209,13 @@ void main() {
     bool finished = false;
     unawaited(done.then((_) => finished = true));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    for (int i = 0; i < 100 && !finished; i++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
-    expect(finished, isTrue);
+    await pumpRealUntil(
+      tester,
+      () => finished,
+      what: 'clear finished',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
 
     await tester.runAsync(() async {
       expect(

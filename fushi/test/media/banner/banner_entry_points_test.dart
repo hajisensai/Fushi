@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 「横幅…」入口：视频剧集合集详情页的管理动作、散装电影详情页的次按钮、书 / 游戏
 /// 合集详情页的页头动作。宿主注入回调才出入口；换了横幅就通知宿主刷新并重读。
@@ -133,17 +134,16 @@ void main() {
           ),
         ),
       );
-      for (int i = 0; i < 20; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('video-work-banner'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
     });
+    // 详情页的取数是真 IO（drift 原生库）：按状态等横幅出现，不按轮数 / 时长猜。
+    await pumpRealUntil(
+      tester,
+      () => find
+          .byKey(const ValueKey<String>('video-work-banner'))
+          .evaluate()
+          .isNotEmpty,
+      what: 'video work banner shown',
+    );
     await tester.pump();
     final Finder banner = find.byKey(
       const ValueKey<String>('video-work-banner'),
