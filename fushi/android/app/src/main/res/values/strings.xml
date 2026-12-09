@@ -33,17 +33,4 @@
     <string name="widget_anki_permission_short">Allow access</string>
     <string name="widget_anki_unavailable_short">Unavailable</string>
     <string name="widget_config_title">Widget settings</string>
-    <string name="widget_config_theme">Theme</string>
-    <string name="widget_config_theme_system">Follow system</string>
-    <string name="widget_config_theme_light">Light</string>
-    <string name="widget_config_theme_dark">Dark</string>
-    <string name="widget_config_privacy">Privacy (titles and definitions)</string>
-    <string name="widget_config_privacy_follow">Follow app setting</string>
-    <string name="widget_config_privacy_show">Show</string>
-    <string name="widget_config_privacy_hide">Hide</string>
-    <string name="widget_config_vocab_source">Vocabulary source</string>
-    <string name="widget_config_vocab_all">All saved words</string>
-    <string name="widget_config_vocab_mined">Mined from reading</string>
-    <string name="widget_config_vocab_favorite">Favorites</string>
-    <string name="widget_config_save">Save</string>
 </resources>

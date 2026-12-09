@@ -71,7 +71,13 @@ All user-visible strings are already localized and formatted in Dart.
   "v": 2,
   "day": "2026-11-02",            // stat day key (respects stats_day_reset_hour)
   "generatedAt": 1793600000000,    // epoch ms
-  "profile": { "name": "Default", "multi": false },   // multi = more than 1 profile
+  "profile": { "id": 1, "name": "Default", "multi": false },   // active profile; multi = more than 1 profile
+  "profiles": [                     // empty with a single profile; see "Profiles" below
+    { "id": 1, "name": "Default" },                  // the active profile: no blocks, reads the top level
+    { "id": 2, "name": "Chinese", "blocks": {        // every other profile: its own profile-scoped blocks
+        "today": {...}, "goals": [...], "week": {...}, "month": {...},
+        "streak": {...}, "heatmap": {...}, "srs": {...}, "rollover": {...} | null } }
+  ],
   "privacy": { "hideTitles": false, "hideDefinitions": false, "hideProfile": false }, // app defaults
   "labels": { "<key>": "<localized text>" },
   "modules": { "books": true, "manga": true, "video": true, "lookup": true,
@@ -444,9 +450,21 @@ Pure logic and tests: `widget_progress.dart`, `test/platform/widget_snapshot_tes
 
 ## Known limitations
 
-- Widgets show the **active profile** only; Fushi has no target-language setting
-  and vocabulary tables carry no language / profile column, so per-widget
-  profile / language selection is not offered.
+- Profiles: a widget follows the **active profile** unless its per-widget settings pin one
+  (Android: the widget's settings screen; iOS / macOS: "Edit widget"), offered only on widgets whose
+  content depends on the profile (Today, Goals, Week, Streak, SRS; Apple: SRS, Study). A profile only
+  changes the settings-derived blocks (goals and where cards are reviewed: Fushi SRS or Anki); the
+  library, stats, vocabulary, downloads and now playing are one shared library, so the shelf / vocab /
+  media widgets have no profile choice. Dart computes every profile's blocks with the same function
+  as the top level (`profileBlocks` in `buildWidgetSnapshot`, settings read through
+  `ProfileRepository.loadSettingsView`); the native side replaces those top-level keys with the
+  pinned profile's `blocks` before resolving `rollover` (`WidgetStore.resolveProfile` /
+  `FushiWidgetSnapshot.pinned(to:)`). A pinned profile that no longer exists falls back to the
+  active one. Not per profile: the stat day boundary and week start come from the active profile
+  (process-wide `StatWindow`), and the SRS counts are the one shared collection. Taps do not switch
+  the app's profile.
+- There is no per-widget language selection: Fushi has no target-language setting and vocabulary
+  tables carry no language / profile column.
 - Audiobook listening time is stored as book time (`format=epub`), so it is
   counted under Reading; Listening = music (when "listening counts as study").
 - Downloads / On deck: see the section above for what is and is not covered. The Downloads speed

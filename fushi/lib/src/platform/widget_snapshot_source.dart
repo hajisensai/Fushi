@@ -20,6 +20,9 @@ import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show MiningInputs, resolveMiningDestination;
+import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -55,6 +58,11 @@ import 'package:fushi/src/platform/widget_cover_cache.dart';
 import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart'
+    show resolveSrsLibraryUid;
+import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -233,6 +241,7 @@ class WidgetSnapshotSource {
     _dataSubscription = null;
     _srsSubscription?.close();
     _srsSubscription = null;
+    _cancelLibraryWatches();
     _started = false;
   }
 
@@ -257,8 +266,9 @@ class WidgetSnapshotSource {
       appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
       appModel.prefsRepo.widgetShowSrsEta ? 1 : 0,
       profile.activeProfile?.id,
-      profile.activeProfile?.name,
-      profile.profiles.length > 1 ? 1 : 0,
+      // 全部配置的 id + 名字：增删 / 改名都要重发（小组件设置里的配置列表、选了某个配置的
+      // 实例的标题都读它）。
+      for (final ProfileRow p in profile.profiles) '${p.id}:${p.name}',
     ].join(',');
     if (signature == _contextSignature) return;
     final bool first = _contextSignature == null;
@@ -338,7 +348,35 @@ class WidgetSnapshotSource {
         if (!_hiddenByLock(lockVisibility, m)) m,
     ];
 
-    final WidgetSrsInput srs = await _collectSrs(appModel, now);
+    // 复习输入按（provider、复习库）各采一次，激活配置与其他配置共用：Anki 只有一份；Fushi 复习按复习库分——
+    // 配置可以拆出自己的独立复习库（组合的 `srs.library`，`combo_srs_library.dart`），与复习页此刻看的那份库
+    // （[srsStoreProvider]）相同的配置共用激活那一份，别的库各读各的（[_collectLibrarySrs]）。
+    _librariesThisRound.clear();
+    final String? viewedLibrary = await _viewedSrsLibraryUid();
+    final Map<String, Future<WidgetSrsInput>> srsInputs =
+        <String, Future<WidgetSrsInput>>{};
+    Future<WidgetSrsInput> srsFor(
+      WidgetSrsProvider provider, {
+      ({String uid, int rolloverHour})? library,
+    }) {
+      if (provider == WidgetSrsProvider.anki ||
+          library == null ||
+          library.uid.isEmpty ||
+          library.uid == viewedLibrary) {
+        return srsInputs.putIfAbsent(
+          provider.wire,
+          () => _collectSrs(provider, now),
+        );
+      }
+      return srsInputs.putIfAbsent(
+        '${provider.wire}:${library.uid}',
+        () => _collectLibrarySrs(library.uid, library.rolloverHour, now),
+      );
+    }
+
+    final WidgetSrsInput srs = await srsFor(
+      widgetSrsProviderFor(_ref.read(miningDestinationProvider)),
+    );
     final WidgetImmersionInput immersion = buildStudyImmersionInput(
       facts.daily,
       window,
@@ -348,6 +386,17 @@ class WidgetSnapshotSource {
       window.lastDayKeys(kWidgetWeekDays),
     );
     final ProfileUiState profile = _ref.read(profileViewModelProvider);
+    final List<WidgetProfileInput> otherProfiles = profile.profiles.length > 1
+        ? await _collectOtherProfiles(
+            db: db,
+            profile: profile,
+            modules: modules,
+            facts: facts,
+            window: window,
+            minedByDay: minedByDay,
+            srsFor: srsFor,
+          )
+        : const <WidgetProfileInput>[];
 
     final Map<String, Object?> snapshot = buildWidgetSnapshot(
       day: window.todayKey,
@@ -371,6 +420,8 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
+      activeProfileId: profile.activeProfile?.id,
+      otherProfiles: otherProfiles,
       hideTitles: appModel.prefsRepo.widgetPrivacyHideTitles,
       hideDefinitions: appModel.prefsRepo.widgetPrivacyHideDefinitions,
       hideProfile: appModel.prefsRepo.widgetPrivacyHideProfile,
@@ -388,8 +439,84 @@ class WidgetSnapshotSource {
           .add(StatWindow.untilNextStatDayBoundary(now))
           .millisecondsSinceEpoch,
     );
+    _releaseUnusedLibraries();
     _lastSnapshot = snapshot;
     return snapshot;
+  }
+
+  /// 复习页此刻看的那份复习库的 uid（[srsStoreProvider]）；复习模块关着 / 打不开时 null。
+  Future<String?> _viewedSrsLibraryUid() async {
+    try {
+      return (await _ref.read(srsStoreProvider.future))?.profileUid;
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs store unavailable: $error');
+      return null;
+    }
+  }
+
+  /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
+  /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
+  /// live 状态。目标进度的原料（[facts] / [minedByDay]）是同一个库，与激活配置共用。
+  ///
+  /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
+  Future<List<WidgetProfileInput>> _collectOtherProfiles({
+    required FushiDatabase db,
+    required ProfileUiState profile,
+    required ModuleVisibility modules,
+    required StatFacts facts,
+    required StatWindow window,
+    required Map<String, int> minedByDay,
+    required Future<WidgetSrsInput> Function(
+      WidgetSrsProvider provider, {
+      ({String uid, int rolloverHour})? library,
+    })
+    srsFor,
+  }) async {
+    final ProfileRepository repo = _ref.read(profileRepositoryProvider);
+    final List<WidgetProfileInput> out = <WidgetProfileInput>[];
+    for (final ProfileRow row in profile.profiles) {
+      if (row.id == profile.activeProfileId) continue;
+      final ProfileSettingsView? view = await repo.loadSettingsView(row.id);
+      if (view == null) continue;
+      final PreferencesRepository prefs = view.prefs;
+      final List<StudyGoal> goals = prefs.studyGoals;
+      final WidgetGoalsInput goalsInput = buildStudyGoalsInput(
+        prefs: prefs,
+        goals: goals,
+        mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
+        daily: facts.daily,
+        window: window,
+        minedByDay: minedByDay,
+      );
+      // 与 [miningDestinationProvider] 同一个解析函数；模块开关是整台设备的（live）。
+      final WidgetSrsProvider srsProvider = widgetSrsProviderFor(
+        resolveMiningDestination(
+          MiningInputs(
+            srsModuleEnabled: modules.isEnabled(ModuleId.srs),
+            target: SrsMiningTarget.fromWire(prefs.srsMiningTarget),
+            forwardToPairedHost: prefs.mineToServer,
+          ),
+        ),
+      );
+      out.add(
+        WidgetProfileInput(
+          id: row.id,
+          name: row.name,
+          goals: goalsInput,
+          srs: await srsFor(
+            srsProvider,
+            library: srsProvider == WidgetSrsProvider.fushi
+                ? (
+                    // 这份配置落进的复习库（共享库 / 它拆出的独立库），与制卡同一个解析入口。
+                    uid: await resolveSrsLibraryUid(db, baseProfileId: row.id),
+                    rolloverHour: prefs.statDayResetHour,
+                  )
+                : null,
+          ),
+        ),
+      );
+    }
+    return out;
   }
 
   WidgetModulesInput _modulesInput(ModuleVisibility modules) =>
@@ -634,9 +761,15 @@ class WidgetSnapshotSource {
   /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
   /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
   /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
-  Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (widgetSrsProviderFor(_ref.read(miningDestinationProvider)) ==
-        WidgetSrsProvider.anki) {
+  ///
+  /// [provider] 那一边、**复习页此刻看的那份复习库**（[srsStoreProvider]）的复习输入：Anki 只带名字（计数由
+  /// 原生侧现读）；Fushi 复习读首页复习条同一份牌组列表与估时（[srsDeckListProvider] / [srsDueCostProvider]）。
+  /// 别的复习库（非激活配置拆出的独立库）走 [_collectLibrarySrs]。
+  Future<WidgetSrsInput> _collectSrs(
+    WidgetSrsProvider provider,
+    DateTime now,
+  ) async {
+    if (provider == WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,
@@ -644,16 +777,110 @@ class WidgetSnapshotSource {
     }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
     final int nowMs = now.millisecondsSinceEpoch;
-    final _SrsStatsDigest? digest = await _srsStatsDigest(nowMs);
+    final SrsDbStore? store = decks?.store;
+    final _SrsStatsDigest? digest = store == null
+        ? null
+        : await _srsStatsDigest(
+            store,
+            nowMs,
+            // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
+            // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
+            revision:
+                '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
+                '/${store.rwkv?.ready ?? false}',
+          );
+    // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
+    final SrsDueCosts? cost = _showSrsEta && !(decks?.rwkvPending ?? false)
+        ? await _guardDueCost(() => _ref.read(srsDueCostProvider.future))
+        : null;
+    return _fushiSrsInput(
+      decks: decks,
+      cost: cost,
+      digest: digest,
+      nowMs: nowMs,
+    );
+  }
+
+  /// 复习库 [libraryUid]（非激活配置拆出的独立库，`srs.library = own`，见 `combo_srs_library.dart`）的复习输入：
+  /// 与 [_collectSrs] 同一套算法，只是直接读那份库的副本（[SrsProfileStores.storeFor]，与浏览器扩展给别的配置
+  /// 制卡同一个登记处，不抢复习页的激活副本）。[rolloverHour] 是那份配置自己的统计日界。
+  ///
+  /// 这份副本不挂 RWKV 运行时（RWKV 服务只跟复习页看的那份库），RWKV 牌组按存下的 FSRS-7 到期日计数——与无头
+  /// 服务端同一口径（[SrsDbStore.hostsRwkv]）。库变了（同步拉入 / 扩展制卡）由 [_watchLibrary] 订阅它的事件重发。
+  Future<WidgetSrsInput> _collectLibrarySrs(
+    String libraryUid,
+    int rolloverHour,
+    DateTime now,
+  ) async {
+    SrsDbStore? store;
+    try {
+      store = await _ref
+          .read(srsProfileStoresProvider)
+          .storeFor(libraryUid, fallbackRolloverHour: () => rolloverHour);
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs library $libraryUid: $error');
+    }
+    if (store == null) {
+      return _fushiSrsInput(
+        decks: null,
+        cost: null,
+        digest: null,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+    }
+    _watchLibrary(store);
+    final int nowMs = now.millisecondsSinceEpoch;
+    final int revision = store.revision;
+    final SrsDeckListData decks = SrsDeckListData(
+      store: store,
+      decks: srsVisibleDecks(
+        await store.deckSummaries(),
+        defaultDeckId: store.defaultDeckId,
+      ),
+      revision: revision,
+    );
+    final _SrsStatsDigest? digest = await _srsStatsDigest(
+      store,
+      nowMs,
+      revision: '$revision',
+    );
+    final SrsDueCosts? cost = _showSrsEta && !decks.rwkvPending
+        ? await _guardDueCost(store.dueCost)
+        : null;
+    return _fushiSrsInput(
+      decks: decks,
+      cost: cost,
+      digest: digest,
+      nowMs: nowMs,
+    );
+  }
+
+  /// 「做完还要多久」开没开（设置 › 主屏幕小组件，设备本地）。
+  bool get _showSrsEta => _ref.read(appProvider).prefsRepo.widgetShowSrsEta;
+
+  /// 每张待复习卡做完的期望用时（内核 `due_cost`）；读不到为 null = 不估算。
+  Future<SrsDueCosts?> _guardDueCost(
+    Future<SrsDueCosts?> Function() read,
+  ) async {
+    try {
+      return await read();
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs due cost failed: $error');
+      return null;
+    }
+  }
+
+  /// 一份复习库的牌组列表 + 估时 + 统计摘要 → 小组件的 Fushi 复习输入（激活库与别的库同一份装配）。
+  WidgetSrsInput _fushiSrsInput({
+    required SrsDeckListData? decks,
+    required SrsDueCosts? cost,
+    required _SrsStatsDigest? digest,
+    required int nowMs,
+  }) {
     final int dueNow =
         (decks?.todayNew ?? 0) +
         (decks?.todayLearn ?? 0) +
         (decks?.todayReview ?? 0);
-    // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
-    final SrsDueCosts? cost =
-        appModel.prefsRepo.widgetShowSrsEta && !(decks?.rwkvPending ?? false)
-        ? await _srsDueCost()
-        : null;
     // 每个顶层牌组的计数乘它自己的每卡用时（与首页复习条同一份算法，[SrsDueCosts.etaFor]）。
     final int? etaNowMs = cost
         ?.etaFor(decks?.decks ?? const <SrsDeckSummary>[])
@@ -694,35 +921,66 @@ class WidgetSnapshotSource {
     );
   }
 
-  _SrsStatsDigest? _srsStatsCache;
+  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由 [srsRevisionProvider]
+  /// 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
+  final Map<String, ({SrsDbStore store, StreamSubscription<Object?> sub})>
+  _libraryWatches =
+      <String, ({SrsDbStore store, StreamSubscription<Object?> sub})>{};
 
-  /// 每张待复习卡做完的期望用时（[srsDueCostProvider]，与首页复习条同一份）；读不到为 null = 不估算。
-  Future<SrsDueCosts?> _srsDueCost() async {
-    try {
-      return await _ref.read(srsDueCostProvider.future);
-    } on Exception catch (error) {
-      debugPrint('WidgetSnapshotSource: srs due cost failed: $error');
-      return null;
+  /// 本轮采集读过的别的复习库（[_releaseUnusedLibraries] 据此退订）。
+  final Set<String> _librariesThisRound = <String>{};
+
+  void _watchLibrary(SrsDbStore store) {
+    final String uid = store.profileUid;
+    _librariesThisRound.add(uid);
+    final ({SrsDbStore store, StreamSubscription<Object?> sub})? current =
+        _libraryWatches[uid];
+    // 副本换过（登记处作废旧副本、重开了一份）：旧副本不再发事件，改订新的。
+    if (current != null && identical(current.store, store)) return;
+    unawaited(current?.sub.cancel());
+    _libraryWatches[uid] = (
+      store: store,
+      sub: store.changes.listen((_) => requestRefresh()),
+    );
+  }
+
+  void _releaseUnusedLibraries() {
+    final List<String> unused = <String>[
+      for (final String uid in _libraryWatches.keys)
+        if (!_librariesThisRound.contains(uid)) uid,
+    ];
+    for (final String uid in unused) {
+      unawaited(_libraryWatches.remove(uid)?.sub.cancel());
     }
   }
 
-  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、修订号、统计日 + SRS 日、RWKV 是否就绪）缓存，
-  /// 只有复习数据真变了、翻日或 RWKV 刚就绪才重算。失败 / store 不可用返回 null（计数当 0）。
-  Future<_SrsStatsDigest?> _srsStatsDigest(int nowMs) async {
+  void _cancelLibraryWatches() {
+    for (final ({SrsDbStore store, StreamSubscription<Object?> sub}) w
+        in _libraryWatches.values) {
+      unawaited(w.sub.cancel());
+    }
+    _libraryWatches.clear();
+    _librariesThisRound.clear();
+  }
+
+  /// 每份复习库一条统计摘要缓存（复习库 uid → 摘要）。
+  final Map<String, _SrsStatsDigest> _srsStatsCache =
+      <String, _SrsStatsDigest>{};
+
+  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、[revision]、统计日 + SRS 日）缓存，
+  /// 只有复习数据真变了、翻日（或调用方把别的状态编进 [revision]，如 RWKV 刚就绪）才重算。失败返回 null（计数当 0）。
+  Future<_SrsStatsDigest?> _srsStatsDigest(
+    SrsDbStore store,
+    int nowMs, {
+    required String revision,
+  }) async {
     try {
-      final SrsDbStore? store = await _ref.read(srsStoreProvider.future);
-      if (store == null) return null;
-      // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
-      // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
-      final String revision =
-          '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
-          '/${store.rwkv?.ready ?? false}';
       final SrsDayContext srsDay = await store.dayContext();
       // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
       final String day =
           '${StatWindow(DateTime.fromMillisecondsSinceEpoch(nowMs)).todayKey}'
           '/${srsDay.dayIndexOf(nowMs)}';
-      final _SrsStatsDigest? cached = _srsStatsCache;
+      final _SrsStatsDigest? cached = _srsStatsCache[store.profileUid];
       if (cached != null &&
           identical(cached.store, store) &&
           cached.revision == revision &&
@@ -744,7 +1002,7 @@ class WidgetSnapshotSource {
                 defaultDeckId: store.defaultDeckId,
               ),
             );
-      return _srsStatsCache = _SrsStatsDigest(
+      return _srsStatsCache[store.profileUid] = _SrsStatsDigest(
         store: store,
         revision: revision,
         day: day,

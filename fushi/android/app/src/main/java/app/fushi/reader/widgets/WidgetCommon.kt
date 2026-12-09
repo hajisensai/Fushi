@@ -138,6 +138,8 @@ internal object WidgetPrefs {
     val VOCAB_SOURCE = stringPreferencesKey("vocab_source") // all | mined | favorite
     val VOCAB_OFFSET = intPreferencesKey("vocab_offset")
     val VOCAB_OFFSET_DAY = stringPreferencesKey("vocab_offset_day")
+    /** Pinned profile id (Fushi `profiles.id`); absent = follow the active profile. */
+    val PROFILE = intPreferencesKey("profile")
 }
 
 data class WidgetConfig(
@@ -145,6 +147,8 @@ data class WidgetConfig(
     val privacy: String = "follow",
     val vocabSource: String = "all",
     val vocabOffset: Int = 0,
+    /** Pinned profile; null = follow the active profile. See [WidgetStore.resolveProfile]. */
+    val profileId: Int? = null,
 ) {
     /** Priority: instance choice > app default (snapshot.privacy) > show. */
     fun hideTitles(s: WidgetSnapshot?): Boolean = when (privacy) {
@@ -168,6 +172,7 @@ data class WidgetConfig(
                 vocabSource = p[WidgetPrefs.VOCAB_SOURCE] ?: "all",
                 // The "next" presses are only meaningful for the day they were made.
                 vocabOffset = if (p[WidgetPrefs.VOCAB_OFFSET_DAY] == today) p[WidgetPrefs.VOCAB_OFFSET] ?: 0 else 0,
+                profileId = p[WidgetPrefs.PROFILE],
             )
         }
     }
@@ -245,14 +250,14 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     /** Extra work before the first frame (e.g. reading AnkiDroid off the main thread). */
-    protected open suspend fun prepare(context: Context) {}
+    protected open suspend fun prepare(context: Context, id: GlanceId) {}
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        prepare(context)
+        prepare(context, id)
         provideContent {
             val cfg = WidgetConfig.from(currentState<Preferences>())
             FushiTheme(cfg.theme) {
-                Content(context, rememberSnapshot(context), cfg)
+                Content(context, rememberSnapshot(context, cfg.profileId), cfg)
             }
         }
     }
@@ -280,9 +285,9 @@ internal suspend fun updateWidgetPrefs(
  * store from inside the composition (see [WidgetStore.changes]).
  */
 @Composable
-internal fun rememberSnapshot(context: Context): WidgetSnapshot? {
-    val initial = remember { WidgetStore.load(context) }
-    val flow = remember { WidgetStore.changes(context) }
+internal fun rememberSnapshot(context: Context, profileId: Int? = null): WidgetSnapshot? {
+    val initial = remember(profileId) { WidgetStore.load(context, profileId) }
+    val flow = remember(profileId) { WidgetStore.changes(context, profileId) }
     return flow.collectAsState(initial).value
 }
 

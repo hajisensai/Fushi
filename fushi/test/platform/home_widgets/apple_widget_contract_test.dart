@@ -137,6 +137,17 @@ void main() {
       playing: true,
     ),
     hideTitles: true,
+    profileName: 'Japanese',
+    multiProfile: true,
+    activeProfileId: 1,
+    otherProfiles: const <WidgetProfileInput>[
+      WidgetProfileInput(
+        id: 2,
+        name: 'Chinese',
+        goals: WidgetGoalsInput(),
+        srs: WidgetSrsInput(provider: WidgetSrsProvider.anki),
+      ),
+    ],
     formatTime: (int ms) => '${ms ~/ 60000}m',
     formatEta: (int ms) =>
         (short: '${ms ~/ 60000}m', long: '~${ms ~/ 60000} min'),
@@ -160,23 +171,31 @@ void main() {
         snapshot[key]! as Map<String, Object?>;
     Map<String, Object?> first(String key) =>
         (snapshot[key]! as List<Object?>).first! as Map<String, Object?>;
-    final Map<String, Map<String, Object?>> jsonByStruct =
-        <String, Map<String, Object?>>{
-          'FushiWidgetSnapshot': snapshot,
-          'Privacy': block('privacy'),
-          'Media': first('shelf'),
-          'Today': block('today'),
-          'Month': block('month'),
-          'Streak': block('streak'),
-          'Srs': block('srs'),
-          'DueStep':
-              (block('srs')['timeline']! as List<Object?>).first!
-                  as Map<String, Object?>,
-          'Heatmap': block('heatmap'),
-          'Rollover': block('rollover'),
-          'Vocab': first('vocab'),
-          'NowPlaying': block('nowPlaying'),
-        };
+    final Map<String, Map<String, Object?>>
+    jsonByStruct = <String, Map<String, Object?>>{
+      'FushiWidgetSnapshot': snapshot,
+      'Privacy': block('privacy'),
+      'ActiveProfile': block('profile'),
+      'Media': first('shelf'),
+      'Today': block('today'),
+      'Month': block('month'),
+      'Streak': block('streak'),
+      'Srs': block('srs'),
+      'DueStep':
+          (block('srs')['timeline']! as List<Object?>).first!
+              as Map<String, Object?>,
+      'Heatmap': block('heatmap'),
+      'Rollover': block('rollover'),
+      'Vocab': first('vocab'),
+      'NowPlaying': block('nowPlaying'),
+      // `profiles[0]` is the active profile (no blocks); `profiles[1]` carries them.
+      'Profile':
+          (snapshot['profiles']! as List<Object?>)[1]! as Map<String, Object?>,
+      'ProfileBlocks':
+          ((snapshot['profiles']! as List<Object?>)[1]!
+                  as Map<String, Object?>)['blocks']!
+              as Map<String, Object?>,
+    };
     final Map<String, Set<String>> swift = decodedKeysByStruct(snapshotSwift);
     expect(swift.keys.toSet(), jsonByStruct.keys.toSet());
     for (final MapEntry<String, Set<String>> e in swift.entries) {
@@ -224,7 +243,10 @@ void main() {
   });
 
   test('every labels key the Swift widgets read is published by Dart', () {
-    final RegExp labelUse = RegExp(r'''(?:label\(|labels\[)"(\w+)"''');
+    // `profileLabel(` is `label(` plus the profile name (FushiWidgetEntry).
+    final RegExp labelUse = RegExp(
+      r'''(?:\blabel\(|\bprofileLabel\(|labels\[)"(\w+)"''',
+    );
     final Set<String> used = <String>{
       for (final File f in swiftSources())
         ...labelUse
