@@ -63,12 +63,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -177,10 +177,10 @@ void main() {
 
     await lang.onChanged(settingsContext, 'ja');
     expect(prefs.aiOutputLanguage, 'ja');
-    expect(srsFieldAiOutputLanguage(appModel), '日本語');
+    expect(srsFieldAiOutputLanguage(prefs), '日本語');
     await lang.onChanged(settingsContext, '');
     expect(
-      srsFieldAiOutputLanguage(appModel),
+      srsFieldAiOutputLanguage(prefs),
       srsFieldAiOutputLanguageName(
         srsFieldAiAppLanguageTag(LocaleSettings.currentLocale),
       ),

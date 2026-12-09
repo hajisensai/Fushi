@@ -1600,8 +1600,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   Future<void> _reviewFieldAi() async {
     final SrsCardDetail? detail = _detail;
     if (detail == null) return;
-    final AppModel appModel = ref.read(appProvider);
-    final AiProviderConfig? provider = srsFieldAiProvider(appModel);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    final AiProviderConfig? provider = srsFieldAiProvider(prefs);
     if (provider == null) return;
     final List<SrsFieldDef> candidates = _aiFieldsOf(detail);
     final SrsCardSelection? sel = _editSelection;
@@ -1623,7 +1623,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final String? value = await _focusOwnership.guardOverlay(
       () => showSrsFieldAiFor(
         context,
-        appModel: appModel,
+        prefs: prefs,
         provider: provider,
         noteType: detail.noteType,
         field: field,

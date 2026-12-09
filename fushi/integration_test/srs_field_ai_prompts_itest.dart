@@ -498,7 +498,7 @@ class _Ctx {
 
   NavigatorState get nav => appModel.navigatorKey.currentState!;
 
-  String get lang => srsFieldAiOutputLanguage(appModel);
+  String get lang => srsFieldAiOutputLanguage(appModel.prefsRepo);
 
   AiSrsFieldActions get actions => appModel.prefsRepo.aiFieldActions;
 
