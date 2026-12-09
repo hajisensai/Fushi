@@ -146,6 +146,8 @@ function loadWorld(opts) {
     sent,
     getSentenceCalls,
     windowObj: sandbox.window,
+    // 在 content-script 世界里执行一段代码（改写站点 / 字幕轨相关的全局函数）。
+    runInWorld: (code) => vm.runInContext(code, sandbox),
     hover: (x, y) => {
       const ev = {
         shiftKey: true,
@@ -227,6 +229,7 @@ test('优先级不夺权：有当前字幕行时例句仍来自字幕轨', async
   w.hover();
   const real = w.windowObj.fushiMineContext;
   w.windowObj.fushiMineContext = () => Object.assign(real(), {
+    pageOrigin: false, // 这个场景的命中点在字幕里（页面正文命中见下面的 pageOrigin 用例）
     window: { text: '正道ではなく邪道', startV: 61000, endV: 64500 },
     site: 'other',
     clip: null,
@@ -247,4 +250,68 @@ test('优先级不夺权：用户在弹窗里选了释义文本时，那份显�
   const mines = w.sent.filter((m) => m && m.type === 'mine');
   assert.strictEqual(mines[0].sentence, '選んだテキスト',
     '用户在弹窗内主动选的文本是显式意图，不得被自动取的页面句盖掉');
+});
+
+// ── 词在页面正文里（YouTube 评论区）而视频正有字幕 ──
+// 用户报：YouTube 评论区选词制卡，「选择句子上下文」里的当前句是视频字幕，不是评论里所在的句子。
+// 根因：制卡上下文的 window / 例句按「此刻播放到哪一句」取，不看词落在哪个区域。
+const CUE_TEXT = 'はい、皆さん上海に着きました。もう本当';
+function youtubeWorld(hitNode) {
+  const w = loadWorld();
+  w.windowObj.fushiSelection.getCharacterAtPoint = () => ({ node: hitNode, offset: 12 });
+  w.runInWorld(`
+    fushiSite = () => 'youtube';
+    fushiFullTrackWindowAt = () => ({ text: ${JSON.stringify(CUE_TEXT)}, startV: 61000, endV: 64500 });
+    fushiClipSource = () => ({ mode: 'queue', kind: 'youtube', id: 'abc' });
+  `);
+  return w;
+}
+// 命中点在站点原生字幕区域里的节点替身（closest 认 YouTube 的字幕选择器）。
+function captionNode() {
+  return {
+    textContent: ARTICLE,
+    nodeType: 3,
+    parentElement: {
+      nodeType: 1,
+      closest: (sel) => (sel === '.ytp-caption-segment' ? {} : null),
+    },
+  };
+}
+
+test('评论区取词（有视频字幕）：当前句是页面所在句，不是视频字幕', () => {
+  const w = youtubeWorld(ARTICLE_NODE);
+  w.hover();
+  const ctx = w.windowObj.fushiMineContext();
+  assert.strictEqual(ctx.pageOrigin, true);
+  assert.strictEqual(ctx.window, null, '页面正文里的词不该带上此刻的字幕行');
+  assert.strictEqual(ctx.pageSentence, '今日は世界がまぶしい。');
+  assert.strictEqual(ctx.primarySubtitle, '');
+  assert.strictEqual(w.windowObj.fushiSentenceContextPreview({}).current, undefined,
+    '调整上下文对话框不得拿视频字幕当「当前句」');
+});
+
+test('评论区取词制卡：/api/mine 例句是评论句，且不带字幕剪辑窗（即便站点是批量队列站）', async () => {
+  const w = youtubeWorld(ARTICLE_NODE);
+  w.hover();
+  assert.strictEqual(await w.mine(), true);
+  const mines = w.sent.filter((m) => m && m.type === 'mine');
+  assert.strictEqual(mines.length, 1, '页面正文里的词应立即出卡，不进字幕批量队列');
+  assert.strictEqual(mines[0].sentence, '今日は世界がまぶしい。');
+  assert.strictEqual(mines[0].cueStartMs, undefined, '评论句不能配视频字幕的时间窗');
+  assert.strictEqual(mines[0].clipSourceKind, undefined);
+});
+
+test('命中点在原生字幕区域里：仍取字幕行（页面区域判据不夺字幕的权）', () => {
+  const w = youtubeWorld(captionNode());
+  w.hover();
+  const ctx = w.windowObj.fushiMineContext();
+  assert.strictEqual(ctx.pageOrigin, false);
+  assert.strictEqual(ctx.window.text, CUE_TEXT);
+});
+
+test('命中点在自绘字幕覆盖层里：仍取字幕行', () => {
+  const w = youtubeWorld(ARTICLE_NODE);
+  w.windowObj.fushiSubtitleOverlayContainsNode = (n) => n === ARTICLE_NODE;
+  w.hover();
+  assert.strictEqual(w.windowObj.fushiMineContext().pageOrigin, false);
 });

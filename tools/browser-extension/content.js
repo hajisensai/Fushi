@@ -784,6 +784,26 @@ function fushiPageSentence() {
 }
 window.fushiPageSentence = fushiPageSentence;
 
+// 本次查词是不是「词在页面正文里」（YouTube 评论区、网页文章），而不是在字幕里。
+//
+// 用户报（YouTube 评论区取词制卡，例句成了视频字幕）：制卡上下文的 window / 例句来源按「此刻
+// 播放到哪一句」取，与词在哪儿无关——有视频的页面上，评论区里的词也配上了当前字幕行。判据是
+// 命中点的区域：精确窗（面板行 / 悬停原生字幕行 / 悬停覆盖层行）非空 = 字幕；命中点落在原生字幕
+// 区域或自绘覆盖层里（整轨对不上那一行，退 DOM 采样）= 仍是字幕；其余有页面锚点的命中 = 页面正文。
+// 侧栏直发词（无锚点）不是页面命中，保持旧行为。
+function fushiLookupIsPageOrigin() {
+  if (fushiPendingCueWindow) return false;
+  const anchor = fushiPendingLookupAnchor;
+  if (!anchor || !anchor.node) return false;
+  try {
+    if (typeof window.fushiSubtitleOverlayContainsNode === 'function' &&
+        window.fushiSubtitleOverlayContainsNode(anchor.node)) return false;
+    if (typeof fushiNodeInCaptionArea === 'function' &&
+        fushiNodeInCaptionArea(anchor.node)) return false;
+  } catch (_) { return false; /* 判不了区域：按字幕处理，保持旧行为 */ }
+  return true;
+}
+
 let fushiYtCaptionsFetchedFor = null; // 已请求过的 videoId（防重复请求；SPA 切视频后 id 变即重取）
 let fushiYtDirectBridgeStartedAt = 0;
 let fushiYtDirectBridgeVideoId = null;
@@ -932,6 +952,8 @@ function fushiCtxCount(n) {
 // 当前句在整轨里的位置（{cues, idx}）。面板行精确窗优先（按起止匹配），否则按播放时刻；
 // 只有 DOM 采样窗（live 伪轨）时 null——没有整轨就没有「上一句/下一句」可言。
 function fushiCurrentCueLocation() {
+  // 页面正文里的词没有「当前句 / 上一句 / 下一句」字幕可言（调整上下文也据此得空）。
+  if (fushiLookupIsPageOrigin()) return null;
   const cw = fushiPendingCueWindow;
   if (cw) {
     return typeof fushiFullTrackCueMatching === 'function'
@@ -1286,10 +1308,12 @@ window.fushiMineContext = function () {
   // TODO-1219 P3：若本次查词来自字幕面板行（fushiPendingCueWindow 非空），用该行整集拦截的精确
   // [startMs,endMs] 窗（稳过 DOM 采样）；否则回落 fushiCurrentCueWindowV 的 DOM 采样窗。
   const cw = fushiPendingCueWindow;
+  const pageOrigin = fushiLookupIsPageOrigin();
   // 面板行查词带来的精确窗最强（用户显式点了那一行）；否则按当前播放时间到整轨里查
   // ——此前这里直接回落 DOM 采样窗，整轨明明已在内存里却没人查，画面上直接查词制卡
   // 拿到的一直是抖动窗。整轨查不中（间隙/未到达）才退 DOM 采样。
-  const w = cw
+  // 页面正文里的词（pageOrigin）：没有当前字幕行——例句取页面所在句，不借用此刻的字幕。
+  const w = pageOrigin ? null : cw
       ? { text: cw.text || '', startV: cw.startMs, endV: cw.endMs }
       : (fushiFullTrackWindowAt() || fushiCurrentCueWindowV());
   // BUG-1416：**制卡那一刻**的视频时间就地采样并随队列项持久化。用户拍板「按制卡时候的时间来」，
@@ -1327,6 +1351,8 @@ window.fushiMineContext = function () {
     // 普通网页的所在句（惰性算，见 fushiPageSentence）。字幕来源都空时才轮到它，
     // 所以有字幕的页面行为逐字不变。
     pageSentence: fushiPageSentence(),
+    // 词在页面正文里：bridge-shim 据此让页面句压过字幕来源，且不带字幕剪辑 / 视频帧。
+    pageOrigin: pageOrigin,
   };
 };
 // 上下文草稿入队即清空，按钮状态按当前句身份查询真实队列，不能再用草稿合成句回查。
