@@ -431,7 +431,7 @@ class WidgetSrsInput {
   const WidgetSrsInput({
     required this.provider,
     this.label = '',
-    this.ankiPackage = 'com.ichi2.anki',
+    this.ankiPackage = '',
     this.newCount = 0,
     this.learnCount = 0,
     this.reviewCount = 0,
@@ -447,6 +447,8 @@ class WidgetSrsInput {
 
   /// provider 的展示名（"Fushi SRS" / "AnkiDroid"）。
   final String label;
+
+  /// 要查的 AnkiDroid 类应用包名；空 = 让 native 按「Anki 应用」设置当场解析（默认）。
   final String ankiPackage;
   final int newCount;
   final int learnCount;
