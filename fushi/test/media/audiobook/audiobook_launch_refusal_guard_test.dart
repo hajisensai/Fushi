@@ -1,6 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// Every place that asks [AudiobookSessionLauncher] for a session must tell the
 /// user when the book's audio files are incomplete (BUG-5842 made such books
@@ -9,21 +13,17 @@ import 'package:flutter_test/flutter_test.dart';
 /// guard makes sure the "incomplete" arm reaches the one shared message instead
 /// of being swallowed by a `break`.
 void main() {
-  final Directory lib = Directory('lib');
   const String launcherFile = 'audiobook_session_launcher.dart';
 
-  List<File> dartFiles() => <File>[
-    for (final FileSystemEntity e in lib.listSync(recursive: true))
-      if (e is File && e.path.endsWith('.dart')) e,
-  ];
+  List<SourceFile> dartFiles() => dartSourcesUnder('lib');
 
   test('every launcher caller handles AudiobookLaunchAudioIncomplete by '
       'showing the shared message or handing the refusal on', () {
     final List<String> offenders = <String>[];
     int callers = 0;
-    for (final File f in dartFiles()) {
+    for (final SourceFile f in dartFiles()) {
       if (f.path.endsWith(launcherFile)) continue;
-      final String src = f.readAsStringSync();
+      final String src = f.text;
       final bool callsResolve = RegExp(
         r'(?:newAudiobookSessionLauncher\(\)|launcher)\s*\.resolve\(|'
         r'\.resolveAudiobookSessionStart\(',

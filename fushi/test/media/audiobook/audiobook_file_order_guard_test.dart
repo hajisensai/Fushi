@@ -1,8 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-5841 守卫：一组新进来的音频只由 `orderAudiobookFiles` 定播放顺序，选多个音频
@@ -14,24 +18,24 @@ import '../../helpers/source_guard.dart';
 void main() {
   final Directory repoRoot = Directory.current.parent;
 
-  List<File> dartSources() => <File>[
-    for (final String root in <String>['fushi/lib', 'packages'])
-      ...Directory(p.join(repoRoot.path, root))
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (File f) =>
-                f.path.endsWith('.dart') &&
-                !f.path.endsWith('.g.dart') &&
-                // packages/*/test 与生成物不算产品代码。
-                p
-                    .split(p.relative(f.path, from: repoRoot.path))
-                    .every((String s) => s != 'test' && s != '.dart_tool'),
-          ),
-  ];
-
-  String rel(File f) =>
-      p.split(p.relative(f.path, from: repoRoot.path)).join('/');
+  /// 产品代码（fushi/lib 与各包；packages/*/test 与生成物不算），取自共享语料，
+  /// [rel] 是相对仓库根的路径。
+  List<({String rel, String text})> dartSources() =>
+      <({String rel, String text})>[
+        for (final SourceFile f in <SourceFile>[
+          ...dartSourcesUnder('lib'),
+          ...dartSourcesUnder('../packages'),
+        ])
+          if (f.path
+              .split('/')
+              .every((String s) => s != 'test' && s != '.dart_tool'))
+            (
+              rel: f.path.startsWith('../')
+                  ? f.path.substring(3)
+                  : 'fushi/${f.path}',
+              text: f.text,
+            ),
+      ];
 
   test('compareAudioFilePath is only used where an existing order is '
       're-derived (ratchet: shrink only)', () {
@@ -47,9 +51,8 @@ void main() {
           'broken-EPUB fallback orders HTML chapter files (not audio)',
     };
     final Set<String> users = <String>{
-      for (final File f in dartSources())
-        if (containsIdentifier(f.readAsStringSync(), 'compareAudioFilePath'))
-          rel(f),
+      for (final ({String rel, String text}) f in dartSources())
+        if (containsIdentifier(f.text, 'compareAudioFilePath')) f.rel,
     };
     expect(
       users.difference(allowed.keys.toSet()),
@@ -69,11 +72,11 @@ void main() {
   test('every multi-audio picker orders with orderAudiobookFiles and shows '
       'the order', () {
     final List<String> pickers = <String>[
-      for (final File f in dartSources())
-        if (rel(f).startsWith('fushi/lib/') &&
-            containsIdentifierCall(f.readAsStringSync(), 'pickRealFilePaths') &&
-            f.readAsStringSync().contains('AudiobookStorage.audioExtension'))
-          rel(f),
+      for (final ({String rel, String text}) f in dartSources())
+        if (f.rel.startsWith('fushi/lib/') &&
+            containsIdentifierCall(f.text, 'pickRealFilePaths') &&
+            f.text.contains('AudiobookStorage.audioExtension'))
+          f.rel,
     ];
     // 防守卫自己塌掉：四个已知入口都得被扫到。
     expect(

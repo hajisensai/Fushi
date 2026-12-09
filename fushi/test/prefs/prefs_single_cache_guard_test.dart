@@ -729,7 +729,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
   'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/srs/srs_field_ai_action.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,

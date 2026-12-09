@@ -1,7 +1,13 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: fushi/android/app/src/main/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// AnkiDroid 类应用（官方 / 并行版 / kuma3 Anki）的**目标包名单一来源**守卫。
@@ -24,34 +30,31 @@ void main() {
     r'(com\.ichi2\.anki|io\.github\.pedrubik2000)',
   );
 
-  List<File> sources(String root, Set<String> extensions) {
+  /// 原生源码（Java / Kotlin）：不是 Dart，不在共享语料里，按扩展名列。
+  List<({String path, String text})> nativeSources(
+    String root,
+    Set<String> extensions,
+  ) {
     final Directory dir = Directory(root);
-    if (!dir.existsSync()) return const <File>[];
-    return dir
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where(
-          (File f) =>
-              extensions.any(f.path.endsWith) &&
-              !f.path.endsWith('.g.dart') &&
-              !f.path.contains('/.dart_tool/'),
-        )
-        .toList();
+    if (!dir.existsSync()) return const <({String path, String text})>[];
+    return <({String path, String text})>[
+      for (final File f in dir.listSync(recursive: true).whereType<File>())
+        if (extensions.any(f.path.endsWith))
+          (path: f.path, text: f.readAsStringSync()),
+    ];
   }
 
   String norm(String path) => path.replaceAll(r'\', '/');
 
   /// 带 [packageLiteral] 的行，按「文件:行」报告；[allow] 放过的文件 / 行不计。
   List<String> offenders(
-    List<File> files, {
+    List<({String path, String text})> files, {
     required bool Function(String path, String line) allow,
   }) {
     final List<String> out = <String>[];
-    for (final File file in files) {
+    for (final ({String path, String text}) file in files) {
       final String path = norm(file.path);
-      final List<String> lines = maskComments(
-        file.readAsStringSync(),
-      ).split('\n');
+      final List<String> lines = maskComments(file.text).split('\n');
       for (int i = 0; i < lines.length; i++) {
         if (packageLiteral.hasMatch(lines[i]) && !allow(path, lines[i])) {
           out.add('$path:${i + 1}: ${lines[i].trim()}');
@@ -62,13 +65,17 @@ void main() {
   }
 
   test('Dart：包名字面量只在 ankidroid_apps.dart 出现一次', () {
-    final List<File> files = <File>[
-      ...sources('lib', <String>{'.dart'}),
-      ...sources('../packages', <String>{'.dart'}).where((File f) {
-        final String p = norm(f.path);
-        return p.contains('/lib/') && !p.contains('/test/');
-      }),
-    ];
+    final List<({String path, String text})> files =
+        <({String path, String text})>[
+          for (final SourceFile f in <SourceFile>[
+            ...dartSourcesUnder('lib'),
+            ...dartSourcesUnder('../packages').where(
+              (SourceFile f) =>
+                  f.path.contains('/lib/') && !f.path.contains('/test/'),
+            ),
+          ])
+            (path: f.path, text: f.text),
+        ];
     expect(files, isNotEmpty);
     final List<String> bad = offenders(
       files,
@@ -87,10 +94,10 @@ void main() {
   test(
     'Java / Kotlin：包名字面量只在 AnkiDroidTarget.java（其余是 SharedPreferences 名）',
     () {
-      final List<File> files = sources('android/app/src/main', <String>{
-        '.java',
-        '.kt',
-      });
+      final List<({String path, String text})> files = nativeSources(
+        'android/app/src/main',
+        <String>{'.java', '.kt'},
+      );
       expect(files, isNotEmpty);
       final List<String> bad = offenders(
         files,
@@ -116,20 +123,17 @@ void main() {
         'android/app/src/main/java/app/fushi/reader/AnkiDroidTarget.java',
       ).readAsStringSync(),
     );
-    final String dart = maskComments(
-      File(
-        '../packages/fushi_anki/lib/src/ankidroid/ankidroid_apps.dart',
-      ).readAsStringSync(),
-    );
     final RegExpMatch? javaMain = RegExp(
       r'MAIN_PACKAGE\s*=\s*"([^"]+)"',
     ).firstMatch(java);
-    final RegExpMatch? dartMain = RegExp(
-      r"kAnkiDroidMainPackage\s*=\s*'([^']+)'",
-    ).firstMatch(dart);
+    // Dart 侧按语法树取常量初值（regex_declaration_body_guard_test：不拿正则抠 Dart 源码）。
+    final String dartMain = stringValue(
+      DartSource.file(
+        '../packages/fushi_anki/lib/src/ankidroid/ankidroid_apps.dart',
+      ).initializer('kAnkiDroidMainPackage'),
+    );
     expect(javaMain, isNotNull);
-    expect(dartMain, isNotNull);
-    expect(dartMain!.group(1), javaMain!.group(1));
+    expect(dartMain, javaMain!.group(1));
   });
 
   test('widget 快照默认不钉包名（空 = native 按「Anki 应用」当场解析）', () {

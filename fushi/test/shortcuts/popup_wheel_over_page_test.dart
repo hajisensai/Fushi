@@ -1,4 +1,4 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -14,7 +14,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 查词弹窗开着时，指针**在弹窗矩形之外**（视频字幕 / 阅读器正文上）的滚轮也能触发弹窗的
 /// 滚轮绑定（默认 Alt+滚轮 = 上 / 下一个词条）。此前滚轮绑定只有 popup.js 自己判定，指针
@@ -269,13 +269,10 @@ void main() {
       final RegExp construct = RegExp(r'(?<![A-Za-z_])LookupDismissBarrier\(');
       final List<String> offenders = <String>[];
       int sites = 0;
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String path = f.path.replaceAll(r'\', '/');
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String path = f.path;
         if (path == 'lib/src/utils/misc/lookup_dismiss_barrier.dart') continue;
-        final String src = maskCommentsAndStrings(f.readAsStringSync());
+        final String src = f.maskedCode;
         for (final RegExpMatch m in construct.allMatches(src)) {
           sites++;
           final int open = src.indexOf('(', m.start);

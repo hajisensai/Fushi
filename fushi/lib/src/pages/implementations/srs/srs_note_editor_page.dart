@@ -921,7 +921,9 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       help: SrsFieldHelp.of(field, miningSlot: _miningSlotsOf(type)[field.id]),
       headerActions: srsFieldAiHeaderActions(
         this.context,
-        moduleVisibility: ref.watch(appProvider).moduleVisibility,
+        moduleVisibility: ref.watch(
+          appProvider.select((AppModel app) => app.moduleVisibility),
+        ),
         prefs: ref.watch(preferencesRepositoryProvider),
         logTag: 'SrsNoteEditor.fieldAi',
         noteType: type,

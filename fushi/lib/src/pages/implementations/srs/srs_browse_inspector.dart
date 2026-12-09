@@ -779,7 +779,9 @@ class _EditTabState extends ConsumerState<_EditTab> {
               // 与编辑页同一个字段 AI 键（BUG-5470）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
               headerActions: srsFieldAiHeaderActions(
                 this.context,
-                moduleVisibility: ref.watch(appProvider).moduleVisibility,
+                moduleVisibility: ref.watch(
+                  appProvider.select((AppModel app) => app.moduleVisibility),
+                ),
                 prefs: ref.watch(preferencesRepositoryProvider),
                 logTag: 'SrsBrowse.inlineFieldAi',
                 noteType: type,

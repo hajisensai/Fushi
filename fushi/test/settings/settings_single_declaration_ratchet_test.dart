@@ -395,7 +395,8 @@ const Set<String> _schemaBodyPages = <String>{
 /// schema 树里带手工 `bodySearchEntries` 的页 → 条目数。
 const Map<String, int> _schemaBodySearchEntries = <String, int>{
   'ai': 2,
-  'cardCreation': 30,
+  // 31：#5054 加了「Anki 应用」行（card_creation.anki.app），Anki 分组仍是手搭 body。
+  'cardCreation': 31,
   'cardCreation/card_creation.connection.open': 9,
   'cardCreation/card_creation.fields.open': 1,
   'cardCreation/card_creation.lapis.open': 6,
@@ -576,6 +577,8 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'lookup/gal_line_tts_settings_page.dart',
   'lookup/gal_line_tts_voice_overrides_page.dart',
   'media/audiobook/asr_transcribe_sheet.dart',
+  // #5049 有声书文件顺序分段、#5060 M4B 导出分段：都嵌在有声书导入 / 制作台里，不是设置页。
+  'media/audiobook/audiobook_file_order_section.dart',
   'media/audiobook/audiobook_import_dialog.dart',
   'media/audiobook/book_import_dialog.dart',
   'media/audiobook/reader_quick_settings_sheet.dart',
@@ -583,6 +586,7 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'media/audiobook/tts/gpt_sovits_local_page.dart',
   'media/audiobook/tts/irodori_local_page.dart',
   'media/audiobook/tts/irodori_voice_pack_page.dart',
+  'media/audiobook/tts/studio/audiobook_m4b_export_section.dart',
   'media/audiobook/tts/studio/tts_cast_lines_page.dart',
   'media/audiobook/tts/studio/tts_studio_page.dart',
   'media/audiobook/tts/studio/tts_studio_rate_limit_panel.dart',

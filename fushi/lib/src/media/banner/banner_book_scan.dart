@@ -16,6 +16,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
@@ -147,14 +148,16 @@ List<BannerBookPick> scanMangaBookForBanners(
 List<BannerBookPick> scanEpubImagesForBanners(
   ({String extractDir, List<String> srcs, List<bool> cover}) args,
 ) {
-  final String root = p.canonicalize(args.extractDir);
+  // 越界判定只经 PathContainment（epub_path_resolution_guard_test）：越出解压目录、带根、
+  // 规范化后仍有 `..` 段的 src 一律跳过。
+  final PathContainment root = PathContainment.local(args.extractDir);
   final List<String> paths = <String>[];
   final List<bool> covers = <bool>[];
   final Set<String> seen = <String>{};
   for (int i = 0; i < args.srcs.length; i++) {
     if (paths.length >= kBannerEpubScanLimit) break;
-    final String joined = p.normalize(p.join(args.extractDir, args.srcs[i]));
-    if (!p.isWithin(root, p.canonicalize(joined))) continue;
+    final String? joined = root.untrustedTarget(args.srcs[i]);
+    if (joined == null) continue;
     // 同一张图被多章引用（封面页再引一次封面）只算第一次。
     if (!seen.add(p.canonicalize(joined))) continue;
     paths.add(joined);

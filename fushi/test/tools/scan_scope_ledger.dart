@@ -88,6 +88,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/media/audiobook/tts/studio/tts_chapter_set_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/media/audiobook/tts/studio/tts_render_pause_export_test.dart': (
     sites: 2,
     reason: _fixture,
