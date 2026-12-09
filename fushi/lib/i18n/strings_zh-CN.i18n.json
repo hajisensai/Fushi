@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "对齐失败",
   "shelf_card_meta_alignment_partial": "部分对齐",
   "shelf_card_meta_audiobook_download_failed": "有声书下载失败",
+  "shelf_card_meta_cues_not_split": "字幕未分到各音频文件",
   "shelf_card_meta_download_failed": "下载失败",
   "shelf_card_meta_not_downloaded": "未下载",
   "shelf_card_meta_series_reading": "$n 卷 · 读到第 $index 卷",

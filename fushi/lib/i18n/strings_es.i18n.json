@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "Alineación fallida",
   "shelf_card_meta_alignment_partial": "Parcialmente alineado",
   "shelf_card_meta_audiobook_download_failed": "Error al descargar el audiolibro",
+  "shelf_card_meta_cues_not_split": "Subtitles not split by file",
   "shelf_card_meta_download_failed": "Error en la descarga",
   "shelf_card_meta_not_downloaded": "No descargado",
   "shelf_card_meta_series_reading": "$n vols. · leyendo vol. $index",

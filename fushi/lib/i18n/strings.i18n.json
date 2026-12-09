@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "Alignment failed",
   "shelf_card_meta_alignment_partial": "Partially aligned",
   "shelf_card_meta_audiobook_download_failed": "Audiobook download failed",
+  "shelf_card_meta_cues_not_split": "Subtitles not split by file",
   "shelf_card_meta_download_failed": "Download failed",
   "shelf_card_meta_not_downloaded": "Not downloaded",
   "shelf_card_meta_series_reading": "$n vols · reading vol. $index",

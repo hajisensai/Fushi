@@ -151,7 +151,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 音频断链 → 错误语气「音频文件丢失」；
   /// - EPUB 有声书配对行 → 与 EPUB 有声书卡同规则（BUG-728：进度读共享 EpubBooks
   ///   行；标了读完按配对 bookKey 命中 [_completedBookKeys]）；
-  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条。
+  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条；字幕没能分到
+  ///   各音频文件（`SrtBook.cuesNotSplitFiles`，拍板台 pr4882b）时换警示语气，悬停给出探
+  ///   不出时长的文件（与 EPUB 有声书「部分对齐」同一提示层级，优先于「对端有更新」）。
   _ShelfMetaSpec _srtBookMeta(
     SrtBook book,
     MediaItem srtItem, {
@@ -191,6 +193,21 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         tone: meta.tone,
         key: meta.key,
         tooltip: meta.tooltip,
+      );
+    }
+    final List<String>? cuesNotSplit = book.cuesNotSplitFiles;
+    if (cuesNotSplit != null) {
+      return _ShelfMetaSpec(
+        key: _kSrtCuesNotSplitMetaKey,
+        status: hasProgress
+            ? '${t.shelf_card_meta_cues_not_split} · '
+                  '${_readProgressLabel(fraction, completed: completed)}'
+            : t.shelf_card_meta_cues_not_split,
+        icon: FushiIcons.warning,
+        tone: ShelfMetaTone.warning,
+        progress: hasProgress ? fraction : null,
+        completed: completed || fraction >= 1,
+        tooltip: t.audiobook_cue_split_failed(files: cuesNotSplit.join(', ')),
       );
     }
     if (updateAvailable) {

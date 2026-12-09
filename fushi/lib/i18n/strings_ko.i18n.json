@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "정렬 실패",
   "shelf_card_meta_alignment_partial": "부분 정렬됨",
   "shelf_card_meta_audiobook_download_failed": "오디오북 다운로드 실패",
+  "shelf_card_meta_cues_not_split": "Subtitles not split by file",
   "shelf_card_meta_download_failed": "다운로드 실패",
   "shelf_card_meta_not_downloaded": "다운로드되지 않음",
   "shelf_card_meta_series_reading": "$n권 · $index권 읽는 중",

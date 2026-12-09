@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "Ausrichtung fehlgeschlagen",
   "shelf_card_meta_alignment_partial": "Teilweise ausgerichtet",
   "shelf_card_meta_audiobook_download_failed": "Hörbuch-Download fehlgeschlagen",
+  "shelf_card_meta_cues_not_split": "Subtitles not split by file",
   "shelf_card_meta_download_failed": "Download fehlgeschlagen",
   "shelf_card_meta_not_downloaded": "Nicht heruntergeladen",
   "shelf_card_meta_series_reading": "$n Bde. · lese Bd. $index",

@@ -10609,6 +10609,7 @@
   "shelf_card_meta_alignment_failed": "فشلت المحاذاة",
   "shelf_card_meta_alignment_partial": "محاذاة جزئية",
   "shelf_card_meta_audiobook_download_failed": "فشل تنزيل الكتاب المسموع",
+  "shelf_card_meta_cues_not_split": "Subtitles not split by file",
   "shelf_card_meta_download_failed": "فشل التنزيل",
   "shelf_card_meta_not_downloaded": "غير منزّل",
   "shelf_card_meta_series_reading": "$n مجلد · قراءة المجلد $index",

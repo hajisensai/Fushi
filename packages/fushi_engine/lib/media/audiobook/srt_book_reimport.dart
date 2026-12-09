@@ -178,6 +178,31 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     }
   }
 
+  /// 落这一组 cue，连同它「没能分到各音频文件」的结论（拍板台 pr4882b）：独立字幕书记在
+  /// 行上（[SrtBookRepository.saveCues]），配对行降级它那本有声书的健康度（与对齐 /
+  /// 重新匹配同一条 [healthWithCueFileSplit]）。在调用方的事务里跑。
+  Future<void> persistCues(List<AudioCue> cues) async {
+    final CueFileSplitFailed? failure = cuesNotSplit;
+    await repo.saveCues(
+      uid: uid,
+      cues: cues,
+      cuesNotSplitFiles: failure?.unprobedFileNames,
+    );
+    if (failure == null) return;
+    final String key = await repo.stateKeyOf(uid);
+    if (key == uid) return;
+    final AudiobookRepository audiobooks = AudiobookRepository(db);
+    final Audiobook? ab = await audiobooks.registrationForBook(key);
+    if (ab == null) return;
+    await audiobooks.writeHealth(
+      bookKey: key,
+      health: healthWithCueFileSplit(
+        AudiobookHealth.fromAudiobook(ab),
+        failure,
+      ),
+    );
+  }
+
   if (wantSubtitle) {
     report(0.05, messages.parsing);
     // cue 的命名空间是 uid（与 `SrtBookRepository.cuesFor` / 首次导入同源），
@@ -251,7 +276,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       // ③ 落库：cue 整组替换 + 新 srtPath + 远端绑定上的字幕来源，一次提交。
       report(0.8, messages.saving);
       await db.transaction(() async {
-        await repo.saveCues(uid: uid, cues: cues);
+        await persistCues(cues);
         // 只改字幕路径列（[SrtBookRepository.patchByUid]）：整行覆盖会把读出的本机路径
         // 再写回其余路径列，本机解析不了的值（空串）就被抹掉。
         await repo.patchByUid(
@@ -332,7 +357,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
             )).paths,
           ),
         );
-        await repo.saveCues(uid: uid, cues: split);
+        await db.transaction(() => persistCues(split));
       }
     }
   }

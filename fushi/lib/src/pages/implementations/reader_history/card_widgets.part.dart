@@ -420,6 +420,11 @@ const ValueKey<String> _kAudiobookDownloadFailedMetaKey = ValueKey<String>(
   'shelf_meta_audiobook_download_failed',
 );
 
+/// 字幕书「字幕没能分到各音频文件」副行的 key（widget 测试定位用）。
+const ValueKey<String> _kSrtCuesNotSplitMetaKey = ValueKey<String>(
+  'shelf_meta_srt_cues_not_split',
+);
+
 /// 「对端有更新」副行的 key（widget 测试定位用）。
 const ValueKey<String> _kAudiobookUpdateMetaKey = ValueKey<String>(
   'shelf_meta_audiobook_update',

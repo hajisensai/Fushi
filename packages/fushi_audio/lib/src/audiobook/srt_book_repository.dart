@@ -686,40 +686,54 @@ class SrtBookRepository {
   /// 的位置按真实时间位置换编码（BUG-3197，同 [AudiobookRepository.saveCues]；同一事务，
   /// BUG-3251）。配对行的 cue 就是它那本 EPUB / 漫画有声书的 cue，交给
   /// [AudiobookRepository.saveCues]。
-  Future<void> saveCues({required String uid, required List<AudioCue> cues}) =>
-      _db.transaction(() async {
-        final String key = await stateKeyOf(uid);
-        if (key != uid) {
-          await AudiobookRepository(_db).saveCues(bookKey: key, cues: cues);
-          return;
-        }
-        final List<AudioCue> before = await cuesFor(uid);
-        await _db.replaceCuesForBook(
-          uid,
-          cues.map(AudioCue.toCompanion).toList(),
-        );
-        // 流式书没挂字幕时，控制器按服务器音轨时长编码进度（同一条规则
-        // [audiobookPositionDurationsMs]）；这里不按同一条换算，补字幕那一下就挪位。
-        final RemoteAudioBinding? binding = await RemoteAudioBindingRepository(
-          _db,
-        ).get(uid);
-        final List<int> remoteDurations = <int>[
-          for (final RemoteAudioTrack t
-              in binding?.tracks ?? const <RemoteAudioTrack>[])
-            t.durationMs,
-        ];
-        await AudiobookRepository(_db).rebaseStoredPositionForCueChange(
-          positionKey: uid,
-          oldDurationsMs: audiobookPositionDurationsMs(
-            before,
-            remoteTrackDurationsMs: remoteDurations,
-          ),
-          newDurationsMs: audiobookPositionDurationsMs(
-            cues,
-            remoteTrackDurationsMs: remoteDurations,
-          ),
-        );
-      });
+  ///
+  /// [cuesNotSplitFiles]：这组 cue 需要分到各音频文件却分不了时，探不出时长的文件名
+  /// （`CueFileSplitFailed.unprobedFileNames`）；null = 已分好或不需要分。它是这组 cue 的
+  /// 属性，与 cue 同一事务写进 `srt_books.cues_not_split_files_json`（拍板台 pr4882b）：
+  /// 换了 cue 就一并重写，不会留下上一组 cue 的结论。配对行的健康度在 `audiobooks`
+  /// （调用方按 `healthWithCueFileSplit` 写），这一列恒写 NULL。
+  Future<void> saveCues({
+    required String uid,
+    required List<AudioCue> cues,
+    List<String>? cuesNotSplitFiles,
+  }) => _db.transaction(() async {
+    final String key = await stateKeyOf(uid);
+    await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(
+        cuesNotSplitFilesJson: Value<String?>(
+          key == uid ? encodeCuesNotSplitFiles(cuesNotSplitFiles) : null,
+        ),
+      ),
+    );
+    if (key != uid) {
+      await AudiobookRepository(_db).saveCues(bookKey: key, cues: cues);
+      return;
+    }
+    final List<AudioCue> before = await cuesFor(uid);
+    await _db.replaceCuesForBook(uid, cues.map(AudioCue.toCompanion).toList());
+    // 流式书没挂字幕时，控制器按服务器音轨时长编码进度（同一条规则
+    // [audiobookPositionDurationsMs]）；这里不按同一条换算，补字幕那一下就挪位。
+    final RemoteAudioBinding? binding = await RemoteAudioBindingRepository(
+      _db,
+    ).get(uid);
+    final List<int> remoteDurations = <int>[
+      for (final RemoteAudioTrack t
+          in binding?.tracks ?? const <RemoteAudioTrack>[])
+        t.durationMs,
+    ];
+    await AudiobookRepository(_db).rebaseStoredPositionForCueChange(
+      positionKey: uid,
+      oldDurationsMs: audiobookPositionDurationsMs(
+        before,
+        remoteTrackDurationsMs: remoteDurations,
+      ),
+      newDurationsMs: audiobookPositionDurationsMs(
+        cues,
+        remoteTrackDurationsMs: remoteDurations,
+      ),
+    );
+  });
 
   /// 行 → 模型的唯一映射（[AudiobookRepository.resolveSession] 也用它）。
   static SrtBook rowToModel(SrtBookRow r) {
@@ -747,6 +761,7 @@ class SrtBookRepository {
     book.audiobookId = r.audiobookId;
     book.audioMissingDismissedPaths = r.audioMissingDismissedPathsJson;
     book.detachedAudioPaths = r.detachedAudioPathsJson;
+    book.cuesNotSplitFiles = decodeCuesNotSplitFiles(r.cuesNotSplitFilesJson);
     return book;
   }
 }

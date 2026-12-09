@@ -233,7 +233,12 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
 
     await repo.save(book);
     savedBook = true;
-    await repo.saveCues(uid: uid, cues: cues);
+    // cue 没能分到各音频文件的结论随 cue 落在行上（拍板台 pr4882b），书架角标一直看得到。
+    await repo.saveCues(
+      uid: uid,
+      cues: cues,
+      cuesNotSplitFiles: cuesNotSplit?.unprobedFileNames,
+    );
     report(1, StandaloneSubtitleBookStep.done);
     return StandaloneSubtitleBookImport(book: book, cuesNotSplit: cuesNotSplit);
   } catch (e, stack) {
