@@ -18349,7 +18349,7 @@
     "tts.studio.book": {
       "describe": {
         "id": "tts.studio.book",
-        "summary": "Audiobook studio overview of an EPUB book: chapters (section number, title, sentence and character counts), whether the book already has an audiobook, the voice and options a render uses when not given (the last run's choices), the online voices such a render would call, the number of unvoiced lines and the latest render job.",
+        "summary": "Audiobook studio overview of an EPUB book: chapters (section number, title, sentence and character counts, whether it has audio), the book's audiobook (none / generated: renders merge by chapter / imported: a render replaces it), the chapters a render does when none are given, the voice and options a render uses when not given (the last run's choices), the online voices such a render would call, the number of unvoiced lines and the latest render job.",
         "method": "GET",
         "path": "/api/admin/tts/studio/books/:key",
         "risk": "read",
@@ -18412,7 +18412,7 @@
     "tts.studio.render": {
       "describe": {
         "id": "tts.studio.render",
-        "summary": "Queue a text-to-speech audiobook render of an EPUB book, like Start in the Audiobook studio (same checks). Online voices send every line to that provider (may be billed). When the job finishes, the book's existing audiobook (imported or generated) is replaced by this run's chapters; chapters left out have no audio. Refused while a job of the book is queued or running. Options not given keep the last run's choices. tts.studio.cancel stops it.",
+        "summary": "Queue a text-to-speech audiobook render of an EPUB book, like Start in the Audiobook studio (same checks). Online voices send every line to that provider (may be billed). When the job finishes, a generated audiobook keeps the chapters this run left out and gets the rendered ones (merge by chapter); an imported audiobook is replaced whole by this run's chapters. Refused while a job of the book is queued or running. Options not given keep the last run's choices. tts.studio.cancel stops it.",
         "method": "POST",
         "path": "/api/admin/tts/studio/books/:key/render",
         "risk": "irreversible",
@@ -18428,7 +18428,7 @@
           {
             "name": "sections",
             "type": "stringList",
-            "description": "Chapters to render: section numbers from tts.studio.book. Omit for every chapter."
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for the studio default: the chapters without audio when the book has a generated audiobook, else every chapter (defaultSections in tts.studio.book)."
           },
           {
             "name": "voice",
@@ -18478,7 +18478,7 @@
           {
             "name": "confirm",
             "type": "boolean",
-            "description": "User agreed to start the render (online voices may be billed; the finished render replaces the book's audiobook).",
+            "description": "User agreed to start the render (online voices may be billed; the finished render replaces the audio of the chapters it renders, or the whole audiobook when it was imported).",
             "userGate": true
           }
         ]
@@ -18492,7 +18492,7 @@
           },
           "sections": {
             "type": "array",
-            "description": "Chapters to render: section numbers from tts.studio.book. Omit for every chapter.",
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for the studio default: the chapters without audio when the book has a generated audiobook, else every chapter (defaultSections in tts.studio.book).",
             "items": {
               "type": "string"
             }
@@ -18545,7 +18545,7 @@
     "tts.studio.retry": {
       "describe": {
         "id": "tts.studio.retry",
-        "summary": "Retry the failed or cancelled render of a book, resuming after the chapters already encoded (same voice and options). Like render: online voices are called again and the finished job replaces the book's audiobook.",
+        "summary": "Retry the failed or cancelled render of a book, resuming after the chapters already encoded (same voice and options). Like render: online voices are called again and the finished job replaces the audio of the chapters it renders (an imported audiobook whole).",
         "method": "POST",
         "path": "/api/admin/tts/studio/books/:key/render/retry",
         "risk": "irreversible",

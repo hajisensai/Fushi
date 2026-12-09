@@ -10,6 +10,7 @@ import 'package:fushi_engine/tts/tts_types.dart';
 
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart'
     show mangaLineKindLabel;
@@ -278,6 +279,27 @@ String ttsCastLineSubtitle(TtsCastLine? line) {
     if (line.tone case final String tone when tone.trim().isNotEmpty)
       tone.trim(),
   ].join(' · ');
+}
+
+/// 章节格上的音频状态。
+String ttsChapterAudioStateText(TtsChapterAudioState state) => switch (state) {
+  TtsChapterAudioState.none => t.audiobook_studio_chapter_audio_none,
+  TtsChapterAudioState.ready => t.audiobook_studio_chapter_audio_ready,
+  TtsChapterAudioState.stale => t.audiobook_studio_chapter_audio_stale,
+};
+
+/// 制作台章节格上显示的状态：只有现有有声书是制作出来的才按章显示（导入的 / 没有
+/// 有声书不显示）。按章状态还没算出来时，有音频的章先按「已有音频」显示。
+TtsChapterAudioState? ttsStudioChapterAudioState({
+  required TtsExistingAudiobook existing,
+  required Map<int, TtsChapterAudioState> states,
+  required int section,
+}) {
+  if (!existing.isGenerated) return null;
+  if (!existing.sections.contains(section)) return TtsChapterAudioState.none;
+  return states[section] == TtsChapterAudioState.stale
+      ? TtsChapterAudioState.stale
+      : TtsChapterAudioState.ready;
 }
 
 String ttsPausePresetLabel(TtsPausePreset preset) => switch (preset) {

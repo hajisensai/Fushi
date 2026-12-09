@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
@@ -11,6 +13,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show EpubBookRow, StoredPath;
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -194,6 +197,34 @@ String _path(String bookKey, [String tail = '']) =>
 Future<void> _until(bool Function() done) =>
     untilReal(done, what: '渲染队列推进到预期状态');
 
+/// 制作出来的有声书，已有 [sections] 这几章的成品（按清单认章，与制作台同一判据）。
+TtsExistingAudiobook _generated(List<int> sections) {
+  final List<TtsStoredChapter> stored = <TtsStoredChapter>[
+    for (final int s in sections)
+      TtsStoredChapter(
+        audioPath: p.join('persist', '${ttsChapterFileStem(s)}.m4a'),
+        manifestPath: p.join('persist', '${ttsChapterFileStem(s)}.json'),
+        manifest: TtsChapterManifest(
+          section: s,
+          keys: const <String>[],
+          durationsMs: const <int>[],
+          pausePreset: TtsPausePreset.standard.name,
+          loudnorm: false,
+        ),
+      ),
+  ];
+  final TtsExistingAudiobook existing = classifyTtsExistingAudiobook(
+    audiobook: Audiobook()
+      ..bookKey = 'b1'
+      ..audioPaths = <String>[
+        for (final TtsStoredChapter c in stored) c.audioPath,
+      ],
+    stored: stored,
+  );
+  expect(existing.isGenerated, isTrue);
+  return existing;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -203,7 +234,7 @@ void main() {
   late List<FushiOp> ops;
   late List<CtlRoute> routes;
   late bool booksOn;
-  late bool hasAudiobook;
+  late TtsExistingAudiobook existing;
   late String? active;
   late TtsCast cast;
   late CastVoicingLedger ledger;
@@ -218,7 +249,7 @@ void main() {
       runner: runner,
     );
     booksOn = true;
-    hasAudiobook = false;
+    existing = const TtsExistingAudiobook.none();
     active = 'local';
     cast = TtsCast();
     ledger = CastVoicingLedger();
@@ -234,7 +265,7 @@ void main() {
       },
       loadBook: (String bookKey) async =>
           bookKey == 'gone' ? null : _book(bookKey),
-      hasAudiobook: (String _) async => hasAudiobook,
+      existingAudiobook: (String _) async => existing,
       presets: () => const <TtsVoicePreset>[_local, _cloud, _broken],
       voiceCheck: _check,
       activePresetId: () => active,
@@ -299,7 +330,7 @@ void main() {
 
   test('book：章节（目录章名优先，空章不列）、默认声音、在线声音、已有有声书', () async {
     cast.voices['Alice'] = 'cloud';
-    hasAudiobook = true;
+    existing = const TtsExistingAudiobook.imported();
     ledger.recordFailure(
       lineId: '1:0',
       text: 'いち',
@@ -311,18 +342,22 @@ void main() {
     expect(r['key'], 'book:b1');
     expect(r['title'], 'Stored b1');
     expect(r['hasAudiobook'], isTrue);
+    expect(r['audiobook'], 'imported');
+    expect(r['defaultSections'], <int>[1, 2]);
     expect(r['chapters'], <Map<String, Object?>>[
       <String, Object?>{
         'section': 1,
         'label': 'First',
         'sentences': 2,
         'chars': 4,
+        'hasAudio': false,
       },
       <String, Object?>{
         'section': 2,
         'label': t.auto_chapter(n: 2),
         'sentences': 1,
         'chars': 4,
+        'hasAudio': false,
       },
     ]);
     expect(r['sentences'], 3);
@@ -350,7 +385,7 @@ void main() {
     );
     expect(queue.jobs, isEmpty);
 
-    hasAudiobook = true;
+    existing = const TtsExistingAudiobook.imported();
     final Map<Object?, Object?> r = await render('b1');
     final TtsRenderJob job = queue.latestFor('b1')!;
     expect(job.sections, isEmpty);
@@ -359,6 +394,7 @@ void main() {
     expect(job.title, 'Stored b1');
     expect(r['taskId'], 'book:b1@${job.id}');
     expect(r['replacesAudiobook'], isTrue);
+    expect(r['keptSections'], isEmpty);
     // 屏障：渲染器已接手这个任务（runs == 1），随后查的是「在跑」时的任务状态。
     await _until(() => runner.runs == 1);
 
@@ -369,6 +405,25 @@ void main() {
 
     // 同一本书已有在跑的任务：拒绝，不静默返回旧任务。
     await expectLater(() => render('b1'), _failure(409, 'busy'));
+  });
+
+  test('制作出来的有声书按章合并：book 列出各章有无音频与默认章；render 不给章 = 还没有音频的章，其余章保留', () async {
+    existing = _generated(<int>[1]);
+    final Map<Object?, Object?> book =
+        await _call(routes, 'GET', _path('b1')) as Map<Object?, Object?>;
+    expect(book['audiobook'], 'generated');
+    expect(book['defaultSections'], <int>[2]);
+    expect(
+      (book['chapters']! as List<Object?>).map(
+        (Object? c) => (c! as Map<Object?, Object?>)['hasAudio'],
+      ),
+      <bool>[true, false],
+    );
+
+    final Map<Object?, Object?> r = await render('b1');
+    expect(queue.latestFor('b1')!.sections, <int>[2]);
+    expect(r['replacesAudiobook'], isFalse);
+    expect(r['keptSections'], <int>[1]);
   });
 
   test('render：只做选中的章；校验与「开始」同一套', () async {

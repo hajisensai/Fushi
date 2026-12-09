@@ -1087,13 +1087,24 @@ void main() {
       // 补回未配音句与制作台试听都要按同一个键读写缓存：补回写进去的音频要被随后的
       // 制作任务命中，试听要播成品里那一句。
       for (final String path in <String>[
-        'lib/src/media/audiobook/tts/studio/tts_render_runner.dart',
+        // 制作流程与制作台的「各章是否最新」都经这里算键。
+        'lib/src/media/audiobook/tts/studio/tts_render_keying.dart',
         'lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart',
         'lib/src/media/audiobook/tts/studio/tts_studio_page.dart',
       ]) {
         final String src = File(path).readAsStringSync();
         expect(src, contains('ttsSentenceCacheKey('), reason: path);
         expect(src, contains('ttsSentenceDirection('), reason: path);
+      }
+      for (final String path in <String>[
+        'lib/src/media/audiobook/tts/studio/tts_render_runner.dart',
+        'lib/src/media/audiobook/tts/studio/tts_studio_chapter_audio.dart',
+      ]) {
+        expect(
+          File(path).readAsStringSync(),
+          contains('TtsRenderKeying.open('),
+          reason: path,
+        );
       }
     });
 

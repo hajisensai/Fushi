@@ -17,10 +17,12 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 计划里的一章（只列有句子的章）。
 class TtsStudioChapter {
@@ -130,11 +132,29 @@ Future<TtsStudioBook?> loadTtsStudioBook(
   );
 }
 
-/// 这本书已有有声书（制作出来的或导入的）：制作完成后会被这次的成品整组替换，
-/// 制作台据此提示并要用户确认。判据与制作台页面同一个：按 I1 单一身份
-/// [AudiobookRepository.registrationForBook]（`audiobook_id` 换算），不按 bookKey 直查行。
-Future<bool> ttsStudioHasAudiobook(FushiDatabase db, String bookKey) async =>
-    await AudiobookRepository(db).registrationForBook(bookKey) != null;
+/// 这本书现有的有声书（制作台页面与 `tts.studio.*` 操作同一个判据）：没有 / 制作
+/// 出来的（按章认，这次制作只换选中的章，其余保留）/ 导入的（这次制作整组替换它，
+/// 要用户确认）。身份按 I1 单一登记 [AudiobookRepository.registrationForBook]（见
+/// [readTtsExistingAudiobook]）。
+///
+/// 持久目录只取路径不建（[AudiobookStorage.persistDirOf]）：空目录会被对账当成未登记
+/// 的孤儿（BUG-5825）。读不出来时按「导入的」处理：制作会整组替换，界面与操作照实
+/// 提示替换，不让用户以为别的章会保留。
+Future<TtsExistingAudiobook> readTtsStudioExistingAudiobook(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  try {
+    return await readTtsExistingAudiobook(
+      db: db,
+      bookKey: bookKey,
+      persistDir: await AudiobookStorage.persistDirOf(bookKey),
+    );
+  } catch (e, stack) {
+    ErrorLogService.instance.log('TtsStudio.readExisting', e, stack);
+    return const TtsExistingAudiobook.imported();
+  }
+}
 
 /// 制作台选中的声音：[preferredPresetId]（打开制作台时 = 这本书上一次任务的声音；
 /// 之后 = 当前选中的）→ 当前朗读声音 → 清单里第一个；不在 [presets] 里的跳过。

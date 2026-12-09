@@ -7,8 +7,8 @@ import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 /// `fushi/lib/src/ops/ctl_tts_studio_routes.dart`）。条目键用 `book:<bookKey>`（见
 /// library ls）。漫画有声是 `fushi_cli tts …`。
 ///
-/// `render` 要 `--yes`：在线声音会按句请求服务商（可能计费），做完会替换这本书原有的
-/// 有声书。
+/// `render` 要 `--yes`：在线声音会按句请求服务商（可能计费）；做完时制作出来的有声书
+/// 按章合并（只换这次做的章），导入的有声书整本被替换。
 const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'tts-studio',
@@ -48,7 +48,9 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'render',
-        summary: '发起制作（与制作台「开始」同一套校验；在线声音可能计费，做完替换原有有声书，需 --yes）',
+        summary:
+            '发起制作（与制作台「开始」同一套校验；在线声音可能计费；做完换掉所做章的音频，'
+            '导入的有声书整本替换；需 --yes）',
         usage: '<key>',
         configure: _configureRender,
         op: TtsStudioOps.render,
@@ -107,7 +109,11 @@ CtlOpCall _callUnvoiced(CtlCommandContext c) => CtlOpCall(
 );
 
 void _configureRender(ArgParser parser) => parser
-  ..addOption('sections', help: '只做这些章（tts-studio book 列出的编号，逗号分隔）；不给 = 全部章')
+  ..addOption(
+    'sections',
+    help:
+        '只做这些章（tts-studio book 列出的编号，逗号分隔）；不给 = 制作台默认（已有制作的章时只做还没有音频的章，否则全部章）',
+  )
   ..addOption(
     'voice',
     help: '默认声音 id（tts-studio voices；不给 = tts-studio book 显示的默认）',
@@ -133,7 +139,7 @@ void _configureRender(ArgParser parser) => parser
     'yes',
     abbr: 'y',
     negatable: false,
-    help: '确认发起（在线声音可能计费；做完替换原有有声书）',
+    help: '确认发起（在线声音可能计费；做完换掉所做章的音频，导入的有声书整本替换）',
   );
 
 CtlOpCall _callRender(CtlCommandContext c) {
@@ -209,7 +215,18 @@ String _renderBook(Object? data) {
       ? data['onlineVoices']! as List<Object?>
       : const <Object?>[];
   final StringBuffer out = StringBuffer('${data['title']}（${data['key']}）\n');
-  out.writeln(data['hasAudiobook'] == true ? '已有有声书：制作完成后会被替换' : '还没有有声书');
+  out.writeln(switch (data['audiobook']) {
+    'generated' => '已有制作的有声书：只换这次做的章，其余章保留',
+    'imported' => '已有导入的有声书：制作完成后整本被替换',
+    _ => '还没有有声书',
+  });
+  final Object? defaultSections = data['defaultSections'];
+  if (defaultSections is List) {
+    out.writeln(
+      '不给 --sections 时做：'
+      '${defaultSections.isEmpty ? '无（每章都有音频）' : defaultSections.join(',')}',
+    );
+  }
   if (defaults is Map) {
     out.writeln(
       '默认声音：${defaults['voice'] ?? '无'}；停顿 ${defaults['pause']}；'
@@ -225,6 +242,7 @@ String _renderBook(Object? data) {
       ('章', 'label'),
       ('句', 'sentences'),
       ('字', 'chars'),
+      ('有音频', 'hasAudio'),
     ], empty: '没有可朗读的正文'),
   );
   return out.toString();
