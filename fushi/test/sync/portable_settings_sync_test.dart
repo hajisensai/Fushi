@@ -44,6 +44,8 @@ void main() {
       'sync_device_id': 'device identity',
       'sync_settings_enabled': 'the settings-sync switch itself',
       'backup_merge_import_settings': 'device behaviour of backup import',
+      'mine_to_server': 'device role: hand cards to the paired host (#4911)',
+      'mine_to_server_targets': 'per paired host of this device',
       // 本库状态标记 / 界面布局（ProfileKeys）
       'prefs_version': 'database change counter',
       'first_time_setup': 'install state',

@@ -288,6 +288,7 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -6332,7 +6333,7 @@ class AppModel
     MiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: prefsRepo.srsMiningTarget,
-      forwardToPairedHost: prefsRepo.mineToServer,
+      forwardToPairedHost: mineToServerForwards(moduleVisibility, prefsRepo),
     ),
   );
 

@@ -118,17 +118,17 @@ void main() {
       final PreferencesRepository repo = PreferencesRepository(db);
       await repo.loadFromDb();
 
-      expect(repo.mineToServer, isFalse, reason: '默认本地制卡，零回归');
+      expect(repo.mineToServerSwitch, isFalse, reason: '默认本地制卡，零回归');
 
       await repo.setMineToServer(true);
-      expect(repo.mineToServer, isTrue);
+      expect(repo.mineToServerSwitch, isTrue);
 
       final PreferencesRepository reloaded = PreferencesRepository(db);
       await reloaded.loadFromDb();
-      expect(reloaded.mineToServer, isTrue);
+      expect(reloaded.mineToServerSwitch, isTrue);
 
       await reloaded.setMineToServer(false);
-      expect(reloaded.mineToServer, isFalse);
+      expect(reloaded.mineToServerSwitch, isFalse);
     });
   });
 }

@@ -406,7 +406,7 @@ class SyncRepository implements InterconnectPairingSource {
       'sync_deletion_tombstones_push_baseline_ms';
   static const _keyDesktopCredentials = 'sync_desktop_credentials';
   static const _keyBackendType = 'sync_backend_type';
-  // 云备份通道总开关（默认开），与互联总开关 [_keyInterconnectEnabled] 对称；见
+  // 云备份通道总开关（默认开），与互联总开关 [interconnectEnabledPrefKey] 对称；见
   // [isCloudSyncEnabled]。设备本地（[deviceLocalPrefKeys]），理由见清单处注释。
   static const _keyCloudSyncEnabled = 'sync_cloud_enabled';
   // 「与 Hoshi/ッツ 共享」开关：开启后 Google Drive 后端改用可见 My Drive /
@@ -1352,7 +1352,9 @@ class SyncRepository implements InterconnectPairingSource {
 
   // ── Fushi Server config ─────────────────────────────────────────
 
-  static const _keyInterconnectEnabled = 'sync_interconnect_enabled';
+  /// 互联总开关的偏好键。读值走 [isInterconnectEnabled]；要同步读的地方（「制卡到已配对设备」
+  /// 生效判据 `mine_to_server_gate.dart`）经偏好缓存按这个名字读。
+  static const interconnectEnabledPrefKey = 'sync_interconnect_enabled';
 
   /// 「旧互联后端 → 独立开关」迁移的一次性完成标记。见
   /// [migrateInterconnectBackendToToggle]：迁移过去靠「backendType 不再是
@@ -1361,7 +1363,9 @@ class SyncRepository implements InterconnectPairingSource {
   /// 用独立标记记「本机已迁移过」，让迁移真正只跑一次。
   static const _keyInterconnectBackendMigrated =
       'sync_interconnect_backend_migrated';
-  static const _keyServerEnabled = 'sync_server_enabled';
+
+  /// 「本机作为互联主机」开关的偏好键。读值走 [isServerEnabled]；同步读的地方同上。
+  static const serverEnabledPrefKey = 'sync_server_enabled';
   static const _keyServerPort = 'sync_server_port';
   static const _keyServerPassword = 'sync_server_password';
   static const _keyDeviceId = 'sync_device_id';
@@ -1400,7 +1404,7 @@ class SyncRepository implements InterconnectPairingSource {
   /// 历史上互联是 `SyncBackendType.fushiServer` 这个互斥单选项；已由
   /// [migrateInterconnectBackendToToggle] 迁移到本独立布尔开关。默认 false。
   Future<bool> isInterconnectEnabled() =>
-      _db.getPrefTyped<bool>(_keyInterconnectEnabled, false);
+      _db.getPrefTyped<bool>(interconnectEnabledPrefKey, false);
 
   /// 互联总开关的进程内「已变更」广播（BUG-1560）。
   ///
@@ -1417,14 +1421,14 @@ class SyncRepository implements InterconnectPairingSource {
       ValueNotifier<int>(0);
 
   Future<void> setInterconnectEnabled(bool v) async {
-    await _db.setPrefTyped<bool>(_keyInterconnectEnabled, v);
+    await _db.setPrefTyped<bool>(interconnectEnabledPrefKey, v);
     interconnectEnabledRevision.value++;
   }
 
   Future<bool> isServerEnabled() =>
-      _db.getPrefTyped<bool>(_keyServerEnabled, false);
+      _db.getPrefTyped<bool>(serverEnabledPrefKey, false);
   Future<void> setServerEnabled(bool v) =>
-      _db.setPrefTyped<bool>(_keyServerEnabled, v);
+      _db.setPrefTyped<bool>(serverEnabledPrefKey, v);
   Future<int> getServerPort() =>
       _db.getPrefTyped<int>(_keyServerPort, defaultServerPort);
   Future<void> setServerPort(int v) => _db.setPrefTyped<int>(_keyServerPort, v);
@@ -1502,13 +1506,13 @@ class SyncRepository implements InterconnectPairingSource {
       _db.setPrefTyped<bool>(_keyServerTlsEnabled, v);
 
   /// TODO-961 B 段：全新设备**首次**启用 hosting 时默认打开 TLS。判据是
-  /// preferences 表里 [_keyServerTlsEnabled] 与 [_keyServerEnabled] 两个 key 都
+  /// preferences 表里 [_keyServerTlsEnabled] 与 [serverEnabledPrefKey] 两个 key 都
   /// **从未写入过**——存量 hosting（或曾 hosting）设备至少写过 serverEnabled，
   /// 显式设置过 TLS 的更不动，保持明文现状（Never break userspace）。
   /// 返回是否真的应用了默认值（供 UI 同步开关显示）。
   Future<bool> applyFirstHostingTlsDefault() async {
     if (await _db.getPref(_keyServerTlsEnabled) != null) return false;
-    if (await _db.getPref(_keyServerEnabled) != null) return false;
+    if (await _db.getPref(serverEnabledPrefKey) != null) return false;
     await setServerTlsEnabled(true);
     return true;
   }
@@ -2559,7 +2563,7 @@ class SyncRepository implements InterconnectPairingSource {
       kind: PrefKind.setting,
     ),
     PrefKey.untyped(
-      _keyServerEnabled,
+      serverEnabledPrefKey,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
@@ -3190,6 +3194,14 @@ class SyncRepository implements InterconnectPairingSource {
     // 本机 Irodori-TTS-Server 的专属目录与端口：同上。
     PrefKey.untyped(
       'tts_irodori_local',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 「制卡到已配对设备」开关：这台设备是不是把卡交给它配对的主机，是设备角色、不是学习
+    // 偏好。跟着设置同步 / 备份到了主机上，主机就把自己的卡往外转、又看不到开关（#4911）。
+    PrefKey<bool>(
+      PreferencesRepository.mineToServerKey,
+      defaultValue: false,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),

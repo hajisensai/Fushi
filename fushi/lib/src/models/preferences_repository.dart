@@ -4529,15 +4529,32 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  // 互联「制卡到服务端」开关：开启后所有 app 内制卡（查词/阅读器/视频）不落本地 Anki，
-  // 而是把制卡内容 + 全部媒体字节转发给已配对主机，用主机的 Anki 后端 + 配置落卡。
-  // 默认 false=本地制卡（现状零破坏）。目标主机复用互联客户端（远程查词的同一配对目标）。
-  bool get mineToServer => prefOf<bool>('mine_to_server', false);
+  /// 互联「制卡到已配对设备」开关的偏好键。设备本地（`SyncRepository.prefKeyDefs`）：
+  /// 不跨设备同步、不随 Profile、备份导入不覆盖（#4911）。
+  static const String mineToServerKey = 'mine_to_server';
+
+  /// 「制卡到已配对设备」开关**存着的值**：开启后 app 内制卡（查词/阅读器/视频）不落本地
+  /// Anki，而是把制卡内容 + 全部媒体字节转发给已配对主机。默认 false = 本地制卡。
+  ///
+  /// 只有设置里那个开关读它。开关只在转发能起作用时显示（互联开着、本机不是主机……），
+  /// 所以存着的 true 不等于「会转发」：制卡去向、查重来源、ctl 一律读生效值
+  /// `mineToServerForwards`（`mine_to_server_gate.dart`），看不见的开关不能悄悄起作用。
+  bool get mineToServerSwitch => prefOf<bool>(mineToServerKey, false);
 
   Future<void> setMineToServer(bool value) async {
-    await setPref('mine_to_server', value);
+    await setPref(mineToServerKey, value);
     notifyListeners();
   }
+
+  /// 互联总开关的缓存值（只读；写入与异步读走 `SyncRepository.setInterconnectEnabled` /
+  /// `isInterconnectEnabled`，库写入会同批更新这份缓存）。给要同步判定的地方用，比如
+  /// 「制卡到已配对设备」的生效判据（`mine_to_server_gate.dart`）。
+  bool get interconnectEnabledCached =>
+      prefOf<bool>(SyncRepository.interconnectEnabledPrefKey, false);
+
+  /// 「本机作为互联主机」开关的缓存值（只读，写入走 `SyncRepository.setServerEnabled`）。
+  bool get interconnectServerEnabledCached =>
+      prefOf<bool>(SyncRepository.serverEnabledPrefKey, false);
 
   /// 「制卡到已配对设备」每台主机的「保存到」（按 hostId；没有条目 = 主机默认）。设备本地
   /// （`SyncRepository.deviceLocalPrefKeys`）。值：`{<hostId>: {kind?, profile?, deck?, label?}}`，

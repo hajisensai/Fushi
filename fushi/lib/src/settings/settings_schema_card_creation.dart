@@ -33,6 +33,7 @@ import 'package:fushi/src/mining/video_online_mining_mode.dart'
     show VideoOnlineMiningMode;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -295,7 +296,10 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.prefs.mineToServer,
+              mineToServer: mineToServerForwards(
+                c.appModel.moduleVisibility,
+                c.prefs,
+              ),
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -614,7 +618,10 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.prefs.mineToServer,
+          mineToServer: mineToServerForwards(
+            c.appModel.moduleVisibility,
+            c.prefs,
+          ),
         ))
       AnkiSectionRow.backupImport,
   ];

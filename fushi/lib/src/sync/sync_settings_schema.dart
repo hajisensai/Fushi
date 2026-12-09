@@ -107,6 +107,7 @@ import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi/src/sync/webdav_sync_backend.dart';
@@ -1250,16 +1251,11 @@ Future<void> openInterconnectPairingPage(SettingsContext ctx) async {
 
 /// 「制卡到已配对设备」两项（开关 + 目标）。它们的前置条件、目标设备、失效条件都由
 /// 互联决定，所以定义留在本文件（私有状态与 helper 在此），由制卡分类的「卡片去向」
-/// 摆放。分类 / 分区上原有的门控（互联模块开着、互联已启用、本机不是 host）下放到
-/// 每一项，保证挪走后可见性语义不变。
+/// 摆放。显隐与制卡是否真的转发读同一个判据 [mineToServerApplies]（互联模块开着、互联
+/// 已启用、本机不是 host）：开关藏起来的时候它也不起作用（#4911）。
 List<SettingsItem> buildMineToServerItems() {
   bool available(SettingsContext ctx) =>
-      isSettingsDestinationVisible(
-        SettingsDestinationId.interconnect,
-        ctx.appModel.moduleVisibility,
-      ) &&
-      _syncSettings(ctx).interconnectEnabled &&
-      !_isHostingInterconnect(ctx);
+      mineToServerApplies(ctx.appModel.moduleVisibility, ctx.prefs);
   return <SettingsItem>[
     SettingsSwitchItem(
       id: 'interconnect.mine_to_server',
@@ -1267,7 +1263,7 @@ List<SettingsItem> buildMineToServerItems() {
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
       visible: available,
-      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServer,
+      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServerSwitch,
       onChanged: (SettingsContext ctx, bool value) =>
           ctx.appModel.prefsRepo.setMineToServer(value),
     ),
@@ -1278,7 +1274,7 @@ List<SettingsItem> buildMineToServerItems() {
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.prefsRepo.mineToServer,
+          available(ctx) && ctx.appModel.prefsRepo.mineToServerSwitch,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {
