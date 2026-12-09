@@ -264,7 +264,7 @@ class WidgetSnapshotSource {
       appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
       appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
       appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
-      appModel.prefsRepo.widgetShowSrsEta ? 1 : 0,
+      _ref.read(preferencesRepositoryProvider).widgetShowSrsEta ? 1 : 0,
       profile.activeProfile?.id,
       // 全部配置的 id + 名字：增删 / 改名都要重发（小组件设置里的配置列表、选了某个配置的
       // 实例的标题都读它）。
@@ -856,7 +856,8 @@ class WidgetSnapshotSource {
   }
 
   /// 「做完还要多久」开没开（设置 › 主屏幕小组件，设备本地）。
-  bool get _showSrsEta => _ref.read(appProvider).prefsRepo.widgetShowSrsEta;
+  bool get _showSrsEta =>
+      _ref.read(preferencesRepositoryProvider).widgetShowSrsEta;
 
   /// 每张待复习卡做完的期望用时（内核 `due_cost`）；读不到为 null = 不估算。
   Future<SrsDueCosts?> _guardDueCost(
