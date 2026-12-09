@@ -2536,8 +2536,6 @@
   "db_restore_point_rollback_hint": "Fushi 在更新前保存过数据副本。恢复后，这个版本就能重新打开你的资料库。",
   "db_restore_point_rollback_running": "正在恢复…",
   "db_restore_point_rollback_title": "恢复更新前的数据",
-  "db_restore_point_snapshot_failed_body": "上次更新前，Fushi 没能保存数据副本（$error）。更新本身已完成，数据没有问题，但之后若换回旧版本，将无法恢复到更新前的状态。请腾出存储空间，让下次更新能保存副本。",
-  "db_restore_point_snapshot_failed_title": "没能保存还原点",
   "db_unrecoverable_message": "自动修复后仍无法打开数据库，文件可能已损坏。可在设置中恢复备份，或清除应用数据重新开始。",
   "db_unrecoverable_title": "数据库已损坏",
   "debug_log_share_subject": "Fushi 调试日志",

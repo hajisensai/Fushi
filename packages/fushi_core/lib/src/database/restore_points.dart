@@ -6,14 +6,16 @@
 ///   是写到一半的残留，下次建点时清掉；
 /// - id = `<UTC yyyyMMdd-HHmmss-SSS>-<database>-<kind>`（撞名补 `-2`、`-3`…），按字典序即按时间。
 ///
-/// 主库的更新前快照由 `database.dart` 的 `_openDb` 在迁移之前调 [RestorePointStore.snapshotBeforeMigration]；
-/// 复习库由 Rust（`native/fushi_fsrs` `store/gen4/restore_point.rs`）按同一格式写，两边只清
-/// 自己 database 的目录。每次尝试后写 `last_snapshot_status.<database>.json`，失败只记录、
-/// 绝不挡开库；app 启动后据此提示一次。
+/// **升级前还原点只有一套**：主库每次升级（不只 v183）都在 `onUpgrade` 开头、升级锁
+/// （`upgrade_lock.dart`）内、任何迁移语句之前由 [takePreUpgradeRestorePoint] 拍一份；拍不成
+/// （空间不足或任何写失败）就拒绝升级，库原样不动（batch3 设计 §10 Q7 的口径，对每次升级成立）。
+/// v183 时期写在库旁的 `fushi.db.pre-v183` 已并进这里：开库前 / 升级前收编成一个 `pre_update`
+/// 还原点（[RestorePointStore.settleBeforeOpen]）。复习库由 Rust（`native/fushi_fsrs`
+/// `store/gen4/restore_point.rs`）按同一格式、在写锁内拍，失败同样拒绝升级。
 ///
-/// 回滚（降级屏 / 主库损坏屏的「恢复更新前的数据」）在库关着时做：当前文件挪进新的
+/// 回滚（降级屏 / 主库损坏屏的「恢复更新前的数据」）在库关着时、持升级锁做：当前文件挪进新的
 /// `pre_rollback` 还原点（回滚本身可撤销），快照经临时名复制回来。进度记在
-/// `rollback_pending.json`，崩在中途由下次开库前的 [RestorePointStore.recoverPendingRollback]
+/// `rollback_pending.json`，崩在中途由下次开库前的 [RestorePointStore.settleBeforeOpen]
 /// 按记下的步骤补完。
 library;
 
@@ -25,8 +27,15 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../utils/fushi_debug_print.dart';
-import 'database.dart' show kMinSupportedSchemaVersion;
+import 'database.dart'
+    show FushiDatabase, fushiDatabaseFileName, kMinSupportedSchemaVersion;
+import 'database_host_context.dart';
+import 'db_disk_space.dart' show isOutOfSpaceError;
 import 'db_schema_version.dart';
+import 'drift_remote_cause.dart' show driftRemoteRootCause;
+import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
+import 'migrations/v183/segment.dart' show PreUpgradeSnapshotNoSpaceException;
+import 'upgrade_lock.dart';
 
 /// 还原点根目录名（库目录的直接子目录）。
 const String kRestorePointsDirName = 'restore_points';
@@ -45,6 +54,13 @@ const int kRestorePointKeepPreRollback = 3;
 
 /// 回滚进度日志（崩溃恢复用）。
 const String kRestorePointRollbackJournalFileName = 'rollback_pending.json';
+
+/// v183 时期写在主库旁的升级前快照后缀（`fushi.db.pre-v183`）。**冻结**的旧磁盘名：只用来
+/// 认出并收编成还原点（[RestorePointStore.settleBeforeOpen]），新代码不再写它。
+const String kLegacyV183SnapshotSuffix = '.pre-v183';
+
+/// 更新前还原点这一步在故障注入（[MigrationFaultPoint.beforeSnapshotWrite]）里的步骤名。
+const String kPreUpgradeSnapshotStepId = 'snapshot';
 
 const String _kTmpSuffix = '.tmp';
 const String _kRollbackTmpSuffix = '.rollback-tmp';
@@ -236,85 +252,12 @@ class RestorePoint {
   }
 }
 
-/// 最近一次快照尝试的结果（`last_snapshot_status.<database>.json`）。
-class RestorePointSnapshotStatus {
-  const RestorePointSnapshotStatus({
-    required this.database,
-    required this.ok,
-    required this.atMs,
-    required this.fromSchema,
-    required this.toSchema,
-    this.pointId,
-    this.error,
-    this.acknowledged = false,
-  });
-
-  final RestorePointDatabase database;
-  final bool ok;
-  final int atMs;
-  final int fromSchema;
-  final int toSchema;
-  final String? pointId;
-  final String? error;
-
-  /// 失败已经提示过用户。
-  final bool acknowledged;
-
-  /// 要不要在启动后提示一次。
-  bool get needsNotice => !ok && !acknowledged;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'format': kRestorePointFormat,
-    'database': database.wire,
-    'ok': ok,
-    'atMs': atMs,
-    'fromSchema': fromSchema,
-    'toSchema': toSchema,
-    'pointId': pointId,
-    'error': error,
-    'acknowledged': acknowledged,
-  };
-
-  static RestorePointSnapshotStatus? tryParse(String text) {
-    try {
-      final Object? raw = jsonDecode(text);
-      if (raw is! Map<String, Object?>) return null;
-      final RestorePointDatabase? db = RestorePointDatabase.fromWire(
-        raw['database'],
-      );
-      final Object? ok = raw['ok'];
-      final Object? at = raw['atMs'];
-      if (db == null || ok is! bool || at is! int) return null;
-      final Object? from = raw['fromSchema'];
-      final Object? to = raw['toSchema'];
-      final Object? id = raw['pointId'];
-      final Object? error = raw['error'];
-      return RestorePointSnapshotStatus(
-        database: db,
-        ok: ok,
-        atMs: at,
-        fromSchema: from is int ? from : 0,
-        toSchema: to is int ? to : 0,
-        pointId: id is String ? id : null,
-        error: error is String ? error : null,
-        acknowledged: raw['acknowledged'] == true,
-      );
-    } on Object {
-      return null;
-    }
-  }
-}
-
 /// 一次回滚要换的库：[target] 换回来，当前活库挪进新的回滚前还原点。
 class RestorePointRollbackPlan {
   const RestorePointRollbackPlan({required this.target});
 
   final RestorePoint target;
 }
-
-/// 仅供测试：在 `VACUUM INTO` 写出快照之后、校验之前返回 true，模拟快照失败（磁盘写满等
-/// 无法在测试里真造出来的现场）。生产代码从不设置它。
-bool Function()? debugRestorePointSnapshotFailureForTesting;
 
 /// 仅供测试：回滚的每一步完成之后调用（步骤名），抛异常即模拟「崩在这一步之后」。
 /// 生产代码从不设置它。
@@ -334,8 +277,10 @@ class RestorePointStore {
   /// 还原点根目录。
   String get root => p.join(dbDirectory, kRestorePointsDirName);
 
-  String _statusPath(RestorePointDatabase db) =>
-      p.join(root, 'last_snapshot_status.${db.wire}.json');
+  /// 「升级拍了还原点、还没成功开库」标记：升级崩在中途时，下次升级认出这份还原点才是
+  /// 升级前的原样副本，不再对升到一半的库重拍（见 [pendingUpgradePoint]）。
+  String _pendingUpgradePath(RestorePointDatabase db) =>
+      p.join(root, 'upgrade_pending.${db.wire}.json');
 
   String get _journalPath => p.join(root, kRestorePointRollbackJournalFileName);
 
@@ -429,112 +374,25 @@ class RestorePointStore {
     return candidates.isEmpty ? null : candidates.last;
   }
 
-  /// 最近一次快照尝试的结果；没有 / 读不了返回 null。
-  RestorePointSnapshotStatus? readLastStatus(RestorePointDatabase database) {
-    final File f = File(_statusPath(database));
-    if (!f.existsSync()) return null;
-    try {
-      return RestorePointSnapshotStatus.tryParse(f.readAsStringSync());
-    } on Object {
-      return null;
-    }
-  }
-
-  /// 写最近一次快照尝试的结果（临时名 + 改名）。写不进去只记日志。
-  void writeLastStatus(RestorePointSnapshotStatus status) {
-    try {
-      Directory(root).createSync(recursive: true);
-      _writeAtomicSync(
-        _statusPath(status.database),
-        jsonEncode(status.toJson()),
-      );
-    } on Object catch (e) {
-      fushiDebugPrint('[restore-points] status write failed: $e');
-    }
-  }
-
-  /// 主库与复习库里还没提示过的失败（启动后提示一次用）。
-  List<RestorePointSnapshotStatus> unacknowledgedFailures() =>
-      <RestorePointSnapshotStatus>[
-        for (final RestorePointDatabase db in RestorePointDatabase.values)
-          if (readLastStatus(db) case final RestorePointSnapshotStatus s
-              when s.needsNotice)
-            s,
-      ];
-
-  /// 把 [database] 的失败标成已提示。
-  void acknowledgeLastStatus(RestorePointDatabase database) {
-    final RestorePointSnapshotStatus? s = readLastStatus(database);
-    if (s == null || s.acknowledged) return;
-    writeLastStatus(
-      RestorePointSnapshotStatus(
-        database: s.database,
-        ok: s.ok,
-        atMs: s.atMs,
-        fromSchema: s.fromSchema,
-        toSchema: s.toSchema,
-        pointId: s.pointId,
-        error: s.error,
-        acknowledged: true,
-      ),
-    );
-  }
-
   // ── 更新前快照 ──────────────────────────────────────────────────────────────
 
-  /// 主库迁移之前调用（只在主进程、只对目录形式开的活库，见 `database.dart` 的 `_openDb`）：库的 `user_version` 落在
-  /// `[kMinSupportedSchemaVersion, kFushiDbSchemaVersion)` 才建点——全新库（0）、同版本、
-  /// 比本版本新（降级，开库会被拒）、低于门槛（开库会被拒）都不建。
-  ///
-  /// `user_version` 用一条原始连接读（WAL 库的第 1 页可能还在 `-wal` 里，读文件头不可靠），
-  /// 快照用 `VACUUM INTO`（一致、带上 WAL 里的页），再对副本 `PRAGMA quick_check`，最后写元数据。
-  /// 快照与校验在后台 isolate 里跑。**永不抛**：失败删掉半截目录、记状态，返回 null，迁移照常。
-  Future<RestorePoint?> snapshotBeforeMigration({
-    required String dbFilePath,
-    RestorePointDatabase database = RestorePointDatabase.fushi,
-    int targetSchema = kFushiDbSchemaVersion,
-    int minSchema = kMinSupportedSchemaVersion,
-  }) async {
-    if (!File(dbFilePath).existsSync()) return null;
-    final int version;
-    try {
-      // 每次启动都走这里：开一条只读连接读一个 PRAGMA 是毫秒级，不值得起 isolate。
-      version = readSqliteUserVersionSync(dbFilePath);
-    } on Object catch (e) {
-      // 读不了版本号：开库本身会在后面按原有路径报错 / 恢复，这里不额外记失败。
-      fushiDebugPrint('[restore-points] user_version probe failed: $e');
-      return null;
-    }
-    if (version == 0 || version < minSchema || version >= targetSchema) {
-      return null;
-    }
-    return createPreUpdatePoint(
-      dbFilePath: dbFilePath,
-      database: database,
-      fromSchema: version,
-      toSchema: targetSchema,
-    );
-  }
-
-  /// 建一个更新前还原点（[snapshotBeforeMigration] 判定之后的那一半；测试可直接调）。永不抛。
-  Future<RestorePoint?> createPreUpdatePoint({
-    required String dbFilePath,
+  /// 建一个更新前还原点：[writeSnapshot] 把库的一致副本写到给定路径（主库在升级锁内用迁移
+  /// 连接的 `VACUUM INTO`，见 [takePreUpgradeRestorePoint]），再对副本 `PRAGMA quick_check`，
+  /// 最后写元数据。任何一步失败：删掉半截目录、原样抛出（调用方据此拒绝升级）。
+  Future<RestorePoint> createPreUpdatePoint({
     required RestorePointDatabase database,
     required int fromSchema,
     required int toSchema,
+    required Future<void> Function(String dest) writeSnapshot,
   }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    String? pointDir;
+    Directory(root).createSync(recursive: true);
+    final String id = _uniqueId(now, database, RestorePointKind.preUpdate);
+    final String pointDir = p.join(root, id);
     try {
-      Directory(root).createSync(recursive: true);
-      final String id = _uniqueId(now, database, RestorePointKind.preUpdate);
-      pointDir = p.join(root, id);
       Directory(pointDir).createSync();
       final String dest = p.join(pointDir, database.fileName);
-      await Isolate.run(() => _vacuumIntoSync(dbFilePath, dest));
-      if (debugRestorePointSnapshotFailureForTesting?.call() ?? false) {
-        throw const FileSystemException('simulated snapshot failure');
-      }
+      await writeSnapshot(dest);
       await Isolate.run(() => _quickCheckSync(dest));
       final RestorePoint point = RestorePoint(
         id: id,
@@ -545,46 +403,159 @@ class RestorePointStore {
         fromSchema: fromSchema,
         toSchema: toSchema,
         appVersion: appVersion,
-        files: <RestorePointFile>[
-          RestorePointFile(
-            name: database.fileName,
-            size: File(dest).lengthSync(),
-          ),
-        ],
+        files: _restorePointManifestOf(pointDir, <String>[database.fileName]),
       );
       _writeAtomicSync(
         p.join(pointDir, kRestorePointMetaFileName),
         jsonEncode(point.toJson()),
       );
-      writeLastStatus(
-        RestorePointSnapshotStatus(
-          database: database,
-          ok: true,
-          atMs: now,
-          fromSchema: fromSchema,
-          toSchema: toSchema,
-          pointId: id,
-        ),
-      );
-      prune(database);
       fushiDebugPrint(
         '[restore-points] ${database.wire} v$fromSchema → v$toSchema: $id',
       );
+      prune(database);
       return point;
+    } on Object {
+      _deleteDirQuietly(pointDir);
+      rethrow;
+    }
+  }
+
+  /// 上次升级拍下、但那次升级没走到成功开库的还原点（库仍停在 [fromSchema]）：升级崩在中途
+  /// 时库里已有升到一半的改动，这份还原点才是升级前的原样副本，重试升级时沿用它、不重拍。
+  /// 标记指向的点没了 / 版本对不上就当没有（并删掉标记）。
+  RestorePoint? pendingUpgradePoint(
+    RestorePointDatabase database, {
+    required int fromSchema,
+  }) {
+    final File marker = File(_pendingUpgradePath(database));
+    if (!marker.existsSync()) return null;
+    try {
+      final Object? raw = jsonDecode(marker.readAsStringSync());
+      if (raw is Map<String, Object?> && raw['pointId'] is String) {
+        final RestorePoint? point = RestorePoint.tryRead(
+          p.join(root, raw['pointId']! as String),
+        );
+        if (point != null &&
+            point.database == database &&
+            point.kind == RestorePointKind.preUpdate &&
+            point.fromSchema == fromSchema &&
+            File(point.snapshotPath).existsSync()) {
+          return point;
+        }
+      }
     } on Object catch (e) {
-      fushiDebugPrint('[restore-points] ${database.wire} snapshot failed: $e');
-      if (pointDir != null) _deleteDirQuietly(pointDir);
-      writeLastStatus(
-        RestorePointSnapshotStatus(
-          database: database,
-          ok: false,
-          atMs: now,
-          fromSchema: fromSchema,
-          toSchema: toSchema,
-          error: '$e',
-        ),
-      );
-      return null;
+      fushiDebugPrint('[restore-points] unreadable upgrade marker: $e');
+    }
+    _deleteFileQuietly(marker.path);
+    return null;
+  }
+
+  /// 记下「[point] 是这次升级的升级前副本、升级还没成功」（见 [pendingUpgradePoint]）。
+  void markUpgradePending(RestorePoint point) {
+    _writeAtomicSync(
+      _pendingUpgradePath(point.database),
+      jsonEncode(<String, Object?>{
+        'format': kRestorePointFormat,
+        'pointId': point.id,
+        'fromSchema': point.fromSchema,
+      }),
+    );
+  }
+
+  /// 库已按当前版本成功打开（没有升级要做）：上次升级的标记作废。
+  void clearPendingUpgrade(RestorePointDatabase database) {
+    final String path = _pendingUpgradePath(database);
+    if (File(path).existsSync()) _deleteFileQuietly(path);
+  }
+
+  // ── 开库前收尾 ──────────────────────────────────────────────────────────────
+
+  /// 开主库之前（只在会动文件的主进程）调用：补完上次没做完的回滚、把 v183 时期的
+  /// `fushi.db.pre-v183` 收编成还原点。都没有时只是两次文件存在性检查、不拿锁；有活要做时
+  /// 持升级锁做，另一个进程正持锁（在升级）就抛 `V183UpgradeBusyException`——补完回滚之前
+  /// 绝不能放行开库（活库可能正挪在回滚前还原点里，开库会在原处建一个空库）。
+  Future<void> settleBeforeOpen() async {
+    final String dbFilePath = p.join(dbDirectory, fushiDatabaseFileName);
+    if (!hasPendingRollback &&
+        !File('$dbFilePath$kLegacyV183SnapshotSuffix').existsSync()) {
+      return;
+    }
+    final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
+      dbFilePath,
+    );
+    try {
+      await _recoverPendingRollbackLocked();
+      _adoptLegacyV183SnapshotLocked(dbFilePath);
+    } finally {
+      lock.release();
+    }
+  }
+
+  /// 把 v183 时期的 `<库>.pre-v183` 挪进还原点目录（调用方持升级锁）。它是 v183 升级前的原样
+  /// 副本：库还停在它的版本时（v183 升级崩在中途），同时记成「待完成升级」的副本，重试升级
+  /// 沿用它而不是对升到一半的库重拍。上次崩溃留下的 `<快照>.<pid>.tmp` 暂存件一并删掉。
+  void _adoptLegacyV183SnapshotLocked(String dbFilePath) {
+    final String legacyPath = '$dbFilePath$kLegacyV183SnapshotSuffix';
+    _deleteLegacyStaging(legacyPath);
+    final File legacy = File(legacyPath);
+    if (!legacy.existsSync()) return;
+    int fromSchema = 0;
+    try {
+      fromSchema = readSqliteUserVersionSync(legacyPath);
+    } on Object catch (e) {
+      fushiDebugPrint('[restore-points] legacy snapshot unreadable: $e');
+    }
+    final int createdAtMs = legacy.lastModifiedSync().millisecondsSinceEpoch;
+    Directory(root).createSync(recursive: true);
+    final String id = _uniqueId(
+      createdAtMs,
+      RestorePointDatabase.fushi,
+      RestorePointKind.preUpdate,
+    );
+    final String pointDir = p.join(root, id);
+    Directory(pointDir).createSync();
+    final String dest = p.join(pointDir, RestorePointDatabase.fushi.fileName);
+    legacy.renameSync(dest);
+    final RestorePoint point = RestorePoint(
+      id: id,
+      directory: pointDir,
+      kind: RestorePointKind.preUpdate,
+      database: RestorePointDatabase.fushi,
+      createdAtMs: createdAtMs,
+      fromSchema: fromSchema,
+      toSchema: kBatch3SchemaVersion,
+      appVersion: null,
+      files: _restorePointManifestOf(pointDir, <String>[
+        RestorePointDatabase.fushi.fileName,
+      ]),
+    );
+    _writeAtomicSync(
+      p.join(pointDir, kRestorePointMetaFileName),
+      jsonEncode(point.toJson()),
+    );
+    int liveSchema = -1;
+    try {
+      if (File(dbFilePath).existsSync()) {
+        liveSchema = readSqliteUserVersionSync(dbFilePath);
+      }
+    } on Object catch (e) {
+      fushiDebugPrint('[restore-points] live user_version probe failed: $e');
+    }
+    if (fromSchema > 0 && liveSchema == fromSchema) markUpgradePending(point);
+    fushiDebugPrint('[restore-points] adopted legacy pre-v183 snapshot: $id');
+    prune(RestorePointDatabase.fushi);
+  }
+
+  /// 删 `<快照>.<pid>.tmp`（旧 v183 快照写到一半的暂存件，和库一样大）。不碰锁文件。
+  static void _deleteLegacyStaging(String legacyPath) {
+    final Directory dir = File(legacyPath).parent;
+    if (!dir.existsSync()) return;
+    final String prefix = '${p.basename(legacyPath)}.';
+    for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
+      final String name = p.basename(e.path);
+      if (e is File && name.startsWith(prefix) && name.endsWith(_kTmpSuffix)) {
+        _deleteFileQuietly(e.path);
+      }
     }
   }
 
@@ -636,12 +607,27 @@ class RestorePointStore {
   /// 每个库：当前活库（连同 `-wal` / `-shm` / `-journal`）挪进新的 `pre_rollback` 还原点，
   /// 快照经临时名复制成活库。动手前先校验目标快照（`quick_check`），坏了就什么都不动、抛出。
   /// 进度逐步记进 [kRestorePointRollbackJournalFileName]，崩在中途由
-  /// [recoverPendingRollback] 补完。返回新建的回滚前还原点。
+  /// [settleBeforeOpen] 补完。持升级锁做（另一进程在升级时抛 `V183UpgradeBusyException`）。
+  /// 返回新建的回滚前还原点。
   Future<List<RestorePoint>> rollback(
     List<RestorePointRollbackPlan> plans,
   ) async {
     if (plans.isEmpty) return const <RestorePoint>[];
-    if (hasPendingRollback) await recoverPendingRollback();
+    // 与升级同一把锁：回滚不会和另一个进程（`:popup`）的升级交错。
+    final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
+      p.join(dbDirectory, fushiDatabaseFileName),
+    );
+    try {
+      return await _rollbackLocked(plans);
+    } finally {
+      lock.release();
+    }
+  }
+
+  Future<List<RestorePoint>> _rollbackLocked(
+    List<RestorePointRollbackPlan> plans,
+  ) async {
+    if (hasPendingRollback) await _recoverPendingRollbackLocked();
     for (final RestorePointRollbackPlan plan in plans) {
       final String snapshot = plan.target.snapshotPath;
       await Isolate.run(() => _quickCheckSync(snapshot));
@@ -688,9 +674,9 @@ class RestorePointStore {
     ];
   }
 
-  /// 补完上次没做完的回滚（开库之前调用，只在主进程）。没有就什么都不做。返回是否补了。
-  /// 补不完（目标快照没了等）记日志、删日志文件，让开库按原有路径继续——不能把启动卡死。
-  Future<bool> recoverPendingRollback() async {
+  /// 补完上次没做完的回滚（调用方持升级锁）。没有就什么都不做；返回是否补了。补不完
+  /// （目标快照没了等）记日志、删日志文件，让开库按原有路径继续——不能把启动卡死。
+  Future<bool> _recoverPendingRollbackLocked() async {
     final File journal = File(_journalPath);
     if (!journal.existsSync()) return false;
     List<_RollbackEntry> entries;
@@ -751,6 +737,8 @@ class RestorePointStore {
     for (final RestorePointDatabase db in <RestorePointDatabase>{
       for (final _RollbackEntry e in entries) e.database,
     }) {
+      // 活库换掉了：上次升级的「待完成」标记说的是换走的那份库，作废。
+      clearPendingUpgrade(db);
       prune(db);
     }
   }
@@ -912,19 +900,6 @@ int? readSrsLibrarySchema(String path) {
   }
 }
 
-void _vacuumIntoSync(String source, String dest) {
-  final sqlite3.Database db = sqlite3.sqlite3.open(
-    source,
-    mode: sqlite3.OpenMode.readOnly,
-  );
-  try {
-    db.execute('PRAGMA busy_timeout = 5000');
-    db.execute('VACUUM INTO ?', <Object?>[dest]);
-  } finally {
-    db.close();
-  }
-}
-
 void _quickCheckSync(String path) {
   if (!File(path).existsSync()) {
     throw FileSystemException('snapshot missing', path);
@@ -987,4 +962,73 @@ void _deleteFileQuietly(String path) {
   } on Object catch (e) {
     fushiDebugPrint('[restore-points] could not delete $path: $e');
   }
+}
+
+// ── 主库升级前还原点 ──────────────────────────────────────────────────────────
+
+/// 主库升级前拍更新前还原点（`onUpgrade` 开头调用：降级 / 最低版本 / v183 未实现三道门之后、
+/// **任何**迁移语句之前，含 182 以前的旧阶梯；调用方已持升级锁，见 `runUnderUpgradeLock`）。
+///
+/// 快照用正在升级的这条连接 `VACUUM INTO`：锁在手里，没有第二个升级方，拍到的就是用户原库
+/// 的原样副本（带它原本的 `user_version`，按它回滚时旧版照常从自己的版本起跑）。
+///
+/// 上次升级崩在中途（[RestorePointStore.pendingUpgradePoint] 认得出那份副本）时沿用它、不重拍：
+/// 这时库里已有升到一半的改动。写失败：`SQLITE_FULL` / ENOSPC 抛
+/// [PreUpgradeSnapshotNoSpaceException]，别的原样上抛——都拒绝升级、库原样不动，绝不跳过快照
+/// 照常升级（batch3 设计 §10 Q7）。不能先删暂存件再探测卷：库比剩余空间大时，删掉写了一半的
+/// 副本空间就回来了，探测必然判「没满」，所以按写失败**自身**的错误分类。
+Future<void> takePreUpgradeRestorePoint({
+  required FushiDatabase db,
+  required DatabaseHostContext host,
+  required String dbFilePath,
+  required int from,
+  required int to,
+}) async {
+  final RestorePointStore store = RestorePointStore(p.dirname(dbFilePath));
+  store._adoptLegacyV183SnapshotLocked(dbFilePath);
+  if (store.pendingUpgradePoint(RestorePointDatabase.fushi, fromSchema: from) !=
+      null) {
+    return;
+  }
+  String? dest;
+  final RestorePoint point;
+  try {
+    point = await store.createPreUpdatePoint(
+      database: RestorePointDatabase.fushi,
+      fromSchema: from,
+      toSchema: to,
+      writeSnapshot: (String path) async {
+        dest = path;
+        host.faults?.reached(
+          MigrationFaultPoint.beforeSnapshotWrite,
+          kPreUpgradeSnapshotStepId,
+        );
+        await db.customStatement("VACUUM INTO '${path.replaceAll("'", "''")}'");
+      },
+    );
+  } on Object catch (error) {
+    if (_isOutOfSpace(error)) {
+      throw PreUpgradeSnapshotNoSpaceException(
+        dbFilePath: dbFilePath,
+        snapshotPath: dest ?? store.root,
+      );
+    }
+    rethrow;
+  }
+  store.markUpgradePending(point);
+}
+
+/// SQLite 主结果码 `SQLITE_FULL`。
+const int _kSqliteFull = 13;
+
+/// 写失败是不是「卷写满」：SQLite 的 VFS 把写入时的 `ENOSPC`（unix `unixWrite`）与
+/// `ERROR_DISK_FULL` / `ERROR_HANDLE_DISK_FULL`（`winWrite`）都报成主结果码 `SQLITE_FULL`；
+/// 复制 / 写元数据的文件系统异常按 OS 错误码判。后台 isolate 连接上的错误包在
+/// `DriftRemoteException` 里，根因按 [driftRemoteRootCause] 剥。
+bool _isOutOfSpace(Object error) {
+  final Object cause = driftRemoteRootCause(error);
+  if (cause is sqlite3.SqliteException) {
+    return (cause.resultCode & 0xff) == _kSqliteFull;
+  }
+  return isOutOfSpaceError(cause);
 }

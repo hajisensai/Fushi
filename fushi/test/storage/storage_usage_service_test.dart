@@ -1033,7 +1033,7 @@ void main() {
         p.join(
           support.path,
           kRestorePointsDirName,
-          'last_snapshot_status.fushi.json',
+          'upgrade_pending.fushi.json',
         ),
         2,
       );

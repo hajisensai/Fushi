@@ -7,7 +7,9 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
 
 /// 更新前还原点（设计 docs/specs/2026-11-25-auto-backup-restore-points.md 第一层）：
-/// 迁移前快照、不该建的场景、失败不挡开库、保留策略、离线回滚与崩溃补完、合并导入不建点。
+/// 迁移前快照（升级锁内）、不该建的场景、拍不成就拒绝升级、保留策略、离线回滚与崩溃补完、
+/// 回滚与升级互斥、合并导入不建点。v183 的升级前快照与库旁旧快照收编见
+/// `migration_v183/v183_framework_test.dart`。
 void main() {
   late Directory tmp;
 
@@ -16,7 +18,6 @@ void main() {
   });
 
   tearDown(() {
-    debugRestorePointSnapshotFailureForTesting = null;
     debugRestorePointRollbackStepForTesting = null;
     RestorePointStore.appVersion = null;
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
@@ -25,6 +26,10 @@ void main() {
   String dbPath() => p.join(tmp.path, fushiDatabaseFileName);
 
   /// 建一个当前 schema 的真库，带一行标记数据，再把 user_version 改成 [version]。
+  /// 生产口径的开库上下文：升级前拍更新前还原点（测试上下文默认不拍）。
+  DatabaseHostContext snapshotting({MigrationFaultInjector? faults}) =>
+      DatabaseHostContext.forTests(snapshotBeforeUpgrade: true, faults: faults);
+
   Future<void> seedDatabase({
     required int version,
     String marker = 'old',
@@ -52,8 +57,11 @@ void main() {
     }
   }
 
-  Future<void> openAndQuery() async {
-    final FushiDatabase db = FushiDatabase(tmp.path);
+  Future<void> openAndQuery({MigrationFaultInjector? faults}) async {
+    final FushiDatabase db = FushiDatabase(
+      tmp.path,
+      hostContext: snapshotting(faults: faults),
+    );
     try {
       await db.customSelect('SELECT 1').get();
     } finally {
@@ -62,6 +70,26 @@ void main() {
   }
 
   RestorePointStore store() => RestorePointStore(tmp.path);
+
+  /// 测试直接建点时的快照写入：一条原始连接 `VACUUM INTO`（生产里是迁移连接，见
+  /// `takePreUpgradeRestorePoint`）。
+  Future<void> vacuumLiveInto(String dest) async {
+    final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
+    try {
+      raw.execute('VACUUM INTO ?', <Object?>[dest]);
+    } finally {
+      raw.close();
+    }
+  }
+
+  Future<RestorePoint> createPoint() => store().createPreUpdatePoint(
+    database: RestorePointDatabase.fushi,
+    fromSchema: kFushiDbSchemaVersion - 1,
+    toSchema: kFushiDbSchemaVersion,
+    writeSnapshot: vacuumLiveInto,
+  );
+
+  int liveUserVersion() => readSqliteUserVersionSync(dbPath());
 
   group('迁移前快照', () {
     test('从 v(N-1) 升级：建点，快照停在旧 schema、带着旧数据，活库升到 N', () async {
@@ -87,13 +115,22 @@ void main() {
       );
       expect(markerIn(point.snapshotPath), 'old');
       expect(readSqliteUserVersionSync(dbPath()), kFushiDbSchemaVersion);
-
-      final RestorePointSnapshotStatus status = store().readLastStatus(
-        RestorePointDatabase.fushi,
-      )!;
-      expect(status.ok, isTrue);
-      expect(status.pointId, point.id);
-      expect(status.needsNotice, isFalse);
+      // 升级成功之后的下一次开库才确认「升级完成」，标记在那之前指着这份副本。
+      expect(
+        store()
+            .pendingUpgradePoint(
+              RestorePointDatabase.fushi,
+              fromSchema: kFushiDbSchemaVersion - 1,
+            )
+            ?.id,
+        point.id,
+      );
+      await openAndQuery();
+      expect(
+        File(p.join(store().root, 'upgrade_pending.fushi.json')).existsSync(),
+        isFalse,
+      );
+      expect(store().list(), hasLength(1));
 
       // 元数据的线上格式与 Rust 写的同一份（键名逐个钉住）。
       final Map<String, Object?> meta =
@@ -134,38 +171,53 @@ void main() {
       expect(Directory(store().root).existsSync(), isFalse);
     });
 
-    test('快照失败：删掉半截目录、记失败状态，迁移照常', () async {
-      await seedDatabase(version: kFushiDbSchemaVersion - 1);
-      debugRestorePointSnapshotFailureForTesting = () => true;
-      await openAndQuery();
+    test(
+      '还原点写不下（SQLITE_FULL）：拒绝升级、抛 PreUpgradeSnapshotNoSpaceException，库原样',
+      () async {
+        await seedDatabase(version: kFushiDbSchemaVersion - 1);
+        await expectLater(
+          openAndQuery(
+            faults: _ThrowAt(
+              MigrationFaultPoint.beforeSnapshotWrite,
+              kPreUpgradeSnapshotStepId,
+              sqlite3.SqliteException(
+                extendedResultCode: 13,
+                message: 'database or disk is full',
+              ),
+            ),
+          ),
+          throwsA(
+            isA<PreUpgradeSnapshotNoSpaceException>().having(
+              (PreUpgradeSnapshotNoSpaceException e) => e.dbFilePath,
+              'dbFilePath',
+              dbPath(),
+            ),
+          ),
+        );
+        expect(liveUserVersion(), kFushiDbSchemaVersion - 1);
+        expect(markerIn(dbPath()), 'old');
+        expect(store().list(), isEmpty);
+        expect(
+          Directory(store().root).listSync().whereType<Directory>(),
+          isEmpty,
+        );
+      },
+    );
 
-      expect(readSqliteUserVersionSync(dbPath()), kFushiDbSchemaVersion);
-      expect(store().list(), isEmpty);
-      final List<FileSystemEntity> leftovers = Directory(
-        store().root,
-      ).listSync().whereType<Directory>().toList();
-      expect(leftovers, isEmpty);
-      final RestorePointSnapshotStatus status = store().readLastStatus(
-        RestorePointDatabase.fushi,
-      )!;
-      expect(status.ok, isFalse);
-      expect(status.error, contains('simulated'));
-      expect(status.needsNotice, isTrue);
-      expect(store().unacknowledgedFailures(), hasLength(1));
-
-      store().acknowledgeLastStatus(RestorePointDatabase.fushi);
-      expect(store().unacknowledgedFailures(), isEmpty);
-    });
-
-    test('还原点目录建不出来（被同名文件占住）：不抛，库照常升级', () async {
+    test('还原点目录建不出来（被同名文件占住）：拒绝升级，库原样', () async {
       await seedDatabase(version: kFushiDbSchemaVersion - 1);
       File(p.join(tmp.path, kRestorePointsDirName)).writeAsStringSync('x');
-      await openAndQuery();
-      expect(readSqliteUserVersionSync(dbPath()), kFushiDbSchemaVersion);
+      await expectLater(openAndQuery(), throwsA(anything));
+      expect(liveUserVersion(), kFushiDbSchemaVersion - 1);
       expect(
         FileSystemEntity.typeSync(p.join(tmp.path, kRestorePointsDirName)),
         FileSystemEntityType.file,
       );
+      // 障碍挪开后照常拍点升级。
+      File(p.join(tmp.path, kRestorePointsDirName)).deleteSync();
+      await openAndQuery();
+      expect(liveUserVersion(), kFushiDbSchemaVersion);
+      expect(store().list(), hasLength(1));
     });
 
     test('合并导入走的 atFile 开库不建点', () async {
@@ -174,7 +226,12 @@ void main() {
         ..createSync();
       final String copy = p.join(extracted.path, 'backup.db');
       File(dbPath()).copySync(copy);
-      final FushiDatabase db = FushiDatabase.atFile(copy);
+      // 生产里合并导入用 forBackupBlob 上下文（不拍）；这里连生产口径的开关都打开，
+      // 也只会落在包内库自己的目录旁，验证不会落到活库的还原点目录里。
+      final FushiDatabase db = FushiDatabase.atFile(
+        copy,
+        hostContext: DatabaseHostContext.forTests(),
+      );
       await db.customSelect('SELECT 1').get();
       await db.close();
       expect(readSqliteUserVersionSync(copy), kFushiDbSchemaVersion);
@@ -213,13 +270,7 @@ void main() {
 
       final List<String> created = <String>[];
       for (int i = 0; i < 5; i++) {
-        final RestorePoint? point = await store().createPreUpdatePoint(
-          dbFilePath: dbPath(),
-          database: RestorePointDatabase.fushi,
-          fromSchema: kFushiDbSchemaVersion - 1,
-          toSchema: kFushiDbSchemaVersion,
-        );
-        created.add(point!.id);
+        created.add((await createPoint()).id);
       }
       final List<RestorePoint> kept = store().list(
         database: RestorePointDatabase.fushi,
@@ -245,12 +296,7 @@ void main() {
     /// 造一个「旧版本快照」还原点 + 一份「新版本」活库（带 -wal）。
     Future<RestorePoint> seedRollbackScene() async {
       await seedDatabase(version: kFushiDbSchemaVersion - 1, marker: 'old');
-      final RestorePoint point = (await store().createPreUpdatePoint(
-        dbFilePath: dbPath(),
-        database: RestorePointDatabase.fushi,
-        fromSchema: kFushiDbSchemaVersion - 1,
-        toSchema: kFushiDbSchemaVersion,
-      ))!;
+      final RestorePoint point = await createPoint();
       final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
       raw.execute('PRAGMA journal_mode=WAL');
       raw.execute('PRAGMA wal_autocheckpoint=0');
@@ -348,6 +394,47 @@ void main() {
       expect(markerIn(dbPath()), 'old');
     });
 
+    test('另一进程正持升级锁（在升级）：回滚拒绝、什么都不动', () async {
+      final RestorePoint target = await seedRollbackScene();
+      final DatabaseUpgradeLock held = DatabaseUpgradeLock.tryAcquire(
+        dbPath(),
+      )!;
+      try {
+        await expectLater(
+          store().rollback(<RestorePointRollbackPlan>[
+            RestorePointRollbackPlan(target: target),
+          ]),
+          throwsA(isA<V183UpgradeBusyException>()),
+        );
+      } finally {
+        held.release();
+      }
+      expect(markerIn(dbPath()), 'new');
+      expect(store().hasPendingRollback, isFalse);
+    });
+
+    test('回滚作废上次升级的「待完成」标记：换回来的库再升级要重拍', () async {
+      final RestorePoint target = await seedRollbackScene();
+      store().markUpgradePending(target);
+      await store().rollback(<RestorePointRollbackPlan>[
+        RestorePointRollbackPlan(target: target),
+      ]);
+      expect(
+        store().pendingUpgradePoint(
+          RestorePointDatabase.fushi,
+          fromSchema: target.fromSchema,
+        ),
+        isNull,
+      );
+      await openAndQuery();
+      expect(
+        store()
+            .list(database: RestorePointDatabase.fushi)
+            .where((RestorePoint e) => e.kind == RestorePointKind.preUpdate),
+        hasLength(2),
+      );
+    });
+
     test('目标快照坏了：什么都不动', () async {
       final RestorePoint target = await seedRollbackScene();
       File(target.snapshotPath).writeAsStringSync('not a database');
@@ -415,4 +502,18 @@ void main() {
       expect(store().companionSrsPoint(main), isNull);
     });
   });
+}
+
+/// 在 [point] / [stepId] 抛指定的 [error]（模拟该处的具体失败，如 `SQLITE_FULL`）。
+final class _ThrowAt implements MigrationFaultInjector {
+  _ThrowAt(this.point, this.stepId, this.error);
+
+  final MigrationFaultPoint point;
+  final String stepId;
+  final Exception error;
+
+  @override
+  void reached(MigrationFaultPoint point, String stepId, {String? label}) {
+    if (point == this.point && stepId == this.stepId) throw error;
+  }
 }

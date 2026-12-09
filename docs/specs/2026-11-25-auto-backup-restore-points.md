@@ -1,7 +1,31 @@
 # Auto backup and update rollback (restore points)
 
-Status: phase 1 implemented (branch `feat/auto-backup-p1-update-snapshot`). Owner: auto-backup session. Proposal with the comparison of other apps:
-https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp (private; summary below so this file stands alone).
+Status: phase 1 implemented (external PR #4463 by samutw, taken over and unified with the v183 pre-upgrade
+snapshot in decision `pr4463-chain`, 2026-12-09). Phases 2–3 (#4464 / #4465 / #4470 / #4475) pending; the
+maintainer-side verdict on each of them is recorded in the decision board entry `pr4463-chain`.
+
+## Phase 1 decisions taken in `pr4463-chain` (2026-12-09, override the PR text below)
+
+- **One mechanism.** The v183 snapshot (`fushi.db.pre-v183`, batch3 design §2.4) and this PR's pre-update
+  point are merged: every main-DB upgrade (not only v183) takes a `pre_update` restore point inside the
+  cross-process upgrade lock (`upgrade_lock.dart`, lock file name frozen as `fushi.db.pre-v183.lock`), at
+  the start of `onUpgrade`, after the downgrade / minimum-version / v183-implemented gates and before any
+  migration statement, with `VACUUM INTO` on the migrating connection (`takePreUpgradeRestorePoint`).
+  A leftover `fushi.db.pre-v183` is adopted as a `pre_update` point (`RestorePointStore.settleBeforeOpen`).
+- **No snapshot, no upgrade.** Any failure to write the point refuses the upgrade with the DB untouched
+  (`SQLITE_FULL` / ENOSPC → `PreUpgradeSnapshotNoSpaceException`, shown on the "free up space" screen;
+  batch3 §10 Q7). The PR's "log and migrate anyway", `last_snapshot_status.*.json` and the startup notice
+  are dropped. The review DB follows the same rule: Rust takes its point inside the `BEGIN IMMEDIATE`
+  that performs the additive upgrade and refuses the open if it cannot.
+- **Crash mid-upgrade.** `restore_points/upgrade_pending.fushi.json` points at the point taken for an
+  upgrade that has not yet completed; a retry from the same `user_version` reuses it instead of
+  snapshotting a half-migrated DB. The marker is cleared on the first open without an upgrade (drift
+  writes `user_version` after `beforeOpen`) and by a rollback.
+- **Rollback** and its crash recovery hold the same upgrade lock, so they never interleave with an
+  upgrade in another process (`:popup`).
+
+Original proposal with the comparison of other apps: https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp
+(private; summary below so this file stands alone).
 
 ## Problem
 
@@ -13,7 +37,7 @@ https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp (private; summary below so thi
 - The SRS auto backup (Anki-style retention, "restore to this point") was removed with SRS sync v2, but
   `srs_anki_migrate_setup_notice_backup` still points users at it.
 
-## Phase 1 as implemented (2026-11-25)
+## Phase 1 as implemented by the PR (2026-11-25; superseded where the section above says so)
 
 Differences from the design text below, and details the design left open:
 

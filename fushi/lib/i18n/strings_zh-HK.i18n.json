@@ -2536,8 +2536,6 @@
   "db_restore_point_rollback_hint": "Fushi saved a copy of your data before an update. Restoring it lets this version open your library again.",
   "db_restore_point_rollback_running": "Restoring…",
   "db_restore_point_rollback_title": "Restore data from before the update",
-  "db_restore_point_snapshot_failed_body": "Before the last update Fushi could not save a copy of your data ($error). The update itself finished and your data is fine, but going back to an older version will not be able to restore it. Free up storage so the next update can save one.",
-  "db_restore_point_snapshot_failed_title": "Restore point not saved",
   "db_unrecoverable_message": "自動修復後仍無法打開資料庫，檔案可能已損壞。可在設定中恢復備份，或清除應用數據重新開始。",
   "db_unrecoverable_title": "資料庫已損壞",
   "debug_log_share_subject": "Fushi 偵錯記錄",

@@ -3888,8 +3888,9 @@ class AppModel
     ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
     // 更新前还原点的元数据记下写它的 app 版本（fushi_core 自己不知道版本号）。
     RestorePointStore.appVersion = runningVersion;
-    // 上次「恢复更新前的数据」崩在中途：在主库与复习库的任何连接之前补完。
-    await RestorePointStore(_databaseDirectory.path).recoverPendingRollback();
+    // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的库旁旧快照：在主库与复习库的任何
+    // 连接之前（持升级锁）补完、收编。
+    await RestorePointStore(_databaseDirectory.path).settleBeforeOpen();
     // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
     final DatabaseSession session = await _openDatabaseSession(
       // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
@@ -4780,6 +4781,17 @@ class AppModel
         debugPrint('[$tag] init REFUSED (legacy schema): $e\n$stack');
         ErrorLogService.instance.log('$label.legacySchema', e, stack);
         _legacySchemaError = legacy;
+        _initError = '$e';
+      case final PreUpgradeSnapshotNoSpaceException noSpace:
+        // 升级前要先拍更新前还原点，卷写满了拍不下：拒绝升级、库原样不动。与开库时卷写满
+        // 同一块「空间不足」专屏（腾出空间后重试），绝不引导恢复备份 / 清数据。
+        debugPrint('[$tag] init REFUSED (no space for restore point): $e');
+        ErrorLogService.instance.log('$label.restorePointNoSpace', e, stack);
+        _unrecoverableDbError = FushiDatabaseUnrecoverableException(
+          dbPath: noSpace.dbFilePath,
+          cause: noSpace,
+          kind: FushiDatabaseFailureKind.insufficientSpace,
+        );
         _initError = '$e';
       case final FushiDatabaseUnrecoverableException unrecoverable:
         // TODO-905: the WAL/sidecar recovery ladder already ran inside the open

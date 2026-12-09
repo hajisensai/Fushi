@@ -131,8 +131,6 @@ import 'package:fushi/src/profile/profile_view_model.dart'
     show profileRepositoryProvider;
 import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
     show maybeShowOverwriteSnapshotNotice;
-import 'package:fushi/src/pages/implementations/restore_point_notice.dart'
-    show maybeShowRestorePointFailureNotice;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
     show maybeShowAndroidStorageMoveBackPrompt, maybeShowLibraryVanishedAlert;
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
@@ -775,14 +773,6 @@ class _HomePageState extends BasePageState<HomePage>
         await maybeShowOverwriteSnapshotNotice(
           context: context,
           appModel: appModelNoUpdate,
-        );
-      }
-
-      // 更新前还原点没保存成功（磁盘满等）：快照失败不挡启动，这里补一次提示。
-      if (mounted) {
-        await maybeShowRestorePointFailureNotice(
-          context: context,
-          databaseDirectory: appModelNoUpdate.databaseDirectory.path,
         );
       }
 
