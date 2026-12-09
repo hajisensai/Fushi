@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/main/java/app/fushi/reader/**
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -171,7 +172,10 @@ void main() {
     test('定格帧只在主线程、选取层同步摘除之后回收', () {
       final String svc = read('ScreenOcrService.java');
       final String remove = body(svc, 'private void removeSelectionView()');
-      expect(remove, contains('windowManager.removeViewImmediate(selectionView);'));
+      expect(
+        remove,
+        contains('windowManager.removeViewImmediate(selectionView);'),
+      );
       expect(remove, isNot(contains('windowManager.removeView(')));
       final String release = body(svc, 'private void releaseFrame()');
       // 不许在任何线程上直接 frame.recycle()（只能经 mainHandler.post）。
