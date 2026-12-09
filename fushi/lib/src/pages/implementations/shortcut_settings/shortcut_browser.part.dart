@@ -541,20 +541,18 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
     if (action == null || _device != ShortcutInputDevice.mouse) return;
     if (event is! PointerScrollEvent) return;
     if (!action.channels.contains(ShortcutChannel.wheel)) return;
-    final double dy = event.scrollDelta.dy;
-    if (dy == 0) return;
+    // 方向折叠与运行时解析（`LookupDismissBarrier`）同一个函数。
+    final WheelDirection? direction = WheelDirection.fromScrollDy(
+      event.scrollDelta.dy,
+    );
+    if (direction == null) return;
     final Set<ModifierKey> modifiers = _pressedModifiers();
     if (modifiers.isEmpty) {
       // 裸滚轮永远是滚动内容，绑上去也永不触发。
       _warn(action, t.shortcut_wheel_needs_modifier);
       return;
     }
-    _captured(
-      WheelBinding(
-        dy > 0 ? WheelDirection.down : WheelDirection.up,
-        modifiers: modifiers,
-      ),
-    );
+    _captured(WheelBinding(direction, modifiers: modifiers));
   }
 
   ShortcutAction? _conflictFor(ShortcutAction action, Object binding) =>

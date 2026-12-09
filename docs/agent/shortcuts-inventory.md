@@ -317,28 +317,41 @@ readerDismissDict 关栈顶弹窗 / 全局 Navigator pop / 手柄 B）。
 模式生效）：`]` / `[` 跳下/上一本词典段，`.` / `,` 跳下/上一个词条，RT / LT 是它们的
 手柄同义键。
 
-**滚轮（可配置，见下）**：`dictionaryPopup` scope 的「上/下一个词条」默认 Alt+滚轮
-下/上，鼠标悬在任何查词弹窗上即生效，不需要先进光标模式。
+**可配置绑定（`dictionaryPopup` scope，见下）**：「上/下一个词条」「制卡」「播放发音」四个动作
+开四条通道（键盘 / 手柄 / 鼠标按钮 / 滚轮），弹窗打开时生效、**指针不必停在弹窗上**；滚轮默认
+Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 
 ---
 
-## 1b. 可配置注册表（滚轮通道，`dictionaryPopup` scope）
+## 1b. 可配置注册表（`dictionaryPopup` scope，拍板 pr4939-chain）
 
-> 后加的第四条绑定通道（键盘 / 手柄 / 鼠标按钮 / **滚轮**）。滚轮绑定不经
-> `resolve(surface, input)` 或页面派发：弹窗内容是 WebView，滚轮事件先到它的 JS，故
-> `popup_settings_injection` 把绑定序列化成 `window.__fushiEntryWheelBindings` 注入给
-> `popup.js`，命中即调 `fushiFocusDictionaryEntryMove`（TODO-1325 #5 part1 的词条焦点）。
-> 浏览器扩展没有注入通道，吃 popup.js 里的同款默认值。
+> 弹窗是每个界面分派计划里的条件覆盖层（`ShortcutLayerDispatch.overlay`），覆盖层**不另列
+> 通道表**，覆盖 `ShortcutScope.dictionaryPopup.channels` 开放的全部通道（scope 开一条通道就
+> 自动进覆盖层）。弹窗可见时一次输入只有两类落点，两类都执行同一批动作：
+>
+> - **指针 / 焦点在弹窗之外**：宿主页面被 `LookupDismissBarrier` 整个盖住。滚轮经
+>   `resolveDictionaryPopupWheelAction`、非主键鼠标经 `routeDictionaryPopupInputToken`，都按
+>   宿主界面的 `resolutionLayers(dictionaryPopupVisible: true)` 解析（宿主没有界面时只问弹窗
+>   界面），命中弹窗动作就在弹窗上执行并认领这一下（不滚页面 / 不翻页）。键盘 / 手柄同理走
+>   计划里的覆盖层（BUG-5968）。
+> - **指针在弹窗上**：滚轮先到弹窗 WebView 的 JS。`popup_settings_injection` 按唯一登记源
+>   `popupScopeJsActionIds`（scope 动作 → popup.js 动作 id）把 scope **全部动作**的滚轮绑定
+>   序列化成 `window.__fushiPopupWheelBindings`，popup.js 命中即调统一执行体
+>   `fushiPopupRunAction`（键盘监听、app 外宿主的手柄转发共用它）；鼠标键由弹窗表面回传
+>   `Mouse<n>` token，同上按计划解析。浏览器扩展没有注入通道，吃 popup.js 里的同款默认值。
 
 | 动作 | 默认绑定 | 说明 |
 |---|---|---|
 | `popup_next_entry` | Alt+滚轮下 | 多词条结果里跳到下一个词条并滚进视口（Yomitan Next entry） |
 | `popup_prev_entry` | Alt+滚轮上 | 上一个词条 |
+| `popup_mine_entry` | Ctrl+Enter / 手柄 X | 点当前词条的制卡按钮（滚轮 / 鼠标键可绑，默认不绑） |
+| `popup_play_audio` | 手柄 Y | 点当前词条的发音按钮（键盘 / 滚轮 / 鼠标键可绑，默认不绑） |
 
-约束：裸滚轮永远留给内容滚动（不可绑定）；修饰键必须**全等**匹配，故 Ctrl+Alt+滚轮
-不会误触 Alt+滚轮；到首/末条时返回 `blocked`，该帧照常滚动内容。设置页对这个 scope
-只渲染滚轮章节（`ShortcutScope.channels`），不给键盘/手柄入口——那些通道在这里绑了
-也永不触发。
+约束：裸滚轮永远留给内容滚动（设置页不收裸滚轮）；修饰键必须**全等**匹配，故 Ctrl+Alt+滚轮
+不会误触 Alt+滚轮。指针在弹窗上时，动作没执行成（词条已到首/末、没有可点的按钮）该帧照常
+滚动内容；指针在页面上时命中的一格总被认领。鼠标键只认按下、不连发；与页面鼠标绑定撞键时
+按分派计划定输赢（阅读器 / 视频页弹窗赢，漫画 / 首页等页面赢），设置页照常报冲突。app 外
+的弹窗（全局查词窗、剪贴板面板、浏览器扩展）没有鼠标通道。
 
 ---
 

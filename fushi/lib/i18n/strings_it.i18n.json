@@ -10854,7 +10854,7 @@
   "shortcut_scope_controller_lookup": "Modalità ricerca con controller",
   "shortcut_scope_controller_lookup_note": "Funziona quando la modalità ricerca è attiva (tieni premuto L1 o premi Select; scegli in Generale › Tastiera e controller)",
   "shortcut_scope_dictionary_popup": "Popup dizionario",
-  "shortcut_scope_dictionary_popup_note": "Funziona quando il puntatore è sopra un popup del dizionario",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Navigazione del focus",
   "shortcut_scope_global": "Globale",
   "shortcut_scope_global_external": "Globale (esterno all'app)",

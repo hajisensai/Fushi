@@ -10854,7 +10854,7 @@
   "shortcut_scope_controller_lookup": "โหมดค้นหาคำด้วยคอนโทรลเลอร์",
   "shortcut_scope_controller_lookup_note": "ทำงานขณะเปิดโหมดค้นหาคำ (กด L1 ค้างไว้หรือกด Select เลือกได้ใน ทั่วไป › คีย์บอร์ดและคอนโทรลเลอร์)",
   "shortcut_scope_dictionary_popup": "ป๊อปอัปพจนานุกรม",
-  "shortcut_scope_dictionary_popup_note": "ใช้งานได้เมื่อเคอร์เซอร์อยู่เหนือป๊อปอัปพจนานุกรม",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "การนำทางด้วยโฟกัส",
   "shortcut_scope_global": "ทั่วไป",
   "shortcut_scope_global_external": "ทั่วไป (ภายนอกแอป)",

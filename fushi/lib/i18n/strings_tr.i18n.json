@@ -10854,7 +10854,7 @@
   "shortcut_scope_controller_lookup": "Kumanda arama modu",
   "shortcut_scope_controller_lookup_note": "Arama modu açıkken çalışır (L1'i basılı tutun veya Select'e basın; Genel › Klavye ve kumanda bölümünden seçin)",
   "shortcut_scope_dictionary_popup": "Sözlük açılır penceresi",
-  "shortcut_scope_dictionary_popup_note": "İmleç sözlük açılır penceresi üzerindeyken çalışır",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Odak gezinmesi",
   "shortcut_scope_global": "Genel",
   "shortcut_scope_global_external": "Genel (uygulama dışı)",
