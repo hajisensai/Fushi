@@ -13,8 +13,9 @@
 /// 还原点（[RestorePointStore.settleBeforeOpen]）。复习库由 Rust（`native/fushi_fsrs`
 /// `store/gen4/restore_point.rs`）按同一格式、在写锁内拍，失败同样拒绝升级。
 ///
-/// 回滚（降级屏 / 主库损坏屏的「恢复更新前的数据」）在库关着时、持升级锁做：当前文件挪进新的
-/// `pre_rollback` 还原点（回滚本身可撤销），快照经临时名复制回来。进度记在
+/// 回滚（降级屏 / 主库损坏屏的「恢复更新前的数据」）在库关着时、持升级锁做：快照先复制到临时名，
+/// 当前文件再挪进新的 `pre_rollback` 还原点（回滚本身可撤销），最后副本改名就位；中途文件操作
+/// 失败就退回原样。进度记在
 /// `rollback_pending.json`，崩在中途由下次开库前的 [RestorePointStore.settleBeforeOpen]
 /// 按记下的步骤补完。
 library;
@@ -334,8 +335,8 @@ class RestorePointStore {
   /// schema（之后没再被别的版本升过）。满足时回滚主库要把复习库一起换回去，否则旧版本会
   /// 因为复习库比它新而打不开复习；不满足返回 null（复习库原样保留）。
   ///
-  /// 目前新代复习库没有原地升级阶梯（Rust 不会建复习库的更新前还原点），这条恒为 null；
-  /// 阶梯落地后自动生效。
+  /// 复习库的更新前还原点由 Rust 在就地升级（`ADDITIVE_FROM` 里的旧号 → 当前号）前拍
+  /// （`native/fushi_fsrs` `store/gen4/restore_point.rs`）。
   RestorePoint? companionSrsPoint(RestorePoint mainPoint) {
     // 只有「更新前」点有配对：别的种类（回滚前、以后的定时 / 操作前点）不是某次更新拍的，
     // 拿时间窗去配一份复习库更新前快照，会把那次更新以来的复习记录悄悄换掉。
@@ -627,10 +628,11 @@ class RestorePointStore {
 
   /// 把 [plans] 里每个库换回它的目标还原点。调用方保证这些库**都关着**（没有任何连接）。
   ///
-  /// 每个库：当前活库（连同 `-wal` / `-shm` / `-journal`）挪进新的 `pre_rollback` 还原点，
-  /// 快照经临时名复制成活库。动手前先校验目标快照（`quick_check`），坏了就什么都不动、抛出。
-  /// 进度逐步记进 [kRestorePointRollbackJournalFileName]，崩在中途由
-  /// [settleBeforeOpen] 补完。持升级锁做（另一进程在升级时抛 `V183UpgradeBusyException`）。
+  /// 每个库：快照先复制到活库旁的临时名，当前活库（连同 `-wal` / `-shm` / `-journal`）再挪进新的
+  /// `pre_rollback` 还原点，最后临时副本改名成活库（步骤见 [_runRollback]）。动手前先校验目标快照
+  /// （`quick_check`），坏了就什么都不动、抛出；中途某个文件操作失败（如空间不够复制）就退回原样
+  /// 再抛出。进度逐步记进 [kRestorePointRollbackJournalFileName]，崩在中途由 [settleBeforeOpen]
+  /// 补完。持升级锁做（另一进程在升级时抛 `V183UpgradeBusyException`）。
   /// 返回新建的回滚前还原点。
   Future<List<RestorePoint>> rollback(
     List<RestorePointRollbackPlan> plans,
@@ -688,7 +690,15 @@ class RestorePointStore {
       );
     }
     _writeJournal(entries);
-    await _runRollback(entries);
+    debugRestorePointRollbackStepForTesting?.call('journaled');
+    try {
+      await _runRollback(entries);
+    } on _RollbackStepFailure catch (failure) {
+      // 真的写 / 改名失败（不是崩溃）：先退回回滚前的样子再报错——用户看到「没换成」，库原样在原处。
+      // 退不回去时 [_undoRollbackLocked] 抛出、日志留着，由下次启动接着处理。
+      _undoRollbackLocked(entries);
+      Error.throwWithStackTrace(failure.cause, failure.stack);
+    }
     return <RestorePoint>[
       for (final _RollbackEntry e in entries)
         if (RestorePoint.tryRead(p.join(root, e.backupId))
@@ -697,8 +707,12 @@ class RestorePointStore {
     ];
   }
 
-  /// 补完上次没做完的回滚（调用方持升级锁）。没有就什么都不做；返回是否补了。补不完
-  /// （目标快照没了等）记日志、删日志文件，让开库按原有路径继续——不能把启动卡死。
+  /// 补完上次没做完的回滚（调用方持升级锁）。没有就什么都不做；返回是否补了。
+  ///
+  /// 走不下去（目标快照没了、空间不够复制、临时副本丢了……）时**退回**回滚前的样子
+  /// （[_undoRollbackLocked]）、删日志，开库按原来的库继续；连退都退不回去就原样抛出、日志
+  /// 留着——活库这时可能还躺在回滚前还原点里，放行开库会在原处建一个空库，没有元数据的回滚前
+  /// 目录随后还会被保留策略当残留删掉（用户的库就没了）。日志读不了时只能删掉它、按原有路径继续。
   Future<bool> _recoverPendingRollbackLocked() async {
     final File journal = File(_journalPath);
     if (!journal.existsSync()) return false;
@@ -712,20 +726,50 @@ class RestorePointStore {
     }
     try {
       await _runRollback(entries);
-    } on Object catch (e) {
-      fushiDebugPrint('[restore-points] rollback recovery failed: $e');
-      _deleteFileQuietly(journal.path);
+    } on _RollbackStepFailure catch (failure) {
+      fushiDebugPrint(
+        '[restore-points] rollback recovery failed, undoing: ${failure.cause}',
+      );
+      _undoRollbackLocked(entries);
       return false;
     }
     return true;
   }
 
+  /// 按日志推进回滚，每一步全部库做完再做下一步，步骤之间记日志（崩溃后从记下的那步接着做）：
+  ///
+  /// 1. 快照复制到活库旁的临时名（`<活库>.rollback-tmp`）并落盘——唯一要占新空间、会因空间不足 /
+  ///    快照没了而失败的一步，放在任何活库被挪动**之前**：失败时所有活库都还在原处；
+  /// 2. 活库（先侧车、后主文件）挪进回滚前还原点；
+  /// 3. 临时副本改名成活库（2、3 都是同目录改名）；
+  /// 4. 回滚前还原点写元数据、删日志、作废「待完成升级」标记、跑保留策略。
+  ///
+  /// 文件操作本身的失败包成 [_RollbackStepFailure]（调用方据此退回）；别的异常原样上抛。
   Future<void> _runRollback(List<_RollbackEntry> entries) async {
     for (final _RollbackEntry entry in entries) {
-      final String live = p.join(dbDirectory, entry.database.fileName);
+      if (entry.state != _RollbackState.pending) continue;
+      final String live = _livePathOf(entry);
+      final String tmp = '$live$_kRollbackTmpSuffix';
+      final String source = p.join(
+        root,
+        entry.targetId,
+        entry.database.fileName,
+      );
+      await _rollbackStep(() async {
+        _deleteIfExists(tmp);
+        await File(source).copy(tmp);
+        _flushToDiskSync(tmp);
+      });
+      entry.state = _RollbackState.staged;
+      _writeJournal(entries);
+      debugRestorePointRollbackStepForTesting?.call('staged');
+    }
+    for (final _RollbackEntry entry in entries) {
+      if (entry.state != _RollbackState.staged) continue;
+      final String live = _livePathOf(entry);
       final String backupDir = p.join(root, entry.backupId);
-      if (entry.state == _RollbackState.pending) {
-        // 第 1 步：活库挪进回滚前还原点。先挪侧车、最后挪主文件；重跑时只挪还在原处的。
+      await _rollbackStep(() async {
+        // 重跑时只挪还在原处的。
         Directory(backupDir).createSync(recursive: true);
         for (final String suffix in _kSidecarSuffixes) {
           _moveIfExists(
@@ -734,27 +778,27 @@ class RestorePointStore {
           );
         }
         _moveIfExists(live, p.join(backupDir, entry.database.fileName));
-        entry.state = _RollbackState.moved;
-        _writeJournal(entries);
-        debugRestorePointRollbackStepForTesting?.call('moved');
-      }
-      if (entry.state == _RollbackState.moved) {
-        // 第 2 步：快照经临时名复制成活库。
-        final String source = p.join(
-          root,
-          entry.targetId,
-          entry.database.fileName,
-        );
-        final String tmp = '$live$_kRollbackTmpSuffix';
-        _deleteFileQuietly(tmp);
-        await File(source).copy(tmp);
+      });
+      entry.state = _RollbackState.moved;
+      _writeJournal(entries);
+      debugRestorePointRollbackStepForTesting?.call('moved');
+    }
+    for (final _RollbackEntry entry in entries) {
+      if (entry.state != _RollbackState.moved) continue;
+      final String live = _livePathOf(entry);
+      final String tmp = '$live$_kRollbackTmpSuffix';
+      await _rollbackStep(() async {
+        final bool staged = File(tmp).existsSync();
+        // 崩在「改名完成、日志还没记」之后重跑：临时副本已经是活库了（第 2 步之后原处只可能是它）。
+        if (!staged && File(live).existsSync()) return;
         await File(tmp).rename(live);
-        entry.state = _RollbackState.copied;
-        _writeJournal(entries);
-        debugRestorePointRollbackStepForTesting?.call('copied');
-      }
-      // 第 3 步：回滚前还原点写元数据（完整标记）。目录是空的（原来就没有活库）就删掉。
-      _finishBackupPoint(entry, backupDir);
+      });
+      entry.state = _RollbackState.copied;
+      _writeJournal(entries);
+      debugRestorePointRollbackStepForTesting?.call('copied');
+    }
+    for (final _RollbackEntry entry in entries) {
+      _finishBackupPoint(entry, p.join(root, entry.backupId));
     }
     _deleteFileQuietly(_journalPath);
     for (final RestorePointDatabase db in <RestorePointDatabase>{
@@ -766,17 +810,44 @@ class RestorePointStore {
     }
   }
 
+  /// 把回滚退回动手之前的样子（调用方持升级锁）：删临时副本；挪进回滚前还原点的活库与侧车挪回
+  /// 原处（原处若有文件，只能是换进来的快照副本，先删掉）；删掉回滚前还原点目录与日志。
+  /// 任何一步失败原样抛出、日志留着（见 [_recoverPendingRollbackLocked]）。
+  void _undoRollbackLocked(List<_RollbackEntry> entries) {
+    for (final _RollbackEntry entry in entries.reversed) {
+      final String live = _livePathOf(entry);
+      final String name = entry.database.fileName;
+      final String backupDir = p.join(root, entry.backupId);
+      _deleteIfExists('$live$_kRollbackTmpSuffix');
+      final bool liveWasMoved = File(p.join(backupDir, name)).existsSync();
+      if (liveWasMoved || entry.state.index >= _RollbackState.moved.index) {
+        _deleteIfExists(live);
+      }
+      for (final String suffix in _kSidecarSuffixes) {
+        _moveIfExists(p.join(backupDir, '$name$suffix'), '$live$suffix');
+      }
+      _moveIfExists(p.join(backupDir, name), live);
+      _deleteDirQuietly(backupDir);
+    }
+    _deleteIfExists(_journalPath);
+  }
+
+  String _livePathOf(_RollbackEntry entry) =>
+      p.join(dbDirectory, entry.database.fileName);
+
   void _finishBackupPoint(_RollbackEntry entry, String backupDir) {
     final Directory dir = Directory(backupDir);
     if (!dir.existsSync()) return;
     if (File(p.join(backupDir, kRestorePointMetaFileName)).existsSync()) return;
-    // 第 1 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
-    final List<RestorePointFile> files =
-        _restorePointManifestOf(backupDir, <String>[
-          entry.database.fileName,
-          for (final String suffix in _kSidecarSuffixes)
-            '${entry.database.fileName}$suffix',
-        ]);
+    // 第 2 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
+    final List<RestorePointFile> files = _restorePointManifestOf(
+      backupDir,
+      <String>[
+        entry.database.fileName,
+        for (final String suffix in _kSidecarSuffixes)
+          '${entry.database.fileName}$suffix',
+      ],
+    );
     if (files.isEmpty) {
       _deleteDirQuietly(backupDir);
       return;
@@ -823,7 +894,29 @@ class RestorePointStore {
 }
 
 /// 回滚日志里一个库的进度。
-enum _RollbackState { pending, moved, copied }
+///
+/// `pending`（日志已落、还没动文件）→ `staged`（快照副本已在临时名落盘）→ `moved`（活库已挪进
+/// 回滚前还原点）→ `copied`（副本已改名成活库）。顺序有意义（[_undoRollbackLocked] 按序号比）。
+enum _RollbackState { pending, staged, moved, copied }
+
+/// 回滚里一个文件操作（复制 / 改名 / 删除）本身失败了：与「崩在中途」区分开，调用方据此把回滚退回去。
+final class _RollbackStepFailure implements Exception {
+  const _RollbackStepFailure(this.cause, this.stack);
+
+  final Object cause;
+  final StackTrace stack;
+
+  @override
+  String toString() => 'rollback step failed: $cause';
+}
+
+Future<void> _rollbackStep(Future<void> Function() op) async {
+  try {
+    await op();
+  } on Object catch (e, stack) {
+    throw _RollbackStepFailure(e, stack);
+  }
+}
 
 class _RollbackEntry {
   _RollbackEntry({
@@ -960,6 +1053,22 @@ void _probeMovable(String path) {
   final String probe = '$path.rollback-probe';
   f.renameSync(probe);
   File(probe).renameSync(path);
+}
+
+/// 把 [path] 的内容刷到盘上（`fsync` / `FlushFileBuffers`）：回滚副本改名成活库之前必须落盘，
+/// 否则断电后活库可能是半截。
+void _flushToDiskSync(String path) {
+  final RandomAccessFile file = File(path).openSync(mode: FileMode.append);
+  try {
+    file.flushSync();
+  } finally {
+    file.closeSync();
+  }
+}
+
+void _deleteIfExists(String path) {
+  final File f = File(path);
+  if (f.existsSync()) f.deleteSync();
 }
 
 void _moveIfExists(String from, String to) {

@@ -22,7 +22,14 @@ maintainer-side verdict on each of them is recorded in the decision board entry 
   snapshotting a half-migrated DB. The marker is cleared on the first open without an upgrade (drift
   writes `user_version` after `beforeOpen`) and by a rollback.
 - **Rollback** and its crash recovery hold the same upgrade lock, so they never interleave with an
-  upgrade in another process (`:popup`).
+  upgrade in another process (`:popup`). Step order (all databases per step, journal states
+  `pending` → `staged` → `moved` → `copied`): copy each snapshot to `<live>.rollback-tmp` and fsync it,
+  then move each live file (sidecars first) into its `pre_rollback` point, then rename the copies into
+  place, then write the `pre_rollback` meta. The only step that needs new space (and can fail for lack
+  of it or a vanished snapshot) runs before any live file moves. A real file-operation failure, in the
+  rollback or in its recovery, undoes the rollback (copies deleted, live files moved back, journal
+  removed); if even that fails the journal stays and the open is refused, so the app never creates an
+  empty `fushi.db` while the user's DB sits in a meta-less `pre_rollback` dir that retention would delete.
 
 Original proposal with the comparison of other apps: https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp
 (private; summary below so this file stands alone).

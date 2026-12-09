@@ -133,13 +133,10 @@ void main() {
       expect(store().list(), hasLength(1));
 
       // 元数据的线上格式与 Rust 写的同一份（键名逐个钉住）。
-      final Map<String, Object?> meta =
-          jsonDecode(
-                File(
-                  p.join(point.directory, kRestorePointMetaFileName),
-                ).readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final Map<String, Object?> meta = jsonDecode(
+        File(p.join(point.directory, kRestorePointMetaFileName))
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
       expect(meta.keys, <String>{
         'format',
         'kind',
@@ -342,7 +339,12 @@ void main() {
       expect(markerIn(dbPath()), 'old');
     });
 
-    for (final String crashAfter in <String>['moved', 'copied']) {
+    for (final String crashAfter in <String>[
+      'journaled',
+      'staged',
+      'moved',
+      'copied',
+    ]) {
       test('崩在「$crashAfter」之后：下次开库前补完', () async {
         final RestorePoint target = await seedRollbackScene();
         debugRestorePointRollbackStepForTesting = (String step) {
@@ -371,11 +373,89 @@ void main() {
       });
     }
 
+    /// 活库里的标记（先删掉场景里那份假的 `-wal`，否则只读连接会去读它）。
+    String markerWithoutStaleWal() {
+      File('${dbPath()}-wal').deleteSync();
+      return markerIn(dbPath());
+    }
+
+    /// 没有回滚前还原点目录（含没写完元数据的）残留。
+    bool noPreRollbackDirs() {
+      final Directory root = Directory(store().root);
+      return !root.existsSync() ||
+          root.listSync().whereType<Directory>().every(
+            (Directory d) => !d.path.contains('-pre_rollback'),
+          );
+    }
+
+    test('复制快照失败（快照中途没了 / 空间不够）：退回原样、报错，活库与侧车都在原处', () async {
+      final RestorePoint target = await seedRollbackScene();
+      debugRestorePointRollbackStepForTesting = (String step) {
+        if (step == 'journaled') File(target.snapshotPath).deleteSync();
+      };
+      await expectLater(
+        store().rollback(<RestorePointRollbackPlan>[
+          RestorePointRollbackPlan(target: target),
+        ]),
+        throwsA(isA<FileSystemException>()),
+      );
+      debugRestorePointRollbackStepForTesting = null;
+      expect(File('${dbPath()}-wal').readAsStringSync(), 'stale-wal');
+      expect(markerWithoutStaleWal(), 'new');
+      expect(File('${dbPath()}.rollback-tmp').existsSync(), isFalse);
+      expect(store().hasPendingRollback, isFalse);
+      expect(noPreRollbackDirs(), isTrue);
+    });
+
+    test('崩在中途、补完时复制失败：退回原样、删日志，不在原处留空位', () async {
+      final RestorePoint target = await seedRollbackScene();
+      debugRestorePointRollbackStepForTesting = (String step) {
+        if (step == 'journaled') throw StateError('crash after $step');
+      };
+      await expectLater(
+        store().rollback(<RestorePointRollbackPlan>[
+          RestorePointRollbackPlan(target: target),
+        ]),
+        throwsStateError,
+      );
+      debugRestorePointRollbackStepForTesting = null;
+      File(target.snapshotPath).deleteSync();
+
+      await store().settleBeforeOpen();
+
+      expect(store().hasPendingRollback, isFalse);
+      expect(File('${dbPath()}-wal').readAsStringSync(), 'stale-wal');
+      expect(markerWithoutStaleWal(), 'new');
+      expect(noPreRollbackDirs(), isTrue);
+    });
+
+    test('活库已挪走、临时副本却丢了：补完时把活库挪回原处，不放行开库建空库', () async {
+      final RestorePoint target = await seedRollbackScene();
+      debugRestorePointRollbackStepForTesting = (String step) {
+        if (step == 'moved') throw StateError('crash after $step');
+      };
+      await expectLater(
+        store().rollback(<RestorePointRollbackPlan>[
+          RestorePointRollbackPlan(target: target),
+        ]),
+        throwsStateError,
+      );
+      debugRestorePointRollbackStepForTesting = null;
+      expect(File(dbPath()).existsSync(), isFalse);
+      File('${dbPath()}.rollback-tmp').deleteSync();
+
+      await store().settleBeforeOpen();
+
+      expect(store().hasPendingRollback, isFalse);
+      expect(File('${dbPath()}-wal').readAsStringSync(), 'stale-wal');
+      expect(markerWithoutStaleWal(), 'new');
+      expect(noPreRollbackDirs(), isTrue);
+    });
+
     test('崩在「moved」之后、旁边还躺着改名前的 hibiki.db：不当成只有旧库拒掉，照样补完', () async {
       final RestorePoint target = await seedRollbackScene();
-      File(
-        p.join(tmp.path, legacyHibikiDatabaseFileName),
-      ).writeAsStringSync('stale pre-rename library');
+      File(p.join(tmp.path, legacyHibikiDatabaseFileName))
+          .writeAsStringSync('stale pre-rename library');
       debugRestorePointRollbackStepForTesting = (String step) {
         if (step == 'moved') throw StateError('crash after $step');
       };
