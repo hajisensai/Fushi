@@ -65,6 +65,8 @@ import 'package:fushi/src/srs/srs_review_layout.dart';
 import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/prefs/pref_providers.dart' show prefRawProvider;
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -106,13 +108,24 @@ final Provider<MiningDestination> miningDestinationProvider =
             ref,
             (PreferencesRepository p) => p.srsMiningTarget,
           ),
-          forwardToPairedHost: _watchPref(
-            ref,
-            (PreferencesRepository p) => p.mineToServer,
-          ),
+          forwardToPairedHost: ref.watch(mineToServerForwardsProvider),
         ),
       ),
     );
+
+/// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且互联模块可见、
+/// 互联开着、本机不是主机，#4911）。互联开关与主机开关经 `SyncRepository` 直接写库，不走
+/// AppModel 的变更通知，所以三个键各自按键监听，任一生效值变了就重算。
+final Provider<bool> mineToServerForwardsProvider = Provider<bool>((Ref ref) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  final ModuleVisibility modules = ref.watch(
+    appProvider.select((AppModel app) => app.moduleVisibility),
+  );
+  ref.watch(prefRawProvider(PreferencesRepository.mineToServerKey));
+  ref.watch(prefRawProvider(SyncRepository.interconnectEnabledPrefKey));
+  ref.watch(prefRawProvider(SyncRepository.serverEnabledPrefKey));
+  return mineToServerForwards(modules, prefs);
+});
 
 /// 本机落卡、不转发给已配对设备时落到哪里：挖词目标与 [miningDestinationProvider] 同一份（叠
 /// 本机作品会话），只是「制卡到已配对设备」不参与（[MiningInputs.forwardToPairedHost] = false）。

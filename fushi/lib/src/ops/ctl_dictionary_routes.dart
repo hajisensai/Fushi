@@ -18,6 +18,10 @@ import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/remote_mine_result.dart';
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show PairedHostDestination;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/models/dictionary_download_controller.dart';
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
@@ -284,6 +288,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     // ── Anki ────────────────────────────────────────────────────────────
     CtlRoute.get('/api/admin/anki', (CtlCall call) async {
       final AppModel model = app();
+      final PreferencesRepository prefs = model.prefsRepo;
       final BaseAnkiRepository repo = anki();
       final AnkiSettings settings = await repo.loadSettings();
       final bool probe = call.optBool('probe') ?? true;
@@ -297,7 +302,10 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
           : null;
       return <String, Object?>{
         'backend': backend,
-        'mineToServer': model.prefsRepo.mineToServer,
+        // 生效值：制卡此刻真的转发给已配对主机（开关开着、且本机是互联客户端）。开关存着的值
+        // 单列——主机上同步来的 true 不转发，两者不一致正是 #4911 那种现场，要看得出来。
+        'mineToServer': model.miningDestination is PairedHostDestination,
+        'mineToServerSwitch': prefs.mineToServerSwitch,
         'configured': settings.isConfigured,
         'deck': settings.selectedDeckName,
         'model': settings.selectedNoteTypeName,

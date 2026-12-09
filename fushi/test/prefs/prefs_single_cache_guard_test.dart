@@ -258,7 +258,7 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.prefsRepo.mineToServer,
+        () => app.prefsRepo.mineToServerSwitch,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
