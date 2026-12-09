@@ -7672,7 +7672,8 @@ function __fushiPopupEntryActionButton(selector) {
 }
 
 // 名字保留 MineFirstEntry：Dart（dictionary_popup_webview / gal 浮窗宿主）按名调用。
-window.fushiPopupMineFirstEntry = async function() {
+// 同步返回（不是 async）：滚轮监听要在同一帧里按「是否真的执行了」决定吞不吞这一格。
+window.fushiPopupMineFirstEntry = function() {
     const mineButton = __fushiPopupEntryActionButton('.mine-button');
     if (!mineButton || mineButton.disabled) {
         return false;
@@ -7687,7 +7688,7 @@ window.fushiPopupMineFirstEntry = async function() {
 // 手柄（Dart 侧 dictionaryPopup scope 派发，默认 Y）：播放当前词条（没移动过时是第一个
 // 词条）的发音。与 fushiPopupMineFirstEntry 同模板、同一套词条选择：点既有按钮复用其
 // 全部音源解析/回退/提示逻辑，绝不另起第二条音频桥。
-window.fushiPopupPlayFirstAudio = async function() {
+window.fushiPopupPlayFirstAudio = function() {
     const audioButton = __fushiPopupEntryActionButton('.audio-button');
     if (!audioButton || audioButton.disabled) {
         return false;
@@ -7696,8 +7697,54 @@ window.fushiPopupPlayFirstAudio = async function() {
     return true;
 };
 
+// 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
+// popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
+// 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio'];
+
+// 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
+// （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
+//   · next / prev：只有词条焦点真的移动了（'moved'）才算执行；单词条 / 已到首尾是
+//     'blocked'，返回 false，调用方把这一下交还给页面（滚轮照常滚动内容）；
+//   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
+//     绝不另起第二条桥）；没有可点的按钮返回 false。
+window.fushiPopupRunAction = function(action) {
+    if (action === 'mine') return window.fushiPopupMineFirstEntry() === true;
+    if (action === 'audio') return window.fushiPopupPlayFirstAudio() === true;
+    if ((action === 'next' || action === 'prev') &&
+        typeof window.fushiFocusDictionaryEntryMove === 'function') {
+        return window.fushiFocusDictionaryEntryMove(action) === 'moved';
+    }
+    return false;
+};
+
+// 当前按下的修饰键集合（与 Dart 侧 ModifierKey.label 小写同名），键盘与滚轮共用。
+function fushiPopupPressedMods(e) {
+    const pressed = [];
+    if (e.altKey) pressed.push('alt');
+    if (e.ctrlKey) pressed.push('ctrl');
+    if (e.shiftKey) pressed.push('shift');
+    if (e.metaKey) pressed.push('meta');
+    return pressed;
+}
+
+// 在绑定表 cfg 里按 FUSHI_POPUP_ACTIONS 的顺序找第一个命中的动作：某条绑定满足
+// inputMatches(b)，且修饰键集合与 pressed **全等**（故 Ctrl+Enter 绝不会被
+// Ctrl+Shift+Enter 误触、Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。没有命中返回 null。
+function fushiPopupMatchAction(cfg, pressed, inputMatches) {
+    for (const action of FUSHI_POPUP_ACTIONS) {
+        const list = cfg[action];
+        if (Array.isArray(list) && list.some((b) => b && inputMatches(b) &&
+            Array.isArray(b.mods) && b.mods.length === pressed.length &&
+            b.mods.every((m) => pressed.indexOf(m) >= 0))) {
+            return action;
+        }
+    }
+    return null;
+}
+
 // 手柄右摇杆（Dart 侧连续派发）：滚动弹窗内容 dy CSS 像素（正=向下）。不走 wheel
-// 事件——那条路挂着词条导航绑定判定（__fushiEntryWheelBindings），纯滚动直接动
+// 事件——那条路挂着弹窗动作的滚轮绑定判定（__fushiPopupWheelBindings），纯滚动直接动
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
     const el = document.scrollingElement || document.documentElement;
@@ -7727,9 +7774,8 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     prev: [],
     audio: [],
 };
-// 本次 keydown 命中哪个弹窗动作：'mine' / 'next' / 'prev' / 'audio' / null。判据与滚轮那套同构：
-// 键名归一后相等，且当前按下的修饰键集合与某条绑定**全等**（故 Ctrl+Enter 绝不会被
-// Ctrl+Shift+Enter 误触）。
+// 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
+// 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
 function fushiPopupKeyAction(e) {
     const raw = window.__fushiPopupKeyBindings;
     if (raw === null) return null;
@@ -7737,35 +7783,23 @@ function fushiPopupKeyAction(e) {
     // Flutter 侧 _webKeyName 的同款归一：全小写 + 去空格，空格键特判成 'space'。
     const name = e.key === ' ' ? 'space' : String(e.key || '').toLowerCase().replace(/ /g, '');
     if (!name) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        String(b.key || '').toLowerCase() === name &&
-        Array.isArray(b.mods) && b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.mine)) return 'mine';
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    if (matches(cfg.audio)) return 'audio';
-    return null;
+    return fushiPopupMatchAction(cfg, fushiPopupPressedMods(e),
+        (b) => String(b.key || '').toLowerCase() === name);
 }
 // 扩展场景下本监听常驻在**宿主页面**的 document 上（弹窗是注入宿主页的 DOM，不是独立文档），
 // 所以每一层放行判据都要写足，绝不能在没有弹窗时吞掉网页自己的按键：
 //   · 输入框/可编辑区一律放行（宿主页的搜索框、弹窗自己的句子编辑框都靠这条）；
 //   · IME 组词期间放行（e.isComposing）——日语输入法的 Enter 是用来确认候选词的，抢了它
 //     就等于把输入法打坏，这在一个日语学习工具里是不可接受的回归；
-//   · 只有 fushiPopupMineFirstEntry() 真的点到了按钮（返回 true）才 preventDefault，
-//     没弹窗 / 按钮禁用时事件原样交还给页面。
+//   · 只有 fushiPopupRunAction() 真的执行了（制卡即 fushiPopupMineFirstEntry() 点到了
+//     按钮）才 preventDefault，没弹窗 / 按钮禁用 / 词条到首尾时事件原样交还给页面。
 function fushiPopupIsEditableTarget(t) {
     if (!t) return false;
     if (t.isContentEditable) return true;
     const tag = String(t.tagName || '').toUpperCase();
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
-window.__fushiPopupKeyListener = async function(e) {
+window.__fushiPopupKeyListener = function(e) {
     if (!e || e.isComposing || e.repeat) return;
     // 「选择音频源」菜单开着：按键归菜单（方向键 / Enter / Esc），弹窗动作不抢。
     if (window.__fushiAudioMenuOpen === true) return;
@@ -7773,17 +7807,9 @@ window.__fushiPopupKeyListener = async function(e) {
     const action = fushiPopupKeyAction(e);
     if (!action) return;
     let handled = false;
-    try {
-        if (action === 'mine') {
-            handled = (await window.fushiPopupMineFirstEntry()) === true;
-        } else if (action === 'audio') {
-            handled = (await window.fushiPopupPlayFirstAudio()) === true;
-        } else if (typeof window.fushiFocusDictionaryEntryMove === 'function') {
-            // 与 Alt+滚轮同一执行体：只有焦点真的移动了才算接管；单词条 / 已到首尾时返回
-            // 'blocked'，这一帧交还给页面（不吞按键）。
-            handled = window.fushiFocusDictionaryEntryMove(action) === 'moved';
-        }
-    } catch (_) { handled = false; }
+    // 与滚轮同一执行体（fushiPopupRunAction）：词条到首尾、没有可点的按钮时返回 false，
+    // 这一下交还给页面（不吞按键）。
+    try { handled = window.fushiPopupRunAction(action) === true; } catch (_) { handled = false; }
     if (handled) {
         e.preventDefault();
         e.stopPropagation();
@@ -11114,38 +11140,29 @@ function popupAncestorAbsorbsVerticalWheel(target, deltaPx) {
     }
     return false;
 }
-// 查词弹窗「上/下一个词条」的滚轮绑定（Yomitan 的 Next/Previous entry）。默认
-// Alt+滚轮下 = 下一条、Alt+滚轮上 = 上一条；in-app 由 popup_settings_injection 注入
-// window.__fushiEntryWheelBindings 覆盖成用户在「快捷键」设置里配的绑定（动作
-// ShortcutAction.popupNextEntry / popupPrevEntry）。浏览器扩展没有那条注入通道，
-// 就吃这里的默认值。
-const FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS = {
+// 查词弹窗 scope 的滚轮绑定（scope 全部动作：上/下一个词条 = Yomitan 的 Next/Previous
+// entry，默认 Alt+滚轮下/上；制卡 / 发音默认不绑）。in-app 与 app 外由
+// popup_settings_injection 注入 window.__fushiPopupWheelBindings 覆盖成用户在「快捷键」
+// 设置里配的绑定；浏览器扩展没有那条注入通道，就吃这里的默认值。
+const FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS = {
+    mine: [],
     next: [{ dir: 'down', mods: ['alt'] }],
     prev: [{ dir: 'up', mods: ['alt'] }],
+    audio: [],
 };
-// 本次 wheel 事件命中哪个词条导航动作：'next' / 'prev' / null。
-// 判据：deltaY 的符号给方向，当前按下的修饰键集合必须与某条绑定**全等**（故
-// Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。裸滚轮永远留给内容滚动，绝不劫持。
-function popupEntryWheelAction(e) {
-    const raw = window.__fushiEntryWheelBindings;
+// 本次 wheel 事件命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。
+// 判据：deltaY 的符号给方向，修饰键集合全等（fushiPopupMatchAction）。裸滚轮永远留给
+// 内容滚动，绝不劫持。
+function popupWheelAction(e) {
+    const raw = window.__fushiPopupWheelBindings;
     const cfg = (raw && typeof raw === 'object')
         ? raw
-        : FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS;
+        : FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS;
     const dir = e.deltaY > 0 ? 'down' : (e.deltaY < 0 ? 'up' : null);
     if (!dir) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
+    const pressed = fushiPopupPressedMods(e);
     if (pressed.length === 0) return null;
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        b.dir === dir && Array.isArray(b.mods) &&
-        b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    return null;
+    return fushiPopupMatchAction(cfg, pressed, (b) => b.dir === dir);
 }
 /* BUG-1078: this listener is non-passive by necessity (it preventDefault()s to
    re-implement popup scrolling), but a RESIDENT non-passive document wheel
@@ -11173,17 +11190,15 @@ const __fushiPopupWheelListener = (e) => {
     // 横滚、祖先自己能滚、词条导航 blocked）只是「不接管滚动」，事件却会继续冒到站点——
     // b 站播放器在祖先上监听 wheel 调音量。只截传播、不 preventDefault，原生滚动照常。
     if (scroller && inExtensionContentScript) e.stopPropagation();
-    // 词条导航先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。只有
-    // 焦点真的移动了（返回 'moved'）才吞掉事件：单词条 / 已到首尾时返回 'blocked'，
-    // 这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就滚不动」。作用域判据由上面
-    // 的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内（扩展），要么整份文档就是
-    // 弹窗（in-app）。
-    const entryAction = popupEntryWheelAction(e);
-    if (entryAction && typeof window.fushiFocusDictionaryEntryMove === 'function') {
-        if (window.fushiFocusDictionaryEntryMove(entryAction) === 'moved') {
-            e.preventDefault();
-            return;
-        }
+    // 弹窗动作的滚轮绑定先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。
+    // 只有动作真的执行了（fushiPopupRunAction 返回 true）才吞掉事件：单词条 / 已到首尾、
+    // 没有可点的制卡 / 发音按钮时，这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就
+    // 滚不动」。作用域判据由上面的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内
+    // （扩展），要么整份文档就是弹窗（in-app）。
+    const popupAction = popupWheelAction(e);
+    if (popupAction && window.fushiPopupRunAction(popupAction) === true) {
+        e.preventDefault();
+        return;
     }
     // Ignore zoom gestures (ctrl+wheel / pinch) and predominantly-horizontal wheels.
     if (e.ctrlKey) return;

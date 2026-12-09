@@ -932,9 +932,9 @@ enum ShortcutAction {
   // 移到相邻词条并滚进视口。默认 Alt+滚轮下 / Alt+滚轮上，与 Yomitan 手感一致。
   //
   // 指针在弹窗上时执行体不在 Dart 侧：弹窗内容是 WebView，滚轮事件先到 popup.js，故
-  // popup_settings_injection 把这两个动作的滚轮绑定注入成
-  // `window.__fushiEntryWheelBindings`，popup.js 的 wheel 监听命中即调
-  // `fushiFocusDictionaryEntryMove('next'|'prev')`。指针在弹窗矩形之外时滚轮落到
+  // popup_settings_injection 把本 scope 全部动作（含制卡 / 发音）的滚轮绑定注入成
+  // `window.__fushiPopupWheelBindings`，popup.js 的 wheel 监听命中即调
+  // `fushiPopupRunAction('next'|'prev'|'mine'|'audio')`。指针在弹窗矩形之外时滚轮落到
   // LookupDismissBarrier，按宿主界面的分派计划解析，执行同一个 JS 函数（钩子
   // `entryMove`）。（TODO-1325 #5 part1 已有的能力，
   // 此前只有阅读器选字光标模式下的硬编码 `.` / `,` 能触发，既不可改键也不覆盖

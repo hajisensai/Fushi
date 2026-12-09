@@ -828,7 +828,7 @@ class ShortcutDefaults {
     // 制卡（= 点弹窗里的「＋」）。默认 Ctrl+Enter，与阅读器既有的
     // readerCreateCardFromPopup 同键：两者是同一件事在不同焦点归属下的两条执行路径，
     // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。查词弹窗在每个界面的
-    // 分派计划里是键盘 + 手柄的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
+    // 分派计划里是本 scope 全部通道的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
     // 两者同键登记为有意遮蔽（`ShortcutSurface.layers`）：弹窗可见时由覆盖层执行，
     // 点的是同一个按钮。
     ShortcutAction.popupMineEntry: ShortcutBindingSet(
