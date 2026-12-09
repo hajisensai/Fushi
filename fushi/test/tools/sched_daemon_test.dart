@@ -2851,7 +2851,12 @@ void main() {
   group('other machines take work only from the shared daemon', () {
     test('a private daemon probes no other machine and gives none a job; a '
         'unit only another machine can run is told why', () async {
-      final _FakeRemote r1 = _FakeRemote('r1', platform: DistPlatform.linux)
+      // A platform this machine is not: on a Linux host (CI) a Linux-only
+      // unit would simply run here and never be unplaceable.
+      final DistPlatform elsewhere = DistPlatform.values.firstWhere(
+        (DistPlatform p) => p != _here(),
+      );
+      final _FakeRemote r1 = _FakeRemote('r1', platform: elsewhere)
         ..memTotalMb = 16384;
       final SchedDaemon p = await startDaemon(
         place: schedPlace,
@@ -2870,12 +2875,12 @@ void main() {
         c.submit(
           jobReq(
             1,
-            unitList: const <SchedUnit>[
+            unitList: <SchedUnit>[
               SchedUnit(
                 id: 0,
-                path: 'test/linux_test.dart',
+                path: 'test/elsewhere_test.dart',
                 weightMs: 1000,
-                platforms: <DistPlatform>{DistPlatform.linux},
+                platforms: <DistPlatform>{elsewhere},
               ),
             ],
           ),
