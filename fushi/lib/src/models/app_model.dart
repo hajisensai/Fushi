@@ -2345,6 +2345,33 @@ class AppModel
   DataRootUnavailableException? get dataRootUnavailable => _dataRootUnavailable;
   DataRootUnavailableException? _dataRootUnavailable;
 
+  /// 降级屏 / 主库损坏屏「恢复更新前的数据」可选的还原点：本版本能打开的主库还原点，新的在前。
+  List<RestorePoint> restorePointsForRollback() =>
+      RestorePointStore(_databaseDirectory.path).compatibleMainDatabasePoints();
+
+  /// 与 [point] 出自同一次更新、要一起换回的复习库还原点（没有 = 复习库不动）。
+  RestorePoint? companionSrsRestorePoint(RestorePoint point) =>
+      RestorePointStore(_databaseDirectory.path).companionSrsPoint(point);
+
+  /// 把主库（与同一次更新的复习库）换回 [point]。只在开库被拒 / 失败的专屏上调用：
+  /// 先关掉这一代主库连接（连同登记在它上面的复习库存储；降级时 drift 的后台连接已经
+  /// 开着），再离线换文件；当前的库另存为回滚前还原点。之后由调用方重启 app。换不了时
+  /// 抛出、文件不动（或由下次启动补完）。
+  Future<void> rollbackToRestorePoint(RestorePoint point) async {
+    final RestorePointStore store = RestorePointStore(_databaseDirectory.path);
+    final RestorePoint? srs = store.companionSrsPoint(point);
+    try {
+      await _closeDatabaseSession();
+    } catch (e, stack) {
+      // 关不干净时文件仍被占着：rollback 写日志前的可改名探测会报错、什么都不动。
+      ErrorLogService.instance.log('AppModel.rollback.close', e, stack);
+    }
+    await store.rollback(<RestorePointRollbackPlan>[
+      RestorePointRollbackPlan(target: point),
+      if (srs != null) RestorePointRollbackPlan(target: srs),
+    ]);
+  }
+
   /// Clears the error state and re-runs [initialise].
   Future<void> retryInitialise() async {
     // BUG-815: if an init started by main() is still IN FLIGHT — a slow cold
@@ -3859,6 +3886,10 @@ class AppModel
     StartupTimeline.mark('data-roots');
     debugPrint('[Fushi] init: Drift database');
     ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
+    // 更新前还原点的元数据记下写它的 app 版本（fushi_core 自己不知道版本号）。
+    RestorePointStore.appVersion = runningVersion;
+    // 上次「恢复更新前的数据」崩在中途：在主库与复习库的任何连接之前补完。
+    await RestorePointStore(_databaseDirectory.path).recoverPendingRollback();
     // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
     final DatabaseSession session = await _openDatabaseSession(
       // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、

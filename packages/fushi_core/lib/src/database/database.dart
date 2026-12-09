@@ -68,6 +68,7 @@ import 'stored_path_roots.dart';
 import '../storage/stored_path_shape.dart';
 import '../storage/stored_path_values.dart';
 import 'pref_codec.dart';
+import 'restore_points.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
@@ -983,10 +984,15 @@ Future<DatabaseSnapshotDeletionResult> deleteDatabaseSnapshotFiles(
 /// 存在时抛 [UnsupportedLegacySchemaException]。绝不能放行到 [_openFushiDatabase]——
 /// 那会在旁边建一个空 `fushi.db`，用户看到的是「数据全没了」，下一次启动连这条
 /// 判据都不再命中（`fushi.db` 已存在）。
+///
+/// 回滚日志（[RestorePointStore.hasPendingRollback]）在的目录是改名之后的目录：回滚崩在
+/// 「活库已挪进回滚前还原点、快照还没复制回来」那一步时 `fushi.db` 暂时不在，紧接着的
+/// [RestorePointStore.recoverPendingRollback] 会把它换回来，不能当成「只有旧库」拒掉。
 Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
   final File newDb = File(p.join(dbDirectory, fushiDatabaseFileName));
   final File oldDb = File(p.join(dbDirectory, legacyHibikiDatabaseFileName));
   if (await newDb.exists() || !await oldDb.exists()) return;
+  if (RestorePointStore(dbDirectory).hasPendingRollback) return;
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 

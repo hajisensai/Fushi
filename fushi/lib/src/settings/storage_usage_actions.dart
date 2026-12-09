@@ -380,6 +380,8 @@ class StorageUsageActions {
         const ScratchSessionsOwner(),
         Anime4kPresetsStorageOwner(deletePresetFiles: deleteAnime4kPresets),
         ...coverOwners,
+        // 还原点只读、不依赖 app 对象，恒接（删除 / 回滚归还原点自己的流程）。
+        const RestorePointsStorageOwner(),
         ...subsystemOwners,
       ],
     );
