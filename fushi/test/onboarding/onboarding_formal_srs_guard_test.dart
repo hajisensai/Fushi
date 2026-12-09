@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/onboarding/onboarding_steps.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 守卫：正式版新手引导启用并优先 Fushi 复习（用户 2026-11-05 要求
@@ -82,11 +83,9 @@ void main() {
       r'prereleaseOnly\w*|formalBuild\w*',
     );
     final List<String> hits = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = maskComments(e.readAsStringSync());
+    // 生成文件（strings.g.dart 等）是译文 / 生成器输出，不会按构建通道门控 srs，不收。
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String src = e.masked;
       if (gate.hasMatch(src)) hits.add(e.path);
     }
     expect(hits, isEmpty, reason: '发现按构建通道门控的标识符：$hits');

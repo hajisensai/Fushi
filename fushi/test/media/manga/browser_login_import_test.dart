@@ -1,10 +1,10 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/cookie/browser_cookie_import.dart';
 import 'package:fushi/src/media/manga/cookie/browser_login_import.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// 「从浏览器导入登录」的共用实现（app 内浏览器 / 视频站点网页档 / 漫画源登录页同一份）。
 /// 三处的接线测试分别在 test/web_browser/web_page_underlay_and_menu_test.dart 与
@@ -113,18 +113,10 @@ void main() {
 
   test('登记只经共用实现：lib/ 里别处不直接 BrowserCookieImportGate.begin', () {
     final List<String> offenders = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File &&
-            f.path.endsWith('.dart') &&
-            !f.path
-                .replaceAll(r'\', '/')
-                .endsWith('media/manga/cookie/browser_login_import.dart') &&
-            !f.path
-                .replaceAll(r'\', '/')
-                .endsWith('media/manga/cookie/browser_cookie_import.dart') &&
-            f.readAsStringSync().contains('BrowserCookieImportGate.begin('))
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (!f.path.endsWith('media/manga/cookie/browser_login_import.dart') &&
+            !f.path.endsWith('media/manga/cookie/browser_cookie_import.dart') &&
+            f.text.contains('BrowserCookieImportGate.begin('))
           f.path,
     ];
     expect(

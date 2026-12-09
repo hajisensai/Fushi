@@ -16,6 +16,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 统一代理（2026-08-29）：全应用只有系统设置里的一个代理项，默认自动
@@ -139,18 +140,22 @@ void main() {
       final List<String> offenders = <String>[];
       int scanned = 0;
       for (final String root in roots) {
-        final Directory dir = Directory(root);
-        expect(dir.existsSync(), isTrue, reason: '守卫必须从 fushi/ 运行：$root');
-        for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final String normalized = e.path.replaceAll(r'\', '/');
-          if (exempt.any(normalized.endsWith)) continue;
-          scanned++;
-          final String code = maskComments(e.readAsStringSync());
-          for (final String needle in forbidden) {
-            if (code.contains(needle)) {
-              offenders.add('$normalized: $needle');
-            }
+        expect(
+          Directory(root).existsSync(),
+          isTrue,
+          reason: '守卫必须从 fushi/ 运行：$root',
+        );
+      }
+      for (final SourceFile e in <SourceFile>[
+        for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+      ]) {
+        final String normalized = e.path;
+        if (exempt.any(normalized.endsWith)) continue;
+        scanned++;
+        final String code = e.masked;
+        for (final String needle in forbidden) {
+          if (code.contains(needle)) {
+            offenders.add('$normalized: $needle');
           }
         }
       }
@@ -270,24 +275,27 @@ void main() {
       final List<String> offenders = <String>[];
       int scanned = 0;
       for (final String target in targets) {
-        final List<File> files;
+        final List<({String path, String code})> files;
         if (FileSystemEntity.isDirectorySync(target)) {
-          files = Directory(target)
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))
-              .toList();
+          files = <({String path, String code})>[
+            for (final SourceFile f in dartSourcesUnder(target))
+              (path: f.path, code: f.masked),
+          ];
         } else {
           final File f = File(target);
           expect(f.existsSync(), isTrue, reason: '找不到 $target（被移动？）');
-          files = <File>[f];
+          files = <({String path, String code})>[
+            (
+              path: f.path.replaceAll(r'\', '/'),
+              code: maskComments(f.readAsStringSync()),
+            ),
+          ];
         }
-        for (final File f in files) {
+        for (final ({String path, String code}) f in files) {
           scanned++;
-          final String code = maskComments(f.readAsStringSync());
           for (final String needle in forbidden) {
-            if (code.contains(needle)) {
-              offenders.add('${f.path.replaceAll(r'\', '/')}: $needle');
+            if (f.code.contains(needle)) {
+              offenders.add('${f.path}: $needle');
             }
           }
         }

@@ -7,6 +7,7 @@ import 'package:analyzer/dart/ast/ast.dart'
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 /// 「临时按住播放」只在 [PlaybackHoldSet] 里记账（架构重构 H6）。
@@ -24,19 +25,9 @@ import '../../helpers/source_guard.dart';
 /// 2. **「记住原来在不在播 / 是谁停的」这类名字是登记清单**，新增一个就红；
 /// 3. 每种媒体持有一个 [PlaybackHoldSet]，手机遥控查词经播放页自己的那一个。
 void main() {
-  final List<File> sources = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where(
-        (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
-      )
-      .toList();
-
-  String rel(File f) => f.path.replaceAll('\\', '/');
-
   Map<String, String> masked() => <String, String>{
-    for (final File f in sources)
-      rel(f): maskComments(f.readAsStringSync().replaceAll('\r\n', '\n')),
+    for (final SourceFile f in dartSourcesUnder('lib'))
+      f.path: maskComments(f.text.replaceAll('\r\n', '\n')),
   };
 
   test('已删的标志位、组合谓词与各媒体自备的小抽象不再写回来', () {

@@ -10,6 +10,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/storage_derivation_scan.dart';
 
 /// D1 守卫：受管目录只从登记表派生（接替被删掉的 `documents_whitelist_guard_test`）。
@@ -42,8 +43,8 @@ void main() {
     '../packages/fushi_audio/lib',
   ];
 
-  late final List<File> sources = <File>[
-    for (final String root in scanRoots) ...dartSourcesUnder(root),
+  late final List<SourceFile> sources = <SourceFile>[
+    for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),
   ];
 
   // 全仓扫一遍要十几秒（4500 个文件各建一次作用域）：放宽这两条全仓扫描的超时，
@@ -61,11 +62,11 @@ void main() {
 
   test('documents 根没有任何手拼字面量的派生点（零容忍）', () {
     final Map<String, List<String>> hits = <String, List<String>>{};
-    for (final File f in sources) {
-      final String code = codeOf(f);
+    for (final SourceFile f in sources) {
+      final String code = f.masked;
       for (final RegExp re in kDocumentsLiteralDerivations) {
         for (final RegExpMatch m in re.allMatches(code)) {
-          (hits[posixPath(f)] ??= <String>[]).add(m.group(0)!);
+          (hits[f.path] ??= <String>[]).add(m.group(0)!);
         }
       }
     }
@@ -1084,9 +1085,9 @@ class Store {
 
   test('历史 `/` 拼接形态的调用点只减不增（路径存储格式统一前的冻结形态）', () {
     final Map<String, int> actual = <String, int>{};
-    for (final File f in sources) {
-      final int n = 'slashJoinedPathUnder('.allMatches(codeOf(f)).length;
-      if (n > 0) actual[posixPath(f)] = n;
+    for (final SourceFile f in sources) {
+      final int n = 'slashJoinedPathUnder('.allMatches(f.masked).length;
+      if (n > 0) actual[f.path] = n;
     }
     expect(actual, <String, int>{
       '../packages/fushi_engine/lib/foundation/storage_area.dart': 1,

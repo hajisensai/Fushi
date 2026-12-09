@@ -9,6 +9,7 @@ import 'package:analyzer/dart/ast/ast.dart'
     show Expression, PrefixedIdentifier, SimpleIdentifier;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-1710 的根因守卫：**同一个 tab 栏里不得出现两个字面相同的标签**。
 ///
@@ -24,12 +25,6 @@ import '../helpers/dart_decl_ast.dart';
 ///
 /// 扫描面是 `lib/` 全树（`listSync(recursive: true)`），新库页壳自动落进来，不用
 /// 维护清单。
-List<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File file) => file.path.endsWith('.dart'))
-    .toList(growable: false);
-
 /// 只接受 `t.<key>` 形式的标签：拼接出来的字符串没法在源码层面比对，
 /// 也就等于给这条守卫开了个后门。
 String? _tKey(Expression label) => switch (label) {
@@ -52,8 +47,9 @@ Map<String, String> _translations(String file) {
 /// 内含 `expect`，必须在测试体里调用（每个用例各扫一遍，几百个文件毫秒级）。
 Map<String, List<String>> _collectLabels() {
   final Map<String, List<String>> labelsByFile = <String, List<String>>{};
-  for (final File file in _dartFiles('lib')) {
-    final String source = file.readAsStringSync();
+  // 生成文件不会声明 MediaLibraryViewSpec，不收。
+  for (final SourceFile file in dartSourcesUnder('lib')) {
+    final String source = file.text;
     if (!source.contains('MediaLibraryViewSpec(')) continue;
     // 按语法树认 `MediaLibraryViewSpec(...)` 调用（构造器声明不是调用；注释里的
     // 示例不是 AST 节点，不会打成假红），取各自的 `label:` 实参。
@@ -81,7 +77,7 @@ Map<String, List<String>> _collectLabels() {
       );
       keys.add(key!);
     }
-    labelsByFile[file.path.replaceAll(r'\', '/')] = keys;
+    labelsByFile[file.path] = keys;
   }
   return labelsByFile;
 }

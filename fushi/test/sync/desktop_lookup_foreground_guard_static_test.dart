@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
 
@@ -63,14 +64,11 @@ void main() {
       final RegExp foregroundCall = RegExp(r'windowManager\.(show|focus)\s*\(');
       final List<String> offenders = <String>[];
       int scanned = 0;
-      for (final File entity in Directory(
-        'lib/src',
-      ).listSync(recursive: true).whereType<File>()) {
-        if (!entity.path.endsWith('.dart')) continue;
+      for (final SourceFile entity in dartSourcesUnder('lib/src')) {
         scanned++;
-        final String normalized = entity.path.replaceAll('\\', '/');
+        final String normalized = entity.path;
         // 先剥除注释，只对真实代码跑守卫正则——文档/行/块注释里的示例文字不算违规。
-        final String source = stripDartComments(entity.readAsStringSync());
+        final String source = stripDartComments(entity.text);
         if (!foregroundCall.hasMatch(source)) continue;
         if (!normalized.endsWith('sync/desktop_lookup_service.dart')) {
           offenders.add(normalized);
@@ -266,13 +264,10 @@ void main() {
     );
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final File entity in Directory(
-      'lib/src',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib/src')) {
       scanned++;
-      final String normalized = entity.path.replaceAll('\\', '/');
-      final String source = entity.readAsStringSync();
+      final String normalized = entity.path;
+      final String source = entity.text;
       if (!invokeFlash.hasMatch(source)) continue;
       if (!normalized.endsWith('utils/window_caption_channel.dart')) {
         offenders.add(normalized);

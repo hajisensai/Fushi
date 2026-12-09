@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// 一类 AI 入口：[site] 匹配到的每一处接线都要有一处 [gate] 与之对应。
 class _EntrySite {
   const _EntrySite(this.name, this.site, this.gate, {this.definitionFile});
@@ -89,22 +91,18 @@ const Map<String, String> _selfGatedFiles = <String, String>{
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
-  final List<File> libFiles = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
+  final List<SourceFile> libFiles = dartSourcesUnder('lib');
 
   for (final _EntrySite entry in _sites) {
     test('${entry.name}：每处接线都经过 isAiModuleEnabled', () {
       int sites = 0;
-      for (final File file in libFiles) {
-        final String path = file.path.replaceAll(r'\', '/');
+      for (final SourceFile file in libFiles) {
+        final String path = file.path;
         if (entry.definitionFile != null &&
             path.endsWith('/${entry.definitionFile}')) {
           continue;
         }
-        final String source = file.readAsStringSync();
+        final String source = file.text;
         final int found = entry.site.allMatches(source).length;
         if (found == 0) continue;
         sites += found;

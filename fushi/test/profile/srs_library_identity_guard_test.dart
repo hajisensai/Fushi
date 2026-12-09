@@ -2,13 +2,12 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
-import 'dart:io';
-
 import 'package:analyzer/dart/ast/ast.dart' show CompilationUnit;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 复习集合的身份只从组合的 `srs.library` 解析（拍板台 design-srs-shared-library 方案 a，组合阶段 4）。
 ///
@@ -42,32 +41,23 @@ const List<String> _identityReaders = <String>[
 ];
 
 void main() {
-  final String repo = p.normalize(p.absolute('..'));
-
   /// 全部 lib 源码里调了 [_identityReaders] 的文件（相对仓库根，`/` 分隔）→ 调用数。
   Map<String, int> scanCallers() {
     final Map<String, int> found = <String, int>{};
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repo, 'fushi', 'lib')),
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        Directory(p.join(pkg.path, 'lib')),
-    ];
-    for (final Directory root in roots) {
-      if (!root.existsSync()) continue;
-      for (final File f in root.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
-        final String text = f.readAsStringSync();
-        if (!_identityReaders.any(text.contains)) continue;
-        final CompilationUnit unit = DartSource(text).unit;
-        int n = 0;
-        for (final String name in _identityReaders) {
-          n += callsNamed(unit, name).length;
-        }
-        if (n == 0) continue;
-        found[p.relative(f.path, from: repo).replaceAll(r'\', '/')] = n;
+    for (final SourceFile f in productDartSources()) {
+      final String text = f.text;
+      if (!_identityReaders.any(text.contains)) continue;
+      final CompilationUnit unit = DartSource(text).unit;
+      int n = 0;
+      for (final String name in _identityReaders) {
+        n += callsNamed(unit, name).length;
       }
+      if (n == 0) continue;
+      // 语料路径相对 fushi/；登记表的键相对仓库根（`fushi/lib/...`、`packages/<包>/lib/...`）。
+      found[f.path.startsWith('../')
+              ? f.path.substring(3)
+              : 'fushi/${f.path}'] =
+          n;
     }
     return found;
   }

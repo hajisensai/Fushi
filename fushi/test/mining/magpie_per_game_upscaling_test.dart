@@ -25,7 +25,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pref_entry_points.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -190,9 +191,8 @@ void main() {
       expect(find.byType(MagpieUpscalingModeDialog), findsOneWidget);
       if (tapLabel == null) {
         // 点遮罩取消。
-        Navigator.of(
-          tester.element(find.byType(MagpieUpscalingModeDialog)),
-        ).pop();
+        Navigator.of(tester.element(find.byType(MagpieUpscalingModeDialog)))
+            .pop();
       } else {
         await tester.tap(find.text(tapLabel));
       }
@@ -291,26 +291,17 @@ void main() {
       ]) {
         expect(anyAccess.hasMatch(probe), isTrue, reason: probe);
       }
+      // 生成文件不收：偏好读写入口只出现在手写代码里（slang 文案、drift 表定义的生成物
+      // 不调 getPref / setPref）。
       final List<String> hits = <String>[
-        for (final Directory root in <Directory>[
-          Directory('lib'),
-          for (final Directory pkg in Directory(
-            '../packages',
-          ).listSync().whereType<Directory>())
-            Directory('${pkg.path}/lib'),
-        ])
-          if (root.existsSync())
-            for (final File f
-                in root.listSync(recursive: true).whereType<File>())
-              if (f.path.endsWith('.dart'))
-                if (f.readAsStringSync() case final String src
-                    when mayHavePrefKeyCall(
-                          src,
-                          obsoleteKey,
-                          constantNames: obsoleteConstants,
-                        ) &&
-                        anyAccess.hasMatch(maskComments(src)))
-                  f.path,
+        for (final SourceFile f in productDartSources())
+          if (mayHavePrefKeyCall(
+                f.masked,
+                obsoleteKey,
+                constantNames: obsoleteConstants,
+              ) &&
+              anyAccess.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         hits,
@@ -320,9 +311,8 @@ void main() {
             '（登记表里那条 untyped / unscoped 登记只为让存量行不进 Profile）',
       );
 
-      final String appModel = await File(
-        'lib/src/models/app_model.dart',
-      ).readAsString();
+      final String appModel = await File('lib/src/models/app_model.dart')
+          .readAsString();
       expect(
         appModel.contains(obsoleteKey),
         isFalse,
@@ -370,9 +360,8 @@ void main() {
       // 同一个名字。这样「改布局漏改一处」会红，而「改布局两处都改了」不会假红。
       // 按语法树取常量初值（注释掉的诱饵声明不算）；不是单一字符串常量就 fail。
       final String bundledDirName = stringValue(
-        DartSource.file(
-          'lib/src/mining/galgame_helper_installer.dart',
-        ).initializer('kGalgameHelperInstallDirectoryName'),
+        DartSource.file('lib/src/mining/galgame_helper_installer.dart')
+            .initializer('kGalgameHelperInstallDirectoryName'),
       );
       final String installScript = await File(
         '../native/galgame_hook/tools/install_into_bundle.ps1',

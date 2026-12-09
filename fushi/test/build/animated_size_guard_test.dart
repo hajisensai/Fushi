@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 const String _wrapper = 'lib/src/utils/components/fushi_animated_size.dart';
@@ -58,15 +59,11 @@ AnimatedSize(duration: motion.duration, child: x);
   test('raw AnimatedSize calls do not grow beyond exact existing sites', () {
     final Map<String, int> actual = <String, int>{};
     int scanned = 0;
-    for (final FileSystemEntity entry in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entry is! File) continue;
-      final String path = entry.path.replaceAll(r'\', '/');
-      if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
+    for (final SourceFile entry in dartSourcesUnder('lib')) {
+      final String path = entry.path;
       scanned++;
       if (path == _wrapper) continue;
-      for (final String duration in _durations(entry.readAsStringSync())) {
+      for (final String duration in _durations(entry.text)) {
         final String site = '$path|$duration';
         actual[site] = (actual[site] ?? 0) + 1;
       }

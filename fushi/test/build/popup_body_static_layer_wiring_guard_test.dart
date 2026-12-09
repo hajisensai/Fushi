@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -49,19 +50,12 @@ void main() {
       reason: '平台判据走 platform_utils，只在 Android 调 fork 接口',
     );
     // 别处不许绕过闸门直接调 fork 接口（会和闸门的记账打架）。
-    for (final File f in Directory(
-      'lib',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart')) continue;
-      if (f.path
-          .replaceAll(r'\', '/')
-          .endsWith('popup_body_static_layer.dart')) {
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      if (f.path.endsWith('popup_body_static_layer.dart')) {
         continue;
       }
       expect(
-        maskComments(
-          f.readAsStringSync(),
-        ).contains('AndroidWebViewStaticLayer'),
+        f.masked.contains('AndroidWebViewStaticLayer'),
         isFalse,
         reason: '${f.path} calls AndroidWebViewStaticLayer directly',
       );
@@ -82,12 +76,8 @@ void main() {
       r'extends BaseSourcePageState<|with\s[^{]*\bDictionaryPageMixin\b',
     );
     final Set<String> found = <String>{};
-    for (final File f in Directory(
-      'lib',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart')) continue;
-      final String path = f.path.replaceAll(r'\', '/');
-      if (host.hasMatch(maskComments(f.readAsStringSync()))) found.add(path);
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      if (host.hasMatch(f.masked)) found.add(f.path);
     }
     found.remove('lib/src/pages/base_source_page.dart');
     expect(found, <String>{

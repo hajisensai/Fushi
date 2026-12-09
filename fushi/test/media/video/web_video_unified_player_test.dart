@@ -12,6 +12,7 @@ import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_mode_chip.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/web_video_controller_source.dart';
 
@@ -231,12 +232,10 @@ void main() {
     });
 
     test('内置网页播放器页只当制卡重放宿主：打开它的地方都是制卡交接', () {
-      final Directory lib = Directory('lib');
       final RegExp open = RegExp(r'WebVideoFushiPage\.neutralized\(');
       int sites = 0;
-      for (final FileSystemEntity f in lib.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String code = maskComments(f.readAsStringSync());
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String code = f.masked;
         for (final RegExpMatch m in open.allMatches(code)) {
           // 静态工厂自身的定义不算调用点。
           if (code.substring(m.start - 20, m.start).contains('static Widget')) {

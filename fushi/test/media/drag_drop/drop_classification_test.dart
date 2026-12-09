@@ -1,16 +1,15 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
-import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/dart_decl_ast.dart' show nodesOf;
+import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 void main() {
   group('classifyDroppedFiles', () {
@@ -220,16 +219,10 @@ void main() {
       ),
     };
     final List<String> hits = <String>[];
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true, followLinks: false)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
+    for (final SourceFile f in dartSourcesUnder('lib')) {
       // 集合字面量按语法树取：注释不是 AST 节点，注释里的旧表不算；字符串里的花括号、
       // 不写类型实参的 `{'a', 'b'}`、双引号元素也都按真实结构认。
-      final CompilationUnit unit = parseString(
-        content: f.readAsStringSync(),
-        throwIfDiagnostics: false,
-      ).unit;
+      final CompilationUnit unit = f.unit;
       for (final SetOrMapLiteral literal in nodesOf<SetOrMapLiteral>(unit)) {
         final List<TypeAnnotation>? types = literal.typeArguments?.arguments;
         if (types != null &&

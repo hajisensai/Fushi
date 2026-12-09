@@ -18,7 +18,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 宿主上允许在 UI isolate 调的静态成员：都只加载 DLL / 读缓存，不建 session。
 const Set<String> _allowedHostStatics = <String>{
@@ -37,10 +37,7 @@ final RegExp _forbiddenTypes = RegExp(
 
 final RegExp _hostUse = RegExp(r'\bEmbeddedTorrentHost\b(?:\.(\w+))?');
 
-Iterable<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'));
+Iterable<SourceFile> _dartFiles(String root) => dartSourcesUnder(root);
 
 void main() {
   final List<String> roots = <String>['lib', '../packages/fushi_server/lib'];
@@ -58,8 +55,8 @@ void main() {
   test('生产代码不直接持有内置引擎的宿主 / session / 同步后端', () {
     final List<String> offenders = <String>[];
     for (final String root in roots) {
-      for (final File file in _dartFiles(root)) {
-        final String code = maskCommentsAndStrings(file.readAsStringSync());
+      for (final SourceFile file in _dartFiles(root)) {
+        final String code = file.maskedCode;
         for (final Match m in _forbiddenTypes.allMatches(code)) {
           offenders.add('${file.path}: ${m.group(0)}');
         }

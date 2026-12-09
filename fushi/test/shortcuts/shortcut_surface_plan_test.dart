@@ -14,6 +14,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
@@ -341,13 +342,9 @@ void main() {
       // 弹窗控制器是钩子的登记方（push / pop），不读 current、不派发。
       final List<String> offenders = <String>[
         for (final String root in <String>['lib/src/pages', 'lib/src/media'])
-          for (final FileSystemEntity f in Directory(
-            root,
-          ).listSync(recursive: true))
-            if (f is File && f.path.endsWith('.dart'))
-              for (final String token in forbidden)
-                if (maskComments(f.readAsStringSync()).contains(token))
-                  '${f.path}: $token',
+          for (final SourceFile f in dartSourcesUnder(root))
+            for (final String token in forbidden)
+              if (f.masked.contains(token)) '${f.path}: $token',
       ];
       expect(offenders, isEmpty, reason: offenders.join('\n'));
     });
@@ -428,12 +425,10 @@ void main() {
       final List<String> entryDeclarations = <String>[];
       int checked = 0;
       int viaSharedEntry = 0;
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String src = maskComments(f.readAsStringSync());
-        final String path = f.path.replaceAll(r'\', '/');
+      // 生成文件（strings.g.dart 等）不会构造 GamepadShortcutInput，语料默认不收。
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String src = f.masked;
+        final String path = f.path;
         final bool declaresEntry = sharedEntries.any(src.contains);
         if (!src.contains('GamepadShortcutInput(') && !declaresEntry) continue;
         final ast.CompilationUnit unit = DartSource.file(path).unit;

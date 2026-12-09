@@ -1,7 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/settings_destination_body_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -41,14 +41,6 @@ import '../helpers/test_platform_services.dart';
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
-  String rel(File f) => f.path.replaceAll('\\', '/');
-
-  List<File> dartFiles(String dir) => Directory(dir)
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-
   late SettingsContext settings;
 
   Future<void> captureContext(WidgetTester tester) async {
@@ -182,11 +174,9 @@ void main() {
 
   test('lib/ 下 CtlBodyPage 构造点只减不增（不限文件名）', () {
     final Map<String, int> actual = <String, int>{};
-    for (final File f in dartFiles('lib')) {
-      final int n = identifierCall(
-        'CtlBodyPage',
-      ).allMatches(maskComments(f.readAsStringSync())).length;
-      if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final int n = identifierCall('CtlBodyPage').allMatches(f.masked).length;
+      if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
     }
     expect(
       actual,
@@ -326,12 +316,9 @@ class Other {
     () {
       Map<String, int> count(String label) {
         final Map<String, int> actual = <String, int>{};
-        for (final File f in dartFiles('lib')) {
-          final int n = settingsDestinationBodyArgCount(
-            f.readAsStringSync(),
-            label,
-          );
-          if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+        for (final SourceFile f in dartSourcesUnder('lib')) {
+          final int n = settingsDestinationBodyArgCount(f.text, label);
+          if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
         }
         return actual;
       }
@@ -353,14 +340,11 @@ class Other {
 
   test('settings/ 之外手搭 AdaptiveSettingsSection 的文件只减不增', () {
     final Set<String> actual = <String>{
-      for (final File f in dartFiles('lib/src'))
-        if (!rel(f).startsWith('lib/src/settings/') &&
-            !rel(f).endsWith('utils/components/settings_shared.dart') &&
-            containsIdentifierCall(
-              maskComments(f.readAsStringSync()),
-              'AdaptiveSettingsSection',
-            ))
-          rel(f).replaceFirst('lib/src/', ''),
+      for (final SourceFile f in dartSourcesUnder('lib/src'))
+        if (!f.path.startsWith('lib/src/settings/') &&
+            !f.path.endsWith('utils/components/settings_shared.dart') &&
+            containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'))
+          f.path.replaceFirst('lib/src/', ''),
     };
     expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
   });

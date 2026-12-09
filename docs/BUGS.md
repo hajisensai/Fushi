@@ -44,7 +44,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5263 条。点号进各自文件。
+> 共 5264 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -52,6 +52,7 @@
 | [BUG-5988](bugs/BUG-5988-dist-flutter-tool-harness-crash-no-done.md) | 🚧 | 🚧 | dist 批次的 flutter test 进程中途崩溃，没有 done 事件，整批记红 |
 | [BUG-5987](bugs/BUG-5987-dist-lost-batch-strands-platform-only-units.md) | 🚧 | 🚧 | 批次在唯一能跑某平台的节点上断线后，这些 unit 被永久排除、作业以「没跑」结束 |
 | [BUG-5986](bugs/BUG-5986-sched-warm-commit-double-read.md) | ✅ | ✅ | 调度器放置轮次两次读槽记录、中途被别的调度器改掉后空断言崩溃 |
+| [BUG-5985](bugs/BUG-5985-guard-scan-whole-tree-timeout.md) | ✅ | ✅ | 全仓扫描型源码守卫在慢节点贴着 30 秒超时 |
 | [BUG-5984](bugs/BUG-5984-local-gate-concurrent-runs.md) | ✅ | ✅ | local_gate 同一 head 能并发跑两轮，互删 worktree、状态被改回 pending |
 | [BUG-5983](bugs/BUG-5983-dist-rerun-cut-stream-red.md) | ✅ | ✅ | dist-rerun-cut-stream-red |
 | [BUG-5982](bugs/BUG-5982-dist-scratch-tmpfs-quota.md) | ✅ | ✅ | dist-scratch-tmpfs-quota |

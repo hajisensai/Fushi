@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// 「界面里的导入 / 导出 / 选文件再做」流程必须进操作目录（CLI / AI / MCP 同一份），
 /// 或写明为什么不进（拍板台 PGpPujl99g：CLI 要能做 app 里能点的操作）。
 ///
@@ -135,18 +137,12 @@ final RegExp _reasonShape = RegExp(
   r'^(covered|ui-only|internal): \S|^pending ([a-z0-9-]+): \S',
 );
 
-/// `lib/` 下的源文件路径（正斜杠、相对 `fushi/`）。
-String _posix(String path) => path.replaceAll(r'\', '/');
-
 /// [file]（`lib/…` 路径）被别的文件 import 时写的 URI。
 String _packageUri(String file) => 'package:fushi/${file.substring(4)}';
 
 void main() {
-  final Directory lib = Directory('lib');
   final Map<String, String> sources = <String, String>{
-    for (final FileSystemEntity e in lib.listSync(recursive: true))
-      if (e is File && e.path.endsWith('.dart') && !e.path.endsWith('.g.dart'))
-        _posix(e.path): e.readAsStringSync(),
+    for (final SourceFile src in dartSourcesUnder('lib')) src.path: src.text,
   };
   bool isOps(String path) => path.startsWith('lib/src/ops/');
   final Map<String, String> opsSources = <String, String>{
