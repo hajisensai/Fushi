@@ -1536,15 +1536,37 @@ void main() {
         expect(target.log, <String>['selection']);
       });
 
-      testWidgets('剪贴板：应用外也唤起主窗走整句查词路径（覆盖窗只查得到首词）', (
+      testWidgets('剪贴板：锚点按物理像素交给覆盖窗（不当逻辑像素再乘 DPR）', (
         WidgetTester tester,
       ) async {
+        mockClipboard(tester, ' 猫 ');
+        await pumpHost(tester);
+        await tapAction(tester, 'clipboard');
+        expect(target.log, <String>['lookupText']);
+        final _LookupTextCall call = target.lookups.single;
+        expect(call.text, '猫');
+        expect(call.anchorScreenRect, isNull, reason: '逻辑像素通道不得带锚点');
+        expect(
+          call.physicalPlacement?.anchorScreenRect,
+          const Rect.fromLTRB(1800, 900, 1896, 996),
+        );
+        // 拍板 design-cross-app-audio-desktop：应用外的剪贴板文字，查词这一刻钉住
+        // 其他应用刚播的声音，默认制卡路径据此带句子音频。
+        expect(call.sentenceAudio, isNotNull);
+        // 应用外不抢前台：不唤起主窗，也不进主窗查词页。
+        expect(DesktopLookupService.instance.pendingText, isNull);
+      });
+
+      testWidgets('剪贴板：覆盖窗不可用时退回主窗，走整句查词路径', (WidgetTester tester) async {
+        target.overlayAvailable = false;
         mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
         expect(target.log, <String>['front']);
         expect(target.lookups, isEmpty);
+        // 整段文字进主窗查词页（源文本条显示全文），不是下标 0 的单词查词。
         expect(DesktopLookupService.instance.pendingText, '猫が好き');
+        expect(FloatingLyricLookupNotifier.instance.consume(), isNull);
       });
 
       testWidgets('立即同步：唤起主窗再走手动同步入口（结果提示在主窗里）', (WidgetTester tester) async {
