@@ -110,7 +110,27 @@ Future<Set<String>> dartFilesCreatingLinks(Iterable<String> paths) async {
 
 bool _mayCreateLink(String text) =>
     RegExp(r'\bLink\b').hasMatch(text) &&
-    RegExp(r'\bcreate(Sync)?\b').hasMatch(text);
+    RegExp(r'\bcreate(Sync)?\b').hasMatch(text) &&
+    _namesCreate(text);
+
+/// [text] 的词法记号里有名为 `create` / `createSync` 的标识符（注释与串内容不是记号，串插值里的
+/// 名字是）。[_LinkCreationFinder] 认的三种节点（方法调用、前缀标识符、属性访问）的成员名都是
+/// 这样一个记号，所以这是它命中的必要条件：原文里只在注释或串里出现（内嵌 JS 的
+/// `Object.create(`）的文件不必解析——解析 app 库的一个 part 文件要把整个 app 的元素模型建
+/// 出来，要几十秒。
+bool _namesCreate(String text) {
+  for (
+    Token t = parseString(
+      content: text,
+      throwIfDiagnostics: false,
+    ).unit.beginToken;
+    !t.isEof;
+    t = t.next!
+  ) {
+    if (_createNames.contains(t.lexeme)) return true;
+  }
+  return false;
+}
 
 const Set<String> _createNames = <String>{'create', 'createSync'};
 

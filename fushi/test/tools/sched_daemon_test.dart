@@ -158,6 +158,7 @@ void main() {
     List<SchedUnit>? unitList,
     SchedJobKind kind = SchedJobKind.test,
     SchedWork work = const SchedTestWork(package: 'fushi'),
+    SchedPriority priority = SchedPriority.normal,
   }) => SchedJobRequest(
     kind: kind,
     label: 'job',
@@ -180,6 +181,7 @@ void main() {
     flutterVersion: '3.50.0',
     prepareKey: prepareKey,
     maxRun: maxRun,
+    priority: priority,
   );
 
   /// Collects a job's events as they come.
@@ -373,6 +375,39 @@ void main() {
       ).readAsLinesSync();
       expect(journal, hasLength(2));
       expect(jsonDecode(journal.first), containsPair('peakMb', 700));
+    });
+
+    test('a gate job submitted after an ordinary one gets the freed slot '
+        'first, and the ordinary one is told the gate is ahead', () async {
+      // The real policy: the tests' _GreedyPolicy knows no classes.
+      final SchedDaemon d = await startDaemon(place: schedPlace);
+      final SchedClient a = await connect();
+      final SchedClient b = await connect();
+      final SchedLease la = await a.lease(leaseReq('a'));
+      final List<SchedJobEvent> normal = collect(
+        b.submit(jobReq(1, remote: false)),
+      );
+      await _until(() => normal.whereType<SchedQueued>().isNotEmpty);
+      final List<SchedJobEvent> gate = collect(
+        b.submit(jobReq(1, remote: false, priority: SchedPriority.gate)),
+      );
+      await _until(() => gate.whereType<SchedQueued>().isNotEmpty);
+      expect(gate.whereType<SchedQueued>().last.ahead, 0);
+      await _until(
+        () => normal.whereType<SchedQueued>().any(
+          (SchedQueued q) => q.ahead == 1,
+        ),
+      );
+      expect(
+        d.statusLines().where((String l) => l.startsWith('queued #1')).single,
+        contains('gate priority'),
+      );
+      await la.release(exitCode: 0);
+      await _until(() => gate.whereType<SchedRunLocal>().isNotEmpty);
+      expect(normal.whereType<SchedRunLocal>(), isEmpty);
+      await b.close();
+      await a.close();
+      await _until(() => d.debugWorld().running.isEmpty);
     });
 
     test(

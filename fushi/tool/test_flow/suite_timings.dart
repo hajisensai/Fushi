@@ -1,19 +1,27 @@
-/// Measured per-suite run time, used to balance the CI file shards.
+/// Measured per-suite run time, used to balance the CI file shards and the
+/// batches inside a shard.
 ///
 /// Byte size is a poor cost proxy: one suite that drives a real headless Chrome
-/// or a 10-minute perf probe costs as much as hundreds of small unit suites of
-/// the same size, so the byte-balanced shards ended up 33–42 minutes apart
-/// (CI 2026-10-20). `suite_timings.json` holds the measured milliseconds of every
-/// suite from the CI event logs (`unit-test-events-*` artifacts) and is refreshed
-/// with `dart tool/update_suite_timings.dart <flutter_test.jsonl>...`.
+/// or scans the whole repository costs as much as hundreds of small unit suites
+/// of the same size, so the byte-balanced shards ended up 33–42 minutes apart
+/// (CI 2026-10-20). The table maps every suite to its measured milliseconds,
+/// taken from the `flutter test --reporter json` event logs of the CI shards.
 ///
-/// The file is checked in rather than fetched at CI time on purpose: every shard
-/// must compute the identical partition, and a download could see a different
-/// (newer) run from one shard to the next.
+/// Where the table comes from (it must never go stale, see main.yml `plan`):
+/// * every full run on develop (release.yml `suite-timings` job) merges this
+///   run's event logs into the table it was partitioned with and uploads the
+///   result as the `suite-timings` artifact;
+/// * the next full run picks the newest such artifact once (main.yml `plan`,
+///   release.yml `suite-timings-pick`) and every shard downloads that one
+///   artifact by id, so all shards compute the identical partition;
+/// * the checked-in [kSuiteTimingsPath] is the fallback when no artifact can be
+///   found, refreshed by hand with `dart tool/update_suite_timings.dart`.
 library;
 
 import 'dart:convert';
 import 'dart:io';
+
+import 'test_file_shards.dart';
 
 /// The checked-in timing table, relative to `fushi/`.
 const String kSuiteTimingsPath = 'tool/test_flow/suite_timings.json';
@@ -146,28 +154,131 @@ int roundSuiteTiming(int ms) {
   return (steps < 1 ? 1 : steps) * kSuiteTimingResolutionMs;
 }
 
+/// Measured suites of one group needed before their mean estimates the
+/// group's unmeasured suites; below it the mean over all measured suites is
+/// used.
+const int kMinSuitesPerEstimateGroup = 5;
+
+/// The group an unmeasured suite is estimated from: its top-level directory
+/// under `test/` (`test/tools`, `test/srs`, ...), `test` for suites directly
+/// in it.
+String suiteEstimateGroup(String path) {
+  final List<String> parts = path.split('/');
+  return parts.length > 2 ? '${parts[0]}/${parts[1]}' : parts.first;
+}
+
 /// Shard weights in milliseconds for every suite in [fileBytes] (path → byte
-/// size): measured time where [timings] has the suite, otherwise the size scaled
-/// by the median ms-per-byte of the measured suites (new suites are rare and
-/// usually small; the median keeps one Chrome suite from inflating them all).
-/// Without any overlapping timing this degrades to the byte-size proxy.
+/// size): its measured time where [timings] has the suite, otherwise the
+/// **mean** measured time of the suites in its [suiteEstimateGroup] (the mean
+/// over every measured suite when the group has fewer than
+/// [kMinSuitesPerEstimateGroup]). Only without any timing at all does it
+/// degrade to the byte-size proxy (`bytes + kPerSuiteByteWeight`).
+///
+/// Why the mean and not a median rate: suite times are heavy-tailed (in the
+/// CI logs of 2026-12-08, `test/build` guards have a median of 0.1 s and a
+/// mean of 5.2 s; a handful of repository-scanning guards take 1.5–7 min).
+/// A shard's cost is a *sum*, and the median of a skewed distribution
+/// underestimates a sum by the tail. Measured on that run: the global median
+/// ms-per-byte estimate put the 2280 suites the old table lacked at 7.3 min
+/// against 81.5 min actual (13.2 vs 71.9 min on a random half split of the
+/// fresh table); the per-directory mean gives 31.0 (83.7 on the split, so it
+/// errs high rather than 10x low). No estimate can single out which new suite
+/// is the 3-minute guard; the CI timing artifact measures it on the next run.
+///
+/// Group means are taken over the whole [timings] table, not only the suites
+/// in [fileBytes], so a subset (a local run of some directories) is weighed
+/// as in the full partition. The result does not depend on byte sizes once
+/// [timings] has an entry, so checkouts with different line endings (CRLF on
+/// Windows) compute the same weights.
 Map<String, int> suiteShardWeights(
   Map<String, int> fileBytes,
   Map<String, int> timings,
 ) {
-  int sizeWeight(String path) => fileBytes[path]! + kPerSuiteByteWeight;
-  final List<double> ratios = <double>[
-    for (final String path in fileBytes.keys)
-      if (timings[path] != null) timings[path]! / sizeWeight(path),
-  ]..sort();
-  if (ratios.isEmpty) {
+  if (timings.isEmpty) {
     return <String, int>{
-      for (final String path in fileBytes.keys) path: sizeWeight(path),
+      for (final MapEntry<String, int> e in fileBytes.entries)
+        e.key: e.value + kPerSuiteByteWeight,
     };
   }
-  final double msPerByte = ratios[ratios.length ~/ 2];
+  final Map<String, ({int sum, int count})> groups =
+      <String, ({int sum, int count})>{};
+  int sum = 0;
+  for (final MapEntry<String, int> e in timings.entries) {
+    final String group = suiteEstimateGroup(e.key);
+    final ({int sum, int count}) g = groups[group] ?? (sum: 0, count: 0);
+    groups[group] = (sum: g.sum + e.value, count: g.count + 1);
+    sum += e.value;
+  }
+  final int overall = (sum / timings.length).round();
+  int estimate(String path) {
+    final ({int sum, int count})? g = groups[suiteEstimateGroup(path)];
+    if (g == null || g.count < kMinSuitesPerEstimateGroup) return overall;
+    return (g.sum / g.count).round();
+  }
+
   return <String, int>{
     for (final String path in fileBytes.keys)
-      path: timings[path] ?? (sizeWeight(path) * msPerByte).round(),
+      path: timings[path] ?? estimate(path),
   };
+}
+
+/// Every `*_test.dart` under `test/` of the package at [packageDir] (default:
+/// the current directory) → its byte size, keyed by the path relative to the
+/// package with `/` separators (`test/a/b_test.dart`).
+Map<String, int> listTestSuiteBytes([String packageDir = '.']) {
+  final Directory test = Directory('$packageDir/test');
+  final String prefix = '${test.path}${Platform.pathSeparator}';
+  return <String, int>{
+    for (final FileSystemEntity e in test.listSync(
+      recursive: true,
+      followLinks: false,
+    ))
+      if (e is File && e.path.endsWith('_test.dart'))
+        'test/${e.path.substring(prefix.length).replaceAll(r'\', '/')}': e
+            .lengthSync(),
+  };
+}
+
+/// The file partition of the app's suites into [total] shards, as every CI
+/// shard (`flutter_test_failures.dart --file-shard`) and a local run (`dart
+/// tool/test_file_shard.dart`) computes it: the suites on disk under `test/`
+/// of [packageDir], weighed by [suiteShardWeights] with the table at
+/// [timingsPath] (default: the checked-in [kSuiteTimingsPath]).
+TestFilePartition appTestFilePartition({
+  required int total,
+  String packageDir = '.',
+  String? timingsPath,
+}) {
+  final Map<String, int> bytes = listTestSuiteBytes(packageDir);
+  final Map<String, int> timings = readSuiteTimings(
+    File(timingsPath ?? '$packageDir/$kSuiteTimingsPath'),
+  );
+  final Map<String, int> weights = suiteShardWeights(bytes, timings);
+  return TestFilePartition(
+    shards: partitionTestFiles(weights, total),
+    weights: weights,
+    measured: bytes.keys.where(timings.containsKey).length,
+  );
+}
+
+/// What [appTestFilePartition] computed.
+class TestFilePartition {
+  const TestFilePartition({
+    required this.shards,
+    required this.weights,
+    required this.measured,
+  });
+
+  /// The sorted suite paths of every shard.
+  final List<List<String>> shards;
+
+  /// Every suite's weight in milliseconds.
+  final Map<String, int> weights;
+
+  /// How many of the suites have a measured time in the table.
+  final int measured;
+
+  /// The predicted milliseconds of [files] (suites of this partition).
+  int predictedMs(Iterable<String> files) =>
+      files.fold<int>(0, (int sum, String path) => sum + weights[path]!);
 }

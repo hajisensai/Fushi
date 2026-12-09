@@ -282,6 +282,7 @@ class _Job {
     required this.maxRun,
     required this.submittedUs,
     required this.via,
+    this.priority = SchedPriority.normal,
   }) : requestedUs = submittedUs,
        pending = units.values.toList(),
        unresolved = units.keys.toSet(),
@@ -324,6 +325,10 @@ class _Job {
   final Duration? waitMax;
   final Duration? maxRun;
   final String? via;
+
+  /// Its class (SchedJob.priority): only a submit says (dist_test
+  /// --priority=gate); a lease is always normal.
+  final SchedPriority priority;
 
   /// Place in line (inherited from a superseded run of the same key).
   int submittedUs;
@@ -1477,6 +1482,7 @@ class SchedDaemon {
       maxRun: r.maxRun,
       submittedUs: _nowUs,
       via: null,
+      priority: r.priority,
     );
     _admit(s, j);
     final SchedSnapshot? snap = r.snapshot;
@@ -1517,6 +1523,7 @@ class SchedDaemon {
     _log(
       '${j.key} ${j.isLease ? 'lease' : 'job'} ${j.kind.name} "${j.label}" '
       '${j.units.length} unit(s), ${j.memMb} MB'
+      '${j.priority == SchedPriority.normal ? '' : ', ${j.priority.name} priority'}'
       '${j.remoteAllowed ? ', remote ok' : ''}',
     );
     _kick();
@@ -1852,12 +1859,22 @@ class SchedDaemon {
     final List<_Job> waiting = <_Job>[
       for (final _Job j in _jobs.values)
         if (j.waiting && j.pending.isNotEmpty) j,
-    ]..sort((_Job a, _Job b) => a.submittedUs.compareTo(b.submittedUs));
+    ]..sort(_lineOrder);
     if (waiting.isEmpty) return;
     final SchedWorld world = _world(now);
     for (int i = 0; i < waiting.length; i++) {
       _updateWaiting(waiting[i], i, world, extras, now);
     }
+  }
+
+  /// The line waiting jobs are told their place in (`queued.ahead`,
+  /// --status): class first (SchedPriority, higher first, as placement
+  /// serves them), then arrival.
+  static int _lineOrder(_Job a, _Job b) {
+    final int c = b.priority.index.compareTo(a.priority.index);
+    if (c != 0) return c;
+    final int t = a.submittedUs.compareTo(b.submittedUs);
+    return t != 0 ? t : a.key.compareTo(b.key);
   }
 
   void _expire(int now) {
@@ -2045,6 +2062,7 @@ class SchedDaemon {
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
+      priority: j.priority,
       memShortWhy: <String, String>{
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
           if (_nowUs < e.value.untilUs) e.key: e.value.why,
@@ -3769,7 +3787,7 @@ class SchedDaemon {
     final List<_Job> waiting = <_Job>[
       for (final _Job j in _jobs.values)
         if (!j.ended && !j.doneSent && j.pending.isNotEmpty) j,
-    ]..sort((_Job a, _Job b) => a.submittedUs.compareTo(b.submittedUs));
+    ]..sort(_lineOrder);
     final SchedWorld world = _world(now);
     final SchedWorldExtras extras = _extras();
     for (int i = 0; i < waiting.length; i++) {
@@ -3781,7 +3799,9 @@ class SchedDaemon {
         _log('status eta ${j.key}: $err');
       }
       out.add(
-        'queued #${i + 1}: ${j.label} (${j.kind.name}, ${j.pending.length} '
+        'queued #${i + 1}: ${j.label} (${j.kind.name}'
+        '${j.priority == SchedPriority.normal ? '' : ', ${j.priority.name} priority'}'
+        ', ${j.pending.length} '
         'unit(s) pending, ${j.session.purpose}${j.via == null ? '' : ', ${j.via}'}) '
         'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world).$1}'
         '${e == null ? '' : ', eta ~${(e.inSeconds / 60).ceil()} min'}',

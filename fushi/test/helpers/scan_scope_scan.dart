@@ -2415,9 +2415,7 @@ class _Index {
   List<ArgumentList> callsTo(String name) => _calls.putIfAbsent(name, () {
     final List<ArgumentList> out = <ArgumentList>[];
     for (final CompilationUnit u in units.values) {
-      final _CallsTo v = _CallsTo(name, null);
-      u.accept(v);
-      out.addAll(v.found);
+      out.addAll(_UnitIndex.of(u).callsTo(name, null));
     }
     return out;
   });
@@ -2425,9 +2423,7 @@ class _Index {
   List<ArgumentList> constructorCalls(String className, String? ctorName) {
     final List<ArgumentList> out = <ArgumentList>[];
     for (final CompilationUnit u in units.values) {
-      final _CallsTo v = _CallsTo(className, ctorName);
-      u.accept(v);
-      out.addAll(v.found);
+      out.addAll(_UnitIndex.of(u).callsTo(className, ctorName));
     }
     return out;
   }
@@ -2441,17 +2437,12 @@ class _Index {
   }) {
     final CompilationUnit? own = at?.thisOrAncestorOfType<CompilationUnit>();
     if (prefixUnits == null && own != null) {
-      final _Decls local = _Decls(name);
-      own.accept(local);
-      if (local.callables.isNotEmpty || name.startsWith('_')) {
-        return local.callables;
-      }
+      final List<_Callable> local = _UnitIndex.of(own).callables(name);
+      if (local.isNotEmpty || name.startsWith('_')) return local;
     }
     final List<_Callable> out = <_Callable>[];
     for (final CompilationUnit u in prefixUnits ?? units.values) {
-      final _Decls v = _Decls(name);
-      u.accept(v);
-      out.addAll(v.callables);
+      out.addAll(_UnitIndex.of(u).callables(name));
     }
     return out;
   }
@@ -2476,15 +2467,10 @@ class _Index {
   }
 
   /// 函数 [name] 以 tear-off 交给集合方法的调用（`roots.expand(_scan)`）。
-  List<MethodInvocation> tearOffs(String name) {
-    final List<MethodInvocation> out = <MethodInvocation>[];
-    for (final CompilationUnit u in units.values) {
-      final _TearOffs v = _TearOffs(name);
-      u.accept(v);
-      out.addAll(v.found);
-    }
-    return out;
-  }
+  List<MethodInvocation> tearOffs(String name) => <MethodInvocation>[
+    for (final CompilationUnit u in units.values)
+      ...?_UnitIndex.of(u)._tearOffs[name],
+  ];
 
   /// 本程序里名为 [name] 的类。
   ClassDeclaration? classNamed(String name) {
@@ -2562,13 +2548,70 @@ class _Index {
   }
 }
 
-class _TearOffs extends RecursiveAstVisitor<void> {
-  _TearOffs(this.name);
-  final String name;
-  final List<MethodInvocation> found = <MethodInvocation>[];
+/// 一个编译单元里按名字归好的声明与调用：一遍遍历建成、按单元缓存（[of]）。
+///
+/// 为什么要它：追根时每遇到一个名字都要问「程序里叫这个名字的函数 / 方法有哪些」「谁调了它」
+/// 「谁把它当 tear-off 交给集合方法」。逐名字把闭包里每个单元整棵语法树走一遍，全仓一次检查就
+/// 是几百万次整树遍历（实测本守卫九成的时间都在这里）。单元按名字建一次索引，各次查询只取桶。
+///
+/// 桶里的顺序就是语法树前序遍历的顺序（与逐名字遍历时 `found.add` 的先后一致），查询结果与
+/// 逐名字遍历逐项相同。
+final class _UnitIndex {
+  _UnitIndex._();
+
+  /// [unit] 的索引（第一次用到时建，之后同一个单元对象复用）。
+  static _UnitIndex of(CompilationUnit unit) =>
+      _cache[unit] ??= (_UnitIndexBuilder()..visitCompilationUnit(unit)).out;
+  static final Expando<_UnitIndex> _cache = Expando<_UnitIndex>();
+
+  /// 名字 → 同名的函数声明 / 方法声明（含局部函数）。
+  final Map<String, List<AstNode>> _declarations = <String, List<AstNode>>{};
+
+  /// 名字 → 以它为方法名的调用，与以它为类型、不带命名构造的构造调用。
+  final Map<String, List<ArgumentList>> _calls = <String, List<ArgumentList>>{};
+
+  /// `类.名字(…)`（接收者是简单标识符）与 `类.名字` 命名构造的构造调用：类 → 名字 → 实参表。
+  final Map<String, Map<String, List<ArgumentList>>> _namedCalls =
+      <String, Map<String, List<ArgumentList>>>{};
+
+  /// 名字 → 把它当唯一实参 tear-off 交给 `map` / `expand` / … 的调用。
+  final Map<String, List<MethodInvocation>> _tearOffs =
+      <String, List<MethodInvocation>>{};
+
+  /// 名为 [name] 的函数 / 方法（[ctorName] 为 null）的调用，或类 [name] 的命名构造 [ctorName]
+  /// 的调用（`C.x(…)` 在未解析的语法树里也可能是方法调用）。
+  List<ArgumentList> callsTo(String name, String? ctorName) =>
+      (ctorName == null ? _calls[name] : _namedCalls[name]?[ctorName]) ??
+      const <ArgumentList>[];
+
+  /// 名为 [name] 的可调用声明（每次新建 [_Callable]，与逐名字遍历时一样）。
+  List<_Callable> callables(String name) => <_Callable>[
+    for (final AstNode d in _declarations[name] ?? const <AstNode>[])
+      switch (d) {
+        FunctionDeclaration() => _Callable(
+          d.functionExpression.parameters,
+          _returnsOf(d.functionExpression.body),
+          d,
+        ),
+        MethodDeclaration() => _Callable(d.parameters, _returnsOf(d.body), d),
+        _ => throw StateError('unexpected declaration $d'),
+      },
+  ];
+}
+
+class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
+  final _UnitIndex out = _UnitIndex._();
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    final String m = node.methodName.name;
+    (out._calls[m] ??= <ArgumentList>[]).add(node.argumentList);
+    final Expression? t = node.realTarget;
+    if (t is SimpleIdentifier) {
+      ((out._namedCalls[t.name] ??= <String, List<ArgumentList>>{})[m] ??=
+              <ArgumentList>[])
+          .add(node.argumentList);
+    }
     final List<Argument> args = node.argumentList.arguments.toList();
     if (const <String>{
           'map',
@@ -2577,39 +2620,39 @@ class _TearOffs extends RecursiveAstVisitor<void> {
           'where',
           'any',
           'every',
-        }.contains(node.methodName.name) &&
+        }.contains(m) &&
         args.length == 1) {
       final Expression a = args.single.argumentExpression;
-      if (a is SimpleIdentifier && a.name == name) found.add(node);
+      if (a is SimpleIdentifier) {
+        (out._tearOffs[a.name] ??= <MethodInvocation>[]).add(node);
+      }
     }
     super.visitMethodInvocation(node);
   }
-}
 
-class _Decls extends RecursiveAstVisitor<void> {
-  _Decls(this.name);
-  final String name;
-  final List<_Callable> callables = <_Callable>[];
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final String type = node.constructorName.type.name.lexeme;
+    final String? ctor = node.constructorName.name?.name;
+    if (ctor == null) {
+      (out._calls[type] ??= <ArgumentList>[]).add(node.argumentList);
+    } else {
+      ((out._namedCalls[type] ??= <String, List<ArgumentList>>{})[ctor] ??=
+              <ArgumentList>[])
+          .add(node.argumentList);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    if (node.name.lexeme == name) {
-      callables.add(
-        _Callable(
-          node.functionExpression.parameters,
-          _returnsOf(node.functionExpression.body),
-          node,
-        ),
-      );
-    }
+    (out._declarations[node.name.lexeme] ??= <AstNode>[]).add(node);
     super.visitFunctionDeclaration(node);
   }
 
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
-    if (node.name.lexeme == name) {
-      callables.add(_Callable(node.parameters, _returnsOf(node.body), node));
-    }
+    (out._declarations[node.name.lexeme] ??= <AstNode>[]).add(node);
     super.visitMethodDeclaration(node);
   }
 }
@@ -2651,37 +2694,6 @@ class _Sites extends RecursiveAstVisitor<void> {
       lsFiles.add(node);
     }
     super.visitListLiteral(node);
-  }
-}
-
-class _CallsTo extends RecursiveAstVisitor<void> {
-  _CallsTo(this.name, this.ctorName);
-
-  final String name;
-  final String? ctorName;
-  final List<ArgumentList> found = <ArgumentList>[];
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    final Expression? t = node.realTarget;
-    if (ctorName == null && node.methodName.name == name) {
-      found.add(node.argumentList);
-    } else if (ctorName != null &&
-        node.methodName.name == ctorName &&
-        t is SimpleIdentifier &&
-        t.name == name) {
-      found.add(node.argumentList);
-    }
-    super.visitMethodInvocation(node);
-  }
-
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    if (node.constructorName.type.name.lexeme == name &&
-        node.constructorName.name?.name == ctorName) {
-      found.add(node.argumentList);
-    }
-    super.visitInstanceCreationExpression(node);
   }
 }
 

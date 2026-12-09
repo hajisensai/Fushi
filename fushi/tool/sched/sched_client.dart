@@ -126,6 +126,7 @@ class SchedJobRequest {
     this.runKey,
     this.waitMax,
     this.maxRun,
+    this.priority = SchedPriority.normal,
   });
 
   final SchedJobKind kind;
@@ -158,6 +159,11 @@ class SchedJobRequest {
   /// remote batches and ends it with [SchedJobTimedOut]; the client kills
   /// its local ones.
   final Duration? maxRun;
+
+  /// Its class (sched_model.dart SchedPriority): [SchedPriority.gate] only
+  /// for the merge gate (dist_test --priority=gate from local_gate.dart);
+  /// every other entry submits [SchedPriority.normal].
+  final SchedPriority priority;
 }
 
 /// Events of one job, in order.
@@ -764,6 +770,7 @@ class _DaemonClient implements SchedClient {
         runKey: r.runKey,
         waitMax: r.waitMax,
         maxRun: r.maxRun,
+        priority: r.priority,
       ).toJson(),
     );
     return job;

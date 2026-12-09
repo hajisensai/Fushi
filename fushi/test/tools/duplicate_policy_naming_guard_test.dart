@@ -27,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 const String kPolicyFile =
     '../packages/fushi_engine/lib/epub/book_title_conflict.dart';
@@ -84,9 +85,11 @@ List<String> _codeHits(List<String> roots, String needle) {
   final List<String> hits = <String>[];
   for (final File e in _scannedDartFiles(roots)) {
     final String rel = e.path.replaceAll(r'\', '/');
-    final List<String> lines = maskCommentsAndScriptLines(
-      e.readAsStringSync(),
-    ).split('\n');
+    // 掩码后的全文先整篇找一次：绝大多数文件根本不含这个词，不必逐行切。语料走共享缓存
+    // （source_corpus.dart），七个淘汰词各一条测试只读、只掩一遍。
+    final String code = sourceOf(e.path, SourceView.commentsAndScriptLines);
+    if (!code.contains(needle)) continue;
+    final List<String> lines = code.split('\n');
     for (int i = 0; i < lines.length; i++) {
       if (lines[i].contains(needle)) {
         hits.add('$rel:${i + 1}');

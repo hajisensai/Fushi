@@ -37,6 +37,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 统一入口自身——它就是那层分流实现，当然要调 file_picker。
 const String kPickerImpl =
@@ -177,7 +178,7 @@ List<File> _scannedDartFiles() => Directory('lib')
 Set<String> _filesContaining(String literal) {
   final Set<String> hits = <String>{};
   for (final File e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.readAsStringSync());
+    final String code = sourceOf(e.path, SourceView.commentsAndScriptLines);
     if (code.contains(literal)) hits.add(e.path.replaceAll(r'\', '/'));
   }
   return hits;
@@ -187,7 +188,7 @@ Set<String> _filesCalling(String member) {
   final RegExp call = RegExp(r'\.\s*' + member + r'\s*\(');
   final Set<String> hits = <String>{};
   for (final File e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.readAsStringSync());
+    final String code = sourceOf(e.path, SourceView.commentsAndScriptLines);
     if (call.hasMatch(code)) hits.add(e.path.replaceAll(r'\', '/'));
   }
   return hits;

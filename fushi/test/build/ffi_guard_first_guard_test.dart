@@ -448,6 +448,9 @@ void main() {
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
         final String source = f.readAsStringSync();
+        // app 侧只查「和 FfiStatus.ok 比较」（[_comparesOk]），它的每种写法都含这个字面量：
+        // 文件里没有就不必切语句（切语句要把整份源码掩两遍）。
+        if (!bindings && !source.contains('FfiStatus.ok')) continue;
         for (final SourceStatement s in dartStatements(source)) {
           final bool bad = bindings
               ? _selfJudgesStatus(s.code) || _throwsBareStatus(s.text)
@@ -512,7 +515,10 @@ void main() {
         if (!f.path.endsWith('.dart')) continue;
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        for (final SourceStatement s in dartStatements(f.readAsStringSync())) {
+        final String source = f.readAsStringSync();
+        // 判据要语句里有 `NativeCallException(`：文件里没有这个字面量就不必切语句。
+        if (!source.contains('NativeCallException')) continue;
+        for (final SourceStatement s in dartStatements(source)) {
           if (RegExp(r'\bNativeCallException\s*\(').hasMatch(s.code)) {
             stray.add('$rel:${s.line}');
           }

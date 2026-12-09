@@ -283,13 +283,16 @@ void main() {
             '${two(then.hour)}${two(then.minute)} "$state/lock"',
       ], environment: workerScriptEnv());
       final DateTime old = Directory('$state/lock').statSync().modified;
-      // 24 s of output every half second under a 1 s (4 s) stall limit.
+      // 10 s of output every half second under a 1 s stall limit (4 s where
+      // the group's CPU time cannot be read): ten times the limit, and still
+      // two and a half times the fourfold one. A longer run proves nothing
+      // more and only costs the shard its seconds.
       final ProcessResult r = await watch(
         'echo "1 200 native/fushi_fsrs" > "\$DIST_WATCH_PHASE"; '
-        'for i in \$(seq 1 48); do echo "Compiling \$i"; sleep 0.5; done',
+        'for i in \$(seq 1 20); do echo "Compiling \$i"; sleep 0.5; done',
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
-      expect('${r.stdout}', contains('Compiling 48'));
+      expect('${r.stdout}', contains('Compiling 20'));
       expect(locked(), isTrue);
       expect(
         Directory('$state/lock').statSync().modified.difference(old),

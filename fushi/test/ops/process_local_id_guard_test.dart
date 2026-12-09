@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/declaration_name.dart';
+import '../helpers/source_corpus.dart';
 import 'process_local_id_guard_registry.dart';
 
 /// 进程内对象对外发的 id 只有一个来源。
@@ -218,6 +219,13 @@ final RegExp _increment = RegExp(
   r'\+\+\s*((?:\w+\.)*\w+)|((?:\w+\.)*\w+)\s*\+\+|((?:\w+\.)*\w+)\s*\+=\s*1\b',
 );
 
+/// [_increment] 每条分支都含其一的字面量（`++` 前置 / 后置、`+= 1`）：逐行先用它闸住
+/// （[mentionsAny]），几乎所有行都没有，不必跑带嵌套量词的正则。
+const List<String> _incrementLiterals = <String>['++', '+='];
+
+/// [_selfAdd] 两条分支都含的字面量。
+const List<String> _selfAddLiterals = <String>['+'];
+
 /// `_x = _x + 1` / `_x = 1 + _x`（私有标识符的自加）。
 final RegExp _selfAdd = RegExp(
   r'(?<![\w.])((?:\w+\.)*_\w+)\s*=\s*(?:\1\s*\+\s|[\w.]+\s*\+\s*\1\b)',
@@ -255,7 +263,10 @@ List<_Hit> _counterHits(String file, String source) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
     if (code.contains('++') || code.contains('+=')) {
-      for (final RegExpMatch match in _increment.allMatches(code)) {
+      for (final RegExpMatch match
+          in (mentionsAny(code, _incrementLiterals)
+              ? _increment.allMatches(code)
+              : const <RegExpMatch>[])) {
         final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
         final (String, String)? rule = name.startsWith('_')
             ? ('private counter', 'counter')
@@ -279,7 +290,10 @@ List<_Hit> _counterHits(String file, String source) {
         }
       }
     }
-    for (final RegExpMatch match in _selfAdd.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _selfAddLiterals)
+            ? _selfAdd.allMatches(code)
+            : const <RegExpMatch>[])) {
       final String name = match[1]!.split('.').last;
       final String site = _declarationAt(lines, i);
       hits.add(
@@ -306,11 +320,17 @@ List<_Hit> _flowHits(String file, String source) {
   final Set<String> counters = <String>{};
   for (final String code in lines) {
     if (code.length > _maxCodeLine || code.contains('for (')) continue;
-    for (final RegExpMatch match in _increment.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _incrementLiterals)
+            ? _increment.allMatches(code)
+            : const <RegExpMatch>[])) {
       final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
       if (name.startsWith('_')) counters.add(name);
     }
-    for (final RegExpMatch match in _selfAdd.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _selfAddLiterals)
+            ? _selfAdd.allMatches(code)
+            : const <RegExpMatch>[])) {
       counters.add(match[1]!.split('.').last);
     }
   }
@@ -370,6 +390,9 @@ String _counterSlot(
 /// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
 /// 长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
 /// 截断）不是拿长度当号，不算。
+/// [_lengthId] 必含的字面量（`.length`）。
+const List<String> _lengthIdLiterals = <String>['.length'];
+
 final RegExp _lengthId = RegExp(
   r"'[A-Za-z][\w-]*\$\{[^}']*?([\w?!]+(?:\.[\w?!]+)*)\.length\b"
   r"(?!\s*(?:[<>]=?|[!=]=))[^}']*\}'",
@@ -382,7 +405,10 @@ List<_Hit> _lengthIdHits(String file, String source) {
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
-    for (final RegExpMatch _ in _lengthId.allMatches(code)) {
+    for (final RegExpMatch _
+        in (mentionsAny(code, _lengthIdLiterals)
+            ? _lengthId.allMatches(code)
+            : const <RegExpMatch>[])) {
       // 登记键按结构认：所在声明 + 它里面第几处按长度发号，不按字面量原文、也不带
       // 被量长度的集合名——前缀改名、`+ 1` 换成 `1 +`、换行重排、集合变量改名都不让
       // 登记过期；挪进别的声明、同一个声明里再多一处才算新的一处。

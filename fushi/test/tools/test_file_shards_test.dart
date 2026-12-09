@@ -1,9 +1,8 @@
 // tests-for-changes: fushi/test/**
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/suite_timings.dart';
 import '../../tool/test_flow/test_file_shards.dart';
 
 void main() {
@@ -77,42 +76,85 @@ void main() {
       expect(spread, lessThanOrEqualTo(heaviestFile), reason: '$loads');
     });
 
-    test(
-      'splitIntoBatches keeps order, caps size and balances the batches',
-      () {
-        final List<String> files = <String>[
-          for (int i = 0; i < 1093; i++)
-            'test/f${i.toString().padLeft(4, '0')}',
-        ];
-        final List<List<String>> batches = splitIntoBatches(files, 400);
-        expect(batches.map((List<String> b) => b.length), <int>[364, 364, 365]);
-        expect(<String>[for (final List<String> b in batches) ...b], files);
-        expect(splitIntoBatches(files.sublist(0, 400), 400).length, 1);
-        expect(splitIntoBatches(files.sublist(0, 401), 400).length, 2);
-        expect(splitIntoBatches(<String>[], 400), isEmpty);
-        expect(() => splitIntoBatches(files, 0), throwsArgumentError);
-      },
-    );
-
-    test('partitions the real test/ tree with no shard left empty', () {
-      final Map<String, int> files = <String, int>{
-        for (final FileSystemEntity e in Directory(
-          'test',
-        ).listSync(recursive: true, followLinks: false))
-          if (e is File && e.path.endsWith('_test.dart'))
-            e.path: e.lengthSync(),
-      };
-      expect(files.length, greaterThan(1000));
-      int covered = 0;
-      for (int i = 0; i < 4; i++) {
-        final List<String> shard = selectTestFileShard(
-          files,
-          TestFileShard(i, 4),
-        );
-        expect(shard, isNotEmpty);
-        covered += shard.length;
+    test('selectTestFileShard is one shard of partitionTestFiles', () {
+      final Map<String, int> files = weights(90);
+      final List<List<String>> all = partitionTestFiles(files, 3);
+      for (int i = 0; i < 3; i++) {
+        expect(selectTestFileShard(files, TestFileShard(i, 3)), all[i]);
       }
-      expect(covered, files.length);
+      expect(() => partitionTestFiles(files, 0), throwsArgumentError);
+    });
+  });
+
+  group('splitIntoBatches', () {
+    List<String> names(int count) => <String>[
+      for (int i = 0; i < count; i++) 'test/f${i.toString().padLeft(4, '0')}',
+    ];
+
+    test('caps the size, keeps every file once and sorts each batch', () {
+      final List<String> files = names(1093);
+      final Map<String, int> w = <String, int>{
+        for (int i = 0; i < files.length; i++) files[i]: (i * 37) % 101 + 1,
+      };
+      final List<List<String>> batches = splitIntoBatches(files, w, 400);
+      expect(batches.map((List<String> b) => b.length), <int>[365, 364, 364]);
+      expect(
+        <String>[for (final List<String> b in batches) ...b]..sort(),
+        files,
+      );
+      for (final List<String> b in batches) {
+        expect(b, List<String>.of(b)..sort());
+      }
+      expect(splitIntoBatches(files.sublist(0, 400), w, 400).length, 1);
+      expect(splitIntoBatches(files.sublist(0, 401), w, 400).length, 2);
+      expect(splitIntoBatches(<String>[], w, 400), isEmpty);
+      expect(() => splitIntoBatches(files, w, 0), throwsArgumentError);
+    });
+
+    test('spreads heavy suites instead of cutting in path order', () {
+      // The shape of CI 2026-12-08: the heavy suites sort last (test/srs,
+      // test/tools), so path-order batches put them all in the last batch.
+      final List<String> files = names(1000);
+      final Map<String, int> w = <String, int>{
+        for (int i = 0; i < files.length; i++) files[i]: i >= 950 ? 60000 : 500,
+      };
+      final List<List<String>> batches = splitIntoBatches(files, w, 400);
+      expect(batches, hasLength(3));
+      final List<int> loads = <int>[
+        for (final List<String> b in batches)
+          b.fold<int>(0, (int s, String f) => s + w[f]!),
+      ];
+      final int spread =
+          loads.reduce((int a, int b) => a > b ? a : b) -
+          loads.reduce((int a, int b) => a < b ? a : b);
+      expect(spread, lessThanOrEqualTo(60000), reason: '$loads');
+    });
+
+    test('is deterministic regardless of the input order', () {
+      final List<String> files = names(500);
+      final Map<String, int> w = <String, int>{
+        for (int i = 0; i < files.length; i++) files[i]: (i * 13) % 7,
+      };
+      expect(
+        splitIntoBatches(files.reversed.toList(), w, 200),
+        splitIntoBatches(files, w, 200),
+      );
+    });
+  });
+
+  group('the real test/ tree', () {
+    test('partitions it by the checked-in table, every suite exactly once', () {
+      final TestFilePartition partition = appTestFilePartition(total: 4);
+      final Set<String> onDisk = listTestSuiteBytes().keys.toSet();
+      expect(onDisk.length, greaterThan(1000));
+      final List<String> all = <String>[
+        for (final List<String> shard in partition.shards) ...shard,
+      ];
+      for (final List<String> shard in partition.shards) {
+        expect(shard, isNotEmpty);
+      }
+      expect(all.length, onDisk.length);
+      expect(all.toSet(), onDisk);
     });
   });
 }

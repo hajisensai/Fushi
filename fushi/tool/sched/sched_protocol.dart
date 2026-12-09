@@ -304,7 +304,17 @@ const int kSchedProtocol = 1;
 /// congested, waited out for kSchedCongestedFor (60 min) instead of being
 /// handed back after kSchedStalledFor: an older daemon would end Mac-only
 /// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
-const int kSchedGeneration = 36;
+///
+/// 37: a job has a priority class (`submit` field `priority`,
+/// sched_model.dart SchedPriority; absent: `normal`). Placement serves
+/// every `gate` job (the merge gate's dist_test runs, local_gate.dart)
+/// before any `normal` one, and a gate job reserves this machine's memory
+/// as soon as memory is what keeps it off here (sched_policy.dart): an
+/// older daemon would queue the gate behind ordinary dev-session jobs
+/// (2026-12-09: 80 min wall for 33 min of batches). Older clients' submits
+/// still parse (no field: normal), so the oldest client served is
+/// unchanged.
+const int kSchedGeneration = 37;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -371,6 +381,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'runKey',
     'waitMaxMs',
     'maxRunMs',
+    'priority',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
@@ -570,6 +581,7 @@ class SchedSubmitWire {
     required this.runKey,
     required this.waitMax,
     required this.maxRun,
+    this.priority = SchedPriority.normal,
   });
 
   final String id;
@@ -595,6 +607,10 @@ class SchedSubmitWire {
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
+
+  /// Its class (sched_model.dart SchedPriority); on the wire only when not
+  /// `normal`, which is also what a submit without the field is.
+  final SchedPriority priority;
 
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
@@ -623,6 +639,7 @@ class SchedSubmitWire {
     'runKey': runKey,
     'waitMaxMs': waitMax?.inMilliseconds,
     'maxRunMs': maxRun?.inMilliseconds,
+    'priority': priority == SchedPriority.normal ? null : priority.name,
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -661,7 +678,18 @@ class SchedSubmitWire {
     runKey: j['runKey'] as String?,
     waitMax: _ms(j['waitMaxMs']),
     maxRun: _ms(j['maxRunMs']),
+    priority: schedPriorityFromWire(j['priority']),
   );
+}
+
+/// A `priority` field as sent ([SchedSubmitWire.toJson]): absent is
+/// [SchedPriority.normal]; anything that names no class fails the request
+/// (FormatException) rather than running it as some other class.
+SchedPriority schedPriorityFromWire(Object? v) {
+  if (v == null) return SchedPriority.normal;
+  final SchedPriority? p = v is String ? SchedPriority.parse(v) : null;
+  if (p == null) throw FormatException('unknown priority $v');
+  return p;
 }
 
 /// An optional millisecond field as a duration.

@@ -118,35 +118,36 @@ void main() {
       );
     });
 
-    test(
-      'measured suites use their time; new ones scale by the median rate',
-      () {
-        // Size weight = bytes + kPerSuiteByteWeight: 5000 for the small suites,
-        // 14000 for the new one.
-        const int small = 5000 - kPerSuiteByteWeight;
-        const int large = 14000 - kPerSuiteByteWeight;
-        final Map<String, int> weights = suiteShardWeights(
-          <String, int>{
-            'test/a_test.dart': small,
-            'test/b_test.dart': small,
-            'test/slow_test.dart': small,
-            'test/new_test.dart': large,
-          },
-          <String, int>{
-            'test/a_test.dart': 5000, // 1 ms per weight unit
-            'test/b_test.dart': 5000,
-            'test/slow_test.dart': 600000, // a Chrome suite: must not skew it
-            'test/deleted_test.dart': 99999, // not on disk: ignored
-          },
-        );
-        expect(weights, <String, int>{
-          'test/a_test.dart': 5000,
-          'test/b_test.dart': 5000,
-          'test/slow_test.dart': 600000,
-          'test/new_test.dart': 14000,
-        });
-      },
-    );
+    test('measured suites use their time; new ones the mean of their '
+        'directory', () {
+      final Map<String, int> timings = <String, int>{
+        // test/tools: five measured, heavy-tailed (median 100, mean 20080).
+        for (int i = 0; i < 4; i++) 'test/tools/t${i}_test.dart': 100,
+        'test/tools/scan_guard_test.dart': 100000,
+        // test/srs: too few measured for a directory mean of its own.
+        'test/srs/a_test.dart': 3000,
+        'test/deleted_test.dart': 900, // not on disk: still counts in means
+      };
+      final Map<String, int> weights = suiteShardWeights(<String, int>{
+        'test/tools/t0_test.dart': 10,
+        'test/tools/new_guard_test.dart': 10,
+        'test/srs/new_test.dart': 99999, // size plays no part
+        'test/media/new_test.dart': 10,
+      }, timings);
+      const int overall = (4 * 100 + 100000 + 3000 + 900) ~/ 7;
+      expect(weights, <String, int>{
+        'test/tools/t0_test.dart': 100,
+        'test/tools/new_guard_test.dart': 20080,
+        'test/srs/new_test.dart': overall,
+        'test/media/new_test.dart': overall,
+      });
+    });
+
+    test('suiteEstimateGroup is the top-level directory under test/', () {
+      expect(suiteEstimateGroup('test/tools/a/b_test.dart'), 'test/tools');
+      expect(suiteEstimateGroup('test/srs/a_test.dart'), 'test/srs');
+      expect(suiteEstimateGroup('test/a_test.dart'), 'test');
+    });
   });
 
   test('roundSuiteTiming keeps a measured suite above zero', () {
@@ -179,5 +180,43 @@ void main() {
       expect(e.key, endsWith('_test.dart'));
       expect(e.value, greaterThan(0), reason: e.key);
     }
+  });
+
+  test('CI keeps the table fresh and hands every shard the same one', () {
+    // The checked-in table rotted (2026-12-08: 2381 of 6656 suites missing,
+    // shards predicted at 13.6 min ran 34-44): develop runs merge their event
+    // logs into the `suite-timings` artifact, each run picks one artifact id
+    // and every shard reads that one table.
+    final String main = File(
+      '../.github/workflows/main.yml',
+    ).readAsStringSync();
+    final String release = File(
+      '../.github/workflows/release.yml',
+    ).readAsStringSync();
+    for (final String workflow in <String>[main, release]) {
+      final List<String> shardRuns = workflow
+          .split('\n')
+          .where(
+            (String l) =>
+                l.contains('flutter_test_failures.dart --file-shard='),
+          )
+          .toList();
+      expect(shardRuns, isNotEmpty);
+      for (final String line in shardRuns) {
+        expect(line, contains(r'--suite-timings="$RUNNER_TEMP/suite-timings/'));
+      }
+      expect(workflow, contains('tool/test_flow/suite_timings_ci.sh pick'));
+      expect(workflow, contains('tool/test_flow/suite_timings_ci.sh fetch'));
+    }
+    expect(
+      main,
+      contains(r'suite_timings: ${{ steps.suite_timings.outputs.artifact }}'),
+    );
+    expect(release, contains('dart tool/update_suite_timings.dart --table='));
+    expect(release, contains('        name: suite-timings\n'));
+    expect(
+      File('tool/test_flow/suite_timings_ci.sh').readAsStringSync(),
+      contains('actions/artifacts?name=suite-timings&'),
+    );
   });
 }

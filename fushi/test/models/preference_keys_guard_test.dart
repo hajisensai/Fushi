@@ -13,6 +13,7 @@ import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 
 import '../helpers/pref_key_source_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// `preferences` 表的**新增键必须有登记**（数据层重构 2026-08 P2 → 架构重构 F1）。
@@ -202,7 +203,7 @@ class Repo {
     final List<File> files = libDartFiles();
     final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
       for (final File f in files)
-        f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
+        f.path.replaceAll(r'\', '/'): sourceOf(f.path, SourceView.comments),
     });
     expect(files.length, greaterThan(100), reason: '扫描面塌了守卫就是假绿');
     expect(scan.literalKeys, greaterThan(300), reason: '字面量键解析塌了守卫就是假绿');
@@ -528,7 +529,7 @@ class Repo {
     final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(
       <String, String>{
         for (final File f in libDartFiles())
-          f.path: maskComments(f.readAsStringSync()),
+          f.path: sourceOf(f.path, SourceView.comments),
       },
     );
     final Map<String, Set<String>> patterns = scanner.patterns();
@@ -802,7 +803,7 @@ class Repo {
     // 一律红，存量只许出 [_kUnverifiableDefaultSites]。
     final _DefaultBindingScan scan = _scanDefaultBindings(<String, String>{
       for (final File f in libDartFiles())
-        f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
+        f.path.replaceAll(r'\', '/'): sourceOf(f.path, SourceView.comments),
     });
     expect(
       scan.checked,
