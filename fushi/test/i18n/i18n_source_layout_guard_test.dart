@@ -1,4 +1,4 @@
-// tests-for-changes: fushi/i18n_src/** fushi/test/** fushi/tool/** tool/** tools/**
+// tests-for-changes: fushi/i18n_src/** fushi/test/** fushi/tool/** tool/** tools/** .github/**
 
 import 'dart:io';
 
@@ -41,18 +41,7 @@ void main() {
   });
 
   test('i18n_src 下只有 <域>/<语言>.json，域名是 key 前缀的样子', () {
-    final RegExp domainName = RegExp(r'^[a-z][a-z0-9]*(_[a-z0-9]+)*$');
-    final List<String> stray = <String>[
-      for (final FileSystemEntity e in Directory(source.rootPath).listSync())
-        if (e is! Directory) e.path,
-      for (final String d in domains)
-        if (d != kI18nMiscDomain && !domainName.hasMatch(d)) d,
-      for (final String d in domains)
-        for (final FileSystemEntity e in Directory(
-          '${source.rootPath}/$d',
-        ).listSync())
-          if (e is! File || !e.path.endsWith('.json')) e.path,
-    ];
+    final List<String> stray = source.strayPaths();
     expect(stray, isEmpty);
   });
 

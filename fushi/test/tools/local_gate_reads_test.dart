@@ -265,7 +265,7 @@ void main() {
         expect(
           r.reads!.paths,
           containsAll(<String>[
-            'fushi/lib/i18n',
+            'fushi/i18n_src',
             'fushi/lib/src/models/theme_notifier.dart',
             'fushi/lib/src/utils/popup_theme_css.dart',
             'packages/fushi_server/lib/src/admin/web_kit.g.dart',

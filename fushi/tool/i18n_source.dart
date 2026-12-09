@@ -303,6 +303,32 @@ final class I18nSource {
       for (final String locale in localesOfDomain(domain))
         domainFilePath(domain, locale),
   ];
+
+  /// Whatever under the source tree is not `<domain>/<locale>.json` with a
+  /// domain named like a key prefix (or [kI18nMiscDomain]): files at the top,
+  /// subdirectories or non-JSON files inside a domain, badly named domains.
+  /// Such entries are invisible to the routing and the readers, so the layout
+  /// guard requires none.
+  List<String> strayPaths() {
+    final RegExp domainName = RegExp(r'^[a-z][a-z0-9]*(_[a-z0-9]+)*$');
+    final List<String> out = <String>[];
+    for (final FileSystemEntity e in Directory(rootPath).listSync()) {
+      final String name = _baseName(e.path);
+      if (e is! Directory) {
+        out.add('$kI18nSourceDir/$name');
+        continue;
+      }
+      if (name != kI18nMiscDomain && !domainName.hasMatch(name)) {
+        out.add('$kI18nSourceDir/$name/');
+      }
+      for (final FileSystemEntity f in e.listSync()) {
+        if (f is! File || !f.path.endsWith('.json')) {
+          out.add('$kI18nSourceDir/$name/${_baseName(f.path)}');
+        }
+      }
+    }
+    return out..sort();
+  }
 }
 
 String _baseName(String path) => path.replaceAll('\\', '/').split('/').last;
