@@ -18,7 +18,9 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import uy.kohesive.injekt.Injekt
@@ -69,6 +71,12 @@ class MihonChannelHandler(private val app: Application) {
                             coerceInputValues = true
                         }
                     }
+                    // 扩展在静态初始化里 Injekt.get<ProtoBuf>()；漏注册就是 ExceptionInInitializerError
+                    // 从协程线程冒出来杀进程（反馈 BFmPfkQzDz 等）。显式类型实参不能省：
+                    // 否则会按伴生对象类型 ProtoBuf.Default 注册。注册集合必须与桌面 sidecar 的
+                    // AppModule.kt 一致，由 mihon_injekt_registration_parity_guard_test.dart 守住。
+                    @OptIn(ExperimentalSerializationApi::class)
+                    addSingletonFactory<ProtoBuf> { ProtoBuf }
                 }
             },
         )
