@@ -3130,6 +3130,78 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  // ---- Discord 动态（docs/specs/2026-11-28-discord-presence.md）----------------
+  // 私密 / 上锁 / NSFW 作品一律不发是硬规则，不在这些偏好里。
+
+  /// 「在 Discord 上显示我的动态」：默认关（拍板 pr4659：要用户自己开；检测到本机
+  /// Discord 在运行时只提示一次可以开，见 `discord_presence_wiring.dart`）。
+  bool get discordPresenceEnabled =>
+      getPref('discord_presence_enabled', defaultValue: false) as bool;
+
+  Future<void> setDiscordPresenceEnabled(bool value) async {
+    await setPref('discord_presence_enabled', value);
+    notifyListeners();
+  }
+
+  /// 显示多少：`full`（标题和进度，默认）/ `title` / `kind`。
+  String get discordPresenceDetail =>
+      getPref('discord_presence_detail', defaultValue: 'full') as String;
+
+  Future<void> setDiscordPresenceDetail(String value) async {
+    await setPref('discord_presence_detail', value);
+    notifyListeners();
+  }
+
+  /// 状态里的名字：`fushi`（默认）/ `title` / `none`（D8）。
+  String get discordPresenceName =>
+      getPref('discord_presence_name', defaultValue: 'fushi') as String;
+
+  Future<void> setDiscordPresenceName(String value) async {
+    await setPref('discord_presence_name', value);
+    notifyListeners();
+  }
+
+  /// 用户关掉的动态种类（`PresenceKind.name` 列表）；默认全开。
+  List<String> get discordPresenceKindsOff =>
+      (getPref('discord_presence_kinds_off', defaultValue: '') as String)
+          .split(',')
+          .map((String s) => s.trim())
+          .where((String s) => s.isNotEmpty)
+          .toList();
+
+  Future<void> setDiscordPresenceKindsOff(List<String> value) async {
+    await setPref('discord_presence_kinds_off', value.join(','));
+    notifyListeners();
+  }
+
+  /// 显示封面（只用刮削来的远程封面，默认开）。
+  bool get discordPresenceCover =>
+      getPref('discord_presence_cover', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceCover(bool value) async {
+    await setPref('discord_presence_cover', value);
+    notifyListeners();
+  }
+
+  /// 显示已用时（阅读类；播放类总是带自己的进度条），默认开。
+  bool get discordPresenceElapsed =>
+      getPref('discord_presence_elapsed', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceElapsed(bool value) async {
+    await setPref('discord_presence_elapsed', value);
+    notifyListeners();
+  }
+
+  /// 「检测到 Discord 在运行，可以开启动态」的提示是否已经弹过（只弹一次，不论用户
+  /// 点没点开启）。
+  bool get discordPresenceOfferShown =>
+      getPref('discord_presence_offer_shown', defaultValue: false) as bool;
+
+  Future<void> setDiscordPresenceOfferShown(bool value) async {
+    await setPref('discord_presence_offer_shown', value);
+    notifyListeners();
+  }
+
   Future<void> setDiscoveryAudiobookshelfServers(
     Iterable<AudiobookshelfServerConfig> servers,
   ) async {

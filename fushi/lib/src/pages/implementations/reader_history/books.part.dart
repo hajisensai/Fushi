@@ -697,7 +697,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         ];
       case BookMenuAction.privacy:
         // 隐私：分级与 NSFW。书卡（本地书 / 漫画没有外部分级可依）身份 = bookKey；
-        // 字幕书卡身份 = SrtBooks.uid（字幕书没有出站路径，没有「私密」级）。
+        // 字幕书卡身份 = SrtBooks.uid（与书卡一样有公开 / 私密 / 上锁三级）。
         return <DialogAction>[
           mediaPrivacyAction(
             context,

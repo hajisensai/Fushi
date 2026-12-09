@@ -33,6 +33,10 @@ final class NativeEventPort {
 
   final ReceivePort _port;
 
+  /// 关掉端口（有明确停止命令的原生客户端停了之后用，如 Discord 动态）：开着的端口会让 isolate
+  /// 无法退出（无头服务端 / 测试进程挂住）。之后原生侧发来的消息只是丢掉；幂等。
+  void close() => _port.close();
+
   /// 交给原生侧的端口号。
   int get nativePort => _port.sendPort.nativePort;
 
