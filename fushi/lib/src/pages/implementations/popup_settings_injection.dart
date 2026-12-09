@@ -807,11 +807,13 @@ ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}
 /// 查词弹窗 scope 每个动作在 popup.js 里的动作 id（`fushiPopupRunAction(id)` 的参数，
 /// 也是注入表 `__fushiPopupWheelBindings` / `__fushiPopupKeyBindings` 的键）。
 ///
-/// 这是 Dart → popup.js 动作名的**唯一登记源**：两张注入表都按
-/// `ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup)` 逐个查这张表生成，
-/// scope 加了动作却没在这里登记就直接抛（`popup_entry_wheel_binding_test` 钉着键集与
-/// scope 动作全集相等）。此前两张表各自手写动作清单：滚轮表只写了上 / 下一个词条，
-/// 设置页却按 scope 给制卡 / 发音也开了滚轮入口——绑上后指针在弹窗上滚动毫无反应。
+/// 这是 Dart → popup.js 动作名的**唯一登记源**：两张注入表都从这张表派生，不再各写
+/// 一份动作清单。它与 `ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup)`
+/// 的键集相等、与 popup.js 的 `FUSHI_POPUP_ACTIONS` 值集相等，由
+/// `popup_entry_wheel_binding_test` 钉死：scope 加了动作却没在这里登记，测试就红，
+/// 而不是等到运行时在查词窗渲染路径上抛。此前两张表各自手写动作清单：滚轮表只写了
+/// 上 / 下一个词条，设置页却按 scope 给制卡 / 发音也开了滚轮入口——绑上后指针在弹窗
+/// 上滚动毫无反应。
 const Map<ShortcutAction, String> popupScopeJsActionIds =
     <ShortcutAction, String>{
       ShortcutAction.popupNextEntry: 'next',
@@ -825,16 +827,9 @@ Map<String, Object> _popupScopeBindingTable(
   List<Map<String, Object>> Function(ShortcutAction action) encode,
 ) {
   return <String, Object>{
-    for (final ShortcutAction action in ShortcutAction.actionsForScope(
-      ShortcutScope.dictionaryPopup,
-    ))
-      popupScopeJsActionIds[action] ??
-          (throw StateError(
-            '${action.key} 在 dictionaryPopup scope 里，却没在 '
-            'popupScopeJsActionIds 登记 popup.js 动作 id',
-          )): encode(
-        action,
-      ),
+    for (final MapEntry<ShortcutAction, String> entry
+        in popupScopeJsActionIds.entries)
+      entry.value: encode(entry.key),
   };
 }
 

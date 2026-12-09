@@ -243,7 +243,7 @@ void main() {
       );
       final String js = File('assets/popup/popup.js').readAsStringSync();
       final RegExpMatch? decl = RegExp(
-        r"const FUSHI_POPUP_ACTIONS = \[([^\]]*)\];",
+        r'const FUSHI_POPUP_ACTIONS = \[([^\]]*)\];',
       ).firstMatch(js);
       expect(decl, isNotNull, reason: 'popup.js 缺 FUSHI_POPUP_ACTIONS');
       final Set<String> jsIds = RegExp(
