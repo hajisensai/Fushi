@@ -6,6 +6,9 @@
   - 同类，同一 develop worktree 另跑：`test/media/music/asr/music_asr_subtitle_test.dart` 三条（期望 `…\music\cd/image.flac`，实际 `…\music\cd\image.flac`），`+26 -3`；`test/media/music/music_video_auto_match_test.dart`「同一下载发布里的特典…来源搬家后照样找得到」`Bad state: No element`，`+9 -1`。两份都在集成分支 gate 批 6 / 8 里同样红。
   - 同一 develop worktree 另跑 `test/media/video/metadata/video_metadata_image_provider_test.dart`「same-path overwrite evicts the 1280 / 640 detail-page decodes」：`backdrop` 期望 false 实际 true，`+5 -1`（是否同为分隔符问题未核，一并在 Windows 节点上查）。
 - **根因**：path-value-typed 改造（BUG-5812 ③）后，路径列一律经 `StoredPath` 往返，本机解析结果是平台原生写法；这几条测试仍按「写进去什么就读出什么」断言。CI 跑在 Linux 上，它们不红（video_local_files 那条在非 Windows 下直接 skip），所以一直没人发现。
-- **[ ] ① 未修复** — 方向：断言改成 `p.equals` / `platformPathKey` 比较（按路径等价而不是按字符串），或期望值也经 `rootRegistry` 往返一次。只改测试，不改产品代码：原生分隔符才是对的。
-- **[ ] ② 未加自动化测试** — 修好后就是这三个测试本身；在 Windows 节点上跑一遍确认。
-- **备注**：不挡 #5075（集成分支与 develop 上表现相同，属伪红）。
+- **[x] ① 已修复** — `dc3a6001e6`（集成分支 integ/batch-1209b）。只改测试，不改产品代码（原生分隔符才是对的）：
+  - 新增 `fushi/test/helpers/path_matchers.dart`：`samePath` / `samePaths` / `samePathSet`，按 `p.equals` 判路径等价（Windows 认分隔符写法与大小写，posix 上等同 `==`）。
+  - 断言改用它：`video_local_files_test`（分隔符去重那条）、`home_video_collection_cover_card_test`（`FileImage.file.path` 与成员封面回读 6 处、BUG-3756 的探测集合）、`collection_hero_scrape_meta_test`（BUG-3756 探测集合）。
+  - 按字符串查表 / 当缓存键的夹具改成逐段拼原生路径（这类没法用 matcher 比）：`music_asr_subtitle_test` 的 `audio()`（`slotsOf(image)` 按路径查）、`music_video_auto_match_test` 的 `song`（`_PairEngine` 按字符串配对，`.single` 的 `No element` 就是没配上）、`video_metadata_image_provider_test` 的 `_writePng`（`evictLocalCoverCache` 按路径字符串驱逐，与展示用的原生键对不上，所以 `backdrop` 仍在缓存里——同一个分隔符根因）。
+- **[x] ② 已加自动化测试** — 就是上面这些测试本身。2026-12-10 本机 Windows 在集成分支 `dc3a6001e6` 上 `dart tool/heavy.dart --here -- flutter test <上述 6 个文件 + settings_stepper_row_label_width_test>` → exit 0，`+181`，0 失败（修前同批在 gate 里红）。
+- **备注**：gate 第 2 轮的 `settings_stepper_row_label_width_test`「suite load stalled」是整批负载下的装载卡死（dist_test 杀批重排），单跑绿，不是本 BUG。
