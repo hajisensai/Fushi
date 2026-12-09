@@ -227,7 +227,7 @@ foreach ($tpl in $templates) {
 }
 
 # --- git 合并驱动 + strings.g.dart 钩子 -------------------------------------------
-# .gitattributes 里 merge=<名> 的合并驱动（i18n json 按 key、docs/BUGS.md 按索引行）由
+# .gitattributes 里 merge=<名> 的合并驱动（docs/BUGS.md 按索引行；界面文案已按域拆进 fushi/i18n_src/，不再需要驱动）由
 # tool/git_hooks/install.sh 统一注册进仓库级 git config(bootstrap.sh 也跑它)，这里不另写。
 #
 # --- strings.g.dart 不入库：git 钩子 + 生成 -----------------------------------------

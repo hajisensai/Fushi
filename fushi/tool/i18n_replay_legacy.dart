@@ -190,12 +190,9 @@ void main(List<String> args) {
       );
       exit(1);
     }
+    final Map<String, Map<String, String>> current = source.readAll();
     final ({Map<String, Map<String, dynamic>> tables, List<String> conflicts})
-    r = replayLegacyI18n(
-      legacyBase: base,
-      legacyHead: head,
-      current: source.readAll(),
-    );
+    r = replayLegacyI18n(legacyBase: base, legacyHead: head, current: current);
     final I18nWriteResult w = source.writeAll(r.tables, dryRun: dryRun);
     for (final String f in <String>[...w.written, ...w.deleted]) {
       stdout.writeln('  ${dryRun ? "would change" : "changed"} $f');
@@ -214,8 +211,11 @@ void main(List<String> args) {
         final List<String> parts = c.split(': ');
         final String locale = parts[0];
         final String key = parts[1];
+        // Both sides' values (null = deleted there) and the merge base's.
         stderr.writeln(
-          '  $locale $key  branch: ${jsonEncode(head[locale]?[key])}  '
+          '  $locale $key  kept (develop): '
+          '${jsonEncode(current[locale]?[key])}  '
+          'branch: ${jsonEncode(head[locale]?[key])}  '
           'base: ${jsonEncode(base[locale]?[key])}',
         );
       }
