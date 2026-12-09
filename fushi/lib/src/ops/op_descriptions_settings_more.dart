@@ -1336,7 +1336,9 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
       ),
       OpParam.string(
         'model',
-        description: 'irodori model: small / mf / large.',
+        description:
+            'irodori model: small / mf / large (v4) or v5-small (installs a '
+            'separate v5 environment).',
       ),
       OpParam.string(
         'backend',

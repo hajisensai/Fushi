@@ -1,10 +1,10 @@
 /// 本机部署官方 Irodori-TTS-Server（`Aratako/Irodori-TTS-Server`）的清单、目录布局与
-/// 安装器（下载 uv → 取源码 → 受管 Python 3.10 → 按官方 `uv.lock` 装依赖 → 下模型）。
+/// 安装器（下载 uv → 取源码 → 受管 Python → 按官方 `uv.lock` 装依赖 → 下模型）。
 ///
 /// 事实（2026-10-16 读上游核实，见 `docs/specs/2026-10-11-tts-pipeline.md` §本机 Irodori）：
 /// - 官方装法是 `uv sync --extra cu128|rocm|cpu` + `uv run --no-sync python -m
-///   irodori_openai_tts`；`pyproject.toml` 钉 Python ≥3.10（`.python-version` = 3.10）、
-///   `torch>=2.10,<2.11`。三个 extra 互斥；cpu 在 macOS 落到 PyPI 的 torch（MPS）。
+///   irodori_openai_tts`；`torch>=2.10,<2.11`。三个 extra 互斥；cpu 在 macOS 落到
+///   PyPI 的 torch（MPS）。
 /// - 依赖里有三个 **git 依赖**（`irodori-tts`、它带的 `dacvae` 与 `silentcipher`），
 ///   uv 取 git 依赖**必须调用系统 git**（实测：没装 git 报「Git executable not
 ///   found」）。所以这里不让 uv 去 clone：三个仓库按 `uv.lock` 里钉死的 commit 下
@@ -15,6 +15,13 @@
 ///   服务（`IRODORI_CHECKPOINT` / `IRODORI_CODEC_REPO`），服务首次加载不再去 HF 拉。
 /// - uv、受管 Python、uv 缓存、虚拟环境、模型、上传的声音全在一个专属目录里，删除就是
 ///   整目录删掉；不写 PATH / 注册表（`--no-bin --no-registry`），不碰系统 Python。
+///
+/// 两代服务端并存（2026-12-09 读上游核实）：上游服务端自 `a469e35`（2026-12-07）起
+/// 只认 v5 权重，v4 权重要用那之前的服务端。所以每一代是一份独立的环境清单
+/// （[IrodoriManifest]：服务端 commit、锁定的 git 依赖、Python 版本、本代的模型），
+/// 各有自己的源码、`.venv` 与状态文件（[IrodoriInstallLayout.environment]）；uv、
+/// uv 缓存、受管 Python、模型目录（编解码器两代同一 revision，只下一份）与上传的声音
+/// 两代共用。同一时刻只跑一个服务，所选模型的代际决定起哪一代（[IrodoriCatalog]）。
 library;
 
 import 'dart:async';
@@ -25,6 +32,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
+import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:path/path.dart' as p;
@@ -32,11 +40,44 @@ import 'package:path/path.dart' as p;
 /// PyTorch 后端（官方 `pyproject.toml` 的三个互斥 extra）。
 enum IrodoriTorchBackend { cu128, rocm, cpu }
 
-/// 模型：官方 v4.1 Small（MF = MeanFlow，4 步采样，CPU 上快得多）与 v4 Large。
+/// 模型：官方 v4.1 Small（MF = MeanFlow，4 步采样，CPU 上快得多）、v4 Large 与
+/// v5 Small。持久化值是 [name]（设置里的 `model`）。
 ///
 /// [large] 是声音包（LoRA + 多段参考音频）的底模，约 13 GB，要大显存独显；漫画 / 小说
 /// 有声书的离线制作（批处理 worker，`irodori_batch_worker.dart`）只认它。
-enum IrodoriModelChoice { small, smallMeanFlow, large }
+///
+/// 每个模型属于一代服务端（[generation]）：v5 的权重只有 v5 的服务端能加载，所以选它
+/// 就是选那一代的环境（[IrodoriCatalog.manifestFor]）。
+enum IrodoriModelChoice {
+  small(IrodoriServerModelVersion.v4),
+  smallMeanFlow(IrodoriServerModelVersion.v4),
+  large(IrodoriServerModelVersion.v4),
+  v5Small(IrodoriServerModelVersion.v5);
+
+  const IrodoriModelChoice(this.generation);
+
+  /// 加载它的服务端代际（= 服务端认的请求契约，见 [IrodoriServerModelVersion]）。
+  final IrodoriServerModelVersion generation;
+
+  /// CLI / 互联用的名字（`models download irodori --model <cliName>`）。改名会破坏
+  /// 已写好的脚本：只加不改。
+  String get cliName => switch (this) {
+    small => 'small',
+    smallMeanFlow => 'mf',
+    large => 'large',
+    v5Small => 'v5-small',
+  };
+
+  /// [cliName] 与它的别名（大小写不敏感）→ 模型；认不出返回 null。
+  static IrodoriModelChoice? parseCliName(String raw) =>
+      switch (raw.trim().toLowerCase()) {
+        'small' || 'v4.1-small' => small,
+        'mf' || 'small-mf' || 'v4.1-small-mf' => smallMeanFlow,
+        'large' || 'v4-large' => large,
+        'v5-small' || 'v5' => v5Small,
+        _ => null,
+      };
+}
 
 /// 模型下载源。hf-mirror.com 只是国内镜像，从境外出口访问会 308 回 huggingface.co。
 enum IrodoriDownloadSource { huggingFace, hfMirror }
@@ -129,11 +170,25 @@ class IrodoriUvAsset {
   bool get isZip => name.endsWith('.zip');
 }
 
-/// 部署清单：要下的每一样东西都钉了版本与 sha256。测试注入小清单。
+/// uv 的一个钉死版本（两代环境共用一份 uv，见 [IrodoriCatalog.uv]）。
+class IrodoriUvRelease {
+  const IrodoriUvRelease({required this.version, required this.assets});
+
+  final String version;
+
+  /// [Abi] 名 → 发行包。
+  final Map<String, IrodoriUvAsset> assets;
+
+  Uri url(IrodoriUvAsset asset) => Uri.parse(
+    'https://github.com/astral-sh/uv/releases/download/$version/${asset.name}',
+  );
+}
+
+/// 一代服务端的环境清单：要下的每一样东西都钉了版本与 sha256。测试注入小清单。
 class IrodoriManifest {
   const IrodoriManifest({
-    required this.uvVersion,
-    required this.uvAssets,
+    required this.generation,
+    required this.environmentSubdir,
     required this.pythonVersion,
     required this.server,
     required this.dependencies,
@@ -141,10 +196,12 @@ class IrodoriManifest {
     required this.codec,
   });
 
-  final String uvVersion;
+  /// 这一代服务端认的请求契约；[models] 里只放这一代的模型。
+  final IrodoriServerModelVersion generation;
 
-  /// [Abi] 名 → 发行包。
-  final Map<String, IrodoriUvAsset> uvAssets;
+  /// 本代的源码 / `.venv` / 状态文件放在专属目录下哪个子目录（[IrodoriInstallLayout]）；
+  /// 空串 = 专属目录本身（v4 最早就装在那里，路径冻结不追改）。
+  final String environmentSubdir;
 
   /// `uv python install` 的版本（官方 `.python-version`）。
   final String pythonVersion;
@@ -154,24 +211,46 @@ class IrodoriManifest {
   final List<IrodoriSourceArchive> dependencies;
   final Map<IrodoriModelChoice, IrodoriModelRepo> models;
   final IrodoriModelRepo codec;
-
-  /// 环境指纹：清单里任何决定 `.venv` 内容的东西变了，已装的环境就作废重装。
-  String get environmentRevision => <String>[
-    uvVersion,
-    pythonVersion,
-    server.commit,
-    for (final IrodoriSourceArchive d in dependencies) d.commit,
-  ].join('|');
-
-  Uri uvUrl(IrodoriUvAsset asset) => Uri.parse(
-    'https://github.com/astral-sh/uv/releases/download/$uvVersion/${asset.name}',
-  );
 }
 
-/// 2026-10-16 钉死的部署清单（上游 Irodori-TTS-Server main 61012c7，2026-09-13）。
-const IrodoriManifest kIrodoriManifest = IrodoriManifest(
-  uvVersion: '0.12.21',
-  uvAssets: <String, IrodoriUvAsset>{
+/// app 部署的全部东西：共用的 uv + 每一代服务端一份环境清单。
+class IrodoriCatalog {
+  const IrodoriCatalog({required this.uv, required this.generations});
+
+  final IrodoriUvRelease uv;
+  final Map<IrodoriServerModelVersion, IrodoriManifest> generations;
+
+  /// [model] 所在那一代的环境；清单里没有这一代返回 null。
+  IrodoriManifest? manifestFor(IrodoriModelChoice model) =>
+      generations[model.generation];
+
+  /// [model] 的钉死仓库；清单里没有返回 null。
+  IrodoriModelRepo? modelRepo(IrodoriModelChoice model) =>
+      manifestFor(model)?.models[model];
+
+  /// 环境指纹：任何决定这一代 `.venv` 内容的东西变了，已装的这一代环境就作废重装
+  /// （另一代不受影响）。
+  String environmentRevision(IrodoriManifest manifest) => <String>[
+    uv.version,
+    manifest.pythonVersion,
+    manifest.server.commit,
+    for (final IrodoriSourceArchive d in manifest.dependencies) d.commit,
+  ].join('|');
+}
+
+/// 正式清单。
+const IrodoriCatalog kIrodoriCatalog = IrodoriCatalog(
+  uv: kIrodoriUv,
+  generations: <IrodoriServerModelVersion, IrodoriManifest>{
+    IrodoriServerModelVersion.v4: kIrodoriV4Manifest,
+    IrodoriServerModelVersion.v5: kIrodoriV5Manifest,
+  },
+);
+
+/// 2026-10-16 钉死的 uv。
+const IrodoriUvRelease kIrodoriUv = IrodoriUvRelease(
+  version: '0.12.21',
+  assets: <String, IrodoriUvAsset>{
     'windows_x64': IrodoriUvAsset(
       name: 'uv-x86_64-pc-windows-msvc.zip',
       size: 17992232,
@@ -197,6 +276,13 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
           '030b69227b40af8c1981b7301793dc66e71ed3c796ea8688209dd268bd91ec51',
     ),
   },
+);
+
+/// v4 服务端（上游 Irodori-TTS-Server main 61012c7，2026-09-13；2026-10-16 钉死）。
+/// 声音包与批处理 worker 也跑在这一代的 `.venv` 里（v4-Large + LoRA）。
+const IrodoriManifest kIrodoriV4Manifest = IrodoriManifest(
+  generation: IrodoriServerModelVersion.v4,
+  environmentSubdir: '',
   pythonVersion: '3.10',
   server: IrodoriSourceArchive(
     repo: 'Aratako/Irodori-TTS-Server',
@@ -217,28 +303,8 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
           'irodori-tts @ git+https://github.com/Aratako/Irodori-TTS.git'
           '@89f9d8fbd4d51ea019867ee1197725ede1df13c5',
     ),
-    IrodoriSourceArchive(
-      repo: 'facebookresearch/dacvae',
-      commit: '414c20785fc3a28373073ea8ef7a1316eeeaca6e',
-      dirName: 'dacvae',
-      size: 31258,
-      sha256:
-          'f8ca32de462acc6405d2b07e07f284c56ebddb79e2501b1bb3dd408ac34072b3',
-      lockedRequirement:
-          'dacvae @ git+https://github.com/facebookresearch/dacvae'
-          '@414c20785fc3a28373073ea8ef7a1316eeeaca6e',
-    ),
-    IrodoriSourceArchive(
-      repo: 'SesameAILabs/silentcipher',
-      commit: 'd46d7d0893a583d8968ab3a6626e2289faec9152',
-      dirName: 'silentcipher',
-      size: 6074692,
-      sha256:
-          'c9e47951a01cd05c8cbf1c5bd9e0b5e7990f0f7bd7ebcf6c39c00aa18bc2f18c',
-      lockedRequirement:
-          'silentcipher @ git+https://github.com/SesameAILabs/silentcipher.git'
-          '@d46d7d0893a583d8968ab3a6626e2289faec9152',
-    ),
+    _kDacvaeSource,
+    _kSilentcipherSource,
   ],
   models: <IrodoriModelChoice, IrodoriModelRepo>{
     IrodoriModelChoice.small: IrodoriModelRepo(
@@ -296,18 +362,106 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
       ],
     ),
   },
-  codec: IrodoriModelRepo(
-    repo: 'Aratako/Semantic-DACVAE-Japanese-32dim',
-    revision: '47376ee24834d7a05a48ebabfe3cde29b3c5e214',
-    files: <IrodoriPinnedFile>[
-      IrodoriPinnedFile(
-        path: 'weights.pth',
-        size: 429620065,
-        sha256:
-            'db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5',
-      ),
-    ],
+  codec: _kCodec,
+);
+
+/// v5 服务端（上游 Irodori-TTS-Server 28e9695，2026-12-08；2026-12-09 按 GitHub
+/// 源码 zip 与 HF API 树核对体积 / sha256）。`pyproject.toml` 要 Python ≥3.12
+/// （`.python-version` = 3.12）；`uv.lock` 钉 irodori-tts 8761685，dacvae /
+/// silentcipher 与 v4 同一 commit。torch 仍是 2.10（三端都有 cp312 轮子），extra 多了
+/// 纯 Python 的 torchao。
+const IrodoriManifest kIrodoriV5Manifest = IrodoriManifest(
+  generation: IrodoriServerModelVersion.v5,
+  environmentSubdir: 'v5',
+  pythonVersion: '3.12',
+  server: IrodoriSourceArchive(
+    repo: 'Aratako/Irodori-TTS-Server',
+    commit: '28e96954b99f00815287d2aefad7e7b4fe9e0687',
+    dirName: 'server',
+    size: 296988,
+    sha256: '475f8f8652788ca861d1f18352490e280ee317ce3361f4744b19a50ff952f32c',
   ),
+  dependencies: <IrodoriSourceArchive>[
+    IrodoriSourceArchive(
+      repo: 'Aratako/Irodori-TTS',
+      commit: '8761685dfca6fa5fd56a4f1db0316f8254a4ee6a',
+      dirName: 'irodori-tts',
+      size: 685870,
+      sha256:
+          '7f5396ae563581665f031985030f8d8f51966a42bb8e95fcecb33aaa7fdb4d01',
+      lockedRequirement:
+          'irodori-tts @ git+https://github.com/Aratako/Irodori-TTS.git'
+          '@8761685dfca6fa5fd56a4f1db0316f8254a4ee6a',
+    ),
+    _kDacvaeSource,
+    _kSilentcipherSource,
+  ],
+  models: <IrodoriModelChoice, IrodoriModelRepo>{
+    // tokenizer 两个文件不是 LFS 文件，摘要是按同一 revision 下载后算的。
+    IrodoriModelChoice.v5Small: IrodoriModelRepo(
+      repo: 'Aratako/Irodori-TTS-v5-Small',
+      revision: '3cb234a8a617ae9acfbb96daf86580800ba4e482',
+      files: <IrodoriPinnedFile>[
+        IrodoriPinnedFile(
+          path: 'model.safetensors',
+          size: 4747968826,
+          sha256:
+              '2f586748437a555f8d319b4c9b80c17563a50542715a6565ac351022c35ba718',
+        ),
+        IrodoriPinnedFile(
+          path: 'tokenizer/tokenizer.json',
+          size: 6721090,
+          sha256:
+              '49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785',
+        ),
+        IrodoriPinnedFile(
+          path: 'tokenizer/tokenizer_config.json',
+          size: 928,
+          sha256:
+              'f099107fde98d0c2d77a759f0f0212ae941ae2c55251be1f95147e0d0a9dc877',
+        ),
+      ],
+    ),
+  },
+  // v5 服务端的 `codec_repo` 默认仍是这个仓库，库里按本地路径加载、不钉 revision；
+  // HF 上它的 main 仍是 47376ee：两代共用同一份文件。
+  codec: _kCodec,
+);
+
+/// irodori-tts 带的两个 git 依赖（两代的 `uv.lock` 钉的是同一 commit）。
+const IrodoriSourceArchive _kDacvaeSource = IrodoriSourceArchive(
+  repo: 'facebookresearch/dacvae',
+  commit: '414c20785fc3a28373073ea8ef7a1316eeeaca6e',
+  dirName: 'dacvae',
+  size: 31258,
+  sha256: 'f8ca32de462acc6405d2b07e07f284c56ebddb79e2501b1bb3dd408ac34072b3',
+  lockedRequirement:
+      'dacvae @ git+https://github.com/facebookresearch/dacvae'
+      '@414c20785fc3a28373073ea8ef7a1316eeeaca6e',
+);
+const IrodoriSourceArchive _kSilentcipherSource = IrodoriSourceArchive(
+  repo: 'SesameAILabs/silentcipher',
+  commit: 'd46d7d0893a583d8968ab3a6626e2289faec9152',
+  dirName: 'silentcipher',
+  size: 6074692,
+  sha256: 'c9e47951a01cd05c8cbf1c5bd9e0b5e7990f0f7bd7ebcf6c39c00aa18bc2f18c',
+  lockedRequirement:
+      'silentcipher @ git+https://github.com/SesameAILabs/silentcipher.git'
+      '@d46d7d0893a583d8968ab3a6626e2289faec9152',
+);
+
+/// 两代共用的编解码器（模型目录共用，同一份文件只下一次）。
+const IrodoriModelRepo _kCodec = IrodoriModelRepo(
+  repo: 'Aratako/Semantic-DACVAE-Japanese-32dim',
+  revision: '47376ee24834d7a05a48ebabfe3cde29b3c5e214',
+  files: <IrodoriPinnedFile>[
+    IrodoriPinnedFile(
+      path: 'weights.pth',
+      size: 429620065,
+      sha256:
+          'db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5',
+    ),
+  ],
 );
 
 const IrodoriPinnedFile _kTokenizerJson = IrodoriPinnedFile(
@@ -321,7 +475,7 @@ const IrodoriPinnedFile _kTokenizerConfig = IrodoriPinnedFile(
   sha256: 'd229a271c64de1a7939d20d3665498e873fa91d5ee2edf135d73ec752cb9c9d3',
 );
 
-/// 本机平台对应的 uv 发行包键（[IrodoriManifest.uvAssets]）；不支持返回 null。
+/// 本机平台对应的 uv 发行包键（[IrodoriUvRelease.assets]）；不支持返回 null。
 /// macOS 只出 Apple Silicon（torch 2.10 也没有 Intel Mac 的轮子）。
 String? irodoriPlatformKey([Abi? abi]) => switch (abi ?? Abi.current()) {
   Abi.windowsX64 => 'windows_x64',
@@ -364,23 +518,49 @@ const String kIrodoriInstallSubdir = 'fushi-irodori-tts';
 String irodoriPackageDir(String installDir) =>
     p.join(installDir, kIrodoriInstallSubdir);
 
-/// 一份安装的目录布局（[root] = 专属子目录）。
+/// 一份安装里某一代环境的目录布局（[root] = 专属子目录）。
+///
+/// uv、受管 Python、uv 缓存、模型、上传的声音、HF 缓存在 [root] 下两代共用；源码、
+/// 锁定清单、`.venv`、下载暂存区与状态文件在本代的 [environmentDir] 下，两代互不覆盖。
 class IrodoriInstallLayout {
-  const IrodoriInstallLayout(this.root, {this.windows});
+  const IrodoriInstallLayout(
+    this.root, {
+    required this.environment,
+    this.windows,
+  });
 
   final String root;
+
+  /// 这份布局对应的那一代环境（[IrodoriManifest.environmentSubdir]）。
+  final IrodoriManifest environment;
 
   /// 测试可强制按某个平台排布；null = 本机。
   final bool? windows;
 
   bool get _win => windows ?? Platform.isWindows;
 
+  /// 同一份安装里另一代环境的布局。
+  IrodoriInstallLayout withEnvironment(IrodoriManifest other) =>
+      IrodoriInstallLayout(root, environment: other, windows: windows);
+
+  // ── 两代共用 ──
   String get uvDir => p.join(root, 'uv');
   String get uvExecutable => p.join(uvDir, _win ? 'uv.exe' : 'uv');
   String get uvVersionMarker => p.join(uvDir, '.fushi_version');
   String get pythonDir => p.join(root, 'python');
   String get cacheDir => p.join(root, 'cache');
-  String get srcDir => p.join(root, 'src');
+  String get modelsDir => p.join(root, 'models');
+  String modelDir(IrodoriModelRepo repo) => p.join(modelsDir, repo.dirName);
+  String modelFile(IrodoriModelRepo repo, IrodoriPinnedFile file) =>
+      p.join(modelDir(repo), p.joinAll(file.path.split('/')));
+  String get voicesDir => p.join(root, 'voices');
+  String get hfHome => p.join(root, 'hf');
+
+  // ── 本代专属 ──
+  String get environmentDir => environment.environmentSubdir.isEmpty
+      ? root
+      : p.join(root, environment.environmentSubdir);
+  String get srcDir => p.join(environmentDir, 'src');
   String sourceDir(IrodoriSourceArchive archive) =>
       p.join(srcDir, archive.dirName);
   String get serverDir => p.join(srcDir, 'server');
@@ -388,16 +568,13 @@ class IrodoriInstallLayout {
   String get venvPython => _win
       ? p.join(venvDir, 'Scripts', 'python.exe')
       : p.join(venvDir, 'bin', 'python');
-  String get exportedRequirements => p.join(root, 'requirements.lock.txt');
-  String get requirements => p.join(root, 'requirements.txt');
-  String get modelsDir => p.join(root, 'models');
-  String modelDir(IrodoriModelRepo repo) => p.join(modelsDir, repo.dirName);
-  String modelFile(IrodoriModelRepo repo, IrodoriPinnedFile file) =>
-      p.join(modelDir(repo), p.joinAll(file.path.split('/')));
-  String get voicesDir => p.join(root, 'voices');
-  String get hfHome => p.join(root, 'hf');
-  String get downloadsDir => p.join(root, 'downloads');
-  String get stateFile => p.join(root, 'fushi_irodori_state.json');
+  String get exportedRequirements =>
+      p.join(environmentDir, 'requirements.lock.txt');
+  String get requirements => p.join(environmentDir, 'requirements.txt');
+
+  /// 下载暂存区（源码 zip 两代同名，所以按代分开）。
+  String get downloadsDir => p.join(environmentDir, 'downloads');
+  String get stateFile => p.join(environmentDir, 'fushi_irodori_state.json');
 
   /// 已装好的环境（[IrodoriInstallState]）；没有 / 坏了返回 null。
   IrodoriInstallState? readState() {
@@ -432,7 +609,7 @@ class IrodoriInstallState {
     required this.backend,
   });
 
-  /// 装环境时的 [IrodoriManifest.environmentRevision]。
+  /// 装环境时的 [IrodoriCatalog.environmentRevision]。
   final String environmentRevision;
   final IrodoriTorchBackend backend;
 
@@ -572,12 +749,13 @@ bool irodoriInheritedEnvBlocked(String key) {
 }
 
 /// 下载 uv → 取源码 → 装 Python 与依赖 → 下模型。进度经 [EngineChangeNotifier] 通知。
+/// 装的是所选模型那一代的环境（[IrodoriCatalog.manifestFor]），另一代的环境不碰。
 /// 每一步都可重入：已完成的（uv 版本对、源码 commit 对、环境指纹与后端对、模型文件
 /// 齐）直接跳过，所以「换模型」「装到一半取消后重装」都只补缺的那部分。
 class IrodoriInstaller extends EngineChangeNotifier {
   IrodoriInstaller({
     required HttpClient Function() httpClientFactory,
-    this.manifest = kIrodoriManifest,
+    this.catalog = kIrodoriCatalog,
     ResumableDownloadOpen? open,
     IrodoriCommandSpawn? spawn,
     Future<Map<String, String>> Function()? childProxyEnvironment,
@@ -592,7 +770,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
        _isMacOS = isMacOS ?? Platform.isMacOS,
        _windowsPaths = windowsPaths ?? Platform.isWindows;
 
-  final IrodoriManifest manifest;
+  final IrodoriCatalog catalog;
   final HttpClient Function() _httpClientFactory;
   final ResumableDownloadOpen? _openOverride;
   final IrodoriCommandSpawn _spawn;
@@ -698,15 +876,17 @@ class IrodoriInstaller extends EngineChangeNotifier {
     _log.clear();
     final IrodoriUvAsset? uvAsset = _platformKey == null
         ? null
-        : manifest.uvAssets[_platformKey];
-    final IrodoriModelRepo? modelRepo = manifest.models[model];
-    if (uvAsset == null || modelRepo == null) {
-      detail = 'platform $_platformKey';
+        : catalog.uv.assets[_platformKey];
+    final IrodoriManifest? manifest = catalog.manifestFor(model);
+    final IrodoriModelRepo? modelRepo = manifest?.models[model];
+    if (uvAsset == null || manifest == null || modelRepo == null) {
+      detail = 'platform $_platformKey, model ${model.name}';
       _set(IrodoriInstallStep.failed, IrodoriInstallFailure.unsupported);
       return false;
     }
     final IrodoriInstallLayout layout = IrodoriInstallLayout(
       root,
+      environment: manifest,
       windows: _windowsPaths,
     );
     final HttpClient client = _httpClientFactory();
@@ -731,11 +911,11 @@ class IrodoriInstaller extends EngineChangeNotifier {
         _set(IrodoriInstallStep.downloadingUv);
         final File? archive = await _download(
           client,
-          url: manifest.uvUrl(uvAsset),
+          url: catalog.uv.url(uvAsset),
           destination: File(p.join(layout.downloadsDir, uvAsset.name)),
           size: uvAsset.size,
           sha256: uvAsset.sha256,
-          label: 'uv ${manifest.uvVersion}',
+          label: 'uv ${catalog.uv.version}',
         );
         if (archive == null) return false;
         if (!await _installUv(layout, archive, uvAsset)) return false;
@@ -746,7 +926,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
       final IrodoriInstallState? state = layout.readState();
       final bool environmentReady =
           state != null &&
-          state.environmentRevision == manifest.environmentRevision &&
+          state.environmentRevision == catalog.environmentRevision(manifest) &&
           state.backend == backend &&
           File(layout.venvPython).existsSync();
       if (!environmentReady) {
@@ -772,11 +952,11 @@ class IrodoriInstaller extends EngineChangeNotifier {
         }
 
         // ③ 受管 Python + 锁定依赖。
-        if (!await _installEnvironment(layout, backend)) return false;
+        if (!await _installEnvironment(layout, manifest, backend)) return false;
         try {
           layout.writeState(
             IrodoriInstallState(
-              environmentRevision: manifest.environmentRevision,
+              environmentRevision: catalog.environmentRevision(manifest),
               backend: backend,
             ),
           );
@@ -825,7 +1005,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
     try {
       return File(layout.uvExecutable).existsSync() &&
           File(layout.uvVersionMarker).readAsStringSync().trim() ==
-              manifest.uvVersion;
+              catalog.uv.version;
     } on FileSystemException {
       return false;
     }
@@ -934,7 +1114,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
           return _fail(IrodoriInstallFailure.disk, 'chmod: ${r.stderr}');
         }
       }
-      await File(layout.uvVersionMarker).writeAsString(manifest.uvVersion);
+      await File(layout.uvVersionMarker).writeAsString(catalog.uv.version);
       await archive.delete();
       return true;
     } on FileSystemException catch (e) {
@@ -1015,6 +1195,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
 
   Future<bool> _installEnvironment(
     IrodoriInstallLayout layout,
+    IrodoriManifest manifest,
     IrodoriTorchBackend backend,
   ) async {
     final Map<String, String> env = await _uvEnvironment(layout);

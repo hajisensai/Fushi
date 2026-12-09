@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (เร็วกว่าหลายเท่า เหมาะกับ CPU)",
   "audiobook_tts_irodori_local_model_missing": "ยังไม่ได้ดาวน์โหลดโมเดลที่เลือก ดาวน์โหลดและติดตั้ง จะดึงเฉพาะโมเดล",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (คุณภาพดีที่สุด)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "พอร์ต",
   "audiobook_tts_irodori_local_port_invalid": "ใช้พอร์ตตั้งแต่ 1024 ถึง 65535 ยกเว้น 7870, 7871 และ 9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (มิเรอร์ในจีนแผ่นดินใหญ่)",

@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF（数倍高速、CPU 向き）",
   "audiobook_tts_irodori_local_model_missing": "選択したモデルはまだダウンロードされていません。「ダウンロードしてインストール」でモデルのみを取得します。",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small（最高品質）",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "ポート",
   "audiobook_tts_irodori_local_port_invalid": "7870、7871、9880 以外の 1024〜65535 のポートを使用してください",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com（中国本土のミラー）",

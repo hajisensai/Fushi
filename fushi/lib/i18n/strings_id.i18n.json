@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (beberapa kali lebih cepat, cocok untuk CPU)",
   "audiobook_tts_irodori_local_model_missing": "Model yang dipilih belum diunduh. Unduh dan pasang hanya akan mengambil modelnya.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (kualitas terbaik)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "Port",
   "audiobook_tts_irodori_local_port_invalid": "Gunakan port dari 1024 sampai 65535, selain 7870, 7871, dan 9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (mirror di Tiongkok daratan)",

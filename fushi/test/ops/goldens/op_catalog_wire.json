@@ -14804,7 +14804,7 @@
           {
             "name": "model",
             "type": "string",
-            "description": "irodori model: small / mf / large."
+            "description": "irodori model: small / mf / large (v4) or v5-small (installs a separate v5 environment)."
           },
           {
             "name": "backend",
@@ -14845,7 +14845,7 @@
           },
           "model": {
             "type": "string",
-            "description": "irodori model: small / mf / large."
+            "description": "irodori model: small / mf / large (v4) or v5-small (installs a separate v5 environment)."
           },
           "backend": {
             "type": "string",

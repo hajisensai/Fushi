@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (birkaç kat daha hızlı, CPU için iyi)",
   "audiobook_tts_irodori_local_model_missing": "Seçilen model henüz indirilmedi. İndir ve kur yalnızca modeli getirir.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (en iyi kalite)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "Bağlantı noktası",
   "audiobook_tts_irodori_local_port_invalid": "7870, 7871 ve 9880 dışında 1024 ile 65535 arasında bir bağlantı noktası kullanın",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (Çin anakarasında yansı)",

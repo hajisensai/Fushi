@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (몇 배 빠름, CPU에 적합)",
   "audiobook_tts_irodori_local_model_missing": "선택한 모델이 아직 다운로드되지 않았습니다. 다운로드 및 설치를 누르면 모델만 가져옵니다.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (최고 품질)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "포트",
   "audiobook_tts_irodori_local_port_invalid": "7870, 7871, 9880을 제외한 1024~65535 사이의 포트를 사용하세요",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (중국 본토 미러)",

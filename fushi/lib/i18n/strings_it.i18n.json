@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (molto più veloce, adatto alla CPU)",
   "audiobook_tts_irodori_local_model_missing": "Il modello selezionato non è ancora scaricato. Scarica e installa recupera solo il modello.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (qualità migliore)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "Porta",
   "audiobook_tts_irodori_local_port_invalid": "Usa una porta da 1024 a 65535, diversa da 7870, 7871 e 9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (mirror nella Cina continentale)",

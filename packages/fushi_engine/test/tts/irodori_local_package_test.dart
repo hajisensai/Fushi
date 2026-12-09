@@ -8,6 +8,8 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_local_package.dart';
 import 'package:fushi_engine/tts/local/irodori_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
+import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -76,15 +78,28 @@ class _Fixture {
         ),
       ],
     );
-    manifest = IrodoriManifest(
-      uvVersion: '9.9.9',
-      uvAssets: <String, IrodoriUvAsset>{
-        'windows_x64': IrodoriUvAsset(
-          name: 'uv-win.zip',
-          size: uvZip.length,
-          sha256: _sha(uvZip),
+    final IrodoriModelRepo codec = IrodoriModelRepo(
+      repo: 'Aratako/C',
+      revision: 'r2',
+      files: <IrodoriPinnedFile>[
+        IrodoriPinnedFile(
+          path: 'weights.pth',
+          size: codecBytes.length,
+          sha256: _sha(codecBytes),
         ),
-      },
+      ],
+    );
+    final IrodoriSourceArchive dep = IrodoriSourceArchive(
+      repo: 'o/dep',
+      commit: 'def',
+      dirName: 'dep',
+      size: depZip.length,
+      sha256: _sha(depZip),
+      lockedRequirement: 'dep @ git+https://github.com/o/dep@def',
+    );
+    manifest = IrodoriManifest(
+      generation: IrodoriServerModelVersion.v4,
+      environmentSubdir: '',
       pythonVersion: '3.10',
       server: IrodoriSourceArchive(
         repo: 'Aratako/Irodori-TTS-Server',
@@ -93,31 +108,50 @@ class _Fixture {
         size: serverZip.length,
         sha256: _sha(serverZip),
       ),
-      dependencies: <IrodoriSourceArchive>[
-        IrodoriSourceArchive(
-          repo: 'o/dep',
-          commit: 'def',
-          dirName: 'dep',
-          size: depZip.length,
-          sha256: _sha(depZip),
-          lockedRequirement: 'dep @ git+https://github.com/o/dep@def',
-        ),
-      ],
+      dependencies: <IrodoriSourceArchive>[dep],
       models: <IrodoriModelChoice, IrodoriModelRepo>{
         IrodoriModelChoice.small: model,
         IrodoriModelChoice.smallMeanFlow: model,
+        IrodoriModelChoice.large: model,
       },
-      codec: IrodoriModelRepo(
-        repo: 'Aratako/C',
-        revision: 'r2',
-        files: <IrodoriPinnedFile>[
-          IrodoriPinnedFile(
-            path: 'weights.pth',
-            size: codecBytes.length,
-            sha256: _sha(codecBytes),
-          ),
-        ],
+      codec: codec,
+    );
+    v5 = IrodoriManifest(
+      generation: IrodoriServerModelVersion.v5,
+      environmentSubdir: 'v5',
+      pythonVersion: '3.12',
+      server: IrodoriSourceArchive(
+        repo: 'Aratako/Irodori-TTS-Server',
+        commit: 'abc5',
+        dirName: 'server',
+        size: serverZip.length,
+        sha256: _sha(serverZip),
       ),
+      dependencies: <IrodoriSourceArchive>[dep],
+      models: <IrodoriModelChoice, IrodoriModelRepo>{
+        IrodoriModelChoice.v5Small: IrodoriModelRepo(
+          repo: 'Aratako/M5',
+          revision: 'r5',
+          files: model.files,
+        ),
+      },
+      codec: codec,
+    );
+    catalog = IrodoriCatalog(
+      uv: IrodoriUvRelease(
+        version: '9.9.9',
+        assets: <String, IrodoriUvAsset>{
+          'windows_x64': IrodoriUvAsset(
+            name: 'uv-win.zip',
+            size: uvZip.length,
+            sha256: _sha(uvZip),
+          ),
+        },
+      ),
+      generations: <IrodoriServerModelVersion, IrodoriManifest>{
+        IrodoriServerModelVersion.v4: manifest,
+        IrodoriServerModelVersion.v5: v5,
+      },
     );
   }
 
@@ -128,6 +162,8 @@ class _Fixture {
   late final List<int> tokenizerBytes;
   late final List<int> codecBytes;
   late final IrodoriManifest manifest;
+  late final IrodoriManifest v5;
+  late final IrodoriCatalog catalog;
   final List<Uri> requested = <Uri>[];
 
   /// 改坏这个 URL 路径的返回（测试 sha256 不符）。
@@ -244,38 +280,176 @@ void main() {
 
   group('清单与平台', () {
     test('正式清单：每样东西都钉了 sha256，git 依赖与 uv.lock 的 commit 一致', () {
-      final IrodoriManifest m = kIrodoriManifest;
+      const IrodoriCatalog c = kIrodoriCatalog;
       final RegExp hex = RegExp(r'^[0-9a-f]{64}$');
-      for (final IrodoriUvAsset a in m.uvAssets.values) {
+      for (final IrodoriUvAsset a in c.uv.assets.values) {
         expect(a.sha256, matches(hex), reason: a.name);
       }
-      for (final IrodoriSourceArchive a in <IrodoriSourceArchive>[
-        m.server,
-        ...m.dependencies,
-      ]) {
-        expect(a.sha256, matches(hex), reason: a.repo);
-      }
-      for (final IrodoriSourceArchive d in m.dependencies) {
-        expect(d.lockedRequirement, endsWith('@${d.commit}'));
-      }
-      for (final IrodoriModelRepo r in <IrodoriModelRepo>[
-        ...m.models.values,
-        m.codec,
-      ]) {
-        for (final IrodoriPinnedFile f in r.files) {
-          expect(f.sha256, matches(hex), reason: '${r.repo}/${f.path}');
+      for (final IrodoriManifest m in c.generations.values) {
+        for (final IrodoriSourceArchive a in <IrodoriSourceArchive>[
+          m.server,
+          ...m.dependencies,
+        ]) {
+          expect(a.sha256, matches(hex), reason: a.repo);
+          expect(a.commit, hasLength(40), reason: a.repo);
+        }
+        for (final IrodoriSourceArchive d in m.dependencies) {
+          expect(d.lockedRequirement, endsWith('@${d.commit}'));
+        }
+        for (final IrodoriModelRepo r in <IrodoriModelRepo>[
+          ...m.models.values,
+          m.codec,
+        ]) {
+          expect(r.revision, hasLength(40), reason: r.repo);
+          for (final IrodoriPinnedFile f in r.files) {
+            expect(f.sha256, matches(hex), reason: '${r.repo}/${f.path}');
+          }
         }
       }
-      expect(m.pythonVersion, '3.10');
+    });
+
+    test('每个模型都恰好在它那一代的清单里', () {
+      for (final IrodoriModelChoice choice in IrodoriModelChoice.values) {
+        final IrodoriManifest? m = kIrodoriCatalog.manifestFor(choice);
+        expect(m, isNotNull, reason: choice.name);
+        expect(m!.generation, choice.generation, reason: choice.name);
+        expect(m.models.keys, contains(choice));
+      }
+      for (final MapEntry<IrodoriServerModelVersion, IrodoriManifest> e
+          in kIrodoriCatalog.generations.entries) {
+        expect(e.value.generation, e.key);
+        for (final IrodoriModelChoice choice in e.value.models.keys) {
+          expect(choice.generation, e.key, reason: choice.name);
+        }
+      }
+    });
+
+    test('两代环境目录互不重叠；共用的模型目录里同名仓库必是同一 revision', () {
+      final List<IrodoriManifest> gens = kIrodoriCatalog.generations.values
+          .toList();
+      expect(
+        gens.map((IrodoriManifest m) => m.environmentSubdir).toSet(),
+        hasLength(gens.length),
+      );
+      final Map<String, String> revisionByDir = <String, String>{};
+      for (final IrodoriManifest m in gens) {
+        for (final IrodoriModelRepo r in <IrodoriModelRepo>[
+          ...m.models.values,
+          m.codec,
+        ]) {
+          final String seen = revisionByDir.putIfAbsent(
+            r.dirName,
+            () => r.revision,
+          );
+          expect(seen, r.revision, reason: r.dirName);
+        }
+      }
+      // 编解码器两代共用同一份文件。
+      expect(
+        kIrodoriV5Manifest.codec.revision,
+        kIrodoriV4Manifest.codec.revision,
+      );
+    });
+
+    test('v4 环境原样不动：指纹与 2026-10-16 起已装的环境一致，不触发重装', () {
+      expect(
+        kIrodoriCatalog.environmentRevision(kIrodoriV4Manifest),
+        '0.12.21|3.10|61012c760f22f7b4a6c21c5c5f8f9e148120b6f9|'
+        '89f9d8fbd4d51ea019867ee1197725ede1df13c5|'
+        '414c20785fc3a28373073ea8ef7a1316eeeaca6e|'
+        'd46d7d0893a583d8968ab3a6626e2289faec9152',
+      );
+      expect(kIrodoriV4Manifest.environmentSubdir, isEmpty);
+      final IrodoriInstallLayout v4 = IrodoriInstallLayout(
+        '/x/fushi-irodori-tts',
+        environment: kIrodoriV4Manifest,
+        windows: false,
+      );
+      expect(
+        v4.stateFile,
+        p.join('/x/fushi-irodori-tts', 'fushi_irodori_state.json'),
+      );
+      expect(v4.serverDir, p.join('/x/fushi-irodori-tts', 'src', 'server'));
+      expect(
+        v4.requirements,
+        p.join('/x/fushi-irodori-tts', 'requirements.txt'),
+      );
+      expect(v4.downloadsDir, p.join('/x/fushi-irodori-tts', 'downloads'));
+    });
+
+    test('v5 环境：独立目录、Python 3.12、钉 v5 服务端与 irodori-tts', () {
+      const IrodoriManifest m = kIrodoriV5Manifest;
+      expect(m.pythonVersion, '3.12');
+      expect(m.server.commit, startsWith('28e96954b9'));
+      expect(
+        m.dependencies
+            .firstWhere((IrodoriSourceArchive d) => d.dirName == 'irodori-tts')
+            .commit,
+        startsWith('8761685dfc'),
+      );
+      expect(m.models.keys, <IrodoriModelChoice>[IrodoriModelChoice.v5Small]);
+      expect(
+        kIrodoriCatalog.environmentRevision(m),
+        isNot(kIrodoriCatalog.environmentRevision(kIrodoriV4Manifest)),
+      );
+      final IrodoriInstallLayout v4 = IrodoriInstallLayout(
+        '/x/fushi-irodori-tts',
+        environment: kIrodoriV4Manifest,
+        windows: false,
+      );
+      final IrodoriInstallLayout v5 = v4.withEnvironment(m);
+      expect(v5.environmentDir, p.join('/x/fushi-irodori-tts', 'v5'));
+      expect(v5.venvPython, isNot(v4.venvPython));
+      expect(v5.stateFile, isNot(v4.stateFile));
+      expect(v5.downloadsDir, isNot(v4.downloadsDir));
+      // 共用的部分是同一处。
+      expect(v5.uvExecutable, v4.uvExecutable);
+      expect(v5.cacheDir, v4.cacheDir);
+      expect(v5.pythonDir, v4.pythonDir);
+      expect(v5.voicesDir, v4.voicesDir);
+      expect(v5.modelsDir, v4.modelsDir);
+      expect(
+        v5.modelFile(m.codec, m.codec.files.single),
+        v4.modelFile(
+          kIrodoriV4Manifest.codec,
+          kIrodoriV4Manifest.codec.files.single,
+        ),
+      );
+    });
+
+    test('CLI 名字：每个模型一个、互不相同、别名解析回自己', () {
+      final List<String> names = IrodoriModelChoice.values
+          .map((IrodoriModelChoice m) => m.cliName)
+          .toList();
+      expect(names.toSet(), hasLength(names.length));
+      for (final IrodoriModelChoice m in IrodoriModelChoice.values) {
+        expect(IrodoriModelChoice.parseCliName(m.cliName), m);
+        expect(IrodoriModelChoice.parseCliName(m.cliName.toUpperCase()), m);
+      }
+      expect(
+        IrodoriModelChoice.parseCliName('v4.1-small-mf'),
+        IrodoriModelChoice.smallMeanFlow,
+      );
+      expect(IrodoriModelChoice.parseCliName('v5'), IrodoriModelChoice.v5Small);
+      expect(IrodoriModelChoice.parseCliName('xl'), isNull);
     });
 
     test('模型地址按所选源拼、钉 revision', () {
-      final IrodoriModelRepo r =
-          kIrodoriManifest.models[IrodoriModelChoice.small]!;
+      final IrodoriModelRepo r = kIrodoriCatalog.modelRepo(
+        IrodoriModelChoice.small,
+      )!;
       expect(
         r.url(IrodoriDownloadSource.hfMirror, r.files.first).toString(),
         'https://hf-mirror.com/Aratako/Irodori-TTS-v4.1-Small/resolve/'
         '${r.revision}/model.safetensors',
+      );
+      final IrodoriModelRepo v5 = kIrodoriCatalog.modelRepo(
+        IrodoriModelChoice.v5Small,
+      )!;
+      expect(
+        v5.url(IrodoriDownloadSource.huggingFace, v5.files.first).toString(),
+        'https://huggingface.co/Aratako/Irodori-TTS-v5-Small/resolve/'
+        '${v5.revision}/model.safetensors',
       );
     });
 
@@ -323,7 +497,7 @@ void main() {
       Map<String, String>? lastEnv,
     }) => IrodoriInstaller(
       httpClientFactory: () => HttpClient(),
-      manifest: f.manifest,
+      catalog: f.catalog,
       open: f.open,
       platformKey: 'windows_x64',
       isMacOS: false,
@@ -345,15 +519,12 @@ void main() {
             if (commands.length - 1 == failExitOn) {
               return _FakeProcess(2, stdoutText: 'error: boom');
             }
-            final IrodoriInstallLayout layout = IrodoriInstallLayout(
-              p.join(dir.path, kIrodoriInstallSubdir),
-              windows: true,
-            );
             if (args.first == 'export') {
               final int at = args.indexOf('--output-file');
               File(args[at + 1]).writeAsStringSync(_exported);
             } else if (args.first == 'venv') {
-              File(layout.venvPython)
+              // `uv venv <venvDir>`：建出那一代的解释器。
+              File(p.join(args[1], 'Scripts', 'python.exe'))
                 ..createSync(recursive: true)
                 ..writeAsStringSync('');
             }
@@ -383,6 +554,7 @@ void main() {
 
       final IrodoriInstallLayout layout = IrodoriInstallLayout(
         root,
+        environment: f.manifest,
         windows: true,
       );
       expect(File(layout.uvExecutable).readAsStringSync(), 'uv');
@@ -452,6 +624,100 @@ void main() {
       expect(commands[1], contains('cpu'));
     });
 
+    test('选 v5：另装一套 v5 环境，uv / 编解码器复用，v4 环境不动', () async {
+      final _Fixture f = _Fixture();
+      final List<List<String>> commands = <List<String>>[];
+      final IrodoriInstaller installer = installerFor(f, commands);
+      final String root = irodoriPackageDir(dir.path);
+      expect(
+        await installer.install(
+          root: root,
+          backend: IrodoriTorchBackend.cpu,
+          model: IrodoriModelChoice.small,
+          source: IrodoriDownloadSource.huggingFace,
+        ),
+        isTrue,
+      );
+      final IrodoriInstallLayout v4 = IrodoriInstallLayout(
+        root,
+        environment: f.manifest,
+        windows: true,
+      );
+      final String v4State = File(v4.stateFile).readAsStringSync();
+      final String v4Requirements = File(v4.requirements).readAsStringSync();
+
+      commands.clear();
+      f.requested.clear();
+      expect(
+        await installer.install(
+          root: root,
+          backend: IrodoriTorchBackend.cpu,
+          model: IrodoriModelChoice.v5Small,
+          source: IrodoriDownloadSource.huggingFace,
+        ),
+        isTrue,
+      );
+      expect(installer.detail, isNull);
+      final IrodoriInstallLayout v5 = v4.withEnvironment(f.v5);
+      // uv 与编解码器已在：只下 v5 的源码与模型。
+      final List<String> paths = f.requested.map((Uri u) => u.path).toList();
+      expect(paths.where((String u) => u.endsWith('uv-win.zip')), isEmpty);
+      expect(paths.where((String u) => u.endsWith('weights.pth')), isEmpty);
+      expect(paths.any((String u) => u.contains('/abc5')), isTrue);
+      expect(paths.any((String u) => u.contains('Aratako/M5/')), isTrue);
+      // 本代的 Python 版本、本代的目录。
+      expect(
+        commands.first,
+        containsAll(<String>['python', 'install', '3.12']),
+      );
+      expect(
+        commands.firstWhere((List<String> c) => c.first == 'venv'),
+        <Object>[
+          'venv',
+          v5.venvDir,
+          '--python',
+          '3.12',
+          '--managed-python',
+          '--no-python-downloads',
+          '--clear',
+          '--no-config',
+        ],
+      );
+      expect(v5.venvDir, startsWith(p.join(root, 'v5')));
+      expect(
+        File(p.join(v5.serverDir, '.fushi_commit')).readAsStringSync(),
+        'abc5',
+      );
+      expect(
+        v5.readState()!.environmentRevision,
+        f.catalog.environmentRevision(f.v5),
+      );
+      expect(v5.hasModel(f.v5.models[IrodoriModelChoice.v5Small]!), isTrue);
+      // v4 的状态、清单、源码、.venv 原样。
+      expect(File(v4.stateFile).readAsStringSync(), v4State);
+      expect(File(v4.requirements).readAsStringSync(), v4Requirements);
+      expect(
+        File(p.join(v4.serverDir, '.fushi_commit')).readAsStringSync(),
+        'abc',
+      );
+      expect(File(v4.venvPython).existsSync(), isTrue);
+
+      // 切回 v4：什么都不用补。
+      commands.clear();
+      f.requested.clear();
+      expect(
+        await installer.install(
+          root: root,
+          backend: IrodoriTorchBackend.cpu,
+          model: IrodoriModelChoice.smallMeanFlow,
+          source: IrodoriDownloadSource.huggingFace,
+        ),
+        isTrue,
+      );
+      expect(commands, isEmpty);
+      expect(f.requested, isEmpty);
+    });
+
     test('uv 命令失败 → environment，日志尾带输出，不写状态', () async {
       final _Fixture f = _Fixture();
       final List<List<String>> commands = <List<String>>[];
@@ -473,7 +739,10 @@ void main() {
       expect(installer.step, IrodoriInstallStep.failed);
       expect(installer.failure, IrodoriInstallFailure.environment);
       expect(installer.logTail, contains('error: boom'));
-      expect(IrodoriInstallLayout(root).readState(), isNull);
+      expect(
+        IrodoriInstallLayout(root, environment: f.manifest).readState(),
+        isNull,
+      );
     });
 
     test('模型 sha256 不符 → corrupt，坏文件不落成正式文件', () async {
@@ -491,7 +760,11 @@ void main() {
       );
       expect(installer.failure, IrodoriInstallFailure.corrupt);
       expect(
-        IrodoriInstallLayout(root, windows: true).hasModel(f.manifest.codec),
+        IrodoriInstallLayout(
+          root,
+          environment: f.manifest,
+          windows: true,
+        ).hasModel(f.manifest.codec),
         isFalse,
       );
     });
@@ -500,7 +773,7 @@ void main() {
       final _Fixture f = _Fixture();
       final IrodoriInstaller installer = IrodoriInstaller(
         httpClientFactory: () => HttpClient(),
-        manifest: f.manifest,
+        catalog: f.catalog,
         open: f.open,
         platformKey: 'linux_riscv64',
       );
@@ -550,13 +823,15 @@ void main() {
     test('启动参数与环境：官方模块、回环、模型走本地路径、预加载', () async {
       final IrodoriInstallLayout layout = IrodoriInstallLayout(
         p.join(dir.path, kIrodoriInstallSubdir),
+        environment: kIrodoriV4Manifest,
       );
-      final IrodoriModelRepo model =
-          kIrodoriManifest.models[IrodoriModelChoice.small]!;
+      final IrodoriModelRepo model = kIrodoriCatalog.modelRepo(
+        IrodoriModelChoice.small,
+      )!;
       final Map<String, String> env = irodoriServerEnvironment(
         layout: layout,
         model: model,
-        codec: kIrodoriManifest.codec,
+        codec: kIrodoriV4Manifest.codec,
         port: 8088,
         source: IrodoriDownloadSource.hfMirror,
       );
@@ -645,6 +920,211 @@ void main() {
       await engine.remove(deleteFiles: true);
       expect(dir.existsSync(), isTrue);
       engine.dispose();
+    });
+  });
+  group('两代并存（引擎门面）', () {
+    late Directory dir;
+    late _Fixture f;
+    late MemoryPrefStore prefs;
+    late IrodoriLocalEngine engine;
+    late String root;
+    setUp(() async {
+      dir = Directory.systemTemp.createTempSync('irodori_gen_');
+      f = _Fixture();
+      prefs = MemoryPrefStore();
+      root = irodoriPackageDir(dir.path);
+      engine = IrodoriLocalEngine(
+        prefs: prefs,
+        httpClientFactory: () => HttpClient(),
+        catalog: f.catalog,
+        supported: true,
+      );
+      await prefs.setPref(
+        kIrodoriLocalPrefKey,
+        jsonEncode(IrodoriLocalSettings(dir: root, owned: true).toJson()),
+      );
+    });
+    tearDown(() {
+      engine.dispose();
+      dir.deleteSync(recursive: true);
+    });
+
+    /// 假装 [m] 那一代装好了（状态文件 + 解释器 + 本代模型与编解码器）。
+    void installed(IrodoriManifest m) {
+      final IrodoriInstallLayout layout = IrodoriInstallLayout(
+        root,
+        environment: m,
+      );
+      File(layout.venvPython)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('');
+      layout.writeState(
+        IrodoriInstallState(
+          environmentRevision: f.catalog.environmentRevision(m),
+          backend: IrodoriTorchBackend.cpu,
+        ),
+      );
+      for (final IrodoriModelRepo repo in <IrodoriModelRepo>[
+        ...m.models.values,
+        m.codec,
+      ]) {
+        for (final IrodoriPinnedFile file in repo.files) {
+          File(layout.modelFile(repo, file))
+            ..createSync(recursive: true)
+            ..writeAsBytesSync(
+              file.path == 'weights.pth'
+                  ? f.codecBytes
+                  : file.path.endsWith('tokenizer.json')
+                  ? f.tokenizerBytes
+                  : f.modelBytes,
+            );
+        }
+      }
+    }
+
+    test('设置里的 v5 模型往返；所选模型决定看哪一代的环境', () async {
+      const IrodoriLocalSettings s = IrodoriLocalSettings(
+        model: IrodoriModelChoice.v5Small,
+      );
+      expect(
+        IrodoriLocalSettings.fromJson(jsonDecode(jsonEncode(s.toJson()))).model,
+        IrodoriModelChoice.v5Small,
+      );
+
+      installed(f.manifest);
+      expect(engine.isInstalled, isTrue);
+      await engine.setModel(IrodoriModelChoice.v5Small);
+      // v4 装好了，v5 还没装：要「下载并安装」补一整套 v5 环境。
+      expect(engine.environmentReady, isFalse);
+      expect(engine.isInstalled, isFalse);
+      // 已装的后端回落到 v4 那一代记的。
+      expect(engine.installedBackend, IrodoriTorchBackend.cpu);
+
+      installed(f.v5);
+      expect(engine.isInstalled, isTrue);
+      final IrodoriInstallLayout layout = engine.layout!;
+      expect(layout.environment.generation, IrodoriServerModelVersion.v5);
+      final LocalServiceLaunchSpec spec = engine.launchSpec(layout);
+      expect(spec.executable, startsWith(p.join(root, 'v5')));
+      expect(spec.workingDirectory, startsWith(p.join(root, 'v5')));
+      expect(
+        spec.environment['IRODORI_CHECKPOINT'],
+        p.join(root, 'models', 'M5', 'model.safetensors'),
+      );
+      expect(spec.environment['IRODORI_HF_CHECKPOINT'], 'Aratako/M5');
+      // 两代共用上传的声音与编解码器。
+      expect(spec.environment['IRODORI_VOICES_DIR'], p.join(root, 'voices'));
+      expect(
+        spec.environment['IRODORI_CODEC_REPO'],
+        p.join(root, 'models', 'C', 'weights.pth'),
+      );
+
+      // 切回 v4：用的是 v4 那一代（专属目录本身）的解释器。
+      await engine.setModel(IrodoriModelChoice.small);
+      expect(
+        engine.launchSpec(engine.layout!).executable,
+        IrodoriInstallLayout(root, environment: f.manifest).venvPython,
+      );
+    });
+
+    test('声音包 / 批处理 worker 只看 v4 环境，与当前所选模型无关', () async {
+      installed(f.manifest);
+      installed(f.v5);
+      await engine.setModel(IrodoriModelChoice.v5Small);
+      expect(engine.isInstalled, isTrue);
+      expect(engine.batchModelReady, isTrue);
+      // v4 的 .venv 没了：v5 好好的，worker 照样不可用（它只跑在 v4 环境里）。
+      File(
+        IrodoriInstallLayout(root, environment: f.manifest).venvPython,
+      ).deleteSync();
+      expect(engine.isInstalled, isTrue);
+      expect(engine.batchModelReady, isFalse);
+    });
+
+    test('本机托管地址：代际以引擎所选模型为准，换模型后请求与缓存键跟着变', () async {
+      final AutoStartIrodoriServerTtsDescriptor d =
+          AutoStartIrodoriServerTtsDescriptor(engine);
+      TtsVoicePreset preset(String endpoint, String version) => TtsVoicePreset(
+        id: 'p',
+        providerId: IrodoriServerTtsDescriptor.providerId,
+        name: 'n',
+        params: <String, String>{
+          IrodoriServerTtsDescriptor.endpointKey: endpoint,
+          IrodoriServerTtsDescriptor.modelVersionKey: version,
+          IrodoriServerTtsDescriptor.voiceKey: 'alice',
+          IrodoriServerTtsDescriptor.styleCaptionKey: '落ち着いて',
+        },
+      );
+      final TtsVoicePreset local = preset('http://127.0.0.1:8088', 'v4');
+      final TtsVoicePreset remote = preset('http://192.168.1.2:8088', 'v4');
+
+      // 默认 v4.1 Small：与预设一致，身份与原描述符逐字节相同（已合成的缓存照样命中）。
+      expect(d.effectivePreset(local), same(local));
+      expect(
+        d.audioIdentity(local),
+        const IrodoriServerTtsDescriptor().audioIdentity(local),
+      );
+
+      // 本机换成 v5：预设还记着 v4，生效的是 v5。
+      await engine.setModel(IrodoriModelChoice.v5Small);
+      expect(
+        IrodoriServerTtsDescriptor.versionOf(d.effectivePreset(local)),
+        IrodoriServerModelVersion.v5,
+      );
+      expect(
+        d.paramApplies(local, IrodoriServerTtsDescriptor.styleCaptionKey),
+        isTrue,
+      );
+      final Map<String, Object?> v5Identity = d.audioIdentity(local);
+      expect(
+        v5Identity[IrodoriServerTtsDescriptor.modelVersionKey],
+        IrodoriServerModelVersion.v5.name,
+      );
+      expect(v5Identity[IrodoriServerTtsDescriptor.styleCaptionKey], '落ち着いて');
+      expect(
+        v5Identity[AutoStartIrodoriServerTtsDescriptor.localModelIdentityKey],
+        'v5-small',
+      );
+      // 用户自己的远端服务：照预设，不看本机模型。
+      expect(d.effectivePreset(remote), same(remote));
+      expect(
+        d.paramApplies(remote, IrodoriServerTtsDescriptor.styleCaptionKey),
+        isFalse,
+      );
+      expect(
+        d.audioIdentity(remote),
+        const IrodoriServerTtsDescriptor().audioIdentity(remote),
+      );
+
+      // 记着 v5 的本机声音、本机换回 v4：按 v4 契约，说法不用。
+      final TtsVoicePreset localV5 = preset('http://127.0.0.1:8088', 'v5');
+      await engine.setModel(IrodoriModelChoice.smallMeanFlow);
+      expect(
+        IrodoriServerTtsDescriptor.versionOf(d.effectivePreset(localV5)),
+        IrodoriServerModelVersion.v4,
+      );
+      expect(
+        d.paramApplies(localV5, IrodoriServerTtsDescriptor.styleCaptionKey),
+        isFalse,
+      );
+      // 同一代里换模型（Small → MF）声音不同：缓存键也要变。
+      final Map<String, Object?> mfIdentity = d.audioIdentity(localV5);
+      expect(
+        mfIdentity[AutoStartIrodoriServerTtsDescriptor.localModelIdentityKey],
+        'mf',
+      );
+      expect(
+        mfIdentity,
+        isNot(
+          const IrodoriServerTtsDescriptor().audioIdentity(
+            preset('http://127.0.0.1:8088', 'v4'),
+          ),
+        ),
+      );
+
+      // 没有 app 装的安装：端口上是谁说不准，照预设。
+      await engine.remove(deleteFiles: false);
+      expect(d.effectivePreset(local), same(local));
     });
   });
 }

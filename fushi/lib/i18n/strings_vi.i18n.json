@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (nhanh hơn vài lần, phù hợp CPU)",
   "audiobook_tts_irodori_local_model_missing": "Mô hình đã chọn chưa được tải. Tải xuống và cài đặt sẽ chỉ tải mô hình.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (chất lượng tốt nhất)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "Cổng",
   "audiobook_tts_irodori_local_port_invalid": "Hãy dùng cổng từ 1024 đến 65535, trừ 7870, 7871 và 9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (máy chủ phản chiếu ở Trung Quốc đại lục)",

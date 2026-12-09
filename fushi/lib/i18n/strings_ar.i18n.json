@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF (أسرع بعدة مرات، مناسب للمعالج)",
   "audiobook_tts_irodori_local_model_missing": "النموذج المحدد لم يُنزَّل بعد. «تنزيل وتثبيت» يجلب النموذج فقط.",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small (أفضل جودة)",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small (newest; installs its own separate environment, model about 4.7 GB)",
   "audiobook_tts_irodori_local_port": "المنفذ",
   "audiobook_tts_irodori_local_port_invalid": "استخدم منفذًا من 1024 إلى 65535، غير 7870 و7871 و9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com (مرآة في البر الرئيسي الصيني)",

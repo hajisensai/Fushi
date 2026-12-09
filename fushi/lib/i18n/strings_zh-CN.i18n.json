@@ -1460,6 +1460,7 @@
   "audiobook_tts_irodori_local_model_mf": "v4.1 Small MF（快数倍，适合 CPU）",
   "audiobook_tts_irodori_local_model_missing": "所选模型还没下载：点「下载并安装」只补下模型，环境不会重装。",
   "audiobook_tts_irodori_local_model_small": "v4.1 Small（音质最好）",
+  "audiobook_tts_irodori_local_model_v5_small": "v5 Small（最新；另装一套独立环境，模型约 4.7 GB）",
   "audiobook_tts_irodori_local_port": "端口",
   "audiobook_tts_irodori_local_port_invalid": "请用 1024–65535 之间的端口，且不能是 7870、7871、9880",
   "audiobook_tts_irodori_local_source_hf_mirror": "hf-mirror.com（国内镜像）",
