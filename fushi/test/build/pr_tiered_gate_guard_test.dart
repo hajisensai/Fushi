@@ -442,7 +442,7 @@ void main() {
       );
       final CiStep run = stepOf(
         'unit-tests',
-        r'Run unit tests (main app, file shard ${{ matrix.shard }}/4)',
+        r'Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})',
       );
       expect(run.condition, contains("steps.unit.outputs.run == 'true'"));
       // 准备步骤在单元已绿时省掉（除非第 0 片还要跑 GPU 测试，由 --setup-anyway 并进 setup）。
