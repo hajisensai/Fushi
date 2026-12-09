@@ -341,7 +341,11 @@ void main() {
       );
       expect(
         selection,
-        contains('Overlay.maybeOf(context)?.context.findRenderObject()'),
+        matches(
+          RegExp(
+            r'Overlay\.maybeOf\(\s*context,?\s*\)\?\.context\.findRenderObject\(\)',
+          ),
+        ),
         reason: '按菜单自己所在的 Overlay 换算',
       );
       expect(

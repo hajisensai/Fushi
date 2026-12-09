@@ -13,7 +13,7 @@ import 'video_fushi_page_source_corpus.dart';
 ///  - 四处外挂字幕行（主 / 副 × 本地 / 远端导入）都经 `_withSubtitleFileMenu` 包装
 ///    （远端两处经共享行模型 `_remoteSubtitleFileTile` 包，BUG-3984）；
 ///  - 包装只给外挂源挂手势，内嵌轨原样返回（没有可删的东西、不给菜单）；
-///  - 长按与右键都落到同一个菜单；菜单坐标经 Overlay.globalToLocal 换算（BUG-781）；
+///  - 长按与右键都落到同一个菜单；菜单坐标交统一右键菜单 showFushiContextMenu 换算（BUG-781）；
 ///  - 删除前经共享 FushiDestructiveConfirmDialog 二次确认并显示路径；菜单与对话框
 ///    都经 guardOverlay 归还焦点；
 ///  - **先**清掉当前主 / 副字幕的 cue 与持久化指针，**再**删文件（顺序不是风格：
@@ -155,7 +155,7 @@ void main() {
     );
   });
 
-  test('菜单：抽取进行中不弹；坐标经 Overlay.globalToLocal 换算；'
+  test('菜单：抽取进行中不弹；坐标交统一右键菜单换算；'
       '唯一一项是共享 FushiPopupMenuItem；showMenu 经 guardOverlay 归还焦点', () {
     final String menu = region(
       'Future<void> _showSubtitleFileMenu(',
@@ -168,18 +168,14 @@ void main() {
           '行本身在抽取期间是 enabled: false，菜单要一致，'
           '否则能删掉正在抽取 / 解析的那个档案',
     );
+    // 锚点换算（BUG-781 同族）收进统一右键菜单：窗口坐标原样交出去，由菜单路由在
+    // 它自己所在的 Overlay 上换算；调用点不再取 Overlay、不再算 RelativeRect。
     expect(
-      _flat(
-        menu,
-      ).contains(_flat('Overlay.of(context).context.findRenderObject()')),
+      menu.contains('globalPosition: globalPosition'),
       isTrue,
-      reason: '菜单锚点要落在根 Navigator Overlay 坐标系',
+      reason: '窗口坐标交给 showFushiContextMenu 换算',
     );
-    expect(
-      menu.contains('overlay.globalToLocal(globalPosition)'),
-      isTrue,
-      reason: '界面大小≠100% 时视口坐标直接喂 showMenu 会偏移（BUG-781 同族）',
-    );
+    expect(menu.contains('RelativeRect'), isFalse);
     expect(
       count(menu, 'FushiPopupMenuItem<bool>('),
       1,
