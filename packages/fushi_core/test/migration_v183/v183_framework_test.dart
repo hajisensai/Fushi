@@ -32,19 +32,30 @@ void main() {
 
   String dbPath() => p.join(tmp.path, fushiDatabaseFileName);
 
-  /// 库目录里残留的快照暂存件（`<快照>.<pid>.tmp`）。
-  List<String> snapshotStaging() => <String>[
-    for (final FileSystemEntity e in tmp.listSync())
-      if (p
-              .basename(e.path)
-              .startsWith('${fushiDatabaseFileName}$kV183SnapshotSuffix.') &&
-          e.path.endsWith('.tmp'))
-        p.basename(e.path),
+  RestorePointStore store() => RestorePointStore(tmp.path);
+
+  /// 主库的更新前还原点（新的在前）。
+  List<RestorePoint> preUpdatePoints() => <RestorePoint>[
+    for (final RestorePoint point in store().list(
+      database: RestorePointDatabase.fushi,
+    ))
+      if (point.kind == RestorePointKind.preUpdate) point,
   ];
+
+  /// 还原点目录里没写完元数据的残留目录。
+  List<String> partialPointDirs() {
+    final Directory root = Directory(store().root);
+    if (!root.existsSync()) return const <String>[];
+    return <String>[
+      for (final Directory d in root.listSync().whereType<Directory>())
+        if (!File(p.join(d.path, kRestorePointMetaFileName)).existsSync())
+          p.basename(d.path),
+    ];
+  }
 
   int snapshotUserVersion() {
     final sqlite3.Database snap = sqlite3.sqlite3.open(
-      '${dbPath()}$kV183SnapshotSuffix',
+      preUpdatePoints().single.snapshotPath,
     );
     try {
       return snap.select('PRAGMA user_version').single.values.single! as int;
@@ -55,7 +66,7 @@ void main() {
 
   bool snapshotHasTable(String table) {
     final sqlite3.Database snap = sqlite3.sqlite3.open(
-      '${dbPath()}$kV183SnapshotSuffix',
+      preUpdatePoints().single.snapshotPath,
     );
     try {
       return snap.select(
@@ -310,7 +321,7 @@ void main() {
       hostContext: DatabaseHostContext.forTests(
         allowPendingV183Segments: false,
         pendingV183StepsOverride: pending,
-        snapshotBeforeV183: true,
+        snapshotBeforeUpgrade: true,
       ),
     );
     await expectLater(
@@ -325,10 +336,10 @@ void main() {
     );
     await db.close();
     expect(File(dbPath()).readAsBytesSync(), before);
-    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isFalse);
+    expect(preUpdatePoints(), isEmpty);
   });
 
-  test('升级 182 库：快照、账本、与新装库结构一致；再开是空操作', () async {
+  test('升级 182 库：更新前还原点、账本、与新装库结构一致；再开是空操作', () async {
     final FushiDatabase fresh = FushiDatabase.forTesting(
       NativeDatabase.memory(),
     );
@@ -338,7 +349,7 @@ void main() {
     await writeV182ShapedDb();
     final FushiDatabase db = FushiDatabase(
       tmp.path,
-      hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
     );
     expect(await userVersion(db), kFushiDbSchemaVersion);
     expect(
@@ -351,29 +362,37 @@ void main() {
     );
     expect(await batch3Shape(db), freshShape);
     await db.close();
-    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isTrue);
-    expect(snapshotStaging(), isEmpty);
+    expect(preUpdatePoints(), hasLength(1));
+    expect(partialPointDirs(), isEmpty);
     // 快照在 onUpgrade 开头、任何迁移语句之前拍：是升级前原库的原样副本。
     expect(snapshotUserVersion(), 182);
     expect(snapshotHasTable('schema_migration_segments'), isFalse);
+    expect(preUpdatePoints().single.fromSchema, 182);
+    expect(preUpdatePoints().single.toSchema, kFushiDbSchemaVersion);
+    // 旧的库旁快照不再写。
+    expect(File('${dbPath()}$kLegacyV183SnapshotSuffix').existsSync(), isFalse);
 
-    final FushiDatabase again = FushiDatabase(tmp.path);
+    final FushiDatabase again = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
+    );
     expect(await userVersion(again), kFushiDbSchemaVersion);
     expect(await batch3Shape(again), freshShape);
     await again.close();
+    expect(preUpdatePoints(), hasLength(1));
   });
 
   test(
-    '快照写不下（VACUUM INTO 报 SQLITE_FULL）：抛 V183SnapshotNoSpaceException，库原样',
+    '还原点写不下（VACUUM INTO 报 SQLITE_FULL）：抛 PreUpgradeSnapshotNoSpaceException，库原样',
     () async {
       await writeV182ShapedDb();
       final FushiDatabase db = FushiDatabase(
         tmp.path,
         hostContext: DatabaseHostContext.forTests(
-          snapshotBeforeV183: true,
+          snapshotBeforeUpgrade: true,
           faults: _ThrowAt(
             MigrationFaultPoint.beforeSnapshotWrite,
-            kV183SnapshotStepId,
+            kPreUpgradeSnapshotStepId,
             sqlite3.SqliteException(
               extendedResultCode: 13,
               message: 'database or disk is full',
@@ -383,11 +402,11 @@ void main() {
       );
       await expectLater(
         db.customSelect('SELECT 1').get(),
-        throwsTyped<V183SnapshotNoSpaceException>(),
+        throwsTyped<PreUpgradeSnapshotNoSpaceException>(),
       );
       await db.close();
-      expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isFalse);
-      expect(snapshotStaging(), isEmpty);
+      expect(preUpdatePoints(), isEmpty);
+      expect(partialPointDirs(), isEmpty);
       final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
       try {
         expect(raw.select('PRAGMA user_version').single.values.single, 182);
@@ -397,15 +416,15 @@ void main() {
     },
   );
 
-  test('快照写失败但不是空间不足：原样上抛，不冒充空间不足', () async {
+  test('还原点写失败但不是空间不足：原样上抛、拒绝升级，不冒充空间不足', () async {
     await writeV182ShapedDb();
     final FushiDatabase db = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
-        snapshotBeforeV183: true,
+        snapshotBeforeUpgrade: true,
         faults: _ThrowAt(
           MigrationFaultPoint.beforeSnapshotWrite,
-          kV183SnapshotStepId,
+          kPreUpgradeSnapshotStepId,
           sqlite3.SqliteException(
             extendedResultCode: 778,
             message: 'disk I/O error',
@@ -423,36 +442,93 @@ void main() {
     expect(error, isNotNull);
     expect(error, isNot(isA<V183UpgradeRefusal>()));
     expect('$error', contains('disk I/O error'));
+    expect(preUpdatePoints(), isEmpty);
+    expect(partialPointDirs(), isEmpty);
+    final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
+    try {
+      expect(raw.select('PRAGMA user_version').single.values.single, 182);
+    } finally {
+      raw.close();
+    }
   });
 
-  test('另一升级方持有快照锁：抛 V183UpgradeBusyException、库原样；放锁后照常升级', () async {
+  test('另一升级方持有升级锁：抛 V183UpgradeBusyException、不拍还原点；放锁后照常升级', () async {
     await writeV182ShapedDb();
-    final V183SnapshotLock held = V183SnapshotLock.tryAcquire(dbPath())!;
+    final DatabaseUpgradeLock held = DatabaseUpgradeLock.tryAcquire(dbPath())!;
     // 同一把锁拿第二次（另一条连接 / 另一进程的视角）拿不到。
-    expect(V183SnapshotLock.tryAcquire(dbPath()), isNull);
+    expect(DatabaseUpgradeLock.tryAcquire(dbPath()), isNull);
     final FushiDatabase blocked = FushiDatabase(
       tmp.path,
-      hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
     );
     await expectLater(
       blocked.customSelect('SELECT 1').get(),
       throwsTyped<V183UpgradeBusyException>(),
     );
     await blocked.close();
-    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isFalse);
+    expect(preUpdatePoints(), isEmpty);
     held.release();
 
-    // 上次崩溃留下的别家暂存件：持锁后清掉，不留与库一样大的残骸。
-    File('${dbPath()}$kV183SnapshotSuffix.999999.tmp').writeAsStringSync('x');
     final FushiDatabase db = FushiDatabase(
       tmp.path,
-      hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
     );
     expect(await userVersion(db), kFushiDbSchemaVersion);
     await db.close();
-    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isTrue);
-    expect(snapshotStaging(), isEmpty);
+    expect(preUpdatePoints(), hasLength(1));
     expect(snapshotUserVersion(), 182);
+  });
+
+  test('升级崩在中途（段已提交）：重试沿用那份更新前还原点，不对升到一半的库重拍', () async {
+    await writeV182ShapedDb();
+    final FushiDatabase crashing = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(
+        snapshotBeforeUpgrade: true,
+        faults: _CrashAt(MigrationFaultPoint.afterSegmentCommit, 's01/ddl'),
+      ),
+    );
+    await expectLater(
+      crashing.customSelect('SELECT 1').get(),
+      throwsA(anything),
+    );
+    await crashing.close();
+    expect(preUpdatePoints(), hasLength(1));
+    final String pointId = preUpdatePoints().single.id;
+
+    final FushiDatabase reopened = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
+    );
+    expect(await userVersion(reopened), kFushiDbSchemaVersion);
+    await reopened.close();
+    expect(preUpdatePoints().map((RestorePoint e) => e.id), <String>[pointId]);
+    // 那份仍是升级前的原样库：没有 s01 建的账本表。
+    expect(snapshotUserVersion(), 182);
+    expect(snapshotHasTable('schema_migration_segments'), isFalse);
+  });
+
+  test('v183 时期的库旁快照 fushi.db.pre-v183：收编成更新前还原点，库还停在旧版时重试升级沿用它', () async {
+    await writeV182ShapedDb();
+    // 旧版在升级到一半时崩了：库旁留着 182 原样快照 + 一个写到一半的暂存件。
+    final String legacy = '${dbPath()}$kLegacyV183SnapshotSuffix';
+    File(dbPath()).copySync(legacy);
+    File('$legacy.999999.tmp').writeAsStringSync('x');
+    final FushiDatabase db = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeUpgrade: true),
+    );
+    expect(await userVersion(db), kFushiDbSchemaVersion);
+    await db.close();
+    expect(File(legacy).existsSync(), isFalse);
+    expect(File('$legacy.999999.tmp').existsSync(), isFalse);
+    // 只有收编来的那一份：库开库时还停在 182，沿用它，不另拍。
+    expect(preUpdatePoints(), hasLength(1));
+    expect(preUpdatePoints().single.fromSchema, 182);
+    expect(preUpdatePoints().single.toSchema, kBatch3SchemaVersion);
+    expect(snapshotUserVersion(), 182);
+    // 锁文件不随暂存件一起删（锁文件删了会让两个进程各拿一把锁）。
+    expect(File('${dbPath()}$kDatabaseUpgradeLockSuffix').existsSync(), isTrue);
   });
 
   test('段提交前崩溃：整段回滚、user_version 不前移；重开从该段接着跑', () async {

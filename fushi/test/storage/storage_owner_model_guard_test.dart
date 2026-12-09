@@ -186,6 +186,7 @@ void main() {
         EpubImageIndexStorageOwner,
         ScratchSessionsOwner,
         Anime4kPresetsStorageOwner,
+        RestorePointsStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);
