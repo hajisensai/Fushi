@@ -248,6 +248,9 @@ dependencies:
   # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
   fushi_failures:
     path: ../packages/fushi_failures
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../packages/fushi_net_trust
 
 dev_dependencies:
   # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec
