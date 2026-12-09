@@ -359,8 +359,12 @@ DiscoveryImportPlan classifyDiscoveryDirectory(
         );
       }
       // 自然序：`Part 2` 必须排在 `Part 10` 前。多文件在播放与转录里都被拼成
-      // 一条时间轴，字符串序会把正文拼乱。顺序只由 orderAudiobookFiles 定。
-      final List<String> ordered = orderAudiobookFiles(audio);
+      // 一条时间轴，字符串序会把正文拼乱。顺序只由 orderAudiobookFiles 定；这里是
+      // 种子 / 解出的压缩包这棵目录树，分碟目录（`CD1/` `CD2/`）按目录先后，不交错。
+      final List<String> ordered = orderAudiobookFiles(
+        audio,
+        layout: AudioIntakeLayout.folderTree,
+      );
       if (subtitle == null) {
         return TranscribeAudiobookPlan(
           audioPaths: ordered,

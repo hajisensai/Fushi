@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show
+        AudioIntakeLayout,
         AudiobookRepository,
         AudiobookStorage,
         SrtBookRepository,
@@ -634,7 +635,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final AppModel appModel = ref.read(appProvider);
     final List<VideoDownloadJobFileRow> rows = await appModel.database
         .getVideoDownloadJobFiles(job.jobId);
-    // 播放顺序只由 orderAudiobookFiles 定（BUG-5841：此前是 code-unit 序）。
+    // 播放顺序只由 orderAudiobookFiles 定（BUG-5841：此前是 code-unit 序）。下载任务
+    // 的文件是一棵目录树（分碟种子的 `CD1/` `CD2/`），按目录树排，不把各碟交错。
     final List<String> audioPaths = orderAudiobookFiles(<String>[
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
@@ -651,7 +653,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                   .toLowerCase(),
             ))
           rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
-    ]);
+    ], layout: AudioIntakeLayout.folderTree);
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,
       job: job,

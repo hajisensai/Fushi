@@ -120,5 +120,50 @@ void main() {
         '/x/only.mp3',
       ]);
     });
+
+    test('a folder tree keeps disc folders together instead of interleaving '
+        'them by file name', () {
+      // A download job / extracted archive with one folder per disc. Name order
+      // alone would play CD1/01, CD2/01, CD1/02, ... (and CD10 before CD2).
+      final List<String> tree = <String>[
+        '/dl/Book/CD10/01.mp3',
+        '/dl/Book/CD2/02.mp3',
+        '/dl/Book/CD1/02.mp3',
+        r'/dl/Book/CD2\01.mp3',
+        '/dl/Book/CD1/01.mp3',
+        '/dl/Book/intro.mp3',
+      ];
+
+      expect(
+        orderAudiobookFiles(tree, layout: AudioIntakeLayout.folderTree),
+        <String>[
+          '/dl/Book/intro.mp3',
+          '/dl/Book/CD1/01.mp3',
+          '/dl/Book/CD1/02.mp3',
+          r'/dl/Book/CD2\01.mp3',
+          '/dl/Book/CD2/02.mp3',
+          '/dl/Book/CD10/01.mp3',
+        ],
+      );
+      // A hand-picked selection: directories carry no order.
+      expect(orderAudiobookFiles(tree).take(3), <String>[
+        '/dl/Book/CD1/01.mp3',
+        r'/dl/Book/CD2\01.mp3',
+        '/dl/Book/CD10/01.mp3',
+      ]);
+    });
+
+    test('a single-folder tree orders exactly like a selection', () {
+      final List<String> paths = <String>[
+        '/a/Part 10.mp3',
+        '/a/Part 2.mp3',
+        '/a/第１話.mp3',
+        '/a/Part 1.mp3',
+      ];
+      expect(
+        orderAudiobookFiles(paths, layout: AudioIntakeLayout.folderTree),
+        orderAudiobookFiles(paths),
+      );
+    });
   });
 }

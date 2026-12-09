@@ -45,8 +45,6 @@ void main() {
           'into audioPathsJson (no read path enumerates a folder any more)',
       'packages/fushi_engine/lib/epub/opened_epub_book.dart':
           'broken-EPUB fallback orders HTML chapter files (not audio)',
-      'packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart':
-          'folder-tree pairing sorts directory-first (CD1/ before CD2/)',
     };
     final Set<String> users = <String>{
       for (final File f in dartSources())
@@ -122,6 +120,27 @@ void main() {
         containsIdentifierCall(src, 'orderAudiobookFiles'),
         isTrue,
         reason: '$path takes in audio files without orderAudiobookFiles',
+      );
+    }
+  });
+
+  test('intakes that hand over a folder tree order it as one', () {
+    // 下载任务的文件、种子 / 解出的压缩包、书库目录配对都是一棵目录树：分碟目录
+    // （CD1/ CD2/）是顺序的一部分，只按文件名排会把各碟交错。
+    const List<String> trees = <String>[
+      'fushi/lib/src/pages/implementations/browse_page.dart',
+      'packages/fushi_engine/lib/media/discovery/import/discovery_import_plan.dart',
+      'packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart',
+    ];
+    for (final String path in trees) {
+      final String src = File(p.join(repoRoot.path, path)).readAsStringSync();
+      expect(
+        containsIdentifierCall(src, 'orderAudiobookFiles') &&
+            src.contains('AudioIntakeLayout.folderTree'),
+        isTrue,
+        reason:
+            '$path takes in a folder tree without '
+            'orderAudiobookFiles(layout: AudioIntakeLayout.folderTree)',
       );
     }
   });
