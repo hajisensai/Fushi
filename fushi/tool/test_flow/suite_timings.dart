@@ -16,6 +16,7 @@
 ///   artifact by id, so all shards compute the identical partition;
 /// * the checked-in [kSuiteTimingsPath] is the fallback when no artifact can be
 ///   found, refreshed by hand with `dart tool/update_suite_timings.dart`.
+// tests-for-changes: fushi/test/**
 library;
 
 import 'dart:convert';
@@ -222,11 +223,11 @@ Map<String, int> suiteShardWeights(
   };
 }
 
-/// Every `*_test.dart` under `test/` of the package at [packageDir] (default:
-/// the current directory) → its byte size, keyed by the path relative to the
-/// package with `/` separators (`test/a/b_test.dart`).
-Map<String, int> listTestSuiteBytes([String packageDir = '.']) {
-  final Directory test = Directory('$packageDir/test');
+/// Every `*_test.dart` under `test/` of the app package (run from `fushi/`)
+/// → its byte size, keyed by the path relative to the package with `/`
+/// separators (`test/a/b_test.dart`).
+Map<String, int> listTestSuiteBytes() {
+  final Directory test = Directory('test');
   final String prefix = '${test.path}${Platform.pathSeparator}';
   return <String, int>{
     for (final FileSystemEntity e in test.listSync(
@@ -234,24 +235,23 @@ Map<String, int> listTestSuiteBytes([String packageDir = '.']) {
       followLinks: false,
     ))
       if (e is File && e.path.endsWith('_test.dart'))
-        'test/${e.path.substring(prefix.length).replaceAll(r'\', '/')}': e
+        'test/${e.path.substring(prefix.length).replaceAll(r'', '/')}': e
             .lengthSync(),
   };
 }
 
 /// The file partition of the app's suites into [total] shards, as every CI
 /// shard (`flutter_test_failures.dart --file-shard`) and a local run (`dart
-/// tool/test_file_shard.dart`) computes it: the suites on disk under `test/`
-/// of [packageDir], weighed by [suiteShardWeights] with the table at
+/// tool/test_file_shard.dart`) computes it from `fushi/`: the suites on disk
+/// under `test/`, weighed by [suiteShardWeights] with the table at
 /// [timingsPath] (default: the checked-in [kSuiteTimingsPath]).
 TestFilePartition appTestFilePartition({
   required int total,
-  String packageDir = '.',
   String? timingsPath,
 }) {
-  final Map<String, int> bytes = listTestSuiteBytes(packageDir);
+  final Map<String, int> bytes = listTestSuiteBytes();
   final Map<String, int> timings = readSuiteTimings(
-    File(timingsPath ?? '$packageDir/$kSuiteTimingsPath'),
+    File(timingsPath ?? kSuiteTimingsPath),
   );
   final Map<String, int> weights = suiteShardWeights(bytes, timings);
   return TestFilePartition(

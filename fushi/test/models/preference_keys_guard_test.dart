@@ -526,12 +526,11 @@ class Repo {
   });
 
   test('lib 全树：动态键（插值 / 键构造函数拼出来的）必须落在登记的键族里', () {
-    final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(
-      <String, String>{
-        for (final File f in libDartFiles())
-          f.path: sourceOf(f.path, SourceView.comments),
-      },
-    );
+    final DynamicPrefKeyScanner scanner =
+        DynamicPrefKeyScanner(<String, String>{
+          for (final File f in libDartFiles())
+            f.path: sourceOf(f.path, SourceView.comments),
+        });
     final Map<String, Set<String>> patterns = scanner.patterns();
     expect(
       patterns.length,

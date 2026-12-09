@@ -1,4 +1,6 @@
 // tests-for-changes: fushi/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: .claude/agents/**
 //
 // Who may ask the scheduler for the merge gate's class (sched_model.dart
 // SchedPriority.gate): the merge gate, tool/local_gate.dart, on every

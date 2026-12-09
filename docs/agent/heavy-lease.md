@@ -64,6 +64,7 @@
 ## 4. 调度策略（`sched_policy.dart`，纯函数，`--replay` 与 ETA 用同一个）
 
 - **可行性**：节点健康；在作业的 `nodes` 内（`--workers`）；本机要 `localAllowed`、远端要 `remoteAllowed`；单元的平台 / 能力（golden、realdata、itest 与 node、ffmpeg、python、chrome …）；远端 Flutter 版本等于作业的；prepare key 不在 cannotPrepare；单元没在该节点失败过；有空槽（foreign 槽算占用）；一批的记账不超过该节点预算（超过即「跑不了」，不排队、不计入预测，等待原因写明两个数；`sched_policy.dart` `_memoryLimitBar`，所有作业类同一条），且与在跑任务的记账之和放得进预算；同 worktree 的独占任务不重叠。
+- **优先级**（代数 37，2026-12-09）：作业带 `SchedPriority`（`normal` / `gate`），排序先按优先级、同级内再走下面的公平规则；正在跑的批次不抢占。`gate` 只给合并门：`local_gate.dart` 对它起的每个 `dist_test` 都传 `--priority=gate`，别的入口不许传（守卫 `sched_priority_test.dart`），heavy 租约一律 `normal`。gate 作业只被本机内存挡时当轮就预留，不等 5 分钟；normal 的预留不挡 gate。起因：一次本机门墙钟 80 分钟、批次实跑 33 分钟，其余都排在开发会话后面。**局限**：只在同一个守护进程内排序；integ 检出改了 `tool/sched` 而用私有守护进程时，和共享守护进程之间仍先到先得。
 - **公平**：反复挑「在跑的非投机批次最少 → 剩余权重最少 → 最早提交」的作业，给它最好的可行槽；此刻没有节点能接的作业跳过，不挡别人。同目录同命令（运行键）再提交一次时，新提交接管排队中旧请求的位置，旧的以 80 离开（只对还没开跑的）。
 - **最早完成**：批次权重 × 节点速度最小者优先；远端槽不 warm 时加 20 秒冷启动。平手时，可外包的 test 作业把本机排最后（留给只有本机能做的事），否则按名字。
 - **hold-back**：单单元作业（analyze / 编译检查 / 单套件测试）若某台此刻忙的机器按**本调度器自己在跑任务**的估计会更早空出并更早做完，就不在较慢的节点上开跑。只认这一种估计：别人占着的槽（本机 foreign、远端 busy）、不健康 / cannotPrepare / avoid 的节点都没有可预期的空出时刻，从不作为让路理由（守卫：`sched_policy_test.dart`「only this scheduler's own task estimates are waited for」、`sched_daemon_test.dart`「a remote slot that keeps answering busy never holds a one-suite job back」）。
