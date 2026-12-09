@@ -1057,6 +1057,8 @@
   "audiobook_auto_transcribe_without_text_hint": "ダウンロードに EPUB やテキストファイルがない場合、文字起こし結果を字幕ブックとして追加します。本文がないと字幕の精度は下がります。",
   "audiobook_background_play": "終了後も再生を続ける",
   "audiobook_background_play_hint": "オフのときはリーダーを離れるとオーディオブックの再生が停止します。オンにするとバックグラウンドで再生を続けます。",
+  "audiobook_card_remove": "Remove audiobook",
+  "audiobook_card_remove_confirm": "Remove the audiobook from this book? The book stays in your library; only its audio and subtitles are removed.",
   "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "オーディオブックを削除",
   "audiobook_delete_confirm": "添付されたオーディオブックを削除しますか？音声ファイルはこのデバイスから削除されます。",

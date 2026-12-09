@@ -1057,6 +1057,8 @@
   "audiobook_auto_transcribe_without_text_hint": "عندما لا يحتوي التنزيل على EPUB أو ملف نصي، يُضاف التفريغ ككتاب ترجمات. بدون نص الكتاب تكون الترجمات أقل دقة.",
   "audiobook_background_play": "متابعة التشغيل بعد الخروج",
   "audiobook_background_play_hint": "عند الإيقاف، يتوقف تشغيل الكتاب الصوتي عند مغادرة القارئ. فعّله لمتابعة التشغيل في الخلفية.",
+  "audiobook_card_remove": "Remove audiobook",
+  "audiobook_card_remove_confirm": "Remove the audiobook from this book? The book stays in your library; only its audio and subtitles are removed.",
   "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "حذف الكتاب الصوتي",
   "audiobook_delete_confirm": "حذف الكتاب الصوتي المرفق؟ سيتم إزالة ملفات الصوت من هذا الجهاز.",

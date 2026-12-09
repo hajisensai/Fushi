@@ -458,20 +458,12 @@ class AudiobookRepository {
     bool propagateDeletion = false,
     bool deleteLocalFiles = false,
   }) async {
-    final AudiobookIdentityRow? identityRow = await (_db.select(
-      _db.audiobookIdentities,
-    )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
-    if (identityRow == null) return const LocalFileDeleteReport();
-    final AudiobookIdentity identity = AudiobookIdentity.fromRow(identityRow);
-    final String? bookKey = identity.bookKey;
-    final AudiobookRow? audiobookRow = bookKey == null
-        ? null
-        : await (_db.select(
-            _db.audiobooks,
-          )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
-    final List<SrtBookRow> srtRows = await (_db.select(
-      _db.srtBooks,
-    )..where((t) => t.audiobookId.equals(audiobookId))).get();
+    final _IdentityDeletionRows? rows = await _identityDeletionRows(
+      audiobookId,
+    );
+    if (rows == null) return const LocalFileDeleteReport();
+    final AudiobookIdentity identity = rows.identity;
+    final List<SrtBookRow> srtRows = rows.srtRows;
     final (SyncTombstoneKind, String)? tombstone = !propagateDeletion
         ? null
         : switch (identity.binding) {
@@ -507,23 +499,62 @@ class AudiobookRepository {
 
     if (!deleteLocalFiles) return const LocalFileDeleteReport();
     LocalFileDeleteReport report = const LocalFileDeleteReport();
-    // 坏掉的登记清单读出即 null（[StoredPathListConverter]）= **没登记**：一次解码失败绝不
-    // 能把删除范围升级成别的什么（见 `audiobook_local_files.dart`）。本机解析不了的登记
-    // 路径是空串，删除清单直接跳过。
-    for (final List<StoredPathElement>? registered
-        in <List<StoredPathElement>?>[
-          audiobookRow?.audioPathsJson,
-          for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
-        ]) {
-      report = report.merge(
-        await deleteAudiobookLocalFiles(
+    for (final List<String>? registered in rows.registeredAudioPaths) {
+      report = report.merge(await deleteAudiobookLocalFiles(registered));
+    }
+    return report;
+  }
+
+  /// [audiobookId] 名下有没有可删的用户原件——删除确认框据此决定摆不摆「同时删除本地
+  /// 文件」勾选框。看的就是 [deleteAudiobookIdentity] 带 `deleteLocalFiles: true` 时会删的
+  /// 那几份登记清单（`audiobooks` 行与名下**每一条** `srt_books` 行，同一个快照
+  /// [_identityDeletionRows]）：勾选框与真实删除范围只有一个来源，不会出现「有原件可删却
+  /// 不给勾」或反过来（两行登记可能分叉，见 `SrtBookRepository.relocateAudioPaths`）。
+  Future<bool> identityHasLocalFiles(String audiobookId) async {
+    final _IdentityDeletionRows? rows = await _identityDeletionRows(
+      audiobookId,
+    );
+    if (rows == null) return false;
+    for (final List<String>? registered in rows.registeredAudioPaths) {
+      if (await resolveAudiobookHasLocalFiles(registered)) return true;
+    }
+    return false;
+  }
+
+  /// [deleteAudiobookIdentity] 与 [identityHasLocalFiles] 共用的删前快照；身份不存在时 null。
+  Future<_IdentityDeletionRows?> _identityDeletionRows(
+    String audiobookId,
+  ) async {
+    final AudiobookIdentityRow? identityRow = await (_db.select(
+      _db.audiobookIdentities,
+    )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
+    if (identityRow == null) return null;
+    final AudiobookIdentity identity = AudiobookIdentity.fromRow(identityRow);
+    final AudiobookRow? audiobookRow = identity.bookKey == null
+        ? null
+        : await (_db.select(
+            _db.audiobooks,
+          )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
+    final List<SrtBookRow> srtRows = await (_db.select(
+      _db.srtBooks,
+    )..where((t) => t.audiobookId.equals(audiobookId))).get();
+    return _IdentityDeletionRows(
+      identity: identity,
+      srtRows: srtRows,
+      registeredAudioPaths: <List<String>?>[
+        // 坏掉的登记清单读出即 null（[StoredPathListConverter]）= **没登记**：一次解码
+        // 失败绝不能把删除范围升级成别的什么（见 `audiobook_local_files.dart`）。本机
+        // 解析不了的登记路径是空串，删除清单直接跳过。
+        for (final List<StoredPathElement>? registered
+            in <List<StoredPathElement>?>[
+              audiobookRow?.audioPathsJson,
+              for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
+            ])
           registered == null
               ? null
               : rootRegistry.localPathsOrEmpty(registered),
-        ),
-      );
-    }
-    return report;
+      ],
+    );
   }
 
   // ── playback state (audiobook_progress / audiobook_playback_settings) ──
@@ -650,4 +681,21 @@ class AudiobookRepository {
   // 这里曾有一个 `_audiobookToCompanion(Audiobook)`：把整个模型摊成每列都是
   // `Value(...)` 的 companion 去做整行覆盖。它随 `saveAudiobook` 一起删除——
   // 只要这个函数还在，就总有人凭空造模型再写全行，把没碰的列清空（BUG-1678）。
+}
+
+/// [AudiobookRepository._identityDeletionRows] 的删前快照。
+final class _IdentityDeletionRows {
+  const _IdentityDeletionRows({
+    required this.identity,
+    required this.srtRows,
+    required this.registeredAudioPaths,
+  });
+
+  final AudiobookIdentity identity;
+
+  /// 身份名下全部 `srt_books` 行（墓碑判据用）。
+  final List<SrtBookRow> srtRows;
+
+  /// 「同时删除本地文件」会删的各份登记清单（本机路径；null = 没登记）。
+  final List<List<String>?> registeredAudioPaths;
 }

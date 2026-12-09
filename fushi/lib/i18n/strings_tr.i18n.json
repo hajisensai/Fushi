@@ -1057,6 +1057,8 @@
   "audiobook_auto_transcribe_without_text_hint": "Bir indirmede EPUB veya metin dosyası yoksa dökümü altyazı kitabı olarak ekle. Kitap metni olmadan altyazılar daha az doğrudur.",
   "audiobook_background_play": "Çıkıştan sonra çalmaya devam et",
   "audiobook_background_play_hint": "Kapalıyken, okuyucudan çıktığınızda sesli kitap çalması durur. Arka planda çalmaya devam etmek için açın.",
+  "audiobook_card_remove": "Remove audiobook",
+  "audiobook_card_remove_confirm": "Remove the audiobook from this book? The book stays in your library; only its audio and subtitles are removed.",
   "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Sesli kitabı sil",
   "audiobook_delete_confirm": "Ekli sesli kitap silinsin mi? Ses dosyaları bu cihazdan kaldırılacak.",

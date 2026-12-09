@@ -109,6 +109,20 @@ void main() {
       expect(fired, <String>['reimport', 'make']);
     });
 
+    test('有声书卡：移除有声书排在重新导入之后、制作之前，中性色', () {
+      final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
+        reimportAudiobook: () => fired.add('reimport'),
+        removeAudiobook: () => fired.add('remove'),
+        makeAudiobook: () => fired.add('make'),
+      );
+      expect(labels(actions), <String>[
+        t.srt_book_reimport,
+        t.audiobook_card_remove,
+        t.audiobook_studio_title,
+      ]);
+      expect(emphasis(actions), <bool>[true, false, false]);
+    });
+
     test('纯字幕书卡（不能进工作室）：只有重新导入，且是主色', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         reimportAudiobook: () => fired.add('reimport'),

@@ -2936,10 +2936,11 @@ class AnotherPopupPart {
       'Widget build(BuildContext context)',
       '  Widget _buildAttachedView(Audiobook ab)',
     );
+    // 删除有声书的确认流程是有声工作台与书架卡菜单共用的顶层函数（拍板 pr4880b）。
     final String removeDialog = _functionSource(
       audiobookImportSource,
-      'Future<void> _removeAudiobook(Audiobook ab) async',
-      '  Future<Directory> _ensurePersistDir()',
+      'Future<bool> confirmAndRemoveAudiobook({',
+      'class AudiobookImportDialogFrame',
     );
     final String audiobookFrame = _sectionSource(
       audiobookImportSource,
