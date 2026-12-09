@@ -4366,9 +4366,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     )) {
       final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
         url,
-        // 纯音频流（YouTube audio-only / 外挂音轨）不是 HLS；音视频同轨的流与播放器
-        // 打开的是同一种容器。
-        isHls: audioOnly ? Future<bool>.value(false) : controller.isHlsStream(),
+        // 音视频同轨的流与播放器打开的是同一种容器；纯音频流（YouTube audio-only /
+        // 扩展的外挂音轨）播放器不单独报容器——扩展给的外挂音轨常是分片伪装成图片的
+        // HLS（反馈 MvAdeotHAK），不能当「不是 HLS」，交给登记时按正文判。
+        isHls: audioOnly ? null : controller.isHlsStream(),
         headers: headers,
       );
       await relayed.ready;
