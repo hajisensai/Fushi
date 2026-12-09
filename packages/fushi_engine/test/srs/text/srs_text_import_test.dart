@@ -69,13 +69,17 @@ void main() {
   );
 
   Future<List<SrsNoteView>> allNotes() async {
-    final Map<String, SrsNoteView?> m = await store.notes(
-      await store.entityIds(SrsEntityKind.note),
-    );
-    return <SrsNoteView>[
-      for (final SrsNoteView? n in m.values)
-        if (n != null && n.deletedAt == null) n,
-    ]..sort((SrsNoteView a, SrsNoteView b) => a.createdAt - b.createdAt);
+    final List<SrsNoteView> out = <SrsNoteView>[];
+    // notes() 一次至多 kSrsNoteViewsMax 条（BUG-5651）：大文件的用例按块读。
+    await store.forEachNoteViews(await store.entityIds(SrsEntityKind.note), (
+      Map<String, SrsNoteView?> m,
+    ) {
+      for (final SrsNoteView? n in m.values) {
+        if (n != null && n.deletedAt == null) out.add(n);
+      }
+    });
+    return out
+      ..sort((SrsNoteView a, SrsNoteView b) => a.createdAt - b.createdAt);
   }
 
   String first(SrsNoteView n) => n.field(lapis.fields[0].id);
@@ -452,7 +456,7 @@ void main() {
             matchScope: SrsTextMatchScope.noteType,
           );
       Future<List<String>> guids(SrsDbStore s) async => <String>[
-        for (final SrsNoteView? n in (await s.notes(
+        for (final SrsNoteView? n in (await s.notesForTesting(
           await s.entityIds(SrsEntityKind.note),
         )).values)
           if (n != null && n.deletedAt == null) n.guid,

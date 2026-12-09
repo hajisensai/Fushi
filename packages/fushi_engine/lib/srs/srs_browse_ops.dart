@@ -51,6 +51,31 @@ class SrsBatchOutcome {
   final SrsBatchRevert? revert;
 }
 
+/// 浏览页撤销栈的步数上限：与 Anki 相同（rslib/src/undo/mod.rs `UNDO_LIMIT = 30`，`end_step` 先截到 29 步再压入新
+/// 的一步，注释原话是限住内存里留着的步数）。每一步的撤销凭据带着那次改动全部键的改前 / 改后值（全选一万多条
+/// 查找替换就是一万多份字段正文），不设上限时整页会话里做过的每一次大批量都留在内存里（BUG-5651）。
+const int kSrsBatchUndoLimit = 30;
+
+/// 浏览页的撤销栈：后进先出，至多 [kSrsBatchUndoLimit] 步，压入第 31 步时丢掉最老的一步（同 Anki）。
+class SrsBatchUndoStack {
+  final List<SrsBatchRevert> _steps = <SrsBatchRevert>[];
+
+  bool get isEmpty => _steps.isEmpty;
+  int get length => _steps.length;
+
+  /// 压入一步（[revert] 为 null = 这次没有改动，不压）。
+  void push(SrsBatchRevert? revert) {
+    if (revert == null) return;
+    if (_steps.length >= kSrsBatchUndoLimit) {
+      _steps.removeRange(0, _steps.length - kSrsBatchUndoLimit + 1);
+    }
+    _steps.add(revert);
+  }
+
+  /// 弹出最近的一步；空栈抛 [StateError]。
+  SrsBatchRevert pop() => _steps.removeLast();
+}
+
 /// 一批卡片同一个标志键写成 [after]（当前值已经是它的卡不写，没有修改记录的卡写一条同值记录只是噪音）。
 Future<SrsBatchOutcome> _cardFieldBatch(
   SrsCollection store,
@@ -148,12 +173,11 @@ Future<SrsBatchOutcome> srsBatchEditTags(
     for (final String t in remove) t.toLowerCase(),
   };
   final List<SrsFieldChange> changes = <SrsFieldChange>[];
-  // 笔记按块一次预读（以前每条笔记各查三次，BUG-3543）。
-  for (final MapEntry<String, SrsNoteView?> e in (await store.notes(
-    noteIds,
-  )).entries) {
-    final String id = e.key;
-    final SrsNoteView? n = e.value;
+  // 只要现有标签：读笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-5651：以前整批读视图连同修改记录，
+  // 全选一万多条改标签先把几 GB 的正文与历史收进内存）。按输入顺序出改动。
+  final Map<String, SrsNoteState> states = await store.noteStates(noteIds);
+  for (final String id in noteIds.toSet()) {
+    final SrsNoteState? n = states[id];
     if (n == null) continue;
     final List<String> next = <String>[
       for (final String t in n.tags)
