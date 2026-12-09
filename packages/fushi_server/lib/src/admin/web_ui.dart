@@ -238,6 +238,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="lib-pane" id="lib-pane-contents">
 <p class="note">已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。</p>
 <div class="lc-filters"><div class="segmented" id="lc-type" role="radiogroup" aria-label="类型"></div><div class="segmented" id="lc-source" role="radiogroup" aria-label="来源"></div><label class="field lc-search"><input type="text" id="lc-q" placeholder="搜索标题" aria-label="搜索标题" spellcheck="false"></label></div>
+<p class="note" id="lc-locked" hidden></p>
 <div class="setting-list is-surface" id="lib-contents"><div class="skeleton"></div><div class="skeleton"></div></div>
 </div>
 <div class="lib-pane" id="lib-pane-roots" hidden>
@@ -773,15 +774,15 @@ async function loadUploadFolders(){
 }
 $('#up-lib').addEventListener('change', loadUploadFolders);
 // ── 库 → 内容：服务端对配对设备提供的全部条目（设备推送的、扫描根扫进来的、代下载的） ──
-const LC_TYPES = [['all', T('全部')], ['book', T('书')], ['manga', T('漫画')], ['pdf', 'PDF'], ['audiobook', T('有声书')], ['video', T('视频')]];
+// 类型分组 = app 的库页域（书架 / 漫画库 / 视频库），由服务端按 collectionShelfDomainOf 给出 `domain`，这里不再按格式自己分。
+const LC_TYPES = [['all', T('全部')], ['books', T('书')], ['manga', T('漫画')], ['video', T('视频')]];
 const LC_SOURCES = [['all', T('全部来源')], ['device', T('设备推送')], ['library', T('扫描根与下载')]];
 const LC_FORMAT_LABEL = {epub:'EPUB', manga:T('漫画'), pdf:'PDF', srt:T('字幕书'), video:T('影片')};
 const LC_FORMAT_ICON = {epub:'book', manga:'manga', pdf:'book', srt:'book', video:'video'};
-let lcItems = [];
+let lcItems = [], lcLockedHidden = 0;
 const lcPick = (id) => (document.querySelector(`input[name="${id}"]:checked`)||{}).value || 'all';
-const lcTypeOf = (x) => x.format==='epub'||x.format==='srt' ? 'book' : x.format;
 function lcMatches(x, type, source, q){
-  if (type==='audiobook' ? !x.audiobook : (type!=='all' && lcTypeOf(x)!==type)) return false;
+  if (type!=='all' && x.domain!==type) return false;
   if (source==='device' && x.source!=='device') return false;
   if (source==='library' && x.source==='device') return false;
   return !q || String(x.title).toLowerCase().includes(q);
@@ -802,7 +803,7 @@ function lcRow(x){
   const trail = x.deletable
     ? `<div class="setting-trail more"><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-lc-del="${esc(x.kind)}" data-lc-id="${esc(x.id)}" data-lc-title="${esc(x.title)}">${esc(T('从服务端删除…'))}</button></div></div>`
     : '';
-  return `<div class="setting-row">${lead}<div class="setting-copy"><strong>${esc(x.title)}${tag('', LC_FORMAT_LABEL[x.format]||x.format)}${x.audiobook?tag('', T('含有声书')):''}${lcSourceTag(x)}</strong><small>${esc(meta)}</small></div>${trail}</div>`;
+  return `<div class="setting-row">${lead}<div class="setting-copy"><strong>${esc(x.title)}${tag('', LC_FORMAT_LABEL[x.format]||x.format)}${x.audiobook?tag('', T('含有声书')):''}${x.collection?tag('', T('合集：{0}', x.collection)):''}${lcSourceTag(x)}</strong><small>${esc(meta)}</small></div>${trail}</div>`;
 }
 function renderContents(){
   const type = lcPick('lc-type'), source = lcPick('lc-source'), q = $('#lc-q').value.trim().toLowerCase();
@@ -811,6 +812,8 @@ function renderContents(){
   const shown = lcItems.filter(x=>lcMatches(x, type, source, q));
   const box = $('#lib-contents');
   box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描'), 'libraries');
+  $('#lc-locked').hidden = !lcLockedHidden;
+  $('#lc-locked').textContent = lcLockedHidden ? T('已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。', lcLockedHidden) : '';
   bindMoreMenus(box);
   box.querySelectorAll('[data-lc-del]').forEach(b=>b.onclick=guard(async()=>{
     if (!await ask(T('从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle), true)) return;
@@ -828,10 +831,11 @@ async function loadContents(force){
   if (!force && Date.now() - lcFetchedAt < LC_REFRESH_MS) return;
   lcFetchedAt = Date.now();
   const r = await api('library/contents');
-  const snap = JSON.stringify(r.items || []);
+  const snap = JSON.stringify([r.items || [], r.lockedHidden || 0]);
   if (snap === lcSnapshot && !force) return;
   lcSnapshot = snap;
   lcItems = r.items || [];
+  lcLockedHidden = r.lockedHidden || 0;
   renderContents();
 }
 $('#lc-source').innerHTML = LC_SOURCES.map(([k,l],i)=>`<label><input type="radio" name="lc-source" value="${k}"${i?'':' checked'}><span>${esc(l)}</span></label>`).join('');

@@ -202,6 +202,7 @@ void main() {
     final Map<String, dynamic> pushedBook = itemTitled(items, 'Pushed Novel');
     expect(pushedBook['kind'], 'book');
     expect(pushedBook['format'], 'epub');
+    expect(pushedBook['domain'], 'books');
     expect(pushedBook['source'], 'device');
     expect(pushedBook['deletable'], isTrue);
     expect(pushedBook['addedAt'], 1700000000000);
@@ -209,6 +210,8 @@ void main() {
     final Map<String, dynamic> scannedManga = itemTitled(items, 'Vol');
     expect(scannedManga['kind'], 'book');
     expect(scannedManga['format'], 'manga');
+    // 类型分组与 app 书架同一判据（collectionShelfDomainOf）：漫画住漫画库，不挤进「书」。
+    expect(scannedManga['domain'], 'manga');
     expect(scannedManga['source'], 'root');
     expect(scannedManga['libraryId'], 'm');
     expect(scannedManga['deletable'], isFalse);
@@ -216,6 +219,7 @@ void main() {
     final Map<String, dynamic> pushedVideo = itemTitled(items, 'Pushed Clip');
     expect(pushedVideo['kind'], 'video');
     expect(pushedVideo['format'], 'video');
+    expect(pushedVideo['domain'], 'video');
     expect(pushedVideo['source'], 'device');
     expect(pushedVideo['deletable'], isTrue);
 
@@ -320,6 +324,38 @@ void main() {
     expect((r.json! as Map)['reason'], 'not_device_content');
     expect((r.json! as Map)['source'], 'root');
     expect(await db.getAllEpubBooks(), hasLength(1));
+  });
+
+  test('上锁的作品不列出（与 app 没解锁一致）、也不能在这里删', () async {
+    final (:AdminApi api, ctx: _) = await build(
+      libraries: const <LibraryRootConfig>[],
+    );
+    await addDeviceBook('Secret');
+    await addDeviceBook('Open');
+    await db.setMediaLocked(TagHostKind.epub, 'Secret', true);
+
+    final ({int status, Object? json}) r = await call(
+      api,
+      'GET',
+      'library/contents',
+    );
+    final Map<String, dynamic> body = Map<String, dynamic>.from(r.json! as Map);
+    expect(
+      <Object?>[
+        for (final Object? i in body['items'] as List) (i! as Map)['title'],
+      ],
+      <String>['Open'],
+    );
+    expect(body['lockedHidden'], 1);
+
+    final ({int status, Object? json}) del = await call(
+      api,
+      'DELETE',
+      'library/contents/books/Secret',
+    );
+    expect(del.status, 409);
+    expect((del.json! as Map)['reason'], 'locked');
+    expect(await db.getEpubBook('Secret'), isNotNull);
   });
 
   test('不存在的条目 404', () async {

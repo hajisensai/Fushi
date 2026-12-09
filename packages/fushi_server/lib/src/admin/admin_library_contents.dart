@@ -104,16 +104,28 @@ class AdminLibraryContents {
         .listBooks();
     final List<RemoteVideoInfo> videos = await ctx.host.libraryService
         .listVideos();
-    final List<Map<String, Object?>> bookItems = <Map<String, Object?>>[
+    // 上锁的作品（私密标记，含上锁合集的成员）：app 里没解锁就不出现；WebUI 没有解锁会话，
+    // 同样不列（标题与封面不外露），只回隐藏条数让页面说明。
+    final List<RemoteBookInfo> shownBooks = <RemoteBookInfo>[
       for (final RemoteBookInfo b in books)
+        if (!b.locked) b,
+    ];
+    final List<RemoteVideoInfo> shownVideos = <RemoteVideoInfo>[
+      for (final RemoteVideoInfo v in videos)
+        if (!v.locked) v,
+    ];
+    final List<Map<String, Object?>> bookItems = <Map<String, Object?>>[
+      for (final RemoteBookInfo b in shownBooks)
         bookJson(b, origins.of(bookSources[b.bookKey ?? b.title])),
     ]..sort(_newestFirst);
     final List<Map<String, Object?>> videoItems = <Map<String, Object?>>[
-      for (final RemoteVideoInfo v in videos)
+      for (final RemoteVideoInfo v in shownVideos)
         videoJson(v, origins.of(videoSources[v.id])),
     ]..sort(_newestFirst);
     return <String, Object?>{
       'items': <Object?>[...bookItems, ...videoItems],
+      'lockedHidden':
+          books.length - shownBooks.length + videos.length - shownVideos.length,
     };
   }
 
@@ -136,6 +148,8 @@ class AdminLibraryContents {
       addedAt: b.importedAt,
       progressPercent: b.progressPercent,
       audiobook: b.hasAudiobook,
+      domain: collectionShelfDomainOf(b.kind, isManga: b.format == 'manga'),
+      collection: b.collection?.collectionName,
       cover: b.hasEmbeddedCover || b.coverPath != null
           ? 'host/library/books/${Uri.encodeComponent(id)}/cover'
           : null,
@@ -162,6 +176,8 @@ class AdminLibraryContents {
       addedAt: v.importedAt,
       progressPercent: percent,
       sizeBytes: v.sizeBytes,
+      domain: CollectionShelfDomain.video,
+      collection: v.collection?.collectionName,
       cover: v.hasCover
           ? 'host/library/videos/${v.id.split('/').map(Uri.encodeComponent).join('/')}/cover'
           : null,
@@ -172,6 +188,9 @@ class AdminLibraryContents {
   ///
   /// - `kind`：`book` | `video`；`id`：删除路径（`contents/books|videos/<id>`）的 `<id>` 段；
   /// - `format`：`epub` | `manga` | `pdf` | `srt` | `video`；`audiobook`：书带配对有声书；
+  /// - `domain`：库页域（`books` | `manga` | `video`），与 app 书架 / 漫画库 / 视频库同一判据
+  ///   （[collectionShelfDomainOf]），WebUI 的类型分组只认它、不自己按格式再分一套；
+  ///   `collection`：所属合集名（与 app 书架的合集分组同源，可缺）；
   /// - `source` / `libraryId`：见库文档；`deletable`：只有 `device` 来源可删；
   /// - `addedAt`（毫秒，可缺）、`progressPercent`（0..100）、`sizeBytes`（只有视频有）、
   ///   `cover`（admin 相对路径，经互联代调取封面；没有封面则缺）。
@@ -183,6 +202,8 @@ class AdminLibraryContents {
     required LibraryContentOrigin origin,
     required int? addedAt,
     required int progressPercent,
+    required CollectionShelfDomain domain,
+    String? collection,
     bool audiobook = false,
     int? sizeBytes,
     String? cover,
@@ -191,6 +212,8 @@ class AdminLibraryContents {
     'id': id,
     'title': title,
     'format': format,
+    'domain': domain.name,
+    if (collection != null) 'collection': collection,
     if (audiobook) 'audiobook': true,
     'source': origin.source.name,
     if (origin.libraryId != null) 'libraryId': origin.libraryId,
@@ -200,6 +223,22 @@ class AdminLibraryContents {
     if (sizeBytes != null) 'sizeBytes': sizeBytes,
     if (cover != null) 'cover': cover,
   };
+
+  Future<bool> _isLocked(LibraryContentKind kind, String id) async {
+    switch (kind) {
+      case LibraryContentKind.book:
+        for (final RemoteBookInfo b
+            in await ctx.host.libraryService.listBooks()) {
+          if ((b.bookKey ?? b.title) == id) return b.locked;
+        }
+      case LibraryContentKind.video:
+        for (final RemoteVideoInfo v
+            in await ctx.host.libraryService.listVideos()) {
+          if (v.id == id) return v.locked;
+        }
+    }
+    return false;
+  }
 
   Future<CtlReply> _delete(LibraryContentKind kind, String id) async {
     final int? sourceId;
@@ -212,6 +251,15 @@ class AdminLibraryContents {
         final VideoBookRow? row = await ctx.db.getVideoBookByBookUid(id);
         if (row == null) return _err(404, tr('没有这个视频', 'No such video'));
         sourceId = row.sourceId;
+    }
+    if (await _isLocked(kind, id)) {
+      return _json(<String, Object?>{
+        'error': tr(
+          '这一条已上锁（私密），WebUI 没有解锁会话，不能在这里删除；请在 app 里解锁后处理',
+          'This item is locked (private) and the WebUI has no unlock session, so it cannot be deleted here; unlock it in the app first',
+        ),
+        'reason': 'locked',
+      }, status: 409);
     }
     final LibraryContentOrigin origin = (await _OriginResolver.load(
       ctx,

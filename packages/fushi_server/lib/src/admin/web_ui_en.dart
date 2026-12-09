@@ -787,6 +787,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '入库于 {0}': 'Added {0}',
   '从服务端删除…': 'Delete from server…',
   '含有声书': 'With audiobook',
+  '合集：{0}': 'Collection: {0}',
+  '已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。':
+      '{0} locked items are not listed here; unlock them in the app to see them.',
   '没有符合筛选的条目': 'Nothing matches these filters',
   '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
