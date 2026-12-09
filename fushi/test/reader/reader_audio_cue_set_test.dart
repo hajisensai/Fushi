@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audio_cue_set.dart';
@@ -11,7 +13,6 @@ import 'package:fushi_compute/fushi_compute.dart' show MatchableOffset;
 /// 页面怎么把它们接起来（解绑时 clear、prime 时 adopt、查词时 cueForOffset……）由
 /// 阅读器页合并语料的源码守卫钉住；这里钉对象自身的语义。
 
-/// 相邻两条隔 400 秒：CuesToEpub.splitChapters 按 10 分钟切，0..1 一章、2..3 一章。
 AudioCue _cue(int i, {String fragment = '', String? text}) => AudioCue()
   ..bookKey = 'book'
   ..chapterHref = 'c.xhtml'
@@ -27,6 +28,13 @@ String _hit(int section, int start, int end) => SubtitleRematchCodec.encodeHit(
   normCharStart: start,
   normCharEnd: end,
 );
+
+/// 生成的正文：第 0 章带句 0..1，第 1 章带句 2..3（`data-cue-id` 与 CuesToEpub 同形）。
+GeneratedBodyCueChapters _body() =>
+    GeneratedBodyCueChapters.fromChapterXhtmls(<String?>[
+      '<p><span data-cue-id="0">a</span><span data-cue-id="1">b</span></p>',
+      '<p><span data-cue-id="2">c</span><span data-cue-id="3">d</span></p>',
+    ]);
 
 void main() {
   group('ReaderAudioCueSet', () {
@@ -72,7 +80,7 @@ void main() {
           _cue(i, fragment: _hit(0, i * 10, i * 10 + 5)),
       ];
       set.adoptAllCues(cues);
-      set.rebuildSrtChapterMap(cues);
+      set.adoptSrtChapters(_body());
       expect(set.hasSrtChapterMap, isTrue);
 
       set.clear();
@@ -86,13 +94,10 @@ void main() {
       expect(set.slotResolved, isTrue);
     });
 
-    test('SRT 切章映射：句号 → 切章序号与首末句号，越界为 null', () {
+    test('SRT 映射从正文读回：句号 → 正文章号与首末句号，越界为 null', () {
       final ReaderAudioCueSet set = ReaderAudioCueSet();
-      final List<AudioCue> cues = <AudioCue>[
-        for (int i = 0; i < 4; i++) _cue(i),
-      ];
       expect(set.srtChapterOf(0), isNull);
-      set.rebuildSrtChapterMap(cues);
+      set.adoptSrtChapters(_body());
       expect(set.srtChapterOf(1), 0);
       expect(set.srtChapterOf(2), 1);
       expect(set.srtChapterOf(9), isNull);
@@ -101,15 +106,48 @@ void main() {
       expect(set.srtChapterRange(2), isNull);
       expect(set.srtChapterRange(-1), isNull);
 
-      // ensure 不覆盖已建的映射。
-      set.ensureSrtChapterMap(<AudioCue>[_cue(0)]);
-      expect(set.srtChapterRange(1), (2, 3));
-
-      // 空 cue 也算建过（与旧实现一致：空表，不再重建）。
+      // 正文里没有 cue span（配对进用户 EPUB 的书）：读回过、但查询一律 null。
       final ReaderAudioCueSet empty = ReaderAudioCueSet()
-        ..rebuildSrtChapterMap(const <AudioCue>[]);
+        ..adoptSrtChapters(GeneratedBodyCueChapters.empty());
       expect(empty.hasSrtChapterMap, isTrue);
       expect(empty.srtChapterRange(0), isNull);
+      expect(empty.srtChapterOf(0), isNull);
+    });
+
+    test('ensureSrtChapterMap：只对 SRT 书读，一次绑定只读一次，解绑后迟到的结果作废', () async {
+      final ReaderAudioCueSet set = ReaderAudioCueSet();
+      int reads = 0;
+      Future<GeneratedBodyCueChapters> read() async {
+        reads++;
+        return _body();
+      }
+
+      await set.ensureSrtChapterMap(read);
+      expect(reads, 0, reason: '没挂 SRT 书不读正文');
+
+      set.bindSrtBook('srt-1');
+      await Future.wait(<Future<void>>[
+        set.ensureSrtChapterMap(read),
+        set.ensureSrtChapterMap(read),
+      ]);
+      await set.ensureSrtChapterMap(read);
+      expect(reads, 1);
+      expect(set.srtChapterOf(3), 1);
+
+      // 读盘期间解绑（换书）：旧绑定的结果不能落到新绑定上。
+      set.clear();
+      set.bindSrtBook('srt-2');
+      final Completer<GeneratedBodyCueChapters> slow =
+          Completer<GeneratedBodyCueChapters>();
+      final Future<void> stale = set.ensureSrtChapterMap(() => slow.future);
+      set.clear();
+      set.bindSrtBook('srt-3');
+      slow.complete(_body());
+      await stale;
+      expect(set.hasSrtChapterMap, isFalse);
+      await set.ensureSrtChapterMap(read);
+      expect(reads, 2);
+      expect(set.hasSrtChapterMap, isTrue);
     });
 
     test('查词坐标索引：命中本章区间，换列表实例后重建', () {
@@ -129,7 +167,7 @@ void main() {
       expect(set.cueForOffset(second, 3, const MatchableOffset(12)), second[0]);
     });
 
-    test('SRT 按句子文本反查：只在本切章里找，先全等再包含；非 SRT 书为 null', () {
+    test('SRT 按句子文本反查：只在正文本章里找，先全等再包含；非 SRT 书为 null', () {
       final ReaderAudioCueSet set = ReaderAudioCueSet();
       final List<AudioCue> cues = <AudioCue>[
         _cue(0, text: 'alpha line'),
@@ -141,7 +179,7 @@ void main() {
       expect(set.srtCueForSentence('alpha line', 0), isNull);
 
       set.bindSrtBook('srt-1');
-      set.rebuildSrtChapterMap(cues);
+      set.adoptSrtChapters(_body());
       expect(set.srtCueForSentence(' alpha line ', 1), same(cues[2]));
       expect(set.srtCueForSentence('alpha line', 0), same(cues[0]));
       expect(set.srtCueForSentence('say gamma now', 1), same(cues[3]));
@@ -150,7 +188,7 @@ void main() {
       expect(set.srtCueForSentence('beta line', 9), same(cues[1]));
     });
 
-    test('SRT 制卡候选：本切章的 cue；没有切章映射时全书；非 SRT 书为 null', () {
+    test('SRT 制卡候选：正文本章的 cue；没有映射时全书；非 SRT 书为 null', () {
       final ReaderAudioCueSet set = ReaderAudioCueSet();
       final List<AudioCue> cues = <AudioCue>[
         for (int i = 0; i < 4; i++) _cue(i),
@@ -160,7 +198,7 @@ void main() {
 
       set.bindSrtBook('srt-1');
       expect(set.srtMiningCues(0), same(cues));
-      set.rebuildSrtChapterMap(cues);
+      set.adoptSrtChapters(_body());
       expect(set.srtMiningCues(1), <AudioCue>[cues[2], cues[3]]);
       expect(set.srtMiningCues(5), same(cues));
     });

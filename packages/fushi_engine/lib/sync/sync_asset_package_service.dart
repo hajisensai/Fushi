@@ -676,6 +676,7 @@ class SyncAssetPackageService {
             title: title,
             author: author,
             cues: bodyCues,
+            audioPaths: playableAudioPaths,
             policy: const DuplicatePolicy.suffix(),
           );
     final String bodyKey = priorBody?.bookKey ?? createdBodyKey!;
@@ -755,6 +756,7 @@ class SyncAssetPackageService {
         title: title,
         author: author,
         cues: bodyCues,
+        audioPaths: playableAudioPaths,
       );
     }
   }
@@ -992,6 +994,10 @@ class SyncAssetPackageService {
             for (final Object? raw in _listValue(manifest, 'cues'))
               _audioCueFromManifest(uid, raw),
           ],
+          audioPaths: await resolvePlayableAudiobookAudioPaths(
+            local.audioPathsJson,
+            rootRegistry.tryResolveNullable(local.audioRoot),
+          ),
         );
       }
       return;

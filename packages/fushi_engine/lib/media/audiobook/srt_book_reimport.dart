@@ -48,6 +48,7 @@ typedef SrtBookBodyRebuilder =
       required EpubBookRow row,
       required SrtBook book,
       required List<AudioCue> cues,
+      required List<String> audioPaths,
     });
 
 /// 覆写正文重建实现。真实实现要跑 isolate 解压 + path_provider 临时目录，单测里
@@ -193,28 +194,26 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       db,
     );
     final RemoteAudioBinding? binding = await bindings.get(uid);
+    // 这次一并换音频就是新音频，否则是书现有的音频（登记顺序，含缺失槽位，下标与
+    // cue 一致）：cue 按它切到各文件，正文的章节边界也按它定（与首次导入同一组输入）。
+    final AudiobookPlaybackFiles? existing = wantAudio
+        ? null
+        : await resolveAudiobookPlaybackFiles(audioPaths: book.audioPaths);
+    final List<String> bookAudioPaths =
+        existing?.paths ?? audioPaths ?? const <String>[];
     final bool streamsFromServer =
-        binding != null &&
-        !wantAudio &&
-        !(await resolveAudiobookPlaybackFiles(
-          audioPaths: book.audioPaths,
-        )).hasLocalAudio;
+        binding != null && existing != null && !existing.hasLocalAudio;
     if (binding != null && streamsFromServer) {
       cues = splitCuesAcrossTracks(cues, <AudioTrackSpan>[
         for (final RemoteAudioTrack t in binding.tracks) t.span,
       ]);
     } else {
-      // 本机音频：单时间轴字幕按各文件实测时长切（BUG-4279）。这次一并换音频就按
-      // 新音频切，否则按书现有的音频。
+      // 本机音频：单时间轴字幕按各文件实测时长切（BUG-4279）。
       cues = takeSplit(
         await splitSingleTimelineCuesAcrossAudioFiles(
           cues: cues,
           subtitlePath: subtitlePath,
-          audioPaths: wantAudio
-              ? audioPaths
-              : (await resolveAudiobookPlaybackFiles(
-                  audioPaths: book.audioPaths,
-                )).paths,
+          audioPaths: bookAudioPaths,
         ),
       );
     }
@@ -245,6 +244,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
           row: bodyRow,
           book: book,
           cues: cues,
+          audioPaths: bookAudioPaths,
         );
       }
 
@@ -357,6 +357,7 @@ Future<bool> _rebuildGeneratedBody({
   required EpubBookRow row,
   required SrtBook book,
   required List<AudioCue> cues,
+  required List<String> audioPaths,
 }) => rebuildGeneratedSubtitleBody(
   db: db,
   row: row,
@@ -364,4 +365,5 @@ Future<bool> _rebuildGeneratedBody({
   title: book.title,
   author: book.author,
   cues: cues,
+  audioPaths: audioPaths,
 );

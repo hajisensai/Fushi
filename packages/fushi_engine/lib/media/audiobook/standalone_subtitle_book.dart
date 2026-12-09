@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_chapter_probe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -146,6 +147,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
         title: title,
         author: author,
         cues: cues,
+        audioPaths: audioPaths,
         policy: policy,
         tempDir: tempDir,
         onConverted: () =>
@@ -307,12 +309,17 @@ bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
 /// 不带正文，收端按同一份 cue 再生成）共用这一份。阅读器按**文本相等**把 cue 配回
 /// 正文，所以正文只能由与库里 cue 相同的那组 cue 生成。[onConverted] 在 EPUB 文件
 /// 写好、开始入库前回调一次（进度用）。
+///
+/// [audioPaths]：这本书的音频文件（下标 = `AudioCue.audioFileIndex`），章节边界
+/// 由它们的内嵌章节标记 / 文件边界决定（[writeGeneratedSubtitleBodyEpub]）；没有
+/// 音频（流式书）传空。
 Future<String> importGeneratedSubtitleBody({
   required FushiDatabase db,
   required String uid,
   required String title,
   String? author,
   required List<AudioCue> cues,
+  required List<String> audioPaths,
   required DuplicatePolicy policy,
   Directory? tempDir,
   void Function()? onConverted,
@@ -320,11 +327,12 @@ Future<String> importGeneratedSubtitleBody({
   final Directory tmp = tempDir ?? scratchSessionDirectory();
   final File epub = File(p.join(tmp.path, 'cues_to_epub_$uid.epub'));
   try {
-    await CuesToEpub.convert(
+    await writeGeneratedSubtitleBodyEpub(
       title: title,
-      cues: cues,
-      outputPath: epub.path,
       author: author,
+      cues: cues,
+      audioPaths: audioPaths,
+      outputPath: epub.path,
     );
     onConverted?.call();
     return await EpubImporter.importFromPath(
@@ -359,6 +367,10 @@ Future<EpubBookRow?> generatedSubtitleBodyRow(
 /// 用 [cues] 重新生成正文并就地替换 [row] 的解压树与章节元数据。返回是否替换成功；
 /// 失败只记日志并返回 false（旧正文已由原子替换回滚复位：cue 与正文暂时对不上，
 /// 但书仍可读，比让整次导入失败好）。
+///
+/// [audioPaths] 同 [importGeneratedSubtitleBody]：首次导入与重建走同一个
+/// [writeGeneratedSubtitleBodyEpub]，同样的 cue + 音频得到同样的章节。重建会换掉
+/// 章节划分，按章号记的阅读位置 / 书签（`sectionIndex`）随之指向新章。
 Future<bool> rebuildGeneratedSubtitleBody({
   required FushiDatabase db,
   required EpubBookRow row,
@@ -366,16 +378,18 @@ Future<bool> rebuildGeneratedSubtitleBody({
   required String title,
   String? author,
   required List<AudioCue> cues,
+  required List<String> audioPaths,
 }) async {
   File? epub;
   try {
     final Directory tmp = scratchSessionDirectory();
     epub = File(p.join(tmp.path, 'cues_to_epub_${uid}_rebuild.epub'));
-    await CuesToEpub.convert(
+    await writeGeneratedSubtitleBodyEpub(
       title: title,
-      cues: cues,
-      outputPath: epub.path,
       author: author,
+      cues: cues,
+      audioPaths: audioPaths,
+      outputPath: epub.path,
     );
     final RebuiltEpubTree parsed = await EpubImporter.rebuildExtractedInPlace(
       epubFilePath: epub.path,
@@ -404,4 +418,28 @@ Future<bool> rebuildGeneratedSubtitleBody({
       engineLog.log('rebuildGeneratedSubtitleBody.cleanup', e, stack);
     }
   }
+}
+
+/// 字幕书正文 EPUB 的**唯一**生成入口（首次导入、互联收包、重新导入 / 重新下载
+/// 时的重建都经这里）：探测 [audioPaths] 的章节结构（[probeAudioFileChapterSources]，
+/// 只在有 cue、有音频时探）再交给 [CuesToEpub.convert]，章节边界的优先级见
+/// [planCueChapters]。没有 ffprobe 的宿主照样能生成，只是没有内嵌章节标记可用。
+Future<void> writeGeneratedSubtitleBodyEpub({
+  required String title,
+  String? author,
+  required List<AudioCue> cues,
+  required List<String> audioPaths,
+  required String outputPath,
+}) async {
+  final List<AudioFileChapterSource> audioFiles =
+      cues.isEmpty || audioPaths.isEmpty
+      ? const <AudioFileChapterSource>[]
+      : await probeAudioFileChapterSources(audioPaths);
+  await CuesToEpub.convert(
+    title: title,
+    cues: cues,
+    audioFiles: audioFiles,
+    outputPath: outputPath,
+    author: author,
+  );
 }
