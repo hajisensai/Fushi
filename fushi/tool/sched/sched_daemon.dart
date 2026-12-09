@@ -2195,9 +2195,15 @@ class SchedDaemon {
     );
     final int? room = n.memRoomMbAt(_nowUs);
     final bool measured = _measuredOn(n.name).containsKey(j.memKey);
+    // Never held to a room of 0: DIST_MEM_NEED_MB=0 is "no estimate" to the
+    // worker, which then admits the batch unchecked (worker_proc.sh
+    // wp_mem_admit) -- on the very machine with no room at all. A node
+    // without room is unavailable to every job instead ([_roomOf]).
     return SchedRemoteMemory(
       capMb: capMb,
-      needMb: room != null && !measured && need > room ? room : need,
+      needMb: room != null && room > 0 && !measured && need > room
+          ? room
+          : need,
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
   }
@@ -2307,7 +2313,8 @@ class SchedDaemon {
       final int? room = n.memRoomMbAt(now);
       if (room == null) continue;
       final int one = _remoteMemory(j, n, units: 1).needMb;
-      if (one > room) {
+      // A room of 0 admits no batch, whatever it needs.
+      if (room <= 0 || one > room) {
         why[n.name] =
             'its room is $room MB (what its worker admits with no other '
             'fushi work there) < the $one MB a batch of this needs';

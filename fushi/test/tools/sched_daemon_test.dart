@@ -2805,6 +2805,44 @@ void main() {
       expect(u.why, contains('its room is 5952 MB'));
       expect(r1.runCount, runs, reason: 'nothing was sent to be refused');
     });
+
+    test('a node with no room (idle below its floor) gets no batch: an '
+        'unmeasured job is not sent with a 0 MB estimate, which the worker '
+        'would take for none and admit unchecked', () async {
+      // 16384 MB: floor 2048; idle 1500 -> room 0.
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..memIdleMb = 1500;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        stalledFor: const Duration(milliseconds: 500),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(d.debugWorld().nodes.last.memRoomMb, 0);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            1,
+            localAllowed: false,
+            kind: SchedJobKind.analyze,
+            work: const SchedAnalyzeWork(
+              options: <String>[],
+              paths: <String>['lib'],
+            ),
+            bookMb: 19456,
+            capMb: 16384,
+          ),
+        ),
+      );
+      await _until(() => ev.whereType<SchedUnplaceable>().isNotEmpty);
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.stalled, isTrue, reason: 'unavailable for now, not never');
+      expect(u.why, contains('its room is 0 MB'));
+      expect(r1.runCount, 0, reason: 'nothing was sent with need 0');
+      expect(r1.memoryAsked, isEmpty);
+    });
   });
 
   // Decision infra-sched-private-daemon-fairness: a private daemon (a
