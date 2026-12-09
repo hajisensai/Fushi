@@ -333,13 +333,38 @@ void main() {
         expect(gate, contains('sys.exit(1)'));
       },
     );
+    test('需要 ci-required 的 job 不用 success() 判上游：快门跳过的 job 会让它整条链判假', () {
+      final List<String> jobs = RegExp(
+        r'^  ([a-z][a-z0-9-]*):$',
+        multiLine: true,
+      ).allMatches(mainWorkflow).map((Match m) => m.group(1)!).toList();
+      // 自检：认得出 gate-status，免得扫描塌了照样绿。
+      expect(jobs, contains('gate-status'));
+      for (final String name in jobs) {
+        final String body = job(name);
+        if (!RegExp(
+          r'^    needs: .*\bci-required\b',
+          multiLine: true,
+        ).hasMatch(body)) {
+          continue;
+        }
+        expect(
+          RegExp(
+            r'^    if: \$\{\{ success\(\)',
+            multiLine: true,
+          ).hasMatch(body),
+          isFalse,
+          reason: '$name 的 job 级 if 用了 success()，ci-required 绿了它也会被跳过',
+        );
+      }
+    });
     test('gate-status：ci-required 绿了才跑、只给 PR 头提交写 gate=success，fork 跳过', () {
       final String g = job('gate-status');
       expect(g, contains('    needs: [ci-required]'));
       expect(
         g,
         contains(
-          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
+          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
         ),
       );
       expect(g, contains('statuses: write'));
