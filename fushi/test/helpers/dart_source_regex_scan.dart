@@ -498,11 +498,24 @@ class _All<T extends AstNode> extends GeneralizingAstVisitor<void> {
   }
 }
 
+/// [scope] 子树里（含它自己）类型为 [T] 的节点，源码顺序；只读。
+///
+/// 按 (节点, 类型) 记住结果：语法树建好后不再变，数据流在同一个作用域上会反复问同一种
+/// 节点（每个名字的定义、每处写入都从作用域重新收一遍），不记的话全树扫描大半时间花在
+/// 重复遍历同一棵子树上。记在节点上（[Expando]），语法树被回收时一起回收。
 List<T> _all<T extends AstNode>(AstNode scope) {
-  final _All<T> v = _All<T>();
-  scope.accept(v);
-  return v.found;
+  final Map<Type, List<AstNode>> byType = _allMemo[scope] ??=
+      <Type, List<AstNode>>{};
+  return (byType[T] ??= () {
+        final _All<T> v = _All<T>();
+        scope.accept(v);
+        return List<T>.unmodifiable(v.found);
+      }())
+      as List<T>;
 }
+
+final Expando<Map<Type, List<AstNode>>> _allMemo =
+    Expando<Map<Type, List<AstNode>>>('_all');
 
 /// `.dart` 路径（正则原文里转义过的 `\.dart` 不算）。
 final RegExp _dartPath = RegExp(r'(?<!\\)\.dart\b');
@@ -749,12 +762,8 @@ class _Program {
   _Unit? load(String path) {
     if (_byPath.containsKey(path)) return _byPath[path];
     _byPath[path] = null;
-    final String source = tree.text(path);
-    if (source.isEmpty) return null;
-    final CompilationUnit cu = parseString(
-      content: source,
-      throwIfDiagnostics: false,
-    ).unit;
+    final CompilationUnit? cu = tree.parsed(path);
+    if (cu == null) return null;
     final _Unit u = _Unit(this, path, cu);
     _byPath[path] = u;
     _byUnit[cu] = u;

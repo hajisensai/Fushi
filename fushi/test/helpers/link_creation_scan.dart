@@ -3,7 +3,7 @@
 ///
 /// - Dart：按**静态类型**认——`create` / `createSync` 的接收者（含变量、字段、
 ///   级联、`Link.fromUri(...)`、tear-off）的静态类型是 dart:io 的 `Link`（或其子类型）。
-///   要带类型解析（`AnalysisContextCollection`），所以只解析同时出现 `Link` 与
+///   要带类型解析（各包共用的分析上下文，analysis_collections.dart），所以只解析同时出现 `Link` 与
 ///   `create` 字样的文件。另外按下面的脚本规则扫 Dart 的代码 token（不含注释），
 ///   认出经子进程建链接的写法（`Process.run('cmd', ['/c', 'mklink', '/J', ...])`）。
 ///   已知边界：一个文件里不出现 `Link` 字样、却拿到别处 API
@@ -20,7 +20,6 @@ library;
 
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/token.dart';
@@ -29,7 +28,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:path/path.dart' as p;
 
-import 'sdk_dart_executable.dart';
+import 'analysis_collections.dart';
 
 final RegExp _scriptLinkCreation = RegExp(
   r'mklink'
@@ -86,18 +85,12 @@ Future<Set<String>> dartFilesCreatingLinks(Iterable<String> paths) async {
       candidates.add(abs);
     }
   }
-  if (candidates.isEmpty) return out;
-  final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: candidates,
-    // Under flutter_tester the analyzer would infer the SDK from the running
-    // executable (engine artifacts), which is not a Dart SDK.
-    sdkPath: File(sdkDartExecutable()).parent.parent.path,
-  );
   for (final String path in candidates) {
-    final SomeResolvedUnitResult r = await collection
-        .contextFor(path)
-        .currentSession
-        .getResolvedUnit(path);
+    // 与其它带类型解析的守卫共用每个包的分析上下文与落盘的链接结果
+    // （analysis_collections.dart）。
+    final SomeResolvedUnitResult r = await analysisCollectionFor(
+      packageRootOf(p.dirname(path)),
+    ).contextFor(path).currentSession.getResolvedUnit(path);
     if (r is! ResolvedUnitResult) {
       throw StateError('could not resolve $path: $r');
     }
