@@ -10846,7 +10846,7 @@
   "shortcut_scope_controller_lookup": "Mode pencarian kontroler",
   "shortcut_scope_controller_lookup_note": "Berfungsi saat mode pencarian aktif (tahan L1 atau tekan Select; pilih di Umum › Keyboard & kontroler)",
   "shortcut_scope_dictionary_popup": "Popup kamus",
-  "shortcut_scope_dictionary_popup_note": "Berfungsi saat pointer berada di atas popup kamus",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Navigasi fokus",
   "shortcut_scope_global": "Global",
   "shortcut_scope_global_external": "Global (eksternal aplikasi)",

@@ -238,12 +238,20 @@ void main() {
         expect(overlays, hasLength(1), reason: '$surface 须恰好声明一处弹窗覆盖层');
         final int overlay = overlays.single;
         expect(layers[overlay].scope, ShortcutScope.dictionaryPopup);
-        // 键盘 + 手柄：滚轮由弹窗 WebView 的 JS 消费，不在 Dart 侧解析；键盘曾经不在
-        // 这里，弹窗的键盘绑定除视频页手接的制卡外全部按了没反应（BUG-5968）。
-        expect(layers[overlay].channels, <ShortcutChannel>{
-          ShortcutChannel.keyboard,
-          ShortcutChannel.gamepad,
-        }, reason: '$surface 的弹窗覆盖层须同时覆盖键盘与手柄');
+        // 覆盖层覆盖弹窗 scope 开放的每一条通道（不另列通道表）：键盘曾经不在另列的
+        // 表里，弹窗的键盘绑定除视频页手接的制卡外全部按了没反应（BUG-5968）；滚轮
+        // 不在表里，弹窗开着时指针在字幕 / 正文上的 Alt+滚轮解析不到弹窗动作。
+        for (final ShortcutAction action in ShortcutAction.actionsForScope(
+          ShortcutScope.dictionaryPopup,
+        )) {
+          for (final ShortcutChannel channel in action.channels) {
+            expect(
+              layers[overlay].covers(action, channel),
+              isTrue,
+              reason: '$surface 的弹窗覆盖层不覆盖 ${action.key} 的 ${channel.name}',
+            );
+          }
+        }
         final List<ShortcutLayerDispatch> before = <ShortcutLayerDispatch>[
           for (int i = 0; i < overlay; i++) layers[i].dispatch,
         ];

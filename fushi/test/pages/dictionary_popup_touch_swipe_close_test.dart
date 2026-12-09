@@ -323,6 +323,7 @@ void main() {
       return buildTestApp(
         SizedBox.expand(
           child: LookupDismissBarrier(
+            shortcutSurface: null,
             onTapDismiss: (_) {},
             onSwipeDismiss: onSwipeDismiss,
             swipeEnabled: swipeEnabled,

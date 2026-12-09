@@ -325,13 +325,20 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void onDismissBarrierNonPrimaryButton(PointerDownEvent event) {
     // 「解析到但没执行」不认领：那等价于键盘侧「明明 ignored 却返回 handled」，会把
     // 同一按钮上 universal / global 的合法绑定白白挡掉。
+    // 与弹窗表面回传同一个落地（[routeDictionaryPopupInputToken]）：没声明界面的宿主
+    // 那里弹窗动作的鼠标键也在这一半生效。
     dispatchClaimedMouseAction(event, () {
       final String? token = dictionaryPopupPointerToken(
         buttons: event.buttons,
         spec: dictionaryPopupInputSpec,
       );
       if (token == null) return false;
-      return onDictionaryPopupInputToken(token);
+      return routeDictionaryPopupInputToken(
+        registry: appModel.shortcutRegistry,
+        token: token,
+        hostSurface: dictionaryPopupInputSurface,
+        onHostToken: onDictionaryPopupInputToken,
+      );
     });
   }
 
@@ -1033,6 +1040,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                             ReaderFushiSource.instance.enableTouchSwipeToClose,
                         sensitivity:
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
+                        shortcutSurface: dictionaryPopupInputSurface,
                         onPointerHover: onDismissBarrierHover,
                         onPointerSignal: onDismissBarrierPointerSignal,
                         // 弹窗可见时唯一还能接到指针的地方（barrier 命中行为

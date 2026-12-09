@@ -826,6 +826,13 @@ enum WheelDirection {
     }
     return null;
   }
+
+  /// 一次滚轮滚动的方向，[dy] 取 `PointerScrollEvent.scrollDelta.dy`；为 0（纯横滚）
+  /// 返回 null。设置页的两处滚轮录制与运行时解析（查词弹窗矩形之外的滚轮，
+  /// `LookupDismissBarrier`）共用这一个折叠函数，与 popup.js 按 `deltaY` 符号取方向
+  /// 同口径——录到的方向与按下时解析的方向不会各折各的。
+  static WheelDirection? fromScrollDy(double dy) =>
+      dy > 0 ? down : (dy < 0 ? up : null);
 }
 
 /// 「修饰键 + 滚轮方向」绑定（Yomitan 式 Alt+滚轮）。裸滚轮永远是滚动内容，故这个

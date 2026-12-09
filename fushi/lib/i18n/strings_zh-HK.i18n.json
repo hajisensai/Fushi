@@ -10846,7 +10846,7 @@
   "shortcut_scope_controller_lookup": "手柄查詞模式",
   "shortcut_scope_controller_lookup_note": "查詞模式開啟時生效（按住 L1 或按 Select 進入，在「通用 › 鍵盤與手柄」裡選擇）",
   "shortcut_scope_dictionary_popup": "查詞彈窗",
-  "shortcut_scope_dictionary_popup_note": "滑鼠位於查詞彈窗上時生效",
+  "shortcut_scope_dictionary_popup_open_note": "查詞彈窗打開時生效，滑鼠不必停在彈窗上",
   "shortcut_scope_focus_navigation": "焦點導航",
   "shortcut_scope_global": "全域",
   "shortcut_scope_global_external": "全局（應用外）",
