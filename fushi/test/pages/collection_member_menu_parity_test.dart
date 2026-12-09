@@ -14,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-2969：合集详情页成员的右键 / 长按菜单曾是详情页自绘的「打开 / 移出」两项，
 /// 与书架书卡的菜单（标签 / 标记读完 / 删除 / 重命名…）不是一回事——合集内选不了
@@ -239,14 +240,13 @@ void main() {
 
       // 按类：全 lib 不许再有人手动失效这条流（失效只会重订阅，掩盖漏推）。
       final List<String> offenders = <String>[
-        for (final FileSystemEntity f in Directory(
+        for (final SourceFile f in dartSourcesUnder(
           'lib',
-        ).listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              RegExp(
-                r'invalidate\(\s*completedEpubBookKeysProvider',
-              ).hasMatch(maskComments(f.readAsStringSync())))
+          generated: GeneratedSources.include,
+        ))
+          if (RegExp(
+            r'invalidate\(\s*completedEpubBookKeysProvider',
+          ).hasMatch(f.masked))
             f.path,
       ];
       expect(offenders, isEmpty);

@@ -1,7 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +8,7 @@ import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart'
     show DartSource, namedArgumentOf, nodesOf;
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 一个弹窗构造点：所在文件、行号、有没有接回传桥（`onHostInputToken:`）、路由。
 typedef _Site = ({String path, int line, bool bridged, String routing});
@@ -149,20 +147,15 @@ void main() {
     const String layerFile =
         'lib/src/pages/implementations/dictionary_popup_layer.dart';
 
-    _Source read(File f) {
-      final String src = f.readAsStringSync();
-      return (
-        path: f.path.replaceAll(r'\', '/'),
-        src: src,
-        code: maskCommentsAndStrings(src),
-      );
-    }
+    _Source read(SourceFile f) =>
+        (path: f.path, src: f.text, code: f.maskedCode);
 
     final List<_Source> files = <_Source>[
-      for (final FileSystemEntity f in Directory(
+      for (final SourceFile f in dartSourcesUnder(
         'lib',
-      ).listSync(recursive: true))
-        if (f is File && f.path.endsWith('.dart')) read(f),
+        generated: GeneratedSources.include,
+      ))
+        read(f),
     ];
 
     // 构造点与实参按语法树取（注释 / 字符串里的同名文本不是 AST 节点），不用正则从

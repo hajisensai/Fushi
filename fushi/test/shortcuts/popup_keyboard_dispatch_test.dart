@@ -23,7 +23,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
 import '../helpers/motion_gate_scan.dart' show libraryOf;
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-5968：查词弹窗的键盘绑定（上 / 下一个词条、制卡、发音）在每个 app 内宿主上都要
 /// 按得动——此前只有视频页手接的制卡一个键可达，「上 / 下一个词条」「发音」在设置里配得
@@ -387,13 +387,12 @@ void main() {
     };
 
     Iterable<({String path, String src})> libSources() sync* {
-      for (final FileSystemEntity f in Directory(
+      for (final SourceFile f in dartSourcesUnder(
         'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String path = f.path.replaceAll(r'\', '/');
-        if (coreFiles.contains(path)) continue;
-        yield (path: path, src: maskCommentsAndStrings(f.readAsStringSync()));
+        generated: GeneratedSources.include,
+      )) {
+        if (coreFiles.contains(f.path)) continue;
+        yield (path: f.path, src: f.maskedCode);
       }
     }
 

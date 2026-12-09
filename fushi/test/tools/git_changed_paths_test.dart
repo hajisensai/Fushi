@@ -1,4 +1,4 @@
-// tests-for-changes: tool/**
+// tests-for-changes: fushi/tool/**
 // Which paths a change touched (tool/test_flow/git_changed_paths.dart): a
 // rename lists both paths, and no tool under fushi/tool asks git for changed
 // paths any other way.
