@@ -13,6 +13,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:path/path.dart' as p;
 
 import '../../ops/book_metadata_test_fixture.dart';
 import '../../helpers/pump_real_until.dart';
@@ -33,7 +34,7 @@ void main() {
     thumbs = await Directory.systemTemp.createTemp('fushi_art_clear_');
     itemScrape = ItemScrapeStore(
       db,
-      imagesDirectory: Directory('${thumbs.path}/items'),
+      imagesDirectory: Directory(p.join(thumbs.path, 'items')),
     );
     store = BookArtStore.of(thumbs, database: db, itemScrape: itemScrape);
     await store.write(
@@ -152,7 +153,7 @@ void main() {
     }
     late String foreign;
     await tester.runAsync(() async {
-      final File banner = File('${thumbs.path}/banner.png')
+      final File banner = File(p.join(thumbs.path, 'banner.png'))
         ..writeAsBytesSync(
           img.encodePng(img.Image(width: 16, height: 9)..clear()),
         );
@@ -170,7 +171,7 @@ void main() {
           ),
         );
       }
-      final File other = File('${thumbs.path}/anilist.png')
+      final File other = File(p.join(thumbs.path, 'anilist.png'))
         ..writeAsBytesSync(
           img.encodePng(
             img.Image(width: 20, height: 9)..clear(img.ColorRgb8(9, 9, 9)),
