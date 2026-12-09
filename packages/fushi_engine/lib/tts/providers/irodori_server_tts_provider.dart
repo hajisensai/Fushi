@@ -4,8 +4,14 @@
 /// - `POST /v1/audio/voices`（multipart `file` + `voice_id`）上传参考音频建声音，
 ///   `DELETE /v1/audio/voices/{id}` 删除上传过的声音（[IrodoriServerVoiceApi]）。
 ///
-/// 逐句语气（[TtsDirectedSynthesis]）：情绪 + 语气说明拼进 `irodori.caption`，标注的
-/// 语速偏移走顶层 `speed`（见 [irodoriServerSpeechRequest]）。
+/// 服务端有两代互不兼容的请求契约（[IrodoriServerModelVersion]）：v4（2026-12-07 之前
+/// 的服务端，`irodori.caption`）与 v5（之后的服务端只认 v5，`voice_caption` /
+/// `style_caption`，发 `caption` 直接 400）。服务端给不出可靠的代际（版本号一直是
+/// 0.1.0，`/health` 的 checkpoint 用户可改），所以代际记在预设里（[modelVersionKey]）。
+///
+/// 逐句语气（[TtsDirectedSynthesis]）：情绪 + 语气说明进 v4 的 `irodori.caption` /
+/// v5 的 `irodori.style_caption`，标注的语速偏移走顶层 `speed`（见
+/// [irodoriServerSpeechRequest]）。
 ///
 /// 与 [IrodoriTtsDescriptor]（所有者自己的有声书工作台，`/api/quick/*`、端口 7870）是
 /// 两个引擎：接口、端口、声音来源都不同，两者并存。
@@ -23,13 +29,35 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
+/// 服务端跑的模型代际 = 它认的请求契约。持久化值是 [name]（预设参数
+/// [IrodoriServerTtsDescriptor.modelVersionKey]）；缺省 / 认不出按 [v4]（这个参数加入
+/// 之前建的预设都是对着 v4 服务端配的）。
+enum IrodoriServerModelVersion {
+  /// v4.1-Small / -MF、v4-Large：一个 `caption` 同时描述声音与说法，可以和参考音频同用。
+  v4,
+
+  /// v5-Small：`voice_caption`（谁在说，只能配内置 `none` 声音）+ `style_caption`
+  /// （怎么说，任何声音都能配）。
+  v5;
+
+  static IrodoriServerModelVersion parse(String raw) =>
+      raw.trim() == v5.name ? v5 : v4;
+}
+
 class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
   const IrodoriServerTtsDescriptor();
 
   static const String providerId = 'irodori_server';
   static const String endpointKey = 'endpoint';
   static const String voiceKey = 'voice';
+  static const String modelVersionKey = 'model_version';
+
+  /// v4：声音设定（谁在说 + 怎么说）；v5：声音描述（谁在说），只在声音是
+  /// [noReferenceVoice] 时生效——服务端不许它和参考音频同用。
   static const String captionKey = 'caption';
+
+  /// v5 的说法（Style caption），任何声音都生效；v4 不用。
+  static const String styleCaptionKey = 'style_caption';
   static const String apiKeyKey = 'api_key';
 
   /// 官方默认端口（`IRODORI_PORT`）。
@@ -65,12 +93,20 @@ class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
       affectsAudio: false,
     ),
     TtsParamSpec(
+      key: modelVersionKey,
+      kind: TtsParamKind.choice,
+      required: true,
+      defaultValue: 'v4',
+      choices: <String>['v4', 'v5'],
+    ),
+    TtsParamSpec(
       key: voiceKey,
       kind: TtsParamKind.voice,
       required: true,
       defaultValue: noReferenceVoice,
     ),
     TtsParamSpec(key: captionKey, kind: TtsParamKind.text),
+    TtsParamSpec(key: styleCaptionKey, kind: TtsParamKind.text),
     TtsParamSpec(
       key: apiKeyKey,
       kind: TtsParamKind.secret,
@@ -78,17 +114,55 @@ class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
     ),
   ];
 
+  /// 这份预设对着哪一代服务端。
+  static IrodoriServerModelVersion versionOf(TtsVoicePreset preset) =>
+      IrodoriServerModelVersion.parse(preset.param(modelVersionKey));
+
+  /// 与 [irodoriServerSpeechRequest] 同一规则：说法只有 v5 用；声音描述 v4 总用，
+  /// v5 只配内置 [noReferenceVoice]（服务端不许它和参考音频同用）。
+  @override
+  bool paramApplies(TtsVoicePreset preset, String key) => switch (key) {
+    styleCaptionKey => versionOf(preset) == IrodoriServerModelVersion.v5,
+    captionKey =>
+      versionOf(preset) == IrodoriServerModelVersion.v4 ||
+          preset.param(voiceKey, fallback: noReferenceVoice).trim() ==
+              noReferenceVoice,
+    _ => true,
+  };
+
   /// 声音 id 只在一台服务上有意义：端口进身份（与工作台引擎同一做法），换端口后
-  /// 不复用另一台服务合成的缓存。
+  /// 不复用另一台服务合成的缓存。用不上的参数（[paramApplies]）不进身份。
+  ///
+  /// [modelVersionKey] 与 [styleCaptionKey] 是后加的参数：v4 预设的身份不带这两项，
+  /// 与加参数之前逐字节相同，已合成的缓存继续命中；v5 才进身份。
   @override
   Map<String, Object?> audioIdentity(TtsVoicePreset preset) {
     final Uri? uri = Uri.tryParse(
       preset.param(endpointKey, fallback: defaultEndpoint).trim(),
     );
-    return <String, Object?>{
+    final Map<String, Object?> identity = <String, Object?>{
       ...super.audioIdentity(preset),
       'port': uri?.port ?? 0,
-    };
+    }..removeWhere((String key, Object? _) => !paramApplies(preset, key));
+    if (versionOf(preset) == IrodoriServerModelVersion.v4) {
+      identity.remove(modelVersionKey);
+    } else {
+      identity[modelVersionKey] = IrodoriServerModelVersion.v5.name;
+    }
+    return identity;
+  }
+
+  /// 从服务的声音列表里选声音时，把列表带回的模型代际（[IrodoriServerTtsProvider.listVoices]
+  /// 读 `/health` 得来）一起写进预设；认不出代际时不动用户已选的值。
+  @override
+  Map<String, String?> paramsForPickedOption(
+    String paramKey,
+    TtsVoice? option,
+  ) {
+    final String? detected = option?.attributes[modelVersionKey];
+    return paramKey == voiceKey && detected != null
+        ? <String, String?>{modelVersionKey: detected}
+        : const <String, String?>{};
   }
 
   @override
@@ -96,7 +170,9 @@ class IrodoriServerTtsDescriptor extends TtsProviderDescriptor {
       IrodoriServerTtsProvider(
         endpoint: preset.param(endpointKey, fallback: defaultEndpoint),
         voice: preset.param(voiceKey, fallback: noReferenceVoice),
+        version: versionOf(preset),
         caption: preset.param(captionKey),
+        styleCaption: preset.param(styleCaptionKey),
         apiKey: preset.param(apiKeyKey),
         host: host,
       );
@@ -115,11 +191,12 @@ Map<String, String> _authHeaders(String apiKey) => <String, String>{
 };
 
 /// 官方服务能逐句表达的演出字段（纯函数，测试直接调）：
-/// - 情绪 + 语气说明：`irodori.caption`（Voice Design 描述）。上游 v4 系列（服务端
+/// - 情绪 + 语气说明：v4 进 `irodori.caption`（Voice Design 描述）。上游 v4 系列（服务端
 ///   钉的 v4.1-Small / -MF、v4-Large）的 caption 与参考音频可以同时用，模型卡原话
 ///   「use the caption to guide emotion, style, or environment while keeping the base
 ///   voice characteristics aligned with the reference audio」；不带 caption 条件的旧
 ///   checkpoint 由运行时忽略 caption（`inference_runtime.py` 的 `has_caption_text`）。
+///   v5 进 `irodori.style_caption`（「how the text is spoken」，任何声音都能配）。
 /// - 语速：顶层 `speed`（OpenAI 字段，服务端 `SpeechRequest.speed`，0.25..4.0，按
 ///   `duration_scale / speed` 缩放预测时长，即真实的语速）。
 /// - 音高 / 音量：接口没有，不声明（也就不会把情绪折成这两项）。
@@ -139,11 +216,15 @@ class IrodoriServerTtsProvider extends TtsProvider
     required this.caption,
     required this.apiKey,
     required TtsHost host,
+    this.version = IrodoriServerModelVersion.v4,
+    this.styleCaption = '',
   }) : _base = irodoriServerBaseUri(endpoint),
        _client = host.httpClientFactory();
 
   final String voice;
+  final IrodoriServerModelVersion version;
   final String caption;
+  final String styleCaption;
   final String apiKey;
   final Uri? _base;
   final HttpClient _client;
@@ -189,7 +270,9 @@ class IrodoriServerTtsProvider extends TtsProvider
           irodoriServerSpeechRequest(
             text: text,
             voice: voice,
+            version: version,
             caption: caption,
+            styleCaption: styleCaption,
             direction: direction,
           ),
         ),
@@ -203,6 +286,8 @@ class IrodoriServerTtsProvider extends TtsProvider
     return const TtsResult(format: TtsAudioFormat.wav);
   }
 
+  /// 每个声音带上服务端的模型代际（[irodoriServerVersionFromHealth]，认不出就不带），
+  /// 选中时由 [IrodoriServerTtsDescriptor.paramsForPickedOption] 快照进预设。
   @override
   Future<List<TtsVoice>> listVoices({TtsCancelToken? cancel}) async {
     final Uri? base = _base;
@@ -213,10 +298,43 @@ class IrodoriServerTtsProvider extends TtsProvider
       headers: _authHeaders(apiKey),
       cancel: cancel,
     );
+    final IrodoriServerModelVersion? detected = await _detectVersion(
+      base,
+      cancel,
+    );
     return <TtsVoice>[
       for (final IrodoriServerVoice v in parseIrodoriServerVoices(raw))
-        TtsVoice(id: v.id, displayName: v.id, locale: 'ja'),
+        TtsVoice(
+          id: v.id,
+          displayName: v.id,
+          locale: 'ja',
+          attributes: <String, String>{
+            if (detected != null)
+              IrodoriServerTtsDescriptor.modelVersionKey: detected.name,
+          },
+        ),
     ];
+  }
+
+  /// `GET /health`（两代服务端都有、都不要鉴权）。只是预选用的提示：拿不到（老服务端
+  /// 没这个口、网络抖）就是「不知道」，声音列表照常给，代际留给用户选。
+  Future<IrodoriServerModelVersion?> _detectVersion(
+    Uri base,
+    TtsCancelToken? cancel,
+  ) async {
+    try {
+      return irodoriServerVersionFromHealth(
+        await ttsGetJson(
+          client: _client,
+          uri: base.replace(path: '/health'),
+          headers: _authHeaders(apiKey),
+          cancel: cancel,
+        ),
+      );
+    } on TtsFailure catch (e) {
+      if (e.code == TtsFailureCode.cancelled) rethrow;
+      return null;
+    }
   }
 
   @override
@@ -226,30 +344,44 @@ class IrodoriServerTtsProvider extends TtsProvider
 /// `POST /v1/audio/speech` 的请求体（纯函数，测试直接调）。整句已由调用方切好，服务端
 /// 的长文本分块照默认；播放倍速由本地播放器控制。
 ///
-/// [direction]（已按 [kIrodoriServerDirectionSupport] 过滤）：
-/// - 情绪 / 语气说明 → [ttsDeliveryInstruction] 接在预设 caption 后面
-///   （[irodoriCaptionWithDelivery]）；
-/// - 语速偏移 → `speed = 1 + rateOffset`（夹到服务端的 0.25..4.0）。
-/// 没有演出参数时请求体与以前逐字节相同（不发 `speed`，caption 只是预设的）。
+/// 按 [version] 生成对应代际的契约；[direction]（已按 [kIrodoriServerDirectionSupport]
+/// 过滤）：
+/// - 情绪 / 语气说明 → [ttsDeliveryInstruction]：v4 接在预设 [caption] 后面，v5 接在
+///   预设 [styleCaption] 后面（都经 [irodoriCaptionWithDelivery]）；
+/// - 语速偏移 → `speed = 1 + rateOffset`（夹到服务端的 0.25..4.0），两代相同。
+///
+/// v5 的 [caption] 是声音描述（`voice_caption`），只在声音是
+/// [IrodoriServerTtsDescriptor.noReferenceVoice] 时发：上游运行时拒绝它和参考音频
+/// 同用（`request.py`「voice_caption cannot be combined with a speaker reference」）。
+/// v4 没有演出参数时请求体与以前逐字节相同（不发 `speed`，caption 只是预设的）。
 Map<String, Object?> irodoriServerSpeechRequest({
   required String text,
   required String voice,
+  IrodoriServerModelVersion version = IrodoriServerModelVersion.v4,
   String caption = '',
+  String styleCaption = '',
   TtsDirection direction = TtsDirection.none,
 }) {
-  final String fullCaption = irodoriCaptionWithDelivery(
-    caption,
-    ttsDeliveryInstruction(direction),
-  );
+  final String? instruction = ttsDeliveryInstruction(direction);
+  final String voiceId = voice.trim();
+  final Map<String, Object?> options = switch (version) {
+    IrodoriServerModelVersion.v4 => <String, Object?>{
+      'caption': irodoriCaptionWithDelivery(caption, instruction),
+    },
+    IrodoriServerModelVersion.v5 => <String, Object?>{
+      if (voiceId == IrodoriServerTtsDescriptor.noReferenceVoice)
+        'voice_caption': caption.trim(),
+      'style_caption': irodoriCaptionWithDelivery(styleCaption, instruction),
+    },
+  }..removeWhere((String _, Object? v) => v is String && v.isEmpty);
   final double? speed = irodoriServerSpeed(direction.rateOffset);
   return <String, Object?>{
     'model': IrodoriServerTtsDescriptor.modelName,
     'input': text,
-    'voice': voice.trim(),
+    'voice': voiceId,
     'response_format': 'wav',
     if (speed != null) 'speed': speed,
-    if (fullCaption.isNotEmpty)
-      'irodori': <String, Object?>{'caption': fullCaption},
+    if (options.isNotEmpty) 'irodori': options,
   };
 }
 
@@ -278,6 +410,39 @@ String irodoriCaptionWithDelivery(String caption, String? instruction) {
   final bool closed = RegExp(r'[。．.！!？?」』）)]$').hasMatch(base);
   return closed ? '$base$extra' : '$base。$extra';
 }
+
+/// `/health` → 服务端加载的模型代际（纯函数，测试直接调）；认不出返回 null。
+///
+/// 服务端没有版本字段（`pyproject` 一直是 0.1.0），只能看 checkpoint：先看实际加载的
+/// `runtime.checkpoint`（没加载时为 null），再看配置的 `model.hf_checkpoint`。官方仓库
+/// 名与 Fushi 本机部署的目录名都带代际（`Irodori-TTS-v4.1-Small`、`Irodori-TTS-v5-Small`、
+/// `…/Irodori-TTS-v5-Small/model.safetensors`）；自己改过名的 checkpoint 认不出，留给
+/// 用户在设置里选。
+IrodoriServerModelVersion? irodoriServerVersionFromHealth(Object? raw) {
+  if (raw is! Map) return null;
+  final Object? runtime = raw['runtime'];
+  final Object? model = raw['model'];
+  for (final Object? value in <Object?>[
+    runtime is Map ? runtime['checkpoint'] : null,
+    model is Map ? model['hf_checkpoint'] : null,
+  ]) {
+    if (value is! String) continue;
+    final RegExpMatch? m = _kIrodoriCheckpointVersion.firstMatch(
+      value.toLowerCase(),
+    );
+    if (m == null) continue;
+    return m.group(1) == '5'
+        ? IrodoriServerModelVersion.v5
+        : IrodoriServerModelVersion.v4;
+  }
+  return null;
+}
+
+/// checkpoint 名里的 `irodori-tts-…v4` / `v5`（`v4.1`、`v5-small`、`600m-v3`… 中的
+/// 代际段）。v3 及更早与 v4 同一套契约（2026-12-07 之前的服务端），按 v4。
+final RegExp _kIrodoriCheckpointVersion = RegExp(
+  r'irodori-tts[^/\\]*?[^a-z0-9]v([2-5])(?![0-9])',
+);
 
 /// 服务上的一个声音。
 class IrodoriServerVoice {

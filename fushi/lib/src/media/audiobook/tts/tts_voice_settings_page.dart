@@ -1121,7 +1121,8 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
           ),
           if (descriptor != null)
             for (final TtsParamSpec spec in descriptor.params)
-              _paramRow(spec, problems.contains(spec.key), field),
+              if (descriptor.paramApplies(_preset, spec.key))
+                _paramRow(spec, problems.contains(spec.key), field),
           if (_localServiceRow() case final Widget row) row,
           if (_voicepeakRow() case final Widget row) row,
           if (descriptor != null &&

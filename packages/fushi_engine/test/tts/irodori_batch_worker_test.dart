@@ -603,17 +603,18 @@ void main() {
     test('启动参数：.venv 解释器 + 脚本 + v4-Large 与编解码器的本地路径', () async {
       final IrodoriInstallLayout layout = IrodoriInstallLayout(
         p.join(dir.path, 'fushi-irodori-tts'),
+        environment: kIrodoriV4Manifest,
       );
       final String script = await writeIrodoriBatchWorkerScript(layout);
       expect(File(script).readAsStringSync(), kIrodoriBatchWorkerScript);
       expect(p.basename(script), kIrodoriBatchWorkerScriptName);
       final IrodoriModelRepo large =
-          kIrodoriManifest.models[IrodoriModelChoice.large]!;
+          kIrodoriV4Manifest.models[IrodoriModelChoice.large]!;
       final IrodoriBatchLaunch launch = irodoriBatchLaunch(
         layout: layout,
         script: script,
         large: large,
-        codec: kIrodoriManifest.codec,
+        codec: kIrodoriV4Manifest.codec,
         source: IrodoriDownloadSource.huggingFace,
       );
       expect(launch.executable, layout.venvPython);
@@ -631,7 +632,7 @@ void main() {
 
     test('v4-Large 清单：13 GB 底模、与 Small 不同的 tokenizer，钉了 revision', () {
       final IrodoriModelRepo large =
-          kIrodoriManifest.models[IrodoriModelChoice.large]!;
+          kIrodoriV4Manifest.models[IrodoriModelChoice.large]!;
       expect(large.repo, 'Aratako/Irodori-TTS-v4-Large');
       expect(large.revision, hasLength(40));
       expect(large.totalBytes, greaterThan(13000000000));

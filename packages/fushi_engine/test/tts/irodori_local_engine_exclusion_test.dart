@@ -10,6 +10,7 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_local_package.dart';
 import 'package:fushi_engine/tts/local/irodori_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
+import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -104,18 +105,25 @@ IrodoriModelRepo _repo(String name, String file) => IrodoriModelRepo(
   ],
 );
 
-/// 与正式清单同一环境指纹，模型换成 1 字节的假文件。
+/// 与正式 v4 清单同一环境指纹，模型换成 1 字节的假文件。
 final IrodoriManifest _manifest = IrodoriManifest(
-  uvVersion: kIrodoriManifest.uvVersion,
-  uvAssets: kIrodoriManifest.uvAssets,
-  pythonVersion: kIrodoriManifest.pythonVersion,
-  server: kIrodoriManifest.server,
-  dependencies: kIrodoriManifest.dependencies,
+  generation: kIrodoriV4Manifest.generation,
+  environmentSubdir: kIrodoriV4Manifest.environmentSubdir,
+  pythonVersion: kIrodoriV4Manifest.pythonVersion,
+  server: kIrodoriV4Manifest.server,
+  dependencies: kIrodoriV4Manifest.dependencies,
   models: <IrodoriModelChoice, IrodoriModelRepo>{
     IrodoriModelChoice.small: _repo('Small', 'model.safetensors'),
     IrodoriModelChoice.large: _repo('Large', 'model.safetensors'),
   },
   codec: _repo('Codec', 'weights.pth'),
+);
+
+final IrodoriCatalog _catalog = IrodoriCatalog(
+  uv: kIrodoriCatalog.uv,
+  generations: <IrodoriServerModelVersion, IrodoriManifest>{
+    IrodoriServerModelVersion.v4: _manifest,
+  },
 );
 
 const IrodoriBatchJob _job = IrodoriBatchJob(
@@ -196,13 +204,14 @@ void main() {
     // 装好的假环境：状态文件 + .venv 解释器 + 三份模型。
     final IrodoriInstallLayout layout = IrodoriInstallLayout(
       p.join(dir.path, kIrodoriInstallSubdir),
+      environment: _manifest,
     );
     File(layout.venvPython)
       ..createSync(recursive: true)
       ..writeAsStringSync('');
     layout.writeState(
       IrodoriInstallState(
-        environmentRevision: _manifest.environmentRevision,
+        environmentRevision: _catalog.environmentRevision(_manifest),
         backend: IrodoriTorchBackend.cpu,
       ),
     );
@@ -224,7 +233,7 @@ void main() {
     engine = IrodoriLocalEngine(
       prefs: prefs,
       httpClientFactory: () => HttpClient(),
-      manifest: _manifest,
+      catalog: _catalog,
       supported: true,
       server: IrodoriLocalServer(
         probe: (int _) async => listening,
