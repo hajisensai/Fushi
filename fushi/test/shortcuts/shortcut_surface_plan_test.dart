@@ -1,6 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-
 import 'package:analyzer/dart/ast/ast.dart' as ast;
 
 import 'package:flutter/services.dart' hide ModifierKey;

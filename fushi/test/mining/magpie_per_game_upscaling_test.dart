@@ -191,8 +191,9 @@ void main() {
       expect(find.byType(MagpieUpscalingModeDialog), findsOneWidget);
       if (tapLabel == null) {
         // 点遮罩取消。
-        Navigator.of(tester.element(find.byType(MagpieUpscalingModeDialog)))
-            .pop();
+        Navigator.of(
+          tester.element(find.byType(MagpieUpscalingModeDialog)),
+        ).pop();
       } else {
         await tester.tap(find.text(tapLabel));
       }
@@ -311,8 +312,9 @@ void main() {
             '（登记表里那条 untyped / unscoped 登记只为让存量行不进 Profile）',
       );
 
-      final String appModel = await File('lib/src/models/app_model.dart')
-          .readAsString();
+      final String appModel = await File(
+        'lib/src/models/app_model.dart',
+      ).readAsString();
       expect(
         appModel.contains(obsoleteKey),
         isFalse,
@@ -360,8 +362,9 @@ void main() {
       // 同一个名字。这样「改布局漏改一处」会红，而「改布局两处都改了」不会假红。
       // 按语法树取常量初值（注释掉的诱饵声明不算）；不是单一字符串常量就 fail。
       final String bundledDirName = stringValue(
-        DartSource.file('lib/src/mining/galgame_helper_installer.dart')
-            .initializer('kGalgameHelperInstallDirectoryName'),
+        DartSource.file(
+          'lib/src/mining/galgame_helper_installer.dart',
+        ).initializer('kGalgameHelperInstallDirectoryName'),
       );
       final String installScript = await File(
         '../native/galgame_hook/tools/install_into_bundle.ps1',

@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // Writing the merge gate's statuses (tool/test_flow/local_gate_status.dart):
 // a lost POST is retried, and what GitHub shows is read back and written
 // again until it is what the gate concluded -- or the gate says which one
@@ -198,4 +199,32 @@ void main() {
     );
     expect(kLocalGateStatusNotWritten, isNot(anyOf(0, 1, 64, 70, 75, 77)));
   });
+
+  test(
+    'every gh call under fushi/tool decodes its output as UTF-8 (runGh)',
+    () {
+      // gh writes UTF-8; Process.run's default decoding is the ANSI code page
+      // on Windows, and a mangled status description crashed the gate before
+      // it wrote `gate`. Only the helper itself names the executable.
+      final RegExp ghCall = RegExp(r"""Process\.run(Sync)?\(\s*['"]gh['"]""");
+      final List<String> offenders = <String>[
+        for (final File f
+            in Directory('tool')
+                .listSync(recursive: true)
+                .whereType<File>()
+                .where((File f) => f.path.endsWith('.dart')))
+          for (final RegExpMatch m in ghCall.allMatches(f.readAsStringSync()))
+            '${f.path.replaceAll(r'\', '/')}@${m.start}',
+      ];
+      final List<String> outside = offenders
+          .where(
+            (String o) =>
+                !o.startsWith('tool/test_flow/local_gate_status.dart@'),
+          )
+          .toList();
+      expect(outside, isEmpty, reason: 'call runGh / runGhSync instead');
+      // Self-check: the scan sees the helper's own two calls (async + sync).
+      expect(offenders, hasLength(2), reason: 'the helper itself: $offenders');
+    },
+  );
 }

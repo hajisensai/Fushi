@@ -27,6 +27,19 @@ const int kStatusWriteAttempts = 4;
 /// Runs `gh` with these arguments.
 typedef GhRunner = Future<ProcessResult> Function(List<String> args);
 
+/// Runs `gh [args]` with its output decoded as UTF-8 -- what gh writes on
+/// every platform. The default ([systemEncoding]) is the ANSI code page on
+/// Windows (GBK here), which mangles any non-ASCII byte in the JSON gh
+/// returns (a status description with `…` broke `jsonDecode` and the gate
+/// crashed before writing `gate`). Every gh call under fushi/tool goes
+/// through this or [runGhSync]; local_gate_status_test keeps it that way.
+Future<ProcessResult> runGh(List<String> args) =>
+    Process.run('gh', args, stdoutEncoding: utf8, stderrEncoding: utf8);
+
+/// [runGh], synchronously.
+ProcessResult runGhSync(List<String> args) =>
+    Process.runSync('gh', args, stdoutEncoding: utf8, stderrEncoding: utf8);
+
 /// The wait before try [n] (n >= 2): 2 s, 4 s, 8 s ...
 Duration statusRetryDelay(int n) => Duration(seconds: 1 << (n - 1));
 

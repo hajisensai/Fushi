@@ -953,7 +953,7 @@ Future<int> _gate(LocalGateOptions o) async {
   String base;
   String? branch;
   if (o.pr != null) {
-    final ProcessResult view = Process.runSync('gh', <String>[
+    final ProcessResult view = runGhSync(<String>[
       'pr',
       'view',
       '${o.pr}',
@@ -1213,9 +1213,7 @@ Future<int> _gate(LocalGateOptions o) async {
 
     // Every status write is retried, and read back before the exit
     // (test_flow/local_gate_status.dart).
-    final GateStatusBook statuses = GateStatusBook(
-      (List<String> args) => Process.run('gh', args),
-    );
+    final GateStatusBook statuses = GateStatusBook(runGh);
     final int verdict = await () async {
       Future<void> report(
         String item,
@@ -1885,7 +1883,7 @@ Future<int> _gate(LocalGateOptions o) async {
         // A local final: the closure this is in cannot promote `branch`.
         final String? hosted = branch;
         if (o.cancelHosted && hosted != null) {
-          final ProcessResult list = await Process.run('gh', <String>[
+          final ProcessResult list = await runGh(<String>[
             'run',
             'list',
             '--repo',
@@ -1904,13 +1902,7 @@ Future<int> _gate(LocalGateOptions o) async {
               hosted,
             );
             for (final int id in ids) {
-              await Process.run('gh', <String>[
-                'run',
-                'cancel',
-                '$id',
-                '--repo',
-                o.repo,
-              ]);
+              await runGh(<String>['run', 'cancel', '$id', '--repo', o.repo]);
             }
             stdout.writeln(
               '  cancelled ${ids.length} hosted run(s) of $hosted still queued / running',
