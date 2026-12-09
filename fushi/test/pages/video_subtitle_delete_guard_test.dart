@@ -197,9 +197,9 @@ void main() {
     expect(menu.contains('label: t.video_subtitle_delete,'), isTrue);
     expect(
       // `\s*\.\s*`：tall style 会在 `.` 之前换行（`await _focusOwnership\n    .guardOverlay(`）。
-      // 菜单走共享 showFushiMenu（showMenu 同签名的自绘菜单）。
+      // 菜单走统一右键菜单 showFushiContextMenu。
       RegExp(
-        r'_focusOwnership\s*\.\s*guardOverlay\(\s*\(\)\s*=>\s*showFushiMenu<bool>\(',
+        r'_focusOwnership\s*\.\s*guardOverlay\(\s*\(\)\s*=>\s*showFushiContextMenu<bool>\(',
       ).hasMatch(menu),
       isTrue,
       reason:

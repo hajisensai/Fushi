@@ -86,9 +86,9 @@ void main() {
         isTrue,
         reason: 'showMenu 须用 controls 子树 context，全屏路由复用同一 builder 才能弹出',
       );
-      // 玻璃重设计：菜单走共享 showFushiMenu（同 showMenu 签名的自绘菜单）。
+      // 右键菜单走统一入口 showFushiContextMenu（指针处、M3E 菜单行）。
       expect(
-        body.contains('showFushiMenu<VoidCallback>('),
+        body.contains('showFushiContextMenu<VoidCallback>('),
         isTrue,
         reason: '用 showMenu 弹 PopupMenu，自带锚点定位',
       );

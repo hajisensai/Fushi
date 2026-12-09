@@ -45,7 +45,9 @@ void main() {
               onPressed: () {
                 result = showFushiMenu<int>(
                   context: context,
-                  position: const RelativeRect.fromLTRB(100, 100, 100, 100),
+                  positionBuilder: fushiMenuPointerPosition(
+                    const Offset(100, 100),
+                  ),
                   items: <PopupMenuEntry<int>>[
                     PopupMenuItem<int>(
                       value: 7,

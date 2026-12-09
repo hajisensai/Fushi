@@ -250,9 +250,9 @@ void main() {
         greaterThan(fullControlsGate),
         reason: 'full-control gate must run before scheduling the context menu',
       );
-      // 菜单走共享 showFushiMenu（玻璃重设计后的自绘菜单，showMenu 同签名）。
+      // 菜单走统一右键菜单 showFushiContextMenu。
       expect(
-        showBody.contains('showFushiMenu<VoidCallback>('),
+        showBody.contains('showFushiContextMenu<VoidCallback>('),
         isTrue,
         reason: 'the gated delegate must remain the method that opens the menu',
       );

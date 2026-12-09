@@ -256,39 +256,39 @@ void main() {
       return source.substring(s, e);
     }
 
-    test('漫画阅读器右键菜单：锚点经 Overlay 换算，边界用 overlay.size', () {
-      // 右键菜单归 MangaPageActionsController（L4 第三轮拆漫画页 State）。
+    test('漫画阅读器右键菜单：窗口坐标交统一右键菜单，在菜单路由的 Overlay 里换算', () {
+      // 右键菜单归 MangaPageActionsController（L4 第三轮拆漫画页 State）。锚点换算
+      // （含贴边翻转用的边界）收进 showFushiContextMenu：菜单路由在它自己所在的
+      // Overlay 上 globalToLocal，调用点不再自己取 Overlay、算 RelativeRect——那样
+      // 取到的 Overlay 与菜单实际压进去的不是同一个时就会偏（反馈 LfgX1EKRTa）。
       final String source = read(
         'lib/src/media/manga/reader/page/manga_page_actions_controller.dart',
       );
-      final String fn = slice(
-        source,
-        'Future<void> showContextMenu(String payloadJson)',
-        'if (!_host.pageActionsHostAlive || action == null) return;',
-      );
-
-      expect(
-        fn,
-        contains('Overlay.of(context).context.findRenderObject()'),
-        reason: '必须拿根 Overlay 的 RenderBox 做坐标换算',
+      final String fn = stripComments(
+        slice(
+          source,
+          'Future<void> showContextMenu(String payloadJson)',
+          'if (!_host.pageActionsHostAlive || action == null) return;',
+        ),
       );
       expect(
         fn,
-        contains('overlay.globalToLocal(Offset(x, y))'),
-        reason: 'JS 报的 clientX/clientY 是真实屏幕坐标，必须映射到 Overlay 本地',
-      );
-      expect(
-        RegExp(r'Rect\.fromLTWH\(\s*anchor\.dx,\s*anchor\.dy').hasMatch(fn),
-        isTrue,
-        reason: 'RelativeRect 必须锚在换算后的 anchor 上，不能是裸 x/y',
+        contains('final Offset globalPosition = Offset(x, y);'),
+        reason: 'JS 报的 clientX/clientY 是窗口坐标，原样交给统一入口',
       );
       expect(
         fn,
-        contains('Offset.zero & overlay.size'),
-        reason: '边界必须用 overlay.size（画布空间）',
+        contains('showFushiContextMenu<_MangaContextAction>('),
+        reason: '右键菜单走统一入口（指针处、M3E 菜单行）',
+      );
+      expect(fn, contains('globalPosition: globalPosition'));
+      expect(
+        fn,
+        isNot(contains('RelativeRect')),
+        reason: '调用点不再手算 RelativeRect（守卫 context_menu_unified_guard_test）',
       );
       expect(
-        stripComments(fn),
+        fn,
         isNot(contains('MediaQuery.of(context).size')),
         reason: '中和层内 MediaQuery.size 是真实视口，不是 Overlay 边界（BUG-1438）',
       );
@@ -315,28 +315,38 @@ void main() {
       );
     });
 
-    test('日志面板选区工具条：锚点经 Overlay 换算', () {
-      final String source = read(
-        'lib/src/utils/components/fushi_material_components.dart',
-      );
-      final String fn = slice(
-        source,
-        'Widget _buildContextMenu(',
-        'buttonItems: items,',
-      );
-      expect(
-        fn,
-        contains('overlayBox.globalToLocal(rawAnchor)'),
-        reason: 'toolbar 挂根 Overlay（画布空间），锚点须换算（BUG-1438）',
-      );
-      expect(
-        fn,
-        isNot(
-          contains(
-            'primaryAnchor: _lastPointerDownGlobalPosition ?? Offset.zero',
-          ),
+    test('日志面板选区工具条：锚点交 FushiTextContextMenu 统一换算', () {
+      // BUG-1438 → 反馈 LfgX1EKRTa：选区菜单锚点（窗口坐标）换算到菜单所在 Overlay
+      // 收进 FushiTextContextMenu（textContextMenuAnchorsInOverlay），所有文本选区
+      // 菜单共用；调用点再换算一遍就成了双重换算。
+      final String fn = stripComments(
+        slice(
+          read('lib/src/utils/components/fushi_material_components.dart'),
+          'Widget _buildContextMenu(',
+          'buttonItems: items,',
         ),
-        reason: '不得把真实屏幕坐标直接当 Overlay 锚点',
+      );
+      expect(fn, contains('return FushiTextContextMenu('));
+      expect(
+        fn,
+        isNot(contains('globalToLocal')),
+        reason: '换算只在 FushiTextContextMenu 里做一次',
+      );
+      final String selection = stripComments(
+        slice(
+          read('lib/src/utils/components/fushi_text_selection.dart'),
+          'TextSelectionToolbarAnchors textContextMenuAnchorsInOverlay(',
+          'secondaryAnchor: secondary == null',
+        ),
+      );
+      expect(
+        selection,
+        contains('Overlay.maybeOf(context)?.context.findRenderObject()'),
+        reason: '按菜单自己所在的 Overlay 换算',
+      );
+      expect(
+        selection,
+        contains('overlay.globalToLocal(anchors.primaryAnchor)'),
       );
     });
   });
