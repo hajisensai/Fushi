@@ -7,14 +7,6 @@ import Foundation
 /// 用 `LocalizedStringResource` 而不是 `String`：控制中心控件的 `displayName` 只收它，
 /// 而且它由系统在渲染进程里按当时的系统语言解析。
 enum FushiGallery {
-  /// 「编辑小组件」里的配置选项（复习、连续学习两个组件）。
-  static var profileTitle: LocalizedStringResource {
-    LocalizedStringResource("widget.profile.title", defaultValue: "Profile")
-  }
-  static var profileDescription: LocalizedStringResource {
-    LocalizedStringResource("widget.profile.description",
-      defaultValue: "Whose goals and reviews to show. Leave empty to follow the active profile.")
-  }
   static var srsName: LocalizedStringResource {
     LocalizedStringResource("widget.srs.name", defaultValue: "Reviews due")
   }

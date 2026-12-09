@@ -63,7 +63,11 @@ struct FushiSnapshotProvider: TimelineProvider {
 /// 激活配置。选项列表来自快照的 `profiles`（app 每次发布都会刷新）。选了配置的实例读
 /// [FushiWidgetSnapshot.pinned(to:)]，其余与 [FushiSnapshotProvider] 完全相同。
 struct FushiProfileEntity: AppEntity {
-  static var typeDisplayRepresentation: TypeDisplayRepresentation { TypeDisplayRepresentation(name: FushiGallery.profileTitle) }
+  // AppIntents 元数据在编译期从源码里抽取（appintentsmetadataprocessor），这几个静态成员只认
+  // 字面量（或字面量参数的初始化器调用）；引用别处的常量（以前的 FushiGallery.profileTitle）会报
+  // "must be initialized with a call to its initializer"，整个扩展编不过（iOS / macOS 构建红）。
+  // 所以直接写 Localizable.xcstrings 的键：源语言 en 有译文，系统按键本地化。
+  static var typeDisplayRepresentation: TypeDisplayRepresentation { "widget.profile.title" }
   static var defaultQuery: FushiProfileQuery { FushiProfileQuery() }
 
   var id: Int
@@ -85,8 +89,9 @@ struct FushiProfileQuery: EntityQuery {
 }
 
 struct FushiProfileIntent: WidgetConfigurationIntent {
-  static var title: LocalizedStringResource { FushiGallery.profileTitle }
-  static var description: IntentDescription { IntentDescription(FushiGallery.profileDescription) }
+  // 同上（FushiProfileEntity）：只能写字面量，键见 Localizable.xcstrings 的 widget.profile.*。
+  static var title: LocalizedStringResource { "widget.profile.title" }
+  static var description: IntentDescription { IntentDescription("widget.profile.description") }
 
   @Parameter(title: LocalizedStringResource("widget.profile.title", defaultValue: "Profile"))
   var profile: FushiProfileEntity?
