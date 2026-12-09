@@ -9720,6 +9720,20 @@
             "default_dart": null,
             "default_client_dart": null,
             "dsl_features": []
+          },
+          {
+            "name": "user_chosen",
+            "getter_name": "userChosen",
+            "moor_type": "bool",
+            "nullable": false,
+            "customConstraints": null,
+            "defaultConstraints": "CHECK (\"user_chosen\" IN (0, 1))",
+            "dialectAwareDefaultConstraints": {
+              "sqlite": "CHECK (\"user_chosen\" IN (0, 1))"
+            },
+            "default_dart": "const CustomExpression('0')",
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -9968,6 +9982,20 @@
             "nullable": true,
             "customConstraints": null,
             "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "user_chosen",
+            "getter_name": "userChosen",
+            "moor_type": "bool",
+            "nullable": false,
+            "customConstraints": null,
+            "defaultConstraints": "CHECK (\"user_chosen\" IN (0, 1))",
+            "dialectAwareDefaultConstraints": {
+              "sqlite": "CHECK (\"user_chosen\" IN (0, 1))"
+            },
+            "default_dart": "const CustomExpression('0')",
             "default_client_dart": null,
             "dsl_features": []
           }
@@ -22933,7 +22961,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"media_images\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"collection_id\" INTEGER NULL REFERENCES media_collections (id) ON DELETE CASCADE, \"book_uid\" TEXT NULL REFERENCES video_books (book_uid) ON DELETE CASCADE, \"kind\" TEXT NOT NULL, \"position\" INTEGER NOT NULL DEFAULT 0, \"path\" TEXT NOT NULL, \"source_url\" TEXT NULL, UNIQUE (\"collection_id\", \"kind\", \"position\"), UNIQUE (\"book_uid\", \"kind\", \"position\"), CHECK ((collection_id IS NULL) != (book_uid IS NULL)));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"media_images\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"collection_id\" INTEGER NULL REFERENCES media_collections (id) ON DELETE CASCADE, \"book_uid\" TEXT NULL REFERENCES video_books (book_uid) ON DELETE CASCADE, \"kind\" TEXT NOT NULL, \"position\" INTEGER NOT NULL DEFAULT 0, \"path\" TEXT NOT NULL, \"source_url\" TEXT NULL, \"user_chosen\" INTEGER NOT NULL DEFAULT 0 CHECK (\"user_chosen\" IN (0, 1)), UNIQUE (\"collection_id\", \"kind\", \"position\"), UNIQUE (\"book_uid\", \"kind\", \"position\"), CHECK ((collection_id IS NULL) != (book_uid IS NULL)));"
         }
       ]
     },
@@ -22951,7 +22979,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"item_images\" (\"media_type\" TEXT NOT NULL, \"entry_key\" TEXT NOT NULL, \"kind\" TEXT NOT NULL, \"position\" INTEGER NOT NULL DEFAULT 0, \"path\" TEXT NOT NULL, \"source_url\" TEXT NULL, PRIMARY KEY (\"media_type\", \"entry_key\", \"kind\", \"position\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"item_images\" (\"media_type\" TEXT NOT NULL, \"entry_key\" TEXT NOT NULL, \"kind\" TEXT NOT NULL, \"position\" INTEGER NOT NULL DEFAULT 0, \"path\" TEXT NOT NULL, \"source_url\" TEXT NULL, \"user_chosen\" INTEGER NOT NULL DEFAULT 0 CHECK (\"user_chosen\" IN (0, 1)), PRIMARY KEY (\"media_type\", \"entry_key\", \"kind\", \"position\"));"
         }
       ]
     },

@@ -374,7 +374,9 @@ void main() {
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
       ..createSync();
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     BookArtRecord record(String bookKey, {bool pinned = false}) =>
         BookArtRecord(
           bookKey: bookKey,
@@ -391,7 +393,6 @@ void main() {
       record: record('pinned', pinned: true),
       coverBytes: _png(6, 8),
     );
-    await store.writeBanner('mangabaka_42', _png(8, 2));
     final String override = writeFile(p.join(thumbs.path, 'override-hash'), 30);
     final String autoCover = store.coverPathFor('auto');
     final String pinnedCover = store.coverPathFor('pinned');
@@ -432,8 +433,7 @@ void main() {
     expect(removed, <String>['auto']);
     expect(store.hasCover('auto'), isFalse);
     expect(File('$autoCover.json').existsSync(), isFalse);
-    // 横幅还被钉选那本引用着：不回收。
-    expect(File(store.bannerPathFor('mangabaka_42')).existsSync(), isTrue);
+    // 横幅不是刮削层的文件（BUG-5609：只存成书的背景图 item_images），这里不列也不删。
     expect(store.hasCover('pinned'), isTrue);
   });
 
@@ -442,7 +442,9 @@ void main() {
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
       ..createSync();
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     const BookArtRecord base = BookArtRecord(
       bookKey: 'b',
       source: 'bangumi',

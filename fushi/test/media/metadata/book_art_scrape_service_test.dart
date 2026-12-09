@@ -4,20 +4,27 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/collections/collection_art_scrape.dart';
+import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/metadata/book_art_scrape_service.dart';
 import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scraper.dart'
     show kBookScraperUserAgent;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi_engine/media/metadata/book_art/book_art_matcher.dart';
 import 'package:fushi_engine/media/metadata/book_art/book_art_plan.dart';
+import 'package:fushi_engine/media/metadata/books/book_catalog.dart'
+    show BookCatalogHttp;
 import 'package:fushi_engine/media/metadata/mangabaka/mangabaka_client.dart';
 import 'package:fushi_engine/media/metadata/mangabaka/mangabaka_rate_gates.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
+
+import '../../helpers/managed_file_reclaim.dart';
 
 /// 每卷封面刮削服务：离线 MangaBaka / Bangumi / 图片 CDN。
 List<int> png(int width, int height, {int shade = 0}) => img.encodePng(
@@ -95,17 +102,29 @@ void main() {
 
   late FushiDatabase db;
   late Directory thumbs;
+  late ItemScrapeStore itemScrape;
+  late ManagedFileKeeper reclaim;
   late BookArtStore store;
   late List<Uri> requests;
   late List<String> userAgents;
+
+  /// 发给 AniList GraphQL 的请求体（JSON 解码后）。
+  late List<Map<String, Object?>> aniListQueries;
 
   setUp(() async {
     BookArtStore.resetForTesting();
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     thumbs = await Directory.systemTemp.createTemp('fushi_book_art_svc_');
-    store = BookArtStore.of(thumbs);
+    // 附加图落在受管区域 video_covers 里：被换下 / 清掉的文件由回收器删（第 3 批 D3）。
+    reclaim = installManagedFileReclaim(db, documents: thumbs.path);
+    itemScrape = ItemScrapeStore(
+      db,
+      imagesDirectory: Directory(p.join(thumbs.path, 'video_covers', 'items')),
+    );
+    store = BookArtStore.of(thumbs, database: db, itemScrape: itemScrape);
     requests = <Uri>[];
     userAgents = <String>[];
+    aniListQueries = <Map<String, Object?>>[];
   });
 
   tearDown(() async {
@@ -128,12 +147,38 @@ void main() {
     ),
   );
 
+  /// 书的横版背景图（item_images backdrop，BUG-5609：横幅只存这一份）。
+  Future<ItemImageRow?> backdropOf(String bookKey) async {
+    final String? uid = await db.resolveEpubBookUid(bookKey);
+    if (uid == null) return null;
+    return itemScrape.firstImage(
+      ItemScrapeKey(MediaKind.epub, uid),
+      MediaImageKind.backdrop,
+    );
+  }
+
+  /// AniList GraphQL 默认回答：搜不到、按 id 查无此条（不在测试里制造横幅）。
+  http.Response aniListEmpty(Map<String, Object?> body) =>
+      json(<String, Object?>{
+        'data': <String, Object?>{
+          'Page': <String, Object?>{'media': <Object?>[]},
+          'Media': null,
+        },
+      });
+
   BookArtScrapeService service(
     Future<http.Response> Function(http.Request req) handler, {
     Future<void> Function(Duration)? wait,
+    http.Response Function(Map<String, Object?> body)? aniList,
   }) {
     final MockClient client = MockClient((http.Request req) async {
       requests.add(req.url);
+      if (req.url.host == 'graphql.anilist.co') {
+        final Map<String, Object?> body =
+            jsonDecode(req.body) as Map<String, Object?>;
+        aniListQueries.add(body);
+        return (aniList ?? aniListEmpty)(body);
+      }
       userAgents.add(req.headers['User-Agent'] ?? '');
       return handler(req);
     });
@@ -141,6 +186,7 @@ void main() {
       database: db,
       store: store,
       client: client,
+      catalogHttp: BookCatalogHttp(client: client, throttle: false),
       mangaBaka: MangaBakaClient(
         client: client,
         userAgent: kBookScraperUserAgent,
@@ -159,6 +205,13 @@ void main() {
         req.url.path.startsWith('/banner')
             ? png(48, 16, shade: 30)
             : png(12, 18, shade: 60),
+        200,
+        headers: const <String, String>{'content-type': 'image/png'},
+      );
+    }
+    if (host == 's4.anilist.co') {
+      return http.Response.bytes(
+        png(57, 12, shade: 120),
         200,
         headers: const <String, String>{'content-type': 'image/png'},
       );
@@ -270,16 +323,15 @@ void main() {
     expect(store.hasCover('k1'), isTrue);
     expect(store.hasCover('k2'), isTrue);
 
-    final CollectionArtScrape art = CollectionArtScrape(
-      database: db,
-      thumbnailsDirectory: thumbs,
-      servicesEnabled: () => true,
-    );
-    final File? banner = await art.bannerFor(
-      await db.getCollectionItems(collectionId),
-    );
-    expect(banner, isNotNull);
-    expect(banner!.existsSync(), isTrue);
+    // 横幅贴在每个成员（按 uid 认出的书）的背景图上。
+    for (final String key in <String>['k1', 'k2', 'legacy']) {
+      final ItemImageRow? banner = await backdropOf(key);
+      expect(banner, isNotNull, reason: key);
+      expect(
+        File(rootRegistry.localPathOrEmpty(banner!.path)).existsSync(),
+        isTrue,
+      );
+    }
   });
 
   test('MangaBaka 命中：逐卷写入 + 横幅 + 署名标记；UA 不带用户信息', () async {
@@ -301,7 +353,21 @@ void main() {
       store.recordFor('k2')!.coverUrl,
       'https://images.mangabaka.dev/volume/2',
     );
-    expect(store.backdropForCollection(<String>['k1', 'k2']), isNotNull);
+    // BUG-5609：横幅贴成两卷的背景图（同一个文件），书详情页 / 首页读同一份。
+    expect(await backdropOf('k1'), isNotNull, reason: '${plan.errors}');
+    final ItemImageRow banner1 = (await backdropOf('k1'))!;
+    final ItemImageRow banner2 = (await backdropOf('k2'))!;
+    expect(banner1.sourceUrl, 'https://images.mangabaka.dev/banner/1');
+    expect(banner2.path, banner1.path);
+    expect(store.recordFor('k1')!.bannerUrl, banner1.sourceUrl);
+    final String uid1 = (await db.resolveEpubBookUid('k1'))!;
+    expect(
+      (await ItemScrapeDetail.load(
+        db,
+        ItemScrapeKey(MediaKind.epub, uid1),
+      )).backdropPath,
+      rootRegistry.localPathOrEmpty(banner1.path),
+    );
     // 两卷都够清晰：不去问 Bangumi。
     expect(requests.where((Uri u) => u.host == 'api.bgm.tv'), isEmpty);
     expect(userAgents.toSet(), <String>{kBookScraperUserAgent});
@@ -313,6 +379,13 @@ void main() {
     }
     expect(store.hasCover('k1'), isFalse);
     expect(store.recordFor('k2'), isNull);
+    expect(await backdropOf('k1'), isNull);
+    expect(await backdropOf('k2'), isNull);
+    await reclaim.runPass();
+    expect(
+      File(rootRegistry.localPathOrEmpty(banner1.path)).existsSync(),
+      isFalse,
+    );
   });
 
   // BUG-5287：台版只有第 1 卷在 MangaBaka 上有中文封面；第 2 卷只有日文版封面，
@@ -612,7 +685,8 @@ void main() {
     expect(result.count(BookArtBookOutcome.written), 0);
     expect(store.coverFileFor('k1')!.readAsBytesSync(), before);
     expect(store.recordFor('k1')!.coverSource, 'mangabaka');
-    expect(store.backdropForCollection(<String>['k1', 'k2']), isNotNull);
+    expect(await backdropOf('k1'), isNotNull);
+    expect(await backdropOf('k2'), isNotNull);
   });
 
   test('重刮时横幅下载失败：同系列沿用旧横幅引用', () async {
@@ -621,6 +695,7 @@ void main() {
     await first.run(<String>['k1']);
     first.close();
     final String? bannerKey = store.recordFor('k1')!.bannerKey;
+    final String? bannerUrl = store.recordFor('k1')!.bannerUrl;
     expect(bannerKey, isNotNull);
     // 让卷封面看起来比已有的大：已有记录的尺寸改小。
     await store.write(
@@ -634,6 +709,7 @@ void main() {
         coverWidth: 1,
         coverHeight: 1,
         bannerKey: bannerKey,
+        bannerUrl: bannerUrl,
         scrapedAt: 1,
       ),
     );
@@ -651,7 +727,7 @@ void main() {
     expect(result.count(BookArtBookOutcome.written), 1);
     expect(result.series.single.errors.single, startsWith('banner'));
     expect(store.recordFor('k1')!.bannerKey, bannerKey);
-    expect(store.backdropForBook('k1'), isNotNull);
+    expect((await backdropOf('k1'))!.sourceUrl, bannerUrl);
   });
 
   test('横幅文件头完整但解码不了：只丢横幅，卷封面照写，不中断', () async {
@@ -673,7 +749,120 @@ void main() {
     expect(result.count(BookArtBookOutcome.written), 1);
     expect(result.series.single.banner, isNull);
     expect(result.series.single.errors.single, startsWith('banner'));
-    expect(store.backdropForBook('k1'), isNull);
+    expect(await backdropOf('k1'), isNull);
+    expect(store.recordFor('k1')!.bannerKey, isNull);
+  });
+
+  // BUG-5609：书已有书籍刮削（AniList 等）写的背景图时，获取不覆盖、也不认领；
+  // 「清除已获取的封面」只撤获取贴上的那张。
+  test('覆盖策略：别处来的背景图不覆盖，清除只撤获取贴上的横幅', () async {
+    await seed('k1', 'テスト漫画 1');
+    await seed('k2', 'テスト漫画 2');
+    final File other = File('${thumbs.path}/anilist.png')
+      ..writeAsBytesSync(png(30, 10, shade: 120));
+    final String foreign = (await itemScrape.writeScrapedImageFromFile(
+      ItemScrapeKey(MediaKind.epub, (await db.resolveEpubBookUid('k2'))!),
+      MediaImageKind.backdrop,
+      other,
+      sourceUrl: 'https://s4.anilist.co/banner/2.jpg',
+    ))!;
+
+    final BookArtScrapeService svc = service(mangaBakaOk);
+    final BookArtRunResult result = await svc.run(<String>['k1', 'k2']);
+    svc.close();
+    expect(result.series.single.banner, isNotNull);
+    expect(
+      (await backdropOf('k1'))!.sourceUrl,
+      'https://images.mangabaka.dev/banner/1',
+    );
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
+    expect(store.recordFor('k1')!.bannerKey, isNotNull);
+    expect(store.recordFor('k2')!.bannerKey, isNull);
+    expect(store.hasCover('k2'), isTrue, reason: '卷封面照写');
+
+    // 重跑：k2 仍不被覆盖（不因上次的记录误认领）。
+    final BookArtScrapeService again = service(mangaBakaOk);
+    await again.run(<String>['k1', 'k2']);
+    again.close();
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
+
+    for (final String key in <String>['k1', 'k2']) {
+      await store.remove(key);
+    }
+    expect(await backdropOf('k1'), isNull);
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      foreign,
+    );
+    expect(File(foreign).existsSync(), isTrue);
+  });
+
+  // v187 段 8 × BUG-5609：用户在「横幅…」里选的横幅上了来源锁——哪怕选的正是获取会贴
+  // 的同一个 MangaBaka URL，它也是单条目 `_user` 文件、不是共用图：重跑获取不覆盖，
+  // 清除 / 撤销（快照在获取前或获取后）都不撤它。
+  test('用户选的横幅：重跑获取不覆盖，清除与撤销都不撤', () async {
+    const String bannerUrl = 'https://images.mangabaka.dev/banner/1';
+    await seed('k1', 'テスト漫画 1');
+    await seed('k2', 'テスト漫画 2');
+    final ItemScrapeKey k1 = ItemScrapeKey(
+      MediaKind.epub,
+      (await db.resolveEpubBookUid('k1'))!,
+    );
+    final BookArtSnapshot beforeFetch = await store.snapshot('k1');
+    final BookArtScrapeService svc = service(mangaBakaOk);
+    await svc.run(<String>['k1', 'k2']);
+    svc.close();
+    expect(await store.bannerStateOf('k1'), BookArtBannerState.fetched);
+    final String shared = rootRegistry.localPathOrEmpty(
+      (await backdropOf('k2'))!.path,
+    );
+    final BookArtSnapshot afterFetch = await store.snapshot('k1');
+
+    final File pick = File('${thumbs.path}/pick.png')
+      ..writeAsBytesSync(png(32, 18, shade: 60));
+    final String mine = await itemScrape.setUserImageFromFile(
+      k1,
+      MediaImageKind.backdrop,
+      pick,
+      sourceUrl: bannerUrl,
+    );
+    expect(mine, isNot(shared));
+    Future<void> expectMineKept(String reason) async {
+      final ItemImageRow row = (await backdropOf('k1'))!;
+      expect(rootRegistry.localPathOrEmpty(row.path), mine, reason: reason);
+      expect(row.userChosen, isTrue, reason: reason);
+      expect(File(mine).existsSync(), isTrue, reason: reason);
+      expect(
+        await store.bannerStateOf('k1'),
+        BookArtBannerState.other,
+        reason: reason,
+      );
+    }
+
+    await expectMineKept('picked');
+
+    final BookArtScrapeService again = service(mangaBakaOk);
+    await again.run(<String>['k1', 'k2']);
+    again.close();
+    await expectMineKept('refetch');
+    expect(
+      rootRegistry.localPathOrEmpty((await backdropOf('k2'))!.path),
+      shared,
+      reason: '别的卷照常',
+    );
+
+    await store.restore(afterFetch);
+    await expectMineKept('undo to after-fetch');
+    await store.restore(beforeFetch);
+    await expectMineKept('undo to before-fetch');
+    await store.remove('k1');
+    await expectMineKept('clear fetched art');
   });
 
   test('Bangumi 补卷要求种类一致：轻小说不补漫画版单行本封面', () async {
@@ -880,7 +1069,9 @@ void main() {
     expect(store.hasCover('k1'), isFalse);
     expect(store.recordFor('k1')!.seriesId, '200');
     expect(store.recordFor('k1')!.coverUrl, isNull);
-    expect(store.backdropForBook('k1'), isNull);
+    // 换了系列、新系列没有横幅：旧系列贴上的横幅从背景图撤掉。
+    expect(await backdropOf('k1'), isNull);
+    expect(store.recordFor('k1')!.bannerKey, isNull);
   });
 
   test('本地有封面但量不出尺寸：按本地更清晰处理，不覆盖', () async {
@@ -1161,5 +1352,241 @@ void main() {
     expect(store.hasCover('k2'), isFalse);
     expect(store.recordFor('k2'), isNull);
     expect(File(store.coverPathFor('k2')).existsSync(), isFalse);
+  });
+
+  // ── AniList 横幅回落 ──
+
+  /// AniList media（GraphQL 形状，字段同 anilist_books 的 `_mediaFields`）。
+  Map<String, Object?> aniListMedia({
+    int id = 555,
+    String native = 'テスト漫画',
+    String format = 'MANGA',
+    bool adult = false,
+    String? banner =
+        'https://s4.anilist.co/file/anilistcdn/media/manga/banner/555.jpg',
+    String author = 'Taro',
+  }) => <String, Object?>{
+    'id': id,
+    'siteUrl': 'https://anilist.co/manga/$id',
+    'isAdult': adult,
+    'bannerImage': banner,
+    'format': format,
+    'countryOfOrigin': 'JP',
+    'title': <String, Object?>{
+      'romaji': 'Tesuto Manga',
+      'english': null,
+      'native': native,
+    },
+    'coverImage': <String, Object?>{
+      'extraLarge': 'https://s4.anilist.co/file/cover/$id.jpg',
+    },
+    'startDate': <String, Object?>{'year': 2020},
+    'description': '',
+    'staff': <String, Object?>{
+      'edges': <Object?>[
+        <String, Object?>{
+          'role': 'Story & Art',
+          'node': <String, Object?>{
+            'name': <String, Object?>{'full': author, 'native': author},
+          },
+        },
+      ],
+    },
+  };
+
+  http.Response aniListSearch(List<Map<String, Object?>> media) =>
+      json(<String, Object?>{
+        'data': <String, Object?>{
+          'Page': <String, Object?>{'media': media},
+        },
+      });
+
+  http.Response aniListById(Map<String, Object?> media) =>
+      json(<String, Object?>{
+        'data': <String, Object?>{'Media': media},
+      });
+
+  bool isSearch(Map<String, Object?> body) =>
+      '${body['query']}'.contains('Page(');
+
+  /// MangaBaka 系列 100 带 AniList id 555，但没有横幅。
+  Future<http.Response> mangaBakaNoBanner(http.Request req) async {
+    final http.Response? img = image(req);
+    if (img != null) return img;
+    final String path = req.url.path;
+    if (path == '/v1/series/search') {
+      return page(<Object?>[
+        <String, Object?>{
+          ...mbSeries(),
+          'source': <String, Object?>{
+            'anilist': <String, Object?>{'id': 555, 'rating': 8.2},
+          },
+        },
+      ]);
+    }
+    if (path == '/v1/series/100/images') {
+      if (req.url.queryParameters['type'] == 'banner') {
+        return page(<Object?>[]);
+      }
+      return page(<Object?>[mbImage(1, '1'), mbImage(2, '2'), mbImage(3, '3')]);
+    }
+    return http.Response('unexpected ${req.url}', 500);
+  }
+
+  Future<http.Response> bangumiOnly(http.Request req) async {
+    if (req.url.host == 'api.mangabaka.org') {
+      return http.Response('boom', 500);
+    }
+    return bangumi(req) ?? image(req) ?? http.Response('?', 404);
+  }
+
+  test('MangaBaka 没有横幅：按它记的 AniList id 直取横幅，不按标题搜', () async {
+    await seed('k1', 'テスト漫画 1');
+    await seed('k2', 'テスト漫画 2');
+    final BookArtScrapeService svc = service(
+      mangaBakaNoBanner,
+      aniList: (Map<String, Object?> body) {
+        expect(isSearch(body), isFalse, reason: '有 AniList id 时不搜标题');
+        expect((body['variables']! as Map<String, Object?>)['id'], 555);
+        return aniListById(aniListMedia());
+      },
+    );
+    final BookArtRunResult result = await svc.run(<String>['k1', 'k2']);
+    svc.close();
+
+    final BookArtSeriesPlan plan = result.series.single;
+    expect(plan.source, BookArtSource.mangabaka);
+    expect(plan.errors, isEmpty);
+    expect(plan.banner?.source, BookArtSource.anilist);
+    expect(aniListQueries, hasLength(1));
+    final BookArtRecord record = store.recordFor('k1')!;
+    expect(record.bannerKey, 'anilist_555');
+    expect(record.bannerUrl, contains('s4.anilist.co'));
+    // AniList 不给尺寸：下载后量出来记进记录。
+    expect(record.bannerWidth, 57);
+    expect(record.bannerHeight, 12);
+    expect(store.recordFor('k2')!.bannerKey, 'anilist_555');
+    // 回落来的横幅同样贴成两卷的背景图（同一个文件，BUG-5609 的同一条写入路径）。
+    final ItemImageRow banner1 = (await backdropOf('k1'))!;
+    expect(banner1.sourceUrl, record.bannerUrl);
+    expect((await backdropOf('k2'))!.path, banner1.path);
+    expect(
+      File(rootRegistry.localPathOrEmpty(banner1.path)).existsSync(),
+      isTrue,
+    );
+    // 卷封面仍来自 MangaBaka：署名照旧。
+    expect(result.usesMangaBaka, isTrue);
+  });
+
+  test('MangaBaka 有横幅：不去问 AniList', () async {
+    await seed('k1', 'テスト漫画 1');
+    final BookArtScrapeService svc = service(mangaBakaOk);
+    final BookArtRunResult result = await svc.run(<String>['k1']);
+    svc.close();
+    expect(result.series.single.banner?.source, BookArtSource.mangabaka);
+    expect(aniListQueries, isEmpty);
+    expect(store.recordFor('k1')!.bannerKey, 'mangabaka_100');
+  });
+
+  test('只在 Bangumi 上认定：AniList 唯一的严格同名同种类条目出横幅', () async {
+    await seed('k1', 'テスト漫画 1');
+    await seed('k2', 'テスト漫画 2');
+    final BookArtScrapeService svc = service(
+      bangumiOnly,
+      aniList: (Map<String, Object?> body) {
+        expect(isSearch(body), isTrue);
+        expect((body['variables']! as Map<String, Object?>)['search'], 'テスト漫画');
+        return aniListSearch(<Map<String, Object?>>[
+          // 同名轻小说（种类不同）与同名衍生作（副标题）都不算。
+          aniListMedia(id: 1, format: 'NOVEL'),
+          aniListMedia(id: 2, native: 'テスト漫画 外伝'),
+          aniListMedia(id: 555),
+        ]);
+      },
+    );
+    final BookArtRunResult result = await svc.run(<String>['k1', 'k2']);
+    svc.close();
+    final BookArtSeriesPlan plan = result.series.single;
+    expect(plan.source, BookArtSource.bangumi);
+    expect(plan.banner?.source, BookArtSource.anilist);
+    expect(store.recordFor('k1')!.bannerKey, 'anilist_555');
+    expect(store.recordFor('k1')!.coverSource, 'bangumi');
+    expect(
+      (await backdropOf('k2'))!.sourceUrl,
+      store.recordFor('k1')!.bannerUrl,
+    );
+    expect(result.usesMangaBaka, isFalse);
+  });
+
+  test('AniList 同名同种类有两条（重名作品）：不取横幅，也不报错', () async {
+    await seed('k1', 'テスト漫画 1');
+    final BookArtScrapeService svc = service(
+      bangumiOnly,
+      aniList: (Map<String, Object?> body) => aniListSearch(
+        <Map<String, Object?>>[aniListMedia(id: 555), aniListMedia(id: 556)],
+      ),
+    );
+    final BookArtRunResult result = await svc.run(<String>['k1']);
+    svc.close();
+    final BookArtSeriesPlan plan = result.series.single;
+    expect(plan.banner, isNull);
+    expect(plan.errors.where((String e) => e.startsWith('AniList')), isEmpty);
+    expect(store.recordFor('k1')!.bannerKey, isNull);
+    expect(store.hasCover('k1'), isTrue);
+  });
+
+  test('AniList 条目成人向 / 作者不同：不取横幅', () async {
+    await seed('k1', 'テスト漫画 1');
+    for (final Map<String, Object?> media in <Map<String, Object?>>[
+      aniListMedia(adult: true),
+      aniListMedia(author: 'Hanako'),
+    ]) {
+      final BookArtScrapeService svc = service(
+        bangumiOnly,
+        aniList: (Map<String, Object?> body) =>
+            aniListSearch(<Map<String, Object?>>[media]),
+      );
+      final BookArtRunResult result = await svc.run(<String>['k1']);
+      svc.close();
+      expect(result.series.single.banner, isNull);
+      expect(store.recordFor('k1')!.bannerKey, isNull);
+    }
+  });
+
+  test('AniList 出错：记进摘要，卷封面照写', () async {
+    await seed('k1', 'テスト漫画 1');
+    final BookArtScrapeService svc = service(
+      mangaBakaNoBanner,
+      aniList: (Map<String, Object?> body) =>
+          http.Response('upstream down', 503),
+    );
+    final BookArtRunResult result = await svc.run(<String>['k1']);
+    svc.close();
+    final BookArtSeriesPlan plan = result.series.single;
+    expect(plan.banner, isNull);
+    expect(plan.errors.single, startsWith('AniList banner'));
+    expect(store.hasCover('k1'), isTrue);
+    expect(store.recordFor('k1')!.bannerKey, isNull);
+  });
+
+  test('AniList 那张其实不是横幅（宽高比不够）：只丢横幅，卷封面照写', () async {
+    await seed('k1', 'テスト漫画 1');
+    final BookArtScrapeService svc = service((http.Request req) async {
+      if (req.url.host == 's4.anilist.co') {
+        return http.Response.bytes(
+          png(20, 20),
+          200,
+          headers: const <String, String>{'content-type': 'image/png'},
+        );
+      }
+      return mangaBakaNoBanner(req);
+    }, aniList: (Map<String, Object?> body) => aniListById(aniListMedia()));
+    final BookArtRunResult result = await svc.run(<String>['k1']);
+    svc.close();
+    expect(result.series.single.banner, isNull);
+    expect(result.series.single.errors.single, startsWith('banner'));
+    expect(store.recordFor('k1')!.bannerKey, isNull);
+    expect(await backdropOf('k1'), isNull);
+    expect(store.hasCover('k1'), isTrue);
   });
 }

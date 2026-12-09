@@ -18,9 +18,26 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 /// - [writeMeta]：整行写入 / 覆盖文字资料（刮削口径：v177 字段锁住的字段保留旧值）；
 /// - [setManualFields]：用户手填（写值并上锁；清空 = 解锁交还刮削，BUG-5111）；
 /// - [mergeMeta] / [restoreMeta]：脚本合并写 / 撤销快照原样写回；
-/// - [setImageFromFile] / [setImageFromUrl]：附加图（backdrop / logo）原子落盘到
-///   `video_covers/items/` 并登记；换下的旧文件由受管文件账本回收；
-/// - [applyScrape]：上面两步的组合（刮削源一次响应 = 资料 + 可选横版图）。
+/// - 附加图（backdrop / logo）原子落盘到 `video_covers/items/` 并登记。分两种口径
+///   （v187 段 8 来源锁，`item_images.user_chosen`），没有不表态的写入口——调用方必须
+///   说清自己是刮削还是用户：
+///   - **刮削写入** [writeScrapedImageFromFile] / [writeScrapedImageFromUrl] /
+///     [writeScrapedSharedImageFromFile] / [clearScrapedImage]：元数据刮削写回、
+///     「获取各卷封面与横幅」的系列横幅（及其旧数据搬家与撤销）、游戏刮削等一切
+///     自动来源只走这一组。这一种图里已有用户亲手选的，就原样保留、什么都不写
+///     （返回 null / false），也不白下载；
+///   - **用户写入** [setUserImageFromFile] / [setUserImageFromUrl] /
+///     [clearUserImage]：「横幅…」面板、AI / 控制通道的明确写入。总是生效，写入的
+///     图上锁；移除 = 解锁，交还给下一次刮削（与 [setManualFields] 清空即解锁同一
+///     口径）；
+///   - [backupImage] / [restoreImage]：撤销快照（AI 写操作必须可撤销），来源锁与
+///     共用文件身份原样写回。
+/// - [writeScrapedSharedImageFromFile]：同一张图贴到多个条目（「获取各卷封面与横幅」
+///   的系列横幅，BUG-5609），文件只存一份；它与 [clearScrapedImage] 可带条件
+///   `when`，在同一个库事务里原子地「判断当前那张 → 写 / 清」；
+/// - 一格（一个条目一种图）的全部写入只经 fushi_core 的 `replaceItemImageSlot`：来源锁的
+///   判断、`when` 的检查、改行与文件就位在同一个事务里，插不进别的写入；
+/// - [applyScrape]：资料 + 可选横版图的组合（刮削源一次响应），图走刮削口径。
 ///
 /// 删除宿主时 DB 行在删书 / 删字幕书 / 删游戏的事务里清掉（fushi_core 的
 /// `deleteEpubBook` / `deleteSrtBookByUid` / `deleteGalgame`）。文件不由这里删：
@@ -132,8 +149,8 @@ class ItemScrapeStore {
       _db.upsertItemScrapeMeta(details.toCompanion(key, _now()));
 
   /// 刮削源一次响应落库：文字资料 + 可选横版背景（[backdropUrl] 下载，或已在
-  /// 本地的 [backdropFile]）。背景下载失败不回滚资料（资料本身已可用），失败
-  /// 原样抛给调用方决定是否提示。
+  /// 本地的 [backdropFile]）。背景走刮削口径：用户选过横幅就保留用户的。背景下载
+  /// 失败不回滚资料（资料本身已可用），失败原样抛给调用方决定是否提示。
   Future<void> applyScrape(
     ItemScrapeKey key,
     ItemScrapeDetails details, {
@@ -142,49 +159,257 @@ class ItemScrapeStore {
   }) async {
     await writeMeta(key, details);
     if (backdropFile != null) {
-      await setImageFromFile(
+      await writeScrapedImageFromFile(
         key,
         MediaImageKind.backdrop,
         backdropFile,
         sourceUrl: backdropUrl,
       );
     } else if (backdropUrl != null && backdropUrl.trim().isNotEmpty) {
-      await setImageFromUrl(key, MediaImageKind.backdrop, backdropUrl.trim());
+      await writeScrapedImageFromUrl(
+        key,
+        MediaImageKind.backdrop,
+        backdropUrl.trim(),
+      );
     }
   }
 
-  /// 把本地图片 [source] 设为 [key] 的 [kind] 图（position 0，替换旧图）。返回
-  /// 落盘路径。源不是完整可解码图片时抛 [CoverImageInvalidException]，旧图不动。
-  Future<String> setImageFromFile(
+  // ── 附加图：刮削口径（自动来源；用户选的图一律保留）────────────────
+
+  /// [key] 的 [kind] 图是不是用户亲手选的（v187 段 8 来源锁）。只用来省掉注定被跳过的
+  /// 下载；写入口的裁决在写入事务里（[_replaceSlot]）。
+  Future<bool> isUserChosen(ItemScrapeKey key, MediaImageKind kind) =>
+      _db.hasUserChosenItemImage(key.mediaType, key.entryKey, kind);
+
+  /// 刮削结果把本地图片 [source] 设为 [key] 的 [kind] 图（position 0，替换旧图）。
+  /// 这一种图已是用户选的时什么都不写、返回 null；否则返回落盘路径。源不是完整可
+  /// 解码图片时抛 [CoverImageInvalidException]，旧图不动。
+  Future<String?> writeScrapedImageFromFile(
     ItemScrapeKey key,
     MediaImageKind kind,
     File source, {
     String? sourceUrl,
   }) async {
-    final Directory dir = await _dir();
-    await dir.create(recursive: true);
-    final String dest = p.join(dir.path, itemImageFileName(key, kind, source));
-    await copyCoverFileAtomically(source: source, destPath: dest);
-    await _db.replaceItemImagesOfKind(
-      mediaType: key.mediaType,
-      entryKey: key.entryKey,
-      kind: kind,
-      images: <({StoredPath path, String? sourceUrl})>[
-        (path: rootRegistry.toStored(dest), sourceUrl: sourceUrl),
-      ],
+    final String dest = await _destFor(itemImageFileName(key, kind, source));
+    return _replaceSlot(
+      key,
+      kind,
+      dest: dest,
+      scrape: true,
+      sourceUrl: sourceUrl,
+      materialize: () =>
+          copyCoverFileAtomically(source: source, destPath: dest),
     );
-    return dest;
   }
 
-  /// 下载 [url] 后同 [setImageFromFile]（下载失败抛 [ImageDownloadException]）。
-  Future<String> setImageFromUrl(
+  /// 刮削结果的 [url] 下载后同 [writeScrapedImageFromFile]。这一种图已是用户选的
+  /// 时不下载、返回 null（下载失败抛 [ImageDownloadException]）。
+  Future<String?> writeScrapedImageFromUrl(
     ItemScrapeKey key,
     MediaImageKind kind,
     String url,
   ) async {
+    if (await isUserChosen(key, kind)) return null;
+    return _withDownload(
+      url,
+      (File tmp) => writeScrapedImageFromFile(key, kind, tmp, sourceUrl: url),
+    );
+  }
+
+  /// 同 [writeScrapedImageFromFile]，但文件按 [sourceUrl] 在条目间共用（BUG-5609）：
+  /// 同一张系列横幅贴到一整套几十卷时只存一份
+  /// `<mediaType>_shared_<url 摘要>_<kind>`，每卷各一行指向它。文件已在就不再复制
+  /// （同一来源同一张图；也不在 Windows 上覆盖一张正被背景带读着的文件）。回收由受管
+  /// 文件账本按引用数做：共用文件随最后一行被换下 / 删掉才归零、由回收器删。
+  ///
+  /// 共用文件名只由刮削口径产生（单条目写入是 [itemImageFileName]，用户的图还带
+  /// `_user` 后缀），调用方据 [isItemSharedImageRow] 认「这一行是批量贴上去的那张」，
+  /// 不靠 `source_url` 单独判断（别的来源可能恰好是同一个 URL）。用户选的图因此
+  /// 永远不会被认成批量贴的。
+  ///
+  /// 返回 null = 没写：这一种图已是用户选的（来源锁），或 [when] 不通过。[when]：
+  /// 条件写——拿着本格（[key] 的 [kind]）的锁读当前那行，返回 false 就不写；检查
+  /// 与写入之间不会插进别的写入（「书没有背景图才贴」这类判断必须用它，不能先
+  /// [firstImage] 再写）。用户选的图在 [when] 之前就让路，[when] 看不到它。写了返回
+  /// 落盘路径。
+  Future<String?> writeScrapedSharedImageFromFile(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    File source, {
+    required String sourceUrl,
+    bool Function(ItemImageRow? current)? when,
+  }) async {
+    final String dest = await _destFor(
+      itemSharedImageFileName(key.mediaType, kind, sourceUrl, source),
+    );
+    return _replaceSlot(
+      key,
+      kind,
+      dest: dest,
+      scrape: true,
+      sourceUrl: sourceUrl,
+      when: when,
+      materialize: () => _materializeShared(source, dest),
+    );
+  }
+
+  /// 刮削侧清掉 [key] 的 [kind] 图（行 + 文件）：刮削写回的撤销、「获取」撤掉自己
+  /// 贴的横幅。用户选的图保留、返回 false；[when] 同
+  /// [writeScrapedSharedImageFromFile]（拿着本格的锁判断当前那行，返回 false 就
+  /// 不清）。清了（含本来就空）返回 true。
+  Future<bool> clearScrapedImage(
+    ItemScrapeKey key,
+    MediaImageKind kind, {
+    bool Function(ItemImageRow? current)? when,
+  }) async =>
+      await _replaceSlot(key, kind, dest: null, scrape: true, when: when) !=
+      null;
+
+  // ── 附加图：用户口径（明确的用户 / AI / 控制通道操作）──────────────────
+
+  /// 用户把本地图片 [source] 设为 [key] 的 [kind] 图（position 0，替换旧图，包括
+  /// 用户之前选的和批量贴的共用图），并上锁：之后的刮削不再覆盖。落盘文件名带
+  /// `_user`（[itemImageFileName]），永远不是共用文件名。返回落盘路径。源不是完整
+  /// 可解码图片时抛 [CoverImageInvalidException]，旧图不动。
+  Future<String> setUserImageFromFile(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    File source, {
+    String? sourceUrl,
+  }) async {
+    final String dest = await _destFor(
+      itemImageFileName(key, kind, source, userChosen: true),
+    );
+    final String? written = await _replaceSlot(
+      key,
+      kind,
+      dest: dest,
+      scrape: false,
+      userChosen: true,
+      sourceUrl: sourceUrl,
+      materialize: () =>
+          copyCoverFileAtomically(source: source, destPath: dest),
+    );
+    return written!;
+  }
+
+  /// 下载 [url] 后同 [setUserImageFromFile]（下载失败抛 [ImageDownloadException]）。
+  Future<String> setUserImageFromUrl(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    String url,
+  ) => _withDownload(
+    url,
+    (File tmp) => setUserImageFromFile(key, kind, tmp, sourceUrl: url),
+  );
+
+  /// 用户移除 [key] 的 [kind] 图（行 + 文件，用户选的也清）。移除即解锁：下一次
+  /// 刮削可以再写入。
+  Future<void> clearUserImage(ItemScrapeKey key, MediaImageKind kind) async {
+    await _replaceSlot(key, kind, dest: null, scrape: false);
+  }
+
+  /// [key] 的 [kind] 图里 position 最小的那行；没有为 null。
+  Future<ItemImageRow?> firstImage(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+  ) async => _first(await _rowsOf(key, kind));
+
+  // ── 撤销快照 ──────────────────────────────────────────────────────
+
+  /// 把 [key] 的 [kind] 图（position 0，写入口只写这一张）复制进 [backupDir]，
+  /// 返回撤销时 [restoreImage] 要的快照；没有这种图或文件已不在时返回 null。
+  /// 文件名 = 原文件名前缀写入时刻，同一条目多次备份不互相覆盖。在库写锁下读行、
+  /// 复制文件（`withItemImageSlotLocked`），期间那张图不会被换掉 / 回收。
+  Future<ItemImageBackup?> backupImage(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    Directory backupDir,
+  ) => _db.withItemImageSlotLocked(
+    mediaType: key.mediaType,
+    entryKey: key.entryKey,
+    kind: kind,
+    body: (ItemImageRow? row) async {
+      if (row == null) return null;
+      final String? path = rootRegistry.tryResolve(row.path);
+      if (path == null) return null;
+      final File file = File(path);
+      if (!await file.exists()) return null;
+      await backupDir.create(recursive: true);
+      final String dest = p.join(
+        backupDir.path,
+        '${_now().microsecondsSinceEpoch}_${p.basename(path)}',
+      );
+      await file.copy(dest);
+      return ItemImageBackup(
+        path: dest,
+        sourceUrl: row.sourceUrl,
+        userChosen: row.userChosen,
+        shared: isItemSharedImageRow(row),
+      );
+    },
+  );
+
+  /// 撤销写回：[backup] 为 null（执行前没有这种图）= 清掉（[clearUserImage]）；
+  /// 否则把备份原样写回，来源锁也回到执行前（之前是刮削来的图就仍是刮削来源），
+  /// 之前是批量贴的共用图就写回同一个共用文件（「获取」仍认得它是自己贴的）。
+  /// 备份文件写回后删掉。
+  Future<void> restoreImage(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    ItemImageBackup? backup,
+  ) async {
+    if (backup == null) {
+      await clearUserImage(key, kind);
+      return;
+    }
+    final File file = File(backup.path);
+    final String? sharedUrl = backup.shared && !backup.userChosen
+        ? backup.sourceUrl
+        : null;
+    final String dest = await _destFor(
+      sharedUrl != null
+          ? itemSharedImageFileName(key.mediaType, kind, sharedUrl, file)
+          : itemImageFileName(key, kind, file, userChosen: backup.userChosen),
+    );
+    await _replaceSlot(
+      key,
+      kind,
+      dest: dest,
+      scrape: false,
+      userChosen: backup.userChosen,
+      sourceUrl: backup.sourceUrl,
+      materialize: sharedUrl != null
+          ? () => _materializeShared(file, dest)
+          : () => copyCoverFileAtomically(source: file, destPath: dest),
+    );
+    try {
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      // 备份目录有保留期清理兜底。
+    }
+  }
+
+  /// 附加图目录里名为 [name] 的落盘路径（目录不在先建）。
+  Future<String> _destFor(String name) async {
+    final Directory dir = await _dir();
+    await dir.create(recursive: true);
+    return p.join(dir.path, name);
+  }
+
+  /// 共用文件就位：已在就不再复制（见 [writeScrapedSharedImageFromFile]）。
+  static Future<void> _materializeShared(File source, String dest) async {
+    if (await File(dest).exists()) return;
+    await copyCoverFileAtomically(source: source, destPath: dest);
+  }
+
+  Future<T> _withDownload<T>(
+    String url,
+    Future<T> Function(File tmp) body,
+  ) async {
     final File tmp = await _download(url);
     try {
-      return await setImageFromFile(key, kind, tmp, sourceUrl: url);
+      return await body(tmp);
     } finally {
       try {
         if (await tmp.exists()) await tmp.delete();
@@ -194,25 +419,75 @@ class ItemScrapeStore {
     }
   }
 
-  /// 清掉 [key] 的 [kind] 图（行；文件随之进受管文件账本的回收）。
-  Future<void> clearImage(ItemScrapeKey key, MediaImageKind kind) async {
-    await _db.replaceItemImagesOfKind(
+  Future<List<ItemImageRow>> _rowsOf(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+  ) async => <ItemImageRow>[
+    for (final ItemImageRow row in await _db.getItemImages(
+      key.mediaType,
+      key.entryKey,
+    ))
+      if (row.kind == kind.dbValue) row,
+  ];
+
+  static ItemImageRow? _first(List<ItemImageRow> rows) {
+    ItemImageRow? first;
+    for (final ItemImageRow row in rows) {
+      if (first == null || row.position < first.position) first = row;
+    }
+    return first;
+  }
+
+  /// 本格（[key] 的 [kind]）换成 [dest] 一张（[materialize] 负责让文件就位）或清空
+  /// （[dest] 为 null）。全部判断与写入在 [FushiDatabase.replaceItemImageSlot] 的一个
+  /// 事务里：
+  ///
+  /// - [scrape] = 刮削口径（v187 段 8 来源锁）：本格已有用户选的图就整格让路、返回 null，
+  ///   在 [when] 与落盘之前判，任何刮削写入（含批量贴横幅的条件写、旧数据搬家、撤销
+  ///   写回）都盖不掉用户选的图；用户口径新行的来源锁记为 [userChosen]；
+  /// - [when] 拿本格当前那张判断，返回 false 就不写、返回 null；
+  /// - 文件在改行之后、同一事务里就位：共用文件「已在就复用」与受管文件回收器「没人
+  ///   引用就删」由库写锁串行，行不会指着一个刚被回收的文件。被换下的旧文件由回收器删
+  ///   （库触发器释放引用），这里不删任何文件。
+  ///
+  /// 写了返回 [dest]（清空时返回空串，只表示「做了」）。
+  Future<String?> _replaceSlot(
+    ItemScrapeKey key,
+    MediaImageKind kind, {
+    required String? dest,
+    required bool scrape,
+    bool userChosen = false,
+    String? sourceUrl,
+    Future<void> Function()? materialize,
+    bool Function(ItemImageRow? current)? when,
+  }) async {
+    final bool written = await _db.replaceItemImageSlot(
       mediaType: key.mediaType,
       entryKey: key.entryKey,
       kind: kind,
-      images: const <({StoredPath path, String? sourceUrl})>[],
+      images: <({StoredPath path, String? sourceUrl})>[
+        if (dest != null)
+          (path: rootRegistry.toStored(dest), sourceUrl: sourceUrl),
+      ],
+      userChosen: !scrape && userChosen,
+      yieldToUserChosen: scrape,
+      when: when,
+      materialize: dest == null ? null : materialize,
     );
+    return written ? dest ?? '' : null;
   }
 }
 
 /// item_scrape_meta / item_images 的宿主身份（同合集成员的 (mediaType, entryKey)：
 /// epub=EpubBooks.uid / srt=SrtBooks.uid / game=Galgames.id）。
 class ItemScrapeKey {
+  /// 种类不在 [kItemScrapeMediaKinds] 里、或 [entryKey] 为空是调用方违约（宿主身份来自
+  /// 库行，空 uid 在取数处已归成「没有」）：抛 [ContractError]，不当运行期失败吞掉。
   ItemScrapeKey(this.mediaType, this.entryKey) {
     if (!kItemScrapeMediaKinds.contains(mediaType)) {
-      throw ArgumentError.value(mediaType, 'mediaType');
+      throw ContractError.value(mediaType, 'mediaType');
     }
-    if (entryKey.isEmpty) throw ArgumentError.value(entryKey, 'entryKey');
+    if (entryKey.isEmpty) throw ContractError.value(entryKey, 'entryKey');
   }
 
   final MediaKind mediaType;
@@ -229,6 +504,38 @@ class ItemScrapeKey {
 
   @override
   String toString() => '${mediaType.dbValue}:$entryKey';
+}
+
+/// [ItemScrapeStore.backupImage] 的撤销快照：备份文件、原来的来源 URL、来源锁，以及
+/// 原来是不是批量贴的共用图（[isItemSharedImageRow]；写回时回到同一个共用文件）。
+class ItemImageBackup {
+  const ItemImageBackup({
+    required this.path,
+    required this.userChosen,
+    this.sourceUrl,
+    this.shared = false,
+  });
+
+  factory ItemImageBackup.fromJson(Map<String, Object?> json) =>
+      ItemImageBackup(
+        path: json['path']! as String,
+        sourceUrl: json['sourceUrl'] as String?,
+        userChosen: json['userChosen'] == true,
+        shared: json['shared'] == true,
+      );
+
+  /// 备份文件的绝对路径（在调用方给的撤销备份目录里）。
+  final String path;
+  final String? sourceUrl;
+  final bool userChosen;
+  final bool shared;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'path': path,
+    'sourceUrl': ?sourceUrl,
+    'userChosen': userChosen,
+    if (shared) 'shared': true,
+  };
 }
 
 /// `item_scrape_meta.locked_fields` 里可锁的字段（v177，BUG-5111）。wire 值 =
@@ -458,9 +765,16 @@ List<String> decodeItemScrapeTags(String? json) {
   }
 }
 
-/// 附加图文件名：`<mediaType>_<entryKey 摘要>_<kind>.<ext>`。entryKey 取 sha1 前
-/// 16 位（游戏 id / uid 里可能有任意字符），扩展名跟源文件（没有按 jpg）。
-String itemImageFileName(ItemScrapeKey key, MediaImageKind kind, File source) {
+/// 单条目附加图文件名：`<mediaType>_<entryKey 摘要>_<kind>[_user].<ext>`。entryKey
+/// 取 sha1 前 16 位（游戏 id / uid 里可能有任意字符），扩展名跟源文件（没有按 jpg）。
+/// 用户选的图带 `_user` 后缀（v187 段 8）：刮削落盘永远碰不到用户那份文件；它也永远不是
+/// 共用文件名（[itemSharedImageFileName]），不会被「获取」认成自己贴的。
+String itemImageFileName(
+  ItemScrapeKey key,
+  MediaImageKind kind,
+  File source, {
+  bool userChosen = false,
+}) {
   final String digest = sha1
       .convert(utf8.encode(key.entryKey))
       .toString()
@@ -469,5 +783,41 @@ String itemImageFileName(ItemScrapeKey key, MediaImageKind kind, File source) {
   if (!const <String>{'.jpg', '.jpeg', '.png', '.webp', '.gif'}.contains(ext)) {
     ext = '.jpg';
   }
-  return '${key.mediaType.dbValue}_${digest}_${kind.dbValue}$ext';
+  final String origin = userChosen ? '_user' : '';
+  return '${key.mediaType.dbValue}_${digest}_${kind.dbValue}$origin$ext';
+}
+
+/// 条目间共用的附加图文件名（[ItemScrapeStore.writeScrapedSharedImageFromFile]）：
+/// `<mediaType>_shared_<sourceUrl 摘要>_<kind>.<ext>`，与 [itemImageFileName] 的
+/// 单条目文件名不会相撞（摘要段是十六进制，不会是 `shared`）。
+String itemSharedImageFileName(
+  MediaKind mediaType,
+  MediaImageKind kind,
+  String sourceUrl,
+  File source,
+) {
+  final String digest = sha1
+      .convert(utf8.encode(sourceUrl))
+      .toString()
+      .substring(0, 16);
+  String ext = p.extension(source.path).toLowerCase();
+  if (!const <String>{'.jpg', '.jpeg', '.png', '.webp', '.gif'}.contains(ext)) {
+    ext = '.jpg';
+  }
+  return '${mediaType.dbValue}_shared_${digest}_${kind.dbValue}$ext';
+}
+
+/// [row] 是不是 [ItemScrapeStore.writeScrapedSharedImageFromFile] 贴上去的共用图：路径就是
+/// 它按 `source_url` 算出的共用文件名（扩展名不论）。批量贴图的调用方据此认领
+/// 「这张是我贴的」——单条目写入（书籍刮削、用户手选）的文件名是 [itemImageFileName]，
+/// 即使 `source_url` 恰好相同也不会被认成共用图。
+bool isItemSharedImageRow(ItemImageRow row) {
+  final String? url = row.sourceUrl;
+  final MediaKind? mediaType = MediaKind.tryParse(row.mediaType);
+  final MediaImageKind? kind = MediaImageKind.tryParse(row.kind);
+  if (url == null || mediaType == null || kind == null) return false;
+  return p.basenameWithoutExtension(row.path.encode()) ==
+      p.basenameWithoutExtension(
+        itemSharedImageFileName(mediaType, kind, url, File('x.jpg')),
+      );
 }
