@@ -771,12 +771,18 @@ class AudiobookSession extends ChangeNotifier {
         fileCount: fileCount > 1 ? fileCount : null,
       ),
       isPlaying: () => controller.isPlaying,
-      // 汇点：Discord 动态的已播 / 剩余时间显示（全书轴）。
-      position: () => Duration(milliseconds: controller.globalPosition.sinkMs),
+      // 全书轴，与 totalDuration 同一时基。
+      position: () => _displayPosition(controller.globalPosition),
       duration: () => controller.totalDuration,
       speed: () => controller.speed,
     );
   }
+
+  /// 本会话唯一的显示汇点（`fushi_seek_target_unwrap` 账本登记的那一处）：最佳已知位置
+  /// （有 seek 在途时就是目标）交给进度显示——媒体通知（文件内）与 Discord 动态（全书轴）。
+  /// 只给显示用；持久化 / wire / 播放器命令不得经这里取位置。
+  static Duration _displayPosition(BestKnownPositionMs at) =>
+      Duration(milliseconds: at.sinkMs);
 
   /// Discord 动态此刻报的内容（测试用；生产代码不读）。
   @visibleForTesting
@@ -879,8 +885,8 @@ class AudiobookSession extends ChangeNotifier {
     final bool full = _showMediaNotification();
     handler.updatePlaybackState(
       playing: controller.isPlaying,
-      // 汇点：媒体通知的进度显示（文件内位置，与 duration 同一时基）。
-      position: Duration(milliseconds: controller.currentFilePosition.sinkMs),
+      // 文件内位置，与 duration 同一时基。
+      position: _displayPosition(controller.currentFilePosition),
       speed: controller.speed,
       duration: controller.duration,
       minimal: !full,

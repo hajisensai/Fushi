@@ -445,10 +445,8 @@ mod platform {
         let Ok(dir) = std::fs::read_dir(r"\\.\pipe\") else {
             return false;
         };
-        let open: Vec<std::ffi::OsString> = dir
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name())
-            .collect();
+        let open: Vec<std::ffi::OsString> =
+            dir.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
         paths
             .iter()
             .filter_map(|p| p.file_name())
@@ -1850,7 +1848,10 @@ mod tests {
         assert!(!platform::any_present(&[missing_endpoint()]));
         assert!(!platform::any_present(&[]));
         let (_listener, endpoint) = Listener::bind(&unique_name("probe"));
-        assert!(platform::any_present(&[missing_endpoint(), endpoint.clone()]));
+        assert!(platform::any_present(&[
+            missing_endpoint(),
+            endpoint.clone()
+        ]));
         // 探测不占用端点：反复探测结果不变（Windows 只枚举管道名，不吃掉待连实例）。
         assert!(platform::any_present(std::slice::from_ref(&endpoint)));
     }
