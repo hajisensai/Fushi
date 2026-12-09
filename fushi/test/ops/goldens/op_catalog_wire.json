@@ -1226,7 +1226,7 @@
     "book.art.clear": {
       "describe": {
         "id": "book.art.clear",
-        "summary": "Remove the fetched per-volume covers (and banners no book uses any more) from every local book of a collection, including series the user pinned earlier. The user's own cover overrides are untouched. Works offline (no online-services gate).",
+        "summary": "Remove the fetched per-volume covers and the banner the fetch put on each book's backdrop from every local book of a collection, including series the user pinned earlier. The user's own cover overrides and backdrops from other sources are untouched. Works offline (no online-services gate).",
         "method": "DELETE",
         "path": "/api/admin/book/collections/:id/scrape-art",
         "risk": "write",
@@ -1290,7 +1290,7 @@
     "book.art.scrape": {
       "describe": {
         "id": "book.art.scrape",
-        "summary": "Fetch per-volume covers and a banner for the local books of a collection: MangaBaka first (sharpest image wins), Bangumi tankobon covers as fallback; only replaces a volume when the new image is sharper than the embedded cover. Stored apart from the user's own cover override. Series with no confident match come back as needsConfirm with options; call again with seriesKey + source + seriesId to use one (remembered for later runs). Never replaces an already fetched cover of the same series with a smaller one. dryRun returns the same plan without downloading or writing. Show \"Data from MangaBaka\" when any image comes from MangaBaka.",
+        "summary": "Fetch per-volume covers and a banner for the local books of a collection: MangaBaka first (sharpest image wins), Bangumi tankobon covers as fallback; banner from MangaBaka, else from AniList (by the AniList id MangaBaka links, or the one AniList entry with the exact same title and kind); only replaces a volume when the new image is sharper than the embedded cover. Stored apart from the user's own cover override. The series banner becomes each book's backdrop (the one the book page, home and the collection page show), except on books that already have a backdrop from another source, which is kept. Series with no confident match come back as needsConfirm with options; call again with seriesKey + source + seriesId to use one (remembered for later runs). Never replaces an already fetched cover of the same series with a smaller one. dryRun returns the same plan without downloading or writing. Show \"Data from MangaBaka\" when any image comes from MangaBaka.",
         "method": "POST",
         "path": "/api/admin/book/collections/:id/scrape-art",
         "risk": "write",
@@ -8573,7 +8573,7 @@
     "library.item.scrape-meta.set": {
       "describe": {
         "id": "library.item.scrape-meta.set",
-        "summary": "Set scrape details and/or a landscape backdrop / logo for a book, manga, audiobook or game (drives the series block on the shelf and game library). Fields not given are kept unless replace=true. Values given here are written even on user-locked fields; the lock stays.",
+        "summary": "Set scrape details and/or a landscape backdrop / logo for a book, manga, audiobook or game (drives the series block on the shelf and game library). Fields not given are kept unless replace=true. Values given here are written even on user-locked fields; the lock stays. A backdrop / logo set here counts as user-chosen: later scrapes keep it.",
         "method": "PUT",
         "path": "/api/admin/library/items/:key/scrape-meta",
         "risk": "write",
