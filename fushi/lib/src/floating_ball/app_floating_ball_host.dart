@@ -986,22 +986,11 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         );
         final String text = data?.text?.trim() ?? '';
         if (text.isEmpty) return;
-        if (target.overlayLookupAvailable) {
-          // 原生报来的球矩形是屏幕物理像素：走物理像素通道，不能当逻辑像素再乘
-          // 主窗 DPR（spec 2026-09-30「原生 → Dart」）。
-          await target.lookupText(
-            text,
-            physicalPlacement: anchor == null
-                ? null
-                : GlobalLookupPhysicalPlacement(anchorScreenRect: anchor),
-            // 应用外的剪贴板文字：制卡带上查词前其他应用播的最后一句语音。
-            sentenceAudio: CrossAppAudioCapture.instance.snapshot(),
-          );
-        } else {
-          // 全局查词没开：退回主窗里的查词弹窗。
-          await target.bringMainWindowToFront();
-          FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
-        }
+        // 剪贴板是一整段文字：与应用内 / 手机应用外同一条整句路径（主窗查词页，源
+        // 文本条显示全文、可点字重查）。覆盖窗没有源文本条，只会查到首词（反馈
+        // fHVNnONskc），所以应用外也唤起主窗走这里。
+        await target.bringMainWindowToFront();
+        _lookupWholeText(text);
       case 'screen_ocr':
         await _desktopScreenOcr(anchor);
       case 'sync':
@@ -1588,7 +1577,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       final String? current = pendingExternalLookup.value;
       if (current == null) return;
       pendingExternalLookup.value = null;
-      FloatingLyricLookupNotifier.instance.requestLookup(current, 0);
+      _lookupWholeText(current);
     });
   }
 
@@ -1617,7 +1606,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       builder: (BuildContext context) => const _ManualLookupDialog(),
     );
     if (word == null || word.trim().isEmpty) return;
-    FloatingLyricLookupNotifier.instance.requestLookup(word.trim(), 0);
+    _lookupWholeText(word.trim());
   }
 
   Future<void> _clipboardLookup() async {
@@ -1627,7 +1616,17 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       _toast(t.floating_ball_clipboard_empty);
       return;
     }
-    FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+    _lookupWholeText(text);
+  }
+
+  /// 没有「被点字位置」的整段文字（剪贴板、深链、手输）统一的查词入口：交给主窗
+  /// 查词页，源文本条显示全文、从头查并可点字重查。
+  ///
+  /// 不得再用 `FloatingLyricLookupNotifier.requestLookup(text, 0)`：那条路径按下标
+  /// 0 分词，只查首词、不显示全文（反馈 fHVNnONskc）；守卫见
+  /// `floating_ball_whole_text_lookup_guard_test.dart`。
+  void _lookupWholeText(String text) {
+    ref.read(appProvider).queueExternalLookup(text);
   }
 
   /// 立即同步：与设置页「立即同步」同一个入口，重入（已有同步在跑）、三种结果的
