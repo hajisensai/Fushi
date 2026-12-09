@@ -676,6 +676,7 @@ class SyncAssetPackageService {
             title: title,
             author: author,
             cues: bodyCues,
+            audioPaths: playableAudioPaths,
             policy: const DuplicatePolicy.suffix(),
           );
     final String bodyKey = priorBody?.bookKey ?? createdBodyKey!;
@@ -703,6 +704,8 @@ class SyncAssetPackageService {
             importedAt: _intValue(srtBook, 'importedAt'),
             // 身份仍是 uid（没有 Audiobooks 行）；bookKey 指向本机的正文。
             bookKey: Value(bodyKey),
+            // 与下面落的 cue 同一组的结论（拍板台 pr4882b）。
+            cuesNotSplitFilesJson: Value(_cuesNotSplitFilesJsonOf(srtBook)),
           ),
         );
 
@@ -755,6 +758,7 @@ class SyncAssetPackageService {
         title: title,
         author: author,
         cues: bodyCues,
+        audioPaths: playableAudioPaths,
       );
     }
   }
@@ -969,7 +973,11 @@ class SyncAssetPackageService {
         await (_db.update(
           _db.srtBooks,
         )..where(($SrtBooksTable t) => t.id.equals(local.id))).write(
-          SrtBooksCompanion(srtPath: Value(rootRegistry.toStored(srtPath))),
+          SrtBooksCompanion(
+            srtPath: Value(rootRegistry.toStored(srtPath)),
+            // 换成对端这组 cue，结论也换成对端的（拍板台 pr4882b）。
+            cuesNotSplitFilesJson: Value(_cuesNotSplitFilesJsonOf(srtBook)),
+          ),
         );
         final String cueKey = await SrtBookRepository(_db).stateKeyOf(uid);
         await _replaceCuesKeepingPosition(cueKey, cueRows(cueKey));
@@ -992,6 +1000,10 @@ class SyncAssetPackageService {
             for (final Object? raw in _listValue(manifest, 'cues'))
               _audioCueFromManifest(uid, raw),
           ],
+          audioPaths: await resolvePlayableAudiobookAudioPaths(
+            local.audioPathsJson,
+            rootRegistry.tryResolveNullable(local.audioRoot),
+          ),
         );
       }
       return;
@@ -1249,7 +1261,24 @@ class SyncAssetPackageService {
       'coverPath': rootRegistry.tryResolveNullable(row.coverPath),
       'importedAt': row.importedAt,
       'bookKey': row.bookKey,
+      // 拍板台 pr4882b：包里的 cue 没能分到各音频文件时探不出时长的文件名（没有就不写
+      // 键）。它是这组 cue 的属性，cue 原样进包，结论跟着走。旧版读端按键取字段、不认识的
+      // 键不读，零影响；旧版发来的包没有这个键 = 没记录（null），与 v187 前的存量同口径。
+      if (decodeCuesNotSplitFiles(row.cuesNotSplitFilesJson)
+          case final List<String> files)
+        'cuesNotSplitFiles': files,
     };
+  }
+
+  /// 包里 srtBook 段带的「cue 没能分到各音频文件」文件名（[_srtBookManifest]），落成
+  /// `srt_books.cues_not_split_files_json` 的值；缺键 / 坏值 = NULL。
+  static String? _cuesNotSplitFilesJsonOf(Map<String, Object?> srtBook) {
+    final Object? raw = srtBook['cuesNotSplitFiles'];
+    if (raw is! List) return null;
+    return encodeCuesNotSplitFiles(<String>[
+      for (final Object? f in raw)
+        if (f is String && f.isNotEmpty) f,
+    ]);
   }
 
   Map<String, Object?> _audioCueManifest(AudioCueRow row) {

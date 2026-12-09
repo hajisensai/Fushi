@@ -39,7 +39,13 @@
 ///    `{primary-subtitle}` / `{secondary-subtitle}`。存量全部 NULL（v187 之前的收藏没录过，
 ///    不回填：事后按收藏锚点重取字幕，取到的是那时的字幕轨，不一定是收藏时那一条）。
 ///
-/// 段 1 / 2 / 4 / 6 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 7. DDL（拍板台 `pr4882b`，接手外部 PR #4882 的方案 a）：`srt_books.cues_not_split_files_json`
+///    ——独立字幕书的单时间轴字幕没能分到各音频文件时探不出时长的文件名（JSON 数组），书架
+///    角标据此一直提示，不再只进诊断日志 / 这一轮扫描结果。存量 NULL（v187 之前没记过，不
+///    回填：要重探每本书全部音频的时长，探得出时长的现在本来也已分好；旧书重新导入字幕或
+///    换音频时自然写上）。
+///
+/// 段 1 / 2 / 4 / 6 / 7 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -86,6 +92,10 @@ Future<void> runV187Upgrade({
     if (!await columnExists(table.actualTableName, column.name)) {
       await migrator.addColumn(table, column);
     }
+  }
+  // 段 7：字幕书「cue 没能分到各音频文件」列。
+  if (!await columnExists('srt_books', 'cues_not_split_files_json')) {
+    await migrator.addColumn(db.srtBooks, db.srtBooks.cuesNotSplitFilesJson);
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));

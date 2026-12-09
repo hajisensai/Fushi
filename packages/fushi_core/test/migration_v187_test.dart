@@ -13,6 +13,8 @@
 //   字幕书一律不动；宿主没登记有声书区域时什么都不删；再跑一遍不再删。
 // - 段 6：`favorite_sentences` / `favorite_words` 的 `primary_subtitle` / `secondary_subtitle` 补齐、
 //   存量收藏一个不丢且新列为 NULL（不回填）；新列可写可读；再开不出错。
+// - 段 7（拍板台 pr4882b）：`srt_books.cues_not_split_files_json` 补齐、存量字幕书一个不丢且新列
+//   为 NULL（不回填）；新列可写可读；再开不出错。
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,6 +59,7 @@ void main() {
   group('段 3：根外路径规范形 + video_books(video_path) 索引', _externalPathCanonical);
   group('段 5：删有声书漏下的配对行', _orphanedPairedSrtRows);
   group('段 6：收藏句 / 收藏词主 / 副字幕原文', _favoriteSubtitleColumns);
+  group('段 7：字幕书「cue 没能分到各音频文件」', _srtCuesNotSplitColumn);
 }
 
 void _webMineQueueSubtitleColumns() {
@@ -662,4 +665,72 @@ void _favoriteSubtitleColumns() {
     expect(updated.primarySubtitle, '行くぞ');
     expect(updated.secondarySubtitle, "Let's go");
   });
+}
+
+void _srtCuesNotSplitColumn() {
+  late Directory tmp;
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v187_srt_'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄延迟释放：留给系统临时目录清理。
+    }
+  });
+
+  test(
+    'DDL：srt_books.cues_not_split_files_json 补齐，存量行不丢、新列为空（不回填）；新列往返；重开幂等',
+    () async {
+      final FushiDatabase seed = FushiDatabase(
+        tmp.path,
+        hostContext: DatabaseHostContext.forTests(),
+      );
+      await seed.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srtbook_1',
+          title: 'Old book',
+          srtPath: StoredPath.external('/books/srtbook_1/a.srt'),
+          importedAt: 7,
+        ),
+      );
+      await seed.customStatement(
+        'ALTER TABLE srt_books DROP COLUMN cues_not_split_files_json',
+      );
+      await seed.customStatement('PRAGMA user_version = 186');
+      expect(
+        await _columns(seed, 'srt_books'),
+        isNot(contains('cues_not_split_files_json')),
+      );
+      await seed.close();
+
+      FushiDatabase db = FushiDatabase(
+        tmp.path,
+        hostContext: DatabaseHostContext.forTests(),
+      );
+      expect(await _userVersion(db), kFushiDbSchemaVersion);
+      expect(
+        await _columns(db, 'srt_books'),
+        contains('cues_not_split_files_json'),
+      );
+      final SrtBookRow row = (await db.getSrtBookByUid('srtbook_1'))!;
+      expect(row.title, 'Old book');
+      expect(row.importedAt, 7);
+      expect(row.cuesNotSplitFilesJson, isNull, reason: '存量不回填');
+
+      await db.patchSrtBook(
+        'srtbook_1',
+        const SrtBooksCompanion(cuesNotSplitFilesJson: Value('["02.mp3"]')),
+      );
+      await db.close();
+
+      // 再开一次：台阶按列存在性守卫、不重跑也不出错，写进去的值还在。
+      db = FushiDatabase(tmp.path, hostContext: DatabaseHostContext.forTests());
+      addTearDown(db.close);
+      expect(
+        (await db.getSrtBookByUid('srtbook_1'))!.cuesNotSplitFilesJson,
+        '["02.mp3"]',
+      );
+    },
+  );
 }

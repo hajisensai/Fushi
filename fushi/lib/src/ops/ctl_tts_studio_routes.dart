@@ -7,6 +7,7 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -34,7 +35,8 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// 无头服务端没有 TTS 引擎（`docs/agent/server-parity-gaps.md`）。
 ///
 /// 撤销 / 确认（risk 写在声明上）：
-/// - render：不可逆（在线声音按句请求服务商、做完替换原有有声书），先确认；
+/// - render：不可逆（在线声音按句请求服务商；做完时制作出来的有声书按章合并——只换
+///   这次做的章，导入的有声书整组替换），先确认；
 /// - cancel：撤销 = 重新排上（队列的 retry，从已编码的章之后接着做）；任务之后又被
 ///   新任务取代 → superseded；还没停稳 → failed（稍后再撤销）；
 /// - retry：不可逆，先确认（同 render）。
@@ -48,7 +50,7 @@ class TtsStudioOpsDeps {
     required this.queue,
     required this.bookRow,
     required this.loadBook,
-    required this.hasAudiobook,
+    required this.existingAudiobook,
     required this.presets,
     required this.voiceCheck,
     required this.activePresetId,
@@ -67,8 +69,8 @@ class TtsStudioOpsDeps {
           context.appModel.database.getEpubBook(bookKey),
       loadBook: (String bookKey) =>
           loadTtsStudioBook(context.appModel, tts(), bookKey),
-      hasAudiobook: (String bookKey) =>
-          ttsStudioHasAudiobook(context.appModel.database, bookKey),
+      existingAudiobook: (String bookKey) =>
+          readTtsStudioExistingAudiobook(context.appModel.database, bookKey),
       presets: () => ttsProductionPresets(tts(), context.appModel),
       voiceCheck: (TtsVoicePreset preset) => ttsVoiceCheck(tts(), preset),
       activePresetId: () => tts().store.activePreset()?.id,
@@ -90,7 +92,9 @@ class TtsStudioOpsDeps {
 
   /// 书 + 制作计划 + 章节（[loadTtsStudioBook]）。
   final Future<TtsStudioBook?> Function(String bookKey) loadBook;
-  final Future<bool> Function(String bookKey) hasAudiobook;
+
+  /// 这本书现有的有声书（[readTtsStudioExistingAudiobook]，与制作台同一个判据）。
+  final Future<TtsExistingAudiobook> Function(String bookKey) existingAudiobook;
 
   /// 制作侧可选的声音（声音预设 + 声音包）。
   final List<TtsVoicePreset> Function() presets;
@@ -118,8 +122,8 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       refusal: () => const CtlFailure(
         400,
         'confirm_required',
-        '发起制作要用户确认：在线声音会按句请求服务商（可能计费），做完会替换这本书原有的'
-            '有声书（confirm=true，CLI 加 --yes）',
+        '发起制作要用户确认：在线声音会按句请求服务商（可能计费），做完会替换这次所选章'
+            '原有的音频（导入的有声书整本替换）（confirm=true，CLI 加 --yes）',
       ),
     ),
   };
@@ -283,10 +287,14 @@ class _TtsStudioCtl {
       sentences += c.sentences;
       chars += c.chars;
     }
+    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
+    final Set<int> withAudio = existing.sections;
     return <String, Object?>{
       'key': _wire(bookKey),
       'title': book.title,
-      'hasAudiobook': await deps.hasAudiobook(bookKey),
+      'hasAudiobook': existing.kind != TtsExistingAudiobookKind.none,
+      // none / generated（按章合并）/ imported（制作整本替换它）。
+      'audiobook': existing.kind.name,
       'chapters': <Map<String, Object?>>[
         for (final TtsStudioChapter c in book.chapters)
           <String, Object?>{
@@ -294,8 +302,18 @@ class _TtsStudioCtl {
             'label': c.label,
             'sentences': c.sentences,
             'chars': c.chars,
+            'hasAudio': withAudio.contains(c.section),
           },
       ],
+      // render 不给 sections 时做的章（与制作台默认选择同一规则）。
+      'defaultSections': _sorted(
+        ttsStudioDefaultSelection(
+          sections: <int>[
+            for (final TtsStudioChapter c in book.chapters) c.section,
+          ],
+          existing: existing,
+        ),
+      ),
       'sentences': sentences,
       'chars': chars,
       'defaults': <String, Object?>{
@@ -357,9 +375,14 @@ class _TtsStudioCtl {
     };
   }
 
-  /// `sections` → spine 下标集合；不给 = 全部章。不是整数 400（是不是计划里的章由
-  /// 发起入口判）。
-  Set<int> _sections(OpArgs args, TtsStudioBook book) {
+  /// `sections` → spine 下标集合；不给 = 制作台的默认选择（[ttsStudioDefaultSelection]：
+  /// 已有制作出来的章时只做还没有音频的章，否则全部章）。不是整数 400（是不是计划里
+  /// 的章由发起入口判）。
+  Set<int> _sections(
+    OpArgs args,
+    TtsStudioBook book,
+    TtsExistingAudiobook existing,
+  ) {
     final List<String> raw = <String>[
       for (final String item in args.strings(TtsStudioOps.sections))
         ...item.split(','),
@@ -376,8 +399,15 @@ class _TtsStudioCtl {
       selected.add(section);
     }
     if (selected.isNotEmpty) return selected;
-    return <int>{for (final TtsStudioChapter c in book.chapters) c.section};
+    return ttsStudioDefaultSelection(
+      sections: <int>[
+        for (final TtsStudioChapter c in book.chapters) c.section,
+      ],
+      existing: existing,
+    );
   }
+
+  static List<int> _sorted(Set<int> sections) => sections.toList()..sort();
 
   /// 给出的选项盖在上一次任务的选项上（与制作台打开时沿用上次选择同一规则）。
   TtsStudioRenderOptions _options(OpArgs args, TtsRenderJob? last) {
@@ -424,7 +454,8 @@ class _TtsStudioCtl {
         throw const CtlFailure.rejected('没有可用于制作的声音（先在朗读设置里添加一个）');
       }
     }
-    final bool replaces = await deps.hasAudiobook(bookKey);
+    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
+    final Set<int> selected = _sections(args, book, existing);
     final TtsRenderJob job;
     try {
       job = await enqueueTtsStudioRender(
@@ -433,7 +464,7 @@ class _TtsStudioCtl {
         title: book.title,
         voice: deps.voiceCheck(preset),
         chapters: book.chapters,
-        selected: _sections(args, book),
+        selected: selected,
         verify: args.boolean(TtsStudioOps.verify) ?? true,
         verifySupported: deps.verifySupported(),
         options: _options(args, last),
@@ -445,7 +476,9 @@ class _TtsStudioCtl {
       'taskId': ttsStudioTaskId(bookKey, job),
       'key': _wire(bookKey),
       'job': ttsStudioJobJson(job),
-      'replacesAudiobook': replaces,
+      // 导入的有声书整本被替换；制作出来的按章合并，没选的章（keptSections）原样保留。
+      'replacesAudiobook': existing.kind == TtsExistingAudiobookKind.imported,
+      'keptSections': _sorted(ttsChaptersKeptByRun(existing, selected)),
       'onlineVoices': await _onlineVoices(bookKey, preset.id, presets),
     };
   }

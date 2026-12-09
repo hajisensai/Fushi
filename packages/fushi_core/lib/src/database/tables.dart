@@ -176,6 +176,17 @@ class SrtBooks extends Table {
   /// （`StoredPath` 文本形态的 JSON 数组）。
   TextColumn get detachedAudioPathsJson =>
       text().nullable().map(const StoredPathListConverter())();
+
+  /// v187 段 7（拍板台 pr4882b）：这组 cue 没能分到各音频文件时，探不出时长的那几个
+  /// 文件名（basename 的 JSON 数组，非空）；NULL = 这组 cue 已按文件分好或不需要分。
+  /// 单时间轴字幕 + 多个音频文件、有文件读不出时长时 cue 全留在第 0 个文件（BUG-5957），
+  /// 第 2 个文件起的句子播放 / 跳转都对不上；记在行上让书架角标一直看得到，与 EPUB 有声书
+  /// 的健康度（`audiobooks.health_*`）同一诉求。
+  ///
+  /// 这是**这组 cue** 的属性：唯一写口是 `SrtBookRepository.saveCues`（整组替换 cue 时
+  /// 一并重写，换了 cue 不会留下旧结论），同步包随 cue 一起带（`cuesNotSplitFiles`）。
+  /// 只对独立字幕书有意义；EPUB / 漫画有声书的配对行恒为 NULL（健康度在 `audiobooks`）。
+  TextColumn get cuesNotSplitFilesJson => text().nullable()();
 }
 
 // ── reader_positions ────────────────────────────────────────────────

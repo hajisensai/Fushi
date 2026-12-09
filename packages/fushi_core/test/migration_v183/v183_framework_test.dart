@@ -238,6 +238,9 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE galgames DROP COLUMN cover_origin',
     );
+    await fresh.customStatement(
+      'ALTER TABLE srt_books DROP COLUMN cues_not_split_files_json',
+    );
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }

@@ -15,8 +15,12 @@ import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 /// - **全书 cue 缓存**（[allCues]）与「是否逐句音频（sasayaki 编码）」判据
 ///   （[sentenceAudio]）：在 `_primeAudioCuesForCurrentBook` 灌一次，装章时复用，不再
 ///   每章重查全书 cue（BUG-395 判据按 cue 内容算，不按书源）。
-/// - **SRT 人工切章映射**（[srtChapterOf] / [srtChapterRange]）：cue 句号 →
-///   [CuesToEpub.splitChapters] 切章序号，与 EPUB spine index 零映射（TODO-807）。
+/// - **SRT 书 cue → 正文章映射**（[srtChapterOf] / [srtChapterRange]）：从**正文本身**
+///   读回（[GeneratedBodyCueChapters]，每章带的 `data-cue-id`），值是正文的 spine
+///   index。不按切章规则从 cue 重算：正文是「这本书按哪套章节生成」的唯一记录（旧书按
+///   500 cue / 10 分钟生成，新书按内嵌章节标记 / 音频文件边界生成，见
+///   [planCueChapters]），重算只会与其中一种对得上。配对进用户 EPUB 的 SRT 书正文里
+///   没有 cue span，映射为空，查询一律 null（跨章导航由页面按 chapterHref / 正文反查）。
 /// - **查词「音频坐标 → cue」预解码索引**（[cueForOffset]，查词卡顿 P2）：按播放器
 ///   cue 列表身份 + 章号自检失效。
 /// - **音频槽已落定**（[slotResolved]）：开书时有声书槽解析完一次即置真，
@@ -32,7 +36,13 @@ final class ReaderAudioCueSet {
   bool _sentenceAudio = false;
 
   Map<int, int>? _srtCueChapterMap;
-  List<(int firstIdx, int lastIdx)>? _srtChapterRanges;
+  List<(int firstIdx, int lastIdx)?>? _srtChapterRanges;
+
+  /// 进行中 / 已完成的正文读回（同一次音频槽绑定只读一次）。
+  Future<void>? _srtChapterMapLoad;
+
+  /// 音频槽绑定代次：[clear] 加一，读盘期间解绑 / 换绑的结果按代次丢弃。
+  int _binding = 0;
 
   AudioCueOffsetIndex? _offsetIndex;
 
@@ -98,43 +108,42 @@ final class ReaderAudioCueSet {
     return null;
   }
 
-  /// 已建过 SRT 切章映射。
+  /// 已读回过 SRT 书的 cue → 正文章映射（可能为空映射：正文不是 cue 生成的）。
   bool get hasSrtChapterMap =>
       _srtCueChapterMap != null && _srtChapterRanges != null;
 
-  /// 按 [cues] 重建 SRT 切章映射（cue 句号 → 切章序号，以及每章首末句号）。
-  void rebuildSrtChapterMap(List<AudioCue> cues) {
-    final Map<int, int> map = <int, int>{};
-    final List<(int, int)> ranges = <(int, int)>[];
-    if (cues.isNotEmpty) {
-      final List<List<AudioCue>> chapters = CuesToEpub.splitChapters(cues);
-      for (int ch = 0; ch < chapters.length; ch++) {
-        ranges.add((
-          chapters[ch].first.sentenceIndex,
-          chapters[ch].last.sentenceIndex,
-        ));
-        for (final AudioCue cue in chapters[ch]) {
-          map[cue.sentenceIndex] = ch;
-        }
-      }
-    }
-    _srtCueChapterMap = map;
-    _srtChapterRanges = ranges;
+  /// 采用从正文读回的 cue → 章映射（[GeneratedBodyCueChapters]）。
+  void adoptSrtChapters(GeneratedBodyCueChapters body) {
+    _srtCueChapterMap = body.chapterOfCue;
+    _srtChapterRanges = body.ranges;
   }
 
-  /// 还没建过时按 [cues] 建 SRT 切章映射。
-  void ensureSrtChapterMap(List<AudioCue> cues) {
-    if (_srtCueChapterMap == null) rebuildSrtChapterMap(cues);
+  /// 挂着 SRT 书、还没读回过映射时，用 [readBody]（读本书正文各章文档，调用方放到
+  /// 后台 isolate）读回并采用；同一次绑定只读一次，并发调用共用同一个 future。读盘期间
+  /// 音频槽被解绑 / 换绑（[clear]）时结果作废。不是 SRT 书时立即完成。
+  Future<void> ensureSrtChapterMap(
+    Future<GeneratedBodyCueChapters> Function() readBody,
+  ) {
+    if (_srtBookUid == null) return Future<void>.value();
+    return _srtChapterMapLoad ??= _loadSrtChapterMap(readBody);
   }
 
-  /// cue 句号 [sentenceIndex] 落在第几个 SRT 切章；没建映射 / 不在映射里返回 null。
-  ///
-  /// 注意返回的是 [CuesToEpub.splitChapters] 的人工切章序号，不是 EPUB spine index。
+  Future<void> _loadSrtChapterMap(
+    Future<GeneratedBodyCueChapters> Function() readBody,
+  ) async {
+    final int binding = _binding;
+    final GeneratedBodyCueChapters body = await readBody();
+    if (binding != _binding) return;
+    adoptSrtChapters(body);
+  }
+
+  /// cue 句号 [sentenceIndex] 在正文第几章（spine index）；没读回映射 / 不在正文里
+  /// 返回 null。
   int? srtChapterOf(int sentenceIndex) => _srtCueChapterMap?[sentenceIndex];
 
-  /// 第 [chapter] 个 SRT 切章的首末句号；没建映射 / 越界返回 null。
+  /// 正文第 [chapter] 章带的首末句号；没读回映射 / 越界 / 该章没有 cue 返回 null。
   (int first, int last)? srtChapterRange(int chapter) {
-    final List<(int, int)>? ranges = _srtChapterRanges;
+    final List<(int, int)?>? ranges = _srtChapterRanges;
     if (ranges == null || chapter < 0 || chapter >= ranges.length) return null;
     return ranges[chapter];
   }
@@ -155,7 +164,7 @@ final class ReaderAudioCueSet {
     return index.cueAt(offset);
   }
 
-  /// SRT 书：按句子文本在第 [chapter] 个切章的 cue 里找句子（先全等、再包含）。
+  /// SRT 书：按句子文本在正文第 [chapter] 章的 cue 里找句子（先全等、再包含）。
   /// 不是 SRT 书 / 没有缓存 cue / 句子为空时返回 null。
   AudioCue? srtCueForSentence(String sentence, int chapter) {
     if (_srtBookUid == null) return null;
@@ -184,7 +193,7 @@ final class ReaderAudioCueSet {
     return null;
   }
 
-  /// SRT 书制卡的句子音频候选：第 [chapter] 个切章的 cue（没有切章映射时为全书 cue）。
+  /// SRT 书制卡的句子音频候选：正文第 [chapter] 章的 cue（没有映射时为全书 cue）。
   /// 不是 SRT 书 / 没有缓存 cue 时返回 null，调用方退到按章节取 cue。
   List<AudioCue>? srtMiningCues(int chapter) {
     final List<AudioCue>? all = _allCues;
@@ -199,6 +208,8 @@ final class ReaderAudioCueSet {
   /// 音频槽解绑：来源身份、全书 cue 缓存、切章映射、坐标索引一并失效（
   /// [slotResolved] 是开书一次性的事实，不随解绑清）。
   void clear() {
+    _binding++;
+    _srtChapterMapLoad = null;
     _srtBookUid = null;
     _audiobookBookKey = null;
     _ttsCues = null;

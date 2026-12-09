@@ -3644,6 +3644,16 @@
               "dart_expr": "const StoredPathListConverter()",
               "dart_type_name": "List<StoredPathElement>?"
             }
+          },
+          {
+            "name": "cues_not_split_files_json",
+            "getter_name": "cuesNotSplitFilesJson",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -22401,7 +22411,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"srt_books\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"uid\" TEXT NOT NULL UNIQUE, \"title\" TEXT NOT NULL, \"author\" TEXT NULL, \"audio_root\" TEXT NULL, \"audio_paths_json\" TEXT NULL, \"srt_path\" TEXT NOT NULL, \"cover_path\" TEXT NULL, \"imported_at\" INTEGER NOT NULL, \"local_added_at\" INTEGER NULL, \"book_key\" TEXT NOT NULL DEFAULT '', \"language\" TEXT NULL, \"audiobook_id\" TEXT NOT NULL DEFAULT '', \"audio_missing_dismissed_paths_json\" TEXT NULL, \"detached_audio_paths_json\" TEXT NULL);"
+          "sql": "CREATE TABLE IF NOT EXISTS \"srt_books\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"uid\" TEXT NOT NULL UNIQUE, \"title\" TEXT NOT NULL, \"author\" TEXT NULL, \"audio_root\" TEXT NULL, \"audio_paths_json\" TEXT NULL, \"srt_path\" TEXT NOT NULL, \"cover_path\" TEXT NULL, \"imported_at\" INTEGER NOT NULL, \"local_added_at\" INTEGER NULL, \"book_key\" TEXT NOT NULL DEFAULT '', \"language\" TEXT NULL, \"audiobook_id\" TEXT NOT NULL DEFAULT '', \"audio_missing_dismissed_paths_json\" TEXT NULL, \"detached_audio_paths_json\" TEXT NULL, \"cues_not_split_files_json\" TEXT NULL);"
         }
       ]
     },

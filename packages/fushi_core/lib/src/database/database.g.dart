@@ -16969,6 +16969,17 @@ class $SrtBooksTable extends SrtBooks
       ).withConverter<List<StoredPathElement>?>(
         $SrtBooksTable.$converterdetachedAudioPathsJson,
       );
+  static const VerificationMeta _cuesNotSplitFilesJsonMeta =
+      const VerificationMeta('cuesNotSplitFilesJson');
+  @override
+  late final GeneratedColumn<String> cuesNotSplitFilesJson =
+      GeneratedColumn<String>(
+        'cues_not_split_files_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -16986,6 +16997,7 @@ class $SrtBooksTable extends SrtBooks
     audiobookId,
     audioMissingDismissedPathsJson,
     detachedAudioPathsJson,
+    cuesNotSplitFilesJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -17059,6 +17071,15 @@ class $SrtBooksTable extends SrtBooks
         audiobookId.isAcceptableOrUnknown(
           data['audiobook_id']!,
           _audiobookIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cues_not_split_files_json')) {
+      context.handle(
+        _cuesNotSplitFilesJsonMeta,
+        cuesNotSplitFilesJson.isAcceptableOrUnknown(
+          data['cues_not_split_files_json']!,
+          _cuesNotSplitFilesJsonMeta,
         ),
       );
     }
@@ -17146,6 +17167,10 @@ class $SrtBooksTable extends SrtBooks
               data['${effectivePrefix}detached_audio_paths_json'],
             ),
           ),
+      cuesNotSplitFilesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cues_not_split_files_json'],
+      ),
     );
   }
 
@@ -17207,6 +17232,17 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
   /// （`StoredPath` 文本形态的 JSON 数组）。
   final List<StoredPathElement>? detachedAudioPathsJson;
+
+  /// v187 段 7（拍板台 pr4882b）：这组 cue 没能分到各音频文件时，探不出时长的那几个
+  /// 文件名（basename 的 JSON 数组，非空）；NULL = 这组 cue 已按文件分好或不需要分。
+  /// 单时间轴字幕 + 多个音频文件、有文件读不出时长时 cue 全留在第 0 个文件（BUG-5957），
+  /// 第 2 个文件起的句子播放 / 跳转都对不上；记在行上让书架角标一直看得到，与 EPUB 有声书
+  /// 的健康度（`audiobooks.health_*`）同一诉求。
+  ///
+  /// 这是**这组 cue** 的属性：唯一写口是 `SrtBookRepository.saveCues`（整组替换 cue 时
+  /// 一并重写，换了 cue 不会留下旧结论），同步包随 cue 一起带（`cuesNotSplitFiles`）。
+  /// 只对独立字幕书有意义；EPUB / 漫画有声书的配对行恒为 NULL（健康度在 `audiobooks`）。
+  final String? cuesNotSplitFilesJson;
   const SrtBookRow({
     required this.id,
     required this.uid,
@@ -17223,6 +17259,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     required this.audiobookId,
     this.audioMissingDismissedPathsJson,
     this.detachedAudioPathsJson,
+    this.cuesNotSplitFilesJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -17276,6 +17313,11 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
         ),
       );
     }
+    if (!nullToAbsent || cuesNotSplitFilesJson != null) {
+      map['cues_not_split_files_json'] = Variable<String>(
+        cuesNotSplitFilesJson,
+      );
+    }
     return map;
   }
 
@@ -17315,6 +17357,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: detachedAudioPathsJson == null && nullToAbsent
           ? const Value.absent()
           : Value(detachedAudioPathsJson),
+      cuesNotSplitFilesJson: cuesNotSplitFilesJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cuesNotSplitFilesJson),
     );
   }
 
@@ -17346,6 +17391,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: serializer.fromJson<List<StoredPathElement>?>(
         json['detachedAudioPathsJson'],
       ),
+      cuesNotSplitFilesJson: serializer.fromJson<String?>(
+        json['cuesNotSplitFilesJson'],
+      ),
     );
   }
   @override
@@ -17372,6 +17420,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'detachedAudioPathsJson': serializer.toJson<List<StoredPathElement>?>(
         detachedAudioPathsJson,
       ),
+      'cuesNotSplitFilesJson': serializer.toJson<String?>(
+        cuesNotSplitFilesJson,
+      ),
     };
   }
 
@@ -17393,6 +17444,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
         const Value.absent(),
     Value<List<StoredPathElement>?> detachedAudioPathsJson =
         const Value.absent(),
+    Value<String?> cuesNotSplitFilesJson = const Value.absent(),
   }) => SrtBookRow(
     id: id ?? this.id,
     uid: uid ?? this.uid,
@@ -17415,6 +17467,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     detachedAudioPathsJson: detachedAudioPathsJson.present
         ? detachedAudioPathsJson.value
         : this.detachedAudioPathsJson,
+    cuesNotSplitFilesJson: cuesNotSplitFilesJson.present
+        ? cuesNotSplitFilesJson.value
+        : this.cuesNotSplitFilesJson,
   );
   SrtBookRow copyWithCompanion(SrtBooksCompanion data) {
     return SrtBookRow(
@@ -17446,6 +17501,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: data.detachedAudioPathsJson.present
           ? data.detachedAudioPathsJson.value
           : this.detachedAudioPathsJson,
+      cuesNotSplitFilesJson: data.cuesNotSplitFilesJson.present
+          ? data.cuesNotSplitFilesJson.value
+          : this.cuesNotSplitFilesJson,
     );
   }
 
@@ -17468,7 +17526,8 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           ..write(
             'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
           )
-          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson, ')
+          ..write('cuesNotSplitFilesJson: $cuesNotSplitFilesJson')
           ..write(')'))
         .toString();
   }
@@ -17490,6 +17549,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     audiobookId,
     audioMissingDismissedPathsJson,
     detachedAudioPathsJson,
+    cuesNotSplitFilesJson,
   );
   @override
   bool operator ==(Object other) =>
@@ -17510,7 +17570,8 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           other.audiobookId == this.audiobookId &&
           other.audioMissingDismissedPathsJson ==
               this.audioMissingDismissedPathsJson &&
-          other.detachedAudioPathsJson == this.detachedAudioPathsJson);
+          other.detachedAudioPathsJson == this.detachedAudioPathsJson &&
+          other.cuesNotSplitFilesJson == this.cuesNotSplitFilesJson);
 }
 
 class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
@@ -17529,6 +17590,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<String> audiobookId;
   final Value<List<StoredPathElement>?> audioMissingDismissedPathsJson;
   final Value<List<StoredPathElement>?> detachedAudioPathsJson;
+  final Value<String?> cuesNotSplitFilesJson;
   const SrtBooksCompanion({
     this.id = const Value.absent(),
     this.uid = const Value.absent(),
@@ -17545,6 +17607,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.audiobookId = const Value.absent(),
     this.audioMissingDismissedPathsJson = const Value.absent(),
     this.detachedAudioPathsJson = const Value.absent(),
+    this.cuesNotSplitFilesJson = const Value.absent(),
   });
   SrtBooksCompanion.insert({
     this.id = const Value.absent(),
@@ -17562,6 +17625,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.audiobookId = const Value.absent(),
     this.audioMissingDismissedPathsJson = const Value.absent(),
     this.detachedAudioPathsJson = const Value.absent(),
+    this.cuesNotSplitFilesJson = const Value.absent(),
   }) : uid = Value(uid),
        title = Value(title),
        srtPath = Value(srtPath),
@@ -17582,6 +17646,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Expression<String>? audiobookId,
     Expression<String>? audioMissingDismissedPathsJson,
     Expression<String>? detachedAudioPathsJson,
+    Expression<String>? cuesNotSplitFilesJson,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -17601,6 +17666,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
         'audio_missing_dismissed_paths_json': audioMissingDismissedPathsJson,
       if (detachedAudioPathsJson != null)
         'detached_audio_paths_json': detachedAudioPathsJson,
+      if (cuesNotSplitFilesJson != null)
+        'cues_not_split_files_json': cuesNotSplitFilesJson,
     });
   }
 
@@ -17620,6 +17687,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<String>? audiobookId,
     Value<List<StoredPathElement>?>? audioMissingDismissedPathsJson,
     Value<List<StoredPathElement>?>? detachedAudioPathsJson,
+    Value<String?>? cuesNotSplitFilesJson,
   }) {
     return SrtBooksCompanion(
       id: id ?? this.id,
@@ -17639,6 +17707,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
           audioMissingDismissedPathsJson ?? this.audioMissingDismissedPathsJson,
       detachedAudioPathsJson:
           detachedAudioPathsJson ?? this.detachedAudioPathsJson,
+      cuesNotSplitFilesJson:
+          cuesNotSplitFilesJson ?? this.cuesNotSplitFilesJson,
     );
   }
 
@@ -17706,6 +17776,11 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
         ),
       );
     }
+    if (cuesNotSplitFilesJson.present) {
+      map['cues_not_split_files_json'] = Variable<String>(
+        cuesNotSplitFilesJson.value,
+      );
+    }
     return map;
   }
 
@@ -17728,7 +17803,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
           ..write(
             'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
           )
-          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson, ')
+          ..write('cuesNotSplitFilesJson: $cuesNotSplitFilesJson')
           ..write(')'))
         .toString();
   }
@@ -113653,6 +113729,7 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       Value<String> audiobookId,
       Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
       Value<List<StoredPathElement>?> detachedAudioPathsJson,
+      Value<String?> cuesNotSplitFilesJson,
     });
 typedef $$SrtBooksTableUpdateCompanionBuilder =
     SrtBooksCompanion Function({
@@ -113671,6 +113748,7 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<String> audiobookId,
       Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
       Value<List<StoredPathElement>?> detachedAudioPathsJson,
+      Value<String?> cuesNotSplitFilesJson,
     });
 
 class $$SrtBooksTableFilterComposer
@@ -113774,6 +113852,11 @@ class $$SrtBooksTableFilterComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
+
+  ColumnFilters<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$SrtBooksTableOrderingComposer
@@ -113860,6 +113943,11 @@ class $$SrtBooksTableOrderingComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SrtBooksTableAnnotationComposer
@@ -113930,6 +114018,11 @@ class $$SrtBooksTableAnnotationComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => column,
+  );
 }
 
 class $$SrtBooksTableTableManager
@@ -113981,6 +114074,7 @@ class $$SrtBooksTableTableManager
                     const Value.absent(),
                 Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
+                Value<String?> cuesNotSplitFilesJson = const Value.absent(),
               }) => SrtBooksCompanion(
                 id: id,
                 uid: uid,
@@ -113997,6 +114091,7 @@ class $$SrtBooksTableTableManager
                 audiobookId: audiobookId,
                 audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
                 detachedAudioPathsJson: detachedAudioPathsJson,
+                cuesNotSplitFilesJson: cuesNotSplitFilesJson,
               ),
           createCompanionCallback:
               ({
@@ -114018,6 +114113,7 @@ class $$SrtBooksTableTableManager
                     const Value.absent(),
                 Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
+                Value<String?> cuesNotSplitFilesJson = const Value.absent(),
               }) => SrtBooksCompanion.insert(
                 id: id,
                 uid: uid,
@@ -114034,6 +114130,7 @@ class $$SrtBooksTableTableManager
                 audiobookId: audiobookId,
                 audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
                 detachedAudioPathsJson: detachedAudioPathsJson,
+                cuesNotSplitFilesJson: cuesNotSplitFilesJson,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
