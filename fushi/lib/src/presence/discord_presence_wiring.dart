@@ -175,8 +175,8 @@ DiscordPresenceHandle? startDiscordPresence(AppModel appModel) {
   final PresenceHub hub = PresenceHub.instance;
   final PreferencesRepository prefs = appModel.prefsRepo;
   StudyClock.activitySink = hub.touchStudy;
-  hub.setIdleTimeout(appModel.readingIdleTimeout);
-  void syncIdle() => hub.setIdleTimeout(appModel.readingIdleTimeout);
+  hub.setIdleTimeout(prefs.readingIdleTimeout);
+  void syncIdle() => hub.setIdleTimeout(prefs.readingIdleTimeout);
   prefs.addListener(syncIdle);
   final DiscordPresenceSettingsSource settings = DiscordPresenceSettingsSource(
     prefs,

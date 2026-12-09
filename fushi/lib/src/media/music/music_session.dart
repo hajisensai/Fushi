@@ -509,6 +509,8 @@ class MusicSession extends ChangeNotifier {
   void notifyListeners() {
     _stateRevision++;
     super.notifyListeners();
+  }
+
   /// 动态跟着「已开播的那一首」走：换曲重报作品事实，同一首里的播放 / 暂停 / 跳转由
   /// 上报器盯引擎自己判（只在锚点变化时 update）。没有开播的曲目就清空。
   void _syncPresence() {

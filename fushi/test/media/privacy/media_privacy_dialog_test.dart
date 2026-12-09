@@ -280,11 +280,9 @@ void main() {
       });
     });
 
-    // D4（Discord 动态）：字幕书 / 有声书与音乐专辑也有「私密」一级，选了就落私密表。
-    for (final TagHostKind kind in <TagHostKind>[
-      TagHostKind.srt,
-      TagHostKind.musicAlbum,
-    ]) {
+    // D4（拍板 pr4659「私密是所有种类都有的」）：每一种宿主都有「私密」一级，选了就落
+    // 私密表。按 [TagHostKind.values] 枚举：以后新加的宿主种类没接上私密级就红。
+    for (final TagHostKind kind in TagHostKind.values) {
       testWidgets('$system：${kind.dbValue} 有「公开 / 私密 / 上锁」三级，改私密落库', (
         WidgetTester tester,
       ) async {

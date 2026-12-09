@@ -758,7 +758,7 @@ class AudiobookSession extends ChangeNotifier {
       _presenceBookKey = book.bookKey;
       _presenceStartedAt = DateTime.now();
     }
-    final ({int fileIndex, int positionMs}) at = controller.currentFilePosition;
+    final int fileIndex = controller.currentFilePosition.fileIndex;
     // 漫画有声 / TTS 的「文件」是播放端排的静音条目 / 合成句，不是章。
     final int fileCount = book.cueLayoutId == null && !book.isTtsSource
         ? controller.audioFiles.length
@@ -767,11 +767,12 @@ class AudiobookSession extends ChangeNotifier {
       audiobookPresenceActivity(
         book,
         startedAt: _presenceStartedAt,
-        fileIndex: fileCount > 1 ? at.fileIndex : null,
+        fileIndex: fileCount > 1 ? fileIndex : null,
         fileCount: fileCount > 1 ? fileCount : null,
       ),
       isPlaying: () => controller.isPlaying,
-      position: () => controller.globalPosition,
+      // 汇点：Discord 动态的已播 / 剩余时间显示（全书轴）。
+      position: () => Duration(milliseconds: controller.globalPosition.sinkMs),
       duration: () => controller.totalDuration,
       speed: () => controller.speed,
     );

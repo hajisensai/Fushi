@@ -1,15 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart'
+    show
+        FfiStatus,
+        NativeCallException,
+        NativeEventPort,
+        NativeFn,
+        PostCObjectNative;
 
 import '../fushi_compute_library.dart';
-import '../native_events/native_event_port.dart';
 
 /// Discord 动态客户端事件种类（与 native/fushi_compute/src/presence.rs 的 `EVENT_*` 一致）。
 enum FfcPresenceEventKind {
@@ -62,12 +67,6 @@ final class FfcPresenceEvent {
   String toString() => 'FfcPresenceEvent($kind, $code)';
 }
 
-/// 原生返回码（本域）。
-abstract final class FfcPresenceStatus {
-  /// 还没 [FfcPresenceClient.start]（或已 [FfcPresenceClient.stop]）。
-  static const int notStarted = -30;
-}
-
 typedef _StartC =
     Int32 Function(
       Pointer<Uint8>,
@@ -93,69 +92,71 @@ typedef _CommandDart = int Function();
 /// 不存镜像状态；四个调用都只是加锁存值、唤醒线程，可以在 UI isolate 上直接调（[stop] 最多阻塞约 2 s）。
 /// Discord 没装 / 没开 / 被拦都是常态：静默失败，不抛异常，事件只报状态迁移。
 ///
-/// 事件经一个 [ReceivePort] 回到本 isolate 的 [events]。这里不用 [NativeEventPort]：那个端口与 isolate
-/// 同寿、关不掉，而本客户端有明确的 [stop]，停了就该把端口关上（开着的端口会让 isolate 无法退出，
-/// 无头服务端 / 测试进程会挂住）。原生侧发往已关端口只是丢消息（BUG-5413 的端口语义不变）。
+/// 事件经一个 [NativeEventPort] 回到本 isolate 的 [events]。本客户端有明确的 [stop]，停了就把端口关上
+/// （[NativeEventPort.close]；开着的端口会让 isolate 无法退出，无头服务端 / 测试进程会挂住）。原生侧发往
+/// 已关端口只是丢消息（BUG-5413 的端口语义不变）。
+///
+/// 失败按全库唯一的定性（[NativeCalls.check]）：参数不合法是调用契约被破坏，抛 [ArgumentError] 的子类；
+/// 没启动时 [setActivity] 的 [FfiStatus.computePresenceNotStarted] 是本域的正常应答，不当失败。
 ///
 /// 全进程只应有一个实例在用（多个实例共用同一个原生客户端，后 [start] 的接走事件）。
 final class FfcPresenceClient {
-  FfcPresenceClient._(
-    this._start,
-    this._set,
-    this._clear,
-    this._stop,
-    this._present,
-  );
+  FfcPresenceClient._(FushiCompute lib)
+    : _lib = lib,
+      _start = NativeFn(
+        'ffc_presence_start',
+        (String s) => lib.library.lookupFunction<_StartC, _StartDart>(s),
+      ),
+      _set = NativeFn(
+        'ffc_presence_set',
+        (String s) => lib.library.lookupFunction<_SetC, _SetDart>(s),
+      ),
+      _clear = NativeFn(
+        'ffc_presence_clear',
+        (String s) => lib.library.lookupFunction<_CommandC, _CommandDart>(s),
+      ),
+      _stop = NativeFn(
+        'ffc_presence_stop',
+        (String s) => lib.library.lookupFunction<_CommandC, _CommandDart>(s),
+      ),
+      _present = NativeFn(
+        'ffc_presence_discord_present',
+        (String s) => lib.library.lookupFunction<_CommandC, _CommandDart>(s),
+      );
 
   /// 默认库（或给定 [lib]）上的绑定。库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   factory FfcPresenceClient([FushiCompute? lib]) {
     final FushiCompute library = lib ?? FushiCompute.require();
     try {
-      return FfcPresenceClient._(
-        library.library.lookupFunction<_StartC, _StartDart>(
-          'ffc_presence_start',
-        ),
-        library.library.lookupFunction<_SetC, _SetDart>('ffc_presence_set'),
-        library.library.lookupFunction<_CommandC, _CommandDart>(
-          'ffc_presence_clear',
-        ),
-        library.library.lookupFunction<_CommandC, _CommandDart>(
-          'ffc_presence_stop',
-        ),
-        library.library.lookupFunction<_CommandC, _CommandDart>(
-          'ffc_presence_discord_present',
-        ),
-      );
+      return FfcPresenceClient._(library);
     } on ArgumentError catch (e) {
       throw library.missingSymbols('presence', e.message ?? e);
     }
   }
 
-  final _StartDart _start;
-  final _SetDart _set;
-  final _CommandDart _clear;
-  final _CommandDart _stop;
-  final _CommandDart _present;
+  final FushiCompute _lib;
+  final NativeFn<_StartDart> _start;
+  final NativeFn<_SetDart> _set;
+  final NativeFn<_CommandDart> _clear;
+  final NativeFn<_CommandDart> _stop;
+  final NativeFn<_CommandDart> _present;
 
   /// 本机有没有在跑的 Discord（默认 IPC 端点里任一个存在）。只看端点在不在，**不连接、不握手、不发
   /// 任何东西**，与 [start] 无关；Windows 枚举管道名、Unix 只 `lstat`，微秒级，可在 UI isolate 上调。
-  bool discordPresent() => _present() == 1;
+  bool discordPresent() => _lib.calls.check(_present, (f) => f()) == 1;
 
   final StreamController<FfcPresenceEvent> _events =
       StreamController<FfcPresenceEvent>.broadcast();
 
-  ReceivePort? _port;
+  NativeEventPort? _port;
 
   /// 客户端事件（广播）。跨 [stop] / [start] 保持同一个流。
   Stream<FfcPresenceEvent> get events => _events.stream;
 
-  void _onMessage(Object? message) {
-    if (message is! List || message.length != 2) return;
-    final Object? kind = message[0];
-    final Object? code = message[1];
-    if (kind is! int || code is! int) return;
-    final FfcPresenceEventKind? k = FfcPresenceEventKind.fromCode(kind);
-    if (k != null) _events.add(FfcPresenceEvent(k, code));
+  void _onMessage(List<int> message) {
+    if (message.length != 2) return;
+    final FfcPresenceEventKind? k = FfcPresenceEventKind.fromCode(message[0]);
+    if (k != null) _events.add(FfcPresenceEvent(k, message[1]));
   }
 
   /// 启动（或同一 [clientId] 下只把事件改发到本实例）。[clientId] = Discord 应用 ID（纯数字）。
@@ -163,38 +164,50 @@ final class FfcPresenceClient {
   /// 换了 [clientId]：原生侧先清空、断开旧连接再以新 ID 重启，想要的状态不带过去，需重新 [setActivity]。
   /// 启动本身不连 Discord，有状态要发才连。[clientId] 不是纯数字抛 [ArgumentError]。
   void start(String clientId) {
-    final ReceivePort port = _port ??= ReceivePort('fushi_compute presence')
-      ..listen(_onMessage);
-    final int status = _withUtf8(
-      clientId,
-      (Pointer<Uint8> ptr, int len) =>
-          _start(ptr, len, NativeApi.postCObject, port.sendPort.nativePort),
+    final NativeEventPort port = _port ??= NativeEventPort(
+      _onMessage,
+      debugName: 'fushi_compute presence',
     );
-    _check(status, 'start', clientId);
+    _withUtf8(
+      clientId,
+      (Pointer<Uint8> ptr, int len) => _lib.calls.check(
+        _start,
+        (f) => f(ptr, len, port.post, port.nativePort),
+      ),
+    );
   }
 
   /// 设置想要的状态：[activityJson] 是 Discord `activity` 字段的 JSON 对象（调用方组好，原生侧原样嵌入）。
   /// 最新的为准；原生侧节流（非空状态至少间隔 15 s，只发最新）、去重。没 [start] 时什么也不做。
   /// 不是 JSON 对象抛 [ArgumentError]。
   void setActivity(String activityJson) {
-    final int status = _withUtf8(activityJson, _set);
-    if (status == FfcPresenceStatus.notStarted) return;
-    _check(status, 'setActivity', activityJson);
+    final NativeCallException? failed = _withUtf8(
+      activityJson,
+      (Pointer<Uint8> ptr, int len) =>
+          _lib.calls.failure(_set, (f) => f(ptr, len)),
+    );
+    if (failed == null ||
+        failed.status == FfiStatus.computePresenceNotStarted) {
+      return;
+    }
+    throw failed;
   }
 
   /// 清空状态（不受节流，立刻发）。
-  void clearActivity() => _check(_clear(), 'clearActivity', null);
+  void clearActivity() => _lib.calls.check(_clear, (f) => f());
 
   /// 停止：连着就先清空，再断开、结束原生工作线程（最多阻塞约 2 s），然后关掉事件端口。
   void stop() {
-    final int status = _stop();
-    _port?.close();
-    _port = null;
-    _check(status, 'stop', null);
+    try {
+      _lib.calls.check(_stop, (f) => f());
+    } finally {
+      _port?.close();
+      _port = null;
+    }
   }
 
   /// 按 UTF-8 放进临时原生缓冲区跑 [call]。
-  static int _withUtf8(String text, int Function(Pointer<Uint8>, int) call) {
+  static T _withUtf8<T>(String text, T Function(Pointer<Uint8>, int) call) {
     final Uint8List bytes = utf8.encode(text);
     final Pointer<Uint8> ptr = malloc<Uint8>(max(bytes.length, 1));
     try {
@@ -202,22 +215,6 @@ final class FfcPresenceClient {
       return call(ptr, bytes.length);
     } finally {
       malloc.free(ptr);
-    }
-  }
-
-  static void _check(int status, String operation, String? argument) {
-    switch (status) {
-      case FfcStatus.ok:
-        return;
-      case FfcStatus.invalidArgument:
-      case FfcStatus.nullArgument:
-        throw ArgumentError.value(
-          argument,
-          operation,
-          'rejected by ffc_presence ($status)',
-        );
-      default:
-        throw StateError('ffc_presence $operation failed with status $status');
     }
   }
 }

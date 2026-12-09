@@ -18,7 +18,7 @@ void main() {
     SrtBooksCompanion.insert(
       uid: uid,
       title: uid,
-      srtPath: '/s/$uid.srt',
+      srtPath: rootRegistry.toStored('/s/$uid.srt'),
       importedAt: 0,
       bookKey: Value<String>(bookKey),
     ),

@@ -8012,7 +8012,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String uid = _watchStatsIdentity.$1;
     if (_sourceReviewActive ||
         _discLearningBlocked ||
-        _isRemote ||
+        // 调用方随路由交进来的远端条目（互联对端 / 媒体服务器直接串流 / 在线源）：条目只
+        // 在该来源内有 id，本机库里没有它（[VideoPlaybackBackend.favoriteOriginSourceId]
+        // 同一判据）。
+        _backend.favoriteOriginSourceId != null ||
         // 流式原盘的 [_bookRow] 是只作身份的伪行（[_initRemoteDisc]），库里没有它。
         widget.remoteDisc != null ||
         row == null ||

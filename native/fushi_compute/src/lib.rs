@@ -103,6 +103,9 @@ pub mod status {
         UPSCALE_NOT_CACHED = -432 => "upscale_not_cached";
         /// 超分：这个后端跑不了这一档。
         UPSCALE_UNSUPPORTED = -433 => "upscale_unsupported";
+
+        /// Discord 动态：客户端没启动（`ffc_presence_set` 在 `ffc_presence_start` 之前 / `ffc_presence_stop` 之后）。
+        PRESENCE_NOT_STARTED = -440 => "presence_not_started";
     }
 }
 

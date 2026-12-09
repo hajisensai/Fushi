@@ -45,9 +45,6 @@ pub const EVENT_ACTIVITY_CLEARED: i64 = 4;
 /// Discord 对 `SET_ACTIVITY` 回了 ERROR；`code` = Discord 错误码（解析不出为 0）。
 pub const EVENT_ACTIVITY_REJECTED: i64 = 5;
 
-/// 原生返回码（本域）：引擎没启动（[ffc_presence_set] 在 [ffc_presence_start] 之前 / [ffc_presence_stop] 之后）。
-pub const STATUS_NOT_STARTED: i32 = -30;
-
 /// 操作码：握手。
 const OP_HANDSHAKE: u32 = 0;
 /// 操作码：普通帧（命令 / 应答 / 分发）。
@@ -1194,7 +1191,7 @@ pub unsafe extern "C" fn ffc_presence_start(
 }
 
 /// 设置想要的状态：`activity_json` 是 Discord `activity` 字段的 UTF-8 JSON 对象（Dart 组好，原样嵌入）。
-/// 最新的为准；只存下并唤醒工作线程，不做 I/O。没启动回 [STATUS_NOT_STARTED]；不是 JSON 对象回 `-2`。
+/// 最新的为准；只存下并唤醒工作线程，不做 I/O。没启动回 [status::PRESENCE_NOT_STARTED]；不是 JSON 对象回 `-2`。
 ///
 /// # Safety
 /// `activity_json` 为空或指向 `len` 个可读字节。
@@ -1213,7 +1210,7 @@ pub unsafe extern "C" fn ffc_presence_set(activity_json: *const u8, len: usize) 
                 engine.set(Some(json.trim().to_owned()));
                 status::OK
             }
-            None => STATUS_NOT_STARTED,
+            None => status::PRESENCE_NOT_STARTED,
         }
     })
 }
@@ -1961,7 +1958,7 @@ mod tests {
             assert_eq!(ffc_presence_stop(), status::OK);
             assert_eq!(
                 ffc_presence_set(activity.as_ptr(), activity.len()),
-                STATUS_NOT_STARTED
+                status::PRESENCE_NOT_STARTED
             );
             assert_eq!(ffc_presence_clear(), status::OK);
             assert_eq!(
