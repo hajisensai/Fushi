@@ -1233,9 +1233,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             ? () => _openFolder(row)
             : null,
       ),
-      // 隐私开关（v140）：只对会进排行榜 / Bangumi 的书、漫画、视频来源有意义；
-      // 音乐不上传任何公开路径，不给入口。游戏行不挂来源外键，来源级私密
-      // （`MediaPrivacySnapshot` 按 source_id 判）管不到它们，给了入口也是空开关。
+      // 隐私开关（v140）：书、漫画、有声书、视频、音乐来源（条目挂来源外键，
+      // `MediaPrivacySnapshot` 按 source_id 判）。游戏行不挂来源外键，来源级私密
+      // 管不到它们，给了入口也是空开关。
       if (ui.privacy)
         _SourceRowMenuAction(
           key: ValueKey<String>('media_source_privacy_${row.id}'),

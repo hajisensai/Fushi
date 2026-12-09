@@ -245,7 +245,6 @@ lib/src/pages/implementations/srs/srs_anki_migration_page.dart	2
 lib/src/pages/implementations/srs/srs_card_appearance_page.dart	1
 lib/src/pages/implementations/srs/srs_card_lookup.dart	1
 lib/src/pages/implementations/srs/srs_deck_list_page.dart	2
-lib/src/pages/implementations/srs/srs_field_ai_action.dart	2
 lib/src/pages/implementations/srs/srs_field_editors.dart	1
 lib/src/pages/implementations/srs/srs_rating_guide.dart	2
 lib/src/pages/implementations/srs/srs_remote_review_page.dart	2
@@ -292,7 +291,6 @@ lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1
 lib/src/settings/settings_actions.dart	33
 lib/src/settings/settings_home_page.dart	2
-lib/src/settings/settings_schema_ai.dart	27
 lib/src/settings/settings_schema_appearance.dart	65
 lib/src/settings/settings_schema_downloads.dart	3
 lib/src/settings/settings_schema_floating_ball.dart	1

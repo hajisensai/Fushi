@@ -258,14 +258,8 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
   }
 
   Future<void> _openAddMenu() async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
     final RenderObject? button = _addAnchor.currentContext?.findRenderObject();
-    if (overlay is! RenderBox || button is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(
-      button.localToGlobal(button.size.bottomLeft(Offset.zero)),
-    );
+    if (button is! RenderBox) return;
     PopupMenuItem<Future<void> Function()> item(
       String key,
       IconData icon,
@@ -280,9 +274,10 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     final Future<void> Function()? action =
         await showFushiMenu<Future<void> Function()>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromPoints(anchor, anchor),
-            Offset.zero & overlay.size,
+          // 锚在按钮左下角这一点（与改造前同位），换算交给菜单路由的 Overlay。
+          positionBuilder: fushiMenuBoxPosition(
+            button,
+            rect: (Size size) => Rect.fromLTWH(0, size.height, 0, 0),
           ),
           items: <PopupMenuEntry<Future<void> Function()>>[
             if (isMusicPluginSourcesAvailable)

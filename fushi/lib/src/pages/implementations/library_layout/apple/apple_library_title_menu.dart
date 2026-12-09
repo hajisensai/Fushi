@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -59,19 +59,12 @@ class AppleLibraryTitleMenu extends StatelessWidget {
   final VoidCallback? onReorder;
 
   Future<void> _open(BuildContext context) async {
-    final RenderBox? box = context.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Navigator.of(context).overlay?.context.findRenderObject() as RenderBox?;
-    if (box == null || overlay == null || !box.hasSize) return;
-    final Offset topLeft = box.localToGlobal(
-      Offset(0, box.size.height),
-      ancestor: overlay,
-    );
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        topLeft & Size(box.size.width, 0),
-        Offset.zero & overlay.size,
+      // 锚在标题底边（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        context,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, size.width, 0),
       ),
       constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
       items: <PopupMenuEntry<int>>[

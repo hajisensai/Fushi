@@ -625,6 +625,17 @@ void _handleGlobalPointerDown(
   GlobalOpenAiAssistant? openAiAssistant,
   GlobalOpenPendingCards? openPendingCards,
 ) {
+  // app 根计划里查词弹窗覆盖层排在最前（与键盘兜底的 tryDictionaryPopupShortcut 同
+  // 口径）：弹窗可见、而更内层（barrier / 弹窗表面 / 页面）都没认领的按下，先问弹窗
+  // 动作。更内层已认领时 dispatchClaimedMouseAction 直接让路，不会二次执行。
+  final int? button = domMouseButtonFromPointerButtons(event.buttons);
+  if (button != null &&
+      dispatchClaimedMouseAction(
+        event,
+        () => tryDictionaryPopupShortcut(registry, MouseShortcutInput(button)),
+      )) {
+    return;
+  }
   final ShortcutAction? action = resolveMouseBindingAction(
     registry: registry,
     buttons: event.buttons,

@@ -291,6 +291,13 @@ class StudyClock {
   /// null = 不记。每行前缀 `kind:key`，同一本书的事件可 grep 成一条线。
   static void Function(String line)? trace;
 
+  /// 「用户还在」的出口（起表 / [touch]，含经 [addChars] / [addPages] 的隐式 touch），
+  /// 参数是本钟的 mediaKind / mediaKey。app 层接到 Discord 动态的空闲判定
+  /// （`PresenceHub.touchStudy`），让各阅读面不必另外上报活动。null = 不接。
+  static void Function(String mediaKind, String mediaKey)? activitySink;
+
+  void _noteActivity() => activitySink?.call(_mediaKind, _mediaKey);
+
   void _trace(String message) {
     final void Function(String line)? sink = trace;
     if (sink == null) return;
@@ -397,6 +404,7 @@ class StudyClock {
     _timer = Timer.periodic(_tick, (_) => unawaited(_onTimer()));
     _runningStudyClocks.add(this);
     _trace('start accrual=${accrual.name} idle=${idleTimeout?.inSeconds}s');
+    _noteActivity();
   }
 
   /// 停表：先把「上一次 tick 到现在」的部分窗口结算进当前段，再封段落库。
@@ -470,6 +478,7 @@ class StudyClock {
       _accrue(now);
     }
     _lastTouch = now;
+    _noteActivity();
   }
 
   /// 记字数到当前打开段（没有就开一段）。字数本身就是一次输入，顺带 [touch]。

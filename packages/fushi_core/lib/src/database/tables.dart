@@ -176,6 +176,17 @@ class SrtBooks extends Table {
   /// （`StoredPath` 文本形态的 JSON 数组）。
   TextColumn get detachedAudioPathsJson =>
       text().nullable().map(const StoredPathListConverter())();
+
+  /// v187 段 7（拍板台 pr4882b）：这组 cue 没能分到各音频文件时，探不出时长的那几个
+  /// 文件名（basename 的 JSON 数组，非空）；NULL = 这组 cue 已按文件分好或不需要分。
+  /// 单时间轴字幕 + 多个音频文件、有文件读不出时长时 cue 全留在第 0 个文件（BUG-5957），
+  /// 第 2 个文件起的句子播放 / 跳转都对不上；记在行上让书架角标一直看得到，与 EPUB 有声书
+  /// 的健康度（`audiobooks.health_*`）同一诉求。
+  ///
+  /// 这是**这组 cue** 的属性：唯一写口是 `SrtBookRepository.saveCues`（整组替换 cue 时
+  /// 一并重写，换了 cue 不会留下旧结论），同步包随 cue 一起带（`cuesNotSplitFiles`）。
+  /// 只对独立字幕书有意义；EPUB / 漫画有声书的配对行恒为 NULL（健康度在 `audiobooks`）。
+  TextColumn get cuesNotSplitFilesJson => text().nullable()();
 }
 
 // ── reader_positions ────────────────────────────────────────────────
@@ -2141,6 +2152,13 @@ class MediaImages extends Table {
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
   TextColumn get sourceUrl => text().nullable()();
 
+  /// v187 段 8 来源锁（与 [ItemImages.userChosen] 同一口径）：用户亲手选的图（视频作品 /
+  /// 合集详情页「横幅…」）为 true。刮削整组重写（[FushiDatabase.replaceMediaImagesForCollection]
+  /// / [FushiDatabase.replaceMediaImagesForBook]）与全量清理一律跳过这一种图、不删不换；
+  /// 用户换图 / 移除照常生效（移除 = 解锁，交还给下一次刮削）。存量行 false = 刮削来源。
+  /// 读侧（详情页 hero、系列色块）用户选的那张压过刮削图组与作品图组。
+  BoolColumn get userChosen => boolean().withDefault(const Constant(false))();
+
   /// 单一归属：合集与视频二选一，恰好一个非空。
   @override
   List<String> get customConstraints => <String>[
@@ -2257,6 +2275,12 @@ class ItemImages extends Table {
 
   /// 来源远程 URL（重下 / 诊断用；本地文件写入为 null）。
   TextColumn get sourceUrl => text().nullable()();
+
+  /// v187 段 8 来源锁：用户亲手选的图（书详情页「横幅…」、AI / 控制通道的明确写入）为
+  /// true，刮削写入（元数据刮削写回、卷封面横幅、游戏刮削）一律跳过这一组，不覆盖；
+  /// 用户换图 / 移除照常生效（移除 = 解锁，交还给下一次刮削）。存量行 false = 刮削
+  /// 来源。判据与写入口只在引擎 `ItemScrapeStore`。
+  BoolColumn get userChosen => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {mediaType, entryKey, kind, position};
@@ -4385,13 +4409,13 @@ class VideoSubtitleTextOverrides extends Table {
 
 // ── media_privacy_flags（v122：作品级「私密」标记）──────────────────────
 /// 用户手动把一部作品标成私密：不上传排行榜、不推 Bangumi 进度（也不拿它的标题去
-/// Bangumi 搜自动映射）。外部分级（扩展 contentWarning / 刮削 contentRating / 游戏
+/// Bangumi 搜自动映射）、不发 Discord 动态。外部分级（扩展 contentWarning / 刮削 contentRating / 游戏
 /// nsfw）只能模糊封面，本地书 / 本地漫画根本没有分级信号，所以要一个用户自己说了算
 /// 的开关。
 ///
 /// 键与 [TagAssignments] 同一套逻辑外键（[mediaKind] = `TagHostKind.dbValue`，
-/// [entryKey]：epub=bookKey / video=bookUid / collection=合集 id 字符串 /
-/// game=Galgames.id），跨端身份换算也复用互联标签同步（标签清单条目上的可选
+/// [entryKey]：epub=bookKey / srt=uid / video=bookUid / collection=合集 id 字符串 /
+/// game=Galgames.id / music_album=albumUid），跨端身份换算也复用互联标签同步（标签清单条目上的可选
 /// `privacy` 字段）：只有一台设备是排行榜上传设备，在别的设备上标的私密必须到得了它。
 ///
 /// 一行两只时钟（LWW）：[privateAt] = 最近一次设为私密，[clearedAt] = 最近一次取消；
@@ -4809,4 +4833,73 @@ class MediaLinks extends Table {
     toKind,
     toKey,
   };
+}
+
+// ── progress_only_books / progress_only_positions ─────────────────────
+/// v187（段 9）：互联 host 上「只存进度」的书进度记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md`）。
+///
+/// 同一本本地书（典型：`.mokuro` 漫画卷）留在多台 client 上、host 不存文件时，host 替
+/// client 们记住这本书的书级进度。只有新 client 对**合格**的本地书显式要求
+/// （`createProgressOnly`）才建行；书真进了 host 书库，host 经书级进度仓按「严格较新者胜」
+/// 并进它的书级进度并删掉本行（收养，fushi_engine `LocalProgressOnlyHost`）。host 读写这个
+/// 书键的进度前在同一事务里先收养，对端看到的永远是并过之后的值。
+///
+/// 为什么不直接写 `reader_positions`：那张表被备份、书架、sweep 快照、删书级联、统计整表
+/// 读，合成的 bookUid 会漏进所有这些地方，而且正是 host 写入闸门要挡的「孤儿行」。
+///
+/// 设备本地（backup device-local 清单）：client 会重建，带到别的设备反而会给那台设备
+/// 可能用别的键存的书种下进度。
+@DataClassName('ProgressOnlyBookRow')
+class ProgressOnlyBooks extends Table {
+  /// wire 书键（client 的 `epub_books.bookKey`）。
+  TextColumn get bookKey => text()();
+
+  /// 与 `reader_positions.sectionIndex` 同义。
+  IntColumn get sectionIndex => integer()();
+
+  /// 与 `reader_positions.normCharOffset` 同义。
+  IntColumn get normCharOffset => integer()();
+
+  /// 与 `reader_positions.charOffset` 同义；-1 = 无精确偏移。
+  IntColumn get charOffset => integer().withDefault(const Constant(-1))();
+
+  /// host 的 LWW / CAS 时间戳，口径同 `reader_positions.updatedAt`。
+  IntColumn get updatedAt => integer()();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey};
+}
+
+/// v187（段 9）：互联 host 上「只存进度」的播放位置记录（有声书 / 视频，设计稿同
+/// [ProgressOnlyBooks]）。
+///
+/// 两种条目的位置形状与规则完全相同（毫秒位置 + 时间戳，同一个
+/// 寄存器语义 `PlaybackPositionRegister`），所以共一张表、按 [kind] 分：`audiobook` 的
+/// [itemKey] 是有声书 wire 身份（`audiobook_identities.progress_key`），`video` 的 [itemKey]
+/// 是 `video_books.bookUid`（只记整条 / 第 0 集）。条目真进了 host 库，host 经该种位置的唯一
+/// 写者（`AudiobookStateStore` / `VideoProgressStore`）按「严格较新者胜」并进去并删掉本行。
+/// 设备本地，理由同 [ProgressOnlyBooks]。
+@DataClassName('ProgressOnlyPositionRow')
+class ProgressOnlyPositions extends Table {
+  /// 条目种类（`ProgressOnlyPositionKind.wireValue`：`audiobook` / `video`）。
+  TextColumn get kind => text()();
+
+  /// 条目 wire 身份（见类注释）。
+  TextColumn get itemKey => text()();
+
+  /// 播放位置（毫秒）。
+  IntColumn get positionMs => integer()();
+
+  /// host 的 LWW / CAS 时间戳（epoch 毫秒），口径同真条目位置的时间戳。
+  IntColumn get updatedAt => integer()();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{kind, itemKey};
 }

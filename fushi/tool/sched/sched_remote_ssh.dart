@@ -83,8 +83,10 @@ import 'sched_worker_config.dart'
         distRemoteNoAnswer,
         DistRemoteConnectionLost,
         DistRemoteMarked,
+        DistRemoteNoExitLine,
         DistRemoteUnmarked,
         DistExitLine,
+        DistExitStatus,
         DistExitTail,
         distMachineFailureLine,
         distRemoteEnd,
@@ -840,7 +842,12 @@ class SshSchedRemote implements SchedRemote {
               r'''if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo; '''
               r'''else printf 'mem_total_mb=%s\n' "$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"; fi '''
               '${installed == null ? '' : '; d=${schedTrustedScriptsDir(installed)}; '
-                        r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"'''}'
+                        r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"; '''
+                        // What its admission could grant with no fushi work
+                        // on it (worker_proc.sh wp_mem_idle_mb): the
+                        // node's room (schedRemoteRoomMb). Installed
+                        // scripts older than it print nothing.
+                        r'''[ ! -f "$d/worker_proc.sh" ] || printf 'mem_idle_mb=%s\n' "$(bash -c '. "$1" && { ! declare -F wp_mem_idle_mb > /dev/null || wp_mem_idle_mb; }' _ "$d/worker_proc.sh" 2>/dev/null < /dev/null)"'''}'
               '${specs.isEmpty ? '' : '; bash -s -- exes ${specs.map(shellQuote).join(' ')}'}';
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
@@ -877,7 +884,7 @@ class SshSchedRemote implements SchedRemote {
           reachable: false,
           why: _tail('${r.stderr}'),
         ),
-        DistRemoteAbnormal() => SchedProbe(
+        DistRemoteAbnormal() || DistRemoteNoExitLine() => SchedProbe(
           reachable: true,
           why: 'probe: ${distRemoteNoAnswer(end)}: ${_tail('${r.stderr}')}',
         ),
@@ -1614,9 +1621,6 @@ class SshSchedRemote implements SchedRemote {
     final StringBuffer errors = StringBuffer();
     int? peakMb;
     String? peakNone;
-    ({int capMb, int seenMb})? overCap;
-    int? oomKills;
-    int? killedExit;
     DistMemShort? memShort;
     final DistExitTail exitTail = DistExitTail(exitLine, (String line) {
       printed = true;
@@ -1656,14 +1660,14 @@ class SshSchedRemote implements SchedRemote {
             heard = true;
             return;
           }
-          // What its work took (worker_proc.sh), not output of the step.
+          // What its work took (worker_proc.sh), not output of the step:
+          // accounting only. How a work that ran ended (past its ceiling,
+          // the OOM killer) is its exit line's alone (DistExitStatus,
+          // BUG-5993).
           final DistWorkerMemory? said = distWorkerMemoryLine(line);
           if (said != null) {
             peakMb = said.peakMb ?? peakMb;
             peakNone = said.peakNone ?? peakNone;
-            overCap = said.overCap ?? overCap;
-            oomKills = said.oomKills ?? oomKills;
-            killedExit = said.killedExit ?? killedExit;
             memShort = said.memShort ?? memShort;
             log(line);
             return;
@@ -1734,10 +1738,14 @@ class SshSchedRemote implements SchedRemote {
         : switch (distRemoteEnd(
             exitCode,
             marked: exitTail.marked,
+            exitLineSent: exitLine != null,
             printedNothing: !printed,
             stderr: errors.toString(),
           )) {
-            DistRemoteMarked() || DistRemoteUnmarked() => null,
+            // ssh brought the far end's exit status: it is over there.
+            DistRemoteMarked() ||
+            DistRemoteNoExitLine() ||
+            DistRemoteUnmarked() => null,
             DistRemoteConnectionLost() =>
               'a batch\'s ssh connection failed (exit $exitCode)',
             DistRemoteAbnormal() =>
@@ -1759,15 +1767,13 @@ class SshSchedRemote implements SchedRemote {
         : _judge(
             exitCode: exitCode,
             marked: exitTail.marked,
+            exitLineSent: exitLine != null,
             printed: printed,
             stderr: errors.toString(),
             transcript: transcript,
             ran: watch.elapsed,
             peakMb: peakMb,
             peakNone: peakNone,
-            overCap: overCap,
-            oomKills: oomKills,
-            killedExit: killedExit,
             memShort: memShort,
             s: s,
           );
@@ -1808,35 +1814,35 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// What a batch whose ssh exited [exitCode] by itself came to: a verdict
-  /// (the code its worker said in its exit line, else ssh's), or an
+  /// (the code its worker said in its exit line, with what makes it none --
+  /// ended past its ceiling, the OOM killer, a SIGKILL from outside -- from
+  /// that same line only, [DistExitStatus]; else ssh's), or an
   /// infrastructure failure -- the connection lost, the remote process
-  /// ended abnormally, or the worker turning it down (busy, refused, short
-  /// of memory, toolchain missing).
+  /// ended abnormally, the exit line lost on the way, or the worker turning
+  /// it down (busy, refused, short of memory, toolchain missing).
   SchedRemoteResult _judge({
     required int exitCode,
-    required int? marked,
+    required DistExitStatus? marked,
+    required bool exitLineSent,
     required bool printed,
     required String stderr,
     required SchedBatchLog? transcript,
     required Duration ran,
     required int? peakMb,
     required String? peakNone,
-    required ({int capMb, int seenMb})? overCap,
-    required int? oomKills,
-    required int? killedExit,
     required DistMemShort? memShort,
     required _Slot s,
   }) {
     SchedRemoteResult infra(String why, [SchedRemoteFailureKind? kind]) =>
         SchedRemoteResult(exitCode: 1, ran: ran, infra: why, infraKind: kind);
-    SchedRemoteResult verdict(int code) => SchedRemoteResult(
-      exitCode: code,
+    SchedRemoteResult verdict(DistExitStatus status) => SchedRemoteResult(
+      exitCode: status.code,
       ran: ran,
       peakMb: peakMb,
       peakNone: peakMb == null ? peakNone : null,
-      overCap: overCap,
-      oomKills: oomKills,
-      killedExit: killedExit,
+      overCap: status.overCap,
+      oomKills: status.oomKills,
+      killedExit: status.killedExit,
     );
     final String tail = _tail(stderr);
     // What ssh's own log says of the session's end (sched_batch_logs.dart):
@@ -1860,15 +1866,20 @@ class SshSchedRemote implements SchedRemote {
     final DistRemoteEnd end = distRemoteEnd(
       exitCode,
       marked: marked,
+      exitLineSent: exitLineSent,
       printedNothing: !printed,
       stderr: stderr,
     );
     switch (end) {
-      case DistRemoteMarked(code: final int said):
+      case DistRemoteMarked(status: final DistExitStatus said):
         // The work ran and its worker said how it ended: that is the
-        // verdict, a 255 of its own included (BUG-5974).
+        // verdict, a 255 of its own included (BUG-5974), unless the same
+        // line says it was ended past its ceiling or by the OOM killer
+        // (the daemon reads those, BUG-5993).
         return verdict(said);
-      case DistRemoteConnectionLost() || DistRemoteAbnormal():
+      case DistRemoteConnectionLost() ||
+          DistRemoteAbnormal() ||
+          DistRemoteNoExitLine():
         return infra(tailed('${distRemoteNoAnswer(end)}${sshSaid()}'));
       case DistRemoteUnmarked(code: final int c):
         code = c;
@@ -1910,7 +1921,7 @@ class SshSchedRemote implements SchedRemote {
     if (distWorkerSaidStalled(code, stderr) && !printed) {
       return infra('stalled: $tail');
     }
-    return verdict(code);
+    return verdict(DistExitStatus(code: code));
   }
 
   /// The remote command and stdin of one batch. Throws [DistWorkerError]
@@ -2176,11 +2187,14 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// How a control step's session ended (distRemoteEnd; these steps have
-  /// no exit line).
+  /// no exit line), or a prepare's ([marked]: its exit line's code; a
+  /// prepare samples no memory, worker_watch.sh, so the code is all its
+  /// line says).
   DistRemoteEnd _remoteEnd(ProcessResult r, {int? marked, String? out}) =>
       distRemoteEnd(
         r.exitCode,
-        marked: marked,
+        marked: marked == null ? null : DistExitStatus(code: marked),
+        exitLineSent: false,
         printedNothing: (out ?? '${r.stdout}').trim().isEmpty,
         stderr: '${r.stderr}',
       );
@@ -2203,7 +2217,9 @@ class SshSchedRemote implements SchedRemote {
         return c;
       case DistRemoteMarked(code: final int c):
         return c;
-      case DistRemoteConnectionLost() || DistRemoteAbnormal():
+      case DistRemoteConnectionLost() ||
+          DistRemoteAbnormal() ||
+          DistRemoteNoExitLine():
         final String why = distRemoteNoAnswer(end)!;
         untrusted?.call(why);
         final String tail = _tail('${r.stderr}');
@@ -2279,6 +2295,10 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??
         kSchedDefaultMinFreeDiskGb,
     memTotalMb: switch (int.tryParse(hello['mem_total_mb'] ?? '')) {
+      final int mb? when mb > 0 => mb,
+      _ => null,
+    },
+    memIdleMb: switch (int.tryParse(hello['mem_idle_mb'] ?? '')) {
       final int mb? when mb > 0 => mb,
       _ => null,
     },

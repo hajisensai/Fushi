@@ -59,9 +59,11 @@ bool audiobookTextImagePauseEnabled({
 
 /// TODO-807　SRT 被动跨章导航目标决策（纯函数）。
 ///
-/// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）的 value 是 [CuesToEpub.splitChapters] 的人工切章序号，
-/// 与 EPUB `_session.book!.chapters` 的真实 spine index **零映射**。把序号直接当 index
-/// 导航会滑到错误章——常是目录/nav 页（日文 EPUB spine 首项常是目录）。本函数
+/// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）曾是 [CuesToEpub.splitChapters] 按
+/// cue 重算的人工切章序号，与 EPUB `_session.book!.chapters` 的真实 spine index **零
+/// 映射**（现在从正文读回，见 [GeneratedBodyCueChapters]；配对进用户 EPUB 的书没有
+/// 映射，跨章目标仍按 cue 反查真实章，下面的决策不变）。把序号直接当 index 导航会
+/// 滑到错误章——常是目录/nav 页（日文 EPUB spine 首项常是目录）。本函数
 /// 收口决策：
 ///   * [resolvedChapter] < 0（按 chapterHref / 正文都反查不到真实章）→ 返回 -1
 ///     「保位不跳」，**绝不**回退到 index 0。
@@ -297,15 +299,25 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     final AudiobookSessionLauncher launcher = appModel
         .newAudiobookSessionLauncher();
-    final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
-    if (req != null) {
-      // 若进程级会话已持有本书控制器（退书后台听书后重进 / 同书重开），直接复用
-      // （session.book.bookKey 对 EPUB 是 bookKey、对 SRT 是 uid，与 req.info.bookKey 同源）。
-      if (session.isActive && session.book?.bookKey == req.info.bookKey) {
-        await _attachExistingSession(session);
-      } else {
-        await _startAndAttachSession(session, req);
-      }
+    final AudiobookLaunchResult launch = await launcher.resolve(bookKey);
+    _audiobookLaunchRefusal = null;
+    switch (launch) {
+      case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+        // 若进程级会话已持有本书控制器（退书后台听书后重进 / 同书重开），直接复用
+        // （session.book.bookKey 对 EPUB 是 bookKey、对 SRT 是 uid，与
+        // request.info.bookKey 同源）。
+        if (session.isActive && session.book?.bookKey == request.info.bookKey) {
+          await _attachExistingSession(session);
+        } else {
+          await _startAndAttachSession(session, request);
+        }
+      case AudiobookLaunchNoAudio():
+        break;
+      case final AudiobookLaunchAudioIncomplete refusal:
+        // 登记的音频缺文件：不起会话（BUG-6019），但要说清楚缺的是哪个、怎么修——
+        // 以前这里静默，书打开了却不出声。
+        _audiobookLaunchRefusal = refusal;
+        if (mounted) showAudiobookAudioIncomplete(refusal);
     }
 
     await _primeAudioCuesForCurrentBook();
@@ -352,6 +364,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (info != null) {
       if (info.isSrtBookSource) {
         _audioCues.bindSrtBook(info.bookKey);
+        _syncReaderPresence();
       } else {
         _audioCues.bindAudiobook(info.bookKey);
       }
@@ -445,6 +458,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     if (req.info.isSrtBookSource) {
       _audioCues.bindSrtBook(req.info.bookKey);
+      _syncReaderPresence();
       // 独立 SRT 书没有 EpubBooks 行，正文语言只能从 srt_books 读——不接这一步的话
       // SrtBooks.language 就是又一列「写了没人读」的字段（本次改动要修的正是这种）。
       // 配对 SRT 书（bookKey 非空）走 EPUB 行，语言在开书时已解析，这里不覆盖。
@@ -506,7 +520,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       // BUG-395：SRT 书可被 matcher 匹配进真 EPUB（cue 为 sasayaki://），逐句音频判据
       // 不能硬编码 false——与 _prepareSentenceAudioCuesJson 一致，按 cue 内容计算。
       _audioCues.adoptAllCues(cues);
-      _audioCues.rebuildSrtChapterMap(cues);
+      await _ensureSrtChapterMap();
       return;
     }
 
@@ -539,6 +553,22 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       chapterHref: chapterHref,
     );
     controller.setChapterCues(chapterCues);
+  }
+
+  /// SRT 书的 cue → 正文章映射（[ReaderAudioCueSet.ensureSrtChapterMap]）：从**正文
+  /// 本身**读回每章带的 `data-cue-id`（[GeneratedBodyCueChapters]），不按切章规则从
+  /// cue 重算——正文是这本书按哪套章节生成的唯一记录（旧书 500 cue / 10 分钟，新书
+  /// 内嵌章节标记 / 音频文件边界，见 [planCueChapters]）。章节文件在后台 isolate 读；
+  /// 同一次音频槽绑定只读一次，书还没开好时不读（下次再读）。
+  Future<void> _ensureSrtChapterMap() {
+    final EpubBook? book = _session.book;
+    if (book == null) return Future<void>.value();
+    final List<String?> paths = <String?>[
+      for (int i = 0; i < book.chapters.length; i++) _chapterFilePath(i)?.path,
+    ];
+    return _audioCues.ensureSrtChapterMap(
+      () => computeWithRoots(GeneratedBodyCueChapters.readChapterFiles, paths),
+    );
   }
 
   /// 有声书 fragment（可匹配坐标）在正文里的学习单位区间：只经本章 [ChapterTextMap]
@@ -705,12 +735,18 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// TODO-807：把一条 SRT cue 反查回 `_session.book!.chapters` 的**真实** index。
   ///
-  /// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）的 value 是 [CuesToEpub.splitChapters] 的人工切章
-  /// 序号，与 EPUB spine 无映射；直接当 chapters index 用会滑到错误章（常是
-  /// 目录/nav 页）。这里先按 cue 的 `chapterHref` 精确匹配章节 href，匹配不到
-  /// 再按 cue 正文文本在各章正文里查（短文本不可靠则放弃）。两者皆失败返回
-  /// -1，调用方据此**保位不跳**，绝不回退到 index 0。
+  /// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）从正文读回，value 就是真实章号：
+  /// 命中直接用（cue 生成的正文里这句就在那一章）。没命中（正文不是 cue 生成的、
+  /// 正文读不到）再按 cue 的 `chapterHref` 精确匹配章节 href，最后按 cue 正文文本
+  /// 在各章正文里查（短文本不可靠则放弃）。都失败返回 -1，调用方据此**保位不跳**，
+  /// 绝不回退到 index 0。
   int _resolveSrtCueChapter(AudioCue cue) {
+    final int? inBody = _audioCues.srtChapterOf(cue.sentenceIndex);
+    if (inBody != null &&
+        inBody >= 0 &&
+        inBody < (_session.book?.chapters.length ?? 0)) {
+      return inBody;
+    }
     final int byHref = _chapterIndexForCue(cue);
     if (byHref >= 0) return byHref;
     return _chapterIndexForText(cue.text);
@@ -769,13 +805,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
       if (frag == null && _audioCues.hasSrtChapterMap) {
         final int? cueChapter = _audioCues.srtChapterOf(cue.sentenceIndex);
-        // TODO-807 根因：SRT 切章映射的 value 是 CuesToEpub.splitChapters
-        // 的「人工切章序号」（≤500cue/≤10min 切），与 _session.book!.chapters 的真实
+        // TODO-807 根因：SRT 切章映射曾是 CuesToEpub.splitChapters 按 cue 重算的
+        // 「人工切章序号」（≤500cue/≤10min 切），与 _session.book!.chapters 的真实
         // spine index 零映射。以前把 cueChapter 直接当 chapters index 喂给
         // _navigateToChapter → 跨章时滑到 chapters[cueChapter]，常命中目录/nav
-        // 页（日文 EPUB spine 首项常是目录）。必须先把 cue 反查回真实章节
-        // index（按 chapterHref，失败再按正文文本）；反查失败一律保位只高亮、
-        // 绝不导航、绝不回退到 index 0。
+        // 页（日文 EPUB spine 首项常是目录）。导航目标一律经反查
+        // （_resolveSrtCueChapter：正文读回的章号，再 chapterHref，再正文文本）；
+        // 反查失败一律保位只高亮、绝不导航、绝不回退到 index 0。
         final int realChapter = _resolveSrtCueChapter(cue);
         final int navTarget = audiobookSrtCrossChapterTarget(
           resolvedChapter: realChapter,
@@ -812,7 +848,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           }
           return;
         }
-        // splitChapters 分桶变了但反查不到真实章（chapterHref 不匹配、文本
+        // 分桶变了但反查不到真实章（chapterHref 不匹配、文本
         // 太短、或该 cue 属于一个不作为导航目标的页）→ 不跨章，落到下方统一
         // highlight 收尾（保位只高亮、不归零）。
       }

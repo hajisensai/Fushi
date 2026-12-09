@@ -219,13 +219,20 @@ mixin DictionaryPageMixin {
   /// 祖先不被后代 opaque 排除（实测派发序列 `[barrier, root]`），故本入口必须认领
   /// 这次按下，否则一次侧键 = 关词典 + 退出整页，与键盘 Esc 分叉。
   void onDismissBarrierNonPrimaryButton(PointerDownEvent event) {
+    // 与弹窗表面回传同一个落地（[routeDictionaryPopupInputToken]）：没声明界面的宿主
+    // （复习页、texthooker、远程视频……）那里弹窗动作的鼠标键也在这一半生效。
     dispatchClaimedMouseAction(event, () {
       final String? token = dictionaryPopupPointerToken(
         buttons: event.buttons,
         spec: dictionaryPopupInputSpec,
       );
       if (token == null) return false;
-      return onDictionaryPopupInputToken(token);
+      return routeDictionaryPopupInputToken(
+        registry: mixinAppModel.shortcutRegistry,
+        token: token,
+        hostSurface: dictionaryPopupInputSurface,
+        onHostToken: onDictionaryPopupInputToken,
+      );
     });
   }
 

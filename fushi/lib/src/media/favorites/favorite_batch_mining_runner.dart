@@ -151,7 +151,7 @@ class FavoriteBatchMiningRunner {
     return planAudioFavoriteMedia(
       item: item,
       cues: audio?.cues ?? const <AudioCue>[],
-      audioFiles: audio?.audioFiles ?? const <String>[],
+      audioFiles: audio?.audioFiles ?? AudiobookPlaybackFiles.none,
     );
   }
 
@@ -520,7 +520,7 @@ class FavoriteBatchMiningRunner {
     if (material == null) return null;
     return _AudiobookSource(
       cues: material.cues,
-      audioFiles: <String>[for (final File f in material.audioFiles) f.path],
+      audioFiles: material.audioFiles,
     );
   }
 }
@@ -529,7 +529,9 @@ class _AudiobookSource {
   const _AudiobookSource({required this.cues, required this.audioFiles});
 
   final List<AudioCue> cues;
-  final List<String> audioFiles;
+
+  /// 按 `audioFileIndex` 排的槽位（与播放同一个解析，缺的文件占着自己的下标）。
+  final AudiobookPlaybackFiles audioFiles;
 }
 
 @immutable

@@ -33,16 +33,40 @@ class WidgetSnapshotTimeTest {
     @Test
     fun dueFollowsTheTimelineStepAtRenderTime() {
         val srs = snapshot.getJSONObject("srs")
-        assertEquals(5, WidgetStore.srsDueAt(srs, 999))
-        assertEquals(5, WidgetStore.srsDueAt(srs, 1500))
-        assertEquals(7, WidgetStore.srsDueAt(srs, 2000))
-        assertEquals(12, WidgetStore.srsDueAt(srs, 99_999))
+        assertEquals(5, WidgetStore.srsAt(srs, 999).due)
+        assertEquals(5, WidgetStore.srsAt(srs, 1500).due)
+        assertEquals(7, WidgetStore.srsAt(srs, 2000).due)
+        assertEquals(12, WidgetStore.srsAt(srs, 99_999).due)
     }
 
     @Test
     fun noTimelineFallsBackToDue() {
-        assertEquals(4, WidgetStore.srsDueAt(JSONObject("""{"due": 4}"""), 10))
-        assertEquals(0, WidgetStore.srsDueAt(null, 10))
+        assertEquals(4, WidgetStore.srsAt(JSONObject("""{"due": 4}"""), 10).due)
+        assertEquals(0, WidgetStore.srsAt(null, 10).due)
+    }
+
+    @Test
+    fun estimateComesFromTheSameStepAsTheDueCount() {
+        val srs = JSONObject(
+            """
+            {"due": 3, "etaShort": "2m", "etaLong": "~2 min", "timeline": [
+              {"at": 1000, "due": 3, "etaShort": "2m", "etaLong": "~2 min"},
+              {"at": 2000, "due": 40, "etaShort": "25m", "etaLong": "~25 min"},
+              {"at": 3000, "due": 41}
+            ]}
+            """.trimIndent(),
+        )
+        // No step passed yet: the srs-level values.
+        assertEquals(SrsAt(3, "2m", "~2 min"), WidgetStore.srsAt(srs, 999))
+        assertEquals(SrsAt(40, "25m", "~25 min"), WidgetStore.srsAt(srs, 2500))
+        // A step without an estimate has none; the previous step's estimate is not carried over.
+        assertEquals(SrsAt(41, "", ""), WidgetStore.srsAt(srs, 3000))
+    }
+
+    @Test
+    fun nothingDueHasNoEstimate() {
+        val srs = JSONObject("""{"due": 0, "etaShort": "1m", "etaLong": "~1 min"}""")
+        assertEquals(SrsAt(0, "", ""), WidgetStore.srsAt(srs, 10))
     }
 
     @Test

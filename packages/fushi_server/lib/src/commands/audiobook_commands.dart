@@ -44,7 +44,9 @@ bool _isSubtitle(String path) =>
     kDiscoverySubtitleExtensions.contains(p.extension(path).toLowerCase());
 
 /// `--audio` 的输入（目录 = 其下一层的音频与字幕文件；文件 = 它自己）展开成
-/// 自然序的音频清单与目录里找到的字幕候选。
+/// 音频清单与目录里找到的字幕候选。目录里的音频按 [orderAudiobookFiles] 排（与 app
+/// 的选择器 / 拖放 / 同步同一个播放顺序，BUG-6018）；逐个给的 `--audio` 文件保持
+/// 命令行顺序（调用方明确给出的顺序）。
 ({List<String> audio, List<String> subtitles}) collectAudiobookInputs(
   List<String> inputs,
 ) {
@@ -58,7 +60,7 @@ bool _isSubtitle(String path) =>
         ).listSync(followLinks: false))
           if (e is File) e.path,
       ]..sort(naturalCompare);
-      audio.addAll(files.where(_isAudio));
+      audio.addAll(orderAudiobookFiles(files.where(_isAudio)));
       subtitles.addAll(files.where(_isSubtitle));
     } else if (_isAudio(input)) {
       audio.add(input);

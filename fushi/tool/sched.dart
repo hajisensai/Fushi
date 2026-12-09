@@ -2,10 +2,14 @@
 // scheduler-redesign.md).
 //
 //   dart tool/sched.dart serve --state=<dir> [--resources=<dir>]
-//         [--hash=<h>] [--heavy=<dir>] [--idle-exit-s=<n>] [--env=K=V ...]
+//         [--hash=<h>] [--heavy=<dir>] [--idle-exit-s=<n>] [--private]
+//         [--env=K=V ...]
 //       --heavy: where the machine's slot / grant files live (default: the
 //       state's parent); a private daemon (sched_launch.dart schedScope)
 //       has its own state but the machine's capacity files.
+//       --private: a private daemon, which gives no work to other machines
+//       (SchedDaemon.drivesRemotes; its clients hand such jobs to the
+//       shared one).
 //       Runs the daemon (clients start it this way, from a compiled kernel
 //       file, detached, with the resources bundled next to it:
 //       sched/sched_launch.dart). --resources may be left out only when run
@@ -92,6 +96,7 @@ Future<int> _serve(List<String> args) async {
   String? resources;
   String? heavy;
   Duration? idleExit;
+  bool private = false;
   String hash = 'dev';
   final List<String> bad = <String>[];
   final Map<String, String> env = Map<String, String>.of(Platform.environment);
@@ -109,6 +114,8 @@ Future<int> _serve(List<String> args) async {
       } else {
         idleExit = Duration(seconds: s);
       }
+    } else if (a == '--private') {
+      private = true;
     } else if (a.startsWith('--hash=')) {
       hash = a.substring('--hash='.length);
     } else if (a.startsWith('--env=')) {
@@ -164,6 +171,7 @@ Future<int> _serve(List<String> args) async {
     environment: env,
     hash: hash,
     resources: loaded,
+    drivesRemotes: !private,
   );
   final Completer<int> exitCode = Completer<int>();
   runZonedGuarded(

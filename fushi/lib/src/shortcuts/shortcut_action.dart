@@ -271,18 +271,28 @@ enum ShortcutScope {
           ShortcutChannel.mouse,
         };
       // 查词弹窗：滚轮（上/下一个词条）+ 键盘 + 手柄，四个动作每条通道都可绑。
-      // 滚轮不经 resolve —— 绑定由 popup_settings_injection 注入给 popup.js，
-      // 命中判定在 JS 侧（滚轮事件先到弹窗 WebView）。
+      // 滚轮两条腿，按指针落点互斥：指针在弹窗矩形之内时滚轮先到弹窗 WebView，绑定由
+      // popup_settings_injection 注入给 popup.js、命中判定在 JS 侧；指针在弹窗矩形之外
+      // （字幕 / 正文上）时滚轮落到 LookupDismissBarrier，经
+      // `resolveDictionaryPopupWheelAction(WheelShortcutInput)` 按宿主界面计划里的弹窗
+      // 覆盖层解析，命中经 DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS。
       // 键盘与手柄在 app 内走 Dart 侧：弹窗是每个界面分派计划里的条件覆盖层，页面
       // 处理器经 surface_shortcut_dispatch.dart 的共享入口解析，命中经
       // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（BUG-5968 之前键盘只有视频页
       // 手接的制卡一个键可达）。app 外的裸 WebView2 表面没有 Dart 宿主，键盘绑定注入
       // 给 popup.js 自己判定（window.__fushiPopupKeyBindings）。
+      // 鼠标（中键 / 右键 / 侧键，只在 app 内）：弹窗可见时一次按下只有两个落点，两半都
+      // 经 `routeDictionaryPopupInputToken` 按宿主界面计划里的弹窗覆盖层解析——弹窗矩形
+      // 之外是 LookupDismissBarrier 的非主键回调（宿主 `onDismissBarrierNonPrimaryButton`），
+      // 之内是弹窗表面回传的 `Mouse<n>` token（Windows 宿主 Listener / 其余平台 JS 桥）；
+      // 两处都没认领的按下落到 app 根 `_handleGlobalPointerDown`，它先问弹窗覆盖层。
+      // 出厂表不给弹窗动作配鼠标键。app 外的裸弹窗表面没有鼠标通道（不注入）。
       case dictionaryPopup:
         return const <ShortcutChannel>{
           ShortcutChannel.wheel,
           ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
+          ShortcutChannel.mouse,
         };
     }
   }
@@ -921,10 +931,12 @@ enum ShortcutAction {
   // 常返回多个词条（.entry），这两个动作把弹窗的词条级焦点（蓝三角 .entry-current）
   // 移到相邻词条并滚进视口。默认 Alt+滚轮下 / Alt+滚轮上，与 Yomitan 手感一致。
   //
-  // 执行体不在 Dart 侧：弹窗内容是 WebView，滚轮事件先到 popup.js，故
-  // popup_settings_injection 把这两个动作的滚轮绑定注入成
-  // `window.__fushiEntryWheelBindings`，popup.js 的 wheel 监听命中即调
-  // `fushiFocusDictionaryEntryMove('next'|'prev')`（TODO-1325 #5 part1 已有的能力，
+  // 指针在弹窗上时执行体不在 Dart 侧：弹窗内容是 WebView，滚轮事件先到 popup.js，故
+  // popup_settings_injection 把本 scope 全部动作（含制卡 / 发音）的滚轮绑定注入成
+  // `window.__fushiPopupWheelBindings`，popup.js 的 wheel 监听命中即调
+  // `fushiPopupRunAction('next'|'prev'|'mine'|'audio')`。指针在弹窗矩形之外时滚轮落到
+  // LookupDismissBarrier，按宿主界面的分派计划解析，执行同一个 JS 函数（钩子
+  // `entryMove`）。（TODO-1325 #5 part1 已有的能力，
   // 此前只有阅读器选字光标模式下的硬编码 `.` / `,` 能触发，既不可改键也不覆盖
   // 视频/首页/全局查词的弹窗）。
   popupNextEntry(ShortcutScope.dictionaryPopup, 'popup_next_entry'),

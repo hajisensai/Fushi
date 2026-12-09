@@ -1384,12 +1384,21 @@ void main() {
       required bool srsEnabled,
       required SrsMiningTarget target,
       bool mineToServer = false,
+      bool hostingInterconnect = false,
     }) async {
-      final _TargetAppModel app = _TargetAppModel(
-        target,
-        mineToServer: mineToServer,
-      );
+      final _TargetAppModel app = _TargetAppModel(target);
       await wireMemoryPrefs(app);
+      if (mineToServer) {
+        // 开关只在互联开着的客户端上生效（#4911）：现场是「已配对的客户端开着开关」。
+        await app.prefsRepo.setMineToServer(true);
+        await app.prefsRepo.setPref(
+          SyncRepository.interconnectEnabledPrefKey,
+          true,
+        );
+      }
+      if (hostingInterconnect) {
+        await app.prefsRepo.setPref(SyncRepository.serverEnabledPrefKey, true);
+      }
       final ProviderContainer c = ProviderContainer(
         overrides: <Override>[
           platformServicesProvider.overrideWithValue(testPlatformServices()),
@@ -1478,6 +1487,22 @@ void main() {
       );
     });
 
+    test('#4911：本机是互联主机时，同步带来的开关不让卡往外转', () async {
+      final BaseAnkiRepository repo = (await container(
+        srsEnabled: true,
+        target: SrsMiningTarget.srs,
+        mineToServer: true,
+        hostingInterconnect: true,
+      )).read(ankiRepositoryProvider);
+      expect(
+        ankiRepositoryChainLabel(repo),
+        allOf(
+          isNot(contains('RemoteMiningAnkiRepository')),
+          contains('SrsMiningAnkiRepository'),
+        ),
+      );
+    });
+
     test('目标是 Anki：重排快照仍落在 Anki 的目录', () async {
       final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
@@ -1509,14 +1534,11 @@ void main() {
 }
 
 class _TargetAppModel extends AppModel {
-  _TargetAppModel(this._target, {bool mineToServer = false})
-    : _mineToServer = mineToServer,
-      super(testPlatformServices()) {
+  _TargetAppModel(this._target) : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
 
   final SrsMiningTarget _target;
-  final bool _mineToServer;
 
   @override
   SyncHostAssembly createSyncHost() => _MemoryMiningClientSyncHost(this);
@@ -1538,9 +1560,6 @@ class _TargetAppModelPrefs extends PreferencesRepository {
 
   @override
   SrsMiningTarget get srsMiningTarget => _app._target;
-
-  @override
-  bool get mineToServer => _app._mineToServer;
 }
 
 /// 后端类型支持重排、但连着的那一端缺原生接口（新版 AnkiConnect 无

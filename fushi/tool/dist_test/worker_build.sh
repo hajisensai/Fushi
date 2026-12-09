@@ -7,7 +7,7 @@
 # test_flow/dist_plan.dart (distBuildOf); anything else is refused (exit 2).
 # Nothing built here leaves this machine: stdout is the build's log, the exit
 # code the build's (once the build has started, its last stdout line is
-# `::fushi-dist exit:: <nonce> <code>`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
+# `::fushi-dist exit:: <nonce> <code>[ <fields>]`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
 # An Android release build needs a signing key and the app's Rust libraries
@@ -190,15 +190,19 @@ run_child() {
   wp_wait "$pid"
   status=$?
   wp_reap "$pid" 2>> "$log"
+  # Ended past its memory ceiling: no later step runs, the exit line says so.
+  wp_over && finish "$status"
   return "$status"
 }
 finish() {
   if [ "$need" = android ]; then
-    # The Gradle daemon would sit on the owner's memory for hours.
+    # The Gradle daemon would sit on the owner's memory for hours. From
+    # $root: finish also runs from inside a step (run_child, ended past its
+    # ceiling) whose cwd is fushi/ or fushi/android.
     if [ -n "$windows" ]; then
-      (cd fushi/android && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
     else
-      (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
   wp_work_end "$state" "$1"

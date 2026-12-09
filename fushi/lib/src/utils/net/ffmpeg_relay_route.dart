@@ -15,6 +15,7 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
         FfmpegRemoteInputRoute,
         ffmpegSupportsHlsHttpMultipleOption,
         ffmpegSupportsHlsSegmentExtensionOptions;
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 制卡 ffmpeg 的远端输入改走本机中继的登记表（BUG-2642 残留）。
 ///
@@ -122,7 +123,7 @@ Future<String?> _resolveMasterVariant(
   Uri endpoint,
   Map<String, String> headers,
 ) async {
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..findProxy = (Uri _) =>
         'PROXY ${endpoint.userInfo}@${endpoint.host}:${endpoint.port}';
   try {

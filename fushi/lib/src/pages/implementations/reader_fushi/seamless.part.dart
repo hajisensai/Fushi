@@ -152,6 +152,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       success: true,
     );
     _studyClock.ensure();
+    _syncReaderPresence();
     unawaited(_refreshProgress());
     _startProgressPoll();
     final int? prefetchTarget = _htmlPrefetchTarget(to);

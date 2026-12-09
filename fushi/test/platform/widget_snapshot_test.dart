@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 
 /// Android 桌面小组件快照：纯构建函数的 JSON 形状 / 夹取 / 模块门控 / 空态 / 目标 /
 /// provider 隔离 / 词汇，以及发布器的签名去重（与原生侧 `WidgetSnapshot.kt` 的解析
@@ -65,6 +66,8 @@ void main() {
     bool hideProfile = false,
     String profileName = 'Default',
     bool multiProfile = false,
+    int? activeProfileId,
+    List<WidgetProfileInput> otherProfiles = const <WidgetProfileInput>[],
     WidgetDownloadsInput downloads = const WidgetDownloadsInput(),
     WidgetOnDeckInput onDeck = const WidgetOnDeckInput(),
     int? nextDayAt,
@@ -85,6 +88,8 @@ void main() {
     formatAge: age,
     weekdayLabel: weekday,
     formatTimeLeft: (int ms) => '~${ms ~/ 60000}m left',
+    formatEta: (int ms) =>
+        (short: '${ms ~/ 60000}m', long: '~${ms ~/ 60000} min'),
     downloads: downloads,
     onDeck: onDeck,
     categoryLabels: <WidgetImmersionCategory, String>{
@@ -93,6 +98,8 @@ void main() {
     },
     profileName: profileName,
     multiProfile: multiProfile,
+    activeProfileId: activeProfileId,
+    otherProfiles: otherProfiles,
     hideTitles: hideTitles,
     hideDefinitions: hideDefinitions,
     hideProfile: hideProfile,
@@ -185,9 +192,12 @@ void main() {
       expect(json['day'], today);
       expect(json['generatedAt'], 1000);
       expect(json['profile'], <String, Object?>{
+        'id': null,
         'name': 'Default',
         'multi': true,
       });
+      // No active profile id: no profile list (nothing to pin to).
+      expect(json['profiles'], isEmpty);
       expect(json['privacy'], <String, bool>{
         'hideTitles': false,
         'hideDefinitions': false,
@@ -1300,12 +1310,15 @@ void main() {
       }
     });
 
-    test('anki reports the package to query', () {
-      final Map<String, Object?> s = build(
-        srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
-      );
-      expect(mapOf(s['srs'])['ankiPackage'], 'com.ichi2.anki');
-    });
+    test(
+      'anki leaves the package empty so native follows the Anki-app choice',
+      () {
+        final Map<String, Object?> s = build(
+          srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
+        );
+        expect(mapOf(s['srs'])['ankiPackage'], '');
+      },
+    );
 
     test('negative counts are clamped to zero', () {
       final Map<String, Object?> s = build(
@@ -1447,10 +1460,153 @@ void main() {
         multiProfile: true,
       );
       expect(mapOf(s['profile']), <String, Object?>{
+        'id': null,
         'name': 'Étudiant',
         'multi': true,
       });
       expect(mapOf(s['privacy'])['hideProfile'], true);
+    });
+
+    group('per-profile blocks', () {
+      const WidgetSrsInput fushiSrs = WidgetSrsInput(
+        provider: WidgetSrsProvider.fushi,
+        label: 'Fushi SRS',
+        newCount: 3,
+        reviewCount: 4,
+        reviewedToday: 2,
+        streakCurrent: 6,
+      );
+      const WidgetSrsInput ankiSrs = WidgetSrsInput(
+        provider: WidgetSrsProvider.anki,
+        label: 'AnkiDroid',
+      );
+      final WidgetImmersionInput immersion = WidgetImmersionInput(
+        msByDay: <String, Map<WidgetImmersionCategory, int>>{
+          today: day(30, 0, 30),
+        },
+      );
+
+      Map<String, Object?> multi({int? nextDayAt}) => build(
+        immersion: immersion,
+        goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+        srs: fushiSrs,
+        profileName: 'Japanese',
+        multiProfile: true,
+        activeProfileId: 1,
+        nextDayAt: nextDayAt,
+        otherProfiles: <WidgetProfileInput>[
+          WidgetProfileInput(
+            id: 2,
+            name: 'Chinese',
+            goals: gi(<StudyGoal>[sg(StudyGoalId.reading, 15)]),
+            srs: ankiSrs,
+          ),
+          WidgetProfileInput(
+            id: 3,
+            name: 'No goals',
+            goals: gi(const <StudyGoal>[]),
+            srs: fushiSrs,
+          ),
+        ],
+      );
+
+      test('lists every profile, active first and without blocks', () {
+        final List<Map<String, Object?>> profiles = listOf(multi()['profiles']);
+        expect(
+          profiles.map((Map<String, Object?> p) => (p['id'], p['name'])),
+          <(Object?, Object?)>[
+            (1, 'Japanese'),
+            (2, 'Chinese'),
+            (3, 'No goals'),
+          ],
+        );
+        expect(profiles.first.containsKey('blocks'), isFalse);
+        expect(mapOf(multi()['profile'])['id'], 1);
+      });
+
+      test('blocks of another profile use its goals and SRS target', () {
+        final Map<String, Object?> s = multi();
+        final Map<String, Object?> chinese = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        expect(
+          listOf(chinese['goals']).map((Map<String, Object?> g) => g['id']),
+          <String>['reading'],
+        );
+        expect(mapOf(chinese['srs'])['provider'], 'anki');
+        expect(mapOf(chinese['srs']).containsKey('new'), isFalse);
+        expect(mapOf(chinese['streak'])['srsCurrent'], isNull);
+        // The top level stays the active profile's.
+        expect(
+          listOf(s['goals']).map((Map<String, Object?> g) => g['id']),
+          <String>['total'],
+        );
+        expect(mapOf(s['srs'])['provider'], 'fushi');
+        expect(mapOf(s['streak'])['srsCurrent'], 6);
+      });
+
+      test('blocks hold exactly the profile-scoped keys', () {
+        final Map<String, Object?> blocks = mapOf(
+          listOf(multi(nextDayAt: 5000)['profiles'])[2]['blocks'],
+        );
+        expect(blocks.keys.toSet(), <String>{
+          'today',
+          'goals',
+          'week',
+          'month',
+          'streak',
+          'heatmap',
+          'srs',
+          'rollover',
+        });
+        expect(listOf(blocks['goals']), isEmpty);
+        expect(mapOf(blocks['rollover'])['day'], '2026-10-24');
+      });
+
+      test('a profile with the same inputs gets the same blocks as the '
+          'top level', () {
+        final Map<String, Object?> s = build(
+          immersion: immersion,
+          goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+          srs: fushiSrs,
+          multiProfile: true,
+          activeProfileId: 1,
+          nextDayAt: 5000,
+          otherProfiles: <WidgetProfileInput>[
+            WidgetProfileInput(
+              id: 2,
+              name: 'Twin',
+              goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+              srs: fushiSrs,
+            ),
+          ],
+        );
+        final Map<String, Object?> blocks = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        for (final String key in blocks.keys) {
+          expect(blocks[key], s[key], reason: key);
+        }
+      });
+
+      test('single profile: no profile list', () {
+        expect(build(activeProfileId: 1)['profiles'], isEmpty);
+        expect(
+          build(
+            activeProfileId: 1,
+            otherProfiles: <WidgetProfileInput>[
+              WidgetProfileInput(
+                id: 2,
+                name: 'x',
+                goals: gi(const <StudyGoal>[]),
+                srs: ankiSrs,
+              ),
+            ],
+          )['profiles'],
+          isEmpty,
+          reason: 'multiProfile false wins',
+        );
+      });
     });
 
     test('generatedAt is passed through for the stale-age display', () {
@@ -1691,75 +1847,104 @@ void main() {
   group('srs due timeline', () {
     const int minute = 60 * 1000;
     const int hour = 60 * minute;
-    // SRS 日序号：每 24 小时一天，从 now 起 10 小时后翻日。
     const int now = 1000 * hour;
-    int dayOf(int ms) => (ms - (now + 10 * hour)) >= 0
-        ? 1 + (ms - (now + 10 * hour)) ~/ (24 * hour)
-        : 0;
+    // 学习卡在到期前 20 分钟（内核的提前窗口 kSrsLearnAhead）进入计数。
+    const int ahead = 20 * minute;
+    // 下一个 SRS 日从 now 起 10 小时后开始。
+    const int boundary = now + 10 * hour;
 
-    test('learning steps ripen one by one, same minute merged', () {
+    test('learning cards enter one by one, same minute merged', () {
       final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
         nowMs: now,
         dueNow: 3,
         learningDueAts: <int>[
-          now + 5 * minute + 10,
-          now + 5 * minute + 20,
-          now + 30 * minute,
-          now - minute, // already due: part of dueNow, ignored
+          now + ahead + 5 * minute + 10,
+          now + ahead + 5 * minute + 20,
+          now + ahead + 30 * minute,
+          now + 10 * minute, // already inside the window: part of dueNow
+          now - minute, // already due: part of dueNow
           now + 30 * hour, // beyond the horizon
         ],
-        dayIndexOf: (int ms) => 0,
-        reviewsDueNextDay: 0,
       );
       expect(steps, <WidgetSrsDueStep>[
-        (at: now, due: 3),
-        (at: now + 6 * minute, due: 5),
-        (at: now + 30 * minute, due: 6),
+        (at: now, due: 3, etaMs: 0),
+        (at: now + 6 * minute, due: 5, etaMs: 0),
+        (at: now + 30 * minute, due: 6, etaMs: 0),
       ]);
     });
 
-    test('the SRS day boundary adds the next day reviews', () {
+    test('the next SRS day start takes the kernel counts for that moment', () {
       final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
         nowMs: now,
-        dueNow: 0,
-        learningDueAts: <int>[now + 11 * hour],
-        dayIndexOf: dayOf,
-        reviewsDueNextDay: 20,
+        dueNow: 5,
+        learningDueAts: <int>[
+          now + 2 * hour, // enters today
+          boundary + 10 * minute, // enters before the boundary: in nextDay
+          now + 11 * hour, // enters after the boundary
+        ],
+        nextDayAt: boundary,
+        nextDay: (due: 12, etaMs: 0),
       );
-      expect(steps.first, (at: now, due: 0));
-      expect(steps[1].due, 20);
-      // 整分钟的真实边界原样落出（不再晚几十秒）。
-      expect(steps[1].at, now + 10 * hour);
-      expect(steps.last, (at: now + 11 * hour, due: 21));
+      expect(steps, <WidgetSrsDueStep>[
+        (at: now, due: 5, etaMs: 0),
+        (at: now + 2 * hour - ahead, due: 6, etaMs: 0),
+        (at: boundary + 10 * minute - ahead, due: 7, etaMs: 0),
+        // 换日：内核按那一刻算的数（上限、新卡额度、积压都在里面），不是今天的数加增量。
+        (at: boundary, due: 12, etaMs: 0),
+        (at: now + 11 * hour - ahead, due: 13, etaMs: 0),
+      ]);
+
+      // 明天的数可以比今天少（今天追加的上限明天失效）：照内核的数走。
+      final List<WidgetSrsDueStep> fewer = buildWidgetSrsDueTimeline(
+        nowMs: now,
+        dueNow: 30,
+        learningDueAts: const <int>[],
+        nextDayAt: boundary,
+        nextDay: (due: 20, etaMs: 0),
+      );
+      expect(fewer.last, (at: boundary, due: 20, etaMs: 0));
     });
 
-    test('the day boundary does not drift with the sample time', () {
-      // 回归：二分起点是 nowMs 时，now 差几秒换日点就晚 28~38 秒不等。
+    test('unknown next-day counts stop the timeline before the boundary', () {
+      final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
+        nowMs: now,
+        dueNow: 1,
+        learningDueAts: <int>[
+          now + 3 * hour + ahead,
+          boundary + ahead - 30 * 1000, // rounds up onto the boundary
+          now + 11 * hour + ahead,
+        ],
+        nextDayAt: boundary,
+      );
+      expect(steps, <WidgetSrsDueStep>[
+        (at: now, due: 1, etaMs: 0),
+        (at: now + 3 * hour, due: 2, etaMs: 0),
+      ]);
+    });
+
+    test('the next SRS day start does not drift with the sample time', () {
+      // 印度时区（+5:30）、凌晨 4 点翻日：日边界在整分钟上，不随采集时刻变。
+      const SrsDayContext day = SrsDayContext(
+        utcOffsetMin: 330,
+        rolloverHour: 4,
+      );
+      final int sample = day.dayStartMs(20000) + 7 * hour + 1234;
+      final int expected = day.dayStartMs(20001);
       for (final int jitter in <int>[0, 3000, 10000, 47000, 300000, 59999]) {
-        final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
-          nowMs: now + jitter,
-          dueNow: 0,
-          learningDueAts: const <int>[],
-          dayIndexOf: dayOf,
-          reviewsDueNextDay: 20,
-        );
-        expect(steps[1], (at: now + 10 * hour, due: 20), reason: '$jitter');
+        final int? at = widgetSrsNextDayStart(day, sample + jitter);
+        expect(at, expected, reason: '$jitter');
+        expect(at! % minute, 0);
       }
-    });
-
-    test('a boundary off the minute grid rounds up to the next minute', () {
-      const int edge = now + 10 * hour + 1500;
-      int offGrid(int ms) => ms >= edge ? 1 : 0;
-      for (final int jitter in <int>[0, 7000, 41000]) {
-        final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
-          nowMs: now + jitter,
-          dueNow: 0,
-          learningDueAts: const <int>[],
-          dayIndexOf: offGrid,
-          reviewsDueNextDay: 4,
-        );
-        expect(steps[1], (at: now + 10 * hour + minute, due: 4));
-      }
+      // 正好在日界上：下一天的开始，不是此刻。
+      expect(
+        widgetSrsNextDayStart(day, day.dayStartMs(20000)),
+        day.dayStartMs(20001),
+      );
+      // 跨度之外：没有日边界。
+      expect(
+        widgetSrsNextDayStart(day, sample, horizon: const Duration(hours: 1)),
+        isNull,
+      );
     });
 
     test('snapshots sampled seconds apart keep the same signature', () {
@@ -1768,8 +1953,8 @@ void main() {
           nowMs: sampleAt,
           dueNow: 2,
           learningDueAts: <int>[now + 5 * hour + 123],
-          dayIndexOf: dayOf,
-          reviewsDueNextDay: 20,
+          nextDayAt: boundary,
+          nextDay: (due: 20, etaMs: 0),
         );
         return widgetSnapshotSignature(
           build(
@@ -1794,14 +1979,15 @@ void main() {
         nowMs: now,
         dueNow: 0,
         learningDueAts: <int>[
-          for (int i = 1; i <= 23 * 60; i += 7) now + i * minute,
+          for (int i = 1; i <= 23 * 60; i += 7) now + ahead + i * minute,
         ],
-        dayIndexOf: dayOf,
-        reviewsDueNextDay: 100,
+        nextDayAt: boundary,
+        nextDay: (due: 200, etaMs: 0),
         maxSteps: 10,
       );
       expect(steps.length, lessThanOrEqualTo(11));
-      expect(steps.any((WidgetSrsDueStep s) => s.due >= 100), isTrue);
+      expect(steps.any((WidgetSrsDueStep s) => s.at == boundary), isTrue);
+      expect(steps.any((WidgetSrsDueStep s) => s.due >= 200), isTrue);
       for (int i = 1; i < steps.length; i++) {
         expect(steps[i].at, greaterThan(steps[i - 1].at));
         expect(steps[i].due, greaterThan(steps[i - 1].due));
@@ -1817,9 +2003,9 @@ void main() {
           learnCount: 1,
           reviewCount: 1,
           timeline: <WidgetSrsDueStep>[
-            (at: now - hour, due: 99), // stale step: dropped
-            (at: now + hour, due: 3), // no change: dropped
-            (at: now + 2 * hour, due: 5),
+            (at: now - hour, due: 99, etaMs: 0), // stale step: dropped
+            (at: now + hour, due: 3, etaMs: 0), // no change: dropped
+            (at: now + 2 * hour, due: 5, etaMs: 0),
           ],
         ),
       );
@@ -1831,10 +2017,98 @@ void main() {
       final Map<String, Object?> anki = build(
         srs: const WidgetSrsInput(
           provider: WidgetSrsProvider.anki,
-          timeline: <WidgetSrsDueStep>[(at: 2000, due: 5)],
+          timeline: <WidgetSrsDueStep>[(at: 2000, due: 5, etaMs: 0)],
         ),
       );
       expect(mapOf(anki['srs']).containsKey('timeline'), isFalse);
+    });
+
+    test('the estimate follows the counts along the timeline', () {
+      final List<WidgetSrsDueStep> steps = buildWidgetSrsDueTimeline(
+        nowMs: now,
+        dueNow: 2,
+        learningDueAts: <int>[
+          now + ahead + 5 * minute,
+          now + ahead + 11 * hour,
+        ],
+        nextDayAt: boundary,
+        nextDay: (due: 23, etaMs: 48 * minute),
+        etaNowMs: 7 * minute,
+        learnStepMs: minute,
+      );
+      expect(steps, <WidgetSrsDueStep>[
+        (at: now, due: 2, etaMs: 7 * minute),
+        // 一张学习卡进入计数：+ 每张学习卡用时。
+        (at: now + 5 * minute, due: 3, etaMs: 8 * minute),
+        // 换日：明天那一刻的数按每卡用时算好的用时（不是今天的用时加增量）。
+        (at: boundary, due: 23, etaMs: 48 * minute),
+        (at: now + 11 * hour, due: 24, etaMs: 49 * minute),
+      ]);
+      // 不估算：各节点都是 0。
+      final List<WidgetSrsDueStep> off = buildWidgetSrsDueTimeline(
+        nowMs: now,
+        dueNow: 2,
+        learningDueAts: <int>[now + ahead + 5 * minute],
+        nextDayAt: boundary,
+        nextDay: (due: 23, etaMs: 48 * minute),
+        etaNowMs: 7 * minute,
+      );
+      expect(off.every((WidgetSrsDueStep s) => s.etaMs == 0), isTrue);
+    });
+
+    test('snapshot carries the estimate text only when cards are due', () {
+      final Map<String, Object?> s = build(
+        generatedAt: now,
+        srs: const WidgetSrsInput(
+          provider: WidgetSrsProvider.fushi,
+          reviewCount: 3,
+          etaMs: 12 * minute,
+          timeline: <WidgetSrsDueStep>[
+            (at: now + hour, due: 5, etaMs: 20 * minute),
+          ],
+        ),
+      );
+      final Map<String, Object?> srs = mapOf(s['srs']);
+      expect(srs['etaShort'], '12m');
+      expect(srs['etaLong'], '~12 min');
+      expect(srs['timeline'], <Map<String, Object?>>[
+        <String, Object?>{
+          'at': now + hour,
+          'due': 5,
+          'etaShort': '20m',
+          'etaLong': '~20 min',
+        },
+      ]);
+
+      // 没有待复习卡 / 设置关了（etaMs 为 null）/ AnkiDroid：不带。
+      final Map<String, Object?> none = mapOf(
+        build(
+          srs: const WidgetSrsInput(
+            provider: WidgetSrsProvider.fushi,
+            etaMs: 0,
+          ),
+        )['srs'],
+      );
+      expect(none.containsKey('etaShort'), isFalse);
+      final Map<String, Object?> off = mapOf(
+        build(
+          srs: const WidgetSrsInput(
+            provider: WidgetSrsProvider.fushi,
+            reviewCount: 3,
+          ),
+        )['srs'],
+      );
+      expect(off.containsKey('etaShort'), isFalse);
+      final Map<String, Object?> anki = mapOf(
+        build(
+          srs: const WidgetSrsInput(
+            provider: WidgetSrsProvider.anki,
+            reviewCount: 3,
+            etaMs: 60000,
+          ),
+        )['srs'],
+      );
+      expect(anki.containsKey('etaShort'), isFalse);
     });
   });
 

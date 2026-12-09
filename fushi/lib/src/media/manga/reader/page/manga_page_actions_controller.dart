@@ -35,6 +35,7 @@ import 'package:fushi/src/reader/image_actions_sheet.dart'
     show
         ImageAction,
         ImageSheetExtraAction,
+        imageActionIcon,
         imageActionLabel,
         imageActionsFor,
         runImageAction,
@@ -42,8 +43,10 @@ import 'package:fushi/src/reader/image_actions_sheet.dart'
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_haptics.dart'
     show fushiLiftHaptic;
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show showFushiContextMenu;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/image_file_saver.dart'
@@ -382,26 +385,12 @@ class MangaPageActionsController {
     final double y =
         ((decoded['y'] as num?)?.toDouble() ?? 0) +
         _host.pageActionsHostWebViewTopInset;
-    // BUG-1438（与 BUG-129/261/381/781 同族）：JS 报的 clientX/clientY 是 **真实屏幕
-    // 坐标**——漫画页整棵子树被 FushiAppUiScaleNeutralizer 中和回净缩放=1（见
-    // manga_fushi_source.dart），WebView 全出血铺满真实视口。但 showMenu 的
-    // RelativeRect 落在根 Navigator 的 Overlay 坐标系，而该 Overlay 在全局
-    // FushiAppUiScale 的 FittedBox 之内（**缩放画布**空间，尺寸 = 真实视口 / scale）。
-    //
-    // 修复前把真实坐标直接当画布坐标喂进去，菜单实际渲染在「点击点 × scale」：
-    // 界面大小 125% 时右键点在 (800,600) 菜单跑到 (1000,750)，越靠右下偏得越远；
-    // 调小到 50% 则菜单缩向左上角。同理 MediaQuery.of(context).size 在中和层内是
-    // **真实视口**尺寸（比 overlay.size 大 scale 倍），当作 RelativeRect 的 right/bottom
-    // 会让贴边翻转判断一起失准。
-    //
-    // 修法与同族一致：不读 scale 数值逆算（自动模式下生效 scale ≠ appModel.themeNotifier.appUiScale），
-    // 而用 Overlay 的 RenderBox 沿真实渲染变换链把锚点映射到 Overlay 本地坐标——中间的
-    // FittedBox 缩放被 render transform 自动吸收，对任意 scale 自洽；scale=1 时变换为
-    // 单位阵，逐像素等价（向后兼容）。边界同步改用 overlay.size。锚点在第一个
-    // await 之前换算：Overlay 的 RenderBox 经 OverlayState.context 取，不跨异步间隙。
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final Offset anchor = overlay.globalToLocal(Offset(x, y));
+    // BUG-1438（与 BUG-129/261/381/781 同族）：JS 报的 clientX/clientY 是**窗口坐标**
+    // （漫画页整棵子树被 FushiAppUiScaleNeutralizer 中和回净缩放=1，WebView 铺满真实
+    // 视口）。菜单路由在全局 FushiAppUiScale 的缩放画布里，窗口坐标→Overlay 本地坐标
+    // 的换算（含贴边翻转用的边界）由 [showFushiContextMenu] 在路由自己的 Overlay 上
+    // 沿真实渲染变换链做，这里只给窗口坐标。
+    final Offset globalPosition = Offset(x, y);
     final _MangaOcrCopyTexts ocrTexts = _ocrCopyTextsAt(decoded);
     final MangaLookupSentence? playFrom = _playFromTargetAt(decoded);
     final MangaLookupSentence? audioLine = await _audioLineTargetAt(decoded);
@@ -409,81 +398,90 @@ class MangaPageActionsController {
     final bool rtl = _host.pageActionsHostRtl;
     final int zoomPercent = _host.pageActionsHostZoomPercent;
     final _MangaContextAction? action =
-        await showFushiMenu<_MangaContextAction>(
+        await showFushiContextMenu<_MangaContextAction>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromLTWH(anchor.dx, anchor.dy, 1, 1),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: globalPosition,
           items: <PopupMenuEntry<_MangaContextAction>>[
             // 有声漫画 / 朗读进行中右键点在气泡上：从这句播（反馈 RCsvzByem-，与小说
             // 有声书的「从本句播放」同名同义）。
             if (playFrom != null)
-              PopupMenuItem<_MangaContextAction>(
+              FushiPopupMenuItem<_MangaContextAction>(
                 value: _MangaContextAction.playFromSentence,
-                child: Text(t.play_from_cue),
+                icon: FushiIcons.play,
+                label: t.play_from_cue,
               ),
             // 右键点在 OCR 文本块上才有「复制文字」；本页有 OCR 文字就有「复制本页
             // 文字」（反馈 hjUlprxxKI）。
             if (ocrTexts.sentence != null)
-              PopupMenuItem<_MangaContextAction>(
+              FushiPopupMenuItem<_MangaContextAction>(
                 value: _MangaContextAction.copyText,
-                child: Text(t.manga_ocr_copy_text),
+                icon: FushiIcons.copy,
+                label: t.manga_ocr_copy_text,
               ),
             if (ocrTexts.page != null)
-              PopupMenuItem<_MangaContextAction>(
+              FushiPopupMenuItem<_MangaContextAction>(
                 value: _MangaContextAction.copyPageText,
-                child: Text(t.manga_ocr_copy_page_text),
+                icon: FushiIcons.copyAll,
+                label: t.manga_ocr_copy_page_text,
               ),
             // 右键点在已进演出稿的气泡上：就地改这句配音（拍板 bnAC_eferQ）。
             if (audioLine != null)
-              PopupMenuItem<_MangaContextAction>(
+              FushiPopupMenuItem<_MangaContextAction>(
                 value: _MangaContextAction.editAudioLine,
-                child: Text(t.manga_audio_line_edit),
+                icon: FushiIcons.mic,
+                label: t.manga_audio_line_edit,
               ),
             if (playFrom != null ||
                 ocrTexts.sentence != null ||
                 ocrTexts.page != null ||
                 audioLine != null)
               const PopupMenuDivider(),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.previous,
-              child: Text(t.manga_previous_page),
+              icon: FushiIcons.chevronLeft,
+              label: t.manga_previous_page,
             ),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.next,
-              child: Text(t.manga_next_page),
+              icon: FushiIcons.chevronRight,
+              label: t.manga_next_page,
             ),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.jump,
-              child: Text(t.manga_jump_to_page),
+              icon: FushiIcons.findInPage,
+              label: t.manga_jump_to_page,
             ),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.direction,
-              child: Text(rtl ? t.manga_direction_ltr : t.manga_direction_rtl),
+              icon: FushiIcons.swap,
+              label: rtl ? t.manga_direction_ltr : t.manga_direction_rtl,
             ),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.zoomIn,
               enabled: zoomPercent < kMangaZoomMaxPercent,
-              child: Text('${t.manga_zoom} + ($zoomPercent%)'),
+              icon: FushiIcons.zoomIn,
+              label: '${t.manga_zoom} + ($zoomPercent%)',
             ),
-            PopupMenuItem<_MangaContextAction>(
+            FushiPopupMenuItem<_MangaContextAction>(
               value: _MangaContextAction.zoomOut,
               enabled: zoomPercent > kMangaZoomMinPercent,
-              child: Text('${t.manga_zoom} − ($zoomPercent%)'),
+              icon: FushiIcons.zoomOut,
+              label: '${t.manga_zoom} − ($zoomPercent%)',
             ),
             // 图片动作按平台列（与长按图片面板同一判据 [imageActionsFor]）。
             if (hitPage != null) ...<PopupMenuEntry<_MangaContextAction>>[
               for (final ImageAction imageAction in imageActionsFor(
                 defaultTargetPlatformForImageSave(),
               ))
-                PopupMenuItem<_MangaContextAction>(
+                FushiPopupMenuItem<_MangaContextAction>(
                   value: _MangaContextAction.forImageAction(imageAction),
-                  child: Text(imageActionLabel(imageAction)),
+                  icon: imageActionIcon(imageAction),
+                  label: imageActionLabel(imageAction),
                 ),
-              PopupMenuItem<_MangaContextAction>(
+              FushiPopupMenuItem<_MangaContextAction>(
                 value: _MangaContextAction.setCover,
-                child: Text(t.manga_page_set_cover),
+                icon: FushiIcons.portraitImage,
+                label: t.manga_page_set_cover,
               ),
             ],
           ],

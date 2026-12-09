@@ -63,10 +63,16 @@ final class InterconnectPlaybackPositionSync
     required FushiDatabase db,
     required InterconnectSyncBackend backend,
     required PlaybackPositionKind kind,
+    Set<String> progressOnlyKeys = const <String>{},
   }) : this._(
          db,
          kind,
-         _PlaybackPositionRemote(db: db, backend: backend, kind: kind),
+         _PlaybackPositionRemote(
+           db: db,
+           backend: backend,
+           kind: kind,
+           progressOnlyKeys: progressOnlyKeys,
+         ),
        );
 
   InterconnectPlaybackPositionSync._(
@@ -85,6 +91,11 @@ final class InterconnectPlaybackPositionSync
   /// 条目种类。
   final PlaybackPositionKind kind;
   final _PlaybackPositionRemote _remote;
+
+  /// host 库里没有、但可以请 host 记 progress-only 记录的键（设计稿 2026-11-28
+  /// progress-only §6.2，由 sweep 按 `progressOnlyEligible*` 与 host 能力位算好传入）：推送
+  /// 这些键时带 `createProgressOnly`。记录的回执与真条目同形，基线 / 待确认 / 前置条件照旧。
+  Set<String> get progressOnlyKeys => _remote.progressOnlyKeys;
 
   /// 本种类基线的**逻辑** dimension（冲突上报 / 裁决簿用；落库用 [bind] 后的存储
   /// 维度）。
@@ -168,6 +179,7 @@ final class _PlaybackPositionRemote
     required super.db,
     required super.backend,
     required this.kind,
+    required this.progressOnlyKeys,
   }) : super(
          logicalDimension: playbackPositionDimensionOf(kind),
          // 「已发出、尚未确认」推送位置的逻辑 dimension（BUG-3528）。
@@ -176,6 +188,9 @@ final class _PlaybackPositionRemote
        );
 
   final PlaybackPositionKind kind;
+
+  /// 见 [InterconnectPlaybackPositionSync.progressOnlyKeys]。
+  final Set<String> progressOnlyKeys;
 
   @override
   Future<PlaybackPosition> read(String key) => switch (kind) {
@@ -197,6 +212,7 @@ final class _PlaybackPositionRemote
       value.positionMs,
       value.updatedAtMs,
       expectedPositionsMs: expected,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: pin,
     ),
     PlaybackPositionKind.audiobook => backend.putLiveAudiobookPosition(
@@ -204,6 +220,7 @@ final class _PlaybackPositionRemote
       value.positionMs,
       value.updatedAtMs,
       expectedPositionsMs: expected,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: pin,
     ),
   };

@@ -8,6 +8,19 @@ import 'package:fushi_engine/media/library_curate/library_curator.dart'
     show LibraryCurator;
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/ai/ai_srs_field_actions.dart';
+import 'package:fushi/src/ai/ai_srs_field_assistant.dart' show AiSrsFieldTask;
+import 'package:fushi/src/pages/implementations/srs/srs_field_ai_action.dart'
+    show
+        srsFieldAiOutputLanguage,
+        srsFieldAiOutputLanguageName,
+        srsFieldAiOutputLanguageTags;
+import 'package:fushi/src/pages/implementations/srs/srs_field_ai_prompt_editor_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart'
+    show srsFieldAiTaskLabel;
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsNavigationRow;
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart'
     show AiAgentController;
 import 'package:fushi/src/ai/mcp/ai_mcp_access.dart';
@@ -119,7 +132,7 @@ SettingsDestination buildAiDestination() {
             ),
             onTap: (SettingsContext c) => openAiMcpServersPage(
               c.context,
-              c.appModel.prefsRepo,
+              c.prefs,
               liveStatuses: () =>
                   AiAgentController.instanceOrNull?.mcpToolbox.statuses ??
                   const <String, McpServerStatus>{},
@@ -143,9 +156,9 @@ SettingsDestination buildAiDestination() {
             icon: FushiIcons.link,
             userOnly: true,
             visible: (_) => isDesktopPlatform,
-            value: (SettingsContext c) => c.appModel.prefsRepo.aiMcpEnabled,
+            value: (SettingsContext c) => c.prefs.aiMcpEnabled,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.prefsRepo.setAiMcpEnabled(value),
+                c.prefs.setAiMcpEnabled(value),
             defaultValue: false,
           ),
           SettingsActionItem(
@@ -154,13 +167,13 @@ SettingsDestination buildAiDestination() {
             subtitle: t.ai_mcp_token_hint,
             icon: FushiIcons.key,
             visible: (SettingsContext c) =>
-                isDesktopPlatform && c.appModel.prefsRepo.aiMcpEnabled,
+                isDesktopPlatform && c.prefs.aiMcpEnabled,
             cli: const SettingsCliAction.unsupported(
               '配对令牌只在设置页里由用户亲手生成：令牌授权的是外部 AI，不能由控制通道或 AI 自己签发',
             ),
             onTap: (SettingsContext c) => showAiMcpTokenIssueDialog(
               c.context,
-              () => issueAiMcpToken(c.appModel.prefsRepo),
+              () => issueAiMcpToken(c.prefs),
             ),
           ),
         ],
@@ -184,17 +197,10 @@ SettingsDestination buildAiDestination() {
               id: 'ai.web_knowledge.${site.id}',
               title: webKnowledgeSiteDisplayLabel(site),
               icon: FushiIcons.globe,
-              value: (SettingsContext c) => c
-                  .appModel
-                  .prefsRepo
-                  .aiWebKnowledgeEnabledSiteIds
-                  .contains(site.id),
+              value: (SettingsContext c) =>
+                  c.prefs.aiWebKnowledgeEnabledSiteIds.contains(site.id),
               onChanged: (SettingsContext c, bool value) =>
-                  setWebKnowledgeSiteEnabled(
-                    c.appModel.prefsRepo,
-                    site.id,
-                    enabled: value,
-                  ),
+                  setWebKnowledgeSiteEnabled(c.prefs, site.id, enabled: value),
               defaultValue: true,
             ),
           // 自定义站点是可增删的记录：每条一行，与上面内置站的开关行同组并列。
@@ -205,7 +211,7 @@ SettingsDestination buildAiDestination() {
             rowsBuilder: (SettingsContext c) =>
                 buildAiWebKnowledgeCustomSiteRows(
                   c.context,
-                  c.appModel.prefsRepo,
+                  c.prefs,
                   c.refresh,
                 ),
           ),
@@ -220,6 +226,49 @@ SettingsDestination buildAiDestination() {
         summaryBuilder: (SettingsContext c) =>
             _aiSectionModifiedSummary('ai.web_search', c),
         items: buildAiWebSearchItems(),
+      ),
+      // 卡片字段 AI（笔记编辑页 / 复习页 / 浏览检查器里字段旁的 AI 键）：输出语言 + 可编辑的
+      // 提示词（每个内置动作一行 + 变体行）。提示词行一律 userOnly——AI 助手经控制通道既写不进也恢复不了默认；内置动作行
+      // 声明 reset，参与页级「恢复本页默认」与折叠摘要的改动计数。偏好只在渲染时读。
+      SettingsSection(
+        id: 'ai.field_actions',
+        title: t.ai_field_actions_section,
+        footer: t.ai_field_actions_section_hint,
+        presentation: SettingsSectionPresentation.collapsed,
+        summaryBuilder: (SettingsContext c) =>
+            _aiSectionModifiedSummary('ai.field_actions', c),
+        items: <SettingsItem>[
+          SettingsSegmentedItem<String>(
+            id: 'ai.output_language',
+            dropdown: true,
+            title: t.ai_output_language,
+            subtitle: t.ai_output_language_hint,
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: '',
+                label: t.ai_output_language_app,
+              ),
+              // 语言名用各语言的自称（与交给 AI 的语言名同一函数），不随界面语言变。
+              for (final String tag in srsFieldAiOutputLanguageTags())
+                SettingsSegmentOption<String>(
+                  value: tag,
+                  label: srsFieldAiOutputLanguageName(tag),
+                ),
+            ],
+            selected: (SettingsContext c) => c.prefs.aiOutputLanguage,
+            onChanged: (SettingsContext c, String value) =>
+                c.prefs.setAiOutputLanguage(value),
+            defaultValue: '',
+          ),
+          for (final AiSrsFieldTemplate template in kAiSrsFieldTemplates)
+            _fieldPromptTemplateItem(template),
+          SettingsCustomItem.rows(
+            id: 'ai.field_prompt.variants',
+            searchTitle: t.ai_field_actions_variants,
+            userOnly: true,
+            rowsBuilder: _fieldPromptVariantRows,
+          ),
+        ],
       ),
       SettingsSection(
         id: 'ai.video_download',
@@ -277,10 +326,9 @@ SettingsDestination buildAiDestination() {
                   },
                 ),
             ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.aiVideoDownloadQuality,
+            selected: (SettingsContext c) => c.prefs.aiVideoDownloadQuality,
             onChanged: (SettingsContext c, String value) =>
-                c.appModel.prefsRepo.setAiVideoDownloadQuality(value),
+                c.prefs.setAiVideoDownloadQuality(value),
             defaultValue: '',
           ),
           SettingsSegmentedItem<VideoAcquisitionSourcePref>(
@@ -305,11 +353,10 @@ SettingsDestination buildAiDestination() {
                   },
                 ),
             ],
-            selected: (SettingsContext c) => VideoAcquisitionSourcePref.parse(
-              c.appModel.prefsRepo.aiVideoDownloadSource,
-            ),
+            selected: (SettingsContext c) =>
+                VideoAcquisitionSourcePref.parse(c.prefs.aiVideoDownloadSource),
             onChanged: (SettingsContext c, VideoAcquisitionSourcePref value) =>
-                c.appModel.prefsRepo.setAiVideoDownloadSource(value.storageKey),
+                c.prefs.setAiVideoDownloadSource(value.storageKey),
             defaultValue: VideoAcquisitionSourcePref.any,
           ),
           SettingsSegmentedItem<VideoAcquisitionBitratePref>(
@@ -333,12 +380,10 @@ SettingsDestination buildAiDestination() {
                 ),
             ],
             selected: (SettingsContext c) => VideoAcquisitionBitratePref.parse(
-              c.appModel.prefsRepo.aiVideoDownloadBitrate,
+              c.prefs.aiVideoDownloadBitrate,
             ),
             onChanged: (SettingsContext c, VideoAcquisitionBitratePref value) =>
-                c.appModel.prefsRepo.setAiVideoDownloadBitrate(
-                  value.storageKey,
-                ),
+                c.prefs.setAiVideoDownloadBitrate(value.storageKey),
             defaultValue: VideoAcquisitionBitratePref.any,
           ),
           // 跳过特典：对所有下载进视频来源的任务生效（管线现读偏好），放在这一段是
@@ -348,10 +393,9 @@ SettingsDestination buildAiDestination() {
             title: t.ai_video_download_skip_extras,
             subtitle: t.ai_video_download_skip_extras_hint,
             icon: Icons.movie_filter_outlined,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.videoDownloadSkipExtras,
+            value: (SettingsContext c) => c.prefs.videoDownloadSkipExtras,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.prefsRepo.setVideoDownloadSkipExtras(value),
+                c.prefs.setVideoDownloadSkipExtras(value),
             defaultValue: false,
           ),
           SettingsSegmentedItem<String>(
@@ -384,9 +428,9 @@ SettingsDestination buildAiDestination() {
               ),
             ],
             selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.aiVideoDownloadSubtitleLanguage,
+                c.prefs.aiVideoDownloadSubtitleLanguage,
             onChanged: (SettingsContext c, String value) =>
-                c.appModel.prefsRepo.setAiVideoDownloadSubtitleLanguage(value),
+                c.prefs.setAiVideoDownloadSubtitleLanguage(value),
             defaultValue: '',
           ),
         ],
@@ -412,12 +456,11 @@ SettingsDestination buildAiDestination() {
             title: t.library_curate_auto_setting,
             subtitle: t.library_curate_auto_setting_notice,
             icon: FushiIcons.aiAssistant,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.libraryCurateAuto,
+            value: (SettingsContext c) => c.prefs.libraryCurateAuto,
             // 重新打开 = 用户明确要它继续：解除上次额度用尽 / 鉴权被拒后的 AI 停用
             // 与失败单元的退避（BUG-5546），水位与进度保留。
             onChanged: (SettingsContext c, bool value) async {
-              final PreferencesRepository prefs = c.appModel.prefsRepo;
+              final PreferencesRepository prefs = c.prefs;
               await prefs.setLibraryCurateAuto(value);
               if (value) {
                 // 经编排器：有一趟在跑时由它收尾合并，不被整份写回盖掉。
@@ -442,12 +485,11 @@ SettingsDestination buildAiDestination() {
             title: t.library_agent_review_auto_setting,
             subtitle: t.library_agent_review_auto_setting_notice,
             icon: FushiIcons.aiAssistant,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.libraryAgentReviewAuto,
+            value: (SettingsContext c) => c.prefs.libraryAgentReviewAuto,
             // 重新打开 = 用户明确要它继续：解除连败熔断与退避（BUG-5365），复查
             // 进度保留。
             onChanged: (SettingsContext c, bool value) async {
-              final PreferencesRepository prefs = c.appModel.prefsRepo;
+              final PreferencesRepository prefs = c.prefs;
               await prefs.setLibraryAgentReviewAuto(value);
               if (value) {
                 await prefs.setLibraryAgentReviewState(
@@ -493,12 +535,10 @@ SettingsDestination buildAiDestination() {
             title: t.library_organize_auto_setting,
             subtitle: t.library_organize_auto_setting_notice,
             icon: FushiIcons.aiAssistant,
-            visible: (SettingsContext c) =>
-                !c.appModel.prefsRepo.libraryCurateAuto,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.libraryOrganizeAuto,
+            visible: (SettingsContext c) => !c.prefs.libraryCurateAuto,
+            value: (SettingsContext c) => c.prefs.libraryOrganizeAuto,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.prefsRepo.setLibraryOrganizeAuto(value),
+                c.prefs.setLibraryOrganizeAuto(value),
             defaultValue: false,
           ),
           SettingsActionItem(
@@ -547,6 +587,83 @@ String? _aiSectionModifiedSummary(String sectionId, SettingsContext context) {
   return count == 0 ? null : t.settings_section_modified_count(n: count);
 }
 
+/// 打开卡片字段 AI 提示词编辑页（设置里没有笔记，预览用示例笔记），关页后重建本页。
+Future<void> _openFieldPromptEditor(
+  SettingsContext c,
+  SrsFieldAiPromptRef target,
+  AiSrsFieldTask task,
+) async {
+  await openSrsFieldAiPromptEditor(
+    c.context,
+    store: c.prefs,
+    target: target,
+    preview: srsFieldAiSamplePreview(
+      task: task,
+      outputLanguage: srsFieldAiOutputLanguage(c.prefs),
+    ),
+  );
+  c.refresh();
+}
+
+/// 一个内置动作的设置行：点开编辑；改过 = 「已修改」，可单项 / 页级恢复默认。
+SettingsCustomItem _fieldPromptTemplateItem(AiSrsFieldTemplate template) {
+  final SrsFieldAiPromptRef ref = SrsFieldAiPromptRef.template(template.id);
+  final String title = srsFieldAiPromptTitle(ref, AiSrsFieldActions.empty);
+  return SettingsCustomItem(
+    id: 'ai.field_prompt.${template.id}',
+    searchTitle: title,
+    userOnly: true,
+    reset: SettingsCustomReset(
+      isModified: (SettingsContext c) =>
+          c.prefs.aiFieldActions.isOverridden(template.id),
+      reset: (SettingsContext c) async {
+        final AiSrsFieldActions actions = c.prefs.aiFieldActions;
+        await c.prefs.setAiFieldActions(actions.resetTemplate(template.id));
+        c.refresh();
+      },
+      currentLabel: (SettingsContext c) =>
+          c.prefs.aiFieldActions.isOverridden(template.id)
+          ? t.srs_field_ai_prompt_edited
+          : t.srs_field_ai_prompt_builtin,
+      defaultLabel: (SettingsContext c) => t.srs_field_ai_prompt_builtin,
+    ),
+    builder: (SettingsContext c) {
+      final bool edited = c.prefs.aiFieldActions.isOverridden(template.id);
+      return FushiPressScale(
+        child: AdaptiveSettingsNavigationRow(
+          key: ValueKey<String>('ai-field-prompt-${template.id}'),
+          title: title,
+          subtitle: edited
+              ? t.srs_field_ai_prompt_edited
+              : t.srs_field_ai_prompt_builtin,
+          icon: FushiIcons.edit,
+          onTap: () => _openFieldPromptEditor(c, ref, template.task),
+        ),
+      );
+    },
+  );
+}
+
+/// 用户复制出来的变体：每个一行，点开编辑（改名 / 改正文 / 删除都在编辑页）。
+List<Widget> _fieldPromptVariantRows(SettingsContext c) => <Widget>[
+  for (final AiSrsFieldVariant v in c.prefs.aiFieldActions.knownVariants)
+    FushiPressScale(
+      child: AdaptiveSettingsNavigationRow(
+        key: ValueKey<String>('ai-field-prompt-variant-${v.id}'),
+        title: v.name,
+        subtitle: t.srs_field_ai_prompt_variant_of(
+          task: srsFieldAiTaskLabel(v.task!),
+        ),
+        icon: FushiIcons.copy,
+        onTap: () => _openFieldPromptEditor(
+          c,
+          SrsFieldAiPromptRef.variant(v.id),
+          v.task!,
+        ),
+      ),
+    ),
+];
+
 /// 「AI › 交给互联电脑办」的跳转：登记一次性定位挂点，推出下载设置页，由那一行的
 /// `SettingsSearchTarget` 消费（滚入视口 + 闪烁高亮）。
 Future<void> openDownloadExecutionHostSetting(SettingsContext c) async {
@@ -572,9 +689,9 @@ SettingsItem buildAiAgentForPeersItem() {
       SettingsDestinationId.ai,
       c.appModel.moduleVisibility,
     ),
-    value: (SettingsContext c) => c.appModel.prefsRepo.aiAgentForPeers,
+    value: (SettingsContext c) => c.prefs.aiAgentForPeers,
     onChanged: (SettingsContext c, bool value) =>
-        c.appModel.prefsRepo.setAiAgentForPeers(value),
+        c.prefs.setAiAgentForPeers(value),
     defaultValue: false,
   );
 }

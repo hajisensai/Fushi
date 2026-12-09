@@ -44,6 +44,7 @@ import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
+import 'package:fushi_net_trust/fushi_net_trust.dart' show ensureAppTlsTrust;
 
 /// `AppPaths` 静态便捷层 → 引擎 [EnginePaths]。各根逐一委派，区域目录由引擎基类
 /// 的 `areaDirectory` 按同一份登记（`StorageArea`）派生，与 `AppPaths.areaDirectory`
@@ -97,10 +98,13 @@ FfmpegBackend _platformFfmpegBackend() {
 /// `main` 在 `runApp` 之前调用：副 engine（Android `:popup` / `:second_screen` 进程、
 /// 主进程里的无界面复习写入引擎、workmanager 的后台引擎）不跑 `main()`，各自调这一个
 /// 函数。入口必经这里由 analyzer 规则 `fushi_process_entry_claims_scratch_session`
-/// 守（BUG-4940）。
+/// 守（BUG-4940）。紧接着装本 isolate 的 TLS 信任根（[ensureAppTlsTrust]，BUG-5994）。
 void installEntryPointHostBindings() {
   // 先于一切：之后的装配与入口代码落的在途文件都在有锁保护的会话里。
   claimScratchSession();
+  // 本 isolate 的默认 TLS 上下文追加随包 Mozilla 根（BUG-5994）：第三方库自己建的默认
+  // client（http.Client()、WebSocket.connect、NetworkImage……）也要认得系统存储里缺的根。
+  ensureAppTlsTrust();
   installEngineHostBindings();
   installAsrHostBindings();
 }

@@ -15,9 +15,10 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 ///
 /// 这条链路横跨三段，任何一段改名都会让功能静默失效（用户侧表现是「滚轮跳词条
 /// 没反应」，且没有任何报错）：
-///   注册表 wheelBindings → popup_settings_injection 注入 window.__fushiEntryWheelBindings
-///   → popup.js 的 wheel 监听 → fushiFocusDictionaryEntryMove。
-/// 故除了数据层往返，这里还钉住 Dart 注入的全局名与 popup.js 读取的全局名一致。
+///   注册表 wheelBindings → popup_settings_injection 注入 window.__fushiPopupWheelBindings
+///   → popup.js 的 wheel 监听 → fushiPopupRunAction（词条导航 / 制卡 / 发音）。
+/// 故除了数据层往返，这里还钉住 Dart 注入的全局名与 popup.js 读取的全局名一致，以及
+/// 注入表覆盖 dictionaryPopup scope 的全部动作（行为级见 test/pages/popup_wheel_actions_test）。
 void main() {
   group('WheelBinding 序列化往返', () {
     test('修饰键 + 方向按固定顺序序列化，且能反序列化回等值对象', () {
@@ -143,7 +144,7 @@ void main() {
       );
     });
 
-    test('dictionaryPopup 自成一个界面，开滚轮 + 键盘 + 手柄三个通道', () {
+    test('dictionaryPopup 自成一个界面，开滚轮 + 键盘 + 手柄 + 鼠标四个通道', () {
       expect(ShortcutSurface.dictionaryPopup.resolvedScopes, <ShortcutScope>[
         ShortcutScope.dictionaryPopup,
       ]);
@@ -151,16 +152,15 @@ void main() {
       // 通道有了真实消费者（popup_settings_injection 注入 popup.js + 视频页 Dart 侧
       // 派发）；手柄重设计 P2 再开手柄——GamepadService 的弹窗兜底按
       // `ShortcutSurface.dictionaryPopup` 解析，经 DictionaryPopupGamepadRegistry
-      // 的钩子调进弹窗 JS。鼠标仍无解析入口，**不得**放开成四通道。
+      // 的钩子调进弹窗 JS。鼠标最后开：弹窗可见时 barrier 非主键与弹窗表面回传两个
+      // 落点都经 routeDictionaryPopupInputToken 按计划（含覆盖层）解析，app 根兜底先问
+      // 覆盖层（popup_mouse_binding_test）。
       expect(ShortcutScope.dictionaryPopup.channels, <ShortcutChannel>{
         ShortcutChannel.wheel,
         ShortcutChannel.keyboard,
         ShortcutChannel.gamepad,
+        ShortcutChannel.mouse,
       });
-      expect(
-        ShortcutScope.dictionaryPopup.channels,
-        isNot(contains(ShortcutChannel.mouse)),
-      );
       // 其它 scope 保持键盘/手柄/鼠标三通道（不因新通道枚举而改变既有行为）。
       expect(
         ShortcutScope.reader.channels.contains(ShortcutChannel.keyboard),
@@ -234,12 +234,33 @@ void main() {
   });
 
   group('注入 → popup.js 契约', () {
-    test('popupEntryWheelBindingsJson 输出 popup.js 能直接比对的形状', () {
+    test('popup.js 动作 id 登记源覆盖 dictionaryPopup scope 全部动作', () {
+      // 设置页按 scope 给每个动作开滚轮 / 键盘入口；登记源漏一个动作，注入表就漏它，
+      // 绑上后指针在弹窗上按了没反应（制卡 / 发音的滚轮曾经就是这样）。
+      expect(
+        popupScopeJsActionIds.keys.toSet(),
+        ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup).toSet(),
+      );
+      final String js = File('assets/popup/popup.js').readAsStringSync();
+      final RegExpMatch? decl = RegExp(
+        r'const FUSHI_POPUP_ACTIONS = \[([^\]]*)\];',
+      ).firstMatch(js);
+      expect(decl, isNotNull, reason: 'popup.js 缺 FUSHI_POPUP_ACTIONS');
+      final Set<String> jsIds = RegExp(
+        r"'([a-z]+)'",
+      ).allMatches(decl!.group(1)!).map((RegExpMatch m) => m.group(1)!).toSet();
+      expect(jsIds, popupScopeJsActionIds.values.toSet());
+    });
+
+    test('popupWheelBindingsJson 输出 popup.js 能直接比对的形状（scope 全部动作）', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       final Map<String, dynamic> decoded =
-          jsonDecode(popupEntryWheelBindingsJson(registry))
-              as Map<String, dynamic>;
+          jsonDecode(popupWheelBindingsJson(registry)) as Map<String, dynamic>;
+      expect(decoded.keys.toSet(), popupScopeJsActionIds.values.toSet());
+      // 制卡 / 发音出厂不绑滚轮。
+      expect(decoded['mine'], isEmpty);
+      expect(decoded['audio'], isEmpty);
       expect(decoded['next'], <Map<String, Object>>[
         <String, Object>{
           'dir': 'down',
@@ -254,6 +275,30 @@ void main() {
       ]);
     });
 
+    test('用户给制卡 / 发音绑滚轮 → 注入表带上（指针在弹窗上同样生效）', () {
+      final FushiShortcutRegistry registry = FushiShortcutRegistry()
+        ..loadDefaults(TargetPlatform.windows)
+        ..updateBinding(
+          ShortcutAction.popupMineEntry,
+          const ShortcutBindingSet(
+            wheelBindings: <WheelBinding>[
+              WheelBinding(
+                WheelDirection.down,
+                modifiers: <ModifierKey>{ModifierKey.shift, ModifierKey.ctrl},
+              ),
+            ],
+          ),
+        );
+      final Map<String, dynamic> decoded =
+          jsonDecode(popupWheelBindingsJson(registry)) as Map<String, dynamic>;
+      expect(decoded['mine'], <Map<String, Object>>[
+        <String, Object>{
+          'dir': 'down',
+          'mods': <String>['ctrl', 'shift'],
+        },
+      ]);
+    });
+
     test('用户清空绑定 → 发空表（popup.js 据此关掉该方向，而不是回落默认）', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows)
@@ -262,8 +307,7 @@ void main() {
           const ShortcutBindingSet(),
         );
       final Map<String, dynamic> decoded =
-          jsonDecode(popupEntryWheelBindingsJson(registry))
-              as Map<String, dynamic>;
+          jsonDecode(popupWheelBindingsJson(registry)) as Map<String, dynamic>;
       expect(decoded['next'], isEmpty);
       expect(decoded['prev'], isNotEmpty);
     });
@@ -272,11 +316,11 @@ void main() {
       // 空表在 popup.js 那边是「用户关掉了这个方向」，平台默认是拿出厂值冒充用户设置；
       // 注册表与偏好一起装载（弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载）。
       expect(
-        () => popupEntryWheelBindingsJson(FushiShortcutRegistry()),
+        () => popupWheelBindingsJson(FushiShortcutRegistry()),
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        popupEntryWheelBindingsJson(
+        popupWheelBindingsJson(
           FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows),
         ),
         isNotEmpty,
@@ -284,7 +328,7 @@ void main() {
     });
 
     test('Dart 注入的全局名与 popup.js 读取的全局名一致，且三镜像都带这段', () {
-      const String globalName = '__fushiEntryWheelBindings';
+      const String globalName = '__fushiPopupWheelBindings';
       final String injection = File(
         'lib/src/pages/implementations/popup_settings_injection.dart',
       ).readAsStringSync();
@@ -306,18 +350,18 @@ void main() {
           reason: '$path 没读注入的绑定',
         );
         expect(
-          js.contains('popupEntryWheelAction'),
+          js.contains('popupWheelAction'),
           isTrue,
-          reason: '$path 缺少滚轮 → 词条导航的判定函数',
+          reason: '$path 缺少滚轮 → 弹窗动作的判定函数',
         );
         expect(
-          js.contains('fushiFocusDictionaryEntryMove(entryAction)'),
+          js.contains('window.fushiPopupRunAction(popupAction)'),
           isTrue,
-          reason: '$path 没把命中的滚轮接到词条焦点移动上',
+          reason: '$path 没把命中的滚轮接到弹窗动作的统一执行体上',
         );
         // 未注入时（浏览器扩展）必须有 Alt+滚轮默认，否则扩展里这功能是死的。
         expect(
-          js.contains('FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS'),
+          js.contains('FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS'),
           isTrue,
           reason: '$path 丢了未注入时的默认绑定',
         );

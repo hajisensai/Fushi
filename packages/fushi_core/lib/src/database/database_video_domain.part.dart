@@ -363,41 +363,140 @@ mixin _FushiDbVideoDomain
 
   // ── media_images（媒体附加图组，schema v68 / Jellyfin 图组对齐）──────
 
-  /// 整体替换某合集**刮削所属**的附加图组（重刮即替换；空列表 = 清空）。
+  /// 整体替换某合集**刮削所属**的附加图组（重刮即替换；空列表 = 清空）。刮削口径：
+  /// 只由视频刮削写回调用。
   ///
   /// 事务内 delete + insert（与 [replaceCollectionRelations] 同理由）：图组来自
   /// 源的一次完整响应，逐条 upsert 会留下上次刮削已不存在的残图行。只删
   /// [MediaImageKind.scrapeOwned] 的种类：原盘盘面图（[MediaImageKind.discArt] /
   /// [MediaImageKind.discCover]）由源库扫描写入，重刮不能把它清掉。
+  ///
+  /// v187 段 8 来源锁：某种图里已有用户亲手选的（`user_chosen`，[setUserMediaImage]）
+  /// 时，这一种整组让路——旧行不删、[images] 里这一种的行不插；其余种类照常替换。
+  /// 查锁与替换在同一个事务里，与用户的并发换图不会互相踩掉。
   Future<void> replaceMediaImagesForCollection(
     int collectionId,
     List<MediaImagesCompanion> images,
-  ) => transaction(() async {
-    await (delete(mediaImages)..where(
-          ($MediaImagesTable t) =>
-              t.collectionId.equals(collectionId) & _scrapeOwnedKind(t),
-        ))
-        .go();
-    for (final MediaImagesCompanion c in images) {
-      await into(mediaImages).insert(c);
-    }
-  });
+  ) => _replaceScrapedMediaImages(
+    ($MediaImagesTable t) => t.collectionId.equals(collectionId),
+    images,
+  );
 
-  /// 整体替换某视频刮削所属的附加图组（散装电影刮削用；空列表 = 清空），口径同
-  /// [replaceMediaImagesForCollection]。
+  /// 整体替换某视频刮削所属的附加图组（散装电影 / 分集刮削用；空列表 = 清空），口径
+  /// （含 v187 段 8 来源锁）同 [replaceMediaImagesForCollection]。
   Future<void> replaceMediaImagesForBook(
     String bookUid,
     List<MediaImagesCompanion> images,
+  ) => _replaceScrapedMediaImages(
+    ($MediaImagesTable t) => t.bookUid.equals(bookUid),
+    images,
+  );
+
+  Future<void> _replaceScrapedMediaImages(
+    Expression<bool> Function($MediaImagesTable t) owner,
+    List<MediaImagesCompanion> images,
   ) => transaction(() async {
+    final Set<String> locked = await _userChosenMediaImageKinds(owner);
     await (delete(mediaImages)..where(
           ($MediaImagesTable t) =>
-              t.bookUid.equals(bookUid) & _scrapeOwnedKind(t),
+              owner(t) &
+              _scrapeOwnedKind(t) &
+              (locked.isEmpty
+                  ? const Constant<bool>(true)
+                  : t.kind.isNotIn(locked)),
         ))
         .go();
     for (final MediaImagesCompanion c in images) {
-      await into(mediaImages).insert(c);
+      if (locked.contains(c.kind.value)) continue;
+      await into(
+        mediaImages,
+      ).insert(c.copyWith(userChosen: const Value<bool>(false)));
     }
   });
+
+  Future<Set<String>> _userChosenMediaImageKinds(
+    Expression<bool> Function($MediaImagesTable t) owner,
+  ) async => <String>{
+    for (final MediaImageRow row
+        in await (select(mediaImages)..where(
+              ($MediaImagesTable t) => owner(t) & t.userChosen.equals(true),
+            ))
+            .get())
+      row.kind,
+  };
+
+  Expression<bool> _mediaImageOwner(
+    $MediaImagesTable t, {
+    int? collectionId,
+    String? bookUid,
+  }) {
+    if ((collectionId == null) == (bookUid == null)) {
+      throw ArgumentError('exactly one of collectionId / bookUid is required');
+    }
+    return collectionId != null
+        ? t.collectionId.equals(collectionId)
+        : t.bookUid.equals(bookUid!);
+  }
+
+  /// 用户口径（v187 段 8 来源锁）：把合集（[collectionId]）或视频（[bookUid]，二选一）的
+  /// [kind] 图换成 [path] 这一张（position 0，替换这一种的全部旧行，刮削的也换），并上锁
+  /// ——之后的刮削整组重写跳过这一种。[sourceUrl] = 在线图 / 链接的原地址（本地图为
+  /// null）。
+  ///
+  /// [materialize] 让 [path] 指着的文件就位，在改行之后、同一个事务里跑（与
+  /// `replaceItemImageSlot` 同理：改行先拿到写锁，受管文件回收器插不进「文件就位」与
+  /// 「行指着它」之间）；它抛错整个事务回滚，旧图不动。被换下的旧文件不由这里删：库触发器
+  /// 释放引用，引用数归零后由唯一回收器 `ManagedFileKeeper` 删（第 3 批 D3）。
+  Future<void> setUserMediaImage({
+    int? collectionId,
+    String? bookUid,
+    required MediaImageKind kind,
+    required StoredPath path,
+    String? sourceUrl,
+    Future<void> Function()? materialize,
+  }) => transaction(() async {
+    await (delete(mediaImages)..where(
+          ($MediaImagesTable t) =>
+              _mediaImageOwner(
+                t,
+                collectionId: collectionId,
+                bookUid: bookUid,
+              ) &
+              t.kind.equals(kind.dbValue),
+        ))
+        .go();
+    await into(mediaImages).insert(
+      MediaImagesCompanion.insert(
+        collectionId: Value<int?>(collectionId),
+        bookUid: Value<String?>(bookUid),
+        kind: kind.dbValue,
+        path: path,
+        sourceUrl: Value<String?>(sourceUrl),
+        userChosen: const Value<bool>(true),
+      ),
+    );
+    if (materialize != null) await materialize();
+  });
+
+  /// 用户口径（v187 段 8）：移除合集 / 视频的 [kind] 图里用户选的那张并解锁（刮削的图
+  /// 不在这里删——它们归刮削管，下一次刮削整组重写）。文件随行进受管文件账本的回收。
+  /// 返回删了几行。
+  Future<int> clearUserMediaImage({
+    int? collectionId,
+    String? bookUid,
+    required MediaImageKind kind,
+  }) =>
+      (delete(mediaImages)..where(
+            ($MediaImagesTable t) =>
+                _mediaImageOwner(
+                  t,
+                  collectionId: collectionId,
+                  bookUid: bookUid,
+                ) &
+                t.kind.equals(kind.dbValue) &
+                t.userChosen.equals(true),
+          ))
+          .go();
 
   Expression<bool> _scrapeOwnedKind($MediaImagesTable t) =>
       t.kind.isIn(<String>[
@@ -1924,14 +2023,18 @@ mixin _FushiDbVideoDomain
                 t.collectionId.equals(entry.key) &
                 t.path.equalsValue(entry.value) &
                 t.kind.equals('backdrop') &
-                t.sourceUrl.isNull(),
+                t.sourceUrl.isNull() &
+                t.userChosen.equals(false),
           ))
           .go();
     }
     // 有远端来源的行是可重建刮削投影；无来源且未被上方精确命中的行是手工图。
-    await (delete(
-      mediaImages,
-    )..where(($MediaImagesTable t) => t.sourceUrl.isNotNull())).go();
+    // 用户亲手选的图（v187 段 8 来源锁，可能带在线原地址）不是刮削投影，一律保留。
+    await (delete(mediaImages)..where(
+          ($MediaImagesTable t) =>
+              t.sourceUrl.isNotNull() & t.userChosen.equals(false),
+        ))
+        .go();
 
     // work 删除会级联 seasons / episodes / owner identities / snapshots /
     // work_terms / credits / images / extras；people / characters / terms 是独立

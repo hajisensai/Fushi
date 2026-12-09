@@ -198,6 +198,16 @@
   undo payload={"id":"x1"} before=null after=<TMP>/oplib
   revert done null
 
+# server.library.contents GET /api/admin/library/contents risk=read long=false confirm=false undo=false params=
+> server.library.contents [user+gates] {}
+< ok {"items":[],"lockedHidden":0}
+
+> server.library.contents [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.contents [model stringly] {}
+< ok {"items":[],"lockedHidden":0}
+
 # server.library.list GET /api/admin/libraries risk=read long=false confirm=false undo=false params=
 > server.library.list [user+gates] {}
 < ok {"libraries":[]}

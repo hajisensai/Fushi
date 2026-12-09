@@ -1,6 +1,7 @@
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
-import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show AudiobookStorage, orderAudiobookFiles;
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath, kPlaylistManifestExtensions, kVideoExtensions;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
@@ -222,6 +223,10 @@ class DroppedFiles {
   final List<String> books;
   final List<String> videos;
   final List<String> subtitles;
+
+  /// 拖入的音频，已按播放顺序排好（[orderAudiobookFiles]）：拖放给出的是系统的
+  /// 拖拽顺序（Windows 资源管理器里是选中顺序、以按住的那个文件打头），不是名字
+  /// 顺序；有声书导入把这份列表的下标当 `audioFileIndex`（BUG-6018）。
   final List<String> audios;
   final List<String> playlists;
   final List<String> dictionaries;
@@ -482,7 +487,7 @@ DroppedFiles classifyDroppedFiles(
     books: books,
     videos: videos,
     subtitles: subtitles,
-    audios: audios,
+    audios: orderAudiobookFiles(audios),
     playlists: playlists,
     dictionaries: dictionaries,
     urls: urls,

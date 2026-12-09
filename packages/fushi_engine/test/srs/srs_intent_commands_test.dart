@@ -34,7 +34,7 @@ void main() {
     final String front = basic.fields[0].id;
     final String back = basic.fields[1].id;
     final List<String> notes = await s.noteIdsOfType(basic.id);
-    final Map<String, SrsNoteView?> views = await s.notes(notes);
+    final Map<String, SrsNoteView?> views = await s.notesForTesting(notes);
     String was(String note, String field) => views[note]!.field(field);
     await s.deleteNote(notes[3]);
 

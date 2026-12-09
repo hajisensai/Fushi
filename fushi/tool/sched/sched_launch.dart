@@ -62,6 +62,138 @@ const Duration kSchedPrivateIdleExit = Duration(minutes: 5);
 /// What a sched_generation.json records.
 typedef SchedReleased = ({int generation, String behaviourHash});
 
+/// Where the released scheduler's tool/ is exported to start it
+/// ([schedEnsureReleased]): `<heavy>/sched/released/<tree>/`, one per
+/// released tree, swept after a week.
+const String kSchedReleasedDir = 'released';
+
+/// Starts the machine's shared daemon from the released scheduler --
+/// [kSchedReleasedRef]'s tool/, as seen from [toolDir]'s repository --
+/// unless a current one already runs: the tree is exported under
+/// `<heavyDir>/sched/released/<tree id>/tool` (git read-tree +
+/// checkout-index into a private index, so the checkout's own index and
+/// files are untouched), given a package config that names this checkout's
+/// packages by absolute path, and its own `sched.dart ensure` is run there
+/// with FUSHI_SCHED_SCOPE=shared: the released code compiles, starts (and,
+/// for an older generation, first retires) the shared daemon exactly as a
+/// released checkout's tools would. A private checkout never starts the
+/// shared daemon from its own code (schedScope); it needs one running to
+/// hand its jobs for other machines to (sched_client.dart
+/// SchedDelegateLink), and the shared daemon exits after 30 idle minutes.
+/// Throws [StateError] saying what failed.
+Future<void> schedEnsureReleased({
+  required String toolDir,
+  required Directory heavyDir,
+  required Map<String, String> environment,
+  required String? distConfig,
+  void Function(String line)? log,
+}) async {
+  String git(List<String> args, {Map<String, String>? env}) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: toolDir,
+      environment: env,
+    );
+    if (r.exitCode != 0) {
+      throw StateError('git ${args.join(' ')}: ${r.stderr}'.trim());
+    }
+    return '${r.stdout}'.trim();
+  }
+
+  final String tree = git(<String>['rev-parse', '$kSchedReleasedRef:./']);
+  final Directory releasedDir = Directory(
+    '${heavyDir.absolute.path}/sched/$kSchedReleasedDir',
+  )..createSync(recursive: true);
+  final Directory root = Directory(
+    '${releasedDir.path}/${tree.substring(0, 16)}',
+  );
+  if (!File('${root.path}/.complete').existsSync()) {
+    final File config = schedPackageConfigOf(toolDir);
+    final Directory tmp = Directory('${root.path}.$pid.tmp');
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    tmp.createSync(recursive: true);
+    final String index = '${tmp.path}.index';
+    try {
+      final Map<String, String> env = <String, String>{'GIT_INDEX_FILE': index};
+      git(<String>['read-tree', tree], env: env);
+      git(<String>[
+        'checkout-index',
+        '-a',
+        '-f',
+        '--prefix=${tmp.path.replaceAll(r'\', '/')}/tool/',
+      ], env: env);
+      File('${tmp.path}/.dart_tool/package_config.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(schedAbsolutePackageConfig(config));
+      File('${tmp.path}/.complete').writeAsStringSync(tree);
+      try {
+        tmp.renameSync(root.path);
+      } on FileSystemException {
+        // Another client exported the same tree first: theirs is the same.
+        tmp.deleteSync(recursive: true);
+        if (!File('${root.path}/.complete').existsSync()) rethrow;
+      }
+    } finally {
+      if (File(index).existsSync()) File(index).deleteSync();
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    }
+  }
+  schedSweepBin(
+    releasedDir,
+    keep: <FileSystemEntity>[root],
+    cutoff: DateTime.now().subtract(const Duration(days: 7)),
+  );
+  final ProcessResult r = await Process.run(
+    schedDartExecutable(environment),
+    <String>['${root.path}/tool/sched.dart', 'ensure'],
+    workingDirectory: root.path,
+    environment: <String, String>{
+      ...environment,
+      kSchedScopeEnv: 'shared',
+      'FUSHI_DIST_CONFIG': ?distConfig,
+    },
+    includeParentEnvironment: false,
+  ).timeout(const Duration(minutes: 4));
+  if (r.exitCode != 0) {
+    throw StateError(
+      'the released sched.dart ensure exited ${r.exitCode}: '
+      '${'${r.stdout}\n${r.stderr}'.trim()}',
+    );
+  }
+  log?.call('sched: ${'${r.stdout}'.trim()} (released, $tree)');
+}
+
+/// The package config this checkout's tools resolve by: the nearest
+/// `.dart_tool/package_config.json` at or above [toolDir] (the pub
+/// workspace's). Throws [StateError] when there is none.
+File schedPackageConfigOf(String toolDir) {
+  Directory d = Directory(toolDir).absolute;
+  while (true) {
+    final File f = File('${d.path}/.dart_tool/package_config.json');
+    if (f.existsSync()) return f;
+    final Directory up = d.parent;
+    if (up.path == d.path) {
+      throw StateError('no .dart_tool/package_config.json above $toolDir');
+    }
+    d = up;
+  }
+}
+
+/// [config]'s content with every relative `rootUri` made absolute (it was
+/// relative to [config]'s directory), so the copy works from anywhere.
+String schedAbsolutePackageConfig(File config) {
+  final Map<String, Object?> j =
+      jsonDecode(config.readAsStringSync()) as Map<String, Object?>;
+  final Uri base = config.absolute.parent.uri;
+  for (final Object? p in j['packages'] as List<Object?>? ?? <Object?>[]) {
+    if (p is! Map<String, Object?>) continue;
+    final Object? root = p['rootUri'];
+    if (root is String) p['rootUri'] = base.resolve(root).toString();
+  }
+  return const JsonEncoder.withIndent('  ').convert(j);
+}
+
 /// [kSchedReleasedRef]'s sched_generation.json as seen from [toolDir]'s
 /// repository, or null when it cannot be read (no such ref, no git).
 SchedReleased? schedReadReleased(String toolDir) {
@@ -860,11 +992,13 @@ List<String> schedServeArgs({
   required Map<String, String> environment,
   Directory? heavyDir,
   Duration? idleExit,
+  bool private = false,
 }) => <String>[
   'serve',
   '--state=${_slashed(stateDir.absolute.path)}',
   if (heavyDir != null) '--heavy=${_slashed(heavyDir.absolute.path)}',
   if (idleExit != null) '--idle-exit-s=${idleExit.inSeconds}',
+  if (private) '--private',
   '--hash=$hash',
   '--resources=${_slashed(resources.absolute.path)}',
   for (final String key in kSchedPassedEnv)
@@ -899,6 +1033,7 @@ Future<SchedEndpoint> schedLaunchDaemon({
   Duration timeout = const Duration(seconds: 120),
   Directory? heavyDir,
   Duration? idleExit,
+  bool private = false,
 }) async {
   stateDir.createSync(recursive: true);
   final Stopwatch sw = Stopwatch()..start();
@@ -938,6 +1073,7 @@ Future<SchedEndpoint> schedLaunchDaemon({
         environment: environment,
         heavyDir: heavyDir,
         idleExit: idleExit,
+        private: private,
       ),
     ], workingDirectory: stateDir.absolute.path);
     log?.call('sched: started the scheduler (pid $child, ${way.name})');

@@ -91,7 +91,7 @@ typedef MusicMenuAnchor = Rect;
 MusicMenuAnchor? musicMenuAnchorOf(BuildContext context) {
   final RenderObject? box = context.findRenderObject();
   if (box is! RenderBox || !box.hasSize) return null;
-  return box.localToGlobal(Offset.zero) & box.size;
+  return fushiGlobalRectOf(box);
 }
 
 /// 右键派发期间的按下点（[activeContextMenuAnchor]）当锚点；不在右键派发里回 null。
@@ -114,19 +114,14 @@ Future<void> showMusicActionMenu(
   if (actions.isEmpty) return;
   final MusicMenuAnchor? at =
       anchor ?? musicContextMenuAnchor() ?? musicMenuAnchorOf(context);
-  final RenderObject? overlay = Overlay.of(context).context.findRenderObject();
-  if (at == null || overlay is! RenderBox) return;
-  // 全局 UI 缩放下 Overlay 与屏幕坐标不同尺度：经 globalToLocal 换算（BUG-781 同族）。
-  final Rect local = Rect.fromPoints(
-    overlay.globalToLocal(at.topLeft),
-    overlay.globalToLocal(at.bottomRight),
-  );
+  if (at == null) return;
   final TextStyle? sub = Theme.of(context).textTheme.bodySmall?.copyWith(
     color: Theme.of(context).colorScheme.onSurfaceVariant,
   );
   final MusicMenuAction? picked = await showFushiMenu<MusicMenuAction>(
     context: context,
-    position: RelativeRect.fromRect(local, Offset.zero & overlay.size),
+    // 窗口坐标锚点，换算到菜单路由的 Overlay 由 showFushiMenu 做（BUG-781 同族）。
+    positionBuilder: fushiMenuGlobalRectPosition(at),
     items: <PopupMenuEntry<MusicMenuAction>>[
       for (final MusicMenuAction a in actions)
         PopupMenuItem<MusicMenuAction>(

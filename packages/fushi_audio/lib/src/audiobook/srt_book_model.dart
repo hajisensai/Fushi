@@ -1,5 +1,6 @@
+import 'dart:convert';
 import 'package:fushi_core/fushi_core.dart'
-    show StoredPathElement, bookKeyOfAudiobookId;
+    show StoredPath, StoredPathElement, bookKeyOfAudiobookId;
 
 import 'audiobook_model.dart' show AudioCue;
 
@@ -33,6 +34,14 @@ class SrtBook {
   /// 库里登记的音频路径（`audio_paths_json` 的原值）；读出的书才有，新建的书为 null。
   /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
   List<StoredPathElement>? storedAudioPaths;
+
+  /// 库里的 `audio_root` 原值；读出的书才有，新建的书为 null。旧目录模式落表后它只当
+  /// 「这份文件列表来自目录扫描」的标记（[audioFromFolderScan]），不再参与解析播放文件。
+  StoredPath? storedAudioRoot;
+
+  /// 文件列表来自目录扫描（行上带 `audio_root`）：删除本地文件一个都不给删
+  /// （`audiobook_local_files.dart` 判据 2）。看库里原值，不看本机能不能解析。
+  bool get audioFromFolderScan => storedAudioRoot != null;
 
   /// SRT 文件路径（本地绝对路径）。
   late String srtPath;
@@ -69,4 +78,32 @@ class SrtBook {
   /// 转成纯字幕书时暂存的原音频路径（`srt_books.detached_audio_paths_json`）；
   /// null = 没有暂存。
   List<StoredPathElement>? detachedAudioPaths;
+
+  /// 库里这组 cue 没能分到各音频文件时探不出时长的文件名（`srt_books.
+  /// cues_not_split_files_json`，拍板台 pr4882b）；null = 已分好或不需要分。读出的书才有，
+  /// 只读：唯一写口是 `SrtBookRepository.saveCues`（随 cue 整组重写）。
+  List<String>? cuesNotSplitFiles;
+}
+
+/// `srt_books.cues_not_split_files_json` 的编码（唯一实现，仓库与同步包共用）：null / 空 →
+/// NULL（这组 cue 已分好），否则文件名的 JSON 数组。
+String? encodeCuesNotSplitFiles(List<String>? files) =>
+    files == null || files.isEmpty ? null : jsonEncode(files);
+
+/// [encodeCuesNotSplitFiles] 的逆：NULL、坏 JSON、空数组都读成 null（坏数据不让书架
+/// 误报，也不让读取端崩）；元素只收非空字符串。
+List<String>? decodeCuesNotSplitFiles(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! List) return null;
+  final List<String> files = <String>[
+    for (final Object? f in decoded)
+      if (f is String && f.isNotEmpty) f,
+  ];
+  return files.isEmpty ? null : files;
 }

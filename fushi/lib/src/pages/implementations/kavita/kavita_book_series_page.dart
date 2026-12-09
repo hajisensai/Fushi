@@ -54,6 +54,8 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_failures/fushi_failures.dart'
     show NativeLibraryUnavailableError;
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 class KavitaBookSeriesPage extends ConsumerStatefulWidget {
   const KavitaBookSeriesPage({
@@ -304,39 +306,29 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     await _load(silent: true);
   }
 
-  /// 章节菜单（长按 / 右键）：标已读 / 未读。
+  /// 章节菜单（长按 / 右键）：标已读 / 未读。右键在指针处弹统一右键菜单，长按走
+  /// 面板（[showFushiActionMenu]）。
   Future<void> _showChapterMenu(KavitaChapter chapter) async {
     final bool read = chapter.isRead;
-    final bool? markRead = await showAppDialog<bool>(
+    final bool? markRead = await showFushiActionMenu<bool>(
       context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        key: const ValueKey<String>('kavita-chapter-menu'),
-        title: Text(
-          chapter.displayName,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (!read)
-              FushiListItem(
-                key: const ValueKey<String>('kavita-chapter-mark-read'),
-                leading: const FushiIcon(FushiIcons.check),
-                title: Text(t.kavita_book_mark_read),
-                onTap: () => Navigator.pop(dialogContext, true),
-              ),
-            if (read || chapter.pagesRead > 0)
-              FushiListItem(
-                key: const ValueKey<String>('kavita-chapter-mark-unread'),
-                leading: const FushiIcon(FushiIcons.visibilityOff),
-                title: Text(t.kavita_book_mark_unread),
-                onTap: () => Navigator.pop(dialogContext, false),
-              ),
-          ],
-        ),
-      ),
+      title: chapter.displayName,
+      actions: <FushiMenuAction<bool>>[
+        if (!read)
+          FushiMenuAction<bool>(
+            key: const ValueKey<String>('kavita-chapter-mark-read'),
+            value: true,
+            icon: FushiIcons.check,
+            label: t.kavita_book_mark_read,
+          ),
+        if (read || chapter.pagesRead > 0)
+          FushiMenuAction<bool>(
+            key: const ValueKey<String>('kavita-chapter-mark-unread'),
+            value: false,
+            icon: FushiIcons.visibilityOff,
+            label: t.kavita_book_mark_unread,
+          ),
+      ],
     );
     if (markRead == null || !mounted) return;
     await _setRead(chapter, read: markRead);

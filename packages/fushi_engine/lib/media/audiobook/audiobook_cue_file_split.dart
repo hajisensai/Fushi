@@ -14,6 +14,7 @@
 library;
 
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -150,4 +151,22 @@ AudiobookHealth healthWithCueFileSplit(
         measuredAt: health.measuredAt,
       );
   }
+}
+
+/// 已登记的有声书（[bookKey] 下有 audiobooks 行）因 cue 没能分到各音频文件而降级健康度
+/// （[healthWithCueFileSplit]）；没登记就什么都不做。只改既有行的健康度，不新建行——
+/// 字幕书的音频写入仍只走 `SrtBookRepository.replaceAudio`
+/// （`fushi/test/pages/srt_book_audio_import_route_guard_test.dart`）。在调用方的事务里跑。
+Future<void> degradeRegisteredAudiobookHealthForCueSplit(
+  FushiDatabase db, {
+  required String bookKey,
+  required CueFileSplitFailed failure,
+}) async {
+  final AudiobookRepository audiobooks = AudiobookRepository(db);
+  final Audiobook? ab = await audiobooks.registrationForBook(bookKey);
+  if (ab == null) return;
+  await audiobooks.writeHealth(
+    bookKey: bookKey,
+    health: healthWithCueFileSplit(AudiobookHealth.fromAudiobook(ab), failure),
+  );
 }

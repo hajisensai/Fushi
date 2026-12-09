@@ -221,26 +221,17 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
   /// 故此时保持捕获态并给出提示，而不是记录一条死绑定。
   void _onWheelCapturePointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final double dy = event.scrollDelta.dy;
-    if (dy == 0) return;
-    final Set<ModifierKey> modifiers = <ModifierKey>{};
-    final HardwareKeyboard hw = HardwareKeyboard.instance;
-    if (hw.isControlPressed) modifiers.add(ModifierKey.ctrl);
-    if (hw.isShiftPressed) modifiers.add(ModifierKey.shift);
-    if (hw.isAltPressed) modifiers.add(ModifierKey.alt);
-    if (hw.isMetaPressed) modifiers.add(ModifierKey.meta);
+    // 方向与修饰键的折叠与运行时解析（`LookupDismissBarrier`）同一组函数。
+    final WheelDirection? direction = WheelDirection.fromScrollDy(
+      event.scrollDelta.dy,
+    );
+    if (direction == null) return;
+    final Set<ModifierKey> modifiers = activeModifierKeys();
     if (modifiers.isEmpty) {
       setState(() => _conflictWarning = t.shortcut_wheel_needs_modifier);
       return;
     }
-    unawaited(
-      _addWheel(
-        WheelBinding(
-          dy > 0 ? WheelDirection.down : WheelDirection.up,
-          modifiers: modifiers,
-        ),
-      ),
-    );
+    unawaited(_addWheel(WheelBinding(direction, modifiers: modifiers)));
   }
 
   /// 与 [_addMouse] 同形的三段式：草稿内重复 → 同组冲突 → 确认后重分配。

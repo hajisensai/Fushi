@@ -189,15 +189,14 @@ Future<List<SrsWordAudioBackfillItem>> loadSrsWordAudioBackfillItems(
     for (final (String, int) e in fushiNotes) e.$1,
   ];
   final List<SrsWordAudioBackfillItem> out = <SrsWordAudioBackfillItem>[];
-  for (final List<String> chunk in _chunks(ordered)) {
-    final Map<String, SrsNoteView?> views = await store.notes(chunk);
+  await store.forEachNoteViews(ordered, (Map<String, SrsNoteView?> views) {
     out.addAll(
       srsWordAudioBackfillCandidates(<SrsNoteView>[
-        for (final String id in chunk)
-          if (views[id] case final SrsNoteView v) v,
+        for (final SrsNoteView? v in views.values)
+          if (v != null) v,
       ], fields),
     );
-  }
+  });
   return out;
 }
 

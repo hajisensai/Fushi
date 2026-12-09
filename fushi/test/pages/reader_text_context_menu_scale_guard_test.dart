@@ -41,25 +41,16 @@ void main() {
         'Future<void> _exportAudiobookClipFromSelection()',
       );
 
-      // Anchor mapped through the Overlay RenderBox (FittedBox transform absorbed);
-      // the Rect must use the mapped `anchor`, not raw globalPosition.
-      expect(menu, contains('overlay.globalToLocal(globalPosition)'));
-      expect(
-        RegExp(r'Rect\.fromLTWH\(\s*anchor\.dx,\s*anchor\.dy').hasMatch(menu),
-        isTrue,
-        reason: 'menu Rect must anchor on overlay-local coords, not raw global',
-      );
+      // #5064（上下文菜单统一）起锚点换算与菜单容器都收进 [showFushiContextMenu]：
+      // 调用点只给窗口坐标，Overlay 换算（globalToLocal）与尺寸常量（BUG-1438：不乘界面
+      // 缩放）由统一入口负责，见 test/widgets/glass/context_menu_unified_guard_test.dart
+      // 与 test/pages/context_menu_ui_scale_guard_test.dart。这里只钉调用点不回退。
+      expect(menu, contains('showFushiContextMenu<String>('));
+      expect(menu, contains('globalPosition: globalPosition,'));
+      expect(menu, isNot(contains('showMenu<')));
+      expect(menu, isNot(contains('RelativeRect')));
       expect(menu, isNot(contains('anchor.dx *')));
       expect(menu, isNot(contains('globalPosition.dx *')));
-
-      // BUG-1438：尺寸写常量，不得再乘任何界面缩放系数（否则 scale²）。
-      expect(menu, contains('minWidth: 112.0'));
-      expect(menu, contains('maxWidth: 280.0'));
-      expect(menu, contains('height: kMinInteractiveDimension,'));
-      expect(menu, contains('horizontal: 16.0'));
-      expect(menu, contains('size: 18.0'));
-      expect(menu, contains('width: 12.0'));
-      expect(menu, contains('fontSize: 14.0'));
       expect(
         containsCodeLine(menu, 'menuScale'),
         isFalse,

@@ -99,7 +99,7 @@ int distRemoteExitCode(
 
 /// The line a worker script writes to **stdout** as the last thing before
 /// it exits from work it started (worker_proc.sh `WP_EXIT`, `wp_exit`):
-/// `<marker> <nonce> <exit code>` -- at the end of a batch / analyze /
+/// `<marker> <nonce> <exit code>[ <field>...]` ([DistExitStatus]) -- at the end of a batch / analyze /
 /// build / prepare (worker_watch.sh) and in its TERM / INT / HUP trap. On stdout, after everything the
 /// work printed there, so whoever reads it has the work's whole output
 /// (BUG-5974). Not written when the script turns the work down before it
@@ -138,6 +138,9 @@ final class DistExitLine {
 
   static final RegExp _nonceShape = RegExp(r'^[0-9a-f]{16,64}$');
   static final RegExp _code = RegExp(r'^-?[0-9]{1,9}$');
+  static final RegExp _field = RegExp(r'^([a-z][a-z-]*)=([0-9][0-9/]*)$');
+  static final RegExp _overCap = RegExp(r'^([0-9]{1,9})/([0-9]{1,9})$');
+  static final RegExp _count = RegExp(r'^[0-9]{1,9}$');
 
   final String nonce;
   final String _prefix;
@@ -145,14 +148,43 @@ final class DistExitLine {
   /// The environment word that sends [nonce] to the worker script.
   String get env => 'DIST_EXIT_NONCE=$nonce';
 
-  /// The code [line] says when it is this step's exit line, exactly (no
-  /// trimming: a padded line is output); null for any other line. Whether
-  /// it is the last line is the caller's to know ([DistExitTail], [split]).
-  int? code(String line) {
+  /// How the work ended, as [line] says when it is this step's exit line,
+  /// exactly (no trimming: a padded line is output); null for any other
+  /// line. After the code, single-space-separated `<key>=<value>` fields
+  /// ([DistExitStatus]): a known key with a malformed value makes the line
+  /// output (no exit line), an unknown key is passed over (a newer
+  /// worker's). Whether it is the last line is the caller's to know
+  /// ([DistExitTail], [split]).
+  DistExitStatus? status(String line) {
     if (!line.startsWith(_prefix)) return null;
-    final String c = line.substring(_prefix.length);
-    return _code.hasMatch(c) ? int.parse(c) : null;
+    final List<String> words = line.substring(_prefix.length).split(' ');
+    if (!_code.hasMatch(words.first)) return null;
+    ({int capMb, int seenMb})? overCap;
+    int? oomKills;
+    for (final String w in words.skip(1)) {
+      final RegExpMatch? f = _field.firstMatch(w);
+      if (f == null) return null;
+      final String value = f[2]!;
+      switch (f[1]!) {
+        case kDistExitOverCapField:
+          final RegExpMatch? o = _overCap.firstMatch(value);
+          if (o == null || overCap != null) return null;
+          overCap = (capMb: int.parse(o[1]!), seenMb: int.parse(o[2]!));
+        case kDistExitOomKillField:
+          if (!_count.hasMatch(value) || oomKills != null) return null;
+          oomKills = int.parse(value);
+      }
+    }
+    return DistExitStatus(
+      code: int.parse(words.first),
+      overCap: overCap,
+      oomKills: oomKills,
+    );
   }
+
+  /// The code of [status], for a step whose fields do not matter (a
+  /// prepare: worker_watch.sh samples no memory).
+  int? code(String line) => status(line)?.code;
 
   /// A step's whole stdout read at once: the code of its exit line when its
   /// last line is one (null otherwise) and the output without that line.
@@ -179,28 +211,82 @@ final class DistExitTail {
   final void Function(String line) onOutput;
 
   String? _held;
-  int? _heldCode;
+  DistExitStatus? _heldStatus;
 
   /// The next stdout line.
   void add(String l) {
     final String? held = _held;
     if (held != null) {
       _held = null;
-      _heldCode = null;
+      _heldStatus = null;
       onOutput(held);
     }
-    final int? c = line?.code(l);
+    final DistExitStatus? c = line?.status(l);
     if (c != null) {
       _held = l;
-      _heldCode = c;
+      _heldStatus = c;
       return;
     }
     onOutput(l);
   }
 
-  /// The exit line's code once stdout has ended: the last line's when it
-  /// was the exit line.
-  int? get marked => _heldCode;
+  /// What the exit line says once stdout has ended: the last line's when
+  /// it was the exit line.
+  DistExitStatus? get marked => _heldStatus;
+}
+
+/// The exit line's field ([DistExitStatus.overCap]) `over-cap=<cap>/<seen>`:
+/// the work's sampler ended it past its memory ceiling (worker_proc.sh
+/// wp_mem_watch / wp_work_end).
+const String kDistExitOverCapField = 'over-cap';
+
+/// The exit line's field ([DistExitStatus.oomKills]) `oom-kill=<n>`: the
+/// kernel's OOM killer ended processes on the machine while the work ran.
+const String kDistExitOomKillField = 'oom-kill';
+
+/// How a remote work ended, as its exit line says it ([DistExitLine]):
+/// its exit code and what makes that code no verdict. The one source of
+/// those facts (BUG-5993): the worker's sampler ends a `flutter test` past
+/// its ceiling with a TERM, and flutter exits 0 on it, so the code alone
+/// reads as green; the stderr line that once said "over its ceiling" was
+/// lost on self-mac's long batches and 100+ suites went down as red. Said
+/// in the same line as the code, the two arrive together or not at all.
+final class DistExitStatus {
+  const DistExitStatus({required this.code, this.overCap, this.oomKills});
+
+  /// The work's exit code.
+  final int code;
+
+  /// The work's sampler ended it past [capMb] (its ceiling DIST_MEM_CAP_MB,
+  /// or the estimate it outgrew while the machine ran short) at [seenMb].
+  final ({int capMb, int seenMb})? overCap;
+
+  /// Processes the kernel's OOM killer ended on the machine while the work
+  /// ran (the machine's counter: another slot's kills count too).
+  final int? oomKills;
+
+  /// The code when the work ended the way a SIGKILL from outside ends it
+  /// -- 137 (128 + 9), or 247 (flutter analyze when its analysis server got
+  /// -9) -- and its own sampler did not end it: the kernel's OOM killer
+  /// (Linux) or jetsam (macOS). Nothing that ran to its end exits so.
+  int? get killedExit =>
+      overCap == null && (code == 137 || code == 247) ? code : null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DistExitStatus &&
+      other.code == code &&
+      other.overCap == overCap &&
+      other.oomKills == oomKills;
+
+  @override
+  int get hashCode => Object.hash(code, overCap, oomKills);
+
+  @override
+  String toString() =>
+      'DistExitStatus($code'
+      '${overCap == null ? '' : ', over-cap ${overCap!.capMb}/${overCap!.seenMb}'}'
+      '${oomKills == null ? '' : ', oom-kill $oomKills'})';
 }
 
 /// The line worker_run.sh writes to stderr when, as its batch ends, its own
@@ -243,8 +329,19 @@ sealed class DistRemoteEnd {
 /// ([kDistExitMarker]): that is the step's verdict, whatever ssh's own exit
 /// code (a 255 included: the work's own 255 is red, not a dropped link).
 final class DistRemoteMarked extends DistRemoteEnd {
-  const DistRemoteMarked(this.code);
-  final int code;
+  const DistRemoteMarked(this.status);
+  final DistExitStatus status;
+  int get code => status.code;
+}
+
+/// The step was sent a nonce and its work started (ssh exited 0, or it
+/// printed on stdout), yet no exit line came: how the work ended was lost
+/// on the way, and its code is no verdict (BUG-5993: a batch its sampler
+/// ended went down as ssh's 0). A turn-down before the work starts prints
+/// nothing on stdout and exits non-zero ([DistRemoteUnmarked]).
+final class DistRemoteNoExitLine extends DistRemoteEnd {
+  const DistRemoteNoExitLine(this.sshExit);
+  final int sshExit;
 }
 
 /// ssh exited [kSshConnectionFailure] and no exit line came: the
@@ -272,16 +369,19 @@ final class DistRemoteUnmarked extends DistRemoteEnd {
   final int code;
 }
 
-/// How a remote step ended: [marked] is the code of its exit line
+/// How a remote step ended: [marked] is what its exit line said
 /// ([DistExitLine]: this step's nonce, the last line of its stdout), null
-/// when none came; [sshExit] is ssh's exit code. Every ssh step is read
+/// when none came; [exitLineSent]: the step was sent a nonce, so a work
+/// that started owes one ([DistRemoteNoExitLine]); [sshExit] is ssh's exit
+/// code. Every ssh step is read
 /// through this -- batches, prepares and the control steps (lock, kill,
 /// install, probe), which have no exit line -- so a dropped link or a
 /// remote process ended by a signal is never taken for an exit code of the
 /// far end's script.
 DistRemoteEnd distRemoteEnd(
   int sshExit, {
-  required int? marked,
+  required DistExitStatus? marked,
+  required bool exitLineSent,
   required bool printedNothing,
   required String stderr,
 }) {
@@ -290,13 +390,17 @@ DistRemoteEnd distRemoteEnd(
     return DistRemoteConnectionLost(sshExit);
   }
   if (sshExit < 0) return DistRemoteAbnormal(sshExit);
+  if (exitLineSent && (sshExit == 0 || !printedNothing)) {
+    return DistRemoteNoExitLine(sshExit);
+  }
   return DistRemoteUnmarked(
     distRemoteExitCode(sshExit, printedNothing: printedNothing, stderr: stderr),
   );
 }
 
 /// What a session that brought no exit code of the far end's script was
-/// ([DistRemoteConnectionLost], [DistRemoteAbnormal]), in words; null for
+/// ([DistRemoteConnectionLost], [DistRemoteAbnormal],
+/// [DistRemoteNoExitLine]), in words; null for
 /// one that did ([DistRemoteMarked], [DistRemoteUnmarked]).
 String? distRemoteNoAnswer(DistRemoteEnd end) => switch (end) {
   DistRemoteConnectionLost(sshExit: final int e) =>
@@ -304,6 +408,9 @@ String? distRemoteNoAnswer(DistRemoteEnd end) => switch (end) {
   DistRemoteAbnormal(sshExit: final int e) =>
     'the remote process ended abnormally (ssh exit $e: ended by a signal, '
         'no exit line from the worker)',
+  DistRemoteNoExitLine(sshExit: final int e) =>
+    'the work ran but its exit line never came (ssh exit $e): how it '
+        'ended was lost on the way, no verdict',
   DistRemoteMarked() || DistRemoteUnmarked() => null,
 };
 
@@ -750,30 +857,6 @@ const String kDistPeakMarker = '::fushi-dist peak-mb::';
 /// such a run adds nothing to what its memory key books.
 const String kDistPeakNoneMarker = '::fushi-dist peak-none::';
 
-/// The line a worker script writes to stderr when its sampler ended the
-/// work for passing its ceiling DIST_MEM_CAP_MB (worker_proc.sh
-/// `WP_OVER_CAP`): `<marker> <cap MB> <seen MB>`.
-const String kDistOverCapMarker = '::fushi-dist over-cap::';
-
-/// The line a worker script writes to stderr when the kernel's OOM killer
-/// ended processes on the machine while its work ran (worker_proc.sh
-/// `WP_OOM_KILL`, Linux `/proc/vmstat` oom_kill before and after):
-/// `<marker> <kills>`. A red result of such a work is no verdict: on
-/// self-linux (16 GB, no swap) the analysis server of a full analyze was
-/// taken that way and `flutter analyze` ended 247 (= -9) with nothing
-/// analyzed, which went down as red (2026-12-02: 14 times in a day).
-const String kDistOomKillMarker = '::fushi-dist oom-kill::';
-
-/// The line a worker script writes to stderr when its work ended the way a
-/// SIGKILL from outside ends it -- exit 137 (128 + 9) or 247 (flutter
-/// analyze when its analysis server got -9) -- and its own sampler did not
-/// kill it (worker_proc.sh `WP_KILLED`): `<marker> <exit code>`. On every
-/// platform such an end is no verdict: the kernel's OOM killer (Linux) and
-/// jetsam (macOS) end processes that way, and nothing that ran to its end
-/// exits so. The OOM counter ([kDistOomKillMarker]) is the machine's, not
-/// the work's: with two slots it counts the other slot's kills too.
-const String kDistKilledMarker = '::fushi-dist killed::';
-
 /// The line a worker script writes to stderr when the machine cannot give
 /// its work the memory the scheduler estimated (worker_proc.sh
 /// `WP_MEM_SHORT`, wp_mem_admit): `<marker> <need> <available> <held>
@@ -787,19 +870,20 @@ const int kDistMemShortExit = 77;
 /// ([kDistMemShortMarker]), in MB.
 typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
 
-/// What a worker's memory lines say ([distWorkerMemoryLine]).
+/// What a worker's memory lines on stderr say ([distWorkerMemoryLine]):
+/// accounting (its peak) and a turn-down before anything started
+/// (mem-short). Never how a work that ran ended -- past its ceiling, the
+/// OOM killer, a SIGKILL from outside: that is the exit line's alone
+/// ([DistExitStatus], BUG-5993), so nothing here can make a code a verdict
+/// or not.
 typedef DistWorkerMemory = ({
   int? peakMb,
   String? peakNone,
-  ({int capMb, int seenMb})? overCap,
   DistMemShort? memShort,
-  int? oomKills,
-  int? killedExit,
 });
 
-/// What a worker's memory lines in [line] say: its peak, that it passed
-/// its ceiling, that the machine could not admit it, or that the kernel's
-/// OOM killer struck while it ran; null for any other line.
+/// What a worker's memory lines in [line] say: its peak, or that the
+/// machine could not admit it; null for any other line.
 DistWorkerMemory? distWorkerMemoryLine(String line) {
   final String l = line.trim();
   List<int>? numbers(String marker, int count) {
@@ -818,10 +902,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
     return (
       peakMb: null,
       peakNone: why.isEmpty ? 'not sampled' : why,
-      overCap: null,
       memShort: null,
-      oomKills: null,
-      killedExit: null,
     );
   }
   final List<int>? peak = numbers(kDistPeakMarker, 1);
@@ -831,21 +912,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
     return (
       peakMb: peak[0] > 0 ? peak[0] : null,
       peakNone: peak[0] > 0 ? null : 'reported ${peak[0]} MB',
-      overCap: null,
       memShort: null,
-      oomKills: null,
-      killedExit: null,
-    );
-  }
-  final List<int>? over = numbers(kDistOverCapMarker, 2);
-  if (over != null) {
-    return (
-      peakMb: null,
-      peakNone: null,
-      overCap: (capMb: over[0], seenMb: over[1]),
-      memShort: null,
-      oomKills: null,
-      killedExit: null,
     );
   }
   final List<int>? short = numbers(kDistMemShortMarker, 4);
@@ -853,37 +920,12 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
     return (
       peakMb: null,
       peakNone: null,
-      overCap: null,
       memShort: (
         needMb: short[0],
         availMb: short[1],
         heldMb: short[2],
         floorMb: short[3],
       ),
-      oomKills: null,
-      killedExit: null,
-    );
-  }
-  final List<int>? oom = numbers(kDistOomKillMarker, 1);
-  if (oom != null) {
-    return (
-      peakMb: null,
-      peakNone: null,
-      overCap: null,
-      memShort: null,
-      oomKills: oom[0],
-      killedExit: null,
-    );
-  }
-  final List<int>? killed = numbers(kDistKilledMarker, 1);
-  if (killed != null) {
-    return (
-      peakMb: null,
-      peakNone: null,
-      overCap: null,
-      memShort: null,
-      oomKills: null,
-      killedExit: killed[0],
     );
   }
   return null;

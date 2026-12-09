@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart'
     show AudiobookImportDialog;
@@ -420,13 +418,10 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
       await splitSingleTimelineCuesAcrossAudioFiles(
         cues: cues,
         subtitlePath: ab?.alignmentPath ?? '',
-        audioPaths: <String>[
-          for (final File f in await resolveAudiobookPlaybackFiles(
-            audioPaths: ab?.audioPaths,
-            audioRoot: ab?.audioRoot,
-          ))
-            f.path,
-        ],
+        // 登记的全部槽位（缺的文件也占着下标，探不出时长就整组不切，BUG-6019）。
+        audioPaths: (await resolveAudiobookPlaybackFiles(
+          audioPaths: ab?.audioPaths,
+        )).paths,
       );
   final List<AudioCue> placed;
   CueFileSplitFailed? cuesNotSplit;

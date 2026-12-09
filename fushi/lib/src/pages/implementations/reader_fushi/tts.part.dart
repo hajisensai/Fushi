@@ -35,6 +35,9 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   /// 没挂有声书时听书入口（顶栏按钮 / 快捷键 B / 底栏）弹的选择。
   Future<void> _openListenEntry() async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
+    // 本书有录音有声书、只是缺了文件：先说清楚为什么没在播，再给朗读 / 导入入口。
+    final AudiobookLaunchAudioIncomplete? refusal = _audiobookLaunchRefusal;
+    if (refusal != null) showAudiobookAudioIncomplete(refusal);
     final TtsServices tts = _ttsServices;
     await tts.seedBuiltinVoiceIfUnset();
     final TtsMediaVoice? voice = await _ttsMediaVoice();

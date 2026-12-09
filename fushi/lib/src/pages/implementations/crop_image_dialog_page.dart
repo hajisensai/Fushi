@@ -6,7 +6,6 @@ import 'package:crop_image/crop_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:intl/intl.dart';
-import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -18,9 +17,14 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// The content of the dialog when using the crop image enhancement.
-class CropImageDialogPage extends BasePage {
+///
+/// 普通 [StatefulWidget]，不挂 `BasePage`：对话框不读 AppModel / CreatorModel，
+/// 挂上 BasePage 只会把它（以及只为裁剪 import 它的横幅面板等）拖进 AppModel 的
+/// import 环（`test/build/import_cycle_guard_test.dart`）。
+class CropImageDialogPage extends StatefulWidget {
   /// Create an instance of this page.
   const CropImageDialogPage({
     required this.imageFile,
@@ -49,10 +53,11 @@ class CropImageDialogPage extends BasePage {
   final int? maxDimension;
 
   @override
-  BasePageState createState() => _CropImageDialogPageState();
+  State<CropImageDialogPage> createState() => _CropImageDialogPageState();
 }
 
-class _CropImageDialogPageState extends BasePageState<CropImageDialogPage> {
+class _CropImageDialogPageState extends State<CropImageDialogPage>
+    with StateResourceScope<CropImageDialogPage> {
   late final CropController _controller = CropController(
     aspectRatio: widget.aspectRatio,
   );
@@ -71,15 +76,14 @@ class _CropImageDialogPageState extends BasePageState<CropImageDialogPage> {
     (ImageInfo _, bool __) {},
     onError: _onDecodeError,
   );
-  ImageStream? _stream;
   Object? _decodeError;
 
   @override
   void initState() {
     super.initState();
-    _stream = _provider.resolve(ImageConfiguration.empty)
-      ..addListener(_decodeListener);
-    onTeardown(() => _stream?.removeListener(_decodeListener));
+    final ImageStream stream = _provider.resolve(ImageConfiguration.empty);
+    stream.addListener(_decodeListener);
+    onTeardown(() => stream.removeListener(_decodeListener));
   }
 
   void _onDecodeError(Object error, StackTrace? stack) {

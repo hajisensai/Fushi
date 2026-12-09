@@ -177,7 +177,7 @@ void main() {
 
         final Map<String, SrsNoteView?> notes = await _io(
           tester,
-          () => store.notes(<String>[keep, other]),
+          () => store.notesForTesting(<String>[keep, other]),
         );
         expect(notes[keep]!.deletedAt, isNull, reason: '保留的那条还在');
         if (merge) {
@@ -264,7 +264,7 @@ void main() {
 
         final Map<String, SrsNoteView?> notes = await _io(
           tester,
-          () => store.notes(<String>[keepA, otherA, keepB, otherB]),
+          () => store.notesForTesting(<String>[keepA, otherA, keepB, otherB]),
         );
         for (final String keep in <String>[keepA, keepB]) {
           expect(notes[keep]!.deletedAt, isNull, reason: '复习多的那条保留');

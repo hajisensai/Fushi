@@ -424,7 +424,7 @@ class _FushiCardState extends State<FushiCard>
       ),
     );
     final Widget card = isGlassDesign(context)
-        ? _buildGlassCard(context, content)
+        ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
             // 用户把右键绑给页面动作时菜单自动让位。InkWell 只留 tap / longPress。
@@ -563,8 +563,22 @@ class _FushiCardState extends State<FushiCard>
   /// 点击面是 [FushiAppleRow]（同 MD3 的 InkWell）：没有 FushiFocusRoot 时它
   /// 自己就是 Tab 停靠点（Enter / 手柄 A → onTap，强调色焦点描边）；有焦点根时
   /// 交给外层 FushiFocusTarget，行自身不再取焦点（一卡一个停靠点）。
-  Widget _buildGlassCard(BuildContext context, Widget content) {
+  Widget _buildGlassCard(
+    BuildContext context,
+    Widget content, {
+    required FushiCardColors? toneColors,
+  }) {
     final FushiAppleColors apple = appleColorsOf(context);
+    // 配色变体（[FushiCard.tone]）的淡染底叠在实色组底上（不直接透到页面
+    // 背景），调用点显式 color 仍优先；neutral 交回组底默认色。
+    final Color? surfaceColor =
+        widget.color ??
+        (toneColors == null
+            ? null
+            : Color.alphaBlend(
+                toneColors.container,
+                apple.secondaryGroupedBackground,
+              ));
     final BorderRadius radius =
         widget.borderRadius ?? FushiAppleMetrics.of(context).groupBorderRadius;
     final bool interactive = widget.onTap != null || widget.onLongPress != null;
@@ -611,7 +625,7 @@ class _FushiCardState extends State<FushiCard>
               !widget.grouped &&
               (widget.onTap != null || widget.onLongPress != null),
           child: FushiAppleGroupSurface(
-            color: widget.color,
+            color: surfaceColor,
             borderRadius: radius,
             clipBehavior: widget.clipBehavior,
             child: body,
@@ -5264,23 +5278,12 @@ Future<void> _showHeaderOverflowMenu(
   BuildContext anchorContext,
   List<FushiIconButton> collapsed,
 ) async {
-  final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-  final RenderBox overlay =
-      Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-          as RenderBox;
-  final RelativeRect position = RelativeRect.fromRect(
-    Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: overlay),
-      button.localToGlobal(
-        button.size.bottomRight(Offset.zero),
-        ancestor: overlay,
-      ),
-    ),
-    Offset.zero & overlay.size,
+  final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+    anchorContext,
   );
   final FushiIconButton? choice = await showFushiMenu<FushiIconButton>(
     context: anchorContext,
-    position: position,
+    positionBuilder: position,
     items: <PopupMenuEntry<FushiIconButton>>[
       for (final FushiIconButton action in collapsed)
         PopupMenuItem<FushiIconButton>(
@@ -7083,17 +7086,9 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
       ),
     ];
     // BUG-1438（与 BUG-129/261/381/781 同族）：[_lastPointerDownGlobalPosition] 是
-    // 真实屏幕坐标，而本 toolbar 由 SelectionOverlay 挂进根 Overlay——后者落在全局
-    // FushiAppUiScale 的 FittedBox 缩放画布内，锚点被当画布坐标解读。界面大小≠100%
-    // 时工具条会偏到「右键点 × scale」处（离屏幕原点越远偏得越多）。经 Overlay 的
-    // RenderBox 沿真实渲染变换链换算，缩放被 render transform 自动吸收；scale=1 时
-    // 为单位阵，逐像素等价。
-    final Offset rawAnchor = _lastPointerDownGlobalPosition ?? Offset.zero;
-    final RenderBox? overlayBox =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    final Offset anchor = overlayBox != null && overlayBox.hasSize
-        ? overlayBox.globalToLocal(rawAnchor)
-        : rawAnchor;
+    // 窗口坐标；换算到菜单所在 Overlay 的本地坐标由 [FushiTextContextMenu] 统一做
+    // （`textContextMenuAnchorsInOverlay`），这里只给窗口坐标，不再自己换算一遍。
+    final Offset anchor = _lastPointerDownGlobalPosition ?? Offset.zero;
     return FushiTextContextMenu(
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点

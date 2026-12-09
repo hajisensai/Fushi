@@ -1419,33 +1419,19 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     );
   }
 
-  /// 右键 / 长按 / 「更多」钮的上下文菜单。坐标经 Overlay globalToLocal 消掉
-  /// FushiAppUiScale 缩放（BUG-781 同族纪律）。
+  /// 右键 / 长按 / 「更多」钮的上下文菜单。锚点换算由 [showFushiContextMenu]
+  /// 在菜单路由的 Overlay 里做（BUG-781 同族收口）。
   Future<void> _showFontMenu(int index, Offset globalPosition) async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(globalPosition);
     final CustomFontCatalogRow row = _fonts[index];
-    PopupMenuItem<String> item(String value, IconData icon, String label) =>
-        PopupMenuItem<String>(
-          value: value,
-          child: Row(
-            children: <Widget>[
-              FushiIcon(icon, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(label)),
-            ],
-          ),
-        );
+    FushiPopupMenuItem<String> item(
+      String value,
+      IconData icon,
+      String label,
+    ) => FushiPopupMenuItem<String>(value: value, icon: icon, label: label);
     final Map<FontTarget, String> unsupported = _unsupportedTargetsFor(row);
-    final String? action = await showFushiMenu<String>(
+    final String? action = await showFushiContextMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: globalPosition,
       items: <PopupMenuEntry<String>>[
         item('details', FushiIcons.info, t.font_library_details),
         const PopupMenuDivider(),
@@ -1485,34 +1471,17 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   }
 
   Future<void> _showAddMenu(BuildContext anchorContext) async {
-    final RenderObject? box = anchorContext.findRenderObject();
-    final Offset at = box is RenderBox && box.hasSize
-        ? box.localToGlobal(box.size.bottomRight(Offset.zero))
-        : Offset.zero;
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(at);
-    PopupMenuItem<VoidCallback> item(
+    FushiPopupMenuItem<VoidCallback> item(
       IconData icon,
       String label,
       VoidCallback run,
-    ) => PopupMenuItem<VoidCallback>(
-      value: run,
-      child: Row(
-        children: <Widget>[
-          FushiIcon(icon, size: 20),
-          const SizedBox(width: 12),
-          Flexible(child: Text(label)),
-        ],
-      ),
-    );
+    ) => FushiPopupMenuItem<VoidCallback>(value: run, icon: icon, label: label);
     final VoidCallback? run = await showFushiMenu<VoidCallback>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
+      // 锚在按钮右下角这一点（与改造前同位），换算交给菜单路由。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchorContext,
+        rect: (Size size) => Rect.fromLTWH(size.width, size.height, 0, 0),
       ),
       items: <PopupMenuEntry<VoidCallback>>[
         item(
