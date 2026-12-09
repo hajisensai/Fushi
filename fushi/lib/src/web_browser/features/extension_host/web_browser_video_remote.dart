@@ -430,6 +430,15 @@ class WebBrowserVideoRemote extends ChangeNotifier {
         bookUid: () => 'web:${session.videoKey}',
         sectionIndex: () => 0,
         cues: () => session.rows(),
+        // 手机收藏的那一行：页面只有一条字幕流（主字幕），与遥控制卡同一取法取它在这一行
+        // 区间内的原文（v187，收藏批量制卡据此带 `{primary-subtitle}`）。
+        favoriteSubtitleTracks: (VideoRemoteCue cue) =>
+            webBrowserRemoteSubtitleTracks(
+              cues: session.audioCues,
+              delayMs: cue.delayMs,
+              startMs: cue.startMs,
+              endMs: cue.endMs,
+            ),
         state: () => <String, Object?>{
           'positionMs': session.playback.positionMs,
           'durationMs': session.playback.durationMs,

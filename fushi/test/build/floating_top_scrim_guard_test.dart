@@ -9,6 +9,7 @@ import 'package:analyzer/dart/ast/ast.dart'
     show ConditionalExpression, Expression;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 
 /// 浮动顶栏页面的顶部可读性只允许无硬边的柔和渐变（2026-10-06 用户：视频
 /// 详情页滚动后集卡在顶栏下沿被一条水平硬边切开，之前按页面修过多次仍复发）。
@@ -95,11 +96,8 @@ void main() {
 
     test('FushiAppBar on extendBodyBehindAppBar pages paints no band', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = entity.readAsStringSync();
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.text;
         if (!source.contains('extendBodyBehindAppBar: true')) continue;
         // 按语法树取 FushiAppBar 调用的命名实参：注释掉的实参不算，实参值里含逗号 /
         // 括号也不截断。
@@ -183,14 +181,11 @@ void main() {
         'lib/src/pages/implementations/video_library_shell.dart': 1,
       };
       final Map<String, int> found = <String, int>{};
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
         if (path.endsWith('fushi_floating_chrome.dart')) continue;
         final int count = 'FushiFloatingChromeInsetPadding('
-            .allMatches(entity.readAsStringSync())
+            .allMatches(entity.text)
             .length;
         if (count > 0) found[path] = count;
       }
@@ -217,13 +212,10 @@ void main() {
         'lib/src/settings/settings_kit_core.dart',
       };
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
         if (allowed.contains(path)) continue;
-        final String source = entity.readAsStringSync();
+        final String source = entity.text;
         if (source.contains('FushiTopFadeScrim(')) offenders.add(path);
       }
       expect(offenders, isEmpty);
@@ -239,15 +231,12 @@ void main() {
         'lib/src/pages/implementations/games_library_page.dart',
       };
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
         if (path.contains('/utils/components/') || allowed.contains(path)) {
           continue;
         }
-        final String source = entity.readAsStringSync();
+        final String source = entity.text;
         if (!source.contains('FushiAppBar(')) continue;
         final bool heroGradient =
             source.contains('RadialGradient(') ||
@@ -291,13 +280,10 @@ void main() {
           'lib/src/utils/components/fushi_material_components.dart': 1,
         };
         final Map<String, int> found = <String, int>{};
-        for (final FileSystemEntity entity in Directory(
-          'lib',
-        ).listSync(recursive: true)) {
-          if (entity is! File || !entity.path.endsWith('.dart')) continue;
-          final String path = entity.path.replaceAll(r'\', '/');
+        for (final SourceFile entity in dartSourcesUnder('lib')) {
+          final String path = entity.path;
           final int count = 'extendBodyBehindHeader: false'
-              .allMatches(entity.readAsStringSync())
+              .allMatches(entity.text)
               .length;
           if (count > 0) found[path] = count;
         }
@@ -322,13 +308,10 @@ void main() {
         'lib/src/pages/implementations/error_log_page.dart',
       };
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
         if (path.endsWith('/settings/settings_kit_core.dart')) continue;
-        final String source = entity.readAsStringSync();
+        final String source = entity.text;
         final int calls = 'SettingsKitScaffold('.allMatches(source).length;
         if (calls == 0) continue;
         final int consuming = 'bodyConsumesTopPadding: true'

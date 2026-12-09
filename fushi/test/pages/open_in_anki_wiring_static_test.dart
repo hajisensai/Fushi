@@ -6,7 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart' show DartSource;
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// TODO-1360 / BUG-2051：「已制卡的词旁 ↗『在 Anki 中打开卡片』按钮」可达性链路的
 /// 顶层函数体的结束位置：从 [from] 起找**列 0 的 `}`**。
@@ -227,23 +227,11 @@ void main() {
   // 用仓库的 maskComments 而不是手写 startsWith('//')——后者只认行注释、放过
   // /* ... */ 块注释，而且 source_guard_adoption_test 明令禁止手写这一套。
 
-  List<String> dartFilesUnder(String dir) {
-    final Directory root = Directory(dir);
-    expect(root.existsSync(), isTrue, reason: 'missing $dir');
-    return root
-        .listSync(recursive: true)
-        .whereType<File>()
-        // Windows 上 listSync 给的是反斜杠路径；白名单用正斜杠写，两边先归一化，
-        // 否则本机绿、CI（Linux）也绿，但白名单永远匹配不上 = 恒红/恒空。
-        .map((File f) => f.path.replaceAll(Platform.pathSeparator, '/'))
-        .where((String p) => p.endsWith('.dart'))
-        .toList();
-  }
-
   Set<String> filesWhere(String dir, bool Function(String code) predicate) {
     return <String>{
-      for (final String path in dartFilesUnder(dir))
-        if (predicate(maskComments(File(path).readAsStringSync()))) path,
+      // 语料给的路径已是正斜杠（白名单用正斜杠写，Windows 上也能匹配）。
+      for (final SourceFile src in dartSourcesUnder(dir))
+        if (predicate(src.masked)) src.path,
     };
   }
 

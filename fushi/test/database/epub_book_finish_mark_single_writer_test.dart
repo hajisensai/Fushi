@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-5948：书的读完标记 `epub_books.completed_at` 与它的 LWW 戳 `completed_stamp_at`（v187 段 4）
 /// 只经数据库层的写口写（`database_content_misc.part.dart`：`setEpubBookCompleted` /
@@ -45,12 +46,14 @@ void main() {
     final List<String> offenders = <String>[];
     int scanned = 0;
     for (final Directory root in roots) {
-      for (final FileSystemEntity entity in root.listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      for (final SourceFile entity in dartSourcesUnder(
+        root.path,
+        generated: GeneratedSources.include,
+      )) {
         scanned++;
-        final String path = entity.path.replaceAll(r'\', '/');
+        final String path = entity.path;
         if (allowed.contains(path)) continue;
-        final String code = entity.readAsStringSync();
+        final String code = entity.text;
         for (final RegExpMatch m in companion.allMatches(code)) {
           final String args = _balancedArgs(code, m.end - 1);
           if (markField.hasMatch(args)) {

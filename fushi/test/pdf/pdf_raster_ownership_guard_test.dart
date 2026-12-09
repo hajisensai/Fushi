@@ -26,11 +26,11 @@
 //      `decodeImageFromPixels` / `instantiateImageCodec` / `ImageByteFormat` / `toByteData(`），
 //      也不出现旧函数名 renderPagePng / bgraToPng；
 //   ③ pdf_raster.dart 的编码走 bgraEncode 且在 Isolate.run 里。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 const String kEnginePdfDir = 'packages/fushi_engine/lib/pdf/';
 const String kEnginePdfInternalDir = 'packages/fushi_engine/lib/pdf/src/';
@@ -56,22 +56,13 @@ const Set<String> kViewerAllowlist = <String>{
 
 /// 仓库根相对路径 → 去掉注释后的源码。
 Map<String, String> _dartSources() {
-  final List<Directory> roots = <Directory>[
-    Directory('lib'),
-    ...Directory('../packages').listSync().whereType<Directory>().map(
-      (Directory d) => Directory('${d.path}/lib'),
-    ),
-  ];
   final Map<String, String> out = <String, String>{};
-  for (final Directory root in roots.where((Directory d) => d.existsSync())) {
-    for (final File f in root.listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
-      final String norm = f.path.replaceAll('\\', '/');
-      final String rel = norm.startsWith('../')
-          ? norm.substring(3)
-          : 'fushi/$norm';
-      out[rel] = maskComments(f.readAsStringSync());
-    }
+  for (final SourceFile f in productDartSources()) {
+    final String norm = f.path;
+    final String rel = norm.startsWith('../')
+        ? norm.substring(3)
+        : 'fushi/$norm';
+    out[rel] = f.masked;
   }
   return out;
 }

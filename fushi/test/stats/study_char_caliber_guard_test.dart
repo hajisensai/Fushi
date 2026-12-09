@@ -6,7 +6,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2058 的**结构性**守卫：口径统一这件事本身此前零护栏。
@@ -253,31 +255,20 @@ void main() {
       final Map<String, int> found = <String, int>{};
       int scanned = 0;
 
-      void scan(Directory root, String prefix) {
-        if (!root.existsSync()) return;
-        for (final FileSystemEntity e in root.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          if (e.path.endsWith('.g.dart')) continue;
-          scanned++;
-          final String src = maskComments(e.readAsStringSync());
-          final int n = naked.allMatches(src).length;
-          if (n == 0) continue;
-          final String norm = e.path.replaceAll(r'\', '/');
-          found['$prefix${norm.substring(norm.indexOf('lib/'))}'] = n;
-        }
-      }
-
-      scan(Directory('lib'), '');
       final Directory pkgs = Directory('../packages');
       expect(
         pkgs.existsSync(),
         isTrue,
         reason: '../packages 不存在——测试的工作目录不是 fushi/，扫描面塌了',
       );
-      for (final FileSystemEntity pkg in pkgs.listSync()) {
-        if (pkg is! Directory) continue;
-        final String name = pkg.path.replaceAll(r'\', '/').split('/').last;
-        scan(Directory('${pkg.path}/lib'), 'packages/$name/');
+      for (final SourceFile f in productDartSources()) {
+        scanned++;
+        final int n = naked.allMatches(f.masked).length;
+        if (n == 0) continue;
+        final String prefix = f.path.startsWith('../packages/')
+            ? 'packages/${f.path.split('/')[2]}/'
+            : '';
+        found['$prefix${f.path.substring(f.path.indexOf('lib/'))}'] = n;
       }
       expectScanScale(
         scanned,

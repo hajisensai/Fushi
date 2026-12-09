@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2064：系统分享必须**只有一个入口** `FushiShare`。
@@ -38,14 +39,13 @@ void main() {
 
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String normalized = entity.path.replaceAll(r'\', '/');
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String normalized = entity.path;
       final String relative = 'lib/${normalized.split('lib/').last}';
       if (relative == entryPointPath) continue;
       scanned++;
 
-      final String source = entity.readAsStringSync();
+      final String source = entity.text;
       // 注释里对 `Share.share` 的引用不算违规，但**只能用等长词法掩码剥**：
       // 手写的 `line.indexOf('//')` 截断会把字符串字面量里的 `https://` 当成注释
       // 起点，把同一行后面真正的 `Share.share(` 一起吞掉（假绿），反过来又对块

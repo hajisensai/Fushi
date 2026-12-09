@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-2584：「查词浮层子项必须接对话框隐藏计数」这条缝的**收口守卫**。
@@ -89,13 +90,11 @@ String _read(String path) => File(path).readAsStringSync();
 /// `lib/` 下所有 `with DictionaryPageMixin` 的文件（正斜杠相对路径，已排序）。
 List<String> _discoverHosts() {
   final List<String> hits = <String>[];
-  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true)) {
-    if (e is! File || !e.path.endsWith('.dart')) continue;
-    final String raw = e.readAsStringSync();
+  for (final SourceFile e in dartSourcesUnder('lib')) {
     // 先做廉价子串预筛（lib/ 上千个文件，逐个词法掩码太慢），命中再掩码复核。
-    if (!raw.contains('DictionaryPageMixin')) continue;
-    if (!_kWithMixin.hasMatch(maskComments(raw))) continue;
-    hits.add(e.path.replaceAll(r'\', '/'));
+    if (!e.text.contains('DictionaryPageMixin')) continue;
+    if (!_kWithMixin.hasMatch(e.masked)) continue;
+    hits.add(e.path);
   }
   hits.sort();
   return hits;

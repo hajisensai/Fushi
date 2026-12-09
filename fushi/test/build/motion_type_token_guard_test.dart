@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/motion_gate_scan.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 守卫（2026-10-05 动效 / 排版统一为 M3E）：lib/ 下**不得新增**硬编码的动画
@@ -32,14 +33,10 @@ void main() {
   Map<String, int> scan(RegExp pattern) {
     final Map<String, int> counts = <String, int>{};
     int scanned = 0;
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File) continue;
-      final String path = e.path.replaceAll(r'\', '/');
-      if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String path = e.path;
       scanned++;
-      final String code = maskCommentsAndStrings(e.readAsStringSync());
+      final String code = e.maskedCode;
       final int n = identical(pattern, _curvePattern)
           ? _curveCount(path, code)
           : pattern.allMatches(code).length;
@@ -1001,9 +998,7 @@ class _S extends State<X> {
 }
 
 class _LibSource {
-  _LibSource(this.path, this.raw)
-    : code = maskCommentsAndStrings(raw),
-      library = libraryOf(path, raw);
+  _LibSource(this.path, this.raw, this.code) : library = libraryOf(path, raw);
 
   final String path;
 
@@ -1018,9 +1013,8 @@ class _LibSource {
 }
 
 List<_LibSource> _libSources() => <_LibSource>[
-  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true))
-    if (e is File && e.path.endsWith('.dart') && !e.path.endsWith('.g.dart'))
-      _LibSource(e.path.replaceAll(r'\', '/'), e.readAsStringSync()),
+  for (final SourceFile e in dartSourcesUnder('lib'))
+    _LibSource(e.path, e.text, e.maskedCode),
 ];
 
 /// lib/ 按库分组（主文件路径 → 库内全部文件的路径 → 原始源码）。

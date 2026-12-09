@@ -314,6 +314,57 @@ void main() {
       expect(text, isNot(contains('infra')));
     });
 
+    test('a batch its worker refused for memory is counted apart from a slot '
+        'held by another run, and what the node records hold against a node '
+        'now is shown (BUG-5977: 979 refusals read as slot clashes)', () {
+      final List<SchedTaskRecord> tasks = <SchedTaskRecord>[
+        _rec(_line('r1', queued: 0, started: 1, ended: 5, exit: 0)),
+        for (int i = 0; i < 3; i++)
+          _rec(
+            _line(
+              'r1',
+              queued: 0,
+              started: 1,
+              ended: 2,
+              outcome: 'busy',
+              infra:
+                  'memory: the machine has 9000 MB available, 0 MB of it '
+                  'held for other admitted work, and keeps 2048 MB free',
+            ),
+          ),
+        _rec(
+          _line(
+            'r1',
+            queued: 0,
+            started: 1,
+            ended: 2,
+            outcome: 'busy',
+            infra: 'busy: r1#1: busy: in use by dist_test run x',
+          ),
+        ),
+      ];
+      final SchedNodeStats s = schedNodeStats(
+        tasks,
+        since: weekAgo,
+        until: now,
+      ).single;
+      expect((s.busy, s.memoryRefused), (4, 3));
+      final String text = renderSchedNodeStats(
+        tasks,
+        since: weekAgo,
+        until: now,
+        health: const <String, String>{
+          'r2': 'quarantined after 3 infra failure(s) in a row',
+        },
+      );
+      expect(text, contains('; 1 busy (slot held by another run, never ran)'));
+      expect(text, contains('; 3 refused for memory by its worker'));
+      expect(
+        text,
+        contains('r2           now: quarantined after 3 infra failure(s)'),
+      );
+    });
+
     test('older lines without nodeSlots: the highest regular slot seen', () {
       final SchedNodeStats s = schedNodeStats(
         <SchedTaskRecord>[

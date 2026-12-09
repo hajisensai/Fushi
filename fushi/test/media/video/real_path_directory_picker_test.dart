@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;
 
 /// TODO-949 守卫：安卓「导入视频文件夹/选单个视频」改走**系统原生 SAF 选择器**
@@ -308,15 +309,11 @@ void main() {
     test(
       'production code never opens iOS media library via FileType.audio',
       () {
-        final Directory libDir = Directory('lib');
         final List<String> offenders = <String>[];
         int scanned = 0;
-        for (final FileSystemEntity entity in libDir.listSync(
-          recursive: true,
-        )) {
-          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        for (final SourceFile entity in dartSourcesUnder('lib')) {
           scanned++;
-          final String src = entity.readAsStringSync();
+          final String src = entity.text;
           if (src.contains('FileType.audio')) offenders.add(entity.path);
         }
 

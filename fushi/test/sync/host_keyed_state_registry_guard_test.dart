@@ -29,7 +29,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 final List<RegExp> _tokens = <RegExp>[
   RegExp(r'\bconnectedHostIdentity\('),
@@ -244,14 +245,9 @@ _users = <String, ({Set<String> states, String why})>{
   ),
 };
 
-List<Directory> _roots(Directory repo) => <Directory>[
-  Directory(p.join(repo.path, 'fushi', 'lib')),
-  for (final FileSystemEntity e in Directory(
-    p.join(repo.path, 'packages'),
-  ).listSync())
-    if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-      Directory(p.join(e.path, 'lib')),
-];
+/// 语料路径（相对 `fushi/`：`lib/...`、`../packages/...`）→ 登记表用的仓库根相对路径。
+String _repoRel(SourceFile e) =>
+    e.path.startsWith('../') ? e.path.substring(3) : 'fushi/${e.path}';
 
 bool _generated(String path) =>
     path.endsWith('.g.dart') ||
@@ -268,24 +264,16 @@ void main() {
     );
     final Set<String> users = <String>{};
     int scanned = 0;
-    for (final Directory root in _roots(repo)) {
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart') || _generated(e.path)) {
-          continue;
-        }
-        final String rel = p
-            .relative(e.path, from: repo.path)
-            .replaceAll(r'\', '/');
-        if (_exempt.contains(rel)) continue;
-        scanned++;
-        for (final String line in maskComments(
-          e.readAsStringSync(),
-        ).split('\n')) {
-          final String code = line.trimLeft();
-          if (_tokens.any((RegExp r) => r.hasMatch(code))) {
-            users.add(rel);
-            break;
-          }
+    for (final SourceFile e in productDartSources()) {
+      final String rel = _repoRel(e);
+      if (_generated(rel)) continue;
+      if (_exempt.contains(rel)) continue;
+      scanned++;
+      for (final String line in e.masked.split('\n')) {
+        final String code = line.trimLeft();
+        if (_tokens.any((RegExp r) => r.hasMatch(code))) {
+          users.add(rel);
+          break;
         }
       }
     }
@@ -308,59 +296,50 @@ void main() {
   });
 
   test('按 host 记账的存储只在存储文件里写，存储按 host 写只收 HostKeyedScope', () {
-    final Directory repo = Directory.current.parent;
     final Map<String, Set<String>> seen = <String, Set<String>>{};
     final Set<String> seenScoped = <String>{};
     final List<String> problems = <String>[];
     final RegExp entry = RegExp(r'\brunInHostKeyedScope\b');
     final RegExp ctor = RegExp(r'\bHostKeyedScope\._\(');
     final RegExp forTesting = RegExp(r'\bHostKeyedScope\.forTesting\(');
-    for (final Directory root in _roots(repo)) {
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart') || _generated(e.path)) {
-          continue;
-        }
-        final String rel = p
-            .relative(e.path, from: repo.path)
-            .replaceAll(r'\', '/');
-        final List<String> code = maskComments(
-          e.readAsStringSync(),
-        ).split('\n');
-        for (final MapEntry<RegExp, Map<String, String>> w
-            in _storageWrites.entries) {
-          if (code.any(w.key.hasMatch)) {
-            seen.putIfAbsent(w.key.pattern, () => <String>{}).add(rel);
-            if (!w.value.containsKey(rel)) {
-              problems.add(
-                '$rel 直接碰按 host 记账的存储（${w.key.pattern}）：改经存储的 HostKeyedScope API',
-              );
-            }
+    for (final SourceFile e in productDartSources()) {
+      final String rel = _repoRel(e);
+      if (_generated(rel)) continue;
+      final List<String> code = e.masked.split('\n');
+      for (final MapEntry<RegExp, Map<String, String>> w
+          in _storageWrites.entries) {
+        if (code.any(w.key.hasMatch)) {
+          seen.putIfAbsent(w.key.pattern, () => <String>{}).add(rel);
+          if (!w.value.containsKey(rel)) {
+            problems.add(
+              '$rel 直接碰按 host 记账的存储（${w.key.pattern}）：改经存储的 HostKeyedScope API',
+            );
           }
         }
-        const String home = 'fushi/lib/src/sync/host_keyed_scope.dart';
-        if (rel != home &&
-            rel != 'fushi/lib/src/sync/sync_repository.dart' &&
-            code.any(entry.hasMatch)) {
-          problems.add(
-            '$rel 直接调 runInHostKeyedScope：改用 SyncRepository.updateHostKeyedState',
-          );
-        }
-        if (rel != home && code.any(ctor.hasMatch)) {
-          problems.add('$rel 构造 HostKeyedScope：只有入口能构造');
-        }
-        if (rel != home && code.any(forTesting.hasMatch)) {
-          problems.add('$rel 在产品代码里用 HostKeyedScope.forTesting（绕过配对账本核对）');
-        }
-        final List<RegExp>? signatures = _scopedWrites[rel];
-        if (signatures != null) {
-          seenScoped.add(rel);
-          final String joined = code.join('\n');
-          for (final RegExp sig in signatures) {
-            if (!sig.hasMatch(joined)) {
-              problems.add(
-                '$rel 按 host 新建条目的写方法（${sig.pattern}）不再收 HostKeyedScope',
-              );
-            }
+      }
+      const String home = 'fushi/lib/src/sync/host_keyed_scope.dart';
+      if (rel != home &&
+          rel != 'fushi/lib/src/sync/sync_repository.dart' &&
+          code.any(entry.hasMatch)) {
+        problems.add(
+          '$rel 直接调 runInHostKeyedScope：改用 SyncRepository.updateHostKeyedState',
+        );
+      }
+      if (rel != home && code.any(ctor.hasMatch)) {
+        problems.add('$rel 构造 HostKeyedScope：只有入口能构造');
+      }
+      if (rel != home && code.any(forTesting.hasMatch)) {
+        problems.add('$rel 在产品代码里用 HostKeyedScope.forTesting（绕过配对账本核对）');
+      }
+      final List<RegExp>? signatures = _scopedWrites[rel];
+      if (signatures != null) {
+        seenScoped.add(rel);
+        final String joined = code.join('\n');
+        for (final RegExp sig in signatures) {
+          if (!sig.hasMatch(joined)) {
+            problems.add(
+              '$rel 按 host 新建条目的写方法（${sig.pattern}）不再收 HostKeyedScope',
+            );
           }
         }
       }

@@ -3755,6 +3755,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       normCharLength: cue == null
           ? null
           : (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
+      subtitleTracks: _favoriteSubtitleTracksFor(cue),
     );
   }
 

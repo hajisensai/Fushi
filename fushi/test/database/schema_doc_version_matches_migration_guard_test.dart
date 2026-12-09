@@ -190,6 +190,24 @@ void main() {
       isEmpty,
       reason: 'onUpgrade 里的台阶头要写 `if (due(N))`，不要写 `if (from < N)`',
     );
+    // 自检：锁包装层与阶梯同在时，判据认得出阶梯里的裸台阶头、不被包装层带偏。
+    expect(
+      _MigrationIndex.rawFromHeads('''
+class FushiDatabase {
+  MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, to) => lock(() => _upgradeLadderMigration.onUpgrade(m, from, to)),
+  );
+  MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
+    onUpgrade: (m, from, to) async {
+      bool due(int version) => from < version && version <= to;
+      if (due(7)) {}
+      if (from < 9) {}
+    },
+  );
+}
+'''),
+      <String>['from < 9'],
+    );
   });
 
   test('tables.dart 里确实有一批 doc 声明了版本号（判据塌成空集必须红）', () {

@@ -61,9 +61,11 @@ fushi/assets/attribution/tmdb/blue_square_1.svg binary
 # i18n json 按 key 三方合并（fushi/tool/i18n_merge_driver.dart）。
 fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json
 
-# docs/BUGS.md 是生成的索引表：按索引行（文件名）三方合并，行序与计数行重新生成
-# （`tool/bug.dart merge-index`）。不能按行合并：以前的 merge=union 两边各加一条就把两边的
-# 计数行都留下、两边都带进同一条就重复那一行（develop 上一度 16 行计数、BUG-5653 两行）。
+# docs/BUGS.md 是生成的索引表，只有一个写入方：develop 上的 bug-number-settle.yml（2026-12-08）。
+# PR 不改索引区，所以 PR 与 develop 两边至多一边改它，GitHub 的按行合并就不冲突——不靠本驱动
+# （GitHub 不认它）。本驱动只兜本地合并里两边都改过索引的情况（旧流程留下的分支）：按索引行
+# （文件名）三方合并，行序与计数行重新生成（`tool/bug.dart merge-index`）。不能按行合并：以前的
+# merge=union 两边各加一条就把两边的计数行都留下、两边都带进同一条就重复那一行。
 docs/BUGS.md merge=fushi-bugs-index
 # ci/patches/hosted 下是对 pub 包源文件的整文件覆盖，逐字保留上游（含行尾空白），升级时才能直接 diff 出本仓改动。
 ci/patches/hosted/** -whitespace

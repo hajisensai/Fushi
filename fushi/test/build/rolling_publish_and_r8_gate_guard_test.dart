@@ -51,7 +51,7 @@ void main() {
     expect(
       body,
       contains(
-        r'if ! changed="$(git diff --name-only "$BASE_SHA"...HEAD)"; then',
+        r'if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then',
       ),
     );
     expect(body, contains('echo "needed=true"'));

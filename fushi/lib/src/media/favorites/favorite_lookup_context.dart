@@ -1,3 +1,4 @@
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 /// 收藏一个词时所处的上下文：查词所在的原句与它的定位锚点。
@@ -17,12 +18,18 @@ class FavoriteLookupContext {
     this.sectionIndex,
     this.normCharOffset,
     this.normCharLength,
+    this.subtitleTracks,
   });
 
   final String sentence;
   final int? sectionIndex;
   final int? normCharOffset;
   final int? normCharLength;
+
+  /// 收藏那一刻 [sentence] 时间窗内的主 / 副字幕原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）：只有带字幕流的宿主（视频页）给，随收藏词
+  /// 冻结进 `favorite_words`，批量制卡渲染 `{primary-subtitle}` / `{secondary-subtitle}`。
+  final SubtitleTrackTexts? subtitleTracks;
 }
 
 /// 一次查词结果的首个词头（表记 + 读音）。收藏句时用它记下「这句是因为哪个词收藏

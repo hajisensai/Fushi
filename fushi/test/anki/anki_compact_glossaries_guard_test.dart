@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// issue #1432 源码守卫：制卡「紧凑释义」开关只在 Dart 侧落地。
 ///
 /// 根因是 popup.js 导出释义时判断 `window.compactGlossariesAnki`，而生产代码从来
@@ -38,14 +40,10 @@ void main() {
     );
     final List<String> roots = <String>['lib', '../packages/fushi_anki/lib'];
     final List<String> offenders = <String>[];
-    for (final String root in roots) {
-      for (final FileSystemEntity f in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String src = f.readAsStringSync();
-        if (rawPassThrough.hasMatch(src)) offenders.add(f.path);
-      }
+    for (final SourceFile f in <SourceFile>[
+      for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+    ]) {
+      if (rawPassThrough.hasMatch(f.text)) offenders.add(f.path);
     }
     expect(
       offenders,

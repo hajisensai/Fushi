@@ -4,12 +4,10 @@
 // tests-for-changes: packages/fushi_engine/lib/**
 // tests-for-changes: packages/fushi_server/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
-import '../helpers/storage_derivation_scan.dart';
+import '../helpers/source_corpus.dart';
 
 /// 第 3 批 D2-app 守卫：本地发音库副本（`local_audio_<n>.db` 及旁文件）的名字与落点各只有一处
 /// 声明。
@@ -33,8 +31,8 @@ void main() {
   const String owner =
       'packages/fushi_engine/lib/sync/local_audio_library_store.dart';
 
-  late final List<File> sources = <File>[
-    for (final String root in scanRoots) ...dartSourcesUnder(root),
+  late final List<SourceFile> sources = <SourceFile>[
+    for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),
   ];
 
   test('扫描规模哨兵（cwd = fushi/）', () {
@@ -50,9 +48,8 @@ void main() {
   test('副本名的正则只在引擎声明一处', () {
     final RegExp literal = RegExp(r'local_audio_\\{1,2}d');
     final List<String> hits = <String>[
-      for (final File f in sources)
-        if (!posixPath(f).endsWith(owner) && literal.hasMatch(codeOf(f)))
-          posixPath(f),
+      for (final SourceFile f in sources)
+        if (!f.path.endsWith(owner) && literal.hasMatch(f.masked)) f.path,
     ];
     expect(
       hits,
@@ -68,11 +65,11 @@ void main() {
     final RegExp listing = RegExp(r'\.list(?:Sync)?\(');
     final List<String> listers = <String>[];
     final List<String> hits = <String>[];
-    for (final File f in sources) {
-      final String code = codeOf(f);
+    for (final SourceFile f in sources) {
+      final String code = f.masked;
       if (!copyName.hasMatch(code) || !listing.hasMatch(code)) continue;
-      listers.add(posixPath(f));
-      if (!code.contains('localAudioLibraries')) hits.add(posixPath(f));
+      listers.add(f.path);
+      if (!code.contains('localAudioLibraries')) hits.add(f.path);
     }
     expect(listers, isNotEmpty, reason: '判据失效：至少备份打包 / 布局步骤会按副本名列目录');
     expect(

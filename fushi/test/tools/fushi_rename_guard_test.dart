@@ -26,6 +26,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 // ---------------------------------------------------------------------------
@@ -590,15 +591,18 @@ void main() {
 
   setUpAll(() {
     for (final String root in _scanRoots) {
-      final Directory dir = Directory(root);
-      expect(dir.existsSync(), isTrue, reason: '扫描根缺失：$root（包被改名/移动了？）');
-      for (final File f
-          in dir
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))) {
+      expect(
+        Directory(root).existsSync(),
+        isTrue,
+        reason: '扫描根缺失：$root（包被改名/移动了？）',
+      );
+      // 生成文件也扫：旧代号要在所有随包发出去的代码里零残留，生成物同样算。
+      for (final SourceFile f in dartSourcesUnder(
+        root,
+        generated: GeneratedSources.include,
+      )) {
         maskedByGuardPath[_guardPath(root, f.path)] =
-            maskCommentsAndScriptLines(f.readAsStringSync());
+            maskCommentsAndScriptLines(f.text);
       }
     }
   });

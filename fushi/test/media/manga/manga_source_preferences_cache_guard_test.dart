@@ -23,6 +23,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 const String _repositoryRoot = '..';
@@ -61,23 +63,20 @@ final RegExp _rawSqlWrite = RegExp(
   caseSensitive: false,
 );
 
-Iterable<File> _libraryDartFiles() sync* {
-  final List<Directory> roots = <Directory>[
-    Directory('$_repositoryRoot/fushi/lib'),
-    for (final Directory package in Directory(
-      '$_repositoryRoot/packages',
-    ).listSync().whereType<Directory>()) ...<Directory>[
-      Directory('${package.path}/lib'),
-      Directory('${package.path}/bin'),
-    ],
-  ].where((Directory dir) => dir.existsSync()).toList();
-  for (final Directory root in roots) {
-    for (final FileSystemEntity entity in root.listSync(recursive: true)) {
-      if (entity is! File) continue;
-      if (!entity.path.endsWith('.dart')) continue;
-      yield entity;
-    }
-  }
+/// app 与各包的 `lib/`、`bin/` 下的手写 Dart 源码（共享语料；生成文件不进语料——
+/// 它们既不会写原始 SQL，表对象引用也本来就是放行的，见 [_generatedSuffix]）。
+Iterable<SourceFile> _libraryDartFiles() sync* {
+  yield* productDartSources();
+  yield* <SourceFile>[
+    for (final String corpusRoot in <String>[
+      for (final Directory package in Directory(
+        '$_repositoryRoot/packages',
+      ).listSync().whereType<Directory>())
+        if (Directory('${package.path}/bin').existsSync())
+          '${package.path}/bin',
+    ])
+      ...dartSourcesUnder(corpusRoot),
+  ];
 }
 
 String _normalized(String path) => path.replaceAll(r'\', '/');
@@ -164,8 +163,8 @@ void main() {
     final List<String> offenders = <String>[];
     bool sawOwner = false;
     int ownerReferences = 0;
-    for (final File file in _libraryDartFiles()) {
-      final String src = file.readAsStringSync();
+    for (final SourceFile file in _libraryDartFiles()) {
+      final String src = file.text;
       if (_normalized(file.path).endsWith(_ownerSuffix)) {
         sawOwner = true;
         ownerReferences += _tableGetter
@@ -250,8 +249,8 @@ extension on FushiDatabase {
 
   test('库代码不以原始 SQL 写 manga_source_preferences', () {
     final List<String> offenders = <String>[];
-    for (final File file in _libraryDartFiles()) {
-      final String src = maskComments(file.readAsStringSync());
+    for (final SourceFile file in _libraryDartFiles()) {
+      final String src = file.masked;
       for (final RegExpMatch match in _rawSqlWrite.allMatches(src)) {
         offenders.add('${file.path}: ${match.group(0)}');
       }

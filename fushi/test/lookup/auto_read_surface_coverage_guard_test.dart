@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-1210 守卫：**每一个查词表面都必须明确声明它接不接自动朗读**。
 ///
@@ -117,14 +118,16 @@ void main() {
     final Set<String> hits = <String>{};
     scannedFiles = 0;
     // 互联远程查词服务已抽到 fushi_engine：两棵树都在扫描面里，rel 路径与表键同形。
-    for (final FileSystemEntity e in <Directory>[
-      Directory('lib'),
-      Directory('../packages/fushi_engine/lib'),
-    ].expand((Directory d) => d.listSync(recursive: true))) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
+    for (final SourceFile e in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
       scannedFiles++;
-      final String rel = e.path.replaceAll('\\', '/');
-      final String source = e.readAsStringSync();
+      final String rel = e.path;
+      final String source = e.text;
       // 便宜的预筛：掩码只会**减少**命中、绝不会新增，所以整文件连这个符号都没有
       // 就不必逐字符扫（lib/ 有好几 MB，全量词法掩码会明显拖慢这条守卫）。
       if (!source.contains('searchDictionary(') &&
@@ -133,7 +136,7 @@ void main() {
       }
       // 注释里的同名文本不算调用点（maskComments 是词法扫描：行注释、行尾注释、
       // 块注释一并换成等长空白）。调用可能被格式化成多行，所以按整份源码匹配。
-      if (lookupCall.hasMatch(maskComments(source))) hits.add(rel);
+      if (lookupCall.hasMatch(e.masked)) hits.add(rel);
     }
     return hits;
   }

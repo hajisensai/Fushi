@@ -37,6 +37,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart' show fail;
 
 import 'ast_receiver.dart';
+import 'source_corpus.dart';
 import 'source_mask.dart';
 
 /// 一份或一组（主壳 + `part`）解析好的 Dart 源码；每个文件**各自**解析成一个
@@ -286,18 +287,15 @@ class DartSource {
         '(?<![\\w\$])${RegExp.escape(name)}(?![\\w\$])',
       );
       final Set<String> mine = _paths.values.toSet();
-      final List<File> files =
-          lib
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))
-              .toList()
-            ..sort((File a, File b) => a.path.compareTo(b.path));
-      for (final File f in files) {
+      // 落点提示也认生成文件里的声明（slang / drift 生成的类同样是「可能的新落点」）。
+      for (final SourceFile f in dartSourcesUnder(
+        'lib',
+        generated: GeneratedSources.include,
+      )) {
         if (elsewhere.length >= 8) break;
         final String path = _normalizePath(f.path);
         if (mine.contains(path)) continue;
-        final String text = f.readAsStringSync();
+        final String text = f.text;
         if (!word.hasMatch(text)) continue;
         final CompilationUnit unit = parseString(
           content: text.replaceAll('\r\n', '\n'),

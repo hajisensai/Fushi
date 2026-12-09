@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' as ast;
+
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,8 +24,11 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
+import '../helpers/ast_receiver.dart' show isBareCall;
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/motion_gate_scan.dart' show libraryOf;
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// BUG-5968：查词弹窗的键盘绑定（上 / 下一个词条、制卡、发音）在每个 app 内宿主上都要
 /// 按得动——此前只有视频页手接的制卡一个键可达，「上 / 下一个词条」「发音」在设置里配得
@@ -387,13 +392,12 @@ void main() {
     };
 
     Iterable<({String path, String src})> libSources() sync* {
-      for (final FileSystemEntity f in Directory(
+      for (final SourceFile f in dartSourcesUnder(
         'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String path = f.path.replaceAll(r'\', '/');
-        if (coreFiles.contains(path)) continue;
-        yield (path: path, src: maskCommentsAndStrings(f.readAsStringSync()));
+        generated: GeneratedSources.include,
+      )) {
+        if (coreFiles.contains(f.path)) continue;
+        yield (path: f.path, src: f.maskedCode);
       }
     }
 
@@ -411,30 +415,60 @@ void main() {
     }
 
     test('带覆盖层的界面上不拿 resolve / resolveAll 解析键盘或手柄输入', () {
-      final RegExp call = RegExp(
-        r'\.resolve(?:All)?\(\s*(?:ShortcutSurface\.(\w+)|(surface))\s*,',
-      );
+      // 调用点按语法树取（注释 / 字符串里的同名文本不是 AST 节点），不用正则从原文
+      // 捕获界面名（regex_declaration_body_guard_test）：带接收者的 resolve / resolveAll，
+      // 第一个实参是 `ShortcutSurface.<界面>` 字面量或名为 `surface` 的变量，且后面还有实参。
       final List<String> offenders = <String>[];
       int checked = 0;
-      for (final ({String path, String src}) f in libSources()) {
-        for (final RegExpMatch m in call.allMatches(f.src)) {
+      for (final SourceFile f in dartSourcesUnder(
+        'lib',
+        generated: GeneratedSources.include,
+      )) {
+        if (coreFiles.contains(f.path)) continue;
+        final String code = f.maskedCode;
+        if (!code.contains('.resolve')) continue;
+        for (final ast.MethodInvocation call in nodesOf<ast.MethodInvocation>(
+          f.unit,
+        )) {
+          final String name = call.methodName.name;
+          if (isBareCall(call) || (name != 'resolve' && name != 'resolveAll')) {
+            continue;
+          }
+          final List<ast.Argument> args = call.argumentList.arguments;
+          if (args.length < 2) continue;
+          final ast.Argument first = args.first;
+          final String? literal = switch (first) {
+            ast.PrefixedIdentifier(
+              :final ast.SimpleIdentifier prefix,
+              :final ast.SimpleIdentifier identifier,
+            )
+                when prefix.name == 'ShortcutSurface' =>
+              identifier.name,
+            _ => null,
+          };
+          if (literal == null &&
+              !(first is ast.SimpleIdentifier && first.name == 'surface')) {
+            continue;
+          }
           checked++;
-          final String text = callText(f.src, f.src.indexOf('(', m.start));
-          if (text.contains('MouseShortcutInput(')) continue;
-          final String? literal = m.group(1);
+          if (call.argumentList.arguments.any(
+            (ast.Argument a) => a.toSource().contains('MouseShortcutInput('),
+          )) {
+            continue;
+          }
           if (literal != null) {
             final ShortcutSurface surface = ShortcutSurface.values.byName(
               literal,
             );
             if (!hasOverlay(surface)) continue;
             if (surface == ShortcutSurface.appRoot &&
-                (f.src.contains('tryDictionaryPopupShortcut(') ||
-                    f.src.contains('tryDictionaryPopupGamepadButton('))) {
+                (code.contains('tryDictionaryPopupShortcut(') ||
+                    code.contains('tryDictionaryPopupGamepadButton('))) {
               continue;
             }
           }
-          final int line = '\n'.allMatches(f.src.substring(0, m.start)).length;
-          offenders.add('${f.path}:${line + 1}');
+          final int line = f.unit.lineInfo.getLocation(call.offset).lineNumber;
+          offenders.add('${f.path}:$line');
         }
       }
       expect(checked, greaterThan(0), reason: '扫描没命中任何调用，守卫失效');

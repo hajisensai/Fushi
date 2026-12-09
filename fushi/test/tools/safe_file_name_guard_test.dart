@@ -25,6 +25,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 手写黑名单字符类的指纹子串（覆盖历史上出现过的全部排列变体）。
@@ -84,13 +85,9 @@ void main() {
     ];
 
     final List<String> violations = <String>[];
-    final Iterable<File> files = <File>[
-      for (final String rel in scanRoots)
-        if (Directory(rel).existsSync())
-          ...Directory(rel)
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart')),
+    final List<SourceFile> files = <SourceFile>[
+      for (final String corpusRoot in scanRoots)
+        ...dartSourcesUnder(corpusRoot),
     ];
     expectScanScale(
       files.length,
@@ -98,12 +95,10 @@ void main() {
       atLeast: 1120,
       measured: 1401,
     );
-    for (final File f in files) {
-      final String rel = f.path.replaceAll(r'\', '/');
+    for (final SourceFile f in files) {
+      final String rel = f.path;
       if (rel == _allowedFile || rel.endsWith('/$_allowedFile')) continue;
-      for (final String hit in findWindowsFileNameBlacklistRegExps(
-        f.readAsStringSync(),
-      )) {
+      for (final String hit in findWindowsFileNameBlacklistRegExps(f.text)) {
         violations.add('$rel:$hit');
       }
     }

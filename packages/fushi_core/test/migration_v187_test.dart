@@ -11,6 +11,8 @@
 //   登记的音频都在这个身份的派生持久目录里且都不在了的身份整个删掉（含从对端下载、uid 是对端
 //   键的配对行）；音频还在的愈合态、还有 audiobooks 行的、引用导入（音频在目录外）的、独立
 //   字幕书一律不动；宿主没登记有声书区域时什么都不删；再跑一遍不再删。
+// - 段 6：`favorite_sentences` / `favorite_words` 的 `primary_subtitle` / `secondary_subtitle` 补齐、
+//   存量收藏一个不丢且新列为 NULL（不回填）；新列可写可读；再开不出错。
 import 'dart:convert';
 import 'dart:io';
 
@@ -54,6 +56,7 @@ void main() {
   group('段 2：游戏封面来源', _galgameCoverOrigin);
   group('段 3：根外路径规范形 + video_books(video_path) 索引', _externalPathCanonical);
   group('段 5：删有声书漏下的配对行', _orphanedPairedSrtRows);
+  group('段 6：收藏句 / 收藏词主 / 副字幕原文', _favoriteSubtitleColumns);
 }
 
 void _webMineQueueSubtitleColumns() {
@@ -543,5 +546,120 @@ void _orphanedPairedSrtRows() {
     );
     addTearDown(db.close);
     expect(await srtUids(db), <String>{'srtbook_epub_A'});
+  });
+}
+
+void _favoriteSubtitleColumns() {
+  late Directory tmp;
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v187_fav_'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄延迟释放：留给系统临时目录清理。
+    }
+  });
+
+  const List<String> subtitleColumns = <String>[
+    'primary_subtitle',
+    'secondary_subtitle',
+  ];
+
+  test('DDL：收藏句 / 收藏词主 / 副字幕原文列补齐，存量行不丢、新列为空（不回填）；新列往返；重开幂等', () async {
+    final FushiDatabase seed = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    await seed.customStatement(
+      'INSERT INTO favorite_sentences (id, sentence, book_title, created_at_us, '
+      "book_key, norm_char_offset, norm_char_length, source) VALUES ('hl_1', "
+      "'行くぞ', 'Ep1', 1, 'video/a', 1000, 900, 'video')",
+    );
+    await seed.addFavoriteWord(
+      expression: '行く',
+      reading: 'いく',
+      glossary: 'go',
+      sourceType: 'video',
+      dateKey: '2026-12-07',
+      sentence: '行くぞ',
+      normCharOffset: 1000,
+      normCharLength: 900,
+    );
+    // 退回 v186 的表形：去掉本段四列，user_version 回拨。
+    for (final String table in <String>[
+      'favorite_sentences',
+      'favorite_words',
+    ]) {
+      for (final String column in subtitleColumns) {
+        await seed.customStatement('ALTER TABLE $table DROP COLUMN $column');
+      }
+    }
+    await seed.customStatement('PRAGMA user_version = 186');
+    expect(
+      await _columns(seed, 'favorite_sentences'),
+      isNot(contains('primary_subtitle')),
+    );
+    expect(
+      await _columns(seed, 'favorite_words'),
+      isNot(contains('secondary_subtitle')),
+    );
+    await seed.close();
+
+    FushiDatabase db = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    for (final String table in <String>[
+      'favorite_sentences',
+      'favorite_words',
+    ]) {
+      expect(await _columns(db, table), containsAll(subtitleColumns));
+    }
+    final FavoriteSentenceRow sentence = await db
+        .select(db.favoriteSentences)
+        .getSingle();
+    expect(sentence.sentence, '行くぞ');
+    expect(sentence.normCharOffset, 1000);
+    expect(sentence.primarySubtitle, isNull, reason: '存量不回填');
+    expect(sentence.secondarySubtitle, isNull);
+    final FavoriteWordRow word = await db.select(db.favoriteWords).getSingle();
+    expect(word.expression, '行く');
+    expect(word.sentence, '行くぞ');
+    expect(word.primarySubtitle, isNull, reason: '存量不回填');
+    expect(word.secondarySubtitle, isNull);
+
+    // 新列可写可读：收藏词经写口冻结，空串归成 NULL。
+    await db.addFavoriteWord(
+      expression: '来る',
+      reading: 'くる',
+      glossary: 'come',
+      sourceType: 'video',
+      dateKey: '2026-12-07',
+      sentence: '来たぞ',
+      primarySubtitle: '来たぞ',
+      secondarySubtitle: '',
+    );
+    await db.customStatement(
+      'UPDATE favorite_sentences SET primary_subtitle = ?, '
+      "secondary_subtitle = ? WHERE id = 'hl_1'",
+      <Object?>['行くぞ', "Let's go"],
+    );
+    await db.close();
+
+    // 再开一次：台阶按列存在性守卫、不重跑也不出错，写进去的值还在。
+    db = FushiDatabase(tmp.path, hostContext: DatabaseHostContext.forTests());
+    addTearDown(db.close);
+    final FavoriteWordRow fresh = await (db.select(
+      db.favoriteWords,
+    )..where(($FavoriteWordsTable t) => t.expression.equals('来る'))).getSingle();
+    expect(fresh.primarySubtitle, '来たぞ');
+    expect(fresh.secondarySubtitle, isNull);
+    final FavoriteSentenceRow updated = await db
+        .select(db.favoriteSentences)
+        .getSingle();
+    expect(updated.primarySubtitle, '行くぞ');
+    expect(updated.secondarySubtitle, "Let's go");
   });
 }

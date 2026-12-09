@@ -1,9 +1,9 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 偏好 `view_mode`（冻结名）的键、缺省值与编解码只在 [ReaderViewMode] 写一次：阅读器
 /// 设置与阅读器 source 的回退读写都经 readPreference / writePreference。
@@ -41,13 +41,11 @@ void main() {
 
   test('lib/ spells the view_mode preference key only in ReaderViewMode', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String rel = e.path.replaceAll('\\', '/');
+    // 守的是手写代码里不再拼这个偏好键；生成文件（语料默认不收）不是手写。
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String rel = e.path;
       if (rel == 'lib/src/reader/reader_view_mode.dart') continue;
-      if (e.readAsStringSync().contains("'view_mode'")) offenders.add(rel);
+      if (e.text.contains("'view_mode'")) offenders.add(rel);
     }
     expect(offenders, isEmpty);
   });

@@ -272,6 +272,9 @@ void main() {
       expect(row.bookKey, 'https://www.youtube.com/watch?v=abc');
       expect(row.bookTitle, '歌');
       expect(row.chapterLabel, 'YouTube');
+      // v187：扩展只有一条字幕流（主字幕），收藏的这句就是它的原文；没有副字幕。
+      expect(row.primarySubtitle, '夏が来た');
+      expect(row.secondarySubtitle, isNull);
       expect(row.normCharOffset, 83000);
       expect(row.normCharLength, 2500);
       expect(row.dateKey, FushiDatabase.statDateKeyOf(now));

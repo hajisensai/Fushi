@@ -11,8 +11,21 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/raw_status_branch_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
+
+/// 各包的 `lib` 根（`../packages/<包>/lib`，工作目录是 `fushi/`）：[productSourceRoots] 去掉 app 自己的 `lib`。
+List<String> _packageLibRoots() => <String>[
+  for (final String root in productSourceRoots())
+    if (root != 'lib') root,
+];
+
+/// 语料路径（相对 `fushi/`）→ 相对仓库根的路径（`packages/…` / `fushi/lib/…`）。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring('../'.length)
+    : 'fushi/$corpusPath';
 
 /// 守卫：第一方 Rust 原生库的报错通道两头都接上（审计 rust-ffi-core-crate 复审）。
 ///
@@ -159,13 +172,9 @@ void main() {
 
   test('Dart：每个接了 ffi_exports! 的库的 spec 都声明 exportsPrefix', () {
     final StringBuffer dart = StringBuffer();
-    for (final Directory pkg in Directory(
-      p.join(repo, 'packages'),
-    ).listSync().whereType<Directory>()) {
-      final Directory lib = Directory(p.join(pkg.path, 'lib'));
-      if (!lib.existsSync()) continue;
-      for (final File f in lib.listSync(recursive: true).whereType<File>()) {
-        if (f.path.endsWith('.dart')) dart.writeln(f.readAsStringSync());
+    for (final String libRoot in _packageLibRoots()) {
+      for (final SourceFile f in dartSourcesUnder(libRoot)) {
+        dart.writeln(f.text);
       }
     }
     final String all = dart.toString();
@@ -413,24 +422,17 @@ void main() {
 
   test('Dart：绑定不自己判返回码成败，一律经 NativeCalls（按语句查，无豁免）', () {
     final List<String> stray = <String>[];
-    final List<String> bindingRoots = <String>[];
-    for (final Directory pkg in Directory(
-      p.join(repo, 'packages'),
-    ).listSync().whereType<Directory>()) {
-      final Directory lib = Directory(p.join(pkg.path, 'lib'));
-      if (!lib.existsSync()) continue;
-      final bool declaresExports = lib
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart'))
-          .any(
-            (File f) =>
-                RegExp(r"exportsPrefix:\s*'").hasMatch(f.readAsStringSync()),
-          );
-      if (declaresExports) {
-        bindingRoots.add(p.relative(lib.path, from: repo));
-      }
-    }
+    // 绑定包的 lib（语料根，相对 `fushi/`）；[bindingRoots] 是同一批的仓库根相对写法。
+    final List<String> bindingLibRoots = <String>[
+      for (final String libRoot in _packageLibRoots())
+        if (dartSourcesUnder(
+          libRoot,
+        ).any((SourceFile f) => RegExp(r"exportsPrefix:\s*'").hasMatch(f.text)))
+          libRoot,
+    ];
+    final List<String> bindingRoots = <String>[
+      for (final String bindingLib in bindingLibRoots) _repoRel(bindingLib),
+    ];
     expect(
       bindingRoots.map((String r) => r.replaceAll(r'\', '/')),
       containsAll(<String>[
@@ -441,13 +443,10 @@ void main() {
     );
     final Set<String> neverHelpers = <String>{};
     void scan(String root, {required bool bindings}) {
-      final Directory dir = Directory(p.join(repo, root));
-      if (!dir.existsSync()) return;
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+      for (final SourceFile f in dartSourcesUnder(root)) {
+        final String rel = _repoRel(f.path);
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final String source = f.readAsStringSync();
+        final String source = f.text;
         for (final SourceStatement s in dartStatements(source)) {
           final bool bad = bindings
               ? _selfJudgesStatus(s.code) || _throwsBareStatus(s.text)
@@ -469,11 +468,8 @@ void main() {
     // 等于就地 throw；跨文件互相转调的同样收进来）。
     neverHelpers.addAll(
       neverReturningFunctions(<String>[
-        for (final String root in bindingRoots)
-          for (final File f in Directory(
-            p.join(repo, root),
-          ).listSync(recursive: true).whereType<File>())
-            if (f.path.endsWith('.dart')) f.readAsStringSync(),
+        for (final String root in bindingLibRoots)
+          for (final SourceFile f in dartSourcesUnder(root)) f.text,
       ]),
     );
     expect(
@@ -481,10 +477,10 @@ void main() {
       isNot(contains('throwFfcStatus')),
       reason: '返回码只经 NativeCalls.classify 定性，不另立按码抛的 helper',
     );
-    for (final String root in bindingRoots) {
+    for (final String root in bindingLibRoots) {
       scan(root, bindings: true);
     }
-    scan('fushi/lib', bindings: false);
+    scan('lib', bindings: false);
     expect(
       stray,
       isEmpty,
@@ -498,24 +494,12 @@ void main() {
 
   test('Dart：NativeCallException 只在 NativeCalls 里构造', () {
     final List<String> stray = <String>[];
-    final List<String> roots = <String>[
-      'fushi/lib',
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        p.relative(p.join(pkg.path, 'lib'), from: repo),
-    ];
-    for (final String root in roots) {
-      final Directory dir = Directory(p.join(repo, root));
-      if (!dir.existsSync()) continue;
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
-        if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        for (final SourceStatement s in dartStatements(f.readAsStringSync())) {
-          if (RegExp(r'\bNativeCallException\s*\(').hasMatch(s.code)) {
-            stray.add('$rel:${s.line}');
-          }
+    for (final SourceFile f in productDartSources()) {
+      final String rel = _repoRel(f.path);
+      if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
+      for (final SourceStatement s in dartStatements(f.text)) {
+        if (RegExp(r'\bNativeCallException\s*\(').hasMatch(s.code)) {
+          stray.add('$rel:${s.line}');
         }
       }
     }

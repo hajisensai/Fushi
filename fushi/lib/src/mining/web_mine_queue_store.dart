@@ -242,13 +242,10 @@ String? _nonEmpty(String? value) =>
 
 /// 队列行上冻结的主 / 副字幕原文（[WebMineQueueStore.enqueue] 的逆）。两列都空 = null。
 extension WebMineQueueRowSubtitleTracks on WebMineQueueRow {
-  SubtitleTrackTexts? get subtitleTracks {
-    final SubtitleTrackTexts texts = SubtitleTrackTexts(
-      primary: _nonEmpty(primarySubtitle),
-      secondary: _nonEmpty(secondarySubtitle),
-    );
-    return texts.isEmpty ? null : texts;
-  }
+  SubtitleTrackTexts? get subtitleTracks => SubtitleTrackTexts.ofStored(
+    primary: primarySubtitle,
+    secondary: secondarySubtitle,
+  );
 }
 
 /// 行里冻结的 Anki 字段映射。

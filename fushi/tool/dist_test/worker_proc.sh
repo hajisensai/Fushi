@@ -53,6 +53,10 @@ WP_PEAK_NONE='::fushi-dist peak-none::'
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# Another work is still at work on the checkout (wp_claim): turned away
+# before anything started, `busy: ` on stderr -- the scheduler's
+# kDistShimBusy, a "for now", never a verdict on the work.
+WP_BUSY_EXIT=75
 # The kernel's OOM killer ended processes on the machine while the work ran
 # (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
 # to stderr as the work ends; a red result then is no verdict.
@@ -62,6 +66,30 @@ WP_OOM_KILL='::fushi-dist oom-kill::'
 # not kill it (sched_worker_config.dart kDistKilledMarker): `<marker>
 # <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
 WP_KILLED='::fushi-dist killed::'
+# The work's exit code, the last line on stdout of a script that started
+# work (sched_worker_config.dart kDistExitMarker, DistExitLine):
+# `<marker> <nonce> <exit code>`. The scheduler judges the work by it, so a
+# 255 of the work's own is red and not a dropped link, and a missing line
+# with ssh's 255 / -1 is the link or a signal (BUG-5974). Written by wp_exit
+# only; never on a turn-down before the work starts (busy, refused, short of
+# memory), whose tags stand. <nonce> is the one the scheduler sent for this
+# step (DIST_EXIT_NONCE): taken out of the environment here, before any work
+# starts, so nothing the work prints can carry it -- a test or a build log
+# that prints a marker line cannot pass for the step's end. No nonce sent
+# (a shim, which takes no environment; a scheduler before generation 37):
+# no line at all.
+WP_EXIT='::fushi-dist exit::'
+WP_EXIT_NONCE=
+if [[ "${DIST_EXIT_NONCE:-}" =~ ^[0-9a-f]{16,64}$ ]]; then
+  WP_EXIT_NONCE=$DIST_EXIT_NONCE
+fi
+unset DIST_EXIT_NONCE
+# worker_run.sh: its batch's temp directory, or what it put there, was gone
+# when the batch ended (kDistTmpGoneMarker): `<marker> <what>`; and each
+# earlier batch's temp directory it removed before it started
+# (kDistSweptMarker): `<marker> <path>` (BUG-5973).
+WP_TMP_GONE='::fushi-dist tmp-gone::'
+WP_SWEPT='::fushi-dist swept::'
 
 # Loopback never goes through a proxy. Dart's HttpClient has no loopback
 # exemption of its own: it sends a request to 127.0.0.1 through http_proxy
@@ -72,8 +100,7 @@ WP_KILLED='::fushi-dist killed::'
 # with errno 1225 (wight-win 2026-12-02, HTTP_PROXY=http://127.0.0.1:7890,
 # BUG-5809). Every step on a checkout sources this file (worker_watch.sh for
 # the prepare, worker_run / analyze / build.sh), after its environment is
-# set, so the loopback names are added here to both spellings, to whatever
-# list is there.
+# set, so the loopback names are added here, to whatever list is there.
 wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
   local list="$1" h
   for h in localhost 127.0.0.1 ::1 '[::1]'; do
@@ -82,8 +109,36 @@ wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
   echo "$list"
 }
 no_proxy=$(wp_loopback_no_proxy "${no_proxy:-}${no_proxy:+${NO_PROXY:+,}}${NO_PROXY:-}")
-NO_PROXY=$no_proxy
-export no_proxy NO_PROXY
+
+# On Windows a variable's name has no case: one environment holds one of
+# http_proxy / HTTP_PROXY. Git Bash's does not care and hands a child both
+# when both are set, and .NET then fails to start any process -- its
+# ProcessStartInfo.EnvironmentVariables is a case-blind table, and adding
+# the second spelling throws ArgumentException. MSBuild starts CL.exe that
+# way, so CMake's compiler check failed and every Windows build died at
+# configure (wight-win 2026-12-03..08: the two no_proxy spellings this file
+# used to export, BUG-5991). Here each proxy variable leaves with one name,
+# upper case as Windows writes it; where both were set, the lower-case value
+# wins, as it does for curl and in the shim's prepare.env. Elsewhere names
+# have case and tools read either, so both spellings go out.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    for wp_v in http_proxy:HTTP_PROXY https_proxy:HTTPS_PROXY \
+                all_proxy:ALL_PROXY no_proxy:NO_PROXY; do
+      wp_u=${wp_v#*:}
+      wp_v=${wp_v%%:*}
+      if [ -n "${!wp_v+x}" ]; then
+        export "$wp_u=${!wp_v}"
+        unset "$wp_v"
+      fi
+    done
+    unset wp_v wp_u
+    ;;
+  *)
+    NO_PROXY=$no_proxy
+    export no_proxy NO_PROXY
+    ;;
+esac
 
 # How many processes the kernel's OOM killer has ended since boot (Linux
 # /proc/vmstat oom_kill); empty where the machine does not say.
@@ -530,9 +585,41 @@ wp_holder_clear() {
 # was. That is safe: such a caller never takes a lock with handover, so its
 # lock goes to nobody while it is held. DIST_TENURE is set to that owner
 # (possibly none, as before), so the rest reads one way.
+#
+# One work per checkout, enforced here and nowhere else (BUG-5973): the
+# lock's owner is a tenure, which every scheduler of one coordinator shares
+# (worker_slot.sh), so "the lock is the caller's" does not say that nothing
+# else works on the checkout -- a second step of the same tenure (another
+# scheduler there, or the next batch sent while the last one's script still
+# runs after its ssh session dropped) passed this check and overwrote the
+# holder record, and whatever it then cleared as "a killed batch's" (temp
+# directories, peak files) was the live one's. Refused (exit WP_BUSY_EXIT,
+# the scheduler's kDistShimBusy, `busy: ` tag) while <state>/holder names
+# another process that is alive as itself (wp_alive_as: a reused pid is not
+# it); the check and the new record are made under an flock(2) of
+# <state>/claim.lock, so of two steps that come at once one sees the other.
 wp_claim() {
-  local owner
+  local owner hp hs hw
+  # The kernel lock, through perl as in worker_slot.sh mutex_take (Git for
+  # Windows has no flock(1)): perl locks the open file description fd 8
+  # shares, which holds it until fd 8 is closed below -- before anything
+  # that could outlive this function is started.
+  exec 8>> "$1/claim.lock" ||
+    { echo "error: cannot open $1/claim.lock" >&2; exit 2; }
+  if ! perl -e 'use Fcntl qw(:flock); open(my $f, ">>&=", 8) or exit 2;
+                exit(flock($f, LOCK_EX) ? 0 : 1)'; then
+    exec 8>&-
+    echo "error: cannot lock $1/claim.lock (perl flock)" >&2
+    exit 2
+  fi
+  if [ -f "$1/holder" ] && read -r hp hs hw _ 2>/dev/null < "$1/holder" &&
+     [ "$hp" != "$$" ] && wp_alive_as "$hp" "$hs"; then
+    exec 8>&-
+    echo "busy: $hw (pid $hp) still works on this checkout" >&2
+    exit "$WP_BUSY_EXIT"
+  fi
   wp_holder "$1" "$2"
+  exec 8>&-
   owner=$(cat "$1/lock/owner" 2>/dev/null)
   if [ -z "${DIST_TENURE:-}" ]; then
     DIST_TENURE=$owner
@@ -565,8 +652,11 @@ wp_work_begin() {
   wp_mem_admit || { wp_holder_clear "$state"; exit "$WP_MEM_SHORT_EXIT"; }
   wp_peak_file="$state/peak.$$"
   wp_oom_from=$(wp_oom_kills)
-  # One work per checkout at a time: any other peak file is a killed one's.
-  rm -f "$state"/peak.*
+  # A peak file (and its .over / .none) whose script is gone is a killed
+  # work's; one whose script still runs is that script's (wp_claim keeps a
+  # second work off the checkout, but its files are never this one's to
+  # remove: BUG-5973).
+  wp_sweep_dead "$state" peak.
   touch -c "$state/lock" 2>/dev/null
   (
     trap '' PIPE
@@ -608,6 +698,50 @@ wp_stop() {
 # exit -- every work now reports a line as it ends (a peak or
 # WP_PEAK_NONE), so that would turn every such end into a 141.
 wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
+
+# Ends the script with exit code $1 of the work it started, after the line
+# WP_EXIT on stdout -- the last thing there, after all the work printed --
+# when the scheduler sent a nonce. Quietly when the session is gone (as
+# wp_report).
+wp_exit() {
+  [ -z "$WP_EXIT_NONCE" ] ||
+    ( trap '' PIPE; echo "$WP_EXIT $WP_EXIT_NONCE $1" 2> /dev/null )
+  exit "$1"
+}
+
+# wp_sweep_dead <dir> <prefix> [report]: removes what a work that is gone
+# left in <dir> under its own name, `<prefix><pid>[...]` (peak.<pid>,
+# peak.<pid>.over, worker_run.sh's tmp-<pid>), and never what a work that is
+# still alive has there (BUG-5973: a batch's temp directory was taken from
+# under it by a sweep that took every name it matched for a killed one's).
+# The owner is judged by the stamp a directory carries (<dir>/<name>/
+# .fushi-batch: `pid=<pid> start=<wp_start token> ...`, worker_run.sh),
+# exactly; without one, by its pid being alive (this script's own pid only
+# names a stamp-less leftover of an earlier process). With [report], each
+# removal is said on stderr (WP_SWEPT) with the stamp it had.
+wp_sweep_dead() {
+  local e rest p start stamp
+  for e in "$1/$2"*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    rest=${e#"$1/$2"}
+    p=${rest%%[!0-9]*}
+    stamp=
+    [ -L "$e" ] || [ ! -f "$e/.fushi-batch" ] ||
+      stamp=$(tr '\n' ' ' < "$e/.fushi-batch" 2> /dev/null)
+    stamp=${stamp% }
+    start=$(sed -n 's/^.* start=\([^ ]*\).*$/\1/p' <<< " $stamp")
+    if [ -n "$p" ]; then
+      if [ -n "$start" ]; then
+        wp_alive_as "$p" "$start" && continue
+      elif [ "$p" != "$$" ] && kill -0 "$p" 2> /dev/null; then
+        continue
+      fi
+    fi
+    [ -z "${3:-}" ] ||
+      wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
+    rm -rf "$e"
+  done
+}
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's
 # exit status when it ran to an end.

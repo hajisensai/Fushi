@@ -104,6 +104,14 @@ class FavoriteSentence {
           final String raw when raw.isNotEmpty => raw,
           _ => null,
         },
+        primarySubtitle: switch (json['primarySubtitle']) {
+          final String raw => raw,
+          _ => null,
+        },
+        secondarySubtitle: switch (json['secondarySubtitle']) {
+          final String raw => raw,
+          _ => null,
+        },
       );
   FavoriteSentence({
     required this.text,
@@ -123,8 +131,12 @@ class FavoriteSentence {
     this.reading,
     this.originSourceId,
     this.originLocator,
+    String? primarySubtitle,
+    String? secondarySubtitle,
   }) : id = id ?? _generateFavoriteId(),
-       source = source ?? kFavoriteSentenceSourceBook;
+       source = source ?? kFavoriteSentenceSourceBook,
+       primarySubtitle = _nonEmptyOrNull(primarySubtitle),
+       secondarySubtitle = _nonEmptyOrNull(secondarySubtitle);
 
   final String id;
   final String text;
@@ -174,6 +186,23 @@ class FavoriteSentence {
   /// 读到会忽略。
   final String? originLocator;
 
+  /// 收藏那一刻这句时间窗内**主字幕流**的原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`），批量制卡渲染 `{primary-subtitle}`。这句出自
+  /// 主流还是副流不另记：它落在哪一侧，那一侧的原文就含它，另一侧是另一条流同一时间窗的原文。
+  /// 只有带字幕流的来源（视频页 / 网页视频）在收藏时冻结；其余来源、v187 之前的旧收藏为
+  /// null。空串一律归一成 null。wire 可选字段 `primarySubtitle`，旧版本读到会忽略。
+  final String? primarySubtitle;
+
+  /// 同一时间窗内**副字幕流**的原文（`{secondary-subtitle}`），口径同 [primarySubtitle]。
+  final String? secondarySubtitle;
+
+  /// 主 / 副字幕原文都没有（旧收藏 / 无字幕流的来源）。
+  bool get hasSubtitleTracks =>
+      primarySubtitle != null || secondarySubtitle != null;
+
+  static String? _nonEmptyOrNull(String? value) =>
+      value == null || value.isEmpty ? null : value;
+
   // BUG-494 (TODO-1053 Bug C)：id 生成必须无碰撞。旧 'hl_<microsecondsSinceEpoch>' 在同一
   // 微秒内连续 new 两条（快速连续收藏 / 测试）会撞出相同 id → id 身份键坍缩（add 按 id 去重
   // 误判重复丢第二条、removeById 连坐）。加进程内单调计数器后缀，保证同微秒也唯一。
@@ -203,6 +232,8 @@ class FavoriteSentence {
     if (reading != null) 'reading': reading,
     if (originSourceId != null) 'originSourceId': originSourceId,
     if (originLocator != null) 'originLocator': originLocator,
+    if (primarySubtitle != null) 'primarySubtitle': primarySubtitle,
+    if (secondarySubtitle != null) 'secondarySubtitle': secondarySubtitle,
   };
 
   /// 只换来源身份与重开规格的副本（合并时另一侧记着来源、本侧没有：同一条收藏在
@@ -228,6 +259,35 @@ class FavoriteSentence {
     reading: reading,
     originSourceId: originSourceId,
     originLocator: originLocator,
+    primarySubtitle: primarySubtitle,
+    secondarySubtitle: secondarySubtitle,
+  );
+
+  /// 只换主 / 副字幕原文的副本（合并时另一侧记着、本侧没有：同一条收藏从 v187 之前的设备
+  /// 同步过来时不带它们）。两侧成对换，不拼两边——它们是同一刻冻结的一对。
+  FavoriteSentence withSubtitleTracks({
+    required String? primarySubtitle,
+    required String? secondarySubtitle,
+  }) => FavoriteSentence(
+    id: id,
+    text: text,
+    bookTitle: bookTitle,
+    chapterLabel: chapterLabel,
+    createdAt: createdAt,
+    bookKey: bookKey,
+    sectionIndex: sectionIndex,
+    normCharOffset: normCharOffset,
+    normCharLength: normCharLength,
+    color: color,
+    colorUpdatedAt: colorUpdatedAt,
+    source: source,
+    dateKey: dateKey,
+    expression: expression,
+    reading: reading,
+    originSourceId: originSourceId,
+    originLocator: originLocator,
+    primarySubtitle: primarySubtitle,
+    secondarySubtitle: secondarySubtitle,
   );
 
   /// 只换颜色与颜色时钟的副本（合并取较新颜色、收藏夹改色后更新本地镜像用）。
@@ -250,6 +310,8 @@ class FavoriteSentence {
         reading: reading,
         originSourceId: originSourceId,
         originLocator: originLocator,
+        primarySubtitle: primarySubtitle,
+        secondarySubtitle: secondarySubtitle,
       );
 }
 
@@ -280,6 +342,8 @@ class FavoriteSentenceRepository {
     },
     originSourceId: r.originSourceId,
     originLocator: r.originLocator,
+    primarySubtitle: r.primarySubtitle,
+    secondarySubtitle: r.secondarySubtitle,
   );
 
   /// 模型 → 表行。
@@ -302,6 +366,8 @@ class FavoriteSentenceRepository {
         reading: Value<String?>(s.reading),
         originSourceId: Value<String?>(s.originSourceId),
         originLocator: Value<String?>(s.originLocator),
+        primarySubtitle: Value<String?>(s.primarySubtitle),
+        secondarySubtitle: Value<String?>(s.secondarySubtitle),
       );
 
   /// 跨设备稳定的内容身份键（**唯一真源**：aggregate 去重、删除墓碑 itemKey、接收端删除

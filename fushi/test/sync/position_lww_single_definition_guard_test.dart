@@ -30,6 +30,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 /// 允许出现戳比较的其他 LWW：相对路径（以 `fushi/` 为 cwd）→ 次数与理由。
@@ -107,29 +109,12 @@ final RegExp _stampCompare = RegExp(
 /// SQL 里直接引用进度表的 `position_at` 列（限定了表名的列引用，不论出现在哪个子句）。
 final RegExp _sqlStampColumn = RegExp(r'\b\w+_progress\.position_at\b');
 
-Iterable<File> _dartSources(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'));
-
-String _rel(File f) => f.path.replaceAll(r'\', '/');
-
 /// 生产代码（app 与各 package 的 `lib/`）里 [pattern] 的命中次数，注释不算。
 Map<String, int> _countIn(RegExp pattern) {
   final Map<String, int> found = <String, int>{};
-  final List<String> roots = <String>[
-    'lib',
-    for (final FileSystemEntity pkg in Directory('../packages').listSync())
-      if (pkg is Directory && Directory('${pkg.path}/lib').existsSync())
-        '${pkg.path.replaceAll(r'\', '/')}/lib',
-  ];
-  for (final String root in roots) {
-    for (final File f in _dartSources(root)) {
-      final int n = pattern
-          .allMatches(maskComments(f.readAsStringSync()))
-          .length;
-      if (n > 0) found[_rel(f)] = n;
-    }
+  for (final SourceFile f in productDartSources()) {
+    final int n = pattern.allMatches(f.masked).length;
+    if (n > 0) found[f.path] = n;
   }
   return found;
 }

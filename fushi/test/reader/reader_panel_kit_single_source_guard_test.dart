@@ -6,6 +6,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// BUG-5874 守卫：阅读器面板组件库只有一份（`reader_panel_chrome_kit.dart`）。
 ///
 /// 曾有两份同名组件库（`reader_panel_kit.dart` 与 chrome kit），同名的
@@ -18,13 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///  3. `lib/src/reader/` 下同名公开类型只许一份声明（按名去重）。
 const String _kit = 'lib/src/reader/reader_panel_chrome_kit.dart';
 
-String _rel(File f) => f.path.replaceAll(r'\', '/');
-
-Iterable<File> _libDartFiles() => Directory('lib')
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'))
-    .where((File f) => !f.path.endsWith('.g.dart'));
+List<SourceFile> _libDartFiles() => dartSourcesUnder('lib');
 
 /// 顶层类型声明的名字（class / enum / mixin / typedef / extension type，语法树取，
 /// 注释里的同名文本不算）。
@@ -100,12 +96,10 @@ void main() {
       ]),
     );
     final List<String> offenders = <String>[];
-    for (final File f in _libDartFiles()) {
-      final String rel = _rel(f);
+    for (final SourceFile f in _libDartFiles()) {
+      final String rel = f.path;
       if (rel == _kit) continue;
-      final Set<String> clash = _declaredNames(
-        f.readAsStringSync(),
-      ).intersection(kitNames);
+      final Set<String> clash = _declaredNames(f.text).intersection(kitNames);
       for (final String name in clash) {
         offenders.add('$rel 重复声明 $name');
       }
@@ -115,10 +109,10 @@ void main() {
 
   test('lib/src/reader/ 下同名公开类型只许一份声明', () {
     final Map<String, List<String>> owners = <String, List<String>>{};
-    for (final File f in _libDartFiles()) {
-      final String rel = _rel(f);
+    for (final SourceFile f in _libDartFiles()) {
+      final String rel = f.path;
       if (!rel.startsWith('lib/src/reader/')) continue;
-      for (final String name in _typeNames(f.readAsStringSync())) {
+      for (final String name in _typeNames(f.text)) {
         (owners[name] ??= <String>[]).add(rel);
       }
     }

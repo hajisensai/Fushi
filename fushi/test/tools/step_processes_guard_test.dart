@@ -93,6 +93,15 @@ const List<_Allowed> _allowed = <_Allowed>[
   (
     call: _start,
     file: 'tool/local_gate.dart',
+    anchor: "'--batch'",
+    why: _Why.probe,
+    reason:
+        'git cat-file --batch reading the BUG files of two commits, fed on '
+        'stdin; starts no process of its own',
+  ),
+  (
+    call: _start,
+    file: 'tool/local_gate.dart',
     anchor: 'BUG-5918: not a step job',
     why: _Why.defect,
     reason:

@@ -20,6 +20,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 void main() {
@@ -28,24 +30,19 @@ void main() {
   /// 各包 `lib/`（加服务端 / CLI 的 `bin/`）下的全部 Dart 源码，相对仓库根的 posix 路径。
   Map<String, String> sources() {
     final Map<String, String> out = <String, String>{};
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(root, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(root, 'packages'),
-      ).listSync())
-        if (e is Directory) ...<Directory>[
-          Directory(p.join(e.path, 'lib')),
-          Directory(p.join(e.path, 'bin')),
-        ],
+    final List<String> binRoots = <String>[
+      for (final FileSystemEntity e in Directory('../packages').listSync())
+        if (e is Directory && Directory('${e.path}/bin').existsSync())
+          '${e.path.replaceAll(r'\', '/')}/bin',
     ];
-    for (final Directory dir in roots) {
-      if (!dir.existsSync()) continue;
-      for (final FileSystemEntity f in dir.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        if (f.path.endsWith('.g.dart')) continue;
-        out[p.posix.joinAll(p.split(p.relative(f.path, from: root)))] = f
-            .readAsStringSync();
-      }
+    for (final SourceFile f in <SourceFile>[
+      ...productDartSources(),
+      ...<SourceFile>[
+        for (final String corpusRoot in binRoots)
+          ...dartSourcesUnder(corpusRoot),
+      ],
+    ]) {
+      out[_repoRel(f.path)] = f.text;
     }
     return out;
   }
@@ -427,13 +424,8 @@ void main() {
 
     test('lookupForRequester 只由互联域装配的远端查词服务调', () {
       final List<String> callers = <String>[
-        for (final FileSystemEntity e in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              codeOf(e.readAsStringSync()).contains('.lookupForRequester('))
-            e.path.replaceAll(r'\', '/'),
+        for (final SourceFile e in dartSourcesUnder('lib'))
+          if (codeOf(e.text).contains('.lookupForRequester(')) e.path,
       ];
       expect(callers, <String>[
         'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
@@ -442,24 +434,26 @@ void main() {
 
     test('lib 里没有按旧入口名发起的本机查词', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String raw = e.readAsStringSync();
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String raw = e.text;
         if (!raw.contains('searchDictionary')) continue;
         final String source = codeOf(raw);
         if (RegExp(
           r'\bsearchDictionary(WithRuby|ForUser)\b|'
           r'\bsearchDictionary\(\s*searchTerm:',
         ).hasMatch(source)) {
-          offenders.add(e.path.replaceAll('\\', '/'));
+          offenders.add(e.path);
         }
       }
       expect(offenders, isEmpty);
     });
   });
 }
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对 posix 路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 String _repoRoot() {
   Directory dir = Directory.current;

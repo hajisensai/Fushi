@@ -1137,6 +1137,17 @@ class SubtitleTrackTexts {
     if (secondary case final String s when s.isNotEmpty) 'secondary': s,
   };
 
+  /// 从持久化的两列（网页档队列 `web_mine_queue`、收藏句 / 收藏词的 `primary_subtitle` /
+  /// `secondary_subtitle`）还原：空串当没有，两侧都没有内容时回 null（v187 之前的存量行）。
+  /// 各表的读取点都经它，不各拼一份。
+  static SubtitleTrackTexts? ofStored({String? primary, String? secondary}) {
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: primary == null || primary.isEmpty ? null : primary,
+      secondary: secondary == null || secondary.isEmpty ? null : secondary,
+    );
+    return texts.isEmpty ? null : texts;
+  }
+
   /// [toJson] 的逆。不是对象、或两侧都没有字符串内容时回 null（老 payload 没有这个键）。
   static SubtitleTrackTexts? fromJson(Object? json) {
     if (json is! Map) return null;

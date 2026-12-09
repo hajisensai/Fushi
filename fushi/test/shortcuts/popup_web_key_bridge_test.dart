@@ -1,7 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -24,6 +22,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 import '../helpers/motion_gate_scan.dart' show libraryOf;
 import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 一座键桥的两张键表：恒截获的 [keys] 与只在弹窗可见时截获的 [popupKeys]。
 typedef _BridgeTokens = ({List<String> keys, List<String> popupKeys});
@@ -192,11 +191,11 @@ void main() {
     /// lib 下每个库（主文件 + part）的合并源码（已掩码注释与字符串）。
     Map<String, String> libraries() {
       final Map<String, String> files = <String, String>{
-        for (final FileSystemEntity f in Directory(
+        for (final SourceFile f in dartSourcesUnder(
           'lib',
-        ).listSync(recursive: true))
-          if (f is File && f.path.endsWith('.dart'))
-            f.path.replaceAll(r'\', '/'): f.readAsStringSync(),
+          generated: GeneratedSources.include,
+        ))
+          f.path: f.text,
       };
       final Map<String, StringBuffer> out = <String, StringBuffer>{};
       for (final MapEntry<String, String> e in files.entries) {

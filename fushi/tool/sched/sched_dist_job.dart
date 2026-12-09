@@ -36,7 +36,10 @@ import 'sched_local_runner.dart';
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
+import 'sched_suites.dart';
 import 'sched_work.dart';
+
+export 'sched_suites.dart';
 
 /// Exit code of a job the scheduler would not admit in time (heavy's 75).
 const int kSchedHopelessExit = kHeavyHopelessExit;
@@ -408,14 +411,6 @@ String schedRunId() {
       '${two(n.hour)}${two(n.minute)}${two(n.second)}-$tail';
 }
 
-/// A request that cannot be planned.
-class SchedPlanError implements Exception {
-  const SchedPlanError(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
-
 /// What a test job runs: every placement, and the weight of every suite.
 class SchedTestPlan {
   const SchedTestPlan({required this.units, required this.weights});
@@ -530,41 +525,6 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
     units: distUnits(weights: weights, requirements: requirements),
     weights: weights,
   );
-}
-
-/// `*_test.dart` under [paths] (files or directories inside `test/` of the
-/// package at [base]) -> bytes, keyed by their path relative to [base].
-/// Throws [SchedPlanError].
-Map<String, int> schedDiscoverSuites(String base, List<String> paths) {
-  final Map<String, int> bytes = <String, int>{};
-  for (final String raw in paths) {
-    final String path = raw.endsWith('/')
-        ? raw.substring(0, raw.length - 1)
-        : raw;
-    if (path != 'test' && !path.startsWith('test/')) {
-      throw SchedPlanError('only paths under test/ can be distributed: $raw');
-    }
-    final File file = File('$base/$path');
-    if (file.existsSync()) {
-      bytes[path] = file.lengthSync();
-      continue;
-    }
-    final Directory dir = Directory('$base/$path');
-    if (!dir.existsSync()) throw SchedPlanError('no such test path: $raw');
-    final int strip = dir.path.length - path.length;
-    for (final FileSystemEntity e in dir.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (e is File && e.path.endsWith('_test.dart')) {
-        bytes[e.path.substring(strip).replaceAll(r'\', '/')] = e.lengthSync();
-      }
-    }
-  }
-  // Path order, whatever order the file system lists them in.
-  return <String, int>{
-    for (final String p in bytes.keys.toList()..sort()) p: bytes[p]!,
-  };
 }
 
 /// Prints and journals one job's run: every line to the caller and to
@@ -1284,7 +1244,7 @@ class _TestJob {
       exitCode: exitCode,
       outcome: !live
           ? 'ignored'
-          : infraError != null
+          : r.infraError != null
           ? 'infra'
           : failure == null
           ? 'ok'
@@ -1301,7 +1261,7 @@ class _TestJob {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
         final _Unit u = _units[id]!;
-        final DistRerunOutcome outcome = infraError != null
+        final DistRerunOutcome outcome = r.infraError != null
             ? DistRerunOutcome.rerunInfra
             : failure != null && failedSuitesOf(r).contains(u.unit.path)
             ? DistRerunOutcome.redOnBoth
@@ -1325,7 +1285,7 @@ class _TestJob {
     final bool firstTry = ids.every(
       (int id) => _units[id]!.purpose == _Purpose.first,
     );
-    if (infraError != null && firstTry) {
+    if (r.infraError != null && firstTry) {
       // No fair run here (timed out, could not start): once more on another
       // node, as dist_test requeued such a batch once.
       final List<_Unit> retries = <_Unit>[
@@ -1336,7 +1296,7 @@ class _TestJob {
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
-      log.say('[$node] batch $batch requeued on another node: $infraError');
+      log.say('[$node] batch $batch requeued on another node: ${r.infraError}');
       _handle.more(
         <SchedUnit>[for (final _Unit u in retries) u.sched],
         avoid: <int, String>{for (final _Unit u in retries) u.id: node},

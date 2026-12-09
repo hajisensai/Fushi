@@ -2,11 +2,10 @@
 // tests-for-changes: packages/*/*
 // tests-for-changes: packages/*/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 制卡载体「带了制卡句就得带主 / 副字幕原文」的类级守卫（拍板台
@@ -36,12 +35,6 @@ void main() {
     // galgame 外部窗口制卡：句子来自 Hook 文本，没有字幕流。
     'fushi/lib/src/mining/external_window_mining.dart:ImmersionMiningRequest':
         'galgame Hook 文本，无字幕流',
-    // 收藏批量制卡：收藏行只记了一句文本，不记它出自主 / 副哪条流，也不记另一条流的原文；
-    // 补上要改收藏的持久化形状（拍板台 design-di6Ket2Np7-web-queue 的回报里登记为后续项）。
-    'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart:ImmersionMiningRequest':
-        '收藏行不记字幕流',
-    'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart:AnkiMiningContext':
-        '收藏行不记字幕流',
   };
 
   final RegExp cueSentenceArg = RegExp(r'(?<![A-Za-z0-9_$])cueSentence\s*:');
@@ -54,36 +47,19 @@ void main() {
     r'(?<![A-Za-z0-9_$])subtitleTracks\s*:',
   );
 
-  List<File> dartSources() {
-    final Directory repo = Directory('..');
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(repo.path, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(repo.path, 'packages'),
-      ).listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          Directory(p.join(e.path, 'lib')),
-    ];
-    return <File>[
-      for (final Directory root in roots)
-        for (final FileSystemEntity e in root.listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              !e.path.endsWith('.g.dart'))
-            e,
-    ];
-  }
+  List<SourceFile> dartSources() => productDartSources();
 
-  String repoRelative(File f) =>
-      p.relative(f.path, from: '..').replaceAll(r'\', '/');
+  // 语料路径相对 fushi/；这里相对仓库根（`fushi/lib/...`、`packages/<包>/lib/...`）。
+  String repoRelative(SourceFile f) =>
+      f.path.startsWith('../') ? f.path.substring(3) : 'fushi/${f.path}';
 
   test('构造制卡载体时带了 cueSentence 就必须表态 subtitleTracks', () {
     final List<String> violations = <String>[];
     final Set<String> seenExempt = <String>{};
     int checked = 0;
-    for (final File file in dartSources()) {
-      final String src = file.readAsStringSync();
-      final String code = maskComments(src);
+    for (final SourceFile file in dartSources()) {
+      final String src = file.text;
+      final String code = file.masked;
       for (final String carrier in carriers) {
         for (final RegExpMatch m in identifierCall(
           carrier,

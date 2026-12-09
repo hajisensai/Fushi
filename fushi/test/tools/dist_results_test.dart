@@ -526,6 +526,25 @@ void main() {
       );
     });
 
+    test('a stream cut short (runner exited 0, no done, nothing failed) is '
+        'no verdict: infra, never "red on both" (2026-12-08 rerun-34)', () {
+      const List<String> one = <String>['test/a_test.dart'];
+      final List<String> cut = _run(one)..removeLast();
+      final DistBatchResult r = _result(one, cut);
+      expect(r.streamCut, contains('without its done event'));
+      expect(r.infraError, r.streamCut);
+      expect(r.failure, r.streamCut, reason: 'still no green');
+      expect(failedSuitesOf(r), isEmpty);
+      expect(classifyRerun(r), DistRerunOutcome.rerunInfra);
+      // A runner that exited red, or a stream with an error in it, is a
+      // verdict as before.
+      expect(_result(one, cut, exitCode: 1).streamCut, isNull);
+      expect(_result(one, failing(one, 0)..removeLast()).streamCut, isNull);
+      expect(_result(one, _run(one)).streamCut, isNull);
+      // The infrastructure reason given stays the reason.
+      expect(_result(one, cut, infra: 'ssh dropped').infraError, 'ssh dropped');
+    });
+
     test('the report says which, and that the verdict stands', () {
       final String text = renderDistFollowUp(
         reruns: const <DistRerun>[

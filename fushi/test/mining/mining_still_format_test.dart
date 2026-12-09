@@ -1,5 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -13,6 +14,8 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 制卡封面**静图格式**（`video_mining_still_format`）：用户选「制卡时截图 / 字幕开头截图」
 /// 后，那张图过去被硬编码成 JPEG（`immersion_frame.jpg` / `immersion_shot.jpg` /
@@ -692,9 +695,8 @@ void main() {
       );
 
       final List<String> sites = <String>[];
-      for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final List<String> lines = entity.readAsLinesSync();
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final List<String> lines = const LineSplitter().convert(entity.text);
         for (int i = 0; i < lines.length; i++) {
           // 只看真正的**执行**，不看注释里的 `[…encodeAttempts]` 交叉引用。
           final String code = lines[i].split('//').first;

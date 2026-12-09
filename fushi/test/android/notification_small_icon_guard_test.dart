@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// 守卫：Android 状态栏 / 通知小图标。
 ///
 /// 两个用户可见的坏法（2026-10 用户截图）：
@@ -59,12 +61,8 @@ void main() {
 
   test('Dart 侧通知小图标不用彩色 mipmap', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      if (e.path.endsWith('.g.dart')) continue;
-      final String src = e.readAsStringSync();
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String src = e.text;
       for (final RegExpMatch m in RegExp(
         r'(AndroidInitializationSettings\([^)]*\)|androidNotificationIcon:[^,]*,)',
       ).allMatches(src)) {

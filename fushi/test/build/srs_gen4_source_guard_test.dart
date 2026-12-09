@@ -21,33 +21,20 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 仓库根（测试在 fushi/ 下跑）。
 final Directory _repo = Directory.current.parent;
 
-String _rel(File f) =>
-    p.relative(f.path, from: _repo.path).replaceAll(r'\', '/');
+/// 语料路径（相对 `fushi/`）→ 相对仓库根的路径。
+String _rel(SourceFile f) => f.path.startsWith('../')
+    ? f.path.substring('../'.length)
+    : 'fushi/${f.path}';
 
-/// 生产 Dart 源码：fushi/lib 与 packages/*/lib，不含生成文件。
-List<File> _productionDart() {
-  final List<Directory> roots = <Directory>[
-    Directory(p.join(_repo.path, 'fushi', 'lib')),
-    for (final FileSystemEntity e in Directory(
-      p.join(_repo.path, 'packages'),
-    ).listSync())
-      if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-        Directory(p.join(e.path, 'lib')),
-  ];
-  return <File>[
-    for (final Directory root in roots)
-      for (final FileSystemEntity e in root.listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            !e.path.endsWith('.g.dart'))
-          e,
-  ]..sort((File a, File b) => a.path.compareTo(b.path));
-}
+/// 生产 Dart 源码：fushi/lib 与 packages/*/lib，不含生成文件（共享语料）。
+List<SourceFile> _productionDart() => productDartSources();
 
 String _read(String relToRepo) => File(
   p.join(_repo.path, relToRepo),
@@ -280,7 +267,7 @@ const Map<String, List<String>> _kKnownDirAsUid = <String, List<String>>{
 };
 
 void main() {
-  final List<File> files = _productionDart();
+  final List<SourceFile> files = _productionDart();
 
   test('扫描面', () {
     expect(files.length, greaterThan(1000), reason: 'cwd 应是 fushi/');
@@ -295,9 +282,9 @@ void main() {
     );
     final RegExp name = RegExp('\\b(${tables.join('|')})\\b');
     final List<String> offenders = <String>[
-      for (final File f in files)
-        if (name.hasMatch(maskComments(f.readAsStringSync())))
-          '${_rel(f)}: ${name.firstMatch(maskComments(f.readAsStringSync()))!.group(0)}',
+      for (final SourceFile f in files)
+        if (name.hasMatch(f.masked))
+          '${_rel(f)}: ${name.firstMatch(f.masked)!.group(0)}',
     ];
     expect(offenders, isEmpty, reason: '协议 3 的表只在内核冻结侧出现');
   });
@@ -328,9 +315,9 @@ void main() {
     final Set<String> forwardersSeen = <String>{};
     int sent = 0;
     int typed = 0;
-    for (final File f in files) {
+    for (final SourceFile f in files) {
       final String rel = _rel(f);
-      final String src = maskComments(f.readAsStringSync());
+      final String src = f.masked;
       if (!_srsSurface(rel, src)) continue;
       for (final String branch in _opValueBranches(src)) {
         // `SrsKernelOp.<值>.wire`：值必须在枚举里。经变量转发的（`op.wire`）在 [_kOpForwarders] 逐处写明静态类型。
@@ -414,9 +401,9 @@ void main() {
     final List<String> offenders = <String>[];
     final Map<String, Set<String>> seenKnown = <String, Set<String>>{};
     int sources = 0;
-    for (final File f in files) {
+    for (final SourceFile f in files) {
       final String rel = _rel(f);
-      final String src = maskComments(f.readAsStringSync());
+      final String src = f.masked;
       if (renamed.hasMatch(src)) offenders.add('$rel: srsHostPathProfile');
       if (!source.hasMatch(src)) continue;
       sources++;

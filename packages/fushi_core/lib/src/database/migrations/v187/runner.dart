@@ -33,7 +33,13 @@
 ///    身份的派生持久目录里且都已不存在的身份，按 I1 身份删掉
 ///    （[removeOrphanedPairedSrtRows]，判据见那里）。放在段 3 之后：路径已是规范形。
 ///
-/// 段 1 / 2 / 4 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 6. DDL（拍板台 `design-favorite-mining-subtitle-tracks`）：`favorite_sentences` /
+///    `favorite_words` 的 `primary_subtitle` / `secondary_subtitle`——收藏那一刻这句时间窗内
+///    主 / 副字幕流的原文，收藏批量制卡据此与即时制卡、网页档队列一样渲染
+///    `{primary-subtitle}` / `{secondary-subtitle}`。存量全部 NULL（v187 之前的收藏没录过，
+///    不回填：事后按收藏锚点重取字幕，取到的是那时的字幕轨，不一定是收藏时那一条）。
+///
+/// 段 1 / 2 / 4 / 6 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -67,6 +73,19 @@ Future<void> runV187Upgrade({
   // 段 2：游戏封面来源列。
   if (!await columnExists('galgames', 'cover_origin')) {
     await migrator.addColumn(db.galgames, db.galgames.coverOrigin);
+  }
+  // 段 6：收藏句 / 收藏词的主 / 副字幕原文列（段 3 之前跑：段 3 是数据改写、不碰这两张表，
+  // 先加列让台阶里的 DDL 集中在前）。
+  for (final (TableInfo<Table, dynamic> table, GeneratedColumn<Object> column)
+      in <(TableInfo<Table, dynamic>, GeneratedColumn<Object>)>[
+        (db.favoriteSentences, db.favoriteSentences.primarySubtitle),
+        (db.favoriteSentences, db.favoriteSentences.secondarySubtitle),
+        (db.favoriteWords, db.favoriteWords.primarySubtitle),
+        (db.favoriteWords, db.favoriteWords.secondarySubtitle),
+      ]) {
+    if (!await columnExists(table.actualTableName, column.name)) {
+      await migrator.addColumn(table, column);
+    }
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));

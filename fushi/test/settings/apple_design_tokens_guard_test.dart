@@ -17,13 +17,12 @@
 //    （`side * 0.22`）是派生几何，不受限。
 //
 // 豁免按「文件 → 规则」逐条登记并写明理由；登记了却不再命中的过期项判红。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/apple_design_sources.dart';
 import '../helpers/scan_scale.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 规则名 → 禁止形态（在剥掉注释的源码上匹配）。
 final Map<String, RegExp> _rules = <String, RegExp>{
@@ -65,17 +64,11 @@ void main() {
   late final Map<String, String> sources;
 
   setUpAll(() {
-    final List<File> files =
-        Directory('lib/src')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File file) => file.path.endsWith('.dart'))
-            .where((File file) => isAppleDesignOnlySource(file.path))
-            .toList(growable: false)
-          ..sort((File a, File b) => a.path.compareTo(b.path));
+    final List<SourceFile> files = dartSourcesUnder('lib/src')
+        .where((SourceFile file) => isAppleDesignOnlySource(file.path))
+        .toList(growable: false);
     sources = <String, String>{
-      for (final File file in files)
-        file.path.replaceAll(r'\', '/'): maskComments(file.readAsStringSync()),
+      for (final SourceFile file in files) file.path: file.masked,
     };
   });
 

@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 TorrentSnapshot _snap(String hash) => TorrentSnapshot(
@@ -412,23 +413,21 @@ void a(TorrentBackend b) {
     });
 
     test('lib 里 listTorrents 调用点与基线逐文件相等', () {
-      final Directory repo = Directory.current.parent;
       final Map<String, int> actual = <String, int>{};
-      for (final String root in <String>[
-        'fushi/lib',
-        'packages/fushi_engine/lib',
-        'packages/fushi_server/lib',
+      for (final SourceFile e in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ]) {
-        final Directory dir = Directory(p.join(repo.path, root));
-        for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final int count = _listTorrentsReferences
-              .allMatches(maskComments(e.readAsStringSync()))
-              .length;
-          if (count == 0) continue;
-          actual[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
-              count;
-        }
+        final int count = _listTorrentsReferences.allMatches(e.masked).length;
+        if (count == 0) continue;
+        actual[e.path.startsWith('../')
+                ? e.path.substring(3)
+                : 'fushi/${e.path}'] =
+            count;
       }
       expect(
         actual,

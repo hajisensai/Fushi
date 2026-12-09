@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2039 ③ 停驻 realm 的**登记面**守卫（目录枚举型：扫 `lib/` 全树）。
@@ -32,14 +33,13 @@ void main() {
       reason: 'flutter test 的 cwd 应是 fushi 包根',
     );
     hosts = <({String path, String code})>[];
-    for (final FileSystemEntity e in libRoot.listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String path = e.path;
       // 控制器自己的文件里那处 `DictionaryPopupController(` 是构造器声明，不是宿主。
       if (path.endsWith('implementations/dictionary_popup_controller.dart')) {
         continue;
       }
-      final String code = maskComments(e.readAsStringSync());
+      final String code = e.masked;
       if (!code.contains('DictionaryPopupController(')) continue;
       hosts.add((path: path, code: code));
     }
@@ -63,13 +63,11 @@ void main() {
         continue;
       }
       final List<String> owners = <String>[
-        for (final FileSystemEntity e in libRoot.listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              RegExp(
-                r'class\s+\w+[^{;]*\b(SharedLookupPopupOwner|SharedLookupPopupOwnerState)\b',
-              ).hasMatch(maskComments(e.readAsStringSync())))
-            e.path.replaceAll(r'\', '/'),
+        for (final SourceFile e in dartSourcesUnder('lib'))
+          if (RegExp(
+            r'class\s+\w+[^{;]*\b(SharedLookupPopupOwner|SharedLookupPopupOwnerState)\b',
+          ).hasMatch(e.masked))
+            e.path,
       ];
       expect(
         owners,
@@ -110,13 +108,12 @@ void main() {
     // `dictionary_page_mixin.dart`）。两份实现意味着「改一处、另一处不动」，
     // 而两处的差异不会有任何测试看得见。
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in libRoot.listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String path = e.path;
       if (path.endsWith('implementations/dictionary_popup_layer.dart')) {
         continue;
       }
-      final String code = maskComments(e.readAsStringSync());
+      final String code = e.masked;
       // 复数形是共享原语，单数形是它的内部实现细节。
       final String stripped = code.replaceAll('parkedRealmPopupLayers(', '');
       if (stripped.contains('parkedRealmPopupLayer(')) offenders.add(path);
@@ -133,13 +130,12 @@ void main() {
     // context 已不能往上找。texthooker 曾只判 `mounted`、查词页另判失活，两份判据
     // 一份漏了就断言。lib 里直接 `implements SharedLookupPopupOwner` 的类就是第二份。
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in libRoot.listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String code = maskComments(e.readAsStringSync());
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String code = e.masked;
       if (RegExp(
         r'class\s+\w+[^{;]*\bimplements\b[^{;]*\bSharedLookupPopupOwner\b',
       ).hasMatch(code)) {
-        offenders.add(e.path.replaceAll(r'\', '/'));
+        offenders.add(e.path);
       }
     }
     expect(

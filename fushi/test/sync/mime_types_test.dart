@@ -21,8 +21,6 @@
 // ③ anki 镜像逐项一致守卫——改任一侧表必须同步另一侧。
 // ④ 源码扫描守卫——lib 下不得再新增「扩展名→image MIME」的 switch 副本。
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show dictionaryMediaMimeType;
@@ -34,18 +32,7 @@ import 'package:fushi_core/fushi_core.dart'
     show kFallbackMimeType, kMimeTypeByExtension, mimeTypeForFilePath;
 
 import '../helpers/scan_scale.dart';
-
-/// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根（与 bugs_per_file_guard_test 同法）。
-Directory _repoRoot() {
-  var dir = Directory.current;
-  for (var i = 0; i < 6; i++) {
-    if (File('${dir.path}/docs/BUGS.md').existsSync()) return dir;
-    final parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  fail('找不到含 docs/BUGS.md 的仓库根（从 ${Directory.current.path} 向上）');
-}
+import '../helpers/source_corpus.dart';
 
 void main() {
   group('BUG-1122：webp 在所有 MIME 入口推成 image/webp', () {
@@ -166,7 +153,6 @@ void main() {
 
   group('源码扫描守卫：不得再新增扩展名→image MIME 的 switch 副本', () {
     test('lib 下 image 扩展名 case 标签只允许出现在白名单文件', () {
-      final Directory root = _repoRoot();
       // 允许保留的例外（各自注释说明了不并表的原因）：
       // - manga_page_resource_server.dart：漫画图片服务，刻意 jpeg 兜底（非
       //   octet-stream）。PR#474 把实现从 `pages/implementations/` 搬到
@@ -184,23 +170,20 @@ void main() {
       final List<String> offenders = <String>[];
       int scanned = 0;
       for (final String libDir in <String>[
-        'fushi/lib',
-        'packages/fushi_anki/lib',
-        'packages/fushi_core/lib',
-        'packages/fushi_audio/lib',
-        'packages/fushi_dictionary/lib',
-        'packages/fushi_platform/lib',
+        'lib',
+        '../packages/fushi_anki/lib',
+        '../packages/fushi_core/lib',
+        '../packages/fushi_audio/lib',
+        '../packages/fushi_dictionary/lib',
+        '../packages/fushi_platform/lib',
       ]) {
-        final Directory dir = Directory('${root.path}/$libDir');
-        if (!dir.existsSync()) continue;
-        for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final String rel = e.path
-              .substring(root.path.length + 1)
-              .replaceAll('\\', '/');
+        for (final SourceFile e in dartSourcesUnder(libDir)) {
+          final String rel = e.path.startsWith('../')
+              ? e.path.substring(3)
+              : 'fushi/${e.path}';
           if (allowlist.contains(rel)) continue;
           scanned++;
-          if (caseRe.hasMatch(e.readAsStringSync())) offenders.add(rel);
+          if (caseRe.hasMatch(e.text)) offenders.add(rel);
         }
       }
       expectScanScale(

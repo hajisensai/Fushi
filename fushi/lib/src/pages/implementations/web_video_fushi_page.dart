@@ -2111,6 +2111,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       _favoritedKeys.contains(_favKey(cue.text, cue.startMs)) ||
       _favoritedKeys.contains(_favKey(cue.text, null));
 
+  /// 收藏这句那一刻冻结的主 / 副字幕原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）：[cue] 未 pad 的区间按所属流调轴换到播放器轴
+  /// 取，与本页入队制卡同一实现，批量制卡据此带双字幕。
+  SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue cue) =>
+      _controller.subtitleTrackTextsForCueRange(
+        anchor: cue,
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+      );
+
   Future<void> _toggleFavoriteCue(AudioCue cue) async {
     final String sentence = cue.text.trim();
     if (sentence.isEmpty) return;
@@ -2128,6 +2138,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         }
       }
     } else {
+      final SubtitleTrackTexts? tracks = _favoriteSubtitleTracksFor(cue);
       await repo.add(
         FavoriteSentence(
           text: sentence,
@@ -2139,6 +2150,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
           dateKey: statTodayKey(),
+          primarySubtitle: tracks?.primary,
+          secondarySubtitle: tracks?.secondary,
         ),
       );
     }
@@ -2714,6 +2727,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       },
       command: _runRemoteCommand,
       mine: _mineRemoteCue,
+      // 手机收藏的那一行：行上的字幕时基区间按所属流调轴换到播放器轴取，与本页收藏同一取法。
+      favoriteSubtitleTracks: (VideoRemoteCue cue) =>
+          _controller.subtitleTrackTextsInWindow(
+            windowStartMs: miningClipTimeMs(cue.startMs, cue.delayMs),
+            windowEndMs: miningClipTimeMs(cue.endMs, cue.delayMs),
+          ),
       previewAudio: (VideoRemoteCue anchor, int startMs, int endMs) async {
         final ({int clipStartMs, int clipEndMs}) window = _remoteMiningWindow(
           anchor,
