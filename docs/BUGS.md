@@ -44,13 +44,30 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5250 条。点号进各自文件。
+> 共 5267 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5993](bugs/BUG-5993-dist-mem-watch-kill-read-as-test-red.md) | 🚧 | 🚧 | dist 内存看门狗杀掉的 flutter test 以 0 退出、超限报告丢失，被当成测试红 |
+| [BUG-5992](bugs/BUG-5992-engine-interconnect-surface-stdout-pipe-closed.md) | 🚧 | 🚧 | fushi_engine interconnect_host_surface_test 在 Windows 本机偶发红：shelf 往已关闭的 stdout 管道写错误日志 |
+| [BUG-5991](bugs/BUG-5991-worker-windows-dup-case-no-proxy-msbuild.md) | ✅ | ✅ | worker-windows-dup-case-no-proxy-msbuild |
 | [BUG-5990](bugs/BUG-5990-profile-switch-resets-device-channels.md) | ✅ | ✅ | 切 Profile 把本机同步 / 互联开关剪回默认 |
-| [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | 🚧 | dist-ssh-255-silent-exit |
-| [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | 🚧 | 🚧 | dist-mac-scratch-session-deleted |
+| [BUG-5988](bugs/BUG-5988-dist-flutter-tool-harness-crash-no-done.md) | 🚧 | 🚧 | dist 批次的 flutter test 进程中途崩溃，没有 done 事件，整批记红 |
+| [BUG-5987](bugs/BUG-5987-dist-lost-batch-strands-platform-only-units.md) | 🚧 | 🚧 | 批次在唯一能跑某平台的节点上断线后，这些 unit 被永久排除、作业以「没跑」结束 |
+| [BUG-5986](bugs/BUG-5986-sched-warm-commit-double-read.md) | ✅ | ✅ | 调度器放置轮次两次读槽记录、中途被别的调度器改掉后空断言崩溃 |
+| [BUG-5985](bugs/BUG-5985-guard-scan-whole-tree-timeout.md) | ✅ | ✅ | 全仓扫描型源码守卫在慢节点贴着 30 秒超时 |
+| [BUG-5984](bugs/BUG-5984-local-gate-concurrent-runs.md) | ✅ | ✅ | local_gate 同一 head 能并发跑两轮，互删 worktree、状态被改回 pending |
+| [BUG-5983](bugs/BUG-5983-dist-rerun-cut-stream-red.md) | ✅ | ✅ | dist-rerun-cut-stream-red |
+| [BUG-5982](bugs/BUG-5982-dist-scratch-tmpfs-quota.md) | ✅ | ✅ | dist-scratch-tmpfs-quota |
+| [BUG-5981](bugs/BUG-5981-migrator-test-host-join-drive-path.md) | ✅ | ✅ | data_root_migrator_test 用宿主 p.join 拼盘符路径，Linux 上与根外规范形对不上 |
+| [BUG-5980](bugs/BUG-5980-sched-slot-reused-before-remote-end.md) | ✅ | ✅ | sched-slot-reused-before-remote-end |
+| [BUG-5979](bugs/BUG-5979-local-gate-preexisting-red-deadlock.md) | 🚧 | ✅ | local_gate 合并门被 develop 既有红死锁、head 一变全项重跑 |
+| [BUG-5978](bugs/BUG-5978-sched-mem-refusal-fit-forgotten-after-run.md) | ✅ | ✅ | 调度器：内存拒收后算出的「能放下几个单元」在缩小的批次跑成后就被丢掉，下一批又按原尺寸发出去再被拒 |
+| [BUG-5977](bugs/BUG-5977-sched-stats-memory-refusal-counted-busy.md) | ✅ | ✅ | `heavy.dart --stats`：worker 的内存拒收被算成「busy (slot held by another run, never ran)」 |
+| [BUG-5976](bugs/BUG-5976-sched-local-dist-batch-books-ceiling.md) | ✅ | ✅ | 调度器：本机的 dist_test 批次一律按测试上限 12288 MB 记账，实测峰值中位只有 1–5 GB |
+| [BUG-5975](bugs/BUG-5975-sched-node-quarantine-infra-streak.md) | ✅ | ✅ | 调度器：一个节点连续 infra 失败照样接批次（wight-win 7 天 207 批 205 批 infra） |
+| [BUG-5974](bugs/BUG-5974-dist-ssh-255-silent-exit.md) | 🚧 | ✅ | dist-ssh-255-silent-exit |
+| [BUG-5973](bugs/BUG-5973-dist-mac-scratch-session-deleted.md) | ✅ | ✅ | dist-mac-scratch-session-deleted |
 | [BUG-5972](bugs/BUG-5972-overlay-mine-test-prefs-unloaded-stale-probe-guard.md) | ✅ | ✅ | 覆盖窗制卡用例夹具没装载偏好 + 卡还在判据守卫查旧写法（mine_failure_exactly_once 既有红） |
 | [BUG-5971](bugs/BUG-5971-dist-linux-batch-tmp-on-checkout-disk.md) | ✅ | ✅ | dist-linux-batch-tmp-on-checkout-disk |
 | [BUG-5970](bugs/BUG-5970-develop-gate-test-reds.md) | ✅ | ✅ | develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径 |
