@@ -698,13 +698,52 @@ int cmdMergeIndex(List<String> args) {
 /// 缺 marker 返回 null。
 String? indexRegion(String content) {
   final String text = content.replaceAll('\r\n', '\n');
+  final (int, int)? b = indexRegionBounds(text);
+  return b == null ? null : text.substring(b.$1, b.$2);
+}
+
+/// [text] 里索引生成区的 `[起, 止)` 偏移（起 ＝ BEGIN 行的下一行行首，止 ＝ END 行行首）；
+/// 缺 marker 返回 null。偏移针对传入的原文，不先归一行尾。
+(int, int)? indexRegionBounds(String text) {
   final int beginIdx = text.indexOf('BUGS-INDEX:BEGIN');
   final int endIdx = text.indexOf('BUGS-INDEX:END');
   if (beginIdx < 0 || endIdx < beginIdx) return null;
   final int beginLineEnd = text.indexOf('\n', beginIdx);
   if (beginLineEnd < 0 || beginLineEnd > endIdx) return null;
   final int endLineStart = text.lastIndexOf('\n', endIdx) + 1;
-  return text.substring(beginLineEnd + 1, endLineStart);
+  return (beginLineEnd + 1, endLineStart);
+}
+
+/// 改号 / 残留校验 / 范围外指纹**共用**的「扫描面」：对 [path] 是索引 docs/BUGS.md，
+/// 把 marker 之间的派生生成区抹成空行（行数不变，命中行号仍对得上），头部手写说明与
+/// marker 外的内容照扫；其它文件原样返回。
+///
+/// 替换与校验必须从这一个函数取文本：索引生成区只由 develop 上的 settle 重建，PR 分支
+/// 里它必然还留着旧号那一行；两边范围一旦分叉，校验就会撞上自己不许改的那一行。
+String scanViewOf(String path, String content) {
+  if (normalizeRelPath(path) != indexFile) return content;
+  final (int, int)? b = indexRegionBounds(content);
+  if (b == null) return content;
+  return content.substring(0, b.$1) +
+      content.substring(b.$1, b.$2).replaceAll(RegExp(r'[^\r\n]'), '') +
+      content.substring(b.$2);
+}
+
+/// 按 [scanViewOf] 的扫描面替换：索引文件的生成区原样保留，只改区外。
+String replaceRefsInScanView(
+  String path,
+  String content,
+  RegExp re,
+  String newPad,
+) {
+  String sub(String t) =>
+      t.replaceAllMapped(re, (Match m) => '${m[1]}${m[2]}$newPad');
+  if (normalizeRelPath(path) != indexFile) return sub(content);
+  final (int, int)? b = indexRegionBounds(content);
+  if (b == null) return sub(content);
+  return sub(content.substring(0, b.$1)) +
+      content.substring(b.$1, b.$2) +
+      sub(content.substring(b.$2));
 }
 
 /// 把重建好的索引表写回 docs/BUGS.md 的 marker 之间。
@@ -1986,7 +2025,7 @@ Map<String, String> bugRefFingerprint(int number, Iterable<String> paths) {
     if (!f.existsSync()) continue;
     String content;
     try {
-      content = f.readAsStringSync();
+      content = scanViewOf(p, f.readAsStringSync());
     } on FileSystemException {
       continue;
     } on FormatException {
@@ -2021,7 +2060,10 @@ Future<List<String>> findResidualRefs(int number, {List<String>? paths}) async {
     try {
       // 宽松解码：GBK 等非 UTF-8 文本里的 `BUG-NNN` 是纯 ASCII，照样得算残留。
       // 旧实现在 FormatException 上直接 `continue`，等于对这类文件也瞎。
-      content = utf8.decode(f.readAsBytesSync(), allowMalformed: true);
+      content = scanViewOf(
+        p,
+        utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+      );
     } on FileSystemException {
       continue;
     }
@@ -2051,7 +2093,7 @@ Future<RenumberPlan> buildRenumberPlan(
   for (final p in paths) {
     String content;
     try {
-      content = File(repoPath(p)).readAsStringSync();
+      content = scanViewOf(p, File(repoPath(p)).readAsStringSync());
     } on FileSystemException {
       continue;
     } on FormatException {
@@ -2543,24 +2585,24 @@ Future<void> applyRenumber({
       collisionScope ?? RenumberScope.unavailable('old 号唯一，无需框范围');
 
   // —— 框定替换范围。
-  //    · 索引 docs/BUGS.md 永远排除：它是生成物，只由 develop 尖端上的 settle 重建；
-  //      撞号态下它同时含 base 侧那条的行，文本替换会把那行也改掉。
+  //    · 索引 docs/BUGS.md 的生成区（marker 之间）永远不碰：它是派生物，只由 develop
+  //      尖端上的 settle 重建；撞号态下它同时含 base 侧那条的行。替换、范围外指纹、残留
+  //      校验三处都经 [scanViewOf]，同一份扫描面；索引头部手写说明照扫。
   //    · 别人的同号 bug 文件永远排除：绝不改不是自己引入的那条。
   final allPaths = await repoScanPaths();
   final Set<String> foreignSet = foreignBugFiles.map(normalizeRelPath).toSet();
-  bool isIndex(String p) => normalizeRelPath(p) == indexFile;
   bool inScope(String p) => !collided || scope.contains(p);
   bool isForeign(String p) => foreignSet.contains(normalizeRelPath(p));
 
   final List<String> effectivePaths = allPaths
-      .where((String p) => !isIndex(p) && inScope(p) && !isForeign(p))
+      .where((String p) => inScope(p) && !isForeign(p))
       .toList();
   // 范围外文件（改号前后必须一字不变）。
   // 刻意**不**由 effectivePaths 取反算出来——那样一旦替换范围被改宽，守卫会跟着一起
   // 缩小、失去作用（变异实测抓到过）。两个集合各自独立地从 scope / foreign 判据算出，
   // 互为补集，替换范围漏了什么，守卫就一定看得见。
   final List<String> outsidePaths = allPaths
-      .where((String p) => !isIndex(p) && (!inScope(p) || isForeign(p)))
+      .where((String p) => !inScope(p) || isForeign(p))
       .toList();
 
   if (collided) {
@@ -2625,9 +2667,7 @@ Future<void> applyRenumber({
   for (final path in touched) {
     final f = File(repoPath(path));
     final content = f.readAsStringSync();
-    f.writeAsStringSync(
-      content.replaceAllMapped(re, (Match m) => '${m[1]}${m[2]}$newPad'),
-    );
+    f.writeAsStringSync(replaceRefsInScanView(path, content, re, newPad));
   }
   for (final r in plan.renames) {
     await renameTracked(r.from, r.to);
@@ -2667,7 +2707,7 @@ Future<void> applyRenumber({
     oldNumber,
     paths: collided
         ? scope.paths
-              .where((String p) => !isIndex(p) && !isForeign(p))
+              .where((String p) => !isForeign(p))
               .map(afterRename)
               .toList()
         : null,

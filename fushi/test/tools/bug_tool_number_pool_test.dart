@@ -154,9 +154,13 @@ void main() {
     git(root, <String>['config', 'user.name', 'fixture']);
     // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
     git(root, <String>['config', 'commit.gpgsign', 'false']);
+    // develop 形态：索引 marker 之间有生成内容（含 BUG-005 / BUG-006 的行）。
+    // 派生索引不在分支上写，改号后这些行必须原样留着、且不被当成残留。
+    bug.bugRepoRoot = root.path;
+    bug.cmdReindex();
+    expect(readFile(root, 'docs/BUGS.md'), contains('BUG-005-foo.md'));
     git(root, <String>['add', '-A']);
     git(root, <String>['commit', '-qm', 'fixture']);
-    bug.bugRepoRoot = root.path;
     return root;
   }
 
@@ -217,6 +221,62 @@ void main() {
       );
       expect(await runBug(() => bug.findResidualRefs(5)), isEmpty);
       expect(await runBug(() => bug.findResidualRefs(9)), isNotEmpty);
+    });
+  });
+
+  group('bug.dart renumber：替换范围与残留校验共用同一份扫描面', () {
+    repoTest('索引生成区留着旧号行：改号照样成功，索引原样不变', () async {
+      final root = enterRenumberFixture();
+      final beforeIndex = readFile(root, 'docs/BUGS.md');
+      await runBug(
+        () => bug.cmdRenumber(<String>[
+          '5',
+          '9',
+        ], scanner: stubScanner(bug.BranchScanStatus.fresh, <int>{5, 6})),
+      );
+      expect(exists(root, 'docs/bugs/BUG-009-foo.md'), isTrue);
+      expect(readFile(root, 'docs/BUGS.md'), beforeIndex);
+      expect(readFile(root, 'docs/BUGS.md'), contains('BUG-005-foo.md'));
+    });
+
+    repoTest('生成区之外（含索引头部手写说明）的真实残留仍被抓到', () async {
+      final root = enterRenumberFixture();
+      final String idx = readFile(root, 'docs/BUGS.md');
+      // 头部手写说明里引用旧号：属于扫描面，会被一并改号。
+      writeFile(
+        root,
+        'docs/BUGS.md',
+        idx.replaceFirst('# Bug 跟踪', '# Bug 跟踪\n\n见 BUG-005 的说明'),
+      );
+      await runBug(
+        () => bug.cmdRenumber(<String>[
+          '5',
+          '9',
+        ], scanner: stubScanner(bug.BranchScanStatus.fresh, <int>{5, 6})),
+      );
+      final String after = readFile(root, 'docs/BUGS.md');
+      expect(after, contains('见 BUG-009 的说明'));
+      expect(after, contains('BUG-005-foo.md')); // 生成区未动
+      expect(
+        (await bug.findResidualRefs(5, paths: <String>['docs/BUGS.md'])),
+        isEmpty,
+      );
+      // 别处新冒出的旧号引用，校验照样抓。
+      writeFile(root, 'lib/late.dart', '// BUG-005\n');
+      expect(
+        await bug.findResidualRefs(5, paths: <String>['lib/late.dart']),
+        isNotEmpty,
+      );
+    });
+
+    test('scanViewOf 只抹生成区、保持行数；非索引文件原样', () {
+      const String idx =
+          'head BUG-005\n<!-- BUGS-INDEX:BEGIN -->\n| BUG-005 |\n'
+          '<!-- BUGS-INDEX:END -->\ntail BUG-005\n';
+      final String v = bug.scanViewOf('docs/BUGS.md', idx);
+      expect(v.split('\n').length, idx.split('\n').length);
+      expect(RegExp('BUG-005').allMatches(v).length, 2);
+      expect(bug.scanViewOf('lib/a.dart', idx), idx);
     });
   });
 
