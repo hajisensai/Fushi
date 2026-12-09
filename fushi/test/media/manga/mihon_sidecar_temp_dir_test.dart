@@ -37,10 +37,14 @@ void main() {
     final MihonSidecarTempDir tmp = await MihonSidecarTempDir.create(data);
     expect(p.isWithin(root().path, tmp.directory.path), isTrue);
     expect(tmp.directory.existsSync(), isTrue);
-    expect(lockedHere(tmp.directory.path), isTrue);
+    expect(lockedHere(tmp.lockedPath), isTrue);
+    // 交给 JVM 的是锁住目录里的工作子目录，它本身没人锁着（BUG-6007：Windows 上 JVM 在
+    // 锁住的目录里直接改名 / 移入文件会撞锁句柄报共享冲突）。
+    expect(p.dirname(tmp.directory.path), tmp.lockedPath);
+    expect(lockedHere(tmp.directory.path), isFalse);
     // 没有锁文件、没有认领中的临时名：根下只有这一个目录。
     expect(root().listSync().map((FileSystemEntity e) => e.path), <String>[
-      tmp.directory.path,
+      tmp.lockedPath,
     ]);
     File(
       p.join(tmp.directory.path, 'NanoHTTPD-1'),
@@ -87,7 +91,7 @@ void main() {
     expect(first.directory.existsSync(), isTrue);
     expect(second.directory.existsSync(), isTrue);
     await first.release();
-    expect(first.directory.existsSync(), isFalse);
+    expect(Directory(first.lockedPath).existsSync(), isFalse);
     expect(second.directory.existsSync(), isTrue);
   });
 
@@ -115,15 +119,16 @@ void main() {
     final MihonSidecarTempDir tmp = await MihonSidecarTempDir.create(data);
     addTearDown(tmp.release);
     File(p.join(tmp.directory.path, 'NanoHTTPD-1')).writeAsBytesSync(<int>[1]);
+    final Directory locked = Directory(tmp.lockedPath);
     expect(
-      () => tmp.directory.deleteSync(recursive: true),
+      () => locked.deleteSync(recursive: true),
       throwsA(isA<FileSystemException>()),
       reason: '锁着的目录不共享删除',
     );
-    expect(tmp.directory.existsSync(), isTrue);
+    expect(locked.existsSync(), isTrue);
     await MihonSidecarTempDir.sweepStale(root());
-    expect(tmp.directory.existsSync(), isTrue);
-    expect(lockedHere(tmp.directory.path), isTrue);
+    expect(locked.existsSync(), isTrue);
+    expect(lockedHere(tmp.lockedPath), isTrue);
   }, testOn: 'windows');
 
   test('第三方删活目录（POSIX）：删掉的是目录本身，清扫没有可误删的东西', () async {
@@ -131,8 +136,8 @@ void main() {
     addTearDown(tmp.release);
     File(p.join(tmp.directory.path, 'NanoHTTPD-1')).writeAsBytesSync(<int>[1]);
     // 连同 JVM 的在途文件一起没了，不存在「只剩目录、锁没了」的中间态。
-    tmp.directory.deleteSync(recursive: true);
-    expect(tmp.directory.existsSync(), isFalse);
+    Directory(tmp.lockedPath).deleteSync(recursive: true);
+    expect(Directory(tmp.lockedPath).existsSync(), isFalse);
     await MihonSidecarTempDir.sweepStale(root());
     expect(root().listSync(), isEmpty);
   }, testOn: '!windows');
