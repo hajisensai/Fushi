@@ -737,7 +737,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }) async {
     if (episodeIndex > 0) return _videoPositionOf(id, episodeIndex);
     await _progressOnly._ensureAdopted();
-    return _runSyncStateExclusive(
+    return _syncStateLocked(
       () => _db.transaction(() async {
         if (await _db.getVideoBookByBookUid(id) != null) {
           await _progressOnly._adoptVideo(id);

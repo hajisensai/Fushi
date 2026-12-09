@@ -1322,13 +1322,7 @@ void main() {
       final LivePositionWriteOutcome refused = await svc.livePositions
           .putVideoPositionChecked('video/stream-only', 800000, 7000);
       expect(refused.result, LiveWriteResult.missing);
-      expect(
-        await db.getPrefTyped<int>(
-          videoRemotePositionEpisodePrefKey('video/stream-only', 0),
-          0,
-        ),
-        0,
-      );
+      expect(await testVideoPositionMs(db, 'video/stream-only'), 0);
 
       final LivePositionWriteOutcome created = await svc.livePositions
           .putVideoPositionChecked(

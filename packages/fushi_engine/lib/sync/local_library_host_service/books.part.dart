@@ -473,7 +473,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   @override
   Future<RemoteBookProgress> getBookProgress(String bookKey) async {
     await _progressOnly._ensureAdopted();
-    return _runSyncStateExclusive(
+    return _syncStateLocked(
       () => _db.transaction(() => _bookProgressInTransaction(bookKey)),
     );
   }

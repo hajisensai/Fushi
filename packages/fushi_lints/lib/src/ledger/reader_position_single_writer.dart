@@ -121,6 +121,12 @@ abstract final class ReaderPositionWriters {
       '本机作互联 host 时对端 putBookProgress（寄存器裁决后比较后写入）',
     ),
     Allowance(
+      'packages/fushi_engine/lib/sync/local_library_host_service/progress_only.part.dart',
+      commitKind,
+      1,
+      '本机作互联 host：对端替它记着的 progress-only 书记录在书入库后收养（来源严格较新才落）',
+    ),
+    Allowance(
       'fushi/lib/src/media/kavita/kavita_book_service.dart',
       commitKind,
       2,

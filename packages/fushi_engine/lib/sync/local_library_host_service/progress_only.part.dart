@@ -62,6 +62,15 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
   /// 本连接第一次碰进度之前的全量收养（之后是空等一个已完成的 future）。失败照抛，下次重试。
   Future<void> _ensureAdopted() => _adopter.value.initial();
 
+  /// 测试入口：等首趟收养与当前这一趟（书库表写入触发的）后台收养跑完。调用方先让书库写入
+  /// 的表更新事件送达（`pumpEventQueue`）。
+  @visibleForTesting
+  Future<void> adoptionSettledForTest() async {
+    final _ProgressOnlyAdopter adopter = _adopter.value;
+    await adopter.initial();
+    await adopter._running;
+  }
+
   /// 没有条目也没有记录时能否新建记录。须在调用方的事务里调（上限判定与插入原子）。
   Future<_ProgressOnlyCreation> _creation({required bool requested}) async {
     if (!requested) return _ProgressOnlyCreation.notRequested;

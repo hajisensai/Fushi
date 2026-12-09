@@ -433,7 +433,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           remote: remote,
         );
         push = step.push;
-        remoteUpdatedAtMs = step.remoteUpdatedAtMs;
+        remoteUpdatedAtMs = step.remote.updatedAtMs;
         if (step.localChanged) report.localBookProgressPulled++;
         // 摘要计数（BUG-4302）只数位置真的挪动了的：落地了 host 的进度 / host 确认
         // 采纳了本机的进度（BUG-4431）。只对齐时间戳（synced）不算变化。

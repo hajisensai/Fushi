@@ -6,13 +6,16 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:test/test.dart';
+import '../helpers/video_progress_fields.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 的 progress-only 记录（设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md`）：host 库里没有的书 / 有声书 /
-/// 视频，client 显式要求时替它记进度；真条目入库时同事务收养；与删除无关；有上限。
+/// 视频，client 显式要求时替它记进度；真条目入库后经该种进度的唯一写者收养（host 读写这个
+/// 键时同事务收养、启动全量收养、书库表写入后后台收养）；与删除无关；有上限。
 LocalLibraryHostService _svc(FushiDatabase db) => partialLibraryHost(
   database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
@@ -25,7 +28,7 @@ Future<void> _insertBook(FushiDatabase db, String bookKey) => db.insertEpubBook(
     bookKey: bookKey,
     title: bookKey,
     epubPath: '/tmp/$bookKey.epub',
-    extractDir: '/tmp/$bookKey',
+    extractDir: StoredPath.external('/tmp/$bookKey'),
     chapterCount: 3,
     chaptersJson: '["ch1","ch2","ch3"]',
     importedAt: 1700000000000,
@@ -36,7 +39,7 @@ Future<void> _insertVideo(FushiDatabase db, String uid) => db.upsertVideoBook(
   VideoBooksCompanion.insert(
     bookUid: uid,
     title: uid,
-    videoPath: '/tmp/$uid.mkv',
+    videoPath: rootRegistry.toStored('/tmp/$uid.mkv'),
   ),
 );
 
@@ -170,18 +173,32 @@ void main() {
       expect(update.result, LiveWriteResult.applied);
     });
 
-    test('host 之后导入同键的书：入库同事务收养进 reader_positions，记录消失', () async {
+    test('host 之后导入同键的书：读进度时同事务收养进 reader_positions，记录消失', () async {
       await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(6, now),
         createProgressOnly: true,
       );
       await _insertBook(db, 'vol 1');
+      expect((await svc.getBookProgress('vol 1')).sectionIndex, 6);
       expect(await db.getProgressOnlyBook('vol 1'), isNull);
       final String uid = (await db.resolveEpubBookUid('vol 1'))!;
       final ReaderPositionRow pos = (await db.getReaderPosition(uid))!;
       expect(pos.sectionIndex, 6);
-      expect((await svc.getBookProgress('vol 1')).sectionIndex, 6);
+    });
+
+    test('host 本机导入同键的书（不经对端读写）：书库写入后后台收养', () async {
+      await svc.livePositions.putBookProgressChecked(
+        'vol 1',
+        _p(6, now),
+        createProgressOnly: true,
+      );
+      await _insertBook(db, 'vol 1');
+      await pumpEventQueue();
+      await svc.progressOnly.adoptionSettledForTest();
+      expect(await db.getProgressOnlyBook('vol 1'), isNull);
+      final String uid = (await db.resolveEpubBookUid('vol 1'))!;
+      expect((await db.getReaderPosition(uid))!.sectionIndex, 6);
     });
 
     test('收养取较新：书已有更新的位置时保留书的', () async {
@@ -208,7 +225,7 @@ void main() {
           updatedAt: Value(200),
         ),
       );
-      await db.adoptAllProgressOnlyRecords();
+      expect((await svc.getBookProgress('vol 1')).sectionIndex, 8);
       expect(await db.getProgressOnlyBook('vol 1'), isNull);
       expect((await db.getReaderPosition('u-1'))!.sectionIndex, 8);
     });
@@ -245,7 +262,7 @@ void main() {
   });
 
   group('有声书', () {
-    test('没有这本有声书：带标志建记录，GET 读记录；入库（ensureAudiobookRow）收养进断点偏好', () async {
+    test('没有这本有声书：带标志建记录，GET 读记录；入库（ensureAudiobookRow）后收养进断点', () async {
       expect(
         (await svc.livePositions.putAudiobookPositionChecked(
           'ab',
@@ -272,12 +289,13 @@ void main() {
         },
       );
       expect(
-        await db.getPref(audiobookPositionPrefKey('ab')),
-        isNull,
-        reason: '记录不写位置偏好',
+        await AudiobookStateStore(db).allPositions(),
+        isEmpty,
+        reason: '记录不写真断点',
       );
 
       await db.ensureAudiobookRow('ab');
+      expect((await svc.getAudiobookPosition('ab')).positionMs, 42000);
       expect(
         await db.getProgressOnlyPosition(
           ProgressOnlyPositionKind.audiobook,
@@ -285,16 +303,12 @@ void main() {
         ),
         isNull,
       );
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('ab'), 0),
-        42000,
-      );
-      expect((await svc.getAudiobookPosition('ab')).positionMs, 42000);
+      expect((await AudiobookStateStore(db).position('ab')).positionMs, 42000);
     });
   });
 
   group('视频', () {
-    test('没有这条视频：带标志建记录；入库（upsertVideoBook）收养进断点偏好并镜像行', () async {
+    test('没有这条视频：带标志建记录；入库（upsertVideoBook）后收养进 video_progress', () async {
       final LivePositionWriteOutcome o = await svc.livePositions
           .putVideoPositionChecked(
             'video/ep01',
@@ -311,7 +325,10 @@ void main() {
         (positionMs: 90000, updatedAtMs: o.updatedAtMs),
       );
 
+      expect(await testVideoPositionMs(db, 'video/ep01'), 0);
+
       await _insertVideo(db, 'video/ep01');
+      expect((await svc.getVideoPosition('video/ep01')).positionMs, 90000);
       expect(
         await db.getProgressOnlyPosition(
           ProgressOnlyPositionKind.video,
@@ -319,15 +336,7 @@ void main() {
         ),
         isNull,
       );
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionPrefKey('video/ep01'), 0),
-        90000,
-      );
-      expect(
-        (await db.getVideoBookByBookUid('video/ep01'))!.lastPositionMs,
-        90000,
-      );
-      expect((await svc.getVideoPosition('video/ep01')).positionMs, 90000);
+      expect(await testVideoPositionMs(db, 'video/ep01'), 90000);
     });
   });
 
@@ -427,8 +436,8 @@ void main() {
     test('能力位 liveLibrary.progressOnly = true', () async {
       final Object? caps = (await send('GET', '/api/capabilities')).body;
       expect(
-        liveLibraryCapabilityState(caps, kLiveLibraryProgressOnlyCapability),
-        LiveLibraryCapabilityState.supported,
+        HostCapabilities.fromDocument(caps).has(HostCapability.progressOnly),
+        isTrue,
       );
     });
 

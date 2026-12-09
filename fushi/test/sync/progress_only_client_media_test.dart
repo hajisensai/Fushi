@@ -18,7 +18,9 @@ import 'package:fushi_engine/media/video/external_video.dart'
     show externalVideoBookUid;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/video_progress_seed.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -31,7 +33,7 @@ Future<InterconnectSyncBackend> _client(String base, String token) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -50,27 +52,17 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: true,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
-Future<void> _seedLocalVideo(
-  FushiDatabase db,
-  String uid,
-  String path, {
-  int positionMs = 0,
-}) => db.upsertVideoBook(
-  VideoBooksCompanion.insert(
-    bookUid: uid,
-    title: uid,
-    videoPath: path,
-    lastPositionMs: Value(positionMs),
-  ),
-);
+Future<void> _seedLocalVideo(FushiDatabase db, String uid, String path) =>
+    db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: uid,
+        videoPath: rootRegistry.toStored(path),
+      ),
+    );
 
 void main() {
   late Directory work;
@@ -130,8 +122,9 @@ void main() {
     addTearDown(desktop.close);
     await phone.ensureAudiobookRow('Story');
     await desktop.ensureAudiobookRow('Story');
-    await phone.setPrefTyped<int>(audiobookPositionPrefKey('Story'), 42000);
-    await phone.setPrefTyped<int>(audiobookPositionAtPrefKey('Story'), now);
+    await AudiobookStateStore(
+      phone,
+    ).putPosition('Story', positionMs: 42000, stampMs: now);
 
     final InterconnectSyncBackend a = await _client(base, token);
     final SyncRunReport first = SyncRunReport();
@@ -139,13 +132,13 @@ void main() {
       phone,
       a,
       tmp('a'),
-    ).syncAudiobookProgressLiveForTest(first, a);
+    ).runKinds(first, const <SyncKindId>{SyncKindId.audiobookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect(first.audiobookPositionsSent, 1);
     final ProgressOnlyPositionRow? record = await hostDb
         .getProgressOnlyPosition(ProgressOnlyPositionKind.audiobook, 'Story');
     expect(record?.positionMs, 42000);
-    expect(await hostDb.getAudiobookByBookKey('Story'), isNull);
+    expect(await hostDb.getAllAudiobooks(), isEmpty);
 
     final InterconnectSyncBackend b = await _client(base, token);
     final SyncRunReport second = SyncRunReport();
@@ -153,10 +146,10 @@ void main() {
       desktop,
       b,
       tmp('b'),
-    ).syncAudiobookProgressLiveForTest(second, b);
+    ).runKinds(second, const <SyncKindId>{SyncKindId.audiobookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     expect(
-      await desktop.getPrefTyped<int>(audiobookPositionPrefKey('Story'), 0),
+      (await AudiobookStateStore(desktop).position('Story')).positionMs,
       42000,
     );
   });
@@ -168,8 +161,7 @@ void main() {
     await _seedLocalVideo(phone, 'video/ep01.mkv', '/media/ep01.mkv');
     await _seedLocalVideo(phone, ext, '/media/b.mkv');
     for (final String uid in <String>['video/ep01.mkv', ext]) {
-      await phone.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 90000);
-      await phone.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), now);
+      await seedVideoProgress(phone, uid, positionMs: 90000, playedAt: now);
     }
 
     final InterconnectSyncBackend a = await _client(base, token);
@@ -178,7 +170,7 @@ void main() {
       phone,
       a,
       tmp('c'),
-    ).syncVideoProgressLiveForTest(report, a);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(
       (await hostDb.getProgressOnlyPositions(
@@ -199,8 +191,9 @@ void main() {
     final FushiDatabase phone = _memDb();
     addTearDown(phone.close);
     await phone.ensureAudiobookRow('Full');
-    await phone.setPrefTyped<int>(audiobookPositionPrefKey('Full'), 1000);
-    await phone.setPrefTyped<int>(audiobookPositionAtPrefKey('Full'), now);
+    await AudiobookStateStore(
+      phone,
+    ).putPosition('Full', positionMs: 1000, stampMs: now);
 
     final InterconnectSyncBackend a = await _client(base, token);
     final SyncRunReport report = SyncRunReport();
@@ -208,7 +201,7 @@ void main() {
       phone,
       a,
       tmp('d'),
-    ).syncAudiobookProgressLiveForTest(report, a);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.audiobookProgress});
     expect(report.progressOnlyLimitReached, isTrue);
     expect(
       await hostDb.getProgressOnlyPosition(

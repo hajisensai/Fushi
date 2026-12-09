@@ -243,7 +243,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     String identity,
   ) async {
     await _progressOnly._ensureAdopted();
-    return _runSyncStateExclusive(
+    return _syncStateLocked(
       () => _db.transaction(() async {
         final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
           identity,

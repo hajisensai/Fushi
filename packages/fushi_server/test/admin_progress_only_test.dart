@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_cli/fushi_cli.dart' show OpSpec;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -9,7 +10,9 @@ import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_progress_only.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/web_ui.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
@@ -40,7 +43,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'tok');
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -223,27 +226,39 @@ void main() {
   });
 
   group('库服务不支持 progress-only', () {
-    final AdminProgressOnly unsupported = AdminProgressOnly(
-      () => const HostNotApplicable<ProgressOnlyHost>('测试：没装'),
-    );
+    late AdminRouteTable table;
+
+    setUp(() {
+      table = AdminRouteTable(
+        onError: (Object e, StackTrace st, String method, String path) =>
+            Error.throwWithStackTrace(e, st),
+      );
+      AdminProgressOnly(
+        () => const HostNotApplicable<ProgressOnlyHost>('测试：没装'),
+      ).register(table);
+    });
 
     Future<({int status, Map<String, dynamic> json})> direct(
       String method,
       String path,
     ) async {
-      final shelf.Response? r = await unsupported.route(
-        method,
-        path,
+      final shelf.Response r = await table.handle(
         shelf.Request(method, Uri.parse('http://localhost$path')),
       );
-      expect(r, isNotNull);
       return (
-        status: r!.statusCode,
+        status: r.statusCode,
         json: Map<String, dynamic>.from(
           jsonDecode(await r.readAsString())! as Map,
         ),
       );
     }
+
+    test('只登记两条端点声明（路径与参数只在 OpSpec 里写一次）', () {
+      expect(table.endpoints.toSet(), <OpSpec>{
+        AdminEndpoints.progressOnlyList,
+        AdminEndpoints.progressOnlyDelete,
+      });
+    });
 
     test('列表回 supported: false 的空表', () async {
       final (:int status, :Map<String, dynamic> json) = await direct(
@@ -262,25 +277,6 @@ void main() {
       );
       expect(status, 409);
       expect(json['error'], kAdminProgressOnlyUnsupported);
-    });
-
-    test('别的方法 / 路径不归它管（交回 admin API 的 404）', () async {
-      expect(
-        await unsupported.route(
-          'POST',
-          kAdminProgressOnlyPath,
-          shelf.Request('POST', Uri.parse('http://localhost/x')),
-        ),
-        isNull,
-      );
-      expect(
-        await unsupported.route(
-          'GET',
-          '/api/admin/progress-onlyx',
-          shelf.Request('GET', Uri.parse('http://localhost/x')),
-        ),
-        isNull,
-      );
     });
   });
 

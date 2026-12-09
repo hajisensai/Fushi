@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -39,7 +40,7 @@ Future<void> _seedBook(
     bookKey: bookKey,
     title: bookKey,
     epubPath: '/tmp/$bookKey.epub',
-    extractDir: '/tmp/$bookKey',
+    extractDir: StoredPath.external('/tmp/$bookKey'),
     chapterCount: 1,
     chaptersJson: '[{"characters":1000}]',
     importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -79,7 +80,7 @@ Future<InterconnectSyncBackend> _client(String base, String token) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -98,12 +99,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 /// 不认识 progress-only 的 host（能力位 false）：库里没书，书进度 PUT 一律 missing。
@@ -216,7 +212,7 @@ void main() {
         phone,
         phoneBackend,
         Directory(p.join(work.path, 'a'))..createSync(),
-      ).syncBookProgressLiveForTest(first, phoneBackend);
+      ).runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
       expect(first.errors, isEmpty, reason: '${first.errors}');
       expect(first.bookProgressSent, 1);
       final ProgressOnlyBookRow? record = await hostDb.getProgressOnlyBook(
@@ -231,7 +227,7 @@ void main() {
         desktop,
         desktopBackend,
         Directory(p.join(work.path, 'b'))..createSync(),
-      ).syncBookProgressLiveForTest(second, desktopBackend);
+      ).runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
       expect(second.errors, isEmpty, reason: '${second.errors}');
       final ReaderPositionRow? landed = await _positionOf(desktop, 'Vol 1');
       expect(landed?.sectionIndex, 3);
@@ -260,7 +256,7 @@ void main() {
         phone,
         backend,
         Directory(p.join(work.path, 'c'))..createSync(),
-      ).syncBookProgressLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
 
       expect(await hostDb.getProgressOnlyBook('Vol 2'), isNull);
       expect(report.progressOnlyLimitReached, isTrue);
@@ -292,7 +288,7 @@ void main() {
         phone,
         backend,
         Directory(p.join(work.path, 'd'))..createSync(),
-      ).syncBookProgressLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
 
       expect(old.creationRequests, 2);
       expect(

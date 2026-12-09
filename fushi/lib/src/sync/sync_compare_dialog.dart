@@ -24,6 +24,7 @@ import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/position_converter.dart';
@@ -421,7 +422,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           (EpubBookRow b) =>
               !liveByTitle.containsKey(b.title) && progressOnlyEligibleBook(b),
         ) &&
-        await _hostKeepsProgressOnly(backend);
+        await _hostKeepsProgressOnly(host);
     final List<EpubBookRow> liveJobs = <EpubBookRow>[
       if (bound)
         for (final EpubBookRow b in localBooks)

@@ -132,6 +132,9 @@ import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show exportVideoClipSourceSegmentViaFfmpeg;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show registerLwwReplaces;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
@@ -333,6 +336,13 @@ abstract class _LibraryHostModule {
   LibraryExclusiveRunner get _runExclusive => _context.runExclusive;
   LibraryExclusiveRunner get _runSyncStateExclusive =>
       _context.runSyncStateExclusive;
+
+  /// 在同步状态窄锁内跑 [body] 并取回它的值（[LibraryExclusiveRunner] 只收 `void` 体）。
+  Future<T> _syncStateLocked<T>(Future<T> Function() body) async {
+    late T result;
+    await _runSyncStateExclusive(() async => result = await body());
+    return result;
+  }
 }
 
 /// 用真实 Fushi 库（Drift DB + [SyncAssetPackageService]）装出来的 host 库服务。

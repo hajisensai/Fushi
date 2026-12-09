@@ -52,8 +52,7 @@ const String _kMinimalCapabilitiesJson =
     ',"mining":false,"gameStream":false,"hostUpdate":false,"webdav":{"t'
     'reeListingLevels":2},"liveLibrary":{"dictionaries":false,"books":f'
     'alse,"audio":false,"localAudioContentIdV2":false,"videos":false,"m'
-    'anga":false,"videoMetadata":false,"tags":false,"progressOnly":false,'
-    '"pdfBooks":false,"m'
+    'anga":false,"videoMetadata":false,"tags":false,"pdfBooks":false,"m'
     'ediaLinks":false,"onlineItems":false,"streamVideos":false,"deletio'
     'nTombstones":false,"videoDeletion":false,"videoTranscode":false,"v'
     'ideoSubtitleDefault":false,"videoSubtitleDefaultEpisode":false,"vi'
@@ -63,7 +62,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"progressOnly":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -73,7 +72,7 @@ const String _kMaximalCapabilitiesJson =
     'tUpdate":true,"webdav":{"treeListingLevels":2},"liveLibrary":{"dic'
     'tionaries":true,"books":true,"audio":true,"localAudioContentIdV2":'
     'true,"videos":true,"manga":true,"videoMetadata":true,"tags":true,"'
-    'progressOnly":true,"pdfBooks":true,"mediaLinks":true,"onlineItems":true,"streamVideos"'
+    'pdfBooks":true,"mediaLinks":true,"onlineItems":true,"streamVideos"'
     ':true,"deletionTombstones":true,"videoDeletion":true,"videoTransco'
     'de":true,"videoSubtitleDefault":true,"videoSubtitleDefaultEpisode"'
     ':true,"videoSubtitleClear":true,"videoSidecarSubtitles":true,"vide'
@@ -82,7 +81,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"progressOnly":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
