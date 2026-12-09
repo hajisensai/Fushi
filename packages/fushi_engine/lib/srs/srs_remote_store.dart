@@ -452,6 +452,30 @@ abstract final class SrsRemoteWire {
     );
   }
 
+  static Map<String, Object?> dueCost(SrsDueCosts c) => c.toJson();
+
+  static SrsDueCosts dueCostFrom(Object? json, [String at = 'result']) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCosts(
+      all: _dueCostOf(m['all'], '$at.all'),
+      roots: <String, SrsDueCost>{
+        for (final MapEntry<String, Object?> e
+            in _J.map(m['roots'], '$at.roots').entries)
+          e.key: _dueCostOf(e.value, '$at.roots.${e.key}'),
+      },
+    );
+  }
+
+  static SrsDueCost _dueCostOf(Object? json, String at) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCost(
+      newMs: _J.integer(m['new'], '$at.new'),
+      learnMs: _J.integer(m['learn'], '$at.learn'),
+      reviewMs: _J.integer(m['review'], '$at.review'),
+      samples: _J.integer(m['samples'], '$at.samples'),
+    );
+  }
+
   /// 牌组行：牌组视图只带 ID，客户端从它缓存的牌组树里取（[SrsRemoteStoreService] 的回包总带树的标签）。
   static Map<String, Object?> summary(SrsDeckSummary s) => <String, Object?>{
     'deck': s.deck.id,
@@ -1511,6 +1535,10 @@ class SrsRemoteStoreService {
     SrsCollectionOp.todayReviewSummary => _Handler<void, SrsTodayReviewSummary>(
       SrsCollectionOp.todayReviewSummary,
       (SrsDbStore s, void _) => s.todayReviewSummary(),
+    ),
+    SrsCollectionOp.dueCost => _Handler<void, SrsDueCosts>(
+      SrsCollectionOp.dueCost,
+      (SrsDbStore s, void _) => s.dueCost(),
     ),
     SrsCollectionOp.deckSummary => _Handler<String, SrsDeckSummary?>(
       SrsCollectionOp.deckSummary,

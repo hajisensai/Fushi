@@ -8820,6 +8820,9 @@ class PreferencesRepository extends ChangeNotifier
   static const String widgetPrivacyHideProfileKey =
       'widget_privacy_hide_profile';
 
+  /// 复习小组件在待复习数旁显示「做完还要多久」（设备本地，默认显示）。
+  static const String widgetShowSrsEtaKey = 'widget_show_srs_eta';
+
   bool get widgetPrivacyHideTitles =>
       prefOf<bool>(widgetPrivacyHideTitlesKey, false);
   Future<void> setWidgetPrivacyHideTitles(bool value) async {
@@ -8838,6 +8841,12 @@ class PreferencesRepository extends ChangeNotifier
       prefOf<bool>(widgetPrivacyHideProfileKey, false);
   Future<void> setWidgetPrivacyHideProfile(bool value) async {
     await setPref(widgetPrivacyHideProfileKey, value);
+    notifyListeners();
+  }
+
+  bool get widgetShowSrsEta => prefOf<bool>(widgetShowSrsEtaKey, true);
+  Future<void> setWidgetShowSrsEta(bool value) async {
+    await setPref(widgetShowSrsEtaKey, value);
     notifyListeners();
   }
 }

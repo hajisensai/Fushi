@@ -11,6 +11,7 @@
 /// 设计见 `docs/specs/2026-11-23-combo-settings-tree-design.md`。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 
 /// 一个非默认组合：被单独设置的叶子 → 该叶子的完整键值。
@@ -128,7 +129,7 @@ class ResolvedSettings {
   ComboSource sourceOf(String leafId) {
     final ComboSource? s = sources[leafId];
     if (s == null) {
-      throw ArgumentError.value(leafId, 'leafId', 'not a leaf of this tree');
+      throw ContractError.value(leafId, 'leafId', 'not a leaf of this tree');
     }
     return s;
   }
@@ -179,7 +180,7 @@ Map<String, Map<SettingKey, String>> _defaultsByLeaf(
 /// 按 作品 → 媒体类型 → 语言 → 默认 解析 [layers]。
 ///
 /// [layers] 顺序无关（按 [ComboScope] 排），每个绑定层至多一个；传入
-/// [ComboScope.defaults] 层或同层两个都抛 [ArgumentError]——同层冲突必须在调用方（绑定表
+/// [ComboScope.defaults] 层或同层两个都抛 [ContractError]——同层冲突必须在调用方（绑定表
 /// 主键）就排除，解析器不替调用方挑。
 ResolvedSettings resolveCombos({
   required SettingsTree tree,
@@ -189,17 +190,17 @@ ResolvedSettings resolveCombos({
   final Map<ComboScope, ComboLayer> byScope = <ComboScope, ComboLayer>{};
   for (final ComboLayer l in layers) {
     if (l.scope == ComboScope.defaults) {
-      throw ArgumentError('defaults is not a binding layer');
+      throw ContractError('defaults is not a binding layer');
     }
     if (byScope.containsKey(l.scope)) {
-      throw ArgumentError('two combos on layer ${l.scope.name}');
+      throw ContractError('two combos on layer ${l.scope.name}');
     }
     byScope[l.scope] = l;
   }
   for (final ComboLayer l in layers) {
     for (final String leafId in l.document.splits.keys) {
-      if (!tree.contains(leafId) || !tree.node(leafId).isLeaf) {
-        throw ArgumentError('combo ${l.comboRef} splits unknown leaf $leafId');
+      if (!(tree.lookup(leafId)?.isLeaf ?? false)) {
+        throw ContractError('combo ${l.comboRef} splits unknown leaf $leafId');
       }
     }
   }
@@ -265,7 +266,7 @@ ResolvedSettings resolveCombos({
 /// 里的当前生效值。已经拆了的叶子保持不动。
 ///
 /// 只拆 [scope] 允许拆分的叶子；子组下有不允许的叶子时跳过它们（组的拆分 = 能拆的全拆）。
-/// [nodeId] 本身是不允许在 [scope] 拆分的叶子时抛 [ArgumentError]。
+/// [nodeId] 本身是不允许在 [scope] 拆分的叶子时抛 [ContractError]。
 ComboDocument splitNode({
   required SettingsTree tree,
   required ComboDocument document,
@@ -275,7 +276,7 @@ ComboDocument splitNode({
 }) {
   final SettingsNode node = tree.node(nodeId);
   if (node.isLeaf && !node.splittableAt.contains(scope)) {
-    throw ArgumentError('leaf $nodeId cannot be split at ${scope.name}');
+    throw ContractError('leaf $nodeId cannot be split at ${scope.name}');
   }
   final Map<String, Map<SettingKey, String>> next =
       Map<String, Map<SettingKey, String>>.of(document.splits);
@@ -305,7 +306,7 @@ ComboDocument restoreInheritance({
 /// 在 [document] 这一层写一个设置：所属叶子还在继承时先自动拆出来（复制 [effective] 的
 /// 当前值），再写 [key]。[value] 为 null = 在这一层把它设为「未设置」（代码默认值）。
 ///
-/// [key] 是设备本地键（不归组合管理）时抛 [ArgumentError]：那类键直接写活偏好，绝不进组合。
+/// [key] 是设备本地键（不归组合管理）时抛 [ContractError]：那类键直接写活偏好，绝不进组合。
 ComboDocument writeSetting({
   required SettingsTree tree,
   required ComboDocument document,
@@ -316,7 +317,7 @@ ComboDocument writeSetting({
 }) {
   final String? leafId = tree.leafOf(key);
   if (leafId == null) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       key,
       'key',
       'device-local key is not combo-managed',

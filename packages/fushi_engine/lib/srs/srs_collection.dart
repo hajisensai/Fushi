@@ -77,6 +77,7 @@ abstract interface class SrsCollection {
   Future<List<SrsDeckSummary>> deckSummaries();
   Future<Set<String>> limitUnitLegacyDecks();
   Future<SrsTodayReviewSummary> todayReviewSummary();
+  Future<SrsDueCosts> dueCost();
   Future<SrsDeckSummary?> deckSummary(String deckId);
   Future<SrsStudyState?> studyState(
     String deckId, {
