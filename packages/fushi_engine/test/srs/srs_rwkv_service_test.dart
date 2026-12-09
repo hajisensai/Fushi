@@ -2504,6 +2504,27 @@ void main() {
         // 间隔：同理没有（显示「—」），不给存下的 FSRS 间隔。
         expect(rows[cards[0]]!.intervalDays, isNull);
         expect(rows[cards[1]]!.intervalDays, isNull);
+        // 暂停 / 搁置的 RWKV 复习卡在浏览页照样列出、照样按回忆率排队口径：保持率也是 RWKV 回忆率（与统计页
+        // 同一批卡），不因为此刻不出就没有。
+        await f.store.setSuspended(cards[0], true);
+        await f.store.buryUntil(
+          cards[1],
+          (await f.store.dayContext()).dayIndexOf(f.store.now().$1) + 1,
+        );
+        expect(await f.store.instantRecallNow(), <String, Matcher>{
+          cards[0]: closeTo(0.42, 1e-6),
+          cards[1]: closeTo(0.95, 1e-5),
+        });
+        final SrsBrowseSession held = SrsBrowseSession(f.store);
+        final Map<String, SrsBrowseRow> heldRows = <String, SrsBrowseRow>{
+          for (final SrsBrowseRow r in await (await held.query()).all())
+            r.cardId: r,
+        };
+        await held.close();
+        expect(heldRows[cards[0]]!.retention, closeTo(0.42, 1e-6));
+        expect(heldRows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        await f.store.setSuspended(cards[0], false);
+        await f.store.buryUntil(cards[1], null);
         // 检查器「历史」页的曲线：同一张卡在各个时刻的 RWKV 回忆率，与请求的时刻同序。
         final int nowMs = f.store.now().$1;
         expect(

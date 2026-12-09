@@ -6026,18 +6026,38 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsRwkvScheduling? source = rwkv;
     if (source == null || !source.ready) return null;
     final SrsDeckTree tree = await deckTree();
-    final Map<String, double> targets = _instantTargets(tree, <String>[
+    if (!_instantPossible(tree, <String>[
       for (final SrsDeckView d in tree.decks) d.id,
-    ]);
-    if (targets.isEmpty) return const <String, double>{};
-    final SrsDayContext day = await dayContext();
-    final Map<String, _RwkvCandidate> rows = await _rwkvCandidates(
-      day.dayIndexOf(now().$1),
-      targets.keys,
+      defaultDeckId,
+    ])) {
+      return const <String, double>{};
+    }
+    // 浏览页列出的全部复习卡（含暂停 / 搁置）里牌组按 RWKV 排队的那些，与浏览内核 `by_recall`、统计页
+    // `stats_recall` 同一判据：不能用排队候选（[_rwkvCandidates] 只有此刻可出的卡），否则暂停 / 搁置的 RWKV
+    // 卡在浏览页没有保持率。牌组已不存在的卡按默认牌组的配置（[_schedulingConfigIn]，与浏览上下文同一条）。
+    final SrsColumns c = await cardColumnsWhere(
+      const <String>['id', 'note_id', 'deck_id', 'last_log_id'],
+      <String, Object?>{'visibleOnly': true, 'queue': SrsQueue.review.wire},
     );
-    final Map<String, double>? r = await instantRetrievabilityOf(
-      <SrsRwkvCandidate>[for (final _RwkvCandidate c in rows.values) c.card],
-    );
+    final SrsStringColumn id = c.strings('id');
+    final SrsStringColumn note = c.strings('note_id');
+    final SrsStringColumn deck = c.strings('deck_id');
+    final SrsStringColumn lastLog = c.strings('last_log_id');
+    final Map<String, bool> byRwkv = <String, bool>{};
+    final List<SrsRwkvCandidate> cards = <SrsRwkvCandidate>[
+      for (int i = 0; i < c.rows; i++)
+        if (byRwkv.putIfAbsent(
+          deck[i],
+          () => _queuesByRwkv(_schedulingConfigIn(tree, deck[i])),
+        ))
+          SrsRwkvCandidate(
+            id: id[i],
+            noteId: note[i],
+            deckId: deck[i],
+            lastLogId: lastLog.at(i),
+          ),
+    ];
+    final Map<String, double>? r = await instantRetrievabilityOf(cards);
     if (r == null) return null;
     return <String, double>{
       for (final MapEntry<String, double> e in r.entries)
