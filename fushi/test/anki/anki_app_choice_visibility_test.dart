@@ -17,6 +17,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_card_creation.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 
 import '../helpers/memory_prefs.dart';
@@ -35,6 +36,16 @@ class _TargetAppModel extends AppModel {
 
   @override
   SrsMiningTarget get srsMiningTarget => _target;
+
+  // 设置显隐只读 miningDestination（它自己读偏好）；这里用测试可控的目标喂同一个解析器。
+  @override
+  MiningDestination get miningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: true,
+      target: _target,
+      forwardToPairedHost: false,
+    ),
+  );
 
   void switchTo(SrsMiningTarget target) {
     _target = target;
@@ -87,7 +98,6 @@ void main() {
             ref.watch(ankiDroidAppsSnapshotProvider);
             ctx = SettingsContext(
               context: context,
-              appModel: app,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

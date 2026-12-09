@@ -905,13 +905,9 @@ class AnkiRepository extends BaseAnkiRepository {
       return null;
     }
     if (app == null) return null;
-    if (app == _mainPackage) return 'ankidroid|model:${noteType.name}';
+    if (app == kAnkiDroidMainPackage) return 'ankidroid|model:${noteType.name}';
     return 'ankidroid|$app|model:${noteType.name}';
   }
-
-  /// 官方 AnkiDroid 的包名（与 native `AnkiDroidTarget.MAIN_PACKAGE` 同值），只用来保留
-  /// 它在 [minedCacheScope] 里的旧键。
-  static const String _mainPackage = 'com.ichi2.anki';
 
   /// native `listFirstFields`：该笔记类型下全部笔记的第一字段原文。
   @override

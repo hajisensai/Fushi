@@ -80,7 +80,7 @@ import 'package:fushi/src/utils/misc/official_links.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiDeck, AnkiNoteType, AnkiSettings;
+    show AnkiDeck, AnkiNoteType, AnkiSettings, kAnkiDroidPlayStoreUrl;
 import 'package:fushi_audio/fushi_audio.dart'
     show AudiobookRepository, SrtBookRepository;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
@@ -92,8 +92,7 @@ import 'package:url_launcher/url_launcher.dart';
 /// Anki 生态外链（Anki 步骤「先把 Anki 装起来」的出口；AnkiConnect 插件不走
 /// 外链——内置包一键解压进 `addons21/`，见 [installAnkiConnectAddon]）。
 const String kAnkiDesktopDownloadUrl = 'https://apps.ankiweb.net/';
-const String kAnkiDroidDownloadUrl =
-    'https://play.google.com/store/apps/details?id=com.ichi2.anki';
+const String kAnkiDroidDownloadUrl = kAnkiDroidPlayStoreUrl;
 
 /// 「在 Anki 里开启 FSRS」教程的三步。
 ///

@@ -1300,12 +1300,15 @@ void main() {
       }
     });
 
-    test('anki reports the package to query', () {
-      final Map<String, Object?> s = build(
-        srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
-      );
-      expect(mapOf(s['srs'])['ankiPackage'], 'com.ichi2.anki');
-    });
+    test(
+      'anki leaves the package empty so native follows the Anki-app choice',
+      () {
+        final Map<String, Object?> s = build(
+          srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
+        );
+        expect(mapOf(s['srs'])['ankiPackage'], '');
+      },
+    );
 
     test('negative counts are clamped to zero', () {
       final Map<String, Object?> s = build(

@@ -1,4 +1,29 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// 官方 AnkiDroid 的包名。**Dart 侧全仓唯一的字面量**（native 侧唯一来源是
+/// `AnkiDroidTarget.MAIN_PACKAGE`，`ankidroid_package_single_source_guard_test` 钉两边
+/// 同值且别处不得再写）：商店链接、「打开 AnkiDroid」、离线缓存旧键都从它派生。
+const String kAnkiDroidMainPackage = 'com.ichi2.anki';
+
+/// 官方 AnkiDroid 的 Play 商店页（引导页「先装 AnkiDroid」的外链）。
+const String kAnkiDroidPlayStoreUrl =
+    'https://play.google.com/store/apps/details?id=$kAnkiDroidMainPackage';
+
+/// 「打开 AnkiDroid 类应用」该起哪个包：native 此刻解析出的那份（用户在「Anki 应用」里
+/// 指定的、或回退的第一个可用的），没有任何一份装着 / 非 Android / 通道失败时退回
+/// [kAnkiDroidMainPackage]（调用方带 `openStore` 时就是去装官方那份）。
+Future<String> activeAnkiDroidPackageOrMain(MethodChannel channel) async {
+  try {
+    final String? active = await channel.invokeMethod<String>('activeAnkiApp');
+    if (active != null && active.isNotEmpty) return active;
+  } on PlatformException catch (e, stack) {
+    debugPrint('activeAnkiDroidPackageOrMain: $e\n$stack');
+  } on MissingPluginException {
+    // 非 Android：没有 native 实现。
+  }
+  return kAnkiDroidMainPackage;
+}
 
 /// 这台设备上装着的一份「AnkiDroid API」应用：官方 AnkiDroid、它的并行版
 /// （`com.ichi2.anki.e` 等），或沿用同一套 provider 的分支（kuma3 Anki）。
