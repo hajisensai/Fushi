@@ -60,7 +60,7 @@ final class SourceKindUi {
   /// 本地来源可整源生成字幕（音乐）。
   final bool musicSubtitleGeneration;
 
-  /// 来源级私密开关（会进排行榜 / Bangumi 的条目才有意义）。
+  /// 来源级私密开关（条目挂来源外键、出站路径按来源判私密的种类才有意义）。
   final bool privacy;
 
   /// 「导入文件夹（仅此一次）」里「设为常驻来源」的提示语；null = 本种类没有这个入口。
@@ -133,8 +133,9 @@ SourceKindUi? sourceKindUiOf(SourceLibraryKind kind) => switch (kind) {
     audioCdImport: false,
     bookAudiobooks: false,
     musicSubtitleGeneration: true,
-    // 音乐不上传任何公开路径。
-    privacy: false,
+    // 曲目挂来源外键，来源级私密管得到（Discord 动态 / 年度总结按曲目判，散曲没有专辑、
+    // 只能靠这一级；拍板 pr4659：私密是所有种类都有的）。
+    privacy: true,
     folderImportAsSourceHint: null,
     // 视频页的 `Video` 收纯音频并交给音乐库，音乐不单列。
     inboxFolderName: null,

@@ -269,6 +269,25 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               .get()) {
         await setMediaPrivate(TagHostKind.video, bookUid, true, at: nowAt);
       }
+      // 音乐：意图落到曲目所在专辑（专辑是音乐唯一的作品级私密宿主；同专辑别的来源
+      // 的曲目随之一起私密，宁可多藏）。没有专辑的散曲没有作品级宿主可落，移除来源
+      // 后不再私密——音乐来源的隐私说明里写明（media_source_privacy_hint_music）。
+      for (final String albumUid
+          in await (selectOnly(musicTracks, distinct: true)
+                ..addColumns(<Expression<Object>>[musicTracks.albumUid])
+                ..where(
+                  musicTracks.sourceId.equals(id) &
+                      musicTracks.albumUid.isNotNull(),
+                ))
+              .map((TypedResult r) => r.read(musicTracks.albumUid)!)
+              .get()) {
+        await setMediaPrivate(
+          TagHostKind.musicAlbum,
+          albumUid,
+          true,
+          at: nowAt,
+        );
+      }
     }
     if (source != null && source.mediaKind == SourceLibraryKind.video.dbValue) {
       // 来源设置可能刚改过还没重扫；FK 清空 sourceId 前保留最终组织选择。

@@ -352,6 +352,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (info != null) {
       if (info.isSrtBookSource) {
         _audioCues.bindSrtBook(info.bookKey);
+        _syncReaderPresence();
       } else {
         _audioCues.bindAudiobook(info.bookKey);
       }
@@ -445,6 +446,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     if (req.info.isSrtBookSource) {
       _audioCues.bindSrtBook(req.info.bookKey);
+      _syncReaderPresence();
       // 独立 SRT 书没有 EpubBooks 行，正文语言只能从 srt_books 读——不接这一步的话
       // SrtBooks.language 就是又一列「写了没人读」的字段（本次改动要修的正是这种）。
       // 配对 SRT 书（bookKey 非空）走 EPUB 行，语言在开书时已解析，这里不覆盖。

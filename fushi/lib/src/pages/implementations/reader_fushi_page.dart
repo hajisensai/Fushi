@@ -148,6 +148,8 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/range_playback.dart';
@@ -1532,6 +1534,56 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     database: appModelNoUpdate.database,
   );
 
+  /// Discord 动态的「在读这本书」来源（`presence_hub.dart`）。空闲判定靠本页 StudyClock
+  /// 经 `StudyClock.activitySink` 喂的 touch（[PresenceActivity.studyMediaKey] = bookKey）。
+  /// 槽位在 initState 里登记撤销。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前书与已提交的阅读位置（章级粒度；重复内容由 hub 去重）。回看态 /
+  /// 身份还查不清（无 EPUB 行、字幕书 uid 未解析）时不报——隐私要能判才发。调用点：
+  /// 恢复落定 / 失败（[_studyClock] 起表的同一批收尾）、位置落库、字幕书 uid 绑定、
+  /// 回看会话变化。
+  void _syncReaderPresence() {
+    if (!mounted) return;
+    final EpubBook? book = _session.book;
+    final String? srtUid = _audioCues.srtBookUid;
+    final bool hasBookRow = _session.hasBookRow;
+    final PresenceSubject? subject = hasBookRow
+        ? PresenceBookSubject(widget.bookKey)
+        : (srtUid == null ? null : PresenceSrtBookSubject(srtUid));
+    if (book == null || subject == null || _mining.reviewActive) {
+      _presence.update(null);
+      return;
+    }
+    final int chapterCount = book.chapters.length;
+    final ReadingAnchor? at = _position.state.committed;
+    final int chapter = at?.section ?? _currentChapter;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.book,
+        subject: subject,
+        title: hasBookRow
+            ? displayTitleForBook(bookKey: widget.bookKey, rawTitle: book.title)
+            : displayTitleForBook(srtUid: srtUid, rawTitle: book.title),
+        progress: PresenceReadingProgress(
+          chapter: chapter >= 0 && chapter < chapterCount ? chapter + 1 : null,
+          chapterCount: chapterCount > 0 ? chapterCount : null,
+          fraction: readerPresenceBookFraction(
+            _chapterCharCounts,
+            chapter: chapter,
+            chapterProgress: at != null && at.section == chapter
+                ? at.progress
+                : 0.0,
+          ),
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   /// TODO-1204：查词计数归属本书——[title] 与阅读统计 tile 的聚合键（[EpubBook.title]，
   /// 见 study_segments 的 mediaKey）对齐，[bookKey] 存书身份。
   @override
@@ -1755,6 +1807,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _studyClock.sync();
       unawaited(_syncAndFlushPosition());
     }
+    // 回看态不报动态：进出回看都重对一次。
+    _syncReaderPresence();
     setState(() {});
   }
 
@@ -2498,6 +2552,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   @override
   void initState() {
     super.initState();
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
     // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
     onTeardown(_popupKeySync.dispose);
     _mining.attachReview(
@@ -5310,3 +5366,24 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
 /// 换章快照淡出时长（经 [fushiMotionDuration] 门控：墨水屏与系统「减弱动态效果」
 /// 下瞬时撤掉，原先只看墨水屏）。
 const Duration _kChapterTransitionFade = Duration(milliseconds: 140);
+
+/// 全书进度（0..1，取两位小数——动态只需百分比粒度，免得逐像素滚动刷新）：前面各章字数 +
+/// 本章已读比例 × 本章字数，除以全书字数。字数还没算出来时为 null。
+double? readerPresenceBookFraction(
+  List<int> chapterCharCounts, {
+  required int chapter,
+  required double chapterProgress,
+}) {
+  if (chapter < 0 || chapter >= chapterCharCounts.length) return null;
+  int total = 0;
+  int before = 0;
+  for (int i = 0; i < chapterCharCounts.length; i++) {
+    total += chapterCharCounts[i];
+    if (i < chapter) before += chapterCharCounts[i];
+  }
+  if (total <= 0) return null;
+  final double read =
+      (before + chapterProgress.clamp(0.0, 1.0) * chapterCharCounts[chapter]) /
+      total;
+  return (read.clamp(0.0, 1.0) * 100).round() / 100;
+}

@@ -27,7 +27,10 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
@@ -133,6 +136,40 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// （与 `ReaderPositions.sectionIndex` 的 EPUB 章 index 口径一致）。
   int _currentPageIndex = 0;
 
+  /// Discord 动态的「在读这本书」来源（`presence_hub.dart`）；空闲判定靠本页
+  /// StudyClock 的 touch（studyMediaKey = bookKey）。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前书与页（页级粒度；重复内容由 hub 去重）。PDF 的「章」就是页，
+  /// 不当章报，只报全书进度。
+  void _syncPresence() {
+    final EpubBookRow? row = _bookRow;
+    if (row == null) {
+      _presence.update(null);
+      return;
+    }
+    final int pageCount = row.chapterCount;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.book,
+        subject: PresenceBookSubject(widget.bookKey),
+        title: displayTitleForBook(
+          bookKey: widget.bookKey,
+          rawTitle: row.title,
+        ),
+        progress: PresenceReadingProgress(
+          fraction: pageCount > 0
+              ? ((_currentPageIndex + 1) / pageCount).clamp(0.0, 1.0)
+              : null,
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   /// 桌面控制通道遥控面（见 [_PdfPageSessionRemote]）。
   late final _PdfPageSessionRemote _sessionRemote = _PdfPageSessionRemote(this);
   int _lastSavedPageIndex = -1;
@@ -222,6 +259,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   @override
   void initState() {
     super.initState();
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB 阅读器同纪律）。
@@ -346,6 +385,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     );
     // 建表时已在后台 / 已被盖住就不起表（BUG-3994）。
     _studyClockGate.sync();
+    _syncPresence();
     // 本书挂了有声书就接上会话（不等它：文档先渲染，播放条随后出现）。
     unawaited(_resolveAudiobookSession());
     return _PdfBookLoad(path: path, row: row);
@@ -373,6 +413,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 同段同 uid）；本页要等下次翻走才计。
     _readLedger.arrive(pageIndex, pageIndex + 1);
     _currentPageIndex = pageIndex;
+    _syncPresence();
     // 500ms debounce（与 EPUB 阅读器同口径）：连续翻页只落最后一次。
     if (pageIndex == _lastSavedPageIndex) return;
     _saveDebounce?.cancel();

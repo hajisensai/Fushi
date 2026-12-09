@@ -231,7 +231,11 @@ class _SourceLibraryPrivacyDialogState
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                t.media_source_privacy_hint,
+                // 音乐不进排行榜 / Bangumi，出站路径是 Discord 动态与年度总结；移除来源时
+                // 意图落到专辑（散曲没有作品级宿主），说法与书 / 视频不同。
+                widget.source.mediaKind == SourceLibraryKind.music.dbValue
+                    ? t.media_source_privacy_hint_music
+                    : t.media_source_privacy_hint,
                 style: theme.textTheme.bodyMedium,
               ),
             ),

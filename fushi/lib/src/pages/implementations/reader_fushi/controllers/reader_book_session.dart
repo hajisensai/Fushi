@@ -70,6 +70,10 @@ class ReaderBookSession {
   /// （`audiobookStudioAvailable`，工作室只认 EPUB 正文，BUG-5827）。
   BookFormat? get format => _format;
 
+  /// 本书在 `epub_books` 里有行（开书定位时书行存在 ⇔ [format] 非空）。独立字幕书没有
+  /// 书行，身份要按字幕书 uid 判（Discord 动态的隐私闸）。
+  bool get hasBookRow => _format != null;
+
   /// 打开的书（[OpenedEpubBook.open]：解析 / 回退 / 路径解析 / 字数口径都在它上面）。
   OpenedEpubBook? get opened => _opened;
   EpubBook? get book => _opened?.book;

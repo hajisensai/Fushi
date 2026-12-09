@@ -3,10 +3,11 @@
 /// 「上锁」，统一成一处）。
 ///
 /// 对话框里两条互不蕴含的轴：
-/// - **隐私分级**（单选）：公开 < 私密 < 上锁。私密 = 不上传排行榜、不推 Bangumi
-///   （`media_privacy_flags`）；上锁 = 私密 + 本次会话解锁之前在库 / 首页 / 搜索 /
-///   合集里都不显示（`media_locked_flags`，显示口径见 `media_visibility.dart`）。字幕书
-///   与音乐专辑没有出站路径，只有「公开 / 上锁」两级；
+/// - **隐私分级**（单选）：公开 < 私密 < 上锁。私密 = 不上传排行榜、不推 Bangumi、
+///   不发 Discord 动态（`media_privacy_flags`）；上锁 = 私密 + 本次会话解锁之前在库 /
+///   首页 / 搜索 / 合集里都不显示（`media_locked_flags`，显示口径见
+///   `media_visibility.dart`）。所有宿主都有这三级：字幕书 / 有声书与音乐专辑从前没有
+///   出站路径、只有「公开 / 上锁」，Discord 动态是它们的出站路径，D4 补上了私密；
 /// - **NSFW**（开关）：封面要不要模糊（`media_nsfw_flags`；游戏写自己的「成人向」覆盖）。
 ///
 /// 两条轴都显示**有效**状态：作品自己没标、但所在合集 / 来源库是私密 / 上锁 / NSFW 时
@@ -38,10 +39,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 
 /// 作品隐私分级（有序：后者蕴含前者）。
 enum MediaPrivacyLevel {
-  /// 照常显示、照常上传排行榜 / 推 Bangumi。
+  /// 照常显示、照常上传排行榜 / 推 Bangumi / 发 Discord 动态。
   public,
 
-  /// 不上传排行榜、不推 Bangumi。
+  /// 不上传排行榜、不推 Bangumi、不发 Discord 动态。
   private,
 
   /// 私密 + 未解锁时不显示。
@@ -52,15 +53,6 @@ enum MediaPrivacyLevel {
   static MediaPrivacyLevel max(MediaPrivacyLevel a, MediaPrivacyLevel b) =>
       a.index >= b.index ? a : b;
 }
-
-/// [kind] 有没有「私密」这一级（有出站路径的宿主才有：书 / 视频 / 合集 / 游戏）。
-bool mediaKindHasPrivateLevel(TagHostKind kind) => switch (kind) {
-  TagHostKind.epub ||
-  TagHostKind.video ||
-  TagHostKind.collection ||
-  TagHostKind.game => true,
-  TagHostKind.srt || TagHostKind.musicAlbum => false,
-};
 
 /// 一个宿主的隐私分级现状。
 @immutable
@@ -328,7 +320,9 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
 
   String _levelHint(MediaPrivacyLevel level) => switch (level) {
     MediaPrivacyLevel.public => t.media_privacy_level_public_hint,
-    MediaPrivacyLevel.private => t.media_privacy_level_private_hint,
+    MediaPrivacyLevel.private =>
+      '${t.media_privacy_level_private_hint}\n'
+          '${t.media_privacy_level_private_discord_hint}',
     MediaPrivacyLevel.locked => t.media_privacy_level_locked_hint,
   };
 
@@ -389,11 +383,6 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
     final MediaPrivacyLevel effective =
         state?.effective ?? MediaPrivacyLevel.public;
     final MediaPrivacyLevel floor = state?.floor ?? MediaPrivacyLevel.public;
-    final List<MediaPrivacyLevel> levels = <MediaPrivacyLevel>[
-      MediaPrivacyLevel.public,
-      if (mediaKindHasPrivateLevel(widget.kind)) MediaPrivacyLevel.private,
-      MediaPrivacyLevel.locked,
-    ];
     final bool nsfwInherited = nsfw != null && nsfw.collections.isNotEmpty;
     final bool nsfwEffective = nsfw != null && (nsfw.own || nsfwInherited);
     return FushiAlertDialog(
@@ -411,7 +400,8 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
               child: adaptiveSegmentedButton<MediaPrivacyLevel>(
                 context: context,
                 segments: <ButtonSegment<MediaPrivacyLevel>>[
-                  for (final MediaPrivacyLevel level in levels)
+                  for (final MediaPrivacyLevel level
+                      in MediaPrivacyLevel.values)
                     ButtonSegment<MediaPrivacyLevel>(
                       value: level,
                       // 低于继承下限的选项改不动（要到合集 / 来源库里改）。
@@ -445,6 +435,17 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
               cs.primary,
               'media-privacy-inherited-note',
             ),
+            // Discord 自己的进程识别会把正在运行的游戏显示成「正在玩 …」，不经过
+            // Fushi 的动态，隐私分级拦不住，只能在 Discord 里关。
+            if (widget.kind == TagHostKind.game)
+              Padding(
+                key: const ValueKey<String>('media-privacy-game-discord-note'),
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  t.media_privacy_game_discord_note(game: widget.title),
+                  style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ),
             const SizedBox(height: 12),
             const FushiDividerControl(height: 1),
             const SizedBox(height: 4),
