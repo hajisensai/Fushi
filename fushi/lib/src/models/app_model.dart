@@ -2899,9 +2899,12 @@ class AppModel
   /// 已装词典：词典名 → 声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。单词音频 TTS 兜底按词条所在那本的词头语言定系统语音语言（`wordAudioTtsLanguageTagFor`，
   /// BUG-3669 / BUG-5946）；词典仓库没装载就抛（不当成「没装词典」）。
+  ///
+  /// 取此刻查词生效的那份词典（[lookupViewDictionaries]）：作品会话里词典的语言覆盖随作品
+  /// 配置走，定语言要与查出这条词条的词典同一份（BUG-6006）。
   @override
   Map<String, String?> get installedDictionaryLanguages => <String, String?>{
-    for (final Dictionary d in dictRepo.dictionaries)
+    for (final Dictionary d in lookupViewDictionaries)
       d.name: d.effectiveSourceLanguage,
   };
 
