@@ -731,8 +731,9 @@ jobs:
   # package:test 在**每个 suite 内部**切用例，每片仍要编译加载全部 suite，编译加载
   # 正是大头。--file-shard 由 tool/flutter_test_failures.dart 按文件大小 LPT 分配，
   # 各片只把自己的 suite 路径交给 flutter test，并集恰好是整个 test/（契约测试
-  # fushi/test/tools/test_file_shards_test.dart）。分片数改这里的 matrix 和下面
-  # 的 --file-shard 分母，两处一起改。
+  # fushi/test/tools/test_file_shards_test.dart）。分片数只改这里的 matrix：job 名与
+  # --file-shard 的分母都取 strategy.job-total。2026-12-09 由 4 片改 6 片：4 片时每片实测
+  # 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
   # 2026-10-21：试过分片内加 --experimental-faster-testing（全片 suite 合成一个 dill 只编译
   # 一次、同一个 flutter_tester 进程里各起一个 isolate），已撤回：PR #2422 五轮 CI 里两次
   # flutter_tester 随机 SIGSEGV（exit 245，一次在批次全部 suite 跑完、进程收尾时），根因未明，
@@ -749,8 +750,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    name: unit-tests (${{ matrix.shard }}/4)
+        shard: [0, 1, 2, 3, 4, 5]
+    name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -827,12 +828,12 @@ jobs:
     #   suite 饿死邻居、撞 30 s 超时（默认并发 2 时 8 片里 5 片因此红），换不来并行。
     # * --max-suites-per-run=400：一片拆成 3 个 flutter test 进程，泄漏的定时器 / 句柄不至于
     #   在一个进程里累积到拖垮后半程。
-    - name: Run unit tests (main app, file shard ${{ matrix.shard }}/4)
+    - name: Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})
       if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       run: |
         ulimit -c unlimited
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；
@@ -1095,8 +1096,8 @@ jobs:
 
   # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。它绿了由下面的 gate-status 给
   # PR 头提交挂 develop ruleset 必过的 gate（本机门 local_gate.dart 也能挂，谁先绿算谁）；
-  # 设计成可直接设为必过的形状——按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/4)…，被 plan
-  # 跳过时叫字面量 unit-tests (${{ matrix.shard }}/4)），affected-tests 与它互斥，改动不碰本
+  # 设计成可直接设为必过的形状——按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/6)…，被 plan
+  # 跳过时叫字面量 unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})），affected-tests 与它互斥，改动不碰本
   # workflow 时全都跳过——没有哪个名字每个 PR 都上报同一个结论。所以只认这一个汇总：
   # 本 workflow 每个 job 不是 success 就是被 plan 有意跳过（skipped）才算过；failure / cancelled
   # 一律红（被手动取消的 run 不许冒充通过）。always()：run 被取消时它也要跑出一个红结论，
