@@ -719,6 +719,7 @@ class _CtlModelState {
       'canDeleteFiles': engine.canDeleteFiles,
       'source': settings.source.name,
       'model': settings.model.name,
+      'generation': settings.model.generation.name,
       'backend': (settings.backend ?? engine.installedBackend)?.name,
       'port': settings.port,
       'endpoint': engine.endpoint,
@@ -754,16 +755,14 @@ class _CtlModelState {
     }
     final String? modelRaw = call.optString('model');
     if (modelRaw != null) {
-      await engine.setModel(switch (modelRaw.toLowerCase()) {
-        'small' || 'v4.1-small' => IrodoriModelChoice.small,
-        'mf' ||
-        'small-mf' ||
-        'v4.1-small-mf' => IrodoriModelChoice.smallMeanFlow,
-        'large' || 'v4-large' => IrodoriModelChoice.large,
-        _ => throw CtlFailure.badRequest(
-          '--model 只能是 small / mf / large，收到「$modelRaw」',
-        ),
-      });
+      await engine.setModel(
+        IrodoriModelChoice.parseCliName(modelRaw) ??
+            (throw CtlFailure.badRequest(
+              '--model 只能是 '
+              '${IrodoriModelChoice.values.map((IrodoriModelChoice m) => m.cliName).join(' / ')}'
+              '，收到「$modelRaw」',
+            )),
+      );
     }
     final String? backendRaw = call.optString('backend');
     final List<IrodoriTorchBackend> allowed = irodoriBackendsFor(

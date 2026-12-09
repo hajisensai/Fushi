@@ -201,10 +201,21 @@ void _configureDownload(ArgParser parser) {
     )
     ..addOption(
       'model',
-      allowed: const <String>['small', 'mf'],
-      help: 'irodori 模型：v4.1 Small / v4.1 Small MF（快，适合 CPU）',
+      allowed: kIrodoriModelCliNames,
+      help:
+          'irodori 模型：small = v4.1 Small / mf = v4.1 Small MF（快，适合 CPU）/ '
+          'large = v4 Large / v5-small = v5 Small（另装一套 v5 环境）',
     );
 }
+
+/// `models download irodori --model` 的值域。CLI 不依赖引擎包，只能写字面量；与
+/// `IrodoriModelChoice.cliName` 逐项一致由 app 侧对齐测试守着。
+const List<String> kIrodoriModelCliNames = <String>[
+  'small',
+  'mf',
+  'large',
+  'v5-small',
+];
 
 CtlRequestSpec _buildModelDownload(CtlCommandContext context) {
   final String path = _modelPath(context);

@@ -118,14 +118,14 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
     IrodoriLocalServer? server,
     IrodoriBatchWorker Function(Future<IrodoriBatchLaunch?> Function() launch)?
     batchWorkerFactory,
-    this.manifest = kIrodoriManifest,
+    this.catalog = kIrodoriCatalog,
     bool? supported,
   }) : _prefs = prefs,
        installer =
            installer ??
            IrodoriInstaller(
              httpClientFactory: httpClientFactory,
-             manifest: manifest,
+             catalog: catalog,
              childProxyEnvironment: childProxyEnvironment,
            ),
        server = server ?? IrodoriLocalServer(),
@@ -147,7 +147,7 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
       irodoriPlatformKey() != null;
 
   final PrefStore _prefs;
-  final IrodoriManifest manifest;
+  final IrodoriCatalog catalog;
   final IrodoriInstaller installer;
   final IrodoriLocalServer server;
   final bool isSupported;
@@ -203,67 +203,101 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
   bool _autoStartBlocked = false;
   bool get autoStartBlocked => _autoStartBlocked;
 
-  /// 记录的安装目录布局（不管装没装完）。
-  IrodoriInstallLayout? get _recordedLayout {
+  /// 记录的安装里 [model] 那一代环境的目录布局（不管装没装完）；没装 / 清单里没有
+  /// 这一代返回 null。
+  IrodoriInstallLayout? _recordedLayoutFor(IrodoriModelChoice model) {
     final String? dir = settings.dir;
-    return dir == null ? null : IrodoriInstallLayout(dir);
+    final IrodoriManifest? manifest = catalog.manifestFor(model);
+    return dir == null || manifest == null
+        ? null
+        : IrodoriInstallLayout(dir, environment: manifest);
   }
 
-  /// Python 环境装好了（不管当前模型下没下）。
-  bool get environmentReady {
-    final IrodoriInstallLayout? layout = _recordedLayout;
-    if (layout == null) return false;
+  /// [layout] 那一代的 Python 环境装好了（环境指纹对、`.venv` 在）。
+  bool _environmentReadyAt(IrodoriInstallLayout layout) {
     final IrodoriInstallState? state = layout.readState();
     return state != null &&
-        state.environmentRevision == manifest.environmentRevision &&
+        state.environmentRevision ==
+            catalog.environmentRevision(layout.environment) &&
         File(layout.venvPython).existsSync();
   }
 
-  /// 可用的安装：环境好了、当前所选模型与编解码器都在。没装 / 被删 / 换了没下过的
-  /// 模型返回 null。
-  IrodoriInstallLayout? get layout {
-    final IrodoriInstallLayout? recorded = _recordedLayout;
-    final IrodoriModelRepo? model = manifest.models[settings.model];
-    if (recorded == null || model == null || !environmentReady) return null;
-    if (!recorded.hasModel(model) || !recorded.hasModel(manifest.codec)) {
+  /// 所选模型那一代的 Python 环境装好了（不管模型下没下）。
+  bool get environmentReady {
+    final IrodoriInstallLayout? layout = _recordedLayoutFor(settings.model);
+    return layout != null && _environmentReadyAt(layout);
+  }
+
+  /// [model] 能不能直接起服务：它那一代的环境好了、它与编解码器都在。返回那一代的
+  /// 布局；否则 null。
+  IrodoriInstallLayout? _readyLayoutFor(IrodoriModelChoice model) {
+    final IrodoriInstallLayout? recorded = _recordedLayoutFor(model);
+    final IrodoriModelRepo? repo = catalog.modelRepo(model);
+    if (recorded == null || repo == null || !_environmentReadyAt(recorded)) {
+      return null;
+    }
+    if (!recorded.hasModel(repo) ||
+        !recorded.hasModel(recorded.environment.codec)) {
       return null;
     }
     return recorded;
   }
 
+  /// 可用的安装：所选模型那一代的环境好了、所选模型与编解码器都在。没装 / 被删 /
+  /// 换了没下过的模型（或没装过的那一代）返回 null。
+  IrodoriInstallLayout? get layout => _readyLayoutFor(settings.model);
+
   bool get isInstalled => layout != null;
 
-  /// 批处理 worker 能不能用：环境装好、v4-Large 与编解码器都已下载（与当前给服务端
-  /// 选的模型无关——下过 v4-Large 再切回 Small，worker 照样能用）。
-  bool get batchModelReady {
-    final IrodoriInstallLayout? recorded = _recordedLayout;
-    final IrodoriModelRepo? large = manifest.models[IrodoriModelChoice.large];
-    return recorded != null &&
-        large != null &&
-        environmentReady &&
-        recorded.hasModel(large) &&
-        recorded.hasModel(manifest.codec);
-  }
+  /// 批处理 worker 能不能用：v4-Large 那一代的环境装好、v4-Large 与编解码器都已下载
+  /// （与当前给服务端选的模型无关——下过 v4-Large 再切到别的模型，worker 照样能用）。
+  bool get batchModelReady => _readyLayoutFor(IrodoriModelChoice.large) != null;
 
   /// worker 的启动参数；没装好返回 null。显存只够一个模型实例，所以拉起 worker 前
   /// 先停掉本机托管的服务端（朗读再用到时服务端会按需自动拉起）。
   Future<IrodoriBatchLaunch?> _batchLaunch() async {
-    if (!isSupported || !batchModelReady) return null;
-    final IrodoriInstallLayout layout = _recordedLayout!;
+    if (!isSupported) return null;
+    final IrodoriInstallLayout? layout = _readyLayoutFor(
+      IrodoriModelChoice.large,
+    );
+    if (layout == null) return null;
     if (server.phase != LocalServicePhase.stopped) await server.stop();
     final String script = await writeIrodoriBatchWorkerScript(layout);
     return irodoriBatchLaunch(
       layout: layout,
       script: script,
-      large: manifest.models[IrodoriModelChoice.large]!,
-      codec: manifest.codec,
+      large: catalog.modelRepo(IrodoriModelChoice.large)!,
+      codec: layout.environment.codec,
       source: settings.source,
     );
   }
 
-  /// 已装的后端（状态文件里记的）；没装返回 null。
-  IrodoriTorchBackend? get installedBackend =>
-      _recordedLayout?.readState()?.backend;
+  /// 已装的后端（所选模型那一代的状态文件里记的；那一代没装过就看另一代）；都没装
+  /// 返回 null。
+  IrodoriTorchBackend? get installedBackend {
+    final IrodoriModelChoice selected = settings.model;
+    final List<IrodoriModelChoice> order = <IrodoriModelChoice>[
+      selected,
+      for (final IrodoriModelChoice m in IrodoriModelChoice.values)
+        if (m.generation != selected.generation) m,
+    ];
+    for (final IrodoriModelChoice m in order) {
+      final IrodoriTorchBackend? backend = _recordedLayoutFor(
+        m,
+      )?.readState()?.backend;
+      if (backend != null) return backend;
+    }
+    return null;
+  }
+
+  /// 本机托管的服务端此刻跑的（或下次按需拉起会跑的）那一代：[endpoint] 指向本机
+  /// 托管的端口、且有一份 app 装的安装时，就是所选模型的代际；否则 null（地址不是
+  /// 本机托管的，服务端代际由预设自己说了算）。
+  IrodoriServerModelVersion? managedGenerationFor(String endpoint) {
+    if (!isSupported || settings.dir == null) return null;
+    if (!localServiceEndpointIsManaged(endpoint, settings.port)) return null;
+    return settings.model.generation;
+  }
 
   /// 「删除」会不会真删文件：只有 app 装的、且记录的是专属子目录时才会。
   bool get canDeleteFiles {
@@ -321,10 +355,11 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
 
   /// 服务的启动参数（与官方 `uv run --no-sync python -m irodori_openai_tts --host
   /// --port` 等价：直接用 `.venv` 里的解释器，不经 uv）。
+  /// [layout] 是所选模型那一代的环境（[layout] getter 给的那份）。
   LocalServiceLaunchSpec launchSpec(IrodoriInstallLayout layout) {
     final IrodoriLocalSettings s = settings;
-    final IrodoriModelRepo model = manifest.models[s.model]!;
-    final IrodoriModelRepo codec = manifest.codec;
+    final IrodoriModelRepo model = layout.environment.models[s.model]!;
+    final IrodoriModelRepo codec = layout.environment.codec;
     return LocalServiceLaunchSpec(
       executable: layout.venvPython,
       arguments: <String>[
@@ -504,21 +539,71 @@ IrodoriBatchLaunch irodoriBatchLaunch({
 }
 
 /// 注册表里替换 [IrodoriServerTtsDescriptor] 的版本：合成 / 列声音前先确保本机
-/// 托管的服务在跑。id、参数表、缓存键与原描述符完全相同。
+/// 托管的服务在跑。id 与参数表与原描述符相同。
+///
+/// 指向本机托管服务的预设，服务端的真实代际是引擎里所选的模型
+/// （[IrodoriLocalEngine.managedGenerationFor]），不是预设里记的：用户建好声音后
+/// 还能在 v4 / v5 之间换本机模型。所以合成、参数取舍（[paramApplies]）与缓存身份都按
+/// [effectivePreset]——代际换成服务端此刻跑的那一代——来算，请求契约与缓存键跟着
+/// 跑着的服务走。别的地址原样按预设。
 class AutoStartIrodoriServerTtsDescriptor extends IrodoriServerTtsDescriptor {
   const AutoStartIrodoriServerTtsDescriptor(this.engine);
 
   final IrodoriLocalEngine engine;
 
+  /// 缓存身份里记本机模型的键（只对本机托管的地址）。
+  static const String localModelIdentityKey = 'local_model';
+
+  static String _endpointOf(TtsVoicePreset preset) => preset.param(
+    IrodoriServerTtsDescriptor.endpointKey,
+    fallback: IrodoriServerTtsDescriptor.defaultEndpoint,
+  );
+
+  /// 实际生效的预设：指向本机托管服务时 [IrodoriServerTtsDescriptor.modelVersionKey]
+  /// 换成服务端的代际；其余原样。
+  TtsVoicePreset effectivePreset(TtsVoicePreset preset) {
+    final IrodoriServerModelVersion? running = engine.managedGenerationFor(
+      _endpointOf(preset),
+    );
+    if (running == null ||
+        preset.param(IrodoriServerTtsDescriptor.modelVersionKey) ==
+            running.name) {
+      return preset;
+    }
+    return preset.copyWith(
+      params: <String, String>{
+        ...preset.params,
+        IrodoriServerTtsDescriptor.modelVersionKey: running.name,
+      },
+    );
+  }
+
+  @override
+  bool paramApplies(TtsVoicePreset preset, String key) =>
+      super.paramApplies(effectivePreset(preset), key);
+
+  /// 本机托管的地址再加上所选模型：同一代里的模型（v4.1 Small / MF / v4 Large）请求
+  /// 契约相同，但出来的声音不同，换模型后不能复用另一个模型合成的缓存。默认模型
+  /// （[IrodoriModelChoice.small]，加这一项之前所有本机缓存都按它记）不写，已合成的
+  /// 缓存继续命中。
+  @override
+  Map<String, Object?> audioIdentity(TtsVoicePreset preset) {
+    final Map<String, Object?> identity = super.audioIdentity(
+      effectivePreset(preset),
+    );
+    if (engine.managedGenerationFor(_endpointOf(preset)) != null) {
+      final IrodoriModelChoice model = engine.settings.model;
+      if (model != IrodoriModelChoice.small) {
+        identity[localModelIdentityKey] = model.cliName;
+      }
+    }
+    return identity;
+  }
+
   @override
   TtsProvider create(TtsVoicePreset preset, TtsHost host) =>
       AutoStartTtsProvider(
-        super.create(preset, host),
-        () => engine.ensureRunningFor(
-          preset.param(
-            IrodoriServerTtsDescriptor.endpointKey,
-            fallback: IrodoriServerTtsDescriptor.defaultEndpoint,
-          ),
-        ),
+        super.create(effectivePreset(preset), host),
+        () => engine.ensureRunningFor(_endpointOf(preset)),
       );
 }
