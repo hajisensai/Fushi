@@ -1,0 +1,14 @@
+## BUG-6007 · Windows 上锁住的进程会话目录让拷入/改名报 errno 32（互联主机读 v4/meta.json 失败）
+- **报告**：2026-12-09（应用内反馈 K8F7UV0Lz-，Windows 10 19045 互联主机，3.4.2-debug.34857 起回归）
+- **真实性**：✅ 真 bug。主机每轮 `SrsSyncScheduler.localDirectory` 读 `v4/meta.json` 恒报 `PathAccessException ... errno = 32`（`LocalDirectoryAssetStore.getAsset` → `File.copy` 到 `fushi_sessions\p<pid>-…\fushi_srs2_…`），同版本截帧封面发布（`publishStagedCoverFile` → `File.rename`，也在会话目录里）同样报 32。根因不在 meta.json 的持有者，而在**拷贝 / 改名的目标目录**：
+  - `packages/fushi_core/lib/src/utils/process_directory_lock.dart` `_Windows.tryLock`（11-30 e8451d4eee 起）：会话目录的锁 = 带 `DELETE` 访问、只共享读写（不共享删除）的目录句柄。Windows 共享检查双向，此后任何不带 `FILE_SHARE_DELETE` 又要数据访问的打开都撞上它。实测（Windows 11 26200）：按 `FILE_ADD_FILE | SYNCHRONIZE`、只共享读写打开锁住的目录报 32，列目录（只共享读）也报 32。
+  - 改名 / 移入文件时系统要按这种方式打开目标的父目录（`IopOpenLinkOrRenameTarget`）；`dart:io` 的 `File.copy` 在 Windows 上先 `CopyFileExW` 成同目录临时名再 `MoveFileW`，`File.rename` 直接改名，都过这一步。杀毒 / 索引的过滤驱动也会这样开父目录。本机 Windows 11 上改名没撞，用户的 Windows 10 19045 上恒撞——差别在系统 / 过滤驱动，开目录撞锁这条在所有版本上成立。
+  - `packages/fushi_core/lib/src/utils/scratch_root.dart` `scratchSessionDirectory()` 以前直接返回锁住的会话目录，全仓 30 多处在途文件（SRS 位置读写临时文件 `srs_location_store.dart` `_tmp()`、`AppPaths.sessionTempDirectory()` 下的截帧 / 转码输出、FTP / 互联查词临时文件……）直接落在锁住的目录里。外部程序复制源文件能成功，是因为源文件本来就没被占。
+  - 同机制另两处：Mihon sidecar 的 JVM `java.io.tmpdir`（`fushi/lib/src/media/manga/mihon/mihon_sidecar_temp_dir.dart`，JVM 直接在锁住的目录里建 / 改名文件）、同步混淆槽位（`fushi/lib/src/sync/obfuscating_sync_backend.dart`，槽位下建临时目录）。
+- **[x] ① 已修复** — 锁住的目录只当锁的身份，在途文件一律放在它的工作子目录 `work/` 里（`kProcessDirectoryWorkName`），没有谁再需要按数据访问打开锁住的目录：
+  - `process_directory_lock.dart`：`claimProcessDirectory` 在认领临时名里先建好 `work/` 再改名到位；新增 `ensureProcessDirectoryWork` / `ProcessDirectoryLock.workDirectory()`（不在就重建，锁住的目录整个没了返回 null 让持有方重新认领）；`path` 改名 `lockedPath`，文档写明不许往里直接放东西，三个持有方都改走工作子目录。
+  - `scratchSessionDirectory()` 返回 `<会话目录>/work`，全部调用点随之落进工作子目录；会话判活、回收、存储页统计仍按会话目录本身，不变。
+  - Mihon JVM 临时目录交给 JVM 的是 `work/`；同步混淆槽位的临时目录建在 `work/` 下。
+  - 没有加大 `_whileReplaced` 的重试：那段只对付别的设备并发替换文件的瞬时冲突，与本 bug 无关。
+- **[x] ② 已加自动化测试** — `packages/fushi_core/test/scratch_root_test.dart`：「Windows：改名目标父目录那样的打开（FILE_ADD_FILE、只共享读写）撞锁住的会话目录，不撞在途文件的工作子目录」（按 `IopOpenLinkOrRenameTarget` 的参数 `CreateFileW`，锁住的目录必须报 32、工作子目录必须打得开，钉住机制，任何版本的 Windows 上都成立）、「在途文件的目录里拷入、改名、拷出都成（全平台）」；认领 / 会话 / 子进程用例改为区分锁住的目录与工作子目录。`fushi/test/media/manga/mihon_sidecar_temp_dir_test.dart`（交给 JVM 的是没人锁着的工作子目录）、`fushi/test/sync/obfuscating_sync_backend_test.dart`（临时文件落在槽位的 `work/` 里）。
+- **备注**：用户机 Windows 10 19045 上的原始失败路径没有真机复测（本机 Windows 11 上 `MoveFileW` 不撞，复现不出原症状）；测试钉的是「锁住的目录被按改名目标方式打开必撞、工作子目录不撞」这个机制。旧版本进程留下的会话目录（没有 `work/`）照常按死会话回收，不受影响。
