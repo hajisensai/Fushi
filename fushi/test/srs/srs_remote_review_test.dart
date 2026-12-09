@@ -39,8 +39,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart'
     show kSrsBuiltinLapisKey, srsLapisFieldId;
+import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart';
+import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
@@ -748,6 +750,35 @@ void main() {
       await remote.restoreNote(note);
       hostNote = (await host.store.note(note))!;
       expect(hostNote.deletedAt, isNull);
+
+      // BUG-5651：改标签只读主机的笔记缓存行（noteStates），批量改字段的条件写比对按块读视图。
+      final SrsNoteState state = (await remote.noteStates(<String>[
+        note,
+        'no-such-note',
+      ])).values.single;
+      expect(state.tags, hostNote.tags);
+      expect(state.deletedAt, isNull);
+      expect(state.noteTypeId, hostNote.noteTypeId);
+      final SrsBatchOutcome tagged = await srsBatchEditTags(
+        remote,
+        <String>[note],
+        add: <String>['bulk'],
+      );
+      expect((await host.store.note(note))!.tags, <String>['remote', 'bulk']);
+      await tagged.revert!(remote);
+      expect((await host.store.note(note))!.tags, <String>['remote']);
+      final SrsNoteFieldApplied applied = await srsApplyNoteFieldPlan(
+        remote,
+        await srsPlanSetField(remote, <String>[note], 'Expression', '狸'),
+      );
+      expect((applied.noteCount, applied.conflicts), (1, 0));
+      expect((await host.store.note(note))!.field(exprId), '狸');
+      await expectLater(
+        remote.notes(<String>[
+          for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i',
+        ]),
+        throwsArgumentError,
+      );
 
       final ({int newCards, int reviews}) ext = await remote.extendTodayLimits(
         host.store.defaultDeckId,

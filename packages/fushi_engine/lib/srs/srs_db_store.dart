@@ -21,6 +21,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_canonical_ids.dart' show srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_collection.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
@@ -89,14 +90,19 @@ class SrsFieldChange {
 class SrsNewCardEntry {
   const SrsNewCardEntry({
     required this.card,
-    required this.note,
+    required this.noteId,
+    required this.fields,
     required this.noteType,
     required this.ord,
     required this.position,
   });
 
   final SrsCardCacheRow card;
-  final SrsNoteView note;
+  final String noteId;
+
+  /// 调用方从笔记里取的那几项（[SrsDbStore.newCardsInDeck] 的 `fieldsOf`）：不留整条笔记视图——一个牌组的新卡
+  /// 可以上万张，整批视图连同修改记录是几 GB（BUG-5651）。
+  final Map<String, String> fields;
   final SrsNoteTypeView noteType;
 
   /// 同一笔记的第几张卡（标准类型 = 模板序号，填空 = cN - 1），与 AnkiConnect `ord` 同口径。
@@ -1525,20 +1531,36 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<Map<String, Object?>> noteFieldKeyValues(
     Iterable<String> ids,
     String fieldKey,
+  ) => _keyValues(SrsEntityKind.note, ids, fieldKey);
+
+  /// 一组 [kind] 实体**一个键**的生效值（[noteFieldKeyValues] 的通用版）：按块只读这个键的修改记录（`read edits` 的
+  /// `key`，内核按规范键筛），整块一次交给字段寄存器内核。键里嵌着别名类的非规范成员时按回包 `keyCanon` 的规范键取
+  /// （[_editItemsById]）。没有这个键的记录（或实体不存在）的 ID 不出现在结果里。
+  Future<Map<String, Object?>> _keyValues(
+    SrsEntityKind kind,
+    Iterable<String> ids,
+    String key,
   ) async {
     final Map<String, Object?> out = <String, Object?>{};
-    final String kind = SrsEntityKind.note.wire;
+    final Map<String, String> keyCanon = <String, String>{};
     for (final List<String> chunk in _chunks(ids.toSet())) {
       final Map<String, List<SrsEditItem>> byId = await _editItemsById(
-        <String, Object?>{'kind': kind, 'ids': chunk, 'key': fieldKey},
+        <String, Object?>{
+          'kind': kind.wire,
+          'ids': chunk,
+          'key': key,
+          'keys': <String>[key],
+        },
+        keyCanon: keyCanon,
       );
       if (byId.isEmpty) continue;
+      final String canonKey = keyCanon[key] ?? key;
       final List<String> order = byId.keys.toList();
       final List<SrsEntityEdits> edits = srsEntityEditsOf(<List<SrsEditItem>>[
         for (final String id in order) byId[id]!,
       ]);
       for (int i = 0; i < order.length; i++) {
-        final SrsRegister? r = edits[i][fieldKey];
+        final SrsRegister? r = edits[i][canonKey];
         if (r != null) out[order[i]] = r.value;
       }
     }
@@ -3144,16 +3166,95 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return out;
   }
 
-  /// 一组笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按输入顺序去重）。按 ID 分块，每块一条内核读命令
-  /// （[_noteViews]）——批量读笔记的地方（导出、改标签、更改笔记类型、旧 Lapis 迁移）不再每条笔记各查几次（BUG-3543）。
+  /// 一组笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按输入顺序去重）：一条内核读命令（[_noteViews]）。
+  /// 一次至多 [kSrsNoteViewsMax] 个 ID（[SrsCollection.notes]）：以前按块读、却把每块 `addAll` 进同一张表，调用方
+  /// 拿任意大的选区一次收齐全部视图与修改记录（BUG-5651）；成批读走 [SrsNoteViewChunks.forEachNoteViews] /
+  /// [noteStates]。
   @override
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
-    final Map<String, SrsNoteView?> out = <String, SrsNoteView?>{};
-    final Set<String> wanted = ids.toSet();
+    final List<String> wanted = ids.toSet().toList();
+    srsCheckNoteViewsRead(wanted.length);
     srsDebugMaxNotesPerRead = max(srsDebugMaxNotesPerRead, wanted.length);
-    for (final List<String> chunk in _chunks(wanted)) {
-      out.addAll(await _noteViews(chunk));
+    if (wanted.isEmpty) return <String, SrsNoteView?>{};
+    return _noteViews(wanted);
+  }
+
+  /// [SrsCollection.noteStates] 的本机实现：按块只读笔记缓存的五列，不物化笔记。缓存行里是规范 ID（`notes` 读不回显
+  /// 别名表）：没对上的 ID 才问一次规范 ID（同步并过来的别名成员）；仍没有缓存行的（不存在的 ID，或身份记录不成形、
+  /// 内核没给它写缓存行的笔记）按块问一次视图，保证与 [notes] 逐条同口径。
+  @override
+  Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids) async {
+    final List<String> wanted = ids.toSet().toList();
+    final Map<String, SrsNoteState> out = <String, SrsNoteState>{};
+    if (wanted.isEmpty) return out;
+    Future<Map<String, SrsNoteState>> rows(List<String> chunk) async {
+      final SrsColumns c = await noteColumns(
+        const <String>[
+          'id',
+          'note_type_id',
+          'tags_json',
+          'deleted_at',
+          'created_at',
+        ],
+        <String, Object?>{'ids': chunk},
+      );
+      final SrsStringColumn id = c.strings('id');
+      final SrsStringColumn type = c.strings('note_type_id');
+      final SrsStringColumn tags = c.strings('tags_json');
+      final SrsIntColumn deleted = c.ints('deleted_at');
+      final SrsIntColumn created = c.ints('created_at');
+      return <String, SrsNoteState>{
+        for (int i = 0; i < c.rows; i++)
+          id[i]: SrsNoteState(
+            noteTypeId: type[i],
+            tags: _stringList(jsonDecode(tags[i])),
+            deletedAt: deleted.at(i),
+            createdAt: created[i],
+          ),
+      };
     }
+
+    final List<String> unmatched = <String>[];
+    for (final List<String> chunk in _chunks(wanted)) {
+      final Map<String, SrsNoteState> got = await rows(chunk);
+      for (final String id in chunk) {
+        final SrsNoteState? st = got[id];
+        if (st == null) {
+          unmatched.add(id);
+        } else {
+          out[id] = st;
+        }
+      }
+    }
+    if (unmatched.isEmpty) return out;
+    final Map<String, String> canon = await srsCanonicalIdMap(
+      unmatched,
+      canonicalIds,
+    );
+    final List<String> aliased = <String>{
+      for (final String id in unmatched)
+        if (canon[id] case final String c when c != id) c,
+    }.toList();
+    final Map<String, SrsNoteState> byCanon = <String, SrsNoteState>{};
+    for (final List<String> chunk in _chunks(aliased)) {
+      byCanon.addAll(await rows(chunk));
+    }
+    final List<String> viewless = <String>[];
+    for (final String id in unmatched) {
+      final SrsNoteState? st = byCanon[canon[id]];
+      if (st == null) {
+        viewless.add(id);
+      } else {
+        out[id] = st;
+      }
+    }
+    await forEachNoteViews(viewless, (Map<String, SrsNoteView?> chunk) {
+      for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+        if (e.value case final SrsNoteView v) {
+          out[e.key] = SrsNoteState.ofView(v);
+        }
+      }
+    });
     return out;
   }
 
@@ -4129,10 +4230,20 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 写到的键（保留笔记上被吸收笔记带着的字段与标签、保留卡上指向被吸收卡的前身链接、被吸收笔记的删除标记），
     // 实际写了哪些以命令回包的 `edits` 为准。整列表标签内核不报 dot（展开成了 OR-Set 操作），按合并前后的差量记。
     return runExclusive(() async {
-      final Map<String, SrsNoteView?> views = await notes(<String>{
-        keepId,
-        ...absorbIds,
+      // 被吸收笔记带着哪些字段：按块读视图、只留字段 ID（BUG-5651：不整批收齐视图）。
+      final Map<String, Iterable<String>> absorbedFields =
+          <String, Iterable<String>>{};
+      await forEachNoteViews(absorbIds.where((String id) => id != keepId), (
+        Map<String, SrsNoteView?> chunk,
+      ) {
+        for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+          absorbedFields[e.key] =
+              e.value?.fields.keys.toList() ?? const <String>[];
+        }
       });
+      final List<String> tagsBefore =
+          (await noteStates(<String>[keepId]))[keepId]?.tags ??
+          const <String>[];
       final List<SrsCardCacheRow> keepCards = await cardsOfNote(keepId);
       final List<(SrsEntityKind, String, String)> keys =
           <(SrsEntityKind, String, String)>[
@@ -4143,7 +4254,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (id == keepId) continue;
         keys.add((SrsEntityKind.note, id, SrsFieldKeys.deleted));
         for (final String f
-            in views[id]?.fields.keys ?? const Iterable<String>.empty()) {
+            in absorbedFields[id] ?? const Iterable<String>.empty()) {
           if (fields.add(f)) {
             keys.add((SrsEntityKind.note, keepId, SrsFieldKeys.noteField(f)));
           }
@@ -4164,8 +4275,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         absorbIds,
         onEdits: recorder.noteWritten,
       );
-      final SrsNoteView? after = (await notes(<String>{keepId}))[keepId];
-      final List<String> tagsBefore = views[keepId]?.tags ?? const <String>[];
+      final SrsNoteState? after = (await noteStates(<String>[keepId]))[keepId];
       if (after != null &&
           (after.tags.length != tagsBefore.length ||
               !after.tags.toSet().containsAll(tagsBefore))) {
@@ -4763,11 +4873,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         }
       }
       if (tags.isNotEmpty) {
-        final Map<String, SrsNoteView?> views = await notes(<String>{
+        // 只要现在的标签：读笔记缓存行，不物化笔记（BUG-5651：撤销一次全选改标签要整批物化）。
+        final Map<String, SrsNoteState> states = await noteStates(<String>{
           for (final SrsEditUndoItem i in tags) i.entityId,
         });
         for (final SrsEditUndoItem i in tags) {
-          final SrsNoteView? n = views[i.entityId];
+          final SrsNoteState? n = states[i.entityId];
           if (n == null) {
             kept.add(
               SrsEditUndoKept(
@@ -4809,14 +4920,19 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   ];
 
   /// 一组字段键此刻的生效值（[undoable] 记改前值用；调用方在独占区里）。卡片的四个标志 / 牌组按缓存行（含血统
-  /// 继承，与界面看到的一致），笔记的字段 / 标签 / 删除按物化视图，其余按修改记录寄存器。键为 `<kind>/<id>/<key>`。
+  /// 继承，与界面看到的一致），笔记的标签 / 删除按笔记缓存行（[noteStates]，与物化视图同口径），笔记字段与其余键按
+  /// **这个键**的修改记录寄存器（[_keyValues]）。键为 `<kind>/<id>/<key>`。
+  ///
+  /// 不物化笔记、不读实体的整段修改记录：以前整批 [notes] + 每个实体的全部修改行（只为取其中一个键），浏览器全选
+  /// 一万多条删除 / 改标签、批量暂停 / 改旗标，撤销录制先把整批笔记的正文与历史收进内存（BUG-5651）。寄存器按键
+  /// 独立合并，只给一个键的记录与整条物化后取同一个键逐值相同（[noteFieldKeyValues]）。
   Future<Map<String, Object?>> _currentValues(
     List<(SrsEntityKind, String, String)> keys,
   ) async {
     final Map<String, SrsCardCacheRow> cards = <String, SrsCardCacheRow>{
       for (final SrsCardCacheRow r in await cardRows(<String>{
-        for (final (SrsEntityKind k, String id, String _) in keys)
-          if (k == SrsEntityKind.card) id,
+        for (final (SrsEntityKind k, String id, String key) in keys)
+          if (k == SrsEntityKind.card && _cardRowKeys.contains(key)) id,
       }))
         r.id: r,
     };
@@ -4824,46 +4940,38 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       for (final (SrsEntityKind k, String id, String _) in keys)
         if (k == SrsEntityKind.note) id,
     };
-    final Map<String, SrsNoteView?> noteViews = noteIds.isEmpty
-        ? const <String, SrsNoteView?>{}
-        : await notes(noteIds);
-    // 修改记录寄存器按类型分组成批读（键为 `<kind>/<id>`）。键里嵌着 ID 的（`f/<字段>` 等）一并交给同一次读：视图与
-    // 寄存器按规范键出（内核 `Index::canonical_key`），键里是别名类的非规范成员（调用方传进持久化的带盐旧 ID）时按请求
-    // 键取不到，回包 `keyCanon` 给出它的规范键（[_editItemsById]）——不另发 `canonical_ids`。
-    final Map<SrsEntityKind, Set<String>> byKind =
-        <SrsEntityKind, Set<String>>{};
-    final Map<SrsEntityKind, Set<String>> idKeysByKind =
-        <SrsEntityKind, Set<String>>{};
+    final Map<String, SrsNoteState> notes = noteIds.isEmpty
+        ? const <String, SrsNoteState>{}
+        : await noteStates(noteIds);
+    // 缓存行答不了的键按 (种类, 键) 分组，每组只读这一个键的修改记录。
+    final Map<(SrsEntityKind, String), Set<String>> byKey =
+        <(SrsEntityKind, String), Set<String>>{};
     for (final (SrsEntityKind k, String id, String key) in keys) {
-      (byKind[k] ??= <String>{}).add(id);
-      if (srsKeyEmbeddedId(key) != null) {
-        (idKeysByKind[k] ??= <String>{}).add(key);
+      if (k == SrsEntityKind.card &&
+          _cardRowKeys.contains(key) &&
+          cards.containsKey(id)) {
+        continue;
       }
+      if (k == SrsEntityKind.note &&
+          (key == SrsFieldKeys.noteTags || key == SrsFieldKeys.deleted) &&
+          notes.containsKey(id)) {
+        continue;
+      }
+      (byKey[(k, key)] ??= <String>{}).add(id);
     }
-    final Map<String, SrsEntityEdits> registers = <String, SrsEntityEdits>{};
-    final Map<SrsEntityKind, Map<String, String>> keyCanon =
-        <SrsEntityKind, Map<String, String>>{};
-    for (final MapEntry<SrsEntityKind, Set<String>> k in byKind.entries) {
-      final Set<String>? idKeys = idKeysByKind[k.key];
-      for (final MapEntry<String, SrsEntityEdits> e in (await _entityEditsMany(
-        k.key,
-        k.value,
-        keys: idKeys?.toList(),
-        keyCanon: idKeys == null
-            ? null
-            : (keyCanon[k.key] = <String, String>{}),
-      )).entries) {
-        registers['${k.key.wire}/${e.key}'] = e.value;
-      }
+    final Map<(SrsEntityKind, String), Map<String, Object?>> registers =
+        <(SrsEntityKind, String), Map<String, Object?>>{};
+    for (final MapEntry<(SrsEntityKind, String), Set<String>> g
+        in byKey.entries) {
+      registers[g.key] = await _keyValues(g.key.$1, g.value, g.key.$2);
     }
     final String fieldPrefix = SrsFieldKeys.noteField('');
     Object? valueOf(SrsEntityKind kind, String id, String key) {
       final SrsCardCacheRow? card = kind == SrsEntityKind.card
           ? cards[id]
           : null;
-      final SrsNoteView? note = kind == SrsEntityKind.note
-          ? noteViews[id]
-          : null;
+      final SrsNoteState? note = kind == SrsEntityKind.note ? notes[id] : null;
+      final Object? register = registers[(kind, key)]?[id];
       return switch (key) {
         SrsFieldKeys.suspended when card != null => card.suspended,
         SrsFieldKeys.buriedUntilDay when card != null => card.buriedUntilDay,
@@ -4871,18 +4979,26 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         SrsFieldKeys.cardDeck when card != null => card.deckId,
         SrsFieldKeys.noteTags when note != null => note.tags,
         SrsFieldKeys.deleted when note != null => note.deletedAt,
-        _ when note != null && key.startsWith(fieldPrefix) => note.field(
-          key.substring(fieldPrefix.length),
-        ),
-        _ => registers['${kind.wire}/$id']?.value(key),
+        // 物化视图的字段：寄存器值是字符串取它，否则（没有记录 / 不是字符串）是空串（内核 registers.rs `note_view`）。
+        _ when note != null && key.startsWith(fieldPrefix) =>
+          register is String ? register : '',
+        _ => register,
       };
     }
 
     return <String, Object?>{
       for (final (SrsEntityKind kind, String id, String key) in keys)
-        '${kind.wire}/$id/$key': valueOf(kind, id, keyCanon[kind]?[key] ?? key),
+        '${kind.wire}/$id/$key': valueOf(kind, id, key),
     };
   }
+
+  /// [_currentValues] 按卡片缓存行答的键。
+  static const Set<String> _cardRowKeys = <String>{
+    SrsFieldKeys.suspended,
+    SrsFieldKeys.buriedUntilDay,
+    SrsFieldKeys.flag,
+    SrsFieldKeys.cardDeck,
+  };
 
   /// 一组卡片的缓存行（不存在的 ID 跳过）。
   @override
@@ -5624,20 +5740,42 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [deckFullName]（「父::子」全名；同名牌组全部算上）及其全部子牌组里的可见新卡（含暂停 /
   /// 搁置的：位置与它们无关），按 [compareNewCardOrder] 排好。笔记已删 / 类型缺失的卡跳过。
   /// 「按词频重排新卡」的取卡步，对应 AnkiConnect 的 `deck:… is:new` + `cardsInfo`。
-  Future<List<SrsNewCardEntry>> newCardsInDeck(String deckFullName) async {
+  ///
+  /// [fieldsOf] 从每张卡的笔记里取调用方要的几项（记进 [SrsNewCardEntry.fields]，没给 = 空表）：笔记按块读视图、
+  /// 用完即丢，不整批收齐（BUG-5651）。
+  Future<List<SrsNewCardEntry>> newCardsInDeck(
+    String deckFullName, {
+    Map<String, String> Function(SrsNoteView note, SrsNoteTypeView type)?
+    fieldsOf,
+  }) async {
     final Set<String> sub = await _deckSubtreeByFullName(deckFullName);
     if (sub.isEmpty) return const <SrsNewCardEntry>[];
     final List<SrsCardCacheRow> rows =
         await cardRowsWhere(_visibleNewCardIn(sub))
           ..sort(compareNewCardOrder);
     if (rows.isEmpty) return const <SrsNewCardEntry>[];
-    final Map<String, SrsNoteView?> notesById = await notes(<String>[
-      for (final SrsCardCacheRow c in rows) c.noteId,
-    ]);
-    final Map<String, SrsNoteTypeView?> typesById = await noteTypesById(
-      <String>{
-        for (final SrsNoteView? n in notesById.values)
-          if (n != null) n.noteTypeId,
+    final Map<String, SrsNoteTypeView?> typesById =
+        <String, SrsNoteTypeView?>{};
+    // 笔记 ID → (类型, 取出的几项)；已删 / 类型缺失的笔记不在内。
+    final Map<String, (SrsNoteTypeView, Map<String, String>)> noteOf =
+        <String, (SrsNoteTypeView, Map<String, String>)>{};
+    await forEachNoteViews(
+      <String>[for (final SrsCardCacheRow c in rows) c.noteId],
+      (Map<String, SrsNoteView?> chunk) async {
+        final Set<String> missingTypes = <String>{
+          for (final SrsNoteView? n in chunk.values)
+            if (n != null && !typesById.containsKey(n.noteTypeId)) n.noteTypeId,
+        };
+        if (missingTypes.isNotEmpty) {
+          typesById.addAll(await noteTypesById(missingTypes));
+        }
+        for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+          final SrsNoteView? n = e.value;
+          if (n == null || n.deletedAt != null) continue;
+          final SrsNoteTypeView? t = typesById[n.noteTypeId];
+          if (t == null) continue;
+          noteOf[e.key] = (t, fieldsOf?.call(n, t) ?? const <String, String>{});
+        }
       },
     );
     int next = 0;
@@ -5647,10 +5785,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     }
     final List<SrsNewCardEntry> out = <SrsNewCardEntry>[];
     for (final SrsCardCacheRow c in rows) {
-      final SrsNoteView? n = notesById[c.noteId];
-      if (n == null || n.deletedAt != null) continue;
-      final SrsNoteTypeView? t = typesById[n.noteTypeId];
-      if (t == null) continue;
+      final (SrsNoteTypeView, Map<String, String>)? n = noteOf[c.noteId];
+      if (n == null) continue;
+      final SrsNoteTypeView t = n.$1;
       final int ord = t.isCloze
           ? max(0, c.clozeOrd - 1)
           : (t.templates
@@ -5661,7 +5798,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       out.add(
         SrsNewCardEntry(
           card: c,
-          note: n,
+          noteId: c.noteId,
+          fields: n.$2,
           noteType: t,
           ord: ord,
           position: c.newPosition ?? ++next,

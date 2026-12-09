@@ -9,6 +9,9 @@
 /// 要过线的能力在 [SrsCollectionOp]（srs_collection_ops.dart）里登记线格式；这里只定能力本身。
 library;
 
+import 'dart:async' show FutureOr;
+import 'dart:math' show min;
+
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -95,7 +98,16 @@ abstract interface class SrsCollection {
   });
   Future<SrsAnswerPreview> preview(String cardId);
   Future<SrsNoteView?> note(String id);
+
+  /// 一组笔记的物化视图（全部字段正文 + 全部修改记录；含已删除的，不存在的 ID 映射到 null，按输入顺序去重）。
+  /// **一次至多 [kSrsNoteViewsMax] 个不同的 ID**，多了抛 [ArgumentError]：视图每条几十 KB（字段正文与它的整段修改
+  /// 历史），一次收齐任意大的选区就是几 GB（BUG-5651）。成批的读者按块走 [SrsNoteViewChunks.forEachNoteViews]，只要
+  /// 类型 / 标签 / 删除 / 创建时刻的走 [noteStates]。
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids);
+
+  /// 一组笔记的类型 / 标签 / 删除时刻 / 创建时刻（[SrsNoteState]），不读字段正文与修改记录：与 [notes] 里同一条
+  /// 笔记的同名项逐值相同，不存在的 ID 不出现（[notes] 映射到 null 的那些）。ID 数不设上限（每条几十字节）。
+  Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids);
   Future<SrsNoteTypeView?> noteType(String id);
   Future<Map<String, SrsNoteTypeView?>> noteTypesById(Iterable<String> ids);
   Future<List<SrsNoteTypeView>> noteTypes();
@@ -231,4 +243,64 @@ abstract interface class SrsCollection {
 
   /// 按编辑规格写字段（只改已有实体；建实体走 [createNote] 等有意图的写）。
   Future<List<SrsFieldEdit>> writeEdits(List<SrsEditSpec> specs);
+}
+
+/// [SrsCollection.notes] 一次最多物化的笔记数（= 本机一块内核读命令的 ID 数，SQLite IN 列表的上限内）。远程 `notes`
+/// 操作按同一上限收请求（srs_collection_ops.dart）。
+const int kSrsNoteViewsMax = 500;
+
+/// [SrsCollection.notes] 的上限检查：[count] 个不同的 ID 超了 [kSrsNoteViewsMax] 抛 [ArgumentError]。本机库、远程
+/// 客户端与远程主机的请求解析共用这一处。
+void srsCheckNoteViewsRead(int count) {
+  if (count > kSrsNoteViewsMax) {
+    throw ArgumentError.value(
+      count,
+      'ids',
+      'notes() materializes at most $kSrsNoteViewsMax notes per call; '
+          'iterate with forEachNoteViews or read noteStates',
+    );
+  }
+}
+
+/// 一条笔记不带正文的几项（[SrsCollection.noteStates]）。本机库从笔记缓存行读：缓存行由内核从同一份物化写入
+/// （native/fushi_fsrs/src/store/caches.rs `NoteInfo::of` 取视图的 `nt` / `t` / `da` / `ca`），与 [SrsNoteView] 的同名项
+/// 逐值相同；类型是规范 ID。
+class SrsNoteState {
+  const SrsNoteState({
+    required this.noteTypeId,
+    required this.tags,
+    required this.deletedAt,
+    required this.createdAt,
+  });
+
+  /// 从一份物化视图取（没有缓存行的笔记，[SrsDbStore.noteStates]）。
+  factory SrsNoteState.ofView(SrsNoteView v) => SrsNoteState(
+    noteTypeId: v.noteTypeId,
+    tags: v.tags,
+    deletedAt: v.deletedAt,
+    createdAt: v.createdAt,
+  );
+
+  final String noteTypeId;
+  final List<String> tags;
+  final int? deletedAt;
+  final int createdAt;
+}
+
+/// 成批读笔记视图的唯一入口：按块（每块至多 [kSrsNoteViewsMax] 个 ID 一次 [SrsCollection.notes]）交给访问者，
+/// 一次只持有一块。本机库与远程库共用（远程库上每块一次 `notes` 往返）。
+extension SrsNoteViewChunks on SrsCollection {
+  /// [ids]（去重、保序）的视图按块交给 [visit]，块与块之间按输入顺序。[visit] 不应留着整块视图——只留它要的那几项，
+  /// 否则又回到整批收齐（BUG-5651）。
+  Future<void> forEachNoteViews(
+    Iterable<String> ids,
+    FutureOr<void> Function(Map<String, SrsNoteView?> chunk) visit,
+  ) async {
+    final List<String> all = ids.toSet().toList();
+    for (int at = 0; at < all.length; at += kSrsNoteViewsMax) {
+      await visit(
+        await notes(all.sublist(at, min(at + kSrsNoteViewsMax, all.length))),
+      );
+    }
+  }
 }
