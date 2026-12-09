@@ -1242,12 +1242,18 @@ class ReaderFushiSource extends ReaderMediaSource {
         if (deleteLocalFiles) {
           if (audiobookBefore != null) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(audiobookBefore.audioPaths),
+              await deleteAudiobookLocalFiles(
+                audiobookBefore.audioPaths,
+                fromFolderScan: audiobookBefore.audioFromFolderScan,
+              ),
             );
           }
           for (final SrtBook book in srtBooks) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(book.audioPaths),
+              await deleteAudiobookLocalFiles(
+                book.audioPaths,
+                fromFolderScan: book.audioFromFolderScan,
+              ),
             );
           }
           for (final LocalFileDeleteFailure failure
@@ -1475,11 +1481,21 @@ class ReaderFushiSource extends ReaderMediaSource {
     for (final AudiobookSessionRecord r in await AudiobookRepository(
       db,
     ).recordsForBody(bookKey)) {
-      for (final List<String>? paths in <List<String>?>[
-        r.audiobooksRow?.audioPaths,
-        r.srtBook?.audioPaths,
-      ]) {
-        if (await resolveAudiobookHasLocalFiles(paths)) return true;
+      final Audiobook? ab = r.audiobooksRow;
+      if (ab != null &&
+          await resolveAudiobookHasLocalFiles(
+            ab.audioPaths,
+            fromFolderScan: ab.audioFromFolderScan,
+          )) {
+        return true;
+      }
+      final SrtBook? srt = r.srtBook;
+      if (srt != null &&
+          await resolveAudiobookHasLocalFiles(
+            srt.audioPaths,
+            fromFolderScan: srt.audioFromFolderScan,
+          )) {
+        return true;
       }
     }
     return false;

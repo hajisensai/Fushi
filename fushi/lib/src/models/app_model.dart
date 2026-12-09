@@ -2078,9 +2078,8 @@ class AppModel
   }
 
   @override
-  Future<AudiobookSessionStartRequest?> resolveAudiobookSessionStart(
-    String bookKey,
-  ) => newAudiobookSessionLauncher().resolve(bookKey);
+  Future<AudiobookLaunchResult> resolveAudiobookSessionStart(String bookKey) =>
+      newAudiobookSessionLauncher().resolve(bookKey);
 
   /// 音乐域（[MusicHost]）：音乐会话与伴随者、Apple Music 账号、在线音源插件、歌词、服务器曲目、
   /// 刮削 / MV / 响度扫描、音效与输出偏好。依赖经 [MusicContext]（本类实现）现取，它的通知接到
@@ -3896,6 +3895,15 @@ class AppModel
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
+    // 只有 audioRoot 的旧目录模式有声书行：把目录里的音频清单落进文件列表，之后播放 /
+    // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以
+    // 不挡启动。书架探断链 [SrtBookRepository.probeMissingAudioUids] 也会跑一次兜住
+    // 没落成的行）。
+    session.postResourceCallback('materializeLegacyAudioRoots', (
+      SessionCallback callback,
+    ) async {
+      await materializeLegacyAudioRoots(callback.database);
+    });
     _startLibraryEnrichment(session);
     _startManagedFileKeeper(session);
     _installMediaServerRouteFailover(session);

@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// BUG（#3722 c48 gap-novelmisc-1）：书架「重新定位文件」只改写 `srt_books` 一侧，
@@ -113,7 +114,7 @@ void main() {
     expect(result, isA<SrtBookRelocated>());
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(bookKey);
+        (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isFalse);
     expect(
@@ -134,7 +135,7 @@ void main() {
     expect(result, isA<SrtBookRelocated>());
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(bookKey);
+        (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
     expect(request, isNotNull);
     expect(
       request!.isSrtBookSource,
@@ -293,7 +294,7 @@ void main() {
     expect(dirtyPersist.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(dirtyKey);
+        (await AudiobookSessionLauncher(db).resolve(dirtyKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
@@ -325,7 +326,7 @@ void main() {
     expect(stale.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(dirtyKey);
+        (await AudiobookSessionLauncher(db).resolve(dirtyKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
@@ -426,6 +427,47 @@ void main() {
       expect(result, isA<SrtBookRelocated>());
       final SrtBook? srt = await SrtBookRepository(db).findByUid(standaloneUid);
       expect(srt!.audioPaths, moved);
+    });
+
+    test('BUG-5843: a stored order that is not name order keeps every file '
+        'at its position (matched by file name)', () async {
+      final Directory dir = Directory(p.join(docsDir.path, 'custom'))
+        ..createSync(recursive: true);
+      await SrtBookRepository(db).save(
+        SrtBook()
+          ..uid = standaloneUid
+          ..title = 'Standalone'
+          ..srtPath = p.join(dir.path, 'b.srt')
+          ..audioPaths = <String>[
+            p.join(dir.path, '02.mp3'),
+            p.join(dir.path, '01.mp3'),
+          ]
+          ..importedAt = 1
+          ..bookKey = '',
+      );
+      // The picker hands the new files back in name order.
+      final List<String> picked = <String>[
+        p.join(docsDir.path, 'moved', '01.mp3'),
+        p.join(docsDir.path, 'moved', '02.mp3'),
+      ];
+      final List<String> expected = <String>[picked[1], picked[0]];
+      final SrtBookRepository repo = SrtBookRepository(db);
+
+      expect(await repo.relocationOrder(standaloneUid, picked), expected);
+      final SrtBookRelocateResult result = await repo.relocateAudioPaths(
+        standaloneUid,
+        picked,
+      );
+      expect(
+        result,
+        isA<SrtBookRelocated>().having(
+          (SrtBookRelocated r) => r.audioPaths,
+          'audioPaths',
+          expected,
+        ),
+      );
+      final SrtBook? srt = await repo.findByUid(standaloneUid);
+      expect(srt!.audioPaths, expected);
     });
   });
 }

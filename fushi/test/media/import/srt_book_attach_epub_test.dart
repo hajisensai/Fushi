@@ -65,29 +65,45 @@ void main() {
   });
 
   group('resolveSrtBookEpubAttachPrefill', () {
-    test('audioRoot is enumerated in playback order; subtitle kept', () async {
-      final Directory root = Directory(p.join(tmp.path, 'audio'))..createSync();
-      for (final String name in <String>['10.mp3', '2.mp3', '1.mp3']) {
-        File(p.join(root.path, name)).writeAsStringSync('x');
-      }
-      File(p.join(root.path, 'notes.txt')).writeAsStringSync('x');
-      final File srt = File(p.join(tmp.path, 'book.srt'))
-        ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nあ\n');
+    test(
+      'a folder-mode row the startup repair could not fill prefills no '
+      'audio (the folder is never scanned at read time); subtitle kept',
+      () async {
+        final Directory root = Directory(p.join(tmp.path, 'audio'))
+          ..createSync();
+        File(p.join(root.path, '1.mp3')).writeAsStringSync('x');
+        final File srt = File(p.join(tmp.path, 'book.srt'))
+          ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nあ\n');
+
+        final SrtBookEpubAttachPrefill prefill =
+            await resolveSrtBookEpubAttachPrefill(
+              _book(uid: 'srtbook_1', srtPath: srt.path, audioRoot: root.path),
+            );
+
+        expect(prefill.audioPaths, isEmpty);
+        expect(prefill.subtitlePath, srt.path);
+      },
+    );
+
+    test('explicit audioPaths keep their stored order', () async {
+      final File a = File(p.join(tmp.path, 'b.m4a'))..writeAsStringSync('x');
+      final File b = File(p.join(tmp.path, 'a.m4a'))..writeAsStringSync('x');
 
       final SrtBookEpubAttachPrefill prefill =
           await resolveSrtBookEpubAttachPrefill(
-            _book(uid: 'srtbook_1', srtPath: srt.path, audioRoot: root.path),
+            _book(
+              uid: 'srtbook_1',
+              srtPath: p.join(tmp.path, 'missing.srt'),
+              audioPaths: <String>[a.path, b.path],
+            ),
           );
 
-      expect(prefill.audioPaths.map(p.basename).toList(), <String>[
-        '1.mp3',
-        '2.mp3',
-        '10.mp3',
-      ]);
-      expect(prefill.subtitlePath, srt.path);
+      expect(prefill.audioPaths, <String>[a.path, b.path]);
+      expect(prefill.subtitlePath, isNull);
     });
 
-    test('explicit audioPaths keep order and drop missing files', () async {
+    test('a missing registered file prefills no audio instead of shifting '
+        'later files onto earlier indices (BUG-5842)', () async {
       final File a = File(p.join(tmp.path, 'b.m4a'))..writeAsStringSync('x');
       final File b = File(p.join(tmp.path, 'a.m4a'))..writeAsStringSync('x');
       final String missing = p.join(tmp.path, 'gone.m4a');
@@ -101,8 +117,7 @@ void main() {
             ),
           );
 
-      expect(prefill.audioPaths, <String>[a.path, b.path]);
-      expect(prefill.subtitlePath, isNull);
+      expect(prefill.audioPaths, isEmpty);
     });
   });
 

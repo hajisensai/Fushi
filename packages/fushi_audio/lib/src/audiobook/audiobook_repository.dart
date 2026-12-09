@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+
 import 'audiobook_health.dart';
 import 'audiobook_identity.dart';
 import 'audiobook_model.dart';
@@ -70,9 +69,8 @@ class AudiobookRepository {
   /// 返回 null。
   Future<Audiobook?> registrationForBook(String bookKey) async {
     if (bookKey.isEmpty) return null;
-    return (await resolveSession(
-      audiobookIdForBook(bookKey),
-    ))?.playbackAudiobook;
+    return (await resolveSession(audiobookIdForBook(bookKey)))
+        ?.playbackAudiobook;
   }
 
   /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
@@ -146,8 +144,9 @@ class AudiobookRepository {
     return rows == null ? null : resolveSession(rows.identity.audiobookId);
   }
 
-  /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频文件；
-  /// 任一为空时 null。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
+  /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频槽位；
+  /// 没有 cue、或本机一个登记文件都没有时 null。部分文件缺失时照常给出：缺的那几格
+  /// [AudiobookPlaybackFiles.fileAt] 是 null，其余句子的下标不挪（BUG-5842）。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
   /// 取它扁平章节下的 cue，正文书绑定取正文 bookKey 下的全部 cue。
   Future<AudiobookPlaybackMaterial?> playbackMaterial(
     AudiobookSessionRecord record,
@@ -161,11 +160,10 @@ class AudiobookRepository {
       BookTextBinding() => await cuesForBook(record.stateKey),
     };
     if (cues.isEmpty) return null;
-    final List<File> files = await resolveAudiobookPlaybackFiles(
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: playback.audioPaths,
-      audioRoot: playback.audioRoot,
     );
-    if (files.isEmpty) return null;
+    if (!files.hasLocalAudio) return null;
     return AudiobookPlaybackMaterial(cues: cues, audioFiles: files);
   }
 
@@ -491,7 +489,6 @@ class AudiobookRepository {
         // best-effort：记账失败不影响有声书已删。
       }
     }
-
     // 持久目录与各行 `audio_root` 落在持久根里的明文目录（同步导入，BUG-1893）不在这里
     // 删：它们是这些行的受管文件（持久目录按键派生登记，BUG-5825；`audio_root` 带账本
     // 声明），删行触发器已释放引用，由唯一回收器 `ManagedFileKeeper` 删；引用导入的外部
@@ -499,8 +496,13 @@ class AudiobookRepository {
 
     if (!deleteLocalFiles) return const LocalFileDeleteReport();
     LocalFileDeleteReport report = const LocalFileDeleteReport();
-    for (final List<String>? registered in rows.registeredAudioPaths) {
-      report = report.merge(await deleteAudiobookLocalFiles(registered));
+    for (final _RegisteredAudio row in rows.registeredAudioPaths) {
+      report = report.merge(
+        await deleteAudiobookLocalFiles(
+          row.paths,
+          fromFolderScan: row.fromFolderScan,
+        ),
+      );
     }
     return report;
   }
@@ -515,8 +517,13 @@ class AudiobookRepository {
       audiobookId,
     );
     if (rows == null) return false;
-    for (final List<String>? registered in rows.registeredAudioPaths) {
-      if (await resolveAudiobookHasLocalFiles(registered)) return true;
+    for (final _RegisteredAudio row in rows.registeredAudioPaths) {
+      if (await resolveAudiobookHasLocalFiles(
+        row.paths,
+        fromFolderScan: row.fromFolderScan,
+      )) {
+        return true;
+      }
     }
     return false;
   }
@@ -541,18 +548,27 @@ class AudiobookRepository {
     return _IdentityDeletionRows(
       identity: identity,
       srtRows: srtRows,
-      registeredAudioPaths: <List<String>?>[
+      registeredAudioPaths: <_RegisteredAudio>[
         // 坏掉的登记清单读出即 null（[StoredPathListConverter]）= **没登记**：一次解码
         // 失败绝不能把删除范围升级成别的什么（见 `audiobook_local_files.dart`）。本机
-        // 解析不了的登记路径是空串，删除清单直接跳过。
-        for (final List<StoredPathElement>? registered
-            in <List<StoredPathElement>?>[
-              audiobookRow?.audioPathsJson,
-              for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
+        // 解析不了的登记路径是空串，删除清单直接跳过。带 `audio_root` 的行（清单来自
+        // 目录扫描）一个不删（fromFolderScan）。
+        for (final ({List<StoredPathElement>? registered, StoredPath? root}) row
+            in <({List<StoredPathElement>? registered, StoredPath? root})>[
+              if (audiobookRow != null)
+                (
+                  registered: audiobookRow.audioPathsJson,
+                  root: audiobookRow.audioRoot,
+                ),
+              for (final SrtBookRow srt in srtRows)
+                (registered: srt.audioPathsJson, root: srt.audioRoot),
             ])
-          registered == null
-              ? null
-              : rootRegistry.localPathsOrEmpty(registered),
+          (
+            paths: row.registered == null
+                ? null
+                : rootRegistry.localPathsOrEmpty(row.registered!),
+            fromFolderScan: row.root != null,
+          ),
       ],
     );
   }
@@ -663,6 +679,7 @@ class AudiobookRepository {
     ab.bookKey = r.bookKey;
     ab.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     ab.storedAudioPaths = r.audioPathsJson;
+    ab.storedAudioRoot = r.audioRoot;
     ab.audioPaths = switch (r.audioPathsJson) {
       final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
         paths,
@@ -696,6 +713,10 @@ final class _IdentityDeletionRows {
   /// 身份名下全部 `srt_books` 行（墓碑判据用）。
   final List<SrtBookRow> srtRows;
 
-  /// 「同时删除本地文件」会删的各份登记清单（本机路径；null = 没登记）。
-  final List<List<String>?> registeredAudioPaths;
+  /// 「同时删除本地文件」会删的各份登记清单（本机路径；null = 没登记）与该行是否带
+  /// `audio_root`（清单来自目录扫描，一个不删）。
+  final List<_RegisteredAudio> registeredAudioPaths;
 }
+
+/// 一行的登记清单：[paths] 本机路径（null = 没登记），[fromFolderScan] 行上带 `audio_root`。
+typedef _RegisteredAudio = ({List<String>? paths, bool fromFolderScan});

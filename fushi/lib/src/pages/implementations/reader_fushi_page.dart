@@ -89,6 +89,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
@@ -1970,6 +1971,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 全书 cue 缓存与逐句音频判据、SRT 切章映射、查词坐标索引、音频槽已落定。
   /// 生命周期 = 音频槽绑定（解绑时 [ReaderAudioCueSet.clear]）。
   final ReaderAudioCueSet _audioCues = ReaderAudioCueSet();
+
+  /// 本书登记了本机音频、但缺文件，所以没起有声书会话（[_resolveAudioSlot] 写）。
+  /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
+  AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
 
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
   /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在

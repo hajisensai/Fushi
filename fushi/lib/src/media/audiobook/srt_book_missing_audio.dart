@@ -15,13 +15,16 @@ import 'package:fushi_core/fushi_core.dart'
 ///   清理时机。
 /// - **转成纯字幕书**（[convertToSubtitleOnly] / [restoreAudio]）：清空行上的
 ///   `audio_paths_json`，书按普通字幕书出卡、打开不再起有声书会话；原路径暂存在同一行的
-///   `detached_audio_paths_json`，菜单里「恢复音频」原样写回。
+///   `detached_audio_paths_json`，菜单里「恢复音频」原样写回。`audio_root` 两边都不动：
+///   旧目录模式行落表后它是「清单来自目录扫描」的标记（删除本地文件据此一个不删），
+///   有暂存的行启动落表不会按目录把音频填回来（`materializeLegacyAudioRoots`）。
 ///
 /// v183（I1）前这两样存在 `srt_book_audio_missing_dismissed_` /
 /// `srt_book_detached_audio_paths_` 两个偏好键族里，状态与它描述的行分居两处；现在是
 /// 行上的两列，删书随行消失，转换与暂存是同一条 UPDATE。
 ///
-/// 只对 files 模式（`audioPaths`）生效，与断链判定同一口径；目录模式不在范围内。
+/// 判定只看登记的文件列表（`audioPaths`），与断链判定同一口径；旧目录模式行在启动
+/// 落表后同样有这张表。
 class SrtBookMissingAudio {
   SrtBookMissingAudio({
     required SrtBookRepository repository,
@@ -74,8 +77,6 @@ class SrtBookMissingAudio {
   List<StoredPathElement>? detachedAudioPaths(SrtBook book) {
     final List<StoredPathElement>? current = book.storedAudioPaths;
     if (current != null && current.isNotEmpty) return null;
-    final String? root = book.audioRoot;
-    if (root != null && root.isNotEmpty) return null;
     final List<StoredPathElement>? paths = book.detachedAudioPaths;
     return paths == null || paths.isEmpty ? null : paths;
   }
@@ -125,7 +126,6 @@ class SrtBookMissingAudio {
     book
       ..storedAudioPaths = restored
       ..audioPaths = rootRegistry.localPathsOrEmpty(restored)
-      ..audioRoot = null
       ..detachedAudioPaths = null;
     return true;
   }
