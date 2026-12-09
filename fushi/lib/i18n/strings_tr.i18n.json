@@ -2314,6 +2314,7 @@
   "collection_group_extras": "Ekstralar ve PV",
   "collection_group_season": "Sezon $n",
   "collection_hero_total_episodes": "$count bölüm",
+  "collection_item_details": "Details",
   "collection_loading_hint": "Koleksiyonlar yükleniyor ve ses dosyaları eşleştiriliyor…",
   "collection_manage_count": "$n koleksiyon",
   "collection_manage_empty_hint": "Burada henüz koleksiyon yok. Kitaplıkta öğeleri seçip bir koleksiyona ekleyin.",

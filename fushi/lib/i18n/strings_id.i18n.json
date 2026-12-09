@@ -2314,6 +2314,7 @@
   "collection_group_extras": "Ekstra & PV",
   "collection_group_season": "Musim $n",
   "collection_hero_total_episodes": "$count episode",
+  "collection_item_details": "Details",
   "collection_loading_hint": "Memuat koleksi dan mencocokkan file audio…",
   "collection_manage_count": "$n koleksi",
   "collection_manage_empty_hint": "Belum ada koleksi di sini. Pilih item di pustaka dan tambahkan ke koleksi.",

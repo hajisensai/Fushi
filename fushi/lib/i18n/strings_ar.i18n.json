@@ -2314,6 +2314,7 @@
   "collection_group_extras": "إضافات و PV",
   "collection_group_season": "الموسم $n",
   "collection_hero_total_episodes": "$count حلقة",
+  "collection_item_details": "Details",
   "collection_loading_hint": "جارٍ تحميل المجموعات ومطابقة ملفات الصوت…",
   "collection_manage_count": "$n مجموعة",
   "collection_manage_empty_hint": "لا توجد مجموعات هنا بعد. حدد عناصر في المكتبة وأضفها إلى مجموعة.",

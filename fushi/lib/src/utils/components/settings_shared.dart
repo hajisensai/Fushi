@@ -48,7 +48,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSwitch, FushiSegmentedButton;
@@ -2496,25 +2496,17 @@ class _SettingsChoiceMenuRowState extends State<SettingsChoiceMenuRow> {
     if (_open || widget.labels.isEmpty) return;
     final BuildContext? anchor = _rowKey.currentContext;
     if (anchor == null) return;
-    final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // 菜单盖在行的标题位置上展开（Android 设置的 ListPreference 弹出形态）。
-    final Offset origin = box.localToGlobal(
-      Offset(tokens.spacing.rowHorizontal, 0),
-      ancestor: overlay,
-    );
+    final double inset = tokens.spacing.rowHorizontal;
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        origin &
-            Size(
-              box.size.width - 2 * tokens.spacing.rowHorizontal,
-              box.size.height,
-            ),
-        Offset.zero & overlay.size,
+      // 菜单盖在行的标题位置上展开（Android 设置的 ListPreference 弹出形态）；
+      // 换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) =>
+            Rect.fromLTWH(inset, 0, size.width - 2 * inset, size.height),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.title,
@@ -2645,20 +2637,15 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     final BuildContext? anchor = _anchorKey.currentContext;
     if (anchor == null) return;
     final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final Offset topLeft = box.localToGlobal(
-      Offset(0, box.size.height + 4),
-      ancestor: overlay,
-    );
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final List<IconData?>? icons = widget.icons;
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        topLeft & Size(box.size.width, 0),
-        Offset.zero & overlay.size,
+      // 锚在行下沿 4px（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) => Rect.fromLTWH(0, size.height + 4, size.width, 0),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,
@@ -3291,23 +3278,12 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
   }
 
   Future<void> _showCompactMenu(BuildContext anchorContext) async {
-    final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-            as RenderBox;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        button.localToGlobal(Offset.zero, ancestor: overlay),
-        button.localToGlobal(
-          button.size.bottomRight(Offset.zero),
-          ancestor: overlay,
-        ),
-      ),
-      Offset.zero & overlay.size,
+    final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+      anchorContext,
     );
     final int? picked = await showFushiMenu<int>(
       context: anchorContext,
-      position: position,
+      positionBuilder: position,
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < options.length; i++)
           PopupMenuItem<int>(value: i, child: Text(options[i].label)),

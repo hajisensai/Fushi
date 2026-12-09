@@ -2314,6 +2314,7 @@
   "collection_group_extras": "Extra e PV",
   "collection_group_season": "Stagione $n",
   "collection_hero_total_episodes": "$count episodi",
+  "collection_item_details": "Details",
   "collection_loading_hint": "Caricamento raccolte e abbinamento file audio…",
   "collection_manage_count": "$n raccolte",
   "collection_manage_empty_hint": "Ancora nessuna raccolta. Seleziona degli elementi nella libreria e aggiungili a una raccolta.",

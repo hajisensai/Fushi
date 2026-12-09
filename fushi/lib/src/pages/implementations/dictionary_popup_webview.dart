@@ -66,6 +66,7 @@ import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -4439,11 +4440,10 @@ JSON.stringify((function(){
     await _copySelectionToClipboard(text);
   }
 
-  /// TODO-896 症状②：Windows 桌面右键弹 Flutter [showMenu]（替代偏移的 WebView2 原生
-  /// 菜单）。锚点用 BUG-260/261 已验证范式——把右键的 [globalPosition] 沿真实渲染变换链
-  /// 映射到 showMenu 所用 [Overlay] 的 [RenderBox] 坐标系（`localToGlobal(..., ancestor:
-  /// overlayObject)`），界面大小（appUiScale）的 FittedBox 缩放残差被 ancestor 变换自动
-  /// 吸收，菜单对准鼠标。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
+  /// TODO-896 症状②：Windows 桌面右键弹统一右键菜单 [showFushiContextMenu]（替代偏移的
+  /// WebView2 原生菜单）。锚点只交窗口坐标，由菜单路由在它自己所在的 [Overlay] 里换算
+  /// （界面大小 FittedBox 缩放残差一并吸收，反馈 LfgX1EKRTa），菜单行是统一的 M3E
+  /// 菜单行（反馈 1gDCLJDr8C）。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
   /// WebView2 原生项，禁原生后自补 [Clipboard.setData]）。BUG-802：选区读取从早年的
   /// `getSelectedText`（桌面 fork 未实现 + 只读顶层文档）改为穿透同源 iframe 的
   /// [_selectedTextAcrossFrames]，否则复制/搜索拿到空串永远无效。
@@ -4483,31 +4483,26 @@ JSON.stringify((function(){
     final Future<String> selectionAtRightClick = _selectedTextAcrossFrames();
     if (await _secondaryClickHitsPopupOwnedMenu(globalPosition)) return;
     if (!mounted || !context.mounted) return;
-    final RenderObject? overlayObject = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlayObject is! RenderBox || !overlayObject.hasSize) return;
-    final Offset anchor = overlayObject.globalToLocal(globalPosition);
-    final Size overlaySize = overlayObject.size;
-    final RelativeRect position = RelativeRect.fromLTRB(
-      anchor.dx,
-      anchor.dy,
-      overlaySize.width - anchor.dx,
-      overlaySize.height - anchor.dy,
-    );
+    // 反馈 1gDCLJDr8C：菜单走全应用统一的右键菜单（M3E 图标 + 文字行，Apple 下是
+    // 原生菜单行），锚点只给窗口坐标，由 [showFushiContextMenu] 在菜单路由自己的
+    // Overlay 里换算（此前在这里用 `Overlay.of(context)` 自算 RelativeRect：算坐标的
+    // Overlay 与菜单真正压进去的不一定是同一个，且菜单项是裸文字，与其它右键菜单
+    // 长得不一样）。
     final t = Translations.of(context);
     final _PopupContextMenuAction? action =
-        await showFushiMenu<_PopupContextMenuAction>(
+        await showFushiContextMenu<_PopupContextMenuAction>(
           context: context,
-          position: position,
+          globalPosition: globalPosition,
           items: <PopupMenuEntry<_PopupContextMenuAction>>[
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.search,
-              child: Text(t.search),
+              icon: FushiIcons.search,
+              label: t.search,
             ),
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.copy,
-              child: Text(t.copy),
+              icon: FushiIcons.copy,
+              label: t.copy,
             ),
           ],
         );

@@ -446,28 +446,15 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
     Offset globalPosition,
   ) async {
     if (direct.isEmpty) return;
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    // 坐标经 Overlay globalToLocal 消掉 FushiAppUiScale 缩放（BUG-781 同族纪律）。
-    final Offset anchor = overlay.globalToLocal(globalPosition);
-    final bool? remove = await showFushiMenu<bool>(
+    // 锚点换算由 [showFushiContextMenu] 在菜单路由的 Overlay 里做（BUG-781 同族收口）。
+    final bool? remove = await showFushiContextMenu<bool>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: globalPosition,
       items: <PopupMenuEntry<bool>>[
-        PopupMenuItem<bool>(
+        FushiPopupMenuItem<bool>(
           value: true,
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.linkOff, size: 20),
-              const SizedBox(width: 12),
-              Text(t.media_link_remove),
-            ],
-          ),
+          icon: FushiIcons.linkOff,
+          label: t.media_link_remove,
         ),
       ],
     );

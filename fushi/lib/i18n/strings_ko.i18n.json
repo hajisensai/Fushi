@@ -2314,6 +2314,7 @@
   "collection_group_extras": "엑스트라 & PV",
   "collection_group_season": "시즌 $n",
   "collection_hero_total_episodes": "$count 에피소드",
+  "collection_item_details": "Details",
   "collection_loading_hint": "컬렉션 및 오디오 파일 매칭 중…",
   "collection_manage_count": "컬렉션 $n개",
   "collection_manage_empty_hint": "아직 컬렉션이 없습니다. 라이브러리에서 항목을 선택해 컬렉션에 추가하세요.",

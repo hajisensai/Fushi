@@ -1380,10 +1380,6 @@ class _AiProviderSettingsSectionState
         _models[draftId] ?? const <AiUpstreamModel>[];
     // 拉失败或一条都没有：原因已经在探测结果那行文案里，不再弹一个空菜单。
     if (fetched.isEmpty || !anchor.mounted) return;
-    final RenderBox? button = anchor.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Navigator.of(anchor).overlay?.context.findRenderObject() as RenderBox?;
-    if (button == null || overlay == null) return;
     at = _drafts.indexWhere((_AiProviderDraft d) => d.id == draftId);
     if (at < 0) return;
     final String current = _drafts[at].model;
@@ -1393,16 +1389,7 @@ class _AiProviderSettingsSectionState
     }
     final AiUpstreamModel? picked = await showFushiMenu<AiUpstreamModel>(
       context: anchor,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(
-          button.localToGlobal(Offset.zero, ancestor: overlay),
-          button.localToGlobal(
-            button.size.bottomRight(Offset.zero),
-            ancestor: overlay,
-          ),
-        ),
-        Offset.zero & overlay.size,
-      ),
+      positionBuilder: fushiMenuAnchorPosition(anchor),
       // 按钮只有一个图标宽，菜单不跟着缩成一条——模型名普遍很长（OpenRouter 的
       // 还带组织前缀）。
       constraints: const BoxConstraints(minWidth: 240),
@@ -2303,19 +2290,13 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
     if (_open || widget.labels.isEmpty) return;
     final BuildContext? anchor = _anchorKey.currentContext;
     if (anchor == null) return;
-    final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final Offset topLeft = box.localToGlobal(
-      Offset(0, box.size.height),
-      ancestor: overlay,
-    );
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        topLeft & Size(box.size.width, 0),
-        Offset.zero & overlay.size,
+      // 锚在按钮底边（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, size.width, 0),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,

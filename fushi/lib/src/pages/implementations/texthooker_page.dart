@@ -3082,18 +3082,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   }
 
   Future<void> _showHookCodeMenu(BuildContext buttonContext) async {
-    final RenderBox? button = buttonContext.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Overlay.maybeOf(buttonContext)?.context.findRenderObject()
-            as RenderBox?;
-    if (button == null || overlay == null) return;
-    final Rect anchor = Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: overlay),
-      button.localToGlobal(
-        button.size.bottomRight(Offset.zero),
-        ancestor: overlay,
-      ),
-    );
     PopupMenuItem<_HookCodeAction> item(
       _HookCodeAction action,
       IconData icon,
@@ -3111,7 +3099,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
     final _HookCodeAction? action = await showFushiMenu<_HookCodeAction>(
       context: buttonContext,
-      position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+      positionBuilder: fushiMenuAnchorPosition(buttonContext),
       items: <PopupMenuEntry<_HookCodeAction>>[
         // 粘贴一串现成的特殊码（BUG-1909）。此前唯一能把自定义 H-code 送进
         // native 的用户路径是「导入一个七列 TSV 文件」，而首列还必须是游戏 exe
