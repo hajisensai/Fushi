@@ -840,7 +840,12 @@ class SshSchedRemote implements SchedRemote {
               r'''if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo; '''
               r'''else printf 'mem_total_mb=%s\n' "$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"; fi '''
               '${installed == null ? '' : '; d=${schedTrustedScriptsDir(installed)}; '
-                        r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"'''}'
+                        r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"; '''
+                        // What its admission could grant with no fushi work
+                        // on it (worker_proc.sh wp_mem_idle_mb): the
+                        // node's room (schedRemoteRoomMb). Installed
+                        // scripts older than it print nothing.
+                        r'''[ ! -f "$d/worker_proc.sh" ] || printf 'mem_idle_mb=%s\n' "$(bash -c '. "$1" && { ! declare -F wp_mem_idle_mb > /dev/null || wp_mem_idle_mb; }' _ "$d/worker_proc.sh" 2>/dev/null < /dev/null)"'''}'
               '${specs.isEmpty ? '' : '; bash -s -- exes ${specs.map(shellQuote).join(' ')}'}';
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
@@ -2279,6 +2284,10 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??
         kSchedDefaultMinFreeDiskGb,
     memTotalMb: switch (int.tryParse(hello['mem_total_mb'] ?? '')) {
+      final int mb? when mb > 0 => mb,
+      _ => null,
+    },
+    memIdleMb: switch (int.tryParse(hello['mem_idle_mb'] ?? '')) {
       final int mb? when mb > 0 => mb,
       _ => null,
     },

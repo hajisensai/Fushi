@@ -60,6 +60,7 @@ class SchedNode {
     required this.slots,
     this.lightSlots = 0,
     this.memBudgetMb,
+    this.memRoomMb,
     this.speed = 1.0,
     this.healthy = true,
     this.unhealthyWhy,
@@ -98,6 +99,31 @@ class SchedNode {
   /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
   /// killer took the analysis server (flutter analyze exit 247 = -9).
   final int? memBudgetMb;
+
+  /// A remote node only: what its worker's admission could grant now with
+  /// no fushi work on the machine ([schedRemoteRoomMb] of the
+  /// `mem_idle_mb` its last probe reported), never more than
+  /// [memBudgetMb]; null when not known (a shim, older worker files, no
+  /// fresh probe). The admission's own reading of the machine, so a batch
+  /// asked for no more than it is admitted on the machine idle -- where
+  /// [memBudgetMb], from the RAM alone, may say more than the admission
+  /// ever grants (2026-12-08: self-mac's limit 13056 MB, 11.5 GB available
+  /// idle; an unmeasured analyze asked for the limit and was refused every
+  /// time, BUG-5969). It moves with what the owner's other programs take,
+  /// so it is never a reason a job cannot run there ([memBudgetMb] is):
+  /// what an unmeasured job books there is held to it ([schedBookMbOn]),
+  /// what a batch is estimated to take is held to it (sched_daemon
+  /// _remoteMemory), and a job whose smallest batch needs more waits for
+  /// the node as unavailable (sched_daemon _jobView, SchedJob.memShortWhy).
+  final int? memRoomMb;
+
+  /// [memBudgetMb] held to [memRoomMb]: what an estimate there may say.
+  int? get memRoomOrBudgetMb {
+    final int? budget = memBudgetMb;
+    final int? room = memRoomMb;
+    if (room == null) return budget;
+    return budget == null || room < budget ? room : budget;
+  }
 
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
   final double speed;
@@ -270,7 +296,7 @@ int schedBookMbOn(
   final int prior = node.local
       ? memMb
       : schedMeasuredOrPrior(node.measuredMb, keys.skip(1).toList()) ?? capMb;
-  final int? budget = node.memBudgetMb;
+  final int? budget = node.memRoomOrBudgetMb;
   return budget != null && budget < prior ? budget : prior;
 }
 
@@ -333,6 +359,24 @@ int schedRemoteLimitMb(
   final int budget = defaultHeavyBudgetMb(memTotalMb, share: share);
   final int admissible = memTotalMb - schedRemoteReserveMb(memTotalMb);
   return budget < admissible ? budget : admissible;
+}
+
+/// A remote node's room: what its worker's admission (worker_proc.sh
+/// wp_mem_admit: available - held - floor >= need) could grant with no
+/// fushi work on the machine -- [idleMb], what the node reported it would
+/// have available so (`mem_idle_mb`, wp_mem_idle_mb), less what it keeps
+/// free ([schedRemoteReserveMb]) -- held to its limit [limitMb]
+/// ([schedRemoteLimitMb]) and to 0. The admission's own measure of the
+/// machine, so a batch estimated within it is admitted once the machine has
+/// no other fushi work; SchedNode.memRoomMb says how the scheduler uses it.
+int schedRemoteRoomMb(
+  int idleMb, {
+  required int? memTotalMb,
+  required int limitMb,
+}) {
+  final int room = idleMb - schedRemoteReserveMb(memTotalMb);
+  if (room < 0) return 0;
+  return room < limitMb ? room : limitMb;
 }
 
 /// What one batch is estimated to take on a remote node, for its worker's

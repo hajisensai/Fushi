@@ -695,7 +695,7 @@ typedef _Slot = ({int slot, bool light});
   if (!lane && free <= 0) {
     return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
   }
-  final int? budget = node.memBudgetMb;
+  final int? budget = node.memRoomOrBudgetMb;
   final int need = job.memMbOn(node);
   if (budget != null &&
       !schedBudgetFits(
@@ -723,14 +723,17 @@ typedef _Slot = ({int slot, bool light});
 /// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
 /// Slots someone else holds on a remote node carry memory nobody here
 /// booked: the node's worker admits by what the machine really has
-/// (worker_proc.sh wp_mem_admit).
+/// (worker_proc.sh wp_mem_admit). A remote node's budget here is held to
+/// its room (SchedNode.memRoomOrBudgetMb): what its worker admits with no
+/// fushi work there, which already counts this scheduler's own work there
+/// as free, so the bookings of that work are summed against it.
 bool schedBudgetFits(
   SchedNode node, {
   required int bookedMb,
   required int needMb,
   int reservedMb = 0,
 }) {
-  final int? budget = node.memBudgetMb;
+  final int? budget = node.memRoomOrBudgetMb;
   return budget == null ||
       bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
 }

@@ -570,6 +570,20 @@ class _RemoteNode {
         : schedRemoteLimitMb(total, share: remote.memBudgetShare);
   }
 
+  /// What its worker's admission could grant now with no fushi work on the
+  /// machine (schedRemoteRoomMb of its last fresh `mem_idle_mb`), null when
+  /// it has not said lately (kSchedMemIdleFresh).
+  int? memRoomMbAt(int nowUs) {
+    final int? idle = _state.memIdleMb;
+    final int? limit = memBudgetMb;
+    if (idle == null ||
+        limit == null ||
+        nowUs - _state.memIdleUs > kSchedMemIdleFresh.inMicroseconds) {
+      return null;
+    }
+    return schedRemoteRoomMb(idle, memTotalMb: memTotalMb, limitMb: limit);
+  }
+
   /// The host executables its last probe that asked for them found
   /// (sched_exes.dart); [exesWhy] says why there are none to go by.
   Set<String> get exes => _state.exes;
@@ -2039,6 +2053,7 @@ class SchedDaemon {
           capabilities: <String>{...n.remote.capabilities, ...n.exes},
           slots: n.remote.slots,
           memBudgetMb: n.memBudgetMb,
+          memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
@@ -2074,6 +2089,14 @@ class SchedDaemon {
   /// there ([_batchMeasuredOn]) when that is less than the key's
   /// measurement over every size (BUG-5917): the latter is its fattest
   /// batches' and kept a 16 GB Mac from ever admitting 2 suites.
+  ///
+  /// An estimate -- anything but what batches of the job's own memory key
+  /// measured there -- is also held to the node's room (SchedNode.memRoomMb,
+  /// what its worker could admit with no fushi work on the machine): asked
+  /// for more, the worker turns the batch down every time, however idle the
+  /// machine (2026-12-08: an unmeasured analyze estimated at self-mac's
+  /// 13056 MB limit against 11.5 GB available idle). A measurement past the
+  /// room is not cut down: the job waits for the node instead ([_jobView]).
   SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n, {int? units}) {
     _refreshPeaks();
     final int capMb = schedRemoteCapMb(
@@ -2082,16 +2105,19 @@ class SchedDaemon {
       share: n.remote.memBudgetShare,
       pastCapMb: _pastCap[n.name]?[j.memKey],
     );
+    final int need = schedRemoteNeedMb(
+      measuredMb: schedLeastMeasured(
+        schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+        units == null ? null : _batchMeasuredOn(n.name, j.memKeys, units),
+      ),
+      memMb: j.memMb,
+      capMb: capMb,
+    );
+    final int? room = n.memRoomMbAt(_nowUs);
+    final bool measured = _measuredOn(n.name).containsKey(j.memKey);
     return SchedRemoteMemory(
       capMb: capMb,
-      needMb: schedRemoteNeedMb(
-        measuredMb: schedLeastMeasured(
-          schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
-          units == null ? null : _batchMeasuredOn(n.name, j.memKeys, units),
-        ),
-        memMb: j.memMb,
-        capMb: capMb,
-      ),
+      needMb: room != null && !measured && need > room ? room : need,
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
   }
@@ -2131,6 +2157,7 @@ class SchedDaemon {
   }
 
   SchedJob _jobView(_Job j) {
+    final ({Map<String, String> why, Map<String, int> units}) room = _roomOf(j);
     int speculative = 0;
     for (final String id in j.tasks) {
       if (_tasks[id]?.duplicateOf != null) speculative++;
@@ -2160,18 +2187,61 @@ class SchedDaemon {
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
       memShortWhy: <String, String>{
+        ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
           if (_nowUs < e.value.untilUs) e.key: e.value.why,
       },
       memShortUnits: <String, int>{
+        ...room.units,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
-          if (e.value.units > 0) e.key: e.value.units,
+          if (e.value.units > 0)
+            e.key: switch (room.units[e.key]) {
+              final int r? when r < e.value.units => r,
+              _ => e.value.units,
+            },
       },
       memShortCongested: <String>{
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
-          if (e.value.congested) e.key,
+          if (e.value.congested && _nowUs < e.value.untilUs) e.key,
       },
     );
+  }
+
+  /// What the remote nodes' rooms (SchedNode.memRoomMb) say of job [j]:
+  /// the nodes where even its smallest batch needs more than the room --
+  /// unavailable to it for now, like a refusal of its worker but known
+  /// before any batch is sent, and never congestion (the room already
+  /// counts every fushi work there as free: what holds the memory is
+  /// something else) -- and, for the others, the most units whose batch
+  /// needs no more than the room ([_unitsThatFit]). The room moves with
+  /// what else the machine runs, so this is asked again every round.
+  ({Map<String, String> why, Map<String, int> units}) _roomOf(_Job j) {
+    final Map<String, String> why = <String, String>{};
+    final Map<String, int> units = <String, int>{};
+    if (!j.remoteAllowed || j.pending.isEmpty) return (why: why, units: units);
+    final int now = _nowUs;
+    final bool splits =
+        j.kind == SchedJobKind.test || j.kind == SchedJobKind.itest;
+    for (final _RemoteNode n in _remotes.values) {
+      final int? room = n.memRoomMbAt(now);
+      if (room == null) continue;
+      final int one = _remoteMemory(j, n, units: 1).needMb;
+      if (one > room) {
+        why[n.name] =
+            'its room is $room MB (what its worker admits with no other '
+            'fushi work there) < the $one MB a batch of this needs';
+        continue;
+      }
+      if (!splits) continue;
+      final int? fit = _unitsThatFit(
+        j,
+        n,
+        below: j.pending.length + 1,
+        roomMb: room,
+      );
+      if (fit != null && fit < j.pending.length) units[n.name] = fit;
+    }
+    return (why: why, units: units);
   }
 
   SchedWorld _world(int now) {
@@ -3668,6 +3738,11 @@ class SchedDaemon {
           ..unhealthyWhy = probe.unhealthyWhy
           ..flutterVersion = probe.flutterVersion
           ..memTotalMb = probe.memTotalMb;
+        if (probe.memIdleMb case final int idle?) {
+          s
+            ..memIdleMb = idle
+            ..memIdleUs = at;
+        }
         if (exes && probe.reachable && probe.why == null) {
           final Set<String>? found = probe.executables;
           s

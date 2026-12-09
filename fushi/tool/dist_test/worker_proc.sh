@@ -366,6 +366,32 @@ wp_mem_held() {
   echo "$held"
 }
 
+# What the machine would have available with no admitted work on it, in MB:
+# what it has available now (wp_mem_avail_mb) plus what the live
+# reservations in the machine's directory have taken (their works' memory,
+# which comes back once they end). The same reading wp_mem_admit judges by,
+# so this less DIST_MEM_FLOOR_MB is the most an admission could grant on the
+# machine idle of fushi work -- what the scheduler holds its estimates and
+# its batches to (`mem_idle_mb` of a trusted probe, sched_model.dart
+# schedRemoteRoomMb). Its owner's other programs count against it like they
+# count against an admission. Read-only (no lock, nothing dropped: the next
+# admission drops the dead); empty where the memory cannot be read.
+wp_mem_idle_mb() {
+  local avail d f pid start need taken until now sum=0
+  avail=$(wp_mem_avail_mb)
+  [ -n "$avail" ] || return 0
+  d=$(wp_mem_dir)
+  now=$(wp_now)
+  for f in "$d"/res.*; do
+    [ -f "$f" ] || continue
+    read -r pid start need taken until < "$f" 2>/dev/null || continue
+    case "$need$taken$until" in ''|*[!0-9]*) continue ;; esac
+    [ "$until" -ge "$now" ] && wp_alive_as "$pid" "$start" || continue
+    sum=$((sum + taken))
+  done
+  echo $((avail + sum))
+}
+
 # Writes this work's reservation: it still needs its estimate, has taken $1
 # MB (empty: as last written), renewed for DIST_MEM_TTL seconds.
 wp_mem_renew() {

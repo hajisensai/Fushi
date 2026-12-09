@@ -30,6 +30,12 @@ const Duration kSchedRemoteIdleRelease = Duration(minutes: 10);
 /// How often the daemon probes every node's health while it has clients.
 const Duration kSchedProbeEvery = Duration(seconds: 60);
 
+/// How long a node's `mem_idle_mb` (SchedProbe.memIdleMb) stands for its
+/// room (sched_model.dart schedRemoteRoomMb): three probe rounds. Older, or
+/// written by a scheduler that does not ask for it, the node has no room
+/// figure and only its limit holds (schedRemoteLimitMb).
+const Duration kSchedMemIdleFresh = Duration(minutes: 3);
+
 /// What a probe found.
 class SchedProbe {
   const SchedProbe({
@@ -39,6 +45,7 @@ class SchedProbe {
     this.freeDiskGb,
     this.minFreeDiskGb,
     this.memTotalMb,
+    this.memIdleMb,
     this.setupWhy,
     this.why,
     this.executables,
@@ -59,6 +66,14 @@ class SchedProbe {
   /// The node's RAM (`mem_total_mb`), from which its memory budget is
   /// derived (SchedNode.memBudgetMb); null when it did not say.
   final int? memTotalMb;
+
+  /// What the node would have available with no fushi work on it
+  /// (`mem_idle_mb`, worker_proc.sh wp_mem_idle_mb: available now plus what
+  /// the works its admission let in have taken): its room for work less
+  /// what it keeps free is schedRemoteRoomMb. Null when it did not say (a
+  /// shim, which admits by no estimate; installed worker files older than
+  /// it).
+  final int? memIdleMb;
 
   /// Non-null: the worker's installed shim is too old for what the daemon
   /// needs (the owner must rerun worker_setup); the text says what.
