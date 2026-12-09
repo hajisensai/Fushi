@@ -122,7 +122,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
           report,
           backend,
           kind: ProgressOnlyPositionKind.video,
-          errorLabel: 'live video progress',
           candidates: <String>{
             for (final VideoBookRow video in progressOnlyCandidates)
               video.bookUid,

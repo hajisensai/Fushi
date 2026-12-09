@@ -40,6 +40,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         ReaderCharAnchor,
         ReaderPosition,
         ReaderProgressAligned,
+        ReaderProgressGuard,
         ReaderProgressKept,
         ReaderProgressOutcome,
         ReaderProgressStore,

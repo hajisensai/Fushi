@@ -616,19 +616,12 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         // 写入（文字书一行、单卷漫画那一章的章状态由数据层按形态分派），写入与广播走同一个
         // 写口。回给对端的是进度仓的结论：写进去了就回落库后的那一行；被挡下（本端在判定后
         // 变了）就回前置条件不符与现行行，绝不在没落库时告诉对端「已落地」。
-        final ReaderProgressOutcome landed = await ReaderProgressStore(_db)
-            .commit(
-              AdoptedProgressWrite(
-                bookUid: hostBook.uid,
-                sectionIndex: next.sectionIndex,
-                normCharOffset: next.normCharOffset,
-                charAnchor: next.charOffset >= 0
-                    ? ReaderCharAnchor.exact(next.charOffset)
-                    : ReaderCharAnchor.none,
-                sourceStamp: next.updatedAtMs,
-                guard: DecidedAgainst(current.updatedAtMs),
-              ),
-            );
+        final ReaderProgressOutcome landed = await _commitHostBookProgress(
+          _db,
+          bookUid: hostBook.uid,
+          progress: next,
+          guard: DecidedAgainst(current.updatedAtMs),
+        );
         outcome = switch (landed) {
           ReaderProgressWritten(:final ReaderPosition position) =>
             LiveBookProgressWriteOutcome(
@@ -689,3 +682,25 @@ EpubBookRow? _findBookByTitleOrKey(
 );
 
 final RegExp _fushiBookKeyPattern = RegExp(r'^fushi://book/(.+)$');
+
+/// 本机作互联 host 时，对端来源的书级进度落到 host 书 [bookUid] 的**唯一**提交点：对端
+/// `putBookProgress`（寄存器裁决后比较后写入，[DecidedAgainst]）与 progress-only 记录收养
+/// （来源严格较新才落，[SourceNewer]）都经这里交给书级进度仓（裁决、外来戳截断、向开着的
+/// 阅读器会话广播落地都在进度仓里，BUG-5655）。须在调用方的事务里调。
+Future<ReaderProgressOutcome> _commitHostBookProgress(
+  FushiDatabase db, {
+  required String bookUid,
+  required RemoteBookProgress progress,
+  required ReaderProgressGuard guard,
+}) => ReaderProgressStore(db).commit(
+  AdoptedProgressWrite(
+    bookUid: bookUid,
+    sectionIndex: progress.sectionIndex,
+    normCharOffset: progress.normCharOffset,
+    charAnchor: progress.charOffset >= 0
+        ? ReaderCharAnchor.exact(progress.charOffset)
+        : ReaderCharAnchor.none,
+    sourceStamp: progress.updatedAtMs,
+    guard: guard,
+  ),
+);

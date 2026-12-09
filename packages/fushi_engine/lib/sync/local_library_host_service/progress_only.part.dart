@@ -237,18 +237,13 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
     final ProgressOnlyBookRow? record = await db.getProgressOnlyBook(bookKey);
     if (record == null) return;
     if (shape.hasBookLevel) {
-      // 书级进度仓的「来源严格较新才写」：书本来没有进度就落记录，已有就比戳。落地照常广播。
-      await ReaderProgressStore(db).commit(
-        AdoptedProgressWrite(
-          bookUid: bookUid,
-          sectionIndex: record.sectionIndex,
-          normCharOffset: record.normCharOffset,
-          charAnchor: record.charOffset >= 0
-              ? ReaderCharAnchor.exact(record.charOffset)
-              : ReaderCharAnchor.none,
-          sourceStamp: record.updatedAt,
-          guard: const SourceNewer(),
-        ),
+      // 经 host 书级进度的唯一提交点、按「来源严格较新才写」：书本来没有进度就落记录，已有
+      // 就比戳。落地照常广播。
+      await _commitHostBookProgress(
+        db,
+        bookUid: bookUid,
+        progress: _bookProgressOfRecord(record),
+        guard: const SourceNewer(),
       );
     }
     await db.deleteProgressOnlyBook(bookKey);

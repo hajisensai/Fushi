@@ -544,43 +544,28 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
   /// 空集不发请求。host 宣告 `liveLibrary.progressOnly` → 一次批量读出它替配对设备记着的
   /// [kind] 记录（没有记录的候选按 0@0，两端都空的在模板里判定为已收敛）；不支持 → 只在本机
   /// 确有进度要同步时走「对端缺能力」（一轮一条），返回 null，候选不进本轮。能力表 / 批量读
-  /// 失败如实记进 [report.errors]（本维度一条），返回 null。
+  /// 失败是整段失败（同 PDF / 漫画章阶段读能力表）：照抛给阶段执行器，本维度这一轮按中止
+  /// 记、不写冷却戳，下一轮重试——不在这里接住后当「这些候选不存在」继续。
   Future<Map<String, PlaybackPosition>?> _progressOnlyPositionsForSweep(
     SyncRunReport report,
     InterconnectSyncBackend backend, {
     required ProgressOnlyPositionKind kind,
     required Set<String> candidates,
     required Set<String> localProgress,
-    required String errorLabel,
   }) async {
     if (candidates.isEmpty) return null;
-    final HostCapabilityState state;
-    try {
-      state = (await _roundHostCapabilities(
-        report,
-        backend,
-      )).stateOf(HostCapability.progressOnly);
-    } catch (e) {
-      _noteDimensionError(
-        report,
-        '$errorLabel: peer capabilities unreadable',
-        e,
-      );
-      return null;
-    }
+    final HostCapabilityState state = (await _roundHostCapabilities(
+      report,
+      backend,
+    )).stateOf(HostCapability.progressOnly);
     if (state != HostCapabilityState.supported) {
       if (localProgress.isNotEmpty) {
         _notePeerGapFromState(report, SyncPeerGapDimension.progressOnly, state);
       }
       return null;
     }
-    final Map<String, PlaybackPosition> records;
-    try {
-      records = await backend.getProgressOnlyPositions(kind);
-    } catch (e) {
-      _noteDimensionError(report, '$errorLabel: progress-only records', e);
-      return null;
-    }
+    final Map<String, PlaybackPosition> records = await backend
+        .getProgressOnlyPositions(kind);
     return <String, PlaybackPosition>{
       for (final String key in candidates)
         key: records[key] ?? (positionMs: 0, updatedAtMs: 0),

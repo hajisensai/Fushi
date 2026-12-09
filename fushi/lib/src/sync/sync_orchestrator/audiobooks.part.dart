@@ -56,7 +56,6 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           report,
           backend,
           kind: ProgressOnlyPositionKind.audiobook,
-          errorLabel: 'live audiobook progress',
           candidates: progressOnlyCandidates,
           localProgress: <String>{
             for (final String key in progressOnlyCandidates)

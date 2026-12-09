@@ -36,12 +36,6 @@ abstract final class SyncStageErrorBoundary {
       '一条有声书 / 视频断点：失败经 _noteDimensionError 记这一条，其余照常',
     ),
     Allowance(
-      '${_parts}books.part.dart',
-      'method_catch:_progressOnlyPositionsForSweep',
-      2,
-      'progress-only 候选（host 没有的条目）的能力表 / 批量记录读不到：经 _noteDimensionError 记一条，只是本轮不带这些候选，host 有的条目照常同步',
-    ),
-    Allowance(
       _orchestrator,
       'method_catch:_writeLocalAudioIdentityMarker',
       1,
