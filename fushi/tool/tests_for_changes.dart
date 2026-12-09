@@ -347,7 +347,7 @@ List<String> extractDeclaredTriggerGlobs(String source) {
 ///
 /// 与上面的触发声明方向相反。典型是 `bug_tool_*_test.dart`：它们在临时 git
 /// 仓库里写 `docs/BUGS.md` 当 fixture，字面量恰好与真仓库的索引文件同名，于是
-/// 每个走 BUG 流程的 PR（reindex 必改 `docs/BUGS.md`）都会把这两套起 git 子进程、
+/// 每个走 BUG 流程的 PR（必加 `docs/bugs/` 下的文件）都会把这两套起 git 子进程、
 /// 单跑近 5 分钟的测试拉进来。它们真正守的是 `tool/bug.dart`，那条引用不受影响。
 ///
 /// 忽略只作用于**触发**，不改提取结果（[TestTriggerFace.referencedPaths] 照旧），
