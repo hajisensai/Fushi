@@ -1,3 +1,4 @@
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
     show CollectionMemberVisibility;
 import 'package:fushi/src/media/video/disc/remote_disc_actions.dart';
@@ -22,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart'
         MediaCollectionRow,
         MediaKind,
         VideoBookRow,
+        VideoMetadataEpisodeRow,
         rootRegistry;
 
 /// 合集的一个**成员槽**：本地视频行 [local] 或「只在对端、本机没有」的远端占位
@@ -416,4 +418,45 @@ class CollectionRemoteContext {
   /// 远端原盘（第二期）：流式原盘菜单、在 host 上打开。null = 这个远端来源给不出
   /// 原盘（云盘 / 媒体服务器），详情页按「远端资源」说明原因。
   final RemoteDiscActions? discActions;
+}
+
+/// 计算合集第一个缺集的 1-based 集号；没有缺集返回 null。
+///
+/// 对已有规范分集绑定（[canonicalEpisodesByUid]）的成员，优先使用绑定分集的正片
+/// 集号（[canonicalSeasonNumberById] 判别非特典季 `seasonNumber > 0`），确保
+/// 0-based 文件（`[00]..[11]` 绑到 `1..12`）、识别词偏移、手动钉选和原盘成员都
+/// 不被误判缺集；未绑定成员与远端槽回落文件名解析集号。
+int? firstMissingCollectionEpisode({
+  required Iterable<CollectionEpisodeSlot> slots,
+  required Map<String, List<VideoMetadataEpisodeRow>> canonicalEpisodesByUid,
+  required Map<int, int> canonicalSeasonNumberById,
+  int? scrapedEpisodeCount,
+}) {
+  final Set<int> present = <int>{};
+  for (final CollectionEpisodeSlot slot in slots) {
+    final List<VideoMetadataEpisodeRow>? bound =
+        canonicalEpisodesByUid[slot.entryKey];
+    if (bound != null && bound.isNotEmpty) {
+      for (final VideoMetadataEpisodeRow episode in bound) {
+        final int seasonNumber =
+            canonicalSeasonNumberById[episode.seasonId] ?? 1;
+        if (seasonNumber > 0 && episode.episodeNumber > 0) {
+          present.add(episode.episodeNumber);
+        }
+      }
+      continue;
+    }
+    final int? episode = parseVideoFilename(p.basename(slot.filename)).episode;
+    if (episode != null && episode > 0) {
+      present.add(episode);
+    }
+  }
+  if (present.isEmpty) return null;
+  final int maxEpisode = present.reduce((int a, int b) => a > b ? a : b);
+  for (int i = 1; i <= maxEpisode; i++) {
+    if (!present.contains(i)) return i;
+  }
+  final int episodeCount = scrapedEpisodeCount ?? 0;
+  if (episodeCount > maxEpisode) return maxEpisode + 1;
+  return null;
 }

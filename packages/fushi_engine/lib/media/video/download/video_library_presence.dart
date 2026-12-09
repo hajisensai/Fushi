@@ -161,6 +161,24 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   if (work == null || collectionId == null) {
     return VideoLibraryPresence(workId: work?.id, managedEpisodeKeys: result);
   }
+  final Set<String> boundBookUids = <String>{};
+  final Map<String, List<(int, int)>> regularBoundByBookUid =
+      <String, List<(int, int)>>{};
+  for (final VideoMetadataSeasonRow season
+      in await database.getVideoMetadataSeasons(work.id)) {
+    for (final VideoMetadataEpisodeRow episode
+        in await database.getVideoMetadataEpisodes(season.id)) {
+      final String? uid = episode.bookUid;
+      if (uid == null) continue;
+      boundBookUids.add(uid);
+      if (season.seasonNumber > 0 && episode.episodeNumber > 0) {
+        (regularBoundByBookUid[uid] ??= <(int, int)>[]).add((
+          season.seasonNumber,
+          episode.episodeNumber,
+        ));
+      }
+    }
+  }
   for (final MediaCollectionItemRow item in await database.getCollectionItems(
     collectionId,
   )) {
@@ -169,6 +187,13 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       item.entryKey,
     );
     if (book == null) continue;
+    if (boundBookUids.contains(book.bookUid)) {
+      for (final (int season, int episode)
+          in regularBoundByBookUid[book.bookUid] ?? const <(int, int)>[]) {
+        result.add(videoEpisodeKey(season, episode));
+      }
+      continue;
+    }
     final VideoNameInfo parsed = parseVideoFilename(
       rootRegistry.localPathOrEmpty(book.videoPath),
     );
