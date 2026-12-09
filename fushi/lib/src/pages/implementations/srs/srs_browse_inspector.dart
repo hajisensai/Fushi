@@ -869,6 +869,49 @@ List<({int atMs, double r})> srsBrowseRetentionCurve({
   ];
 }
 
+/// 「历史」页曲线从此刻往后画几天：间隔的 1.5 倍，至少 7 天。按 RWKV 回忆率排队的卡没有间隔（[SrsBrowseRow.intervalDays]
+/// 为 null），改按离上次作答的天数；没复习过的卡按 1 天。
+double srsBrowseCurveFutureDays({
+  required SrsBrowseRow row,
+  required int nowMs,
+}) {
+  final int? lastReviewAt = row.lastReviewAt;
+  final int interval =
+      row.intervalDays ??
+      (lastReviewAt == null
+          ? 1
+          : math.max(1, (nowMs - lastReviewAt) ~/ Duration.millisecondsPerDay));
+  return math.max(7, interval * 1.5);
+}
+
+/// 按 RWKV 回忆率排队的卡（[SrsBrowseRow.due] 是 [SrsBrowseDueByRecall]）的保持率曲线：上次作答 → 此刻之后
+/// [futureDays] 天，等分 [samples] 段取 RWKV 回忆率（[SrsCollection.instantRecallAt]）。RWKV 的模型状态是最后一次
+/// 作答之后的，更早几次复习之间的那几段画不出来，只画最后一段。不按 RWKV 排队、没复习过、打不了分时 null（调用方
+/// 照旧画 FSRS 曲线 [srsBrowseRetentionCurve]）。
+Future<List<({int atMs, double r})>?> srsBrowseRwkvCurve({
+  required SrsCollection store,
+  required SrsBrowseRow row,
+  required int nowMs,
+  required double futureDays,
+  int samples = 48,
+}) async {
+  if (row.due is! SrsBrowseDueByRecall) return null;
+  final int? from = row.lastReviewAt;
+  if (from == null) return null;
+  final int end = nowMs + (futureDays * Duration.millisecondsPerDay).round();
+  if (end <= from) return null;
+  final List<int> at = <int>[
+    for (int k = 0; k <= samples; k++)
+      from + ((end - from) * k / samples).round(),
+  ];
+  final List<double>? r = await store.instantRecallAt(row.cardId, at);
+  if (r == null || r.length != at.length) return null;
+  return <({int atMs, double r})>[
+    for (int i = 0; i < at.length; i++)
+      (atMs: at[i], r: r[i].clamp(0, 1).toDouble()),
+  ];
+}
+
 class _HistoryData {
   const _HistoryData({
     required this.logs,
@@ -948,17 +991,28 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     final FsrsEngine engine = store.engine;
     final SrsAlgorithm alg = config.algorithm.memoryAlgorithm;
     final List<SrsReviewLog> logs = history.effective;
-    final int interval = widget.row.intervalDays ?? 1;
-    final List<({int atMs, double r})> curve = srsBrowseRetentionCurve(
-      engine: engine,
-      algorithm: alg,
-      params: config.params.length == alg.paramCount
-          ? config.params
-          : engine.defaultParams(alg),
-      logs: logs,
+    final double futureDays = srsBrowseCurveFutureDays(
+      row: widget.row,
       nowMs: nowMs,
-      futureDays: math.max(7, interval * 1.5),
     );
+    // 按 RWKV 回忆率排队的卡画 RWKV 的回忆率（决定它出不出的那个数）；画不了时照旧 FSRS 曲线。
+    final List<({int atMs, double r})> curve =
+        await srsBrowseRwkvCurve(
+          store: store,
+          row: widget.row,
+          nowMs: nowMs,
+          futureDays: futureDays,
+        ) ??
+        srsBrowseRetentionCurve(
+          engine: engine,
+          algorithm: alg,
+          params: config.params.length == alg.paramCount
+              ? config.params
+              : engine.defaultParams(alg),
+          logs: logs,
+          nowMs: nowMs,
+          futureDays: futureDays,
+        );
     if (!mounted) return;
     setState(() {
       _loadError = null;

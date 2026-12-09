@@ -155,6 +155,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'expandFields': 'map',
   'syncConflicts': '{edits:map,items:list}',
   'instantDueCardIds': 'null',
+  'instantRecallNow': 'null',
+  'instantRecallAt': 'null',
   'previewNoteTypeChange':
       '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
   'sourceTypeOf': '{type:{id:str,tag:str}}',
@@ -396,6 +398,10 @@ void main() {
           },
           SrsCollectionOp.noteTypeViews: <String, Object?>{
             'ids': <String>[type],
+          },
+          SrsCollectionOp.instantRecallAt: <String, Object?>{
+            'cardId': card,
+            'at': <int>[0],
           },
           SrsCollectionOp.history: <String, Object?>{'card': card},
           SrsCollectionOp.entityEdits: <String, Object?>{

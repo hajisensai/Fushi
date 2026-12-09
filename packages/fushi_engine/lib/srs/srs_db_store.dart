@@ -6171,6 +6171,82 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     };
   }
 
+  @override
+  Future<Map<String, double>?> instantRecallNow() async {
+    final SrsRwkvScheduling? source = rwkv;
+    if (source == null || !source.ready) return null;
+    final SrsDeckTree tree = await deckTree();
+    if (!_instantPossible(tree, <String>[
+      for (final SrsDeckView d in tree.decks) d.id,
+      defaultDeckId,
+    ])) {
+      return const <String, double>{};
+    }
+    // 浏览页列出的全部复习卡（含暂停 / 搁置）里牌组按 RWKV 排队的那些，与浏览内核 `by_recall`、统计页
+    // `stats_recall` 同一判据：不能用排队候选（[_rwkvCandidates] 只有此刻可出的卡），否则暂停 / 搁置的 RWKV
+    // 卡在浏览页没有保持率。牌组已不存在的卡按默认牌组的配置（[_schedulingConfigIn]，与浏览上下文同一条）。
+    final SrsColumns c = await cardColumnsWhere(
+      const <String>['id', 'note_id', 'deck_id', 'last_log_id'],
+      <String, Object?>{'visibleOnly': true, 'queue': SrsQueue.review.wire},
+    );
+    final SrsStringColumn id = c.strings('id');
+    final SrsStringColumn note = c.strings('note_id');
+    final SrsStringColumn deck = c.strings('deck_id');
+    final SrsStringColumn lastLog = c.strings('last_log_id');
+    final Map<String, bool> byRwkv = <String, bool>{};
+    final List<SrsRwkvCandidate> cards = <SrsRwkvCandidate>[
+      for (int i = 0; i < c.rows; i++)
+        if (byRwkv.putIfAbsent(
+          deck[i],
+          () => _queuesByRwkv(_schedulingConfigIn(tree, deck[i])),
+        ))
+          SrsRwkvCandidate(
+            id: id[i],
+            noteId: note[i],
+            deckId: deck[i],
+            lastLogId: lastLog.at(i),
+          ),
+    ];
+    final Map<String, double>? r = await instantRetrievabilityOf(cards);
+    if (r == null) return null;
+    return <String, double>{
+      for (final MapEntry<String, double> e in r.entries)
+        if (e.value.isFinite) e.key: e.value,
+    };
+  }
+
+  @override
+  Future<List<double>?> instantRecallAt(String cardId, List<int> atMs) async {
+    final SrsRwkvScheduling? source = rwkv;
+    if (source == null || !source.ready) return null;
+    final SrsCardCacheRow? row = await cardRow(cardId);
+    if (row == null ||
+        row.queue != SrsQueue.review.wire ||
+        !instantActiveFor(await deckTree(), row.deckId)) {
+      return null;
+    }
+    final List<SrsRwkvCandidate> card = <SrsRwkvCandidate>[
+      SrsRwkvCandidate(
+        id: row.id,
+        noteId: row.noteId,
+        deckId: row.deckId,
+        lastLogId: row.lastLogId,
+      ),
+    ];
+    final List<Map<String, double>>? r = await rwkvRetrievabilityAt(
+      card,
+      atMs: atMs,
+    );
+    if (r == null) return null;
+    final List<double> out = <double>[];
+    for (final Map<String, double> at in r) {
+      final double? v = at[row.id];
+      if (v == null || !v.isFinite) return null;
+      out.add(v);
+    }
+    return out;
+  }
+
   /// [cards]（RWKV 牌组的复习卡）此刻的 RWKV 回忆率：统计页的可提取度用。RWKV 用不了时 null。不经排队的
   /// 常驻分数表（[SrsRwkvScheduling.currentRetrievability]）：那张表按今天结束的时刻维护。
   Future<Map<String, double>?> instantRetrievabilityOf(
@@ -6190,13 +6266,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// [cards]（RWKV 牌组的复习卡）在 [atMs] 各个时刻的 RWKV 回忆率，与 [atMs] 同序（复习首页「停在这里的话」）。
-  /// 等于 [dayEndMs]（今天结束）的那个时刻走排队的常驻分数表（[SrsRwkvScheduling.instantRetrievability]，与复习页
-  /// 数「今天到期」同一时刻、同一张表，通常已算好），其余时刻直接查询（[SrsRwkvScheduling.currentRetrievability]）。
-  /// RWKV 用不了、或任一时刻打不了分时 null。
+  /// 等于 [dayEndMs]（今天结束；不给 = 没有这个时刻）的那个时刻走排队的常驻分数表（[SrsRwkvScheduling.instantRetrievability]，
+  /// 与复习页数「今天到期」同一时刻、同一张表，通常已算好），其余时刻直接查询（[SrsRwkvScheduling.currentRetrievability]）。
+  /// RWKV 用不了、或任一时刻打不了分时 null。浏览检查器「历史」页的 RWKV 曲线（[instantRecallAt]）也走这里。
   Future<List<Map<String, double>>?> rwkvRetrievabilityAt(
     List<SrsRwkvCandidate> cards, {
     required List<int> atMs,
-    required int dayEndMs,
+    int? dayEndMs,
   }) async {
     final SrsRwkvScheduling? source = rwkv;
     if (source == null || !source.ready) return null;

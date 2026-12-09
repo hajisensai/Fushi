@@ -123,6 +123,15 @@ abstract interface class SrsCollection {
   });
   Future<Set<String>?> instantDueCardIds();
 
+  /// 按 RWKV-Instant 排队的复习卡此刻的 RWKV 回忆率（卡 id → R，打不了分的不在表里）：浏览页的保持率列与统计页的
+  /// 可提取度同一来源。RWKV 用不了（没装配 / 没就绪 / 远程主机不认这个操作）时 null，调用方照旧用 FSRS。
+  Future<Map<String, double>?> instantRecallNow();
+
+  /// 按 RWKV-Instant 排队的复习卡 [cardId] 在 [atMs] 各个时刻（不早于它上次作答，模型状态是作答之后的）的 RWKV
+  /// 回忆率，与 [atMs] 同序：浏览检查器「历史」页的保持率曲线。这张卡不按 RWKV 排队、RWKV 用不了、远程主机不认
+  /// 这个操作、或有时刻打不了分时 null，调用方照旧画 FSRS 曲线。
+  Future<List<double>?> instantRecallAt(String cardId, List<int> atMs);
+
   /// 浏览会话命令（[op] 只能是内核目录里标了浏览会话的）。
   Future<SrsSync2Result> browseCommand(
     SrsKernelOp op, [
