@@ -1,6 +1,6 @@
 part of '../sync_orchestrator.dart';
 
-/// 清单类种类（合集 / 标签 / 作品图谱 / 在线源条目，`kinds/manifest_kind.dart`）的同步内核
+/// 清单类种类（合集 / 标签 / 作品图谱 / 在线源条目 / 书的读完标记，`kinds/manifest_kind.dart`）的同步内核
 /// （架构重构 B2，manifest-kind-kernel）。
 ///
 /// 四个种类、两条通道共用一套「拉 → 锁内并入 → 判要不要推 → 推 → 收尾」：
@@ -75,6 +75,18 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
         _db,
         _scope,
         (int n) => report.collectionsUpdated += n,
+      ),
+      live: live,
+    ),
+    // 书的读完标记（BUG-5948）：落地经数据库层的落地写口，不报给追番；落了标记要刷新
+    // 书架 / 首页（[SyncRunReport.bookFinishMarksApplied] 是刷新信号）。
+    final BookFinishMarksManifestKind marks => _runManifest(
+      report,
+      marks,
+      _LwwManifestRound<BookFinishMarkManifest>(
+        _db,
+        marks,
+        (int n) => report.bookFinishMarksApplied += n,
       ),
       live: live,
     ),

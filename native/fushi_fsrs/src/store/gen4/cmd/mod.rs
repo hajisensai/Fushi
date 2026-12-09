@@ -141,6 +141,8 @@ mod views_realdb_bench_tests;
 #[cfg(test)]
 mod views_tests;
 #[cfg(test)]
+mod writes_retype_cost_tests;
+#[cfg(test)]
 mod writes_tests;
 
 /// 结果里的列式表（`store/bulk.rs` 的 `FCL1`）：(名字, 字节)。
@@ -469,12 +471,21 @@ pub(super) fn edit_rows_with(
         rows.push((f, json, st));
     }
     if kind == EntKind::Note && tags {
-        if let Some(row) = tags_row(t, ix, c, profile)? {
-            rows.push(("tags".to_owned(), canonical(&row), None));
-        }
+        rows.extend(tags_edit_row(t, ix, c, profile)?);
     }
     rows.sort();
     Ok(rows)
+}
+
+/// [edit_rows] 里笔记的那一行合成 `tags`（[tags_row]，没碰过标签的笔记没有）：只要这一行的调用方（`writes.rs`
+/// `attach_rows` 给只写了标签的笔记补行）不必为它按类拼整条笔记的修改行。
+pub(super) fn tags_edit_row(
+    t: &Truth<'_>,
+    ix: &mut Index<'_, '_>,
+    c: &Ref,
+    profile: &str,
+) -> Result<Option<(String, String, Option<i64>)>, String> {
+    Ok(tags_row(t, ix, c, profile)?.map(|row| ("tags".to_owned(), canonical(&row), None)))
 }
 
 /// 一条修改行连同写成文本前的行对象：(修改键, 行 JSON, 服务器时刻, 行对象)。

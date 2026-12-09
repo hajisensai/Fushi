@@ -21,6 +21,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-1693 批审计 P1/P3：书架下拉刷新对「远端清单拉取失败」必须给可见反馈。
 ///
@@ -92,6 +93,7 @@ void main() {
   Widget buildApp(RemoteBookClient client) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

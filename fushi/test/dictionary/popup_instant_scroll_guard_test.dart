@@ -91,7 +91,7 @@ void main() {
       expect(
         src,
         contains(
-          r'window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};',
+          r'window.__fushiPopupInstantScroll = ${prefs.popupInstantScroll};',
         ),
         reason: 'in-app 弹窗必须在 head 注入里下发该偏好',
       );
@@ -99,16 +99,12 @@ void main() {
       // 开关要等到别的输入变化才生效。
       expect(
         src,
-        contains(
-          'cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&',
-        ),
+        contains('cached.popupInstantScroll == prefs.popupInstantScroll &&'),
         reason: '静态段 memo 命中判据必须含该偏好，否则改设置不重新注入',
       );
       expect(
         src,
-        contains(
-          'cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&',
-        ),
+        contains('cached.compactGlossaries == prefs.compactGlossaries &&'),
         reason: '静态段 memo 命中判据必须含紧凑释义，否则改设置不重新注入',
       );
     });
@@ -175,9 +171,7 @@ void main() {
       ).readAsStringSync();
       expect(
         injection,
-        contains(
-          r'window.compactGlossaries = ${appModel.prefsRepo.compactGlossaries};',
-        ),
+        contains(r'window.compactGlossaries = ${prefs.compactGlossaries};'),
       );
       final String popup = File('assets/popup/popup.js').readAsStringSync();
       expect(

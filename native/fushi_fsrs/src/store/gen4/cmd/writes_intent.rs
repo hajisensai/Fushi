@@ -96,6 +96,7 @@ fn apply_some(s: &mut Session<'_, '_>, now: i64, items: &[Value]) -> Result<Valu
             chg: false,
             compact: false,
             origin: Origin::Synthesized,
+            known: None,
         },
     )
 }
@@ -181,9 +182,11 @@ pub fn note_fields_if(
         let mut input: Vec<Value> = Vec::new();
         for (note, fields) in &writes {
             let lines = s.lines(EntKind::Note, note)?;
+            // 一条笔记改好几个字段：修改行解析一次、逐键判（[registers::EntityJudge]）。
+            let judge = registers::EntityJudge::of(&stored(&lines))?;
             for (field, value) in fields {
                 let key = s.ix().canonical_key(&format!("f/{field}"))?;
-                if registers::write_is_noop(&stored(&lines), &key, value)? {
+                if judge.write_is_noop(&key, value) {
                     continue;
                 }
                 input.push(draft(&profile, "note", note, &key, value, &ts));
@@ -233,6 +236,7 @@ pub fn change(t: &Truth<'_>, col: i64, req: &Value, items: &[Value]) -> Result<V
                     chg: true,
                     compact: true,
                     origin: Origin::Caller,
+                    known: None,
                 },
             )?;
             if v["landed"].as_array().is_some_and(Vec::is_empty) {
@@ -411,13 +415,24 @@ pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String
         let profile = s.profile.clone();
         let mut items: Vec<Value> = Vec::new();
         let mut lines: HashMap<(EntKind, String), super::writes::Lines> = HashMap::new();
-        for (kind, entity, key, value) in &wanted {
+        for (kind, entity, _, _) in &wanted {
             let slot = (*kind, entity.clone());
             if !lines.contains_key(&slot) {
                 let l = s.lines(*kind, entity)?;
-                lines.insert(slot.clone(), l);
+                lines.insert(slot, l);
             }
-            if registers::write_is_noop(&stored(&lines[&slot]), key, value)? {
+        }
+        // 每个实体的修改行解析一次、逐键判（[registers::EntityJudge]）：留下的那条笔记要写它全部字段。
+        let mut judges: HashMap<(EntKind, String), registers::EntityJudge<'_>> = HashMap::new();
+        for (kind, entity, key, value) in &wanted {
+            let slot = (*kind, entity.clone());
+            if !judges.contains_key(&slot) {
+                judges.insert(
+                    slot.clone(),
+                    registers::EntityJudge::of(&stored(&lines[&slot]))?,
+                );
+            }
+            if judges[&slot].write_is_noop(key, value) {
                 continue;
             }
             items.push(draft(&profile, kind.wire(), entity, key, value, &ts));

@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
@@ -142,6 +143,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),

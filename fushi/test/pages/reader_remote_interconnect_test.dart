@@ -36,6 +36,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -129,6 +130,7 @@ void main() {
   Widget wrapScope(Widget body) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith((ref, language) {
         booksProviderLoads++;
         return Future<List<MediaItem>>.value(const <MediaItem>[]);
@@ -1313,6 +1315,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith((ref) => appModel),
+          completedEpubBookKeysOneShotOverride(),
           fushiBooksProvider.overrideWith(
             (ref, language) =>
                 Future<List<MediaItem>>.value(<MediaItem>[localItem]),
@@ -1446,6 +1449,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith((ref) => appModel),
+          completedEpubBookKeysOneShotOverride(),
           fushiBooksProvider.overrideWith(
             (ref, language) =>
                 Future<List<MediaItem>>.value(<MediaItem>[localItem]),
@@ -1525,6 +1529,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith((ref) => appModel),
+          completedEpubBookKeysOneShotOverride(),
           fushiBooksProvider.overrideWith(
             (ref, language) =>
                 Future<List<MediaItem>>.value(<MediaItem>[localItem]),

@@ -312,6 +312,10 @@ void main() {
       'tts_cache': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'tts_cast': (StorageCategoryId.database, StorageEntryDeletability.no),
       'tts_render': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'srs_card_loopback_port': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,

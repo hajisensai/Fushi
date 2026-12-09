@@ -968,17 +968,22 @@ Future<void> main(List<String> args) async {
     return out;
   }
 
+  // 一次 dart analyze 带上全部包：每起一次分析服务都要重新加载整个 pub workspace
+  // 和 fushi_lints 插件（实测每包约 5 分钟），逐包起是 CI 上 build job 超时的根因。
   Future<List<_Step>> packageAnalyzeSteps() async => <_Step>[
-    for (final String p in analyzePackages)
+    if (analyzePackages.isNotEmpty)
       await _timed(
-        'dart analyze (packages/$p)',
-        () => gate.run(HeavyKind.analyze, 'packages/$p analyze', (
+        'dart analyze (${analyzePackages.map((String p) => 'packages/$p').join(' ')})',
+        () => gate.run(HeavyKind.analyze, 'packages analyze', (
           StepProcesses steps,
         ) async {
           final int code = await _stream(
             dart,
-            <String>['analyze'],
-            '$root/packages/$p',
+            <String>[
+              'analyze',
+              for (final String p in analyzePackages) 'packages/$p',
+            ],
+            root,
             steps: steps,
           );
           return (code == 0, 'exit $code');

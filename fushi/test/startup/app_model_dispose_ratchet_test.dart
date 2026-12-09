@@ -112,6 +112,8 @@ const List<String> _mutableFieldBaseline = <String>[
   '_packageInfo',
   '_initInFlight',
   '_initError',
+  // 进程角色（本实例走的初始化入口，c60d37c240）：普通状态位，不握任何一代连接。
+  '_initOutlet',
   '_downgradeError',
   '_unrecoverableDbError',
   '_legacySchemaError',

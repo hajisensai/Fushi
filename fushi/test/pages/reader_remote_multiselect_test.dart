@@ -27,6 +27,7 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -79,6 +80,7 @@ void main() {
   Widget buildApp({required RemoteBookClient client}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 拍板台 pr4581-remote-sources（coexist）：书架的远端书来源互联与云盘**并存**。
 ///  ① 两个来源的书一起混排，同一本书只出一张卡（互联优先）；
@@ -76,6 +77,7 @@ void main() {
   Widget buildApp(List<RemoteBookClient> sources) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

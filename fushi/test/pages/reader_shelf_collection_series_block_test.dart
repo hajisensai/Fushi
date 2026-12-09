@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 书架 / 漫画库色块布局下的合集卡（2026-11-16 所有者拍板）：合集有刮削资料
 /// （CollectionScrapeMeta）或横版背景图时，与视频库系列卡同一个系列色块
@@ -132,6 +133,7 @@ void main() {
   Widget buildApp({Set<int> selectedTags = const <int>{}}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),

@@ -49,6 +49,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_backdrop_frost.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -59,6 +60,8 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiGroupedListItem;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
@@ -357,45 +360,51 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
             ),
           ),
         ),
-        Row(
-          spacing: tokens.spacing.gap,
-          children: <Widget>[
-            Expanded(
-              child: FushiFilledButton.tonalIcon(
-                key: const ValueKey<String>('srs-browse-open-source'),
-                onPressed: link == null
-                    ? null
-                    : () => srsRunLogged(
-                        'SrsBrowse.openSource',
-                        () => openCardSource(ref: ref, link: link),
-                      ),
-                icon: const FushiIcon(FushiIcons.openInNew),
-                label: Text(t.srs_browse_open_source),
+        // 三个页签共用的底栏直接坐在页底上：自定义背景图时垫毛玻璃底（BUG-5920，
+        // 只画不占位；没有背景图时原样），图标与停用的「回到出处」不糊进图里。
+        FushiBackdropFrost(
+          key: const ValueKey<String>('srs-browse-inspector-actions'),
+          outset: const EdgeInsets.all(4),
+          child: Row(
+            spacing: tokens.spacing.gap,
+            children: <Widget>[
+              Expanded(
+                child: FushiFilledButton.tonalIcon(
+                  key: const ValueKey<String>('srs-browse-open-source'),
+                  onPressed: link == null
+                      ? null
+                      : () => srsRunLogged(
+                          'SrsBrowse.openSource',
+                          () => openCardSource(ref: ref, link: link),
+                        ),
+                  icon: const FushiIcon(FushiIcons.openInNew),
+                  label: Text(t.srs_browse_open_source),
+                ),
               ),
-            ),
-            FushiIconButton(
-              key: const ValueKey<String>('srs-browse-inspector-suspend'),
-              icon: widget.actions.suspended
-                  ? FushiIcons.play
-                  : FushiIcons.pause,
-              tooltip: widget.actions.suspended
-                  ? t.srs_browse_swipe_unsuspend
-                  : t.srs_browse_swipe_suspend,
-              onTap: widget.actions.onSuspend,
-            ),
-            FushiIconButton(
-              key: const ValueKey<String>('srs-browse-inspector-flag'),
-              icon: FushiIcons.flag,
-              tooltip: t.srs_card_flag,
-              onTap: widget.actions.onFlag,
-            ),
-            FushiIconButton(
-              key: const ValueKey<String>('srs-browse-inspector-more'),
-              icon: FushiIcons.moreHoriz,
-              tooltip: t.srs_browse_batch_actions,
-              onTap: widget.actions.onMore,
-            ),
-          ],
+              FushiIconButton(
+                key: const ValueKey<String>('srs-browse-inspector-suspend'),
+                icon: widget.actions.suspended
+                    ? FushiIcons.play
+                    : FushiIcons.pause,
+                tooltip: widget.actions.suspended
+                    ? t.srs_browse_swipe_unsuspend
+                    : t.srs_browse_swipe_suspend,
+                onTap: widget.actions.onSuspend,
+              ),
+              FushiIconButton(
+                key: const ValueKey<String>('srs-browse-inspector-flag'),
+                icon: FushiIcons.flag,
+                tooltip: t.srs_card_flag,
+                onTap: widget.actions.onFlag,
+              ),
+              FushiIconButton(
+                key: const ValueKey<String>('srs-browse-inspector-more'),
+                icon: FushiIcons.moreHoriz,
+                tooltip: t.srs_browse_batch_actions,
+                onTap: widget.actions.onMore,
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -680,104 +689,124 @@ class _EditTabState extends ConsumerState<_EditTab> {
     final SrsNoteTypeView type = widget.detail.noteType;
     final bool builtin = type.builtinKey == kSrsBuiltinFushiCardKey;
     final List<SrsFieldDef> fields = type.fields;
-    return FushiEntranceScope(
-      replayKey: widget.detail.note.id,
-      child: ListView.builder(
-        key: const ValueKey<String>('srs-browse-edit-fields'),
-        itemCount: fields.length + 2,
-        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
-          if (i == fields.length) {
-            return Padding(
-              padding: EdgeInsets.only(top: tokens.spacing.gap),
-              child: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                onFocusChange: (bool focused) {
-                  if (!focused) unawaited(_saveTags());
-                },
-                child: FushiTextField(
-                  key: const ValueKey<String>('srs-browse-edit-tags'),
-                  controller: _tags,
-                  labelText: t.srs_browse_edit_tags,
-                  hintText: t.srs_note_tags_hint,
-                  onSubmitted: (_) => unawaited(_saveTags()),
-                ),
-              ),
-            );
-          }
-          if (i == fields.length + 1) {
-            return Padding(
-              padding: EdgeInsets.only(top: tokens.spacing.gap),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: AnimatedOpacity(
-                      opacity: _justSaved ? 1 : 0,
-                      duration: fushiMotionDuration(context, FushiMotion.short),
-                      child: Text(
-                        t.srs_browse_edit_saved,
-                        style: context.fushiType.bodySmall,
-                      ),
-                    ),
-                  ),
-                  FushiTextButton(
-                    key: const ValueKey<String>('srs-browse-edit-full'),
-                    onPressed: () => widget.onOpenEditor(widget.detail.note.id),
-                    child: Text(t.srs_browse_edit_full),
-                  ),
-                ],
-              ),
-            );
-          }
-          final SrsFieldDef f = fields[i];
+    // 字段坐在一张卡上（BUG-5920），与完整编辑页（字段在 FushiCard 里）、预览页签（卡面）、
+    // 历史页签（卡片）同一层级：直接压在页底上时，字段名、提示小字与半透明输入框底
+    // 都透出用户的自定义背景图，看不清。卡底走 FushiCard（MD3 分组色 / Apple 分组面），
+    // 裁圆角，滚动内容不越出卡边。
+    return FushiCard(
+      key: const ValueKey<String>('srs-browse-edit-panel'),
+      padding: EdgeInsets.zero,
+      pressScale: false,
+      child: FushiEntranceScope(
+        replayKey: widget.detail.note.id,
+        child: _buildFields(context, tokens, type, builtin, fields),
+      ),
+    );
+  }
+
+  Widget _buildFields(
+    BuildContext context,
+    FushiDesignTokens tokens,
+    SrsNoteTypeView type,
+    bool builtin,
+    List<SrsFieldDef> fields,
+  ) {
+    return ListView.builder(
+      key: const ValueKey<String>('srs-browse-edit-fields'),
+      padding: EdgeInsets.all(tokens.spacing.card),
+      itemCount: fields.length + 2,
+      itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
+        if (i == fields.length) {
           return Padding(
-            padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+            padding: EdgeInsets.only(top: tokens.spacing.gap),
             child: Focus(
               canRequestFocus: false,
               skipTraversal: true,
               onFocusChange: (bool focused) {
-                if (!focused && _pending.containsKey(f.id)) {
-                  _pending.remove(f.id)?.cancel();
-                  unawaited(_save(f));
-                }
+                if (!focused) unawaited(_saveTags());
               },
-              child: SrsFieldEditor(
-                key: ValueKey<String>('srs-browse-field-${f.name}'),
-                name: f.name,
-                model: _models[f.id]!,
-                // 与编辑页同一个字段 AI 键（BUG-5470）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
-                headerActions: srsFieldAiHeaderActions(
-                  this.context,
-                  ref,
-                  logTag: 'SrsBrowse.inlineFieldAi',
-                  noteType: type,
-                  field: f,
-                  model: () => _models[f.id],
-                  valuesById: () => <String, String>{
-                    for (final MapEntry<String, SrsFieldModel> e
-                        in _models.entries)
-                      e.key: e.value.value,
-                  },
-                ),
-                speechSources: srsSpeechSourcesOf<SrsFieldModel>(
-                  f.name,
-                  <({String name, SrsFieldModel value})>[
-                    for (final SrsFieldDef g in fields)
-                      (name: g.name, value: _models[g.id]!),
-                  ],
-                ),
-                toggle:
-                    builtin &&
-                    kFushiCardSwitchFields.contains(
-                      FushiCardFields.canonical(f.name),
-                    ),
-                css: type.css,
-                fushiCard: builtin,
+              child: FushiTextField(
+                key: const ValueKey<String>('srs-browse-edit-tags'),
+                controller: _tags,
+                labelText: t.srs_browse_edit_tags,
+                hintText: t.srs_note_tags_hint,
+                onSubmitted: (_) => unawaited(_saveTags()),
               ),
             ),
           );
-        }),
-      ),
+        }
+        if (i == fields.length + 1) {
+          return Padding(
+            padding: EdgeInsets.only(top: tokens.spacing.gap),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: AnimatedOpacity(
+                    opacity: _justSaved ? 1 : 0,
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    child: Text(
+                      t.srs_browse_edit_saved,
+                      style: context.fushiType.bodySmall,
+                    ),
+                  ),
+                ),
+                FushiTextButton(
+                  key: const ValueKey<String>('srs-browse-edit-full'),
+                  onPressed: () => widget.onOpenEditor(widget.detail.note.id),
+                  child: Text(t.srs_browse_edit_full),
+                ),
+              ],
+            ),
+          );
+        }
+        final SrsFieldDef f = fields[i];
+        return Padding(
+          padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onFocusChange: (bool focused) {
+              if (!focused && _pending.containsKey(f.id)) {
+                _pending.remove(f.id)?.cancel();
+                unawaited(_save(f));
+              }
+            },
+            child: SrsFieldEditor(
+              key: ValueKey<String>('srs-browse-field-${f.name}'),
+              name: f.name,
+              model: _models[f.id]!,
+              // 与编辑页同一个字段 AI 键（BUG-5470）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
+              headerActions: srsFieldAiHeaderActions(
+                this.context,
+                ref,
+                logTag: 'SrsBrowse.inlineFieldAi',
+                noteType: type,
+                field: f,
+                model: () => _models[f.id],
+                valuesById: () => <String, String>{
+                  for (final MapEntry<String, SrsFieldModel> e
+                      in _models.entries)
+                    e.key: e.value.value,
+                },
+              ),
+              speechSources: srsSpeechSourcesOf<SrsFieldModel>(
+                f.name,
+                <({String name, SrsFieldModel value})>[
+                  for (final SrsFieldDef g in fields)
+                    (name: g.name, value: _models[g.id]!),
+                ],
+              ),
+              toggle:
+                  builtin &&
+                  kFushiCardSwitchFields.contains(
+                    FushiCardFields.canonical(f.name),
+                  ),
+              css: type.css,
+              fushiCard: builtin,
+            ),
+          ),
+        );
+      }),
     );
   }
 }
@@ -1061,33 +1090,50 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
             ],
           ),
         ),
-      Text(
-        t.srs_browse_history_added(
-          date: MaterialLocalizations.of(
-            context,
-          ).formatShortDate(DateTime.fromMillisecondsSinceEpoch(row.addedAt)),
+      // 直接压在页底上的说明小字：自定义背景图时垫毛玻璃底（BUG-5920）。
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FushiBackdropFrost(
+          key: const ValueKey<String>('srs-browse-history-added'),
+          child: Text(
+            t.srs_browse_history_added(
+              date: MaterialLocalizations.of(context).formatShortDate(
+                DateTime.fromMillisecondsSinceEpoch(row.addedAt),
+              ),
+            ),
+            style: context.fushiType.bodySmall.copyWith(color: muted),
+          ),
         ),
-        style: context.fushiType.bodySmall.copyWith(color: muted),
       ),
       if (data != null && data.logs.isEmpty)
         FushiPlaceholderMessage(
           icon: FushiIcons.history,
           message: t.srs_browse_history_empty,
         ),
-      if (data != null)
-        for (final SrsReviewLog l in data.logs) _LogRow(log: l),
     ];
+    // 逐次评分记录读作一个分组列表（MD3 分段卡 / Apple inset grouped），与上面
+    // 四格、曲线同为卡面，不再是直接压在页底（背景图）上的裸行（BUG-5920）；仍按行懒建。
+    final List<SrsReviewLog> logs = data?.logs ?? const <SrsReviewLog>[];
     return FushiEntranceScope(
       replayKey: widget.detail.card.id,
       child: ListView.builder(
         key: const ValueKey<String>('srs-browse-history'),
-        itemCount: children.length,
-        itemBuilder: fushiStaggeredItemBuilder(
-          (BuildContext context, int i) => Padding(
-            padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-            child: children[i],
-          ),
-        ),
+        itemCount: children.length + logs.length,
+        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
+          if (i < children.length) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+              child: children[i],
+            );
+          }
+          final int j = i - children.length;
+          return FushiGroupedListItem(
+            key: ValueKey<String>('srs-browse-history-log-$j'),
+            index: j,
+            count: logs.length,
+            child: _LogRow(log: logs[j]),
+          );
+        }),
       ),
     );
   }

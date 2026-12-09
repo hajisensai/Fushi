@@ -18,7 +18,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
-    show hostOwnsWebViewPointerInput;
+    show DictionaryPopupKeyBridgeSync, hostOwnsWebViewPointerInput;
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart'
@@ -58,13 +58,24 @@ class MangaWindowDocumentLoader {
        _navigator = navigator,
        _settings = settings,
        _input = input,
-       _registry = registry;
+       _registry = registry {
+    _popupKeySync = DictionaryPopupKeyBridgeSync(
+      evaluate: (String source) async =>
+          _host.navHostWebView?.evaluateJavascript(source: source),
+    );
+  }
 
   final MangaReaderNavigatorHost _host;
   final MangaReaderNavigator _navigator;
   final MangaReaderSettingsController _settings;
   final MangaReaderInputController _input;
   final FushiShortcutRegistry _registry;
+
+  /// 命令键桥里弹窗动作的键只在有可见查词弹窗时截获（BUG-5968）：开关跟随进程级弹窗
+  /// 登记处推进当前正文文档，没有活 WebView 时不推。装键桥的是本装载器（[_applyReady]），
+  /// 开关也归它：每份新文档的命令键桥装好后 [DictionaryPopupKeyBridgeSync.documentReady]
+  /// 补推，[dispose] 撤掉登记处上的监听。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync;
 
   // 密集 OCR 命中层只保留当前 spread；图片页本身全部留在稳定的 lazy strip。
   static const int _kWindowRadius = 0;
@@ -117,8 +128,11 @@ class MangaWindowDocumentLoader {
   /// 条漫滚动报告的视口页（分页模式为 null）。
   void noteViewportPages(List<int>? pages) => _viewportOcrPages = pages;
 
-  /// 页面销毁：加载中的窗口必须以明确状态收尾（BUG-1171）。
-  void dispose() => release();
+  /// 页面销毁：加载中的窗口必须以明确状态收尾（BUG-1171）；弹窗键开关的监听一并撤掉。
+  void dispose() {
+    release();
+    _popupKeySync.dispose();
+  }
 
   /// 当前 WebView 窗口文档里已挂上 OCR 框的页（[replaceSpreadOcr] 维护的窗口）。
   Set<int> loadedPageIndices() {
@@ -406,13 +420,16 @@ class MangaWindowDocumentLoader {
     if (!_owns(ticket)) return;
     await controller.evaluateJavascript(source: mangaPanKeyBridgeScript);
     if (!_owns(ticket)) return;
-    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。
+    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。弹窗动作的
+    // 键只在有可见弹窗时截获（BUG-5968），装好后按当前可见性补推开关。
     await controller.evaluateJavascript(
       source: mangaCommandKeyBridgeScript(
         mangaCommandKeyBridgeTokens(_registry),
+        popupKeys: mangaPopupKeyBridgeTokens(_registry),
       ),
     );
     if (!_owns(ticket)) return;
+    _popupKeySync.documentReady();
     // 鼠标桥：只在**指针归 WebView** 的平台装。Windows 上指针先到 Flutter，页面根
     // Listener（[MangaReaderInputController.handlePointerDown]）已经接住，再装一份就会
     // 双触发。按钮表按当前绑定实时生成，改绑后换窗即生效。

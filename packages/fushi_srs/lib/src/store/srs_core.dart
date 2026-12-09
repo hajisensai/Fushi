@@ -7,13 +7,13 @@ library;
 
 import 'dart:convert';
 import 'dart:ffi' as ffi;
-import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 import 'package:fushi_ffi_view/native_library.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 

@@ -231,7 +231,7 @@ void main() {
       );
     });
 
-    test('视频页：制卡键的判决必须早于「浮层可见先关浮层」', () {
+    test('视频页：弹窗动作（含制卡）的判决必须早于「浮层可见先关浮层」', () {
       // 这是本次接线最容易做错、且做错了完全没功能的一处：视频键盘通道有一条
       // 「浮层可见 → 任一已绑视频键先关浮层并吞掉按键」（BUG-924），其前提是
       // 「视频 scope 没有任何作用于浮层本身的快捷键」。而制卡恰恰只在浮层可见时才有
@@ -271,7 +271,10 @@ void main() {
         contains('hasEditableFocus'),
         reason: '切出来的必须是真的函数体（含它的具名参数消费），不是只剩签名',
       );
-      final int mineAt = body.indexOf('ShortcutAction.popupMineEntry');
+      // BUG-5968 起四个弹窗动作按 scope 整组判成 popup，不再只认制卡一个键。
+      final int mineAt = body.indexOf(
+        'action.scope == ShortcutScope.dictionaryPopup',
+      );
       final int dismissAt = body.indexOf(
         'if (hasVisiblePopup) return VideoKeyboardResolution.dismissPopup;',
       );
@@ -287,11 +290,10 @@ void main() {
         'lib/src/pages/implementations/video_fushi_page.dart',
       ).readAsStringSync();
       expect(
-        page,
-        contains('_mineFromTopPopup()'),
-        reason: '页面必须把制卡判决接到真正的执行体上',
+        maskComments(page),
+        contains('runDictionaryPopupShortcut(resolution.action!)'),
+        reason: '页面必须把 popup 判决接到弹窗执行体上（与手柄同一个）',
       );
-      expect(page, contains('mineFirstVisibleEntry()'));
     });
   });
 

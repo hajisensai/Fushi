@@ -29,6 +29,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 // 反馈 ecNgkRQcTk：云盘同步里未下载的漫画（`<title>.manga.zip`）以「远端 · 未下载」
 // 占位卡出现在**书籍**书架而不是漫画书架。本文件走真实 [CloudRemoteBookClient]
@@ -95,6 +96,7 @@ void main() {
   Widget buildApp({required bool mangaOnly}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),

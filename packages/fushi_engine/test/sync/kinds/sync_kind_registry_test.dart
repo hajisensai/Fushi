@@ -244,6 +244,7 @@ void main() {
         SyncKindId.collections,
         SyncKindId.tags,
         SyncKindId.mediaLinks,
+        SyncKindId.bookFinishMarks,
       });
     });
   });
@@ -277,6 +278,7 @@ void main() {
           SyncStageId.collectionsLive,
           SyncStageId.tagsLive,
           SyncStageId.mediaLinksLive,
+          SyncStageId.bookFinishMarksLive,
           SyncStageId.videoMetadataLive,
           SyncStageId.deletionTombstonesLive,
           SyncStageId.pendingMines,
@@ -305,6 +307,7 @@ void main() {
         SyncStageId.collectionsCloud,
         SyncStageId.tagsCloud,
         SyncStageId.mediaLinksCloud,
+        SyncStageId.bookFinishMarksCloud,
         SyncStageId.deletionTombstonesCloud,
         SyncStageId.pendingMines,
       ]);

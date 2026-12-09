@@ -94,6 +94,43 @@ class TtsUnvoicedLine {
   final String? detail;
 }
 
+/// 制作台「未配音」列表里的一句。
+typedef TtsUnvoicedLineView = ({
+  String lineId,
+
+  /// 原文（有手动填写的念法时是念法）。
+  String text,
+
+  /// 最近一次失败码（账本里的 `code`）。
+  String? code,
+
+  /// 失败次数。
+  int attempts,
+});
+
+/// 账本里还在计划中的句子（账本顺序）：制作台的「未配音」列表与操作
+/// `tts.studio.unvoiced` 同一份。计划里已找不到的行不列（重新分句 / 改正文后，
+/// 下次制作对账时清掉）。
+List<TtsUnvoicedLineView> ttsUnvoicedLineViews({
+  required CastVoicingLedger ledger,
+  required TtsCast cast,
+  required List<TtsPlanSentence> sentences,
+}) {
+  final Map<String, TtsPlanSentence> byId = <String, TtsPlanSentence>{
+    for (final TtsPlanSentence s in sentences) ttsSentenceLineId(s): s,
+  };
+  return <TtsUnvoicedLineView>[
+    for (final CastVoicingEntry e in ledger.entries.values)
+      if (byId[e.lineId] case final TtsPlanSentence s)
+        (
+          lineId: e.lineId,
+          text: cast.sayFor(s.section, s.matchStart) ?? s.text,
+          code: e.lastAttempt?.code,
+          attempts: e.attempts.length,
+        ),
+  ];
+}
+
 /// 渲染完成后对账：本次渲染范围内（[renderedLineIds]）不在 [failures] 里的行都已
 /// 有真音频，从账本删掉；[failures] 每句记一次尝试；计划里已不存在的行（重新分句、
 /// 改正文后）清掉。返回账本（就地修改）。

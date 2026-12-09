@@ -635,12 +635,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   @override
   bool onDictionaryPopupInputToken(String token) {
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return false;
+    if (hit == null) return false;
+    // 弹窗自己的键已在弹窗上执行（BUG-5968），其余已绑视频键先关顶层浮层。
+    if (hit.ranOnPopup) return true;
     _popNestedPopupAt(_popup.lastVisibleIndex);
     return true;
   }
@@ -1028,12 +1030,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }
 
   void _onKeyToken(String token) {
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return;
+    if (hit == null || hit.ranOnPopup) return;
+    final ShortcutAction action = hit.action;
     if (_popup.hasVisiblePopup) {
       _popNestedPopupAt(_popup.lastVisibleIndex);
       return;
@@ -2203,7 +2206,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    _playbackHolds.acquire(PlaybackHoldReason.lookup);
+    // 「查词时暂停」与视频页 / 阅读器共用（BUG-5934）。
+    _playbackHolds.acquire(
+      PlaybackHoldReason.lookup,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,

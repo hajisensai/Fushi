@@ -32,6 +32,51 @@
       ]
     ]
   },
+  "ctl / 浏览：srs/notes 与 srs/notes/:id 标出按回忆率排队与 dueNow；RWKV 用不了时回到存下的到期日": {
+    "backends": [
+      [
+        ["reset"],
+        ["append",[["c0",4,20513,-1,-1,0,"t0",0],["c1",4,20513,-1,-1,0,"t1",1000]]],
+        ["snapshot","rwkv-01928c3e-0000-7000-8000-0000000000aa-small-int4.snap.tmp",true],
+        ["clear"],
+        ["lookup",[["c0","v0",null],["c1","v0",null]]],
+        ["update",[["c0",0,20514,1,115199,2,"v0",0,0.41999998688697815],["c1",0,20514,1,115198,2,"v0",1000,0.9500010013580322]]],
+        ["lookup",[["c0","v0",0.41999998688697815],["c1","v0",0.9500010013580322]]],
+        ["lookup",[["c0","v0",0.41999998688697815],["c1","v0",0.9500010013580322]]],
+        ["close"]
+      ]
+    ],
+    "store": [
+      [
+        ["tail",{"since":0,"withRows":false,"incremental":false},{"count":2,"maxRowId":2,"newRows":2,"logs":[]}],
+        ["replay",{"cards":2,"since":2,"rebaseSince":null,"rowsFrom":null},{"count":2,"maxRowId":2,"lastAt":1000,"rows":[["c0",4,20513,-1,-1,0],["c1",4,20513,-1,-1,0]],"ats":[0,1000],"strays":0,"divergeAt":null,"tailRows":0}],
+        ["tail",{"since":2,"withRows":false,"incremental":true},{"count":0,"maxRowId":0,"newRows":0,"logs":[]}],
+        ["last",[["c0",0],["c1",1000]]]
+      ]
+    ],
+    "status": [
+      [
+        ["preparing",0,0,false],
+        ["preparing",0,2,false],
+        ["preparing",2,2,false],
+        ["ready",0,0,false]
+      ]
+    ],
+    "scores": [
+      [
+        ["instant",115199999,2,true,[["c0",0.41999998688697815],["c1",0.9500010013580322]]],
+        ["instant",115199999,2,true,[["c0",0.41999998688697815],["c1",0.9500010013580322]]],
+        ["instant",115199999,2,true,[["c0",0.41999998688697815],["c1",0.9500010013580322]]],
+        ["instant",86402000,0,false,[]]
+      ]
+    ],
+    "files": [
+      [
+        ["rwkv-01928c3e-0000-7000-8000-0000000000aa-small-int4.snap",["c0","c1"]],
+        ["rwkv-01928c3e-0000-7000-8000-0000000000aa-small-int4.snap.json",{"v":1,"count":2,"maxRowId":2,"lastAt":1772366401000}]
+      ]
+    ]
+  },
   "一次对齐追加的新行多于撤销日志种子（同步拉回整段历史）：前面整块 replay、只把末尾几条 append，顺序与全量回放相同（BUG-4075）": {
     "backends": [
       [

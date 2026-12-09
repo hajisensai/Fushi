@@ -19,6 +19,8 @@ import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
 import 'package:fushi/src/sync/fushi_api_server.dart' show SrsExtensionApi;
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
+    show LookupWordAudioEntries;
 
 /// 请求头：扩展所选配置的 id（正整数）。
 const String kExtensionProfileRequestHeader = 'x-fushi-profile-id';
@@ -77,7 +79,7 @@ class ExtensionRequestServices {
   final FushiRemoteLookupService lookup;
   final FushiRemoteMiningService? mining;
   final RemoteThemeColorsProvider? themeColorsProvider;
-  final List<String> Function()? audioSourcesProvider;
+  final LookupWordAudioEntries Function()? audioSourcesProvider;
   final bool Function()? autoReadOnLookupProvider;
   final bool Function()? dictionaryUnifiedStyleProvider;
   final RemotePopupDictionaryCss Function()? popupDictionaryCssProvider;

@@ -30,6 +30,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show pathContextFor;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart';
@@ -77,12 +78,16 @@ bool isBlurayPlaylistPath(String path) =>
     p.extension(path).toLowerCase() == '.mpls';
 
 /// 从一条 `.mpls` 的绝对路径反推盘根（含 `BDMV` 的那一层）。
+///
+/// 按路径自己的形态切（[pathContextFor]）：库里的 Windows 形路径（根外路径的规范形是反斜杠）
+/// 在 POSIX 宿主上也认得出盘结构。
 String? blurayDiscRootForPlaylistPath(String playlistPath) {
-  final List<String> parts = p.split(p.normalize(playlistPath));
+  final p.Context path = pathContextFor(playlistPath);
+  final List<String> parts = path.split(path.normalize(playlistPath));
   if (parts.length < 4) return null;
   if (parts[parts.length - 2].toUpperCase() != 'PLAYLIST') return null;
   if (parts[parts.length - 3].toUpperCase() != 'BDMV') return null;
-  return p.joinAll(parts.sublist(0, parts.length - 3));
+  return path.joinAll(parts.sublist(0, parts.length - 3));
 }
 
 /// 读入 [playlistPath] 指向的 MPLS 并解析成可播放源。

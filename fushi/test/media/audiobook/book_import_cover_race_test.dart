@@ -138,7 +138,9 @@ void main() {
       'lib/src/media/audiobook/book_import_dialog.dart',
     ).readAsStringSync();
 
-    final int start = source.indexOf('Future<void> _importSubtitleBook(');
+    final int start = source.indexOf(
+      'Future<StandaloneSubtitleBookImport> _importSubtitleBook(',
+    );
     expect(start, isNonNegative, reason: '_importSubtitleBook must exist.');
 
     // The point where the cover source is read inside _importSubtitleBook.

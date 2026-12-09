@@ -23,6 +23,7 @@
 // 抽取按非第 1 个角度读时用角度成员路径 `TITLE_<nn>.a<k>.dvdtitle`（`dvd_angle.dart`）：
 // 本文件的盘根 / title 号反推与背后文件都认这种形态（角度不改变盘和 title）。
 
+import 'package:fushi_core/fushi_core.dart' show pathContextFor;
 import 'package:path/path.dart' as p;
 
 /// DVD 标题虚拟成员路径的扩展名。
@@ -36,11 +37,12 @@ const String kDvdVideoDirectory = 'VIDEO_TS';
 bool isDiscImagePath(String path) => p.extension(path).toLowerCase() == '.iso';
 
 /// [titleNumber] 号 title 的虚拟成员路径。
-String dvdTitlePath(String discRootPath, int titleNumber) => p.join(
-  discRootPath,
-  kDvdVideoDirectory,
-  'TITLE_${titleNumber.toString().padLeft(2, '0')}$kDvdTitlePathExtension',
-);
+String dvdTitlePath(String discRootPath, int titleNumber) =>
+    pathContextFor(discRootPath).join(
+      discRootPath,
+      kDvdVideoDirectory,
+      'TITLE_${titleNumber.toString().padLeft(2, '0')}$kDvdTitlePathExtension',
+    );
 
 /// [path] 是不是一条 DVD title 的成员路径。
 bool isDvdTitlePath(String path) =>
@@ -49,11 +51,12 @@ bool isDvdTitlePath(String path) =>
 /// 从 title 成员路径反推盘根（目录或 `.iso` 文件）；形状不对返回 null。
 String? dvdDiscRootForTitlePath(String titlePath) {
   if (!isDvdTitlePath(titlePath)) return null;
-  final List<String> parts = p.split(p.normalize(titlePath));
+  final p.Context path = pathContextFor(titlePath);
+  final List<String> parts = path.split(path.normalize(titlePath));
   if (parts.length < 3) return null;
   if (parts[parts.length - 2] != kDvdVideoDirectory) return null;
   if (dvdTitleNumberForPath(titlePath) == null) return null;
-  return p.joinAll(parts.sublist(0, parts.length - 2));
+  return path.joinAll(parts.sublist(0, parts.length - 2));
 }
 
 /// 从 title 成员路径取 title 号（1 起）；形状不对返回 null。角度成员路径
@@ -62,7 +65,7 @@ int? dvdTitleNumberForPath(String titlePath) {
   if (!isDvdTitlePath(titlePath)) return null;
   final Match? match = RegExp(
     r'^TITLE_(\d{2,3})(?:\.a[2-9])?$',
-  ).firstMatch(p.basenameWithoutExtension(titlePath));
+  ).firstMatch(pathContextFor(titlePath).basenameWithoutExtension(titlePath));
   if (match == null) return null;
   final int value = int.parse(match.group(1)!);
   return value >= 1 && value <= 99 ? value : null;
@@ -74,7 +77,7 @@ String? dvdTitleBackingFilePath(String titlePath) {
   final String? root = dvdDiscRootForTitlePath(titlePath);
   if (root == null) return null;
   if (isDiscImagePath(root)) return root;
-  return p.join(root, kDvdVideoDirectory, 'VIDEO_TS.IFO');
+  return pathContextFor(root).join(root, kDvdVideoDirectory, 'VIDEO_TS.IFO');
 }
 
 /// 播放这一条 title 时交给 libmpv 的地址：`dvd://<title-1>/<盘根>`。

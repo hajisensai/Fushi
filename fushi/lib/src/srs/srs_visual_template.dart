@@ -677,7 +677,9 @@ srsSuggestVisualLayout(SrsNoteTypeView type) {
     return (front: const <SrsVisualBlock>[], back: const <SrsVisualBlock>[]);
   }
   final SrsFieldDef term =
-      fields.where((SrsFieldDef f) => f.id == type.termFieldId).firstOrNull ??
+      fields
+          .where((SrsFieldDef f) => f.id == type.effectiveTermFieldId)
+          .firstOrNull ??
       fields.first;
   final List<SrsVisualBlock> front = <SrsVisualBlock>[
     SrsVisualBlock(

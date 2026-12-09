@@ -316,11 +316,11 @@ Future<Map<String, Object?>> _deviceModel() async {
 ///
 /// 闪退自动报告传 `includeDebugLog: false`（[FeedbackDraft.includeDebugLog]）：用户只
 /// 同意了发错误日志与退出摘要，调试日志是整段 `debugPrint` 原文，不随之发出。
-String collectFeedbackLogText({required bool includeDebugLog}) {
+Future<String> collectFeedbackLogText({required bool includeDebugLog}) async {
   final StringBuffer buf = StringBuffer();
   for (final FeedbackLogSection section in kFeedbackLogSections) {
     if (section.debugOptIn && !includeDebugLog) continue;
-    final String? body = section.body();
+    final String? body = await section.body();
     if (body == null || body.isEmpty) continue;
     if (buf.isNotEmpty) buf.writeln();
     buf
@@ -345,8 +345,9 @@ class FeedbackLogSection {
   /// true = 与调试日志同一道用户开关（提交页「附调试日志」），闪退报告不带。
   final bool debugOptIn;
 
-  /// 本节正文（自带结尾换行）；null / 空 = 本次没有这一节。同步：在汇总点里调用。
-  final String? Function() body;
+  /// 本节正文（自带结尾换行）；null / 空 = 本次没有这一节。汇总点会等待异步读取，
+  /// 避免日志文件系统卡住反馈提交所在的 UI isolate。
+  final FutureOr<String?> Function() body;
 }
 
 /// 反馈日志的全部分节，按出现顺序。新增一种随反馈上传的诊断日志只在这里加一项。
@@ -371,9 +372,12 @@ final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
   FeedbackLogSection(
     title: 'game lookup diagnostics',
     debugOptIn: true,
-    body: () {
+    body: () async {
       if (!galLookupLogSupported()) return null;
-      final List<String> lines = readGalLookupDiagnosticLines();
+      final List<String> lines = await readGalLookupDiagnosticLines().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => const <String>[],
+      );
       return lines.isEmpty ? null : '${lines.join('\n')}\n';
     },
   ),

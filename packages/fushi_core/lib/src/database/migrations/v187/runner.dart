@@ -20,22 +20,38 @@
 ///    [canonicalizeExternalStoredPaths]：唯一键列按清单的留行顺序并掉重复缓存，其余列（含
 ///    `video_books`）两行都留、不删任何条目。改写幂等（规范形再收一次不变）。
 ///
-/// 段 1 / 2 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的 `_createDeclaredIndexes`
-/// 建齐。
+/// 4. DDL + 数据（外部 PR #4958，书的读完标记跨设备同步）：`epub_books.completed_stamp_at`
+///    ——`completed_at` 这一标记的 LWW 戳（epoch 毫秒，NOT NULL DEFAULT 0），与视频的
+///    `video_progress.completed_stamp_at` 同形：同步按「严格较新的戳胜」逐书合并，带戳的 NULL
+///    标记 = 显式取消过。加列后把存量已读完的行回填成 `completed_at` 的毫秒值（drift 的
+///    `DateTime` 列存 epoch 秒）——旧版里标的读完首次同步就能压过从没标过的设备（戳 0），而
+///    不是被当成「从没写过」；没读完的行保持 0。回填只改 `completed_stamp_at = 0` 的行，重跑幂等。
+///
+/// 5. 数据修复（BUG-5955 同类，外部 PR #4880 集成时收进本台阶）：旧版「删除有声书」只删
+///    `audiobooks` 半边，EPUB 有声书的配对 `srt_books` 行留下来顶替书卡，书架上只剩一张
+///    「音频文件丢失」的有声书卡。没有 `audiobooks` 行、名下全是配对行、登记的音频都落在这个
+///    身份的派生持久目录里且都已不存在的身份，按 I1 身份删掉
+///    （[removeOrphanedPairedSrtRows]，判据见那里）。放在段 3 之后：路径已是规范形。
+///
+/// 段 1 / 2 / 4 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// `_createDeclaredIndexes` 建齐。
 library;
 
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
+import '../../database_host_context.dart';
 import '../../galgame_cover_origin.dart';
 import '../../stored_path_rewrite.dart';
+import 'orphan_paired_srt_rows.dart';
 
-/// 跑 v187（见库文档）。[columnExists] 是库的列存在性探测：同一趟阶梯里更早的台阶按当前
-/// 表定义建过 / 重建过这张表时已带着新列（如从 v93 以前升上来的库在 v93 用当前表定义建
+/// 跑 v187（见库文档）。[host] 给段 5 解析根与受管区域（判音频在不在本机）。
+/// [columnExists] 是库的列存在性探测：同一趟阶梯里更早的台阶按当前表定义建过 / 重建过这张表时已带着新列（如从 v93 以前升上来的库在 v93 用当前表定义建
 /// `web_mine_queue`）。
 Future<void> runV187Upgrade({
   required FushiDatabase db,
   required Migrator migrator,
+  required DatabaseHostContext host,
   required Future<bool> Function(String table, String column) columnExists,
 }) async {
   // 段 1：网页档制卡队列的字幕原文列。
@@ -54,4 +70,17 @@ Future<void> runV187Upgrade({
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));
+  // 段 4：书读完标记的 LWW 戳列 + 存量回填。
+  if (!await columnExists('epub_books', 'completed_stamp_at')) {
+    await migrator.addColumn(db.epubBooks, db.epubBooks.completedStampAt);
+  }
+  await db.customStatement(kV187BookFinishStampBackfillSql);
+  // 段 5：删有声书漏下的配对行（每个身份一个事务；探盘在事务外）。
+  await removeOrphanedPairedSrtRows(db, await host.resolveRoots());
 }
+
+/// 段 4 的存量回填（见库文档）：已读完、戳还是 0 的行，戳 = 标记时刻的毫秒值。
+const String kV187BookFinishStampBackfillSql = '''
+UPDATE epub_books SET completed_stamp_at = completed_at * 1000
+WHERE completed_at IS NOT NULL AND completed_at > 0 AND completed_stamp_at = 0
+''';

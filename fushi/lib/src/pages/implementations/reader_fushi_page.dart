@@ -68,7 +68,10 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
         dictionaryPopupTopActionConstraints,
         kDictionaryPopupTopActionIconSize;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
-    show DictionaryPopupInputSpec, withPopupArrowPageTurnKeys;
+    show
+        DictionaryPopupInputSpec,
+        resolveDictionaryPopupInputToken,
+        withPopupArrowPageTurnKeys;
 import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -88,6 +91,7 @@ import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -296,6 +300,8 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -1052,6 +1058,23 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   ShortcutAction.globalBack,
 ];
 
+/// spread / 歌词文档键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5968：文档持焦时
+/// 弹窗的键也要回到 Dart，解析走阅读器计划，弹窗可见时覆盖层先命中，
+/// [_executeShortcutAction] 在弹窗上执行）。**只在有可见弹窗时**截获（页面用
+/// [DictionaryPopupKeyBridgeSync] 推开关）：平时这些键只对弹窗有意义，截走就是白白吞掉
+/// 文档的按键。导出规则同 [spreadKeyBridgeTokens]（裸 Space 恒排除），已在同一座桥
+/// 恒截获表 [alwaysTokens] 里的不重复。
+List<String> readerPopupKeyBridgeTokens(
+  FushiShortcutRegistry registry, {
+  required List<String> alwaysTokens,
+}) => <String>[
+  for (final String token in spreadKeyBridgeTokens(
+    registry,
+    actions: ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+  ))
+    if (!alwaysTokens.contains(token)) token,
+];
+
 /// 把 `onSpreadKey` / `onLyricsKey` 回传的 [binding] 解析成动作：与 Flutter 焦点路径
 /// **同一张**阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
 /// universal），改键对两条路一起生效、页面专属键永远优先于兜底。
@@ -1062,7 +1085,8 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
 ShortcutAction? resolveSpreadKeyBridgeAction(
   FushiShortcutRegistry registry,
   InputBinding binding,
-) => registry.resolve(
+) => resolveSurfaceShortcutAction(
+  registry,
   ShortcutSurface.reader,
   KeyboardShortcutInput.binding(binding),
 );
@@ -1458,6 +1482,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     with WidgetsBindingObserver
     implements ReaderAudiobookView, DictionaryCaretHost {
   InAppWebViewController? _controller;
+
+  /// spread / 歌词文档键桥里弹窗动作的键只在有可见查词弹窗时截获
+  /// （[readerPopupKeyBridgeTokens]）：开关跟随登记处推进两个 WebView 的当前文档，
+  /// 新文档就绪时补推（`_onSpreadReady` / `_onLyricsDocumentReady`）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(
+        evaluate: (String source) async {
+          for (final InAppWebViewController? c in <InAppWebViewController?>[
+            _controller,
+            _lyrics.controller,
+          ]) {
+            await c?.evaluateJavascript(source: source);
+          }
+          return null;
+        },
+      );
 
   /// 查词弹窗下的正文：歌词模式时是盖在书上的歌词 WebView，否则是书页 WebView。
   @override
@@ -2458,6 +2498,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   @override
   void initState() {
     super.initState();
+    // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
+    onTeardown(_popupKeySync.dispose);
     _mining.attachReview(
       SourceReviewScope.read(context),
       onChanged: _onSourceReviewChanged,
@@ -2722,7 +2764,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // v82：子表（阅读位置/揭图）键 = 书稳定 uid，一次解析存进会话。空 uid（不应
     // 出现，v81 回填兜底）视同缺失——相关写入跳过，不拿 bookKey 兜底。换根同时
     // 作废上一本的取章加载器 / 缺图补取 / 字数口径与换表账。
-    _session.beginBook(root: extractRoot, uid: bookRow?.uid);
+    _session.beginBook(
+      root: extractRoot,
+      uid: bookRow?.uid,
+      format: bookRow == null ? null : BookFormat.parseOrEpub(bookRow.format),
+    );
     _session.adoptOnline(
       chapterLoader:
           lnReaderOnlineChapterLoaderFor(
@@ -4814,11 +4860,20 @@ $liveConfigJs
         },
       );
 
-  /// 弹窗回传的裸 ← / → 走与键盘焦点路径同一个 [_resolveReaderArrowKey]（阅读方向 /
-  /// 反转开关校正），再经 [_executeShortcutAction] 关弹窗并翻页；其余 token 交回基类
-  /// （「返回上一级」/「只关词典」= 关整条弹窗栈）。
+  /// 弹窗自己的键（词条导航 / 制卡 / 发音）先在弹窗上执行——阅读器计划里弹窗覆盖层排在
+  /// 页面层之前（BUG-5968）。弹窗回传的裸 ← / → 走与键盘焦点路径同一个
+  /// [_resolveReaderArrowKey]（阅读方向 / 反转开关校正），再经 [_executeShortcutAction]
+  /// 关弹窗并翻页；其余 token 交回基类（「返回上一级」/「只关词典」= 关整条弹窗栈）。
   @override
   bool onDictionaryPopupInputToken(String token) {
+    if (resolveDictionaryPopupInputToken(
+          registry: appModel.shortcutRegistry,
+          token: token,
+          surface: ShortcutSurface.reader,
+        )?.ranOnPopup ??
+        false) {
+      return true;
+    }
     final InputBinding? binding = InputBinding.deserialize(token);
     if (binding != null &&
         binding.modifiers.isEmpty &&

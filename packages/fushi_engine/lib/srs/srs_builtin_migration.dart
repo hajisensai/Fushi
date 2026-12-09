@@ -159,7 +159,6 @@ extension SrsBuiltinMigrationOps on SrsDbStore {
     return previewNoteTypeChange(
       noteIds: noteIds,
       targetTypeId: fushiCardNoteTypeId,
-      fieldMap: maps.fieldMap,
       templateMap: maps.templateMap,
     );
   }

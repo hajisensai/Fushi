@@ -19,6 +19,8 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/src/media/audiobook/subtitle_rematch.dart';
@@ -1361,10 +1363,18 @@ class _BookImportDialogState extends State<BookImportDialog>
           '[fushi-import] route: epub=$_epubPath sub=$_subtitlePath audio=${_audioPaths.length} files',
         );
         String? tail;
+        // BUG-5957：cue 没能分到各音频文件时书照常入库，但提示不能只说成功。
+        CueFileSplitFailed? cuesNotSplit;
         if (_epubPath != null && _hasSubtitles) {
-          tail = await _importEpubWithAlignment(title: title);
+          final AudiobookAlignmentResult aligned =
+              await _importEpubWithAlignment(title: title);
+          tail = summarizeAudiobookHealth(aligned.health);
+          cuesNotSplit = aligned.cuesNotSplit;
         } else if (_hasSubtitles) {
-          await _importSubtitleBook(title: title, author: authorText);
+          cuesNotSplit = (await _importSubtitleBook(
+            title: title,
+            author: authorText,
+          )).cuesNotSplit;
         } else {
           await _importEpubOnly(title: title);
         }
@@ -1373,20 +1383,28 @@ class _BookImportDialogState extends State<BookImportDialog>
           final String msg = tail == null
               ? t.srt_import_success
               : '${t.srt_import_success} · $tail';
-          FushiToast.show(msg: msg, severity: ToastSeverity.success);
+          if (cuesNotSplit != null) {
+            FushiToast.show(
+              msg: '$msg\n${summarizeCuesNotSplit(cuesNotSplit)}',
+              toastLength: Toast.LENGTH_LONG,
+              severity: ToastSeverity.warning,
+            );
+          } else {
+            FushiToast.show(msg: msg, severity: ToastSeverity.success);
+          }
           closeOwnRoute(context, true);
         }
       },
     );
   }
 
-  Future<void> _importSubtitleBook({
+  Future<StandaloneSubtitleBookImport> _importSubtitleBook({
     required String title,
     required String? author,
   }) async {
     // TODO-935 ①A：引用模式（仅桌面）直接存原始绝对路径，不复制（仿 VideoBooks）。
     final bool referenceAudio = _referenceOriginal && isDesktopPlatform;
-    await importStandaloneSubtitleBook(
+    return importStandaloneSubtitleBook(
       db: widget.db,
       repo: widget.repo,
       title: title,
@@ -1499,7 +1517,9 @@ class _BookImportDialogState extends State<BookImportDialog>
     }
   }
 
-  Future<String?> _importEpubWithAlignment({required String title}) async {
+  Future<AudiobookAlignmentResult> _importEpubWithAlignment({
+    required String title,
+  }) async {
     final File epubFile = File(_epubPath!);
 
     reportProgress(0.05, t.import_step_reading);
@@ -1548,7 +1568,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     // EPUB 导入之后的对齐落库下沉到非 UI 的 alignAndPersistAudiobook：解析章节、
     // 解析 cue、跑 matcher、持久字幕/音频、写 Audiobooks + 配对 SrtBook + cue +
     // health overlay。对话框只把进度/文案/字段透传给 service，行为逐字节等价。
-    final AudiobookAlignmentResult result = await alignAndPersistAudiobook(
+    return alignAndPersistAudiobook(
       db: widget.db,
       audiobookRepo: widget.audiobookRepo,
       bookKey: bookKey,
@@ -1570,8 +1590,6 @@ class _BookImportDialogState extends State<BookImportDialog>
         copyingFile: (String name) => t.import_step_copying_file(name: name),
       ),
     );
-
-    return summarizeAudiobookHealth(result.health);
   }
 }
 

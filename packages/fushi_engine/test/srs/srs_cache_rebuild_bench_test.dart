@@ -106,7 +106,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: _apkg(notes, revs),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );

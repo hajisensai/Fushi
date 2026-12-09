@@ -2,7 +2,9 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
-import 'package:fushi/src/shortcuts/input_binding.dart' show ModifierKey;
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
+import 'package:fushi/src/shortcuts/input_binding.dart'
+    show InputBinding, ModifierKey, ShortcutBindingSet;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
@@ -14,6 +16,20 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 /// 套在 activator 表外面的一层包装，所以本测试直接喂真 [KeyEvent] + 真注册表默认绑定：
 /// 判据与页面 / media_kit 解绑，但键位来自真相源，改默认键会被这里发现。
 void main() {
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
+  tearDown(DictionaryPopupGamepadRegistry.debugClear);
+
+  /// 登记一个可见弹窗（钩子空实现：本文件只测判决）。
+  void pushVisiblePopup() => DictionaryPopupGamepadRegistry.push(
+    DictionaryPopupGamepadHooks(
+      hasVisiblePopup: () => true,
+      entryMove: (bool forward) async {},
+      mineFirstEntry: () async {},
+      playFirstAudio: () async {},
+      scrollBy: (double dy) async {},
+    ),
+  );
+
   FushiShortcutRegistry defaults() =>
       FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
 
@@ -115,6 +131,7 @@ void main() {
   });
 
   test('制卡键必须绕开「先关浮层」——否则按下去只会把浮层关掉，永远制不了卡', () {
+    pushVisiblePopup();
     final FushiShortcutRegistry registry = defaults();
     final KeyDownEvent ctrlEnter = down(
       LogicalKeyboardKey.enter,
@@ -128,10 +145,56 @@ void main() {
         modifiers: const <ModifierKey>{ModifierKey.ctrl},
       ),
       const VideoKeyboardResolution(
-        VideoKeyboardDispatch.run,
+        VideoKeyboardDispatch.popup,
         ShortcutAction.popupMineEntry,
       ),
-      reason: '制卡恰恰只在浮层可见时才有意义（旧实现靠「合并在守卫之后」达到同样效果）',
+      reason: '制卡恰恰只在浮层可见时才有意义：弹窗动作走 popup 判决，不被「先关浮层」吃掉',
+    );
+  });
+
+  test('弹窗的四个动作都绕开「先关浮层」，且与视频键同键时弹窗赢（BUG-5968）', () {
+    pushVisiblePopup();
+    // 用户把四个弹窗动作分别绑到视频页已占用的键上（D = 快进、空格 = 播放暂停、
+    // Esc = 返回上一级、Ctrl+Enter 出厂制卡）：弹窗可见时视频页覆盖层排在页面层之前，
+    // 命中的必须是弹窗动作本身，而不是被 BUG-924 的守卫判成关浮层。
+    final Map<ShortcutAction, KeyDownEvent> keyFor =
+        <ShortcutAction, KeyDownEvent>{
+          ShortcutAction.popupNextEntry: seekForward,
+          ShortcutAction.popupPrevEntry: space,
+          ShortcutAction.popupPlayAudio: escape,
+        };
+    final FushiShortcutRegistry registry = defaults();
+    for (final MapEntry<ShortcutAction, KeyDownEvent> e in keyFor.entries) {
+      registry.updateBinding(
+        e.key,
+        ShortcutBindingSet(
+          keyboardBindings: <InputBinding>[
+            InputBinding(key: e.value.logicalKey),
+          ],
+        ),
+      );
+    }
+    for (final MapEntry<ShortcutAction, KeyDownEvent> e in keyFor.entries) {
+      expect(
+        resolve(registry, e.value, hasVisiblePopup: true),
+        VideoKeyboardResolution(VideoKeyboardDispatch.popup, e.key),
+        reason: '${e.value.logicalKey.keyLabel} 绑给了 ${e.key}，弹窗可见时必须执行它',
+      );
+    }
+    expect(
+      ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup).toSet(),
+      <ShortcutAction>{...keyFor.keys, ShortcutAction.popupMineEntry},
+      reason: '弹窗 scope 多了动作时本用例要一起覆盖它',
+    );
+    // 弹窗关掉后同一个键回到视频动作：覆盖层只在弹窗可见时参与。
+    DictionaryPopupGamepadRegistry.debugClear();
+    expect(
+      resolve(registry, seekForward, hasVisiblePopup: false),
+      const VideoKeyboardResolution(
+        VideoKeyboardDispatch.run,
+        ShortcutAction.videoSeekForward,
+      ),
+      reason: '弹窗不可见时 D 照旧快进，不能被弹窗绑定永久抢走',
     );
   });
 

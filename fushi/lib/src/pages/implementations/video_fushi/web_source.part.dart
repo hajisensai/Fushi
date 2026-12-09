@@ -1967,20 +1967,15 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// WebView2 持焦（登录页里点过）时截获的视频快捷键：走与键盘同一张动作表。
   void _onWebKeyToken(String token) {
     if (!_state.mounted) return;
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: _state.appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return;
+    if (hit == null || hit.ranOnPopup) return;
+    final ShortcutAction action = hit.action;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。
     if (action == ShortcutAction.globalBack && !_webPlayerMode) return;
-    // 制卡属于 dictionaryPopup scope，执行体不在 videoActionCallbacks 里；与页面持焦时
-    // 键盘路径同一分流（`_handleVideoKeyEvent` 里的 popupMineEntry 分支）。
-    if (action == ShortcutAction.popupMineEntry) {
-      _state._mineFromTopPopup();
-      return;
-    }
     final VideoPlayerController? controller = _state._controller;
     if (controller == null) {
       if (action == ShortcutAction.globalBack) {

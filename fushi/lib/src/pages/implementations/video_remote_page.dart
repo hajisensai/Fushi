@@ -51,7 +51,7 @@ import 'package:fushi/src/utils/app_ui_scale.dart'
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show playResolvedLookupAudio;
+    show WordAudioRequest, playResolvedLookupAudio;
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
 import 'package:fushi_anki/fushi_anki.dart'
@@ -74,6 +74,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart'
         videoRemoteCapabilitySubtitleSearch,
         videoRemoteCapabilitySubtitleTracks,
         videoRemoteCapabilityVolume;
+import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show lookupHighlightGraphemeCount;
@@ -132,9 +133,14 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   );
   late FushiRemoteLookupClient _lookup = _createLookup();
   Map<String, dynamic> _state = <String, dynamic>{};
-  List<Map<String, dynamic>> _cues = <Map<String, dynamic>>[];
+
+  /// 字幕行（主副轨按时间交错）。只整体换成新的不可变列表，[_transcript] 按身份记忆。
+  List<Map<String, dynamic>> _cues = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _favorites = <Map<String, dynamic>>[];
-  final Set<String> _starred = <String>{};
+
+  /// 已收藏的 cue id。与 [_cues] 一样只整体替换（不可变集），[_transcriptLines]
+  /// 按身份记忆。
+  Set<String> _starred = const <String>{};
   bool _foreground = true, _polling = false, _all = false;
   bool _favoritesLoading = false;
   int _active = -1, _revision = 0, _generation = 0;
@@ -143,8 +149,17 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 触控板模式（整屏手势遥控）是否打开。
   bool _touchpad = false;
 
-  /// 脚手架行号 → [_cues] 里的主轨行（每次 build 由 [_projectTranscript] 重算）。
-  List<Map<String, dynamic>> _lineRows = <Map<String, dynamic>>[];
+  /// [_transcript] 的记忆：同一份 [_cues] 只配对一次（BUG-5935）。
+  _RemoteTranscriptIndex? _transcriptIndex;
+
+  /// [_transcriptLines] 的记忆：索引与收藏集都没换时交回同一个列表，字幕列表组件
+  /// 据列表身份判断「换了一份字幕」（清行 key、跳回当前句）。
+  ({
+    _RemoteTranscriptIndex index,
+    Set<String> starred,
+    List<VideoRemoteTranscriptLine> lines,
+  })?
+  _transcriptLinesMemo;
 
   /// 当前弹框栈顶层查词（[openLookup]）查的那个词在行内的位置；对外只经
   /// [lookupHighlight] 派生读（栈全关即 null），嵌套查词不改它。
@@ -200,8 +215,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
                   contentType: media.contentType,
                 );
         },
-        fetchWordAudio: (String expression, String reading) =>
-            _lookup.lookupAudioUrl(expression: expression, reading: reading),
+        fetchWordAudio: _lookup.lookupAudioUrl,
       );
 
   /// 弹框挂在根 Overlay（盖过 AppBar / 底栏，与视频页、首页词典同范式）。
@@ -448,8 +462,8 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       _anchor = DateTime.now();
       _revision = (value['revision'] as num?)?.toInt() ?? _revision;
       if (changed) {
-        _cues = <Map<String, dynamic>>[];
-        _starred.clear();
+        _cues = const <Map<String, dynamic>>[];
+        _starred = const <String>{};
         _active = -1;
       }
     });
@@ -477,16 +491,13 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
           _state['sessionId'] == session['sessionId'] &&
           _state['subtitleVersion'] == session['subtitleVersion']) {
         setState(() {
-          _cues = cues;
+          _cues = List<Map<String, dynamic>>.unmodifiable(cues);
           _cueSessionId = session['sessionId'] as String?;
           _cueSubtitleVersion = (session['subtitleVersion'] as num?)?.toInt();
-          _starred
-            ..clear()
-            ..addAll(
-              cues
-                  .where((Map<String, dynamic> c) => c['favorited'] == true)
-                  .map((Map<String, dynamic> c) => c['id'].toString()),
-            );
+          _starred = Set<String>.unmodifiable(<String>{
+            for (final Map<String, dynamic> c in cues)
+              if (c['favorited'] == true) c['id'].toString(),
+          });
           _active = -1;
         });
       }
@@ -575,11 +586,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   void _highlight() {
     if (!mounted || !_foreground || _cues.isEmpty) return;
-    final double position = _position;
-    final int index = _cues.indexWhere(
-      (Map<String, dynamic> c) =>
-          _isPrimary(c) && position >= _cueStart(c) && position < _cueEnd(c),
-    );
+    final int index = _transcript.cueAt(_position);
     if (index == _active) return;
     setState(() => _active = index);
   }
@@ -696,21 +703,26 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     if (mounted && generation == _favoriteGeneration) {
       setState(() {
         _favorites = items;
-        {
-          _starred.clear();
-          for (final Map<String, dynamic> cue in _cues) {
-            if (current.any(
-              (Map<String, dynamic> item) =>
-                  item['bookUid'] == _state['identity'] &&
-                  item['text'] == cue['text'] &&
-                  item['startMs'] == cue['startMs'],
-            )) {
-              _starred.add(cue['id'].toString());
-            }
-          }
-        }
+        // 收藏按 (正文, 起点) 认回本视频的行：先建集合再逐行查，不逐行扫整张收藏表。
+        final Set<(Object?, Object?)> keys = <(Object?, Object?)>{
+          for (final Map<String, dynamic> item in current)
+            if (item['bookUid'] == _state['identity'])
+              (item['text'], item['startMs']),
+        };
+        _setStarred(<String>{
+          for (final Map<String, dynamic> cue in _cues)
+            if (keys.contains((cue['text'], cue['startMs'])))
+              cue['id'].toString(),
+        });
       });
     }
+  }
+
+  /// 换收藏集：内容没变就留着原来的集合，字幕列表因此拿到同一个 `lines`，不白白
+  /// 跳回当前句。
+  void _setStarred(Set<String> next) {
+    if (next.length == _starred.length && _starred.containsAll(next)) return;
+    _starred = Set<String>.unmodifiable(next);
   }
 
   Future<void> _star(Map<String, dynamic> cue) => _guard(() async {
@@ -724,11 +736,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     });
     if (mounted) {
       setState(() {
-        if (value) {
-          _starred.add(id);
-        } else {
-          _starred.remove(id);
-        }
+        _setStarred(
+          value
+              ? <String>{..._starred, id}
+              : (<String>{..._starred}..remove(id)),
+        );
       });
     }
     await _loadFavorites();
@@ -1357,22 +1369,21 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   @override
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    // 发音问那台设备要：远端解析 / TTS 兜底由它按自己的口径做，命中原文不上送。
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) async {
+    // 发音问那台设备要：整个词条上下文上送（BUG-5946），远端解析 / TTS 兜底由它按
+    // 自己的词典与配置做。
     final String? ref;
     try {
-      ref = await _resources.wordAudioRef(expression, reading);
+      ref = await _resources.wordAudioRef(request);
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoRemote.wordAudio', e, stack);
       return false;
     }
     return playResolvedLookupAudio(
       ref,
-      label: expression,
+      label: request.expression,
       playInWebView: popupState == null
           ? null
           : DictionaryPopupWebViewState.lazyWordAudioPlayer(popupState),
@@ -1905,8 +1916,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   Widget build(BuildContext context) {
     // 弹框挂在根 Overlay：本页每次重建（mixin 改栈后都会 setState）后同步过去。
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncPopupOverlay());
-    final _TranscriptProjection projection = _projectTranscript();
-    _lineRows = projection.rows;
     return PopScope(
       // 弹框开着时返回键先关弹框（逐层），触控板开着时先退回遥控器，不退出遥控页。
       canPop: !lookupOpen && !_touchpad,
@@ -1922,7 +1931,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       child: Scaffold(
         body: AnimatedSwitcher(
           duration: fushiMotionDuration(context, Durations.short4),
-          child: _touchpad ? _touchpadView() : _scaffold(projection),
+          child: _touchpad ? _touchpadView() : _scaffold(),
         ),
       ),
     );
@@ -2022,13 +2031,14 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     }
   }
 
-  Widget _scaffold(_TranscriptProjection projection) {
+  Widget _scaffold() {
+    final _RemoteTranscriptIndex transcript = _transcript;
     return KeyedSubtree(
       key: const ValueKey<String>('video-remote-scaffold-view'),
       child: VideoRemoteScaffold(
         nowPlaying: _nowPlaying(),
-        lines: projection.lines,
-        activeIndex: projection.activeLine,
+        lines: _transcriptLines,
+        activeIndex: transcript.rowOfCue(_active),
         favorites: _favoriteEntries(),
         favoritesScope: _all
             ? VideoRemoteFavoritesScope.allVideos
@@ -2057,8 +2067,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
           // 锚点是字幕组件回传的被点词矩形（与视频页字幕侧栏同口径）：弹框
           // 贴着词的正上方 / 正下方，不盖住它。
           onLookup: (int line, int charOffset, Rect anchor) {
-            if (line < 0 || line >= _lineRows.length) return;
-            unawaited(openLookup(_lineRows[line], charOffset, anchor: anchor));
+            final Map<String, dynamic>? row = _transcript.rowAt(line);
+            if (row == null) return;
+            unawaited(openLookup(row, charOffset, anchor: anchor));
           },
           onLineTap: (int line) => _withLine(line, seekToRow),
           onReplayLine: (int line) => _withLine(line, seekToRow),
@@ -2185,46 +2196,54 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   // ── 展示投影：协议快照 → `video_remote/` 的不可变数据 ─────────────────────
 
-  /// 脚手架的行（只放主轨）与 [_cues] 里对应行的映射；副轨挂成 secondaryText。
-  _TranscriptProjection _projectTranscript() {
-    final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
-    final List<VideoRemoteTranscriptLine> lines = <VideoRemoteTranscriptLine>[];
-    final List<Map<String, dynamic>> secondary = <Map<String, dynamic>>[
-      for (final Map<String, dynamic> cue in _cues)
-        if (!_isPrimary(cue)) cue,
-    ];
-    int activeLine = -1;
-    for (int i = 0; i < _cues.length; i++) {
-      final Map<String, dynamic> cue = _cues[i];
-      if (!_isPrimary(cue)) continue;
-      if (i == _active) activeLine = rows.length;
-      final int start = _cueStart(cue), end = _cueEnd(cue);
-      final List<String> translations = <String>[
-        for (final Map<String, dynamic> other in secondary)
-          if (_cueStart(other) < end && _cueEnd(other) > start)
-            other['text'].toString(),
-      ];
-      rows.add(cue);
-      lines.add(
-        VideoRemoteTranscriptLine(
-          id: cue['id'].toString(),
-          text: cue['text'].toString(),
-          start: Duration(milliseconds: start),
-          end: Duration(milliseconds: end),
-          secondaryText: translations.isEmpty ? null : translations.join('\n'),
-          favorited: _starred.contains(cue['id'].toString()),
-        ),
-      );
+  /// [_cues] 的展示索引（主轨行、配好的副轨译文、cue 下标 ↔ 行号）。只在 [_cues]
+  /// 换成新列表时重算：以前每次 build 都把每句主轨与整条副轨比一遍（O(主 × 副)），
+  /// 双语字幕下遥控手机每秒多次重建、卡到不能操作（BUG-5935）。
+  _RemoteTranscriptIndex get _transcript {
+    final _RemoteTranscriptIndex? cached = _transcriptIndex;
+    if (cached != null && identical(cached.cues, _cues)) return cached;
+    return _transcriptIndex = _RemoteTranscriptIndex.of(_cues);
+  }
+
+  /// 脚手架的行（只放主轨；副轨挂成 secondaryText、收藏挂成星标）。字幕与收藏都
+  /// 没变时交回同一个列表。
+  List<VideoRemoteTranscriptLine> get _transcriptLines {
+    final _RemoteTranscriptIndex index = _transcript;
+    final Set<String> starred = _starred;
+    final memo = _transcriptLinesMemo;
+    if (memo != null &&
+        identical(memo.index, index) &&
+        identical(memo.starred, starred)) {
+      return memo.lines;
     }
-    return _TranscriptProjection(rows, lines, activeLine);
+    final List<VideoRemoteTranscriptLine> lines = starred.isEmpty
+        ? index.lines
+        : List<VideoRemoteTranscriptLine>.unmodifiable(
+            <VideoRemoteTranscriptLine>[
+              for (final VideoRemoteTranscriptLine line in index.lines)
+                starred.contains(line.id)
+                    ? VideoRemoteTranscriptLine(
+                        id: line.id,
+                        text: line.text,
+                        start: line.start,
+                        end: line.end,
+                        secondaryText: line.secondaryText,
+                        favorited: true,
+                      )
+                    : line,
+            ],
+          );
+    _transcriptLinesMemo = (index: index, starred: starred, lines: lines);
+    return lines;
   }
 
   void _withLine(
     int line,
     Future<void> Function(Map<String, dynamic> row) action,
   ) {
-    if (line < 0 || line >= _lineRows.length) return;
-    unawaited(action(_lineRows[line]));
+    final Map<String, dynamic>? row = _transcript.rowAt(line);
+    if (row == null) return;
+    unawaited(action(row));
   }
 
   VideoRemoteNowPlaying _nowPlaying() {
@@ -2367,13 +2386,104 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   }
 }
 
-/// [VideoRemotePageState._projectTranscript] 的结果。
-class _TranscriptProjection {
-  const _TranscriptProjection(this.rows, this.lines, this.activeLine);
+/// 一份字幕行（[VideoRemotePageState._cues]）的展示索引，构造时一次算好、之后只读。
+///
+/// 主轨行进字幕列表；副轨不成行，按时间重叠挂到主轨行下方
+/// （[overlappingSubtitleSpans]，单趟扫描）。当前句与上一句 / 下一句只认主轨。
+class _RemoteTranscriptIndex {
+  _RemoteTranscriptIndex._(
+    this.cues,
+    this._primaryCues,
+    this._cueRows,
+    this._starts,
+    this._ends,
+    this.lines,
+  );
 
-  final List<Map<String, dynamic>> rows;
+  factory _RemoteTranscriptIndex.of(List<Map<String, dynamic>> cues) {
+    final List<int> primaryCues = <int>[];
+    final Int32List cueRows = Int32List(cues.length)
+      ..fillRange(0, cues.length, -1);
+    final List<SubtitleTimeSpan> primary = <SubtitleTimeSpan>[];
+    final List<SubtitleTimeSpan> secondary = <SubtitleTimeSpan>[];
+    final List<String> secondaryTexts = <String>[];
+    for (int i = 0; i < cues.length; i++) {
+      final Map<String, dynamic> cue = cues[i];
+      final SubtitleTimeSpan span = (
+        startMs: VideoRemotePageState._cueStart(cue),
+        endMs: VideoRemotePageState._cueEnd(cue),
+      );
+      if (VideoRemotePageState._isPrimary(cue)) {
+        cueRows[i] = primaryCues.length;
+        primaryCues.add(i);
+        primary.add(span);
+      } else {
+        secondary.add(span);
+        secondaryTexts.add(cue['text'].toString());
+      }
+    }
+    final List<List<int>> overlaps = overlappingSubtitleSpans(
+      primary: primary,
+      secondary: secondary,
+    );
+    return _RemoteTranscriptIndex._(
+      cues,
+      List<int>.unmodifiable(primaryCues),
+      cueRows,
+      Int32List.fromList(<int>[
+        for (final SubtitleTimeSpan p in primary) p.startMs,
+      ]),
+      Int32List.fromList(<int>[
+        for (final SubtitleTimeSpan p in primary) p.endMs,
+      ]),
+      List<VideoRemoteTranscriptLine>.unmodifiable(<VideoRemoteTranscriptLine>[
+        for (int row = 0; row < primaryCues.length; row++)
+          VideoRemoteTranscriptLine(
+            id: cues[primaryCues[row]]['id'].toString(),
+            text: cues[primaryCues[row]]['text'].toString(),
+            start: Duration(milliseconds: primary[row].startMs),
+            end: Duration(milliseconds: primary[row].endMs),
+            secondaryText: overlaps[row].isEmpty
+                ? null
+                : overlaps[row].map((int s) => secondaryTexts[s]).join('\n'),
+          ),
+      ]),
+    );
+  }
+
+  /// 建索引用的那份字幕行（按身份判断索引是否还有效）。
+  final List<Map<String, dynamic>> cues;
+
+  /// 行号 → [cues] 下标。
+  final List<int> _primaryCues;
+
+  /// [cues] 下标 → 行号；副轨为 -1。
+  final Int32List _cueRows;
+
+  /// 每行（主轨）含调轴偏移的起止毫秒。
+  final Int32List _starts, _ends;
+
+  /// 不带收藏星标的字幕列表行。
   final List<VideoRemoteTranscriptLine> lines;
-  final int activeLine;
+
+  /// 第 [row] 行对应的字幕行；越界为 null。
+  Map<String, dynamic>? rowAt(int row) =>
+      row >= 0 && row < _primaryCues.length ? cues[_primaryCues[row]] : null;
+
+  /// [cues] 下标 [cue] 所在的行号；副轨 / 越界为 -1。
+  int rowOfCue(int cue) =>
+      cue >= 0 && cue < _cueRows.length ? _cueRows[cue] : -1;
+
+  /// 播放头 [positionMs] 所在的主轨句（[cues] 下标，主轨句有重叠时取在前的那句）；
+  /// 落在两句之间为 -1。
+  int cueAt(double positionMs) {
+    for (int row = 0; row < _starts.length; row++) {
+      if (positionMs >= _starts[row] && positionMs < _ends[row]) {
+        return _primaryCues[row];
+      }
+    }
+    return -1;
+  }
 }
 
 /// 控制卡进度条的读口：位置按电脑上报的快照 + 本地速度推算。

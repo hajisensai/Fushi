@@ -363,25 +363,18 @@ Future<void> _handleAudioBridge(
       reply = null;
     } else {
       // resolveWordAudio / queryLocalAudio -> the configured-source URL.
-      final String expression = data['expression']?.toString() ?? '';
-      final String reading = data['reading']?.toString() ?? '';
-      // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-      final String matched = data['matched']?.toString() ?? '';
+      // popup.js 的 wordAudioRequestOf(entry)：整个词条上下文（BUG-5946）。
+      final WordAudioRequest request = WordAudioRequest.fromJson(data);
       // Diagnostic: which audio sources are configured/enabled? A null reply
       // with 0 enabled sources = nothing to query (config), not a wiring bug.
       glog(
-        'audio: resolve "$expression"/"$reading" '
+        'audio: resolve $request '
         'enabled=${model.enabledAudioSources} '
         'configs=${model.audioSourceConfigs.length}',
       );
-      reply = expression.isEmpty
+      reply = request.isEmpty
           ? null
-          : await resolveWordAudioWebViewUrl(
-              model,
-              expression,
-              reading,
-              matched: matched,
-            );
+          : await resolveWordAudioWebViewUrl(model, request);
     }
   } on Exception catch (e, st) {
     glog('audio: EXCEPTION $e\n$st');
@@ -405,17 +398,11 @@ Future<void> _handleAudioListBridge(
   final int? id = _bridgeIdOf(message);
   Object? reply = const <Map<String, String>>[];
   try {
-    final Map<Object?, Object?> data = _firstMapArg(message);
-    final String expression = data['expression']?.toString() ?? '';
-    final String reading = data['reading']?.toString() ?? '';
-    final String matched = data['matched']?.toString() ?? '';
-    if (model != null && expression.isNotEmpty) {
-      reply = await listWordAudioWebViewChoices(
-        model,
-        expression,
-        reading,
-        matched: matched,
-      );
+    final WordAudioRequest request = WordAudioRequest.fromJson(
+      _firstMapArg(message),
+    );
+    if (model != null && !request.isEmpty) {
+      reply = await listWordAudioWebViewChoices(model, request);
     }
   } on Exception catch (e, st) {
     glog('audio list: EXCEPTION $e $st');
@@ -536,6 +523,14 @@ Future<void> _handleMineBridge(
         e.key.toString(): e.value?.toString() ?? '',
     };
     final String expression = requested['expression'] ?? '';
+    final int payloadChars = requested.values.fold<int>(
+      0,
+      (int sum, String value) => sum + value.length,
+    );
+    glog(
+      'mine: begin term=$expression payloadChars=$payloadChars '
+      'keys=${requested.length}',
+    );
     // 反馈 uEnwXmBIR0：卡上点的是「编辑例句后制卡」就先让用户改例句（默认路径与各表面
     // 委托共用这一处；委托自己的截图 / 句子音频照旧带上）。取消 = 不制这张卡。
     final Map<String, String>? fields = model == null || expression.isEmpty
@@ -548,6 +543,7 @@ Future<void> _handleMineBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && expression.isNotEmpty) {
+      glog('mine: handler-start term=$expression');
       if (miningHandler == null) {
         reply = await _mineEntry(
           model,
@@ -559,18 +555,22 @@ Future<void> _handleMineBridge(
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        reply = await miningHandler(fields: fields);
-        if (reply['ankiConnect'] == true) {
+        final Map<String, Object?> handled = await miningHandler(
+          fields: fields,
+        );
+        reply = handled;
+        if (handled['ankiConnect'] == true) {
           unawaited(
             recordOverlayMinedStats(
               model,
               fields,
-              (reply['noteId'] as num?)?.toInt(),
+              (handled['noteId'] as num?)?.toInt(),
               resolveMineSentence(fields, sentenceContext),
             ),
           );
         }
       }
+      glog('mine: handler-done term=$expression');
     }
   } on NativeLibraryUnavailableError {
     rethrow;
@@ -583,15 +583,35 @@ Future<void> _handleMineBridge(
       'noteId': null,
       'message': t.card_export_failed,
     };
-  }
-  // 失败原因恰好说一次：卡还在就交给它就地说，卡已关 / 换了词就宿主 toast。
-  reply = MineFailureNotice.settle(
-    reply,
-    originOnScreen: isOriginOnScreen?.call() ?? true,
-  );
-  if (id != null) {
-    glog('mine: mineEntry -> reply=$reply (id=$id)');
-    unawaited(resolveBridge(id, reply));
+  } finally {
+    // 失败原因恰好说一次：卡还在就交给它就地说，卡已关 / 换了词就宿主 toast。
+    // 收尾自身抛异常也必须继续 resolve，否则按钮会永久停在忙碌态。
+    try {
+      reply = MineFailureNotice.settle(
+        reply,
+        originOnScreen: isOriginOnScreen?.call() ?? true,
+      );
+    } catch (error, stack) {
+      ErrorLogService.instance.log('overlay.mine.settle', error, stack);
+      reply = <String, Object?>{
+        'ankiConnect': false,
+        'noteId': null,
+        'message': t.card_export_failed,
+      };
+    }
+    if (id != null) {
+      glog('mine: mineEntry -> reply=$reply (id=$id)');
+      try {
+        final Future<void> resolved = resolveBridge(id, reply);
+        unawaited(
+          resolved.catchError((Object error, StackTrace stack) {
+            ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+          }),
+        );
+      } catch (error, stack) {
+        ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+      }
+    }
   }
 }
 

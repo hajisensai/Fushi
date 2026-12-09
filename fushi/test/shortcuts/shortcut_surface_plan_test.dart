@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' as ast;
+
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
@@ -10,6 +12,8 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/ast_receiver.dart' show isBareCall;
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_mask.dart';
 
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
@@ -209,10 +213,11 @@ void main() {
       );
     });
 
-    test('查词弹窗手柄覆盖层的位置按界面声明，与运行时派发一一对应', () {
-      // 阅读器 / 视频页：页面处理器经 resolveSurfaceGamepadButton 先问覆盖层（页面
-      // 手柄键占满了 dpad 上下 / X / Y，不先给弹窗就不可达）；其余界面：页面
-      // Actions 没消费才由 GamepadService / wrapWithGlobalNavigation 问覆盖层。
+    test('查词弹窗覆盖层的位置按界面声明，与运行时派发一一对应', () {
+      // 阅读器 / 视频页：页面处理器经共享入口（surface_shortcut_dispatch.dart）先问
+      // 覆盖层（页面手柄键占满了 dpad 上下 / X / Y，不先给弹窗就不可达）；其余界面：
+      // 页面层没命中才轮到覆盖层，没有页面处理器的地方由 GamepadService /
+      // wrapWithGlobalNavigation 问覆盖层。键盘与手柄同一层（BUG-5968）。
       const Set<ShortcutSurface> popupAbovePage = <ShortcutSurface>{
         ShortcutSurface.reader,
         ShortcutSurface.video,
@@ -235,9 +240,12 @@ void main() {
         expect(overlays, hasLength(1), reason: '$surface 须恰好声明一处弹窗覆盖层');
         final int overlay = overlays.single;
         expect(layers[overlay].scope, ShortcutScope.dictionaryPopup);
+        // 键盘 + 手柄：滚轮由弹窗 WebView 的 JS 消费，不在 Dart 侧解析；键盘曾经不在
+        // 这里，弹窗的键盘绑定除视频页手接的制卡外全部按了没反应（BUG-5968）。
         expect(layers[overlay].channels, <ShortcutChannel>{
+          ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
-        });
+        }, reason: '$surface 的弹窗覆盖层须同时覆盖键盘与手柄');
         final List<ShortcutLayerDispatch> before = <ShortcutLayerDispatch>[
           for (int i = 0; i < overlay; i++) layers[i].dispatch,
         ];
@@ -344,15 +352,18 @@ void main() {
       expect(offenders, isEmpty, reason: offenders.join('\n'));
     });
 
-    test('手柄解析须带上计划里的弹窗覆盖层：带覆盖层的界面只经 resolveSurfaceGamepadButton', () {
+    test('手柄解析须带上计划里的弹窗覆盖层：带覆盖层的界面只经共享入口', () {
       // 「哪些地方必须走共享入口」从分派计划推导，不写页面名单：层表里声明了查词弹窗
       // 覆盖层的界面（resolutionLayers 随 dictionaryPopupVisible 变化），手柄输入在它
       // 上面的解析必须把弹窗可见性带进去，否则覆盖层的位置（排在页面层前还是后）在
       // 运行时不生效——以后把哪个界面的覆盖层挪到页面层之前，那个页面也不会悄悄走
       // 「页面先吃键」。lib 下每一处构造 GamepadShortcutInput 的语句必须属于下列之一：
-      //   · 共享入口 resolveSurfaceGamepadButton 本体——按位置认（gamepad_service.dart
-      //     里这一个函数的函数体），不按语句文本认：注册表的 resolve 不再接受弹窗可见性
-      //     参数，页面拿不到这个自由参数；手抄一份入口放到别处同样算绕过；
+      //   · 构造出的输入**直接**作为实参交给共享入口（surface_shortcut_dispatch.dart 的
+      //     resolveSurfaceShortcut / resolveSurfaceShortcutAction /
+      //     tryDictionaryPopupShortcut，键盘与手柄共用，BUG-5968）——按「直接外层调用是
+      //     谁」认，且这三个名字只许在那一个文件里声明：注册表的 resolve 不接受弹窗
+      //     可见性参数，页面拿不到这个自由参数；手抄一份入口（自己拼
+      //     resolveInLayers(resolutionLayers(...))）或同名另写一份都算绕过；
       //   · 解析的界面在计划里没有覆盖层（手柄查词模式 / 查词弹窗 / app 外查词）；
       //   · app 根兜底（resolveAll(ShortcutSurface.appRoot)）：它的覆盖层由同一文件里
       //     先调用的 tryDictionaryPopupGamepadButton 派发；
@@ -362,50 +373,94 @@ void main() {
       bool hasOverlay(ShortcutSurface s) =>
           s.resolutionLayers(dictionaryPopupVisible: true).length !=
           s.resolutionLayers(dictionaryPopupVisible: false).length;
-      final RegExp construct = RegExp(r'GamepadShortcutInput\(');
-      final RegExp surfaceLiteral = RegExp(r'ShortcutSurface\.(\w+)');
+      const Set<String> sharedEntries = <String>{
+        'resolveSurfaceShortcut',
+        'resolveSurfaceShortcutAction',
+        'tryDictionaryPopupShortcut',
+      };
+      const String entryFile =
+          'lib/src/shortcuts/surface_shortcut_dispatch.dart';
+      // 构造点、外层调用、所在语句与界面字面量都按语法树取（注释里的同名文本不是
+      // AST 节点），不用正则从原文捕获（regex_declaration_body_guard_test）。
+
+      /// [e] 是不是一处 `GamepadShortcutInput(...)` 构造（未解析 AST 里不带 `const` 的
+      /// 构造是无 target 的方法调用）。构造函数声明本身不是表达式，不算。
+      bool isConstruction(ast.Expression e) => switch (e) {
+        ast.InstanceCreationExpression(
+          :final ast.ConstructorName constructorName,
+        ) =>
+          constructorName.name == null &&
+              constructorName.type.name.lexeme == 'GamepadShortcutInput',
+        final ast.MethodInvocation call =>
+          isBareCall(call) && call.methodName.name == 'GamepadShortcutInput',
+        _ => false,
+      };
+
+      /// [e] 作为实参**直接**交给的那个调用的名字；不是实参返回 null。
+      String? enclosingCall(ast.Expression e) {
+        ast.AstNode? node = e.parent;
+        if (node is ast.NamedArgument) node = node.parent;
+        if (node is! ast.ArgumentList) return null;
+        return switch (node.parent) {
+          ast.MethodInvocation(:final ast.SimpleIdentifier methodName) =>
+            methodName.name,
+          ast.InstanceCreationExpression(
+            :final ast.ConstructorName constructorName,
+          ) =>
+            constructorName.type.name.lexeme,
+          _ => null,
+        };
+      }
+
+      /// [e] 所在的语句（表达式体函数取整个函数体）。
+      ast.AstNode statementOf(ast.Expression e) {
+        for (ast.AstNode? n = e.parent; n != null; n = n.parent) {
+          if ((n is ast.Statement && n is! ast.Block) ||
+              n is ast.ExpressionFunctionBody ||
+              n is ast.VariableDeclaration) {
+            return n;
+          }
+        }
+        return e;
+      }
+
       final List<String> offenders = <String>[];
+      final List<String> entryDeclarations = <String>[];
       int checked = 0;
-      // 共享入口的函数体范围（只在 gamepad_service.dart 里有）。
-      ({int start, int end})? entryBody;
+      int viaSharedEntry = 0;
       for (final FileSystemEntity f in Directory(
         'lib',
       ).listSync(recursive: true)) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String src = maskComments(f.readAsStringSync());
-        ({int start, int end})? entry;
-        if (f.path
-            .replaceAll(r'\', '/')
-            .endsWith('lib/src/shortcuts/gamepad_service.dart')) {
-          final int decl = src.indexOf('? resolveSurfaceGamepadButton(\n');
-          if (decl >= 0) {
-            entry = (start: decl, end: src.indexOf('\n}\n', decl));
-            entryBody = entry;
+        final String path = f.path.replaceAll(r'\', '/');
+        final bool declaresEntry = sharedEntries.any(src.contains);
+        if (!src.contains('GamepadShortcutInput(') && !declaresEntry) continue;
+        final ast.CompilationUnit unit = DartSource.file(path).unit;
+        for (final ast.CompilationUnitMember d in unit.declarations) {
+          if (d is ast.FunctionDeclaration &&
+              sharedEntries.contains(d.name.lexeme)) {
+            entryDeclarations.add('$path: ${d.name.lexeme}');
           }
         }
-        for (final RegExpMatch m in construct.allMatches(src)) {
-          // 类自身的构造函数声明。
-          if (src.startsWith('GamepadShortcutInput(this.', m.start)) continue;
+        for (final ast.Expression m in nodesOf<ast.Expression>(unit)) {
+          if (!isConstruction(m)) continue;
           checked++;
-          final int stmtStart =
-              <int>[
-                src.lastIndexOf(';', m.start),
-                src.lastIndexOf('{', m.start),
-                src.lastIndexOf('}', m.start),
-              ].reduce((int a, int b) => a > b ? a : b) +
-              1;
-          final int stmtEnd = src.indexOf(';', m.end);
-          final String stmt = src.substring(
-            stmtStart,
-            stmtEnd < 0 ? src.length : stmtEnd,
-          );
-          if (entry != null && m.start > entry.start && m.start < entry.end) {
+          if (sharedEntries.contains(enclosingCall(m))) {
+            viaSharedEntry++;
             continue;
           }
-          if (stmt.contains('.triggers(')) continue;
+          final ast.AstNode stmt = statementOf(m);
+          if (nodesOf<ast.MethodInvocation>(
+            stmt,
+          ).any((ast.MethodInvocation i) => i.methodName.name == 'triggers')) {
+            continue;
+          }
           final List<ShortcutSurface> surfaces = <ShortcutSurface>[
-            for (final RegExpMatch s in surfaceLiteral.allMatches(stmt))
-              ShortcutSurface.values.byName(s.group(1)!),
+            for (final ast.PrefixedIdentifier s
+                in nodesOf<ast.PrefixedIdentifier>(stmt))
+              if (s.prefix.name == 'ShortcutSurface')
+                ShortcutSurface.values.byName(s.identifier.name),
           ];
           final bool ok =
               surfaces.isNotEmpty &&
@@ -416,24 +471,27 @@ void main() {
                         src.contains('tryDictionaryPopupGamepadButton(')),
               );
           if (!ok) {
-            final int line = '\n'.allMatches(src.substring(0, m.start)).length;
-            offenders.add('${f.path}:${line + 1}');
+            final int line = unit.lineInfo.getLocation(m.offset).lineNumber;
+            offenders.add('$path:$line');
           }
         }
       }
       expect(checked, greaterThan(0), reason: '扫描没命中任何构造点，守卫失效');
       expect(
-        entryBody != null && entryBody.end > entryBody.start,
-        isTrue,
-        reason:
-            '没在 gamepad_service.dart 找到 resolveSurfaceGamepadButton 函数体，放行失效',
+        viaSharedEntry,
+        greaterThan(0),
+        reason: '没有任何手柄输入经共享入口解析（resolveSurfaceGamepadButton 应委托给它），放行失效',
       );
+      expect(entryDeclarations..sort(), <String>[
+        for (final String name in sharedEntries.toList()..sort())
+          '$entryFile: $name',
+      ], reason: '共享入口只许在 $entryFile 声明一次；别处同名另写一份等于手抄入口、绕过计划');
       expect(
         offenders,
         isEmpty,
         reason:
             '这些手柄解析没带上计划里的查词弹窗覆盖层，改走 '
-            'resolveSurfaceGamepadButton：\n${offenders.join('\n')}',
+            'resolveSurfaceGamepadButton / 共享入口：\n${offenders.join('\n')}',
       );
     });
 
@@ -556,12 +614,27 @@ void main() {
         ),
         isTrue,
       );
-      // 弹窗层只登记手柄：键盘由弹窗 JS 独占消费，不与页面键盘键互判。
+      // 弹窗覆盖层同样登记键盘（BUG-5968：键盘在 app 内经计划解析，不再由弹窗 JS 独占）：
+      // 用户把阅读器「打开菜单」与弹窗发音绑到同一个键，阅读器的覆盖层排在页面层之前，
+      // 弹窗开着时这个键归发音、打开菜单触发不到，必须报。
       expect(
         shortcutBindingsConflict(
           ShortcutAction.readerOpenMenu,
           ShortcutAction.popupPlayAudio,
           const InputBinding(key: LogicalKeyboardKey.keyT),
+        ),
+        isTrue,
+      );
+      // 默认的阅读器 Ctrl+Enter（readerCreateCardFromPopup）与弹窗制卡是同一件事的两条
+      // 入口，登记在阅读器覆盖层上的有意遮蔽，不报。
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.readerCreateCardFromPopup,
+          ShortcutAction.popupMineEntry,
+          const InputBinding(
+            key: LogicalKeyboardKey.enter,
+            modifiers: <ModifierKey>{ModifierKey.ctrl},
+          ),
         ),
         isFalse,
       );

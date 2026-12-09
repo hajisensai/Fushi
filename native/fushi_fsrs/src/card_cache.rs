@@ -118,6 +118,14 @@ pub fn normalize_term(raw: &str) -> String {
     out
 }
 
+/// 笔记字段值 → `term_key` / `reading_key`（BUG-5943）：先按 [strip_tags] 去掉注释、`<style>` / `<script>` 块与标签，
+/// 再 [normalize_term]。查询一侧（查的词，没有 HTML）只走 [normalize_term]。样式块里的 CSS 不是词：以前只去标签、
+/// 留下块里的文字，同一个字段内联样式与共享样式引用行（style_dedup.rs，字段寄存器认作同一内容）算出两个不同的键，
+/// 带内联样式的单词字段也永远对不上查的词。
+pub fn note_term_key(field: &str) -> String {
+    normalize_term(&strip_tags(field))
+}
+
 /// `replaceAll(RegExp('<open>[^<close>]*<close>'), '')`：每个开字符到它之后第一个闭字符整段删掉；后面
 /// 再没有闭字符的开字符原样保留（之后的开字符也凑不成）。
 fn remove_delimited(s: &str, open: char, close: char) -> String {
@@ -969,8 +977,10 @@ fn media_refs_in(html: &str, out: &mut Vec<String>) {
     }
 }
 
-/// `srsMediaRefsIn(html, includeStatic: true)`（模板 / CSS 用）：[media_refs_in] 的全部，再加引号 / 左括号后面下划线
-/// 开头的静态文件名——Dart `_staticRef` = `["'(]\s*(_[^"')\s]+)`（url("_x.woff")、src="_x.js" 等）。不去重。
+/// `srsMediaRefsIn(html, includeStatic: true)`（模板 / CSS 用）：[media_refs_in] 的全部，再加引号 / 左括号后面的静态
+/// 文件名——下划线开头的（url("_x.woff")、src="_x.js" 等），与按内容寻址的本机名（导入时模板 / CSS 里的原名改写成
+/// 了它，`url("<sha1>.woff2")`，BUG-5958）。Dart `_staticRef` =
+/// `["'(]\s*(_[^"')\s]+|[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?(?=["')\s]|$))`。不去重。
 pub(crate) fn media_refs_with_static(text: &str, out: &mut Vec<String>) {
     media_refs_in(text, out);
     let stop = |c: char| matches!(c, '"' | '\'' | ')') || is_js_space(c);
@@ -980,15 +990,47 @@ pub(crate) fn media_refs_with_static(text: &str, out: &mut Vec<String>) {
         let after = &rest[open + 1..];
         let name = after.trim_start_matches(is_js_space);
         let len = match name.strip_prefix('_') {
-            Some(tail) => tail.find(stop).unwrap_or(tail.len()),
-            None => 0,
+            Some(tail) => match tail.find(stop).unwrap_or(tail.len()) {
+                0 => 0,
+                n => 1 + n,
+            },
+            None => content_name_len(name, stop),
         };
         if len == 0 {
             rest = after;
             continue;
         }
-        out.push(unescape(&name[..1 + len]));
-        rest = &name[1 + len..];
+        out.push(unescape(&name[..len]));
+        rest = &name[len..];
+    }
+}
+
+/// [s] 开头是不是一个按内容寻址的本机名、后面紧跟 [stop] 字符或结尾：`[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?`
+/// 再加先行断言 `(?=["')\s]|$)`（Dart `_staticRef` 的第二个分支）。是 = 名字的字节长度，否则 0。
+fn content_name_len(s: &str, stop: impl Fn(char) -> bool) -> usize {
+    let b = s.as_bytes();
+    if b.len() < 40
+        || !b[..40]
+            .iter()
+            .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return 0;
+    }
+    let ends_at = |i: usize| s[i..].chars().next().is_none_or(&stop);
+    if ends_at(40) {
+        return 40;
+    }
+    if b[40] != b'.' {
+        return 0;
+    }
+    let ext = b[41..]
+        .iter()
+        .take_while(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9'))
+        .count();
+    if (1..=10).contains(&ext) && ends_at(41 + ext) {
+        41 + ext
+    } else {
+        0
     }
 }
 
@@ -1047,6 +1089,16 @@ mod tests {
             sort_field("  <style>x</style><i>a&amp;b</i>&hellip; "),
             "a&b\u{2026}"
         );
+        // 笔记一侧：样式 / 脚本块与注释整段去掉，内联样式与共享样式引用行得到同一个键（BUG-5943）。
+        let key = note_term_key("<style>.x{color:red}</style><!-- c --><b>Ｗｏｒｄ</b>[わーど]");
+        assert_eq!(key, "word");
+        assert_eq!(
+            note_term_key(
+                r#"<link rel="stylesheet" href="_fushi_style_0.css"><script>f(1);</script>Word"#
+            ),
+            key
+        );
+        assert_eq!(note_term_key("猫"), normalize_term("猫"));
         assert_eq!(
             cloze_ordinals("{{c2::a}} {{c1,3::b::h}} {{c0::z}}"),
             vec![2, 1, 3]

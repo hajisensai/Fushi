@@ -33,6 +33,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
@@ -715,11 +716,8 @@ class _GameStreamPageState extends State<GameStreamPage>
           encodeGameStreamCompanionMedia(
             await resources?.mediaFile(dictionary, path),
           ),
-        GameStreamCompanionAudioRequest(
-          :final String expression,
-          :final String reading,
-        ) =>
-          await resources?.wordAudioRef(expression, reading),
+        GameStreamCompanionAudioRequest(:final WordAudioRequest request) =>
+          await resources?.wordAudioRef(request),
       };
     } catch (error, stack) {
       // The panel still gets an answer (missing media, no audio, a failed
@@ -2772,6 +2770,11 @@ class _GameStreamPageState extends State<GameStreamPage>
               : DictionaryPopupLayer(
                   result: result,
                   webViewKey: _dictionaryKey,
+                  // 查词面板里的弹窗不经 controller：WebView 自己登记为弹窗动作的执行体
+                  // （默认 [DictionaryPopupShortcutRouting.webView]），也自己把弹窗持焦时
+                  // 按下的弹窗键交给登记处（BUG-5968）。键盘键在视频持焦时归游戏
+                  // （[_onHardwareKey] 先消费），其余冒泡到 app 根时由覆盖层执行；手柄
+                  // 归本页的 raw input（查词模式按 [_onLookupButton] 的固定键位），不受影响。
                   // BUG-3425：结果来自 host，样式 / 媒体 / 发音也取自 host。
                   resourceSource: controller.popupResources,
                   isSearching: controller.searching,

@@ -1679,7 +1679,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
           bookKeys: <String>[bookKey],
           finished: finished,
         );
-        _ref.invalidate(completedEpubBookKeysProvider);
+        // completedEpubBookKeysProvider is a drift watch stream: it re-emits
+        // on this write by itself, no invalidate.
         return true;
       case CompanionLibraryItemKind.video:
         await setVideosWatched(

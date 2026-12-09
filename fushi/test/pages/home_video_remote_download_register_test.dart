@@ -115,8 +115,9 @@ void main() {
               // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
               section: VideoLibrarySection.allVideos,
               remoteVideoClientLoader: () async => client,
-              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async => File(
+                '${pathProviderDir.path}${Platform.pathSeparator}${v.id.hashCode}.mp4',
+              ),
             ),
           ),
         ),
@@ -245,7 +246,8 @@ void main() {
     );
     expect(
       rootRegistry.resolveNullable(row.videoPath),
-      '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
+      '${pathProviderDir.path}${Platform.pathSeparator}'
+      '${'remote-clip'.hashCode}.mp4',
     );
   });
 

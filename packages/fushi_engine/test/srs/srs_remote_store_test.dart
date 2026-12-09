@@ -44,7 +44,7 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   await importAnkiPackage(
     store: store,
     bytes: benchApkg(6),
-    storeMedia: (String name, Uint8List b) async => name,
+    storeMedia: (String name, Uint8List b, String _) async => name,
     options: kFullOptions,
     zstdDecompress: (Uint8List b) => null,
   );
@@ -156,7 +156,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'syncConflicts': '{edits:map,items:list}',
   'instantDueCardIds': 'null',
   'previewNoteTypeChange':
-      '{from:{id:str,tag:str},plans:[{dropped:list,fields:map,links:map,note:str}],to:{id:str,tag:str}}',
+      '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
+  'sourceTypeOf': '{type:{id:str,tag:str}}',
   'editHistory':
       '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
   'canonicalIds': '[str]',
@@ -245,6 +246,39 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  // BUG-5950：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
+  group('运行时媒体别名 ma 线格式', () {
+    SrsRenderedCard card(SrsMediaAliases a) => SrsRenderedCard(
+      question: 'q',
+      answer: 'a',
+      css: '',
+      isEmpty: false,
+      mediaAliases: a,
+    );
+
+    test('有别名时发 ma，往返值相等', () {
+      final SrsMediaAliases a = SrsMediaAliases.fromMap(<String, String>{
+        '_bg_day.webp': '${'1' * 40}.webp',
+        '_Logo.png': '${'2' * 40}.png',
+      });
+      final Map<String, Object?> json = SrsRemoteWire.rendered(card(a));
+      expect(json['ma'], a.toWire());
+      final SrsRenderedCard back = SrsRemoteWire.renderedFrom(
+        jsonDecode(jsonEncode(json)),
+      )!;
+      expect(back.mediaAliases, a);
+      expect(back.mediaAliases.storedNameOf('_logo.png'), '${'2' * 40}.png');
+    });
+
+    test('没有别名时不发 ma；老主机不发 ma 解码为空表', () {
+      final Map<String, Object?> json = SrsRemoteWire.rendered(
+        card(SrsMediaAliases.empty),
+      );
+      expect(json.containsKey('ma'), isFalse);
+      expect(SrsRemoteWire.renderedFrom(json)!.mediaAliases.isEmpty, isTrue);
     });
   });
 
@@ -381,6 +415,9 @@ void main() {
             'ids': <String>[note],
           },
           SrsCollectionOp.noteIdsOfType: <String, Object?>{'type': type},
+          SrsCollectionOp.sourceTypeOf: <String, Object?>{
+            'ids': <String>[note],
+          },
           SrsCollectionOp.browseCommand: <String, Object?>{
             'request': <String, Object?>{'op': SrsKernelOp.browseClose.wire},
           },
@@ -661,6 +698,7 @@ void main() {
     expect(rendered.answer, hostRendered.answer);
     expect(rendered.css, hostRendered.css);
     expect(rendered.fields, hostRendered.fields);
+    expect(rendered.mediaAliases, hostRendered.mediaAliases);
 
     final SrsAnswerPreview preview = SrsRemoteWire.previewFrom(
       await _call(service, 'preview', <String, Object?>{'card': cardId}),
@@ -1075,18 +1113,19 @@ void main() {
             }),
           ),
           (
-            'result.plans[0].dropped',
+            'result.dropped',
             () => SrsRemoteWire.noteTypeChangeFrom(<String, Object?>{
               'from': <String, Object?>{'id': 'a', 'tag': 't'},
               'to': <String, Object?>{'id': 'b', 'tag': 't'},
-              'plans': <Object?>[
-                <String, Object?>{
-                  'note': 'n',
-                  'fields': <String, Object?>{},
-                  'links': <String, Object?>{},
-                  'dropped': 'x',
-                },
-              ],
+              'linked': 0,
+              'dropped': 'x',
+            }),
+          ),
+          (
+            'result',
+            () => SrsRemoteWire.sourceTypeFrom(<String, Object?>{
+              'type': <String, Object?>{'id': 'a', 'tag': 't'},
+              'mixed': true,
             }),
           ),
           (
@@ -1203,7 +1242,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: benchApkg(6),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );

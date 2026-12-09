@@ -25,7 +25,7 @@ void main() {
     expect(info.title, '世界で一番おっぱいが好き！ 2');
     expect(info.progress, closeTo(0.4, 1e-9));
     expect(info.lastReadAt, 1700);
-    expect(info.completed, isFalse);
+    expect(info.finished, isFalse);
     expect(info.readStatus, ShelfReadStatus.reading);
     expect(remoteBookProgressFraction(book), closeTo(0.4, 1e-9));
   });

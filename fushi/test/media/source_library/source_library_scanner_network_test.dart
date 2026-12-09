@@ -19,6 +19,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribeResult;
@@ -1319,6 +1320,13 @@ void main() {
     testWidgets('★ 分碟同名音轨各下到独立子目录，落库两轨内容不同', (WidgetTester tester) async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
+      // 单时间轴 srt 配多个音频文件要按各文件实测时长把 cue 分到各文件；探不出时长如实报成
+      // 部分失败（BUG-5829）。套件默认探测一律 0（= 探不出），这里两轨是假字节，按真实音频
+      // 都有时长来装：本用例测的是分碟同名音轨下载不互相覆盖，不是探测失败的上报。
+      final Future<int> Function(String path)? probeBefore =
+          AudiobookStorage.audioDurationProbeMs;
+      AudiobookStorage.audioDurationProbeMs = (String path) async => 60000;
+      addTearDown(() => AudiobookStorage.audioDurationProbeMs = probeBefore);
 
       final String epub = p.join(tmp.path, 'X.epub');
       _writeEpub(epub, 'DiscNovel');

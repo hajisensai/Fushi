@@ -940,9 +940,14 @@ mod tests {
         (String::from_utf8(out).unwrap(), i + 1)
     }
 
-    /// 一个文件（测试模块之前的部分）里的全部 SQL 语句字面量。
+    /// 一个文件的产品代码（`guards_tests.rs` [live_code]：去掉注释与每个 `#[cfg(test)]` 条目，不截到文件尾）里的全部 SQL
+    /// 语句字面量。以前按第一个 `#[cfg(test)]` 截断：函数体里的测试计数、只给测试用的方法也带这个属性，cache.rs 从第
+    /// 331 行起一条都没查。
+    ///
+    /// [live_code]: super::super::guards_tests::live_code
     fn statements(src: &str) -> Vec<String> {
-        let src = src.split("#[cfg(test)]").next().unwrap().as_bytes();
+        let code = super::super::guards_tests::live_code(src);
+        let src = code.as_bytes();
         let mut out = Vec::new();
         let mut i = 0;
         while i < src.len() {
@@ -1017,7 +1022,8 @@ mod tests {
                 }
             }
         }
-        assert!(seen > 60, "only {seen} statements found");
+        // 五个文件的产品语句有 140 多条：明显少了就是又漏了一片。
+        assert!(seen > 120, "only {seen} statements found");
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 

@@ -15,8 +15,8 @@ import 'support/fixture_db.dart';
 /// 里不存在两个开库方并发升级同一个库的路径——主进程里无界面的复习写入引擎
 /// （`AppModel.initialiseForSrsWriteHost`）在主界面开主库之前先交出主库
 /// （`AppModel` 的 `closeForSrsWriteHost` 与主库开库处的注释），是串行的。所以这里起两个
-/// 真实子进程（`support/open_db_process.dart`，`dart run` 经 build hook 拿到原生 sqlite3，
-/// 与 fixture 工具的 runner 同一条路），不用同进程两个 isolate：POSIX 的 `fcntl` 锁按进程判，
+/// 真实子进程（`support/open_db_process.dart` 经 `dart build cli` 编成的产物，原生 sqlite3
+/// 随产物的 `bundle/lib/`，见 [buildOpenProcessExecutable]），不用同进程两个 isolate：POSIX 的 `fcntl` 锁按进程判，
 /// 同进程两个 isolate 的结果不代表生产。
 ///
 /// 判据：
@@ -40,12 +40,14 @@ void main() {
         p.join(single.path, fushiDatabaseFileName),
       );
 
-      final List<_OpenProcess> processes = await Future.wait(
-        <Future<_OpenProcess>>[
-          _OpenProcess.start(OpenRole.main),
-          _OpenProcess.start(OpenRole.popup),
-        ],
+      final String exe = await buildOpenProcessExecutable(
+        p.join(tmp.path, 'open_db_process'),
       );
+      final List<_OpenProcess> processes =
+          await Future.wait(<Future<_OpenProcess>>[
+            _OpenProcess.start(exe, OpenRole.main),
+            _OpenProcess.start(exe, OpenRole.popup),
+          ]);
       try {
         for (int round = 0; round < 3; round++) {
           final Directory dir = Directory(p.join(tmp.path, 'round_$round'))
@@ -82,8 +84,8 @@ void main() {
         ]);
       }
     },
-    // 两个子进程各要编译一次当前 fushi_core（并跑 build hook）。
-    timeout: const Timeout(Duration(minutes: 5)),
+    // 先 `dart build cli` 编一次开库子进程（跑 build hook + AOT），两个角色共用产物。
+    timeout: const Timeout(Duration(minutes: 10)),
   );
 }
 
@@ -91,12 +93,8 @@ void main() {
 final class _OpenProcess {
   _OpenProcess._(this.role, this._process, this._lines, this._stderr);
 
-  static Future<_OpenProcess> start(OpenRole role) async {
-    final Process process = await Process.start(
-      Platform.resolvedExecutable,
-      <String>['run', openProcessEntry, role.name],
-      workingDirectory: p.dirname(fushiCoreTestDirectory),
-    );
+  static Future<_OpenProcess> start(String exe, OpenRole role) async {
+    final Process process = await Process.start(exe, <String>[role.name]);
     final StringBuffer stderrText = StringBuffer();
     process.stderr.transform(utf8.decoder).listen(stderrText.write);
     final StreamIterator<String> lines = StreamIterator<String>(
@@ -126,7 +124,7 @@ final class _OpenProcess {
     return line.substring(kOpenOutcomePrefix.length);
   }
 
-  /// 读到第一条满足 [accept] 的行（之前的行是 `dart run` 的构建输出，忽略）。
+  /// 读到第一条满足 [accept] 的行（之前的行忽略）。
   Future<String> _expectLine(bool Function(String) accept, String what) async {
     while (await _lines.moveNext()) {
       if (accept(_lines.current)) return _lines.current;

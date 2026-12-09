@@ -60,7 +60,17 @@
   经 `getDictAsset` 取回后内联进 srcdoc；iframe 内由我们注入的小脚本把高度、链接点击、点词查词经
   `postMessage` 交给父页面，父页面按 `event.source` 认 iframe、按白名单处理消息。
 - 浏览器扩展（`chrome.runtime.getURL` 给出 `chrome-extension://` 地址时）：不锁桥，`mountDictScriptSandbox`
-  先放净化后的静态内容，再换成扩展的两层沙箱 frame（下节）；消息回来仍走同一个 `__dictSandboxHandleMessage`。
+  先放净化后的静态内容，再挂上扩展的两层沙箱 frame（下节）；消息回来仍走同一个 `__dictSandboxHandleMessage`。
+- **换入不空白**（2026-12-05）：沙箱 frame 以 0 高挂进词典块时，净化后的静态副本先留着，等沙箱报出第一个
+  `height` 消息再撤（`__dictSandboxKeepStatic` / `__dictSandboxReveal`，两条挂载路径共用）。此前挂 frame 就
+  换掉静态内容：frame 要等沙箱文档加载、词典脚本跑完、辅助脚本报出高度才撑开，这期间整块空白；沙箱一直
+  报不出高度就一直空白。沙箱报不出高度时静态副本就是这条释义的兜底，与「桥没锁定 → 只留静态内容」同一口径。
+- **frame 不带走宿主的 color-scheme**（2026-12-05，`DICT_SANDBOX_FRAME_STYLE`）：`color-scheme` 是继承属性，
+  frame 元素原本从主题载体（app 内 `<html data-theme="dark">`、扩展 `#entries-container[data-theme="dark"]`）
+  继承到 `color-scheme: dark`，而沙箱文档根是 `normal`；两者不一致时 Chromium 给子 frame 画一层**不透明**画布
+  （白色）：按 `prefers-color-scheme` 配了深色的词典（OALDPEX）在深色主题的弹窗里衬在白底上，成了「浅色界面」。
+  frame 元素显式声明 `color-scheme: normal`（内联样式，与 `background: transparent` 同处），与文档根始终一致；
+  宿主热切换主题、系统明暗与宿主明暗不一致时同样成立。
 
 ## 浏览器扩展：两层沙箱 frame
 
@@ -139,8 +149,16 @@ sandbox 拦，`location.href = 外网` 被外层 `frame-src 'self'` 在请求前
   被抢后真正的文档投不进去、词条停在静态内容（宿主页只能让自己页面上的弹窗降级，拿不到文档内容）。
 - **沙箱内的交互是简化版**：点词只取点击处所在文本节点（最多 20 字），不走主文档 selection.js 的跨节点扫描；
   复制、键盘导航、瀑布流测高不进 iframe。只影响带脚本的 MDX 词条。
+- **沙箱文档不继承宿主主题**：沙箱里只有词典自己的 CSS 与从宿主抄来的正文字色 / 字体，拿不到宿主的 `data-theme`
+  与内联 CSS 变量（`--md-*`、`--text-color`…）。词典 CSS 里 `html[data-theme="dark"] …` 一类选择器在沙箱里照旧
+  不命中（主文档里被 `[data-dictionary]` 前缀挡着，两边一致），深色只认 `prefers-color-scheme`——系统浅色而
+  宿主深色时，沙箱里的词条是词典的浅色配色；M3E 暗色调色也进不了 iframe。沙箱文档根保持 `color-scheme: normal`，
+  UA 默认色（表单控件等）按浅色。
 
 ## 验证
 
 - 各平台：锁定前后各发一次子 frame 调用，锁定后必须被丢弃；未锁定页面行为不变。
 - 词典：带脚本的 MDX 条目在沙箱里照常渲染、点链接 / 点词能查；恶意条目调桥无效。
+- `fushi/test/pages/popup_dict_sandbox_harness.mjs`（真 Chrome，`popup_dict_sandbox_test.dart`）：场景 14 像素级
+  断言深色主题下沙箱画布透明、宿主热切换到浅色后仍透明；场景 15 断言沙箱报出第一个高度前静态副本还在、
+  报出之后才撤。两条挂载路径的内联样式与静态副本在 `tools/browser-extension/dict-script-sandbox.test.js`。

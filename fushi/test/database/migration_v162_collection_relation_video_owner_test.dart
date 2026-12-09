@@ -90,7 +90,11 @@ void main() {
     expect(bound.targetCollectionId, b);
     expect(bound.title, '2 期');
     expect(bound.coverUrl, 'https://x/c.jpg');
-    expect(rootRegistry.resolveNullable(bound.coverPath), 'D:/covers/c.jpg');
+    // 根外路径读出的是规范形（v187 冻结，BUG-5878），与写入时的拼法无关。
+    expect(
+      rootRegistry.resolveNullable(bound.coverPath),
+      canonicalExternalPath('D:/covers/c.jpg'),
+    );
     expect(bound.bookUid, isNull);
     expect(bound.targetBookUid, isNull);
     expect(before.last.targetCollectionId, isNull);

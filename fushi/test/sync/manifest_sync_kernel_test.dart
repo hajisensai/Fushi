@@ -6,11 +6,13 @@
 /// 收敛后再同步一轮本端文件零写入 / 互联零推送。新增一个清单类种类自动被这里覆盖（按种类的
 /// 造数与基线探针对 sealed 的 `ManifestKind` 穷举，漏写编不过）。
 ///
-/// 外加云通道标签同步的端到端（拍板 cloud-tags：云盘通道同步标签）。
+/// 外加云通道标签同步的端到端（拍板 cloud-tags：云盘通道同步标签），与书的读完标记两条通道的
+/// 端到端（BUG-5948：桌面标了读完，手机只拿到位置）。
 library;
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -158,6 +160,20 @@ Future<int> _seedCollection(FushiDatabase db) async {
   return c;
 }
 
+/// 两台设备都有的同一本书（读完标记只落本机有的书）。
+Future<void> _seedBook(FushiDatabase db, String key) => db.insertEpubBook(
+  EpubBooksCompanion.insert(
+    bookKey: key,
+    uid: Value<String>('u-$key'),
+    title: 'T $key',
+    epubPath: '/m/$key.epub',
+    extractDir: StoredPath.external('/m/$key'),
+    chapterCount: 3,
+    chaptersJson: '[]',
+    importedAt: 1,
+  ),
+);
+
 /// 让 [kind] 在设备 [a] 上有一份非空清单（[b] 是另一台设备，有的种类要两边都有宿主对象）。
 Future<void> _seed(
   ManifestKind<CanonicalJsonManifest> kind,
@@ -193,6 +209,10 @@ Future<void> _seed(
         ),
         at: 1000,
       );
+    case BookFinishMarksManifestKind():
+      await _seedBook(a, 'novel');
+      await _seedBook(b, 'novel');
+      await a.setEpubBookCompleted('novel', DateTime.now());
   }
 }
 
@@ -207,7 +227,8 @@ Future<int>? _baselineOf(
   ).getCollectionsSyncBaselineMs(syncChannelScopeOf(backend)),
   TagsManifestKind() ||
   MediaLinksManifestKind() ||
-  OnlineLibraryManifestKind() => null,
+  OnlineLibraryManifestKind() ||
+  BookFinishMarksManifestKind() => null,
 };
 
 void main() {
@@ -274,7 +295,7 @@ void main() {
     await work.delete(recursive: true);
   });
 
-  test('四个清单类种类都在登记表上', () {
+  test('五个清单类种类都在登记表上', () {
     expect(
       kManifestKinds.map((ManifestKind<CanonicalJsonManifest> k) => k.id),
       unorderedEquals(<SyncKindId>[
@@ -282,6 +303,7 @@ void main() {
         SyncKindId.collections,
         SyncKindId.tags,
         SyncKindId.mediaLinks,
+        SyncKindId.bookFinishMarks,
       ]),
     );
   });
@@ -532,6 +554,89 @@ void main() {
       expect((await run(b, countB, 'devB', collectionsAndTags)).tagsUpdated, 0);
       expect(countA.writes.where(kTagsManifestKind.isFileName), isEmpty);
       expect(countB.writes.where(kTagsManifestKind.isFileName), isEmpty);
+    });
+  });
+
+  group('书的读完标记（BUG-5948）', () {
+    const Set<SyncKindId> marks = <SyncKindId>{SyncKindId.bookFinishMarks};
+
+    Future<void> tick() =>
+        Future<void>.delayed(const Duration(milliseconds: 5));
+
+    /// 报告里的情形：桌面 [desk] 读到最后一章开头、标了读完；手机 [phone] 有同一本书，只拿到
+    /// 同步过去的位置。手机同步后书要是「读完」，并触发书架刷新。再反过来：桌面取消标记，
+    /// 手机跟着取消，旧的那份不把标记复活。
+    Future<void> roundTrip(
+      SyncRemote Function() deskBackend,
+      SyncRemote Function() phoneBackend,
+    ) async {
+      final FushiDatabase desk = memDb();
+      final FushiDatabase phone = memDb();
+      await _seedBook(desk, 'novel');
+      await _seedBook(phone, 'novel');
+      await _seedBook(phone, 'phone-only');
+      await desk.setEpubBookCompleted('novel', DateTime.now());
+
+      final SyncRunReport rd = await run(desk, deskBackend(), 'desk', marks);
+      expect(rd.errors, isEmpty, reason: rd.errors.join(' | '));
+      final SyncRunReport rp = await run(phone, phoneBackend(), 'phone', marks);
+      expect(rp.errors, isEmpty, reason: rp.errors.join(' | '));
+      expect(await phone.getCompletedEpubBookKeys(), <String>{'novel'});
+      expect(rp.bookFinishMarksApplied, 1);
+      expect(rp.needsLocalLibraryRefresh, isTrue);
+
+      // 反向：桌面取消。
+      await tick();
+      await desk.setEpubBookCompleted('novel', null);
+      await run(desk, deskBackend(), 'desk', marks);
+      final SyncRunReport unmark = await run(
+        phone,
+        phoneBackend(),
+        'phone',
+        marks,
+      );
+      expect(unmark.errors, isEmpty, reason: unmark.errors.join(' | '));
+      expect(await phone.getCompletedEpubBookKeys(), isEmpty);
+      expect(unmark.bookFinishMarksApplied, 1);
+
+      // 收敛：再来一轮两边都不再落地，桌面上的取消也没被手机那份旧的「读完」复活。
+      await run(desk, deskBackend(), 'desk', marks);
+      final SyncRunReport settled = await run(
+        phone,
+        phoneBackend(),
+        'phone',
+        marks,
+      );
+      expect(settled.bookFinishMarksApplied, 0);
+      expect(await desk.getCompletedEpubBookKeys(), isEmpty);
+      expect(await phone.getCompletedEpubBookKeys(), isEmpty);
+
+      // 手机后来又标了读完（戳更新）：回到桌面。
+      await tick();
+      await phone.setEpubBookCompleted('novel', DateTime.now());
+      await run(phone, phoneBackend(), 'phone', marks);
+      final SyncRunReport back = await run(desk, deskBackend(), 'desk', marks);
+      expect(back.bookFinishMarksApplied, 1);
+      expect(await desk.getCompletedEpubBookKeys(), <String>{'novel'});
+    }
+
+    test('互联：桌面的标记 / 取消到手机', () async {
+      final _HostState host = _HostState(memDb());
+      await roundTrip(() => _MemoryHost(host), () => _MemoryHost(host));
+    });
+
+    test('云盘文件箱：桌面的标记 / 取消到手机', () async {
+      await roundTrip(
+        () => FakeSyncBackend(store),
+        () => FakeSyncBackend(store),
+      );
+      expect(
+        await filesOf(kBookFinishMarksManifestKind),
+        unorderedEquals(<String>[
+          kBookFinishMarksManifestKind.fileNameFor('desk'),
+          kBookFinishMarksManifestKind.fileNameFor('phone'),
+        ]),
+      );
     });
   });
 }

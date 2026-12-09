@@ -22,6 +22,7 @@ Future<void> main(List<String> args) async {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: args[1],
+        extLogs: true,
       );
     },
     () async {

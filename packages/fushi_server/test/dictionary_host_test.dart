@@ -445,7 +445,9 @@ void main() {
       expect(popup?.popupJson, contains('食べる'));
       expect(popup?.bestLength, 3);
       expect(
-        await lookup.lookupAudio(expression: '食べる', reading: 'たべる'),
+        await lookup.lookupAudio(
+          const WordAudioRequest(expression: '食べる', reading: 'たべる'),
+        ),
         isNull,
       );
     });

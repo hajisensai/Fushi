@@ -18,6 +18,7 @@ import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
+import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
@@ -126,6 +127,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
+    ..._routesOf(buildTtsStudioOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),

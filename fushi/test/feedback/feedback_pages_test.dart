@@ -29,6 +29,8 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -767,11 +769,11 @@ void main() {
     );
     await settleIo(tester, () => sha.evaluate().isNotEmpty);
     expect(
-      tester.widget<SelectableText>(sha).data,
+      tester.widget<FushiSelectableText>(sha).data,
       t.feedback_dev_fix_commit(sha: '0123456'),
     );
     final String releases = tester
-        .widget<SelectableText>(
+        .widget<FushiSelectableText>(
           find.byKey(const ValueKey<String>('feedback-dev-fix-releases')),
         )
         .data!;
