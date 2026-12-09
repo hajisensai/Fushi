@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
@@ -15,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
+import '../helpers/pref_key_source_scan.dart';
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
@@ -135,32 +135,45 @@ void main() {
       }
     });
 
-    // 按类守：SyncRepository 的键全是这台设备的同步 / 互联通道配置（通道开关、配对、
-    // 本机当主机 / 当 client 的角色）。大多数靠 `sync_` / `interconnect_` 前缀被形状兜底
-    // 挡住，名字不带前缀的就漏成普通设置跨设备同步（`leaderboard_follow_paired_login`、
-    // `srs_sync_auto`）。这里扫源码里的每个键常量，新加的键名字再怎么起都不可同步。
-    test('SyncRepository 的键常量一个都不可移植（名字不靠前缀）', () {
+    // 按类守（BUG-5970 / BUG-5971）：「这台设备的角色 / 通道」的唯一登记处是
+    // `SyncRepository.prefKeyDefs`（`app_pref_keys.dart` 文件头），它和 `sync_repository.dart`
+    // 自己读写的键全是本机的同步 / 互联通道配置（通道开关、配对、本机当主机 / 当 client 的
+    // 角色）。以前靠 `sync_` / `interconnect_` 前缀被形状兜底挡住，名字不带前缀的就漏成普通
+    // 设置跨设备同步（`leaderboard_follow_paired_login`、`srs_sync_auto`、`mine_to_server`）。
+    // 两个面都查：登记表里的每一条（结构上，名字怎么起都挡住），和源码里每个偏好读写调用点
+    // 的键（按语法树解析常量，漏登记的新键也挡住）。
+    test('SyncRepository 登记的与读写的偏好键一个都不可移植（名字不靠前缀）', () {
+      final List<String> leaks = <String>[
+        for (final PrefKeyDef def in SyncRepository.prefKeyDefs)
+          if (def.policy.syncable) def is PrefKey ? def.name : '$def',
+      ];
+      expect(
+        leaks,
+        isEmpty,
+        reason: 'SyncRepository.prefKeyDefs 是设备本地键的登记处，登记成可同步就自相矛盾',
+      );
+
       final String source = File(
         'lib/src/sync/sync_repository.dart',
       ).readAsStringSync();
-      final RegExp constDecl = RegExp(
-        r"static\s+const\s+(?:String\s+)?\w+\s*=\s*'([^'$]+)'\s*;",
-      );
-      final List<String> keys = <String>[
-        for (final RegExpMatch m in constDecl.allMatches(source))
-          if (kFushiPrefRegistry.isDeclared(m.group(1)!) ||
-              kKnownPreferenceKeys.contains(m.group(1)))
-            m.group(1)!,
-      ];
-      expect(keys.length, greaterThan(50), reason: '扫描面塌了守卫就是假绿');
+      final Map<String, Set<String>> consts = extractStringConsts(source);
+      final Set<String> accessed = <String>{
+        for (final PrefKeyCall c in prefKeyCalls(
+          source,
+          fileConsts: consts,
+          globalConsts: consts,
+        ))
+          if (c.origin == PrefKeyOrigin.constant) ...c.keys,
+      };
+      expect(accessed.length, greaterThan(50), reason: '扫描面塌了守卫就是假绿');
       expect(
-        keys,
+        accessed,
         containsAll(<String>[
           'leaderboard_follow_paired_login',
           'srs_sync_auto',
         ]),
       );
-      for (final String key in keys) {
+      for (final String key in accessed) {
         expect(
           PortableSettingsPolicy.isPortable(key),
           isFalse,
