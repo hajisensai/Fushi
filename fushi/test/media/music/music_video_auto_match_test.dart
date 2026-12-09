@@ -284,7 +284,14 @@ void main() {
     const String relCd = '[Grp] Show/CDs/OP';
     const String relNcop = 'Show (2023)/Extras/SPs/[Grp] Show [NCOP].mkv';
     final String newRoot = p.join(root.path, 'new');
-    final String song = p.join(newRoot, relCd, 'op.flac');
+    // 逐段 join 成原生写法（BUG-6011）：`p.join(newRoot, relCd, …)` 不改 relCd 里的 `/`，
+    // Windows 上与曲目路径经 StoredPath 往返后的原生写法对不上，_PairEngine 按字符串
+    // 认不出这一对。
+    final String song = p.joinAll(<String>[
+      newRoot,
+      ...relCd.split('/'),
+      'op.flac',
+    ]);
     final String ncop = p.joinAll(<String>[newRoot, ...relNcop.split('/')]);
     File(song)
       ..parent.createSync(recursive: true)
