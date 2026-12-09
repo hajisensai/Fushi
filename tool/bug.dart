@@ -1981,6 +1981,8 @@ Future<RenumberScope> resolveRenumberScope({String? baseRef}) async {
     'diff',
     '--name-only',
     '-z',
+    // 改名检测下只列目标路径：从别处改名进来 / 改名出去的一侧会漏出范围。
+    '--no-renames',
     mergeBase,
   ], timeout: const Duration(seconds: 60));
   if (diff == null || diff.exitCode != 0) {

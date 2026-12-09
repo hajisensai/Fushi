@@ -613,7 +613,7 @@ jobs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
-        if ! changed="$(git diff --name-only "$BASE_SHA"...HEAD)"; then
+        if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then
           echo "needed=true" >> "$GITHUB_OUTPUT"
           echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
           exit 0
