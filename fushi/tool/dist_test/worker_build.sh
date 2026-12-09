@@ -196,11 +196,13 @@ run_child() {
 }
 finish() {
   if [ "$need" = android ]; then
-    # The Gradle daemon would sit on the owner's memory for hours.
+    # The Gradle daemon would sit on the owner's memory for hours. From
+    # $root: finish also runs from inside a step (run_child, ended past its
+    # ceiling) whose cwd is fushi/ or fushi/android.
     if [ -n "$windows" ]; then
-      (cd fushi/android && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
     else
-      (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
   wp_work_end "$state" "$1"
