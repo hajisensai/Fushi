@@ -39,7 +39,13 @@
 ///    `{primary-subtitle}` / `{secondary-subtitle}`。存量全部 NULL（v187 之前的收藏没录过，
 ///    不回填：事后按收藏锚点重取字幕，取到的是那时的字幕轨，不一定是收藏时那一条）。
 ///
-/// 段 1 / 2 / 4 / 6 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 7. DDL（拍板台 `pr4608-chain`，外部 PR #4608 / #4609）：`item_images.user_chosen` 与
+///    `media_images.user_chosen`——附加图的来源锁。用户在「横幅…」里亲手选的图（书 / 漫画 /
+///    游戏走 `item_images`，视频作品 / 合集走 `media_images`）记 true，之后的刮削写入整格让路、
+///    不覆盖不清除；用户移除 = 解锁，交还给下一次刮削。存量全部 0 = 刮削来源（v187 之前没有
+///    手选横幅的入口，库里的附加图都是刮削 / 批量贴上的）。
+///
+/// 段 1 / 2 / 4 / 6 / 7 的新列没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -86,6 +92,13 @@ Future<void> runV187Upgrade({
     if (!await columnExists(table.actualTableName, column.name)) {
       await migrator.addColumn(table, column);
     }
+  }
+  // 段 7：附加图来源锁（同样是纯加列，与其它 DDL 段一起放在数据改写之前）。
+  if (!await columnExists('item_images', 'user_chosen')) {
+    await migrator.addColumn(db.itemImages, db.itemImages.userChosen);
+  }
+  if (!await columnExists('media_images', 'user_chosen')) {
+    await migrator.addColumn(db.mediaImages, db.mediaImages.userChosen);
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));

@@ -152,7 +152,7 @@ void main() {
       } catch (_) {}
     });
     final File backdrop = File('${dir.path}/b.png')..writeAsBytesSync(<int>[0]);
-    await db.replaceItemImagesOfKind(
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.game,
       entryKey: 'g1',
       kind: MediaImageKind.backdrop,
@@ -160,6 +160,8 @@ void main() {
         (path: rootRegistry.toStored('${dir.path}/gone.png'), sourceUrl: null),
         (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     final GameItemScrapeArt art = (await tester.runAsync(
       () => GameItemScrapeArt.load(db),

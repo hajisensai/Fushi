@@ -226,7 +226,11 @@ class StorageUsageActions {
     required Directory thumbnailsDirectory,
     Future<void> Function()? reloadGames,
   }) {
-    final BookArtStore bookArt = BookArtStore.of(thumbnailsDirectory);
+    // 按书删要撤掉本层贴在书背景图上的横幅（item_images），所以绑上库。
+    final BookArtStore bookArt = BookArtStore.of(
+      thumbnailsDirectory,
+      database: db,
+    );
     return <CoverStorageOwner>[
       VideoCoverStorageOwner(
         rows: db.allVideoBookCoverPaths,

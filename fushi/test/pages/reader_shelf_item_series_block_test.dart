@@ -189,13 +189,15 @@ void main() {
     await seedItemMeta(MediaKind.epub, alphaUid);
     final File backdrop = File('${storeDir.path}/alpha_backdrop.png')
       ..writeAsBytesSync(kTransparentImage);
-    await db.replaceItemImagesOfKind(
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
       images: <({StoredPath path, String? sourceUrl})>[
         (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     await pumpPage(tester);
 
@@ -218,7 +220,7 @@ void main() {
   testWidgets('背景图文件已不在：只有刮削资料也画系列色块，但不带背景图', (WidgetTester tester) async {
     final String alphaUid = await seedEpub('alphaKey', 'Alpha');
     await seedItemMeta(MediaKind.epub, alphaUid);
-    await db.replaceItemImagesOfKind(
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
@@ -228,6 +230,8 @@ void main() {
           sourceUrl: null,
         ),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     await pumpPage(tester);
 

@@ -1578,7 +1578,7 @@ StorageCoverOrigin storageCoverOriginOfBookArt(BookArtLayer layer) =>
 
 /// 书籍缩略图区域（`<documents>/thumbnails`）的岛：只认领刮削层的卷封面
 /// （`scraped/<sha1(bookKey)>`，伴随来源记录 `<封面>.json`），每本书一条；删除走
-/// [BookArtStore.remove]（卷封面 + 记录，回收没人引用的横幅）。同区域根下用户手设的
+/// [BookArtStore.remove]（卷封面 + 记录，撤掉本层贴在书背景图上的横幅）。同区域根下用户手设的
 /// override 缩略图、系列横幅与撤销备份不归它，照区域登记只读。
 class BookArtStorageOwner extends CoverStorageOwner {
   const BookArtStorageOwner({
