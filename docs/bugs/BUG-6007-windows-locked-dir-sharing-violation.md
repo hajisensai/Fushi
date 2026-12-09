@@ -12,3 +12,7 @@
   - 没有加大 `_whileReplaced` 的重试：那段只对付别的设备并发替换文件的瞬时冲突，与本 bug 无关。
 - **[x] ② 已加自动化测试** — `packages/fushi_core/test/scratch_root_test.dart`：「Windows：改名目标父目录那样的打开（FILE_ADD_FILE、只共享读写）撞锁住的会话目录，不撞在途文件的工作子目录」（按 `IopOpenLinkOrRenameTarget` 的参数 `CreateFileW`，锁住的目录必须报 32、工作子目录必须打得开，钉住机制，任何版本的 Windows 上都成立）、「在途文件的目录里拷入、改名、拷出都成（全平台）」；认领 / 会话 / 子进程用例改为区分锁住的目录与工作子目录。`fushi/test/media/manga/mihon_sidecar_temp_dir_test.dart`（交给 JVM 的是没人锁着的工作子目录）、`fushi/test/sync/obfuscating_sync_backend_test.dart`（临时文件落在槽位的 `work/` 里）。
 - **备注**：用户机 Windows 10 19045 上的原始失败路径没有真机复测（本机 Windows 11 上 `MoveFileW` 不撞，复现不出原症状）；测试钉的是「锁住的目录被按改名目标方式打开必撞、工作子目录不撞」这个机制。旧版本进程留下的会话目录（没有 `work/`）照常按死会话回收，不受影响。
+- **审查备注（PR #5070，非阻塞）**：
+  - 「锁住的目录里不直接放东西」目前只靠 `lockedPath` 的命名与文档约束，`MihonSidecarTempDir.lockedPath` 也是公开成员（只有测试在用）。可加一条守卫 / lint：`lockedPath` 只许出现在 `process_directory_lock.dart`、`scratch_root.dart` 与测试里，或把 `MihonSidecarTempDir.lockedPath` 标 `@visibleForTesting`，让同类写法写不出来。
+  - 不建议改成「锁句柄不带 `DELETE` 访问」来消掉双向冲突：不带 `DELETE` / 数据访问的句柄不登记共享模式，`tryLock` 就失去独占性（两个进程能同时锁上同一目录）；`work/` 分层是在不丢独占语义前提下的根本解。
+  - PR CI `affected-tests` 红在 `scan_scope_declaration_guard_test`：`obfuscating_sync_backend_test.dart` 新写的 `Directory(work).listSync()` 追不到根（`work` 来自 `inner.seenPaths`），已改成按 `root.path` 拼出的路径列、并断言两者相等。`build`（package tests）红在 `fushi_lints` 的 `stat_fact_reads_alignment_test`（`runV187Upgrade` 未登记），本 PR 没碰数据库 / 账本，是 develop 侧的红，不在本 PR 修。

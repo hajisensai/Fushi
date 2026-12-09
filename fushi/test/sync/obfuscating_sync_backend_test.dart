@@ -564,7 +564,13 @@ void main() {
         final String own = p.basename(p.dirname(work));
         expect(own, startsWith('p_${pid}_'));
         expect(own, isNot('p_${pid}_sibling'));
-        expect(Directory(work).listSync(), isEmpty);
+        expect(work, p.join(root.path, own, kProcessDirectoryWorkName));
+        expect(
+          Directory(
+            p.join(root.path, own, kProcessDirectoryWorkName),
+          ).listSync(),
+          isEmpty,
+        );
         // 自己的槽位目录本身被本进程锁着（另开句柄锁不上）。
         expect(tryLockProcessDirectory(p.join(root.path, own)), isNull);
       },
