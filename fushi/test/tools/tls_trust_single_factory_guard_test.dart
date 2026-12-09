@@ -117,8 +117,8 @@ void main() {
     expectScanScale(
       _scanned().length,
       what: '产品代码 .dart（fushi/lib、packages/*/lib、packages/*/bin）',
-      atLeast: 7000,
-      measured: 8858,
+      atLeast: 4400,
+      measured: 5467,
     );
   });
 

@@ -62,7 +62,8 @@ final RegExp _modelPrimitive = RegExp(
 /// 能出站：客户端 / 下载器类型（构造或注入都算）、出站调用、响应体 / 响应类型、
 /// HTTP 库的 import。
 final RegExp _network = RegExp(
-  r'\bResumableDownloader\b|\bHttpClient\b|\bcreateAppHttpClient\(|'
+  r'\bResumableDownloader\b|\bHttpClient\b|\bcreateTrustedHttpClient\(|'
+  r'\bcreateAppHttpClient\(|'
   r'\bcreateAppHttpIoClient\(|\bcreateAppDio\(|\bhttp\.Client\b|\bIOClient\b|'
   r'\bDio\b|\.getUrl\(|\.openUrl\(|\bhttp\.get\(|\bHttpClientResponse\b|'
   r'\bStreamedResponse\b|\.bodyBytes\b|'
