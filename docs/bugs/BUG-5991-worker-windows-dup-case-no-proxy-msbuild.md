@@ -1,4 +1,4 @@
-## BUG-5975 · worker-windows-dup-case-no-proxy-msbuild
+## BUG-5991 · worker-windows-dup-case-no-proxy-msbuild
 - **报告**：2026-12-08（用户：wight-win 构建 native 库时 cmake 配置失败，推测缺 VS 2022 C++ 工作负载）
 - **真实性**：✅ 真 bug，但不是缺 VS。wight-win（Build Tools 2022 在 `D:\BuildTools`，VCTools 工作负载、MSVC 14.44、Win11 SDK 22621 齐全）上 `work/native/fushidicts/build-windows-x64/CMakeFiles/CMakeConfigureLog.yaml` 的编译器识别失败原文是 MSBuild `error MSB6001` → `System.ArgumentException: 已添加项。字典中的关键字:"NO_PROXY"所添加的关键字:"no_proxy"`（栈 `ProcessStartInfo.get_EnvironmentVariables` → `ToolTask.ExecuteTool`），CL.exe 根本没起来。根因 `fushi/tool/dist_test/worker_proc.sh:84-86`（BUG-5809 加的回环豁免）把 `no_proxy` 和 `NO_PROXY` 两个都 export：Git Bash 区分大小写，原样把两个都交给子进程；Windows 变量名不分大小写，.NET 的环境表插第二个就抛。worker 上每一步都 source 这个文件，所以自 2026-12-03 起 wight-win 的每个 Windows 原生构建都死在 configure（worker_build.sh 的 VS 预检用 vswhere，照常通过，所以报成 cmake 失败而非缺工具链）。
 - **[x] ① 已修复** — `worker_proc.sh`：Windows（MINGW/MSYS/CYGWIN）上 `http_proxy` / `https_proxy` / `all_proxy` / `no_proxy` 每个只留大写一个名字，两种都设过时取小写的值（与 curl、shim 的 prepare.env 约定一致），并 unset 小写；其它平台照旧两种拼写都 export。

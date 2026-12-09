@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 /// 不经 worker_proc.sh 时必须连不上（对照：证明这个代理环境真的会坏事），经它之后必须
 /// 连得上，且原来的 no_proxy 条目保留。
 ///
-/// Windows 上变量名不分大小写（BUG-5975）：Git Bash 会把 `no_proxy` 与 `NO_PROXY`
+/// Windows 上变量名不分大小写（BUG-5991）：Git Bash 会把 `no_proxy` 与 `NO_PROXY`
 /// 两个都传给子进程，.NET 的 `ProcessStartInfo.EnvironmentVariables` 是不分大小写的
 /// 表，插第二个就抛 ArgumentException。MSBuild 就是这样起 CL.exe 的，于是 CMake 的
 /// 编译器检查失败、wight-win 上每个 Windows 构建都死在 configure。所以 Windows 上

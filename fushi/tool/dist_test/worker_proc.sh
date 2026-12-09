@@ -117,7 +117,7 @@ no_proxy=$(wp_loopback_no_proxy "${no_proxy:-}${no_proxy:+${NO_PROXY:+,}}${NO_PR
 # the second spelling throws ArgumentException. MSBuild starts CL.exe that
 # way, so CMake's compiler check failed and every Windows build died at
 # configure (wight-win 2026-12-03..08: the two no_proxy spellings this file
-# used to export, BUG-5975). Here each proxy variable leaves with one name,
+# used to export, BUG-5991). Here each proxy variable leaves with one name,
 # upper case as Windows writes it; where both were set, the lower-case value
 # wins, as it does for curl and in the shim's prepare.env. Elsewhere names
 # have case and tools read either, so both spellings go out.
