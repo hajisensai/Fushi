@@ -248,7 +248,7 @@ class _AudiobookFileOrderListState extends State<AudiobookFileOrderList> {
             child: DecoratedBox(
               position: DecorationPosition.foreground,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: FushiBorderRadius.control,
                 border: _focused
                     ? Border.all(
                         color: Theme.of(context).colorScheme.primary,

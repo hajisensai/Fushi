@@ -148,7 +148,10 @@ class AdminLibraryContents {
       addedAt: b.importedAt,
       progressPercent: b.progressPercent,
       audiobook: b.hasAudiobook,
-      domain: collectionShelfDomainOf(b.kind, isManga: b.format == 'manga'),
+      domain: collectionShelfDomainOf(
+        b.kind,
+        isManga: BookFormat.parseOrEpub(b.format) == BookFormat.manga,
+      ),
       collection: b.collection?.collectionName,
       cover: b.hasEmbeddedCover || b.coverPath != null
           ? 'host/library/books/${Uri.encodeComponent(id)}/cover'

@@ -137,6 +137,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/platform/widget_snapshot_test.dart（privacy 原样进快照，内容不随之改变）',
   'widgets/Hide profile name':
       'test/platform/widget_snapshot_test.dart（privacy / profile 原样进快照）',
+  // 「做完还要多久」（#5057）：生效点同样是推给原生侧的快照——关掉时
+  // `WidgetSnapshotSource._showSrsEta` 不读 due_cost，输入里没有 etaMs，快照就不带
+  // 估算文本；harness 设置页里没有小组件。
+  'widgets/Show time to finish':
+      'test/platform/widget_snapshot_test.dart（snapshot carries the estimate text only when cards are due：有 etaMs 才带 etaShort / etaLong）',
   // 首页「继续」混排 Audiobookshelf（opt-in）：生效点是首页 dashboard 的取数与混排，
   // harness 设置页里没有首页。
   'services/Show in Home Continue':
