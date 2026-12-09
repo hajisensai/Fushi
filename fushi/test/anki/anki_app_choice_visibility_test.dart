@@ -32,10 +32,7 @@ class _TargetAppModel extends AppModel {
 
   @override
   ModuleVisibility get moduleVisibility =>
-      ModuleVisibility(<ModuleId>{ModuleId.srs});
-
-  @override
-  SrsMiningTarget get srsMiningTarget => _target;
+      const ModuleVisibility(<ModuleId>{ModuleId.srs});
 
   // 设置显隐只读 miningDestination（它自己读偏好）；这里用测试可控的目标喂同一个解析器。
   @override

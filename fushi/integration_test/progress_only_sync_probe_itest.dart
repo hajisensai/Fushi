@@ -51,6 +51,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
@@ -70,8 +71,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart'
     show singleVideoBookUid;
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show videoRemotePositionEpisodeAtPrefKey, videoRemotePositionEpisodePrefKey;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart'
+    show
+        VideoProgress,
+        VideoProgressKey,
+        VideoProgressSource,
+        VideoProgressStore;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -192,9 +197,12 @@ Future<SyncRunReport> _sync(
     dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
     audioDatabaseRoot: Directory('${appModel.appDirectory.path}/audiobooks'),
     tempDir: appModel.temporaryDirectory,
-    localAudioEntries: appModel.localAudioDbsOnThisDevice,
+    localAudioEntries: ProviderScope.containerOf(
+      tester.element(find.byType(MaterialApp).first),
+      listen: false,
+    ).read(localAudioProvider).entries,
     onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-    onPostRun: appModel.refreshAfterSyncRun,
+    onPostRun: appModel.syncHost.refreshAfterSyncRun,
   );
   ManualSyncResult? result;
   unawaited(running.then((ManualSyncResult r) => result = r));
@@ -272,8 +280,9 @@ Future<void> _closeReader(WidgetTester tester, AppModel appModel) async {
   await _pumpFor(tester, const Duration(seconds: 1));
 }
 
-/// The local single-file video row for [_kVideo], created the way the video import
-/// dialog does (`singleVideoBookUid` + `saveVideoBook`) when missing.
+/// The local single-file video row for [_kVideo] (`singleVideoBookUid` +
+/// `upsertVideoBook`, as integration_test/helpers/library_fixture.dart seedVideo)
+/// when missing.
 Future<VideoBookRow> _ensureVideo(AppModel appModel) async {
   final VideoBookRepository repo = VideoBookRepository(appModel.database);
   final String uid = singleVideoBookUid(_kVideo);
@@ -282,50 +291,42 @@ Future<VideoBookRow> _ensureVideo(AppModel appModel) async {
     debugPrint('$_kTag video already local: uid=$uid');
     return existing;
   }
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(p.basenameWithoutExtension(_kVideo)),
-      videoPath: const Value<String>(_kVideo),
-      subtitleSource: const Value<String?>(null),
-      subtitleFormat: const Value<String?>(null),
+      videoPath: Value<StoredPath>(rootRegistry.toStored(_kVideo)),
       embeddedSubtitleTrack: const Value<int?>(0),
-      importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
+      importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
     ),
   );
   debugPrint('$_kTag video imported: uid=$uid');
   return (await repo.getByBookUid(uid))!;
 }
 
-/// Records [positionMs] for [uid] exactly like the video player's
-/// `_persistLibraryPosition` (row mirror + whole-item position prefs).
+/// Records [positionMs] for [uid] the way the video player does: a local
+/// playback beat through [VideoProgressStore.record], flushed.
 Future<void> _recordVideoPosition(
   AppModel appModel,
   String uid,
   int positionMs,
 ) async {
-  await VideoBookRepository(appModel.database).updatePosition(uid, positionMs);
-  await appModel.prefsRepo.setPref(
-    videoRemotePositionEpisodePrefKey(uid, 0),
+  final VideoProgressStore store = VideoProgressStore.of(appModel.database);
+  final VideoProgressKey key = VideoProgressKey(uid);
+  await store.record(
+    key,
     positionMs,
+    source: VideoProgressSource.localPlayback,
   );
-  await appModel.prefsRepo.setPref(
-    videoRemotePositionEpisodeAtPrefKey(uid, 0),
-    DateTime.now().millisecondsSinceEpoch,
-  );
+  await store.flush(key);
 }
 
+Future<VideoProgress> _videoProgress(AppModel appModel, String uid) =>
+    VideoProgressStore.of(appModel.database).read(VideoProgressKey(uid));
+
 Future<String> _videoLine(AppModel appModel, String uid) async {
-  final VideoBookRow? row = await VideoBookRepository(
-    appModel.database,
-  ).getByBookUid(uid);
-  final String? pos = await appModel.database.getPref(
-    videoRemotePositionEpisodePrefKey(uid, 0),
-  );
-  final String? at = await appModel.database.getPref(
-    videoRemotePositionEpisodeAtPrefKey(uid, 0),
-  );
-  return 'pref=$pos at=$at row=${row?.lastPositionMs}';
+  final VideoProgress progress = await _videoProgress(appModel, uid);
+  return 'pos=${progress.positionMs} at=${progress.positionAt}';
 }
 
 void main() {
@@ -375,10 +376,7 @@ void main() {
           );
           if (_kVideoExpectMs >= 0) {
             expect(
-              await appModel.database.getPrefTyped<int>(
-                videoRemotePositionEpisodePrefKey(videoUid, 0),
-                -1,
-              ),
+              (await _videoProgress(appModel, videoUid)).positionMs,
               _kVideoExpectMs,
               reason: 'synced video position',
             );

@@ -567,7 +567,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       for (int i = 0; i < book.chapters.length; i++) _chapterFilePath(i)?.path,
     ];
     return _audioCues.ensureSrtChapterMap(
-      () => compute(GeneratedBodyCueChapters.readChapterFiles, paths),
+      () => computeWithRoots(GeneratedBodyCueChapters.readChapterFiles, paths),
     );
   }
 

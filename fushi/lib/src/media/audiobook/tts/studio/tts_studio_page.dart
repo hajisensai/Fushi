@@ -341,7 +341,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           );
       if (!mounted || generation != _audioStatesGeneration) return;
       setState(() => _audioStates = states);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.chapterStates', e, stack);
     }
   }
