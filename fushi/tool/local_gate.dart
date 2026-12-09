@@ -2158,10 +2158,7 @@ Future<int> _gate(LocalGateOptions o) async {
 /// Every status of [sha], or null when gh cannot list them (the caller must
 /// then treat no unit as green and pin nothing).
 List<CommitStatus>? _readStatuses(String repo, String sha) {
-  final ProcessResult r = Process.runSync(
-    'gh',
-    statusListCommand(repo: repo, sha: sha),
-  );
+  final ProcessResult r = runGhSync(statusListCommand(repo: repo, sha: sha));
   if (r.exitCode != 0) {
     stderr.writeln('  [units] could not list the statuses: ${r.stderr}');
     return null;
@@ -2198,7 +2195,7 @@ Future<GateVerdict> _runUnits({
   runUnit,
 }) async {
   Future<String?> gh(List<String> args) async {
-    final ProcessResult r = await Process.run('gh', args);
+    final ProcessResult r = await runGh(args);
     log.writeAsStringSync(
       '\$ gh ${args.join(' ')}\n${r.stdout}${r.stderr}-> exit ${r.exitCode}\n',
       mode: FileMode.append,

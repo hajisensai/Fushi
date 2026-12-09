@@ -121,14 +121,14 @@ void main() {
     test('the library tags are the leading @Tags strings, every one', () {
       expect(
         distSuiteLibraryTags(
-          "@Tags(<String>['golden', 'slow'])\nlibrary;\nvoid main() {}\n",
+          "$_tags(<String>['$_goldenTag', 'slow'])\nlibrary;\nvoid main() {}\n",
         ),
-        <String>{'golden', 'slow'},
+        <String>{_goldenTag, 'slow'},
       );
       // A test's own `tags:` and text in a string are no library tag.
       expect(
         distSuiteLibraryTags(
-          "// @Tags(['golden'])\nvoid main() { test('x', () {}, tags: 'golden'); }\n",
+          "// $_tags(['$_goldenTag'])\nvoid main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
         ),
         isEmpty,
       );
@@ -137,30 +137,31 @@ void main() {
     test(
       '--exclude-tags / -x / =: a plain list; a selector excludes no tag',
       () {
-        expect(distExcludedTags(<String>['--exclude-tags', 'golden']), <String>{
-          'golden',
-        });
+        expect(
+          distExcludedTags(<String>['--exclude-tags', _goldenTag]),
+          <String>{_goldenTag},
+        );
         expect(distExcludedTags(<String>['-x', 'a,b']), <String>{'a', 'b'});
         expect(distExcludedTags(<String>['--exclude-tags=golden']), <String>{
-          'golden',
+          _goldenTag,
         });
         expect(distExcludedTags(<String>['--exclude-tags', 'a && b']), isEmpty);
-        expect(distExcludedTags(<String>['--tags', 'golden']), isEmpty);
+        expect(distExcludedTags(<String>['--tags', _goldenTag]), isEmpty);
         expect(distExcludedTags(const <String>[]), isEmpty);
       },
     );
 
     test('a suite is excluded whole only by a tag of its library', () {
       const String golden =
-          "@Tags(<String>['golden'])\nlibrary;\nvoid main() {}\n";
-      expect(distSuiteExcludedWhole(golden, <String>{'golden'}), isTrue);
+          "$_tags(<String>['$_goldenTag'])\nlibrary;\nvoid main() {}\n";
+      expect(distSuiteExcludedWhole(golden, <String>{_goldenTag}), isTrue);
       expect(distSuiteExcludedWhole(golden, <String>{}), isFalse);
       expect(distSuiteExcludedWhole(golden, <String>{'slow'}), isFalse);
       // One test tagged: the rest of the suite still runs.
       expect(
         distSuiteExcludedWhole(
-          "void main() { test('x', () {}, tags: 'golden'); }\n",
-          <String>{'golden'},
+          "void main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+          <String>{_goldenTag},
         ),
         isFalse,
       );

@@ -15,12 +15,19 @@ import 'package:test/test.dart';
 
 import '../../tool/dist_test.dart';
 import '../../tool/sched/sched_model.dart';
+import '../helpers/source_mask.dart';
 
-/// Code lines of [f] (full-line `//` comments dropped).
-List<String> _codeLines(File f) => <String>[
-  for (final String l in f.readAsLinesSync())
-    if (!l.trimLeft().startsWith('//')) l,
-];
+/// Lines of [f] with its comments masked (Dart / JS comment syntax; .ps1 /
+/// .sh text is taken as is, so a mention in a `#` comment still counts).
+List<String> _codeLines(File f) {
+  final String src = f.readAsStringSync();
+  final String code = f.path.endsWith('.dart')
+      ? maskComments(src)
+      : f.path.endsWith('.mjs')
+      ? maskJsComments(src)
+      : src;
+  return code.split('\n');
+}
 
 /// Every .dart / .mjs / .ps1 / .sh file under [dir] (forward slashes,
 /// relative to the package directory).

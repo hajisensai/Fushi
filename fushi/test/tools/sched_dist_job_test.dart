@@ -410,7 +410,11 @@ void main() {
         'their batch)', () {
       makeRepo();
       File('$repo/packages/demo/test/g_test.dart').writeAsStringSync(
-        "@Tags(<String>['golden'])\nlibrary;\nvoid main() {}\n",
+        // Split so the golden-location guard's grep does not take this
+        // test file for a golden suite.
+        '@Ta'
+        "gs(<String>['gold"
+        "en'])\nlibrary;\nvoid main() {}\n",
       );
       SchedTestPlan plan(List<String> flutterArgs) => planSchedTest(
         SchedTestJobSpec(

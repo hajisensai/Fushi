@@ -36,6 +36,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'test_flow/local_gate_status.dart' show runGh;
 import 'test_flow/suite_timings.dart';
 import 'test_flow/test_file_shards.dart';
 import 'test_flow/unit_status.dart';
@@ -244,7 +245,7 @@ Future<List<CommitStatus>> _statuses(String repo, String sha) async =>
     parseStatusLines(await _gh(statusListCommand(repo: repo, sha: sha)));
 
 Future<String> _gh(List<String> args) async {
-  final ProcessResult r = await Process.run('gh', args);
+  final ProcessResult r = await runGh(args);
   if (r.exitCode != 0) {
     _fail(
       'gh ${args.take(4).join(' ')} failed (${r.exitCode}): ${r.stderr}',
