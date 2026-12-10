@@ -125,6 +125,7 @@ import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.d
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
+import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart'
     show musicItemIsTranscribableServerTrack;
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
@@ -2577,6 +2578,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               label: t.music_lyrics_search_in_track,
               onPressed: () => unawaited(_searchInTrack()),
             ),
+          // 音乐设置：与视频 / 有声书播放界面里的设置入口同一机制，渲染设置页「音乐」
+          // 分类的同一份 schema（music_settings_panel.dart），不用退出去到全局设置。
+          FushiToolbarItem(
+            key: const ValueKey<String>('music_lyrics_settings'),
+            icon: FushiIcons.settings,
+            label: t.settings,
+            onPressed: () =>
+                unawaited(showMusicSettingsPanel(_themedContext, ref: ref)),
+          ),
           if (!menuActions)
             FushiToolbarItem(
               key: const ValueKey<String>('music_lyrics_more'),

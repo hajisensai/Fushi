@@ -32,6 +32,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
+import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
@@ -507,6 +508,21 @@ void main() {
     await tester.pump();
     expect(viewBlurs(), isTrue);
 
+    await unmountPage(tester);
+  });
+
+  // 音乐设置入口：与视频 / 有声书同一机制，播放页顶栏直接开设置页「音乐」分类的同一份
+  // schema（不用退出去到全局设置里调）。
+  testWidgets('顶栏「设置」打开音乐设置面板（渲染 buildMusicDestination 的同一份 schema）', (
+    WidgetTester tester,
+  ) async {
+    await pumpPage(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music_lyrics_settings')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicSettingsPanel), findsOneWidget);
+    expect(find.text(t.music_gapless_title), findsOneWidget);
     await unmountPage(tester);
   });
 
