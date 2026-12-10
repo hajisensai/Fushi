@@ -23,6 +23,19 @@ List<OnboardingStepId> _steps(
 );
 
 void main() {
+  test('default selection keeps the dictionary resource step', () {
+    // 推荐包入口下线后（2026-12-10），手动补充资源是默认流程里唯一准备词典的一步；
+    // 漏勾它，默认流程就既不导词典也不出查词教程。
+    expect(
+      kOnboardingDefaultCapabilities,
+      contains(OnboardingFeature.manualResources),
+    );
+    expect(
+      _steps(kOnboardingDefaultCapabilities),
+      contains(OnboardingStepId.manualResources),
+    );
+  });
+
   group('onboardingStepSequence', () {
     test('first card readiness rejects cached or stale Anki selections', () {
       expect(

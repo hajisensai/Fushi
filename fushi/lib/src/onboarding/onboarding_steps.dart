@@ -57,7 +57,7 @@ enum OnboardingFeature {
   /// 同步备份 + 设备互联（模块）。门控下面的 [backup] / [interconnect] 步骤。
   sync,
 
-  /// 手动补充资源：导入词典，并按需导入有声书/配置发音来源。
+  /// 手动补充资源：导入词典，并按需导入有声书/配置发音来源。默认勾选。
   manualResources,
 
   /// 制卡与复习：先选复习方式（[OnboardingReviewMethod]），选 Anki 再出 Anki 配置步骤。
@@ -78,8 +78,15 @@ enum OnboardingFeature {
 }
 
 /// 配置能力的默认教程选择；不控制服务启用，也不读取或修改已有账号。
+///
+/// [OnboardingFeature.manualResources] 默认勾选（2026-12-10 推荐包入口下线后
+/// 用户拍板）：没有它，默认流程既不准备词典，也不出点击查词 / 全局查词教程。
 const Set<OnboardingFeature> kOnboardingDefaultCapabilities =
-    <OnboardingFeature>{OnboardingFeature.anki, OnboardingFeature.fonts};
+    <OnboardingFeature>{
+      OnboardingFeature.manualResources,
+      OnboardingFeature.anki,
+      OnboardingFeature.fonts,
+    };
 
 /// [ModuleId] → 功能选择步骤里代表它的勾选项。**穷尽 switch**：加模块时编译器
 /// 强制在这里补齐，向导的模块方格、写回 `module_*_enabled` 的循环与下面的步骤
