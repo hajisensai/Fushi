@@ -7641,8 +7641,9 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 0 自动；桌面可手动选择跨书 OCR 任务数。存储只按硬顶截断，本机实际上限
-  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收——偏好会随
-  /// 备份 / 同步到核数更少的机器上，不能在这里按本机核数截掉。
+  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收。偏好已是设备本地
+  /// （`device_capability_pref_keys.dart`），但旧版本的备份 / Profile 快照里可能还带着
+  /// 别的机器的值，所以照旧不在这里按本机核数截掉。
   int get mangaOcrParallelTasks => (prefOf<int>(
     'manga_ocr_parallel_tasks',
     0,

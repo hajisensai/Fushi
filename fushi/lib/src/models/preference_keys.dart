@@ -326,8 +326,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_text_padding',
   'gal_hook_text_vertical_alignment',
   'gal_hook_text_window_bg_opacity',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'gal_hook_text_window_rect',
   'gal_hook_toolbar_auto_hide',
   'gal_hook_toolbar_labels',
   'gal_mining_animated_format',
@@ -448,7 +446,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int（默认 16，夹到 8..32）：词典扫描窗口长度（码点），查词与分词共用
   // （`FushiDicts.scanLength`，反馈 ezCjUoU2QM）。
   'lookup_scan_length',
-  'low_memory_mode',
   // String（`MangaBackground.key`，默认 `black`）：页图周围留白的底色。
   'manga_background',
   // bool（默认 true）：漫画章节列表新→旧（源顺序）；false = 第 1 话在前。作品页与
@@ -471,12 +468,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：一键制卡的卡图默认裁到查词那句话所在的分镜（需分镜模型，
   // 非条漫；否则整页）。与「分镜导航」开关无关。
   'manga_mining_crop_to_panel',
-  'manga_ocr_engine_preference',
   'manga_ocr_ignore_furigana',
   'manga_ocr_lens_language',
-  'manga_ocr_local_model',
-  'manga_ocr_paired_host_model',
-  'manga_ocr_parallel_tasks',
   'manga_online_catalog_base_url',
   'manga_online_catalog_enabled',
   'manga_page_animation',
@@ -691,7 +684,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'page_backdrop_motion',
   'page_backdrop_preset',
   'page_backdrop_strength',
-  'player_hardware_acceleration',
   'popup_auto_expand_dictionaries',
   // bool（默认 false）：BUG-4713 起只管非模块宿主（查词页 / 外部弹窗 / 悬浮歌词）。
   'popup_bottom_docked',
@@ -761,9 +753,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'screen_ocr.card_frame_on_mine',
   // bool：截屏识字 / 拍照查词制卡带所点文本块的截图（默认 true）。
   'screen_ocr.card_image',
-  // String：桌面截屏识字的 OCR 引擎（'' 跟随全局 / local_onnx / system_ocr /
-  // google_lens，默认 ''）。见 ocr/screen_ocr_engine.dart。
-  'screen_ocr.engine',
   // bool：Android 截屏识字保持录屏会话、之后不再弹确认框（默认 false）。
   'screen_ocr.keep_capture_session',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
@@ -987,8 +976,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // `sensor` 跟随手机旋转。桌面不读。
   'video_entry_orientation',
   'video_fit_mode',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'video_hdr_output',
   // String（VideoImmersiveControlLayout JSON，空串 = 没改过、按普通布局派生）：
   // 沉浸锁定后屏幕左右侧栏的按钮排列。
   'video_immersive_control_layout',
@@ -1039,11 +1026,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'video_mining_image_mode',
   'video_mining_still_format',
   'video_mpv_config',
-  // String（[MpvLuaCapability] 的 name）：随包 libmpv 有没有编入 Lua 解释器，
-  // 视频页建 Player 后读 `mpv-configuration` 探到并缓存。全局设置页没有播放器，
-  // 靠这份缓存如实说明脚本开关在本平台是否可用。默认 unknown = 从未播过视频。
-  // 见 media/video/video_lua_capability.dart（BUG-2032）。
-  'video_mpv_lua_capability',
   'video_mpv_shader_dir',
   // String（[VideoOnlineMiningMode] 的 wireName）：在线视频点制卡后卡往哪去——
   // `background` 后台写入（默认）/ `deferred` 看完再制卡。旧值 `wait`（弹窗陪等，
