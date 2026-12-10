@@ -9,7 +9,6 @@ import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_search_text.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
@@ -1127,7 +1126,7 @@ ShortcutAction _requireShortcutAction(String raw) {
 /// 与快捷键设置页同一条写穿路径：registry 改完立即 `saveShortcutRegistry`。
 Future<void> _saveShortcuts(OpContext context) => saveShortcutRegistry(
   context.appModel.shortcutRegistry,
-  ReaderFushiSource.instance,
+  context.ref.read(preferencesRepositoryProvider).core,
 );
 
 /// 新绑定撞上的别的动作（与设置页同一个 [FushiShortcutRegistry.findConflict]，从分派

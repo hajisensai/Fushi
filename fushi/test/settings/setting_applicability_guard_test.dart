@@ -73,7 +73,7 @@ bool _constructsApplicability(Expression e) => switch (e) {
     constructorName.type.name.lexeme == _kApplicabilityType &&
         constructorName.name == null,
   MethodInvocation(:final SimpleIdentifier methodName) =>
-    isBareCall(e as MethodInvocation) && methodName.name == _kApplicabilityType,
+    isBareCall(e) && methodName.name == _kApplicabilityType,
   _ => false,
 };
 
