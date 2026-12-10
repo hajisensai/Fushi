@@ -89,6 +89,7 @@ import 'sched_worker_config.dart'
         DistExitStatus,
         DistExitTail,
         distMachineFailureLine,
+        distNodeRefusalLine,
         distRemoteEnd,
         distWorkerTmpLine,
         distSshExecutable,
@@ -115,6 +116,10 @@ import 'sched_worker_scripts.dart' show SchedWorkerFiles, SchedWorkerScripts;
 /// How long a batch's stdout / stderr may stay open after its ssh exited
 /// (a survivor holding the pipes) before what arrived is all there is.
 const Duration kSchedOutputDrain = Duration(seconds: 10);
+
+/// How much of a batch's stdout that is no test event is kept to read why
+/// it ran no test (distNodeRefusalLine; BUG-6029).
+const int _strayLimit = 64 * 1024;
 
 /// Starts a local process of a remote step (ssh, `git push` with its ssh
 /// child): StepProcesses.start; tests hand in a fake transport.
@@ -1622,8 +1627,18 @@ class SshSchedRemote implements SchedRemote {
     int? peakMb;
     String? peakNone;
     DistMemShort? memShort;
+    // Whether a test batch's stdout carried any event of `flutter test
+    // --reporter json` (each one a JSON object on its own line), and what
+    // else it printed (bounded): a batch with none ran no test (BUG-6029).
+    bool events = false;
+    final StringBuffer stray = StringBuffer();
     final DistExitTail exitTail = DistExitTail(exitLine, (String line) {
       printed = true;
+      if (line.trimLeft().startsWith('{')) {
+        events = true;
+      } else if (stray.length < _strayLimit) {
+        stray.writeln(line);
+      }
       onLine(line);
     });
     String? tmpGone;
@@ -1769,6 +1784,8 @@ class SshSchedRemote implements SchedRemote {
             marked: exitTail.marked,
             exitLineSent: exitLine != null,
             printed: printed,
+            noTestEvents: work is SchedTestWork && !events,
+            stray: stray.toString(),
             stderr: errors.toString(),
             transcript: transcript,
             ran: watch.elapsed,
@@ -1780,7 +1797,11 @@ class SshSchedRemote implements SchedRemote {
     // Turned down before it started (busy, short of memory, the lock gone
     // between batches): nothing ran, nothing to keep -- those come by the
     // hundred on a busy night.
-    final bool notStarted = judged.memShort != null || judged.infraKind != null;
+    // A batch the node itself kept from running (machine, noEvents) keeps
+    // its transcript: that is the node's to fix.
+    final bool notStarted =
+        judged.memShort != null ||
+        judged.infraKind == SchedRemoteFailureKind.busy;
     final bool clean =
         notStarted ||
         (judged.exitCode == 0 && judged.infra == null && tmpGone == null);
@@ -1825,6 +1846,8 @@ class SshSchedRemote implements SchedRemote {
     required DistExitStatus? marked,
     required bool exitLineSent,
     required bool printed,
+    required bool noTestEvents,
+    required String stray,
     required String stderr,
     required SchedBatchLog? transcript,
     required Duration ran,
@@ -1862,6 +1885,27 @@ class SshSchedRemote implements SchedRemote {
 
     String tailed(String what) => tail.isEmpty ? what : '$what: $tail';
 
+    // A test batch that failed without one test event: no test ran, so no
+    // verdict on its units (BUG-6029). The machine refusing it (a file held
+    // by a process outside the batch, access denied) quarantines the node
+    // at once; any other cause counts towards
+    // kSchedNoEventsQuarantineAfter.
+    SchedRemoteResult? ranNoTest(int code) {
+      if (code == 0 || !noTestEvents) return null;
+      final String? refused = distNodeRefusalLine('$stray\n$stderr');
+      if (refused != null) {
+        return infra(
+          'ran no test (no test event, exit $code): the machine refuses it: '
+          '$refused',
+          SchedRemoteFailureKind.machine,
+        );
+      }
+      return infra(
+        tailed('ran no test (no test event, exit $code)'),
+        SchedRemoteFailureKind.noEvents,
+      );
+    }
+
     final int code;
     final DistRemoteEnd end = distRemoteEnd(
       exitCode,
@@ -1875,7 +1919,11 @@ class SshSchedRemote implements SchedRemote {
         // The work ran and its worker said how it ended: that is the
         // verdict, a 255 of its own included (BUG-5974), unless the same
         // line says it was ended past its ceiling or by the OOM killer
-        // (the daemon reads those, BUG-5993).
+        // (the daemon reads those, BUG-5993), or it ran no test at all.
+        if (said.overCap == null && said.killedExit == null) {
+          final SchedRemoteResult? none = ranNoTest(said.code);
+          if (none != null) return none;
+        }
         return verdict(said);
       case DistRemoteConnectionLost() ||
           DistRemoteAbnormal() ||
@@ -1921,7 +1969,7 @@ class SshSchedRemote implements SchedRemote {
     if (distWorkerSaidStalled(code, stderr) && !printed) {
       return infra('stalled: $tail');
     }
-    return verdict(DistExitStatus(code: code));
+    return ranNoTest(code) ?? verdict(DistExitStatus(code: code));
   }
 
   /// The remote command and stdin of one batch. Throws [DistWorkerError]

@@ -25,8 +25,23 @@
 /// 临时名 `<名字>.<随机>.claim`、锁住、再改名到位。清扫方看见没人持着的 `.claim` 才删；
 /// 认领方的临时名被删掉时改名失败，换一个名字重来。
 ///
+/// **锁住的目录只是一层壳，在途文件一律放在它的工作子目录里**（[kProcessDirectoryWorkName]，
+/// [ProcessDirectoryLock.workDirectory] / [ensureProcessDirectoryWork]）。Windows 的共享
+/// 检查是双向的：锁句柄带 `DELETE` 访问、不共享删除，于是此后**任何**不带
+/// `FILE_SHARE_DELETE` 又要读写数据的打开（列目录、`FILE_ADD_FILE`、作为工作目录）都撞上
+/// 它报 ERROR_SHARING_VIOLATION（errno 32）。改名 / 移入一个文件时系统要按
+/// `FILE_ADD_FILE`、只共享读写去打开**目标的父目录**（`IopOpenLinkOrRenameTarget`），
+/// `CopyFile` 落盘的最后一步、`dart:io` 的 `File.copy`（先拷成同目录下的临时名再
+/// `MoveFileW`）、`File.rename` 都要经过这一步（哪些系统版本 / 过滤驱动这样开因版本而异：
+/// 本机 Windows 11 26200 上改名不撞，用户的 Windows 10 19045 上恒撞；按 `FILE_ADD_FILE`、
+/// 只共享读写开锁住的目录在任何版本上都撞，`scratch_root_test` 钉着）。在途文件直接放在
+/// 锁住的目录里，互联主机读 `v4/meta.json`（拷进会话目录）、截帧封面发布（会话目录里改名）
+/// 就恒报 errno 32（BUG-6007）。工作子目录没人锁着，开它不受限制；锁住
+/// 的目录里除了它之外持有方不放任何东西，也就没有谁需要打开它。
+///
 /// 边界：第三方把**整个目录**删掉（POSIX 的 `rm -rf`、Android 清除缓存）删的是目录里的
-/// 在途文件本身，不归锁管；持有方下次取目录时发现它没了，按认领协议重新认领。
+/// 在途文件本身，不归锁管；持有方下次取目录时发现它没了，按认领协议重新认领。工作子目录
+/// 没被锁着，第三方能单独删掉它（与它里面的在途文件一样不归锁管），持有方再取时重建。
 library;
 
 import 'dart:ffi';
@@ -40,6 +55,28 @@ import 'package:path/path.dart' as p;
 /// 认领中的临时名的后缀：`<名字>.<随机>.claim`。
 const String kProcessDirectoryClaimSuffix = '.claim';
 
+/// 锁住的目录里给持有方放在途文件的工作子目录名（冻结名，见库注释）。
+const String kProcessDirectoryWorkName = 'work';
+
+/// [lockedPath] 这个锁住的目录的工作子目录，保证存在；锁住的目录本身已经不在（第三方
+/// 整个删掉了）返回 null，持有方按认领协议重新认领。不会把锁住的目录重新建出来：那样
+/// 建出来的是一个没人锁着的目录。
+Directory? ensureProcessDirectoryWork(String lockedPath) {
+  final Directory work = Directory(
+    p.join(lockedPath, kProcessDirectoryWorkName),
+  );
+  try {
+    // 非递归：父目录（锁住的那个）不在时失败，而不是替它建一个没锁的出来。已经在时
+    // 什么也不做。
+    work.createSync();
+  } on FileSystemException {
+    if (!Directory(lockedPath).existsSync()) return null;
+    // 锁住的目录还在却建不出：名字被别的东西占着（不是 Fushi 建的形状）。
+    rethrow;
+  }
+  return work;
+}
+
 /// 一把持着的目录锁（[tryLockProcessDirectory] / [claimProcessDirectory] 的结果）。
 final class ProcessDirectoryLock {
   ProcessDirectoryLock._(this._path, this._handle);
@@ -47,8 +84,14 @@ final class ProcessDirectoryLock {
   String _path;
   int? _handle;
 
-  /// 锁住的目录现在的路径（认领后是最终名字）。
-  String get path => _path;
+  /// 锁住的目录现在的路径（认领后是最终名字）。它只是锁的身份：**不要往里直接放在途
+  /// 文件**，用 [workDirectory]（见库注释：Windows 上直接放在这里的文件改名 / 拷贝会
+  /// 撞上锁句柄报 errno 32）。
+  String get lockedPath => _path;
+
+  /// 持有方放在途文件的工作子目录（[ensureProcessDirectoryWork]），保证存在；锁住的
+  /// 目录已经被第三方整个删掉时返回 null。
+  Directory? workDirectory() => ensureProcessDirectoryWork(_path);
 
   /// 还持着（没放过）。
   bool get held => _handle != null;
@@ -161,6 +204,9 @@ ProcessDirectoryLock? claimProcessDirectory(String parent, String name) {
       '$name.${_randomToken()}$kProcessDirectoryClaimSuffix',
     );
     Directory(claimPath).createSync();
+    // 工作子目录随临时名一起建好：目录在最终名字下一出现就是完整的形状。
+    // 临时名在建工作子目录之前就被清扫方删掉（没人持着的 `.claim`）：换个名字。
+    if (ensureProcessDirectoryWork(claimPath) == null) continue;
     final ProcessDirectoryLock? lock = tryLockProcessDirectory(claimPath);
     if (lock == null) {
       // 清扫方此刻持着这个刚建的临时名（判它没人持、要删），或者已经删了：换个名字。

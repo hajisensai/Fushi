@@ -103,6 +103,11 @@ class SchedRemoteNodeState {
   String? infraWhy;
   List<String> infraJobs = <String>[];
 
+  /// Test batches sent here that ran no test (SchedRemoteFailureKind
+  /// .noEvents) since the last verdict; [kSchedNoEventsQuarantineAfter]
+  /// quarantine the node (BUG-6029).
+  int noEventsStreak = 0;
+
   /// Quarantines in a row (0: not quarantined), when the current one took
   /// effect, and until when it rests the node ([schedQuarantineFor] of the
   /// level).
@@ -152,6 +157,7 @@ class SchedRemoteNodeState {
     'infraStreak': infraStreak,
     'infraWhy': infraWhy,
     'infraJobs': infraJobs,
+    'noEventsStreak': noEventsStreak,
     'quarantineLevel': quarantineLevel,
     'quarantineSinceUs': quarantineSinceUs,
     'quarantineUntilUs': quarantineUntilUs,
@@ -176,6 +182,7 @@ class SchedRemoteNodeState {
             for (final Object? e in h['infraJobs'] as List<Object?>)
               if (e is String) e,
         ]
+        ..noEventsStreak = hi('noEventsStreak')
         ..quarantineLevel = hi('quarantineLevel')
         ..quarantineSinceUs = hi('quarantineSinceUs')
         ..quarantineUntilUs = hi('quarantineUntilUs')
@@ -255,8 +262,11 @@ class SchedRemoteNodeState {
   /// A batch sent here at [startedUs] ended in an infra failure that is no
   /// fault of other work there (sched_daemon.dart _remoteFailed: not busy,
   /// taken, leftovers or memory). [job] identifies the job across the
-  /// schedulers of this machine; [machine]: the prepare said the machine
-  /// itself refuses it (distMachineFailureLine), which quarantines at once.
+  /// schedulers of this machine; [machine]: the machine itself refuses it
+  /// (a prepare: distMachineFailureLine; a test batch that ran no test:
+  /// distNodeRefusalLine), which quarantines at once; [noEvents]: a test
+  /// batch that ran no test for no reason it said, which quarantines the
+  /// node at the [kSchedNoEventsQuarantineAfter]th since a verdict.
   /// Returns true when this put the node in (or back into) quarantine.
   ///
   /// A batch sent before the current quarantine took effect adds to the
@@ -272,10 +282,12 @@ class SchedRemoteNodeState {
     required int nowUs,
     required int startedUs,
     bool machine = false,
+    bool noEvents = false,
     Duration base = kSchedQuarantineFor,
   }) {
     infraStreak++;
     infraWhy = why;
+    if (noEvents) noEventsStreak++;
     if (!infraJobs.contains(job)) {
       infraJobs = <String>[...infraJobs, job];
       if (infraJobs.length > kSchedQuarantineAfter) infraJobs.removeAt(0);
@@ -283,6 +295,7 @@ class SchedRemoteNodeState {
     if (quarantineLevel > 0 && startedUs < quarantineSinceUs) return false;
     final bool due =
         machine ||
+        noEventsStreak >= kSchedNoEventsQuarantineAfter ||
         // On trial or resting already: whatever failed now, the node has
         // not come to a verdict since it was quarantined.
         quarantineLevel > 0 ||
@@ -304,6 +317,7 @@ class SchedRemoteNodeState {
       return false;
     }
     infraStreak = 0;
+    noEventsStreak = 0;
     infraWhy = null;
     infraJobs = <String>[];
     quarantineLevel = 0;
@@ -341,6 +355,12 @@ class SchedRemoteNodeState {
 /// first three; self-linux and self-mac (105 and 36 infra of 2892 and 1577)
 /// never are -- their failures do not come three in a row from two jobs.
 const int kSchedQuarantineAfter = 3;
+
+/// How many test batches in a row that ran no test (no verdict between)
+/// quarantine a node, whatever the jobs and whatever the cause
+/// ([SchedRemoteNodeState.noteInfra], BUG-6029): one may be the snapshot's
+/// (its units go elsewhere and say so there), two in a row is the node.
+const int kSchedNoEventsQuarantineAfter = 2;
 
 /// The first quarantine's rest; each one in a row doubles it, up to
 /// [kSchedQuarantineMax].

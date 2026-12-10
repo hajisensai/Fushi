@@ -4993,7 +4993,51 @@ const DICT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe
 const DICT_SANDBOX_FRAME_STYLE =
     'display:block;width:100%;height:0;border:0;background:transparent;color-scheme:normal;';
 
+// 沙箱文档拿不到宿主的明暗：不透明源 + 无 allow-same-origin，看不到宿主的 data-theme / CSS 变量；
+// prefers-color-scheme 又跟系统走、不跟 app（系统浅色 + app 深色时词典按浅色画，落在深色弹窗上）。
+// 所以宿主在生成沙箱文档时把明暗写进去：① <html data-theme> ② 词典 CSS / 内联 <style> 里的
+// prefers-color-scheme 媒体查询改写成恒真 / 恒假 ③ 辅助脚本里的 matchMedia 同样改写。
+// app 内 srcdoc 沙箱与浏览器扩展的两层 frame 都经 __dictSandboxDocument，一处收口。
+// 返回 'dark' / 'light'，找不到主题载体时 null（保持浏览器默认，不乱改）。
+function __dictSandboxHostTheme(host) {
+    try {
+        const carrier = (host && host.closest && host.closest('[data-theme]')) ||
+            (typeof __fushiContainer === 'function' && __fushiContainer()) ||
+            document.documentElement;
+        const theme = carrier && carrier.getAttribute && carrier.getAttribute('data-theme');
+        if (theme === 'dark' || theme === 'light') return theme;
+        const root = document.documentElement.getAttribute('data-theme');
+        return root === 'dark' || root === 'light' ? root : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+// 把 (prefers-color-scheme: dark|light) 按宿主明暗换成恒真 (min-width:0px) / 恒假 (min-width:1000000px)。
+const DICT_SANDBOX_SCHEME_RE = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi;
+function __dictSandboxRewriteScheme(text, theme) {
+    if (!theme) return `${text}`;
+    return `${text}`.replace(DICT_SANDBOX_SCHEME_RE, (_, v) =>
+        v.toLowerCase() === theme ? '(min-width:0px)' : '(min-width:1000000px)');
+}
+
+function __dictSandboxRewriteInlineStyles(html, theme) {
+    if (!theme) return html;
+    return `${html}`.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+        (_, open, css, close) => open + __dictSandboxRewriteScheme(css, theme) + close);
+}
+
+function __dictSandboxMatchMediaShim(theme) {
+    if (!theme) return '';
+    return '<script>(function(){var t=' + JSON.stringify(theme) + ';var o=window.matchMedia;' +
+        'if(typeof o!=="function")return;' +
+        'var re=/\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)/gi;' +
+        'window.matchMedia=function(q){return o.call(window,String(q).replace(re,function(_,v){' +
+        'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
+}
+
 function __dictSandboxDocument(bodyHtml, dictName, host) {
+    const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
     try {
@@ -5001,13 +5045,17 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         color = computed.color;
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
-    const dictCss = stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
+    const dictCss = __dictSandboxRewriteScheme(
+        stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? ''), theme);
+    bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
-    return '<!doctype html><html><head><meta charset="utf-8">' +
+    return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
+        '><head><meta charset="utf-8">' +
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(dictCss)}</style>` +
+        __dictSandboxMatchMediaShim(theme) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }

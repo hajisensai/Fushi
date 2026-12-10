@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/main/java/app/fushi/reader/**
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -154,11 +155,70 @@ void main() {
       expect(options, contains('if (!cardImage) clearCardFrames(context);'));
       // 先写临时名再改名：查词窗读不到半个文件。
       expect(options, contains('tmp.renameTo(target)'));
-      // 回收排在写盘之后（同一条单线程队列）。
+      // 回收排在写盘之后（同一条单线程队列），写完再转回主线程回收。
       expect(
         body(svc, 'private void releaseFrame()'),
-        contains('cardWriter.execute(frame::recycle);'),
+        contains('() -> mainHandler.post(frame::recycle)'),
       );
+      expect(
+        body(svc, 'private void releaseFrame()'),
+        contains('cardWriter.execute(recycleOnMain);'),
+      );
+    });
+
+    // 反馈 v0de7i39_3 / J3eTuO_fTi / IeECC-5k_S / fugnhirKuO：异步 removeView 之后
+    // 主线程仍有排队的重绘走 SelectionView.onDraw，定格帧却已在 cardWriter 线程回收，
+    // libhwui SIGABRT「cannot access an invalid/free'd bitmap」。
+    test('定格帧只在主线程、选取层同步摘除之后回收', () {
+      final String svc = read('ScreenOcrService.java');
+      final String remove = body(svc, 'private void removeSelectionView()');
+      expect(
+        remove,
+        contains('windowManager.removeViewImmediate(selectionView);'),
+      );
+      expect(remove, isNot(contains('windowManager.removeView(')));
+      final String release = body(svc, 'private void releaseFrame()');
+      // 不许在任何线程上直接 frame.recycle()（只能经 mainHandler.post）。
+      expect(release, isNot(contains('frame.recycle()')));
+      expect(release, isNot(contains('cardWriter.execute(frame::recycle)')));
+      // 每个 releaseFrame 调用点之前都已拆掉选取层。
+      for (final String caller in <String>[
+        'public void onDestroy()',
+        'private void finishFlow()',
+      ]) {
+        final String b = body(svc, caller);
+        final int rm = b.indexOf('removeSelectionView();');
+        final int rel = b.indexOf('releaseFrame();');
+        expect(rm, isNot(-1), reason: caller);
+        expect(rel, greaterThan(rm), reason: '$caller：先拆选取层再放定格帧');
+      }
+      expect(
+        RegExp(r'releaseFrame\(\);').allMatches(svc).length,
+        2,
+        reason: '新增 releaseFrame 调用点要先 removeSelectionView，并补进上面的列表',
+      );
+    });
+
+    // 同类收口：自绘位图又会回收它的悬浮层，一律同步摘除（异步 removeView 会让排队中的
+    // onDraw 画到已回收位图）。
+    test('画位图且回收位图的悬浮层不用异步 removeView', () {
+      final List<File> sources = Directory(javaRoot)
+          .listSync()
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.java'))
+          .toList();
+      final List<String> offenders = <String>[];
+      for (final File f in sources) {
+        final String src = f.readAsStringSync();
+        final bool drawsBitmapInView =
+            src.contains('void onDraw(') && src.contains('drawBitmap(');
+        final bool recycles =
+            src.contains('.recycle()') || src.contains('::recycle');
+        if (drawsBitmapInView && recycles && src.contains('.removeView(')) {
+          offenders.add(f.path);
+        }
+      }
+      expect(offenders, isEmpty);
     });
 
     test('点字：路径 + 文本块 + 行框随 Intent 交给查词窗；块框来自 ML Kit 块之并', () {

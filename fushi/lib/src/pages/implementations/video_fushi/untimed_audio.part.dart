@@ -135,8 +135,8 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
       if (source == null) {
         throw const UntimedVoiceDetectionException('no media source');
       }
-      // 只有视频本身改走中继时才有登记要等；纯音频源直连（与制卡同口径）。
-      if (audioOnly == null) await input.routeReady;
+      // 视频与外挂音轨都可能改走中继（与制卡同口径），用之前等登记就位。
+      await input.routeReady;
       final ({int startMs, int durationMs}) analysis =
           untimedVoiceAnalysisWindow(
             positionMs: anchor.lookupPositionMs,

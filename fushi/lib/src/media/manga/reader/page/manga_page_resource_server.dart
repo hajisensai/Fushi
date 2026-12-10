@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
     show kMangaUpscaleQueryParam;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:path/path.dart' as p;
@@ -69,23 +70,21 @@ final class MangaPageResourceServer {
 
   static WebResourceResponse _notFound(String reason) {
     debugPrint('[MangaFushi] 404: $reason');
-    return WebResourceResponse(
+    return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 404,
       reasonPhrase: 'Not Found',
       headers: <String, String>{'Access-Control-Allow-Origin': '*'},
-      data: Uint8List(0),
     );
   }
 
   static WebResourceResponse _forbidden(String reason) {
     debugPrint('[MangaFushi] 403: $reason');
-    return WebResourceResponse(
+    return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 403,
       reasonPhrase: 'Forbidden',
       headers: <String, String>{'Access-Control-Allow-Origin': '*'},
-      data: Uint8List(0),
     );
   }
 
@@ -123,7 +122,7 @@ final class MangaPageResourceServer {
               quality: mangaFitQualityOf(url),
               pageIndex: pageIndex,
             );
-            return WebResourceResponse(
+            return await webViewResponse(
               contentType: 'image/jpeg',
               statusCode: 200,
               reasonPhrase: 'OK',
@@ -143,7 +142,7 @@ final class MangaPageResourceServer {
           pageIndex: pageIndex,
           quality: mangaFitQualityOf(url),
         );
-        return WebResourceResponse(
+        return await webViewResponse(
           contentType: fitted != null
               ? 'image/jpeg'
               : (page ??= await pageSession.page(pageIndex)).contentType,
@@ -159,11 +158,10 @@ final class MangaPageResourceServer {
         );
       } on Object catch (error, stackTrace) {
         ErrorLogService.instance.log('MangaFushiPage.page', error, stackTrace);
-        return WebResourceResponse(
+        return webViewEmptyResponse(
           contentType: 'text/plain',
           statusCode: 502,
           reasonPhrase: 'Bad Gateway',
-          data: Uint8List(0),
         );
       }
     }
@@ -186,15 +184,26 @@ final class MangaPageResourceServer {
       pageIndex: pageIndex,
       quality: mangaFitQualityOf(url),
     );
-    return WebResourceResponse(
-      contentType: fitted != null ? 'image/jpeg' : _mangaMimeForPath(filePath),
+    const Map<String, String> localHeaders = <String, String>{
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'max-age=3600',
+    };
+    if (fitted == null) {
+      // 不缩的原图：Android 上直接交路径给 WebView 读（BUG-5671），不经 Dart 内存。
+      return webViewFileResponse(
+        File(filePath),
+        contentType: _mangaMimeForPath(filePath),
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: localHeaders,
+      );
+    }
+    return webViewResponse(
+      contentType: 'image/jpeg',
       statusCode: 200,
       reasonPhrase: 'OK',
-      headers: <String, String>{
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'max-age=3600',
-      },
-      data: fitted ?? await File(filePath).readAsBytes(),
+      headers: localHeaders,
+      data: fitted,
     );
   }
 
@@ -208,7 +217,7 @@ final class MangaPageResourceServer {
     final WebResourceResponse? response = await interceptRequest(request.url);
     if (response == null) return null;
     return CustomSchemeResponse(
-      data: response.data ?? Uint8List(0),
+      data: await webViewResponseBody(response),
       contentType: response.contentType ?? 'application/octet-stream',
       contentEncoding: response.contentEncoding ?? 'binary',
     );

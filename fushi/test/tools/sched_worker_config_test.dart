@@ -957,4 +957,37 @@ void main() {
       isNull,
     );
   });
+  // BUG-6029: what a test batch that ran no test said of the machine.
+  test('distNodeRefusalLine: a held file or refused access is the machine; '
+      'a red of the code is not', () {
+    expect(
+      distNodeRefusalLine(
+        'Flutter failed to delete file at "C:/Users/fushitest/.fushi-worker/'
+        'work/fushi/build/native_assets/windows/sqlite3.dll". The flutter '
+        'tool cannot access the file or directory.\n'
+        'Please ensure that the SDK and/or project is installed in a '
+        'location that has read/write permissions for the current user.',
+      ),
+      startsWith('Flutter failed to delete file'),
+    );
+    expect(
+      distNodeRefusalLine(
+        'The process cannot access the file because it is being used by '
+        'another process.',
+      ),
+      isNotNull,
+    );
+    expect(distNodeRefusalLine('另一个程序正在使用此文件，进程无法访问。'), isNotNull);
+    expect(
+      distNodeRefusalLine('The path contains an untrusted mount point.'),
+      isNotNull,
+      reason: 'what distMachineFailureLine says too',
+    );
+    expect(
+      distNodeRefusalLine(
+        "lib/a.dart:3:5: Error: Undefined name 'x'.\nSome tests failed.",
+      ),
+      isNull,
+    );
+  });
 }

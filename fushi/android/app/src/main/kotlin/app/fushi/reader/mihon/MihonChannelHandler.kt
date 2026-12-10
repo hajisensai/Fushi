@@ -18,15 +18,10 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektModule
-import uy.kohesive.injekt.api.InjektRegistrar
 import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.addSingletonFactory
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
@@ -57,21 +52,7 @@ class MihonChannelHandler(private val app: Application) {
     init {
         CloudflareChallengeCoordinator.initialize(app)
         Injekt = InjektScope(DefaultRegistrar())
-        Injekt.importModule(
-            object : InjektModule {
-                override fun InjektRegistrar.registerInjectables() {
-                    addSingleton(app)
-                    addSingletonFactory { NetworkHelper(app) }
-                    addSingletonFactory {
-                        Json {
-                            ignoreUnknownKeys = true
-                            explicitNulls = false
-                            coerceInputValues = true
-                        }
-                    }
-                }
-            },
-        )
+        Injekt.importModule(MihonInjektModule(app))
     }
 
     /** 拿到生成代码（FushiEngineChannels）按清单名建好的 mihon 通道，交回它的 handler。 */

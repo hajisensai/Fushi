@@ -770,12 +770,12 @@ void main() {
           (_Call c) => _fail(
             1,
             '$kDistAliveMarker\nsome warning\n',
-            'one\n$kDistAliveMarker\ntwo\n$_exit 1\n',
+            '{"one":1}\n$kDistAliveMarker\n{"two":2}\n$_exit 1\n',
           ),
           units: <String>['test/a_test.dart', 'test/b_test.dart'],
           lines: lines,
         );
-        expect(lines, <String>['one', 'two']);
+        expect(lines, <String>['{"one":1}', '{"two":2}']);
         expect(logs, isNot(contains(kDistAliveMarker)));
         expect(logs, contains('some warning'));
         expect(r.exitCode, 1);
@@ -878,17 +878,81 @@ void main() {
       );
     });
 
+    // BUG-6029: wight-win ended every batch in 40 s with its exit line's 1
+    // and not one test event: its sqlite3.dll was held by a process outside
+    // the batch. Taken for a verdict, 1017 suites went down as new reds.
+    group('a test batch that ran no test (BUG-6029)', () {
+      const String held =
+          'Flutter failed to delete file at "C:/Users/fushitest/'
+          '.fushi-worker/work/fushi/build/native_assets/windows/sqlite3.dll". '
+          'The flutter tool cannot access the file or directory.\n'
+          '::fushi-dist peak-none:: process memory unreadable here\n';
+
+      test('the machine refusing it (a held file): infra, machine', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(1, held, '$_exit 1\n'),
+        );
+        expect(r.infraKind, SchedRemoteFailureKind.machine);
+        expect(r.infra, contains('ran no test'));
+        expect(r.infra, contains('sqlite3.dll'));
+      });
+
+      test('no word of why: infra, noEvents -- never a verdict', () async {
+        final List<String> lines = <String>[];
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(1, 'Oops\n', 'not json\n$_exit 1\n'),
+          lines: lines,
+        );
+        expect(r.infraKind, SchedRemoteFailureKind.noEvents);
+        expect(r.infra, contains('ran no test (no test event, exit 1)'));
+        expect(lines, <String>['not json'], reason: 'output still streams');
+        // Without an exit line (an older shim) the same.
+        expect(
+          (await run((_Call c) => _fail(1, 'Oops\n'))).infraKind,
+          SchedRemoteFailureKind.noEvents,
+        );
+      });
+
+      test('a red with test events is a verdict; so is a green with none, '
+          'and an analyze or build has no test events to miss', () async {
+        final SchedRemoteResult red = await run(
+          (_Call c) => _fail(1, held, '{"type":"start"}\n$_exit 1\n'),
+        );
+        expect(red.infra, isNull);
+        expect(red.exitCode, 1);
+        final SchedRemoteResult green = await run(
+          (_Call c) => _fail(0, '', '$_exit 0\n'),
+        );
+        expect(green.infra, isNull);
+        expect(green.exitCode, 0);
+        final SchedRemoteResult build = await run(
+          (_Call c) => _fail(1, held, 'FAILURE\n$_exit 1\n'),
+          work: const SchedBuildWork(
+            tool: 'flutter',
+            args: <String>['apk', '--debug'],
+            toolchain: DistToolchain.android,
+          ),
+        );
+        expect(build.infra, isNull);
+        expect(build.exitCode, 1);
+      });
+    });
+
     group('the exit line (BUG-5974)', () {
       test('says the verdict: a 255 of the work\'s own is red, never a '
           'dropped link, and the line is no output of the step', () async {
         final List<String> lines = <String>[];
         final SchedRemoteResult r = await run(
-          (_Call c) => _fail(255, 'Some tests failed.\n', 'one\n$_exit 255\n'),
+          (_Call c) => _fail(
+            255,
+            'Some tests failed.\n',
+            '{"type":"start"}\n$_exit 255\n',
+          ),
           lines: lines,
         );
         expect(r.infra, isNull);
         expect(r.exitCode, 255);
-        expect(lines, <String>['one']);
+        expect(lines, <String>['{"type":"start"}']);
       });
 
       test('rules over ssh\'s own code: the link dropped after the work '
@@ -902,7 +966,7 @@ void main() {
 
       test('rules over a turn-down tag: the work ran', () async {
         final SchedRemoteResult r = await run(
-          (_Call c) => _fail(75, 'busy: x\n', '$_exit 75\n'),
+          (_Call c) => _fail(75, 'busy: x\n', '{"type":"start"}\n$_exit 75\n'),
         );
         expect(r.infra, isNull);
         expect(r.exitCode, 75);

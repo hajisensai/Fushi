@@ -960,6 +960,36 @@ String? distMachineFailureLine(String output) {
   return null;
 }
 
+/// Output of a test batch that ran no test (no event of `flutter test
+/// --reporter json` came back) that says the machine itself would not let
+/// it -- a file of the checkout held by a process outside the batch, access
+/// refused -- or what [distMachineFailureLine] says: the line that says so,
+/// or null. Such a batch is no verdict on its units; the node is
+/// quarantined at once (BUG-6029: wight-win ended every batch in 40 s with
+/// `Flutter failed to delete file at ".../native_assets/windows/
+/// sqlite3.dll". The flutter tool cannot access the file or directory.`,
+/// and 1017 suites went down as new reds that never started).
+///
+/// Read only for a batch with no test event: a test's own output may say
+/// any of these.
+String? distNodeRefusalLine(String output) {
+  final String? machine = distMachineFailureLine(output);
+  if (machine != null) return machine;
+  for (final String line in output.split('\n')) {
+    final String l = line.toLowerCase();
+    if (l.contains('failed to delete file') ||
+        l.contains('cannot access the file') ||
+        l.contains('being used by another process') ||
+        l.contains('access is denied') ||
+        l.contains('device or resource busy') ||
+        line.contains('拒绝访问') ||
+        line.contains('另一个程序正在使用此文件')) {
+      return line.trim();
+    }
+  }
+  return null;
+}
+
 /// [stderr] of a `--progress` git command with each `\r`-redrawn line
 /// reduced to its last state (the log keeps what was finally shown).
 String distCollapseProgress(String stderr) => stderr

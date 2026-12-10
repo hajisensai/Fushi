@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -1198,21 +1199,23 @@ class DictionaryPopupWebViewState
   /// Android / Windows 拦截器的词条投递响应：跨源（文档是 file:// / opaque origin）
   /// 必须带 `Access-Control-Allow-Origin`；`no-store` 让共享的 HTTP 缓存不留这份一次性
   /// 字节。令牌过期 / 路径不认识回 404，页面侧 `fetch` 失败，但它本来就按令牌作废。
-  WebResourceResponse _entriesWebResourceResponse(Uri url) {
+  Future<WebResourceResponse> _entriesWebResourceResponse(Uri url) {
     final Uint8List? bytes = _entriesPayloadFor(url);
     if (bytes == null) {
-      return WebResourceResponse(
-        contentType: 'text/plain',
-        statusCode: 404,
-        reasonPhrase: 'Not Found',
-        headers: const <String, String>{
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-store',
-        },
-        data: Uint8List(0),
+      return Future<WebResourceResponse>.value(
+        webViewEmptyResponse(
+          contentType: 'text/plain',
+          statusCode: 404,
+          reasonPhrase: 'Not Found',
+          headers: const <String, String>{
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          },
+        ),
       );
     }
-    return WebResourceResponse(
+    // 词条 JSON 大查询可到数 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+    return webViewResponse(
       contentType: 'application/json',
       contentEncoding: 'utf-8',
       statusCode: 200,

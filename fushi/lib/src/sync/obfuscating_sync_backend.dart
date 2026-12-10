@@ -68,7 +68,8 @@ class ObfuscatingSyncBackend extends SyncBackend
   // 布局（根默认在本用户、本 app 私有的缓存目录下，不在多用户共享的 /tmp）：
   //   <appCache>/fushi_sync_obf/
   //     p_<pid>_<rand>/                每个进程一个槽位，目录本身被所有者进程锁着
-  //       obf_up_<rand>/blob           单次上传 / 下载的临时目录
+  //       work/                        槽位的工作子目录（锁住的目录里不直接放东西，BUG-6007）
+  //         obf_up_<rand>/blob         单次上传 / 下载的临时目录
   //     p_<pid>_<rand>.<随机>.claim/    认领中的临时名（锁住后改名到位）
 
   /// 本功能独占的临时根目录名（位于 app 私有缓存目录下）。
@@ -188,7 +189,7 @@ class ObfuscatingSyncBackend extends SyncBackend
         '$_slotPrefix${pid}_${_random.nextInt(1 << 32).toRadixString(36)}',
       );
       // 锁在进程存活期间一直持着：随进程退出才由 OS 释放。
-      if (lock != null) return _TempSlot(Directory(lock.path), lock, swept);
+      if (lock != null) return _TempSlot(lock, swept);
     }
   }
 
@@ -273,19 +274,21 @@ class ObfuscatingSyncBackend extends SyncBackend
 
   Future<File> _createTempFile(String prefix) async {
     final Directory area = _slotArea ?? await defaultTempRoot();
-    _TempSlot slot = await _claimSlot(area);
-    if (!await slot.dir.exists()) {
-      // 槽位被外部删了（系统清缓存）：放掉旧锁，重新认领一个。
+    while (true) {
+      final _TempSlot slot = await _claimSlot(area);
+      final Directory? work = slot.lock.workDirectory();
+      if (work != null) {
+        final Directory dir = await work.createTemp(prefix);
+        return File(p.join(dir.path, _blobName));
+      }
+      // 槽位被外部整个删了（系统清缓存）：放掉旧锁，重新认领一个。
       final String key = area.absolute.path;
       final Future<_TempSlot>? current = _slots[key];
       if (current != null && identical(await current, slot)) {
         _slots.remove(key);
         slot.lock.release();
       }
-      slot = await _claimSlot(area);
     }
-    final Directory dir = await slot.dir.createTemp(prefix);
-    return File(p.join(dir.path, _blobName));
   }
 
   Future<void> _deleteTemp(File tmp) async {
@@ -551,13 +554,12 @@ class ObfuscatingSyncBackend extends SyncBackend
       _inner.deleteAsset(id, isFolder: isFolder);
 }
 
-/// 本进程在某个临时根下认领的槽位：[dir] 存放本进程的临时目录，[lock] 是绑在 [dir]
-/// 本身上的目录锁，进程存活期间一直持着（别的进程据此判活）。[sweptDead] 是认领时删掉
-/// 的死槽位数。
+/// 本进程在某个临时根下认领的槽位：[lock] 是绑在槽位目录本身上的目录锁，进程存活期间
+/// 一直持着（别的进程据此判活）；本进程的临时目录放在它的工作子目录里
+/// （[ProcessDirectoryLock.workDirectory]）。[sweptDead] 是认领时删掉的死槽位数。
 class _TempSlot {
-  _TempSlot(this.dir, this.lock, this.sweptDead);
+  _TempSlot(this.lock, this.sweptDead);
 
-  final Directory dir;
   final ProcessDirectoryLock lock;
   final int sweptDead;
 }

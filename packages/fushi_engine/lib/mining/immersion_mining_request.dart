@@ -566,6 +566,7 @@ class ImmersionMiningRequest {
   /// 而制卡请求必须在点击当下**同步**入队（连续点击按序、换集前冻结输入）。所以
   /// 调用方当场把 [mediaSource] 改写成中继形式、把登记作为 Future 挂在这里，引擎
   /// 在队列里轮到本任务、构造 ffmpeg 参数之前先等它。它从不失败（宿主自己兜错）。
+  /// [audioSource]（在线源的外挂音轨）同样经中继时，这一个信号同时覆盖它的登记。
   final Future<void>? mediaSourceRouteReady;
 
   /// [fields] 里登记的词典媒体（外字等，`dictionaryMedia`）落进 Anki 媒体缓存完成的

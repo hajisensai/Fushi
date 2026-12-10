@@ -39,7 +39,11 @@ import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
+import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart'
+    show FloatingLyricLookupNotifier;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
@@ -407,6 +411,11 @@ class GlobalLookupController {
   // 对话框能加减前后句。每次根查词重置（_lookupExternal）。
   CapturedSentenceContext? _currentCapturedContext;
   OverlayMiningHandler? _currentMiningHandler;
+  // 拍板台 8ldy3d8XFA（反馈 9Jp-BAvUxp）：这次根查词的宿主模块——由发起查词的调用方声明
+  // （[lookupText] 的 hostModule；热键 / 悬浮球 / 截屏识字等不属于任何模块的为 null）。
+  // 唯一用途是「制卡后行为」按它归行（[_afterMineAcceptedFor]）。每次根查词重置
+  // （_lookupExternal），关卡清空。
+  ModuleId? _currentHostModule;
   // 拍板 design-cross-app-audio-desktop：本次**应用外**查词那一刻钉住的最近一段其他 app
   // 声音（跨应用语音缓存开着才有；调用方没给的表面——应用内文字、galgame——为 null）。
   // 默认制卡 / 覆写据此截出查词前最后一句语音当句子音频，查词卡的「调整句子音频」面板
@@ -1474,9 +1483,14 @@ class GlobalLookupController {
   ///
   /// [sentenceAudio]：调用方在查词那一刻钉住的跨应用语音快照（只有查的是**其他应用**
   /// 里的文字时才给，见 [CrossAppAudioCapture.snapshot]）；默认制卡路径据此带句子音频。
+  ///
+  /// [hostModule]：发起这次查词的宿主模块（galgame 台词浮窗 = 游戏、网页视频 = 视频、
+  /// 音乐桌面歌词 = 音乐……），「制卡后行为」按它那一行处理这张卡；null = 不属于任何
+  /// 模块的查词（归「查词」那行）。游戏内查词卡（galCard 路由）恒归游戏。
   Future<bool> lookupText(
     String text, {
     String sentence = '',
+    ModuleId? hostModule,
     Rect? anchorScreenRect,
     GlobalLookupPhysicalPlacement? physicalPlacement,
     bool autoRead = true,
@@ -1495,6 +1509,7 @@ class GlobalLookupController {
       () => _lookupTextRouted(
         text,
         sentence: sentence,
+        hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
@@ -1510,6 +1525,7 @@ class GlobalLookupController {
   Future<bool> _lookupTextRouted(
     String text, {
     required String sentence,
+    required ModuleId? hostModule,
     required Rect? anchorScreenRect,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
@@ -1561,6 +1577,7 @@ class GlobalLookupController {
       shown = await _lookupExternal(
         term,
         sentence: sentence,
+        hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
@@ -1645,6 +1662,39 @@ class GlobalLookupController {
     return route == _activeRoute && GlobalLookupChannel.isRouteValid(route);
   }
 
+  /// 「制卡后行为」（拍板台 8ldy3d8XFA）在顶层查词窗口上的出口：[origin] 那张卡收下后，
+  /// 按它所属模块那一行的设置关窗。游戏内查词卡（galCard）恒归「游戏」行；其余按发起
+  /// 查词的调用方声明的 [hostModule]（galgame 台词浮窗 = 游戏、网页视频 = 视频、音乐
+  /// 桌面歌词 = 音乐），不属于任何模块的（热键 / 悬浮球 / 截屏识字等）归「查词」行——与
+  /// app 内弹窗栈同一判据（[afterMiningPopupModuleFor]）。卡已关 / 换了词就不动（别把
+  /// 后来的查词关掉）。「关闭、不续播」先撤查词暂停标记（音乐桌面歌词的暂停方听
+  /// [FloatingLyricLookupNotifier.lookupPauseDropped]，与 app 内悬浮歌词宿主同一信号），
+  /// 关窗后的 hidden 回调就不续播。
+  VoidCallback _afterMineAcceptedFor(
+    GlobalLookupRoute origin,
+    ModuleId? hostModule,
+  ) => () {
+    if (!mineOriginOnScreen(origin)) return;
+    applyAfterMiningPopupAction(
+      ReaderFushiSource.instance.afterMiningPopupAction(
+        afterMiningRowFor(origin, hostModule),
+      ),
+      dropPauseMark:
+          FloatingLyricLookupNotifier.instance.notifyLookupPauseDropped,
+      closeAll: () => unawaited(GlobalLookupChannel.hide()),
+    );
+  };
+
+  /// 顶层查词窗口里 [origin] 那张卡听「制卡后行为」的哪一行：galCard 恒归游戏，其余按
+  /// 调用方声明的 [hostModule] 经 [afterMiningPopupModuleFor] 归行（null → 查词）。
+  @visibleForTesting
+  static ModuleId afterMiningRowFor(
+    GlobalLookupRoute origin,
+    ModuleId? hostModule,
+  ) => afterMiningPopupModuleFor(
+    origin.source == 'galCard' ? ModuleId.games : hostModule,
+  );
+
   /// BUG-3652 续：制卡回包时「发起它的那张卡还在不在」——[origin] 是派发时捕获的
   /// 查词 route；真正关窗（[_onOverlayHidden]）与下一次查词（[_activateRoute]）都会
   /// 作废它，所以「仍是当前 route 且有效」就是这张卡还在屏上。
@@ -1694,6 +1744,7 @@ class GlobalLookupController {
   Future<bool> _lookupExternal(
     String text, {
     required String sentence,
+    ModuleId? hostModule,
     Rect? anchorScreenRect,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
@@ -1742,6 +1793,7 @@ class GlobalLookupController {
       _currentSentence = sentence;
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
+      _currentHostModule = hostModule;
       // 默认制卡路径据此带句子音频；带委托的表面（截屏识字、galgame、网页视频）由委托
       // 自己决定（截屏识字的委托拿的是同一份快照）。查词卡的「调整句子音频」面板两种
       // 表面都读它（拍板 design-cross-app-audio-trim-ui）——调用方不给就没有面板。
@@ -2194,6 +2246,7 @@ class GlobalLookupController {
     _originFloorLeft = 0;
     _originFloorTop = 0;
     _currentMiningHandler = null;
+    _currentHostModule = null;
     _currentCapturedContext = null;
     _currentExcursion = null;
     glog('overlayHidden: dismissed — reveal state reset');
@@ -2539,6 +2592,10 @@ class GlobalLookupController {
           _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)
           ? _editMineSentenceInMainWindow
           : null,
+      onMineAccepted: _afterMineAcceptedFor(
+        GlobalLookupChannel.currentRoute,
+        _currentHostModule,
+      ),
     )) {
       return;
     }

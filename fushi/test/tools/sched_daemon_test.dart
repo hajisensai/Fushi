@@ -1388,6 +1388,132 @@ void main() {
       });
     }
 
+    // BUG-6029: wight-win ended every batch in 40 s with no test event --
+    // its sqlite3.dll held by a process outside the batch -- and each went
+    // down as a verdict: 1017 suites were "new reds" that never started.
+    group('a test batch that ran no test (BUG-6029)', () {
+      SchedRemoteResult ranNoTest(SchedRemoteFailureKind kind, String why) =>
+          SchedRemoteResult(
+            exitCode: 1,
+            ran: const Duration(seconds: 40),
+            infra: why,
+            infraKind: kind,
+          );
+
+      int quarantineLevel(String node) => SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: node,
+        address: 'fake:$node',
+      ).read().state.quarantineLevel;
+
+      test('the machine refusing it (a held file): its units run elsewhere, '
+          'no red, and the node is quarantined at once', () async {
+        final _FakeRemote bad = _FakeRemote('bad', slots: 1)
+          ..memTotalMb = 65536;
+        for (int i = 0; i < 4; i++) {
+          bad.scripted.add(
+            ranNoTest(
+              SchedRemoteFailureKind.machine,
+              'ran no test (no test event, exit 1): the machine refuses it: '
+              'Flutter failed to delete file at "C:/w/work/fushi/build/'
+              'native_assets/windows/sqlite3.dll". The flutter tool cannot '
+              'access the file or directory.',
+            ),
+          );
+        }
+        final _FakeRemote good = _FakeRemote('good', slots: 1)
+          ..memTotalMb = 65536
+          ..autoFinish = true
+          ..probeGate = Completer<void>();
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[bad, good],
+          quarantineFor: const Duration(hours: 1),
+        );
+        final SchedClient c = await connect();
+        SchedNode node(String n) =>
+            d.debugWorld().nodes.singleWhere((SchedNode x) => x.name == n);
+        await _until(() => node('bad').healthy);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(3, localAllowed: false)),
+        );
+        await _until(() => bad.runCount >= 1 && !node('bad').healthy);
+        expect(bad.runCount, 1, reason: 'one refusal is enough');
+        expect(node('bad').unhealthyWhy, contains('quarantined'));
+        expect(node('bad').unhealthyWhy, contains('sqlite3.dll'));
+        expect(quarantineLevel('bad'), 1, reason: 'in the shared record');
+        good.probeGate!.complete();
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(bad.runCount, 1, reason: 'nothing more goes to it');
+        expect(ev.whereType<SchedJobEnded>(), isEmpty);
+        expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+        final List<SchedRemoteDone> done = ev
+            .whereType<SchedRemoteDone>()
+            .toList();
+        expect(done, isNotEmpty);
+        expect(done.every((SchedRemoteDone e) => e.node == 'good'), isTrue);
+        expect(done.every((SchedRemoteDone e) => e.exitCode == 0), isTrue);
+        expect(
+          ev.whereType<SchedRemoteLost>().single.why,
+          contains('machine: ran no test'),
+          reason: 'no verdict: its units were given back, not failed',
+        );
+      });
+
+      test('no word of why: one is no verdict and the units go elsewhere; '
+          'two in a row quarantine the node', () async {
+        final _FakeRemote bad = _FakeRemote('bad', slots: 1)
+          ..memTotalMb = 65536;
+        for (int i = 0; i < 4; i++) {
+          bad.scripted.add(
+            ranNoTest(
+              SchedRemoteFailureKind.noEvents,
+              'ran no test (no test event, exit 1)',
+            ),
+          );
+        }
+        final _FakeRemote good = _FakeRemote('good', slots: 1)
+          ..memTotalMb = 65536
+          ..autoFinish = true
+          ..probeGate = Completer<void>();
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[bad, good],
+          quarantineFor: const Duration(hours: 1),
+        );
+        final SchedClient c = await connect();
+        SchedNode node(String n) =>
+            d.debugWorld().nodes.singleWhere((SchedNode x) => x.name == n);
+        await _until(() => node('bad').healthy);
+        final List<SchedJobEvent> a = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => bad.runCount == 1);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(node('bad').healthy, isTrue, reason: 'one may be the job');
+        expect(quarantineLevel('bad'), 0);
+        final List<SchedJobEvent> b = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => bad.runCount == 2 && !node('bad').healthy);
+        expect(node('bad').unhealthyWhy, contains('quarantined'));
+        expect(quarantineLevel('bad'), 1);
+        good.probeGate!.complete();
+        for (final List<SchedJobEvent> ev in <List<SchedJobEvent>>[a, b]) {
+          await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+          expect(ev.whereType<SchedJobEnded>(), isEmpty);
+          expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+          expect(
+            ev.whereType<SchedRemoteDone>().map(
+              (SchedRemoteDone e) => (e.node, e.exitCode),
+            ),
+            <(String, int)>[('good', 0)],
+          );
+        }
+        expect(bad.runCount, 2);
+      });
+    });
+
     // Review of #4869: a daemon without develop's worker files probed a
     // trusted node anyway (installing none, asking its old scripts what they
     // lack) and wrote that into the machine's record.
@@ -3613,6 +3739,10 @@ class _FakeRemote implements SchedRemote {
   /// between batches (SchedRemoteResult.infraKind busy).
   final List<String> notStarted = <String>[];
 
+  /// Each entry: the next run() comes back at once with this result (a
+  /// test batch that ran no test, BUG-6029).
+  final List<SchedRemoteResult> scripted = <SchedRemoteResult>[];
+
   /// run() comes back at once with exit 0 instead of waiting for finish().
   bool autoFinish = false;
 
@@ -3772,6 +3902,9 @@ class _FakeRemote implements SchedRemote {
           memShort: short,
         ),
       );
+    }
+    if (scripted.isNotEmpty) {
+      return Future<SchedRemoteResult>.value(scripted.removeAt(0));
     }
     if (notStarted.isNotEmpty) {
       return Future<SchedRemoteResult>.value(

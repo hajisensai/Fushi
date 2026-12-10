@@ -982,7 +982,12 @@ class ImmersionMiningEngine {
     // catchError 把异常暂存后照常在末尾重抛：不这样的话，封面阶梯若先抛出，这个已在
     // 途的 Future 就成了 unhandled async error（Flutter 下直接上报成崩溃）。暂存 +
     // 重抛保持与串行版逐字一致的抛出语义。
-    final String? audioSrc = req.audioSource ?? src;
+    //
+    // 独立音频源与 [src] 同一口径取登记的替代地址（外挂音轨也经中继登记，是 HLS master
+    // 时同样解析成选中的那一档，见 [ffmpegRemoteInputFor]）。
+    final String? audioSrc = req.audioSource == null
+        ? src
+        : ffmpegRemoteInputFor(req.audioSource!);
     // 本地同源且音轨明确时，直接把原音轨与画面一起裁出，省掉 AAC 中间文件。
     // 未知默认轨仍交给原音频提取器选择；远端裁切、分离音频和外部音频保留原流程。
     final int? selectedAudio = resolveAudioMapIndex(
