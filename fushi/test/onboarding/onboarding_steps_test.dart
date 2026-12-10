@@ -131,47 +131,14 @@ void main() {
       );
     });
 
-    test('recommended pack unlocks lookup tutorials', () {
-      // 应用外全局查词教程归 lookup 模块管（模块关掉时连系统热键都不该装），
-      // 故要连带勾 lookup；应用内点击查词教程是能力，不受模块门控。
-      final List<OnboardingStepId> result = _steps(<OnboardingFeature>{
-        OnboardingFeature.recommendedPack,
-        OnboardingFeature.lookup,
-      }, globalLookupAvailable: true);
-      expect(
-        result,
-        containsAllInOrder(<OnboardingStepId>[
-          OnboardingStepId.recommendedPack,
-          OnboardingStepId.clickLookup,
-          OnboardingStepId.globalLookup,
-        ]),
-      );
-    });
-
     test('manual resources independently unlock lookup tutorials', () {
       final List<OnboardingStepId> result = _steps(<OnboardingFeature>{
         OnboardingFeature.manualResources,
         OnboardingFeature.lookup,
       }, globalLookupAvailable: true);
       expect(result, contains(OnboardingStepId.manualResources));
-      expect(result, isNot(contains(OnboardingStepId.recommendedPack)));
       expect(result, contains(OnboardingStepId.clickLookup));
       expect(result, contains(OnboardingStepId.globalLookup));
-    });
-
-    test('recommended pack and manual resources can both be selected', () {
-      final List<OnboardingStepId> result = _steps(<OnboardingFeature>{
-        OnboardingFeature.recommendedPack,
-        OnboardingFeature.manualResources,
-      });
-      expect(
-        result,
-        containsAllInOrder(<OnboardingStepId>[
-          OnboardingStepId.recommendedPack,
-          OnboardingStepId.manualResources,
-          OnboardingStepId.clickLookup,
-        ]),
-      );
     });
 
     test('global tutorial still follows its platform capability gate', () {
@@ -255,7 +222,6 @@ void main() {
         <OnboardingStepId>[
           OnboardingStepId.welcome,
           OnboardingStepId.features,
-          OnboardingStepId.recommendedPack,
           OnboardingStepId.manualResources,
           OnboardingStepId.reviewMethod,
           OnboardingStepId.anki,
@@ -387,7 +353,6 @@ void main() {
       expect(fushi, <OnboardingStepId>[
         OnboardingStepId.welcome,
         OnboardingStepId.features,
-        OnboardingStepId.recommendedPack,
         OnboardingStepId.manualResources,
         OnboardingStepId.reviewMethod,
         OnboardingStepId.onlineServices,
@@ -416,7 +381,6 @@ void main() {
         <OnboardingStepId>[
           OnboardingStepId.welcome,
           OnboardingStepId.features,
-          OnboardingStepId.recommendedPack,
           OnboardingStepId.manualResources,
           OnboardingStepId.anki,
           OnboardingStepId.onlineServices,
@@ -562,7 +526,6 @@ void main() {
         steps,
         isNot(
           anyOf(<Matcher>[
-            contains(OnboardingStepId.recommendedPack),
             contains(OnboardingStepId.manualResources),
             contains(OnboardingStepId.reviewMethod),
             contains(OnboardingStepId.anki),

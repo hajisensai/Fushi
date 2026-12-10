@@ -17,11 +17,10 @@ void main() {
   const String lib = 'lib/src';
   String read(String rel) => File('$lib/$rel').readAsStringSync();
 
-  // 推荐包的全部 app 内发起点。新增发起点时加进来。
+  // 推荐包的全部 app 内发起点。新增发起点时加进来（新手引导那一步与设置 › 通用的
+  // 下载行已于 2026-12-10 下线，只剩首页迷你条）。
   const List<String> entryFiles = <String>[
-    'pages/implementations/onboarding_wizard_page.dart',
     'onboarding/recommended_pack_download_mini_bar.dart',
-    'settings/settings_schema_system.dart',
   ];
 
   for (final String rel in entryFiles) {
@@ -29,13 +28,6 @@ void main() {
       expect(read(rel), isNot(contains('runBackupImportFlowForFile(')));
     });
   }
-
-  test('onboarding pack step imports through importRecommendedPackFile', () {
-    expect(
-      read('pages/implementations/onboarding_wizard_page.dart'),
-      contains('await importRecommendedPackFile('),
-    );
-  });
 
   test('the shared pack import preselects merge and never presets the app '
       'entries', () {

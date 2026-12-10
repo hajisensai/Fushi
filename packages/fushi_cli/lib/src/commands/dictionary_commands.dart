@@ -101,39 +101,6 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         render: _renderDictInstall,
       ),
       CtlCommandSpec(
-        name: 'pack',
-        summary: '推荐包（词典 + 发音库整包，约 9.5 GB）下载进度与状态',
-        build: _buildPackStatus,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
-        name: 'pack-download',
-        summary: '下载（或续传）推荐包；后台任务，--wait 等完（pack 查进度、pack-cancel 取消）',
-        configure: _configurePackDownload,
-        build: _buildPackDownload,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
-        name: 'pack-cancel',
-        summary: '取消推荐包下载（保留半截文件，下次 pack-download 续传）',
-        build: _buildPackCancel,
-        render: _renderPackCancel,
-      ),
-      CtlCommandSpec(
-        name: 'pack-import',
-        summary: '导入已下载的推荐包（必须显式给 --merge 或 --replace，需 --yes；完成后 app 自动重启）',
-        configure: _configurePackImport,
-        build: _buildPackImport,
-        render: _renderPackImport,
-      ),
-      CtlCommandSpec(
-        name: 'pack-discard',
-        summary: '放弃已暂停的推荐包半截下载并删除文件（需 --yes）',
-        configure: _configureYes,
-        build: _buildPackDiscard,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
         name: 'rename',
         summary: '修改词典显示名（--reset 恢复包内名称）',
         usage: '<name>',
@@ -293,25 +260,6 @@ void _configureDictInstall(ArgParser parser) {
   parser
     ..addFlag('defaults', negatable: false, help: '安装默认勾选的那几本（跳过已装的）')
     ..addFlag('wait', negatable: false, help: '等安装跑完再返回逐本结果');
-}
-
-void _configurePackDownload(ArgParser parser) =>
-    parser.addFlag('wait', negatable: false, help: '等下载跑完再返回');
-
-void _configurePackImport(ArgParser parser) {
-  _configureYes(parser);
-  parser
-    ..addFlag('merge', negatable: false, help: '合并：保留本机数据，只补上包里有而本机没有的')
-    ..addFlag('replace', negatable: false, help: '覆盖：用推荐包替换本机资料库')
-    ..addMultiOption(
-      'category',
-      help: '只导入这些可挑选分类（可重复 / 逗号分隔，同 backup restore）；缺省全部',
-    )
-    ..addFlag(
-      'import-settings',
-      negatable: false,
-      help: '配合 --replace：连设置层一起导入（缺省保留本机设置）',
-    );
 }
 
 void _configureDictRename(ArgParser parser) {
@@ -488,50 +436,6 @@ CtlRequestSpec _buildDictInstall(CtlCommandContext c) {
       if (gloss != null) 'gloss': gloss,
       if (c.flag('wait')) 'wait': true,
     },
-  );
-}
-
-const String _pack = '/api/admin/dictionary-pack';
-
-CtlRequestSpec _buildPackStatus(CtlCommandContext c) =>
-    const CtlRequestSpec.get(_pack);
-
-CtlRequestSpec _buildPackDownload(CtlCommandContext c) => CtlRequestSpec.post(
-  '$_pack/download',
-  body: <String, Object?>{if (c.flag('wait')) 'wait': true},
-);
-
-CtlRequestSpec _buildPackCancel(CtlCommandContext c) =>
-    const CtlRequestSpec.post('$_pack/cancel');
-
-CtlRequestSpec _buildPackImport(CtlCommandContext c) {
-  final bool merge = c.flag('merge');
-  final bool replace = c.flag('replace');
-  if (merge == replace) {
-    throw const CtlUsageError('必须二选一：--merge（合并）或 --replace（覆盖）');
-  }
-  final List<String> categories = c.multiOption('category');
-  final bool importSettings = c.flag('import-settings');
-  if (importSettings && !replace) {
-    throw const CtlUsageError('--import-settings 只用于 --replace');
-  }
-  if (!c.flag('yes')) throw const CtlUsageError('导入推荐包会重启 app，需要 --yes 确认');
-  return CtlRequestSpec.post(
-    '$_pack/import',
-    body: <String, Object?>{
-      'confirm': true,
-      'mode': merge ? 'merge' : 'replace',
-      if (categories.isNotEmpty) 'categories': categories,
-      if (importSettings) 'importSettings': true,
-    },
-  );
-}
-
-CtlRequestSpec _buildPackDiscard(CtlCommandContext c) {
-  if (!c.flag('yes')) throw const CtlUsageError('放弃半截下载需要 --yes 确认');
-  return const CtlRequestSpec.delete(
-    _pack,
-    query: <String, String>{'confirm': 'true'},
   );
 }
 
@@ -742,34 +646,6 @@ Iterable<String> _installResultLines(List<Object?> results) sync* {
     yield '  ${r['key']}：${label[status] ?? status}$extra';
   }
 }
-
-String _renderPackStatus(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  const Map<String, String> stage = <String, String>{
-    'idle': '未下载',
-    'downloading': '下载中',
-    'paused': '已暂停（有半截文件，pack-download 续传）',
-    'downloaded': '已下载完成，等待导入（pack-import）',
-  };
-  final num progress = (data['progress'] as num?) ?? 0;
-  final num bytes = (data['receivedBytes'] as num?) ?? 0;
-  final List<String> lines = <String>[
-    '推荐包：${stage[data['stage']] ?? data['stage']}',
-    if (bytes > 0 || progress > 0)
-      '已收 ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-          '${progress > 0 ? '（${(progress * 100).round()}%）' : ''}',
-    if (data['error'] != null) '错误：${data['error']}',
-    if (data['finished'] == true && data['downloaded'] == false)
-      '下载未完成（被取消或失败）',
-    if (data['discarded'] == true) '已删除半截文件',
-  ];
-  return lines.join('\n');
-}
-
-String _renderPackCancel(Object? data) => '已请求取消推荐包下载（保留半截文件，可续传）';
-
-String _renderPackImport(Object? data) =>
-    data is Map ? '${data['message']}' : renderCtlJson(data);
 
 String _renderDictSearch(Object? data) {
   if (data is! Map) return renderCtlJson(data);

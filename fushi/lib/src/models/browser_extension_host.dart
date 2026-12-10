@@ -488,8 +488,6 @@ class BrowserExtensionHost {
       dictionarySourceLanguages: _context.dictRepo.dictionaries.map(
         (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
       ),
-      // 这里读的是**已装词典**（引导早已走完），不是引导里的推荐包勾选状态。
-      recommendedPackSelected: false,
     );
     return buildBrowserExtensionTestPage(
       sentence: kOnboardingSampleSentences[language]!,
