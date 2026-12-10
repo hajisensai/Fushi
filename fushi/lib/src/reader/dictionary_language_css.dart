@@ -154,10 +154,20 @@ String _escapeCssString(String value) => value
 /// 落到 `system-ui`）。规则必须排在 [dictionaryLanguageFontCss] 之后：它与 `:lang()`
 /// 规则同特异性且都带 `!important`，靠后写胜出。`[data-fushi-ui] :where(...)` 覆盖节点内
 /// 的子元素（子树里也匹配 `:lang()`），但放过 svg 图标。
-String dictionaryUiFontCss(List<String> chain) {
+///
+/// [suppressWeightSynthesis]：界面字体里有导入字体文件生效时为 true，理由同
+/// [dictionaryLanguageFontCss] 的同名参数——空态标题（600）等粗体界面串不能被 WebView
+/// 合成加粗成中空字形。词典那份只看词典字体是否导入，界面字体要单独判。
+String dictionaryUiFontCss(
+  List<String> chain, {
+  bool suppressWeightSynthesis = false,
+}) {
   final String families = chain.isEmpty
       ? 'system-ui, sans-serif'
       : '${chain.map((String f) => '"${_escapeCssString(f)}"').join(', ')}, sans-serif';
+  final String synthesis = suppressWeightSynthesis
+      ? ' ${ReaderCustomFontCss.noWeightSynthesisDeclarations}'
+      : '';
   return '[data-fushi-ui], [data-fushi-ui] :where(:not(svg, svg *)) '
-      '{ font-family: $families !important; }\n';
+      '{ font-family: $families !important;$synthesis }\n';
 }

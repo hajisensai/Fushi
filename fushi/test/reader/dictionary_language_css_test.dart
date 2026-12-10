@@ -185,6 +185,17 @@ void main() {
       expect(css, contains(':where(:not(svg, svg *))'));
     });
 
+    test('有导入的界面字体时关合成加粗，否则不动', () {
+      expect(
+        dictionaryUiFontCss(<String>['UI Font'], suppressWeightSynthesis: true),
+        contains('font-synthesis-weight: none'),
+      );
+      expect(
+        dictionaryUiFontCss(<String>['UI Font']),
+        isNot(contains('font-synthesis')),
+      );
+    });
+
     test('链为空（非 CJK 界面、没配 UI 字体）退回 system-ui，不跟词典兜底链', () {
       final String css = dictionaryUiFontCss(const <String>[]);
       expect(css, contains('system-ui, sans-serif'));

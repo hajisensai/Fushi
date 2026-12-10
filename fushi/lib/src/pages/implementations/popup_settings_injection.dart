@@ -511,8 +511,11 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
       locale: LocaleSettings.currentLocale.flutterLocale,
       platform: defaultTargetPlatform,
     ),
+    suppressWeightSynthesis: uiCss.faceSources.isNotEmpty,
   );
-  if (languageCss.isNotEmpty || css.fontFaces.isNotEmpty) {
+  if (languageCss.isNotEmpty ||
+      css.fontFaces.isNotEmpty ||
+      uiCss.fontFaces.isNotEmpty) {
     final String styleCss =
         '${css.fontFaces}\n${uiCss.fontFaces}\n$languageCss\n$uiRuleCss';
     final String styleJson = jsonEncode(styleCss);
