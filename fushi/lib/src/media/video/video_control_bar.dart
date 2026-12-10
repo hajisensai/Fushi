@@ -563,27 +563,16 @@ class _VideoControlBarState extends State<VideoControlBar> {
     final List<VideoBarMenuAction> actions = _menuActions(_laidOutPlan);
     final RenderObject? button = _moreButtonKey.currentContext
         ?.findRenderObject();
-    final NavigatorState navigator = Navigator.of(context);
-    final RenderObject? overlay = navigator.overlay?.context.findRenderObject();
-    if (actions.isEmpty || button is! RenderBox || overlay is! RenderBox) {
-      return;
-    }
-    // 相对 overlay 求按钮矩形（与 PopupMenuButton 同法）：沿途的界面缩放中和 transform
-    // 都折进 localToGlobal 的 ancestor 换算里，菜单贴着按钮弹出。
-    final Rect anchor = Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: overlay),
-      button.localToGlobal(
-        button.size.bottomRight(Offset.zero),
-        ancestor: overlay,
-      ),
-    );
+    if (actions.isEmpty || button is! RenderBox) return;
+    // 锚 = 按钮矩形；沿途的界面缩放中和 transform 由菜单路由在它自己的 Overlay 上
+    // 沿真实渲染变换链吸收，菜单贴着按钮弹出。
     _menuOpen = true;
     widget.onMenuOpenChanged?.call(true);
     final VideoBarMenuAction? chosen;
     try {
       chosen = await showFushiMenu<VideoBarMenuAction>(
         context: context,
-        position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+        positionBuilder: fushiMenuBoxPosition(button),
         items: <PopupMenuEntry<VideoBarMenuAction>>[
           for (final VideoBarMenuAction action in actions)
             PopupMenuItem<VideoBarMenuAction>(

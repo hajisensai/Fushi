@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/corpus/library_corpus_service.dart';
 import 'package:fushi/src/media/library_finish_marks.dart';
+import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
@@ -288,6 +289,7 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -2058,6 +2060,7 @@ class AppModel
       text: text,
       index: index,
       wordRect: wordRect,
+      hostModule: hostModule,
     )) {
       // 全局查词卡确实弹出来了：关卡回调（onHidden）只对弹出过的卡触发。
       onShown?.call();
@@ -2077,9 +2080,8 @@ class AppModel
   }
 
   @override
-  Future<AudiobookSessionStartRequest?> resolveAudiobookSessionStart(
-    String bookKey,
-  ) => newAudiobookSessionLauncher().resolve(bookKey);
+  Future<AudiobookLaunchResult> resolveAudiobookSessionStart(String bookKey) =>
+      newAudiobookSessionLauncher().resolve(bookKey);
 
   /// 音乐域（[MusicHost]）：音乐会话与伴随者、Apple Music 账号、在线音源插件、歌词、服务器曲目、
   /// 刮削 / MV / 响度扫描、音效与输出偏好。依赖经 [MusicContext]（本类实现）现取，它的通知接到
@@ -2344,6 +2346,33 @@ class AppModel
   /// configuredPath]。DB 尚未打开（init 在 resolve-data-roots 步就抛出），故重试是干净重跑。
   DataRootUnavailableException? get dataRootUnavailable => _dataRootUnavailable;
   DataRootUnavailableException? _dataRootUnavailable;
+
+  /// 降级屏 / 主库损坏屏「恢复更新前的数据」可选的还原点：本版本能打开的主库还原点，新的在前。
+  List<RestorePoint> restorePointsForRollback() =>
+      RestorePointStore(_databaseDirectory.path).compatibleMainDatabasePoints();
+
+  /// 与 [point] 出自同一次更新、要一起换回的复习库还原点（没有 = 复习库不动）。
+  RestorePoint? companionSrsRestorePoint(RestorePoint point) =>
+      RestorePointStore(_databaseDirectory.path).companionSrsPoint(point);
+
+  /// 把主库（与同一次更新的复习库）换回 [point]。只在开库被拒 / 失败的专屏上调用：
+  /// 先关掉这一代主库连接（连同登记在它上面的复习库存储；降级时 drift 的后台连接已经
+  /// 开着），再离线换文件；当前的库另存为回滚前还原点。之后由调用方重启 app。换不了时
+  /// 抛出、文件不动（或由下次启动补完）。
+  Future<void> rollbackToRestorePoint(RestorePoint point) async {
+    final RestorePointStore store = RestorePointStore(_databaseDirectory.path);
+    final RestorePoint? srs = store.companionSrsPoint(point);
+    try {
+      await _closeDatabaseSession();
+    } catch (e, stack) {
+      // 关不干净时文件仍被占着：rollback 写日志前的可改名探测会报错、什么都不动。
+      ErrorLogService.instance.log('AppModel.rollback.close', e, stack);
+    }
+    await store.rollback(<RestorePointRollbackPlan>[
+      RestorePointRollbackPlan(target: point),
+      if (srs != null) RestorePointRollbackPlan(target: srs),
+    ]);
+  }
 
   /// Clears the error state and re-runs [initialise].
   Future<void> retryInitialise() async {
@@ -2870,9 +2899,12 @@ class AppModel
   /// 已装词典：词典名 → 声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。单词音频 TTS 兜底按词条所在那本的词头语言定系统语音语言（`wordAudioTtsLanguageTagFor`，
   /// BUG-3669 / BUG-5946）；词典仓库没装载就抛（不当成「没装词典」）。
+  ///
+  /// 取此刻查词生效的那份词典（[lookupViewDictionaries]）：作品会话里词典的语言覆盖随作品
+  /// 配置走，定语言要与查出这条词条的词典同一份（BUG-6006）。
   @override
   Map<String, String?> get installedDictionaryLanguages => <String, String?>{
-    for (final Dictionary d in dictRepo.dictionaries)
+    for (final Dictionary d in lookupViewDictionaries)
       d.name: d.effectiveSourceLanguage,
   };
 
@@ -3859,6 +3891,11 @@ class AppModel
     StartupTimeline.mark('data-roots');
     debugPrint('[Fushi] init: Drift database');
     ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
+    // 更新前还原点的元数据记下写它的 app 版本（fushi_core 自己不知道版本号）。
+    RestorePointStore.appVersion = runningVersion;
+    // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的库旁旧快照：在主库与复习库的任何
+    // 连接之前（持升级锁）补完、收编。
+    await RestorePointStore(_databaseDirectory.path).settleBeforeOpen();
     // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
     final DatabaseSession session = await _openDatabaseSession(
       // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
@@ -3895,6 +3932,15 @@ class AppModel
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
+    // 只有 audioRoot 的旧目录模式有声书行：把目录里的音频清单落进文件列表，之后播放 /
+    // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以
+    // 不挡启动。书架探断链 [SrtBookRepository.probeMissingAudioUids] 也会跑一次兜住
+    // 没落成的行）。
+    session.postResourceCallback('materializeLegacyAudioRoots', (
+      SessionCallback callback,
+    ) async {
+      await materializeLegacyAudioRoots(callback.database);
+    });
     _startLibraryEnrichment(session);
     _startManagedFileKeeper(session);
     _installMediaServerRouteFailover(session);
@@ -4478,6 +4524,18 @@ class AppModel
     // BUG-4245 修复前逐个入库的蓝光流文件行（`BDMV/STREAM/00002.m2ts`）换成正规盘
     // 合集（BUG-5285）。按数据幂等：没有这类行就什么都不做；盘读不出的行留到下次。
     unawaited(_migrateLegacyDiscStreamRows());
+    // BUG-6012：旧版「获取各卷封面与横幅」把横幅单独存在 `scraped_banners/`，只有
+    // 合集页读；搬进书的背景图（item_images，书详情页 / 首页 / 书架同一份）后删掉
+    // 旧目录。按数据幂等：没有旧目录就什么都不做；搬不动的留到下次启动。只读态不搬
+    // （刮削层的写入口过同一道只读门）。
+    if (!storageReadonly.isReadonly) {
+      unawaited(
+        BookArtStore.of(
+          thumbnailsDirectory,
+          database: _database,
+        ).migrateLegacyBanners(),
+      );
+    }
     // 上个进程被杀 / 崩溃留在书库根的导入残留（`.tmp-*` 暂存、`.bak-*` 让位旧树、
     // 拷到一半的半成品）：开库后清一次，不等下一次导入才清（BUG-4841，#3722 c07
     // 遗留）。Android 就地重建拷贝回退期间被杀时，这一步把 bak 还原成完整的书。
@@ -4749,6 +4807,17 @@ class AppModel
         debugPrint('[$tag] init REFUSED (legacy schema): $e\n$stack');
         ErrorLogService.instance.log('$label.legacySchema', e, stack);
         _legacySchemaError = legacy;
+        _initError = '$e';
+      case final PreUpgradeSnapshotNoSpaceException noSpace:
+        // 升级前要先拍更新前还原点，卷写满了拍不下：拒绝升级、库原样不动。与开库时卷写满
+        // 同一块「空间不足」专屏（腾出空间后重试），绝不引导恢复备份 / 清数据。
+        debugPrint('[$tag] init REFUSED (no space for restore point): $e');
+        ErrorLogService.instance.log('$label.restorePointNoSpace', e, stack);
+        _unrecoverableDbError = FushiDatabaseUnrecoverableException(
+          dbPath: noSpace.dbFilePath,
+          cause: noSpace,
+          kind: FushiDatabaseFailureKind.insufficientSpace,
+        );
         _initError = '$e';
       case final FushiDatabaseUnrecoverableException unrecoverable:
         // TODO-905: the WAL/sidecar recovery ladder already ran inside the open
@@ -6332,7 +6401,7 @@ class AppModel
     MiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: prefsRepo.srsMiningTarget,
-      forwardToPairedHost: prefsRepo.mineToServer,
+      forwardToPairedHost: mineToServerForwards(moduleVisibility, prefsRepo),
     ),
   );
 

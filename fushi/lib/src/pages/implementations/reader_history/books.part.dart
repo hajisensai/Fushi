@@ -151,7 +151,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 音频断链 → 错误语气「音频文件丢失」；
   /// - EPUB 有声书配对行 → 与 EPUB 有声书卡同规则（BUG-728：进度读共享 EpubBooks
   ///   行；标了读完按配对 bookKey 命中 [_completedBookKeys]）；
-  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条。
+  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条；字幕没能分到
+  ///   各音频文件（`SrtBook.cuesNotSplitFiles`，拍板台 pr4882b）时换警示语气，悬停给出探
+  ///   不出时长的文件（与 EPUB 有声书「部分对齐」同一提示层级，优先于「对端有更新」）。
   _ShelfMetaSpec _srtBookMeta(
     SrtBook book,
     MediaItem srtItem, {
@@ -191,6 +193,21 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         tone: meta.tone,
         key: meta.key,
         tooltip: meta.tooltip,
+      );
+    }
+    final List<String>? cuesNotSplit = book.cuesNotSplitFiles;
+    if (cuesNotSplit != null) {
+      return _ShelfMetaSpec(
+        key: _kSrtCuesNotSplitMetaKey,
+        status: hasProgress
+            ? '${t.shelf_card_meta_cues_not_split} · '
+                  '${_readProgressLabel(fraction, completed: completed)}'
+            : t.shelf_card_meta_cues_not_split,
+        icon: FushiIcons.warning,
+        tone: ShelfMetaTone.warning,
+        progress: hasProgress ? fraction : null,
+        completed: completed || fraction >= 1,
+        tooltip: t.audiobook_cue_split_failed(files: cuesNotSplit.join(', ')),
       );
     }
     if (updateAvailable) {
@@ -357,14 +374,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     ];
   }
 
-  /// 字幕书卡的「重新导入」是不是有声工作台的「导入」位：只有配对行（I1 单一判据
-  /// [isPairedSrtBookRow]，书架上顶替了用户自己那本书的书卡）是——它和「制作有声书」
-  /// 同属一本书的工作台（拍板 Ew0AxAgycu）。正文由字幕生成 / 没有书行的独立字幕书
-  /// 没有工作室，「重新导入」留在原来的快捷位，外观与位置都不变（集成 #4881 时拆出：
-  /// 把它改成高亮的工作台入口是 UI 变化，未拍板）。
-  static bool _srtReimportIsWorkbenchEntry(SrtBook book) =>
-      isPairedSrtBookRow(uid: book.uid, bookKey: book.bookKey);
-
   /// [action] 在 [target] 这张卡上的菜单项（运行时条件不满足时为空）。
   ///
   /// [BookMenuAction.hosts] 已经决定了这张卡上**有没有**这一项；这里只判运行时条件，
@@ -440,21 +449,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         ];
       case BookMenuAction.audioWorkbench:
         return _bookMenuAudioWorkbench(target, modules, offers);
-      case BookMenuAction.reimportAudiobook
-          when book != null && !_srtReimportIsWorkbenchEntry(book):
-        // 「重新导入」：音频 + 字幕两半一起换。旧入口叫「导入音频」且只能换音频，
-        // 字幕书的字幕在首次导入后全仓无处可换（用户报「有声书没办法重新导入 /
-        // 导不了字幕文件」）。对 bookKey 为空的孤儿字幕书同样可见——它们才是最需要
-        // 换字幕的一类（首次导入 cue 解析失败才会落成孤儿）。
-        if (!listening) return const <DialogAction>[];
-        return <DialogAction>[
-          standaloneSrtReimportAction(() async {
-            Navigator.pop(menu);
-            await _openSrtBookReimport(book);
-          }),
-        ];
       case BookMenuAction.importAudiobook ||
           BookMenuAction.reimportAudiobook ||
+          BookMenuAction.removeAudiobook ||
           BookMenuAction.importMangaAudio ||
           BookMenuAction.makeAudiobook ||
           BookMenuAction.mangaAudioWorkbench:
@@ -700,7 +697,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         ];
       case BookMenuAction.privacy:
         // 隐私：分级与 NSFW。书卡（本地书 / 漫画没有外部分级可依）身份 = bookKey；
-        // 字幕书卡身份 = SrtBooks.uid（字幕书没有出站路径，没有「私密」级）。
+        // 字幕书卡身份 = SrtBooks.uid（与书卡一样有公开 / 私密 / 上锁三级）。
         return <DialogAction>[
           mediaPrivacyAction(
             context,
@@ -830,8 +827,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   ///
   /// * 小说书卡：导入有声书 → 制作有声书；
   /// * 有声书卡（配对行）：重新导入（音频 + 字幕两半）→ 制作有声书（同一本书，工作室
-  ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）；独立字幕书
-  ///   的「重新导入」不进工作台（[_srtReimportIsWorkbenchEntry]）；
+  ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）→ 移除有声书
+  ///   （只删有声书、保留书，拍板 pr4880b）；
+  /// * 独立字幕书卡：重新导入（与有声书卡同组同外观，拍板 pr4881c）；
   /// * 漫画卡：导入漫画有声 → 有声漫画工作台（受漫画模块门控，导入与工作台里的导入
   ///   步骤同一个函数 [pickAndImportMangaAudio]）。
   List<DialogAction> _bookMenuAudioWorkbench(
@@ -852,10 +850,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         listening;
     final SrtBook? srtBook = target.srtBook;
     final SrtBook? reimportBook =
-        offers(BookMenuAction.reimportAudiobook) &&
-            listening &&
+        offers(BookMenuAction.reimportAudiobook) && listening ? srtBook : null;
+    // 「移除有声书」只给配对行（I1 单一判据 [isPairedSrtBookRow]）：它名下的有声书
+    // 删掉后书还在；正文由字幕生成 / 没有书行的字幕书没有「另一半」，删它就是
+    // 「删除」。不随听书模块门控：书架上就能处理卡住的书，不用先进阅读器。
+    final SrtBook? removeBook =
+        offers(BookMenuAction.removeAudiobook) &&
             srtBook != null &&
-            _srtReimportIsWorkbenchEntry(srtBook)
+            isPairedSrtBookRow(uid: srtBook.uid, bookKey: srtBook.bookKey)
         ? srtBook
         : null;
     final bool canOpenAudiobookStudio =
@@ -883,6 +885,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
               Navigator.pop(menu);
               await _openSrtBookReimport(reimportBook);
             },
+      removeAudiobook: removeBook == null
+          ? null
+          : () async {
+              Navigator.pop(menu);
+              await _removeAudiobookFromShelf(removeBook);
+            },
       makeAudiobook: canOpenAudiobookStudio
           ? () => _openAudiobookStudio(bookKey)
           : null,
@@ -903,6 +911,23 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       mangaWorkbenchStatus: () =>
           MangaAudioWorkbenchEntry.statusLine(context, bookKey),
     );
+  }
+
+  /// 有声书卡「移除有声书」（拍板 pr4880b）：只删有声书、保留书，走与有声工作台
+  /// 「删除有声书」同一个 [confirmAndRemoveAudiobook]（按身份级联删配对行与 cue）。
+  /// 以「引用原文件」导入、被旧版删掉有声书的存量书，配对行残留、书架上仍是有声书卡，
+  /// 此前只能用整本删除的「删除」。
+  Future<void> _removeAudiobookFromShelf(SrtBook book) async {
+    final bool removed = await confirmAndRemoveAudiobook(
+      context: context,
+      repo: AudiobookRepository(appModel.database),
+      bookKey: book.bookKey,
+      message: t.audiobook_card_remove_confirm,
+    );
+    if (!removed || !mounted) return;
+    _refreshSrtBooks();
+    ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    _rebuild(() {});
   }
 
   /// 正文由字幕生成 / 没有书行的字幕书的内容语言（SrtBooks.language，阅读器开书时
@@ -1058,9 +1083,26 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 落库（EPUB 有声书配对行连同 `audiobooks` 行同一事务改写，进度不动）。
   /// 复用与导入一致的「引用原路径」语义（重选的桌面真实路径直接存）。
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
-    final List<String> picked = await _pickSrtAudioFiles();
-    if (picked.isEmpty || !mounted) return;
+    final List<String> selected = await _pickSrtAudioFiles();
+    if (selected.isEmpty || !mounted) return;
     final SrtBookRepository repository = SrtBookRepository(appModel.database);
+    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-6020），给用户看
+    // 的就是要写下的那个顺序。
+    final List<String> picked = await repository.relocationOrder(
+      book.uid,
+      selected,
+    );
+    if (!mounted) return;
+    // 选完即写库：多个文件时先让用户看一眼字幕会按什么顺序对应它们。
+    final bool orderConfirmed = await confirmAudiobookFileOrder(
+      context: context,
+      paths: picked,
+      title: t.audiobook_relocate_order_title,
+      message: t.audiobook_relocate_order_message,
+      confirmLabel: t.audiobook_relocate,
+      icon: FushiIcons.audiobook,
+    );
+    if (!orderConfirmed || !mounted) return;
     SrtBookRelocateResult result = await repository.relocateAudioPaths(
       book.uid,
       picked,
@@ -1087,9 +1129,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       );
       if (!mounted) return;
     }
+    final List<String> written;
     switch (result) {
-      case SrtBookRelocated():
-        break;
+      case SrtBookRelocated(:final List<String> audioPaths):
+        written = audioPaths;
       case SrtBookRelocateCountChanged():
         // 已带 allowCountChange 重来，不会再回这个结果。
         return;
@@ -1117,8 +1160,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case SrtBookRelocateNotFound():
         return;
     }
-    book.audioPaths = picked;
-    book.audioRoot = null;
+    book
+      ..audioPaths = written
+      ..audioRoot = null
+      ..storedAudioRoot = null;
     if (mounted) {
       _refreshSrtBooks();
       _rebuild(() {});
@@ -1674,7 +1719,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           db,
         ).findByUid(key.substring(4));
         if (book == null) continue;
-        if (await resolveAudiobookHasLocalFiles(book.audioPaths)) return true;
+        if (await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          fromFolderScan: book.audioFromFolderScan,
+        )) {
+          return true;
+        }
         if (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: db,
@@ -2003,7 +2053,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _confirmDeleteSrtBook(SrtBook book) async {
     final bool hasLocalFiles =
-        await resolveAudiobookHasLocalFiles(book.audioPaths) ||
+        await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          fromFolderScan: book.audioFromFolderScan,
+        ) ||
         (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: appModel.database,
@@ -2103,20 +2156,22 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .startBackgroundListening(bookKey);
     if (!mounted) return;
     switch (result) {
-      case BackgroundListenResult.started:
+      case BackgroundListenStarted():
         break;
-      case BackgroundListenResult.noAudio:
+      case BackgroundListenNoAudio():
         FushiToast.show(
           msg: t.floating_lyric_no_audio,
           severity: ToastSeverity.error,
         );
-        break;
-      case BackgroundListenResult.loadFailed:
+      case BackgroundListenAudioIncomplete(
+        :final AudiobookLaunchAudioIncomplete refusal,
+      ):
+        showAudiobookAudioIncomplete(refusal);
+      case BackgroundListenLoadFailed():
         FushiToast.show(
           msg: t.audiobook_load_error,
           severity: ToastSeverity.error,
         );
-        break;
     }
     _rebuild(() {});
   }
@@ -2382,8 +2437,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       appModel: appModel,
       allowedExtensions: audioExtensions,
     );
-    paths.sort(compareAudioFilePath);
-    return paths;
+    return orderAudiobookFiles(paths);
   }
 
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {

@@ -58,7 +58,9 @@ concurrency:
 jobs:
   guards:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 主机库编译约 14–17 分钟 + 守卫约 27 分钟：develop 2026-12-09 的 run 48248480550 用了 44m17s，
+    # 集成 PR #5075 多十几条守卫就在 45 分钟处被超时取消（最后一条守卫已跑完一半）。留出余量。
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout

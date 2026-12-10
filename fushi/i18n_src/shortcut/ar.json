@@ -251,7 +251,7 @@
   "shortcut_scope_controller_lookup": "وضع البحث بوحدة التحكم",
   "shortcut_scope_controller_lookup_note": "يعمل أثناء تشغيل وضع البحث (اضغط مطولًا على L1 أو اضغط Select؛ اختر من عام › لوحة المفاتيح ووحدة التحكم)",
   "shortcut_scope_dictionary_popup": "نافذة القاموس المنبثقة",
-  "shortcut_scope_dictionary_popup_note": "يعمل عندما يكون المؤشر فوق نافذة القاموس المنبثقة",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "التنقل بالتركيز",
   "shortcut_scope_global": "عام",
   "shortcut_scope_global_external": "شامل (خارج التطبيق)",

@@ -44,6 +44,7 @@ workspace:
   - packages/fushi_isolate_reply
   - packages/fushi_launch_presence
   - packages/fushi_music
+  - packages/fushi_net_trust
   - packages/fushi_server
   - packages/fushi_p2p
   - packages/fushi_platform

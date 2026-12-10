@@ -280,6 +280,7 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
             "anki_logs_at" => single(files, r.anki_logs_at(req)?),
             "native_logs_near" => single(files, r.native_logs_near(req)?),
             "today_reviews" => r.today_reviews(req)?,
+            "due_cost" => r.due_cost(req)?,
             "reviewed_decks" => json!({"decks": r.reviewed_decks(req)?}),
             "review_grid" => single(files, r.review_grid(req)?),
             "server_times" => single(files, r.server_times(req)?),
@@ -1399,6 +1400,45 @@ impl<'t, 'c> Reads<'t, 'c> {
                 }))
             })
             .map_err(sql)
+    }
+
+    /// `due_cost {todayStart, to}`：最近 10 个有作答的 SRS 日 → 每张待复习卡做完的期望用时，整体一份、每个顶层牌组
+    /// 一份（取样与估算在 `store::due_cost`，两代同一份）。卡归到哪个顶层牌组按此刻的牌组树（出卡读命令同一份
+    /// [super::deck_tree]）与卡缓存里卡现在的牌组。
+    fn due_cost(&mut self, req: &Value) -> Result<Value, String> {
+        use crate::store::due_cost::{
+            SampleRow, SampleSql, due_cost_json, request, sample_rows, sample_sql,
+        };
+        let (today_start, to) = request(req)?;
+        let default = super::default_deck(self.t, &self.ix, self.col)?;
+        let tree = super::deck_tree(&mut self.ix, default)?;
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(&sample_sql(&SampleSql {
+                reviews: "stats",
+                cards: "cards",
+                join: "k.col = s.col AND k.id = s.card",
+                deck: "k.deck_id",
+                owner: "s.col = ?1",
+                at: "at",
+            }))
+            .map_err(sql)?;
+        let rows = stmt
+            .query_map(params![self.col, to], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, Option<Ref>>(4)?.map(|d| d.text()),
+                ))
+            })
+            .map_err(sql)?
+            .map(|r: rusqlite::Result<SampleRow>| r.map_err(sql));
+        Ok(due_cost_json(&sample_rows(today_start, rows, |d| {
+            tree.root_of(d)
+        })?))
     }
 
     /// `reviewed_decks {before}`：有效复习投影里在 `before` 之前评过分的卡**现在**所在的牌组（去重、升序；同协议 3

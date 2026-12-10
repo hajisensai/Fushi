@@ -91,10 +91,9 @@ bool isSidecarAudioName(String name) {
     }
   }
 
-  audio.sort(compareAudioFilePath);
   return (
     subtitle: _pickAudiobookSidecar(mainFileName, subtitles),
-    audio: audio,
+    audio: orderAudiobookFiles(audio),
   );
 }
 

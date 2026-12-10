@@ -83,6 +83,7 @@ void main() {
       expect(entries, <BookMenuAction>[
         BookMenuAction.importAudiobook,
         BookMenuAction.reimportAudiobook,
+        BookMenuAction.removeAudiobook,
         BookMenuAction.importMangaAudio,
         BookMenuAction.makeAudiobook,
         BookMenuAction.mangaAudioWorkbench,

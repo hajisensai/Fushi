@@ -3360,78 +3360,38 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     int rawIndex,
     Offset globalPosition,
   ) async {
-    final RenderObject? overlay = Overlay.maybeOf(
-      context,
-    )?.context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset local = overlay.globalToLocal(globalPosition);
     final bool favorited = widget.isCueFavorited(cue);
     final bool canEdit = widget.onEditCue != null;
     final bool canRestore =
         widget.onRestoreCue != null && cue.uneditedCue != null;
-    final int? choice = await showFushiMenu<int>(
+    final int? choice = await showFushiContextMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(local.dx, local.dy, 0, 0),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: globalPosition,
       items: <PopupMenuEntry<int>>[
-        PopupMenuItem<int>(
+        FushiPopupMenuItem<int>(
           value: 0,
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.play, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.video_subtitle_list_jump)),
-            ],
-          ),
+          icon: FushiIcons.play,
+          label: t.video_subtitle_list_jump,
         ),
-        PopupMenuItem<int>(
-          value: 1,
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.copy, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.copy)),
-            ],
-          ),
-        ),
-        PopupMenuItem<int>(
+        FushiPopupMenuItem<int>(value: 1, icon: FushiIcons.copy, label: t.copy),
+        FushiPopupMenuItem<int>(
           value: 2,
-          child: Row(
-            children: <Widget>[
-              FushiIcon(
-                favorited
-                    ? FushiIcons.filled(FushiIcons.star)
-                    : FushiIcons.star,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.collection_sentence)),
-            ],
-          ),
+          icon: favorited
+              ? FushiIcons.filled(FushiIcons.star)
+              : FushiIcons.star,
+          label: t.collection_sentence,
         ),
         if (canEdit)
-          PopupMenuItem<int>(
+          FushiPopupMenuItem<int>(
             value: 3,
-            child: Row(
-              children: <Widget>[
-                const FushiIcon(FushiIcons.edit, size: 20),
-                const SizedBox(width: 12),
-                Flexible(child: Text(t.video_subtitle_list_edit)),
-              ],
-            ),
+            icon: FushiIcons.edit,
+            label: t.video_subtitle_list_edit,
           ),
         if (canRestore)
-          PopupMenuItem<int>(
+          FushiPopupMenuItem<int>(
             value: 4,
-            child: Row(
-              children: <Widget>[
-                const FushiIcon(FushiIcons.undo, size: 20),
-                const SizedBox(width: 12),
-                Flexible(child: Text(t.video_subtitle_list_edit_restore)),
-              ],
-            ),
+            icon: FushiIcons.undo,
+            label: t.video_subtitle_list_edit_restore,
           ),
       ],
     );

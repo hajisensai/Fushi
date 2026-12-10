@@ -40,36 +40,65 @@ extension _VideoLookupMining on _VideoFushiPageState {
   ///   拒掉、或把分片认成一张图。改走与播放器同一条中继；地址当场改写（同步，保持点击顺序
   ///   入队），登记完成信号是 [VideoFfmpegPlaybackInput.routeReady]。媒体服务器同理，判据
   ///   见 [videoMiningInputUsesPlaybackRelay]。
+  /// - [VideoFfmpegPlaybackInput.audioSource]：外挂 / 分离的音频源（扩展的 `Video.audioTracks`
+  ///   等）。播放器挂它时与视频同一条中继（`audio-add` 也经 [nativePlaybackUri]），制卡
+  ///   ffmpeg 也必须同一条：反馈 8OMfE31tl3 / MvAdeotHAK / PzJ3y1FuNT——它过去不经中继
+  ///   直连原地址，扩展给的音轨又常是分片伪装成图片的 HLS，于是「多音轨时制不了卡」，
+  ///   ffmpeg 打开输入就报 `Invalid data found when processing input`。播放器不为外挂
+  ///   音轨单独报容器，是不是 HLS 交给中继登记时按正文判（`isHls: null`）。例外：引擎
+  ///   自己用 Dart 分片下载物化的 googlevideo 纯音频流（[audioSourceNeedsRangeMaterialization]）
+  ///   不经 ffmpeg 读，保持原地址。
   /// - [VideoFfmpegPlaybackInput.tlsPinSha256]：BUG-891：远端 Fushi 库视频的 miningSource
   ///   是自签 https 流 URL。把该 host 当前会话已 TOFU 钉扎的证书指纹带给 ffmpeg（自编
   ///   ffmpeg-kit `--enable-gnutls` + pin 补丁），按指纹接受自签流；非 Fushi host 为 null。
   VideoFfmpegPlaybackInput _ffmpegPlaybackInput(
     VideoPlayerController controller,
   ) {
-    String? mediaSource = controller.miningSource;
-    Future<void>? routeReady;
     final Map<String, String> headers = _streamHttpHeaderFields;
-    if (mediaSource != null &&
-        videoMiningInputUsesPlaybackRelay(
-          remoteClient: _backend.capability<RemoteVideoClient>(),
-          mediaSource: mediaSource,
-        )) {
+    final RemoteVideoClient? remoteClient = _backend
+        .capability<RemoteVideoClient>();
+    final List<Future<void>> registrations = <Future<void>>[];
+    // 视频与外挂音轨改不改道是同一判据、同一个登记入口（全文件只此一处
+    // relayFfmpegRemoteInput 调用）。[playingStream]：是播放器正在放的那条主流时，
+    // 容器以 mpv 的 `file-format` 为准；外挂音轨播放器不单独报，交给登记时按正文判。
+    String? viaPlaybackRelay(String? source, {required bool playingStream}) {
+      if (source == null ||
+          !videoMiningInputUsesPlaybackRelay(
+            remoteClient: remoteClient,
+            mediaSource: source,
+          )) {
+        return source;
+      }
       final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
-        mediaSource,
-        isHls: controller.isHlsStream(),
+        source,
+        isHls: playingStream ? controller.isHlsStream() : null,
         headers: headers,
       );
-      mediaSource = relayed.url;
-      routeReady = relayed.ready;
+      registrations.add(relayed.ready);
+      return relayed.url;
     }
+
+    final String? mediaSource = viaPlaybackRelay(
+      controller.miningSource,
+      playingStream: true,
+    );
+    final String? rawAudioSource = controller.miningAudioSource;
+    final String? audioSource =
+        audioSourceNeedsRangeMaterialization(rawAudioSource)
+        ? rawAudioSource
+        : viaPlaybackRelay(rawAudioSource, playingStream: false);
     return VideoFfmpegPlaybackInput(
       mediaSource: mediaSource,
-      audioSource: controller.miningAudioSource,
+      audioSource: audioSource,
       httpHeaders: headers,
       tlsPinSha256: _backend
           .capability<InterconnectSyncBackend>()
           ?.activeFingerprintSha256,
-      routeReady: routeReady,
+      routeReady: switch (registrations) {
+        [] => null,
+        [final Future<void> only] => only,
+        _ => Future.wait<void>(registrations).then((List<void> _) {}),
+      },
     );
   }
 
@@ -1473,7 +1502,7 @@ class VideoFfmpegPlaybackInput {
   /// 视频本身（需要时已改写成中继形式）；没有可截的来源时 null。
   final String? mediaSource;
 
-  /// 外挂 / 分离的纯音频源（只有一条音轨），没有时 null。
+  /// 外挂 / 分离的纯音频源（只有一条音轨；需要时已改写成中继形式），没有时 null。
   final String? audioSource;
 
   /// 播放器取这条流用的同一组防盗链请求头（本地文件 / 无防盗链源为空）。
@@ -1482,7 +1511,8 @@ class VideoFfmpegPlaybackInput {
   /// 互联 host 的 TLS 钉扎指纹；其余来源 null。
   final String? tlsPinSha256;
 
-  /// [mediaSource] 改走中继时的登记完成信号（从不失败）；不走中继时 null。
+  /// [mediaSource] / [audioSource] 改走中继时的登记完成信号（从不失败）；两者都不走
+  /// 中继时 null。
   final Future<void>? routeReady;
 }
 

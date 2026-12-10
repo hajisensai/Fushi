@@ -800,8 +800,9 @@ class ShortcutDefaults {
         const ShortcutBindingSet(),
     // 查词弹窗「上/下一个词条」：默认 Alt+滚轮（Yomitan 的 Next/Previous entry 同款
     // 手感）。裸滚轮永远滚动弹窗内容，故必须带修饰键；Alt 在 WebView 里没有默认滚轮
-    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。dictionaryPopup 是独立
-    // 界面，与任何页面键位不冲突。
+    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。只有 dictionaryPopup 开
+    // 滚轮通道，弹窗覆盖层在任何界面上都不与页面键位撞滚轮；弹窗开着时指针在弹窗外
+    // （字幕 / 正文上）同样生效（LookupDismissBarrier 按计划解析）。
     // 手柄默认（P2）：dpad 下/上 = 下/上一个词条。执行链有两条，缺一不可：
     //   * GamepadService 的弹窗兜底（页面 Actions 未消费 → resolve
     //     (dictionaryPopup) → 钩子调 JS），管的是页面**没绑**这个键的场合；
@@ -827,7 +828,7 @@ class ShortcutDefaults {
     // 制卡（= 点弹窗里的「＋」）。默认 Ctrl+Enter，与阅读器既有的
     // readerCreateCardFromPopup 同键：两者是同一件事在不同焦点归属下的两条执行路径，
     // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。查词弹窗在每个界面的
-    // 分派计划里是键盘 + 手柄的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
+    // 分派计划里是本 scope 全部通道的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
     // 两者同键登记为有意遮蔽（`ShortcutSurface.layers`）：弹窗可见时由覆盖层执行，
     // 点的是同一个按钮。
     ShortcutAction.popupMineEntry: ShortcutBindingSet(

@@ -6,7 +6,9 @@
 # test/<...>_test.dart (integration_test/<...>_test.dart in itest mode) and
 # exist, nothing else is accepted. stdout is the `flutter test --reporter json`
 # event stream, the exit code is flutter's; once the batch has started, the
-# last stdout line is `::fushi-dist exit:: <nonce> <code>` (worker_proc.sh wp_exit).
+# last stdout line is `::fushi-dist exit:: <nonce> <code>[ <fields>]`
+# (worker_proc.sh wp_exit): a batch its sampler ended past its memory ceiling
+# says so there (`over-cap=`), whatever flutter's own code (BUG-5993).
 #
 # Two options are this script's own, taken off before the runner starts
 # (they reach it through any shim as plain `--name[=value]` options):
@@ -294,7 +296,12 @@ if [ -n "$itest" ]; then
   app=build/macos/Build/Products/Debug/fushi.app
   log="$tmp/itest.log"
   mkdir -p "$(dirname "$entry")"
-  bash tool/dist_test/itest_entry.sh > "$tmp/entry.new" || exit 2
+  if ! bash tool/dist_test/itest_entry.sh > "$tmp/entry.new"; then
+    batch_tmp_check
+    wp_work_end "$state" 2
+    rm -rf "$tmp"
+    wp_exit 2
+  fi
   cmp -s "$tmp/entry.new" "$entry" || cp "$tmp/entry.new" "$entry"
   # Built once per checkout state: the prepared commit plus the entry.
   stamp="$(git rev-parse HEAD) $(cksum < "$entry")"
@@ -312,6 +319,8 @@ if [ -n "$itest" ]; then
     fi
   fi
   for f in "${files[@]}"; do
+    # Ended past its memory ceiling: the rest is no verdict either.
+    wp_over && break
     start=$(date +%s)
     if [ -n "$built" ]; then
       status=1
@@ -372,6 +381,8 @@ else
   done
   starts+=("${#files[@]}")
   for (( c = 0; c + 1 < ${#starts[@]}; c++ )); do
+    # Ended past its memory ceiling: the rest is no verdict either.
+    wp_over && break
     from=${starts[$c]}
     count=$(( ${starts[$((c + 1))]} - from ))
     rm -f "$cov"

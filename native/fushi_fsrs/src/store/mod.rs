@@ -24,6 +24,7 @@ pub mod bulk;
 pub(crate) mod cache_rev;
 pub(crate) mod caches;
 pub(crate) mod compact;
+pub(crate) mod due_cost;
 pub mod ffi;
 pub mod gen4;
 pub(crate) mod ids;

@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
     show FushiAppleDarkTier;
 
@@ -160,7 +160,7 @@ void main() {
       unawaited(
         showFushiMenu<int>(
           context: pageContext,
-          position: const RelativeRect.fromLTRB(100, 100, 100, 100),
+          positionBuilder: fushiMenuPointerPosition(const Offset(100, 100)),
           items: <PopupMenuEntry<int>>[
             PopupMenuItem<int>(
               value: 1,

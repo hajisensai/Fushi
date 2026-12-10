@@ -464,6 +464,28 @@ void main() {
   });
 
   group('anki', () {
+    test('status 按生效值说明制卡去向（#4911）', () {
+      final String Function(Object?) render = _spec('anki', 'status').render!;
+      Map<String, Object?> data({required bool forwards, required bool on}) =>
+          <String, Object?>{
+            'backend': 'ankiConnect',
+            'mineToServer': forwards,
+            'mineToServerSwitch': on,
+          };
+      expect(render(data(forwards: true, on: true)), contains('（制卡转发到互联主机）'));
+      expect(
+        render(data(forwards: false, on: true)),
+        allOf(contains('制卡留在本机'), isNot(contains('制卡转发到互联主机'))),
+      );
+      final String local = render(data(forwards: false, on: false));
+      expect(local, isNot(contains('互联')));
+      // 旧版 app 不带 mineToServerSwitch：照旧只看 mineToServer。
+      expect(
+        render(<String, Object?>{'backend': 'ankiConnect'}),
+        isNot(contains('互联')),
+      );
+    });
+
     test('status / decks / models / sync', () {
       final CtlRequestSpec status = _build('anki', 'status', <String>[]);
       expect(

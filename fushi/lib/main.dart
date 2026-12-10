@@ -163,6 +163,7 @@ import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart'
     show TrackingPageTab;
 import 'package:fushi/src/media/tracking/tracking_auto_link_notice.dart';
+import 'package:fushi/src/presence/discord_presence_wiring.dart';
 import 'package:fushi/src/updates/app_update_check.dart'
     show appUpdateChannelOf;
 import 'package:fushi/src/updates/build_listing.dart';
@@ -173,6 +174,8 @@ import 'package:fushi/src/media/listening_reminder_app.dart'
 import 'package:fushi/src/storage/data_root_migration_view.dart';
 import 'package:fushi/src/startup/loading_watchdog_view.dart';
 import 'package:fushi/src/sync/backup_import_overlay_view.dart';
+import 'package:fushi/src/pages/implementations/restore_point_rollback_panel.dart'
+    show RestorePointRollbackPanel;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show
         backupImportRestart,
@@ -1209,6 +1212,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// Notices for links media tracking made by itself ([TrackingAutoLinkNotices]).
   TrackingAutoLinkNotices? _trackingAutoLinks;
 
+  /// Discord 动态（[startDiscordPresence]；非桌面端 / 未配置应用 ID 时为 null）。
+  DiscordPresenceHandle? _discordPresence;
+
   void _listenTrackingAutoLinks() {
     if (_trackingAutoLinks != null) return;
     final AppModel appModel = ref.read(appProvider);
@@ -1999,6 +2005,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       unawaited(s.cancel());
     }
     _trackingAutoLinks?.dispose();
+    _discordPresence?.dispose();
     _noticeFeed?.dispose();
     _noticeFeed = null;
     unawaited(_ctlServer?.stop());
@@ -3088,7 +3095,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           home: Scaffold(
             backgroundColor: _savedSplashColor ?? cs.surface,
             body: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -3120,6 +3127,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                       ),
                       textAlign: TextAlign.center,
                     ),
+                    // 降级：库比本版本新。有更新前还原点时给出「恢复更新前的数据」出口（D5）。
+                    if (downgrade != null)
+                      RestorePointRollbackPanel(
+                        loadPoints: appModel.restorePointsForRollback,
+                        companionOf: appModel.companionSrsRestorePoint,
+                        onRollback: appModel.rollbackToRestorePoint,
+                        onRestart: () => backupImportRestart(appModel),
+                      ),
                     // 门槛提示给出可执行出口：直接打开桥接版本的 Release 页。
                     if (downgrade == null) ...[
                       const SizedBox(height: 20),
@@ -3189,7 +3204,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           home: Scaffold(
             backgroundColor: _savedSplashColor ?? cs.surface,
             body: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -3229,6 +3244,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                         onPressed: () => appModel.retryInitialise(),
                       ),
                     ],
+                    // 库坏了 / 打不开：有更新前还原点时同样可以换回去（空间不足时不给——
+                    // 换库要先写一份副本，腾出空间重试才是对的出口）。
+                    if (kind != FushiDatabaseFailureKind.insufficientSpace)
+                      RestorePointRollbackPanel(
+                        loadPoints: appModel.restorePointsForRollback,
+                        companionOf: appModel.companionSrsRestorePoint,
+                        onRollback: appModel.rollbackToRestorePoint,
+                        onRestart: () => backupImportRestart(appModel),
+                      ),
                   ],
                 ),
               ),
@@ -3525,6 +3549,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         PreviousExitLog.markInitialised();
         _listenRemotePush();
         _listenTrackingAutoLinks();
+        // Discord 动态（桌面端、配置了应用 ID 时；其余平台返回 null）。
+        _discordPresence ??= startDiscordPresence(
+          ref.read(appProvider),
+          prefs: ref.read(preferencesRepositoryProvider),
+        );
         // 服务端通知：先展示缓存，再后台拉一次（不支持的平台内部直接跳过）。
         _noticeFeed?.start();
         // 连续收听提醒：开关关着时只挂一个偏好监听，不起计时器。

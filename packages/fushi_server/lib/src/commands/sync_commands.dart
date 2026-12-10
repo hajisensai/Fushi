@@ -30,6 +30,7 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
@@ -222,7 +223,8 @@ class HttpAggregateRemote implements AggregateRemote {
        // 隧道 + 指纹钉扎，代理读不到 token），见 credential_http_proxy.dart。
        _client = withCredentialProxyPolicy(
          fingerprint == null
-             ? (HttpClient()..connectionTimeout = const Duration(seconds: 15))
+             ? (createTrustedHttpClient()
+                 ..connectionTimeout = const Duration(seconds: 15))
              : createPinnedHttpClient(
                  expectedFingerprint: fingerprint,
                  connectionTimeout: const Duration(seconds: 15),

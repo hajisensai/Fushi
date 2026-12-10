@@ -570,13 +570,19 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
     for (final SrsNoteCacheRow r in rows) input(r),
   ];
   final List<int> picked = panoramaSampleNoteIndices(works, all);
-  for (final MapEntry<String, SrsNoteView?> e in (await srs.notes(<String>[
-    for (final int i in picked)
-      if (panoramaLooksLikeInternalId(rows[i].sortField)) rows[i].id,
-  ])).entries) {
-    final SrsNoteView? v = e.value;
-    if (v != null) fields[e.key] = v.fields.values.toList();
-  }
+  // 样本数随作品数增长：按块读视图、只留字段值（BUG-6013）。
+  await srs.forEachNoteViews(
+    <String>[
+      for (final int i in picked)
+        if (panoramaLooksLikeInternalId(rows[i].sortField)) rows[i].id,
+    ],
+    (Map<String, SrsNoteView?> chunk) {
+      for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+        final SrsNoteView? v = e.value;
+        if (v != null) fields[e.key] = v.fields.values.toList();
+      }
+    },
+  );
   final List<PanoramaNoteInput> notes = <PanoramaNoteInput>[
     for (final int i in picked) input(rows[i]),
   ];

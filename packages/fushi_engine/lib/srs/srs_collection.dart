@@ -9,8 +9,12 @@
 /// 要过线的能力在 [SrsCollectionOp]（srs_collection_ops.dart）里登记线格式；这里只定能力本身。
 library;
 
+import 'dart:async' show FutureOr;
+import 'dart:math' show min;
+
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart' show SrsHistoryEntry;
@@ -73,6 +77,7 @@ abstract interface class SrsCollection {
   Future<List<SrsDeckSummary>> deckSummaries();
   Future<Set<String>> limitUnitLegacyDecks();
   Future<SrsTodayReviewSummary> todayReviewSummary();
+  Future<SrsDueCosts> dueCost();
   Future<SrsDeckSummary?> deckSummary(String deckId);
   Future<SrsStudyState?> studyState(
     String deckId, {
@@ -95,7 +100,16 @@ abstract interface class SrsCollection {
   });
   Future<SrsAnswerPreview> preview(String cardId);
   Future<SrsNoteView?> note(String id);
-  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids);
+
+  /// 一块笔记的物化视图（全部字段正文 + 全部修改记录；含已删除的，不存在的 ID 映射到 null，按块内顺序）。
+  /// 只收一块（[SrsNoteIdChunk]，至多 [kSrsNoteViewsMax] 个 ID）：视图每条几十 KB（字段正文与它的整段修改历史），一次
+  /// 收齐任意大的选区就是几 GB（BUG-6013）。成批的读者走 [SrsNoteViewChunks.forEachNoteViews]（一次只持有一块），只要
+  /// 类型 / 标签 / 删除 / 创建时刻的走 [noteStates]。
+  Future<Map<String, SrsNoteView?>> notes(SrsNoteIdChunk chunk);
+
+  /// 一组笔记的类型 / 标签 / 删除时刻 / 创建时刻（[SrsNoteState]），不读字段正文与修改记录：与 [notes] 里同一条
+  /// 笔记的同名项逐值相同，不存在的 ID 不出现（[notes] 映射到 null 的那些）。ID 数不设上限（每条几十字节）。
+  Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids);
   Future<SrsNoteTypeView?> noteType(String id);
   Future<Map<String, SrsNoteTypeView?>> noteTypesById(Iterable<String> ids);
   Future<List<SrsNoteTypeView>> noteTypes();
@@ -109,6 +123,15 @@ abstract interface class SrsCollection {
     ({SrsEntityKind kind, String id})? entity,
   });
   Future<Set<String>?> instantDueCardIds();
+
+  /// 按 RWKV-Instant 排队的复习卡此刻的 RWKV 回忆率（卡 id → R，打不了分的不在表里）：浏览页的保持率列与统计页的
+  /// 可提取度同一来源。RWKV 用不了（没装配 / 没就绪 / 远程主机不认这个操作）时 null，调用方照旧用 FSRS。
+  Future<Map<String, double>?> instantRecallNow();
+
+  /// 按 RWKV-Instant 排队的复习卡 [cardId] 在 [atMs] 各个时刻（不早于它上次作答，模型状态是作答之后的）的 RWKV
+  /// 回忆率，与 [atMs] 同序：浏览检查器「历史」页的保持率曲线。这张卡不按 RWKV 排队、RWKV 用不了、远程主机不认
+  /// 这个操作、或有时刻打不了分时 null，调用方照旧画 FSRS 曲线。
+  Future<List<double>?> instantRecallAt(String cardId, List<int> atMs);
 
   /// 浏览会话命令（[op] 只能是内核目录里标了浏览会话的）。
   Future<SrsSync2Result> browseCommand(
@@ -231,4 +254,88 @@ abstract interface class SrsCollection {
 
   /// 按编辑规格写字段（只改已有实体；建实体走 [createNote] 等有意图的写）。
   Future<List<SrsFieldEdit>> writeEdits(List<SrsEditSpec> specs);
+}
+
+/// [SrsCollection.notes] 一次最多物化的笔记数（= 本机一块内核读命令的 ID 数，SQLite IN 列表的上限内）。远程 `notes`
+/// 操作按同一上限收请求（srs_collection_ops.dart）。
+const int kSrsNoteViewsMax = 500;
+
+/// [SrsCollection.notes] 一次读的一块笔记 ID：1～[kSrsNoteViewsMax] 个，去重、保序。
+///
+/// 只有两种来法：[SrsNoteIdChunk.split] 把任意多的 ID 切成块，[SrsNoteIdChunk.one] 只要一条。没有「把一整个选区当
+/// 一块」的构造，[SrsCollection.notes] 也不收 `Iterable<String>`，所以不分块地一次物化整个选区在类型上写不出来
+/// （BUG-6013：以前 notes() 收任意多的 ID，内部分块读却把每块收进同一张表，浏览页全选一万多条就是几 GB）。
+final class SrsNoteIdChunk {
+  /// 只要一条笔记。
+  SrsNoteIdChunk.one(String id) : ids = List<String>.unmodifiable(<String>[id]);
+
+  SrsNoteIdChunk._(List<String> ids) : ids = List<String>.unmodifiable(ids);
+
+  /// 块里的笔记 ID（1～[kSrsNoteViewsMax] 个，互不相同）。
+  final List<String> ids;
+
+  /// [ids] 去重保序后每 [size] 个切一块（[size] 取 1～[kSrsNoteViewsMax]，默认取上限；更小的块只给要按自己的
+  /// 块大小同步做别的事的调用方）。没有 ID 时是空列表，不出空块。
+  static List<SrsNoteIdChunk> split(
+    Iterable<String> ids, {
+    int size = kSrsNoteViewsMax,
+  }) {
+    RangeError.checkValueInInterval(size, 1, kSrsNoteViewsMax, 'size');
+    final List<String> all = ids.toSet().toList();
+    return <SrsNoteIdChunk>[
+      for (int at = 0; at < all.length; at += size)
+        SrsNoteIdChunk._(all.sublist(at, min(at + size, all.length))),
+    ];
+  }
+}
+
+/// 一条笔记不带正文的几项（[SrsCollection.noteStates]）。本机库从笔记缓存行读：缓存行由内核从同一份物化写入
+/// （native/fushi_fsrs/src/store/caches.rs `NoteInfo::of` 取视图的 `nt` / `t` / `da` / `ca`），与 [SrsNoteView] 的同名项
+/// 逐值相同；类型是规范 ID。
+class SrsNoteState {
+  const SrsNoteState({
+    required this.noteTypeId,
+    required this.tags,
+    required this.deletedAt,
+    required this.createdAt,
+  });
+
+  /// 从一份物化视图取（没有缓存行的笔记，[SrsDbStore.noteStates]）。
+  factory SrsNoteState.ofView(SrsNoteView v) => SrsNoteState(
+    noteTypeId: v.noteTypeId,
+    tags: v.tags,
+    deletedAt: v.deletedAt,
+    createdAt: v.createdAt,
+  );
+
+  final String noteTypeId;
+  final List<String> tags;
+  final int? deletedAt;
+  final int createdAt;
+}
+
+/// 成批读笔记视图的唯一入口：按块（[SrsNoteIdChunk.split]，每块一次 [SrsCollection.notes]）交给访问者，一次只持有
+/// 一块。本机库与远程库共用（远程库上每块一次 `notes` 往返）。
+extension SrsNoteViewChunks on SrsCollection {
+  /// [ids]（去重、保序）的视图按块交给 [visit]，块与块之间按输入顺序。[visit] 不应留着整块视图——只留它要的那几项，
+  /// 否则又回到整批收齐（BUG-6013）。
+  Future<void> forEachNoteViews(
+    Iterable<String> ids,
+    FutureOr<void> Function(Map<String, SrsNoteView?> chunk) visit,
+  ) async {
+    for (final SrsNoteIdChunk chunk in SrsNoteIdChunk.split(ids)) {
+      await visit(await notes(chunk));
+    }
+  }
+
+  /// 测试专用：把 [ids] 的视图按块读齐成一张表（去重、保序）。产品代码不许整批收齐（BUG-6013），所以只给测试
+  /// （analyzer 的 `invalid_use_of_visible_for_testing_member` 拦住 lib 里的调用）。
+  @visibleForTesting
+  Future<Map<String, SrsNoteView?>> notesForTesting(
+    Iterable<String> ids,
+  ) async {
+    final Map<String, SrsNoteView?> out = <String, SrsNoteView?>{};
+    await forEachNoteViews(ids, out.addAll);
+    return out;
+  }
 }

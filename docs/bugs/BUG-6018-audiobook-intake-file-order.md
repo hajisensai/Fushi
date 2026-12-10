@@ -1,0 +1,12 @@
+## BUG-6018 · 同一批音频从不同入口进来播放顺序不同（拖放不排序、下载与素材按 code-unit 排）
+- **报告**：2026-12-04（维护者：提案 6「文件顺序看不见」调研时沿代码发现）
+- **真实性**：✅ 真 bug。同一批音频从不同入口进来，得到的播放顺序不同；有声书把列表下标当 `AudioCue.audioFileIndex`，顺序错就是字幕挂到别的音频上。
+  - 拖放不排序：`fushi/lib/src/media/drag_drop/drop_classification.dart:485`（`audios: audios`，系统拖拽顺序；Windows 资源管理器是选中顺序、以按住的文件打头）→ `import_dialog_drop.dart` 的两个 `resolve*DialogDrop` 与 `reader_shelf_drop_router.dart:140/177` 原样当播放顺序。选择器入口却按 `compareAudioFilePath` 排。
+  - 下载配对用 code-unit 序：`fushi/lib/src/pages/implementations/browse_page.dart:565`（`]..sort()`，`Part 10` 排在 `Part 2` 前）。
+  - 素材匹配同样 code-unit 序：`fushi/lib/src/media/audiobook/audiobook_material_service.dart:129`。
+  - 服务端 CLI 目录展开用另一套自然序：`packages/fushi_server/lib/src/commands/audiobook_commands.dart:58`（`naturalCompare`：不分大小写、不认全角数字），与 app 的规则不同。
+  - 机制：没有「一组新文件 → 播放顺序」的单一函数，各入口各自 `sort`；用户也看不到最终顺序（只有「已选 N 个文件」）。
+- **[x] ① 已修复** — 唯一定序函数 `orderAudiobookFiles`（`packages/fushi_audio/lib/src/audiobook/audio_file_sort.dart`）；选择器、拖放（在 `classifyDroppedFiles` 这一个出口排）、下载配对、素材匹配、同名 sidecar、发现页导入计划、服务端目录展开、有声漫画新选的一批全部改走它。选多个音频的入口都用 `AudiobookFileOrderSection` 画出顺序（有声书导入、书籍导入、字幕书重新导入、已附加有声书视图），重新定位音频选完多个文件先 `confirmAudiobookFileOrder` 确认顺序。
+  - 审查补正（PR #5049）：目录树来源（下载任务文件、种子 / 解出的压缩包、书库目录配对）走 `orderAudiobookFiles(layout: AudioIntakeLayout.folderTree)`，先按目录逐段自然序、再按文件名；只按文件名排会把分碟目录交错（`CD1/01`、`CD2/01`、`CD1/02`…），下载配对在本 PR 前按整路径 code-unit 排时本来不交错。配对模块原先私有的目录优先排序并入这一处。
+- **[x] ② 已加自动化测试** — `packages/fushi_audio/test/audiobook/audio_file_sort_test.dart`（`orderAudiobookFiles` 组）；`fushi/test/media/audiobook/audiobook_file_order_section_test.dart`（拖放按播放顺序、预览件两套设计系统、键盘滚动、确认框）；`fushi/test/media/audiobook/audiobook_file_order_guard_test.dart`（`compareAudioFilePath` 直接调用的棘轮、每个多选音频入口都定序并画出顺序、拖放 / 下载 / 素材 / sidecar / 发现页 / 服务端入口都经 `orderAudiobookFiles`）。
+- **备注**：已存的 `audioPaths` 是权威顺序，本修复不重排已有书。仍按名字重推顺序的只剩「只有 `audioRoot`、没有 `audioPathsJson`」的旧行（播放、批量制卡、同步导出各一份枚举），列在守卫的棘轮里，属提案 6 后半（自定义顺序）的范围。`compareAudioFilePath` 本身的已知弱点（`book.mp3` 排在 `book 02.mp3` 后、大小写敏感）现在会显示在预览里；改比较规则要等旧行的按名重推拆掉以后，否则已有书在这些路径上会错位。

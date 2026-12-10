@@ -263,3 +263,28 @@ module at configuration time on `getDefaultProguardFile('proguard-android.txt')`
 holding `-dontoptimize`, so the module's own minify output is unchanged. The
 extra file is only in `proguardFiles`, never in `consumerProguardFiles`, so it
 does not reach the app's R8 configuration.
+
+## `shouldInterceptRequest` bodies from a file (BUG-5671)
+
+The Dart reply of `shouldInterceptRequest` is a platform-channel result that
+`StandardMessageCodec.readBytes` decodes on the **main thread** into a Java
+`byte[]`. Fushi serves manga pages, EPUB images, chapter HTML and dictionary
+fonts through it (1-14 MB each), and a few in flight exhausted the 256 MB Java
+heap (`OutOfMemoryError` in `StandardMessageCodec.readBytes`, in-app feedback
+cluster np_2kWQxw0).
+
+The reply map may now carry `fushiBodyFile` (absolute path) instead of `data`,
+plus `fushiBodyFileDelete` (bool). `WebResourceResponseExt.fromMap` reads both;
+the new `types/FushiResponseBody` builds the `WebResourceResponse` for both
+`InAppWebViewClient` and `InAppWebViewClientCompat`: it opens a
+`FileInputStream` on the WebView IO thread and hands it to the WebView, so the
+bytes never enter the Java heap. A missing file answers 404 with an empty body.
+`fushiBodyFileDelete` marks a one-shot spill file: it is unlinked right after it
+is opened (the descriptor keeps it readable), and only when it sits directly in
+`<cacheDir>/fushi_webview_body` (`SPILL_DIR_NAME`), so a wrong flag cannot
+delete user files. Replies without `fushiBodyFile` behave exactly as upstream.
+
+The key is only produced by the app's `WebViewFileBodyResponse`
+(`fushi/lib/src/webview/webview_resource_response.dart`), never from response
+headers, so remote content cannot point it at a file.
+Guard: `fushi/test/webview/webview_resource_response_test.dart`.

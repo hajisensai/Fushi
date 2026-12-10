@@ -717,8 +717,17 @@ extension _ReaderMining on _ReaderFushiPageState {
         commit: () {
           controller.setChapterCues(allCues);
           controller.setAllBookCues(allCues);
-          _audioCues.ensureSrtChapterMap(allCues);
-          _onCueChanged();
+          if (_audioCues.hasSrtChapterMap) {
+            _onCueChanged();
+            return;
+          }
+          // cue → 章映射从正文读回（后台 isolate），读完再跟一次当前句；只调一次
+          // [_onCueChanged]，跳句 reveal 的一次性决策不被重复消费。
+          unawaited(
+            _ensureSrtChapterMap().then((_) {
+              if (mounted) _onCueChanged();
+            }),
+          );
         },
       );
     }

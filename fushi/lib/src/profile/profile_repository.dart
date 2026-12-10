@@ -515,15 +515,24 @@ class ProfileRepository {
   }
 
   /// 把 [perProfileDeviceLocalPrefs] 的 live 值停放到 [profileId] 名下（live 没有 = 空串）。
-  Future<void> _parkPerProfileDeviceLocalPrefs(int profileId) async {
+  ///
+  /// 给了 [values]（live 键 → 原始编码值，null = 空串）时只停放这几个键、用给定的值而不是
+  /// live 值：作品会话内写随作品走的停放键（[writeWorkScopedPref]）。
+  Future<void> _parkPerProfileDeviceLocalPrefs(
+    int profileId, {
+    Map<String, String?>? values,
+  }) async {
     final String? uid = await _profileUidOrNull(profileId);
     if (uid == null) return;
     for (final MapEntry<String, String> e
         in perProfileDeviceLocalPrefs.entries) {
-      final String live = await _db.getPref(e.key) ?? '';
+      if (values != null && !values.containsKey(e.key)) continue;
+      final String value = values != null
+          ? values[e.key] ?? ''
+          : await _db.getPref(e.key) ?? '';
       final String parkedKey = '${e.value}$uid';
-      if (await _db.getPref(parkedKey) == live) continue;
-      await _db.setPref(parkedKey, live);
+      if (await _db.getPref(parkedKey) == value) continue;
+      await _db.setPref(parkedKey, value);
     }
   }
 
@@ -605,11 +614,23 @@ class ProfileRepository {
   /// [profileId] 此刻就是激活配置（默认组合，会话期间用户手动切到了它）时写 live 偏好——
   /// 激活配置的真值在 live 表里，切走时才快照；写快照会在下次切走时被 live 值覆盖掉。否则经
   /// [ComboRepository.writeSettings] 写进它自己的行，下次打开这类作品时生效。全局偏好绝不碰。
+  ///
+  /// 按配置停放的设备本地键（[perProfileDeviceLocalPrefs]，作品会话接管的那些见
+  /// `WorkProfileScope.workParkedDeviceLocalPrefKeys`）不进组合：非激活配置写它的停放键
+  /// （[raw] 为 null = 停放空串，即「这份配置没选过」），与切配置时的停放 / 换回同一口径。
   Future<void> writeWorkScopedPref(
     int profileId,
     String key,
     String? raw,
   ) async {
+    if (perProfileDeviceLocalPrefs.containsKey(key) &&
+        profileId != await getActiveProfileId()) {
+      await _parkPerProfileDeviceLocalPrefs(
+        profileId,
+        values: <String, String?>{key: raw},
+      );
+      return;
+    }
     if (profileId == await getActiveProfileId()) {
       if (raw == null) {
         await _db.deletePref(key);

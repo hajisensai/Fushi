@@ -133,37 +133,21 @@ void main() {
       "if (action == 'copy') {",
     );
 
-    // 尺寸写常量，且不得再出现任何 menuScale 乘法。
-    expect(menu, contains('minWidth: 112.0'));
-    expect(menu, contains('maxWidth: 280.0'));
-    expect(menu, contains('height: kMinInteractiveDimension,'));
-    expect(menu, contains('horizontal: 16.0'));
-    expect(menu, contains('size: 18.0'));
-    expect(menu, contains('width: 12.0'));
-    expect(menu, contains('fontSize: 14.0'));
+    // 菜单行与尺寸由统一右键菜单（showFushiContextMenu + FushiPopupMenuItem）给，
+    // 不再在这里自拼尺寸常量；不得再出现任何 menuScale 乘法。
+    expect(menu, contains('showFushiContextMenu<String>('));
+    expect(menu, contains('FushiPopupMenuItem<String>('));
     expect(
       containsCodeLine(menu, 'menuScale'),
       isFalse,
       reason: '菜单在缩放画布内已天然跟随界面大小，再乘一次得 scale²（BUG-1438）',
     );
 
-    // The menu anchor must be mapped through the Overlay RenderBox so the global
-    // FushiAppUiScale FittedBox transform is absorbed; scaling the menu must not
-    // also scale or rebase the anchor (BUG-381 — same fix family as BUG-129/261).
-    expect(menu, contains('Rect.fromLTWH('));
-    // Anchor is mapped from real screen coords into the menu host Overlay's local
-    // space via globalToLocal; the Rect must use the mapped `anchor`, not the raw
-    // global position (which would offset the menu by factor≈scale when ui scale
-    // ≠ 100%).
-    expect(menu, contains('overlay.globalToLocal(globalPosition)'));
-    expect(
-      RegExp(r'Rect\.fromLTWH\(\s*anchor\.dx,\s*anchor\.dy').hasMatch(menu),
-      isTrue,
-      reason: 'menu Rect must anchor on overlay-local coords, not raw global',
-    );
-    // 锚点绝不能被任何缩放系数改写——它由 Overlay 的 render transform 负责换算。
-    expect(menu, isNot(contains('anchor.dx *')));
-    expect(menu, isNot(contains('anchor.dy *')));
+    // 锚点换算（BUG-381，与 BUG-129/261 同族；反馈 LfgX1EKRTa）收进统一入口：窗口
+    // 坐标原样交出去，由菜单路由在它自己所在的 Overlay 上 globalToLocal。调用点既
+    // 不自己算 RelativeRect，也绝不能用任何缩放系数改写锚点。
+    expect(menu, contains('globalPosition: globalPosition'));
+    expect(containsCodeLine(menu, 'RelativeRect'), isFalse);
     expect(menu, isNot(contains('globalPosition.dx *')));
     expect(menu, isNot(contains('globalPosition.dy *')));
     expect(menu, isNot(contains('webViewOffset *')));

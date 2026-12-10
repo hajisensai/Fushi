@@ -328,52 +328,76 @@ void main() {
     late HttpServer server;
     late Directory tmp;
     late List<Map<String, Object?>> bodies;
+    late bool rejectInstructions;
     setUp(() async {
+      OpenAiCompatibleTtsProvider.resetInstructionsSupportCache();
       bodies = <Map<String, Object?>>[];
+      rejectInstructions = false;
       tmp = await Directory.systemTemp.createTemp('openai_tone_test');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest req) async {
         final String text = await utf8.decodeStream(req);
+        Map<String, Object?>? json;
         if (text.isNotEmpty) {
-          bodies.add(jsonDecode(text) as Map<String, Object?>);
+          json = jsonDecode(text) as Map<String, Object?>;
+          bodies.add(json);
         }
-        req.response.add(buildWav(dataBytes: 320));
+        if (rejectInstructions &&
+            json != null &&
+            json.containsKey('instructions')) {
+          req.response.statusCode = 400;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            '{"error":{"message":"instructions are not supported",'
+            '"type":"invalid_request_error","param":"instructions",'
+            '"code":"unsupported_parameter"}}',
+          );
+        } else {
+          req.response.add(buildWav(dataBytes: 320));
+        }
         await req.response.close();
       });
     });
     tearDown(() async {
+      OpenAiCompatibleTtsProvider.resetInstructionsSupportCache();
       await server.close(force: true);
       await tmp.delete(recursive: true);
     });
 
-    TtsProvider make({String? delivery}) =>
-        const OpenAiCompatibleTtsDescriptor().create(
-          TtsVoicePreset(
-            id: 'p',
-            providerId: OpenAiCompatibleTtsDescriptor.providerId,
-            name: 'p',
-            params: <String, String>{
-              OpenAiCompatibleTtsDescriptor.endpointKey:
-                  'http://127.0.0.1:${server.port}',
-              OpenAiCompatibleTtsDescriptor.modelKey: 'gpt-4o-mini-tts',
-              OpenAiCompatibleTtsDescriptor.voiceKey: 'coral',
-              if (delivery != null)
-                OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey: delivery,
-            },
-          ),
-          const TtsHost(),
-        );
+    TtsProvider make({
+      String? delivery,
+      String voice = 'coral',
+      String model = 'gpt-4o-mini-tts',
+    }) => const OpenAiCompatibleTtsDescriptor().create(
+      TtsVoicePreset(
+        id: 'p-$voice',
+        providerId: OpenAiCompatibleTtsDescriptor.providerId,
+        name: 'p-$voice',
+        params: <String, String>{
+          OpenAiCompatibleTtsDescriptor.endpointKey:
+              'http://127.0.0.1:${server.port}',
+          OpenAiCompatibleTtsDescriptor.modelKey: model,
+          OpenAiCompatibleTtsDescriptor.voiceKey: voice,
+          if (delivery != null)
+            OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey: delivery,
+        },
+      ),
+      const TtsHost(),
+    );
 
-    Future<void> speak(TtsProvider p, TtsDirection wanted) =>
-        synthesizeWithDirection(
-          p,
-          't',
-          outputPath: '${tmp.path}${Platform.pathSeparator}a.wav',
-          cancel: TtsCancelToken(),
-          direction: effectiveTtsDirection(ttsDirectionSupportOf(p), wanted),
-        );
+    Future<void> speak(
+      TtsProvider p,
+      TtsDirection wanted, {
+      String file = 'a.wav',
+    }) => synthesizeWithDirection(
+      p,
+      't',
+      outputPath: '${tmp.path}${Platform.pathSeparator}$file',
+      cancel: TtsCancelToken(),
+      direction: effectiveTtsDirection(ttsDirectionSupportOf(p), wanted),
+    );
 
-    test('default on: instructions sent end to end', () async {
+    test('default (auto): instructions sent when server accepts it', () async {
       final TtsProvider p = make();
       final TtsDirectionSupport s = ttsDirectionSupportOf(p);
       expect(
@@ -418,9 +442,114 @@ void main() {
       );
       const OpenAiCompatibleTtsDescriptor d = OpenAiCompatibleTtsDescriptor();
       expect(
+        d.audioIdentity(preset(OpenAiCompatibleTtsDescriptor.deliveryAuto)),
+        d.audioIdentity(preset(OpenAiCompatibleTtsDescriptor.deliveryOn)),
+      );
+      expect(
         d.audioIdentity(preset(OpenAiCompatibleTtsDescriptor.deliveryOn)),
         d.audioIdentity(preset(OpenAiCompatibleTtsDescriptor.deliveryOff)),
       );
     });
+
+    test(
+      'auto: runtime fallback catches 400, no probe request, remembers',
+      () async {
+        rejectInstructions = true;
+        final TtsProvider p = make();
+
+        await speak(p, sadStrong, file: 'r1.wav');
+        expect(bodies, hasLength(2));
+        expect(bodies[0].containsKey('instructions'), isTrue);
+        expect(bodies[1].containsKey('instructions'), isFalse);
+        expect(bodies[1]['speed'], 0.9);
+        // 学到的能力不进 directionSupport：调用方的演出与缓存键保持稳定，降级只在请求内部。
+        expect(ttsDirectionSupportOf(p).emotion, isTrue);
+        expect(ttsDirectionSupportOf(p).tone, isTrue);
+
+        await speak(p, sadStrong, file: 'r2.wav');
+        await p.dispose();
+        expect(bodies, hasLength(3));
+        expect(bodies[2].containsKey('instructions'), isFalse);
+        expect(bodies[2]['speed'], 0.9);
+      },
+    );
+
+    test(
+      'explicit on: throws unsupportedParameter without falling back',
+      () async {
+        rejectInstructions = true;
+        final TtsProvider p = make(
+          delivery: OpenAiCompatibleTtsDescriptor.deliveryOn,
+        );
+        await expectLater(
+          speak(p, sadStrong),
+          throwsA(
+            isA<TtsFailure>()
+                .having(
+                  (TtsFailure f) => f.code,
+                  'code',
+                  TtsFailureCode.unsupportedParameter,
+                )
+                .having((TtsFailure f) => f.param, 'param', 'instructions'),
+          ),
+        );
+        await p.dispose();
+        expect(bodies, hasLength(1));
+      },
+    );
+
+    test(
+      'auto: learned capability expires after the TTL and is retried',
+      () async {
+        rejectInstructions = true;
+        DateTime now = DateTime(2026, 1, 1);
+        OpenAiCompatibleTtsProvider.instructionsCapabilityClock = () => now;
+        final TtsProvider p = make();
+        await speak(p, sadStrong, file: 'a.wav');
+        expect(bodies, hasLength(2)); // 带 instructions 被拒 + 降级重发
+        await speak(p, sadStrong, file: 'b.wav');
+        expect(bodies, hasLength(3)); // 记忆有效：直接不带
+        expect(bodies[2].containsKey('instructions'), isFalse);
+
+        now = now.add(OpenAiCompatibleTtsProvider.kInstructionsCapabilityTtl);
+        rejectInstructions = false; // 服务升级后开始接受
+        await speak(p, sadStrong, file: 'c.wav');
+        await p.dispose();
+        expect(bodies, hasLength(4));
+        expect(bodies[3].containsKey('instructions'), isTrue);
+        expect(ttsDirectionSupportOf(p).emotion, isTrue);
+      },
+    );
+
+    test(
+      '5-concurrency pool against a 400 server succeeds with 0 failures',
+      () async {
+        rejectInstructions = true;
+        final TtsProvider p = make();
+        int next = 0;
+        Future<void> worker() async {
+          while (next < 10) {
+            final int id = next++;
+            await speak(p, sadStrong, file: 'pool-$id.wav');
+          }
+        }
+
+        await Future.wait(<Future<void>>[for (int w = 0; w < 5; w++) worker()]);
+        await p.dispose();
+        for (int i = 0; i < 10; i++) {
+          expect(
+            File(
+              '${tmp.path}${Platform.pathSeparator}pool-$i.wav',
+            ).existsSync(),
+            isTrue,
+          );
+        }
+        // 先到的至多 5 个并发各挨一次拒收，其余都直接不带 instructions。
+        final int withInstructions = bodies
+            .where((Map<String, Object?> b) => b.containsKey('instructions'))
+            .length;
+        expect(withInstructions, lessThanOrEqualTo(5));
+      },
+    );
   });
 }

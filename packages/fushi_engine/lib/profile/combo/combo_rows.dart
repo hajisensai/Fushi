@@ -13,7 +13,8 @@
 /// `docs/specs/2026-11-23-combo-settings-tree-design.md` §3.1。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show kProfileComboSrsSharedUidKey;
+import 'package:fushi_core/fushi_core.dart'
+    show ContractError, kProfileComboSrsSharedUidKey;
 import 'package:fushi_engine/profile/combo/combo_resolver.dart';
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 
@@ -100,7 +101,7 @@ DecodedComboRows decodeComboRows(
         sharedUid = e.value;
       } else {
         final String leafId = k.key.substring(kComboSplitKeyPrefix.length);
-        if (tree.contains(leafId) && tree.node(leafId).isLeaf) {
+        if (tree.lookup(leafId)?.isLeaf ?? false) {
           splitLeaves.add(leafId);
         }
       }
@@ -139,7 +140,7 @@ Map<SettingKey, String> encodeComboRows(
   required ComboRole role,
 }) {
   if (role == ComboRole.defaults) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       role,
       'role',
       'the default combo stores full values, not a split document',

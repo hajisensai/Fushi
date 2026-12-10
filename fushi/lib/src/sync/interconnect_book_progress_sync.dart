@@ -9,6 +9,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
@@ -210,6 +211,9 @@ final class _BookProgressRemote
         pin: pin,
       );
 
+  /// host 库里没有这本书时，[progressOnlyEligibleBook] 的书请 host 建 progress-only 记录
+  /// （`createProgressOnly`，设计稿 2026-11-28 progress-only §6.3）；记录的回执与真书同形，
+  /// 基线 / 待确认 / 前置条件照旧。
   @override
   Future<({LivePushStatus status, RemoteBookProgress? hostNow})> write(
     EpubBookRow key,
@@ -219,6 +223,7 @@ final class _BookProgressRemote
     InterconnectBookProgressSync._hostKey(key),
     value,
     expected: expected,
+    createProgressOnly: progressOnlyEligibleBook(key),
     pin: pin,
   );
 }

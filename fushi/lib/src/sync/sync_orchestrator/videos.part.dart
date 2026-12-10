@@ -109,20 +109,47 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     for (final RemoteVideoInfo info in hostList) {
       hostById[info.id] = info;
     }
-    if (hostById.isEmpty) return;
+    // host 没有、但可以请 host 记 progress-only 记录的本地单文件视频（只记整条）：host
+    // 支持就把它们并进本轮，从批量读出的记录取 host 侧（设计稿 2026-11-28 §6.2）。
+    final List<VideoBookRow> progressOnlyCandidates = <VideoBookRow>[
+      for (final VideoBookRow video in localRows)
+        if (progressOnlyEligibleVideo(video) &&
+            !hostById.containsKey(video.bookUid))
+          video,
+    ];
+    final Map<String, PlaybackPosition>? progressOnly =
+        await _progressOnlyPositionsForSweep(
+          report,
+          backend,
+          kind: ProgressOnlyPositionKind.video,
+          candidates: <String>{
+            for (final VideoBookRow video in progressOnlyCandidates)
+              video.bookUid,
+          },
+          localProgress: <String>{
+            for (final VideoBookRow video in progressOnlyCandidates)
+              if (_hasPlaybackProgress(
+                progressByUid[video.bookUid]?.position ??
+                    (positionMs: 0, updatedAtMs: 0),
+              ))
+                video.bookUid,
+          },
+        );
+    if (hostById.isEmpty && progressOnly == null) return;
 
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
           backend: backend,
           kind: PlaybackPositionKind.video,
+          progressOnlyKeys: progressOnly?.keys.toSet() ?? const <String>{},
         );
     await _syncPositionsLive(
       report,
       sync: sync,
       errorLabel: 'live video progress',
       localKeys: localUids,
-      hostKeys: hostById.keys.toSet(),
+      hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String uid) {
         final String? title = hostById[uid]?.title;
         return title == null || title.isEmpty ? uid : title;
@@ -131,8 +158,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       // 取来的进度快照，零查询。
       localFromSnapshot: (String uid) =>
           progressByUid[uid]?.position ?? (positionMs: 0, updatedAtMs: 0),
-      // host 清单条目已带 positionMs / positionUpdatedAtMs，无需逐视频 GET。
+      // host 清单条目已带 positionMs / positionUpdatedAtMs，无需逐视频 GET；
+      // progress-only 记录取上面那次批量读。
       readHost: (String uid) async {
+        final PlaybackPosition? record = progressOnly?[uid];
+        if (record != null) return record;
         final RemoteVideoInfo info = hostById[uid]!;
         return (
           positionMs: info.positionMs,

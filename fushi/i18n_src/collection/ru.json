@@ -90,6 +90,7 @@
   "collection_group_extras": "Доп. материалы и PV",
   "collection_group_season": "Сезон $n",
   "collection_hero_total_episodes": "$count эпизодов",
+  "collection_item_details": "Details",
   "collection_loading_hint": "Загрузка коллекций и сопоставление аудиофайлов…",
   "collection_manage_count": "Коллекций: $n",
   "collection_manage_empty_hint": "Здесь пока нет коллекций. Выберите элементы в библиотеке и добавьте их в коллекцию.",

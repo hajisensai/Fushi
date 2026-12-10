@@ -22,7 +22,9 @@ class SrtBookEpubAttachPrefill {
     required this.subtitlePath,
   });
 
-  /// 按 `AudioCue.audioFileIndex` 口径排好序、磁盘上真实存在的音频文件。
+  /// 按 `AudioCue.audioFileIndex` 口径排好序的音频文件；登记的文件缺了任何一个时
+  /// 为空（BUG-6019：抽掉缺的那个，后面的文件就挪到前一个下标上，对齐导入按这个
+  /// 顺序切字幕，整本错位）。用户在对话框里会看到音频行为空、需要自己再选。
   final List<String> audioPaths;
 
   /// 磁盘上真实存在的字幕文件；不存在（被清理 / 引用的原文件被挪走）时为 null，
@@ -40,16 +42,17 @@ bool srtBookCanAttachEpub(SrtBook book) =>
 
 /// 解析 [book] 现有音频与字幕的真实路径，供书籍导入对话框预填。
 ///
-/// 音频读的是播放侧同一口径 [resolveAudiobookPlaybackFiles]（`audioPaths` 优先，
-/// 否则枚举 `audioRoot`），顺序就是 cue 的 `audioFileIndex` 含义——对齐导入会按
+/// 音频读的是播放侧同一口径 [resolveAudiobookPlaybackFiles]（存下来的
+/// `audioPaths`），顺序就是 cue 的 `audioFileIndex` 含义——对齐导入会按
 /// 这个顺序重新落库，顺序错了跳播全偏。
 Future<SrtBookEpubAttachPrefill> resolveSrtBookEpubAttachPrefill(
   SrtBook book,
 ) async {
-  final List<File> audio = await resolveAudiobookPlaybackFiles(
-    audioPaths: book.audioPaths,
-    audioRoot: book.audioRoot,
-  );
+  final List<File> audio =
+      (await resolveAudiobookPlaybackFiles(
+        audioPaths: book.audioPaths,
+      )).completeFiles ??
+      const <File>[];
   final String srtPath = book.srtPath;
   final bool hasSubtitle =
       srtPath.trim().isNotEmpty && await File(srtPath).exists();

@@ -90,6 +90,7 @@
   "collection_group_extras": "Extras & PV",
   "collection_group_season": "Staffel $n",
   "collection_hero_total_episodes": "$count Episoden",
+  "collection_item_details": "Details",
   "collection_loading_hint": "Sammlungen werden geladen und Audiodateien zugeordnet…",
   "collection_manage_count": "$n Sammlungen",
   "collection_manage_empty_hint": "Hier gibt es noch keine Sammlungen. Wähle Einträge in der Bibliothek aus und füge sie einer Sammlung hinzu.",

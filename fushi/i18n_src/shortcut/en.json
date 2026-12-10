@@ -251,7 +251,7 @@
   "shortcut_scope_controller_lookup": "Controller lookup mode",
   "shortcut_scope_controller_lookup_note": "Works while lookup mode is on (hold L1 or press Select; choose in General › Keyboard & controller)",
   "shortcut_scope_dictionary_popup": "Dictionary popup",
-  "shortcut_scope_dictionary_popup_note": "Works while the pointer is over a dictionary popup",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Focus navigation",
   "shortcut_scope_global": "Global",
   "shortcut_scope_global_external": "Global (app-external)",

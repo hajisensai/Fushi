@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
@@ -45,6 +46,12 @@ void main() {
       );
       expect(
         ttsFailureIsPerLine(const TtsFailure(TtsFailureCode.cancelled)),
+        isFalse,
+      );
+      expect(
+        ttsFailureIsPerLine(
+          const TtsFailure.unsupportedParameter(param: 'instructions'),
+        ),
         isFalse,
       );
       expect(ttsFailureIsPerLine(const FileSystemException('x')), isFalse);
@@ -196,8 +203,6 @@ void main() {
     test(
       'import writes sidecars, a new job adopts matching chapters',
       () async {
-        final Directory work = Directory(p.join(tmp.path, 'work'))
-          ..createSync();
         final Directory persist = Directory(p.join(tmp.path, 'persist'))
           ..createSync();
         const TtsRenderChapter chapter = TtsRenderChapter(
@@ -212,38 +217,35 @@ void main() {
           pausePreset: 'standard',
           loudnorm: false,
         );
-        File(
-          p.join(work.path, '${chapter.stem}.json'),
-        ).writeAsStringSync(manifest.encode());
         // 持久目录里：本章成品（入库时由 syncAudioFiles 拷入）+ 一个旧章的孤儿清单。
         File(
           p.join(persist.path, '${chapter.stem}.m4a'),
         ).writeAsBytesSync(<int>[1, 2, 3]);
         final File stale = File(
-          p.join(persist.path, 'tts_999$kTtsPersistedManifestSuffix'),
+          p.join(persist.path, 'tts_s0999$kTtsPersistedManifestSuffix'),
         )..writeAsStringSync('{}');
 
-        await persistTtsChapterManifests(
-          workDir: work,
+        await writeTtsPersistedManifests(
           persistDir: persist,
-          chapters: const <TtsRenderChapter>[chapter],
+          manifests: <String, TtsChapterManifest>{chapter.stem: manifest},
         );
         expect(stale.existsSync(), isFalse);
 
-        final TtsChapterManifest? read = await readTtsPersistedChapter(
-          persist,
-          chapter,
-        );
+        final TtsStoredChapter? read = ttsStoredChaptersBySection(
+          readTtsStoredChapters(
+            persist,
+            manifestSuffix: kTtsPersistedManifestSuffix,
+          ),
+        )[3];
         expect(read, isNotNull);
-        expect(read!.keys, <String>['a', 'b']);
+        expect(read!.manifest.keys, <String>['a', 'b']);
 
         final Directory next = Directory(p.join(tmp.path, 'next'));
-        await adoptTtsPersistedChapter(persist, next, chapter);
-        final TtsChapterManifest? adopted = await readTtsChapterManifest(
-          next,
-          chapter,
-        );
-        expect(adopted?.durationsMs, <int>[100, 200]);
+        await adoptTtsStoredChapter(read, next);
+        final TtsStoredChapter? adopted = ttsStoredChaptersBySection(
+          readTtsStoredChapters(next, manifestSuffix: kTtsWorkManifestSuffix),
+        )[3];
+        expect(adopted?.manifest.durationsMs, <int>[100, 200]);
         expect(
           File(p.join(next.path, '${chapter.stem}.m4a')).readAsBytesSync(),
           <int>[1, 2, 3],
@@ -252,15 +254,21 @@ void main() {
     );
 
     test('no persisted audio means nothing to adopt', () async {
-      const TtsRenderChapter chapter = TtsRenderChapter(
-        fileIndex: 1,
-        section: 4,
-        planIndices: <int>[0],
-      );
       File(
-        p.join(tmp.path, '${chapter.stem}$kTtsPersistedManifestSuffix'),
-      ).writeAsStringSync('{}');
-      expect(await readTtsPersistedChapter(tmp, chapter), isNull);
+        p.join(tmp.path, 'tts_s0004$kTtsPersistedManifestSuffix'),
+      ).writeAsStringSync(
+        const TtsChapterManifest(
+          section: 4,
+          keys: <String>['a'],
+          durationsMs: <int>[100],
+          pausePreset: 'standard',
+          loudnorm: false,
+        ).encode(),
+      );
+      expect(
+        readTtsStoredChapters(tmp, manifestSuffix: kTtsPersistedManifestSuffix),
+        isEmpty,
+      );
     });
   });
 

@@ -497,9 +497,10 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
     if (notes.length < 2) {
       throw const CtlFailure.badRequest('notes 至少给两条笔记');
     }
-    final Map<String, SrsNoteView?> views = await store.notes(notes);
+    // 只问存不存在：读笔记缓存行，不物化（BUG-6013）。
+    final Map<String, SrsNoteState> states = await store.noteStates(notes);
     for (final String id in notes) {
-      if (views[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
+      if (states[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
     }
     srsCtlUndo[call] = (await store.undoable(
       () => store.dismissDuplicates(notes),
@@ -741,7 +742,8 @@ Map<String, Object?> _cardJson(
   if (byRecall && recallDue != null) 'dueNow': recallDue,
   if (c.dueDay != null && !byRecall) 'dueDay': c.dueDay,
   if (c.dueAt != null) 'dueAt': c.dueAt,
-  'intervalDays': c.scheduledDays,
+  // 按回忆率排队的卡没有间隔：存下的 scheduledDays 是 FSRS 排的，RWKV 不按它出卡。
+  if (!byRecall) 'intervalDays': c.scheduledDays,
   'reps': c.reps,
   'lapses': c.lapses,
   if (c.suspended) 'suspended': true,

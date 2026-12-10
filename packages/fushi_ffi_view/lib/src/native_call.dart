@@ -104,6 +104,9 @@ abstract final class FfiStatus {
   /// fushi_compute 超分：这个后端跑不了这一档。
   static const int computeUpscaleUnsupported = -433;
 
+  /// fushi_compute Discord 动态：客户端没启动（`ffc_presence_set` 在 start 之前 / stop 之后）。
+  static const int computePresenceNotStarted = -440;
+
   /// 公共段码的名字（日志 / 异常消息用）；专属码与未知码原样给数字。
   static String describe(int status) => switch (status) {
     ok => 'ok',
@@ -136,6 +139,7 @@ abstract final class FfiStatus {
     computeUpscaleNotReady => 'upscale not ready',
     computeUpscaleNotCached => 'upscale result not cached',
     computeUpscaleUnsupported => 'upscale tier unsupported',
+    computePresenceNotStarted => 'presence client not started',
     _ => 'status $status',
   };
 }

@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 import '../../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
@@ -39,7 +40,10 @@ void main() {
     test(
       'book without playable audiobook or SRT source resolves null',
       () async {
-        expect(await AudiobookSessionLauncher(db).resolve('none'), isNull);
+        expect(
+          (await AudiobookSessionLauncher(db).resolve('none')).readyRequest,
+          isNull,
+        );
       },
     );
 
@@ -53,7 +57,7 @@ void main() {
       );
       await db.seedAudiobookPosition(bookKey, 4200);
       final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bookKey);
+          (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
       expect(request, isNotNull);
       expect(request!.prefs.positionMs, 4200);
       expect(request.isSrtBookSource, isFalse);
@@ -77,7 +81,7 @@ void main() {
         await db.seedAudiobookPosition(book.uid, 777);
         await db.seedAudiobookPosition(bookKey, 999);
         final AudiobookSessionStartRequest? request =
-            await AudiobookSessionLauncher(db).resolve(bookKey);
+            (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 999, reason: '同一本书的进度只在正文 bookKey 上');
         expect(request.isSrtBookSource, isFalse);
@@ -109,7 +113,7 @@ void main() {
         await db.seedAudiobookPosition(bookKey, 10);
         await db.seedAudiobookPosition(book.uid, 20);
         final AudiobookSessionStartRequest? request =
-            await AudiobookSessionLauncher(db).resolve(bookKey);
+            (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 10);
         expect(request.isSrtBookSource, isFalse);

@@ -406,7 +406,7 @@ class SyncRepository implements InterconnectPairingSource {
       'sync_deletion_tombstones_push_baseline_ms';
   static const _keyDesktopCredentials = 'sync_desktop_credentials';
   static const _keyBackendType = 'sync_backend_type';
-  // 云备份通道总开关（默认开），与互联总开关 [_keyInterconnectEnabled] 对称；见
+  // 云备份通道总开关（默认开），与互联总开关 [interconnectEnabledPrefKey] 对称；见
   // [isCloudSyncEnabled]。设备本地（[deviceLocalPrefKeys]），理由见清单处注释。
   static const _keyCloudSyncEnabled = 'sync_cloud_enabled';
   // 「与 Hoshi/ッツ 共享」开关：开启后 Google Drive 后端改用可见 My Drive /
@@ -1352,7 +1352,9 @@ class SyncRepository implements InterconnectPairingSource {
 
   // ── Fushi Server config ─────────────────────────────────────────
 
-  static const _keyInterconnectEnabled = 'sync_interconnect_enabled';
+  /// 互联总开关的偏好键。读值走 [isInterconnectEnabled]；要同步读的地方（「制卡到已配对设备」
+  /// 生效判据 `mine_to_server_gate.dart`）经偏好缓存按这个名字读。
+  static const interconnectEnabledPrefKey = 'sync_interconnect_enabled';
 
   /// 「旧互联后端 → 独立开关」迁移的一次性完成标记。见
   /// [migrateInterconnectBackendToToggle]：迁移过去靠「backendType 不再是
@@ -1361,7 +1363,9 @@ class SyncRepository implements InterconnectPairingSource {
   /// 用独立标记记「本机已迁移过」，让迁移真正只跑一次。
   static const _keyInterconnectBackendMigrated =
       'sync_interconnect_backend_migrated';
-  static const _keyServerEnabled = 'sync_server_enabled';
+
+  /// 「本机作为互联主机」开关的偏好键。读值走 [isServerEnabled]；同步读的地方同上。
+  static const serverEnabledPrefKey = 'sync_server_enabled';
   static const _keyServerPort = 'sync_server_port';
   static const _keyServerPassword = 'sync_server_password';
   static const _keyDeviceId = 'sync_device_id';
@@ -1400,7 +1404,7 @@ class SyncRepository implements InterconnectPairingSource {
   /// 历史上互联是 `SyncBackendType.fushiServer` 这个互斥单选项；已由
   /// [migrateInterconnectBackendToToggle] 迁移到本独立布尔开关。默认 false。
   Future<bool> isInterconnectEnabled() =>
-      _db.getPrefTyped<bool>(_keyInterconnectEnabled, false);
+      _db.getPrefTyped<bool>(interconnectEnabledPrefKey, false);
 
   /// 互联总开关的进程内「已变更」广播（BUG-1560）。
   ///
@@ -1417,14 +1421,14 @@ class SyncRepository implements InterconnectPairingSource {
       ValueNotifier<int>(0);
 
   Future<void> setInterconnectEnabled(bool v) async {
-    await _db.setPrefTyped<bool>(_keyInterconnectEnabled, v);
+    await _db.setPrefTyped<bool>(interconnectEnabledPrefKey, v);
     interconnectEnabledRevision.value++;
   }
 
   Future<bool> isServerEnabled() =>
-      _db.getPrefTyped<bool>(_keyServerEnabled, false);
+      _db.getPrefTyped<bool>(serverEnabledPrefKey, false);
   Future<void> setServerEnabled(bool v) =>
-      _db.setPrefTyped<bool>(_keyServerEnabled, v);
+      _db.setPrefTyped<bool>(serverEnabledPrefKey, v);
   Future<int> getServerPort() =>
       _db.getPrefTyped<int>(_keyServerPort, defaultServerPort);
   Future<void> setServerPort(int v) => _db.setPrefTyped<int>(_keyServerPort, v);
@@ -1502,13 +1506,13 @@ class SyncRepository implements InterconnectPairingSource {
       _db.setPrefTyped<bool>(_keyServerTlsEnabled, v);
 
   /// TODO-961 B 段：全新设备**首次**启用 hosting 时默认打开 TLS。判据是
-  /// preferences 表里 [_keyServerTlsEnabled] 与 [_keyServerEnabled] 两个 key 都
+  /// preferences 表里 [_keyServerTlsEnabled] 与 [serverEnabledPrefKey] 两个 key 都
   /// **从未写入过**——存量 hosting（或曾 hosting）设备至少写过 serverEnabled，
   /// 显式设置过 TLS 的更不动，保持明文现状（Never break userspace）。
   /// 返回是否真的应用了默认值（供 UI 同步开关显示）。
   Future<bool> applyFirstHostingTlsDefault() async {
     if (await _db.getPref(_keyServerTlsEnabled) != null) return false;
-    if (await _db.getPref(_keyServerEnabled) != null) return false;
+    if (await _db.getPref(serverEnabledPrefKey) != null) return false;
     await setServerTlsEnabled(true);
     return true;
   }
@@ -2329,6 +2333,12 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    PrefKey<bool>(
+      PreferencesRepository.widgetShowSrsEtaKey,
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 复习同步 v2 的文件夹存储位置：路径是这台设备的磁盘 / 挂载点，换设备恢复带过去没有意义。
     PrefKey<String>(
       PreferencesRepository.srsFolderLocationsKey,
@@ -2559,7 +2569,7 @@ class SyncRepository implements InterconnectPairingSource {
       kind: PrefKind.setting,
     ),
     PrefKey.untyped(
-      _keyServerEnabled,
+      serverEnabledPrefKey,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
@@ -2803,6 +2813,20 @@ class SyncRepository implements InterconnectPairingSource {
     ),
     PrefKey<String>(
       'ai_feature_providers',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 卡片字段 AI 的提示词改动 / 变体与「AI 输出语言」：AI 配置一律设备本地（fushi/CLAUDE.md
+    // 「AI 配置设备本地，不进备份 / 同步 / Profile」，用户 2026-11-25 拍板），与提供商、功能映射同一口径。
+    PrefKey<String>(
+      'ai_field_actions',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'ai_output_language',
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
@@ -3193,10 +3217,67 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 「制卡到已配对设备」开关：这台设备是不是把卡交给它配对的主机，是设备角色、不是学习
+    // 偏好。跟着设置同步 / 备份到了主机上，主机就把自己的卡往外转、又看不到开关（#4911）。
+    PrefKey<bool>(
+      PreferencesRepository.mineToServerKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「制卡到已配对设备」每台主机的「保存到」：按 hostId 记、指向这台设备配对过的主机，
     // 带到另一台设备上没有意义。
     PrefKey<String>(
       PreferencesRepository.mineToServerTargetsKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 本仓库的键是这台设备的同步 / 互联通道配置，绝大多数靠 `sync_` / `interconnect_`
+    // 前缀走设备通道的形状兜底；下面两个名字不带前缀，按普通设置跨设备同步、随 Profile
+    // 切换被改写，所以点名登记成同一策略：不同步、不随 Profile，照常进备份。守卫
+    // `portable_settings_sync_test.dart` 查本文件的全部键常量都不可同步。
+    //
+    // 「跟随已配对设备自动登录」：互联 client 侧开关，本机要不要把自己挂到配对主机的账户上
+    // （同组的 host 侧开关是 [_keyInterconnectLeaderboardLinkHost]）。
+    PrefKey<bool>(
+      _keyLeaderboardFollowPairedLogin,
+      defaultValue: true,
+      policy: PrefPolicy.unscoped,
+      kind: PrefKind.setting,
+    ),
+    // 复习数据的自动同步开关：与 [_keyAutoSync] / [_keyInterconnectAutoSync] 同类的通道
+    // 开关。跟着设置同步走时，一台设备关掉就把所有设备的复习自动同步一起关掉。
+    PrefKey<bool>(
+      _keySrsAutoSync,
+      defaultValue: true,
+      policy: PrefPolicy.unscoped,
+      kind: PrefKind.setting,
+    ),
+    // 「本机开 Fushi API 服务」与它的端口 / 访问范围 / 网段白名单：这台设备对外开的服务，
+    // 与互联主机的 [serverEnabledPrefKey] / [_keyServerPort] 同一类。以前开关与端口只因名字
+    // 带 `server` / `port` 不同步、却随 Profile 切换被改写（正在跑的服务不跟着重启），访问
+    // 范围与白名单则按普通设置跨设备同步：别的设备上选的「局域网可连」落到这台机器上。
+    PrefKey<bool>(
+      PreferencesRepository.fushiApiServerEnabledKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<int>(
+      PreferencesRepository.fushiApiPortKey,
+      defaultValue: 19633,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      PreferencesRepository.fushiApiAccessModeKey,
+      defaultValue: 'lan',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      PreferencesRepository.fushiApiAllowedNetworksKey,
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,

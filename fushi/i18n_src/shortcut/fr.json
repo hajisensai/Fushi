@@ -251,7 +251,7 @@
   "shortcut_scope_controller_lookup": "Mode recherche à la manette",
   "shortcut_scope_controller_lookup_note": "Fonctionne quand le mode recherche est actif (maintenez L1 ou appuyez sur Select ; à choisir dans Général › Clavier et manette)",
   "shortcut_scope_dictionary_popup": "Pop-up du dictionnaire",
-  "shortcut_scope_dictionary_popup_note": "Fonctionne quand le curseur est sur un pop-up de dictionnaire",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Navigation par focus",
   "shortcut_scope_global": "Global",
   "shortcut_scope_global_external": "Global (externe à l'app)",

@@ -1695,36 +1695,126 @@ const BoxConstraints _kMd3MenuConstraints = BoxConstraints(
   maxWidth: 280,
 );
 
+// ---------------------------------------------------------------------------
+// 菜单锚点（BUG-261 / 381 / 781 同类的根因收口）
+//
+// 锚点只有三种来源：触发器控件（[fushiMenuAnchorPosition]）、一个已拿到的渲染盒
+// （[fushiMenuBoxPosition]）、指针按下处的窗口坐标（[fushiMenuPointerPosition]）。
+// 三者都在**菜单路由布局时**、用路由**实际所在的 Overlay** 的渲染盒换算：
+//
+// - 旧写法是每个调用点自己 `Overlay.of(context)` / `Navigator.of(context).overlay`
+//   取一个 Overlay、算好 [RelativeRect] 再交给 [showFushiMenu]。算坐标用的 Overlay
+//   与菜单真正压进去的 Overlay 不是同一个（嵌套 Overlay / rootNavigator 不一致）、
+//   或两者之间隔着一层界面缩放（全局 / 视频面板的 [FushiAppUiScale]）时，菜单就偏离
+//   指针——这是同一个缺陷在四十多个调用点各自显形（反馈 LfgX1EKRTa / 1gDCLJDr8C）。
+// - 现在 [showFushiMenu] 只收 [PopupMenuPositionBuilder]，调用点只描述「锚在哪」
+//   （窗口坐标 / 控件），换算由这里在路由自己的坐标系里做，调用点写不出错的那一种。
+// ---------------------------------------------------------------------------
+
+/// 菜单路由所在 Overlay 的渲染盒（[context] 是路由页面里的 context）。
+RenderBox? _menuOverlayBox(BuildContext context) {
+  final RenderObject? overlay = Overlay.maybeOf(
+    context,
+  )?.context.findRenderObject();
+  if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize) {
+    return null;
+  }
+  return overlay;
+}
+
+/// 以渲染盒 [box] 为锚的菜单位置：默认整块盒子矩形（菜单在其下方 6px 展开、至少
+/// 与它同宽）；[rect] 给出盒内的一块子矩形（如只取底边 / 右缘）时以它为锚。
+PopupMenuPositionBuilder fushiMenuBoxPosition(
+  RenderBox box, {
+  Rect Function(Size size)? rect,
+}) => _boxPosition(() => box, rect);
+
 /// 以 [anchor] 的渲染盒为锚的菜单位置（整块触发器矩形，菜单在其下方 6px
-/// 展开、至少与它同宽）。下拉 / 自定义触发器调 [showFushiMenu] 时用它。
+/// 展开、至少与它同宽）。下拉 / 自定义触发器调 [showFushiMenu] 时用它；[rect]
+/// 同 [fushiMenuBoxPosition]。
 PopupMenuPositionBuilder fushiMenuAnchorPosition(
   BuildContext anchor, {
-  bool useRootNavigator = false,
-}) {
+  Rect Function(Size size)? rect,
+}) =>
+    _boxPosition(() => anchor.mounted ? anchor.findRenderObject() : null, rect);
+
+PopupMenuPositionBuilder _boxPosition(
+  RenderObject? Function() boxOf,
+  Rect Function(Size size)? rect,
+) {
   RelativeRect? last;
-  return (BuildContext _, BoxConstraints constraints) {
-    final RenderObject? box = anchor.mounted ? anchor.findRenderObject() : null;
-    final RenderObject? overlay = anchor.mounted
-        ? Navigator.of(
-            anchor,
-            rootNavigator: useRootNavigator,
-          ).overlay?.context.findRenderObject()
-        : null;
+  return (BuildContext context, BoxConstraints constraints) {
+    final RenderObject? box = boxOf();
+    final RenderBox? overlay = _menuOverlayBox(context);
     // 菜单开着时触发器可能被卸载（列表滚走 / 页面重建）；此后的重新布局
     // 沿用最后一次算出的位置，而不是读已失效的渲染盒。
-    if (box is! RenderBox ||
-        overlay is! RenderBox ||
-        !box.attached ||
-        !overlay.attached ||
-        !box.hasSize) {
+    if (box is! RenderBox || overlay == null || !box.attached || !box.hasSize) {
       return last ?? RelativeRect.fromSize(Rect.zero, constraints.biggest);
     }
-    final Rect rect = MatrixUtils.transformRect(
+    final Rect local = MatrixUtils.transformRect(
       box.getTransformTo(overlay),
-      Offset.zero & box.size,
+      rect?.call(box.size) ?? Offset.zero & box.size,
     );
-    return last = RelativeRect.fromRect(rect, Offset.zero & overlay.size);
+    return last = RelativeRect.fromRect(local, Offset.zero & overlay.size);
   };
+}
+
+/// 以窗口坐标 [globalPosition]（`PointerEvent.position` / 右键派发的锚点）为
+/// 「点」锚的菜单位置：菜单左上角落在该点（放不下就向内翻 / 平移）。
+PopupMenuPositionBuilder fushiMenuPointerPosition(Offset globalPosition) =>
+    fushiMenuGlobalRectPosition(
+      Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 0, 0),
+    );
+
+/// 以窗口坐标矩形 [globalRect] 为锚的菜单位置（调用方手里只有窗口坐标时用；
+/// 有触发器控件 / 渲染盒就用 [fushiMenuAnchorPosition] / [fushiMenuBoxPosition]）。
+PopupMenuPositionBuilder fushiMenuGlobalRectPosition(Rect globalRect) =>
+    (BuildContext context, BoxConstraints constraints) {
+      final RenderBox? overlay = _menuOverlayBox(context);
+      final Rect local = overlay == null
+          ? globalRect
+          : Rect.fromPoints(
+              overlay.globalToLocal(globalRect.topLeft),
+              overlay.globalToLocal(globalRect.bottomRight),
+            );
+      return RelativeRect.fromRect(
+        local,
+        Offset.zero & (overlay?.size ?? constraints.biggest),
+      );
+    };
+
+/// [box] 在窗口坐标里的矩形（沿真实渲染变换链，界面缩放下尺寸也按窗口量算；
+/// `localToGlobal(Offset.zero) & box.size` 在缩放下尺寸是错的）。
+Rect fushiGlobalRectOf(RenderBox box) =>
+    MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+
+/// 桌面右键 / 指针处上下文菜单的唯一入口：在 [globalPosition]（窗口坐标）弹出
+/// 设计系统菜单（MD3 = M3E 菜单面，Apple = 玻璃菜单）。
+///
+/// 菜单项只收 [FushiMenuItemData]（`FushiPopupMenuItem`：图标 + 文字的 M3E 行，
+/// Apple 下画原生菜单行）与 [PopupMenuDivider]——右键菜单在各页面长得一样，不再
+/// 各自拼 `PopupMenuItem(child: Row(…))`。长按 / 键盘 / 手柄打开、没有指针坐标的
+/// 路径仍由调用方决定（多半是底部面板或以触发器为锚的 [showFushiMenu]）。
+Future<T?> showFushiContextMenu<T>({
+  required BuildContext context,
+  required Offset globalPosition,
+  required List<PopupMenuEntry<T>> items,
+  T? initialValue,
+  bool useRootNavigator = false,
+}) {
+  assert(
+    items.every(
+      (PopupMenuEntry<T> e) => e is FushiMenuItemData || e is PopupMenuDivider,
+    ),
+    'showFushiContextMenu items must be FushiPopupMenuItem / PopupMenuDivider',
+  );
+  return showFushiMenu<T>(
+    context: context,
+    positionBuilder: fushiMenuPointerPosition(globalPosition),
+    items: items,
+    initialValue: initialValue,
+    useRootNavigator: useRootNavigator,
+  );
 }
 
 /// iOS 26 菜单变形用的弹簧（与 liquid_glass_widgets GlassMenu 同参：
@@ -1766,7 +1856,10 @@ BoxConstraints _menuAtLeastAnchorWidth(
   return constraints.copyWith(minWidth: minWidth);
 }
 
-/// [showMenu] 的设计系统分派版，签名逐参一致。两套设计系统都推同一条
+/// [showMenu] 的设计系统分派版，签名逐参一致——只有一处不同：位置只收
+/// [positionBuilder]（[fushiMenuAnchorPosition] / [fushiMenuBoxPosition] /
+/// [fushiMenuPointerPosition]），不收调用点自己算好的 `RelativeRect`，锚点一律
+/// 由菜单路由在自己所在的 Overlay 里换算（见「菜单锚点」节）。两套设计系统都推同一条
 /// [_FushiMenuRoute]（定位规则见上），区别只在面板与动效：MD3 是 Material
 /// 菜单面（参数 / PopupMenuTheme 照用）+ 淡入下拉展开；Apple 是玻璃面板 +
 /// 从触发器变形展开。菜单项仍是调用方给的 [PopupMenuEntry]
@@ -1776,8 +1869,7 @@ BoxConstraints _menuAtLeastAnchorWidth(
 /// 打开前的焦点（键盘打开时就是触发器）。
 Future<T?> showFushiMenu<T>({
   required BuildContext context,
-  RelativeRect? position,
-  PopupMenuPositionBuilder? positionBuilder,
+  required PopupMenuPositionBuilder positionBuilder,
   required List<PopupMenuEntry<T>> items,
   T? initialValue,
   double? elevation,
@@ -1796,10 +1888,6 @@ Future<T?> showFushiMenu<T>({
 }) {
   assert(items.isNotEmpty);
   assert(debugCheckHasMaterialLocalizations(context));
-  assert(
-    (position != null) != (positionBuilder != null),
-    'Either position or positionBuilder must be provided.',
-  );
   final bool apple = isGlassDesign(context);
   final MaterialLocalizations l10n = MaterialLocalizations.of(context);
   // 与 showMenu 一致：Apple 平台的 MD3 菜单不读「弹出菜单」标签。
@@ -1837,7 +1925,6 @@ Future<T?> showFushiMenu<T>({
     apple: apple,
     appleRadius: apple ? _menuRadius(context) : 0,
     focusItemOnOpen: keyboardOpened,
-    position: position,
     positionBuilder: positionBuilder,
     items: items,
     initialValue: initialValue,
@@ -1892,7 +1979,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
     required this.apple,
     required this.appleRadius,
     required this.focusItemOnOpen,
-    required this.position,
     required this.positionBuilder,
     required this.items,
     required this.initialValue,
@@ -1917,8 +2003,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
-  final RelativeRect? position;
-  final PopupMenuPositionBuilder? positionBuilder;
+  final PopupMenuPositionBuilder positionBuilder;
   final List<PopupMenuEntry<T>> items;
   final T? initialValue;
   final double? elevation;
@@ -2046,8 +2131,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
     _ensureCurves(animation);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
-        final RelativeRect relative =
-            positionBuilder?.call(context, box) ?? position!;
+        final RelativeRect relative = positionBuilder(context, box);
         final Rect anchor = relative.toRect(Offset.zero & box.biggest);
         final bool point =
             anchor.width <= _kMenuPointAnchorExtent &&
@@ -2989,18 +3073,16 @@ class _FushiPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
 
   /// 菜单锚 = 按钮矩形（加 [PopupMenuButton.offset]）。图标按钮的点击区比
   /// 可见按钮大一圈 padding，上下各收掉一半，间距按看得见的按钮量。
-  RelativeRect _anchorPosition(BuildContext _, BoxConstraints constraints) {
+  RelativeRect _anchorPosition(
+    BuildContext menuContext,
+    BoxConstraints constraints,
+  ) {
     final RenderObject? button = mounted ? context.findRenderObject() : null;
-    final RenderObject? overlay = mounted
-        ? Navigator.of(
-            context,
-            rootNavigator: widget.useRootNavigator,
-          ).overlay?.context.findRenderObject()
-        : null;
+    // 换算到菜单路由实际所在的 Overlay（见「菜单锚点」节）。
+    final RenderBox? overlay = _menuOverlayBox(menuContext);
     if (button is! RenderBox ||
-        overlay is! RenderBox ||
+        overlay == null ||
         !button.attached ||
-        !overlay.attached ||
         !button.hasSize) {
       return _lastPosition ??
           RelativeRect.fromSize(Rect.zero, constraints.biggest);

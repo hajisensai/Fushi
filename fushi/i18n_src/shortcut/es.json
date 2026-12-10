@@ -251,7 +251,7 @@
   "shortcut_scope_controller_lookup": "Modo de búsqueda con mando",
   "shortcut_scope_controller_lookup_note": "Funciona mientras el modo de búsqueda está activo (mantén L1 o pulsa Select; elígelo en General › Teclado y mando)",
   "shortcut_scope_dictionary_popup": "Popup del diccionario",
-  "shortcut_scope_dictionary_popup_note": "Funciona cuando el cursor está sobre un popup del diccionario",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Navegación por foco",
   "shortcut_scope_global": "Global",
   "shortcut_scope_global_external": "Global (fuera de la app)",

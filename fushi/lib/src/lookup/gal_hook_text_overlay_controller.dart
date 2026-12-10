@@ -45,6 +45,7 @@ import 'package:fushi/src/mining/gal_ocr_region_flow.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_game_page.dart';
@@ -2545,6 +2546,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,
+      // 「制卡后行为」归游戏那一行（反馈 9Jp-BAvUxp）。
+      hostModule: ModuleId.games,
       rubySpans: _rubySpansForWord(entry, term, index),
       // 台词浮窗本身已经显示完整句子；查词卡只保留词典正文。完整 sentence 仍会
       // 进入 mining 上下文（{sentence} 回落）。

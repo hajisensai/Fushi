@@ -238,6 +238,41 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     );
   }
 
+  /// `GET` [kProgressOnlyPositionsPath]`?kind=audiobook|video`：host 上这一种的全部
+  /// progress-only 播放位置记录（[ProgressOnlyHost]）。没装这个模块由端点表回「没装」的 404；
+  /// `kind` 缺失或不认识 → 400。只读：写入走各条目自己的位置 `PUT`。
+  Future<shelf.Response> _handleProgressOnlyPositions(
+    shelf.Request request,
+    ProgressOnlyHost host,
+  ) async {
+    final ProgressOnlyPositionKind? kind = ProgressOnlyPositionKind.fromWire(
+      request.url.queryParameters['kind'],
+    );
+    if (kind == null) return shelf.Response(400, body: 'Unknown kind');
+    final Map<String, ({int positionMs, int updatedAtMs})> all = await host
+        .getProgressOnlyPositions(kind);
+    return shelf.Response.ok(
+      jsonEncode(<String, Object?>{
+        kProgressOnlyPositionsKey: <String, Object?>{
+          for (final MapEntry<String, ({int positionMs, int updatedAtMs})> e
+              in all.entries)
+            e.key: <String, Object?>{
+              'positionMs': e.value.positionMs,
+              'positionUpdatedAtMs': e.value.updatedAtMs,
+            },
+        },
+      }),
+      headers: <String, String>{
+        'Content-Type': 'application/json; charset=utf-8',
+        ..._liveWriteHeaders(),
+      },
+    );
+  }
+
+  /// progress-only 记录模块（[ProgressOnlyHost]）；没装回 null。
+  ProgressOnlyHost? get _progressOnly =>
+      _libraryModules?.progressOnly.valueOrNull;
+
   /// live 位置写入的回执 / 前置条件模块（BUG-4431）；没装回 null。
   LivePositionWriteHost? get _livePositionWrite =>
       _libraryModules?.livePositionWrite.valueOrNull;
@@ -344,9 +379,13 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             return shelf.Response(200);
           }
           final List<BookProgressBaseline>? expected;
+          final bool createProgressOnly;
           try {
             expected = parseLiveExpectedBookProgress(
               json[kLiveExpectedBookProgressKey],
+            );
+            createProgressOnly = parseLiveCreateProgressOnly(
+              json[kLiveCreateProgressOnlyKey],
             );
           } on FormatException catch (e) {
             return shelf.Response(400, body: e.message);
@@ -356,6 +395,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
                 progressBookKey,
                 incoming,
                 expected: expected,
+                createProgressOnly: createProgressOnly,
               );
           return _liveWriteResponse(outcome.result, outcome.toJson());
         default:
@@ -685,17 +725,33 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // 查询）替代旧的 exportAudiobook 打包探测——旧实现每次 GET/PUT position 都把整
       // 本有声书音频/字幕/封面打成 .fushiaudio 临时文件再删，live sweep 对每本共享
       // 有声书每轮触发一次造成大量无谓 zip I/O + CPU。
+      //
+      // 例外（progress-only 记录，[ProgressOnlyHost]）：host 没有这本有声书时断点读写
+      // 交给记录——GET 有记录就回记录、没有照旧 404；PUT 交给
+      // [LivePositionWriteHost.putAudiobookPositionChecked]，由它按「已有照常更新 /
+      // 带 createProgressOnly 才新建 / 否则 missing」回执（与视频 /position 同口径）。
+      final bool exists;
       try {
-        if (!await svc.audiobookExists(positionBookKey)) {
-          return shelf.Response.notFound('Audiobook not found');
-        }
+        exists = await svc.audiobookExists(positionBookKey);
       } on ArgumentError {
         return shelf.Response.forbidden('Invalid bookKey');
       }
+      // 记录读写要两个模块都装着：读走 [ProgressOnlyHost]，写走 [LivePositionWriteHost]。
+      final ProgressOnlyHost? progressOnly = _livePositionWrite == null
+          ? null
+          : _progressOnly;
+      if (!exists && progressOnly == null) {
+        return shelf.Response.notFound('Audiobook not found');
+      }
       switch (method) {
         case 'GET':
-          final ({int positionMs, int updatedAtMs}) p = await svc
-              .getAudiobookPosition(positionBookKey);
+          final ({int positionMs, int updatedAtMs})? p = exists
+              ? await svc.getAudiobookPosition(positionBookKey)
+              : await progressOnly!.getProgressOnlyPosition(
+                  ProgressOnlyPositionKind.audiobook,
+                  positionBookKey,
+                );
+          if (p == null) return shelf.Response.notFound('Audiobook not found');
           return shelf.Response.ok(
             jsonEncode(<String, Object?>{
               'positionMs': p.positionMs,
@@ -724,9 +780,13 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             return shelf.Response(200);
           }
           final List<int>? expected;
+          final bool createProgressOnly;
           try {
             expected = parseLiveExpectedPositionsMs(
               json[kLiveExpectedPositionsKey],
+            );
+            createProgressOnly = parseLiveCreateProgressOnly(
+              json[kLiveCreateProgressOnlyKey],
             );
           } on FormatException catch (e) {
             return shelf.Response(400, body: e.message);
@@ -737,6 +797,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
                 posMs,
                 updatedAtMs,
                 expectedPositionsMs: expected,
+                createProgressOnly: createProgressOnly,
               );
           return _liveWriteResponse(outcome.result, outcome.toJson());
         default:

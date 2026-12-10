@@ -259,10 +259,10 @@ void main() {
       expect(srsMediaNameFromUrl(Uri.parse(_prefix)), isNull);
     });
 
-    test('外壳不带 <base>，按 HTML 原样供给、不缓存', () {
+    test('外壳不带 <base>，按 HTML 原样供给、不缓存', () async {
       final String html = srsCardShellHtml(themeCss: '', classes: '');
       expect(html, isNot(contains('<base')));
-      final WebResourceResponse r = srsCardShellResponse(html);
+      final WebResourceResponse r = await srsCardShellResponse(html);
       expect(r.statusCode, 200);
       expect(r.contentType, 'text/html');
       expect(r.contentEncoding, 'utf-8');

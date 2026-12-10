@@ -749,6 +749,53 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  // ── Discord 动态（docs/specs/2026-11-28-discord-presence.md）─────────────
+  // 普通设置：随 Profile、可同步、进备份。私密 / 上锁 / NSFW 不发是硬规则，不是偏好。
+  // 总开关默认关（拍板 pr4659）。
+  PrefKey<bool>(
+    'discord_presence_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_detail',
+    defaultValue: 'full',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_name',
+    defaultValue: 'fushi',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_kinds_off',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_cover',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_elapsed',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 「检测到 Discord 在运行，可以开启」提示弹过没有：本安装的状态，不随 Profile 切换
+  // （切 Profile 不该再弹一次）。
+  PrefKey<bool>(
+    'discord_presence_offer_shown',
+    defaultValue: false,
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
 ];
 
 /// 路径类偏好键。另有两处登记带形态：下载根两键在 `SyncRepository.prefKeyDefs`（设备本地），

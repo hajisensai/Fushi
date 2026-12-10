@@ -1084,15 +1084,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         if (_shouldRenderReaderControl(item)) _readerControlAction(item),
     ];
     if (actions.isEmpty || !mounted || !menuContext.mounted) return;
-    final RenderBox overlay =
-        Overlay.of(menuContext).context.findRenderObject()! as RenderBox;
-    final Rect local = Rect.fromPoints(
-      overlay.globalToLocal(anchor.topLeft),
-      overlay.globalToLocal(anchor.bottomRight),
-    );
     final ReaderHeaderAction? choice = await showFushiMenu<ReaderHeaderAction>(
       context: menuContext,
-      position: RelativeRect.fromRect(local, Offset.zero & overlay.size),
+      // [anchor] 是窗口坐标矩形；换算到菜单路由的 Overlay 由 showFushiMenu 做。
+      positionBuilder: fushiMenuGlobalRectPosition(anchor),
       items: <PopupMenuEntry<ReaderHeaderAction>>[
         for (final ReaderHeaderAction action in actions)
           PopupMenuItem<ReaderHeaderAction>(

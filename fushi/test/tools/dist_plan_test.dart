@@ -124,6 +124,41 @@ void main() {
       expect(r.capabilities, isEmpty);
     });
 
+    test('a suite tagged mem-heavy carries its memory weight, not a '
+        'capability: any node runs it, batches count it (BUG-5993)', () {
+      final SuiteRequirement r = scanSuiteRequirement(
+        "@Tags(<String>['$kDistMemHeavyTag'])\nlibrary;\nvoid main() {}",
+      );
+      expect(r.memHeavy, isTrue);
+      expect(r.capabilities, isEmpty);
+      expect(r.platforms, isEmpty);
+      expect(scanSuiteRequirement('void main() {}').memHeavy, isFalse);
+      // In a string it is text, not a tag.
+      expect(
+        scanSuiteRequirement(
+          "const String s = '@Tags([\\'mem-heavy\\'])';",
+        ).memHeavy,
+        isFalse,
+      );
+      // A manual pin keeps it; units carry it.
+      expect(
+        applyDistPin(r, <DistPlatform>{DistPlatform.macos}).memHeavy,
+        isTrue,
+      );
+      expect(
+        distUnits(
+          weights: const <String, int>{'test/a_test.dart': 1000},
+          requirements: <String, SuiteRequirement>{'test/a_test.dart': r},
+        ).single.memHeavy,
+        isTrue,
+      );
+      // The tag is declared, so flutter test knows it.
+      expect(
+        File('dart_test.yaml').readAsStringSync(),
+        contains('\n  $kDistMemHeavyTag:\n'),
+      );
+    });
+
     test('platform checks pin to those platforms', () {
       expect(
         scanSuiteRequirement('if (${_platform}isWindows) {}').platforms,

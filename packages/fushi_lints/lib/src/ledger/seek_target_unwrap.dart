@@ -45,7 +45,7 @@ abstract final class SeekTargetUnwrap {
         'fushi/lib/src/media/audiobook/audiobook_session.dart',
         bestKnownSink,
         1,
-        '媒体通知的进度显示',
+        '进度显示（`_displayPosition`：媒体通知、Discord 动态的已播 / 剩余时间）',
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/now_listening_mini_bar.dart',

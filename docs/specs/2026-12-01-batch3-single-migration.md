@@ -103,9 +103,9 @@ final class DatabaseHostContext {
 
 ### 2.4 迁移前快照
 
-- 进入 v183 第一个段之前，`VACUUM INTO '<db 目录>/fushi.db.pre-v183'`（`onUpgrade` 不在事务里，可以执行），先用 `db_disk_space.dart` 判可用空间；空间不够直接抛类型化异常、拒绝升级并提示，不跳过快照（§10 Q7）。
-- 快照已存在（上次升级中途崩溃）就不重做：它是 182 形态的唯一可信副本。
-- 快照保留到下一个正式版，届时由那一版的启动步骤删除。
+- 2026-12-09 起（拍板 `pr4463-chain`）与「更新前还原点」合成一套：每次升级（不只 v183）都在升级锁内、`onUpgrade` 开头拍一份 `restore_points/<id>/fushi.db`（`restore_points.dart` 的 `takePreUpgradeRestorePoint`），写不下按写失败自身的错误分类抛类型化异常、拒绝升级并提示，不跳过快照（§10 Q7）。
+- 上次升级中途崩溃：`upgrade_pending.fushi.json` 指着那次拍的还原点，重试沿用、不对升到一半的库重拍。旧版写下的 `fushi.db.pre-v183` 开库前收编成还原点。
+- 保留按还原点的保留策略（每库最新 3 份更新前还原点），设计见 `docs/specs/2026-11-25-auto-backup-restore-points.md`。
 
 ### 2.5 段顺序与事务边界
 
@@ -661,7 +661,7 @@ Jimaku 意图、非视频内容种类已被导入器映射进 `video_download_jo
 
 回滚：
 
-- **库**：`fushi.db.pre-v183` 是 182 形态的事务一致副本。回滚 = 装回 v3.4.2 + 用该文件替换 `fushi.db`（并删 `-wal` / `-shm`）。写进发版说明与 `docs/agent/build.md` 的发版注意事项；不做应用内一键降级（降级后新版写入的数据会丢，必须让用户明确知道）。
+- **库**：`restore_points/<id>-fushi-pre_update/fushi.db`（`fromSchema` 182）是 182 形态的事务一致副本。回滚 = 装回 v3.4.2 + 用该文件替换 `fushi.db`（并删 `-wal` / `-shm`）；之后的版本在降级屏上可一键回滚（拍板 `pr4463-chain`）。写进发版说明与 `docs/agent/build.md` 的发版注意事项；不做应用内一键降级（降级后新版写入的数据会丢，必须让用户明确知道）。
 - **文件**：LNReader 原文件改名保留；`local_audio` / `window_icon` / 服务端词典目录搬迁在账本 `detail_json` 记源与目标，回滚说明按它反向搬。
 - **代码**：集成分支整批合入，整批 revert 即回到 182 代码；已升级到 183 的库只能走上面的快照回滚。
 

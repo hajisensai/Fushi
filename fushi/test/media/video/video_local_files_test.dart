@@ -19,6 +19,8 @@ import 'package:fushi_core/fushi_core.dart'
         platformPathKey;
 import 'package:path/path.dart' as p;
 
+import '../../helpers/path_matchers.dart';
+
 /// 把路径里的字母大小写整体翻转，用来构造「同一个文件的另一种写法」。
 String _swapCase(String value) => String.fromCharCodes(<int>[
   for (final int c in value.codeUnits)
@@ -281,7 +283,7 @@ void main() {
           videoPath: r'D:\v\list.m3u8',
           playlistJson: json,
         ),
-        <String>[r'D:\v\list.m3u8', 'D:/v/e1.mkv'],
+        samePaths(<String>[r'D:\v\list.m3u8', 'D:/v/e1.mkv']),
       );
     }, skip: Platform.isWindows ? null : '盘符路径只在 Windows 上是绝对路径');
 

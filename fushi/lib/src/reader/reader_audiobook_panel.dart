@@ -1723,18 +1723,9 @@ class _SleepTimerChip extends StatelessWidget {
         selected: remaining != null,
         showCheckmark: false,
         onSelected: (_) async {
-          final RenderObject? box = anchor.findRenderObject();
-          final RenderObject? overlay = Overlay.of(
-            anchor,
-          ).context.findRenderObject();
-          if (box is! RenderBox || overlay is! RenderBox) return;
-          final Offset at = box.localToGlobal(Offset.zero, ancestor: overlay);
           final int? choice = await showFushiMenu<int>(
             context: anchor,
-            position: RelativeRect.fromRect(
-              at & box.size,
-              Offset.zero & overlay.size,
-            ),
+            positionBuilder: fushiMenuAnchorPosition(anchor),
             items: <PopupMenuEntry<int>>[
               PopupMenuItem<int>(
                 value: 0,

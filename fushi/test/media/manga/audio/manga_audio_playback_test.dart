@@ -30,6 +30,7 @@ import 'package:path/path.dart' as p;
 // 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
 // 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
 // 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
+import '../../../helpers/audiobook_launch.dart';
 import '../../../helpers/best_known_position.dart';
 import '../../../helpers/memory_prefs.dart';
 
@@ -859,9 +860,9 @@ void main() {
       final AudiobookRepository repo = AudiobookRepository(db);
       // 库里存的是「只数句子」的口径：第二句中间。
       await repo.updatePositionMs(bookKey: 'vol', positionMs: 1200 + 300);
-      final AudiobookSessionStartRequest req = (await AudiobookSessionLauncher(
+      final AudiobookSessionStartRequest req = ((await AudiobookSessionLauncher(
         db,
-      ).resolve('vol'))!;
+      ).resolve('vol')).readyRequest)!;
       final MangaAudioPlaybackPlan plan = MangaAudioPlaybackPlan.build(
         _manifest(),
       );
@@ -914,7 +915,7 @@ void main() {
             overrideTitleOf: ReaderFushiSource.instance.overrideTitleForBookKey,
           );
       final AudiobookSessionStartRequest fromLauncher =
-          (await AudiobookSessionLauncher(db).resolve('vol'))!;
+          ((await AudiobookSessionLauncher(db).resolve('vol')).readyRequest)!;
       for (final AudiobookSessionStartRequest req
           in <AudiobookSessionStartRequest>[fromReader, fromLauncher]) {
         expect(req.info.coverPath, isNotNull);

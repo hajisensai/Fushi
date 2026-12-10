@@ -9,12 +9,14 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.ichi2.anki.FlashCardsContract;
@@ -469,6 +471,29 @@ public class AnkiChannelHandler {
                         // 权限项；把跳转做成显式能力，Dart 侧才能给「去设置」按钮。
                         result.success(openAppPermissionSettings());
                         break;
+                    case "listAnkiApps":
+                        // 「Anki 应用」设置行：装着的候选、各自授权状态、用户指定的、
+                        // 此刻实际会用的（指定的那份不在时两者不同，设置页据此提示）。
+                        result.success(ankiAppsSnapshot());
+                        break;
+                    case "activeAnkiApp": {
+                        // 离线已制卡缓存的作用域要分清是哪一份的收藏：只回包名，不查
+                        // 应用名 / 授权（每次查词判重都会问）。
+                        final AnkiDroidTarget activeTarget = AnkiDroidTarget.resolve(context);
+                        result.success(activeTarget == null ? null : activeTarget.packageName);
+                        break;
+                    }
+                    case "setAnkiApp": {
+                        // null = 自动。不在候选表里的包名拒收（manifest 没声明它）。
+                        final String chosen = call.argument("package");
+                        if (!AnkiDroidTarget.setPreferredPackage(context, chosen)) {
+                            result.error("ANKI_APP_UNSUPPORTED",
+                                "Not an AnkiDroid-API app Fushi can reach: " + chosen, null);
+                            break;
+                        }
+                        result.success(ankiAppsSnapshot());
+                        break;
+                    }
                     case "addFileToMedia":
                         if (filename == null || preferredName == null) {
                             result.error("MISSING_ARG",
@@ -558,6 +583,41 @@ public class AnkiChannelHandler {
                 reply.error(providerErrorCode(t), String.valueOf(t.getMessage()), null);
             }
         });
+    }
+
+    /**
+     * {@code listAnkiApps} / {@code setAnkiApp} 的回包：{@code apps} 按候选顺序列出装着且
+     * provider 开着的每一份（{@code package} / {@code label} 取系统里的应用名 /
+     * {@code granted} 是否已授予它自己那个读写权限），{@code preferred} 是用户指定的包名
+     * （自动时为 null），{@code active} 是 {@link AnkiDroidTarget#resolve} 此刻的结果。
+     */
+    private Map<String, Object> ankiAppsSnapshot() {
+        final PackageManager pm = context.getPackageManager();
+        final List<Map<String, Object>> apps = new ArrayList<>();
+        for (final AnkiDroidTarget target : AnkiDroidTarget.installed(context)) {
+            final Map<String, Object> app = new LinkedHashMap<>();
+            app.put("package", target.packageName);
+            app.put("label", appLabel(pm, target.packageName));
+            app.put("granted", Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || ContextCompat.checkSelfPermission(context, target.permission)
+                    == PackageManager.PERMISSION_GRANTED);
+            apps.add(app);
+        }
+        final AnkiDroidTarget active = AnkiDroidTarget.resolve(context);
+        final Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("apps", apps);
+        snapshot.put("preferred", AnkiDroidTarget.preferredPackage(context));
+        snapshot.put("active", active == null ? null : active.packageName);
+        return snapshot;
+    }
+
+    /** 系统里显示的应用名（并行版是 {@code AnkiDroid.E} 这类）；查不到退回包名。 */
+    private static String appLabel(PackageManager pm, String packageName) {
+        try {
+            return pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return packageName;
+        }
     }
 
     /**

@@ -36,6 +36,7 @@ import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
@@ -1292,6 +1293,7 @@ class GalIngameLookupController {
       return GlobalLookupController.instance.lookupText(
         query,
         sentence: hit.line,
+        hostModule: ModuleId.games,
         miningHandler: _miningResolver?.call(
           hit.line,
           textGeneration: hit.textGeneration > 0 ? hit.textGeneration : null,

@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart'
         databasePreRestoreSnapshotFileName,
         databaseRestorePendingMarkerFileName,
         fushiDatabaseFileName,
+        kRestorePointsDirName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -757,6 +758,18 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 更新前 / 定时还原点 `<support>/restore_points`（fushi_core `RestorePointStore`，目录名
+  /// [kRestorePointsDirName]）：还原点在主库与复习库旁边，回滚靠同盘改名换回，只能与主库
+  /// 同目录。删除 / 回滚归还原点自己的流程（保留策略自动清旧点），存储页只读
+  /// （`RestorePointsStorageOwner` 给它起名字）。
+  restorePoints(
+    id: 'restore_points',
+    root: StorageRootId.support,
+    relativePath: kRestorePointsDirName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   // ── 备份导入（覆盖 / 合并）放在主库旁边的固定名伴生文件。名字都以主库名开头，
   //    换库是同盘改名，所以它们只能与主库同目录。带时间戳 / 序号的快照
   //    （`.corrupt-bak-<戳>`、`.check-bak-<戳>.db`、复习库的 `.pre-restore-<戳>`）没有
@@ -1259,6 +1272,17 @@ enum AppStorageArea implements StorageArea {
     id: 'srs_remote_media_temp',
     root: StorageRootId.temp,
     relativePath: 'srs_remote_media',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// Android WebView 拦截响应体的落盘交接 `<临时根>/fushi_webview_body`（BUG-5671）：
+  /// 大响应体写成一次性文件，原生侧打开后即删，字节不过平台通道。目录名与 vendored
+  /// `flutter_inappwebview_android` 的 `FushiResponseBody.SPILL_DIR_NAME` 一致。
+  webViewResponseBodyTemp(
+    id: 'webview_response_body_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_webview_body',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

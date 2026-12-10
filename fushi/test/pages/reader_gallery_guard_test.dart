@@ -283,13 +283,11 @@ void main() {
       reason: '菜单关闭后要把焦点还给网格，否则键盘导航一次性废掉',
     );
     expect(
-      gallery.contains("ValueKey<String>('fushi_gallery_menu_jump')"),
+      gallery.contains("ValueKey<String>('fushi_gallery_menu_\$id')") &&
+          gallery.contains("'jump',"),
       isTrue,
     );
-    expect(
-      gallery.contains("ValueKey<String>('fushi_gallery_menu_relock')"),
-      isTrue,
-    );
+    expect(gallery.contains("'relock',"), isTrue);
     // 恢复遮罩必须真落到宿主（会话集 + Drift + 正文），不是只改本页外观。
     expect(gallery.contains('widget.onUnrevealImage?.call(key)'), isTrue);
     expect(

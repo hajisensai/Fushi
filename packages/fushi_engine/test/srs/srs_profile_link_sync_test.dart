@@ -357,7 +357,7 @@ void main() {
     }
     expect(await b.expressionOf(snow), '雪');
     final Set<String> aWords = <String>{
-      for (final SrsNoteView? n in (await a.store.notes(<String>[
+      for (final SrsNoteView? n in (await a.store.notesForTesting(<String>[
         for (final SrsNoteCacheRow r in await a.store.listNotes()) r.id,
       ])).values)
         if (n != null)

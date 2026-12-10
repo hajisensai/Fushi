@@ -14,7 +14,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiAppleMenuSectionHeader, showFushiMenu;
+    show FushiAppleMenuSectionHeader, fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -96,25 +96,13 @@ class FushiHeaderMoreButton extends StatelessWidget {
   );
 
   Future<void> _open(BuildContext anchorContext) async {
-    final RenderObject? box = anchorContext.findRenderObject();
-    final RenderObject? overlayBox = Navigator.of(
+    final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
       anchorContext,
-    ).overlay?.context.findRenderObject();
-    if (box is! RenderBox || overlayBox is! RenderBox) return;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        box.localToGlobal(Offset.zero, ancestor: overlayBox),
-        box.localToGlobal(
-          box.size.bottomRight(Offset.zero),
-          ancestor: overlayBox,
-        ),
-      ),
-      Offset.zero & overlayBox.size,
     );
     final FushiHeaderMoreEntry? choice =
         await showFushiMenu<FushiHeaderMoreEntry>(
           context: anchorContext,
-          position: position,
+          positionBuilder: position,
           items: <PopupMenuEntry<FushiHeaderMoreEntry>>[
             for (final FushiHeaderMoreEntry entry in leadingEntries)
               _item(entry),

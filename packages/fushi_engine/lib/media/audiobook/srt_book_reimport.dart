@@ -48,6 +48,7 @@ typedef SrtBookBodyRebuilder =
       required EpubBookRow row,
       required SrtBook book,
       required List<AudioCue> cues,
+      required List<String> audioPaths,
     });
 
 /// 覆写正文重建实现。真实实现要跑 isolate 解压 + path_provider 临时目录，单测里
@@ -177,6 +178,26 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     }
   }
 
+  /// 落这一组 cue，连同它「没能分到各音频文件」的结论（拍板台 pr4882b）：独立字幕书记在
+  /// 行上（[SrtBookRepository.saveCues]），配对行降级它那本有声书的健康度（与对齐 /
+  /// 重新匹配同一条 [healthWithCueFileSplit]）。在调用方的事务里跑。
+  Future<void> persistCues(List<AudioCue> cues) async {
+    final CueFileSplitFailed? failure = cuesNotSplit;
+    await repo.saveCues(
+      uid: uid,
+      cues: cues,
+      cuesNotSplitFiles: failure?.unprobedFileNames,
+    );
+    if (failure == null) return;
+    final String key = await repo.stateKeyOf(uid);
+    if (key == uid) return;
+    await degradeRegisteredAudiobookHealthForCueSplit(
+      db,
+      bookKey: key,
+      failure: failure,
+    );
+  }
+
   if (wantSubtitle) {
     report(0.05, messages.parsing);
     // cue 的命名空间是 uid（与 `SrtBookRepository.cuesFor` / 首次导入同源），
@@ -193,33 +214,26 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       db,
     );
     final RemoteAudioBinding? binding = await bindings.get(uid);
+    // 这次一并换音频就是新音频，否则是书现有的音频（登记顺序，含缺失槽位，下标与
+    // cue 一致）：cue 按它切到各文件，正文的章节边界也按它定（与首次导入同一组输入）。
+    final AudiobookPlaybackFiles? existing = wantAudio
+        ? null
+        : await resolveAudiobookPlaybackFiles(audioPaths: book.audioPaths);
+    final List<String> bookAudioPaths =
+        existing?.paths ?? audioPaths ?? const <String>[];
     final bool streamsFromServer =
-        binding != null &&
-        !wantAudio &&
-        (await resolveAudiobookPlaybackFiles(
-          audioPaths: book.audioPaths,
-          audioRoot: book.audioRoot,
-        )).isEmpty;
+        binding != null && existing != null && !existing.hasLocalAudio;
     if (binding != null && streamsFromServer) {
       cues = splitCuesAcrossTracks(cues, <AudioTrackSpan>[
         for (final RemoteAudioTrack t in binding.tracks) t.span,
       ]);
     } else {
-      // 本机音频：单时间轴字幕按各文件实测时长切（BUG-4279）。这次一并换音频就按
-      // 新音频切，否则按书现有的音频。
+      // 本机音频：单时间轴字幕按各文件实测时长切（BUG-4279）。
       cues = takeSplit(
         await splitSingleTimelineCuesAcrossAudioFiles(
           cues: cues,
           subtitlePath: subtitlePath,
-          audioPaths: wantAudio
-              ? audioPaths
-              : <String>[
-                  for (final File f in await resolveAudiobookPlaybackFiles(
-                    audioPaths: book.audioPaths,
-                    audioRoot: book.audioRoot,
-                  ))
-                    f.path,
-                ],
+          audioPaths: bookAudioPaths,
         ),
       );
     }
@@ -250,13 +264,14 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
           row: bodyRow,
           book: book,
           cues: cues,
+          audioPaths: bookAudioPaths,
         );
       }
 
       // ③ 落库：cue 整组替换 + 新 srtPath + 远端绑定上的字幕来源，一次提交。
       report(0.8, messages.saving);
       await db.transaction(() async {
-        await repo.saveCues(uid: uid, cues: cues);
+        await persistCues(cues);
         // 只改字幕路径列（[SrtBookRepository.patchByUid]）：整行覆盖会把读出的本机路径
         // 再写回其余路径列，本机解析不了的值（空串）就被抹掉。
         await repo.patchByUid(
@@ -305,7 +320,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
         ? 0
         : (await resolveAudiobookPlaybackFiles(
             audioPaths: book.audioPaths,
-            audioRoot: book.audioRoot,
           )).length;
     // 音频照旧走 `replaceAudio` 唯一写入路径（内部重新 findByUid，故排在字幕
     // 落库之后不会把刚写的 srtPath 覆盖回旧值）。
@@ -333,16 +347,12 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
           await splitSingleTimelineCuesAcrossAudioFiles(
             cues: parsed,
             subtitlePath: book.srtPath,
-            audioPaths: <String>[
-              for (final File f in await resolveAudiobookPlaybackFiles(
-                audioPaths: updated.audioPaths,
-                audioRoot: updated.audioRoot,
-              ))
-                f.path,
-            ],
+            audioPaths: (await resolveAudiobookPlaybackFiles(
+              audioPaths: updated.audioPaths,
+            )).paths,
           ),
         );
-        await repo.saveCues(uid: uid, cues: split);
+        await db.transaction(() => persistCues(split));
       }
     }
   }
@@ -367,6 +377,7 @@ Future<bool> _rebuildGeneratedBody({
   required EpubBookRow row,
   required SrtBook book,
   required List<AudioCue> cues,
+  required List<String> audioPaths,
 }) => rebuildGeneratedSubtitleBody(
   db: db,
   row: row,
@@ -374,4 +385,5 @@ Future<bool> _rebuildGeneratedBody({
   title: book.title,
   author: book.author,
   cues: cues,
+  audioPaths: audioPaths,
 );

@@ -84,6 +84,7 @@
   "storage_entry_interconnect_shared_label": "互联客户端共享数据",
   "storage_entry_interconnect_srs_label": "复习同步",
   "storage_entry_more_rest": "其余 $n 项，共 $size",
+  "storage_entry_restore_points_label": "更新前的还原点",
   "storage_entry_tts_cache_in_use": "朗读音频正在使用，停止朗读后再试。",
   "storage_entry_tts_cache_label": "朗读音频缓存",
   "storage_entry_tts_engine_busy": "这个语音引擎正在运行或安装，请先停止。",

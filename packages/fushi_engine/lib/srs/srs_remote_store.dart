@@ -452,6 +452,30 @@ abstract final class SrsRemoteWire {
     );
   }
 
+  static Map<String, Object?> dueCost(SrsDueCosts c) => c.toJson();
+
+  static SrsDueCosts dueCostFrom(Object? json, [String at = 'result']) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCosts(
+      all: _dueCostOf(m['all'], '$at.all'),
+      roots: <String, SrsDueCost>{
+        for (final MapEntry<String, Object?> e
+            in _J.map(m['roots'], '$at.roots').entries)
+          e.key: _dueCostOf(e.value, '$at.roots.${e.key}'),
+      },
+    );
+  }
+
+  static SrsDueCost _dueCostOf(Object? json, String at) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCost(
+      newMs: _J.integer(m['new'], '$at.new'),
+      learnMs: _J.integer(m['learn'], '$at.learn'),
+      reviewMs: _J.integer(m['review'], '$at.review'),
+      samples: _J.integer(m['samples'], '$at.samples'),
+    );
+  }
+
   /// 牌组行：牌组视图只带 ID，客户端从它缓存的牌组树里取（[SrsRemoteStoreService] 的回包总带树的标签）。
   static Map<String, Object?> summary(SrsDeckSummary s) => <String, Object?>{
     'deck': s.deck.id,
@@ -947,6 +971,34 @@ abstract final class SrsRemoteWire {
     return r;
   }
 
+  static Map<String, Object?> noteStates(Map<String, SrsNoteState> states) =>
+      <String, Object?>{
+        for (final MapEntry<String, SrsNoteState> e in states.entries)
+          e.key: <String, Object?>{
+            'type': e.value.noteTypeId,
+            'tags': e.value.tags,
+            'deletedAt': e.value.deletedAt,
+            'createdAt': e.value.createdAt,
+          },
+      };
+
+  static Map<String, SrsNoteState> noteStatesFrom(
+    Object? json, [
+    String at = 'result',
+  ]) => <String, SrsNoteState>{
+    for (final MapEntry<String, Object?> e in _J.map(json, at).entries)
+      e.key: () {
+        final String here = '$at.${e.key}';
+        final Map<String, Object?> m = _J.map(e.value, here);
+        return SrsNoteState(
+          noteTypeId: _J.str(m['type'], '$here.type'),
+          tags: _J.strings(m['tags'], '$here.tags'),
+          deletedAt: _J.optInt(m['deletedAt'], '$here.deletedAt'),
+          createdAt: _J.integer(m['createdAt'], '$here.createdAt'),
+        );
+      }(),
+  };
+
   static Map<String, Object?> noteTypeChange(SrsRemoteNoteTypeChange c) =>
       <String, Object?>{
         'from': typeRef(c.from),
@@ -1394,7 +1446,7 @@ class SrsRemoteStoreService {
     if (d == null) return null;
     return (
       card: d.card,
-      note: (await store.kernelNoteViews(<String>[d.note.id])).single,
+      note: (await store.kernelNoteViews(SrsNoteIdChunk.one(d.note.id))).single,
       type: (await _typeRefs(store, <String>[d.noteType.id])).single,
       templateId: d.template?.id,
       deckName: d.deckName,
@@ -1484,6 +1536,10 @@ class SrsRemoteStoreService {
       SrsCollectionOp.todayReviewSummary,
       (SrsDbStore s, void _) => s.todayReviewSummary(),
     ),
+    SrsCollectionOp.dueCost => _Handler<void, SrsDueCosts>(
+      SrsCollectionOp.dueCost,
+      (SrsDbStore s, void _) => s.dueCost(),
+    ),
     SrsCollectionOp.deckSummary => _Handler<String, SrsDeckSummary?>(
       SrsCollectionOp.deckSummary,
       (SrsDbStore s, String deck) => s.deckSummary(deck),
@@ -1521,7 +1577,11 @@ class SrsRemoteStoreService {
     ),
     SrsCollectionOp.notes => _Handler<List<String>, List<SrsKernelView>>(
       SrsCollectionOp.notes,
-      (SrsDbStore s, List<String> ids) => s.kernelNoteViews(ids),
+      // 请求解码已按 [kSrsNoteViewsMax] 收（[SrsCollectionOp.notes]），这里至多一块。
+      (SrsDbStore s, List<String> ids) async => <SrsKernelView>[
+        for (final SrsNoteIdChunk c in SrsNoteIdChunk.split(ids))
+          ...await s.kernelNoteViews(c),
+      ],
     ),
     SrsCollectionOp.noteTypeRefs =>
       _Handler<List<String>, List<SrsRemoteTypeRef>>(
@@ -1568,6 +1628,16 @@ class SrsRemoteStoreService {
       SrsCollectionOp.instantDueCardIds,
       (SrsDbStore s, void _) async => (await s.instantDueCardIds())?.toList(),
     ),
+    SrsCollectionOp.instantRecallNow => _Handler<void, Map<String, double>?>(
+      SrsCollectionOp.instantRecallNow,
+      (SrsDbStore s, void _) => s.instantRecallNow(),
+    ),
+    SrsCollectionOp.instantRecallAt =>
+      _Handler<SrsRecallAtRequest, List<double>?>(
+        SrsCollectionOp.instantRecallAt,
+        (SrsDbStore s, SrsRecallAtRequest r) =>
+            s.instantRecallAt(r.cardId, r.atMs),
+      ),
     SrsCollectionOp.previewNoteTypeChange =>
       _Handler<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
         SrsCollectionOp.previewNoteTypeChange,
@@ -1609,6 +1679,11 @@ class SrsRemoteStoreService {
       SrsCollectionOp.deviceNames,
       (SrsDbStore s, void _) => s.sync2DeviceNames(),
     ),
+    SrsCollectionOp.noteStates =>
+      _Handler<List<String>, Map<String, SrsNoteState>>(
+        SrsCollectionOp.noteStates,
+        (SrsDbStore s, List<String> ids) => s.noteStates(ids),
+      ),
     SrsCollectionOp.sourceTypeOf => _Handler<List<String>, SrsRemoteSourceType>(
       SrsCollectionOp.sourceTypeOf,
       (SrsDbStore s, List<String> ids) async {

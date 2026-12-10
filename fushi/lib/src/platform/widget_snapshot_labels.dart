@@ -53,6 +53,7 @@ WidgetSnapshotLabels buildWidgetLabels() {
     'allCaughtUp': t.widget_label_all_caught_up,
     'srsSetup': t.widget_label_srs_setup,
     'ankiPermission': t.widget_label_anki_permission,
+    'srsEtaHint': t.widget_label_srs_eta_hint,
     // 词汇 / 目标 / 快捷入口
     'vocabTitle': t.widget_label_vocab_title,
     'nextWord': t.widget_label_next_word,
@@ -108,6 +109,23 @@ WidgetSnapshotLabels buildWidgetLabels() {
     'lookupClipboard': t.widget_label_lookup_clipboard,
     'kind_game': t.widget_label_games,
     'recentHeatmapDays': t.widget_label_last_days(n: kWidgetHeatmapDays),
+    // Android 小组件设置页
+    'configTitle': t.widget_config_title,
+    'configTheme': t.widget_config_theme,
+    'configThemeSystem': t.dark_mode_system,
+    'configThemeLight': t.dark_mode_light,
+    'configThemeDark': t.dark_mode_dark,
+    'configPrivacy': t.widget_config_privacy,
+    'configPrivacyFollow': t.widget_config_privacy_follow,
+    'configPrivacyShow': t.widget_config_privacy_show,
+    'configPrivacyHide': t.widget_config_privacy_hide,
+    'configVocabSource': t.widget_config_vocab_source,
+    'configVocabAll': t.widget_config_vocab_all,
+    'configVocabMined': t.widget_config_vocab_mined,
+    'configVocabFavorite': t.widget_config_vocab_favorite,
+    'configProfile': t.widget_config_profile,
+    'configProfileFollow': t.widget_config_profile_follow,
+    'configSave': t.dialog_save,
   });
 }
 

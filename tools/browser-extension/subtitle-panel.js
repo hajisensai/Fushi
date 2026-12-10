@@ -630,14 +630,17 @@
 
   // content.js 的 Shift 悬停查词命中自绘覆盖层时用：指针所在那一行的 cue 窗。多行同屏（BUG-4719）
   // 时按播放时刻只能取到一句，不带窗会让悬停上一行配上下一行的例句。不在覆盖层里 / 没指着行 → null。
-  window.fushiSubtitleOverlayCueWindowAt = function (node) {
+  // 节点是否在自绘覆盖层里（制卡取句判「词在哪个区域」用：覆盖层里的词例句取字幕，覆盖层外的取页面正文）。
+  window.fushiSubtitleOverlayContainsNode = function (node) {
     var el = st.overlayEl;
-    if (!el || !node) return null;
-    var inside = false;
+    if (!el || !node) return false;
     for (var n = node; n; n = n.parentNode) {
-      if (n === el) { inside = true; break; }
+      if (n === el) return true;
     }
-    if (!inside) return null;
+    return false;
+  };
+  window.fushiSubtitleOverlayCueWindowAt = function (node) {
+    if (!window.fushiSubtitleOverlayContainsNode(node)) return null;
     var cue = overlayCueForNode(node);
     return cue ? { text: cue.text, startMs: cue.startMs, endMs: cue.endMs } : null;
   };

@@ -54,7 +54,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, fushiMenuBoxPosition, showFushiMenu;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         AnimatedGlassIndicator,
@@ -1474,33 +1474,28 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
   Future<void> _openMore() async {
     final List<int> overflow = _overflow;
     if (overflow.isEmpty) return;
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
     final RenderObject? box = _barKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
+    if (box is! RenderBox) return;
     // 锚在「更多」整格：库的胶囊从起始边铺到查词钮前（末端查词钮占一个栏高
     // + 库默认间距 8；起始侧查词钮占一个栏高 + [_kGlassNavBarTrailingGap]），
-    // 格宽等分，「更多」是最后一格。菜单从格上方展开。
-    final Rect bar =
-        box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+    // 格宽等分，「更多」是最后一格。菜单从格上方展开。格子按栏的本地坐标算，
+    // 换算到菜单路由的 Overlay 由 showFushiMenu 做。
     final bool hasSearch = widget.search != null;
-    final double pillStart = hasSearch && widget.searchLeading
-        ? kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap
-        : 0;
-    final double pillEnd = hasSearch && !widget.searchLeading
-        ? bar.width - kGlassNavBarCapsuleHeight - 8
-        : bar.width;
-    final double cellWidth = (pillEnd - pillStart) / (_shown.length + 1);
-    final Rect cell = Rect.fromLTWH(
-      bar.left + pillEnd - cellWidth,
-      bar.top,
-      cellWidth,
-      bar.height,
-    );
+    final int cells = _shown.length + 1;
+    Rect moreCell(Size bar) {
+      final double pillStart = hasSearch && widget.searchLeading
+          ? kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap
+          : 0;
+      final double pillEnd = hasSearch && !widget.searchLeading
+          ? bar.width - kGlassNavBarCapsuleHeight - 8
+          : bar.width;
+      final double cellWidth = (pillEnd - pillStart) / cells;
+      return Rect.fromLTWH(pillEnd - cellWidth, 0, cellWidth, bar.height);
+    }
+
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(cell, Offset.zero & overlay.size),
+      positionBuilder: fushiMenuBoxPosition(box, rect: moreCell),
       semanticLabel: t.home_nav_more,
       // Apple 菜单给 initialValue 对应项画行尾对勾。
       initialValue: overflow.contains(widget.currentIndex)
@@ -2973,17 +2968,6 @@ class _NavMoreCell extends StatefulWidget {
 
 class _NavMoreCellState extends State<_NavMoreCell> {
   Future<void> _open() async {
-    final RenderObject? cell = context.findRenderObject();
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (cell is! RenderBox || overlay is! RenderBox) return;
-    final Rect rect =
-        cell.localToGlobal(Offset.zero, ancestor: overlay) & cell.size;
-    final RelativeRect position = RelativeRect.fromRect(
-      rect,
-      Offset.zero & overlay.size,
-    );
     // 菜单与底栏胶囊同一套配色（2026-10-06 用户「颜色要和底部栏一致」）：
     // tertiaryContainer 底 + onTertiaryContainer 字 / 图标，当前项是同款 tertiary
     // 指示器胶囊（不打勾）；大圆角，从「更多」处展开。墨水屏
@@ -3001,7 +2985,7 @@ class _NavMoreCellState extends State<_NavMoreCell> {
     final Duration duration = fushiMotionDuration(context, FushiMotion.medium);
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: position,
+      positionBuilder: fushiMenuAnchorPosition(context),
       color: menuColor,
       surfaceTintColor: Colors.transparent,
       shadowColor: colors.shadow,

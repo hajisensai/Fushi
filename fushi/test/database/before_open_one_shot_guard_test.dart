@@ -23,7 +23,7 @@ void main() {
     '../packages/fushi_core/lib/src/database/database.dart',
   );
   // `migration` 把升级阶梯（`_upgradeLadderMigration`）的 onUpgrade 包进跨进程升级锁
-  // （runUnderV183UpgradeLock），onCreate / beforeOpen 原样转交；三段内容都在阶梯里。
+  // （runUnderUpgradeLock），onCreate / beforeOpen 原样转交；三段内容都在阶梯里。
   final Expression strategy = database.arrowExpression(
     '_upgradeLadderMigration',
     owner: 'FushiDatabase',
@@ -64,6 +64,8 @@ void main() {
         '_repairProfilesColumnShift',
         // 测试库替宿主绑根：长期订阅不留在开库 Zone 里（见第三条）。
         'bindDatabaseDefinedRoots',
+        // 上次升级的「待完成」标记作废：一次性删一个文件。
+        '_settlePendingUpgradeMarker',
       }),
       isEmpty,
     );

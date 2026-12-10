@@ -16,7 +16,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
-import app.fushi.reader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +26,9 @@ import kotlinx.coroutines.launch
  * Per-widget settings, shown when a widget is added and from "Reconfigure" on Android 12+.
  * Plain Views, no Flutter. Values go into the instance's Glance preferences state
  * ([WidgetPrefs]) keyed by appWidgetId, so every placed widget is independent.
+ * Text follows the app language through the snapshot's `labels` (the `config*` keys, see
+ * Dart `kWidgetLabelKeys`); before the app has published a snapshot it is the app's own English
+ * for those keys ([WIDGET_LABEL_FALLBACKS]), like every widget label.
  */
 class WidgetConfigActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -35,6 +37,8 @@ class WidgetConfigActivity : Activity() {
     private lateinit var themeGroup: RadioGroup
     private var privacy: RadioGroup? = null
     private var vocabSource: RadioGroup? = null
+    private var profile: RadioGroup? = null
+    private var snapshot: WidgetSnapshot? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,10 +52,12 @@ class WidgetConfigActivity : Activity() {
         }
         val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider?.className.orEmpty()
         val widget = WidgetRegistry.forReceiver(provider)
-        val isVocab = provider.endsWith("VocabReceiver")
-        val hasPrivacy = isVocab || provider.endsWith("ContinueReceiver") || provider.endsWith("ShelfReceiver") ||
-            provider.endsWith("NowPlayingReceiver") ||
-            provider.endsWith("DownloadsReceiver") || provider.endsWith("OnDeckReceiver")
+        // What this screen offers is declared by the widget next to the content that honors it
+        // ([FushiGlanceWidget.options]), so a new widget (or a subclass such as the 1x1 review
+        // widget) cannot show a choice it ignores or miss one it reads.
+        val options = (widget as? FushiGlanceWidget)?.options.orEmpty()
+        snapshot = WidgetStore.load(this)
+        val profiles = if (WidgetOption.PROFILE in options) snapshot?.profiles.orEmpty() else emptyList()
 
         scope.launch {
             val current = try {
@@ -60,7 +66,7 @@ class WidgetConfigActivity : Activity() {
             } catch (_: Throwable) {
                 WidgetConfig()
             }
-            build(current, hasPrivacy, isVocab) { save(widget) }
+            build(current, options, profiles) { save(widget) }
         }
     }
 
@@ -72,13 +78,20 @@ class WidgetConfigActivity : Activity() {
         setPadding(0, dp(20), 0, dp(4))
     }
 
-    private fun group(options: List<Pair<String, Int>>, selected: String): RadioGroup = RadioGroup(this).apply {
+    /**
+     * App-language text for snapshot label [key]; the app's own English ([WIDGET_LABEL_FALLBACKS])
+     * until a snapshot exists. Same single source as the widgets themselves.
+     */
+    private fun label(key: String): String = snapshot.label(key)
+
+    /** Options are (stored value, shown text). */
+    private fun group(options: List<Pair<String, String>>, selected: String): RadioGroup = RadioGroup(this).apply {
         orientation = RadioGroup.VERTICAL
         options.forEach { (value, label) ->
             addView(
                 RadioButton(this@WidgetConfigActivity).apply {
                     id = View.generateViewId()
-                    text = getString(label)
+                    text = label
                     tag = value
                     minHeight = dp(48)
                     isChecked = value == selected
@@ -92,50 +105,66 @@ class WidgetConfigActivity : Activity() {
     private fun RadioGroup.value(default: String): String =
         findViewById<RadioButton>(checkedRadioButtonId)?.tag as? String ?: default
 
-    private fun build(current: WidgetConfig, hasPrivacy: Boolean, isVocab: Boolean, onSave: () -> Unit) {
+    private fun build(
+        current: WidgetConfig,
+        options: Set<WidgetOption>,
+        profiles: List<WidgetProfileOption>,
+        onSave: () -> Unit,
+    ) {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         column.addView(TextView(this).apply {
-            text = getString(R.string.widget_config_title)
+            text = label("configTitle")
             textSize = 22f
         })
-        column.addView(heading(getString(R.string.widget_config_theme)))
+        column.addView(heading(label("configTheme")))
         themeGroup = group(
             listOf(
-                "system" to R.string.widget_config_theme_system,
-                "light" to R.string.widget_config_theme_light,
-                "dark" to R.string.widget_config_theme_dark,
+                "system" to label("configThemeSystem"),
+                "light" to label("configThemeLight"),
+                "dark" to label("configThemeDark"),
             ),
             current.theme,
         )
         column.addView(themeGroup)
-        if (hasPrivacy) {
-            column.addView(heading(getString(R.string.widget_config_privacy)))
+        if (WidgetOption.PRIVACY in options) {
+            column.addView(heading(label("configPrivacy")))
             privacy = group(
                 listOf(
-                    "follow" to R.string.widget_config_privacy_follow,
-                    "show" to R.string.widget_config_privacy_show,
-                    "hide" to R.string.widget_config_privacy_hide,
+                    "follow" to label("configPrivacyFollow"),
+                    "show" to label("configPrivacyShow"),
+                    "hide" to label("configPrivacyHide"),
                 ),
                 current.privacy,
             ).also { column.addView(it) }
         }
-        if (isVocab) {
-            column.addView(heading(getString(R.string.widget_config_vocab_source)))
+        // A single profile has nothing to choose; a pinned profile that was deleted shows as
+        // "follow" (the widget already falls back to the active profile).
+        if (profiles.size > 1) {
+            column.addView(heading(label("configProfile")))
+            val pinned = current.profileId?.takeIf { id -> profiles.any { it.id == id } }
+            profile = group(
+                listOf(FOLLOW_PROFILE to label("configProfileFollow")) +
+                    profiles.map { it.id.toString() to it.name },
+                pinned?.toString() ?: FOLLOW_PROFILE,
+            ).also { column.addView(it) }
+        }
+        if (WidgetOption.VOCAB_SOURCE in options) {
+            column.addView(heading(label("configVocabSource")))
             vocabSource = group(
                 listOf(
-                    "all" to R.string.widget_config_vocab_all,
-                    "mined" to R.string.widget_config_vocab_mined,
-                    "favorite" to R.string.widget_config_vocab_favorite,
+                    "all" to label("configVocabAll"),
+                    "mined" to label("configVocabMined"),
+                    "favorite" to label("configVocabFavorite"),
                 ),
                 current.vocabSource,
             ).also { column.addView(it) }
         }
         column.addView(
             Button(this).apply {
-                text = getString(R.string.widget_config_save)
+                text = label("configSave")
                 minHeight = dp(48)
                 setOnClickListener { onSave() }
             },
@@ -150,12 +179,17 @@ class WidgetConfigActivity : Activity() {
         val themeValue = themeGroup.value("system")
         val privacyValue = privacy?.value("follow")
         val sourceValue = vocabSource?.value("all")
+        val profileValue = profile?.value(FOLLOW_PROFILE)
         scope.launch {
             try {
                 val id = GlanceAppWidgetManager(this@WidgetConfigActivity).getGlanceIdBy(appWidgetId)
                 updateWidgetPrefs(this@WidgetConfigActivity, widget ?: WidgetRegistry.all.first(), id) { p ->
                     p[WidgetPrefs.THEME] = themeValue
                     if (privacyValue != null) p[WidgetPrefs.PRIVACY] = privacyValue
+                    if (profileValue != null) {
+                        val id = profileValue.toIntOrNull()
+                        if (id == null) p.remove(WidgetPrefs.PROFILE) else p[WidgetPrefs.PROFILE] = id
+                    }
                     if (sourceValue != null) {
                         p[WidgetPrefs.VOCAB_SOURCE] = sourceValue
                         // A different pool makes the old "next" offset meaningless.
@@ -173,5 +207,9 @@ class WidgetConfigActivity : Activity() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val FOLLOW_PROFILE = "follow"
     }
 }

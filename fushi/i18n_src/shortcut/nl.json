@@ -251,7 +251,7 @@
   "shortcut_scope_controller_lookup": "Opzoekmodus voor controller",
   "shortcut_scope_controller_lookup_note": "Werkt terwijl de opzoekmodus aan staat (houd L1 ingedrukt of druk op Select; kies in Algemeen › Toetsenbord en controller)",
   "shortcut_scope_dictionary_popup": "Woordenboekpopup",
-  "shortcut_scope_dictionary_popup_note": "Werkt wanneer de muisaanwijzer over een woordenboekpopup staat",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Focusnavigatie",
   "shortcut_scope_global": "Globaal",
   "shortcut_scope_global_external": "Globaal (app-extern)",

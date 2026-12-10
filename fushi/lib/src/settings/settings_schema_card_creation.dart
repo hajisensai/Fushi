@@ -33,6 +33,7 @@ import 'package:fushi/src/mining/video_online_mining_mode.dart'
     show VideoOnlineMiningMode;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -246,6 +247,13 @@ SettingsDestination buildCardCreationDestination() {
         ),
       ),
       SettingsBodySearchEntry(
+        id: 'card_creation.anki.app',
+        visible: _ankiOnly(_ankiAppChoiceVisible),
+        hasRevealTarget: true,
+        title: t.anki_app_title,
+        subtitle: t.anki_app_hint,
+      ),
+      SettingsBodySearchEntry(
         id: 'card_creation.anki.profile',
         visible: _ankiOnly(),
         hasRevealTarget: true,
@@ -295,7 +303,10 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.prefs.mineToServer,
+              mineToServer: mineToServerForwards(
+                c.appModel.moduleVisibility,
+                c.prefs,
+              ),
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -586,11 +597,23 @@ bool _ankiDecksLoaded(SettingsContext c) {
 }
 
 /// 「Anki」分组中段：档案、刷新、牌组与笔记类型。
+/// 「Anki 应用」行：只在 Android 走 AnkiDroid（没切到 AnkiConnect）、且这台设备上确有
+/// 得选时出现——装了两份以上，或用户指定的那份此刻不可用（见
+/// [AnkiDroidApps.offersChoice]）。只装一份的绝大多数用户看不到它。
+bool _ankiAppChoiceVisible(SettingsContext c) {
+  if (!hostPlatform.isAndroid) return false;
+  if (c.ref.watch(ankiViewModelProvider).settings.useAnkiConnectOnMobile) {
+    return false;
+  }
+  return c.ref.watch(ankiDroidAppsSnapshotProvider).offersChoice;
+}
+
 List<AnkiSectionRow> _ankiDeckRows(SettingsContext c) {
   if (_toReview(c)) return const <AnkiSectionRow>[];
   final AnkiUiState s = c.ref.watch(ankiViewModelProvider);
   final bool loaded = _ankiDecksLoaded(c);
   return <AnkiSectionRow>[
+    if (_ankiAppChoiceVisible(c)) AnkiSectionRow.app,
     AnkiSectionRow.profile,
     AnkiSectionRow.fetch,
     AnkiSectionRow.createLapis,
@@ -614,7 +637,10 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.prefs.mineToServer,
+          mineToServer: mineToServerForwards(
+            c.appModel.moduleVisibility,
+            c.prefs,
+          ),
         ))
       AnkiSectionRow.backupImport,
   ];
