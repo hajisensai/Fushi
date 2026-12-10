@@ -225,6 +225,19 @@ Stream<MusicMvBackdropSource?> watchMusicMvBackdropSource(
 
 /// 歌词页持有的 MV 背景控制器：盯引擎换歌、订阅当前曲目的 MV 绑定、管一个只出画面的
 /// mpv 实例并让它跟音频对齐。用完调 [dispose]。
+/// MV 背景在 App 生命周期 [state] 下是否该放（不放 = 停画面、暂停 MV）。判据是
+/// 「窗口还看得见」：`resumed` 与 `inactive` 都算——桌面端窗口失焦（切到别的窗口）
+/// 引擎只报 `inactive`（Windows 嵌入层 `WindowsLifecycleManager::UpdateState`：有可见
+/// 窗口但都没焦点 = inactive），画面仍在屏幕上；iOS 下拉控制中心 / 来电横幅、Android
+/// 分屏的另一半拿着焦点也是 `inactive`。`hidden`（桌面最小化 / 隐藏、移动端进后台的
+/// 过渡态）、`paused`（移动端后台）、`detached` 才停。
+bool musicMvBackdropRunsIn(AppLifecycleState state) => switch (state) {
+  AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+  AppLifecycleState.hidden ||
+  AppLifecycleState.paused ||
+  AppLifecycleState.detached => false,
+};
+
 class MusicMvBackdropController extends ChangeNotifier
     with WidgetsBindingObserver {
   MusicMvBackdropController({
@@ -248,7 +261,11 @@ class MusicMvBackdropController extends ChangeNotifier
 
   bool _enabled;
   bool _disposed = false;
-  bool _foreground = true;
+
+  /// 窗口是否看得见（[musicMvBackdropRunsIn]）；绑定还没报过生命周期时按看得见算。
+  bool _foreground = musicMvBackdropRunsIn(
+    WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed,
+  );
   String? _trackUid;
   int _loadToken = 0;
   StreamSubscription<MusicMvBackdropSource?>? _bindingSub;
@@ -446,7 +463,9 @@ class MusicMvBackdropController extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    final bool foreground = musicMvBackdropRunsIn(state);
+    if (foreground == _foreground) return;
+    _foreground = foreground;
     _sync();
   }
 
