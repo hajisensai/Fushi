@@ -1,4 +1,4 @@
-// BUG-6031：v183 宿主步骤 `n1/legacy_plans_final`（abortStartup）开头解析旧下载计划的
+// BUG-6040：v183 宿主步骤 `n1/legacy_plans_final`（abortStartup）开头解析旧下载计划的
 // 后端。没配外接后端（qB 地址空 / 没选下载设备；iOS 没有内置引擎、默认就解析到 qB）时
 // 身份构造抛 VideoDownloadBackendUnavailable，而解析只接了旧的 ArgumentError——异常漏出
 // 步骤、整个初始化失败，Windows / iOS 更新后白屏。没配后端必须解析成「后端不可用」，

@@ -1,4 +1,4 @@
-## BUG-6031 · legacy-download-backend-unconfigured-white-screen
+## BUG-6040 · legacy-download-backend-unconfigured-white-screen
 - **报告**：2026-12-10（用户：「我电脑和手机更新后直接白屏打不开」「进不去主界面」，debug 3.4.2-debug.36884+4926ad7，Windows + iOS）
 - **真实性**：✅ 真 bug（根因 `fushi/lib/src/models/download_center_host.dart` `legacyDownloadBackend` 只 `on ArgumentError`，而 `buildVideoDownloadBackendIdentity`（`packages/fushi_engine/lib/media/video/download/video_download_backend_identity.dart:99/113`）自 b6957c8cef6 / 95514b028ba（12-02）起改抛 `VideoDownloadBackendUnavailable`；放大点 `fushi/lib/main.dart` 在 `appModel.initialise()` 之后无条件跑依赖偏好的装配；**第二个独立根因（影响所有人）**：`fushi/lib/main.dart` `_FushiReaderAppState.initState` 与 `fushi/lib/popup_main.dart` 在偏好装载前当场读偏好仓库装 `FushiToast.mineNoticeFilter`，841ac13704c / 02cba4670a4 引入）
 - **[x] ① 已修复** — 解析改接 `VideoDownloadBackendUnavailable`；main 的初始化后装配收进 `runOnceWhenInitialised`（只在初始化成功后跑、重试成功时补跑），顶层错误钩子提到 `ErrorLogService.init()` 之后立刻装；主进程 / 弹窗进程的 `mineNoticeFilter` 改成每次现读的闭包
