@@ -2804,8 +2804,17 @@ void GlobalLookupWindow::EnsureWebView() {
   // overlay environment. The overlay popup plays word audio via its own HTML5
   // <audio>; without this, an auto-read on a never-clicked overlay document
   // would be rejected by Chromium's autoplay policy exactly like in-app.
+  //
+  // BUG-6035: same switch as the in-app default environment. The overlay popup
+  // mounts scripted dictionary entries in sandboxed srcdoc iframes too, and
+  // WebView2 does not raise WebResourceRequested for image:// / dictmedia://
+  // requests from an isolated sandboxed-iframe process (the scheme
+  // registrations below do not change that), so their images and stylesheets
+  // would all fail. See in_app_webview.cpp for the trade-off and removal
+  // condition.
   options->put_AdditionalBrowserArguments(
-      L"--autoplay-policy=no-user-gesture-required");
+      L"--autoplay-policy=no-user-gesture-required "
+      L"--disable-features=IsolateSandboxedIframes");
   // Register image:// AND dictmedia:// as custom schemes so WebResourceRequested
   // fires for them (non file/http(s) schemes are otherwise ignored). Must mirror
   // the in-app InAppWebView which registers BOTH schemes (see

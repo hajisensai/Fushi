@@ -71,6 +71,58 @@ const String _mediaKickJs = r'''JSON.stringify((function () {
 const String _mediaReadJs =
     r'''JSON.stringify(window.__fushiSurveyImg || {})''';
 
+/// 沙箱 frame 里能不能拿到词典媒体（BUG-6035）。释义沙箱是不透明源、读不到 DOM，
+/// 这里照生产沙箱的样子（`sandbox="allow-scripts"` + 同一份 DICT_SANDBOX_CSP）另挂一个
+/// 探针 frame，载入结果区沙箱里出现的第一张 image:// 图与第一份 dictmedia:// 样式表，
+/// frame 内部经 postMessage 回报；URL 带一次性参数，绕开宿主已缓存的同一资源。
+const String _sandboxMediaKickJs = r'''JSON.stringify((function () {
+  var img = null, css = null;
+  Array.prototype.slice.call(document.querySelectorAll('iframe.dict-script-sandbox')).forEach(function (fr) {
+    var doc = new DOMParser().parseFromString(fr.getAttribute('srcdoc') || '', 'text/html');
+    Array.prototype.slice.call(doc.querySelectorAll('img[src]')).forEach(function (i) {
+      var s = i.getAttribute('src'); if (!img && /^image:/.test(s)) img = s;
+    });
+    Array.prototype.slice.call(doc.querySelectorAll('link[href]')).forEach(function (l) {
+      var h = l.getAttribute('href'); if (!css && /^dictmedia:/.test(h)) css = h;
+    });
+  });
+  if (!img && !css) return {img: null, css: null};
+  window.__fushiSandboxMedia = {};
+  if (!window.__fushiSandboxMediaListen) {
+    window.__fushiSandboxMediaListen = true;
+    window.addEventListener('message', function (e) {
+      if (e.data && e.data.__fushiSandboxMedia) window.__fushiSandboxMedia[e.data.k] = e.data.r;
+    });
+  }
+  var bust = '&_probe=' + Date.now();
+  var esc = function (x) { return x.replace(/&/g, '&amp;').replace(/"/g, '&quot;'); };
+  var rep = 'function rep(k,r){parent.postMessage({__fushiSandboxMedia:1,k:k,r:r},"*");}';
+  var body = (css ? '<link id="l" rel="stylesheet" href="' + esc(css + bust) + '">' : '') +
+    (img ? '<img id="i" src="' + esc(img + bust) + '">' : '') +
+    '<script>(function(){' + rep +
+    'var l=document.getElementById("l");if(l){if(l.sheet)rep("css","ok");' +
+    'l.onload=function(){rep("css","ok");};l.onerror=function(){rep("css","error");};}' +
+    'var i=document.getElementById("i");if(i){' +
+    'i.onload=function(){rep("img","ok "+i.naturalWidth+"x"+i.naturalHeight);};' +
+    'i.onerror=function(){rep("img","error");};}' +
+    '})();<\/script>';
+  var fr = document.createElement('iframe');
+  fr.setAttribute('sandbox', 'allow-scripts');
+  fr.setAttribute('csp', DICT_SANDBOX_CSP);
+  fr.style.cssText = 'position:fixed;left:-9999px;top:0;width:50px;height:50px;';
+  fr.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
+    DICT_SANDBOX_CSP + '"></head><body>' + body + '</body></html>';
+  document.body.appendChild(fr);
+  window.__fushiSandboxMediaFrame = fr;
+  return {img: img, css: css};
+})())''';
+
+const String _sandboxMediaReadJs = r'''JSON.stringify((function () {
+  var r = window.__fushiSandboxMedia || {};
+  if (window.__fushiSandboxMediaFrame) window.__fushiSandboxMediaFrame.remove();
+  return r;
+})())''';
+
 /// 结果区渲染完成后在页面里跑的体检脚本，返回 JSON 字符串。
 const String _probeJs = r'''JSON.stringify((function () {
   var c = document.getElementById('entries-container');
@@ -398,6 +450,24 @@ Future<void> _surveyLookups(
       }
     } catch (e) {
       media['error'] = '$e';
+    }
+
+    // 沙箱 frame 内部的媒体加载（BUG-6035）：Windows 上曾经宿主能载、沙箱全裂。
+    try {
+      final Object? kick = await state.debugEval(_sandboxMediaKickJs);
+      final Map<String, dynamic> sandbox = <String, dynamic>{
+        'probe': kick is String && kick.isNotEmpty ? jsonDecode(kick) : kick,
+      };
+      for (int i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final Object? read = await state.debugEval(_sandboxMediaReadJs);
+      sandbox['result'] = read is String && read.isNotEmpty
+          ? jsonDecode(read)
+          : read;
+      media['sandbox'] = sandbox;
+    } catch (e) {
+      media['sandboxError'] = '$e';
     }
 
     final String shotName =

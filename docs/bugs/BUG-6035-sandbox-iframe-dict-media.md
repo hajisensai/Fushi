@@ -1,0 +1,9 @@
+## BUG-6035 · Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败
+- **报告**：2026-12-10（用户：词典渲染巡检 dict-fix-1，NHKACCENT.J「音声」png 图标、G6.EJ「Audio」svg 图标在 Windows 上全是裂图）
+- **真实性**：✅ 真 bug。根因在 WebView2 宿主行为：Chromium 的 IsolateSandboxedIframes 把 `<iframe sandbox="allow-scripts" srcdoc>`（`fushi/assets/popup/popup.js` 的 `mountDictScriptSandbox`）放进独立渲染进程，WebView2 对该进程发出的 `image://` / `dictmedia://` 请求不触发 `WebResourceRequested`（`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` 的 `add_WebResourceRequested` 拦截器根本收不到），图片与样式表直接失败。实测（`dict_render_survey_itest` 在 iframe 内经 postMessage 回报，URL 加一次性参数绕开缓存）：
+  - 修复前：`sandbox="allow-scripts"`（带 / 不带 DICT_SANDBOX_CSP）`complete=true naturalWidth=0`，Dart 拦截器零请求；同一 URL 在 `allow-scripts allow-same-origin` 与不加 sandbox 的 frame 里正常（264×136），说明不是 CSP、也不是 Dart 供数；
+  - 只给默认环境注册 `CoreWebView2CustomSchemeRegistration`（image / dictmedia）：沙箱 frame 依旧 0 请求、裂图；
+  - 默认环境加 `--disable-features=IsolateSandboxedIframes`：沙箱 frame 图片 264×136、样式表 onload，拦截器收到全部请求。
+- **[x] ① 已修复** — 承载查词弹窗的两个 WebView2 环境（fork 默认环境 `in_app_webview.cpp`、app 外查词悬浮窗 `fushi/windows/runner/global_lookup_window.cpp`）浏览器参数加 `--disable-features=IsolateSandboxedIframes`。网页沙箱本身不变（不透明源、sandbox 标志、frame CSP、桥锁），只去掉额外的进程拆分（Android WebView / WKWebView 本来就没有）。属外部限制下的兼容层：影响范围 = 默认环境与悬浮窗环境里的所有 sandbox iframe 不再单独成进程；清理条件 = WebView2 对隔离沙箱进程的自定义 scheme 请求也触发 WebResourceRequested 后删掉开关与守卫。
+- **[x] ② 已加自动化测试** — `fushi/test/build/webview2_sandboxed_iframe_media_guard_test.dart`（源码接线守卫：两处环境参数都带开关、开关的前提仍成立）：撤掉开关即红（3 跑 2 红），恢复后绿；`fushi/integration_test/dict_render_survey_itest.dart` 加沙箱媒体探针（真 WebView2，结果写进 survey.jsonl 的 `media.sandbox`）。
+- **备注**：`packages/flutter_inappwebview_windows/windows/types/custom_scheme_registration.cpp` 的 `SetAllowedOrigins` 传的是临时 wstring 的 `c_str()`（悬空指针），与本 bug 无关（Fushi 从不经 `WebViewEnvironmentSettings.customSchemeRegistrations` 注册 scheme，本修复也不用它），另行处理。macOS / iOS（WKWebView）与 Android 只做了读码判断，未实机复测。

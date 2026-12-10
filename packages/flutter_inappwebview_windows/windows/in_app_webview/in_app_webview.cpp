@@ -267,10 +267,29 @@ namespace flutter_inappwebview_plugin
       // that failure into success); `~NOTFOUND` makes it fail immediately
       // without touching the system resolver. Keep the host in sync with
       // kReaderResourceHost (guard: webview2_reader_host_resolver_guard_test).
+      //
+      // BUG-6035: the dictionary popup renders scripted entries in
+      // `<iframe sandbox="allow-scripts" srcdoc>` (popup.js
+      // mountDictScriptSandbox) whose images / stylesheets are image:// and
+      // dictmedia:// URLs served by WebResourceRequested. Chromium's
+      // IsolateSandboxedIframes moves such frames (sandbox without
+      // allow-same-origin) into a separate renderer process, and WebView2 never
+      // raises WebResourceRequested for custom-scheme requests from that
+      // process -- not even for schemes registered with
+      // CoreWebView2CustomSchemeRegistration (measured) -- so every image and
+      // stylesheet of a scripted entry failed. Turning the process split off
+      // keeps the web sandbox itself unchanged (opaque origin, sandbox flags,
+      // the frame's CSP, the bridge lock); it only drops the extra renderer
+      // process, which Android WebView and WKWebView never had either.
+      // Remove once WebView2 routes custom-scheme requests from isolated
+      // sandboxed frames (guard: webview2_sandboxed_iframe_media_guard_test;
+      // the overlay environment in global_lookup_window.cpp carries the same
+      // switch).
       auto options = Make<CoreWebView2EnvironmentOptions>();
       options->put_AdditionalBrowserArguments(
         L"--autoplay-policy=no-user-gesture-required "
-        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\"");
+        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\" "
+        L"--disable-features=IsolateSandboxedIframes");
       hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, userDataFolder.empty() ? nullptr : userDataFolder.c_str(),
         options.Get(),
