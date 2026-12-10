@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-10T11:49:09Z",
+ "generatedAt": "2026-12-10T17:23:01Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "8ffee8e6a784a4faaa29694418f3976826af889a",
-  "seq": 36895
+  "sha": "259599d0afeadaf4bec6769bc017107db3756bb3",
+  "seq": 36942
  },
  "builds": [
   {
@@ -1398,9 +1398,11 @@
   }
  ],
  "pending": {
-  "headSha": "8ffee8e6a784a4faaa29694418f3976826af889a",
-  "headSeq": 36895,
-  "prs": [],
+  "headSha": "259599d0afeadaf4bec6769bc017107db3756bb3",
+  "headSeq": 36942,
+  "prs": [
+   5104
+  ],
   "direct": [
    {
     "sha": "8ffee8e6a784a4faaa29694418f3976826af889a",
@@ -1410,16 +1412,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395303"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
    }
   }
  },
@@ -2315,6 +2321,15 @@
    "mergedAt": "2026-12-10T09:21:18Z",
    "additions": 276,
    "deletions": 8,
+   "labels": []
+  },
+  "5104": {
+   "number": 5104,
+   "title": "integ: 拍板台批量落地 + 启动白屏修复（#5089 #5090 #5091 #5093-#5099 #5101）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-10T17:18:44Z",
+   "additions": 6722,
+   "deletions": 1569,
    "labels": []
   }
  }
