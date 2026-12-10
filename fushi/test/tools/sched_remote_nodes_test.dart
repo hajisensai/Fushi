@@ -107,6 +107,55 @@ void main() {
     expect(s.claimTrial('next', nowUs: later), isTrue);
   });
 
+  // BUG-6029: a test batch that ran no test is no verdict; two in a row
+  // since a verdict say the node, whatever the jobs (the 3-from-2-jobs rule
+  // of other infra failures does not wait for them).
+  test('test batches that ran no test: the second in a row quarantines, a '
+      'verdict between starts over', () {
+    final SchedRemoteNodeState s = SchedRemoteNodeState();
+    expect(
+      s.noteInfra(
+        'noEvents: x',
+        job: 'a',
+        nowUs: 0,
+        startedUs: 0,
+        noEvents: true,
+      ),
+      isFalse,
+    );
+    expect(s.noEventsStreak, 1);
+    expect(s.noteVerdict(), isTrue);
+    expect(s.noEventsStreak, 0);
+    expect(
+      s.noteInfra(
+        'noEvents: x',
+        job: 'a',
+        nowUs: 1,
+        startedUs: 1,
+        noEvents: true,
+      ),
+      isFalse,
+    );
+    expect(
+      s.noteInfra(
+        'noEvents: y',
+        job: 'a',
+        nowUs: 2,
+        startedUs: 2,
+        noEvents: true,
+      ),
+      isTrue,
+      reason: 'the same job twice: still the node',
+    );
+    expect(s.quarantineLevel, 1);
+    final SchedRemoteNodeState back = SchedRemoteNodeState.fromJson(
+      s.toJson(),
+      health: s.healthToJson(),
+    );
+    expect(back.noEventsStreak, 2, reason: 'kept in the shared record');
+    expect(kSchedNoEventsQuarantineAfter, 2);
+  });
+
   test('the rest doubles per quarantine in a row up to the cap', () {
     expect(schedQuarantineFor(1), kSchedQuarantineFor);
     expect(schedQuarantineFor(2), kSchedQuarantineFor * 2);

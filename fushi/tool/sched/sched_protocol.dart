@@ -372,7 +372,18 @@ const int kSchedProtocol = 1;
 /// (sched_model.dart schedMemHeavyMost) and its worker's estimate is at
 /// least what they take (schedMemHeavyNeedMb); an older daemon cut batches
 /// by time alone and put five whole-repo AST guards in one.
-const int kSchedGeneration = 40;
+///
+/// 41: a test batch that failed without one test event ran no test and is
+/// no verdict on its units (BUG-6029): they go elsewhere. With a line that
+/// says the machine refuses it (distNodeRefusalLine: a file of the checkout
+/// held by a process outside the batch, access denied) the node is
+/// quarantined at once (SchedRemoteFailureKind.machine); otherwise two in a
+/// row since a verdict quarantine it (SchedRemoteFailureKind.noEvents,
+/// kSchedNoEventsQuarantineAfter). An older daemon took such a batch's exit
+/// 1 for a verdict: wight-win, its sqlite3.dll held by a stray process,
+/// ended every batch in 40 s and 1017 suites went down as new reds that
+/// never started.
+const int kSchedGeneration = 41;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

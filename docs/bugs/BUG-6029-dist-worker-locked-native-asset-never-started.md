@@ -1,11 +1,17 @@
 ## BUG-6029 · dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红
 - **报告**：2026-12-10（集成 PR #5079 的 local_gate 连跑 3 次，tests 项都红。900e38d2b9 那次有 1017 条「新红」，全是 `<no events> [wight-win]`（the suite never started），代码红 0 条）
-- **真实性**：✅ 真问题（基础设施）。wight-win 每批约 40 秒就以 exit 1 结束，一条测试都没跑。批次 stderr（`%LOCALAPPDATA%/fushi-heavy/dist-batch-logs/20261210-093539-wight-win-s1-224d53/stderr.log`）：`Flutter failed to delete file at "C:/Users/fushitest/.fushi-worker/work/fushi/build/native_assets/windows/sqlite3.dll". The flutter tool cannot access the file or directory.`，说明这个 dll 被一个不属于当前批次的进程占着。
-  - `fushi/tool/dist_test/worker_kill.sh` 只杀「本 checkout 状态里能证明是自己起的」进程，收不掉这个占用者。
-  - 调度器把这种批次记成测试 FAILED，不记成 infra，单元不会改派到别的节点，于是这台机器一直在吃 Windows 批次。
-  - `fushi/tool/test_flow/local_gate_baseline.dart:397` 按设计把 never started 记为新红（「节点的问题，要修节点」）。所以只要这台还在接批次，门就过不了。
-- **[ ] ① 未修复** — 要做两件事：
-  - (a) 节点侧：在 wight-win 上找到占着 `work/fushi/build/native_assets/windows/sqlite3.dll` 的进程并结束它。shim 只开放 `kill <slot>`，这个动词收不掉它，需要机主 W1ght 本人处理。
-  - (b) 机制侧：dist worker 在 prepare 或 run 阶段遇到 flutter「failed to delete file … cannot access」这类「机器本身拒绝」的输出时，应归入 `distMachineFailureLine`（`sched_worker_config.dart`），把节点标为不健康、单元改派别处，而不是记成 0 条测试的 FAILED。
-- **[ ] ② 未加自动化测试** — 修 (b) 时补上用例：0 条测试 + 机器拒绝特征行 → 判为 infra、单元改派。
-- **备注**：同一时段 self-linux 也有 ssh exit 255 的批次和 `./gradlew: 154: Syntax error`，heavy 都自动回本机重跑了，不影响判决。
+- **真实性**：✅ 真 bug（调度器的判定机制）。wight-win 每批约 40 秒就以 exit 1 结束，一条测试事件都没有。批次 stderr（`%LOCALAPPDATA%/fushi-heavy/dist-batch-logs/20261210-093539-wight-win-s1-224d53/stderr.log`）：`Flutter failed to delete file at "C:/Users/fushitest/.fushi-worker/work/fushi/build/native_assets/windows/sqlite3.dll". The flutter tool cannot access the file or directory.`，说明这个 dll 被批次以外的进程占着。
+  - 根因在 `fushi/tool/sched/sched_remote_ssh.dart` 的 `_judge`：只要 exit line 给了退出码就当判决（`DistRemoteMarked` → `verdict`），不看这一批有没有跑出任何测试事件。所以「一条测试都没跑」被当成这批单元的红，单元不改派、节点不隔离，这台机器一直在吃 Windows 批次。
+  - `fushi/tool/test_flow/local_gate_baseline.dart:397` 按设计把 never started 记为新红（「节点的问题，要修节点」），于是门过不了。
+  - `fushi/tool/dist_test/worker_kill.sh` 只杀能证明是自己起的进程，收不掉这个占用者。
+- **[x] ① 已修复（机制）** — 调度器代数 40 → 41（`sched_protocol.dart`，`sched_generation.json` 已重算）：
+  - `sched_remote_ssh.dart`：test 批次以非 0 结束、stdout 里一条 `flutter test --reporter json` 事件都没有时，不算判决，判为 infra。
+  - 输出里有机器拒跑的信号（`sched_worker_config.dart` `distNodeRefusalLine`：failed to delete file / cannot access the file / being used by another process / access is denied / 拒绝访问，以及 `distMachineFailureLine` 认的那几类）→ `SchedRemoteFailureKind.machine`，节点立刻隔离，单元改派。
+  - 没有任何说明 → 新的 `SchedRemoteFailureKind.noEvents`，单元改派。同一节点自上次判决以来累计 `kSchedNoEventsQuarantineAfter = 2` 次（`sched_remote_nodes.dart` `noEventsStreak`，存进机器共享的健康记录）就隔离，不管是不是同一个 job，用来兜住以后别的原因造成的同类问题。
+  - 这类批次保留 transcript（`notStarted` 只剩 busy 不留）。
+- **[x] ② 已加自动化测试** — 下面这些测试在本机共跑 383 条全过：
+  - `test/tools/sched_remote_ssh_test.dart`「a test batch that ran no test (BUG-6029)」：锁文件错误 → machine；没有说明 → noEvents；有测试事件的红、0 退出、build 仍是判决。
+  - `test/tools/sched_daemon_test.dart` 同名 group：节点批次 0 事件加锁文件错误 → 单元在别的节点跑完、没有红、节点立刻隔离；无说明的 0 事件第一次不隔离，第二次隔离，两个 job 都在好节点上绿。
+  - `test/tools/sched_remote_nodes_test.dart`：两次连续隔离，中间有判决就清零，记录能往返。
+  - `test/tools/sched_worker_config_test.dart`：`distNodeRefusalLine` 的正例与反例。
+- **备注**：wight-win 上那个占着 sqlite3.dll 的进程仍需机主 W1ght 结束；修复后这台机器会被隔离，按退避时间收一个单条试跑批次，试跑出判决就恢复，Windows 套件在此期间交给本机跑。同一时段 self-linux 也有 ssh exit 255 的批次和 `./gradlew: 154: Syntax error`，heavy 都自动回本机重跑了，不影响判决。

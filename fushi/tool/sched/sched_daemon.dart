@@ -3267,8 +3267,8 @@ class SchedDaemon {
       final SchedRemoteFailureKind? notStarted = r.infraKind;
       if (infra != null && notStarted != null) {
         // Never started, through no fault of the units (the lock went to
-        // another run between batches): nothing ran, so their stall
-        // clocks go on.
+        // another run between batches; the node ran no test of them,
+        // BUG-6029): nothing ran, so their stall clocks go on.
         _remoteFailed(t, n, notStarted, infra);
         return;
       }
@@ -3438,6 +3438,7 @@ class SchedDaemon {
           SchedRemoteFailureKind.prepare => preparedElsewhere,
           SchedRemoteFailureKind.unreachable ||
           SchedRemoteFailureKind.machine ||
+          SchedRemoteFailureKind.noEvents ||
           SchedRemoteFailureKind.other => true,
         };
     _noteNodeHealth(
@@ -3446,6 +3447,7 @@ class SchedDaemon {
       againstNode ? _NodeHealth.failed : _NodeHealth.none,
       why: '${kind.name}: $message',
       machine: kind == SchedRemoteFailureKind.machine,
+      noEvents: kind == SchedRemoteFailureKind.noEvents,
     );
     _finishTask(
       t,
@@ -3537,6 +3539,11 @@ class SchedDaemon {
         );
       case SchedRemoteFailureKind.machine:
         // Quarantined at once (_noteNodeHealth above).
+        (j.avoid[n.name] ??= <int>{}).addAll(t.units);
+      case SchedRemoteFailureKind.noEvents:
+        // Ran none of them: they go elsewhere; the node is quarantined once
+        // this happens kSchedNoEventsQuarantineAfter times in a row
+        // (_noteNodeHealth above, BUG-6029).
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
       case SchedRemoteFailureKind.prepare:
         final String? key = j.prepareKey;
@@ -3638,6 +3645,7 @@ class SchedDaemon {
     _NodeHealth h, {
     String? why,
     bool machine = false,
+    bool noEvents = false,
   }) {
     if (t.healthNoted) return;
     t.healthNoted = true;
@@ -3665,6 +3673,7 @@ class SchedDaemon {
               nowUs: _nowUs,
               startedUs: t.startedUs,
               machine: machine,
+              noEvents: noEvents,
               base: quarantineFor,
             );
           case _NodeHealth.none:

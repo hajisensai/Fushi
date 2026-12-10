@@ -172,6 +172,14 @@ enum SchedRemoteFailureKind {
   /// SchedRemoteNodeState.noteInfra), until a trial batch comes to a verdict.
   machine,
 
+  /// A test batch that ran no test -- not one event of `flutter test
+  /// --reporter json` came back -- with no word of the machine refusing it
+  /// (a refusal is [machine]): no verdict on its units, which go elsewhere.
+  /// kSchedNoEventsQuarantineAfter (sched_remote_nodes.dart) of these in a row
+  /// (no verdict between) quarantine the node, whatever their cause
+  /// (BUG-6029).
+  noEvents,
+
   /// worker_prepare failed for this snapshot's dependencies (pub get could
   /// not fetch, Flutter mismatch, native build): jobs with the same
   /// prepareKey avoid this node for a while.
@@ -219,8 +227,10 @@ class SchedRemoteResult {
   /// With [infra]: set when the batch never started and that was no fault
   /// of its units -- [SchedRemoteFailureKind.busy]: the slot's lock went to
   /// another run while nobody worked on it (worker_slot.sh `handover`), or
-  /// the worker turned the batch down for now. Null: whatever ended it
-  /// counts against the units on that node.
+  /// the worker turned the batch down for now; [SchedRemoteFailureKind
+  /// .machine] / [SchedRemoteFailureKind.noEvents]: a test batch that ran
+  /// no test, the machine refusing it or for no reason it said (BUG-6029).
+  /// Null: whatever ended it counts against the units on that node.
   final SchedRemoteFailureKind? infraKind;
 
   /// The most memory the batch's processes took, as its worker sampled it
