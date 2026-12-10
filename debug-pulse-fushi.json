@@ -1,584 +1,12 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-10T08:21:32Z",
+ "generatedAt": "2026-12-10T08:54:47Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "694de3fdf000e84d71417661a2d2acca92d28844",
-  "seq": 36885
+  "sha": "a2270ed4bd90854501ea6370caf4d4c901f41674",
+  "seq": 36892
  },
  "builds": [
-  {
-   "seq": 36884,
-   "version": "3.4.2",
-   "sha": "4926ad7f74d0aee24abcc57e2617f44d90991274",
-   "unknown": false,
-   "publishedAt": "2026-12-10T08:21:02Z",
-   "testflight": true,
-   "baseSeq": 34857,
-   "prs": [
-    5082,
-    5061,
-    5079,
-    5075,
-    5038,
-    5034,
-    4409,
-    5017,
-    5019,
-    5018,
-    5020,
-    5015,
-    5016,
-    5009,
-    5004,
-    5003,
-    5002,
-    5001,
-    4999,
-    4701,
-    4407,
-    4398,
-    4462,
-    4461,
-    4451,
-    4448,
-    4447,
-    4460,
-    4991,
-    4459,
-    4989,
-    4449,
-    4981,
-    4990,
-    4450,
-    4988,
-    4976,
-    4985,
-    4984,
-    4983,
-    4978,
-    4979,
-    4977,
-    4975,
-    4972,
-    4971,
-    4970,
-    4969,
-    4968,
-    4682,
-    4653,
-    4585,
-    4650,
-    4641,
-    4760,
-    4445,
-    4582,
-    4583,
-    4584,
-    4586,
-    4587,
-    4591,
-    4593,
-    4590,
-    4594,
-    4599,
-    4600,
-    4603,
-    4613,
-    4614,
-    4627,
-    4633,
-    4635,
-    4642,
-    4649,
-    4651,
-    4654,
-    4663,
-    4686,
-    4693,
-    4700,
-    4702,
-    4706,
-    4740,
-    4629,
-    4741,
-    4742,
-    4743,
-    4744,
-    4868,
-    4967,
-    4951,
-    4945,
-    4964,
-    4718
-   ],
-   "direct": [
-    {
-     "sha": "9c70db9d1fdbecb586900bdbc47c579fbdd798aa",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "b3408dc88e963ab338c0f2d63c6d35c1e1d2c095",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on e14b04b9c [skip ci]"
-    },
-    {
-     "sha": "b67830e0ce361b06e62c8459d8093079832ebcae",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 9bb777838 [skip ci]"
-    },
-    {
-     "sha": "3849946746150df1bac488ef04077a3667f1d383",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 47e935b10 [skip ci]"
-    },
-    {
-     "sha": "82e9c16f03bf9eed24632790c9d4f7f1c57e921a",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "ac0cfd823df33d0236e10f87cf3f2c149349b8a7",
-     "subject": "chore(bugs): settle BUG number collisions on f30578f02 [skip ci]"
-    },
-    {
-     "sha": "e16028e5b304b19c20908b57c00a1e8c3a7d5d7d",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3de658d23dfbfc29fd010abe46637e403ac5759e",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "39e04073f054a01263b5e822eaa3f994b55efbd1",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "05f7032bffd791a10ff27b732a9797f768fad24a",
-     "subject": "fix(guards): 守卫跟上本批改动——阅读器制卡位置门控读局部 prefs、开库一次性守卫读升级阶梯本体"
-    },
-    {
-     "sha": "75fca7a1d096dd7d4d172bb2b9e4e09f777069e0",
-     "subject": "fix(guards): 合流红第三批——develop 新进的 onnx / patched_pub 守卫写法、绘光回声词判据范围、字幕描述守卫跟字幕路线"
-    },
-    {
-     "sha": "d249ec8dbe4b7e532dd7bf46133e383a377291e2",
-     "subject": "fix(db): 升级阶梯整条放进跨进程升级锁（并发开旧库撞 duplicate column / 重建触发器改变对象顺序）；apkg 新格式用例不把 DynamicLibrary 捕获进 isolate 闭包"
-    },
-    {
-     "sha": "3d09afd29872692be2746cb99e4ca6d931c49fb5",
-     "subject": "test(server): fushi_server 4 条红用例跟上 develop（发布载荷 v184、封面列逻辑路径、存储用量 unmeasured、dist 临时目录在 .git 内）"
-    },
-    {
-     "sha": "8419080fc2dbd1e321b956c5a49d1bdddbb014d2",
-     "subject": "Merge origin/develop into fix/dev-reds-1207（调度器两边都占了第 33 代：合并为第 34 代）"
-    },
-    {
-     "sha": "c3da901c538cedafa5fe7c16c80d91afada8b791",
-     "subject": "fix(guards): 合流红第二批——图标 / 字号 / 路由时长门控 / 字幕路线描述 / 来源种类能力 / 过时守卫跟设计"
-    },
-    {
-     "sha": "a5acecf8b08bed0fcbc2b0cf416c56999c57cedf",
-     "subject": "docs(bugs): BUG-5914 heavy.dart 跑包外测试崩溃（未复现，记候选点）"
-    },
-    {
-     "sha": "1b29fea7b4b420cdfa699a3d13a92701f545630f",
-     "subject": "fix(guards): 对齐 lib 侧守卫新增条目（登记 / 派生点收口 / asTypedListOutOfLine）"
-    },
-    {
-     "sha": "273a792c822e496791eba298daf1121c02d4ffe4",
-     "subject": "test: 守卫红按规定写法修（正则抠源码→语法树、真实时钟等待→pumpRealUntil/untilReal、平台门内联、dbus 宿主程序登记、按行取日志段）"
-    },
-    {
-     "sha": "7ded8faf3217865da1c52e3fbc4095fa2fb14ccb",
-     "subject": "test: 源码守卫改用共享原语（methodBody / DartSource / maskComments / PubspecLock），下调切片棘轮基线"
-    },
-    {
-     "sha": "3f0cff65200159def344f42fe02fb199a509d911",
-     "subject": "fix(arch): AppModel 直取域服务棘轮——合流新增的直取按根因改走 Provider / 单一取用口，基线同步下调"
-    },
-    {
-     "sha": "d4557ab2787a3edb5c8bfbafb954186d7e6c3c4f",
-     "subject": "fix(guards): 合流红第一批——复习库切换横拖、失败胶囊并进浮层外观契约、shell tab 夹具、AST 守卫取接收者"
-    },
-    {
-     "sha": "a76e4a3e2026d1d661707fb0347edcdc2cc866c0",
-     "subject": "fix(integ): 守卫条目对齐 develop——集成带进的新增条目按根因消掉"
-    },
-    {
-     "sha": "1fe19e356ccfebd0024de52525a0cc4bea6554ef",
-     "subject": "fix(integ): #4974 存储页读视频封面来源改走已登记的只读收口 loadVideoCoverMetaByUid"
-    },
-    {
-     "sha": "fc88c50f729d6744d2eca464b3f2fffd5443b18f",
-     "subject": "fix(integ): #4980 远程调试按守卫收口"
-    },
-    {
-     "sha": "8d4b3d2490387fe6cccf3babe7a355d5998902ce",
-     "subject": "fix(integ): #4993 带进的守卫红按根因收口"
-    },
-    {
-     "sha": "c86830b941892b882c8ad1eb04c6557ba6fd7ecf",
-     "subject": "fix(integ): #4993 插在 dart: 前面的 state_resource_scope import 挪回 package 分区"
-    },
-    {
-     "sha": "fcf1392b0e757ecdeea5b2d4a41a509f7c97c3a3",
-     "subject": "Merge PR #4980: 限时只读远程调试 / 日志接口"
-    },
-    {
-     "sha": "1ee918e148c0e85d4183cdc399f56462562ade38",
-     "subject": "docs(bugs): 登记 libwebrtc 残留 zip 与浮窗 image:// Content-Type 两条遗留（BUG-5909、BUG-5912）"
-    },
-    {
-     "sha": "897cb134dbb9f827aec0fb552b2f43a66f40a164",
-     "subject": "test(engine): 峰值内存断言改在全新子进程里量，不再受并发测试文件影响（BUG-5910）"
-    },
-    {
-     "sha": "f9c8b7575fc976cd9a6c9496e8b8c3c694afcb37",
-     "subject": "fix(storage): 换游戏封面的写口不再绕过账本删旧图，孤儿交对账扫描（BUG-5911）"
-    },
-    {
-     "sha": "3eec86f941e95074836ffc56d17e37981e0c78f7",
-     "subject": "Merge PR #4974: 封面按来源放开删除、Anime4K 预设收编进着色器类目"
-    },
-    {
-     "sha": "eae4cdc1a1d21c7dff0f54ffa780b43147471b0f",
-     "subject": "Merge PR #4993: initState 半途抛错回滚已挂资源（StateResourceScope），集成时迁移第二轮新增的挂点"
-    },
-    {
-     "sha": "8b350c64987d157bb8e06f3377d2b4d0170fdd37",
-     "subject": "fix(integ): fushi_engine 整包红收口——测试跟上已定的契约，OCR 落盘文本统一走原子写 helper"
-    },
-    {
-     "sha": "6990bcdb7ac03c4d2038295fa81823ebeb69161d",
-     "subject": "fix(integ): 人声检测的偏好读取挪出 catch-all；互联 gzip 不再压 SVG 媒体"
-    },
-    {
-     "sha": "1a990f18690fbf5bc11549928b65d05db02bf7d8",
-     "subject": "test(scope): 列仓库目录的测试补齐扫描面声明（scan_scope_declaration_guard，#4969）"
-    },
-    {
-     "sha": "369f2dd67b8b326280b51e92250ae95ae542177b",
-     "subject": "test(integ): 合流后测试跟上 #4970 文本选区与新 analyzer AST"
-    },
-    {
-     "sha": "ec9da5937190f6f9660df3a228341e93542ce261",
-     "subject": "fix(skin): 合流带进的三处组件层外皮肤判据收回组件层 / 样式契约"
-    },
-    {
-     "sha": "2bd747f7990b90ffd13ffaad4b0acf633834289a",
-     "subject": "arch(cycle): 合流新进 AppModel 大环的件改窄依赖，最大环 605 -> 591"
-    },
-    {
-     "sha": "93eb81a98f4ce7cb77f18d8b30bde9ec392432b9",
-     "subject": "fix(profile): 查词弹窗按钮排布按作品级键走覆盖层，mining.buttons 每一层都能单独设置（#4448，拍板台 b1JDe8McbS）"
-    },
-    {
-     "sha": "a840a636714ebcdf99bfb3a1f07a8b5c0957e897",
-     "subject": "test(settings): 合流后设置守卫补登记：笔顺格与页面标题出口的字号豁免、句子音频格式的专项覆盖、诊断日志开关改名"
-    },
-    {
-     "sha": "8b02080ef0c361228bf887094edf208239286060",
-     "subject": "chore(sched): 第 32 代行为哈希按合流后的调度器源码重算（#4985 的第 32 代 + develop 的 Chrome 探测 --do-not-de-elevate）"
-    },
-    {
-     "sha": "2c6a65df16b6d4a62c5362aa085e48161bcb9805",
-     "subject": "test(mining): 流请求头守卫跟上 #4449 的 _ffmpegPlaybackInput 出口（两跳都钉住来源是 _streamHttpHeaderFields）"
-    },
-    {
-     "sha": "6e7577a37a855a6e6fd26f755eea53c228e1fd74",
-     "subject": "test(guards): 四个新守卫改按语法树认声明，不拿正则从 Dart 源码抠值（#4984 / #4461 / #4460 / #4970 × regex_declaration_body_guard）"
-    },
-    {
-     "sha": "0eb0cbf95960aaffea789d8f4121f0751515f6a9",
-     "subject": "fix(srs): 复习朗读合成目录取登记的 srsTtsTemp 区，不在调用点拼 fushi_srs_tts（#4462 × 存储区派生守卫）"
-    },
-    {
-     "sha": "d590162b1ee13d4526cd11a53dd71bd13407d3da",
-     "subject": "fix(integ): 组合树「查词弹窗按钮」叶子（#4448）补界面名、不再允许作品层拆分"
-    },
-    {
-     "sha": "5d9910bff5cf68b7cd6c0892c51fef7a23132022",
-     "subject": "test(popup): 覆盖最新卡守卫的 onclick 截取终点跟上 #4448 的 buildMineButton"
-    },
-    {
-     "sha": "9c833192cabb87bdf798622ed1a00275ba70e4b0",
-     "subject": "test(srs): AnkiConnect 读向量随 #4988 内置 Fushi 卡片模板（汉字笔顺格）更新 cardsInfo 的 answer / css"
-    },
-    {
-     "sha": "ee2b1cee264dce3de38d0fe82280679c3ac6e30a",
-     "subject": "fix(integ): 集成测试的 onDuplicateCheck 跟上 #4448 新增的 MiningRequestOverrides 参数"
-    },
-    {
-     "sha": "62481949da1aa04c3dbc5da47993d8f5b4ea4f21",
-     "subject": "fix(integ): 复习朗读合成补上句子音频格式（#4462 新调用点 × #4976 必填参数）"
-    },
-    {
-     "sha": "560ae7b0275187d8f81c6751a18557c39bd161c3",
-     "subject": "chore(bugs): reindex BUGS.md after integration 2026-12-07"
-    },
-    {
-     "sha": "56861cf4281c24c486e10264a665acfebcd22343",
-     "subject": "fix(integ): 补 --do-not-de-elevate 与设置覆盖测试收尾 JankBlackBox 计时器"
-    },
-    {
-     "sha": "b0421bd4b11729ac0416d4e2efac5c9d86ca4c2c",
-     "subject": "fix(integ): 合入 PR 之间的守卫红：BUG 撞号改号 / 通道前缀走唯一入口 / 偏好键解析 / 设置覆盖登记"
-    },
-    {
-     "sha": "986688f74e05435fd784beb94380b47b14c237fa",
-     "subject": "fix(integ): 合入 PR 跟进 develop 已改名的 API"
-    },
-    {
-     "sha": "d93d14b465ad16447919992f58c6507d0115638e",
-     "subject": "chore(bugs): settle BUG number collisions on 573c76f00"
-    },
-    {
-     "sha": "77864fe287bdc4b9552de04bf95fa1299c06fd1b",
-     "subject": "fix(guards): Anki 字段预览 WebView 接 WebViewDeathGuard 并归类；冲突中心测试改用 pumpRealUntil"
-    },
-    {
-     "sha": "2b68dcbf8dc57aafc651c4576380e6f1f096f913",
-     "subject": "fix(floating-ball): 悬浮球大小 / 不透明度设置图标走 FushiIcons"
-    },
-    {
-     "sha": "ad4493a63ed167bf3d08da206adf78c953df8cb7",
-     "subject": "fix(video): 长按快进倍速设置图标走 FushiIcons、页内接线守卫改按成员取方法体"
-    },
-    {
-     "sha": "be2363c9fe5fc4f3ce740bf9c4865bc1fa3e54bf",
-     "subject": "Merge PR #4949: test(video): Ave Mujica OP/ED 跨层光晕交接用例（反馈 fGsFqo6q8z）"
-    },
-    {
-     "sha": "533b22b26692ee8f3edd67b35a840bf64a7b06fc",
-     "subject": "Merge PR #4956: feat(srs): 冲突中心「一台删除、一台修改」的待裁决笔记可批量处理，标题不再显示「—」"
-    },
-    {
-     "sha": "4add9188ccf45b74e02e38446b6ed2190b8f4a28",
-     "subject": "Merge PR #4947: feat(anki): 选择要更新的字段弹窗默认渲染预览"
-    },
-    {
-     "sha": "ebc872507aac032a7d43a9f4d7cc47b2cfe78899",
-     "subject": "Merge PR #4952: feat(mining): 制卡加主 / 副字幕原文字段（{primary-subtitle} / {secondary-subtitle}）"
-    },
-    {
-     "sha": "577f3a903be803f1c4bc3712b562e7dd7bf116a1",
-     "subject": "Merge PR #4948: feat(audiobook-clip): 片段画面显示整段 cue 文本、选区加强调（拍板 GQoBc2cIjq 选 b）"
-    },
-    {
-     "sha": "c0eb6913e97e24cb2d6dbddfc0e381c1ed27daa4",
-     "subject": "Merge PR #4950: 「从所有设备删除」加二次确认（反馈 _I3CLNpGmv）"
-    },
-    {
-     "sha": "7a5b11f83df13ea86a08bf0fd5700d6f37bc9a94",
-     "subject": "Merge PR #4943: feat(floating-ball): 应用内悬浮球大小与不透明度设置"
-    },
-    {
-     "sha": "b957e10abfbcf537df3526bfed1b29f11aea97d8",
-     "subject": "Merge PR #4953: feat(feedback): 我的反馈未登录时提示登录才能跨设备查看"
-    },
-    {
-     "sha": "f4cbdbb7c1a40d1705db602eb766c5674d4e4293",
-     "subject": "Merge PR #4941: fix(video): 已挂到作品的花絮不再出现在「全部视频」散片档"
-    },
-    {
-     "sha": "c8f204b392da53f2ae1ce715fa18eb7217810e41",
-     "subject": "Merge PR #4942: fix(video): 远端原盘反复缓冲提示只算播放中的停顿"
-    },
-    {
-     "sha": "3ae26468cea8d320e92c57a13e79db9b1b7d7019",
-     "subject": "fix(main): 入站事件四个排队入口共用一处就绪判断，就绪读账本 17→15"
-    },
-    {
-     "sha": "709308d7add00545a4564b9e1251266d4d6ab14c",
-     "subject": "Merge PR #4699: feat(video): 快进键短按快进、长按临时倍速"
-    },
-    {
-     "sha": "98298a898256bf27c2e8e99d8a982fd41cbdc06c",
-     "subject": "Merge PR #4766: feat(srs): 作答计时切走即停表，日志另记翻面前用时"
-    },
-    {
-     "sha": "d7e9377610c8afea9c4ce3dadc0aaaf9b6611845",
-     "subject": "Merge PR #4860: feat(stats): fushi://wrapped 深链：官网年度总结唤起 app 本机汇总后回跳"
-    },
-    {
-     "sha": "51b19986d4532ab7aab9b8f534447050ce134886",
-     "subject": "Merge PR #4703: docs(rwkv): README 补上「每天最少复习数」与同日重复的现行规则"
-    },
-    {
-     "sha": "da4ffc0d773c5aa14ba7ed92979d0e484b670e20",
-     "subject": "Merge PR #4746: feat(leaderboard): 处理台加 AI 用量页 /dev/usage，官网访问量可看全部历史"
-    },
-    {
-     "sha": "a4c001bf9f8497e0f186610c8050e52b0896ca37",
-     "subject": "Merge PR #4913: chore(agents): 子代理默认 Sonnet，Opus 只给 reviewer / architect"
-    },
-    {
-     "sha": "a927b430539ab71b06c642ddeda933d27dc6b8c0",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "ea5936ad0054bae77d8bb5a9aeedd0be08ba3172",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "99377bdc817b373acb8fc8ff6d0bd12d274340ba",
-     "subject": "docs(arch): 记入第 4 批第二、三轮结论（#4930、#4937）"
-    },
-    {
-     "sha": "d947dd0db321e2cb2168be21cee69e9f9c9603ea",
-     "subject": "Merge PR #4937: arch 第 6 批（拆上帝对象第三轮）合入 develop"
-    },
-    {
-     "sha": "798ddb31106e6d3c217bb79107c352a9f4576b5e",
-     "subject": "Merge PR #4930: arch 第 5 批（拆上帝对象第二轮）合入 develop"
-    },
-    {
-     "sha": "2e155ab585a88cb70f607eb4284ad2bfe62f0de0",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "eea63fb12d33d37acb76c77c673c472561624c9c",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "bf08903dca3746d5f11deeee6eab09cd023834ad",
-     "subject": "Merge PR #4892: arch 第 4 批（拆上帝对象第一轮）合入 develop"
-    },
-    {
-     "sha": "ef7919a0e1ba94cc0d2c17128359eabe9160aa4e",
-     "subject": "test(wait): 首页封面收尾等待在 fake zone 里挂死——新增 pumpRealUntilAsync 替掉 testWidgets 里的 untilRealAsync；第 3 批新增的三处轮数封顶等待改成只看状态（等待棘轮守卫）"
-    },
-    {
-     "sha": "6178704b48d6fa63ed82aa896f5983366fdb1516",
-     "subject": "test(guards): 合入第 3 批后的守卫红——三个新守卫的注释剥离改走 maskComments（source_guard_adoption）；dict_resource_materializer 已走共享回信，删过期豁免"
-    },
-    {
-     "sha": "47c71035e7856eff4ddb6ee1eb49c3715ee49d62",
-     "subject": "Merge remote-tracking branch 'origin/develop' into merge/dev-g6"
-    },
-    {
-     "sha": "fb92d7fcd1ad5073f494fa1b5733618feef80f7c",
-     "subject": "test(golden): 真 grep 对照只在本机是 GNU grep 时做（workflow 跑在 Git Bash 的 GNU grep 上，BSD grep 的 -z 另有含义）"
-    },
-    {
-     "sha": "68f6467ee6da764657744ba60b30c2526f90db83",
-     "subject": "test(guards): AppModel 初始化入口守卫共用 appModelInitSteps 沿 _runInitialisation 委托链取真步骤体；PDF 进度锚、下载运行时收尾上界、词典导入类型化失败、更新检查偏好读法四条守卫跟上重构"
-    },
-    {
-     "sha": "2c43867da70c3d9bcf08df4c17b4e201ae408785",
-     "subject": "test(video): 视频页守卫跟上现状——dispose 按所属类型取、竖拖豁免在去注释语料上剔除并核对剔掉长度、字幕局部兜底认 on Exception；AnimeSourceBookSpec 嵌套字段按类型落缺省，tryParse 只兜坏 JSON"
-    },
-    {
-     "sha": "d483d451f9d4a956924682d98a71d09e2ebe935b",
-     "subject": "docs(bugs): 登记 develop 收尾遗留——下载操作错误映射缺后端不可用（BUG-5854）、b906b2a46b 等待条件错位盘点（BUG-5855）、wight-win 缺 Python（BUG-5856）"
-    },
-    {
-     "sha": "e77aea49d69c13fa5d678e6d5fac7a2555f7a5a7",
-     "subject": "test(scope): 死声明判定与扫描面守卫共用一份探针判据（deadDeclarations），扫描面守卫要求写的声明不再被 tests_for_changes 判死；补合成语料用例"
-    },
-    {
-     "sha": "350cf04856dff4b3e35ec5efaac58222dc62bdab",
-     "subject": "test(scope): 钩子版本用例只取钩子目录下一层的文件（whereType<File>），去掉匹配不到文件的 tool/git_hooks/*/* 死声明"
-    },
-    {
-     "sha": "f1e2285bb93bc1a25f85b5bfe9cad2f8e02d0574",
-     "subject": "fix(analyze): 测试侧两处 analyze 警告（未用的 settingsStore 形参、realTarget 不可空的死分支）"
-    },
-    {
-     "sha": "a5ba3ca0e11c3c5dc79b5404f2dfbceacf2412ea",
-     "subject": "test(bootstrap): flutter 失败提示用例按「启动锁被占」判归类，兜底文案里的「没有启动锁」不再被当成误判"
-    },
-    {
-     "sha": "9a865a5b3f851c8962c0b3b6581419647b051db6",
-     "subject": "fix(guards): develop 尖端剩余守卫红——调度器代数 31 补记行为哈希、杀进程守卫认 StepProcesses 整组收尾、弹窗初始化守卫顺委托链切真步骤体、删已迁出的 importDiscoveryPdf 登记；BUG-5838 结案"
-    },
-    {
-     "sha": "331d6ab9b76127fd3f9f87078705e11bca1722e3",
-     "subject": "test(guards): regex 守卫语料不再起 git、ffi 守卫补 ClassDeclaration 导入"
-    },
-    {
-     "sha": "4e0f58766a48b2c40c1eb736b2f39ae071641309",
-     "subject": "test(reader): shell 阶段装配从 install.js 派生（补上 selection 与事件发送口），修阅读器夹具整批红（BUG-5852）"
-    },
-    {
-     "sha": "bfa4bffa6e6e49e03c7114d1799e848f4d239e78",
-     "subject": "fix(test,downloads): 清 develop 全量 7 处真红——设置页按领域异常接住未配好的下载后端；状态等待改等真实收尾状态；测试跟上失败分类"
-    },
-    {
-     "sha": "3f7b61ed4cc16962d0de0f30104d27179ac3e007",
-     "subject": "test: 修 develop 全量里六个过期用例（制卡链注入 / 等待条件错位 / 毒戳 / 装载集合）"
-    },
-    {
-     "sha": "72436a5779b1f5414bab6e5b5d071c05c25c71d4",
-     "subject": "test(guard): _inLineComment 在源码首字符处不越界"
-    },
-    {
-     "sha": "b4f095a64d095dd3bfc26b9b29d411b0a4053d4b",
-     "subject": "test(lints): 挂载点探针用例把作用域在别的包里的规则（fushi_exit_code_from_table）所在包也挂上插件"
-    },
-    {
-     "sha": "ca6f05061551d70d2e8e064684c69aa1ac61d738",
-     "subject": "test(scope): 列仓库目录的 helper / 测试补扫描面声明，no_console_window 守卫的全仓扫描登记进 kBroadScopeGlobs"
-    },
-    {
-     "sha": "60020f5e71864a30fcf7e6d0c7dacca0c9498775",
-     "subject": "test(ffi): FfiStatus 对账只取 FfiStatus 类的常量（同文件 NativeCalls._crateRangeTop 是号段边界，不是返回码）"
-    },
-    {
-     "sha": "0ba10c13ae502126e315d624d15f84f06e766b93",
-     "subject": "fix(analyze): develop 尖端 fushi/lib 的 analyze 问题（ready-check、边界运行期 Error、未用 import、过期豁免）"
-    },
-    {
-     "sha": "e22246d758473a8bab2e4e4086a19d7648628192",
-     "subject": "fix(analyze): develop 上积下的 analyze 问题（测试 / 工具侧）：import 分段顺序、单引号 / const（dart fix）、未用声明、不可达 case、受保护成员、抛非 Error 对象、可空返回；git_entry_env 补回 line 变量"
-    },
-    {
-     "sha": "0dace20233da81bed93fe0f547fadb642a6cb4f9",
-     "subject": "test(tools): step_processes / no_console_window 守卫改走语法树，不再拿正则捕获 Dart 源码原文"
-    },
-    {
-     "sha": "76be89cc5883f137f36421da7846e6e42d8ecbb1",
-     "subject": "test(guard): AST 守卫取接收者改走 receiverOf / isBareCall / chainReceiverOf（ast_receiver_guard 红）"
-    },
-    {
-     "sha": "c820eb94eab54808141b277b3baca7e2f733995f",
-     "subject": "test(reader): 三条阅读器源码切片守卫跟上现状（BUG-5838：进度会话提交锚、_onCueChanged 右界；VN 搜索只切 scrollToSearchMatch 本成员）"
-    },
-    {
-     "sha": "2bf51c06691db73cdcd030b3a17345426e31dcdd",
-     "subject": "test(guard): git_entry_env 的注释判断改用自身词法器的行内注释掩码（不再手写 startsWith 注释剥离）；regex 守卫自测语料的 git 包装改名 gitIn"
-    },
-    {
-     "sha": "209fb669cc74300c0fb4039380eca03d3e62f616",
-     "subject": "test(wait): 三处墙钟预算等待改成只看状态（untilReal / until / 探针到点抛错）"
-    },
-    {
-     "sha": "87723acec3f0c6847bd2b4d55e31ebf413880991",
-     "subject": "test(isolate-reply): aacs_stream_relay 的 _serve 已走 IsolateSoleReply，删掉过期豁免"
-    },
-    {
-     "sha": "18b9a20769855364c4ec026d0174b6461d42e736",
-     "subject": "fix(test): process_local_id 登记表去掉两条并行修复重复登记的 fushi_anki 按名反查表（cbab248c8c 与 6f58d94b87 在 4d449c4df7 合流后各留一份）"
-    },
-    {
-     "sha": "05cfa207a269b5a5c5f3bf08eb7f58089ed5f76e",
-     "subject": "Merge remote-tracking branch 'origin/arch/b4-g6-reader-state' into merge/dev-g6"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48490901807"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
   {
    "seq": 34857,
    "version": "3.4.2",
@@ -1391,28 +819,577 @@
   }
  ],
  "pending": {
-  "headSha": "694de3fdf000e84d71417661a2d2acca92d28844",
-  "headSeq": 36885,
-  "prs": [],
+  "headSha": "a2270ed4bd90854501ea6370caf4d4c901f41674",
+  "headSeq": 36892,
+  "prs": [
+   5083,
+   5082,
+   5061,
+   5079,
+   5075,
+   5038,
+   5034,
+   4409,
+   5017,
+   5019,
+   5018,
+   5020,
+   5015,
+   5016,
+   5009,
+   5004,
+   5003,
+   5002,
+   5001,
+   4999,
+   4701,
+   4407,
+   4398,
+   4462,
+   4461,
+   4451,
+   4448,
+   4447,
+   4460,
+   4991,
+   4459,
+   4989,
+   4449,
+   4981,
+   4990,
+   4450,
+   4988,
+   4976,
+   4985,
+   4984,
+   4983,
+   4978,
+   4979,
+   4977,
+   4975,
+   4972,
+   4971,
+   4970,
+   4969,
+   4968,
+   4682,
+   4653,
+   4585,
+   4650,
+   4641,
+   4760,
+   4445,
+   4582,
+   4583,
+   4584,
+   4586,
+   4587,
+   4591,
+   4593,
+   4590,
+   4594,
+   4599,
+   4600,
+   4603,
+   4613,
+   4614,
+   4627,
+   4633,
+   4635,
+   4642,
+   4649,
+   4651,
+   4654,
+   4663,
+   4686,
+   4693,
+   4700,
+   4702,
+   4706,
+   4740,
+   4629,
+   4741,
+   4742,
+   4743,
+   4744,
+   4868,
+   4967,
+   4951,
+   4945,
+   4964,
+   4718
+  ],
   "direct": [
    {
     "sha": "694de3fdf000e84d71417661a2d2acca92d28844",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 4926ad7f7 [skip ci]"
+   },
+   {
+    "sha": "9c70db9d1fdbecb586900bdbc47c579fbdd798aa",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "b3408dc88e963ab338c0f2d63c6d35c1e1d2c095",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on e14b04b9c [skip ci]"
+   },
+   {
+    "sha": "b67830e0ce361b06e62c8459d8093079832ebcae",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 9bb777838 [skip ci]"
+   },
+   {
+    "sha": "3849946746150df1bac488ef04077a3667f1d383",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 47e935b10 [skip ci]"
+   },
+   {
+    "sha": "82e9c16f03bf9eed24632790c9d4f7f1c57e921a",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "ac0cfd823df33d0236e10f87cf3f2c149349b8a7",
+    "subject": "chore(bugs): settle BUG number collisions on f30578f02 [skip ci]"
+   },
+   {
+    "sha": "e16028e5b304b19c20908b57c00a1e8c3a7d5d7d",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "3de658d23dfbfc29fd010abe46637e403ac5759e",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "39e04073f054a01263b5e822eaa3f994b55efbd1",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "05f7032bffd791a10ff27b732a9797f768fad24a",
+    "subject": "fix(guards): 守卫跟上本批改动——阅读器制卡位置门控读局部 prefs、开库一次性守卫读升级阶梯本体"
+   },
+   {
+    "sha": "75fca7a1d096dd7d4d172bb2b9e4e09f777069e0",
+    "subject": "fix(guards): 合流红第三批——develop 新进的 onnx / patched_pub 守卫写法、绘光回声词判据范围、字幕描述守卫跟字幕路线"
+   },
+   {
+    "sha": "d249ec8dbe4b7e532dd7bf46133e383a377291e2",
+    "subject": "fix(db): 升级阶梯整条放进跨进程升级锁（并发开旧库撞 duplicate column / 重建触发器改变对象顺序）；apkg 新格式用例不把 DynamicLibrary 捕获进 isolate 闭包"
+   },
+   {
+    "sha": "3d09afd29872692be2746cb99e4ca6d931c49fb5",
+    "subject": "test(server): fushi_server 4 条红用例跟上 develop（发布载荷 v184、封面列逻辑路径、存储用量 unmeasured、dist 临时目录在 .git 内）"
+   },
+   {
+    "sha": "8419080fc2dbd1e321b956c5a49d1bdddbb014d2",
+    "subject": "Merge origin/develop into fix/dev-reds-1207（调度器两边都占了第 33 代：合并为第 34 代）"
+   },
+   {
+    "sha": "c3da901c538cedafa5fe7c16c80d91afada8b791",
+    "subject": "fix(guards): 合流红第二批——图标 / 字号 / 路由时长门控 / 字幕路线描述 / 来源种类能力 / 过时守卫跟设计"
+   },
+   {
+    "sha": "a5acecf8b08bed0fcbc2b0cf416c56999c57cedf",
+    "subject": "docs(bugs): BUG-5914 heavy.dart 跑包外测试崩溃（未复现，记候选点）"
+   },
+   {
+    "sha": "1b29fea7b4b420cdfa699a3d13a92701f545630f",
+    "subject": "fix(guards): 对齐 lib 侧守卫新增条目（登记 / 派生点收口 / asTypedListOutOfLine）"
+   },
+   {
+    "sha": "273a792c822e496791eba298daf1121c02d4ffe4",
+    "subject": "test: 守卫红按规定写法修（正则抠源码→语法树、真实时钟等待→pumpRealUntil/untilReal、平台门内联、dbus 宿主程序登记、按行取日志段）"
+   },
+   {
+    "sha": "7ded8faf3217865da1c52e3fbc4095fa2fb14ccb",
+    "subject": "test: 源码守卫改用共享原语（methodBody / DartSource / maskComments / PubspecLock），下调切片棘轮基线"
+   },
+   {
+    "sha": "3f0cff65200159def344f42fe02fb199a509d911",
+    "subject": "fix(arch): AppModel 直取域服务棘轮——合流新增的直取按根因改走 Provider / 单一取用口，基线同步下调"
+   },
+   {
+    "sha": "d4557ab2787a3edb5c8bfbafb954186d7e6c3c4f",
+    "subject": "fix(guards): 合流红第一批——复习库切换横拖、失败胶囊并进浮层外观契约、shell tab 夹具、AST 守卫取接收者"
+   },
+   {
+    "sha": "a76e4a3e2026d1d661707fb0347edcdc2cc866c0",
+    "subject": "fix(integ): 守卫条目对齐 develop——集成带进的新增条目按根因消掉"
+   },
+   {
+    "sha": "1fe19e356ccfebd0024de52525a0cc4bea6554ef",
+    "subject": "fix(integ): #4974 存储页读视频封面来源改走已登记的只读收口 loadVideoCoverMetaByUid"
+   },
+   {
+    "sha": "fc88c50f729d6744d2eca464b3f2fffd5443b18f",
+    "subject": "fix(integ): #4980 远程调试按守卫收口"
+   },
+   {
+    "sha": "8d4b3d2490387fe6cccf3babe7a355d5998902ce",
+    "subject": "fix(integ): #4993 带进的守卫红按根因收口"
+   },
+   {
+    "sha": "c86830b941892b882c8ad1eb04c6557ba6fd7ecf",
+    "subject": "fix(integ): #4993 插在 dart: 前面的 state_resource_scope import 挪回 package 分区"
+   },
+   {
+    "sha": "fcf1392b0e757ecdeea5b2d4a41a509f7c97c3a3",
+    "subject": "Merge PR #4980: 限时只读远程调试 / 日志接口"
+   },
+   {
+    "sha": "1ee918e148c0e85d4183cdc399f56462562ade38",
+    "subject": "docs(bugs): 登记 libwebrtc 残留 zip 与浮窗 image:// Content-Type 两条遗留（BUG-5909、BUG-5912）"
+   },
+   {
+    "sha": "897cb134dbb9f827aec0fb552b2f43a66f40a164",
+    "subject": "test(engine): 峰值内存断言改在全新子进程里量，不再受并发测试文件影响（BUG-5910）"
+   },
+   {
+    "sha": "f9c8b7575fc976cd9a6c9496e8b8c3c694afcb37",
+    "subject": "fix(storage): 换游戏封面的写口不再绕过账本删旧图，孤儿交对账扫描（BUG-5911）"
+   },
+   {
+    "sha": "3eec86f941e95074836ffc56d17e37981e0c78f7",
+    "subject": "Merge PR #4974: 封面按来源放开删除、Anime4K 预设收编进着色器类目"
+   },
+   {
+    "sha": "eae4cdc1a1d21c7dff0f54ffa780b43147471b0f",
+    "subject": "Merge PR #4993: initState 半途抛错回滚已挂资源（StateResourceScope），集成时迁移第二轮新增的挂点"
+   },
+   {
+    "sha": "8b350c64987d157bb8e06f3377d2b4d0170fdd37",
+    "subject": "fix(integ): fushi_engine 整包红收口——测试跟上已定的契约，OCR 落盘文本统一走原子写 helper"
+   },
+   {
+    "sha": "6990bcdb7ac03c4d2038295fa81823ebeb69161d",
+    "subject": "fix(integ): 人声检测的偏好读取挪出 catch-all；互联 gzip 不再压 SVG 媒体"
+   },
+   {
+    "sha": "1a990f18690fbf5bc11549928b65d05db02bf7d8",
+    "subject": "test(scope): 列仓库目录的测试补齐扫描面声明（scan_scope_declaration_guard，#4969）"
+   },
+   {
+    "sha": "369f2dd67b8b326280b51e92250ae95ae542177b",
+    "subject": "test(integ): 合流后测试跟上 #4970 文本选区与新 analyzer AST"
+   },
+   {
+    "sha": "ec9da5937190f6f9660df3a228341e93542ce261",
+    "subject": "fix(skin): 合流带进的三处组件层外皮肤判据收回组件层 / 样式契约"
+   },
+   {
+    "sha": "2bd747f7990b90ffd13ffaad4b0acf633834289a",
+    "subject": "arch(cycle): 合流新进 AppModel 大环的件改窄依赖，最大环 605 -> 591"
+   },
+   {
+    "sha": "93eb81a98f4ce7cb77f18d8b30bde9ec392432b9",
+    "subject": "fix(profile): 查词弹窗按钮排布按作品级键走覆盖层，mining.buttons 每一层都能单独设置（#4448，拍板台 b1JDe8McbS）"
+   },
+   {
+    "sha": "a840a636714ebcdf99bfb3a1f07a8b5c0957e897",
+    "subject": "test(settings): 合流后设置守卫补登记：笔顺格与页面标题出口的字号豁免、句子音频格式的专项覆盖、诊断日志开关改名"
+   },
+   {
+    "sha": "8b02080ef0c361228bf887094edf208239286060",
+    "subject": "chore(sched): 第 32 代行为哈希按合流后的调度器源码重算（#4985 的第 32 代 + develop 的 Chrome 探测 --do-not-de-elevate）"
+   },
+   {
+    "sha": "2c6a65df16b6d4a62c5362aa085e48161bcb9805",
+    "subject": "test(mining): 流请求头守卫跟上 #4449 的 _ffmpegPlaybackInput 出口（两跳都钉住来源是 _streamHttpHeaderFields）"
+   },
+   {
+    "sha": "6e7577a37a855a6e6fd26f755eea53c228e1fd74",
+    "subject": "test(guards): 四个新守卫改按语法树认声明，不拿正则从 Dart 源码抠值（#4984 / #4461 / #4460 / #4970 × regex_declaration_body_guard）"
+   },
+   {
+    "sha": "0eb0cbf95960aaffea789d8f4121f0751515f6a9",
+    "subject": "fix(srs): 复习朗读合成目录取登记的 srsTtsTemp 区，不在调用点拼 fushi_srs_tts（#4462 × 存储区派生守卫）"
+   },
+   {
+    "sha": "d590162b1ee13d4526cd11a53dd71bd13407d3da",
+    "subject": "fix(integ): 组合树「查词弹窗按钮」叶子（#4448）补界面名、不再允许作品层拆分"
+   },
+   {
+    "sha": "5d9910bff5cf68b7cd6c0892c51fef7a23132022",
+    "subject": "test(popup): 覆盖最新卡守卫的 onclick 截取终点跟上 #4448 的 buildMineButton"
+   },
+   {
+    "sha": "9c833192cabb87bdf798622ed1a00275ba70e4b0",
+    "subject": "test(srs): AnkiConnect 读向量随 #4988 内置 Fushi 卡片模板（汉字笔顺格）更新 cardsInfo 的 answer / css"
+   },
+   {
+    "sha": "ee2b1cee264dce3de38d0fe82280679c3ac6e30a",
+    "subject": "fix(integ): 集成测试的 onDuplicateCheck 跟上 #4448 新增的 MiningRequestOverrides 参数"
+   },
+   {
+    "sha": "62481949da1aa04c3dbc5da47993d8f5b4ea4f21",
+    "subject": "fix(integ): 复习朗读合成补上句子音频格式（#4462 新调用点 × #4976 必填参数）"
+   },
+   {
+    "sha": "560ae7b0275187d8f81c6751a18557c39bd161c3",
+    "subject": "chore(bugs): reindex BUGS.md after integration 2026-12-07"
+   },
+   {
+    "sha": "56861cf4281c24c486e10264a665acfebcd22343",
+    "subject": "fix(integ): 补 --do-not-de-elevate 与设置覆盖测试收尾 JankBlackBox 计时器"
+   },
+   {
+    "sha": "b0421bd4b11729ac0416d4e2efac5c9d86ca4c2c",
+    "subject": "fix(integ): 合入 PR 之间的守卫红：BUG 撞号改号 / 通道前缀走唯一入口 / 偏好键解析 / 设置覆盖登记"
+   },
+   {
+    "sha": "986688f74e05435fd784beb94380b47b14c237fa",
+    "subject": "fix(integ): 合入 PR 跟进 develop 已改名的 API"
+   },
+   {
+    "sha": "d93d14b465ad16447919992f58c6507d0115638e",
+    "subject": "chore(bugs): settle BUG number collisions on 573c76f00"
+   },
+   {
+    "sha": "77864fe287bdc4b9552de04bf95fa1299c06fd1b",
+    "subject": "fix(guards): Anki 字段预览 WebView 接 WebViewDeathGuard 并归类；冲突中心测试改用 pumpRealUntil"
+   },
+   {
+    "sha": "2b68dcbf8dc57aafc651c4576380e6f1f096f913",
+    "subject": "fix(floating-ball): 悬浮球大小 / 不透明度设置图标走 FushiIcons"
+   },
+   {
+    "sha": "ad4493a63ed167bf3d08da206adf78c953df8cb7",
+    "subject": "fix(video): 长按快进倍速设置图标走 FushiIcons、页内接线守卫改按成员取方法体"
+   },
+   {
+    "sha": "be2363c9fe5fc4f3ce740bf9c4865bc1fa3e54bf",
+    "subject": "Merge PR #4949: test(video): Ave Mujica OP/ED 跨层光晕交接用例（反馈 fGsFqo6q8z）"
+   },
+   {
+    "sha": "533b22b26692ee8f3edd67b35a840bf64a7b06fc",
+    "subject": "Merge PR #4956: feat(srs): 冲突中心「一台删除、一台修改」的待裁决笔记可批量处理，标题不再显示「—」"
+   },
+   {
+    "sha": "4add9188ccf45b74e02e38446b6ed2190b8f4a28",
+    "subject": "Merge PR #4947: feat(anki): 选择要更新的字段弹窗默认渲染预览"
+   },
+   {
+    "sha": "ebc872507aac032a7d43a9f4d7cc47b2cfe78899",
+    "subject": "Merge PR #4952: feat(mining): 制卡加主 / 副字幕原文字段（{primary-subtitle} / {secondary-subtitle}）"
+   },
+   {
+    "sha": "577f3a903be803f1c4bc3712b562e7dd7bf116a1",
+    "subject": "Merge PR #4948: feat(audiobook-clip): 片段画面显示整段 cue 文本、选区加强调（拍板 GQoBc2cIjq 选 b）"
+   },
+   {
+    "sha": "c0eb6913e97e24cb2d6dbddfc0e381c1ed27daa4",
+    "subject": "Merge PR #4950: 「从所有设备删除」加二次确认（反馈 _I3CLNpGmv）"
+   },
+   {
+    "sha": "7a5b11f83df13ea86a08bf0fd5700d6f37bc9a94",
+    "subject": "Merge PR #4943: feat(floating-ball): 应用内悬浮球大小与不透明度设置"
+   },
+   {
+    "sha": "b957e10abfbcf537df3526bfed1b29f11aea97d8",
+    "subject": "Merge PR #4953: feat(feedback): 我的反馈未登录时提示登录才能跨设备查看"
+   },
+   {
+    "sha": "f4cbdbb7c1a40d1705db602eb766c5674d4e4293",
+    "subject": "Merge PR #4941: fix(video): 已挂到作品的花絮不再出现在「全部视频」散片档"
+   },
+   {
+    "sha": "c8f204b392da53f2ae1ce715fa18eb7217810e41",
+    "subject": "Merge PR #4942: fix(video): 远端原盘反复缓冲提示只算播放中的停顿"
+   },
+   {
+    "sha": "3ae26468cea8d320e92c57a13e79db9b1b7d7019",
+    "subject": "fix(main): 入站事件四个排队入口共用一处就绪判断，就绪读账本 17→15"
+   },
+   {
+    "sha": "709308d7add00545a4564b9e1251266d4d6ab14c",
+    "subject": "Merge PR #4699: feat(video): 快进键短按快进、长按临时倍速"
+   },
+   {
+    "sha": "98298a898256bf27c2e8e99d8a982fd41cbdc06c",
+    "subject": "Merge PR #4766: feat(srs): 作答计时切走即停表，日志另记翻面前用时"
+   },
+   {
+    "sha": "d7e9377610c8afea9c4ce3dadc0aaaf9b6611845",
+    "subject": "Merge PR #4860: feat(stats): fushi://wrapped 深链：官网年度总结唤起 app 本机汇总后回跳"
+   },
+   {
+    "sha": "51b19986d4532ab7aab9b8f534447050ce134886",
+    "subject": "Merge PR #4703: docs(rwkv): README 补上「每天最少复习数」与同日重复的现行规则"
+   },
+   {
+    "sha": "da4ffc0d773c5aa14ba7ed92979d0e484b670e20",
+    "subject": "Merge PR #4746: feat(leaderboard): 处理台加 AI 用量页 /dev/usage，官网访问量可看全部历史"
+   },
+   {
+    "sha": "a4c001bf9f8497e0f186610c8050e52b0896ca37",
+    "subject": "Merge PR #4913: chore(agents): 子代理默认 Sonnet，Opus 只给 reviewer / architect"
+   },
+   {
+    "sha": "a927b430539ab71b06c642ddeda933d27dc6b8c0",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "ea5936ad0054bae77d8bb5a9aeedd0be08ba3172",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "99377bdc817b373acb8fc8ff6d0bd12d274340ba",
+    "subject": "docs(arch): 记入第 4 批第二、三轮结论（#4930、#4937）"
+   },
+   {
+    "sha": "d947dd0db321e2cb2168be21cee69e9f9c9603ea",
+    "subject": "Merge PR #4937: arch 第 6 批（拆上帝对象第三轮）合入 develop"
+   },
+   {
+    "sha": "798ddb31106e6d3c217bb79107c352a9f4576b5e",
+    "subject": "Merge PR #4930: arch 第 5 批（拆上帝对象第二轮）合入 develop"
+   },
+   {
+    "sha": "2e155ab585a88cb70f607eb4284ad2bfe62f0de0",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "eea63fb12d33d37acb76c77c673c472561624c9c",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "bf08903dca3746d5f11deeee6eab09cd023834ad",
+    "subject": "Merge PR #4892: arch 第 4 批（拆上帝对象第一轮）合入 develop"
+   },
+   {
+    "sha": "ef7919a0e1ba94cc0d2c17128359eabe9160aa4e",
+    "subject": "test(wait): 首页封面收尾等待在 fake zone 里挂死——新增 pumpRealUntilAsync 替掉 testWidgets 里的 untilRealAsync；第 3 批新增的三处轮数封顶等待改成只看状态（等待棘轮守卫）"
+   },
+   {
+    "sha": "6178704b48d6fa63ed82aa896f5983366fdb1516",
+    "subject": "test(guards): 合入第 3 批后的守卫红——三个新守卫的注释剥离改走 maskComments（source_guard_adoption）；dict_resource_materializer 已走共享回信，删过期豁免"
+   },
+   {
+    "sha": "47c71035e7856eff4ddb6ee1eb49c3715ee49d62",
+    "subject": "Merge remote-tracking branch 'origin/develop' into merge/dev-g6"
+   },
+   {
+    "sha": "fb92d7fcd1ad5073f494fa1b5733618feef80f7c",
+    "subject": "test(golden): 真 grep 对照只在本机是 GNU grep 时做（workflow 跑在 Git Bash 的 GNU grep 上，BSD grep 的 -z 另有含义）"
+   },
+   {
+    "sha": "68f6467ee6da764657744ba60b30c2526f90db83",
+    "subject": "test(guards): AppModel 初始化入口守卫共用 appModelInitSteps 沿 _runInitialisation 委托链取真步骤体；PDF 进度锚、下载运行时收尾上界、词典导入类型化失败、更新检查偏好读法四条守卫跟上重构"
+   },
+   {
+    "sha": "2c43867da70c3d9bcf08df4c17b4e201ae408785",
+    "subject": "test(video): 视频页守卫跟上现状——dispose 按所属类型取、竖拖豁免在去注释语料上剔除并核对剔掉长度、字幕局部兜底认 on Exception；AnimeSourceBookSpec 嵌套字段按类型落缺省，tryParse 只兜坏 JSON"
+   },
+   {
+    "sha": "d483d451f9d4a956924682d98a71d09e2ebe935b",
+    "subject": "docs(bugs): 登记 develop 收尾遗留——下载操作错误映射缺后端不可用（BUG-5854）、b906b2a46b 等待条件错位盘点（BUG-5855）、wight-win 缺 Python（BUG-5856）"
+   },
+   {
+    "sha": "e77aea49d69c13fa5d678e6d5fac7a2555f7a5a7",
+    "subject": "test(scope): 死声明判定与扫描面守卫共用一份探针判据（deadDeclarations），扫描面守卫要求写的声明不再被 tests_for_changes 判死；补合成语料用例"
+   },
+   {
+    "sha": "350cf04856dff4b3e35ec5efaac58222dc62bdab",
+    "subject": "test(scope): 钩子版本用例只取钩子目录下一层的文件（whereType<File>），去掉匹配不到文件的 tool/git_hooks/*/* 死声明"
+   },
+   {
+    "sha": "f1e2285bb93bc1a25f85b5bfe9cad2f8e02d0574",
+    "subject": "fix(analyze): 测试侧两处 analyze 警告（未用的 settingsStore 形参、realTarget 不可空的死分支）"
+   },
+   {
+    "sha": "a5ba3ca0e11c3c5dc79b5404f2dfbceacf2412ea",
+    "subject": "test(bootstrap): flutter 失败提示用例按「启动锁被占」判归类，兜底文案里的「没有启动锁」不再被当成误判"
+   },
+   {
+    "sha": "9a865a5b3f851c8962c0b3b6581419647b051db6",
+    "subject": "fix(guards): develop 尖端剩余守卫红——调度器代数 31 补记行为哈希、杀进程守卫认 StepProcesses 整组收尾、弹窗初始化守卫顺委托链切真步骤体、删已迁出的 importDiscoveryPdf 登记；BUG-5838 结案"
+   },
+   {
+    "sha": "331d6ab9b76127fd3f9f87078705e11bca1722e3",
+    "subject": "test(guards): regex 守卫语料不再起 git、ffi 守卫补 ClassDeclaration 导入"
+   },
+   {
+    "sha": "4e0f58766a48b2c40c1eb736b2f39ae071641309",
+    "subject": "test(reader): shell 阶段装配从 install.js 派生（补上 selection 与事件发送口），修阅读器夹具整批红（BUG-5852）"
+   },
+   {
+    "sha": "bfa4bffa6e6e49e03c7114d1799e848f4d239e78",
+    "subject": "fix(test,downloads): 清 develop 全量 7 处真红——设置页按领域异常接住未配好的下载后端；状态等待改等真实收尾状态；测试跟上失败分类"
+   },
+   {
+    "sha": "3f7b61ed4cc16962d0de0f30104d27179ac3e007",
+    "subject": "test: 修 develop 全量里六个过期用例（制卡链注入 / 等待条件错位 / 毒戳 / 装载集合）"
+   },
+   {
+    "sha": "72436a5779b1f5414bab6e5b5d071c05c25c71d4",
+    "subject": "test(guard): _inLineComment 在源码首字符处不越界"
+   },
+   {
+    "sha": "b4f095a64d095dd3bfc26b9b29d411b0a4053d4b",
+    "subject": "test(lints): 挂载点探针用例把作用域在别的包里的规则（fushi_exit_code_from_table）所在包也挂上插件"
+   },
+   {
+    "sha": "ca6f05061551d70d2e8e064684c69aa1ac61d738",
+    "subject": "test(scope): 列仓库目录的 helper / 测试补扫描面声明，no_console_window 守卫的全仓扫描登记进 kBroadScopeGlobs"
+   },
+   {
+    "sha": "60020f5e71864a30fcf7e6d0c7dacca0c9498775",
+    "subject": "test(ffi): FfiStatus 对账只取 FfiStatus 类的常量（同文件 NativeCalls._crateRangeTop 是号段边界，不是返回码）"
+   },
+   {
+    "sha": "0ba10c13ae502126e315d624d15f84f06e766b93",
+    "subject": "fix(analyze): develop 尖端 fushi/lib 的 analyze 问题（ready-check、边界运行期 Error、未用 import、过期豁免）"
+   },
+   {
+    "sha": "e22246d758473a8bab2e4e4086a19d7648628192",
+    "subject": "fix(analyze): develop 上积下的 analyze 问题（测试 / 工具侧）：import 分段顺序、单引号 / const（dart fix）、未用声明、不可达 case、受保护成员、抛非 Error 对象、可空返回；git_entry_env 补回 line 变量"
+   },
+   {
+    "sha": "0dace20233da81bed93fe0f547fadb642a6cb4f9",
+    "subject": "test(tools): step_processes / no_console_window 守卫改走语法树，不再拿正则捕获 Dart 源码原文"
+   },
+   {
+    "sha": "76be89cc5883f137f36421da7846e6e42d8ecbb1",
+    "subject": "test(guard): AST 守卫取接收者改走 receiverOf / isBareCall / chainReceiverOf（ast_receiver_guard 红）"
+   },
+   {
+    "sha": "c820eb94eab54808141b277b3baca7e2f733995f",
+    "subject": "test(reader): 三条阅读器源码切片守卫跟上现状（BUG-5838：进度会话提交锚、_onCueChanged 右界；VN 搜索只切 scrollToSearchMatch 本成员）"
+   },
+   {
+    "sha": "2bf51c06691db73cdcd030b3a17345426e31dcdd",
+    "subject": "test(guard): git_entry_env 的注释判断改用自身词法器的行内注释掩码（不再手写 startsWith 注释剥离）；regex 守卫自测语料的 git 包装改名 gitIn"
+   },
+   {
+    "sha": "209fb669cc74300c0fb4039380eca03d3e62f616",
+    "subject": "test(wait): 三处墙钟预算等待改成只看状态（untilReal / until / 探针到点抛错）"
+   },
+   {
+    "sha": "87723acec3f0c6847bd2b4d55e31ebf413880991",
+    "subject": "test(isolate-reply): aacs_stream_relay 的 _serve 已走 IsolateSoleReply，删掉过期豁免"
+   },
+   {
+    "sha": "18b9a20769855364c4ec026d0174b6461d42e736",
+    "subject": "fix(test): process_local_id 登记表去掉两条并行修复重复登记的 fushi_anki 按名反查表（cbab248c8c 与 6f58d94b87 在 4d449c4df7 合流后各留一份）"
+   },
+   {
+    "sha": "05cfa207a269b5a5c5f3bf08eb7f58089ed5f76e",
+    "subject": "Merge remote-tracking branch 'origin/arch/b4-g6-reader-state' into merge/dev-g6"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804494"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
    }
   }
  },
@@ -2290,6 +2267,15 @@
    "mergedAt": "2026-12-10T06:52:31Z",
    "additions": 250,
    "deletions": 9,
+   "labels": []
+  },
+  "5083": {
+   "number": 5083,
+   "title": "feat(lookup): 应用外覆盖窗源文本条，剪贴板整段文字走整句路径",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-10T08:52:31Z",
+   "additions": 1506,
+   "deletions": 43,
    "labels": []
   }
  }
