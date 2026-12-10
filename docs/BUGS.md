@@ -44,10 +44,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5304 条。点号进各自文件。
+> 共 5305 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6031](bugs/BUG-6031-sched-remote-booking-past-room-waits-forever.md) | ✅ | ✅ | 调度器按 key 的实测预约远端批次，超过节点 room 时空节点也放不下，作业按「等内存」无限排队 |
 | [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | ✅ | ✅ | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
 | [BUG-6029](bugs/BUG-6029-dist-worker-locked-native-asset-never-started.md) | ✅ | ✅ | dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红 |
 | [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | 🚧 | 🚧 | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |

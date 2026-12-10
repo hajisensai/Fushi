@@ -10546,6 +10546,95 @@ function popupLoadingHoldRemaining(now, shownAt, minVisible) {
     return Math.max(0, minVisible - (now - shownAt));
 }
 
+// 拍板 design-clipboard-overlay-whole — 应用外覆盖窗根卡顶部的源文本条：整段文字（剪贴板 /
+// 选区）在卡上显示全文，点任意字在这张卡里原地重查（Yomitan 式扫描，与应用内查词页的
+// SourceLookupTextPanel 同一形态）。描述由宿主 Dart 每次渲染写进 window.__fushiSourceStrip
+// （global_lookup_render.dart，SourceLookupStrip.toRenderMap）：{chars: [...], highlight:
+// {start, length}}，没有条时为 null。分字、点字取后缀、高亮跨度、制卡例句全在 Dart
+// （clipboard_lookup_text_panel.dart / source_lookup_strip.dart）——这里只按 chars 逐字
+// 渲染、把被点的下标交回去，自己不切分、不算后缀，两个表面不会各写一套。
+// 应用内弹窗与浏览器扩展从不写这个全局，条不出现。
+const FUSHI_SOURCE_STRIP_ID = 'fushi-source-strip';
+var __fushiSourceStripLastHover = -1;
+
+function __fushiSourceStripLookup(strip, index) {
+    // 即时反馈：先只框住被点的那个字；宿主查完重渲时换成引擎命中的整词跨度。
+    strip.querySelectorAll('.fushi-source-strip-char.fushi-dict-highlight')
+        .forEach((n) => n.classList.remove('fushi-dict-highlight'));
+    const hit = strip.querySelector('[data-index="' + index + '"]');
+    if (hit) hit.classList.add('fushi-dict-highlight');
+    const bridge = window.flutter_inappwebview;
+    if (bridge && typeof bridge.callHandler === 'function') {
+        bridge.callHandler('sourceStripLookup', index);
+    }
+}
+
+function __fushiBuildSourceStrip(desc) {
+    const chars = desc && Array.isArray(desc.chars) ? desc.chars : null;
+    if (!chars || !chars.length) return null;
+    const hl = desc.highlight && typeof desc.highlight === 'object' ? desc.highlight : null;
+    const hlStart = hl && Number.isFinite(hl.start) ? hl.start : -1;
+    const hlEnd = hlStart >= 0 && Number.isFinite(hl.length) ? hlStart + hl.length : -1;
+    const strip = el('div', { id: FUSHI_SOURCE_STRIP_ID, className: 'fushi-source-strip' });
+    let firstLit = null;
+    chars.forEach((ch, i) => {
+        const lit = i >= hlStart && i < hlEnd;
+        // textContent（绝不 innerHTML）：剪贴板 / 前台程序的文字是不可信数据。
+        const span = el('span', {
+            className: 'fushi-source-strip-char' + (lit ? ' fushi-dict-highlight' : ''),
+            textContent: String(ch),
+        });
+        span.setAttribute('data-index', String(i));
+        if (lit && !firstLit) firstLit = span;
+        span.addEventListener('click', (e) => {
+            // 截住冒泡：文档级点击处理会把条上的点击当成「点了卡片外」。
+            e.preventDefault();
+            e.stopPropagation();
+            if (__fushiClickEndsTextSelection(e)) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        });
+        // 按住 Shift 悬停 = 点字（与应用内源文本条同一手势）；同一个字只查一次。
+        span.addEventListener('mousemove', (e) => {
+            if (!e.shiftKey) { __fushiSourceStripLastHover = -1; return; }
+            if (__fushiSourceStripLastHover === i) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        }, { passive: true });
+        strip.appendChild(span);
+    });
+    strip.__fushiFirstLit = firstLit;
+    return strip;
+}
+
+// 每次 renderPopup 都按当前描述重建（或摘掉）条。条挂在 #entries-container 之前，是词条
+// 容器的兄弟：换 innerHTML 不碰它，宿主量的 body 高度把它算进卡片尺寸。
+function __fushiRenderSourceStrip(container) {
+    const parent = container && container.parentNode;
+    if (!parent) return;
+    const old = parent.querySelector('#' + FUSHI_SOURCE_STRIP_ID);
+    if (old) old.remove();
+    __fushiSourceStripLastHover = -1;
+    const strip = __fushiBuildSourceStrip(window.__fushiSourceStrip);
+    if (!strip) return;
+    parent.insertBefore(strip, container);
+    // 条在自己的限高视口里滚：命中的字不在视口内时只滚条本身把它露出来。
+    const lit = strip.__fushiFirstLit;
+    if (lit && strip.scrollHeight > strip.clientHeight) {
+        const top = lit.offsetTop - strip.offsetTop;
+        if (top < strip.scrollTop || top + lit.offsetHeight > strip.scrollTop + strip.clientHeight) {
+            strip.scrollTop = Math.max(0, top - (strip.clientHeight - lit.offsetHeight) / 2);
+        }
+    }
+}
+
+// 指针是否落在源文本条里（条有自己的点字 / Shift 悬停，不走正文取词与卡外点击）。
+function __fushiInSourceStrip(e) {
+    const t0 = __fushiEventTarget(e);
+    const t = t0 && t0.nodeType === Node.TEXT_NODE ? t0.parentElement : t0;
+    return !!(t && typeof t.closest === 'function' && t.closest('.fushi-source-strip'));
+}
+
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
@@ -10614,6 +10703,7 @@ window.renderPopup = function() {
     updateEffectiveDictColumns();
     const container = __fushiContainer();
     if (!container) { _firePopupRendered(); return; }
+    __fushiRenderSourceStrip(container);
 
     const entries = window.lookupEntries;
     // TODO-094 S5: a kanji-dictionary card may be present even with NO term
@@ -11712,6 +11802,8 @@ function __fushiPopupClick(e) {
     // 不在任何弹窗内部选择器内，点/拖它会落到本函数末尾的 tapOutside 关窗（用户报「拖动关窗」）。
     // 这里显式豁免：点/拖把手绝不关窗。app 内弹窗文档里无此元素，closest 永不命中 → no-op。
     if (target?.closest?.('#fushi-popup-resize-grip')) return;
+    // 源文本条（应用外覆盖窗根卡）的字自带点字处理；条的留白同样不是「卡片外」。
+    if (target?.closest('.fushi-source-strip')) return;
     // TODO-1189 — audio/mine/favorite are per-entry action buttons; a click on any
     // of them must NEVER reach the document dismiss path. .favorite-button was
     // missing here, so tapping ☆ on a PARENT card fell through to the .entry
@@ -11812,6 +11904,8 @@ function __fushiPopupScanAt(x, y) {
 }
 function __fushiPopupMouseMove(e) {
     if (!__fushiEventInsidePopup(e)) return;
+    // 源文本条上的 Shift 悬停由条自己换起点重查，不当成正文取词压嵌套子卡。
+    if (__fushiInSourceStrip(e)) { __fushiPopupCancelScanDelay(); return; }
     // 浏览器扩展里查词触发键可配置（content.js 注入 __fushiScanModifierHeld，反馈 ulS75hVkAK）；
     // app 内没有这个钩子，仍是 Shift。
     var scanHeld = typeof window.__fushiScanModifierHeld === 'function'

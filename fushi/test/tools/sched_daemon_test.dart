@@ -2932,6 +2932,68 @@ void main() {
       expect(r1.runCount, runs, reason: 'nothing was sent to be refused');
     });
 
+    // BUG-6031: self-mac's room 9444 MB, its `test` key measured 9984 MB
+    // over batches of every size, a 1-suite batch far less. The node was
+    // available (a batch fits the room) yet the policy booked the key's
+    // 9984 MB, never fitting "0/9444 MB booked": 3 Mac-only suites of a
+    // local_gate waited over an hour.
+    test('a job whose key measured past the room but whose batch fits it '
+        'runs there, asking its worker for the batch\'s need', () async {
+      final int now = DateTime.now().microsecondsSinceEpoch;
+      final String key = schedMemKey(SchedJobKind.test, null);
+      File('${tmp.path}/$kSchedPeaksFile').writeAsStringSync(
+        <String>[
+          for (int i = 0; i < 5; i++)
+            jsonEncode(<String, Object?>{
+              'node': 'r1',
+              'memKey': key,
+              'peakMb': 9000,
+              'units': 4,
+              'endedUs': now - 1000 + i,
+            }),
+          for (int i = 0; i < 5; i++)
+            jsonEncode(<String, Object?>{
+              'node': 'r1',
+              'memKey': key,
+              'peakMb': 3000,
+              'units': 1,
+              'endedUs': now - 500 + i,
+            }),
+          '',
+        ].join('\n'),
+      );
+      // 16384 MB: limit 12288, floor 2048; idle 11500 -> room 9452.
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..memIdleMb = 11500;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        stalledFor: const Duration(seconds: 30),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(d.debugWorld().nodes.last.memRoomMb, 9452);
+      expect(
+        d.debugWorld().nodes.last.measuredMb[key],
+        heavyPadMb(9000),
+        reason: 'the key, over every size, is past the room',
+      );
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false, capMb: 16384)),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      expect(
+        r1.memoryAsked.single!.needMb,
+        heavyPadMb(3000),
+        reason: 'a 1-suite batch needs what 1-suite batches took',
+      );
+      expect(d.debugWorld().running.single.memMb, 9452);
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+    });
+
     test('a node with no room (idle below its floor) gets no batch: an '
         'unmeasured job is not sent with a 0 MB estimate, which the worker '
         'would take for none and admit unchecked', () async {

@@ -52,8 +52,10 @@ void main() {
       );
       expect(
         RegExp(r'queueExternalLookup\(').allMatches(source).length,
-        3,
-        reason: 'handoff deep link, ctl lookupWord, cold-start deep link',
+        4,
+        reason:
+            'handoff deep link, ctl lookupWord, cold-start deep link, '
+            'tray clipboard fallback when the overlay is unavailable',
       );
     },
   );

@@ -391,7 +391,15 @@ const int kSchedProtocol = 1;
 /// daemon took it for a verdict: local `flutter test` dying with exit 255
 /// and an empty stderr mid-batch put every suite it had not started down
 /// as a new red that never started (111 in one gate run).
-const int kSchedGeneration = 42;
+///
+/// 43: what a batch books against a remote node's budget is held to the
+/// node's room (SchedJob.bookMbOn, schedRoomBookMb, BUG-6031), so a job the
+/// node is available to always fits there with nothing else booked; the
+/// limit still judges the unheld measurement. An older daemon booked a
+/// measurement past the room as is: 3 Mac-only suites queued "self-mac
+/// 0/9444 MB booked, needs 9984 MB" for over an hour, a memory wait no
+/// stall clock bounds.
+const int kSchedGeneration = 43;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
