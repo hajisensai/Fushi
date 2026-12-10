@@ -22,7 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show kDefaultMangaOcrLocalModel;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart'
-    show kDefaultMangaOcrEnginePreference, MangaOcrEnginePreferenceKey;
+    show kDefaultMangaOcrEnginePreference;
 import 'package:fushi/src/media/video/video_hdr_output.dart'
     show VideoHdrOutputMode, kVideoHdrOutputPref;
 

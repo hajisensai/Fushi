@@ -15,6 +15,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_corpus_ast.dart';
 
@@ -71,11 +72,8 @@ bool _constructsApplicability(Expression e) => switch (e) {
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme == _kApplicabilityType &&
         constructorName.name == null,
-  MethodInvocation(
-    :final Expression? target,
-    :final SimpleIdentifier methodName,
-  ) =>
-    target == null && methodName.name == _kApplicabilityType,
+  MethodInvocation(:final SimpleIdentifier methodName) =>
+    isBareCall(e as MethodInvocation) && methodName.name == _kApplicabilityType,
   _ => false,
 };
 
@@ -117,7 +115,7 @@ final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
   void visitMethodInvocation(MethodInvocation node) {
     if (_constructsApplicability(node)) constructions.add(node);
     if (node.methodName.name == 'effective') {
-      final Expression? target = node.target;
+      final Expression? target = receiverOf(node);
       final String? name = target == null ? null : _referencedName(target);
       if (name != null) effective.add(name);
     }
