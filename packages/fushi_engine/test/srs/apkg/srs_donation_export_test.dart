@@ -1,15 +1,19 @@
-// 复习历史捐赠包（docs/specs/2026-11-26-srs-review-donation.md）：导出的 apkg 用 sqlite3 打开逐项核对，
-// 外加词头 / 读音保留规则与捐赠身份的纯函数单测。
+// 复习历史捐赠文件（docs/specs/2026-11-26-srs-review-donation.md）：导出的 `.revlog`（anki.stats.Dataset）
+// 用独立的线型解码器逐项核对，并与同一个库的 .apkg 导出逐行对照（同一份 Fushi→Anki 映射）；外加捐赠身份。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
+import 'package:fushi_engine/srs/apkg/srs_export_options.dart';
+import 'package:fushi_engine/srs/apkg/srs_revlog_dataset.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -17,6 +21,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'apkg_test_support.dart';
+import 'revlog_dataset_decoder.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-000000000001';
 
@@ -178,103 +183,6 @@ Map<String, Object?> _json(Database db, String col) =>
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
-  group('srsDonationHeadwordOf / srsDonationWordFieldsOf', () {
-    const String nt = 'nt-custom';
-    SrsFieldDef f(String id, String name, int ord) =>
-        SrsFieldDef(id: id, name: name, ord: ord);
-
-    ({String? headword, String? reading}) word(
-      List<SrsFieldDef> fields,
-      Map<String, String> values,
-    ) => srsDonationHeadwordOf(
-      fields: srsDonationWordFieldsOf(
-        noteTypeId: nt,
-        builtinKey: null,
-        fields: fields,
-      ),
-      valueOf: (String id) => values[id] ?? '',
-    );
-
-    test('白名单字段名：去空格、大小写不敏感，每类取第一个命中', () {
-      final SrsDonationWordFields w = srsDonationWordFieldsOf(
-        noteTypeId: nt,
-        builtinKey: null,
-        fields: <SrsFieldDef>[
-          f('a', 'Front', 0),
-          f('b', ' Vocab Kana ', 1),
-          f('c', 'VOCAB', 2),
-          f('d', '単語', 3),
-          f('e', 'Reading', 4),
-        ],
-      );
-      expect(w.headwordFieldId, 'c');
-      expect(w.readingFieldId, 'b');
-    });
-
-    test('Front / Back 不在白名单：没有词头字段', () {
-      final SrsDonationWordFields w = srsDonationWordFieldsOf(
-        noteTypeId: nt,
-        builtinKey: null,
-        fields: <SrsFieldDef>[f('a', 'Front', 0), f('b', 'Back', 1)],
-      );
-      expect(w.headwordFieldId, isNull);
-      expect(w.readingFieldId, isNull);
-    });
-
-    test('值校验', () {
-      final List<SrsFieldDef> fs = <SrsFieldDef>[
-        f('h', 'Expression', 0),
-        f('r', 'Reading', 1),
-      ];
-      ({String? headword, String? reading}) of(String h, [String r = '']) =>
-          word(fs, <String, String>{'h': h, 'r': r});
-      expect(of('<b>食べる</b> ', 'たべる'), (headword: '食べる', reading: 'たべる'));
-      expect(of('カタカナ々〆ヶー'), (headword: 'カタカナ々〆ヶー', reading: null));
-      expect(of('𠮷野家', 'よしのや'), (headword: '𠮷野家', reading: 'よしのや'));
-      for (final String bad in <String>[
-        '漢字[かんじ]',
-        '私は猫が好きです。',
-        '猫 犬',
-        'neko',
-        '猫1',
-        '（猫）',
-        '',
-        'あいうえおかきくけこさしすせそた', // 16 字
-      ]) {
-        expect(of(bad, 'ねこ'), (headword: null, reading: null), reason: bad);
-      }
-      // 读音单独不通过不影响词头。
-      expect(of('猫', 'ネコ'), (headword: '猫', reading: 'ネコ'));
-      expect(of('猫', '猫'), (headword: '猫', reading: null));
-      expect(of('猫', 'ne ko'), (headword: '猫', reading: null));
-    });
-
-    test('内置 Lapis / Fushi 卡片按字段 ID 认', () {
-      final SrsBuiltinNoteType lapis = srsBuiltinLapis(kProfile);
-      final SrsDonationWordFields lw = srsDonationWordFieldsOf(
-        noteTypeId: srsLapisNoteTypeId(kProfile),
-        builtinKey: kSrsBuiltinLapisKey,
-        fields: lapis.fields,
-      );
-      expect(lw.headwordFieldId, srsLapisFieldId(kProfile, 'Expression'));
-      expect(lw.readingFieldId, srsLapisFieldId(kProfile, 'ExpressionReading'));
-      final SrsBuiltinNoteType fc = srsBuiltinFushiCard(kProfile);
-      final SrsDonationWordFields fw = srsDonationWordFieldsOf(
-        noteTypeId: srsFushiCardNoteTypeId(kProfile),
-        builtinKey: kSrsBuiltinFushiCardKey,
-        fields: fc.fields,
-      );
-      expect(
-        fw.headwordFieldId,
-        srsFushiCardFieldId(kProfile, FushiFieldRole.term.fushiCardName),
-      );
-      expect(
-        fw.readingFieldId,
-        srsFushiCardFieldId(kProfile, FushiFieldRole.termReading.fushiCardName),
-      );
-    });
-  });
-
   test('srsDonationIdentity', () {
     final ({String donorId, String donorKey}) id = srsDonationIdentity(
       kProfile,
@@ -295,6 +203,45 @@ void main() {
           .toString(),
     );
     expect(srsDonationIdentity(kProfile), id, reason: '同 profile 恒得同一对');
+  });
+
+  test('附加文件体积：30 万条 revlog gzip 后仍在几 MB 内', () {
+    final Random rnd = Random(7);
+    int id = ms(2020, 1, 1, 0);
+    final List<SrsRevlogExtra> extras = <SrsRevlogExtra>[
+      for (int i = 0; i < 300000; i++)
+        SrsRevlogExtra(
+          id: id += 1 + rnd.nextInt(600000),
+          origin: rnd.nextInt(10) < 7 ? 'fushi' : 'anki',
+          questionMs: rnd.nextInt(10) < 3 ? null : 500 + rnd.nextInt(20000),
+        ),
+    ];
+    final Uint8List bytes = encodeSrsDonationExtras(
+      SrsRevlogDatasetExport(
+        dataset: AnkiDataset(
+          revlogs: const <AnkiRevlogEntry>[],
+          cards: const <AnkiCardEntry>[],
+          decks: const <AnkiDeckEntry>[],
+          nextDayAt: 0,
+        ),
+        extras: extras,
+        utcOffsetMin: 540,
+        rolloverHour: 4,
+      ),
+      appVersion: '1.0.0',
+      exportedAtMs: 0,
+    );
+    // ignore: avoid_print
+    print('extras 300k: ${bytes.length} bytes');
+    expect(bytes.length, lessThan(4 * 1024 * 1024));
+    final Map<String, Object?> x =
+        jsonDecode(utf8.decode(gzip.decode(bytes))) as Map<String, Object?>;
+    final Map<String, Object?> cols = x['revlogs']! as Map<String, Object?>;
+    expect((cols['id']! as List<Object?>).length, 300000);
+    expect((x['originNames']! as List<Object?>).toSet(), <String>{
+      'fushi',
+      'anki',
+    });
   });
 
   group('捐赠包', () {
@@ -387,295 +334,237 @@ void main() {
       }
     });
 
-    Future<File> export({
-      bool includeWords = true,
-      Set<String> excluded = const <String>{},
-    }) async {
-      final File f = File('${tmp.path}${Platform.pathSeparator}d.apkg');
+    Future<(File, SrsDonationCounts)> export() async {
+      final File f = File('${tmp.path}${Platform.pathSeparator}d.revlog');
       if (f.existsSync()) f.deleteSync();
-      await exportSrsDonationFile(
+      final SrsDonationCounts c = await exportSrsDonationFile(
         store: s,
         file: f,
-        donorId: srsDonationIdentity(kProfile).donorId,
-        appVersion: '9.9.9+1',
-        includeWords: includeWords,
-        excludedNoteIds: excluded,
+        extrasFile: File('${tmp.path}${Platform.pathSeparator}d.extras'),
+        appVersion: '3.4.0+7',
       );
-      return f;
+      return (f, c);
     }
 
-    /// 包里笔记 guid（已哈希）→ 字段值。
-    Map<String, List<String>> fieldsByGuid(Database db) =>
-        <String, List<String>>{
-          for (final Row r in db.select('SELECT guid, flds FROM notes'))
-            r['guid'] as String: (r['flds'] as String).split('\x1f'),
-        };
+    Map<String, Object?> extrasJson() =>
+        jsonDecode(
+              utf8.decode(
+                gzip.decode(
+                  File(
+                    '${tmp.path}${Platform.pathSeparator}d.extras',
+                  ).readAsBytesSync(),
+                ),
+              ),
+            )
+            as Map<String, Object?>;
 
-    String hashed(String guid) =>
-        sha256.convert(utf8.encode(guid)).toString().substring(0, 10);
+    test('附加文件：与 .revlog 逐条对齐的来源 / 翻面前用时，整份日界与 app 版本', () async {
+      final (File f, _) = await export();
+      expect(
+        File('${tmp.path}${Platform.pathSeparator}d.extras.part').existsSync(),
+        isFalse,
+      );
+      final DecodedDataset d = decodeRevlogDataset(f.readAsBytesSync());
+      final Map<String, Object?> x = extrasJson();
+      expect(x['format'], srsDonationExtrasFormat);
+      expect(x['version'], srsDonationExtrasVersion);
+      expect(x['appVersion'], '3.4.0+7');
+      expect(x['exportedAt'], isA<int>());
+      expect(x['utcOffsetMin'], 540);
+      expect(x['rolloverHour'], (await s.dayContext()).rolloverHour);
+      expect(x['nextDayAt'], d.nextDayAt);
+      final List<Object?> names = x['originNames']! as List<Object?>;
+      expect(names.toSet(), <String>{'fushi', 'anki'});
+      final Map<String, Object?> cols = x['revlogs']! as Map<String, Object?>;
+      final List<Object?> ids = cols['id']! as List<Object?>;
+      final List<Object?> origin = cols['origin']! as List<Object?>;
+      final List<Object?> qms = cols['questionMs']! as List<Object?>;
+      // 与 .revlog 的 revlogs 同长、同序、同 id。
+      expect(ids, <int>[for (final Map<int, int> r in d.revlogs) r[1]!]);
+      expect(origin, hasLength(ids.length));
+      expect(qms, hasLength(ids.length));
+      final List<String> originOf = <String>[
+        for (final Object? o in origin) names[o! as int]! as String,
+      ];
+      // 4 条在 Fushi 作答、5 条从 Anki 导入。
+      expect(originOf.where((String o) => o == 'fushi'), hasLength(4));
+      expect(originOf.where((String o) => o == 'anki'), hasLength(5));
+      // 只有第一次作答记了翻面前用时（70 s），其余缺省为 null。
+      expect(qms.whereType<int>().toList(), <int>[70000]);
+      final int at = qms.indexOf(70000);
+      expect(originOf[at], 'fushi');
+      expect(d.revlogs[at][8], 90000);
+    });
 
-    Future<String> guidOf(String noteId) async =>
-        (await s.notesForTesting(<String>[noteId]))[noteId]!.guid;
+    test('revlog / cards / decks / next_day_at 与数量', () async {
+      final (File f, SrsDonationCounts counts) = await export();
+      expect(File('${f.path}.part').existsSync(), isFalse);
+      final DecodedDataset d = decodeRevlogDataset(f.readAsBytesSync());
 
-    test('revlog / 来源 / 元信息 / 脱敏 / 词头', () async {
-      final File f = await export();
-      final SrsDonationPreview p = await previewSrsDonation(store: s);
-      final Map<String, String> guid = <String, String>{
-        for (final String n in <String>[
-          lapisReviewed,
-          lapisFurigana,
-          lapisNever,
-          fushiNote,
-        ])
-          n: hashed(await guidOf(n)),
+      // revlog：4 条 Fushi 复习 + 5 条 Anki 导入的复习（含 1 条筛选牌组复习）；手动改期不进。
+      expect(d.revlogs, hasLength(9));
+      expect(d.revlogs.every((Map<int, int> r) => r[3] == 0), isTrue);
+      expect(
+        d.revlogs.every((Map<int, int> r) => r[4]! >= 1 && r[4]! <= 4),
+        isTrue,
+      );
+      // 按 (cid, id) 排序，同 Anki 的数据集导出。
+      for (int i = 1; i < d.revlogs.length; i++) {
+        final Map<int, int> a = d.revlogs[i - 1];
+        final Map<int, int> b = d.revlogs[i];
+        expect(a[2]! < b[2]! || (a[2] == b[2] && a[1]! < b[1]!), isTrue);
+      }
+      final Map<int, Map<int, int>> byId = <int, Map<int, int>>{
+        for (final Map<int, int> r in d.revlogs) r[1]!: r,
       };
-      withCollection(f, (Database db, Archive zip) {
-        // zip：集合 + 空媒体清单，不带 fushi-ext。
-        expect(zip.files.map((ArchiveFile e) => e.name).toSet(), <String>{
-          'collection.anki21',
-          'media',
-        });
-        expect(utf8.decode(zip.findFile('media')!.content as List<int>), '{}');
-
-        // revlog：4 条 Fushi 复习 + 5 条 Anki 导入的复习（含 1 条筛选牌组复习）；手动改期丢弃。
-        final List<Row> rev = db
-            .select('SELECT id, time, type, ease FROM revlog ORDER BY id')
-            .toList();
-        expect(rev, hasLength(9));
-        expect(p.reviewCount, rev.length);
-        expect(rev.every((Row r) => (r['ease'] as int) >= 1), isTrue);
-        final Map<int, int> timeOf = <int, int>{
-          for (final Row r in rev) r['id'] as int: r['time'] as int,
-        };
-        expect(timeOf.values, contains(90000), reason: '超过 60 s 的用时不截断');
-        // 从 Anki 导入的日志保留原 Anki 时间戳作 revlog id、用时原样。
-        expect(
-          timeOf.keys,
-          containsAll(<int>[
-            ankiCatRev1,
-            ankiCatRev2,
-            ankiSentenceRev,
-            ankiDogRev,
-          ]),
-        );
-        expect(timeOf[ankiCatRev1], 120000);
-        // 筛选牌组复习（type 3）保留原评分，不写成手动改期的 ease 0。
-        final Row filtered = rev.singleWhere(
-          (Row r) => r['id'] == ankiDogFilteredRev,
-        );
-        expect(filtered['type'], 3);
-        expect(filtered['ease'], 2);
-
-        // 来源表：每条 revlog 一行。
-        final Map<int, String> origin = <int, String>{
-          for (final Row r in db.select(
-            'SELECT id, origin FROM fushi_revlog_origin',
-          ))
-            r['id'] as int: r['origin'] as String,
-        };
-        expect(origin.keys.toSet(), timeOf.keys.toSet());
-        for (final int id in <int>[
+      expect(
+        byId.values.map((Map<int, int> r) => r[8]),
+        contains(90000),
+        reason: '超过 60 s 的用时不截断',
+      );
+      // 从 Anki 导入的日志保留原 Anki 时间戳作 revlog id、用时原样。
+      expect(
+        byId.keys,
+        containsAll(<int>[
           ankiCatRev1,
           ankiCatRev2,
           ankiSentenceRev,
           ankiDogRev,
-          ankiDogFilteredRev,
-        ]) {
-          expect(origin[id], SrsLogOrigin.anki);
-        }
-        expect(
-          origin.values.where((String o) => o == SrsLogOrigin.fushi),
-          hasLength(4),
-        );
+        ]),
+      );
+      expect(byId[ankiCatRev1]![8], 120000);
+      // 筛选牌组复习（review_kind 3）保留原评分。
+      expect(byId[ankiDogFilteredRev]![9], 3);
+      expect(byId[ankiDogFilteredRev]![4], 2);
 
-        // 翻面前用时表：只有记了它的复习有一行（这里只有那条 90 s 的），time 仍是合计。
-        final List<Row> timing = db
-            .select('SELECT id, question_ms FROM fushi_revlog_timing')
-            .toList();
-        expect(timing, hasLength(1));
-        expect(timeOf[timing.single['id']], 90000);
-        expect(timing.single['question_ms'], 70000);
+      // cards：有复习的笔记的全部卡（没复习过的笔记不进），revlog 的卡都在里面。
+      expect(d.cards, hasLength(6));
+      final Set<int> cardIds = <int>{
+        for (final Map<int, int> c in d.cards) c[1]!,
+      };
+      expect(
+        cardIds,
+        containsAll(<int>{for (final Map<int, int> r in d.revlogs) r[2]!}),
+      );
+      expect(
+        d.cards.map((Map<int, int> c) => c[2]),
+        isNot(contains(SrsIds.ankiNumericId(lapisNever))),
+      );
 
-        // 元信息。
-        final Map<String, String> meta = <String, String>{
-          for (final Row r in db.select(
-            'SELECT key, value FROM fushi_donation_meta',
-          ))
-            r['key'] as String: r['value'] as String,
-        };
-        expect(meta, <String, String>{
-          'format': 'fushi-srs-donation',
-          'version': '2',
-          'donor_id': srsDonationIdentity(kProfile).donorId,
-          'exported_at': '$t',
-          'app_version': '9.9.9+1',
-          'scheduler': 'fushi-fsrs',
-          'utc_offset_min': '540',
-          'rollover_hour': '4',
-        });
-        final Map<String, Object?> conf = _json(db, 'conf');
-        expect(conf['rollover'], 4);
-        expect(conf['localOffset'], -540);
-
-        // 范围：没复习过的笔记不进包。
-        final Map<String, List<String>> flds = fieldsByGuid(db);
-        expect(flds.keys, isNot(contains(guid[lapisNever])));
-        expect(flds, hasLength(6));
-        expect(p.noteCount, 6);
-        expect(p.cardCount, 6);
-        expect(db.select('SELECT COUNT(*) AS n FROM cards').single['n'], 6);
-
-        // 标签清空、guid 哈希。
-        expect(
-          db
-              .select("SELECT COUNT(*) AS n FROM notes WHERE tags != ''")
-              .single['n'],
-          0,
-        );
-        expect(
-          flds.keys,
-          containsAll(<String>[
-            guid[lapisReviewed]!,
-            guid[lapisFurigana]!,
-            guid[fushiNote]!,
-            hashed('anki-cat'),
-            hashed('anki-sentence'),
-            hashed('anki-dog'),
-          ]),
-        );
-
-        // 名字脱敏。
-        final Map<String, Object?> decks = _json(db, 'decks');
-        final Set<String> deckNames = <String>{
-          for (final Object? d in decks.values) (d! as Map)['name'] as String,
-        };
-        // 层级不变：子牌组 = 父牌组编号名 + `::` + 自己的编号名（编号按 Anki 数字 id 排序）。
-        expect(deckNames, hasLength(3));
-        expect(deckNames, contains('Default'));
-        final String parent = deckNames.firstWhere(
-          (String n) => RegExp(r'^Deck \d+$').hasMatch(n),
-        );
-        expect(
-          deckNames.where(
-            (String n) => RegExp(
-              '^${RegExp.escape(parent)}'
-              r'::Deck \d+$',
-            ).hasMatch(n),
-          ),
-          hasLength(1),
-          reason: '$deckNames',
-        );
-        final Set<String> presetNames = <String>{
-          for (final Object? d in _json(db, 'dconf').values)
-            (d! as Map)['name'] as String,
-        };
-        expect(
-          presetNames.every((String n) => RegExp(r'^Preset \d+$').hasMatch(n)),
-          isTrue,
-          reason: '$presetNames',
-        );
-        final String models =
-            db.select('SELECT models FROM col').single['models'] as String;
-        for (final String leak in <String>[
-          'My Secret Vocab',
-          'Basic',
-          'Lapis',
-          'Meaning',
-          '{{Front}}',
-          '"Front"',
-          'MainDefinition',
-          'secret',
-          'Recognition',
-        ]) {
-          expect(models, isNot(contains(leak)), reason: leak);
-        }
-        for (final Object? m in _json(db, 'models').values) {
-          final Map<String, Object?> mm = (m! as Map).cast<String, Object?>();
-          expect(mm['name'], matches(RegExp(r'^NoteType \d+$')));
-          expect(mm['css'], '');
-          for (final Object? fld in mm['flds']! as List<Object?>) {
-            expect(
-              (fld! as Map)['name'],
-              matches(RegExp(r'^(Headword|Reading|Field \d+)$')),
-            );
-          }
-        }
-
-        // 字段值：除词头 / 读音外全空。
-        List<String> nonEmpty(String g) =>
-            flds[g]!.where((String v) => v.isNotEmpty).toList();
-        expect(nonEmpty(guid[lapisReviewed]!), <String>['食べる', 'たべる']);
-        expect(nonEmpty(guid[fushiNote]!), <String>['見る', 'みる']);
-        expect(nonEmpty(guid[lapisFurigana]!), isEmpty, reason: '漢字[かんじ] 不通过');
-        expect(nonEmpty(hashed('anki-cat')), <String>['猫', 'ねこ']);
-        expect(nonEmpty(hashed('anki-sentence')), isEmpty, reason: '句子不通过');
-        expect(nonEmpty(hashed('anki-dog')), isEmpty, reason: 'Front 不在白名单');
-        // sfld / csum 按保留后的首字段重算。
-        final Row cat = db.select(
-          'SELECT sfld, csum FROM notes WHERE guid = ?',
-          <Object?>[hashed('anki-cat')],
-        ).single;
-        expect(cat['sfld'], '猫');
-        expect(
-          cat['csum'],
-          int.parse(
-            sha1.convert(utf8.encode('猫')).toString().substring(0, 8),
-            radix: 16,
-          ),
-        );
+      // decks：默认牌组 1（顶层）、Private Stuff（顶层）、Secret Sub（父 = Private Stuff）。
+      final Map<int, Map<int, int>> decks = <int, Map<int, int>>{
+        for (final Map<int, int> k in d.decks) k[1]!: k,
+      };
+      expect(decks.keys.toSet(), <int>{
+        1,
+        SrsIds.ankiNumericId(privateDeck),
+        SrsIds.ankiNumericId(subDeck),
       });
+      expect(decks[1]![2], 0);
+      expect(decks[SrsIds.ankiNumericId(privateDeck)]![2], 0);
+      expect(
+        decks[SrsIds.ankiNumericId(subDeck)]![2],
+        SrsIds.ankiNumericId(privateDeck),
+      );
+      expect(d.decks.every((Map<int, int> k) => k[3]! > 0), isTrue);
+      expect(
+        d.cards.singleWhere(
+          (Map<int, int> c) => c[2] == SrsIds.ankiNumericId(lapisReviewed),
+        )[3],
+        SrsIds.ankiNumericId(subDeck),
+      );
 
-      // 预览词表：会保留词头的笔记，按词头排序。
-      expect(
-        p.words.map((SrsDonationWord w) => (w.headword, w.reading)).toList(),
-        <(String, String?)>[('猫', 'ねこ'), ('見る', 'みる'), ('食べる', 'たべる')]..sort(
-          ((String, String?) a, (String, String?) b) => a.$1.compareTo(b.$1),
-        ),
-      );
-      expect(
-        p.words.map((SrsDonationWord w) => w.noteId),
-        containsAll(<String>[lapisReviewed, fushiNote]),
-      );
-      expect(
-        p.firstReviewAt,
-        DateTime.fromMillisecondsSinceEpoch(ankiCatRev1, isUtc: true),
-      );
+      // next_day_at：「今天」之后那一天的开始（秒）。
+      final SrsDayContext day = await s.dayContext();
+      expect(d.nextDayAt, day.dayStartMs(day.dayIndexOf(t) + 1) ~/ 1000);
+      expect(d.nextDayAt, greaterThan(t ~/ 1000));
+      expect(d.nextDayAt, lessThanOrEqualTo(t ~/ 1000 + 86400));
+
+      // 数量：导出回的、预览算的、文件里的三者一致。
+      final SrsDonationPreview p = await previewSrsDonation(store: s);
+      for (final SrsDonationCounts c in <SrsDonationCounts>[counts, p]) {
+        expect(c.reviewCount, 9);
+        expect(c.cardCount, 6);
+        expect(
+          c.firstReviewAt,
+          DateTime.fromMillisecondsSinceEpoch(ankiCatRev1, isUtc: true),
+        );
+      }
     });
 
-    test('excludedNoteIds 与 includeWords=false', () async {
-      final String g = hashed(await guidOf(lapisReviewed));
-      final String gf = hashed(await guidOf(fushiNote));
-      final File f1 = await export(excluded: <String>{lapisReviewed});
-      withCollection(f1, (Database db, Archive _) {
-        final Map<String, List<String>> flds = fieldsByGuid(db);
-        expect(flds[g]!.every((String v) => v.isEmpty), isTrue);
-        expect(flds[gf]!.where((String v) => v.isNotEmpty), <String>[
-          '見る',
-          'みる',
-        ]);
+    test('不含任何卡面内容（.revlog 与附加文件）', () async {
+      final (File f, _) = await export();
+      final String raw =
+          latin1.decode(f.readAsBytesSync()) +
+          latin1.decode(utf8.encode(jsonEncode(extrasJson())));
+      for (final String leak in <String>[
+        '食べる',
+        'たべる',
+        '猫',
+        'ねこ',
+        '見る',
+        'cat',
+        'secret',
+        'Private Stuff',
+        'Secret Sub',
+        'my_private_tag',
+        'shared_deck_x',
+        'anki-cat',
+        'My Secret Vocab',
+        'Lapis',
+      ]) {
         expect(
-          db.select('SELECT id FROM revlog'),
-          hasLength(9),
-          reason: '复习照常进包',
+          raw,
+          isNot(contains(latin1.decode(utf8.encode(leak)))),
+          reason: leak,
         );
-      });
-      final File f2 = await export(includeWords: false);
-      withCollection(f2, (Database db, Archive _) {
-        expect(
-          db
-              .select('SELECT flds FROM notes')
-              .every(
-                (Row r) => (r['flds'] as String)
-                    .split('\x1f')
-                    .every((String v) => v.isEmpty),
-              ),
-          isTrue,
-        );
-        expect(
-          db.select('SELECT sfld FROM notes').every((Row r) => r['sfld'] == ''),
-          isTrue,
-        );
-        expect(db.select('SELECT id FROM revlog'), hasLength(9));
+      }
+    });
+
+    test('与 .apkg 导出同一份 Fushi→Anki 映射', () async {
+      final (File f, _) = await export();
+      final DecodedDataset d = decodeRevlogDataset(f.readAsBytesSync());
+      final File apkg = File('${tmp.path}${Platform.pathSeparator}all.apkg');
+      await exportAnkiPackageFile(
+        store: s,
+        file: apkg,
+        options: const SrsAnkiExportOptions(ankiCompatible: true),
+      );
+      withCollection(apkg, (Database db, Archive _) {
+        final Map<int, Row> rev = <int, Row>{
+          for (final Row r in db.select('SELECT * FROM revlog'))
+            r['id'] as int: r,
+        };
+        for (final Map<int, int> r in d.revlogs) {
+          final Row a = rev[r[1]]!;
+          expect(r[2], a['cid']);
+          expect(r[4], a['ease']);
+          expect(r[5], a['ivl']);
+          expect(r[7], a['factor']);
+          expect(r[9], a['type']);
+          expect(min(r[8]!, kSrsMaxAnswerDurationMs), a['time']);
+        }
+        final Map<int, Row> cards = <int, Row>{
+          for (final Row c in db.select('SELECT * FROM cards'))
+            c['id'] as int: c,
+        };
+        final Map<int, int> notetypeOf = <int, int>{
+          for (final Row n in db.select('SELECT id, mid FROM notes'))
+            n['id'] as int: n['mid'] as int,
+        };
+        for (final Map<int, int> c in d.cards) {
+          final Row a = cards[c[1]]!;
+          expect(c[2], a['nid']);
+          expect(c[3], a['did']);
+          expect(c[4], a['ord']);
+          expect(c[5], notetypeOf[a['nid']]);
+        }
+        final Map<String, Object?> decks = _json(db, 'decks');
+        for (final Map<int, int> k in d.decks) {
+          final Map<String, Object?> a = (decks['${k[1]}']! as Map)
+              .cast<String, Object?>();
+          expect(k[3], a['conf']);
+        }
       });
     });
   });
