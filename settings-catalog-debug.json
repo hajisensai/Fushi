@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 962,
+ "count": 981,
  "settings": [
   {
    "key": "appearance.language",
@@ -734,6 +734,240 @@
     "zh-CN": "从 NSFW 书或漫画制的卡，卡上的封面或页图用模糊后的图片。卡里存的就是模糊图，以后取消 NSFW 也不会恢复已制的卡。"
    },
    "default": false
+  },
+  {
+   "key": "general.discord_presence_enabled",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show my activity on Discord",
+    "zh-CN": "在 Discord 上显示我的动态"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "Turning this off clears your status right away.",
+    "zh-CN": "关闭后立即清除你的状态。"
+   },
+   "default": false
+  },
+  {
+   "key": "general.discord_presence_detail",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "How much to show",
+    "zh-CN": "显示多少"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "Applies to every activity.",
+    "zh-CN": "对所有活动生效。"
+   },
+   "options": [
+    {
+     "value": "full",
+     "label": {
+      "en": "Title and progress",
+      "zh-CN": "标题和进度"
+     }
+    },
+    {
+     "value": "title",
+     "label": {
+      "en": "Title only",
+      "zh-CN": "只有标题"
+     }
+    },
+    {
+     "value": "kind",
+     "label": {
+      "en": "Activity only",
+      "zh-CN": "只说在做什么"
+     }
+    }
+   ],
+   "default": "full"
+  },
+  {
+   "key": "general.discord_presence_name",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Name in your status",
+    "zh-CN": "状态里的名字"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "What follows “Playing”, “Watching” or “Listening to”. Neither also hides the Fushi icons.",
+    "zh-CN": "跟在「正在玩」「正在看」「正在听」后面的内容。选「都不显示」也会去掉 Fushi 图标。"
+   },
+   "options": [
+    {
+     "value": "fushi",
+     "label": {
+      "en": "Fushi",
+      "zh-CN": "Fushi"
+     }
+    },
+    {
+     "value": "title",
+     "label": {
+      "en": "The title",
+      "zh-CN": "作品标题"
+     }
+    },
+    {
+     "value": "none",
+     "label": {
+      "en": "Neither",
+      "zh-CN": "都不显示"
+     }
+    }
+   ],
+   "default": "fushi"
+  },
+  {
+   "key": "general.discord_presence_cover",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show cover art",
+    "zh-CN": "显示封面"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "Only covers that come from metadata sites such as AniList or TMDB. Your own cover files are never uploaded.",
+    "zh-CN": "只用来自 AniList、TMDB 等资料站的封面。你自己的封面文件永远不会上传。"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_elapsed",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show elapsed time",
+    "zh-CN": "显示已用时间"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "Video, music and audiobooks always show their own progress bar.",
+    "zh-CN": "视频、音乐和有声书总是显示自己的进度条。"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_book",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Books",
+    "zh-CN": "书籍"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_manga",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Manga",
+    "zh-CN": "漫画"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_video",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Video",
+    "zh-CN": "视频"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_music",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Music",
+    "zh-CN": "音乐"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_audiobook",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Audiobooks",
+    "zh-CN": "有声书"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_game",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Visual novels",
+    "zh-CN": "视觉小说"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_kind_review",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Flashcard review",
+    "zh-CN": "闪卡复习"
+   },
+   "path": {
+    "en": "General › Share these activities",
+    "zh-CN": "通用 › 分享这些活动"
+   },
+   "default": true
   },
   {
    "key": "system.low_memory_mode",
@@ -16439,6 +16673,222 @@
    "userOnly": true
   },
   {
+   "key": "ai.output_language",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "AI output language",
+    "zh-CN": "AI 输出语言"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "description": {
+    "en": "Language of definitions, translations and explanations",
+    "zh-CN": "释义、翻译与说明用的语言"
+   },
+   "options": [
+    {
+     "value": "",
+     "label": {
+      "en": "Same as the app",
+      "zh-CN": "跟随界面语言"
+     }
+    },
+    {
+     "value": "en",
+     "label": {
+      "en": "English",
+      "zh-CN": "English"
+     }
+    },
+    {
+     "value": "ar",
+     "label": {
+      "en": "العربية",
+      "zh-CN": "العربية"
+     }
+    },
+    {
+     "value": "de",
+     "label": {
+      "en": "Deutsch",
+      "zh-CN": "Deutsch"
+     }
+    },
+    {
+     "value": "es",
+     "label": {
+      "en": "Español",
+      "zh-CN": "Español"
+     }
+    },
+    {
+     "value": "fr",
+     "label": {
+      "en": "Français",
+      "zh-CN": "Français"
+     }
+    },
+    {
+     "value": "id",
+     "label": {
+      "en": "Bahasa Indonesia",
+      "zh-CN": "Bahasa Indonesia"
+     }
+    },
+    {
+     "value": "it",
+     "label": {
+      "en": "Italiano",
+      "zh-CN": "Italiano"
+     }
+    },
+    {
+     "value": "ja",
+     "label": {
+      "en": "日本語",
+      "zh-CN": "日本語"
+     }
+    },
+    {
+     "value": "ko",
+     "label": {
+      "en": "한국어",
+      "zh-CN": "한국어"
+     }
+    },
+    {
+     "value": "nl",
+     "label": {
+      "en": "Nederlands",
+      "zh-CN": "Nederlands"
+     }
+    },
+    {
+     "value": "pt-BR",
+     "label": {
+      "en": "Português",
+      "zh-CN": "Português"
+     }
+    },
+    {
+     "value": "ru",
+     "label": {
+      "en": "Русский",
+      "zh-CN": "Русский"
+     }
+    },
+    {
+     "value": "th",
+     "label": {
+      "en": "ไทย",
+      "zh-CN": "ไทย"
+     }
+    },
+    {
+     "value": "tr",
+     "label": {
+      "en": "Türkçe",
+      "zh-CN": "Türkçe"
+     }
+    },
+    {
+     "value": "vi",
+     "label": {
+      "en": "Tiếng Việt",
+      "zh-CN": "Tiếng Việt"
+     }
+    },
+    {
+     "value": "zh-Hans",
+     "label": {
+      "en": "简体中文",
+      "zh-CN": "简体中文"
+     }
+    },
+    {
+     "value": "zh-Hant",
+     "label": {
+      "en": "繁體中文",
+      "zh-CN": "繁體中文"
+     }
+    }
+   ],
+   "default": ""
+  },
+  {
+   "key": "ai.field_prompt.task.define",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Definition prompt",
+    "zh-CN": "「写释义」提示词"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "userOnly": true
+  },
+  {
+   "key": "ai.field_prompt.task.translate",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Translate prompt",
+    "zh-CN": "「翻译」提示词"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "userOnly": true
+  },
+  {
+   "key": "ai.field_prompt.task.rewrite",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Rewrite prompt",
+    "zh-CN": "「改写」提示词"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "userOnly": true
+  },
+  {
+   "key": "ai.field_prompt.task.custom",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Custom prompt",
+    "zh-CN": "「自定义」提示词"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "userOnly": true
+  },
+  {
+   "key": "ai.field_prompt.variants",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Prompt variants",
+    "zh-CN": "提示词变体"
+   },
+   "path": {
+    "en": "AI › Card field AI",
+    "zh-CN": "AI › 卡片字段 AI"
+   },
+   "userOnly": true
+  },
+  {
    "key": "ai.video_download_quality",
    "kind": "value",
    "type": "choice",
@@ -19645,6 +20095,27 @@
     "android"
    ],
    "runnable": true
+  },
+  {
+   "key": "widgets.show_srs_eta",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show time to finish",
+    "zh-CN": "显示完成所需时间"
+   },
+   "path": {
+    "en": "Home-screen widgets › Review widget",
+    "zh-CN": "主屏幕小组件 › 复习小组件"
+   },
+   "description": {
+    "en": "Shown next to the cards due count. Estimated from your answer times on the last 10 days you studied.",
+    "zh-CN": "显示在待复习数旁，按最近 10 个学习日的作答用时估算。"
+   },
+   "default": true,
+   "platforms": [
+    "android"
+   ]
   },
   {
    "key": "system.update_channel",

@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 962 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 981 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -37,6 +37,18 @@ How to read this:
 | `general.archive_passwords_clear` | Clear remembered archive passwords | 清除已记住的压缩包密码 | Title privacy | action |  |  | Passwords saved with “Remember password” when importing encrypted zip / 7z / rar archives · *destructive* |
 | `appearance.nsfw_blur_covers` | Blur NSFW covers | 模糊 NSFW 封面 | Title privacy | bool |  | `true` | Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards. |
 | `appearance.nsfw_blur_card_images` | Blur card images too | 制卡图片也模糊 | Title privacy | bool |  | `false` | Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made. |
+| `general.discord_presence_enabled` | Show my activity on Discord | 在 Discord 上显示我的动态 | Discord activity | bool |  | `false` | Turning this off clears your status right away. |
+| `general.discord_presence_detail` | How much to show | 显示多少 | Discord activity | choice | `full`, `title`, `kind` | `full` | Applies to every activity. |
+| `general.discord_presence_name` | Name in your status | 状态里的名字 | Discord activity | choice | `fushi`, `title`, `none` | `fushi` | What follows “Playing”, “Watching” or “Listening to”. Neither also hides the Fushi icons. |
+| `general.discord_presence_cover` | Show cover art | 显示封面 | Discord activity | bool |  | `true` | Only covers that come from metadata sites such as AniList or TMDB. Your own cover files are never uploaded. |
+| `general.discord_presence_elapsed` | Show elapsed time | 显示已用时间 | Discord activity | bool |  | `true` | Video, music and audiobooks always show their own progress bar. |
+| `general.discord_presence_kind_book` | Books | 书籍 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_manga` | Manga | 漫画 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_video` | Video | 视频 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_music` | Music | 音乐 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_audiobook` | Audiobooks | 有声书 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_game` | Visual novels | 视觉小说 | Share these activities | bool |  | `true` |  |
+| `general.discord_presence_kind_review` | Flashcard review | 闪卡复习 | Share these activities | bool |  | `true` |  |
 | `system.low_memory_mode` | Low memory mode | 小内存模式 | Performance and getting started | bool |  | `false` | Reduce cache and memory usage for low-end devices. Some changes take effect after restart. |
 | `system.recommended_pack_download` | Recommended pack | 推荐包 | Performance and getting started | custom |  |  | Japanese dictionaries, pitch accent, word frequency and JA/EN pronunciation audio in one download. Learning another language? Skip this and import your own dictionaries. |
 | `appearance.steam_shortcut` | Add to Steam | 添加到 Steam | Performance and getting started | action |  |  | Show Fushi in your Steam library, so you can start it in Steam Deck Game Mode · *destructive* |
@@ -796,6 +808,12 @@ How to read this:
 | `ai.web_search.brave_api_key` | Brave API key | Brave API 密钥 | Web search | secret |  |  | Brave Search API subscription token. · *user only* |
 | `ai.web_search.page_fetch` | Send fetched pages to AI | 把抓到的网页交给 AI | Web search | bool |  | `false` | Fetch the top 3 search result pages and send their text to your AI provider (billed by tokens). Web search does nothing while this is off. Some AI providers have built-in web search (some charge for it); with those you can leave this section unconfigured. · *user only* |
 | `ai.web_search.agent` | Let the AI assistant search the web | 允许 AI 助手自主联网搜索 | Web search | bool |  | `true` | The first time the assistant wants to search, it asks you once. After you agree, its search words and the addresses of pages it reads go to the search backend above without asking again. Turning this off stops it; turning it back on asks again. · *user only* |
+| `ai.output_language` | AI output language | AI 输出语言 | Card field AI | choice | , `en`, `ar`, `de`, `es`, `fr`, `id`, `it`, `ja`, `ko`, `nl`, `pt-BR`, `ru`, `th`, `tr`, `vi`, `zh-Hans`, `zh-Hant` |  | Language of definitions, translations and explanations |
+| `ai.field_prompt.task.define` | Definition prompt | 「写释义」提示词 | Card field AI | custom |  |  | *user only* |
+| `ai.field_prompt.task.translate` | Translate prompt | 「翻译」提示词 | Card field AI | custom |  |  | *user only* |
+| `ai.field_prompt.task.rewrite` | Rewrite prompt | 「改写」提示词 | Card field AI | custom |  |  | *user only* |
+| `ai.field_prompt.task.custom` | Custom prompt | 「自定义」提示词 | Card field AI | custom |  |  | *user only* |
+| `ai.field_prompt.variants` | Prompt variants | 提示词变体 | Card field AI | custom |  |  | *user only* |
 | `ai.video_download_quality` | Default quality | 默认画质 | AI video download | choice | , `ask`, `best`, `2160p`, `1440p`, `1080p`, `720p`, `480p`, `any` |  | Used when the AI download assistant picks a release; "Best available" takes the highest resolution found, "Ask each time" asks on every request. · *only on android, windows, macos* |
 | `ai.video_download_source` | Preferred source | 片源偏好 | AI video download | choice | `any`, `best`, `bluray`, `web` | `any` | Versions from this source are tried first; others are still used when it is missing. Blu-ray includes BDRip and Remux. · *only on android, windows, macos* |
 | `ai.video_download_bitrate` | Bitrate | 码率偏好 | AI video download | choice | `any`, `high`, `low` | `any` | Estimated from the size per episode; ranks versions that already match the quality and source. · *only on android, windows, macos* |
@@ -999,6 +1017,7 @@ How to read this:
 | `widgets.hide_definitions` | Hide definitions | 隐藏释义 | Privacy | bool |  | `false` | Hide word definitions on the vocabulary widget by default. · *only on android* |
 | `widgets.hide_profile` | Hide profile name | 隐藏配置名 | Privacy | bool |  | `false` | Do not show the profile name on widgets. · *only on android* |
 | `widgets.review_provider` | Review app | 复习应用 | Review widget | status |  |  | The review widget follows Card creation: Fushi SRS or AnkiDroid. · *only on android* |
+| `widgets.show_srs_eta` | Show time to finish | 显示完成所需时间 | Review widget | bool |  | `true` | Shown next to the cards due count. Estimated from your answer times on the last 10 days you studied. · *only on android* |
 
 ## System and about (系统与关于)
 
