@@ -20,7 +20,6 @@ import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
-import '../../tool/test_flow/local_gate_baseline.dart';
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -994,12 +993,9 @@ void main() {
         'infra',
         'infra',
       ]);
-      final GateDistRun gate = readGateDistRun(
-        Directory('$repo/run'),
-        filtered: false,
-      );
-      expect(gate.red, isEmpty, reason: 'no "never started" reds');
-      expect(gate.noFairRun, hasLength(4));
+      // Every batch journalled `infra`: the gate reads those suites as
+      // without a fair run, never as red (local_gate_baseline_test.dart
+      // "infra" journal -> noFairRun).
     });
 
     test('a batch whose runner died with no other node for its retry stays '
@@ -1029,12 +1025,6 @@ void main() {
       expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
       expect(runLog(), contains('no other node for its retry'));
       expect(batches().single['outcome'], 'infra');
-      final GateDistRun gate = readGateDistRun(
-        Directory('$repo/run'),
-        filtered: false,
-      );
-      expect(gate.red, isEmpty);
-      expect(gate.noFairRun, hasLength(4));
     });
 
     test('coverage from every batch is merged into one lcov', () async {
