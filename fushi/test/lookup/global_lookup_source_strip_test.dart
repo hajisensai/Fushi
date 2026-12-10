@@ -41,6 +41,11 @@ class _LookupAppModel extends AppModel {
   @override
   List<String> get enabledAudioSources => const <String>[];
 
+  // 整段文字查词照常自动朗读首条（clipboard 路径不关 autoRead）：测试里没有本地
+  // 音频库，音源配置给空表，朗读走「无音源」分支。
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
   @override
   DictionaryLookupService get dictionaryLookup => _fakeLookupService;
   late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
