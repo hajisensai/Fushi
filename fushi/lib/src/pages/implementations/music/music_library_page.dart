@@ -1278,7 +1278,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     final bool redesign = shellRedesignActive(context);
     final bool floats = _chromeFloats(context);
     _floatingNow = floats;
-    // 「继续收听」属于曲库与推荐：「在线 › 来源 / 插件」是管理页，不在其上方钉播放卡。
+    // 「继续收听」属于曲库与推荐：「在线 › 来源 / 插件」是管理页，不带播放卡。
     final Widget? hero = snap == null || _importOpen || _inOnlineManageView
         ? null
         : _buildContinueHero(snap);
@@ -1287,14 +1287,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         : _buildSectionsNavigator(
             context,
             snap,
-            // 内容浮在页头大字底下时「继续收听」跟着推荐列表一起滚（交给推荐页当首块），
-            // 不再钉在列表上方。
-            recommendLeading: floats && hero != null
-                ? Padding(
+            // 「继续收听」是当前分区列表的首块、跟着内容一起滚（与书架 / 视频 / 游戏库
+            // 一样），不钉在列表上方：交给各分区的滚动视图当首块。
+            leading: hero == null
+                ? null
+                : Padding(
                     padding: EdgeInsets.only(bottom: tokens.spacing.gap * 1.5),
                     child: hero,
-                  )
-                : null,
+                  ),
           );
     // 整页落点（拍板台 left3568）：导入视图自己带落点与虚线框（同一个处理），开着时
     // 外层这层让位，免得一次拖放被两层各处理一遍。
@@ -1320,15 +1320,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
               child: redesign
                   ? _buildMastheadPage(
                       tokens: tokens,
-                      hero: floats ? null : hero,
                       sections: sections,
                       floats: floats,
                     )
-                  : _buildClassicPage(
-                      tokens: tokens,
-                      hero: hero,
-                      sections: sections,
-                    ),
+                  : _buildClassicPage(tokens: tokens, sections: sections),
             ),
           ),
         ),
@@ -1346,7 +1341,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   /// 间距，与改前的固定页头同一版面），滚动与版面通知都不往上报，大字不收。
   Widget _buildMastheadPage({
     required FushiDesignTokens tokens,
-    required Widget? hero,
     required Widget sections,
     required bool floats,
   }) {
@@ -1377,22 +1371,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Padding(
-                        padding: EdgeInsets.only(
-                          top: floats ? 0 : top + tokens.spacing.gap,
-                        ),
-                        child: hero == null
-                            ? const SizedBox(width: double.infinity)
-                            : Padding(
-                                padding: EdgeInsets.fromLTRB(
-                                  tokens.spacing.page,
-                                  0,
-                                  tokens.spacing.page,
-                                  tokens.spacing.gap * 1.5,
-                                ),
-                                child: hero,
-                              ),
-                      ),
+                      SizedBox(height: floats ? 0 : top + tokens.spacing.gap),
                       Expanded(
                         child: MediaQuery.removePadding(
                           context: context,
@@ -1508,7 +1487,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   /// 原外壳（墨水屏）：固定页头 + 曲库二级页签，下面是分区内容。
   Widget _buildClassicPage({
     required FushiDesignTokens tokens,
-    required Widget? hero,
     required Widget sections,
   }) {
     // 外壳给库页留的顶部呼吸（[FushiFloatingChromeInset]）由页头上方的
@@ -1530,16 +1508,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 _buildChromeBar(),
                 _buildSubTabs(tokens),
                 SizedBox(height: tokens.spacing.gap),
-                if (hero != null)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      0,
-                      tokens.spacing.page,
-                      tokens.spacing.gap * 1.5,
-                    ),
-                    child: hero,
-                  ),
                 if (_scanning) const FushiLinearProgressIndicator(),
                 Expanded(child: sections),
               ],
@@ -1556,7 +1524,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   Widget _buildSectionsNavigator(
     BuildContext context,
     MusicLibrarySnapshot? snap, {
-    Widget? recommendLeading,
+    Widget? leading,
   }) => SectionSwipeNavigator<MusicLibrarySection>(
     sections: <MusicLibrarySection>[
       for (final MusicLibrarySection s in MusicLibrarySection.values)
@@ -1576,11 +1544,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             child: KeyedSubtree(
               key: ValueKey<MusicLibrarySection>(_section),
               child: SectionPrimaryScrollScope(
-                child: _buildSection(
-                  context,
-                  snap,
-                  recommendLeading: recommendLeading,
-                ),
+                child: _buildSection(context, snap, leading: leading),
               ),
             ),
           ),
@@ -1623,12 +1587,13 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         openArtist: (MusicArtistRow a) => unawaited(_openArtist(a)),
       );
 
-  /// [recommendLeading]：推荐页内容浮在页头大字底下时（[_chromeFloats]）交给推荐
-  /// 列表当首块的「继续收听」；此时来源选中值也由本页持有、页签画在大字行里。
+  /// [leading]：当前分区滚动视图的首块（「继续收听」，自带与下方内容的间距），随
+  /// 内容一起滚；没有滚动视图的空态排在占位语上方。推荐页内容浮在页头大字底下时
+  /// （[_chromeFloats]）来源选中值也由本页持有、页签画在大字行里。
   Widget _buildSection(
     BuildContext context,
     MusicLibrarySnapshot snap, {
-    Widget? recommendLeading,
+    Widget? leading,
   }) {
     if (_section == MusicLibrarySection.recommend) {
       final bool hosted = _chromeFloats(context);
@@ -1637,7 +1602,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         onSourcesChanged: () => unawaited(_reloadOnlineSources()),
         selectedSource: hosted ? _recommendSource : null,
         onSelectSource: hosted ? _selectRecommendSource : null,
-        leading: recommendLeading,
+        leading: leading,
         refreshHandle: _recommendRefresh,
       );
     }
@@ -1662,8 +1627,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         _serverAlbums.isEmpty &&
         !accountPlaylists &&
         _section != MusicLibrarySection.works) {
-      return Center(
-        child: FushiPlaceholderMessage(
+      return _aboveEmptyState(
+        context,
+        leading,
+        FushiPlaceholderMessage(
           icon: FushiIcons.music,
           message: t.music_library_empty,
           detail: t.music_library_empty_hint,
@@ -1684,9 +1651,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           accountLists,
           snap.playlists,
           snap.playlistTrackCounts,
+          leading: leading,
         );
       }
-      return _localSection(context, _section, snap);
+      return _localSection(context, _section, snap, leading: leading);
     }
 
     if (_section != MusicLibrarySection.playlists) {
@@ -1699,6 +1667,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           playlists: snap.playlists,
           counts: snap.playlistTrackCounts,
           style: _libraryStyle(context, MusicLibrarySection.playlists),
+          leading: leading,
         );
       },
       material: buildMaterial,
@@ -1731,8 +1700,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   Widget _localSection(
     BuildContext context,
     MusicLibrarySection section,
-    MusicLibrarySnapshot snap,
-  ) {
+    MusicLibrarySnapshot snap, {
+    Widget? leading,
+  }) {
     return switch (section) {
       MusicLibrarySection.albums => _AlbumGrid(
         snapshot: snap,
@@ -1743,13 +1713,15 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         style: _libraryStyle(context, MusicLibrarySection.albums),
         fixedColumns: _gridFixedColumns(context),
         onColumnsChanged: _gridColumnsWriter,
+        leading: leading,
       ),
-      MusicLibrarySection.discs => _discSection(context, snap),
+      MusicLibrarySection.discs => _discSection(context, snap, leading),
       MusicLibrarySection.artists => _ArtistList(
         snapshot: snap,
         artists: snap.artists,
         onOpen: (MusicArtistRow a) => unawaited(_openArtist(a)),
         style: _libraryStyle(context, MusicLibrarySection.artists),
+        leading: leading,
       ),
       // 本地曲目在前，加入音乐库的远程曲目（YouTube / 在线插件，v148）随后，同一条队列。
       // 在线组的分区不走这里（[_buildSection] 先分走），与歌曲同画法只为穷尽。
@@ -1761,9 +1733,12 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         albums: snap.albumByUid,
         context: MusicQueueContext.mixed,
         style: _libraryStyle(context, MusicLibrarySection.songs),
+        leading: leading,
       ),
-      MusicLibrarySection.works => Center(
-        child: FushiPlaceholderMessage(
+      MusicLibrarySection.works => _aboveEmptyState(
+        context,
+        leading,
+        FushiPlaceholderMessage(
           icon: FushiIcons.music,
           message: t.music_section_works,
           detail: t.music_works_empty,
@@ -1771,8 +1746,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       ),
       MusicLibrarySection.playlists =>
         snap.playlists.isEmpty
-            ? Center(
-                child: FushiPlaceholderMessage(
+            ? _aboveEmptyState(
+                context,
+                leading,
+                FushiPlaceholderMessage(
                   icon: FushiIcons.playlist,
                   message: t.music_playlists_empty,
                   action: const _LocalPlaylistActions(),
@@ -1782,20 +1759,53 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 playlists: snap.playlists,
                 counts: snap.playlistTrackCounts,
                 style: _libraryStyle(context, MusicLibrarySection.playlists),
+                leading: leading,
               ),
     };
   }
 
+  /// 没有滚动视图的空态：[leading]（「继续收听」）排在顶上、与列表首块同一处，
+  /// 占位语在余下空间里居中。
+  Widget _aboveEmptyState(
+    BuildContext context,
+    Widget? leading,
+    Widget placeholder,
+  ) {
+    if (leading == null) return Center(child: placeholder);
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.spacing.page,
+            tokens.spacing.gap,
+            tokens.spacing.page,
+            0,
+          ),
+          child: leading,
+        ),
+        Expanded(child: Center(child: placeholder)),
+      ],
+    );
+  }
+
   /// 「光盘」分区：从光盘添加的专辑 + 有盘面扫描图的 CD 专辑，与专辑分区同一套
   /// 卡片 / 样式。
-  Widget _discSection(BuildContext context, MusicLibrarySnapshot snap) {
+  Widget _discSection(
+    BuildContext context,
+    MusicLibrarySnapshot snap,
+    Widget? leading,
+  ) {
     final List<MusicAlbumRow> discs = <MusicAlbumRow>[
       for (final MusicAlbumRow a in snap.albums)
         if (a.discUid != null || _discArt.containsKey(a.albumUid)) a,
     ];
     if (discs.isEmpty) {
-      return Center(
-        child: FushiPlaceholderMessage(
+      return _aboveEmptyState(
+        context,
+        leading,
+        FushiPlaceholderMessage(
           icon: FushiIcons.storage,
           message: t.music_section_discs,
           detail: t.music_discs_empty,
@@ -1811,6 +1821,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       style: _libraryStyle(context, MusicLibrarySection.discs),
       fixedColumns: _gridFixedColumns(context),
       onColumnsChanged: _gridColumnsWriter,
+      leading: leading,
     );
   }
 
@@ -1830,9 +1841,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     BuildContext context,
     List<MusicPluginManifest> accounts,
     List<MusicPlaylistRow> local,
-    Map<String, int> localCounts,
-  ) {
+    Map<String, int> localCounts, {
+    Widget? leading,
+  }) {
     final List<Widget> blocks = <Widget>[
+      ?leading,
       for (final MusicPluginManifest m in accounts)
         MusicPluginLibrarySection(
           key: ValueKey<String>('music-plugin-library-${m.id}'),
@@ -1907,10 +1920,14 @@ class _AlbumGrid extends StatelessWidget {
     this.serverAlbums = const <MusicServerAlbumRef>[],
     this.fixedColumns,
     this.onColumnsChanged,
+    this.leading,
     super.key,
   });
 
   final MusicLibrarySnapshot snapshot;
+
+  /// 网格最前随内容一起滚的一块（曲库的「继续收听」，[MusicStyledCollection.leading]）。
+  final Widget? leading;
 
   /// 曲库「每行数量」（`library_grid_columns` 的 music 格；null = 自动）。
   final int? fixedColumns;
@@ -1995,6 +2012,7 @@ class _AlbumGrid extends StatelessWidget {
       style: style,
       itemCount: albums.length + serverAlbums.length,
       padding: padding,
+      leading: leading,
       gridMaterial: ShelfCoverMaterial.glossyAlbum,
       gridDelegate: musicAlbumGridDelegateFor(fixedColumns: fixedColumns),
       gridColumnsOf: (BuildContext context, double width) =>
@@ -2217,7 +2235,11 @@ class _ArtistList extends StatelessWidget {
     required this.artists,
     required this.onOpen,
     required this.style,
+    this.leading,
   });
+
+  /// 列表最前随内容一起滚的一块（曲库的「继续收听」）。
+  final Widget? leading;
 
   /// 取各艺人的专辑（专辑艺人署名与艺人名相同的专辑）：数专辑、拿首张封面当头像。
   final MusicLibrarySnapshot snapshot;
@@ -2230,6 +2252,7 @@ class _ArtistList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Widget? leading = this.leading;
     final EdgeInsets padding = withBottomSafeInset(
       context,
       EdgeInsets.fromLTRB(
@@ -2261,6 +2284,7 @@ class _ArtistList extends StatelessWidget {
         style: style,
         itemCount: artists.length,
         padding: padding,
+        leading: leading,
         blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
           final MusicArtistRow a = artists[i];
           final MusicAlbumRow? cover = coverAlbumOf(a);
@@ -2295,11 +2319,14 @@ class _ArtistList extends StatelessWidget {
       );
     }
     // 墨水屏：原有的分组列表。
+    final int lead = leading == null ? 0 : 1;
     return FushiEntranceScope(
       child: ListView.builder(
         padding: padding,
-        itemCount: artists.length,
-        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
+        itemCount: artists.length + lead,
+        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int row) {
+          if (leading != null && row == 0) return leading;
+          final int i = row - lead;
           final MusicArtistRow artist = artists[i];
           return FushiPressScale(
             child: FushiGroupedListItem(
@@ -2403,9 +2430,13 @@ class _PlaylistList extends StatelessWidget {
     required this.counts,
     required this.style,
     this.shrinkWrap = false,
+    this.leading,
   });
 
   final List<MusicPlaylistRow> playlists;
+
+  /// 列表最前随内容一起滚的一块（曲库的「继续收听」）；[shrinkWrap] 时不画。
+  final Widget? leading;
 
   /// 各歌单条目数（歌单 uid → 条数）。
   final Map<String, int> counts;
@@ -2417,6 +2448,7 @@ class _PlaylistList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Widget? leading = shrinkWrap ? null : this.leading;
     final EdgeInsets padding = shrinkWrap
         ? EdgeInsets.zero
         : withBottomSafeInset(
@@ -2443,6 +2475,7 @@ class _PlaylistList extends StatelessWidget {
         itemCount: playlists.length,
         padding: padding,
         shrinkWrap: shrinkWrap,
+        leading: leading,
         header: actions,
         headerGap: tokens.spacing.gap,
         blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
@@ -2468,14 +2501,17 @@ class _PlaylistList extends StatelessWidget {
       );
     }
     // 墨水屏：原有的分组列表。
+    final int lead = leading == null ? 0 : 1;
     return FushiEntranceScope(
       child: ListView.builder(
         shrinkWrap: shrinkWrap,
         primary: shrinkWrap ? false : null,
         physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
         padding: padding,
-        itemCount: playlists.length + 1,
-        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
+        itemCount: playlists.length + 1 + lead,
+        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int row) {
+          if (leading != null && row == 0) return leading;
+          final int i = row - lead;
           if (i == 0) {
             return Padding(
               padding: EdgeInsets.only(bottom: tokens.spacing.gap),
@@ -2516,7 +2552,11 @@ class _ApplePlaylists extends ConsumerWidget {
     required this.playlists,
     required this.counts,
     required this.style,
+    this.leading,
   });
+
+  /// 列表最前随内容一起滚的一块（曲库的「继续收听」）。
+  final Widget? leading;
 
   /// 声明 `library` 能力的插件（各列一段「我的歌单」）。
   final List<MusicPluginManifest> accounts;
@@ -2535,6 +2575,7 @@ class _ApplePlaylists extends ConsumerWidget {
     String countOf(MusicPlaylistRow p) =>
         t.music_tracks_count(count: counts[p.playlistUid] ?? 0);
     final List<Widget> head = <Widget>[
+      ?leading,
       for (final MusicPluginManifest m in accounts)
         MusicPluginLibrarySection(
           key: ValueKey<String>('music-plugin-library-${m.id}'),
