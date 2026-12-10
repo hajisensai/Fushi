@@ -12,6 +12,12 @@
 //     right edge of the page and left the left part blank).
 // A page slot is the content box (single page), one of the two columns (horizontal double) or
 // one of the two multicol rows (vertical-rl spread: right page, then left page).
+//
+// Books wrap illustrations in <p>/<div> with block margins, padding, borders and a trailing <br>
+// (and the reader's paragraph-spacing setting adds `p { margin-* !important }`). Margins after a
+// forced break are kept, so without R.markIllustrationPageHosts those offsets pushed the
+// page-filling illustration off its page and left a page holding nothing (asserted below: no
+// page may show neither an illustration nor prose).
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
 
@@ -35,12 +41,17 @@ const merged = [
 const prose = (from, count) => Array.from({ length: count }, (_, i) =>
   `<p>第${from + i}段　これは挿絵ページの検証用の本文です。文章が続きます。</p>`).join('');
 const body = merged + prose(0, 6) +
-  `<p><img src="${svgData(900, 1300, '#555')}" alt="" data-name="inline"/></p>` +
-  prose(6, 6) +
+  `<p style="margin-block: 2em; padding-block: 1em; border-block: 2px solid #888">` +
+  `<img src="${svgData(900, 1300, '#555')}" alt="" data-name="inline"/><br/></p>` +
+  prose(6, 3) +
+  `<div style="margin-block: 1.5em; padding-block: 1em"><p style="margin-block: 1em">` +
+  `<img src="${svgData(1072, 1500, '#a3a')}" data-name="pairA"/></p></div>` +
+  `<div style="padding-block-start: 0.5em"><p><img src="${svgData(1500, 1072, '#3aa')}" data-name="pairB"/></p></div>` +
+  prose(9, 3) +
   '<div><svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="100%" height="100%" viewBox="0 0 1072 1500">' +
   `<image width="1072" height="1500" href="${svgData(1072, 1500, '#777')}" data-name="svg"/></svg></div>` +
   prose(12, 10);
-const ILLUSTRATIONS = ['cover', 'spread', 'plate', 'toc', 'inline', 'svg'];
+const ILLUSTRATIONS = ['cover', 'spread', 'plate', 'toc', 'inline', 'pairA', 'pairB', 'svg'];
 
 function page(css) {
   const config = {
@@ -66,7 +77,7 @@ const WALK = String.raw`(async () => {
     new Promise((r) => setTimeout(() => r(false), 30000))]);
   if (!restored) return { fatal: 'the reader engine never reported onRestoreComplete' };
   // Images classify (and get their .block-img-wrapper) when they load.
-  for (let i = 0; i < 100 && document.querySelectorAll('.block-img-wrapper').length < 6; i++) {
+  for (let i = 0; i < 100 && document.querySelectorAll('.block-img-wrapper').length < 8; i++) {
     await new Promise((r) => setTimeout(r, 50));
   }
   await frames();
@@ -139,6 +150,8 @@ const WALK = String.raw`(async () => {
       if (others.length) shot.problems.push(where + ' shares its page with ' + others.join(','));
       if (textRects.some((r) => overlaps(r, slot))) shot.problems.push(where + ' shares its page with prose');
     }
+    shot.text = textRects.some((r) => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
+    if (!shot.illustrations.length && !shot.text) shot.problems.push('blank page: no illustration and no prose');
     pages.push(shot);
     if (R.isAtEnd()) break;
     R.paginate('forward');
@@ -163,7 +176,7 @@ try {
       if (!seen.has(name)) failures.push(`${c.name}: illustration ${name} was never shown while turning pages`);
     }
     console.log(`${c.name}: ${result.pages.length} pages, ` +
-      result.pages.map((p) => p.illustrations.join('+') || 'text').join(' | '));
+      result.pages.map((p) => p.illustrations.join('+') || (p.text ? 'text' : 'BLANK')).join(' | '));
   }
 } finally {
   driver.close();

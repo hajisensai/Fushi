@@ -1544,7 +1544,10 @@ html::before {
   /// 修法：插图块前后强制分页（`break-before/after: column`，章首的强制分页按规范不产生空页），
   /// 块向尺寸撑满一页（`--fushi-page-block-size`，分页 shell 的 `_resetImageMaxVars` 从与图片
   /// 上限同一个 `_imageMaxBox` 算出：竖排 = content-box 宽 / 对开 = 一页的 column-height，横排 =
-  /// content-box 高），wrapper 本身是 flex 居中盒，图片随之落在页中央。只在翻页模式发：连续滚动
+  /// content-box 高），wrapper 本身是 flex 居中盒，图片随之落在页中央。插图外层的 `<p>` /
+  /// `<div>` 在插图一侧的块向外边距 / 内边距 / 边框与空 `<br>` 由引擎
+  /// `R.markIllustrationPageHosts` 标记、这里清零 / 隐藏（强制分页后的外边距按规范保留，
+  /// 不清就把撑满一页的插图挤出本页、多出空白页）。只在翻页模式发：连续滚动
   /// 没有「页」，VN 自己把独立插图排成一屏（`_vnLayoutCss`）。
   static const String paginatedIllustrationPageCss = '''
 /* 插图页（BUG-6035）：块级插图独占一页、页内居中，见 ReaderContentStyles.paginatedIllustrationPageCss。 */
@@ -1556,6 +1559,24 @@ html::before {
   block-size: var(--fushi-page-block-size, auto) !important;
   box-sizing: border-box !important;
   margin-block: 0 !important;
+}
+/* 插图所在祖先（R.markIllustrationPageHosts 标记）在插图一侧的块向偏移清零、空 <br> 隐藏：
+   否则强制分页后保留的段距 / 注音预留内边距把撑满一页的插图挤出本页，多出空白页。 */
+.fushi-illust-page-host-start {
+  margin-block-start: 0 !important;
+  padding-block-start: 0 !important;
+  border-block-start-width: 0 !important;
+}
+.fushi-illust-page-host-end {
+  margin-block-end: 0 !important;
+  padding-block-end: 0 !important;
+  border-block-end-width: 0 !important;
+}
+.fushi-illust-page-host-end::after {
+  margin-block-end: 0 !important;
+}
+.fushi-illust-page-filler {
+  display: none !important;
 }''';
 
   /// TODO-909: VN (Visual-Novel) stage layout. The chapter is detached by the
