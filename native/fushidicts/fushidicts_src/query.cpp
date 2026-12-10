@@ -292,6 +292,8 @@ struct DictionaryQuery::DictionaryData {
   // 地址空间吃满后任何分配都 abort。记录文件 64 位整份映射、32 位按窗口映射
   // （memory::blob_file，BUG-4013）。
   hash::dict_index index;
+  // 词典目录（headwords.index 等 sidecar 所在处，HeadwordBrowser 用）。
+  std::string path;
   memory::shared_mapping media_index;
   // media.bin 不映射（BUG-4013）：整套词典约 1.6 GB，只在弹窗显示图片 / 播音频时读，
   // 按请求用 file_reader 定位读取。media_size 是装载时的大小，读取时不符即视为文件
@@ -465,6 +467,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
 
   dict.data = std::make_unique<DictionaryData>();
   dict.data->version = version;
+  dict.data->path = path;
 
   // 索引 + 记录文件（hash/dict_index.hpp）：key.index 合法就用它，否则旧式
   // hash.table + bloom.filter。只读，不在这里升级、不写盘（升级是 upgrade.hpp 的事）。
@@ -1122,6 +1125,16 @@ std::vector<DictionaryStyle> DictionaryQuery::get_styles() const {
 
 std::vector<std::string> DictionaryQuery::get_freq_dict_order() const {
   return freq_dicts_ | std::views::transform([](const auto& d) { return d.name; }) | std::ranges::to<std::vector>();
+}
+
+bool DictionaryQuery::term_dict_ref(std::string_view name, TermDictRef& out) const {
+  for (const Dictionary& d : term_dicts_) {
+    if (d.name == name && d.data) {
+      out = {.path = &d.data->path, .index = &d.data->index, .zstd_dict = d.data->zstd_dict};
+      return true;
+    }
+  }
+  return false;
 }
 
 int ensure_redirect_glossary_flag(const std::string& dir) {
