@@ -80,7 +80,7 @@ void main() {
       Object? active = 'com.ichi2.anki';
       mockChannel((MethodCall call) async {
         if (call.method == 'activeAnkiApp') {
-          if (active is PlatformException) throw active as PlatformException;
+          if (active is PlatformException) throw active;
           return active;
         }
         fail('unexpected channel call: ${call.method}');
