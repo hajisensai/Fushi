@@ -926,7 +926,7 @@ void main([List<String> args = const <String>[]]) {
       // State 上。闭包每次现读：此刻偏好还没装载，当场读 prefsRepo 会抛
       // PrefsNotLoadedError（BUG-6031）；制卡结果只在初始化完成后才会出现。
       FushiToast.mineNoticeFilter = (MineToastStatus status) =>
-          appModel.prefsRepo.mineNoticeShown(status);
+          container.read(preferencesRepositoryProvider).mineNoticeShown(status);
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
