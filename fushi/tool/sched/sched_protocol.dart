@@ -383,7 +383,15 @@ const int kSchedProtocol = 1;
 /// 1 for a verdict: wight-win, its sqlite3.dll held by a stray process,
 /// ended every batch in 40 s and 1017 suites went down as new reds that
 /// never started.
-const int kSchedGeneration = 41;
+///
+/// 42: a test batch whose runner exited non-zero before the harness
+/// reported a result (no done event) with no test error in it is no
+/// verdict either (DistBatchResult.runAborted, BUG-6030): the dist job
+/// re-runs it once on another node like a timed-out batch. An older
+/// daemon took it for a verdict: local `flutter test` dying with exit 255
+/// and an empty stderr mid-batch put every suite it had not started down
+/// as a new red that never started (111 in one gate run).
+const int kSchedGeneration = 42;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

@@ -187,9 +187,14 @@ class FakeLocal implements SchedLocalExecutor {
     this.infra,
     this.coverage,
     this.prepareError,
+    this.abortAfter,
   });
 
   final Set<String> red;
+
+  /// Every batch's runner dies (exit 255) after reporting this many suites:
+  /// no done event, the rest never started (BUG-6030).
+  final int? abortAfter;
 
   /// Batches run until cancelled.
   final bool hang;
@@ -223,9 +228,18 @@ class FakeLocal implements SchedLocalExecutor {
         if (b._done.isCompleted) return;
         b._done.complete(
           SchedLocalRun(
-            exitCode: infra != null || request.files.any(red.contains) ? 1 : 0,
+            exitCode: abortAfter != null
+                ? 255
+                : infra != null || request.files.any(red.contains)
+                ? 1
+                : 0,
             lines: infra != null
                 ? const <String>[]
+                : abortAfter != null
+                ? (suiteEvents(
+                    request.files.take(abortAfter!).toList(),
+                    red: red,
+                  )..removeLast())
                 : suiteEvents(request.files, red: red),
             infraError: infra,
             coverage: coverage == null ? const <String>[] : <String>[coverage!],
@@ -883,6 +897,40 @@ void main() {
       expect(await runTest(client, spec(), local: local), 0);
       expect(printed.last, contains('PASSED - 4 of 4'));
       expect(runLog(), contains('requeued on another node: timed out'));
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'ok',
+      ]);
+    });
+
+    test('a local batch whose runner died before its done is retried '
+        'elsewhere, its unstarted suites no red (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(units.length, 4, reason: 'the whole batch, once more');
+          expect(avoid.values.toSet(), <String>{kSchedLocalNode});
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(printed.last, contains('PASSED - 4 of 4'));
+      expect(
+        runLog(),
+        contains('requeued on another node: the test runner exited 255'),
+      );
       expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
         'infra',
         'ok',

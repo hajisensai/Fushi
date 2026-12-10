@@ -536,13 +536,51 @@ void main() {
       expect(r.failure, r.streamCut, reason: 'still no green');
       expect(failedSuitesOf(r), isEmpty);
       expect(classifyRerun(r), DistRerunOutcome.rerunInfra);
-      // A runner that exited red, or a stream with an error in it, is a
-      // verdict as before.
+      // A runner that exited red is an abort (runAborted), not a cut stream;
+      // a stream with an error in it is a verdict as before.
       expect(_result(one, cut, exitCode: 1).streamCut, isNull);
       expect(_result(one, failing(one, 0)..removeLast()).streamCut, isNull);
       expect(_result(one, _run(one)).streamCut, isNull);
       // The infrastructure reason given stays the reason.
       expect(_result(one, cut, infra: 'ssh dropped').infraError, 'ssh dropped');
+    });
+
+    test('a runner that died before its done (exit 255, no error, suites '
+        'left unstarted) is no verdict: infra, its suites no red '
+        '(BUG-6030)', () {
+      const List<String> three = <String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+        'test/c_test.dart',
+      ];
+      // Two suites reported and passed, then the process died: no done, the
+      // third suite never started.
+      final List<String> died = _run(three.sublist(0, 2))..removeLast();
+      final DistBatchResult r = _result(three, died, exitCode: 255);
+      expect(r.missingSuites, <String>['test/c_test.dart']);
+      expect(r.runAborted, contains('exited 255 before the harness'));
+      expect(r.infraError, r.runAborted);
+      expect(r.failure, r.runAborted, reason: 'still no green');
+      expect(failedSuitesOf(r), isEmpty, reason: 'no "never started" reds');
+      expect(classifyRerun(r), DistRerunOutcome.rerunInfra);
+      // The node refused it: no event at all.
+      final DistBatchResult refused = _result(three, const <String>[
+        'Error: cannot access the file sqlite3.dll',
+      ], exitCode: 1);
+      expect(refused.runAborted, isNotNull);
+      expect(failedSuitesOf(refused), isEmpty);
+      // An error reported before the end is a verdict as before.
+      final List<String> redThenDied = failing(three, 0)..removeLast();
+      final DistBatchResult red = _result(three, redThenDied, exitCode: 255);
+      expect(red.runAborted, isNull);
+      expect(failedSuitesOf(red), contains('test/a_test.dart'));
+      // A run that reached its done is a verdict.
+      expect(_result(three, _run(three), exitCode: 1).runAborted, isNull);
+      // The infrastructure reason given stays the reason.
+      expect(
+        _result(three, died, exitCode: 255, infra: 'timed out').infraError,
+        'timed out',
+      );
     });
 
     test('the report says which, and that the verdict stands', () {
