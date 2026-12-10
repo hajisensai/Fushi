@@ -338,17 +338,18 @@ List<FushiRubySpan> musicLyricsRubySpans(
 ///
 /// [inputPath] 已经是 [resolveMusicClipSource] 解析过的可读源（本机路径或插件流 URL），
 /// [httpHeaders] 是流的请求头（本机文件为空）。
-typedef MusicLyricsClipExtractor = Future<String?> Function({
-  required String inputPath,
-  required Map<String, String> httpHeaders,
-  required int startMs,
-  required int endMs,
-  required String outputPath,
-  required int audioChannels,
-  required String audioBitrate,
-  required double? gainDb,
-  required void Function(String summary) onFailure,
-});
+typedef MusicLyricsClipExtractor =
+    Future<String?> Function({
+      required String inputPath,
+      required Map<String, String> httpHeaders,
+      required int startMs,
+      required int endMs,
+      required String outputPath,
+      required int audioChannels,
+      required String audioBitrate,
+      required double? gainDb,
+      required void Function(String summary) onFailure,
+    });
 
 Future<String?> _ffmpegClip({
   required String inputPath,
