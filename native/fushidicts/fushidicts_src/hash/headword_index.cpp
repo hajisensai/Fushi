@@ -146,6 +146,21 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
 
   // 第一遍：每个位置（= 每个不同的键）的首条记录偏移与记录数，外加每条记录引用的 blob。
   // 只看记录头，不读键字符串（第二遍才读、才折叠），两遍的大表不同时在世。
+  // 先看第一条记录：带读音 / 非 term 的（Yomitan 等）当场判不建。维护服务每次启动对
+  // 全部释义词典调 ensure，不建的那些不该每次都走一遍整表计数。下面第一遍照旧逐条把关。
+  {
+    bool probed_unsupported = false;
+    index.for_each_location([&](location loc) -> bool {
+      for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
+        term_head head;
+        if (read_term_head(blobs, record, head)) probed_unsupported = head.type != 0 || head.reading_len != 0;
+        return false;
+      });
+      return false;
+    });
+    if (probed_unsupported) return build_result::unsupported;
+  }
+
   std::vector<uint64_t> first;
   std::vector<uint32_t> count;
   std::vector<rec_ref> refs;
