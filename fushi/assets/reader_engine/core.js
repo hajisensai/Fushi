@@ -526,6 +526,9 @@ R.sharedMethods = function(C) {
     if (st.getPropertyValue('--chrome-top-inset') !== topPx + 'px') return false;
     if (st.getPropertyValue('--chrome-bottom-inset') !== bottomPx + 'px') return false;
     var box = this._imageMaxBox();
+    // 插图页块向尺寸只有翻页 shell 写（BUG-6035）；写过才比，连续 shell 不因它恒判「有变化」。
+    var pageBlock = st.getPropertyValue('--fushi-page-block-size');
+    if (pageBlock && pageBlock !== box.block + 'px') return false;
     return st.getPropertyValue('--fushi-image-max-width') === box.w + 'px' &&
         st.getPropertyValue('--fushi-image-max-height') === box.h + 'px';
   },
@@ -536,6 +539,10 @@ R.sharedMethods = function(C) {
     var turnFull = vertical ? cs.h : cs.w;
     var usedColW = parseFloat(getComputedStyle(document.body).columnWidth);
     var multicol = usedColW > 0 && usedColW < turnFull - 1;
+    // block：一页在块轴上的尺寸（竖排 = 页宽、横排 = 页高），翻页模式的插图页（BUG-6035，
+    // ReaderContentStyles.paginatedIllustrationPageCss）用它把插图块撑满一页再居中。与图片
+    // 上限同一处推导，对开 / 多栏 / chrome inset 变化时两者一起变。向下取整：撑满的块不得
+    // 因亚像素比列大而被挤成两页。
     if (vertical) {
       var h = multicol ? Math.round(usedColW) : cs.h;
       // 竖排对开：一页的宽 = multicol 行的块向尺寸 column-height（半个 content-box 宽），
@@ -543,10 +550,10 @@ R.sharedMethods = function(C) {
       // WebView 不支持 → 'auto' 或 undefined → NaN）时原样用整 content-box 宽。
       var spreadW = parseFloat(getComputedStyle(document.body).columnHeight);
       var w = spreadW > 0 && spreadW < cs.w ? spreadW : cs.w;
-      return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, h) };
+      return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, h), block: Math.max(1, Math.floor(w)) };
     }
     var w = multicol ? usedColW : cs.w;
-    return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h) };
+    return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h), block: Math.max(1, Math.floor(cs.h)) };
   },
   isFurigana: function(node) {
     return R.textSemantics.isFurigana(node);
