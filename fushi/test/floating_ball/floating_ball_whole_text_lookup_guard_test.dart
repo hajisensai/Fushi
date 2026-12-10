@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 反馈 fHVNnONskc：剪贴板查词只查到首词。根因是整段文字（没有被点字位置）当成
 /// 「已分好的词」查：应用内走了 `FloatingLyricLookupNotifier.requestLookup(text, 0)`
 /// （按下标 0 分词、不显示全文），应用外覆盖窗走了 `lookupText`（没有源文本条）。
@@ -33,26 +35,27 @@ void main() {
   });
 
   test('floating ball host routes whole text through the whole-text paths', () {
-    final String src = File(
+    final DartSource host = DartSource.library(
       'lib/src/floating_ball/app_floating_ball_host.dart',
-    ).readAsStringSync();
-    expect(src, contains('_lookupWholeText('));
+    );
+    // 应用内剪贴板：主窗查词页的整句路径。
+    expect(
+      host.bodyCode('_clipboardLookup', owner: '_AppFloatingBallHostState'),
+      contains('_lookupWholeText('),
+    );
     // 应用外剪贴板：覆盖窗的整句入口，而不是按已分好的词查的 lookupText。
-    final int clipboard = src.indexOf("case 'clipboard':");
-    final int next = src.indexOf("case 'screen_ocr':", clipboard);
-    expect(clipboard, greaterThanOrEqualTo(0));
-    expect(next, greaterThan(clipboard));
-    final String branch = src.substring(clipboard, next);
-    expect(branch, contains('target.lookupWholeText('));
-    expect(branch, isNot(contains('target.lookupText(')));
+    final String systemBall = host.bodyCode(
+      '_runDesktopSystemBallAction',
+      owner: '_AppFloatingBallHostState',
+    );
+    expect(systemBall, contains('target.lookupWholeText('));
+    expect(systemBall, isNot(contains('target.lookupText(')));
   });
 
   test('tray clipboard lookup uses the whole-text paths', () {
-    final String src = File('lib/main.dart').readAsStringSync();
-    final int start = src.indexOf('Future<void> _trayClipboardLookup()');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }\n', start);
-    final String body = src.substring(start, end);
+    final String body = DartSource.library(
+      'lib/main.dart',
+    ).bodyCode('_trayClipboardLookup', owner: '_FushiReaderAppState');
     expect(body, contains('GlobalLookupController.instance.lookupWholeText('));
     expect(body, contains('queueExternalLookup(text)'));
     expect(body, isNot(contains('.lookupText(')));

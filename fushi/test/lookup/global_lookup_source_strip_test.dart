@@ -204,20 +204,33 @@ Map<String, Object?>? _rootStrip(String renderJson) {
   );
   expect(root['id'], 'global-lookup-root');
   final String js = '${root['entriesJs']}${root['renderJs']}';
-  final RegExpMatch? m = RegExp(
-    r'window\.__fushiSourceStrip = (.*);\n',
-  ).firstMatch(js);
-  expect(m, isNotNull, reason: 'renderJs 必须每次都写 __fushiSourceStrip');
-  final Object? decoded = jsonDecode(m!.group(1)!);
+  // 渲染负载里的 JS 一个赋值一行：取 `window.__fushiSourceStrip = <json>;` 的 json。
+  const String marker = 'window.__fushiSourceStrip = ';
+  final int at = js.indexOf(marker);
+  expect(
+    at,
+    greaterThanOrEqualTo(0),
+    reason: 'renderJs 必须每次都写 __fushiSourceStrip',
+  );
+  final int start = at + marker.length;
+  final String line = js.substring(start, js.indexOf('\n', start));
+  expect(line, endsWith(';'));
+  final Object? decoded = jsonDecode(
+    line.replaceFirst(';', '', line.length - 1),
+  );
   return decoded == null ? null : Map<String, Object?>.from(decoded as Map);
 }
 
 ({String source, int routeEpoch, int lookupEpoch}) _beginRoute(String json) {
-  final RegExpMatch m = RegExp(
-    r'beginLookup\("global-lookup-root", (\{[^}]*\})\)',
-  ).firstMatch(json)!;
+  // beginLookup 的路由参数是一个不含嵌套的 JSON 对象。
+  const String marker = 'beginLookup("global-lookup-root", ';
+  final int at = json.indexOf(marker);
+  expect(at, greaterThanOrEqualTo(0));
+  final int start = at + marker.length;
+  final int end = json.indexOf('}', start);
+  expect(end, greaterThan(start));
   final Map<String, Object?> route = Map<String, Object?>.from(
-    jsonDecode(m.group(1)!) as Map,
+    jsonDecode(json.substring(start, end + 1)) as Map,
   );
   return (
     source: route['source'] as String,
