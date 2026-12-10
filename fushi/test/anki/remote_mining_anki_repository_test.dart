@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +13,7 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import '../../tool/i18n_source.dart';
 
 /// 假发送器：捕获转发出去的 payload，返回预设响应，或抛鉴权错。
 class _FakeSender implements RemoteMineSender {
@@ -497,16 +497,10 @@ void main() {
     test('「主机不收卡」文案只说看得到的原话（404 / 405），不咬定是没配 Anki / 复习库不可用', () {
       // 客户端只看得到状态码：主机上没有能写的落点、主机版本没有这个端点都回 404 / 405，分不清。用户实际看到的是
       // i18n 那句（error_log_service 按错误码取），英文与中文两份连同代码里的常量一起钉住。
-      final Map<String, Object?> en =
-          (jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-                  as Map)
-              .cast<String, Object?>();
-      final Map<String, Object?> zh =
-          (jsonDecode(
-                    File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync(),
-                  )
-                  as Map)
-              .cast<String, Object?>();
+      final Map<String, Object?> en = (jsonDecode(appI18nText('en')) as Map)
+          .cast<String, Object?>();
+      final Map<String, Object?> zh = (jsonDecode(appI18nText('zh-CN')) as Map)
+          .cast<String, Object?>();
       const String key = 'anki_error_paired_device_mining_unavailable';
       for (final String text in <String>[
         RemoteMiningAnkiRepository.pairedDeviceMiningUnavailableMessage,

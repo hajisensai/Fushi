@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// TODO-2930 导入页统一（2026-08-18 用户反馈）源码守卫：
 ///
@@ -321,10 +322,8 @@ void main() {
     });
 
     test('i18n 里 media_source_local_roots key 已删除', () {
-      final String zh = File(
-        'lib/i18n/strings_zh-CN.i18n.json',
-      ).readAsStringSync();
-      final String en = File('lib/i18n/strings.i18n.json').readAsStringSync();
+      final String zh = appI18nText('zh-CN');
+      final String en = appI18nText('en');
       expect(zh, isNot(contains('media_source_local_roots')));
       expect(en, isNot(contains('media_source_local_roots')));
       expect(zh, isNot(contains('本地扫描根')));

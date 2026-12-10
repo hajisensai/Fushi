@@ -7,6 +7,7 @@ import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../../tool/i18n_source.dart';
 
 /// 查词弹窗 / 查词页布局默认值守卫：
 ///  - TODO-1352：取消查词页宽屏强制内容宽度上限；放宽弹窗最大宽度滑块上限；外部悬浮
@@ -167,7 +168,7 @@ void main() {
     test('阿拉伯语 i18n 存在（RTL 触发条件的真实性佐证）', () {
       // 若某天移除阿拉伯语，本 RTL 触发路径的前提就变了；此断言让根因链保持可追溯。
       expect(
-        File('lib/i18n/strings_ar.i18n.json').existsSync(),
+        appI18nLocales().contains('ar'),
         isTrue,
         reason: 'strings_ar 是本 bug 的 RTL 触发来源（用户 UI 语言可选阿拉伯语）',
       );
