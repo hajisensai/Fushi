@@ -107,6 +107,7 @@ function load({ innerHeight = 450, visibleHeight, zoom = 1, tipSize } = {}) {
   ctx.window = ctx;
   vm.createContext(ctx);
   const code = [
+    sliceFunction('function uiText(element) {'),
     sliceFunction('function __fushiVisibleViewportHeight(){'),
     sliceFunction('function closeImageLightbox() {'),
     sliceFunction('function openImageLightbox(imageUrl, alt) {'),
