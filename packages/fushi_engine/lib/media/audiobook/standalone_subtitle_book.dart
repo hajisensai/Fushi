@@ -455,7 +455,7 @@ Future<GeneratedBodyLayout?> _readBodyLayout(String extractDir) async {
   if (extractDir.isEmpty) return null;
   try {
     return await readGeneratedBodyLayout(extractDir);
-  } on Object catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('rebuildGeneratedSubtitleBody.layout', e, stack);
     return null;
   }
