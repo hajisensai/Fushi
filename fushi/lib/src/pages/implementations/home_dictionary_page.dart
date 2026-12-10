@@ -33,6 +33,10 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show WordAudioRequest;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart'
+    show DictBrowsePanel;
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_page_host.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
@@ -219,6 +223,138 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   );
 
   DictionarySearchResult? _result;
+
+  // ── 词典翻阅（spec docs/specs/2026-12-10-mdx-browse-mode.md §7）──────────────
+  // 本页只持有翻阅会话、交接搜索词与挂载点；翻阅的全部 UI 与状态在 dict_browse/。
+
+  DictBrowseSession? _browseSessionOrNull;
+
+  DictBrowseSession get _browse => _browseSessionOrNull ??= DictBrowseSession(
+    prefs: appModelNoUpdate.prefsRepo,
+    dictionaries: () => appModelNoUpdate.lookupViewDictionaries,
+    selection: () => appModelNoUpdate.lookupSelection,
+  )..addListener(_onBrowseChanged);
+
+  late final DictBrowsePageHost _browseHost = DictBrowsePageHost(
+    page: this,
+    pushPopup: (text, rect, rubySpans, contextSentence) => _pushNestedPopup(
+      text,
+      rect,
+      reuseWarmSlot: true,
+      rubySpans: rubySpans,
+      contextSentence: contextSentence,
+    ),
+    syncPopupOverlay: _syncPopupOverlay,
+    advancedMiningOpenerFor: (key) => advancedMiningOpenerFor(key),
+  );
+
+  /// 查词结果里的翻阅桥（可翻阅词典 + 文案）；null = 没有可翻阅的词典。
+  DictionaryBrowseBridge? _browseBridge;
+  int _browseBridgeGeneration = 0;
+
+  void _onBrowseChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  DictionaryBrowseBridge? get popupBrowseBridge => _browseBridge;
+
+  @override
+  void onPopupOpenInBrowse(String dictionary, String key) {
+    if (_hasVisiblePopup) _popNestedPopupAt(0);
+    _openInBrowseFromLookup(dictionary, key);
+  }
+
+  /// 桥：「在 X 中翻阅」/「本词典还有」→ 带（词典, 键）进翻阅并定位（spec §7.2）。
+  void _openInBrowseFromLookup(String dictionary, String key) {
+    final bool compact = !_isWideLayout(MediaQuery.sizeOf(context).width);
+    unawaited(_browse.openFromLookup(dictionary, key, compact: compact));
+  }
+
+  /// 查词结果画完之后（绝不拖慢查词本身）：刷新可翻阅词典，再单独检索「本词典还有」
+  /// 的候选推给结果区。
+  Future<void> _refreshBrowseBridge() async {
+    final DictionarySearchResult? result = _result;
+    final int generation = ++_browseBridgeGeneration;
+    final DictionaryBrowseBridge? bridge = await resolveDictBrowseBridge(
+      engine: _browse.engine,
+      candidates: _browse.groups.allVisible(),
+    );
+    if (!mounted || generation != _browseBridgeGeneration) return;
+    if (bridge?.dictionaries.join('\u0000') !=
+        _browseBridge?.dictionaries.join('\u0000')) {
+      setState(() => _browseBridge = bridge);
+      // 桥先随这一帧下发（重发桥会清掉已推的候选），候选再推。
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || generation != _browseBridgeGeneration) return;
+    }
+    if (bridge == null || result == null) return;
+    final Set<String> shown = <String>{
+      for (final DictionaryEntry e in result.entries) e.dictionaryName,
+    };
+    final List<String> dictionaries = <String>[
+      for (final String d in bridge.dictionaries)
+        if (shown.contains(d)) d,
+    ];
+    final List<String> expressions = <String>{
+      for (final DictionaryEntry e in result.entries)
+        if (dictionaries.contains(e.dictionaryName)) e.word,
+    }.toList();
+    final Map<String, Object?> candidates =
+        await fetchDictBrowseBridgeCandidates(
+          engine: _browse.engine,
+          expressions: expressions,
+          dictionaries: dictionaries,
+          hiddenPrefixesOf:
+              appModelNoUpdate.prefsRepo.dictBrowseHiddenKeyPrefixesOf,
+        );
+    if (!mounted ||
+        generation != _browseBridgeGeneration ||
+        !identical(result, _result)) {
+      return;
+    }
+    _resultWebViewKey.currentState?.setBrowseCandidates(candidates);
+  }
+
+  /// 宽屏：页头的「查词 / 翻阅」开关（spec §7.1，D15 会话内记住）。切到翻阅时把搜索
+  /// 框里的词带过去。
+  Widget _buildModeSwitch() {
+    return adaptiveSegmentedButton<DictionaryPageMode>(
+      context: context,
+      segments: <ButtonSegment<DictionaryPageMode>>[
+        ButtonSegment<DictionaryPageMode>(
+          value: DictionaryPageMode.lookup,
+          label: Text(
+            t.dict_browse_mode_lookup,
+            key: const ValueKey<String>('dict_browse_mode_lookup'),
+          ),
+        ),
+        ButtonSegment<DictionaryPageMode>(
+          value: DictionaryPageMode.browse,
+          label: Text(
+            t.dict_browse_mode_browse,
+            key: const ValueKey<String>('dict_browse_mode_browse'),
+          ),
+        ),
+      ],
+      selected: <DictionaryPageMode>{DictBrowseSession.lastWideMode},
+      onSelectionChanged: (Set<DictionaryPageMode> v) {
+        if (v.isEmpty) return;
+        final DictionaryPageMode mode = v.first;
+        if (mode == DictionaryPageMode.browse) {
+          final String word = _controller.text.trim();
+          if (word.isNotEmpty) {
+            _browse.controller.setPanel(DictBrowsePanel.search);
+            _browse.controller.setQuery(word);
+          }
+        }
+        _browse.setWideMode(mode);
+        setState(() {});
+      },
+    );
+  }
+
+  bool get _showsModeSwitch => _isWideLayout(MediaQuery.sizeOf(context).width);
 
   /// 查词弹窗栈与根 Overlay 浮层宿主。首页外壳里与游戏 tab 的 texthooker 共用同一个
   /// （只有一个常驻热槽 WebView，拍板台 design-shared-lookup-webview）；外壳外（独立
@@ -560,6 +696,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 由闸门确认画好的是那次请求的结果，再去定位词条、打开对话框。
   void _onResultRendered() {
     unawaited(_advancedMiningGate.onRendered());
+    unawaited(_refreshBrowseBridge());
   }
 
   /// 结果区此刻画好的是当前结果时回它与承载它的 WebView；还在查 / 没画完回 null。
@@ -736,6 +873,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 不会再被根 Overlay 重建，杜绝销毁期用失效 State 重建浮层；TODO-058：controller 的
     // 挂起层兜底 Timer 随之取消）。两步都登记在 initState（detach 先撤、私有宿主
     // 后释放），在这里跑完整份撤销清单。
+    _browseSessionOrNull
+      ?..removeListener(_onBrowseChanged)
+      ..dispose();
     releaseResources();
     super.dispose();
   }
@@ -907,9 +1047,20 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final bool sectionVisible = SectionVisibility.of(context);
     return PopScope(
       // TODO-931：常驻热槽永远占着 entries[0]，返回判据改用 hasVisiblePopup（隐藏热槽不拦返回）。
-      canPop: !sectionVisible || (!_hasActiveQuery && !_hasVisiblePopup),
+      canPop:
+          !sectionVisible ||
+          (!_hasActiveQuery &&
+              !_hasVisiblePopup &&
+              (_browseSessionOrNull?.compactDepth ??
+                      DictBrowseCompactDepth.none) ==
+                  DictBrowseCompactDepth.none),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !sectionVisible) return;
+        // 窄屏翻阅流：弹窗之外，返回先退一层推入页（词条 → 候选 → 查词）。
+        if (!_hasVisiblePopup &&
+            (_browseSessionOrNull?.popCompact() ?? false)) {
+          return;
+        }
         // BUG-4930（反馈 r3wf1i68Qn）：软键盘弹着、搜索框持焦时，返回的语义是
         // 「收起键盘」（Android 惯例），只收键盘、保留查询与结果。输入第一个字后
         // canPop 翻成 false，Flutter 才向系统登记 OnBackInvokedCallback——比键盘
@@ -970,13 +1121,32 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
         if (_isWideLayout(box.maxWidth)) {
-          return _buildWideLayout(box.maxWidth);
+          // 宽屏翻阅：整块换成翻阅三栏（spec §7.1），模式开关在页头。
+          return AnimatedSwitcher(
+            duration: fushiMotionDuration(context, FushiMotion.medium),
+            child: DictBrowseSession.lastWideMode == DictionaryPageMode.browse
+                ? DictBrowseWideView(
+                    key: const ValueKey<String>('dict_browse_wide_view'),
+                    session: _browse,
+                    host: _browseHost,
+                  )
+                : KeyedSubtree(
+                    key: const ValueKey<String>('dict_lookup_wide_view'),
+                    child: _buildWideLayout(box.maxWidth),
+                  ),
+          );
         }
-        return Column(
-          children: [
-            _buildSearchRegion(),
-            Expanded(child: _buildBody()),
-          ],
+        // 窄屏：查词页之上叠翻阅流（偏好「打开词典页时 = 翻阅」时根就是翻阅）。
+        return DictBrowseCompactFlow(
+          session: _browse,
+          host: _browseHost,
+          browseRoot: appModel.prefsRepo.dictBrowseOpenMode == 'browse',
+          root: Column(
+            children: [
+              _buildSearchRegion(),
+              Expanded(child: _buildBody()),
+            ],
+          ),
         );
       },
     );
@@ -1110,6 +1280,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
+        if (_showsModeSwitch) _buildModeSwitch(),
         // Apple：词典管理（导入 / 排序 / 启用）放在大标题的页头动作里——iOS 搜索栏
         // 右侧只留「取消」。MD3 把它放在搜索栏尾部的 tonal 圆钮（见搜索区）。
         ..._LookupPageSkin.of(
@@ -1143,6 +1314,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
+        if (_showsModeSwitch) _buildModeSwitch(),
         ..._LookupPageSkin.of(
           context,
         ).headerManageActions(onTap: appModel.showDictionaryMenu),
@@ -1264,6 +1436,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               ),
             ),
           ),
+          // 窄屏：查词页的「翻阅 ↗」带当前词推入翻阅候选页（spec §7.1）。
+          if (!_isWideLayout(MediaQuery.sizeOf(context).width))
+            Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: tokens.spacing.gap / 2,
+              ),
+              child: FushiTextButton(
+                key: const ValueKey<String>('home_dictionary_browse_button'),
+                onPressed: () =>
+                    _browse.openCompactList(query: _controller.text),
+                child: Text('${t.dict_browse_mode_browse} ↗'),
+              ),
+            ),
           if (_hidesCompactPageHeader(context))
             FushiIconButton(
               key: const ValueKey<String>('home_dictionary_search_row_clear'),
@@ -2287,6 +2472,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                         onScrolledToBottom: _allLoaded ? null : _loadMore,
                         onTopPullReleased: _clearSearchFromResultPull,
                         onRendered: _onResultRendered,
+                        // 词典翻阅的桥（spec §7.2）：可翻阅词典的卡头「在 X 中翻阅」、
+                        // 卡底「本词典还有」。
+                        browseBridge: _browseBridge,
+                        onOpenInBrowse: _openInBrowseFromLookup,
                         // BUG-3064：结果正文在 WebView 里滚，Flutter 收不到滚动通知；
                         // 转发给外壳，底栏随下滑收起与库页 ListView 同一台状态机。
                         forwardScrollToHost: true,
