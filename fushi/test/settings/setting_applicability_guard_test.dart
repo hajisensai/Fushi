@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 // 设置项「显不显示」与「运行时生效不生效」同源（拍板台 review-setting-visible-vs-effective）。
 //
 // 1. 对齐：lib 里每个 [SettingApplicability] 都是具名顶层声明，并且同时接到了 schema 的
@@ -6,21 +8,34 @@
 //    还是两套判据、待逐条核对。按文件的上限只减不增：核过一条（改成 `applicability:` +
 //    运行时 `.effective`，或确认运行时同样受这条件约束）就把上限调低；新写的这类显隐一律走
 //    `applicability:`。
-import 'dart:io';
-
+//
+// 全部按语法树判（共享语料 `source_corpus.dart` + `source_corpus_ast.dart`）：注释、字符串里的
+// 同名文本不算，不拿正则从源码原文里抠名字（regex_declaration_body_guard_test）。
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
+
+/// 判据类型名。
+const String _kApplicabilityType = 'SettingApplicability';
+
+/// 判据类型所在文件（只有类声明，不算构造点）。
+const String _kApplicabilityLibrary =
+    'lib/src/settings/setting_applicability.dart';
+
 /// 读这些名字的 `visible:` 闭包是在按设备事实（互联角色、模块开关）决定显隐。
-const List<String> _deviceFactNames = <String>[
+const Set<String> _deviceFactNames = <String>{
   'interconnectActive',
   '_isHostingInterconnect',
   'interconnectEnabled',
   'serverEnabled',
   'isSettingsDestinationVisible',
   'moduleVisibility',
-];
+};
 
-/// 待核对的存量（2026-12-10 盘点）：文件 → 直接按设备事实写的 `visible:` 闭包数。只减不增。
+/// 待核对的存量（2026-12-10 盘点）：文件 → 直接按设备事实写的 `visible:` 实参数。只减不增。
 const Map<String, int> _deviceFactVisibleCeiling = <String, int>{
   'lib/src/ops/ctl_settings_body_music_effects.dart': 1,
   'lib/src/ops/ctl_settings_body_video_providers.dart': 1,
@@ -42,102 +57,171 @@ const Map<String, int> _deviceFactVisibleCeiling = <String, int>{
   'lib/src/sync/sync_settings_schema.dart': 10,
 };
 
-/// lib 下全部 Dart 源码（去掉整行注释），键是 `lib/...` 形式的相对路径。
-Map<String, String> _libSources() {
-  final Map<String, String> out = <String, String>{};
-  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true)) {
-    if (e is! File || !e.path.endsWith('.dart')) continue;
-    if (e.path.endsWith('.g.dart')) continue;
-    final String path = e.path.replaceAll(r'\', '/');
-    final String text = e
-        .readAsLinesSync()
-        .where((String l) => !l.trimLeft().startsWith('//'))
-        .join('\n');
-    out[path] = text;
+/// [e] 引用的名字（`x` / `prefix.x` / `a.b.x` 取最后一段）；不是名字引用返回 null。
+String? _referencedName(Expression e) => switch (e) {
+  SimpleIdentifier(:final String name) => name,
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+  PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+  _ => null,
+};
+
+/// [e] 是不是 `SettingApplicability(...)` 构造（`const` / `new` 前缀的是
+/// [InstanceCreationExpression]，裸写的在未解析语法树里是无接收者的 [MethodInvocation]）。
+bool _constructsApplicability(Expression e) => switch (e) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme == _kApplicabilityType &&
+        constructorName.name == null,
+  MethodInvocation(
+    :final Expression? target,
+    :final SimpleIdentifier methodName,
+  ) =>
+    target == null && methodName.name == _kApplicabilityType,
+  _ => false,
+};
+
+/// 一个文件里与判据相关的语法节点。
+final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
+  /// 全部 `SettingApplicability(...)` 构造点。
+  final List<Expression> constructions = <Expression>[];
+
+  /// 顶层 `final SettingApplicability kX = SettingApplicability(...)` 的名字。
+  final Set<String> declared = <String>{};
+
+  /// `applicability: <名字>` 引用到的名字。
+  final Set<String> shown = <String>{};
+
+  /// `<名字>.effective(...)` 的接收者名字。
+  final Set<String> effective = <String>{};
+
+  /// 直接按设备事实写的 `visible:` 实参数。
+  int deviceFactVisible = 0;
+
+  @override
+  void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) {
+    for (final VariableDeclaration v in node.variables.variables) {
+      final Expression? init = v.initializer;
+      if (init != null && _constructsApplicability(init)) {
+        declared.add(v.name.lexeme);
+      }
+    }
+    super.visitTopLevelVariableDeclaration(node);
   }
-  return out;
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_constructsApplicability(node)) constructions.add(node);
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_constructsApplicability(node)) constructions.add(node);
+    if (node.methodName.name == 'effective') {
+      final Expression? target = node.target;
+      final String? name = target == null ? null : _referencedName(target);
+      if (name != null) effective.add(name);
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitNamedArgument(NamedArgument node) {
+    final String label = node.name.lexeme;
+    if (label == 'applicability') {
+      final String? name = _referencedName(node.argumentExpression);
+      if (name != null) shown.add(name);
+    } else if (label == 'visible' &&
+        _readsDeviceFact(node.argumentExpression)) {
+      deviceFactVisible++;
+    }
+    super.visitNamedArgument(node);
+  }
 }
 
-/// 从 [start] 起取一个实参表达式（到同层的 `,` 或闭括号为止）。
-String _argumentAt(String src, int start) {
-  int depth = 0;
-  for (int i = start; i < src.length; i++) {
-    final String c = src[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      if (depth == 0) return src.substring(start, i);
-      depth--;
-    } else if (c == ',' && depth == 0) {
-      return src.substring(start, i);
-    }
+/// 扫一个文件的语法树。
+_ApplicabilityScan _scan(CompilationUnit unit) {
+  final _ApplicabilityScan scan = _ApplicabilityScan();
+  unit.accept(scan);
+  return scan;
+}
+
+/// [e] 的子树里有没有引用 [_deviceFactNames] 里的标识符（字符串、注释不算）。
+bool _readsDeviceFact(Expression e) {
+  final _IdentifierFinder finder = _IdentifierFinder(_deviceFactNames);
+  e.accept(finder);
+  return finder.found;
+}
+
+final class _IdentifierFinder extends RecursiveAstVisitor<void> {
+  _IdentifierFinder(this.names);
+
+  final Set<String> names;
+  bool found = false;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (names.contains(node.name)) found = true;
   }
-  return src.substring(start);
 }
 
 void main() {
-  final Map<String, String> sources = _libSources();
+  final Map<String, _ApplicabilityScan> scans = <String, _ApplicabilityScan>{
+    for (final SourceFile f in dartSourcesUnder('lib')) f.path: _scan(f.unit),
+  };
 
   test('扫描面没塌', () {
-    expect(sources.length, greaterThan(1000));
-    expect(
-      sources.keys,
-      contains('lib/src/settings/setting_applicability.dart'),
-    );
+    expect(scans.length, greaterThan(1000));
+    expect(scans.keys, contains(_kApplicabilityLibrary));
   });
 
   test('每个 SettingApplicability 都同时接到显隐与运行时生效值', () {
-    final RegExp decl = RegExp(
-      r'SettingApplicability\s+(\w+)\s*=\s*(?:const\s+)?SettingApplicability\(',
-    );
-    final RegExp anyCtor = RegExp(r'(?<![\w.])SettingApplicability\(');
     final Map<String, String> declared = <String, String>{};
-    int constructed = 0;
-    sources.forEach((String path, String src) {
-      if (path.endsWith('/setting_applicability.dart')) return;
-      for (final RegExpMatch m in decl.allMatches(src)) {
-        declared[m.group(1)!] = path;
+    final List<String> anonymous = <String>[];
+    final Set<String> shown = <String>{};
+    final Set<String> effective = <String>{};
+    scans.forEach((String path, _ApplicabilityScan s) {
+      shown.addAll(s.shown);
+      effective.addAll(s.effective);
+      if (path == _kApplicabilityLibrary) return;
+      for (final String name in s.declared) {
+        declared[name] = path;
       }
-      constructed += anyCtor.allMatches(src).length;
+      final int named = s.declared.length;
+      if (s.constructions.length != named) {
+        anonymous.add(
+          '  $path：${s.constructions.length} 处构造，其中具名顶层声明 $named 处',
+        );
+      }
     });
     expect(declared, isNotEmpty, reason: '扫描不到任何判据，守卫就是假绿');
     expect(
-      constructed,
-      declared.length,
-      reason: '判据一律写成具名顶层声明（`final SettingApplicability kX = ...`），守卫才查得到它',
+      declared,
+      contains('kMineToServerApplicability'),
+      reason: '已知判据扫不到，扫描器坏了',
     );
-    final String all = sources.values.join('\n');
-    final List<String> problems = <String>[];
-    declared.forEach((String name, String path) {
-      final bool shown = RegExp(
-        'applicability:\\s*${RegExp.escape(name)}\\b',
-      ).hasMatch(all);
-      final bool effective = RegExp(
-        '\\b${RegExp.escape(name)}\\s*\\.\\s*effective\\b',
-      ).hasMatch(all);
-      if (!shown) problems.add('$name（$path）没有任何设置行 / 分组用 applicability: 声明它');
-      if (!effective) {
-        problems.add('$name（$path）运行时没有经 .effective 读生效值：显隐和生效又成了两套');
-      }
-    });
+    expect(
+      anonymous,
+      isEmpty,
+      reason:
+          '判据一律写成具名顶层声明（`final SettingApplicability kX = ...`），'
+          '守卫才查得到它：\n${anonymous.join('\n')}',
+    );
+    final List<String> problems = <String>[
+      for (final MapEntry<String, String> d in declared.entries) ...<String>[
+        if (!shown.contains(d.key))
+          '${d.key}（${d.value}）没有任何设置行 / 分组用 applicability: 声明它',
+        if (!effective.contains(d.key))
+          '${d.key}（${d.value}）运行时没有经 .effective 读生效值：显隐和生效又成了两套',
+      ],
+    ];
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
   test('按设备事实直接写 visible: 的存量只减不增（新写的走 applicability:）', () {
-    final RegExp visibleArg = RegExp(r'\bvisible:\s*');
-    final List<RegExp> facts = <RegExp>[
-      for (final String n in _deviceFactNames)
-        RegExp('(?<![\\w])${RegExp.escape(n)}(?![\\w])'),
-    ];
-    final Map<String, int> counts = <String, int>{};
-    sources.forEach((String path, String src) {
-      for (final RegExpMatch m in visibleArg.allMatches(src)) {
-        final String arg = _argumentAt(src, m.end);
-        if (facts.any((RegExp f) => f.hasMatch(arg))) {
-          counts.update(path, (int n) => n + 1, ifAbsent: () => 1);
-        }
-      }
-    });
+    final Map<String, int> counts = <String, int>{
+      for (final MapEntry<String, _ApplicabilityScan> e in scans.entries)
+        if (e.value.deviceFactVisible > 0) e.key: e.value.deviceFactVisible,
+    };
     expect(counts, isNotEmpty, reason: '一条都扫不到说明扫描器坏了');
     final List<String> over = <String>[];
     final List<String> lower = <String>[];
