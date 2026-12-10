@@ -83,10 +83,19 @@ void main() {
       // 剪贴板面板（clipboard_panel_controller.dart）已随桌面剪贴板查词整体删除，
       // 只剩瞬态全局查词窗这一个 app 外制卡表面。
       const String path = 'lib/src/lookup/global_lookup_controller.dart';
+      // _miningSentence = 捕获到的 _currentSentence 优先，整段文字查词没给句子时退到
+      // 源文本条上那一句（拍板 design-clipboard-overlay-whole）。
+      final String src = read(path);
       expect(
-        read(path).contains('sentenceContext: _currentSentence'),
+        src.contains('sentenceContext: _miningSentence'),
         isTrue,
         reason: '$path 必须把捕获到的句子传给制卡桥（否则该表面制卡句子恒空）',
+      );
+      expect(
+        src.contains(
+          'if (_currentSentence.isNotEmpty) return _currentSentence;',
+        ),
+        isTrue,
       );
     });
   });
