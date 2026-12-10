@@ -152,8 +152,7 @@ void main() {
         child: buildStatRangeCalendarSection(
           context,
           byDay: byDay(activeDays),
-          now: w.now,
-          weekKeys: week,
+          window: w,
           onDaySelected: onDay,
         ),
       ),

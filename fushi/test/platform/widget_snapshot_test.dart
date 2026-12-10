@@ -8,7 +8,6 @@ import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goals.dart' show studyGoalCompactText;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentPhase;

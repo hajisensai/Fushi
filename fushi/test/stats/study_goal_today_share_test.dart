@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_period.dart';
 import 'package:fushi/src/stats/study_goals.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'

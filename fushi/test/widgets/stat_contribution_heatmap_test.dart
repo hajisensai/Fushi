@@ -1,6 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -120,7 +118,7 @@ void main() {
     });
 
     test('今天的值落进末列对应行并计入 maxValue', () {
-      final String todayKey = statDateKey(DateTime(2026, 7, 15));
+      final String todayKey = _kCal.dateKeyOf(DateTime(2026, 7, 15));
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{todayKey: 5000},
         now: now,
@@ -138,11 +136,11 @@ void main() {
       // 5 个活跃日：一天 100000，其余 9/10/11/12——旧口径按占最大值比例，四个普通日
       // 全落 1 档；按秩它们分布到 1..4。
       final Map<String, int> values = <String, int>{
-        statDateKey(DateTime(2026, 7, 6)): 100000,
-        statDateKey(DateTime(2026, 7, 7)): 9,
-        statDateKey(DateTime(2026, 7, 8)): 10,
-        statDateKey(DateTime(2026, 7, 9)): 11,
-        statDateKey(DateTime(2026, 7, 10)): 12,
+        _kCal.dateKeyOf(DateTime(2026, 7, 6)): 100000,
+        _kCal.dateKeyOf(DateTime(2026, 7, 7)): 9,
+        _kCal.dateKeyOf(DateTime(2026, 7, 8)): 10,
+        _kCal.dateKeyOf(DateTime(2026, 7, 9)): 11,
+        _kCal.dateKeyOf(DateTime(2026, 7, 10)): 12,
       };
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: values,
@@ -155,11 +153,11 @@ void main() {
           for (final StatHeatmapCell c in col)
             if (c.dateKey != null && c.value > 0) c.dateKey!: c.level,
       };
-      expect(levels[statDateKey(DateTime(2026, 7, 6))], 4);
-      expect(levels[statDateKey(DateTime(2026, 7, 7))], 1);
-      expect(levels[statDateKey(DateTime(2026, 7, 8))], 2);
-      expect(levels[statDateKey(DateTime(2026, 7, 9))], 3);
-      expect(levels[statDateKey(DateTime(2026, 7, 10))], 4);
+      expect(levels[_kCal.dateKeyOf(DateTime(2026, 7, 6))], 4);
+      expect(levels[_kCal.dateKeyOf(DateTime(2026, 7, 7))], 1);
+      expect(levels[_kCal.dateKeyOf(DateTime(2026, 7, 8))], 2);
+      expect(levels[_kCal.dateKeyOf(DateTime(2026, 7, 9))], 3);
+      expect(levels[_kCal.dateKeyOf(DateTime(2026, 7, 10))], 4);
       expect(m.maxValue, 100000);
     });
 
@@ -171,10 +169,10 @@ void main() {
       final DateTime d0 = DateTime(2026, 7, 12); // 上周日
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{
-          statDateKey(d0): 100,
-          statDateKey(d1): 10,
-          statDateKey(d2): 40,
-          statDateKey(d3): 60,
+          _kCal.dateKeyOf(d0): 100,
+          _kCal.dateKeyOf(d1): 10,
+          _kCal.dateKeyOf(d2): 40,
+          _kCal.dateKeyOf(d3): 60,
         },
         now: now,
         calendar: _kCal,
@@ -190,15 +188,15 @@ void main() {
         fail('key $key not found in window');
       }
 
-      expect(levelForKey(statDateKey(d0)), 4); // 100%
-      expect(levelForKey(statDateKey(d1)), 1); // 10%
-      expect(levelForKey(statDateKey(d2)), 2); // 40%
-      expect(levelForKey(statDateKey(d3)), 3); // 60%
+      expect(levelForKey(_kCal.dateKeyOf(d0)), 4); // 100%
+      expect(levelForKey(_kCal.dateKeyOf(d1)), 1); // 10%
+      expect(levelForKey(_kCal.dateKeyOf(d2)), 2); // 40%
+      expect(levelForKey(_kCal.dateKeyOf(d3)), 3); // 60%
     });
 
     test('窗口外的旧日期不影响（只取最近 weeks 周）', () {
       // 20 周前的一天不应出现在 4 周窗口里。
-      final String ancient = statDateKey(DateTime(2026, 2, 1));
+      final String ancient = _kCal.dateKeyOf(DateTime(2026, 2, 1));
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{ancient: 9999},
         now: now,
@@ -223,7 +221,7 @@ void main() {
         weeks: 3,
         weekOffset: 3,
       );
-      final String todayKey = statDateKey(DateTime(2026, 7, 15));
+      final String todayKey = _kCal.dateKeyOf(DateTime(2026, 7, 15));
       for (final List<StatHeatmapCell> col in m.weeks) {
         for (final StatHeatmapCell c in col) {
           expect(c.dateKey, isNotNull); // 全在过去 → 无未来占位
@@ -294,7 +292,7 @@ void main() {
 
     test('数据都在首屏内 → 0', () {
       // 2 周前的一天，weeks=17 首屏足以覆盖 → 无需翻页。
-      final String k = statDateKey(DateTime(2026, 7, 1));
+      final String k = _kCal.dateKeyOf(DateTime(2026, 7, 1));
       expect(
         maxHeatmapPageOffset(
           valueByDateKey: <String, int>{k: 100},
@@ -308,7 +306,7 @@ void main() {
 
     test('最早数据超出一屏 → 返回 weeks 的整数倍', () {
       // weeks=4（一屏 4 周）。最早数据约 10 周前 → weeksBack≈10 → pages=2 → 8。
-      final String k = statDateKey(DateTime(2026, 5, 6)); // 距 7-15 约 10 周
+      final String k = _kCal.dateKeyOf(DateTime(2026, 5, 6)); // 距 7-15 约 10 周
       final int off = maxHeatmapPageOffset(
         valueByDateKey: <String, int>{k: 5},
         now: now,

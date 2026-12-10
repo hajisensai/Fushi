@@ -1,3 +1,4 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -33,7 +34,7 @@ StatActivityBuckets bucketFavoritedSentences(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
     ).favoriteSentenceEvents(_kCal, source: StatSourceKind.book),
-    now,
+    StatWindow(now, _kCal),
   );
 }
 
@@ -46,7 +47,7 @@ StatActivityBuckets bucketVideoFavoritedSentences(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
     ).favoriteSentenceEvents(_kCal, source: StatSourceKind.video),
-    now,
+    StatWindow(now, _kCal),
   );
 }
 
@@ -126,7 +127,7 @@ void main() {
                   s.source != kFavoriteSentenceSourceVideo && s.dateKey != null,
             )
             .map((s) => (s.dateKey!, 1)),
-        now,
+        StatWindow(now, _kCal),
       );
       expect(oldBuckets.all, 0, reason: '旧逻辑漏掉无 dateKey 收藏');
       // 新逻辑修好。
@@ -177,7 +178,7 @@ void main() {
         StatCounterFacts(
           favoriteSentences: _statRows(favs),
         ).favoriteSentenceEvents(_kCal),
-        now,
+        StatWindow(now, _kCal),
       );
       expect(
         all.all,
@@ -200,11 +201,13 @@ void main() {
       // 锚定构造赋值（`= FavoriteSentence(`），避开方法名本身含 "FavoriteSentence("。
       final int ctor = src.indexOf('= FavoriteSentence(', def);
       expect(ctor, greaterThanOrEqualTo(0));
-      // 构造块内（下一处 `);` 之前）出现 dateKey: statTodayKey()。
+      // 构造块内（下一处 `);` 之前）出现 dateKey: statTodayKey(<激活配置的历法>)。
       final int ctorEnd = src.indexOf(');', ctor);
       final String region = src.substring(ctor, ctorEnd);
       expect(
-        region.contains('dateKey: statTodayKey()'),
+        region.contains(
+          'dateKey: statTodayKey(appModel.prefsRepo.statCalendar)',
+        ),
         isTrue,
         reason: 'BUG-893 回归：书内收藏不带 dateKey → 统计恒 0',
       );
@@ -218,7 +221,7 @@ void main() {
             '../packages/fushi_engine/lib/stats/stat_facts.dart',
           ).readAsStringSync();
       expect(
-        src.contains('s.dateKey ?? _kCal.dateKeyOf(s.createdAt)'),
+        src.contains('s.dateKey ?? calendar.dateKeyOf(s.createdAt)'),
         isTrue,
         reason: 'BUG-893：读取端须回退 createdAt，兼容已存无 dateKey 收藏',
       );

@@ -51,7 +51,7 @@ Future<void> _seed(AppModel appModel) async {
   );
   final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
   final DateTime now = DateTime.now();
-  final String today = statTodayKey();
+  final String today = statTodayKey(appModel.prefsRepo.statCalendar);
   final List<
     ({
       String text,

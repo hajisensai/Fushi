@@ -98,6 +98,12 @@ const List<String> kStatPages = <String>[
   'lib/src/reader/reader_statistics_sheet.dart',
   // 库页条目右键 / 长按「查看统计」：今日 / 近 7 天 / 近 30 天按 StatWindow 切片。
   'lib/src/pages/implementations/media_item_stats_dialog.dart',
+  // 统计历法按值传入后，阅读器 / 漫画 / 视频页的统计浮层与游戏首页在调用点用所用
+  // 配置的历法建 StatWindow（拍板 design-widget-profile-stat-window）。
+  'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+  'lib/src/pages/implementations/galgame_home_page.dart',
+  'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
+  'lib/src/pages/implementations/video_fushi/study_stats.part.dart',
   // 桌面 / 安卓小组件快照（#2819）：今日 / 近 7 / 35 天按 StatWindow 切 loadStatFacts，
   // 与首页「今日」卡同口径；属窗口统计消费方，受 ④ 管辖。
   'lib/src/platform/widget_snapshot_source.dart',
@@ -265,16 +271,22 @@ void main() {
     expect(
       containsCodeLine(
         window,
-        'for (int i = n - 1; i >= 0; i--) _keyDaysAgo(_now, i),',
+        'FushiDatabase.statDateKeyPlusDays(todayKey, -i),',
       ),
       isTrue,
       reason: '近 n 天 = lastDayKeys(n)：含今日恰 n 天（近 7 天起点 = 6 天前）',
     );
-    expect(containsCodeLine(window, '_keyDaysAgo(now, 29)'), isTrue);
-    // 本周 = 自然周（周一起，2026-10-09，与范围条「周」同口径）；上周 = 上周同期
-    // （上周一 .. 今日-7），与本周已过天数同长、不重叠。
     expect(
-      containsCodeLine(window, 'weekFromKey = weekStartOf(today),'),
+      containsCodeLine(
+        window,
+        'monthFromKey = FushiDatabase.statDateKeyPlusDays(today, -29),',
+      ),
+      isTrue,
+    );
+    // 本周 = 自然周（从所用配置的周起始日起，与范围条「周」同口径）；上周 = 上周同期
+    // （上周首日 .. 今日-7），与本周已过天数同长、不重叠。
+    expect(
+      containsCodeLine(window, 'weekFromKey = calendar.weekStartOf(today),'),
       isTrue,
     );
     expect(

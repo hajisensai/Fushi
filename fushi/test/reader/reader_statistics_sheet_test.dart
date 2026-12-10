@@ -14,7 +14,11 @@ import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, LookupMiningCounterRow, kActivityMediaBook;
+    show
+        FushiDatabase,
+        LookupMiningCounterRow,
+        StatCalendar,
+        kActivityMediaBook;
 import 'package:fushi_audio/fushi_audio.dart' show StudySessionTotals;
 
 const StatCalendar _kCal = StatCalendar(

@@ -80,7 +80,7 @@ void main() {
       'lib/src/models/app_model.dart',
     };
     final RegExp key = RegExp(
-      r"kStatDayResetHourPrefKey|kStatWeekStartPrefKey|"
+      r'kStatDayResetHourPrefKey|kStatWeekStartPrefKey|'
       r"'stats_day_reset_hour'|'stats_week_start'",
     );
     final List<String> hits = <String>[

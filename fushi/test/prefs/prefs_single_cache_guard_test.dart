@@ -560,7 +560,9 @@ void main() {
         ),
         isTrue,
       );
-      // 登记点只有这几处：登记表、偏好仓库（统计日界 / 弹幕配置）、主题、服务端。
+      // 登记点只有这几处：登记表、偏好仓库（弹幕配置）、主题。统计日界 / 周起始日不是
+      // 镜像（按值经 StatCalendar 传，拍板 design-widget-profile-stat-window），服务端
+      // 也就没有登记点。
       final Map<String, int> registrations = _scan(
         RegExp(r'\.registerMirror\('),
       );
@@ -568,7 +570,6 @@ void main() {
         'lib/src/models/app_pref_mirrors.dart': 1,
         'lib/src/models/preferences_repository.dart': 1,
         'lib/src/models/theme_notifier.dart': 1,
-        '../packages/fushi_server/lib/src/server_prefs.dart': 1,
       });
       final String repo = _code(
         File('lib/src/models/preferences_repository.dart'),

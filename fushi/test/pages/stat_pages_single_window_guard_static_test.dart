@@ -28,8 +28,8 @@ void main() {
       // 一周」：它的 7 个统计日必须出自本轮加载时的 _window。
       expect(
         src,
-        contains('weekKeys: _window.lastDayKeys(7),'),
-        reason: 'BUG-2219：「过去一周」必须吃本轮加载时的 _window',
+        contains('window: _window,'),
+        reason: 'BUG-2219：「过去一周」必须吃本轮加载时的 _window（日历段按它取 7 天）',
       );
       expect(
         src,

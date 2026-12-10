@@ -25,7 +25,12 @@ import 'package:fushi_audio/fushi_audio.dart'
 import 'package:fushi_engine/epub/opened_epub_book.dart'
     show storedChapterCharCounts;
 import 'package:fushi_core/fushi_core.dart'
-    show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
+    show
+        EpubBookRow,
+        FushiDatabase,
+        StatCalendar,
+        StudySegmentsCompanion,
+        kActivityMediaBook;
 
 import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'

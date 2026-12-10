@@ -139,6 +139,8 @@ void main() {
       dayResetHour: _kCal.dayResetHour,
       weekStartDay: DateTime.sunday,
     );
+    // 提示文案读本配置偏好里的周起始日（没有进程级镜像）。
+    await appModel.prefsRepo.setStatWeekStart(DateTime.sunday);
     await open(tester);
     expect(byKey('study-goal-days'), findsOneWidget);
     expect(find.text(t.study_goal_sheet_active_days_hint), findsOneWidget);

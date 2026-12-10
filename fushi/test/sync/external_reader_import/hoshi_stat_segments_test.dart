@@ -323,7 +323,7 @@ void main() {
         seconds: 60,
         modified: 1,
       );
-      const ExternalReaderSegmentTarget suffixed = ExternalReaderSegmentTarget(
+      final ExternalReaderSegmentTarget suffixed = ExternalReaderSegmentTarget(
         mediaKey: 'Book (2)',
         title: 'Book (2)',
         format: 'epub',

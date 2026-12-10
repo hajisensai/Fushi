@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 
 StatCalendar _kCal = const StatCalendar(
   dayResetHour: 0,

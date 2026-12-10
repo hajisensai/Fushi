@@ -151,6 +151,7 @@ void main() {
       WidgetProfileInput(
         id: 2,
         name: 'Chinese',
+        day: '2026-10-23',
         goals: WidgetGoalsInput(calendar: _kCal),
         srs: WidgetSrsInput(provider: WidgetSrsProvider.anki),
       ),

@@ -1,3 +1,4 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -179,18 +180,21 @@ void main() {
       Iterable<(String, int)> Function(StatSourceKind?) of,
     ) {
       test('$name 跨域合计 = book + video + game', () {
-        final StatActivityBuckets all = bucketActivityByDateKey(of(null), now);
+        final StatActivityBuckets all = bucketActivityByDateKey(
+          of(null),
+          StatWindow(now, _kCal),
+        );
         final StatActivityBuckets book = bucketActivityByDateKey(
           of(StatSourceKind.book),
-          now,
+          StatWindow(now, _kCal),
         );
         final StatActivityBuckets video = bucketActivityByDateKey(
           of(StatSourceKind.video),
-          now,
+          StatWindow(now, _kCal),
         );
         final StatActivityBuckets game = bucketActivityByDateKey(
           of(StatSourceKind.game),
-          now,
+          StatWindow(now, _kCal),
         );
         expect(all.all, book.all + video.all + game.all, reason: '全部');
         expect(all.today, book.today + video.today + game.today, reason: '今日');
@@ -203,13 +207,13 @@ void main() {
   test('分桶按 dateKey 落窗口（今日只算今天那几行）', () {
     final StatActivityBuckets lookups = bucketActivityByDateKey(
       facts.lookupEvents(),
-      now,
+      StatWindow(now, _kCal),
     );
     expect(lookups.today, 23, reason: '10 + 7 + 6，昨天那 1 次不算');
     expect(lookups.all, 24);
     final StatActivityBuckets mined = bucketActivityByDateKey(
       facts.minedEvents(),
-      now,
+      StatWindow(now, _kCal),
     );
     expect(mined.today, 12, reason: '3 + 5 + 4');
     expect(mined.all, 14);

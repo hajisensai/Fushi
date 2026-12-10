@@ -1,3 +1,4 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -437,7 +438,7 @@ void main() {
 
   test('buildGalgameRangeChartData 铺满区间且缺省天为 0', () {
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7),
+      StatWindow(DateTime(2026, 7, 7), _kCal),
       7,
       <String, int>{'2026-07-05': 120},
     );
@@ -458,7 +459,7 @@ void main() {
       ),
     );
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7, 2),
+      StatWindow(DateTime(2026, 7, 7, 2), _kCal),
       7,
       <String, int>{'2026-07-06': 90},
     );

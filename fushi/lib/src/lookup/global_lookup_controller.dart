@@ -56,7 +56,6 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
         PopupSettingsOptions,
         PopupStaticSettingsJs,
         buildPopupStaticSettingsJs;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show popupSideSwipeDismissAllowed, popupTopPullDismissAllowed;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
@@ -78,7 +77,7 @@ import 'package:fushi/src/storage/legacy_support_dir_migration.dart'
     show kFushiLinuxApplicationId;
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame;
+    show FushiDatabase, kStatSourceBook, kStatSourceGame;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show DictionaryMediaRequest, parseDictionaryMediaUrl;
