@@ -4900,6 +4900,40 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     post({ type: 'select', text: data.slice(start, end),
            rect: { x: event.clientX, y: event.clientY, width: 0, height: 0 } });
   });
+  // 词典翻阅的整条阅读（宿主在 <html data-fushi-article> 上标了呈现）：竖排时 frame 的高度
+  // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
+  // 由父页面请求、这里回报目标在 frame 里的位置（父页面看不见沙箱内部）。查词弹窗不走这段。
+  var articleMode = document.documentElement.getAttribute('data-fushi-article') || '';
+  if (articleMode) {
+    var lastWidth = -1;
+    var reportWidth = function () {
+      if (articleMode !== 'vertical') return;
+      var width = Math.ceil(document.documentElement.scrollWidth);
+      if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
+    };
+    document.addEventListener('DOMContentLoaded', function () {
+      reportWidth();
+      try { new ResizeObserver(reportWidth).observe(document.documentElement); }
+      catch (e) { setInterval(reportWidth, 500); }
+      post({ type: 'articleReady' });
+    });
+    if (articleMode === 'vertical') {
+      window.addEventListener('wheel', function (event) {
+        if (event.ctrlKey) return;
+        event.preventDefault();
+        post({ type: 'wheel', dx: event.deltaX, dy: event.deltaY, mode: event.deltaMode });
+      }, { passive: false });
+    }
+    window.addEventListener('message', function (event) {
+      var data = event.data;
+      if (event.source !== parent || !data || data.type !== 'fushi-article-anchor') return;
+      var id = String(data.id || '');
+      var target = document.getElementById(id) || (document.getElementsByName(id)[0] || null);
+      if (!target) return;
+      var rect = target.getBoundingClientRect();
+      post({ type: 'anchor', id: id, x: rect.left, y: rect.top, width: rect.width });
+    });
+  }
 })();`;
 
 function __dictSandboxEnsureListener() {
@@ -5009,6 +5043,11 @@ function __dictSandboxHandleMessage(frame, data) {
         if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, 20000)));
         return;
     }
+    if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
+        data.type === 'articleReady') {
+        __fushiArticleFrameMessage(frame, data);
+        return;
+    }
     if (data.type !== 'link' && data.type !== 'select') return;
     if (!__dictSandboxUserActive(frame)) return;
     const href = `${data.href || ''}`.trim().slice(0, 2048);
@@ -5055,6 +5094,11 @@ function __dictSandboxHandleMessage(frame, data) {
     }
     if (isDangerousDictUrl(href)) return;
     const query = `${data.text || ''}`.trim().slice(0, 128);
+    // 词典翻阅：交原始 href（连同可见文字作退路）给宿主按键路由（spec §6.2）。
+    if (__fushiArticleState() && href) {
+        bridge.callHandler('onEntryLink', href, query, rect);
+        return;
+    }
     if (!query) return;
     bridge.callHandler('onLinkClick', query, rect);
 }
@@ -5152,12 +5196,21 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? ''), theme);
     bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
+    // 词典翻阅的整条阅读：标出呈现（辅助脚本据此报宽度 / 转发滚轮 / 回报锚点），竖排时
+    // 文档根整体 vertical-rl、高度跟 frame（frame 由父页面钉成整屏高）。
+    const article = __fushiArticleState();
+    const articleMode = article ? (article.vertical ? 'vertical' : 'horizontal') : '';
+    const articleCss = articleMode === 'vertical'
+        ? '<style>html{writing-mode:vertical-rl;height:100%;}body{height:100%;}</style>'
+        : '';
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
+        (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
         '><head><meta charset="utf-8">' +
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(dictCss)}</style>` +
+        articleCss +
         __dictSandboxMatchMediaShim(theme) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
@@ -11916,6 +11969,17 @@ function handleGlossaryAnchorClick(event, anchor) {
     }
     // BUG-2456：查询词只取基字，不取振假名（见 linkVisibleBaseText）。
     const query = linkVisibleBaseText(anchor);
+    // 词典翻阅：交原始 href（可见文字作退路）给宿主按键路由（spec §6.2）。
+    if (__fushiArticleState() && href) {
+        const linkRect = anchor.getBoundingClientRect();
+        window.flutter_inappwebview.callHandler('onEntryLink', href, query, {
+            x: linkRect.left,
+            y: linkRect.top,
+            width: linkRect.width,
+            height: linkRect.height,
+        });
+        return;
+    }
     if (!query) return;
     const rect = anchor.getBoundingClientRect();
     window.flutter_inappwebview.callHandler('onLinkClick', query, {
@@ -12145,3 +12209,357 @@ document.addEventListener('scroll', function (event) {
         });
     }, 900);
 }, { passive: true, capture: true });
+
+// ── 词典翻阅：整条阅读呈现 + 查词结果里的「翻阅」桥（spec docs/specs/2026-12-10-mdx-browse-mode.md §6–§7）──
+//
+// 整条阅读（article）：翻阅页的阅读区复用本文件渲染一个键的全部记录。宿主每次推送前调
+// __fushiSetArticle({dictionary, vertical, scale})：不画词头卡片头与词典折叠（词典标识与词头
+// 在宿主工具栏里），该词典强制展开；正文链接交原始 href 给宿主（onEntryLink）；竖排时正文根
+// 整屏高、右→左横向滚动，滚轮 / 方向键 / 翻页键按视口宽翻页（只用 scrollBy + 读尺寸，不读
+// scrollLeft 的正负号：竖排 RTL 横向滚动的 scrollLeft 口径各引擎不同）。查词弹窗从不调它，
+// 行为逐字不变。
+function __fushiArticleState() {
+    const state = typeof window !== 'undefined' ? window.__fushiArticle : null;
+    return state && typeof state === 'object' ? state : null;
+}
+
+const __FUSHI_ARTICLE_STYLE = `
+html.fushi-article #entries-container .entry-header,
+html.fushi-article #entries-container summary.dict-label { display: none !important; }
+html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
+html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
+html.fushi-article-vertical #entries-container {
+    writing-mode: vertical-rl;
+    /* 正交流：竖排块在横排父级里的宽度默认随内容撑开（整条几千 px 宽、不滚动），
+       必须钉成视口宽，横向溢出才落在它自己的滚动条上。zoom 之前的尺寸要除回倍数。 */
+    width: calc(100% / var(--fushi-article-scale, 1));
+    max-width: calc(100% / var(--fushi-article-scale, 1));
+    height: calc(100vh / var(--fushi-article-scale, 1));
+    overflow-x: auto;
+    overflow-y: hidden;
+    box-sizing: border-box;
+}
+html.fushi-article-vertical #entries-container iframe.dict-script-sandbox {
+    height: calc(100vh / var(--fushi-article-scale, 1) - 24px) !important;
+}
+`;
+
+window.__fushiSetArticle = function (options) {
+    const opts = options && typeof options === 'object' ? options : null;
+    const root = document.documentElement;
+    if (!opts) {
+        window.__fushiArticle = null;
+        root.classList.remove('fushi-article', 'fushi-article-vertical');
+        return;
+    }
+    const scale = Number(opts.scale);
+    window.__fushiArticle = {
+        dictionary: `${opts.dictionary || ''}`,
+        vertical: opts.vertical === true,
+        scale: Number.isFinite(scale) && scale > 0 ? Math.min(Math.max(scale, 0.5), 3) : 1,
+    };
+    if (!document.getElementById('fushi-article-style')) {
+        const style = document.createElement('style');
+        style.id = 'fushi-article-style';
+        style.textContent = __FUSHI_ARTICLE_STYLE;
+        (document.head || root).appendChild(style);
+    }
+    root.classList.add('fushi-article');
+    root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
+    root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
+    // 阅读区只有这一本：它的记录一律展开（压过「折叠词典」设置，静态段重发也随之再补）。
+    const dict = window.__fushiArticle.dictionary;
+    const expanded = Array.isArray(window.expandedDictionaryNames)
+        ? window.expandedDictionaryNames : [];
+    if (dict && !expanded.includes(dict)) {
+        window.expandedDictionaryNames = expanded.concat([dict]);
+    }
+    window.__fushiArticlePendingAnchor = null;
+};
+
+function __fushiArticleScroller() {
+    const state = __fushiArticleState();
+    if (state && state.vertical) return __fushiContainer();
+    return document.scrollingElement || document.documentElement;
+}
+
+// 翻一页：dir > 0 往后读，< 0 往回。竖排往后读是向左。
+window.__fushiArticlePage = function (dir) {
+    const scroller = __fushiArticleScroller();
+    if (!scroller) return;
+    const state = __fushiArticleState();
+    const forward = dir > 0 ? 1 : -1;
+    if (state && state.vertical) {
+        const step = Math.max(1, Math.round(scroller.clientWidth * 0.9));
+        scroller.scrollBy({ left: -forward * step, behavior: 'auto' });
+    } else {
+        const step = Math.max(1, Math.round((window.innerHeight || scroller.clientHeight) * 0.9));
+        scroller.scrollBy({ top: forward * step, behavior: 'auto' });
+    }
+};
+
+// 竖排时宿主文档里的滚轮：纵向滚动量翻成横向（向下滚 = 往后读 = 向左）。
+function __fushiArticleWheelBy(deltaX, deltaY, deltaMode) {
+    const scroller = __fushiArticleScroller();
+    if (!scroller) return;
+    const unit = deltaMode === 1 ? 16 : (deltaMode === 2 ? scroller.clientWidth : 1);
+    const dy = Number(deltaY) || 0;
+    const dx = Number(deltaX) || 0;
+    const delta = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
+    const clamped = Math.max(-4000, Math.min(4000, delta * unit));
+    if (clamped) scroller.scrollBy({ left: clamped, behavior: 'auto' });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('wheel', function (event) {
+        const state = __fushiArticleState();
+        if (!state || !state.vertical || event.ctrlKey) return;
+        event.preventDefault();
+        if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+        __fushiArticleWheelBy(event.deltaX, event.deltaY, event.deltaMode);
+    }, { passive: false, capture: true });
+    window.addEventListener('keydown', function (event) {
+        const state = __fushiArticleState();
+        if (!state || event.ctrlKey || event.metaKey || event.altKey) return;
+        let dir = 0;
+        switch (event.key) {
+            case 'PageDown': dir = 1; break;
+            case 'PageUp': dir = -1; break;
+            case ' ': dir = event.shiftKey ? -1 : 1; break;
+            case 'ArrowLeft': dir = state.vertical ? 1 : 0; break;
+            case 'ArrowRight': dir = state.vertical ? -1 : 0; break;
+            default: dir = 0;
+        }
+        if (!dir) return;
+        event.preventDefault();
+        window.__fushiArticlePage(dir);
+    }, true);
+}
+
+// 沙箱 frame 发来的整条阅读消息（见 DICT_SANDBOX_HELPER_JS 末尾）：竖排宽度、滚轮、锚点位置。
+function __fushiArticleFrameMessage(frame, data) {
+    const state = __fushiArticleState();
+    if (!state) return;
+    if (data.type === 'width') {
+        const width = Number(data.value);
+        if (state.vertical && Number.isFinite(width)) {
+            frame.style.width = `${Math.max(0, Math.min(width, 200000))}px`;
+        }
+        return;
+    }
+    if (data.type === 'wheel') {
+        if (state.vertical) __fushiArticleWheelBy(data.dx, data.dy, data.mode);
+        return;
+    }
+    if (data.type === 'articleReady') {
+        const pending = window.__fushiArticlePendingAnchor;
+        if (pending) __fushiArticleAskFrameForAnchor(frame, pending);
+        return;
+    }
+    if (data.type === 'anchor') {
+        // 只认宿主正在等的那个锚点：沙箱脚本不能自己把阅读区滚走。
+        const id = `${data.id || ''}`;
+        if (!id || id !== window.__fushiArticlePendingAnchor) return;
+        window.__fushiArticlePendingAnchor = null;
+        const frameRect = frame.getBoundingClientRect();
+        if (state.vertical) {
+            const scroller = __fushiArticleScroller();
+            if (!scroller) return;
+            const right = frameRect.left + (Number(data.x) || 0) + (Number(data.width) || 0);
+            scroller.scrollBy({ left: right - scroller.getBoundingClientRect().right, behavior: 'auto' });
+        } else {
+            scrollPopupToElementOffset(frame, Math.max(0, Math.min(Number(data.y) || 0, 200000)));
+        }
+    }
+}
+
+function __fushiArticleAskFrameForAnchor(frame, id) {
+    try {
+        frame.contentWindow && frame.contentWindow.postMessage(
+            { type: 'fushi-article-anchor', id: id }, '*');
+    } catch (_) { /* frame 已摘 */ }
+}
+
+// 滚到词条里的锚点（entry://X#id 打开后，或同一词条内的 entry://当前键#id）。先在宿主文档里
+// 找；正文在沙箱 frame 里时请各 frame 回报位置（frame 还没载完的，由它的 articleReady 再问）。
+window.__fushiArticleScrollTo = function (id) {
+    const anchorId = `${id || ''}`;
+    if (!anchorId) return false;
+    const container = __fushiContainer();
+    if (!container) return false;
+    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(anchorId)
+        : anchorId.replace(/["\\]/g, '\\$&');
+    const local = container.querySelector(`[id="${escaped}"], [name="${escaped}"]`);
+    if (local) {
+        window.__fushiArticlePendingAnchor = null;
+        if (typeof local.scrollIntoView === 'function') {
+            local.scrollIntoView({ block: 'start', inline: 'start' });
+        }
+        return true;
+    }
+    window.__fushiArticlePendingAnchor = anchorId;
+    container.querySelectorAll('iframe.dict-script-sandbox').forEach(
+        (frame) => __fushiArticleAskFrameForAnchor(frame, anchorId));
+    return false;
+};
+
+// ── 「翻阅」桥：查词结果里每本可翻阅词典的分组头部「在 X 中翻阅 ↗」、底部「本词典还有」──
+//
+// 宿主（只有查词页结果区）推 __fushiSetBrowseBridge({dicts, labels})，渲染完成后与候选到达时
+// 调 __fushiDecorateBrowseBridges() 幂等地补上按钮；候选由宿主在渲染之后单独检索再推
+// （__fushiSetBrowseCandidates），绝不拖慢查词本身。没推过桥（弹窗、扩展）时什么都不画。
+window.__fushiSetBrowseBridge = function (bridge) {
+    window.__fushiBrowseBridge = bridge && typeof bridge === 'object' && Array.isArray(bridge.dicts)
+        ? bridge : null;
+    window.__fushiBrowseCandidates = {};
+    window.__fushiDecorateBrowseBridges();
+};
+
+window.__fushiSetBrowseCandidates = function (candidates) {
+    window.__fushiBrowseCandidates = candidates && typeof candidates === 'object' ? candidates : {};
+    window.__fushiDecorateBrowseBridges();
+};
+
+function __fushiBrowseLabel(template, values) {
+    return `${template || ''}`.replace(/\{(\w+)\}/g, (_, name) =>
+        Object.prototype.hasOwnProperty.call(values, name) ? `${values[name]}` : '');
+}
+
+function __fushiBrowseOpen(event, dict, key) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const bridge = window.flutter_inappwebview;
+    if (bridge && typeof bridge.callHandler === 'function') {
+        bridge.callHandler('openInBrowse', dict, key);
+    }
+}
+
+function __fushiBrowseCandidateKey(expression, dict) {
+    return `${expression}\u0000${dict}`;
+}
+
+window.__fushiDecorateBrowseBridges = function () {
+    const bridge = window.__fushiBrowseBridge;
+    const container = __fushiContainer();
+    if (!container) return 0;
+    if (!bridge) {
+        container.querySelectorAll('.fushi-browse-open, .fushi-browse-more').forEach((n) => n.remove());
+        return 0;
+    }
+    const dicts = new Set(bridge.dicts.map((d) => `${d}`));
+    const labels = bridge.labels && typeof bridge.labels === 'object' ? bridge.labels : {};
+    const names = bridge.displayNames && typeof bridge.displayNames === 'object'
+        ? bridge.displayNames : {};
+    const entries = Array.isArray(window.lookupEntries) ? window.lookupEntries : [];
+    const domIndex = Array.isArray(window._entryDomIndex) ? window._entryDomIndex : [];
+    const entryEls = Array.from(container.children || []).filter(
+        (node) => node.classList && node.classList.contains('entry'));
+    const candidates = window.__fushiBrowseCandidates || {};
+    let decorated = 0;
+    for (let i = 0; i < entries.length; i++) {
+        const dom = domIndex[i];
+        const entryEl = typeof dom === 'number' && dom >= 0 ? entryEls[dom] : null;
+        const expression = entries[i] && entries[i].expression;
+        if (!entryEl || !expression) continue;
+        entryEl.querySelectorAll('details.glossary-group').forEach((group) => {
+            const summary = group.querySelector('summary.dict-label');
+            const wrapper = group.querySelector('[data-dictionary]');
+            const dict = wrapper ? wrapper.getAttribute('data-dictionary') : '';
+            if (!summary || !wrapper || !dict || !dicts.has(dict)) return;
+            if (!summary.querySelector('.fushi-browse-open')) {
+                const name = names[dict] || dict;
+                const button = el('button', {
+                    className: 'fushi-browse-open',
+                    type: 'button',
+                    title: __fushiBrowseLabel(labels.open, { name }),
+                });
+                button.setAttribute('data-dict', dict);
+                button.setAttribute('aria-label', __fushiBrowseLabel(labels.open, { name }));
+                button.appendChild(el('span', {
+                    className: 'fushi-browse-open-long',
+                    textContent: __fushiBrowseLabel(labels.open, { name }),
+                }));
+                button.appendChild(el('span', {
+                    className: 'fushi-browse-open-short',
+                    textContent: `${labels.openShort || ''}`,
+                }));
+                button.appendChild(el('span', { className: 'fushi-browse-arrow', textContent: '↗' }));
+                button.addEventListener('mousedown', (e) => e.preventDefault());
+                button.addEventListener('click', (e) => __fushiBrowseOpen(e, dict, expression));
+                summary.appendChild(button);
+                decorated++;
+            }
+            const info = candidates[__fushiBrowseCandidateKey(expression, dict)];
+            let existing = null;
+            for (const child of Array.from(wrapper.children || [])) {
+                if (child.classList && child.classList.contains('fushi-browse-more')) existing = child;
+            }
+            if (!info || !Array.isArray(info.rows) || (!info.rows.length && !info.more)) {
+                if (existing) existing.remove();
+                return;
+            }
+            if (existing && existing.getAttribute('data-for') === expression) return;
+            if (existing) existing.remove();
+            const more = el('div', { className: 'fushi-browse-more' });
+            more.setAttribute('data-for', expression);
+            more.appendChild(el('span', {
+                className: 'fushi-browse-more-label',
+                textContent: `${labels.alsoHere || ''}`,
+            }));
+            info.rows.forEach((row) => {
+                const key = `${row}`;
+                const chip = el('button', { className: 'fushi-browse-chip', type: 'button', textContent: key });
+                chip.addEventListener('mousedown', (e) => e.preventDefault());
+                chip.addEventListener('click', (e) => __fushiBrowseOpen(e, dict, key));
+                more.appendChild(chip);
+            });
+            const total = Number(info.more) || 0;
+            if (total > 0) {
+                const chip = el('button', {
+                    className: 'fushi-browse-chip fushi-browse-chip-more',
+                    type: 'button',
+                    textContent: __fushiBrowseLabel(labels.more, { count: total }),
+                });
+                chip.addEventListener('mousedown', (e) => e.preventDefault());
+                chip.addEventListener('click', (e) => __fushiBrowseOpen(e, dict, expression));
+                more.appendChild(chip);
+            }
+            wrapper.appendChild(more);
+            decorated++;
+        });
+    }
+    __fushiEnsureBrowseBridgeStyle();
+    return decorated;
+};
+
+function __fushiEnsureBrowseBridgeStyle() {
+    if (document.getElementById('fushi-browse-bridge-style')) return;
+    const style = document.createElement('style');
+    style.id = 'fushi-browse-bridge-style';
+    style.textContent = `
+summary.dict-label .fushi-browse-open {
+    margin-inline-start: 8px; display: inline-flex; align-items: center; gap: 4px;
+    height: 28px; padding: 0 12px; border: 0; border-radius: 14px; cursor: pointer;
+    font-family: inherit; font-size: 12px; line-height: 1; white-space: nowrap;
+    background: var(--md-sys-color-secondary-container, rgba(127,127,127,.18));
+    color: var(--md-sys-color-on-secondary-container, inherit);
+}
+html.fushi-m3e summary.dict-label .fushi-browse-open { margin-inline-start: auto; }
+summary.dict-label .fushi-browse-open-short { display: none; }
+@media (max-width: 480px) {
+    summary.dict-label .fushi-browse-open-long { display: none; }
+    summary.dict-label .fushi-browse-open-short { display: inline; }
+}
+.fushi-browse-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
+.fushi-browse-more-label { opacity: .7; font-size: .85em; }
+.fushi-browse-chip {
+    height: 28px; padding: 0 10px; border-radius: 14px; cursor: pointer; font: inherit; font-size: .85em;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(127,127,127,.4));
+    background: transparent; color: inherit;
+}
+.fushi-browse-chip-more { color: var(--md-sys-color-primary, inherit); }
+`;
+    (document.head || document.documentElement).appendChild(style);
+}
