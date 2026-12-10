@@ -309,7 +309,9 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
               ? null
               : (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
           expression: headword?.expression,
           reading: headword?.reading,
           originSourceId: _favoriteOriginSourceId,
@@ -511,7 +513,9 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
           normCharOffset: anchor.ms,
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
           originSourceId: _favoriteOriginSourceId,
           originLocator: _favoriteOriginLocatorFor(anchor.bookUid),
           primarySubtitle: tracks?.primary,

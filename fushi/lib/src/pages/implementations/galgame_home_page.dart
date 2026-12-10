@@ -12,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/media/display_title.dart';
@@ -319,7 +321,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final List<int> days = galgameRecentDaySeconds(
       facts.dailyGames,
       visibleIds: <String>{for (final GalgameEntry g in games) g.id},
-      window: StatWindow(DateTime.now(), _appModel.prefsRepo.statCalendar),
+      window: StatWindow(DateTime.now(), ref.read(activeStatCalendarProvider)),
     );
     return _GameKpis(
       totalGames: games.length,
@@ -356,7 +358,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
           title: g.displayName,
           mediaKey: g.id,
           // 与真实活动行同一语义：时刻所属的统计日（BUG-5700）。
-          dateKey: _appModel.prefsRepo.statCalendar.dateKeyOf(g.addedAt),
+          dateKey: ref.read(activeStatCalendarProvider).dateKeyOf(g.addedAt),
           timestampMs: g.addedAt.millisecondsSinceEpoch,
         ),
     ];
@@ -657,7 +659,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final DateTime now = DateTime.now();
     final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
       now,
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     );
     final String todayKey = dayKeys.today;
     final String yesterdayKey = dayKeys.yesterday;
@@ -1132,7 +1134,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final DateTime now = DateTime.now();
     final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
       now,
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     );
     final String todayKey = dayKeys.today;
     final String yesterdayKey = dayKeys.yesterday;
@@ -1314,7 +1316,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final DateTime now = DateTime.now();
     final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
       now,
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     );
     final String todayKey = dayKeys.today;
     final String yesterdayKey = dayKeys.yesterday;
@@ -1721,7 +1723,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final DateTime now = DateTime.now();
     final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
       now,
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     );
     final String todayKey = dayKeys.today;
     final String yesterdayKey = dayKeys.yesterday;

@@ -44,6 +44,13 @@ final class StatCalendar {
     ),
   );
 
+  /// 历法读自的偏好键（[StatCalendar.fromPrefs] 读的正是这两项）。按键订阅偏好变化的
+  /// 一方（激活配置历法的 Riverpod 入口）只经这里认键，不另写键名。
+  static const Set<String> prefKeys = <String>{
+    kStatDayResetHourPrefKey,
+    kStatWeekStartPrefKey,
+  };
+
   static const int dayResetHourMin = 0;
   static const int dayResetHourMax = 23;
 

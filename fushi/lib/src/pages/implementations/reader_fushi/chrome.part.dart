@@ -3617,6 +3617,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 本书今日 / 累计：只经统一事实面 `loadStatFacts`（统计域 v92 读取纪律）。
   Future<ReaderBookStatTotals> _loadReaderBookStatTotals() async {
+    // 窗口按激活配置的历法；await 之前取（侧栏关掉后 ref 不再可读）。
+    final StatCalendar calendar = ref.read(activeStatCalendarProvider);
     // includeCounters：今天的查词 / 制卡数从 per-book 计数面切（`lookup_mining_counters`）。
     // 只读本书（m5：全量读在大库上每开一次侧栏都要几百毫秒）。
     final StatFacts facts = await loadStatFacts(
@@ -3634,7 +3636,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       counters: facts.counters.lookupCounters,
       bookKey: widget.bookKey,
       title: _session.book?.title,
-      window: StatWindow(DateTime.now(), appModel.prefsRepo.statCalendar),
+      window: StatWindow(DateTime.now(), calendar),
     );
   }
 
@@ -4362,7 +4364,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       normCharLength: sentenceRange?.length,
       // BUG-893：补 dateKey，否则阅读统计「收藏语句」计数恒为 0（视频收藏路径早已带
       // dateKey，唯独书内收藏漏了）。source 用默认（书籍），与统计分桶口径一致。
-      dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
+      dateKey: await appModel.database.resolveActiveStatDateKey(DateTime.now()),
       expression: headword?.expression,
       reading: headword?.reading,
       // 反馈 fMicnouU6V：用户在「高亮样式 → 收藏」里选的新收藏颜色。

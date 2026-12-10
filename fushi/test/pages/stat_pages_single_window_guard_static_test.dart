@@ -71,10 +71,14 @@ void main() {
       isTrue,
     );
     expect(src, contains('slot: #midnightReload'));
+    // 窗口 = 本轮加载的锚时刻 + 此刻的历法：锚时刻只在字段初值与每轮载入时定，
+    // 不在 build 里现取 DateTime.now() 建窗口。
     expect(
       RegExp(r'StatWindow\(\s*DateTime\.now\(\),').allMatches(src).length,
-      1,
-      reason: 'BUG-2219：首页里 StatWindow(DateTime.now()) 只许出现在字段初值',
+      0,
+      reason: 'BUG-2219：首页的窗口只从锚时刻 _statAnchor 建',
     );
+    expect(src, contains('StatWindow(_statAnchor, calendar)'));
+    expect(src, contains('DateTime _statAnchor = DateTime.now();'));
   });
 }

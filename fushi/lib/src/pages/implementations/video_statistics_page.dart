@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
@@ -64,7 +66,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   /// （BUG-2219）；跨午夜由 [_midnightReload] 整页重聚合。
   late StatWindow _window = StatWindow(
     DateTime.now(),
-    appModelNoUpdate.prefsRepo.statCalendar,
+    ref.read(activeStatCalendarProvider),
   );
   Timer? _midnightReload;
 
@@ -126,6 +128,14 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   @override
   void initState() {
     super.initState();
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_loadFromDatabase());
+    });
     listenTo(_rangeSelection, _onRangeChanged);
     schedulePostFrame((_) => _syncAndLoad());
   }
@@ -232,7 +242,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       };
       _primaryCollectionByEntry = await db.getPrimaryCollectionIdByEntry();
       final DateTime now = DateTime.now();
-      _window = StatWindow(now, appModelNoUpdate.prefsRepo.statCalendar);
+      _window = StatWindow(now, ref.read(activeStatCalendarProvider));
       _armMidnightReload(now);
       // 计数面（查词 / 制卡 / 收藏）与事实面同一次加载：总览 tab 的跨域数字必须
       // 恰好等于阅读 tab 与本 tab 之和，各页各查一遍就会在口径漂移时静默对不上。

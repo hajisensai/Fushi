@@ -43,6 +43,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
@@ -696,7 +698,7 @@ typedef _WeekBarsData = ({
 class _HomeDashboardSnapshot {
   const _HomeDashboardSnapshot({
     required this.profileId,
-    required this.statWindow,
+    required this.statAnchor,
     required this.videos,
     required this.games,
     required this.tracking,
@@ -718,7 +720,10 @@ class _HomeDashboardSnapshot {
   /// 这轮聚合所属的激活 Profile（统计按 Profile 隔离）。快照只在同一 Profile 下
   /// 复用：切了配置后旧快照不能当当前配置的数据显示（反馈 FH1toxJJxz）。
   final int profileId;
-  final StatWindow statWindow;
+
+  /// 这轮聚合的锚时刻（[StatWindow.now]）。只存锚时刻不存窗口：窗口的历法取此刻激活
+  /// 配置的（[_HomeDashboardPageState._statWindow]），快照不把旧历法带回来。
+  final DateTime statAnchor;
   final List<VideoBookRow> videos;
   final List<GalgameEntry> games;
   final MediaTrackingHomeSnapshot tracking;
@@ -969,10 +974,25 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// **本轮加载时**的统计窗口（今日目标 / 近 7 日日均都用它，BUG-2219：此前目标
   /// 卡在 build 时现算 todayKey，跨午夜后分子对着新的一天、热力图等仍是旧聚合）。
   /// 跨午夜由 [_armMidnightReload] 触发一次 [_scheduleReload] 整页重拉。
-  late StatWindow _statWindow = StatWindow(
-    DateTime.now(),
-    ref.read(appProvider).prefsRepo.statCalendar,
-  );
+  ///
+  /// 窗口 = 本轮加载的锚时刻 [_statAnchor] + **此刻**激活配置的历法
+  /// （[activeStatCalendarProvider]）。历法不随载入 / 快照缓存：改了日界 / 周起始日
+  /// （含首次开复习补写的默认 4 点）后窗口当场按新历法算、与目标输入用的偏好是同一份，
+  /// 聚合由 [initState] 里对历法的监听整页重拉（与设置页目标进度同一做法）。
+  StatWindow get _statWindow {
+    final StatCalendar calendar = ref.read(activeStatCalendarProvider);
+    final StatWindow? cached = _statWindowCache;
+    if (cached != null &&
+        cached.now == _statAnchor &&
+        cached.calendar == calendar) {
+      return cached;
+    }
+    return _statWindowCache = StatWindow(_statAnchor, calendar);
+  }
+
+  /// 本轮加载的锚时刻（BUG-2219：今日 / 近 N 天都从同一时刻派生）。
+  DateTime _statAnchor = DateTime.now();
+  StatWindow? _statWindowCache;
 
   /// 首次 [_loadDashboardData] 是否已结束（成功或 fail-open 都算）。
   ///
@@ -1022,6 +1042,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   void initState() {
     super.initState();
     listenTo(homeWidgetEditRequested, _onWidgetEditRequested);
+    // 激活配置的统计历法变了（用户改日界 / 周起始日、开复习补写默认 4 点、切配置）：
+    // [_statWindow] 当场按新历法算，按旧历法聚合的热力图 / 时长窗口整页重拉。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next) _scheduleReload();
+    });
     // 设置页「编辑首页」在本页建出来之前就发了请求（首页 tab 首次进入）。
     schedulePostFrame((Duration _) => _onWidgetEditRequested());
     // 有上一轮快照：首帧直接用它渲染（骨架只在「本进程第一次进首页」出现），
@@ -1307,7 +1335,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final DateTime loadedAt = DateTime.now();
     final StatWindow statWindow = StatWindow(
       loadedAt,
-      appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     );
     _armMidnightReload(statWindow);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
@@ -1432,7 +1460,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (generation != _loadGeneration) return;
     final _HomeDashboardSnapshot snapshot = _HomeDashboardSnapshot(
       profileId: profileId,
-      statWindow: statWindow,
+      statAnchor: loadedAt,
       videos: videos,
       games: games,
       tracking: tracking,
@@ -1461,7 +1489,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 不在快照里，由 [_loadRemoteDashboardData] 增量到达。
   void _applySnapshot(_HomeDashboardSnapshot s) {
     _shownProfileId = s.profileId;
-    _statWindow = s.statWindow;
+    _statAnchor = s.statAnchor;
     _allVideos = s.videos;
     _allGames = s.games;
     _allTracking = s.tracking;

@@ -32,9 +32,10 @@ void main() {
 
     test('收藏句子来源标 video、记 dateKey=今日键', () {
       expect(src, contains('source: kFavoriteSentenceSourceVideo'));
+      // 今日键取写入侧激活配置的统计日（与 DB 层派生 dateKey 同一来源）。
       expect(
-        src,
-        contains('dateKey: statTodayKey(appModel.prefsRepo.statCalendar)'),
+        src.replaceAll(RegExp(r'\s+'), ''),
+        contains('dateKey:awaitappModel.database.resolveActiveStatDateKey('),
       );
       expect(src, contains('_toggleFavoriteSentenceForVideo'));
     });

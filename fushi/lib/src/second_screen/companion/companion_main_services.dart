@@ -17,6 +17,8 @@ import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/settings_index.dart' show settingsIndexContext;
@@ -80,7 +82,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final FushiDatabase db = appModel.database;
   final StatWindow window = StatWindow(
     DateTime.now(),
-    appModel.prefsRepo.statCalendar,
+    ref.read(activeStatCalendarProvider),
   );
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
@@ -248,7 +250,7 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
     collectSummary: () => collectCompanionDailySummary(ref),
     nowPlaying: nowPlaying,
     untilNextDay: (DateTime now) =>
-        appModel.prefsRepo.statCalendar.untilNextBoundary(now),
+        ref.read(activeStatCalendarProvider).untilNextBoundary(now),
     countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
     onMined: _showCompanionMinedOnTop,
   );

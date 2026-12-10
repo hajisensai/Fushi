@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/media/display_title.dart';
@@ -60,7 +62,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   /// （BUG-2219）；跨午夜由 [_midnightReload] 整页重聚合。
   late StatWindow _window = StatWindow(
     DateTime.now(),
-    appModelNoUpdate.prefsRepo.statCalendar,
+    ref.read(activeStatCalendarProvider),
   );
   Timer? _midnightReload;
 
@@ -109,6 +111,14 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   @override
   void initState() {
     super.initState();
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_load());
+    });
     listenTo(_rangeSelection, _onRangeChanged);
     schedulePostFrame((_) => _load());
   }
@@ -174,7 +184,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       final List<GalgameEntry> games = await _repo.load();
       final FushiDatabase db = appModelNoUpdate.database;
       final DateTime now = DateTime.now();
-      _window = StatWindow(now, appModelNoUpdate.prefsRepo.statCalendar);
+      _window = StatWindow(now, ref.read(activeStatCalendarProvider));
       _armMidnightReload(now);
       // 时段明细要 per-game × per-day 事实行：统一事实面是唯一读取入口
       // （legacy hook 字数行 + galgame_sessions 段都在里面归一）。计数面与事实面

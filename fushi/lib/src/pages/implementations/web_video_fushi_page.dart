@@ -15,6 +15,8 @@ import 'package:media_kit_video/media_kit_video.dart'
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
@@ -84,8 +86,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show
         RemoteFavoriteVideoPage,
@@ -647,9 +647,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     return true;
   }
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
     _controller.bindSeekBackend(_seekLedger);
     attachLookupCounter(_popup);
     // 生命周期 → [_studyClockGate]（本页不是 WidgetsBindingObserver）。
@@ -1190,7 +1197,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         // + 阅读面同一空闲设置）——网页档只是换了播放宿主，统计语义不该因此分叉。
         clock: StudyClock(
           database: db,
-          calendar: () => _appModel.prefsRepo.statCalendar,
+          calendar: _activeStatCalendar,
           mediaKind: kActivityMediaVideo,
           mediaKey: widget.bookUid,
           title: row.title,
@@ -2150,7 +2157,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           normCharOffset: cue.startMs,
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(_appModel.prefsRepo.statCalendar),
+          dateKey: await _appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
           primarySubtitle: tracks?.primary,
           secondarySubtitle: tracks?.secondary,
         ),

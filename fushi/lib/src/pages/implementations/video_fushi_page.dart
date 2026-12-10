@@ -557,6 +557,8 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/models/audio_controller.dart';
@@ -4417,9 +4419,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _displayClaimRelease;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
     // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
     onTeardown(_presence.dispose);
     // 诊断时间轴（2026-09-22，用户：分析视频为什么卡顿 / 查词为什么卡）。探针自己判
@@ -8182,7 +8191,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             // 每集独立页面（pushReplacement 换集）→ _activeBookUid 恒为当前集。
             clock: StudyClock(
               database: db,
-              calendar: () => appModel.prefsRepo.statCalendar,
+              calendar: _activeStatCalendar,
               mediaKind: kActivityMediaVideo,
               mediaKey: uid,
               title: title,

@@ -47,6 +47,8 @@ import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/mining/galgame_repository.dart'
     show GalgameRepository;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
@@ -258,8 +260,9 @@ class WidgetSnapshotSource {
       '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
       encodeStudyGoals(appModel.prefsRepo.studyGoals),
-      // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.prefsRepo.statWeekStart,
+      // 统计历法（一周从星期几开始 + 日界）：每周目标的窗口、热力图的星期对齐与
+      // 「今天」都跟着它。
+      '${_ref.read(activeStatCalendarProvider)}',
       appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
       appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
@@ -326,7 +329,10 @@ class WidgetSnapshotSource {
     final ModuleVisibility modules = appModel.moduleVisibility;
     final DateTime now = DateTime.now();
     // 激活配置的窗口（顶层块）；其他配置各按自己的历法建窗口（[_collectOtherProfiles]）。
-    final StatWindow window = StatWindow(now, appModel.prefsRepo.statCalendar);
+    final StatWindow window = StatWindow(
+      now,
+      _ref.read(activeStatCalendarProvider),
+    );
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
     final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
@@ -987,7 +993,7 @@ class WidgetSnapshotSource {
       final SrsDayContext srsDay = await store.dayContext();
       // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
       final String day =
-          '${_ref.read(appProvider).prefsRepo.statCalendar.dateKeyOf(DateTime.fromMillisecondsSinceEpoch(nowMs))}'
+          '${_ref.read(activeStatCalendarProvider).dateKeyOf(DateTime.fromMillisecondsSinceEpoch(nowMs))}'
           '/${srsDay.dayIndexOf(nowMs)}';
       final _SrsStatsDigest? cached = _srsStatsCache[store.profileUid];
       if (cached != null &&

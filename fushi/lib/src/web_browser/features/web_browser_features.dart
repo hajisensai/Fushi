@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
@@ -32,8 +33,13 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 /// [closeTab] 是浏览页关标签页的入口（手机遥控「关闭视频」用）。
 /// [lookup] 是浏览页的查词控制器（扩展宿主把网页视频字幕的查词交给它）；
 /// [openExtensionSettings] 由浏览页用自己的 context 推「浏览器设置」的扩展分组。
+///
+/// [statCalendar]：学习时钟段 dateKey 的统计历法读取器（激活配置）。由页面在
+/// initState 里绑到 ProviderContainer 上传进来——时钟活得比页面的 `ref` 长（关页后的
+/// 收尾 flush），不在这里经 `ref` / AppModel 现取。
 List<WebBrowserFeature> buildWebBrowserFeatures(
   WidgetRef ref, {
+  required StatCalendar Function() statCalendar,
   SrsCardLookupController? lookup,
   void Function(WebBrowserTab tab)? closeTab,
   void Function()? openExtensionSettings,
@@ -115,7 +121,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
       clockFactory: ({required String mediaKey, required String title}) =>
           StudyClockWebPort(
             database: app.database,
-            calendar: () => app.prefsRepo.statCalendar,
+            calendar: statCalendar,
             mediaKey: mediaKey,
             title: title,
             idleTimeout: app.prefsRepo.readingIdleTimeout,

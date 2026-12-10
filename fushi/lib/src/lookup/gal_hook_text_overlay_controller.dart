@@ -261,7 +261,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   late final GalLineTtsPlayer _tts = GalLineTtsPlayer(
     settings: () => _ttsSettings,
     voiceContext: _lineTtsVoiceContext,
-    services: () => TtsServices.of(_appModel!.prefsRepo),
+    services: () => TtsServices.of(_prefs),
   )..speaking.addListener(_onTtsSpeakingChanged);
 
   /// 台词 TTS 的声音上下文（按游戏 / 按语言选声音用）。游戏身份取会话的捕获 exe
@@ -353,6 +353,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 与实时台词列表的行内试听同一上限。
   static const int _replayMaxMs = 15000;
 
+  /// 本控制器 [start] 之后读的偏好（AppModel 当前一代已装载的仓库；换代后现取新的）。
+  /// 台词 TTS 与游玩时钟的统计历法都经它，不在各处各写一遍 `_appModel!.prefsRepo`。
+  PreferencesRepository get _prefs => _appModel!.prefsRepo;
+
   Future<void> start({required AppModel appModel}) async {
     if (_started || !isSupported) return;
     _started = true;
@@ -362,7 +366,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     // （或测试替身无 DB）则返回 null 跳过本次落库，不在 start 急切解引用 late 字段。
     _session.attachActivityDatabase(
       () => appModel.isInitialised ? appModel.database : null,
-      calendar: () => appModel.prefsRepo.statCalendar,
+      calendar: () => _prefs.statCalendar,
     );
     // 窗口超分编排器：唯一的注入点。档位**每局重新读**（每游戏各自一档，见下）。
     // Magpie 只从 Fushi 随包归档安装，不持有下载确认 UI。未注入时会话侧全是

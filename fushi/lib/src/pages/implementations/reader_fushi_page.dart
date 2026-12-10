@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui show Image;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -58,6 +59,8 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;
@@ -160,7 +163,6 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebViewState, MinePopupResult;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/reader/audio_highlight_style.dart';
@@ -2556,9 +2558,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _liveHooksRelease;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
     // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
     onTeardown(_presence.close);
     // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
@@ -2575,7 +2584,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _studyClock = ReaderStudyClockController(
       createClock: () => StudyClock(
         database: appModel.database,
-        calendar: () => appModel.prefsRepo.statCalendar,
+        calendar: _activeStatCalendar,
         mediaKind: kActivityMediaBook,
         mediaKey: widget.bookKey,
         title: _session.book?.title ?? widget.bookKey,
