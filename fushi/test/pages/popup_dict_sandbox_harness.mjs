@@ -715,6 +715,46 @@ try {
     passed++;
   }
 
+  step('18');
+  // 18. 无可见内容的记录收起（BUG-6036）：同一 headword 的多条记录里，静态空记录、只有脚本的
+  //     占位记录（脚本跑完也没产出）连同序号收起；脚本稍后才填内容的记录照常显示；只剩一条
+  //     可见时不编号。
+  {
+    const items = [
+      '<div></div>',
+      '<div data-stub="1"><script>0;</script></div>',
+      '<div id="late"></div><script>setTimeout(function(){document.getElementById("late").textContent="late text";},300);</script>',
+      '<p>real text</p>',
+    ];
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ${JSON.stringify(items)}.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      await ${SETTLE};
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        lis()[2].style.display === 'none';) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 600));
+      return { hidden: lis().map((li) => li.style.display === 'none'), listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(r.hidden, [true, true, false, false],
+      `empty and script-only records collapse; late-filled and static records stay (${JSON.stringify(r)})`);
+    assert.equal(r.listStyle, '', `two visible records keep their numbering (${JSON.stringify(r)})`);
+    const single = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ['<div></div>', '<p>only</p>'].map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      await ${SETTLE};
+      return { hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none'),
+        listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
+      `a single visible record is not numbered (${JSON.stringify(single)})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

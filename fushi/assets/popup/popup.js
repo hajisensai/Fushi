@@ -4554,12 +4554,33 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     }
     return false;
   }
+  // 记录渲染完（含词典脚本的产出）仍没有可见文字、也没有图片 / 媒体 / 表单控件：父页面把
+  // 这一条连同它的序号收起（BUG-6036）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
+  var MEDIA = 'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe';
+  // 没字、没媒体，且整体不占高度——只有背景色 / 边框的色块也是给人看的内容，不算空。
+  function isEmpty() {
+    var body = document.body;
+    if (!body) return true;
+    if (body.scrollHeight > 1) return false;
+    if (/\\S/.test(body.innerText || '')) return false;
+    var media = body.querySelectorAll(MEDIA);
+    for (var i = 0; i < media.length; i++) {
+      if (media[i].getClientRects().length) return false;
+    }
+    return true;
+  }
+  var lastEmpty = null;
   function reportHeight() {
     var root = document.documentElement;
     var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
     var vertical = isVertical();
+    var empty = isEmpty();
     var key = vertical ? 'vertical' : height;
-    if (key !== lastHeight) { lastHeight = key; post({ type: 'height', value: height, vertical: vertical }); }
+    if (key !== lastHeight || empty !== lastEmpty) {
+      lastHeight = key;
+      lastEmpty = empty;
+      post({ type: 'height', value: height, vertical: vertical, empty: empty });
+    }
   }
   // 竖排时纵向滚轮翻成横向：读竖排就是从右往左翻；翻到头不拦，让外层照常滚。
   window.addEventListener('wheel', function (event) {
@@ -4933,6 +4954,10 @@ function __dictSandboxHandleMessage(frame, data) {
             const target = vertical ? __dictSandboxVerticalHeight() : height;
             frame.toggleAttribute('data-vertical', vertical);
             frame.style.height = `${Math.max(0, Math.min(target, 20000))}px`;
+            if (typeof data.empty === 'boolean') {
+                const content = frame.closest('.glossary-content');
+                if (content) __fushiApplyGlossaryEmpty(content, data.empty);
+            }
             // 同一个回调里先撑高再撤静态副本：中间不经过绘制，不会露出空白。
             __dictSandboxReveal(frame);
         }
@@ -8246,6 +8271,46 @@ function __fushiRemoteDictGlyph() {
     return glyph;
 }
 
+// BUG-6036：MDict 一个 headword 下可以有多条记录，有的记录渲染出来什么都没有（只有
+// <script> / <link> 的占位记录）。照样画出来就是一个空的「1.」。这类记录连同序号收起；
+// 判据只看渲染结果有没有可见文字或媒体，不认任何词典。带脚本的记录先按静态副本判，
+// 沙箱跑完词典脚本后按它回报的 empty 更正（__dictSandboxHandleMessage）。
+const __FUSHI_GLOSSARY_MEDIA =
+    'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe:not(.dict-script-sandbox)';
+
+// 静态判据比沙箱保守：还没上屏量不了高度，所以带 class / style / id 的元素（可能靠样式表
+// 画出色块、图标）一律当作有内容，只收起真正光秃秃的记录。
+function __fushiGlossaryNodeEmpty(root) {
+    if (root.querySelector(__FUSHI_GLOSSARY_MEDIA)) return false;
+    for (const element of root.querySelectorAll('[class],[style],[id]')) {
+        if (element.closest('.dict-script-sandbox')) continue;
+        if (!/^(?:LINK|META|SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(element.tagName)) return false;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent && parent.closest('script,style,template,noscript')) continue;
+        if (/\S/.test(node.data)) return false;
+    }
+    return true;
+}
+
+function __fushiApplyGlossaryEmpty(content, empty) {
+    const item = content.parentElement;
+    if (!item) return;
+    // 有释义标签（词性等）的记录不算空：标签本身就是要给人看的内容。
+    const hide = empty && !item.querySelector(':scope > .glossary-tags');
+    item.toggleAttribute('data-fushi-empty-record', hide);
+    item.style.display = hide ? 'none' : '';
+    const list = item.parentElement;
+    if (list && list.tagName === 'OL') {
+        // 只剩一条可见时不编号，和单条记录的排法一致。
+        const visible = [...list.children].filter((li) => !li.hasAttribute('data-fushi-empty-record')).length;
+        list.style.listStyle = visible <= 1 ? 'none' : '';
+        list.style.paddingInlineStart = visible <= 1 ? '0' : '';
+    }
+}
+
 function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts) {
     const details = el('details', { className: 'glossary-group' });
     // BUG-2158：折叠是**三态**，优先级 显式展开 > 显式折叠 > 继承。
@@ -8433,6 +8498,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             li.appendChild(content);
             ol.appendChild(li);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
             prevTags = currentTags;
         });
         dictWrapper.appendChild(ol);
@@ -8448,6 +8514,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             wrapper.appendChild(content);
             dictWrapper.appendChild(wrapper);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
         });
     }
     
