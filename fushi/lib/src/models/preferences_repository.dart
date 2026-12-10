@@ -5907,6 +5907,65 @@ class PreferencesRepository extends ChangeNotifier
     await setPref(dictStyleRulesPrefKey, raw);
   }
 
+  // ── 词典翻阅：隐藏的键前缀（spec 2026-12-10-mdx-browse-mode D17）──────────
+  //
+  // 按词典名存 `{词典名: [前缀, ...]}`。前缀按原始键的字节前缀、区分大小写匹配，只影响
+  // 翻阅（检索 / 列表 / 分段 / 付録），不影响查词与按键取释义；原样传给
+  // `FushiDicts.headword*` 的 `hiddenKeyPrefixes`。默认全空（不内置任何前缀）。
+
+  /// 全部词典的隐藏前缀（没配的词典不出现）。坏值记诊断后当空表。
+  Map<String, List<String>> get dictBrowseHiddenKeyPrefixes {
+    final String raw = prefOf<String>('dict_browse_hidden_key_prefixes', '');
+    if (raw.isEmpty) return <String, List<String>>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return <String, List<String>>{
+          for (final MapEntry<Object?, Object?> e in decoded.entries)
+            if (e.value is List)
+              '${e.key}': <String>[
+                for (final Object? v in e.value! as List)
+                  if (v is String && v.isNotEmpty) v,
+              ],
+        };
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.dictBrowseHiddenKeyPrefixes.decode',
+        e,
+        stack,
+      );
+    }
+    return <String, List<String>>{};
+  }
+
+  /// [dictionaryName] 的隐藏前缀；没配返回空表。
+  List<String> dictBrowseHiddenKeyPrefixesOf(String dictionaryName) =>
+      dictBrowseHiddenKeyPrefixes[dictionaryName] ?? const <String>[];
+
+  /// 整体写回 [dictionaryName] 的隐藏前缀（去掉空串、去重、保持顺序）；空表删除该词典。
+  Future<void> setDictBrowseHiddenKeyPrefixes(
+    String dictionaryName,
+    List<String> prefixes,
+  ) async {
+    final Map<String, List<String>> map = dictBrowseHiddenKeyPrefixes;
+    final List<String> cleaned = <String>[
+      ...<String>{
+        for (final String p in prefixes)
+          if (p.isNotEmpty) p,
+      },
+    ];
+    if (cleaned.isEmpty) {
+      if (map.remove(dictionaryName) == null) return;
+    } else {
+      map[dictionaryName] = cleaned;
+    }
+    await setPref(
+      'dict_browse_hidden_key_prefixes',
+      map.isEmpty ? '' : jsonEncode(map),
+    );
+  }
+
   // ── audio sources ────────────────────────────────────────────────────
 
   /// 已退役的内置远端音频源 URL。曾经随新装默认写入用户的音频源列表；2026-09-13

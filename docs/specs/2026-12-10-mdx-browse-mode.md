@@ -366,6 +366,15 @@ class DictBrowseHistory extends Table {
 - `fushi_dictionary` 命令 / 门面 / 模型；`DictionaryMaintenanceService` 首帧后补建；`special_keys`、`description.html`（导入写出）；`dictionary.headwords.search` / `dictionary.article.get`。
 - 验收：`headword_browse_native_test.dart` 走真原生库全链路；OpSpec 目录快照测试（`op_catalog_wire_snapshot_test.dart`）更新；`fushi_cli` 调两个只读操作的测试。
 
+> **第 2 批实现偏差**
+>
+> - **取消提前到本批，并改了形态**：草案是「句柄上的取消标志」。实际是进程全局、按通道的票据表：`int64 fushidicts_headword_cancel(int32 channel)` 不要句柄，作废该通道此前发出的全部检索并返回下一次检索的票据；`fushidicts_headword_search(..., channel, ticket)` 在块边界查「通道下限 > 票据」即提前结束，返回 `cancelled = 1`（Dart 侧 `HeadwordSearchResult.superseded`）。理由：引擎 isolate 串行执行命令，取消如果也走引擎 isolate，只能排在它要取消的那次检索后面；所以宿主 isolate 按需解析这一个导出直接调（`FushiDicts.headwordCancel`），`headwordSearch(channel:)` 发出前自动领票。通道：`HeadwordSearchChannel.browse = 0`、`lookupBridge = 1`，`< 0` 不可取消。第 3 批的后方 / 部分一致沿用这套，不再另做。
+> - **隐藏前缀（D17 已定）**：每本词典一组「隐藏以这些前缀开头的键」，按**原始键的字节前缀、区分大小写**匹配（不按 fold：fold 会删标点、片→平，`MONOKAKIDO:` 这种内部键前缀经 fold 变成 `monokakido`，会误藏正文词条）。只是查询参数（检索每本一组、其余调用一组），不改 `headwords.index`、不触发重建。排除范围：检索结果、窗口（上一条 / 下一条）、分段计数、付録；不影响按键取释义（查词、`entry://`、`dictionary.article.get`）。实现：每个已装载索引按（规范化后的前缀表）缓存最多 4 份隐藏集（隐藏位图 + 每块可见行前缀和）；候选区间用前缀的 fold 截掉末码点后的前方一致区间缩小（fold 回退 / 为空时整表扫），区间内逐行比原始键。规范行被藏而别名没藏时，记录偏移最早的那个别名顶替成规范行（显示为非别名，其余别名指向它）——这一步要解码整张表，只在确有被藏的非别名行时做。`locate` 对本身被藏的键仍给它的 rank（从它开窗口落到其后第一个可见行）。大辞林实测（`--hide MONOKAKIDO:`，本机 Release）：首次建隐藏集 159 ms（m 桶 815,504 → 3,933），之后分段 0.2 ms、前方一致 0.15–0.25 ms、窗口 0.05 ms，与不隐藏同一量级。偏好键 `dict_browse_hidden_key_prefixes`（`{词典名: [前缀]}` JSON，随 Profile，默认空、不内置任何前缀），设置界面在第 4 批。
+> - **`special_keys` 分组**：组名 = 去掉开头 `:` 与结尾 ` (n/m)`（ASCII 数字）后的键；组间按组名字节序，组内按页号再按键。没有页号后缀的键自成一组、页号 0。
+> - **关于**：头部 `Description` 解**一层** XML 实体（`&lt; &gt; &amp; &quot; &apos; &#NN; &#xHH;`，未知实体原样保留）后写 `description.html`；空白、或 MdxBuilder 的占位文本（`Paste the description of this product in HTML source code format here`）当作没有。重新导入先删旧文件。读取 `FushiDicts.headwordDescription(词典)`，无则 null。
+> - **门面多了两个**：`headwordDescription`、`headwordStates`（ready / missing / unsupported，翻阅页据此显示「正在建立索引」）。`ensureHeadwordIndexes` 对非简单词典（Yomitan 等）看第一条记录就返回 `unsupported`，所以维护服务对全部释义词典调用也几乎零成本。
+> - **OpSpec 的 `dictionaries` 参数经 GET**：query 只能是单个字符串，多本词典用换行连成一个值（`DictionaryOps.dictionariesSeparator`；词典名是目录名，不含换行），实现对每一项再按换行切。模型 / 进程内调用照常传数组。`dictionary.headwords.search` 按用户配置的隐藏前缀过滤；`dictionary.article.get` 不受隐藏影响，纯文本经 `webKnowledgeHtmlToText`，`maxChars` 是全部记录合计。
+
 **第 3 批：后方一致 + 部分一致 + 取消**
 - `headwords_suffix.index`、Contains 线性扫描、取消标志、通道取代。
 - 验收：ctest 覆盖后方 / 部分一致正确性与取消（置标志后在一个块内返回）；大辞林实测部分一致耗时（桌面 / Android 真机各一次）记进 spec。
@@ -412,5 +421,5 @@ class DictBrowseHistory extends Table {
 | D14 | 书签 / 历史是否跨设备同步 | 同步：方便，但词典名跨设备未必对应；不同步：只进备份 | 进备份、不同步 |
 | D15 | 宽屏是否记住上次模式 | 记住：回来即是上次模式；不记：恒从查词开始 | 记住（会话内即可，不落偏好）— 需确认 |
 | D16 | 是否提供 `dictionary.browse.open` 这类 UI 控制操作及其风险档位 | 有：AI / CLI 可「在词典中打开某词条」；UI 控制操作的 OpSpec 先例还没有 | 第 2 批只做两个只读操作，打开操作待定 |
-| D17 | 资源内部键（R3）是否提供用户侧「隐藏以某前缀开头的键」 | 通用、按词典配置；但多一项设置 | 先不做，看反馈 |
+| D17 | 资源内部键（R3）是否提供用户侧「隐藏以某前缀开头的键」 | 通用、按词典配置；但多一项设置 | **已定（2026-12-10）**：做，按词典配置、默认空，原始键字节前缀、区分大小写；引擎 / 门面 / 偏好键在第 2 批，设置界面在第 4 批（见第 2 批实现偏差） |
 | D18 | 是否隐藏渲染后无可见文本的记录（R4） | 隐藏：占位壳不再显示空白块；但改变「全部记录都展示」的惯例，判据要在 JS 渲染后做 | 先不隐藏 |

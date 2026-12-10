@@ -107,6 +107,8 @@
     "POST /api/admin/anki/pending/discard-failed",
     "POST /api/admin/anki/pending/:id/retry",
     "DELETE /api/admin/anki/pending/:id",
+    "GET /api/admin/dictionaries/headwords",
+    "GET /api/admin/dictionaries/article",
     "GET /api/admin/settings",
     "GET /api/admin/settings/:key",
     "PUT /api/admin/settings/:key",
@@ -2445,6 +2447,137 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "dictionary.article.get": {
+      "describe": {
+        "id": "dictionary.article.get",
+        "summary": "Full entry for one headword of one dictionary: every record under that key, as plain text with markup stripped (optionally the HTML too). The key must match exactly; find it with dictionary.headwords.search.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/article",
+        "risk": "read",
+        "params": [
+          {
+            "name": "dictionary",
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search).",
+            "required": true
+          },
+          {
+            "name": "headword",
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search.",
+            "required": true
+          },
+          {
+            "name": "maxChars",
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          {
+            "name": "html",
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "dictionary": {
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search)."
+          },
+          "headword": {
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search."
+          },
+          "maxChars": {
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          "html": {
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        },
+        "required": [
+          "dictionary",
+          "headword"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "dictionary.headwords.search": {
+      "describe": {
+        "id": "dictionary.headwords.search",
+        "summary": "Search the headword lists of imported dictionaries (like the dictionary browse view): per dictionary, the matching headwords in dictionary order with a total count. Only dictionaries whose headword index is ready are searched; \"notReady\" lists the rest. Read the full entry with dictionary.article.get.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/headwords",
+        "risk": "read",
+        "params": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\".",
+            "required": true
+          },
+          {
+            "name": "match",
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          {
+            "name": "dictionaries",
+            "type": "stringList",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\"."
+          },
+          "match": {
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          "dictionaries": {
+            "type": "array",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "needsConfirmation": false
     },
     "disc.list": {
       "describe": {

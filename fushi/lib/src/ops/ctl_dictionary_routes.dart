@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -8,6 +9,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show PendingMineRow, PendingMineStatus;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/ai/web_knowledge.dart' show webKnowledgeHtmlToText;
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
@@ -1070,3 +1072,140 @@ Map<String, String> _stringMap(Object? raw) {
 /// body 均可）；空 / 缺省为 null，按本机当前查词语言。
 String? _ctlLookupLanguage(CtlCall call) =>
     call.optString(kRemoteLookupLanguageField);
+
+// ── 词头检索 / 取词条（spec docs/specs/2026-12-10-mdx-browse-mode.md §8）─────────
+
+/// 「翻阅」给出的两个只读操作（声明见
+/// `packages/fushi_cli/lib/src/ops/specs/dictionary_ops.dart`）：在 `op_routes.dart` 里
+/// 紧跟 [buildDictionaryCtlRoutes] 登记。都走 [FushiDicts] 的 headword 门面（引擎 isolate
+/// 的内容命令），与翻阅页同一份 `headwords.index`；检索按用户为每本词典配的隐藏前缀
+/// （[PreferencesRepository.dictBrowseHiddenKeyPrefixes]）过滤，取词条按键精确定位、不受
+/// 隐藏影响（与 `entry://` 一致）。
+List<FushiOp> buildDictionaryBrowseOps(OpContext context) {
+  AppModel app() => context.appModel;
+  return <FushiOp>[
+    DictionaryOps.headwordsSearch.bind(
+      handler: (OpArgs args) => _headwordsSearch(app(), args),
+    ),
+    DictionaryOps.articleGet.bind(
+      handler: (OpArgs args) => _articleGet(app(), args),
+    ),
+  ];
+}
+
+Future<Object?> _headwordsSearch(AppModel model, OpArgs args) async {
+  final String query = args.requiredText(DictionaryOps.searchQuery);
+  final HeadwordMatch match = HeadwordMatch.values.byName(
+    args.text(DictionaryOps.searchMatch) ?? HeadwordMatch.prefix.name,
+  );
+  final int limit = math.min(
+    args.integer(DictionaryOps.searchLimit) ?? DictionaryOps.defaultLimit,
+    DictionaryOps.maxLimit,
+  );
+  final List<Dictionary> all = model.dictRepo.dictionaries;
+  final List<String> asked = <String>[
+    for (final String item in args.strings(DictionaryOps.searchDictionaries))
+      for (final String name in item.split(DictionaryOps.dictionariesSeparator))
+        if (name.trim().isNotEmpty) name.trim(),
+  ];
+  final List<Dictionary> targets = asked.isEmpty
+      ? <Dictionary>[
+          for (final Dictionary d in ctlSortedDictionaries(all))
+            if (d.type == DictionaryType.term && !d.isTermHidden) d,
+        ]
+      : <Dictionary>{
+          for (final String name in asked) resolveCtlDictionary(all, name),
+        }.toList();
+  final Map<String, HeadwordIndexState> states = targets.isEmpty
+      ? const <String, HeadwordIndexState>{}
+      : await FushiDicts.headwordStates(<String>[
+          for (final Dictionary d in targets) d.name,
+        ]);
+  final List<Dictionary> ready = <Dictionary>[
+    for (final Dictionary d in targets)
+      if (states[d.name] == HeadwordIndexState.ready) d,
+  ];
+  final HeadwordSearchResult result = ready.isEmpty
+      ? HeadwordSearchResult.empty
+      : await FushiDicts.headwordSearch(
+          query,
+          dictionaries: <String>[for (final Dictionary d in ready) d.name],
+          match: match,
+          rowsPerDictionary: limit,
+          hiddenKeyPrefixes: model.prefsRepo.dictBrowseHiddenKeyPrefixes,
+        );
+  final Map<String, Dictionary> byName = <String, Dictionary>{
+    for (final Dictionary d in ready) d.name: d,
+  };
+  return <String, Object?>{
+    'query': query,
+    'match': match.name,
+    'dictionaries': <Map<String, Object?>>[
+      for (final HeadwordGroup g in result.groups)
+        <String, Object?>{
+          'name': g.dictionaryName,
+          'displayName':
+              byName[g.dictionaryName]?.effectiveDisplayName ??
+              g.dictionaryName,
+          'total': g.total,
+          'totalCapped': g.totalCapped,
+          'headwords': <Map<String, Object?>>[
+            for (final HeadwordRow r in g.rows)
+              <String, Object?>{
+                'headword': r.key,
+                'records': r.recordCount,
+                if (r.isAlias) 'alias': true,
+                if (r.viaAlias case final String via) 'via': via,
+              },
+          ],
+        },
+    ],
+    'notReady': <String>[
+      for (final Dictionary d in targets)
+        if (states[d.name] != HeadwordIndexState.ready) d.name,
+    ],
+  };
+}
+
+Future<Object?> _articleGet(AppModel model, OpArgs args) async {
+  final Dictionary dictionary = resolveCtlDictionary(
+    model.dictRepo.dictionaries,
+    args.requiredText(DictionaryOps.articleDictionary),
+  );
+  final String headword = args.requiredText(DictionaryOps.articleHeadword);
+  final int maxChars = math.min(
+    args.integer(DictionaryOps.articleMaxChars) ??
+        DictionaryOps.defaultMaxChars,
+    DictionaryOps.maxMaxChars,
+  );
+  final bool withHtml = args.boolean(DictionaryOps.articleHtml) ?? false;
+  final List<String> records = await FushiDicts.headwordRecords(
+    dictionary.name,
+    headword,
+  );
+  if (records.isEmpty) {
+    throw CtlFailure.notFound(
+      '「${dictionary.effectiveDisplayName}」里没有词头「$headword」'
+      '（要原样的键：先用 dictionary.headwords.search 找）',
+    );
+  }
+  int budget = maxChars;
+  bool truncated = false;
+  final List<Map<String, Object?>> out = <Map<String, Object?>>[];
+  for (final String html in records) {
+    String text = webKnowledgeHtmlToText(html);
+    if (text.length > budget) {
+      text = text.substring(0, budget);
+      truncated = true;
+    }
+    budget -= text.length;
+    out.add(<String, Object?>{'text': text, if (withHtml) 'html': html});
+  }
+  return <String, Object?>{
+    'dictionary': dictionary.name,
+    'displayName': dictionary.effectiveDisplayName,
+    'headword': headword,
+    'records': out,
+    'truncated': truncated,
+  };
+}
