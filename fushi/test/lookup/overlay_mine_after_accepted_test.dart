@@ -9,6 +9,7 @@ import 'package:fushi/src/lookup/overlay_window_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 9Jp-BAvUxp：顶层查词窗口（含游戏内查词卡）制卡被收下后，要把「制卡后行为」
@@ -151,7 +152,7 @@ List<MethodInvocation> _callsOf(
   for (final unit in source.units)
     for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
       if (call.methodName.name == method &&
-          (target == null || call.target?.toSource() == target))
+          (target == null || receiverOf(call)?.toSource() == target))
         call,
 ];
 
