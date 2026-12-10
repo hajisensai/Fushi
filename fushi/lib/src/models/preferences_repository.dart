@@ -19,6 +19,10 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kFloatingBallSizePref,
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
+        kMusicLyricsAlignPref,
+        kMusicLyricsFontScalePref,
+        kMusicLyricsInactiveLinesPref,
+        kMusicLyricsSyllableHighlightPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -88,6 +92,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -6798,15 +6803,62 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 逐字歌词非当前行轻模糊（[KaraokeLyricsAppearance.blurInactive]）。默认开；关掉后
-  /// 上一句 / 下一句保持清晰（GitHub #3354）。
-  bool get musicLyricsBlurInactive =>
-      getPref('music_lyrics_blur_inactive', defaultValue: true) == true;
+  /// 歌词非当前行清晰 / 模糊 / 隐藏（[KaraokeInactiveLines]，默认模糊）。取代存量布尔
+  /// `music_lyrics_blur_inactive`（GitHub #3354 的「模糊非当前行」开关）：新键没有行时按
+  /// 旧布尔读——旧版关掉模糊的用户升级后仍是「清晰」。旧键名冻结、只读不写：新键一旦
+  /// 写过就以新键为准。
+  KaraokeInactiveLines get musicLyricsInactiveLines {
+    if (containsKey(kMusicLyricsInactiveLinesPref.name)) {
+      return KaraokeInactiveLines.fromPref(get(kMusicLyricsInactiveLinesPref));
+    }
+    return getPref('music_lyrics_blur_inactive', defaultValue: true) == true
+        ? KaraokeInactiveLines.blur
+        : KaraokeInactiveLines.clear;
+  }
 
-  Future<void> setMusicLyricsBlurInactive(bool value) async {
-    await setPref('music_lyrics_blur_inactive', value);
+  Future<void> setMusicLyricsInactiveLines(KaraokeInactiveLines value) async {
+    await set(kMusicLyricsInactiveLinesPref, value.prefValue);
     notifyListeners();
   }
+
+  /// 歌词主行字号倍数（规整进 [kMusicLyricsFontScaleMin]–[kMusicLyricsFontScaleMax]）。
+  double get musicLyricsFontScale =>
+      normalizeMusicLyricsFontScale(get(kMusicLyricsFontScalePref));
+
+  Future<void> setMusicLyricsFontScale(double value) async {
+    await set(kMusicLyricsFontScalePref, normalizeMusicLyricsFontScale(value));
+    notifyListeners();
+  }
+
+  /// 歌词对齐（[KaraokeLyricsAlign]，默认靠左）。
+  KaraokeLyricsAlign get musicLyricsAlign =>
+      KaraokeLyricsAlign.fromPref(get(kMusicLyricsAlignPref));
+
+  Future<void> setMusicLyricsAlign(KaraokeLyricsAlign value) async {
+    await set(kMusicLyricsAlignPref, value.prefValue);
+    notifyListeners();
+  }
+
+  /// 逐字高亮（有逐字时间轴时按字擦色；关 = 整行一起亮）。默认开。
+  bool get musicLyricsSyllableHighlight =>
+      get(kMusicLyricsSyllableHighlightPref);
+
+  Future<void> setMusicLyricsSyllableHighlight(bool value) async {
+    await set(kMusicLyricsSyllableHighlightPref, value);
+    notifyListeners();
+  }
+
+  /// 歌词显示偏好的一份快照：歌词页 / MV 页 / 卡拉 OK 页 / 设置页预览都经
+  /// `KaraokeLyricsAppearance.withDisplay` 消费它，不各自读单项。
+  KaraokeLyricsDisplay get musicLyricsDisplay => KaraokeLyricsDisplay(
+    fontScale: musicLyricsFontScale,
+    align: musicLyricsAlign,
+    inactiveLines: musicLyricsInactiveLines,
+    syllableHighlight: musicLyricsSyllableHighlight,
+    showTranslation: musicLyricsShowTranslation,
+    showRomanization: musicLyricsShowRomanization,
+    showRuby: musicLyricsShowRuby,
+  );
 
   /// 歌词翻译副行（双语 / 单语，[KaraokeLyricsAppearance.showTranslation]）。默认开。
   bool get musicLyricsShowTranslation =>

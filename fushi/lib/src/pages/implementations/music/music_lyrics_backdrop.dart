@@ -59,6 +59,24 @@ enum MusicLyricsBackdropStyle {
   }
 }
 
+/// 歌词页背景「放什么」的三选一（设置 › 音乐 › 歌词「背景」与歌词页快捷面板）。不是一个
+/// 新偏好：由存量两键派生——MV = `music_lyrics_mv_backdrop` 开；流体 = MV 关 + 流体样式
+/// 不是经典；封面 = MV 关 + 样式经典（经典样式就是铺满的模糊封面）。选 MV 时没有 MV 的
+/// 曲目照旧用流体样式那一键的背景。
+enum MusicLyricsBackdropKind {
+  mv,
+  fluid,
+  cover;
+
+  /// 从两键的当前值读出。
+  static MusicLyricsBackdropKind of({
+    required bool mvBackdrop,
+    required MusicLyricsBackdropStyle style,
+  }) => mvBackdrop
+      ? mv
+      : (style == MusicLyricsBackdropStyle.classic ? cover : fluid);
+}
+
 /// 背景饱和度下限 / 上限 / 默认（倍数；设置页按 % 显示）。
 const double kMusicLyricsBackdropSaturationMin = 0.5;
 const double kMusicLyricsBackdropSaturationMax = 2.0;

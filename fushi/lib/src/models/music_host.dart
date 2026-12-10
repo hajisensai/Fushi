@@ -439,6 +439,10 @@ class MusicHost extends ChangeNotifier
     return _musicLyricsLive!;
   }
 
+  /// 音乐会话已经建好时的 [musicLyricsLive]；还没建（这次启动没放过歌）为 null，不为
+  /// 读它去建会话（设置页歌词预览据此决定用正在播的歌词还是示例歌词）。
+  MusicLyricsLive? get musicLyricsLiveIfStarted => _musicLyricsLive;
+
   /// 音乐学习统计写入面（决策 D4）。
   MusicStudyTracker get musicStudy {
     musicSession;

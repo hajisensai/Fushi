@@ -73,6 +73,8 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.theme,
     this.audio,
     this.aiTheme,
+    this.onOpenSettings,
+    this.interactive = true,
   });
 
   final LyricVisualizerMode mode;
@@ -116,6 +118,13 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
+
+  /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
+  /// 投影）；null = 不显示。
+  final VoidCallback? onOpenSettings;
+
+  /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
+  final bool interactive;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -255,9 +264,11 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     _frameProbe = _startFrameProbe(widget.mode);
     _listenAiTheme();
     _attachAiTheme();
-    schedulePostFrame((_) {
-      if (mounted) _focus.requestFocus();
-    });
+    if (widget.interactive) {
+      schedulePostFrame((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   @override
@@ -382,6 +393,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         ],
       );
     }
+    if (!widget.interactive) return IgnorePointer(child: body);
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
@@ -425,6 +437,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
                               ),
                             )
                           : null,
+                      onOpenSettings: widget.onOpenSettings,
                       onExit: widget.onExit,
                     ),
                   ),
@@ -457,10 +470,14 @@ class _HoverBar extends StatelessWidget {
     required this.onPickStyle,
     required this.onExit,
     this.onAiTheme,
+    this.onOpenSettings,
   });
 
   final String label;
   final VoidCallback onPickStyle;
+
+  /// 「动画设置」快捷面板；null = 不显示。
+  final VoidCallback? onOpenSettings;
 
   /// 「AI 主题」；null = 不显示（AI 模块关着 / 宿主没给控制器）。
   final VoidCallback? onAiTheme;
@@ -493,6 +510,13 @@ class _HoverBar extends StatelessWidget {
                 tooltip: t.music_visualizer_ai_theme,
                 onPressed: onAiTheme,
                 icon: const Icon(FushiIcons.aiAssistant),
+              ),
+            if (onOpenSettings != null)
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_visualizer_settings'),
+                tooltip: t.music_visualizer_settings,
+                onPressed: onOpenSettings,
+                icon: const Icon(FushiIcons.settings),
               ),
             FushiIconButtonControl(
               key: const ValueKey<String>('music_visualizer_exit'),

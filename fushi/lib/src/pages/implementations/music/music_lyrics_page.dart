@@ -4,7 +4,8 @@
 ///
 /// - 歌词：`MusicLyricsService.resolve`（sidecar → 内嵌 → LRCLIB），`KaraokeLyricsView`
 ///   原生渲染，时钟是本地插值的 [MusicLyricsClock]，逐帧不跨 FFI；
-/// - 偏移：±100 ms 实时生效并持久化到该来源的 `music_lyrics.offset_ms`；
+/// - 偏移：顶栏「歌词显示」快捷面板里 ±100 ms，实时生效并持久化到该来源的
+///   `music_lyrics.offset_ms`（主控件区不再放偏移，用户 2026-12-10）；
 /// - 查词：长按 / 点词 → 既有查词弹窗（本页是 [BaseSourcePage]，弹窗层就在树里），
 ///   查词时按设置自动暂停；
 /// - 制卡（§12）：句子 = 查词所在那行，音频片段 = 该行前后各扩 0.5 s，卡图 = 封面，出处 =
@@ -177,9 +178,6 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
-
-/// 一次 ± 按钮调整的偏移步长。
-const int kMusicLyricsOffsetStepMs = 100;
 
 /// 播放项 → 整首音频分析的目标；本机没有这个文件的（插件 / 网络来源 / 服务器曲库 / 试听片段）
 /// 为 null，全屏歌词动画退回歌词包络。
@@ -481,7 +479,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 「选择来源 / 搜索在线歌词」置灰，防止用户以为没反应重复触发叠出多个候选框。
   bool _searchingOnline = false;
   Object? _error;
-  int _offsetMs = 0;
+
+  /// 整首偏移（正 = 歌词提前）。歌词显示快捷面板经 [MusicLyricsOffsetControl] 订阅同一个
+  /// 值，面板开着时调偏移 / 换歌都跟着变。
+  final ValueNotifier<int> _offset = ValueNotifier<int>(0);
+  int get _offsetMs => _offset.value;
+  set _offsetMs(int value) => _offset.value = value;
 
   /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
   /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
@@ -626,6 +629,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _rangePreview.dispose();
     _companion.dispose();
     _lyricsExtras.dispose();
+    _offset.dispose();
     _playbackRouteMark.dispose();
     for (final PlaybackHoldReason reason in _pageHoldReasons) {
       if (_lookupHolds.holds(reason)) {
@@ -876,6 +880,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       album: item?.album,
       onExit: _exitVisualizer,
       onPickStyle: () => unawaited(_pickVisualizer()),
+      onOpenSettings: () =>
+          unawaited(showMusicVisualizerQuickPanel(_themedContext)),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
     );
   }
@@ -2555,7 +2561,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               selected: appModel.prefsRepo.musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
-          // 歌词显示：翻译（双语 / 单语）、罗马音、注音三个副行开关。
+          // 歌词显示快捷面板：设置 › 音乐 › 歌词的投影（副行 / 字号 / 非当前行 / 背景）+
+          // 这首歌的整首偏移 +「全部歌词设置…」。
           if (_lyrics?.timeline.lines.isNotEmpty ?? false)
             FushiToolbarItem(
               key: const ValueKey<String>('music_lyrics_display'),
@@ -2564,8 +2571,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               onPressed: () => unawaited(
                 showMusicLyricsDisplaySheet(
                   _themedContext,
-                  prefs: appModelNoUpdate.prefsRepo,
                   extras: _lyricsExtras,
+                  offset: (_lyrics?.timeline.isSynced ?? false)
+                      ? MusicLyricsOffsetControl(
+                          offsetMs: _offset,
+                          nudge: _nudgeOffset,
+                        )
+                      : null,
                 ),
               ),
             ),
@@ -3133,7 +3145,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
   }
 
-  /// 偏移 ± / AB 循环（有逐行时间轴才有）；[actions] 时同一行后面接功能图标
+  /// AB 循环（有逐行时间轴才有；偏移在「歌词显示」快捷面板里）；[actions] 时同一行后面接功能图标
   /// （[_buildActionRow]）。
   Widget _buildTools(BuildContext context, {bool actions = false}) {
     final bool synced = _lyrics?.timeline.isSynced ?? false;
@@ -3149,22 +3161,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_offset_earlier'),
-              icon: const FushiIcon(FushiIcons.remove),
-              tooltip: t.music_lyrics_offset_later,
-              onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-            ),
-            Text(
-              t.music_lyrics_offset_value(ms: _offsetMs),
-              style: context.fushiType.bodySmall,
-            ),
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_offset_later'),
-              icon: const FushiIcon(FushiIcons.add),
-              tooltip: t.music_lyrics_offset_earlier,
-              onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-            ),
             // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
             if (_engine.capabilities.abLoop)
               FushiIconButtonControl(
@@ -3197,7 +3193,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// [_buildTools] 的 Apple 版：偏移 −/数值/+ · AB 循环（· 再加一行）都是
+  /// [_buildTools] 的 Apple 版：AB 循环（· 再加一行）是
   /// secondaryLabel 裸字形，循环开着时 label 色 + 实心字形；[actions] 时同一排接
   /// [_buildActionRow]（音量 · 音质 · 音效 · 队列）。
   Widget _buildAppleTools(BuildContext context, bool actions) {
@@ -3205,26 +3201,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        FushiAppleGlyphButton(
-          key: const ValueKey<String>('music_lyrics_offset_earlier'),
-          icon: FushiIcons.remove,
-          tooltip: t.music_lyrics_offset_later,
-          extent: _kAppleToolExtent,
-          onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-        ),
-        Text(
-          t.music_lyrics_offset_value(ms: _offsetMs),
-          style: context.fushiType.bodySmall.copyWith(
-            color: appleColorsOf(context).secondaryLabel,
-          ),
-        ),
-        FushiAppleGlyphButton(
-          key: const ValueKey<String>('music_lyrics_offset_later'),
-          icon: FushiIcons.add,
-          tooltip: t.music_lyrics_offset_earlier,
-          extent: _kAppleToolExtent,
-          onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-        ),
         if (_engine.capabilities.abLoop)
           FushiAppleGlyphButton(
             key: const ValueKey<String>('music_lyrics_ab_loop'),
@@ -3282,8 +3258,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      // 偏移 ± 与 AB 循环恒一行（用户 2026-10-29：「放在同一行」）：
-                      // 放不下就等比缩小，不折行。
+                      // AB 循环一行，放不下就等比缩小，不折行。
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: AlignmentDirectional.centerStart,
@@ -3565,24 +3540,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 ),
         ),
         Expanded(
+          // 用户的歌词显示偏好（字号 / 对齐 / 非当前行 / 逐字高亮 / 三条副行）叠在各设计
+          // 系统的基准外观上：设置页、快捷面板改的都是这一份。
           child: FushiSkinSwitch(
             apple: (BuildContext context) => view(
               musicAppleLyricsAppearance(
                 appleColorsOf(context),
-                blur: appModel.prefsRepo.musicLyricsBlurInactive,
-                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
-                showRomanization:
-                    appModel.prefsRepo.musicLyricsShowRomanization,
-                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
-              ),
+              ).withDisplay(appModel.prefsRepo.musicLyricsDisplay),
             ),
             material: (BuildContext context) => view(
-              KaraokeLyricsAppearance(
-                blurInactive: appModel.prefsRepo.musicLyricsBlurInactive,
-                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
-                showRomanization:
-                    appModel.prefsRepo.musicLyricsShowRomanization,
-                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
+              const KaraokeLyricsAppearance().withDisplay(
+                appModel.prefsRepo.musicLyricsDisplay,
               ),
             ),
           ),

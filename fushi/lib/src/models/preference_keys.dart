@@ -590,8 +590,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String（默认 'pixi'，只在手选时落库；无行 = 跟出厂默认）：歌词页流体背景算法
   // pixi / mesh / classic（MusicLyricsBackdropStyle.prefValue）。
   'music_lyrics_backdrop_style',
-  // bool（默认 true）：歌词页 / MV 结构化歌词里非当前行轻模糊；关掉后上下句保持清晰
-  // （学习时要看前后句，GitHub #3354）。设备本地观感偏好（KaraokeLyricsAppearance.blurInactive）。
+  // bool（默认 true）：旧版「模糊非当前行」开关（GitHub #3354）。已由三态键
+  // `music_lyrics_inactive_lines`（app_pref_keys.dart）取代，只在新键没有行时兼容读取
+  // （true = 模糊，false = 清晰），不再写入。
   'music_lyrics_blur_inactive',
   // String（默认 'split'）：歌词页布局 split（左封面右歌词）/ stage（歌词居中 +
   // 底部停靠条）/ disc（唱片 + 一行歌词）。设备本地观感偏好。

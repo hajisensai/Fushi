@@ -432,13 +432,35 @@ void main() {
     await pumpPage(tester);
     expect(find.bySemanticsLabel('夜に駆ける'), findsOneWidget);
     expect(find.bySemanticsLabel('沈むように'), findsOneWidget);
-    expect(find.text(t.music_lyrics_offset_value(ms: 0)), findsOneWidget);
-
-    await tester.tap(
+    // 偏移在顶栏「歌词显示」快捷面板里（用户 2026-12-10：主控件区不再放偏移）。
+    expect(
       find.byKey(const ValueKey<String>('music_lyrics_offset_later')),
+      findsNothing,
     );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music_lyrics_display')),
+    );
+    await tester.pumpAndSettle();
+    final Finder offsetRow = find.byKey(
+      const ValueKey<String>('music.lyrics_offset'),
+    );
+    expect(
+      find.descendant(of: offsetRow, matching: find.text('0 ms')),
+      findsOneWidget,
+    );
+    final Finder later = find.descendant(
+      of: offsetRow,
+      matching: find.byTooltip(t.increase),
+    );
+    await tester.ensureVisible(later);
+    await tester.pumpAndSettle();
+    await tester.tap(later);
     await tester.pump();
-    expect(find.text(t.music_lyrics_offset_value(ms: 100)), findsOneWidget);
+    expect(
+      find.descendant(of: offsetRow, matching: find.text('100 ms')),
+      findsOneWidget,
+      reason: '面板订阅歌词页的偏移，开着就跟着变',
+    );
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
@@ -486,32 +508,47 @@ void main() {
     await unmountPage(tester);
   });
 
-  // GitHub #3354：设置 › 音乐 › 「模糊非当前行」接到歌词视图，改了即时生效。
-  testWidgets('「模糊非当前行」偏好接到歌词视图并即时生效', (WidgetTester tester) async {
-    bool viewBlurs() => tester
+  // GitHub #3354 → 2026-12-10 三态：设置 › 音乐 › 歌词「非当前行」/ 字号 / 对齐 / 逐字高亮
+  // 接到歌词视图，改了即时生效。
+  testWidgets('歌词显示偏好（非当前行 / 字号 / 对齐 / 逐字高亮）接到歌词视图并即时生效', (
+    WidgetTester tester,
+  ) async {
+    KaraokeLyricsAppearance appearance() => tester
         .widget<KaraokeLyricsView>(find.byType(KaraokeLyricsView))
-        .appearance
-        .blurInactive;
+        .appearance;
 
     await pumpPage(tester);
-    expect(viewBlurs(), isTrue, reason: '默认开（保持原观感）');
+    expect(appearance().inactiveLines, KaraokeInactiveLines.blur);
+    expect(appearance().align, KaraokeLyricsAlign.start);
+    expect(appearance().syllableHighlight, isTrue);
+    final double baseSize = appearance().fontSize;
+
+    await tester.runAsync(() async {
+      await app.prefsRepo.setMusicLyricsInactiveLines(
+        KaraokeInactiveLines.hidden,
+      );
+      await app.prefsRepo.setMusicLyricsFontScale(1.2);
+      await app.prefsRepo.setMusicLyricsAlign(KaraokeLyricsAlign.center);
+      await app.prefsRepo.setMusicLyricsSyllableHighlight(false);
+    });
+    await tester.pump();
+    expect(appearance().inactiveLines, KaraokeInactiveLines.hidden);
+    expect(appearance().fontSize, closeTo(baseSize * 1.2, 1e-6));
+    expect(appearance().align, KaraokeLyricsAlign.center);
+    expect(appearance().syllableHighlight, isFalse);
 
     await tester.runAsync(
-      () => app.prefsRepo.setMusicLyricsBlurInactive(false),
+      () =>
+          app.prefsRepo.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
     );
     await tester.pump();
-    expect(viewBlurs(), isFalse);
-    expect(app.prefsRepo.musicLyricsBlurInactive, isFalse);
-
-    await tester.runAsync(() => app.prefsRepo.setMusicLyricsBlurInactive(true));
-    await tester.pump();
-    expect(viewBlurs(), isTrue);
+    expect(appearance().blurInactive, isFalse);
 
     await unmountPage(tester);
   });
 
-  // 歌词显示快切：翻译（双语 / 单语）、罗马音、注音三个副行开关此前只有渲染层支持、
-  // 没有入口。顶栏「歌词显示」打开面板；歌词没有的那类数据整行禁用。
+  // 歌词显示快切：顶栏「歌词显示」打开快捷面板（设置 › 音乐 › 歌词的投影）；歌词没有的
+  // 那类副行整行禁用。
   testWidgets('「歌词显示」面板：切翻译即时生效并落库，没有的罗马音 / 注音禁用', (WidgetTester tester) async {
     // LRC 同一时间戳的第二行 = 翻译。
     File(
@@ -529,7 +566,10 @@ void main() {
       find.byKey(const ValueKey<String>('music_lyrics_display')),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(MusicLyricsDisplaySheet), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+      findsOneWidget,
+    );
 
     FushiSwitch switchOf(String key) => tester.widget<FushiSwitch>(
       find.descendant(
@@ -537,23 +577,21 @@ void main() {
         matching: find.byType(FushiSwitch),
       ),
     );
-    expect(switchOf('music_lyrics_display_translation').onChanged, isNotNull);
-    expect(switchOf('music_lyrics_display_romanization').onChanged, isNull);
-    expect(switchOf('music_lyrics_display_ruby').onChanged, isNull);
+    expect(switchOf('music.lyrics_show_translation').onChanged, isNotNull);
+    expect(switchOf('music.lyrics_show_romanization').onChanged, isNull);
+    expect(switchOf('music.lyrics_show_ruby').onChanged, isNull);
     expect(find.text(t.music_lyrics_show_romanization_missing), findsOneWidget);
     expect(find.text(t.music_lyrics_show_ruby_missing), findsOneWidget);
 
     await tester.tap(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('music_lyrics_display_translation'),
-        ),
+        of: find.byKey(const ValueKey<String>('music.lyrics_show_translation')),
         matching: find.byType(FushiSwitch),
       ),
     );
     await settle(tester);
     expect(app.prefsRepo.musicLyricsShowTranslation, isFalse);
-    expect(switchOf('music_lyrics_display_translation').value, isFalse);
+    expect(switchOf('music.lyrics_show_translation').value, isFalse);
     expect(view().appearance.showTranslation, isFalse, reason: '单语');
 
     await tester.tap(
@@ -603,7 +641,7 @@ void main() {
         matching: find.byType(FushiSwitch),
       ),
     );
-    expect(switchOf('music_lyrics_display_translation').onChanged, isNotNull);
+    expect(switchOf('music.lyrics_show_translation').onChanged, isNotNull);
 
     await tester.runAsync(() async {
       await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
@@ -629,8 +667,11 @@ void main() {
     }
 
     // 面板没关：同一个面板里「翻译」已经置灰并换成缺失说明。
-    expect(find.byType(MusicLyricsDisplaySheet), findsOneWidget);
-    expect(switchOf('music_lyrics_display_translation').onChanged, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+      findsOneWidget,
+    );
+    expect(switchOf('music.lyrics_show_translation').onChanged, isNull);
     expect(find.text(t.music_lyrics_show_translation_missing), findsOneWidget);
 
     await tester.tap(
