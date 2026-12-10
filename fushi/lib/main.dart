@@ -765,7 +765,7 @@ void main([List<String> args = const <String>[]]) {
       /// Initialise error log service.
       await ErrorLogService.instance.init();
       // 错误钩子在错误日志就绪后立刻装，早于首帧构建与 AppModel 初始化：首帧（根组件
-      // initState）与初始化途中的框架 / 平台异常都要落盘（BUG-6031：以前装在 main 末尾，
+      // initState）与初始化途中的框架 / 平台异常都要落盘（BUG-6040：以前装在 main 末尾，
       // 首帧构建抛错时日志里一个字都没有，用户只看到白屏）。
       /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
       /// 再交宿主原有处理器展示（BUG-5965，[installTopLevelErrorHooks]，入口共用同一份），
@@ -921,6 +921,11 @@ void main([List<String> args = const <String>[]]) {
       /// [HomePage].
       StartupTimeline.mark('crash-gate');
       final appModel = container.read(appProvider);
+      // 「制卡提示」过滤器是进程级接线，装在这里（与弹窗入口对称），不挂在根组件的
+      // State 上。闭包每次现读：此刻偏好还没装载，当场读 prefsRepo 会抛
+      // PrefsNotLoadedError（BUG-6040）；制卡结果只在初始化完成后才会出现。
+      FushiToast.mineNoticeFilter = (MineToastStatus status) =>
+          container.read(preferencesRepositoryProvider).mineNoticeShown(status);
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
@@ -1011,7 +1016,7 @@ void main([List<String> args = const <String>[]]) {
         appModel.rebindLocalAudioForNativeHandler,
       );
 
-      // BUG-6031：初始化失败（出错页 / 专屏）时 AppModel 的偏好与库都没装载，下面这批
+      // BUG-6040：初始化失败（出错页 / 专屏）时 AppModel 的偏好与库都没装载，下面这批
       // 装配一读就抛：以前它们紧跟在 initialise() 后无条件执行，抛出的异常把 main 剩下的
       // 部分（当时排在最后的顶层错误钩子）一起跳过。改成只在初始化成功之后跑一次——首启
       // 成功就地跑；失败后用户在出错页点重试、初始化转成功时再跑。
@@ -1514,10 +1519,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    // 每次现读：initState 在首帧（初始化之前）就跑，此刻偏好还没装载，当场读偏好仓库
-    // 会抛 PrefsNotLoadedError、整个根组件起不来（BUG-6031）。制卡提示只在初始化完成后出现。
-    FushiToast.mineNoticeFilter = (MineToastStatus status) =>
-        ref.read(preferencesRepositoryProvider).mineNoticeShown(status);
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(preferencesRepositoryProvider),

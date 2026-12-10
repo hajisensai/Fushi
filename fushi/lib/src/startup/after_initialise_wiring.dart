@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 主进程初始化**第一次成功**时要跑一次的启动装配（BUG-6031）。
+/// 主进程初始化**第一次成功**时要跑一次的启动装配（BUG-6040）。
 ///
 /// `main()` 里依赖已装载偏好 / 主库的装配（复习模块常驻装配、Anki 仓库读取器、互联隧道
 /// 等）以前紧跟在 `initialise()` 之后无条件执行：初始化失败（出错页 / 专屏）时它们一读

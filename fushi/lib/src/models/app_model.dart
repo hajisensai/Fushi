@@ -3822,7 +3822,7 @@ class AppModel
     await registerAppStorageRoots();
   }
 
-  /// 主进程初始化第一次成功时执行一次的启动装配（BUG-6031，见 [AfterInitialiseWiring]）。
+  /// 主进程初始化第一次成功时执行一次的启动装配（BUG-6040，见 [AfterInitialiseWiring]）。
   final AfterInitialiseWiring _afterInitialiseWiring = AfterInitialiseWiring();
 
   /// 登记 [wiring]：主进程初始化成功（首启或出错页重试转成功）时执行一次；初始化失败时
