@@ -20,6 +20,7 @@ import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/local_gate_baseline.dart';
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -935,6 +936,105 @@ void main() {
         'infra',
         'ok',
       ]);
+    });
+
+    test('a batch whose runner dies again on its retry has no fair run: red '
+        '(not PASSED), retried only once, no suite a "never started" red, '
+        'the gate sees every suite without a fair run (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+          final List<String> files = <String>[
+            for (final int u in ids) h.pathOf(u),
+          ];
+          // The same suite takes the runner down there too.
+          h.emit(
+            SchedRemoteStarted(
+              task: 'r1',
+              node: 'self-mac',
+              slot: 0,
+              units: ids,
+            ),
+          );
+          for (final String l in suiteEvents(
+            files.take(2).toList(),
+          )..removeLast()) {
+            h.emit(SchedRemoteLine('r1', l));
+          }
+          h.emit(
+            const SchedRemoteDone(
+              task: 'r1',
+              node: 'self-mac',
+              exitCode: 255,
+              ran: Duration(seconds: 3),
+            ),
+          );
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), kHeavyRedExit);
+      expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+      expect(printed.last, contains('1 of 1 batch(es) failed'));
+      expect(
+        runLog(),
+        contains('requeued on another node: the test runner exited 255'),
+      );
+      expect(client.handles.single.mores, hasLength(1), reason: 'one retry');
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'infra',
+      ]);
+      final GateDistRun gate = readGateDistRun(
+        Directory('$repo/run'),
+        filtered: false,
+      );
+      expect(gate.red, isEmpty, reason: 'no "never started" reds');
+      expect(gate.noFairRun, hasLength(4));
+    });
+
+    test('a batch whose runner died with no other node for its retry stays '
+        'red: no fair run, not PASSED (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'no other node',
+            ),
+          );
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), kHeavyRedExit);
+      expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+      expect(runLog(), contains('no other node for its retry'));
+      expect(batches().single['outcome'], 'infra');
+      final GateDistRun gate = readGateDistRun(
+        Directory('$repo/run'),
+        filtered: false,
+      );
+      expect(gate.red, isEmpty);
+      expect(gate.noFairRun, hasLength(4));
     });
 
     test('coverage from every batch is merged into one lcov', () async {
