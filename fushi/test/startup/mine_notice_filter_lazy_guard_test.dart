@@ -1,4 +1,4 @@
-// BUG-6031：入口在偏好装载前就装「制卡提示」过滤器（主进程在 main() 里拿到 AppModel 后、
+// BUG-6040：入口在偏好装载前就装「制卡提示」过滤器（主进程在 main() 里拿到 AppModel 后、
 // initialise() 之前；弹窗进程在 initialiseForDictionaryPopup() 之前）。过滤器必须是每次
 // 现读的闭包——当场读偏好仓库（`= appModel.prefsRepo.mineNoticeShown` 这类 tear-off）会抛
 // PrefsNotLoadedError，主进程起不来（白屏），弹窗进程连初始化都不开始。
