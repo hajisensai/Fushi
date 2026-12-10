@@ -185,6 +185,15 @@ int sourceGraphemeIndexOfUnit(String text, int unitIndex) {
   return index - 1;
 }
 
+/// 源文本条上逐个可点的字（字素簇）：`text.trim()` 按查词输入上限截断。
+///
+/// 应用内的 [SourceLookupTextPanel] 与应用外覆盖窗的源文本条（popup.js 只按这份
+/// 序列逐字渲染、回报下标，自己不切分）都从这里取，[sourceLookupSuffixAt] 的下标也
+/// 落在这份序列上——三处同一坐标系。
+List<String> sourceLookupStripGraphemes(String text) =>
+    // BUG-442：渲染与点字同一上限，可点字符与后缀一一对应。
+    text.trim().characters.take(kMaxLookupInputChars).toList(growable: false);
+
 /// 源文本条上点第 [graphemeIndex] 个字时要查的后缀与实际起点（字素簇下标）。
 ///
 /// 与 [SourceLookupTextPanel] 的点字同一规则：按查词输入上限截断，拉丁单词从词首
@@ -193,12 +202,7 @@ int sourceGraphemeIndexOfUnit(String text, int unitIndex) {
   String text,
   int graphemeIndex,
 ) {
-  // BUG-442：与渲染同一上限——后缀从截断后的字符序列取，与可点字符一一对应。
-  final List<String> capped = text
-      .trim()
-      .characters
-      .take(kMaxLookupInputChars)
-      .toList();
+  final List<String> capped = sourceLookupStripGraphemes(text);
   if (graphemeIndex < 0 || graphemeIndex >= capped.length) return null;
   int start = graphemeIndex;
   if (isLatinWordGrapheme(capped[start])) {
@@ -386,10 +390,7 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // 文本（成千上万码点）会在构建期产出巨量 widget → 主 isolate OOM / 引擎崩溃。
     // 硬兜底：只渲染前 kMaxLookupInputChars 个可点字符（上游通常已截断，这里是
     // 即便上游漏截断也永不爆的最后防线）。截断后的文本同时作为 _lookupAt 的后缀真值。
-    final List<String> allChars = trimmed.characters.toList(growable: false);
-    final List<String> chars = allChars.length > kMaxLookupInputChars
-        ? allChars.sublist(0, kMaxLookupInputChars)
-        : allChars;
+    final List<String> chars = sourceLookupStripGraphemes(trimmed);
     // 每个字符是独立可点 span，逐字保持原有点击/Shift 悬停查词行为。
     final TextStyle charStyle = _dictionaryHeadwordTextStyle(
       context,

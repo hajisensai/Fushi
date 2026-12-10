@@ -1536,15 +1536,17 @@ void main() {
         expect(target.log, <String>['selection']);
       });
 
-      testWidgets('剪贴板：锚点按物理像素交给覆盖窗（不当逻辑像素再乘 DPR）', (
+      testWidgets('剪贴板：整段文字走覆盖窗整句路径，锚点按物理像素交出（不当逻辑像素再乘 DPR）', (
         WidgetTester tester,
       ) async {
-        mockClipboard(tester, ' 猫 ');
+        mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
-        expect(target.log, <String>['lookupText']);
+        // 拍板 design-clipboard-overlay-whole：整段文字交给覆盖窗的整句入口（卡片顶部
+        // 源文本条显示全文），不是按「已分好的词」查的 lookupText。
+        expect(target.log, <String>['lookupWholeText']);
         final _LookupTextCall call = target.lookups.single;
-        expect(call.text, '猫');
+        expect(call.text, '猫が好き');
         expect(call.anchorScreenRect, isNull, reason: '逻辑像素通道不得带锚点');
         expect(
           call.physicalPlacement?.anchorScreenRect,
@@ -2710,6 +2712,24 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
 
   @override
   Future<void> lookupSelection() async => log.add('selection');
+
+  @override
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) async {
+    log.add('lookupWholeText');
+    lookups.add(
+      _LookupTextCall(
+        text,
+        null,
+        physicalPlacement,
+        sentenceAudio: sentenceAudio,
+      ),
+    );
+    return true;
+  }
 
   @override
   Future<bool> lookupText(

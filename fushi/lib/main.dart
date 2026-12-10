@@ -2137,8 +2137,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
-  /// 托盘「剪贴板查词」：弹应用外查词窗，不把主窗口带出来；查词窗起不来时退回
-  /// 主窗口里的查词卡。
+  /// 托盘「剪贴板查词」：与悬浮球剪贴板同一条整句路径——弹应用外查词窗（卡片顶部
+  /// 源文本条显示全文、点字原地重查，带跨应用句子音频），不把主窗口带出来；查词窗
+  /// 起不来时退回主窗查词页（同样是整句、源文本条显示全文）。
+  ///
+  /// 不得用 `FloatingLyricLookupNotifier.requestLookup(text, 0)`：那条路径按下标 0
+  /// 分词，只查首词（反馈 fHVNnONskc），守卫见
+  /// `floating_ball_whole_text_lookup_guard_test.dart`。
   Future<void> _trayClipboardLookup() async {
     final ClipboardData? data = await Clipboard.getData(Clipboard.kTextPlain);
     final String text = data?.text?.trim() ?? '';
@@ -2149,9 +2154,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       );
       return;
     }
-    if (await GlobalLookupController.instance.lookupText(text)) return;
+    if (await GlobalLookupController.instance.lookupWholeText(
+      text,
+      sentenceAudio: CrossAppAudioCapture.instance.snapshot(),
+    )) {
+      return;
+    }
     await DesktopLookupService.instance.bringMainWindowToFront();
-    FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+    if (!mounted) return;
+    ref.read(appProvider).queueExternalLookup(text);
   }
 
   /// 原生侧已把主窗口收进托盘（关闭按钮 / Alt+F4 且开着「关闭到托盘」）。窗口隐藏
