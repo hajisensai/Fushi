@@ -57,6 +57,7 @@ SchedNode _remote(
   Map<int, String> warm = const <int, String>{},
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
+  int? memRoomMb,
   Map<String, int> measuredMb = const <String, int>{},
 }) => SchedNode(
   name: name,
@@ -64,6 +65,7 @@ SchedNode _remote(
   capabilities: capabilities,
   slots: slots,
   memBudgetMb: memBudgetMb,
+  memRoomMb: memRoomMb,
   measuredMb: measuredMb,
   speed: speed,
   healthy: healthy,
@@ -2849,5 +2851,115 @@ void main() {
       memScope: 'dir',
     );
     expect(leased.memMbOn(measured), 5000);
+  });
+
+  // BUG-6031: self-mac's room was 9444 MB, the `test` key measured 9984 MB
+  // over batches of every size; 3 Mac-only suites queued "remote memory:
+  // self-mac 0/9444 MB booked, needs 9984 MB" for over an hour -- a wait
+  // for memory nothing there held, so no stall clock ended it.
+  group('a booking never outgrows an empty node (BUG-6031)', () {
+    SchedNode mac({int? room, Map<String, int>? measured}) => _remote(
+      'self-mac',
+      platform: DistPlatform.macos,
+      slots: 2,
+      memBudgetMb: 13056,
+      memRoomMb: room,
+      measuredMb: measured ?? <String, int>{'test': 9984},
+    );
+    SchedJob macOnly() => _job(
+      'G',
+      pending: <SchedUnit>[
+        for (int i = 1; i <= 3; i++)
+          _u(i, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
+      ],
+      localAllowed: false,
+      remoteAllowed: true,
+      capMb: 16384,
+    );
+
+    test('a measurement past the room books the room: the job starts on '
+        'the idle node instead of waiting for memory', () {
+      final SchedNode n = mac(room: 9444);
+      expect(macOnly().memMbOn(n), 9984, reason: 'the limit judges this');
+      expect(macOnly().bookMbOn(n), 9444);
+      final SchedWorld w = _world(
+        <SchedNode>[_local(), n],
+        <SchedJob>[macOnly()],
+      );
+      expect(
+        schedWaits(
+          w,
+          'G',
+        ).where((SchedNodeWait x) => x.kind == SchedWaitKind.memory),
+        isEmpty,
+      );
+      final List<SchedPlacement> ps = schedPlace(w);
+      expect(ps, hasLength(1));
+      expect(ps.single.node, 'self-mac');
+      expect(ps.single.memMb, 9444);
+    });
+
+    test('a second batch then waits for the first to end (memory held by '
+        'work that ends), not forever', () {
+      final SchedNode n = mac(room: 9444);
+      final SchedWorld w = _world(
+        <SchedNode>[_local(), n],
+        <SchedJob>[macOnly()],
+        running: <SchedRunning>[
+          _run('t1', 'G', 'self-mac', 0, memMb: 9444, estMs: 1000),
+        ],
+      );
+      expect(schedPlace(w), isEmpty);
+      final SchedNodeWait wait = schedWaits(
+        w,
+        'G',
+      ).singleWhere((SchedNodeWait x) => x.node == 'self-mac');
+      expect(wait.kind, SchedWaitKind.memory);
+      expect(wait.why, contains('9444/9444 MB booked'));
+    });
+
+    test('no room known: the limit is the budget and a measurement past it '
+        'cannot run there (handed back at once, not queued)', () {
+      final SchedNode n = mac(measured: <String, int>{'test': 14080});
+      expect(macOnly().bookMbOn(n), 14080);
+      final SchedWorld w = _world(
+        <SchedNode>[_local(), n],
+        <SchedJob>[macOnly()],
+      );
+      final SchedNodeWait wait = schedWaits(
+        w,
+        'G',
+      ).singleWhere((SchedNodeWait x) => x.node == 'self-mac');
+      expect(wait.kind, SchedWaitKind.cannot);
+      final SchedOutlet o = schedUnitOutlet(
+        macOnly(),
+        macOnly().pending.first,
+        w.nodes,
+      );
+      expect(o.never, contains('its limit 13056 MB < the 14080 MB'));
+    });
+
+    test('for every node, measurement and room: a job the node is '
+        'available to never waits for memory with nothing booked there', () {
+      for (final int? room in <int?>[null, 1, 4000, 9444, 13056]) {
+        for (final int m in <int>[1000, 9444, 9984, 13056, 20000]) {
+          final SchedNode n = mac(
+            room: room,
+            measured: <String, int>{'test': m},
+          );
+          final SchedWorld w = _world(
+            <SchedNode>[_local(), n],
+            <SchedJob>[macOnly()],
+          );
+          for (final SchedNodeWait x in schedWaits(w, 'G')) {
+            expect(
+              x.kind,
+              isNot(SchedWaitKind.memory),
+              reason: 'room $room, measured $m: ${x.why}',
+            );
+          }
+        }
+      }
+    });
   });
 }
