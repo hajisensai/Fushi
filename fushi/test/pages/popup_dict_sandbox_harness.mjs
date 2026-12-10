@@ -689,6 +689,32 @@ try {
     passed++;
   }
 
+  step('17');
+  // 17. 竖排释义（BUG-6034）：writing-mode: vertical-rl 的正文不能按内容高度撑 frame——那会
+  //     自锁成一条矮的横向滚动带（列长 = frame 高度）。要拿到固定阅读高度（≥ 240px），内容在
+  //     frame 里横向滚动；同一页横排释义仍按内容高度（场景 3）。
+  {
+    const vertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      '冬の季語。'.repeat(120) + '</div><script>0;</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(vertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical'),
+        expected: Math.round(Math.max(240, Math.min(window.innerHeight * 0.6, 640))) };
+    })()`);
+    assert.ok(r.vertical, `vertical body must be reported as vertical (${JSON.stringify(r)})`);
+    assert.equal(r.height, `${r.expected}px`,
+      `vertical frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);
