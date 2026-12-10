@@ -1729,10 +1729,18 @@ window.fushiSelection = {
     return !!(el && el.nodeType === Node.ELEMENT_NODE &&
       el.closest(window.fushiSelection.rubyAnnotationSelector));
   },
+  // Fushi 自己画进阅读器页面里的界面元素（歌词模式「跟随音频」胶囊等按钮 / 标签 / 浮层）。
+  // 它们的文字是 App 的 UI、不是书的正文：宿主在这类元素上标 data-fushi-chrome，整棵子树
+  // 一律不是正文，不能被查词 / 选词命中（命中链、walker、句子上下文都经 isNonBodyText，
+  // 一处判据管全部入口）。新增注入页面的 UI 元素必须带这个属性，
+  // test/reader/reader_chrome_not_lookup_test.dart 扫描所有生成 HTML 里的 <button> 兜底。
+  // 与 Rust 章节文本口径无关：chrome 只存在于渲染后的 DOM，不在章节源文里。
+  chromeSelector: '[data-fushi-chrome]',
   isNonBodyText: function(node) {
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return !!(el && el.nodeType === Node.ELEMENT_NODE &&
-      el.closest(window.fushiSelection.nonBodyTextSelector));
+      (el.closest(window.fushiSelection.nonBodyTextSelector) ||
+        el.closest(window.fushiSelection.chromeSelector)));
   },
   isUnrendered: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;

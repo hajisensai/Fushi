@@ -11,6 +11,8 @@ import 'package:fushi/src/settings/settings_schema_storage.dart';
 import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart'
+    show kMineToServerApplicability;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -701,7 +703,7 @@ void main() {
       // 「制卡到已配对设备」是卡片的去向，归制卡分类「卡片去向」分区
       // （card_creation.section.destination，经 buildMineToServerItems）。同一开关
       // 只能有一份：互联页再挂一份会搜出双份、改一处另一处不动；制卡分类内也不得
-      // 再有 Anki 分组里的镜像行。前置条件（配对）由开关自身的 visible 门控表达，
+      // 再有 Anki 分组里的镜像行。前置条件（配对）由开关自身的 applicability 判据表达，
       // 互联关掉时它随之隐藏，不会成为死开关。
       final List<String> interconnectIds = dest.sections
           .expand((SettingsSection s) => s.items)
@@ -728,10 +730,15 @@ void main() {
         cardIds.where((String id) => id == 'interconnect.mine_to_server'),
         hasLength(1),
       );
+      // 显隐与转发同一个判据（kMineToServerApplicability）：藏起来时也不转发。
       expect(
-        destination.items[0].visible,
-        isNotNull,
-        reason: '没有可用的已配对设备时开关必须藏起来，否则是纯死开关',
+        destination.items[0].applicability,
+        same(kMineToServerApplicability),
+        reason: '没有可用的已配对设备时开关必须藏起来，且藏起来时不起作用',
+      );
+      expect(
+        destination.items[1].applicability,
+        same(kMineToServerApplicability),
       );
       expect(destination.items[1].visible, isNotNull, reason: '「保存到」只在开关开着时显示');
     });

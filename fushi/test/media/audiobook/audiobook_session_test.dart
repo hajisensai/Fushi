@@ -23,6 +23,11 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import '../../helpers/real_until.dart';
 import '../../helpers/best_known_position.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
 ///  - start 后会话持有控制器（退书可后台听书的地基）；
@@ -89,9 +94,11 @@ void main() {
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
     PresenceHub? presenceHub,
+    int Function()? imagePauseSec,
   }) {
     return AudiobookSession(
       presenceHub: presenceHub,
+      imagePauseSec: imagePauseSec ?? () => 0,
       audioHandler: () => handler,
       showFloatingLyric: () => false,
       showMediaNotification: showMediaNotification ?? () => false,
@@ -117,6 +124,7 @@ void main() {
       // BUG-2558：库给 null = 不建后台听书时钟（默认装置不碰统计）；只有验统计的
       // 用例传内存库进来。
       database: () => db,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }
@@ -126,7 +134,6 @@ void main() {
     delayMs: 0,
     speed: 1.0,
     positionMs: 0,
-    imagePauseSec: 0,
     volume: 1.0,
   );
 
@@ -135,7 +142,6 @@ void main() {
     onDelayPersist: (_) async {},
     onSpeedPersist: (_) async {},
     onVolumePersist: (_) async {},
-    onImagePausePersist: (_) async {},
     onFollowAudioPersist: (_) async {},
   );
 
@@ -171,7 +177,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: positionMs,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: persist(),
@@ -179,6 +184,37 @@ void main() {
     );
     return session;
   }
+
+  // 拍板台 SKqOPc00k6：「图片暂停」是全局设置，不随书走、也不在会话里另存一份。
+  test('图片暂停：每本书的控制器都现读会话注入的全局值，换书不重置、改值即时生效', () async {
+    installPlatform();
+    int global = 7;
+    final AudiobookSession session = makeSession(imagePauseSec: () => global);
+    addTearDown(session.dispose);
+    Future<AudiobookPlayerController> open(String key) async =>
+        (await session.start(
+          info: SessionBookInfo(
+            bookKey: key,
+            audiobook: ab(key),
+            title: 'Book $key',
+            mediaIdentifier: 'fushi://book/$key',
+          ),
+          audioFiles: <File>[makeFile('fushi-session-pause-$key.mp3')],
+          prefs: prefs(),
+          persist: persist(),
+        ))!;
+
+    final AudiobookPlayerController a = await open('a');
+    expect(a.imagePauseSec, 7);
+    global = 12;
+    expect(a.imagePauseSec, 12, reason: '设置改了，正在播的书下一张图就按新值停');
+    global = 999;
+    expect(a.imagePauseSec, 60, reason: '越界存值读出时规整');
+
+    global = 3;
+    final AudiobookPlayerController b = await open('b');
+    expect(b.imagePauseSec, 3, reason: '换书沿用同一个全局值，没有逐书覆盖');
+  });
 
   test('start holds a live controller and book metadata', () async {
     final AudiobookSession session = await startedSession('a');
@@ -692,7 +728,6 @@ void main() {
           delayMs: 0,
           speed: 1.0,
           positionMs: 13000,
-          imagePauseSec: 0,
           volume: 1.0,
         ),
         persist: SessionPersistCallbacks(
@@ -700,7 +735,6 @@ void main() {
           onDelayPersist: (_) async {},
           onSpeedPersist: (_) async {},
           onVolumePersist: (_) async {},
-          onImagePausePersist: (_) async {},
           onFollowAudioPersist: (_) async {},
         ),
         cues: <AudioCue>[fileCue(0, 0, 10000), fileCue(1, 1, 20000)],
@@ -766,7 +800,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: 13000,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: SessionPersistCallbacks(
@@ -774,7 +807,6 @@ void main() {
         onDelayPersist: (_) async {},
         onSpeedPersist: (_) async {},
         onVolumePersist: (_) async {},
-        onImagePausePersist: (_) async {},
         onFollowAudioPersist: (_) async {},
       ),
       cues: oldCues,
@@ -1098,7 +1130,7 @@ void main() {
         expect(c.isPlaying, isTrue, reason: '片段没起来，主播放器按意图恢复');
 
         // 阶段若卡在片段里，之后的自动恢复会被全部记成「片段后恢复」、永不续播。
-        c.imagePauseSec.value = 60;
+        c.imagePauseSecReader = () => 60;
         c.triggerImagePause();
         await pumpEventQueue();
         expect(c.isPlaying, isFalse, reason: '前提：插图停留暂停了主播放器');

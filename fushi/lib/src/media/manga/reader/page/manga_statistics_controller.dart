@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderSideSheetSide, showReaderSideSheet;
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -98,7 +99,10 @@ class MangaStatisticsController {
       counters: facts.counters.lookupCounters,
       bookKey: _bookKey,
       title: title,
-      now: DateTime.now(),
+      window: StatWindow(
+        DateTime.now(),
+        await _database.resolveActiveStatCalendar(),
+      ),
     );
   }
 

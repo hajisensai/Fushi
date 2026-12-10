@@ -1010,6 +1010,54 @@ void main() {
       );
       expect(staticAfter.head, contains('CQkJCQ=='));
     });
+
+    // BUG-6036：界面文案节点（data-fushi-ui）走软件界面字体。纯函数测试钉不住「注入侧真的
+    // 接上了」——这里走 dictionaryFontStyleJs 本体：appUi 字体的 @font-face、界面规则、
+    // 关合成加粗都要进同一个 <style>，且换界面字体要失效 memo。
+    test('软件界面字体（appUi）进注入串：@font-face + [data-fushi-ui] 规则，'
+        '换界面字体重建 memo', () async {
+      final String before = dictionaryFontStyleJs(appModel);
+      expect(before, contains('[data-fushi-ui]'));
+      expect(before, isNot(contains('UiMemoFont')));
+
+      final File uiFont = File('${fontFile.parent.path}/UiMemoFont.ttf');
+      await uiFont.writeAsBytes(<int>[0x07, 0x07, 0x07, 0x07]); // BwcHBw==
+      await ReaderFushiSource.readerSettings!.addFontForTarget(
+        FontTarget.appUi,
+        name: 'UiMemoFont',
+        path: uiFont.path,
+      );
+
+      final String after = dictionaryFontStyleJs(appModel);
+      expect(
+        identical(before, after),
+        isFalse,
+        reason: '界面字体变了必须换 memo 键重建，否则弹窗里界面串仍是旧字体',
+      );
+      expect(after, contains('BwcHBw=='), reason: '界面字体文件的 @font-face 要内联进来');
+      final String styleCss =
+          jsonDecode(
+                RegExp(
+                  r'el\.textContent = ("(?:[^"\\]|\\.)*");',
+                ).firstMatch(after)!.group(1)!,
+              )
+              as String;
+      final String uiRule = styleCss
+          .split('\n')
+          .firstWhere((String l) => l.startsWith('[data-fushi-ui]'));
+      expect(uiRule, contains('"UiMemoFont"'), reason: '界面规则链首是用户的界面字体');
+      expect(uiRule, isNot(contains('"MemoFont"')), reason: '界面规则不带词典字体');
+      expect(
+        uiRule,
+        contains('font-synthesis-weight: none'),
+        reason: '导入的界面字体只有常规字面时，粗体界面串不能合成加粗',
+      );
+      expect(
+        styleCss.indexOf('[data-fushi-ui]'),
+        greaterThan(styleCss.lastIndexOf(':lang(')),
+        reason: '界面规则必须排在 :lang() 之后才赢',
+      );
+    });
   });
 
   // BUG-5944：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入

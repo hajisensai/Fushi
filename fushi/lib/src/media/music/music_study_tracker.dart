@@ -113,16 +113,19 @@ class _LyricLineVisit {
 typedef MusicStudyClockFactory =
     StudyClock Function({
       required FushiDatabase database,
+      required StatCalendar Function() calendar,
       required MusicPlayItem item,
       required Duration? idleTimeout,
     });
 
 StudyClock _defaultClock({
   required FushiDatabase database,
+  required StatCalendar Function() calendar,
   required MusicPlayItem item,
   required Duration? idleTimeout,
 }) => StudyClock(
   database: database,
+  calendar: calendar,
   mediaKind: kActivityMediaMusic,
   mediaKey: item.trackUid,
   title: item.title,
@@ -149,6 +152,7 @@ class MusicStudyTracker {
   MusicStudyTracker({
     required MusicPlayerEngine engine,
     required FushiDatabase? Function() database,
+    required StatCalendar Function() statCalendar,
     required bool Function() listeningCountsAsStudy,
     required Duration Function() idleTimeout,
     LyricTimeline? Function(String trackUid)? lyricsFor,
@@ -157,6 +161,7 @@ class MusicStudyTracker {
     DateTime Function()? now,
   }) : _engine = engine,
        _database = database,
+       _statCalendar = statCalendar,
        _countsAsStudy = listeningCountsAsStudy,
        _idleTimeout = idleTimeout,
        _lyricsFor = lyricsFor,
@@ -167,6 +172,9 @@ class MusicStudyTracker {
   }
 
   final MusicPlayerEngine _engine;
+
+  /// 时钟段 dateKey 的统计历法（激活配置的偏好，每次派生现取）。
+  final StatCalendar Function() _statCalendar;
   final FushiDatabase? Function() _database;
   final bool Function() _countsAsStudy;
   final Duration Function() _idleTimeout;
@@ -252,6 +260,7 @@ class MusicStudyTracker {
     if (db == null) return;
     final StudyClock clock = _clock ??= _clockFactory(
       database: db,
+      calendar: _statCalendar,
       item: item,
       idleTimeout: counts ? null : _idleTimeout(),
     );

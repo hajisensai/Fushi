@@ -132,6 +132,8 @@ Future<void> applyStudySessionEdit(
           for (final StudySegmentRow r in rows) r.chars,
         ], edit.chars!);
   final int now = DateTime.now().millisecondsSinceEpoch;
+  // 改写的是激活配置的段，日界取激活配置的写入侧历法（与 DB 层派生同一份）。
+  final StatCalendar calendar = await db.resolveActiveStatCalendar();
   final List<StudySegmentsCompanion> updates = <StudySegmentsCompanion>[];
   for (int i = 0; i < rows.length; i++) {
     final StudySegmentRow r = rows[i];
@@ -142,7 +144,7 @@ Future<void> applyStudySessionEdit(
         uid: Value(r.uid),
         startAt: Value(startAt),
         endAt: Value(r.endAt + shiftMs),
-        dateKey: Value(FushiDatabase.statDateKeyOf(startDay)),
+        dateKey: Value(calendar.dateKeyOf(startDay)),
         hour: Value(startDay.hour),
         chars: Value(newChars[i]),
         updatedAt: Value(now),
@@ -163,7 +165,7 @@ Future<void> applyStudySessionEdit(
         title: s.title,
         startAt: startAt,
         endAt: s.endAt + shiftMs,
-        dateKey: FushiDatabase.statDateKeyOf(startDay),
+        dateKey: calendar.dateKeyOf(startDay),
         hour: startDay.hour,
         chars: Value(edit.chars!),
         updatedAt: now,

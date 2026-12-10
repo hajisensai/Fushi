@@ -66,11 +66,14 @@ String galgameHomeRelativeTime(int timestampMs, DateTime now) {
 }
 
 /// 时间线日期头的「今天 / 昨天」日键：[now] 所属的统计日与它的前一天（跟随
-/// [FushiDatabase.statDayResetHour]）。时间线按活动行 / 游玩会话 / 学习段的
+/// [calendar] 的日界）。时间线按活动行 / 游玩会话 / 学习段的
 /// dateKey 分组，那些都是统计日（BUG-5700），日期头必须同一语义——按日历日算，
 /// 重置整点不为 0 时凌晨的条目会被标错天。
-({String today, String yesterday}) galgameHomeDayKeys(DateTime now) {
-  final String today = FushiDatabase.statDateKeyOf(now);
+({String today, String yesterday}) galgameHomeDayKeys(
+  DateTime now,
+  StatCalendar calendar,
+) {
+  final String today = calendar.dateKeyOf(now);
   return (
     today: today,
     yesterday: FushiDatabase.statDateKeyPlusDays(today, -1),

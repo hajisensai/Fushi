@@ -201,6 +201,24 @@ add_custom_target(fushi_windows_activation_policy_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_activation_policy_gate)
 
+# BUG-6032: the main window never opens the Win32 window menu (Alt tap + Space,
+# Alt+Space, F10, right-click on the caption area). Pins the decision table,
+# the WndProc wiring ahead of the plugins, and that no other runner window
+# gains a system-menu style outside Win32Window.
+add_executable(fushi_windows_native_window_menu_policy_test
+  "tests/native_window_menu_policy_test.cpp"
+)
+apply_standard_settings(fushi_windows_native_window_menu_policy_test)
+target_compile_definitions(fushi_windows_native_window_menu_policy_test PRIVATE
+  "NOMINMAX"
+  "FUSHI_RUNNER_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+add_custom_target(fushi_windows_native_window_menu_policy_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_native_window_menu_policy_test>"
+  DEPENDS fushi_windows_native_window_menu_policy_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_native_window_menu_policy_gate)
+
 # Startup reveal deadline + second-launch classification (startup_reveal_policy.h):
 # a hidden-but-never-shown main window is a starting instance, not an exiting
 # one, and a window Dart never reveals is force-shown once after the deadline.

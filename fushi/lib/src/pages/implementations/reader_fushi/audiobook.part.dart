@@ -393,7 +393,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
                 delayMs: req.prefs.delayMs,
                 speed: req.prefs.speed,
                 positionMs: 0,
-                imagePauseSec: req.prefs.imagePauseSec,
                 volume: req.prefs.volume,
               )
             : req.prefs,
@@ -406,7 +405,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           onDelayPersist: req.persist.onDelayPersist,
           onSpeedPersist: req.persist.onSpeedPersist,
           onVolumePersist: req.persist.onVolumePersist,
-          onImagePausePersist: req.persist.onImagePausePersist,
           onFollowAudioPersist: req.persist.onFollowAudioPersist,
         ),
         // 灌扁平全书 cue 作初值（_primeAudioCuesForCurrentBook 随后按章节精确覆盖）；
@@ -858,7 +856,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 时图片暂停关闭，绝不滚图，否则视口会无预兆跳到不知哪张图（用户报告症状）。
     // 歌词模式到不了这里（上面的歌词分支已返回；插图停留归歌词插图状态机）。
     final bool pauseEnabled = audiobookTextImagePauseEnabled(
-      imagePauseSec: controller.imagePauseSec.value,
+      imagePauseSec: controller.imagePauseSec,
       lyricsMode: _lyrics.mode,
     );
     // TODO-825：cue 权威驱动视口跟随时（reveal=true）AudiobookBridge.highlight 会经 JS
@@ -1018,7 +1016,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final List<int> imageChapters = imageOnlyChaptersToPauseBetween(
       fromChapter: _currentChapter,
       toChapter: targetSection,
-      pauseSec: controller.imagePauseSec.value,
+      pauseSec: controller.imagePauseSec,
       chapterCount: _session.book!.chapters.length,
       isImageOnly: _session.book!.isImageOnlyChapter,
       isNav: _session.book!.isChapterNav,

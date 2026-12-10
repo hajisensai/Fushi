@@ -6,7 +6,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
+    show FushiDatabase, kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
@@ -544,7 +544,7 @@ mixin DictionaryPageMixin {
   }
 
   // 今日统计 dateKey 走 stat_activity 的权威实现（statTodayKey），不在此重复格式化。
-  String _statTodayKey() => statTodayKey();
+  String _statTodayKey() => statTodayKey(_mixinPrefs.statCalendar);
 
   // ---------------------------------------------------------------------------
   // Concrete helpers
@@ -1197,9 +1197,10 @@ mixin DictionaryPageMixin {
   ) async {
     try {
       final ({String key, String? title})? origin = minedSentenceOrigin;
-      await mixinAppModel.database.addMinedSentence(
+      final FushiDatabase db = mixinAppModel.database;
+      await db.addMinedSentence(
         source: dictionarySourceType,
-        dateKey: _statTodayKey(),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         bookKey: origin?.key,
         documentTitle: origin?.title,
         expression: fields['expression'] ?? '',

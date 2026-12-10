@@ -71,7 +71,7 @@ List<GalgameEntry> galgamePlayedByRecency(Iterable<GalgameEntry> visible) =>
   );
 }
 
-/// 游戏首页「今日 / 近 7 天」指标：[now] 所在统计窗口的近 7 个统计日
+/// 游戏首页「今日 / 近 7 天」指标：[window] 的近 7 个统计日
 /// （[StatWindow.lastDayKeys]，升序，末位 = 今日）各日的游玩秒数。
 ///
 /// 数据只来自统计事实面的游戏日面（`StatFacts.dailyGames`），不另读
@@ -80,9 +80,9 @@ List<GalgameEntry> galgamePlayedByRecency(Iterable<GalgameEntry> visible) =>
 List<int> galgameRecentDaySeconds(
   Iterable<StatFact> dailyGames, {
   required Set<String> visibleIds,
-  required DateTime now,
+  required StatWindow window,
 }) {
-  final List<String> keys = StatWindow(now).lastDayKeys(7);
+  final List<String> keys = window.lastDayKeys(7);
   final Map<String, int> msByDay = <String, int>{
     for (final String key in keys) key: 0,
   };

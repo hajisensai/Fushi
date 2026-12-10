@@ -13,7 +13,6 @@ import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/video_remote_session_core.dart';
 
@@ -1278,8 +1277,8 @@ final class VideoRemoteHost implements VideoRemoteService {
             normCharLength: cue.endMs - cue.startMs,
             source: kFavoriteSentenceSourceVideo,
             // Same statistics-day key as every other favorite write
-            // (`statTodayKey()`), honouring the configurable day reset.
-            dateKey: FushiDatabase.statDateKeyOf(_now()),
+            // (the active profile's `StatCalendar`), honouring its day reset.
+            dateKey: (await repo.resolveStatCalendar()).dateKeyOf(_now()),
             originSourceId: binding.originSourceId?.call(),
             originLocator: binding.originLocator?.call(anchor.bookUid),
             primarySubtitle: tracks?.primary,

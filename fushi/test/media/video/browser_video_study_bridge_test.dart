@@ -8,13 +8,18 @@
 //    样本开新 tracker；
 //  * 重看同一区间照计时长（覆盖并集按视频身份存 media_play_coverage，只管字幕字数）；
 //  * 空闲超时没有新样本即停表落库。
-// 墙钟经 StudyClock(now:) + tracker.debugNowForTesting 全注入，不靠真实流逝。
+// 墙钟经 StudyClock(now:, calendar: () => _kCal) + tracker.debugNowForTesting 全注入，不靠真实流逝。
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/media/video/video_study_accrual_arbiter.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 DateTime _fakeNow = DateTime(2026, 1, 1, 12);
 
@@ -83,6 +88,7 @@ class _Rig {
     addTearDown(db.close);
     final BrowserVideoStudyBridge bridge = BrowserVideoStudyBridge(
       database: () => db,
+      statCalendar: () => _kCal,
       now: () => _fakeNow,
       idleTimeout: idleTimeout,
       studyIdleTimeout: () => studyIdleTimeout,
@@ -487,7 +493,7 @@ void main() {
       expect(row.sourceType, kStatSourceVideo);
       expect(row.bookKey, 'web:yt-zzz');
       expect(row.title, '動画Z');
-      expect(row.dateKey, FushiDatabase.statDateKeyOf(_fakeNow));
+      expect(row.dateKey, _kCal.dateKeyOf(_fakeNow));
       expect(row.lookupCount, 2);
       expect(row.mineCount, 1);
       final List<MiningStatisticRow> mined = await rig.db

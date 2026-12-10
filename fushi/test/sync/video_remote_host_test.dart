@@ -12,6 +12,11 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 
 import '../helpers/fake_seek_backend.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   late FushiDatabase db;
   late FavoriteSentenceRepository favorites;
@@ -1120,7 +1125,7 @@ void main() {
       expect(stored.single.bookKey, 'book-one');
       expect(stored.single.source, kFavoriteSentenceSourceVideo);
       expect(stored.single.normCharOffset, 1000);
-      expect(stored.single.dateKey, FushiDatabase.statDateKeyOf(now));
+      expect(stored.single.dateKey, _kCal.dateKeyOf(now));
       final Map<String, Object?> list = await call(
         'favorites',
         <String, dynamic>{'query': '一番'},

@@ -17,6 +17,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kKnownPreferenceKeys;
 import 'package:fushi/src/prefs/app_pref_keys.dart';
+import 'package:fushi/src/prefs/device_capability_pref_keys.dart'
+    show kDeviceCapabilityPrefKeyDefs;
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
     show backupContentPrefKeyDefs;
@@ -35,6 +37,7 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
   <PrefKeyDef>[
     ...SyncRepository.prefKeyDefs,
     ...ModuleId.prefKeyDefs,
+    ...kDeviceCapabilityPrefKeyDefs,
     ...kWebBrowserPrefKeyDefs,
     ...kPageBackdropPrefKeyDefs,
     ...kPageTitlePrefKeyDefs,

@@ -182,7 +182,7 @@
   "feedback_new": "Nuovo feedback",
   "feedback_new_reply": "Nuova risposta",
   "feedback_pending_attachments": "Allegati non ancora caricati: ${n}",
-  "feedback_pending_dropped": "${n} allegati sono stati rifiutati o sono scaduti (gli allegati si possono aggiungere solo entro 24 ore dall'invio).",
+  "feedback_pending_dropped": "${n} allegati sono stati rifiutati o sono scaduti (gli allegati si possono aggiungere solo entro ${days} giorni dall'invio).",
   "feedback_pending_quota": "${n} allegati in attesa: il limite di caricamento di oggi è esaurito. Tocca Riprova caricamento dopo le ${time}.",
   "feedback_pending_retry": "Riprova caricamento",
   "feedback_pending_retry_done": "Caricati ${n} allegati.",

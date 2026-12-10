@@ -47,6 +47,8 @@ import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/mining/galgame_repository.dart'
     show GalgameRepository;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
@@ -258,8 +260,9 @@ class WidgetSnapshotSource {
       '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
       encodeStudyGoals(appModel.prefsRepo.studyGoals),
-      // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.prefsRepo.statWeekStart,
+      // 统计历法（一周从星期几开始 + 日界）：每周目标的窗口、热力图的星期对齐与
+      // 「今天」都跟着它。
+      '${_ref.read(activeStatCalendarProvider)}',
       appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
       appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
@@ -325,7 +328,11 @@ class WidgetSnapshotSource {
     final FushiDatabase db = appModel.database;
     final ModuleVisibility modules = appModel.moduleVisibility;
     final DateTime now = DateTime.now();
-    final StatWindow window = StatWindow(now);
+    // 激活配置的窗口（顶层块）；其他配置各按自己的历法建窗口（[_collectOtherProfiles]）。
+    final StatWindow window = StatWindow(
+      now,
+      _ref.read(activeStatCalendarProvider),
+    );
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
     final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
@@ -393,8 +400,7 @@ class WidgetSnapshotSource {
             profile: profile,
             modules: modules,
             facts: facts,
-            window: window,
-            minedByDay: minedByDay,
+            now: now,
             srsFor: srsFor,
           )
         : const <WidgetProfileInput>[];
@@ -436,9 +442,7 @@ class WidgetSnapshotSource {
       formatEta: (int ms) => formatSrsDueEta(Duration(milliseconds: ms)),
       downloads: await _collectDownloads(appModel),
       onDeck: onDeck,
-      nextDayAt: now
-          .add(StatWindow.untilNextStatDayBoundary(now))
-          .millisecondsSinceEpoch,
+      nextDayAt: now.add(window.untilNextBoundary(now)).millisecondsSinceEpoch,
     );
     _releaseUnusedLibraries();
     _lastSnapshot = snapshot;
@@ -457,16 +461,19 @@ class WidgetSnapshotSource {
 
   /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
   /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
-  /// live 状态。目标进度的原料（[facts] / [minedByDay]）是同一个库，与激活配置共用。
+  /// live 状态。目标进度的日面原料（[facts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
   ///
   /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
+  ///
+  /// 每份配置按**它自己的**统计历法建窗口（拍板 design-widget-profile-stat-window）：
+  /// 今天、周 / 月目标窗口、热力图的周起始日与零点切换时刻都按那份配置的周起始日与日界，
+  /// 不借激活配置的。
   Future<List<WidgetProfileInput>> _collectOtherProfiles({
     required FushiDatabase db,
     required ProfileUiState profile,
     required ModuleVisibility modules,
     required StatFacts facts,
-    required StatWindow window,
-    required Map<String, int> minedByDay,
+    required DateTime now,
     required Future<WidgetSrsInput> Function(
       WidgetSrsProvider provider, {
       ({String uid, int rolloverHour})? library,
@@ -480,6 +487,7 @@ class WidgetSnapshotSource {
       final ProfileSettingsView? view = await repo.loadSettingsView(row.id);
       if (view == null) continue;
       final PreferencesRepository prefs = view.prefs;
+      final StatWindow window = StatWindow(now, prefs.statCalendar);
       final List<StudyGoal> goals = prefs.studyGoals;
       final WidgetGoalsInput goalsInput = buildStudyGoalsInput(
         prefs: prefs,
@@ -487,7 +495,7 @@ class WidgetSnapshotSource {
         mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
         daily: facts.daily,
         window: window,
-        minedByDay: minedByDay,
+        minedByDay: await loadStudyMinedByDay(db, window),
       );
       // 与 [miningDestinationProvider] 同一个解析函数与转发判据（mineToServerForwards）；模块
       // 开关、「制卡到已配对设备」与互联 / 主机开关都是整台设备的（设备本地键，视图里就是 live 值）。
@@ -504,6 +512,10 @@ class WidgetSnapshotSource {
         WidgetProfileInput(
           id: row.id,
           name: row.name,
+          day: window.todayKey,
+          nextDayAt: now
+              .add(window.untilNextBoundary(now))
+              .millisecondsSinceEpoch,
           goals: goalsInput,
           srs: await srsFor(
             srsProvider,
@@ -511,7 +523,7 @@ class WidgetSnapshotSource {
                 ? (
                     // 这份配置落进的复习库（共享库 / 它拆出的独立库），与制卡同一个解析入口。
                     uid: await resolveSrsLibraryUid(db, baseProfileId: row.id),
-                    rolloverHour: prefs.statDayResetHour,
+                    rolloverHour: prefs.statCalendar.dayResetHour,
                   )
                 : null,
           ),
@@ -981,7 +993,7 @@ class WidgetSnapshotSource {
       final SrsDayContext srsDay = await store.dayContext();
       // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
       final String day =
-          '${StatWindow(DateTime.fromMillisecondsSinceEpoch(nowMs)).todayKey}'
+          '${_ref.read(activeStatCalendarProvider).dateKeyOf(DateTime.fromMillisecondsSinceEpoch(nowMs))}'
           '/${srsDay.dayIndexOf(nowMs)}';
       final _SrsStatsDigest? cached = _srsStatsCache[store.profileUid];
       if (cached != null &&

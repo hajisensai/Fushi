@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include "native_window_menu_policy.h"
 #include "startup_reveal_policy.h"
 #include "test_window_origin_pin.h"
 #include "window_activation_policy.h"
@@ -347,6 +348,12 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
       params->rgrc[0] = fushi::FullscreenClientRect(params->rgrc[0],
                                                     that->fullscreen_insets_);
+      return 0;
+    }
+    // BUG-6032: never open the Win32 window menu (Alt tap + Space, Alt+Space,
+    // F10, right-click on the caption area). Consumed before any plugin and
+    // before DefWindowProc; see native_window_menu_policy.h.
+    if (OpensNativeWindowMenu(message, wparam)) {
       return 0;
     }
     return that->MessageHandler(window, message, wparam, lparam);

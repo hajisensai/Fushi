@@ -425,6 +425,7 @@ class MusicHost extends ChangeNotifier
     _musicStudy = MusicStudyTracker(
       engine: engine,
       database: () => _context.isDatabaseReady ? _context.database : null,
+      statCalendar: () => _prefsRepo.statCalendar,
       listeningCountsAsStudy: () => _prefsRepo.musicListeningCountsAsStudy,
       idleTimeout: () => _prefsRepo.readingIdleTimeout,
       lyricsFor: live.timelineFor,

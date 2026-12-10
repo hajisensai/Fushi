@@ -144,6 +144,49 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
         ),
       );
 
+  /// 书 [bookKey] 里、来源在 [sources] 之一、带书内锚点（章 + 偏移都非空）的收藏句。
+  Future<List<FavoriteSentenceRow>> getFavoriteSentenceRowsAnchoredInBook(
+    String bookKey, {
+    required Set<String> sources,
+  }) =>
+      (select(favoriteSentences)..where(
+            ($FavoriteSentencesTable t) =>
+                t.bookKey.equals(bookKey) &
+                t.source.isIn(sources) &
+                t.sectionIndex.isNotNull() &
+                t.normCharOffset.isNotNull(),
+          ))
+          .get();
+
+  /// 改一条收藏句的书内锚点（章 + 章内学习单位偏移 / 长度），只在它仍是 [expected] 那组
+  /// 锚点时改（被别的写者改过就不动）。返回改到的行数。字幕书正文重建后按句子迁移锚点用
+  /// （`FavoriteSentenceRepository.relocateAnchor`，内容键墓碑由仓库处理）。
+  Future<int> updateFavoriteSentenceAnchor(
+    String id, {
+    required ({int? sectionIndex, int? normCharOffset, int? normCharLength})
+    expected,
+    required int sectionIndex,
+    required int normCharOffset,
+    required int? normCharLength,
+  }) =>
+      (update(favoriteSentences)..where(
+            ($FavoriteSentencesTable t) =>
+                t.id.equals(id) &
+                _nullableEquals<int>(t.sectionIndex, expected.sectionIndex) &
+                _nullableEquals<int>(
+                  t.normCharOffset,
+                  expected.normCharOffset,
+                ) &
+                _nullableEquals<int>(t.normCharLength, expected.normCharLength),
+          ))
+          .write(
+            FavoriteSentencesCompanion(
+              sectionIndex: Value<int?>(sectionIndex),
+              normCharOffset: Value<int?>(normCharOffset),
+              normCharLength: Value<int?>(normCharLength),
+            ),
+          );
+
   /// 按 id 删，返回删掉的行数。
   Future<int> deleteFavoriteSentenceById(String id) => (delete(
     favoriteSentences,
