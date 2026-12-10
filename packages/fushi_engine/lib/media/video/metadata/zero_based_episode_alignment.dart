@@ -10,6 +10,8 @@
 /// 保守退让。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show localEpisodeKeyFor;
@@ -57,19 +59,8 @@ int? extractLeadingEpisodeNumber(String title) {
   return null;
 }
 
-String _normalizeFullwidthLeading(String input) {
-  final StringBuffer buffer = StringBuffer();
-  for (final int unit in input.codeUnits) {
-    if (unit >= 0xFF10 && unit <= 0xFF19) {
-      buffer.writeCharCode(unit - 0xFF10 + 0x30);
-    } else if (unit == 0xFF03) {
-      buffer.write('#');
-    } else {
-      buffer.writeCharCode(unit);
-    }
-  }
-  return buffer.toString();
-}
+String _normalizeFullwidthLeading(String input) =>
+    String.fromCharCodes(input.codeUnits.map(fullwidthAsciiToHalfwidth));
 
 /// 推断需要 `+1` 对齐的 0-based 本地集号覆盖：`bookUid -> (season, episode + 1)`。
 ///
