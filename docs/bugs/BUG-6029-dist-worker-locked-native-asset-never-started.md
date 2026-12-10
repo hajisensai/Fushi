@@ -1,0 +1,11 @@
+## BUG-6029 · dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红
+- **报告**：2026-12-10（集成 PR #5079 的 local_gate 连跑 3 次，tests 项都红。900e38d2b9 那次有 1017 条「新红」，全是 `<no events> [wight-win]`（the suite never started），代码红 0 条）
+- **真实性**：✅ 真问题（基础设施）。wight-win 每批约 40 秒就以 exit 1 结束，一条测试都没跑。批次 stderr（`%LOCALAPPDATA%/fushi-heavy/dist-batch-logs/20261210-093539-wight-win-s1-224d53/stderr.log`）：`Flutter failed to delete file at "C:/Users/fushitest/.fushi-worker/work/fushi/build/native_assets/windows/sqlite3.dll". The flutter tool cannot access the file or directory.`，说明这个 dll 被一个不属于当前批次的进程占着。
+  - `fushi/tool/dist_test/worker_kill.sh` 只杀「本 checkout 状态里能证明是自己起的」进程，收不掉这个占用者。
+  - 调度器把这种批次记成测试 FAILED，不记成 infra，单元不会改派到别的节点，于是这台机器一直在吃 Windows 批次。
+  - `fushi/tool/test_flow/local_gate_baseline.dart:397` 按设计把 never started 记为新红（「节点的问题，要修节点」）。所以只要这台还在接批次，门就过不了。
+- **[ ] ① 未修复** — 要做两件事：
+  - (a) 节点侧：在 wight-win 上找到占着 `work/fushi/build/native_assets/windows/sqlite3.dll` 的进程并结束它。shim 只开放 `kill <slot>`，这个动词收不掉它，需要机主 W1ght 本人处理。
+  - (b) 机制侧：dist worker 在 prepare 或 run 阶段遇到 flutter「failed to delete file … cannot access」这类「机器本身拒绝」的输出时，应归入 `distMachineFailureLine`（`sched_worker_config.dart`），把节点标为不健康、单元改派别处，而不是记成 0 条测试的 FAILED。
+- **[ ] ② 未加自动化测试** — 修 (b) 时补上用例：0 条测试 + 机器拒绝特征行 → 判为 infra、单元改派。
+- **备注**：同一时段 self-linux 也有 ssh exit 255 的批次和 `./gradlew: 154: Syntax error`，heavy 都自动回本机重跑了，不影响判决。
