@@ -191,7 +191,6 @@ void main() {
   /// 实跑场景覆盖到的 git 入口脚本。新入口要先在下面加场景再加进这里。
   const Set<String> covered = <String>{
     'gen_i18n.sh',
-    'i18n_merge_driver.sh',
     'bugs_index_merge_driver.sh',
     'secret_guard.sh',
   };
@@ -2257,10 +2256,7 @@ void main() {
           '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
     );
     final Map<String, String> registered = scan.commands;
-    for (final String key in <String>[
-      'merge.fushi-i18n-json.driver',
-      'merge.fushi-bugs-index.driver',
-    ]) {
+    for (final String key in <String>['merge.fushi-bugs-index.driver']) {
       expect(
         scan.sources[key],
         'tool/git_hooks/install.sh',
@@ -2324,7 +2320,6 @@ void main() {
         ..writeAsStringSync('''#!/bin/sh
 printf '%s %s %s\\n' ${p.value} "\$(basename "\${1:-none}")" "\${GIT_DIR-<unset>}" >> "\$PROBE_LOG"
 case "\${1:-}" in
-  *i18n_merge_driver.dart) cp "\$4" "\$3" ;;
   *bug.dart) cp "\$5" "\$4" ;;
 esac
 exit 0
@@ -2385,17 +2380,15 @@ exit 0
     for (final String rel in <String>[
       'fushi/tool/gen_i18n.dart',
       'fushi/tool/patched_pub.dart',
-      'fushi/tool/i18n_merge_driver.dart',
       'tool/bug.dart',
     ]) {
       File('$main/$rel')
         ..createSync(recursive: true)
         ..writeAsStringSync('void main() {}\n');
     }
-    File('$main/.gitattributes').writeAsStringSync(
-      '*.i18n.json merge=fushi-i18n-json\n*.bugs merge=fushi-bugs-index\n',
-    );
-    File('$main/s.i18n.json').writeAsStringSync('{\n  "a": "base"\n}\n');
+    File(
+      '$main/.gitattributes',
+    ).writeAsStringSync('*.bugs merge=fushi-bugs-index\n');
     File('$main/b.bugs').writeAsStringSync('base\n');
 
     ok(main, <String>['init', '-q', '-b', 'main']);
@@ -2472,10 +2465,7 @@ exit 0
     // `dart …`），下面的合并会带着 GIT_DIR 起本机真 SDK 的启动脚本、把它写坏——
     // 先拦下，不跑。
     final Map<String, String> registered = registeredGitCommands().commands;
-    for (final String key in <String>[
-      'merge.fushi-i18n-json.driver',
-      'merge.fushi-bugs-index.driver',
-    ]) {
+    for (final String key in <String>['merge.fushi-bugs-index.driver']) {
       final String driver = registered[key]!;
       expect(
         _entryCommand.hasMatch(driver),
@@ -2502,7 +2492,6 @@ exit 0
     ).writeAsStringSync('#!/bin/sh\n"\$FLUTTER_ROOT/bin/dart" legacy-gen\n');
     ok(main, <String>['commit', '-q', '-am', 'legacy gen_i18n.sh']);
     ok(main, <String>['checkout', '-q', 'theirs']);
-    File('$main/s.i18n.json').writeAsStringSync('{\n  "a": "theirs"\n}\n');
     File('$main/b.bugs').writeAsStringSync('theirs\n');
     ok(main, <String>['commit', '-q', '-am', 'theirs']);
     ok(main, <String>['checkout', '-q', 'main']);
@@ -2585,9 +2574,7 @@ exit 0
       <String>{'patched_pub.dart', 'gen_i18n.dart'},
     );
 
-    // ③ 合并：两边改同一行 i18n json 与 b.bugs，按行必冲突——两个合并驱动都走；
-    // 合并完 post-merge。
-    File('$wt/s.i18n.json').writeAsStringSync('{\n  "a": "ours"\n}\n');
+    // ③ 合并：两边改同一行 b.bugs，按行必冲突——合并驱动走；合并完 post-merge。
     File('$wt/b.bugs').writeAsStringSync('ours\n');
     ok(wt, <String>['commit', '-q', '-am', 'ours']);
     expectClean(
@@ -2596,17 +2583,7 @@ exit 0
         'merge',
         () => ok(wt, <String>['merge', '--no-ff', '--no-edit', 'theirs']),
       ),
-      <String>{
-        'i18n_merge_driver.dart',
-        'bug.dart',
-        'patched_pub.dart',
-        'gen_i18n.dart',
-      },
-    );
-    expect(
-      File('$wt/s.i18n.json').readAsStringSync(),
-      '{\n  "a": "theirs"\n}\n',
-      reason: 'i18n 合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
+      <String>{'bug.dart', 'patched_pub.dart', 'gen_i18n.dart'},
     );
     expect(
       File('$wt/b.bugs').readAsStringSync(),
@@ -2728,12 +2705,8 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
             'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
           },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
-      // tool/git_hooks/i18n_merge_driver.sh 的绝对路径——经的正是本文件实跑
-      // 场景覆盖的入口脚本，只是路径换成绝对路径。
-      'fushi/test/tools/i18n_sync_ops_test.dart': <String, RegExp>{
-        'merge.fushi-i18n-json.driver': RegExp(r'^sh "\$entry" %O %A %B$'),
-      },
-      // 同上：`entry` 是本仓 tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径。
+      // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
+      // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
       'fushi/test/tools/bug_index_merge_test.dart': <String, RegExp>{
         'merge.fushi-bugs-index.driver': RegExp(r'^sh "\$entry" %O %A %B$'),
       },

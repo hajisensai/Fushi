@@ -51,7 +51,7 @@
 
 ## i18n 纪律
 
-- 增删改 key **禁止手动编辑 json**，只用 `dart fushi/tool/i18n_sync.dart`：`--add <key> <en> <zh>` / `--remove <key>` / `--rename <old> <new>` / `--sort`，可重复混用。**改名只能 `--rename`**（`--remove`+`--add` 会把 16 种语言翻译降级成英文）。批量删 key 后按带引号的精确键名复核。17 份 json 顶层 key 全排序。（[细则](docs/agent/rules-detail.md#i18n-全排序与合并驱动)）
+- 增删改 key **禁止手动编辑 json**，只用 `dart fushi/tool/i18n_sync.dart`：`--add <key> <en> <zh>` / `--remove <key>` / `--rename <old> <new>` / `--sort`，可重复混用。**改名只能 `--rename`**（`--remove`+`--add` 会把 16 种语言翻译降级成英文）。批量删 key 后按带引号的精确键名复核。真相源按域拆在 `fushi/i18n_src/<域>/<语言>.json`（key 归最长的域名前缀，没有域认领的进 `_misc`，新域 `--add-domain <前缀>`），每份全排序；整体 json 是 `gen_i18n` 的生成物、不入库，测试与工具只经 `fushi/tool/i18n_source.dart` 读文案。在途分支在旧整体 json 上的改动用 `dart fushi/tool/i18n_replay_legacy.dart <merge-base> <分支头>` 搬过来。（[细则](docs/agent/rules-detail.md#i18n-按域拆分的源文件)）
 - key 命名 `<域>_<子域名词>_<动作/状态>`，英文 sentence case。
 - 改完 key、或刚 rebase / 解完冲突后要不经 heavy.dart 直接跑 `flutter test` 时，先跑 `dart fushi/tool/gen_i18n.dart`（`strings.g.dart` 不入库，旧生成文件会编出伪红）；生成文件不手改、不提交。
 

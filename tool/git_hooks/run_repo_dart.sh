@@ -3,8 +3,8 @@
 #
 #   sh tool/git_hooks/run_repo_dart.sh <script relative to repo root> [args...]
 #
-# Shared by every merge driver entry (i18n_merge_driver.sh,
-# bugs_index_merge_driver.sh; registered by tool/git_hooks/install.sh). The
+# Shared by every merge driver entry (bugs_index_merge_driver.sh; registered
+# by tool/git_hooks/install.sh). The
 # script's exit code is passed through (0 merged, 1 conflict).
 #
 # Why not `dart <script>` directly: git exports GIT_DIR (and GIT_INDEX_FILE ...)

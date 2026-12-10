@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../../tool/i18n_source.dart';
 
 /// TODO-1069 / TODO-1070 / TODO-1072：悬浮字幕设置三修的源码 + i18n 守卫。
 ///
@@ -110,30 +111,25 @@ void main() {
   group('TODO-1072：悬浮字幕描述文案更明确', () {
     test('floating_lyric_hint 的 en/zh 值已更新为「悬浮当前播放字幕句」的明确表述', () {
       final Map<String, String> want = <String, String>{
-        'lib/i18n/strings.i18n.json':
-            'Float the currently playing subtitle line on top of other apps.',
-        'lib/i18n/strings_zh-CN.i18n.json': '将当前播放的字幕句悬浮显示在其他应用之上。',
+        'en': 'Float the currently playing subtitle line on top of other apps.',
+        'zh-CN': '将当前播放的字幕句悬浮显示在其他应用之上。',
       };
-      want.forEach((String path, String value) {
-        final String src = File(path).readAsStringSync();
+      want.forEach((String locale, String value) {
         expect(
-          src.contains('"floating_lyric_hint": "$value"'),
-          isTrue,
-          reason: '$path 的 floating_lyric_hint 必须是更新后的明确文案。',
+          appI18nTable(locale)['floating_lyric_hint'],
+          value,
+          reason: '$locale 的 floating_lyric_hint 必须是更新后的明确文案。',
         );
       });
       // 生成文件同步（跑过 dart run slang）。
       final String gen = File('lib/i18n/strings.g.dart').readAsStringSync();
-      expect(gen.contains(want['lib/i18n/strings.i18n.json']!), isTrue);
-      expect(gen.contains(want['lib/i18n/strings_zh-CN.i18n.json']!), isTrue);
+      expect(gen.contains(want['en']!), isTrue);
+      expect(gen.contains(want['zh-CN']!), isTrue);
     });
 
     test('旧含糊文案已不复存在（防回退）', () {
-      for (final String path in <String>[
-        'lib/i18n/strings.i18n.json',
-        'lib/i18n/strings_zh-CN.i18n.json',
-      ]) {
-        final String src = File(path).readAsStringSync();
+      for (final String locale in <String>['en', 'zh-CN']) {
+        final String src = appI18nText(locale);
         expect(src.contains('Show current sentence over other apps.'), isFalse);
         expect(src.contains('在其他应用上方显示当前句子。'), isFalse);
       }

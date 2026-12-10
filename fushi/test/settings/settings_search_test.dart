@@ -13,6 +13,7 @@ import 'package:fushi/src/settings/settings_schema_general.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../../tool/i18n_source.dart';
 
 /// 设置搜索（T4）：纯过滤函数的行为契约 + 主页/行渲染接线的源码守卫。
 /// 过滤不求值任何 visibility/value 谓词，故可用手工构造的 schema 片段直接测。
@@ -374,9 +375,7 @@ void main() {
   });
 
   test('阶段F：zh-CN 设置文案已把「热键」统一为「快捷键」', () {
-    final String zh = File(
-      'lib/i18n/strings_zh-CN.i18n.json',
-    ).readAsStringSync();
+    final String zh = appI18nText('zh-CN');
     // 旧「热键」全部改掉，zh-CN 不得残留。
     expect(zh, isNot(contains('热键')));
   });

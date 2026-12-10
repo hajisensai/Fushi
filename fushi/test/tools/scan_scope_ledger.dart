@@ -291,6 +291,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '不列目录，工作目录是该文件最近的 git 检出根（运行时）；行 669 列各依赖包自己的目录找 '
         'LICENSE 文件，包目录是 cargo / pub 解析出的位置（运行时给）',
   ),
+  'fushi/tool/i18n_source.dart': (
+    sites: 5,
+    reason:
+        '列 `<appDir>/i18n_src` 与其下的域目录：appDir 是构造参数（工具取 Platform.script，'
+        '测试取工作目录或临时目录），追不到根；读的仓库树就是 fushi/i18n_src，由本文件头的 '
+        '`// tests-for-changes: fushi/i18n_src/**` 覆盖',
+  ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),

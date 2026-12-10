@@ -2,7 +2,7 @@
 // tests-for-changes: fushi/apple/HomeWidgets/**
 // tests-for-changes: fushi/lib/src/platform/widget_snapshot_labels.dart
 // tests-for-changes: fushi/lib/src/platform/widget_links.dart
-// tests-for-changes: fushi/lib/i18n/strings.i18n.json
+// tests-for-changes: fushi/i18n_src/**
 
 import 'dart:io';
 

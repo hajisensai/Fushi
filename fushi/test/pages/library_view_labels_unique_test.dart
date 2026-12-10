@@ -1,15 +1,12 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:analyzer/dart/ast/ast.dart'
     show Expression, PrefixedIdentifier, SimpleIdentifier;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1710 的根因守卫：**同一个 tab 栏里不得出现两个字面相同的标签**。
 ///
@@ -33,14 +30,7 @@ String? _tKey(Expression label) => switch (label) {
   _ => null,
 };
 
-Map<String, String> _translations(String file) {
-  final Map<String, Object?> json =
-      jsonDecode(File(p.join('lib', 'i18n', file)).readAsStringSync())
-          as Map<String, Object?>;
-  return json.map(
-    (String key, Object? value) => MapEntry<String, String>(key, '$value'),
-  );
-}
+Map<String, String> _translations(String locale) => appI18nTable(locale);
 
 /// 扫全树，返回「源文件 -> 该文件声明的视图标签 i18n key（按声明顺序）」。
 ///
@@ -119,9 +109,9 @@ void main() {
       }
     });
 
-    for (final String locale in <String>['strings', 'strings_zh-CN']) {
+    for (final String locale in <String>['en', 'zh-CN']) {
       test('同一栏内的 $locale 文案不重复（BUG-1710 的直接判据）', () {
-        final Map<String, String> table = _translations('$locale.i18n.json');
+        final Map<String, String> table = _translations(locale);
         for (final MapEntry<String, List<String>> entry
             in _collectLabels().entries) {
           final Map<String, String> seen = <String, String>{};

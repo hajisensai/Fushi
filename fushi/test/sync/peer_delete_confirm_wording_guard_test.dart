@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1928 · 远端卡的删除确认不能谎称「本地数据保留」。
 ///
@@ -24,9 +24,7 @@ void main() {
   String read(String path) =>
       maskComments(File(path).readAsStringSync().replaceAll('\r\n', '\n'));
 
-  Map<String, dynamic> locale(String suffix) =>
-      jsonDecode(File('lib/i18n/strings$suffix.i18n.json').readAsStringSync())
-          as Map<String, dynamic>;
+  Map<String, dynamic> locale(String tag) => appI18nTable(tag);
 
   test('远端书卡与远端视频卡各用自己的对端文案', () {
     final String remote = read(
@@ -55,8 +53,8 @@ void main() {
   });
 
   test('对端文案里不得再出现「本地数据保留」', () {
-    for (final String suffix in <String>['', '_zh-CN', '_zh-HK']) {
-      final Map<String, dynamic> table = locale(suffix);
+    for (final String tag in <String>['en', 'zh-CN', 'zh-HK']) {
+      final Map<String, dynamic> table = locale(tag);
       for (final String key in <String>[
         'sync_peer_book_delete_confirm',
         'sync_peer_video_delete_confirm',
@@ -65,10 +63,10 @@ void main() {
         expect(
           value.contains('Local data is kept'),
           isFalse,
-          reason: '$key ($suffix)',
+          reason: '$key ($tag)',
         );
-        expect(value.contains('本地数据保留'), isFalse, reason: '$key ($suffix)');
-        expect(value.contains('本機資料會保留'), isFalse, reason: '$key ($suffix)');
+        expect(value.contains('本地数据保留'), isFalse, reason: '$key ($tag)');
+        expect(value.contains('本機資料會保留'), isFalse, reason: '$key ($tag)');
       }
     }
   });
