@@ -53,9 +53,9 @@
 // 所以 ticket 也拿不来当无限网盘。反馈人取回附件同样只认本条的凭据，并且只给截图槽位（压缩日志
 // 是开发者排查用的、视频太大省流量，都不回传给反馈人）；按单条反馈每小时限次，响应 no-store + CSP
 // `default-src 'none'` + nosniff，内容在上传时已按魔数 / 宽高验过是真图片——上传窗口 24 小时、
-// 每槽一次、单张 1.5 MiB、结案 90 天后清除，下载再多也装不进新东西，ticket 当不了网盘。
+// 每槽一次、单张 1.5 MiB、结案 180 天后清除，下载再多也装不进新东西，ticket 当不了网盘。
 //
-// 成本：提交按 IP 限流 + 全局日预算 feedback；附件扣 media 预算并预占 R2 配额；已结案 90 天的
+// 成本：提交按 IP 限流 + 全局日预算 feedback；附件扣 media 预算并预占 R2 配额；已结案 180 天的
 // 附件由定时任务清掉（purgeFeedbackAttachments），只留文字记录。视频另有更短的保留期：创建 30 天
 // 或结案 7 天（先到者）即删（purgeFeedbackVideos，按 has_video 部分索引有界读）。视频占单独的
 // R2 配额池（budget.js 'video'，默认 1 GiB，满了 507 video_quota，不挤占头像 / 封面 / 截图那份），
@@ -119,7 +119,7 @@ export const FEEDBACK_LIMITS = Object.freeze({
   submitPerIpHour: 10,
   messagesPerFeedbackHour: 20,
   /** 已结案多久后清掉附件。 */
-  attachmentRetentionMs: 90 * 24 * HOUR,
+  attachmentRetentionMs: 180 * 24 * HOUR,
   /** 单条反馈追加说明的累计上限（防止一张回执被拿来无限灌消息）。 */
   messagesPerFeedbackTotal: 100,
   /** 反馈人删除自己追加说明的次数上限（单条反馈每小时）。 */
@@ -1300,7 +1300,7 @@ export async function purgeFeedbackAttachments(env, now, limit = 20) {
 /**
  * 到期大附件（视频 / 样本文件）：创建满 30 天，或已结案满 7 天（以 updated_at 计，先到者）。只删大附件
  * 对象（归还配额）、从附件列表去掉这些条目、has_video 归零；截图与日志按 purgeFeedbackAttachments 的
- * 90 天口径另算。
+ * 保留期口径另算。
  * 只读带视频的行（idx_feedback_video 部分索引），每次最多 limit 条。
  */
 export async function purgeFeedbackVideos(env, now, limit = 20) {
