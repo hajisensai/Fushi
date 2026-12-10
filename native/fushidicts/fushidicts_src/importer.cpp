@@ -1606,10 +1606,26 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
     ~MappingGuard() { memory::unmap(file); }
   } mapping_guard{mapped};
 
-  // The <link>/<script> scans only look at the first kCssScanEntryLimit
+  // The <link>/<script>/<img> scans each look at up to kCssScanEntryLimit
   // definitions, so retain exactly that many as they stream past. That is the
   // only reason to hold on to any entry at all.
+  //
+  // One sample per tag, each admitting only definitions that carry that tag:
+  // an MDX may open with any number of records that have none of them (or only
+  // a <script>), e.g. the search stubs `<div data-mk-search-query><script
+  // src="monokakido-search.js">` that fill the first thousands of records of
+  // the moopoint Monokakido conversions. A single "first N entries" sample
+  // then never sees the <link href="style.css"> every real entry carries, no
+  // styles.css is written, and the whole dictionary renders unstyled.
   std::vector<SimpleEntry> css_scan_sample;
+  std::vector<SimpleEntry> script_scan_sample;
+  std::vector<SimpleEntry> img_scan_sample;
+  auto admit_sample = [](std::vector<SimpleEntry>& sample, std::string_view tag, const std::string& key,
+                         const std::string& definition) {
+    if (sample.size() >= kCssScanEntryLimit) return;
+    if (ci_find(definition, tag, 0) == std::string_view::npos) return;
+    sample.push_back({key, definition});
+  };
   ImportResult result;
   result.detected_type = "term";
   std::string sanitized;
@@ -1636,9 +1652,9 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           if (key.empty()) return;
           // Unresolvable @@@LINK= (circular or dangling) — already attempted in mdx_reader
           if (definition.starts_with("@@@LINK=")) return;
-          if (css_scan_sample.size() < kCssScanEntryLimit) {
-            css_scan_sample.push_back({key, definition});
-          }
+          admit_sample(css_scan_sample, "<link", key, definition);
+          admit_sample(script_scan_sample, "<script", key, definition);
+          admit_sample(img_scan_sample, "<img", key, definition);
           if (!accumulator->add(key, definition)) capped = true;
         },
         [&](const MdxMeta& meta) {
@@ -1703,8 +1719,8 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
     // .mdd at all, so its pronunciation button rendered as a broken 0x0 <img>
     // that could not be clicked — the entry's <audio> was fine, nothing could
     // reach it (BUG-2147).
-    std::vector<std::string> asset_names = extract_linked_script_names(css_scan_sample, kCssScanEntryLimit);
-    for (auto& name : extract_img_src_names(css_scan_sample, kCssScanEntryLimit)) {
+    std::vector<std::string> asset_names = extract_linked_script_names(script_scan_sample, kCssScanEntryLimit);
+    for (auto& name : extract_img_src_names(img_scan_sample, kCssScanEntryLimit)) {
       if (std::find(asset_names.begin(), asset_names.end(), name) == asset_names.end()) {
         asset_names.push_back(std::move(name));
       }
