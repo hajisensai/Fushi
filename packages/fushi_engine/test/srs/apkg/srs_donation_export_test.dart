@@ -13,6 +13,7 @@ import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/apkg/srs_export_options.dart';
+import 'package:fushi_engine/srs/apkg/srs_revlog_dataset.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -204,6 +205,45 @@ void main() {
     expect(srsDonationIdentity(kProfile), id, reason: '同 profile 恒得同一对');
   });
 
+  test('附加文件体积：30 万条 revlog gzip 后仍在几 MB 内', () {
+    final Random rnd = Random(7);
+    int id = ms(2020, 1, 1, 0);
+    final List<SrsRevlogExtra> extras = <SrsRevlogExtra>[
+      for (int i = 0; i < 300000; i++)
+        SrsRevlogExtra(
+          id: id += 1 + rnd.nextInt(600000),
+          origin: rnd.nextInt(10) < 7 ? 'fushi' : 'anki',
+          questionMs: rnd.nextInt(10) < 3 ? null : 500 + rnd.nextInt(20000),
+        ),
+    ];
+    final Uint8List bytes = encodeSrsDonationExtras(
+      SrsRevlogDatasetExport(
+        dataset: AnkiDataset(
+          revlogs: const <AnkiRevlogEntry>[],
+          cards: const <AnkiCardEntry>[],
+          decks: const <AnkiDeckEntry>[],
+          nextDayAt: 0,
+        ),
+        extras: extras,
+        utcOffsetMin: 540,
+        rolloverHour: 4,
+      ),
+      appVersion: '1.0.0',
+      exportedAtMs: 0,
+    );
+    // ignore: avoid_print
+    print('extras 300k: ${bytes.length} bytes');
+    expect(bytes.length, lessThan(4 * 1024 * 1024));
+    final Map<String, Object?> x =
+        jsonDecode(utf8.decode(gzip.decode(bytes))) as Map<String, Object?>;
+    final Map<String, Object?> cols = x['revlogs']! as Map<String, Object?>;
+    expect((cols['id']! as List<Object?>).length, 300000);
+    expect((x['originNames']! as List<Object?>).toSet(), <String>{
+      'fushi',
+      'anki',
+    });
+  });
+
   group('捐赠包', () {
     late int t;
     late SrsDbStore s;
@@ -300,9 +340,61 @@ void main() {
       final SrsDonationCounts c = await exportSrsDonationFile(
         store: s,
         file: f,
+        extrasFile: File('${tmp.path}${Platform.pathSeparator}d.extras'),
+        appVersion: '3.4.0+7',
       );
       return (f, c);
     }
+
+    Map<String, Object?> extrasJson() =>
+        jsonDecode(
+              utf8.decode(
+                gzip.decode(
+                  File(
+                    '${tmp.path}${Platform.pathSeparator}d.extras',
+                  ).readAsBytesSync(),
+                ),
+              ),
+            )
+            as Map<String, Object?>;
+
+    test('附加文件：与 .revlog 逐条对齐的来源 / 翻面前用时，整份日界与 app 版本', () async {
+      final (File f, _) = await export();
+      expect(
+        File('${tmp.path}${Platform.pathSeparator}d.extras.part').existsSync(),
+        isFalse,
+      );
+      final DecodedDataset d = decodeRevlogDataset(f.readAsBytesSync());
+      final Map<String, Object?> x = extrasJson();
+      expect(x['format'], srsDonationExtrasFormat);
+      expect(x['version'], srsDonationExtrasVersion);
+      expect(x['appVersion'], '3.4.0+7');
+      expect(x['exportedAt'], isA<int>());
+      expect(x['utcOffsetMin'], 540);
+      expect(x['rolloverHour'], (await s.dayContext()).rolloverHour);
+      expect(x['nextDayAt'], d.nextDayAt);
+      final List<Object?> names = x['originNames']! as List<Object?>;
+      expect(names.toSet(), <String>{'fushi', 'anki'});
+      final Map<String, Object?> cols = x['revlogs']! as Map<String, Object?>;
+      final List<Object?> ids = cols['id']! as List<Object?>;
+      final List<Object?> origin = cols['origin']! as List<Object?>;
+      final List<Object?> qms = cols['questionMs']! as List<Object?>;
+      // 与 .revlog 的 revlogs 同长、同序、同 id。
+      expect(ids, <int>[for (final Map<int, int> r in d.revlogs) r[1]!]);
+      expect(origin, hasLength(ids.length));
+      expect(qms, hasLength(ids.length));
+      final List<String> originOf = <String>[
+        for (final Object? o in origin) names[o! as int]! as String,
+      ];
+      // 4 条在 Fushi 作答、5 条从 Anki 导入。
+      expect(originOf.where((String o) => o == 'fushi'), hasLength(4));
+      expect(originOf.where((String o) => o == 'anki'), hasLength(5));
+      // 只有第一次作答记了翻面前用时（70 s），其余缺省为 null。
+      expect(qms.whereType<int>().toList(), <int>[70000]);
+      final int at = qms.indexOf(70000);
+      expect(originOf[at], 'fushi');
+      expect(d.revlogs[at][8], 90000);
+    });
 
     test('revlog / cards / decks / next_day_at 与数量', () async {
       final (File f, SrsDonationCounts counts) = await export();
@@ -400,9 +492,11 @@ void main() {
       }
     });
 
-    test('不含任何卡面内容', () async {
+    test('不含任何卡面内容（.revlog 与附加文件）', () async {
       final (File f, _) = await export();
-      final String raw = latin1.decode(f.readAsBytesSync());
+      final String raw =
+          latin1.decode(f.readAsBytesSync()) +
+          latin1.decode(utf8.encode(jsonEncode(extrasJson())));
       for (final String leak in <String>[
         '食べる',
         'たべる',

@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Dosya hazırlanıyor…",
   "srs_donation_failed": "Bağış başarısız: $error",
   "srs_donation_includes_body": "Yalnızca tekrar kayıtlarınız: her tekrarın ne zaman yapıldığı, verilen puan, ne kadar sürdüğü ve ortaya çıkan aralık; kart ve deste kimlikleri; ve bir sonraki çalışma gününüzün ne zaman başladığı.",
+  "srs_donation_includes_extras": "Ayrıca yalnızca sayılar içeren küçük bir ek dosya: her tekrar için Fushi'de mi yanıtlandığı yoksa Anki'den mi içe aktarıldığı ve cevabı göstermeden önce ne kadar baktığınız; UTC farkınız, gün değişim saati ve uygulama sürümü.",
   "srs_donation_includes_title": "Neler dahil",
   "srs_donation_later": "Daha sonra",
   "srs_donation_learn_more": "Daha fazla bilgi ve bağış",

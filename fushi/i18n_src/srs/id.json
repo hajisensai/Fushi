@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Menyiapkan file…",
   "srs_donation_failed": "Donasi gagal: $error",
   "srs_donation_includes_body": "Hanya catatan ulasan Anda: kapan setiap ulasan terjadi, penilaian, lama waktunya, dan interval yang dihasilkan; id kartu dan dek; serta kapan hari belajar Anda berikutnya dimulai.",
+  "srs_donation_includes_extras": "Ditambah file tambahan kecil yang hanya berisi angka: untuk setiap ulasan, apakah dijawab di Fushi atau diimpor dari Anki dan berapa lama Anda melihat sebelum menampilkan jawaban; selisih UTC Anda, jam pergantian hari, dan versi aplikasi.",
   "srs_donation_includes_title": "Yang disertakan",
   "srs_donation_later": "Nanti",
   "srs_donation_learn_more": "Pelajari lebih lanjut dan donasikan",

@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Datei wird vorbereitet…",
   "srs_donation_failed": "Spende fehlgeschlagen: $error",
   "srs_donation_includes_body": "Nur deine Wiederholungsdaten: wann jede Wiederholung stattfand, die Bewertung, die Dauer und das daraus folgende Intervall; Karten- und Stapel-IDs; und wann dein nächster Lerntag beginnt.",
+  "srs_donation_includes_extras": "Dazu eine kleine Zusatzdatei nur mit Zahlen: für jede Wiederholung, ob sie in Fushi beantwortet oder aus Anki importiert wurde und wie lange du vor dem Aufdecken der Antwort geschaut hast; dein UTC-Versatz, die Stunde des Tageswechsels und die App-Version.",
   "srs_donation_includes_title": "Was enthalten ist",
   "srs_donation_later": "Später",
   "srs_donation_learn_more": "Mehr erfahren und spenden",

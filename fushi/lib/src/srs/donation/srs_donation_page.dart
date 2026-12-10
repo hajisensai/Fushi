@@ -161,6 +161,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       status = await runSrsDonation(
         store: store,
         client: ref.read(srsDonationClientProvider),
+        pendingRoot: ref.read(srsDonationPendingRootProvider),
         appVersion: resolveCurrentAppVersion(app.packageInfo.version),
         onPhase: (SrsDonationPhase phase) {
           if (!mounted) return;
@@ -220,6 +221,10 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       );
       return;
     }
+    await discardSrsDonationPendingExtras(
+      id.donorId,
+      pendingRoot: ref.read(srsDonationPendingRootProvider),
+    );
     await ref
         .read(srsDonationStatusProvider.notifier)
         .set(const SrsDonationStatus.none());
@@ -335,6 +340,10 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         children: <Widget>[
           _heading(context, FushiIcons.check, t.srs_donation_includes_title),
           Text(t.srs_donation_includes_body),
+          Text(
+            t.srs_donation_includes_extras,
+            key: const ValueKey<String>('srs-donation-includes-extras'),
+          ),
           SizedBox(height: tokens.spacing.gap / 2),
           _heading(context, FushiIcons.close, t.srs_donation_excludes_title),
           Text(t.srs_donation_excludes_body),

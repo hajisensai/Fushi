@@ -166,6 +166,7 @@ void main() {
         'srs-donation-consent',
         'srs-donation-card',
         'srs-donation-review-only',
+        'srs-donation-includes-extras',
         'srs-donation-submit',
       ]) {
         expect(find.byKey(ValueKey<String>(key)), findsOneWidget, reason: key);

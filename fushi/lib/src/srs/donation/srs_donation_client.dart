@@ -4,10 +4,12 @@
 /// - `PUT`：body 是捐赠文件（`.revlog`，Anki 研究数据集的 protobuf 字节）原始字节（流式上传，带进度），
 ///   头 `x-donation-format: revlog`（标明新格式；没有这个头的是旧版客户端的 .apkg）/ `x-donation-reviews` /
 ///   `x-donation-cards` / `x-donation-app-version`；同一 donorId 覆盖旧文件（含旧格式的）；
+/// - `PUT …/extras`：附加文件（`.extras.json.gz`，`.revlog` 放不下的数字），带它对齐的那份 `.revlog` 的
+///   updatedAt（`x-donation-revlog-updated-at`），存为同一 donorId 的第二个对象；
 /// - `GET`：查状态；
-/// - `DELETE`：撤回（幂等）。
+/// - `DELETE`：撤回（幂等；附加文件一并删掉）。
 ///
-/// 三个请求都带 `Authorization: Bearer <donorKey>`。失败抛 [SrsDonationHttpException]，
+/// 四个请求都带 `Authorization: Bearer <donorKey>`。失败抛 [SrsDonationHttpException]，
 /// 不自动重试（界面给「重试」按钮）。
 library;
 
@@ -26,6 +28,9 @@ import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 /// 服务端对旧格式（2026-12 前上传的 .apkg）捐赠回的 `format`。
 const String kSrsDonationLegacyFormat = 'apkg';
 
+/// 附加文件上传：对齐的 `.revlog` 已被重传 / 撤回（409 `revlog_changed` / `no_revlog`），这份附加文件作废。
+const int kSrsDonationExtrasStaleStatus = 409;
+
 /// 查询 / 撤回的超时。
 const Duration kSrsDonationRequestTimeout = Duration(seconds: 30);
 
@@ -35,15 +40,32 @@ const Duration kSrsDonationUploadTimeout = Duration(minutes: 10);
 /// 服务端状态（GET 与 PUT 成功响应同一形状：`{donated: false}` 或
 /// `{donated: true, reviews, cards, updatedAt, format}`）。捐过时前三项都必须有，缺了按坏响应处理，
 /// 不拿 0 / 现在时刻顶上（那样会显示「捐出 0 次」）。`format` 是 `'apkg'`（旧格式，带单词）或
-/// `'revlog'`；没有这个字段（服务端还没升级）时不当旧格式，免得误报。
+/// `'revlog'`；没有这个字段（服务端还没升级）时不当旧格式，免得误报。有附加文件时还带
+/// `extrasBytes` / `extrasUpdatedAt`（[hasExtras]）。
 class SrsDonationStatus {
-  const SrsDonationStatus.none() : donation = null;
-  const SrsDonationStatus.donated(SrsDonationRecord this.donation);
+  const SrsDonationStatus.none()
+    : donation = null,
+      revlogFormat = false,
+      hasExtras = false;
+  const SrsDonationStatus.donated(
+    SrsDonationRecord this.donation, {
+    this.revlogFormat = false,
+    this.hasExtras = false,
+  });
 
   /// null = 没捐过 / 已撤回。
   final SrsDonationRecord? donation;
 
+  /// 服务端上这份捐赠是 `.revlog`（只有它能带附加文件）。
+  final bool revlogFormat;
+
+  /// 服务端上已有对齐这份 `.revlog` 的附加文件。
+  final bool hasExtras;
+
   bool get donated => donation != null;
+
+  /// 是 `.revlog` 捐赠、却还没有附加文件（上次附加文件没传上）：有本机待补传的就补传。
+  bool get needsExtras => donated && revlogFormat && !hasExtras;
 
   /// 解析服务端 JSON；`donated == true` 却缺字段时抛 [FormatException]。
   factory SrsDonationStatus.fromJson(Map<String, Object?> json) {
@@ -54,12 +76,16 @@ class SrsDonationStatus {
     if (reviews == null || cards == null || updatedAt == null) {
       throw const FormatException('incomplete donation status');
     }
-    return SrsDonationStatus.donated((
-      reviews: reviews,
-      cards: cards,
-      updatedAt: updatedAt,
-      legacyFormat: json['format'] == kSrsDonationLegacyFormat,
-    ));
+    return SrsDonationStatus.donated(
+      (
+        reviews: reviews,
+        cards: cards,
+        updatedAt: updatedAt,
+        legacyFormat: json['format'] == kSrsDonationLegacyFormat,
+      ),
+      revlogFormat: json['format'] == srsDonationFormat,
+      hasExtras: json['extrasUpdatedAt'] != null,
+    );
   }
 
   static int? _int(Object? v) => v is num ? v.toInt() : null;
@@ -163,7 +189,32 @@ class SrsDonationClient {
     return _parse(res.statusCode, body);
   });
 
-  /// 撤回：服务端删文件、记撤回清单；无记录也成功。
+  /// 上传附加文件（gzip JSON，[encodeSrsDonationExtras]），对齐服务端上 updatedAt 为 [revlogUpdatedAt] 的那份
+  /// `.revlog`；那份已被重传 / 撤回时服务端回 409（[kSrsDonationExtrasStaleStatus]）。
+  Future<SrsDonationStatus> uploadExtras({
+    required String donorId,
+    required String donorKey,
+    required File file,
+    required DateTime revlogUpdatedAt,
+  }) => _run((http.Client client) async {
+    final http.Response res = await client
+        .put(
+          _baseUrl.resolve(
+            '/v1/srs-donations/${Uri.encodeComponent(donorId)}/extras',
+          ),
+          headers: <String, String>{
+            ..._auth(donorKey),
+            'Content-Type': 'application/gzip',
+            'x-donation-revlog-updated-at':
+                '${revlogUpdatedAt.millisecondsSinceEpoch}',
+          },
+          body: await file.readAsBytes(),
+        )
+        .timeout(kSrsDonationUploadTimeout);
+    return _parse(res.statusCode, res.bodyBytes);
+  });
+
+  /// 撤回：服务端删文件（含附加文件）、记撤回清单；无记录也成功。
   Future<void> withdraw({required String donorId, required String donorKey}) =>
       _run((http.Client client) async {
         final http.Response res = await client

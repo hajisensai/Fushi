@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Préparation du fichier…",
   "srs_donation_failed": "Échec du don : $error",
   "srs_donation_includes_body": "Uniquement vos enregistrements de révision : le moment de chaque révision, la note, la durée et l'intervalle obtenu ; les identifiants des cartes et des paquets ; et l'heure à laquelle commence votre prochain jour d'étude.",
+  "srs_donation_includes_extras": "Plus un petit fichier annexe ne contenant que des nombres : pour chaque révision, si elle a été faite dans Fushi ou importée d'Anki et combien de temps vous avez regardé avant d'afficher la réponse ; votre décalage UTC, l'heure de changement de jour et la version de l'app.",
   "srs_donation_includes_title": "Ce qui est inclus",
   "srs_donation_later": "Plus tard",
   "srs_donation_learn_more": "En savoir plus et donner",

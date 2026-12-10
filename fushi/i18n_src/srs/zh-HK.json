@@ -502,6 +502,7 @@
   "srs_donation_exporting": "正在產生檔案…",
   "srs_donation_failed": "捐贈失敗：$error",
   "srs_donation_includes_body": "只有複習記錄：每次複習的時間、評分、用時與得出的間隔；卡片與牌組的 id；以及你的下一個學習日何時開始。",
+  "srs_donation_includes_extras": "另附一個只有數字的小附加檔案：每次複習是在 Fushi 作答還是從 Anki 匯入、翻面前看了多久；以及你的 UTC 時差、換日時刻與 app 版本。",
   "srs_donation_includes_title": "包含甚麼",
   "srs_donation_later": "稍後再說",
   "srs_donation_learn_more": "了解並捐贈",

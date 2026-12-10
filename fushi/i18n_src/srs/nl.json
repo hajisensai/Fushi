@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Bestand voorbereiden…",
   "srs_donation_failed": "Doneren mislukt: $error",
   "srs_donation_includes_body": "Alleen je herhalingsgegevens: wanneer elke herhaling plaatsvond, de beoordeling, hoe lang het duurde en het resulterende interval; kaart- en stapel-id's; en wanneer je volgende studiedag begint.",
+  "srs_donation_includes_extras": "Plus een klein extra bestand met alleen getallen: per herhaling of die in Fushi beantwoord of uit Anki geïmporteerd is en hoelang je keek voordat je het antwoord toonde; je UTC-verschil, het uur van de dagwissel en de appversie.",
   "srs_donation_includes_title": "Wat wordt meegenomen",
   "srs_donation_later": "Later",
   "srs_donation_learn_more": "Meer informatie en doneren",

@@ -5,6 +5,10 @@
 /// 不再收带卡面内容的 .apkg）：只有复习记录、卡片 / 牌组的数字 id 与日界，不含任何卡面内容、名字、标签或媒体。
 /// 数据由 [buildSrsRevlogDataset] 按 .apkg 导出器的同一份 Fushi→Anki 映射算出，预览与导出共用它，
 /// 所以预览的数字就是文件里的数字。
+///
+/// `.revlog` 保持纯标准 `Dataset`，不加私有字段；它放不下的数字另放一个**附加文件**
+/// （`<donorId>.extras.json.gz`，[encodeSrsDonationExtras]）：逐条 revlog（按同一个 revlog id 对齐）的来源与翻面前
+/// 用时，以及整份的 UTC 偏移、「次日开始」小时、app 版本与格式版本。只有数字与枚举，不含任何卡面内容。
 library;
 
 import 'dart:convert';
@@ -23,6 +27,66 @@ const String srsDonationFormat = 'revlog';
 
 /// 捐赠文件的扩展名。
 const String srsDonationFileExtension = 'revlog';
+
+/// 附加文件的文件名后缀（`<donorId>.extras.json.gz`）。
+const String srsDonationExtrasFileSuffix = 'extras.json.gz';
+
+/// 附加文件 JSON 的 `format`。
+const String srsDonationExtrasFormat = 'fushi-srs-donation-extras';
+
+/// 附加文件 JSON 的 `version`。
+const int srsDonationExtrasVersion = 1;
+
+/// 附加文件：gzip 压缩的紧凑列存 JSON（格式说明见 docs/srs-donation-data-format.md「Extras file」）。
+///
+/// 为什么是 gzip + 列存 JSON：收集方是 Python 生态，`json.load(gzip.open(f))` 一行读出，不需要任何 schema；
+/// 列存把每列压成一个数组（不重复写键名），来源用 `originNames` 下标表示，gzip 再把重复的小整数压掉——几十万条
+/// revlog 也只有几 MB（测试里 30 万条有上限断言）。protobuf 也能更小，但没有官方 schema 可用，收集方得另拿
+/// 一份我们的 .proto 才能读，不值。
+///
+/// ```json
+/// {"format":"fushi-srs-donation-extras","version":1,"appVersion":"3.4.0+1","exportedAt":<ms>,
+///  "utcOffsetMin":540,"rolloverHour":4,"nextDayAt":<s>,"originNames":["fushi","anki"],
+///  "revlogs":{"id":[...],"origin":[0,1,...],"questionMs":[1234,null,...]}}
+/// ```
+/// `revlogs` 三列同长、与 `.revlog` 的 `revlogs` 同序同 id；`questionMs` 没记的是 null。
+Uint8List encodeSrsDonationExtras(
+  SrsRevlogDatasetExport export, {
+  required String appVersion,
+  required int exportedAtMs,
+}) {
+  final List<String> originNames = <String>[];
+  final Map<String, int> originIndex = <String, int>{};
+  final List<int> ids = <int>[];
+  final List<int> origins = <int>[];
+  final List<int?> questionMs = <int?>[];
+  for (final SrsRevlogExtra e in export.extras) {
+    ids.add(e.id);
+    origins.add(
+      originIndex.putIfAbsent(e.origin, () {
+        originNames.add(e.origin);
+        return originNames.length - 1;
+      }),
+    );
+    questionMs.add(e.questionMs);
+  }
+  final String json = jsonEncode(<String, Object?>{
+    'format': srsDonationExtrasFormat,
+    'version': srsDonationExtrasVersion,
+    'appVersion': appVersion,
+    'exportedAt': exportedAtMs,
+    'utcOffsetMin': export.utcOffsetMin,
+    'rolloverHour': export.rolloverHour,
+    'nextDayAt': export.dataset.nextDayAt,
+    'originNames': originNames,
+    'revlogs': <String, Object?>{
+      'id': ids,
+      'origin': origins,
+      'questionMs': questionMs,
+    },
+  });
+  return Uint8List.fromList(GZipCodec(level: 9).encode(utf8.encode(json)));
+}
 
 /// 捐赠文件里的数量（上传时的 `x-donation-reviews` / `x-donation-cards`）。
 class SrsDonationCounts {
@@ -94,34 +158,58 @@ Future<SrsDonationPreview> _previewInBackground(SrsDbStore store) =>
 /// 预览：算一遍捐赠数据集、只回数量。整库读：产品代码走 [previewSrsDonationInBackground]。
 Future<SrsDonationPreview> previewSrsDonation({
   required SrsDbStore store,
-}) async => srsDonationCountsOf(await buildSrsRevlogDataset(store));
+}) async => srsDonationCountsOf((await buildSrsRevlogDataset(store)).dataset);
 
 /// 同 [exportSrsDonationFile]，整个导出在一次性后台 isolate 里跑（[srsRunWithStoreInBackground]），UI isolate
 /// 只等结果。产品代码一律走这里。
 Future<SrsDonationCounts> exportSrsDonationFileInBackground({
   required SrsDbStore store,
   required File file,
+  required File extrasFile,
+  required String appVersion,
 }) => srsRunWithStoreInBackground<SrsDonationCounts>(
   store,
-  _donationInBackground(file.path),
+  _donationInBackground(file.path, extrasFile.path, appVersion),
   debugName: 'srs-donation-export',
 );
 
 /// [exportSrsDonationFileInBackground] 的后台一半（顶层函数：闭包只捕获可发送的值）。
 Future<SrsDonationCounts> Function(SrsDbStore) _donationInBackground(
   String path,
+  String extrasPath,
+  String appVersion,
 ) =>
-    (SrsDbStore store) => exportSrsDonationFile(store: store, file: File(path));
+    (SrsDbStore store) => exportSrsDonationFile(
+      store: store,
+      file: File(path),
+      extrasFile: File(extrasPath),
+      appVersion: appVersion,
+    );
 
-/// 导出捐赠文件（`.revlog`）到 [file]，回文件里的数量（上传头用它，与文件内容一致）。
+/// 导出捐赠文件（`.revlog`）到 [file]、附加文件（[encodeSrsDonationExtras]）到 [extrasFile]，两份出自同一次读库，
+/// 逐条对齐；回文件里的数量（上传头用它，与文件内容一致）。
 ///
-/// 先写 `<file>.part` 成功后改名：失败不留半截文件、也不覆盖已有的同名文件。
+/// 各自先写 `<file>.part` 成功后改名：失败不留半截文件、也不覆盖已有的同名文件。
 Future<SrsDonationCounts> exportSrsDonationFile({
   required SrsDbStore store,
   required File file,
+  required File extrasFile,
+  required String appVersion,
 }) async {
-  final AnkiDataset dataset = await buildSrsRevlogDataset(store);
-  final Uint8List bytes = dataset.encode();
+  final SrsRevlogDatasetExport export = await buildSrsRevlogDataset(store);
+  await _writeAtomically(file, export.dataset.encode());
+  await _writeAtomically(
+    extrasFile,
+    encodeSrsDonationExtras(
+      export,
+      appVersion: appVersion,
+      exportedAtMs: DateTime.now().millisecondsSinceEpoch,
+    ),
+  );
+  return srsDonationCountsOf(export.dataset);
+}
+
+Future<void> _writeAtomically(File file, Uint8List bytes) async {
   final File part = File('${file.path}.part');
   try {
     await part.writeAsBytes(bytes, flush: true);
@@ -136,5 +224,4 @@ Future<SrsDonationCounts> exportSrsDonationFile({
     }
     rethrow;
   }
-  return srsDonationCountsOf(dataset);
 }

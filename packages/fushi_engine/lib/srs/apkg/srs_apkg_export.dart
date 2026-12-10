@@ -124,12 +124,13 @@ Future<void> exportAnkiPackageFile({
 }
 
 /// 当前 profile 的 Anki 研究数据集（`.revlog`，`anki.stats.Dataset`；复习历史捐赠用，见
-/// srs_donation_export.dart）。数字 id 与各列取值和 .apkg 导出同一份 Fushi→Anki 映射；范围与过滤见
-/// [_Exporter.dataset]。整库读：产品代码在后台 isolate 里调。
-Future<AnkiDataset> buildSrsRevlogDataset(SrsDbStore store) => _Exporter(
-  store,
-  const SrsAnkiExportOptions(ankiCompatible: true),
-).dataset();
+/// srs_donation_export.dart），连同 `Dataset` 放不下的逐条附加信息（来源、翻面前用时）与日界。数字 id 与各列取值和
+/// .apkg 导出同一份 Fushi→Anki 映射；范围与过滤见 [_Exporter.dataset]。整库读：产品代码在后台 isolate 里调。
+Future<SrsRevlogDatasetExport> buildSrsRevlogDataset(SrsDbStore store) =>
+    _Exporter(
+      store,
+      const SrsAnkiExportOptions(ankiCompatible: true),
+    ).dataset();
 
 /// 同 [exportAnkiPackageFile]，整个导出（读库、建集合 SQLite、压缩、拷媒体）在一次性后台 isolate 里跑
 /// （[srsRunWithStoreInBackground]），UI isolate 只等结果。产品代码一律走这里。
@@ -281,6 +282,8 @@ class _RevlogRow {
     required this.factor,
     required this.time,
     required this.type,
+    required this.origin,
+    required this.questionMs,
   });
 
   /// 原生日志 ID。
@@ -293,6 +296,49 @@ class _RevlogRow {
   final int factor;
   final int time;
   final int type;
+
+  /// [SrsReviewLog.origin]（研究数据集的附加列，.apkg 不用）。
+  final String origin;
+
+  /// [SrsReviewLog.questionMs]（同上）。
+  final int? questionMs;
+}
+
+/// 研究数据集里一条 revlog 的附加信息（`Dataset` 放不下的）：来源与翻面前用时。
+final class SrsRevlogExtra {
+  const SrsRevlogExtra({
+    required this.id,
+    required this.origin,
+    required this.questionMs,
+  });
+
+  /// 与 `.revlog` 里同一条 `RevlogEntry.id`。
+  final int id;
+
+  /// [SrsReviewLog.origin]：`fushi`（在 Fushi 作答）/ `anki`（从 Anki 导入）/ 以后的其他值。
+  final String origin;
+
+  /// 翻面前用时（ms）；没记的是 null。
+  final int? questionMs;
+}
+
+/// [buildSrsRevlogDataset] 的结果：标准 `Dataset`，外加与 `dataset.revlogs` 逐条对齐（同序、同 id）的附加信息与日界。
+final class SrsRevlogDatasetExport {
+  const SrsRevlogDatasetExport({
+    required this.dataset,
+    required this.extras,
+    required this.utcOffsetMin,
+    required this.rolloverHour,
+  });
+
+  final AnkiDataset dataset;
+
+  /// 与 `dataset.revlogs` 同长、同序。
+  final List<SrsRevlogExtra> extras;
+
+  /// 导出时的 UTC 偏移（分钟，东正）与「次日开始」小时（[SrsDayContext]）。
+  final int utcOffsetMin;
+  final int rolloverHour;
 }
 
 class _Exporter {
@@ -464,6 +510,8 @@ class _Exporter {
               ? l.durationMs
               : min(l.durationMs, kSrsMaxAnswerDurationMs),
           type: SrsReviewType.toAnki(l.reviewType),
+          origin: l.origin,
+          questionMs: l.questionMs,
         ),
       );
       lastIvl[cid] = ivl;
@@ -479,7 +527,7 @@ class _Exporter {
   /// 重排，Fushi 内部事件也不进），用时不截断，再按 Anki 的数据集口径过滤
   /// `(ease between 1 and 4) or (ease = 0 and factor = 0)`、按 (cid, id) 排序；`usn` 恒 0。牌组是进包卡片的牌组及其
   /// 祖先（加默认牌组），`parent_id` 是直接父牌组（顶层 0）；`next_day_at` 是「今天」之后那一天的开始时刻（秒）。
-  Future<AnkiDataset> dataset() async {
+  Future<SrsRevlogDatasetExport> dataset() async {
     final _Scope sc = await _collect(reviewedOnly: true);
     final List<AnkiCardEntry> cards = <AnkiCardEntry>[];
     final List<(SrsReviewLog, int)> queue = <(SrsReviewLog, int)>[];
@@ -505,24 +553,28 @@ class _Exporter {
         }
       }
     }
+    final List<_RevlogRow> rows =
+        <_RevlogRow>[
+          for (final _RevlogRow r in _revlogRows(queue, fullDuration: true))
+            if ((r.ease >= 1 && r.ease <= 4) || (r.ease == 0 && r.factor == 0))
+              r,
+        ]..sort((_RevlogRow a, _RevlogRow b) {
+          final int c = a.cid.compareTo(b.cid);
+          return c != 0 ? c : a.id.compareTo(b.id);
+        });
     final List<AnkiRevlogEntry> revlogs = <AnkiRevlogEntry>[
-      for (final _RevlogRow r in _revlogRows(queue, fullDuration: true))
-        if ((r.ease >= 1 && r.ease <= 4) || (r.ease == 0 && r.factor == 0))
-          AnkiRevlogEntry(
-            id: r.id,
-            cid: r.cid,
-            buttonChosen: r.ease,
-            interval: r.ivl,
-            lastInterval: r.lastIvl,
-            easeFactor: r.factor,
-            takenMillis: r.time,
-            reviewKind: r.type,
-          ),
+      for (final _RevlogRow r in rows)
+        AnkiRevlogEntry(
+          id: r.id,
+          cid: r.cid,
+          buttonChosen: r.ease,
+          interval: r.ivl,
+          lastInterval: r.lastIvl,
+          easeFactor: r.factor,
+          takenMillis: r.time,
+          reviewKind: r.type,
+        ),
     ];
-    revlogs.sort((AnkiRevlogEntry a, AnkiRevlogEntry b) {
-      final int c = a.cid.compareTo(b.cid);
-      return c != 0 ? c : a.id.compareTo(b.id);
-    });
     cards.sort((AnkiCardEntry a, AnkiCardEntry b) => a.id.compareTo(b.id));
     final List<AnkiDeckEntry> decks = <AnkiDeckEntry>[
       for (final String id in sc.usedDecks)
@@ -535,11 +587,19 @@ class _Exporter {
           presetId: _confIdOf(sc.tree, id),
         ),
     ]..sort((AnkiDeckEntry a, AnkiDeckEntry b) => a.id.compareTo(b.id));
-    return AnkiDataset(
-      revlogs: revlogs,
-      cards: cards,
-      decks: decks,
-      nextDayAt: sc.day.dayStartMs(sc.today + 1) ~/ 1000,
+    return SrsRevlogDatasetExport(
+      dataset: AnkiDataset(
+        revlogs: revlogs,
+        cards: cards,
+        decks: decks,
+        nextDayAt: sc.day.dayStartMs(sc.today + 1) ~/ 1000,
+      ),
+      extras: <SrsRevlogExtra>[
+        for (final _RevlogRow r in rows)
+          SrsRevlogExtra(id: r.id, origin: r.origin, questionMs: r.questionMs),
+      ],
+      utcOffsetMin: sc.day.utcOffsetMin,
+      rolloverHour: sc.day.rolloverHour,
     );
   }
 

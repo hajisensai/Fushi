@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Đang chuẩn bị tệp…",
   "srs_donation_failed": "Đóng góp thất bại: $error",
   "srs_donation_includes_body": "Chỉ các bản ghi ôn tập của bạn: thời điểm mỗi lần ôn, điểm đánh giá, thời gian làm và khoảng cách kết quả; id của thẻ và bộ thẻ; và thời điểm ngày học tiếp theo của bạn bắt đầu.",
+  "srs_donation_includes_extras": "Kèm một tệp bổ sung nhỏ chỉ có số: với mỗi lần ôn, được trả lời trong Fushi hay nhập từ Anki và bạn đã xem bao lâu trước khi hiện đáp án; độ lệch UTC, giờ chuyển ngày và phiên bản ứng dụng.",
   "srs_donation_includes_title": "Những gì được bao gồm",
   "srs_donation_later": "Để sau",
   "srs_donation_learn_more": "Tìm hiểu thêm và đóng góp",

@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Preparando o arquivo…",
   "srs_donation_failed": "Falha na doação: $error",
   "srs_donation_includes_body": "Apenas seus registros de revisão: quando cada revisão aconteceu, a avaliação, quanto tempo levou e o intervalo resultante; ids de cartões e baralhos; e quando começa seu próximo dia de estudo.",
+  "srs_donation_includes_extras": "Mais um pequeno arquivo extra só com números: para cada revisão, se foi respondida no Fushi ou importada do Anki e quanto tempo você olhou antes de mostrar a resposta; seu fuso UTC, a hora da virada do dia e a versão do app.",
   "srs_donation_includes_title": "O que é incluído",
   "srs_donation_later": "Depois",
   "srs_donation_learn_more": "Saiba mais e doe",

@@ -502,6 +502,7 @@
   "srs_donation_exporting": "ファイルを準備しています…",
   "srs_donation_failed": "寄付に失敗しました: $error",
   "srs_donation_includes_body": "復習記録のみ：各復習の時刻、評価、所要時間、その結果の間隔。カードとデッキの ID。次の学習日が始まる時刻。",
+  "srs_donation_includes_extras": "さらに数値だけの小さな追加ファイル：各復習が Fushi で回答したものか Anki から取り込んだものか、答えを表示するまでの時間。UTC からの時差、日付が切り替わる時刻、アプリのバージョン。",
   "srs_donation_includes_title": "含まれるもの",
   "srs_donation_later": "後で",
   "srs_donation_learn_more": "詳細を見て寄付する",

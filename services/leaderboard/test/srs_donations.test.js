@@ -1,7 +1,7 @@
 // SRS 复习历史捐赠（src/srs_donations.js，迁移 0027）：上传 / 覆盖 / 查询 / 撤回、限流与配额、长期 feed 下载（迁移 0029）、公开统计。
 import { describe, expect, it } from 'vitest';
 import { call, makeEnv, nextIp } from './harness.js';
-import { SRS_DONATION_LIMITS, donationKey, donorKeyHash } from '../src/srs_donations.js';
+import { SRS_DONATION_LIMITS, donationKey, donorKeyHash, extrasKey } from '../src/srs_donations.js';
 import { poolQuota } from '../src/budget.js';
 import { parseArgs, requestOf } from '../scripts/srs_donation_feed.mjs';
 
@@ -295,6 +295,131 @@ describe('.revlog 格式（迁移 0033）', () => {
     expect(r.data.format).toBe('apkg');
     expect(env.MEDIA.store.get(donationKey(d.id, 'apkg')).bytes).toEqual(apkg(50));
     expect(donationKey(d.id)).toBe(donationKey(d.id, 'apkg'));
+  });
+});
+
+/** gzip 魔数开头的假附加文件。 */
+function extrasBody(n = 40, fill = 9) {
+  const b = new Uint8Array(n).fill(fill);
+  b.set([0x1f, 0x8b], 0);
+  return b;
+}
+
+function putExtras(env, d, bytes, revlogUpdatedAt, opts = {}) {
+  const headers = {
+    Authorization: `Bearer ${opts.key ?? d.key}`,
+    'Content-Type': 'application/gzip',
+    'CF-Connecting-IP': opts.ip ?? nextIp(),
+    'Content-Length': String(bytes.length),
+    'x-donation-revlog-updated-at': revlogUpdatedAt === null ? null : String(revlogUpdatedAt),
+  };
+  for (const [k, v] of Object.entries(headers)) if (v === null) delete headers[k];
+  return call(env, 'PUT', `/v1/srs-donations/${d.id}/extras`, { body: bytes, headers, now: opts.now ?? NOW });
+}
+
+describe('附加文件（迁移 0034）', () => {
+  it('对齐当前 .revlog 上传：存第二个对象、状态与 feed 带 extras、计入配额池、下载可取', async () => {
+    const env = makeEnv();
+    const d = donor(100);
+    expect((await put(env, d, revlog(50), { format: 'revlog' })).status).toBe(200);
+    const body = extrasBody(40);
+    const r = await putExtras(env, d, body, NOW, { now: NOW + 5 });
+    expect(r.status).toBe(200);
+    expect(r.data).toEqual({
+      donated: true, reviews: 1234, cards: 200, updatedAt: NOW, format: 'revlog', extrasBytes: 40, extrasUpdatedAt: NOW + 5,
+    });
+    expect(env.MEDIA.store.get(extrasKey(d.id)).bytes).toEqual(body);
+    expect(extrasKey(d.id)).toBe(`srs-donations/${d.id}.extras.json.gz`);
+    expect((await withKey(env, 'GET', d)).data).toEqual(r.data);
+    expect(donationBytes(env)).toBe(90);
+
+    const f = await feed(env);
+    const m = await call(env, 'GET', pathOf(f.url), { now: NOW + 10 });
+    expect(m.data.files).toEqual([{
+      donorId: d.id, format: 'revlog', reviews: 1234, cards: 200, bytes: 50, updatedAt: NOW, etag: `"${NOW}-50"`,
+      url: `${f.url}${d.id}.revlog`, extrasUrl: `${f.url}${d.id}.extras.json.gz`, extrasBytes: 40,
+      extrasEtag: `"x${NOW + 5}-40"`,
+    }]);
+    const dl = await call(env, 'GET', pathOf(m.data.files[0].extrasUrl), { now: NOW + 10 });
+    expect(dl.status).toBe(200);
+    expect(dl.res.headers.get('Content-Disposition')).toBe(`attachment; filename="${d.id}.extras.json.gz"`);
+    expect(dl.res.headers.get('ETag')).toBe(`"x${NOW + 5}-40"`);
+    const again = await call(env, 'GET', pathOf(m.data.files[0].extrasUrl), {
+      headers: { 'If-None-Match': `"x${NOW + 5}-40"` }, now: NOW + 10,
+    });
+    expect(again.status).toBe(304);
+    // 管理统计照旧（只按捐赠文件算）。
+    const s = await call(env, 'GET', '/v1/admin/srs-donations', { headers: basic, now: NOW + 10 });
+    expect(s.data).toMatchObject({ donors: 1, bytes: 50, formats: { apkg: 0, revlog: 1 } });
+  });
+
+  it('没有附加文件：状态 / feed 不带 extras 字段，下载 404（旧客户端照常）', async () => {
+    const env = makeEnv();
+    const d = donor(101);
+    expect((await put(env, d, revlog(20), { format: 'revlog' })).status).toBe(200);
+    const st = (await withKey(env, 'GET', d)).data;
+    expect(st).not.toHaveProperty('extrasUpdatedAt');
+    const f = await feed(env);
+    const m = await call(env, 'GET', pathOf(f.url), { now: NOW + 1 });
+    expect(m.data.files[0]).not.toHaveProperty('extrasUrl');
+    expect((await call(env, 'GET', pathOf(`${f.url}${d.id}.extras.json.gz`), { now: NOW + 1 })).status).toBe(404);
+  });
+
+  it('校验：没有 .revlog / 旧 apkg 409 no_revlog；updatedAt 对不上 409 revlog_changed；非 gzip 415；缺头 400；别人的 key 403', async () => {
+    const env = makeEnv();
+    const d = donor(102);
+    expect((await putExtras(env, d, extrasBody(), NOW)).data.error).toBe('no_revlog');
+    expect((await put(env, d, apkg(30))).status).toBe(200);
+    expect((await putExtras(env, d, extrasBody(), NOW)).data.error).toBe('no_revlog');
+    expect((await put(env, d, revlog(30), { format: 'revlog', now: NOW + 3 * HOUR })).status).toBe(200);
+    expect((await putExtras(env, d, extrasBody(), NOW)).data.error).toBe('revlog_changed');
+    const bad = extrasBody();
+    bad[0] = 0x7b;
+    const r415 = await putExtras(env, d, bad, NOW + 3 * HOUR);
+    expect(r415.status).toBe(415);
+    expect(r415.data.error).toBe('not_gzip');
+    expect((await putExtras(env, d, extrasBody(), null)).data.error).toBe('bad_revlog_updated_at');
+    expect((await putExtras(env, d, extrasBody(), NOW + 3 * HOUR, { key: donor(103).key })).status).toBe(403);
+    expect(env.MEDIA.store.has(extrasKey(d.id))).toBe(false);
+    expect(row(env, d.id)).toMatchObject({ extras_bytes: null, extras_updated_at: null });
+    expect(donationBytes(env)).toBe(30);
+    // 其他方法 405。
+    const g = await call(env, 'GET', `/v1/srs-donations/${d.id}/extras`, { headers: { Authorization: `Bearer ${d.key}` } });
+    expect(g.status).toBe(405);
+  });
+
+  it('.revlog 重传：旧附加文件删掉、列清空、字节归还，状态不再带 extras（客户端补传新的）', async () => {
+    const env = makeEnv();
+    const d = donor(104);
+    expect((await put(env, d, revlog(50), { format: 'revlog' })).status).toBe(200);
+    expect((await putExtras(env, d, extrasBody(40), NOW)).status).toBe(200);
+    expect(donationBytes(env)).toBe(90);
+    const r = await put(env, d, revlog(60), { format: 'revlog', now: NOW + 3 * HOUR });
+    expect(r.status).toBe(200);
+    expect(r.data).not.toHaveProperty('extrasUpdatedAt');
+    expect(env.MEDIA.store.has(extrasKey(d.id))).toBe(false);
+    expect(row(env, d.id)).toMatchObject({ bytes: 60, extras_bytes: null, extras_updated_at: null });
+    expect(donationBytes(env)).toBe(60);
+    // 补传对齐新 .revlog 的附加文件。
+    const x = await putExtras(env, d, extrasBody(30), NOW + 3 * HOUR, { now: NOW + 3 * HOUR + 1 });
+    expect(x.status).toBe(200);
+    expect(x.data.extrasBytes).toBe(30);
+    expect(donationBytes(env)).toBe(90);
+    // 附加文件重传覆盖：池里按一份算。
+    expect((await putExtras(env, d, extrasBody(10), NOW + 3 * HOUR, { now: NOW + 3 * HOUR + 2 })).status).toBe(200);
+    expect(donationBytes(env)).toBe(70);
+  });
+
+  it('撤回：附加文件一并删掉、整份归还', async () => {
+    const env = makeEnv();
+    const d = donor(105);
+    expect((await put(env, d, revlog(50), { format: 'revlog' })).status).toBe(200);
+    expect((await putExtras(env, d, extrasBody(40), NOW)).status).toBe(200);
+    expect((await withKey(env, 'DELETE', d, { now: NOW + 1 })).status).toBe(200);
+    expect(env.MEDIA.store.has(extrasKey(d.id))).toBe(false);
+    expect(env.MEDIA.store.has(donationKey(d.id, 'revlog'))).toBe(false);
+    expect(donationBytes(env)).toBe(0);
+    expect(otherPools(env)).toEqual({ bytes: 0, video_bytes: 0 });
   });
 });
 

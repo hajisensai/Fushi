@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Preparing the file…",
   "srs_donation_failed": "Donation failed: $error",
   "srs_donation_includes_body": "Only your review records: when each review happened, the rating, how long it took and the resulting interval; card and deck ids; and when your next study day starts.",
+  "srs_donation_includes_extras": "Plus a small extras file that holds only numbers: for each review, whether it was answered in Fushi or imported from Anki and how long you looked before showing the answer; your UTC offset, day rollover hour and app version.",
   "srs_donation_includes_title": "What is included",
   "srs_donation_later": "Later",
   "srs_donation_learn_more": "Learn more and donate",

@@ -1,5 +1,6 @@
 // 导出 .apkg / 捐赠包的后台 isolate 路径（srs_store_background.dart）：按句柄号在后台重开只读副本导出，
 // 包与在当前 isolate 上导出逐条目逐字节相同（媒体按目录在后台重建读取器）。
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -200,16 +201,28 @@ void main() {
   test('捐赠文件：后台 isolate 与当前 isolate 出的文件逐字节相同', () async {
     final File here = File('${tmp.path}/here.revlog');
     final File bg = File('${tmp.path}/bg.revlog');
+    final File hereX = File('${tmp.path}/here.extras');
+    final File bgX = File('${tmp.path}/bg.extras');
     final SrsDonationCounts a = await exportSrsDonationFile(
       store: s,
       file: here,
+      extrasFile: hereX,
+      appVersion: '1.0.0',
     );
     final SrsDonationCounts b = await exportSrsDonationFileInBackground(
       store: s,
       file: bg,
+      extrasFile: bgX,
+      appVersion: '1.0.0',
     );
     expect(a.reviewCount, greaterThan(0), reason: '夹具要有复习，否则比较无意义');
     expect(bg.readAsBytesSync(), here.readAsBytesSync());
+    // 附加文件里只有导出时刻会不同。
+    Map<String, Object?> x(File f) =>
+        (jsonDecode(utf8.decode(gzip.decode(f.readAsBytesSync())))
+              as Map<String, Object?>)
+          ..remove('exportedAt');
+    expect(x(bgX), x(hereX));
     expect(b.reviewCount, a.reviewCount);
     expect(b.cardCount, a.cardCount);
     expect(b.firstReviewAt, a.firstReviewAt);

@@ -1,6 +1,8 @@
 /// 复习历史捐赠的 provider：首页横幅判据、服务端捐赠状态、偏好刷新信号、HTTP 客户端。
 library;
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -9,6 +11,7 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -35,6 +38,10 @@ srsDonationPreviewCacheProvider = StateProvider<SrsDonationPreviewSnapshot?>(
   (Ref ref) => null,
 );
 
+/// 待补传附加文件的根（测试覆盖成临时目录）。
+final Provider<Future<Directory> Function()> srsDonationPendingRootProvider =
+    Provider<Future<Directory> Function()>((Ref ref) => srsDonationPendingRoot);
+
 /// 当前时刻（测试覆盖）。
 final Provider<DateTime Function()> srsDonationClockProvider =
     Provider<DateTime Function()>((Ref ref) => DateTime.now);
@@ -57,6 +64,7 @@ final Provider<SrsDonationPrefsState> srsDonationPrefsProvider =
 /// 这是「捐没捐过 / 捐了多少」的唯一来源：捐赠身份按 profileUid 算，换设备同一份，所以在任何设备上
 /// 捐过、撤回过，别的设备一问就知道。跟随复习库（切 profile 时重取）；捐赠页上传 / 撤回成功后用
 /// [SrsDonationStatusNotifier.set] 写入服务端回的状态，失败时「重试」= `ref.invalidate`。
+/// 取到状态后顺手补传上次没传上的附加文件（[retrySrsDonationPendingExtras]，失败不影响状态）。
 final AsyncNotifierProvider<SrsDonationStatusNotifier, SrsDonationStatus?>
 srsDonationStatusProvider =
     AsyncNotifierProvider<SrsDonationStatusNotifier, SrsDonationStatus?>(
@@ -71,9 +79,14 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
     final ({String donorId, String donorKey}) id = srsDonationIdentity(
       store.profileUid,
     );
-    final SrsDonationStatus status = await ref
-        .read(srsDonationClientProvider)
-        .status(donorId: id.donorId, donorKey: id.donorKey);
+    final SrsDonationClient client = ref.read(srsDonationClientProvider);
+    final SrsDonationStatus status = await retrySrsDonationPendingExtras(
+      client: client,
+      donorId: id.donorId,
+      donorKey: id.donorKey,
+      status: await client.status(donorId: id.donorId, donorKey: id.donorKey),
+      pendingRoot: ref.read(srsDonationPendingRootProvider),
+    );
     await _settleReformatPrompt(status);
     return status;
   }

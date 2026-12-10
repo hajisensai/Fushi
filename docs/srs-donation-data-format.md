@@ -7,8 +7,10 @@ file and how it differs from a native Anki export. Every statement here comes fr
 
 Since December 2026 every new donation is a **`.revlog`** file: Anki's research dataset, the same format that
 Anki writes with `Collection::export_dataset`. It holds review records and card / deck ids only, with **no card
-content of any kind**. Files uploaded before that were `.apkg` packages that could include headwords and readings;
-they stay in the feed until the donor re-uploads (section 5).
+content of any kind**. Next to it a donor may have a small optional **extras file** (`.extras.json.gz`) with the
+few numbers that `Dataset` has no field for: where each review came from, the time before the answer was shown,
+and the donor's day boundary and app version (section 5). Files uploaded before that were `.apkg` packages that
+could include headwords and readings; they stay in the feed until the donor re-uploads (section 6).
 
 ## 1. Download feed
 
@@ -18,6 +20,7 @@ The Fushi maintainer gives you one private, long-lived feed link. It stays valid
 https://rank.fushi.moe/d/srs-donations/<token>/                     JSON manifest (live)
 https://rank.fushi.moe/d/srs-donations/<token>/<donorId>.revlog     one donor's file (new format)
 https://rank.fushi.moe/d/srs-donations/<token>/<donorId>.apkg       one donor's file (old format, until replaced)
+https://rank.fushi.moe/d/srs-donations/<token>/<donorId>.extras.json.gz  that donor's extras file (optional)
 https://rank.fushi.moe/d/srs-donations/<token>/withdrawn.txt        withdrawn donor IDs, one per line
 ```
 
@@ -25,8 +28,12 @@ https://rank.fushi.moe/d/srs-donations/<token>/withdrawn.txt        withdrawn do
   If the link leaks or is lost, the Fushi maintainer revokes it (every URL under it then returns 404) and sends
   a new one.
 - The manifest is **live**, not a snapshot. Every request returns the current state:
-  `{"format":"fushi-srs-donation-feed","version":1,"files":[{"donorId","format","reviews","cards","bytes","updatedAt","etag","url"}],"withdrawn":[{"donorId","withdrawnAt"}],"withdrawnUrl"}`.
+  `{"format":"fushi-srs-donation-feed","version":1,"files":[{"donorId","format","reviews","cards","bytes","updatedAt","etag","url","extrasUrl"?,"extrasBytes"?,"extrasEtag"?}],"withdrawn":[{"donorId","withdrawnAt"}],"withdrawnUrl"}`.
   `files` lists every current donation, and `withdrawn` lists every donor who has withdrawn and not donated again.
+- `extrasUrl` / `extrasBytes` / `extrasEtag` are present only when the donor has an extras file (section 5).
+  Older Fushi versions never send one, and a new upload may briefly have none until the app sends it. The extras
+  file belongs to the `.revlog` with the same `updatedAt`: when the donor re-uploads, the old extras file is
+  deleted and a new one follows. Its URL also answers `If-None-Match: <extrasEtag>` with 304.
 - `format` is `revlog` or `apkg`, and `url` already ends in the matching extension. A donor's file is served only
   under its current extension; the other one returns 404.
 - Each donor has exactly one file. When a donor re-uploads, the new file is a complete export that **replaces**
@@ -162,12 +169,56 @@ review-queue answers.
 
 ### 4.5 Not in the file
 
-The `Dataset` format has no place for these, so the file does not contain them: card content of any kind
-(words, readings, meanings, other fields), tags, deck / preset / note-type names, media, FSRS memory states,
-whether an entry was answered in Fushi or imported from Anki, the time before the card was flipped, and the app
-version.
+The `Dataset` format has no place for these, so the `.revlog` does not contain them: card content of any kind
+(words, readings, meanings, other fields), tags, deck / preset / note-type names, media and FSRS memory states.
+Whether an entry was answered in Fushi or imported from Anki, the time before the card was flipped, the donor's
+UTC offset / day rollover hour and the app version are not in the `.revlog` either; they are in the optional
+extras file (section 5).
 
-## 5. Old `.apkg` files (before December 2026)
+## 5. Extras file (`.extras.json.gz`, optional)
+
+The `.revlog` stays a plain Anki `Dataset` with no private fields. The few extra numbers go into a separate file:
+gzip-compressed UTF-8 JSON, with the per-review values stored **column-wise** (one array per field) so that the
+key names are not repeated for every review. Read it with, for example,
+`json.load(gzip.open(path, "rt", encoding="utf-8"))`. It contains numbers and a few fixed enum strings only, no
+card content.
+
+```json
+{
+  "format": "fushi-srs-donation-extras",
+  "version": 1,
+  "appVersion": "3.4.0+3400",
+  "exportedAt": 1765432100000,
+  "utcOffsetMin": 540,
+  "rolloverHour": 4,
+  "nextDayAt": 1765479600,
+  "originNames": ["fushi", "anki"],
+  "revlogs": {
+    "id":         [1764000000000, 1764000600000, 1700000000123],
+    "origin":     [0, 0, 1],
+    "questionMs": [4200, null, null]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format`, `version` | Always `fushi-srs-donation-extras` and `1` for this layout. A future incompatible layout gets a new `version`. |
+| `appVersion` | The Fushi version that made the export (`<version>+<build>`). |
+| `exportedAt` | When the export was made, ms since the Unix epoch. |
+| `utcOffsetMin` | The donor's UTC offset at export time, in minutes east of UTC (Japan = 540). It is the offset Fushi uses for day boundaries; Fushi does not store an IANA zone name. |
+| `rolloverHour` | The local hour (0–23) at which a new study day starts (Anki's "next day starts at"). |
+| `nextDayAt` | Same value as the `.revlog`'s `next_day_at`, so the two files can be checked against each other. |
+| `originNames` | Names for the values in `revlogs.origin`, by index. `fushi` = answered in Fushi; `anki` = imported from an Anki collection. Only names that occur are listed, so look the index up here instead of assuming `0` = `fushi`. |
+| `revlogs.id` | The revlog id of each entry, in **exactly the same order** as the `.revlog`'s `revlogs` (sorted by `cid`, then `id`). |
+| `revlogs.origin` | Index into `originNames` for each entry. |
+| `revlogs.questionMs` | Time from showing the card to showing the answer, in ms, or `null` when it was not recorded (entries imported from Anki, and some reviews recorded by older Fushi builds). `taken_millis` in the `.revlog` is the whole answer time; the time spent on the back is `taken_millis - questionMs`. |
+
+The three `revlogs` arrays have the same length as the `.revlog`'s `revlogs`, entry `i` describes revlog `i`, and
+`revlogs.id[i]` equals that entry's `id`, so you can either zip by position or join on `id`. Size: about 2 MB for
+300 000 reviews.
+
+## 6. Old `.apkg` files (before December 2026)
 
 Donations uploaded by older Fushi versions are legacy Anki `.apkg` packages (`collection.anki21`, schema 11, plus
 an empty `media`), with names redacted to `Deck <n>` / `NoteType <n>` / `Field <n>`, tags blanked, and every field
@@ -180,7 +231,7 @@ profile (apart from the dropped manual entries, which these files never containe
 Fushi now asks donors with an old file, once, to update their donation; the update replaces the `.apkg` with a
 `.revlog` under the same `donorId`.
 
-## 6. Deduplication
+## 7. Deduplication
 
 Use revlog `id`:
 

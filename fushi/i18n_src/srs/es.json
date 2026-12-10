@@ -502,6 +502,7 @@
   "srs_donation_exporting": "Preparando el archivo…",
   "srs_donation_failed": "Error en la donación: $error",
   "srs_donation_includes_body": "Solo tus registros de repaso: cuándo ocurrió cada repaso, la calificación, cuánto tardaste y el intervalo resultante; los ids de tarjetas y mazos; y cuándo empieza tu próximo día de estudio.",
+  "srs_donation_includes_extras": "Además, un pequeño archivo adicional solo con números: para cada repaso, si se respondió en Fushi o se importó de Anki y cuánto tiempo miraste antes de mostrar la respuesta; tu desfase UTC, la hora de cambio de día y la versión de la app.",
   "srs_donation_includes_title": "Qué se incluye",
   "srs_donation_later": "Más tarde",
   "srs_donation_learn_more": "Más información y donar",
