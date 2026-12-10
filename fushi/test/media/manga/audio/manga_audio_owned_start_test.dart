@@ -2,9 +2,9 @@
 // 读者在这期间退出阅读器：退出路径只处理已接管的会话，迟到的加载以前会装进全局会话，
 // 留下没人接管的暂停迷你条，还可能顶掉别的书。[startMangaAudioSessionOwned] 钉住：
 // 页面已不要了就不起（不顶掉别的书）；起到一半页面走了就停掉这次装上的那份。
-import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';

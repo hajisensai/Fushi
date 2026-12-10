@@ -1,8 +1,8 @@
 // tests-for-changes: fushi/apple/HomeWidgets/**
 
-import 'package:fushi_core/fushi_core.dart';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';

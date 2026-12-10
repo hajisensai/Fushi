@@ -1,6 +1,6 @@
-import 'package:fushi/src/stats/stat_window.dart';
 import 'dart:io';
 
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

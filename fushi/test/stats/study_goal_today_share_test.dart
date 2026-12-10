@@ -1,6 +1,6 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';

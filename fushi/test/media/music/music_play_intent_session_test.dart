@@ -3,9 +3,9 @@
 // 状态点开新曲（取流中）或起播命令还没回来时 isPlaying 为假，按它判的按住 / 被抢 /
 // toggle 会漏掉这次起播，落定后照样出声。
 // 真 MusicSession + 真引擎 + 可卡住取流 / 起播的假后端。
-import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

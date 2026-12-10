@@ -1,7 +1,7 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 

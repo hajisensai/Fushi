@@ -1,6 +1,6 @@
-import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';

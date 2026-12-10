@@ -1,6 +1,6 @@
-import 'package:fushi/src/stats/stat_window.dart';
 import 'dart:io';
 
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
