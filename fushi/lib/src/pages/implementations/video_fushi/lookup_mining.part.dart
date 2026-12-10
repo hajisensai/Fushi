@@ -456,7 +456,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
           cueEndMs: historyCue == null || historyAnchor == null
               ? null
               : historyAnchor.ms + (historyCue.endMs - historyCue.startMs),
-          dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
         );
 
     final bool recordHistory = _sourceReviewSession == null;

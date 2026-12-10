@@ -306,6 +306,8 @@ class _CountingTracker extends MusicStudyTracker {
         database: () => null,
         listeningCountsAsStudy: () => false,
         idleTimeout: () => const Duration(minutes: 10),
+        statCalendar: () =>
+            const StatCalendar(dayResetHour: 0, weekStartDay: DateTime.monday),
       );
 
   final _LyricsAppModel app;

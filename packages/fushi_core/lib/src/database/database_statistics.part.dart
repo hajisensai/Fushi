@@ -1676,16 +1676,21 @@ mixin _FushiDbStatistics
     String title = '',
     required String sourceType,
     required DateTime at,
-  }) => transaction(() async {
+  }) async {
+    // 历法在事务**之外**读：deferred 事务里先读偏好表会先拿 SHARED 锁，再升 RESERVED
+    // 时撞上别的进程的写锁，SQLite 为防死锁直接回 SQLITE_BUSY、不走 busy_timeout
+    // （BUG-4283 的跨进程等锁就此失效）。
     final String dateKey = (await resolveActiveStatCalendar()).dateKeyOf(at);
-    await addMiningCount(sourceType: sourceType, dateKey: dateKey);
-    await addMineCountPerBook(
-      bookKey: bookKey,
-      title: title,
-      sourceType: sourceType,
-      dateKey: dateKey,
-    );
-  });
+    await transaction(() async {
+      await addMiningCount(sourceType: sourceType, dateKey: dateKey);
+      await addMineCountPerBook(
+        bookKey: bookKey,
+        title: title,
+        sourceType: sourceType,
+        dateKey: dateKey,
+      );
+    });
+  }
 
   /// MAX-union 语义（非累加）：把 (title, sourceType, dateKey) 行的 [lookupCount]
   /// 设为 `max(existing, count)`。为将来备份合并 / 云聚合幂等重导留口（本期 sync

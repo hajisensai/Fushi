@@ -19,6 +19,8 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart';
 import 'package:fushi/src/pages/implementations/game_statistics_page.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_dashboard.dart';
 import 'package:fushi/src/pages/implementations/stat_delete_confirm_dialog.dart';
@@ -241,7 +243,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
   /// 本轮加载时的统计窗口（「今日」只有一个，BUG-2219）。
   late StatWindow _window = StatWindow(
     DateTime.now(),
-    ref.read(appProvider).prefsRepo.statCalendar,
+    ref.read(activeStatCalendarProvider),
   );
 
   /// 跨域逐日合计（范围图表 / 所选范围卡 / 学习日历共用）。
@@ -257,6 +259,14 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
   @override
   void initState() {
     super.initState();
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_load());
+    });
     listenTo(widget.rangeSelection, _onRangeChanged);
     schedulePostFrame((_) => unawaited(_load()));
   }
@@ -288,7 +298,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
       final FushiDatabase db = appModel.database;
       final StatWindow window = StatWindow(
         DateTime.now(),
-        appModel.prefsRepo.statCalendar,
+        ref.read(activeStatCalendarProvider),
       );
       // 复习（SRS）时长读时并进总览（BUG-3771），复习模块关着时不出现。
       final SrsStorage? srs = ref.read(srsModuleEnabledProvider)

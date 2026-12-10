@@ -13,6 +13,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/banner/banner_picker_sheet.dart'
     show BannerPickerTarget, showBannerPickerSheet;
@@ -214,7 +216,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     // 会话行的 dateKey 是统计日（BUG-5700），「今日」也按统计日取。
     final String todayKey = StatWindow(
       DateTime.now(),
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     ).todayKey;
     final Map<String, int> today = await _repo.dailySeconds(
       game.id,
@@ -238,7 +240,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   Future<Map<String, int>> _loadRange(String gameId, int days) {
     final List<String> keys = StatWindow(
       DateTime.now(),
-      _appModel.prefsRepo.statCalendar,
+      ref.read(activeStatCalendarProvider),
     ).lastDayKeys(days);
     return _repo.dailySeconds(
       gameId,
@@ -1195,7 +1197,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     final Color? onTone = toned?.onContainer;
     final Color muted = onTone ?? theme.colorScheme.onSurfaceVariant;
     final List<StatDayData> points = buildGalgameRangeChartData(
-      StatWindow(DateTime.now(), _appModel.prefsRepo.statCalendar),
+      StatWindow(DateTime.now(), ref.read(activeStatCalendarProvider)),
       _rangeDays,
       _dailyRange,
     );

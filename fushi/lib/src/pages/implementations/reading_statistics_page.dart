@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -156,7 +158,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// 与明细对不上）。跨午夜由 [_midnightReload] 触发整页重聚合。
   late StatWindow _window = StatWindow(
     DateTime.now(),
-    appModelNoUpdate.prefsRepo.statCalendar,
+    ref.read(activeStatCalendarProvider),
   );
   Timer? _midnightReload;
 
@@ -217,6 +219,14 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   @override
   void initState() {
     super.initState();
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_loadFromDatabase());
+    });
     listenTo(_rangeSelection, _onRangeChanged);
     schedulePostFrame((_) => _syncAndLoad());
   }
@@ -257,7 +267,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   Future<void> _loadFromDatabase() async {
     final DateTime now = DateTime.now();
-    _window = StatWindow(now, appModelNoUpdate.prefsRepo.statCalendar);
+    _window = StatWindow(now, ref.read(activeStatCalendarProvider));
     _armMidnightReload(now);
     try {
       final db = appModelNoUpdate.database;

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/study_goal_edit_sheet.dart';
 import 'package:fushi/src/pages/implementations/study_goal_visuals.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart'
@@ -634,6 +636,9 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
       Expando<StudyGoalSettingsProgress>('study-goal-settings-progress');
 
   final AppModel _appModel;
+
+  /// 目标与历法所属配置的偏好（激活配置）：目标记录、统计历法、目标的语言范围都从这一份读。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
   StatWindow? _window;
   List<StatFact> _daily = const <StatFact>[];
   Map<String, String> _media = const <String, String>{};
@@ -647,10 +652,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
 
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
-    final StatWindow window = StatWindow(
-      DateTime.now(),
-      _appModel.prefsRepo.statCalendar,
-    );
+    final StatWindow window = StatWindow(DateTime.now(), _prefs.statCalendar);
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
@@ -667,10 +669,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   StudyGoalProgress? progressOf(StudyGoal goal, BuildContext context) {
     final StatWindow? loaded = _window;
     if (loaded == null) return null;
-    final List<StudyGoal> goals = _appModel.prefsRepo.studyGoals;
+    final List<StudyGoal> goals = _prefs.studyGoals;
     // 历法也进键：改了「一周从星期几开始」/ 日界，每周目标的窗口跟着变——窗口按加载时刻
     // 与此刻的历法重建（目标与历法同一份配置）。
-    final StatCalendar calendar = _appModel.prefsRepo.statCalendar;
+    final StatCalendar calendar = _prefs.statCalendar;
     final StatWindow window = loaded.calendar == calendar
         ? loaded
         : StatWindow(loaded.now, calendar);
@@ -678,7 +680,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
     if (key != _goalsKey) {
       _goalsKey = key;
       final WidgetGoalsInput input = buildStudyGoalsInput(
-        prefs: _appModel.prefsRepo,
+        prefs: _prefs,
         goals: goals,
         mediaLanguages: _media,
         daily: _daily,

@@ -15,6 +15,8 @@ import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart'
     show statsOverviewSrsStorage;
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -51,7 +53,7 @@ Future<void> runYearWrappedLink(YearWrappedLink link, WidgetRef ref) async {
 Future<String> _buildFragment(int year, WidgetRef ref) async {
   final AppModel appModel = ref.read(appProvider);
   final FushiDatabase db = appModel.database;
-  final StatCalendar calendar = appModel.prefsRepo.statCalendar;
+  final StatCalendar calendar = ref.read(activeStatCalendarProvider);
   final bool srsOn = ref.read(srsModuleEnabledProvider);
   final SrsStorage? srs = srsOn
       ? await statsOverviewSrsStorage(() => ref.read(srsStorageProvider.future))

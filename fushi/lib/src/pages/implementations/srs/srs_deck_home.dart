@@ -1876,7 +1876,7 @@ class _SrsHeatmapCard extends ConsumerWidget {
     final Widget heatmap = SrsCalendarHeatmap(
       countsByDay: stats.countsByDay,
       today: stats.today,
-      calendar: ref.read(appProvider).prefsRepo.statCalendar,
+      calendar: ref.watch(activeStatCalendarProvider),
       dayLabel: (int day) => _srsHomeDate(day, DateFormat.yMd),
       monthLabel: (int day) => _srsHomeDate(day, DateFormat.MMM),
     );

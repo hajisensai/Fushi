@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_settings_ai_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
@@ -1003,6 +1005,8 @@ _statWindowOf(String? raw, StatCalendar calendar) {
 }
 
 Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
+  // 激活配置的统计历法（与统计页同一入口）。
+  final StatCalendar calendar = context.ref.read(activeStatCalendarProvider);
   final String? mediaKind = ctlStatMediaKindOf(call.optString('kind'));
   final ({
     String name,
@@ -1010,10 +1014,7 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(
-    call.optString('window'),
-    context.appModel.prefsRepo.statCalendar,
-  );
+  window = _statWindowOf(call.optString('window'), calendar);
   // 当前 Profile 的统一事实面；只用日面（daily），与统计页同一口径。
   final StatFacts facts = await loadStatFacts(
     context.appModel.database,
@@ -1033,6 +1034,8 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
 }
 
 Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
+  // 激活配置的统计历法（与统计页同一入口）。
+  final StatCalendar calendar = context.ref.read(activeStatCalendarProvider);
   final String? mediaKind = ctlStatMediaKindOf(call.optString('kind'));
   final ({
     String name,
@@ -1040,10 +1043,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(
-    call.optString('window'),
-    context.appModel.prefsRepo.statCalendar,
-  );
+  window = _statWindowOf(call.optString('window'), calendar);
   final int limit = call.optInt('limit') ?? 20;
   if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
   final StatFacts facts = await loadStatFacts(
@@ -1054,7 +1054,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     for (final StudySession session in facts.sessions)
       if ((mediaKind == null || session.mediaKind == mediaKind) &&
           window.contains(
-            context.appModel.prefsRepo.statCalendar.dateKeyOf(
+            calendar.dateKeyOf(
               DateTime.fromMillisecondsSinceEpoch(session.startAt),
             ),
           ))

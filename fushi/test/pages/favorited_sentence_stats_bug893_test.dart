@@ -201,12 +201,15 @@ void main() {
       // 锚定构造赋值（`= FavoriteSentence(`），避开方法名本身含 "FavoriteSentence("。
       final int ctor = src.indexOf('= FavoriteSentence(', def);
       expect(ctor, greaterThanOrEqualTo(0));
-      // 构造块内（下一处 `);` 之前）出现 dateKey: statTodayKey(<激活配置的历法>)。
+      // 构造块内（下一处 `);` 之前）出现 dateKey，取写入侧激活配置的统计日
+      // （`FushiDatabase.resolveActiveStatDateKey`，与 DB 层派生 dateKey 同一来源）。
       final int ctorEnd = src.indexOf(');', ctor);
-      final String region = src.substring(ctor, ctorEnd);
+      final String region = src
+          .substring(ctor, ctorEnd)
+          .replaceAll(RegExp(r'\s+'), '');
       expect(
         region.contains(
-          'dateKey: statTodayKey(appModel.prefsRepo.statCalendar)',
+          'dateKey:awaitappModel.database.resolveActiveStatDateKey(',
         ),
         isTrue,
         reason: 'BUG-893 回归：书内收藏不带 dateKey → 统计恒 0',

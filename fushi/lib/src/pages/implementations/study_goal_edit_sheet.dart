@@ -18,6 +18,8 @@ import 'package:intl/date_symbols.dart' show DateSymbols;
 import 'package:intl/intl.dart' show Intl;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/stats/study_goal_host.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
     show formatStatCharsAxis;
@@ -109,13 +111,11 @@ class StudyGoalSheetData {
 Future<StudyGoalSheetData> loadStudyGoalSheetData(
   StudyGoalHost appModel,
 ) async {
-  final StatWindow window = StatWindow(
-    DateTime.now(),
-    appModel.prefsRepo.statCalendar,
-  );
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  final StatWindow window = StatWindow(DateTime.now(), prefs.statCalendar);
   final List<String> candidates = await loadStudyGoalCandidateLanguages(
     appModel.database,
-    appModel.prefsRepo,
+    prefs,
   );
   final StatFacts facts = await loadStatFacts(
     appModel.database,
@@ -268,9 +268,11 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
     if (mounted) setState(() {});
   }
 
+  /// 目标所属配置的偏好（面板只编辑这一份配置的目标）。
+  PreferencesRepository get _prefs => widget.appModel.prefsRepo;
+
   StudyGoalUnit get _unit =>
-      widget.appModel.prefsRepo.readingGoalTextUnit.fixed ??
-      studyGoalUnitFor(_language);
+      _prefs.readingGoalTextUnit.fixed ?? studyGoalUnitFor(_language);
 
   List<int> get _presets =>
       studyGoalPresetsFor(_metric, _period, language: _language, unit: _unit);
@@ -298,7 +300,7 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
   String _periodHint() => switch (_period) {
     StudyGoalPeriod.daily => t.study_goal_sheet_period_daily_hint,
     StudyGoalPeriod.weekly => t.study_goal_sheet_period_weekly_hint(
-      day: studyGoalWeekdayName(widget.appModel.prefsRepo.statWeekStart),
+      day: studyGoalWeekdayName(_prefs.statCalendar.weekStartDay),
     ),
     StudyGoalPeriod.monthly => t.study_goal_sheet_period_monthly_hint,
   };
@@ -392,7 +394,7 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
     final int? average = studyGoalRecentDailyAverage(
       metric: _metric,
       language: _metric.languageScoped ? _language : null,
-      prefs: widget.appModel.prefsRepo,
+      prefs: _prefs,
       daily: data.daily,
       mediaLanguages: data.mediaLanguages,
       window: data.window,

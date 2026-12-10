@@ -686,7 +686,7 @@ class BrowserExtensionHost {
         expression: request.expression,
         reading: request.reading,
         addSourceType: overlayStatSourceType(),
-        dateKey: _context.prefsRepo.statCalendar.dateKeyOf(DateTime.now()),
+        dateKey: _prefs.statCalendar.dateKeyOf(DateTime.now()),
         glossary: request.glossary,
         sentence: request.sentence,
       );
