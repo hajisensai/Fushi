@@ -334,6 +334,72 @@ impl TypeInfo {
         self.term_field.is_some() || self.reading_field.is_some()
     }
 
+    /// 笔记行与它应有的卡（[note_row]）从这个类型读到的全部东西，归一成一个串：两个 [TypeInfo] 签名相同 ⇒ 这个类型
+    /// 的**每条**笔记算出来的笔记行与应有的卡（含判空）逐项相同。协议 4 的缓存层（`store/gen4/cache.rs`
+    /// `refresh_caches`）据此判断改了笔记类型之后要不要把这一类的笔记全部重算：加字段、给字段改名、改模板背面、改
+    /// 浏览副字段这类不改任何一行的编辑，签名不变，不重算（BUG-6041：两万多条笔记的类型每次要十几秒）。
+    ///
+    /// 归一的口径（逐项对 [note_row] / [expected_cards] / [dupe_norm_of] / [term_keys] 的读法）：
+    /// - 字段 ID 直接读的（单词 / 读音 / 词频序 / 排序字段、首字段、删除标记、是不是 cloze）原样放。
+    /// - 正面判空按**名字**查字段表（[expected_cards] 的 `by_name`：同名后者覆盖），所以正面里的每个键换成它此刻的
+    ///   解析结果：有同名字段 = `F:<胜出的字段 ID>`，没有 = `S:<键>`（特殊字段或查不到，只取决于键本身与卡序号）。
+    ///   字段改名不改解析结果就不变；模板里按名字写着、还不存在的字段（`{{Extra}}`）在加了同名字段后解析结果变了，
+    ///   签名跟着变。卡序号进签名（特殊字段 `c<序号+1>`）。
+    /// - cloze 的应有卡取决于按名字表顺序拼起来的全部字段值：放胜出字段 ID 的序列。
+    ///
+    /// 下面的解构不带 `..`：给 [TypeInfo] 加字段而不在这里决定它进不进签名，编译不过。[note_row] 读这个类型的方式变了
+    /// （例如开始读字段名），签名要一起改；协议 4 存签名时带上缓存修订号，升修订号会让旧签名全部失效。
+    pub(crate) fn cache_signature(&self) -> String {
+        let TypeInfo {
+            cloze,
+            fields,
+            templates,
+            term_field,
+            reading_field,
+            freq_field,
+            sort_field,
+            deleted,
+        } = self;
+        // 名字 → 胜出的字段 ID，按名字第一次出现的顺序（同 [expected_cards] 的 `by_name`）。
+        let mut by_name: Vec<(&str, &str)> = Vec::with_capacity(fields.len());
+        for (id, name) in fields {
+            match by_name.iter_mut().find(|(k, _)| *k == name) {
+                Some(slot) => slot.1 = id,
+                None => by_name.push((name, id)),
+            }
+        }
+        let resolve = |key: &str| -> String {
+            match by_name.iter().find(|(k, _)| *k == key) {
+                Some((_, id)) => format!("F:{id}"),
+                None => format!("S:{key}"),
+            }
+        };
+        let cards = if *cloze {
+            serde_json::json!({
+                "template": templates.first().map(|t| &t.0),
+                "joined": by_name.iter().map(|(_, id)| *id).collect::<Vec<_>>(),
+            })
+        } else {
+            Value::Array(
+                templates
+                    .iter()
+                    .map(|(id, ord, front)| serde_json::json!([id, ord, front.signature(&resolve)]))
+                    .collect(),
+            )
+        };
+        serde_json::json!({
+            "cloze": cloze,
+            "deleted": deleted,
+            "first": fields.first().map(|f| &f.0),
+            "term": term_field,
+            "reading": reading_field,
+            "freq": freq_field,
+            "sort": sort_field,
+            "cards": cards,
+        })
+        .to_string()
+    }
+
     fn of(view: &Value, cfg: &CacheConfig) -> TypeInfo {
         let s = |v: &Value| v.as_str().unwrap_or("").to_owned();
         let fields: Vec<(String, String)> = view["fs"]

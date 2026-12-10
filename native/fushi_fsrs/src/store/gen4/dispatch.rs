@@ -885,6 +885,10 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     InPlaceStep::WordField => {
                         changed |= Index::new(t, col).refresh_term_keys()? > 0;
                     }
+                    // 笔记类型的缓存签名（BUG-6041）：缓存行不变，只写下签名（宿主不用作废任何东西）。
+                    InPlaceStep::TypeSignatures => {
+                        Index::new(t, col).write_type_signatures()?;
+                    }
                 }
             }
             t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
