@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
@@ -51,10 +52,12 @@ class AudiobookSession extends ChangeNotifier {
     required FushiDatabase? Function() database,
     required Duration Function() studyIdleTimeout,
     int Function() audioJumpThresholdSec = _defaultAudioJumpThresholdSec,
+    int Function() imagePauseSec = _defaultImagePauseSec,
     MediaSessionSeat? mediaSeat,
     PresenceHub? presenceHub,
   }) : _presence = PresencePlaybackReporter(hub: presenceHub),
        _audioJumpThresholdSec = audioJumpThresholdSec,
+       _imagePauseSec = imagePauseSec,
        _audioHandlerGetter = audioHandler,
        _showFloatingLyric = showFloatingLyric,
        _showMediaNotification = showMediaNotification,
@@ -117,6 +120,12 @@ class AudiobookSession extends ChangeNotifier {
 
   static int _defaultAudioJumpThresholdSec() =>
       kAudiobookJumpThresholdSecDefault;
+
+  /// 「图片暂停」秒数（全局设置 `listening.image_pause`，拍板台 SKqOPc00k6：所有书
+  /// 共用）。闭包注入、每次停留现读：改设置对正在播的会话立即生效，不用重开书。
+  final int Function() _imagePauseSec;
+
+  static int _defaultImagePauseSec() => kAudiobookImagePauseSecDefault;
 
   final FushiAudioHandler? Function() _audioHandlerGetter;
   final bool Function() _showFloatingLyric;
@@ -324,7 +333,8 @@ class AudiobookSession extends ChangeNotifier {
     }
 
     final AudiobookPlayerController controller = AudiobookPlayerController()
-      ..audioJumpThresholdSec = _audioJumpThresholdSec;
+      ..audioJumpThresholdSec = _audioJumpThresholdSec
+      ..imagePauseSecReader = _imagePauseSec;
     // BUG-2330：全书 cue 必须在 load **之前**灌进去——load 恢复保存位置时要靠
     // cue 推出的各文件时长把全书毫秒拆成（文件下标, 文件内偏移），否则多文件书
     // 只能裸 seek 进文件 0。setAllBookCues 不碰播放器，提前调无副作用；按位置解析
@@ -340,7 +350,6 @@ class AudiobookSession extends ChangeNotifier {
         initialDelayMs: prefs.delayMs,
         initialSpeed: prefs.speed,
         initialPositionMs: prefs.positionMs,
-        initialImagePauseSec: prefs.imagePauseSec,
         initialVolume: prefs.volume,
       );
     } catch (e) {
@@ -412,7 +421,6 @@ class AudiobookSession extends ChangeNotifier {
     controller.onDelayPersist = persist.onDelayPersist;
     controller.onSpeedPersist = persist.onSpeedPersist;
     controller.onVolumePersist = persist.onVolumePersist;
-    controller.onImagePausePersist = persist.onImagePausePersist;
     controller.onFollowAudioPersist = persist.onFollowAudioPersist;
   }
 
@@ -1286,7 +1294,6 @@ class SessionPrefs {
     required this.delayMs,
     required this.speed,
     required this.positionMs,
-    required this.imagePauseSec,
     required this.volume,
   });
 
@@ -1294,7 +1301,6 @@ class SessionPrefs {
   final int delayMs;
   final double speed;
   final int positionMs;
-  final int imagePauseSec;
   final double volume;
 }
 
@@ -1306,7 +1312,6 @@ class SessionPersistCallbacks {
     required this.onDelayPersist,
     required this.onSpeedPersist,
     required this.onVolumePersist,
-    required this.onImagePausePersist,
     required this.onFollowAudioPersist,
   });
 
@@ -1314,7 +1319,6 @@ class SessionPersistCallbacks {
   final Future<void> Function(int ms) onDelayPersist;
   final Future<void> Function(double speed) onSpeedPersist;
   final Future<void> Function(double volume) onVolumePersist;
-  final Future<void> Function(int sec) onImagePausePersist;
   final Future<void> Function(bool value) onFollowAudioPersist;
 }
 

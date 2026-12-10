@@ -1406,7 +1406,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ..autoOpenCard =
               src.lyricsIllustrationCue == LyricsIllustrationCue.popup
           // 没进停留的卡按「图片暂停」秒数展示后收起。
-          ..imagePauseSec = ctrl?.imagePauseSec
+          ..imagePauseSec = (ctrl == null ? null : () => ctrl.imagePauseSec)
           // 未听到插图的揭开状态与阅读器同一份（插图册 / 正文打码）。
           ..onReveal = _markReaderImageRevealed
           ..load(
@@ -1472,7 +1472,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 ),
         );
     // 播放器可能在插图表装好之后才接上：弹卡前对齐「图片暂停」秒数的来源。
-    illustrations.imagePauseSec = ctrl?.imagePauseSec;
+    illustrations.imagePauseSec = ctrl == null
+        ? null
+        : () => ctrl.imagePauseSec;
     final bool revealed = illustrations.observe(
       position,
       audioPosition: audioPosition,

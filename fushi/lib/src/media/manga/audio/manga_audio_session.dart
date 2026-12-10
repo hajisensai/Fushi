@@ -82,8 +82,6 @@ SessionPersistCallbacks mangaAudioPersistCallbacks(
       repo.updateSpeed(bookKey: bookKey, speed: speed),
   onVolumePersist: (double volume) =>
       repo.updateVolume(bookKey: bookKey, volume: volume),
-  onImagePausePersist: (int sec) =>
-      repo.updateImagePauseSec(bookKey: bookKey, sec: sec),
   onFollowAudioPersist: (bool value) =>
       repo.updateFollowAudio(bookKey: bookKey, value: value),
 );
@@ -151,7 +149,6 @@ Future<AudiobookSessionStartRequest> resolveMangaAudioSessionRequest(
       delayMs: prefs[0] as int,
       speed: prefs[1] as double,
       positionMs: plan.fromLinePositionMs(prefs[2] as int),
-      imagePauseSec: 0,
       volume: prefs[3] as double,
     ),
     persist: mangaAudioPersistCallbacks(repo, bookKey, plan),

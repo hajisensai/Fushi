@@ -92,7 +92,6 @@ void main() {
       delayMs: 0,
       speed: 1.0,
       positionMs: 0,
-      imagePauseSec: 0,
       volume: 1.0,
     ),
     persist: SessionPersistCallbacks(
@@ -100,7 +99,6 @@ void main() {
       onDelayPersist: (_) async {},
       onSpeedPersist: (_) async {},
       onVolumePersist: (_) async {},
-      onImagePausePersist: (_) async {},
       onFollowAudioPersist: (_) async {},
     ),
     companion: companion,

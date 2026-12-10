@@ -492,7 +492,8 @@ Future<_PhaseResult> _runPhase(
   );
   await audio.saveCues(bookKey: bookKey, cues: cues);
   await audio.updateFollowAudio(bookKey: bookKey, value: true);
-  await audio.updateImagePauseSec(bookKey: bookKey, sec: imagePauseSec);
+  // 「图片暂停」是全局设置（拍板台 SKqOPc00k6），不再按书存。
+  await appModel.prefsRepo.setAudiobookImagePauseSec(imagePauseSec);
   // 音频位置 = 开书起点（BUG-2390 音频为主）：落在插图前 60 段那一段。
   await audio.updatePositionMs(
     bookKey: bookKey,
@@ -518,7 +519,7 @@ Future<_PhaseResult> _runPhase(
   debugPrint(
     '$tag controller attached cueCount=${controller.chapterCueCount} '
     'idx=${controller.currentCueIdx} follow=${controller.followAudio.value} '
-    'imagePauseSec=${controller.imagePauseSec.value}',
+    'imagePauseSec=${controller.imagePauseSec}',
   );
   // 恢复落定 + 首轮 chrome inset 重锚跑完。
   for (int i = 0; i < 6; i++) {
