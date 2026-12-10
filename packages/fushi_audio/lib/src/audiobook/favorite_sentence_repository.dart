@@ -441,6 +441,56 @@ class FavoriteSentenceRepository {
       ) >
       0;
 
+  /// 把一条书内收藏句 [row] 的锚点迁到新坐标（字幕书正文按 cue 重建后按句子迁移，
+  /// `remapSubtitleBodyAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
+  /// false。
+  ///
+  /// 锚点是跨设备内容键（[itemKey]）的一部分：改了锚点就是换了键。旧键写删除墓碑、新键
+  /// 清墓碑（与 [add] 同律），否则别的设备上旧键那一份会在 aggregate 并集里原样回来，
+  /// 本机多出一条指着旧坐标的重复收藏。
+  Future<bool> relocateAnchor(
+    FavoriteSentenceRow row, {
+    required int sectionIndex,
+    required int normCharOffset,
+    required int? normCharLength,
+  }) async {
+    final FavoriteSentence before = fromRow(row);
+    final bool changed = await _db.transaction(() async {
+      final int n = await _db.updateFavoriteSentenceAnchor(
+        row.id,
+        expected: (
+          sectionIndex: row.sectionIndex,
+          normCharOffset: row.normCharOffset,
+          normCharLength: row.normCharLength,
+        ),
+        sectionIndex: sectionIndex,
+        normCharOffset: normCharOffset,
+        normCharLength: normCharLength,
+      );
+      if (n == 0) return false;
+      final String oldKey = itemKeyOf(before);
+      final String newKey = itemKey(
+        text: before.text,
+        bookKey: before.bookKey,
+        sectionIndex: sectionIndex,
+        normCharOffset: normCharOffset,
+      );
+      if (oldKey != newKey) {
+        await _db.writeSyncDeletionTombstone(
+          kFavoriteSentenceTombstoneType,
+          oldKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+        await _db.clearSyncDeletionTombstone(
+          kFavoriteSentenceTombstoneType,
+          newKey,
+        );
+      }
+      return true;
+    });
+    return changed;
+  }
+
   /// 查已收藏项：返回**匹配到的条目 id**（未收藏 → null）。按内容键（含 normCharOffset）
   /// 精确匹配，命中即返回该条 id 供 [removeById] 精确删除，杜绝 Bug C 的身份键坍缩误删 /
   /// 误点亮（同章重复短句 offset 均 null 时内容键相同，也只命中最新的那一条，removeById

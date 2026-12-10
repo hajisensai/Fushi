@@ -140,6 +140,8 @@ abstract final class StatFactReads {
     'insertFavoriteSentenceRow': _favoriteSentence,
     'replaceAllFavoriteSentenceRows': _favoriteSentence,
     'updateFavoriteSentenceColor': _favoriteSentence,
+    'getFavoriteSentenceRowsAnchoredInBook': _favoriteSentence,
+    'updateFavoriteSentenceAnchor': _favoriteSentence,
     'deleteAllFavoriteSentences': _favoriteSentence,
     'deleteFavoriteSentenceById': _favoriteSentence,
     // 变更信号 / 迁移。
