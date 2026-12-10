@@ -2,6 +2,7 @@
 // 走整句路径——根卡顶部源文本条显示全文，点条上的字在同一张卡里原地重查（不重新
 // showAt、不抢前台）。这里从控制器的公开入口一路驱动到平台通道，断言真正发给宿主的
 // renderStack 负载与宿主回送的点字消息。
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -56,6 +57,9 @@ class _LookupAppModel extends AppModel {
   /// 每次交给引擎的查询串（按顺序）。
   final List<String> searchedTerms = <String>[];
 
+  /// 按查询串扣住结果：在场的 Completer 完成前该查询不返回（模拟慢查询晚到）。
+  final Map<String, Completer<void>> holds = <String, Completer<void>>{};
+
   /// 假词典：查询串以 [_kWords] 里的某个词开头就命中它（bestLength = 词长），否则
   /// 零命中。足以让源文本条的高亮跨度可断言。
   Future<DictionarySearchResult> fakeLookup(
@@ -64,6 +68,8 @@ class _LookupAppModel extends AppModel {
     bool allowRemoteLookup = true,
   }) async {
     searchedTerms.add(query.rawTerm);
+    final Completer<void>? hold = holds[query.rawTerm];
+    if (hold != null) await hold.future;
     for (final String word in _kWords) {
       if (query.rawTerm.startsWith(word)) {
         return DictionarySearchResult(
@@ -348,6 +354,48 @@ void main() {
       });
       await tester.pump();
       expect(appModel.searchedTerms.length, searches);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'a slow strip tap that resolves after a later tap does not overwrite it',
+    (WidgetTester tester) async {
+      final GlobalLookupController controller = await startOverlay(tester);
+      expect(await controller.lookupWholeText('猫が好き'), isTrue);
+      final String first = renders().single;
+
+      // 先点「好」（慢查询，扣住），再点「が」（立刻返回）。
+      final Completer<void> slow = Completer<void>();
+      appModel.holds['好き'] = slow;
+      addTearDown(appModel.holds.clear);
+      await sendFromRoot(first, <String, Object?>{
+        'handler': 'sourceStripLookup',
+        'args': <Object?>[2],
+      });
+      await tester.pump();
+      await sendFromRoot(first, <String, Object?>{
+        'handler': 'sourceStripLookup',
+        'args': <Object?>[1],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(controller.debugRootSourceStrip?.scan.query, 'が好き');
+      final int rendersAfterLatest = renders().length;
+
+      // 先点的那次结果晚到：不得把根卡 / 源文本条换回「好き」。
+      slow.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(controller.debugRootSourceStrip?.scan.query, 'が好き');
+      expect(renders().length, rendersAfterLatest);
+      expect(
+        (_rootStrip(renders().last)!['highlight']!
+            as Map<String, Object?>)['start'],
+        1,
+      );
 
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();

@@ -3095,11 +3095,15 @@ class GlobalLookupController {
       if (!_isCurrentRoute || generation != _nestedLookupGeneration) return;
       _rootSourceStrip = tapped;
       _resetStackRoot(tapped.scan.query, result);
+      // _resetStackRoot 自己推进了代数：记下这次重渲落定时的代数，渲染往返期间再点
+      // 条 / 点正文嵌套查词 / 关卡都会推进它——那时这次结果已被取代，不再朗读（与
+      // [_lookupNested] 渲染后的复核同口径）。
+      final int committed = _nestedLookupGeneration;
       _settleRootSourceStrip(model, result);
       _lastSentWidth = -1;
       _lastSentHeight = -1;
       await _renderStack();
-      if (!_isCurrentRoute) return;
+      if (!_isCurrentRoute || committed != _nestedLookupGeneration) return;
       glog(
         'sourceStrip: start=${tapped.scan.charIndex} '
         'entries=${result.entries.length}',
