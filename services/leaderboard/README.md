@@ -13,6 +13,7 @@ Cloudflare Worker + D1 + R2。设计与分期见
   而 NFKC / punycode 会改写成另一个地址的老账户不回退旧哈希（码会发去另一个收件箱），只能联系管理员。
 - 书架**增量上报**（每批 ≤ 500）；跨用户作品靠匹配键（bgm / isbn / vndb / anidb / mal / tmdb / src / 标题+作者）汇合，见 `src/shelf.js` 文件头。
 - **AI 额度消耗**：`POST /v1/ci/usage`（Bearer `USAGE_UPLOAD_TOKEN`，没配则 404）收维护者机器按「UTC 日 × 模型」汇总的 Claude Code 用量，`GET /usage` 公开展示近 30 天（只存计数，不含项目名 / 提示词）。上传端 `tool/claude_usage_upload.mjs`，计划任务安装 `tool/install_claude_usage_upload.ps1`；部署前先 `d1 migrations apply` 到 `0019_ai_usage.sql`，再 `wrangler secret put USAGE_UPLOAD_TOKEN`。同一个上传端另把明细（harness × 模型 × 项目 × 身份（主会话 / 子代理类型）、冷启动、会话榜、models.dev 单价）传到 `POST /v1/ci/usage/detail`（同一个 token，一次请求带一台机器若干天、每天整天覆盖），处理台 `/dev/usage` 展示总 Token / API 折算费用 / 缓存命中率 / 冷启动浪费、Token 构成、按费用排序的会话榜（列出子任务占比与子代理）与多维归因（设备 / Harness / 设备 × Harness / 模型 / 项目 / 身份），可按主会话 / 子任务、身份、模型筛选；首次或换机器后用 `--days 60` 回补历史（只有开发者会话能看；这部分含项目目录名与会话 id 前 12 位，口径见 `src/ai_usage_detail.js` 文件头）。
+- **出口 IP 回显**：`GET /v1/ip`（`src/ip_echo.js`）只把 `CF-Connecting-IP` 原样回给请求方（`{ip, family}`，`no-store`），供 App「设置 › 互联 › 网络检测」判断公网出口 IPv4 / IPv6；不碰 D1 / R2、处理函数不打日志，限流走 `READ_LIMITER` binding。App 分别「只解析 A」「只解析 AAAA」后直连 `rank.fushi.moe`（SNI 不变），所以**不需要**额外的 v4-only / v6-only 主机名，只要求这个自定义域名同时有 A 与 AAAA（Cloudflare 代理的自定义域名默认如此）。没有 AAAA 时 App 把 IPv6 出口显示为「未知」。
 
 ## 成本（防 Cloudflare / 发信超额计费）
 
