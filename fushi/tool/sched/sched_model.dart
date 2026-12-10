@@ -311,6 +311,30 @@ int schedBookMbOn(
   return budget != null && budget < prior ? budget : prior;
 }
 
+/// What a batch taking [mb] ([SchedJob.memMbOn]) books against [node]'s
+/// budget: [mb], held to the node's room ([SchedNode.memRoomMb]) when that
+/// is known and above 0. The room is all a remote node's worker could
+/// grant with no fushi work there, which is also the budget there
+/// ([SchedNode.memRoomOrBudgetMb]); a booking past it would not fit even
+/// with nothing booked, so the job would wait for memory that never frees.
+/// Whether a batch of the job fits the room at all is judged elsewhere, by
+/// what its worker is asked for (the batch's size class, sched_daemon
+/// _remoteMemory / _roomOf): no fit makes the node unavailable to the job,
+/// a wait bounded by kSchedStalledFor. A room of 0 admits nothing and is
+/// that judgment's to say, not a 0 MB booking's. This machine has no room:
+/// [mb] as is.
+///
+/// BUG-6031 (2026-12-10): self-mac's room was 9444 MB and the `test` key
+/// measured 9984 MB over batches of every size; a 1-suite batch of 3
+/// Mac-only suites needed less than the room, so the node was available,
+/// yet booked at the key's 9984 MB it never fit "0/9444 MB booked" and a
+/// local_gate waited over an hour on it -- a wait for memory, which no
+/// stall clock bounds because other work there is expected to end.
+int schedRoomBookMb(int mb, SchedNode node) {
+  final int? room = node.memRoomMb;
+  return room != null && room > 0 && room < mb ? room : mb;
+}
+
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
 /// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
 /// than the node's limit -- its budget, [schedRemoteLimitMb] of its RAM, the
@@ -583,7 +607,9 @@ class SchedJob {
   /// ([schedMemKeyChain]).
   List<String> get memKeys => schedMemKeyChain(kind, memScope);
 
-  /// What one batch of this job books on [node] ([schedBookMbOn]).
+  /// What one batch of this job takes on [node] ([schedBookMbOn]): the
+  /// structural number its limit judges (sched_policy.dart
+  /// _memoryLimitBar).
   int memMbOn(SchedNode node) => schedBookMbOn(
     memKeys,
     memMb: memMb,
@@ -591,6 +617,12 @@ class SchedJob {
     capMb: capMb,
     node: node,
   );
+
+  /// What one batch of this job books against [node]'s budget now
+  /// ([memMbOn] held to the node's room, [schedRoomBookMb]): what slot
+  /// placement fits and a placement books (sched_policy.dart _slotBar,
+  /// start).
+  int bookMbOn(SchedNode node) => schedRoomBookMb(memMbOn(node), node);
 
   /// Analyze: may use a light lane.
   final bool light;
