@@ -777,7 +777,8 @@ SettingsDestination buildListeningDestination() {
 /// 全局设置，所有书共用（拍板台 SKqOPc00k6 选 a）：原先是阅读器面板「有声书」页里按书
 /// 保存的 bespoke 步进器，现在是听书设置的一项，经 [ReaderPlacement] 投影进阅读器面板的
 /// 「有声书」页；歌词模式页的「听力」组复用同一个定义（`reader_quick_settings_sheet`）。
-/// 正在播的会话经偏好仓库的 `audiobookImagePauseSecListenable` 现读，改完立即生效。
+/// 正在播的会话每次停留都经注入的闭包现读 `PreferencesRepository.audiobookImagePauseSec`，
+/// 改完立即生效。
 SettingsItem buildAudiobookImagePauseItem() => SettingsStepperItem(
   id: 'listening.image_pause',
   title: t.image_pause,
