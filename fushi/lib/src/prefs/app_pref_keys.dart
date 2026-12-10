@@ -203,6 +203,44 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  // 词典翻阅的页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4），随 Profile。
+  // 「打开词典页时」只有手机读；每本词典的「竖排」暂存名单（D12 的数据库列待拍板）。
+  PrefKey<String>(
+    'dict_browse_open_mode',
+    defaultValue: 'lookup',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_default_dictionary',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'dict_browse_vertical_enabled',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_match_mode',
+    defaultValue: 'prefix',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<double>(
+    'dict_browse_font_scale',
+    defaultValue: 1.0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_vertical_dictionaries',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',

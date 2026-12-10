@@ -5980,6 +5980,106 @@ class PreferencesRepository extends ChangeNotifier
       'dict_browse_hidden_key_prefixes',
       map.isEmpty ? '' : jsonEncode(map),
     );
+    // 翻阅页按它重取索引分段 / 窗口（DictBrowseSession 监听）。
+    notifyListeners();
+  }
+
+  // ── 词典翻阅：页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4）────────
+
+  /// 手机「打开词典页时」：`lookup`（查词，默认）/ `browse`（翻阅）。宽屏不读它（宽屏在
+  /// 词典页顶部直接切换，会话内记住上次的模式，D15）。
+  String get dictBrowseOpenMode {
+    final String raw = prefOf<String>('dict_browse_open_mode', 'lookup');
+    return raw == 'browse' ? 'browse' : 'lookup';
+  }
+
+  Future<void> setDictBrowseOpenMode(String mode) async {
+    await setPref(
+      'dict_browse_open_mode',
+      mode == 'browse' ? 'browse' : 'lookup',
+    );
+    notifyListeners();
+  }
+
+  /// 「默认词典」（真名）；空 = 词典顺序里第一本可翻阅的。
+  String get dictBrowseDefaultDictionary =>
+      prefOf<String>('dict_browse_default_dictionary', '');
+
+  Future<void> setDictBrowseDefaultDictionary(String name) async {
+    await setPref('dict_browse_default_dictionary', name);
+    notifyListeners();
+  }
+
+  /// 「竖排词典按竖排显示」总开关：关掉时阅读区一律横排（每本词典的「竖排」不生效）。
+  bool get dictBrowseVerticalEnabled =>
+      prefOf<bool>('dict_browse_vertical_enabled', true);
+
+  Future<void> setDictBrowseVerticalEnabled(bool value) async {
+    await setPref('dict_browse_vertical_enabled', value);
+    notifyListeners();
+  }
+
+  /// 记住上次的匹配方式：`prefix`（默认）/ `exact`（后方 / 部分一致属第 3 批）。
+  String get dictBrowseMatchMode {
+    final String raw = prefOf<String>('dict_browse_match_mode', 'prefix');
+    return raw == 'exact' ? 'exact' : 'prefix';
+  }
+
+  Future<void> setDictBrowseMatchMode(String mode) async {
+    await setPref(
+      'dict_browse_match_mode',
+      mode == 'exact' ? 'exact' : 'prefix',
+    );
+  }
+
+  /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。
+  double get dictBrowseFontScale =>
+      prefOf<double>('dict_browse_font_scale', 1.0).clamp(0.7, 2.0);
+
+  Future<void> setDictBrowseFontScale(double scale) async {
+    await setPref('dict_browse_font_scale', scale.clamp(0.7, 2.0));
+    notifyListeners();
+  }
+
+  /// 按竖排显示的词典（真名）。每本词典的「竖排」是用户设置（spec §6.3 不做自动探测）；
+  /// spec 待决 D12 建议的 `DictionaryMetadata` 新列要改数据库，随书签 / 历史那次 schema
+  /// 升级再搬，搬时从这里迁过去。
+  Set<String> get dictBrowseVerticalDictionaries {
+    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+    if (raw.isEmpty) return <String>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return <String>{
+          for (final Object? v in decoded)
+            if (v is String && v.isNotEmpty) v,
+        };
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.dictBrowseVerticalDictionaries.decode',
+        e,
+        stack,
+      );
+    }
+    return <String>{};
+  }
+
+  bool dictBrowseVerticalOf(String dictionaryName) =>
+      dictBrowseVerticalDictionaries.contains(dictionaryName);
+
+  Future<void> setDictBrowseVertical(String dictionaryName, bool value) async {
+    final Set<String> names = dictBrowseVerticalDictionaries;
+    final bool changed = value
+        ? names.add(dictionaryName)
+        : names.remove(dictionaryName);
+    if (!changed) return;
+    final List<String> sorted = names.toList()..sort();
+    await setPref(
+      'dict_browse_vertical_dictionaries',
+      sorted.isEmpty ? '' : jsonEncode(sorted),
+    );
+    notifyListeners();
   }
 
   // ── audio sources ────────────────────────────────────────────────────
