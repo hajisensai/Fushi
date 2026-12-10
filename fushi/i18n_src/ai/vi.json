@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "Hết số dư hoặc hạn mức",
   "ai_error_rate_limited": "Bị giới hạn tần suất, hãy thử lại sau",
   "ai_error_reasoning_unsupported": "Mô hình này không chấp nhận cài đặt suy luận. Hãy đặt Suy luận thành Tắt cho nhà cung cấp này trong cài đặt AI.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "Máy chủ không hiểu yêu cầu. Hãy cập nhật cả hai thiết bị lên cùng phiên bản",
   "ai_error_relay_disabled": "Máy chủ đã tắt chia sẻ AI với các thiết bị đã ghép nối",
   "ai_error_relay_host_not_paired": "Máy chủ này không còn ghép nối với thiết bị này. Hãy ghép nối lại hoặc xóa nhà cung cấp này",

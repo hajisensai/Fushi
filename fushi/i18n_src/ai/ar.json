@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "نفد الرصيد أو الحصة",
   "ai_error_rate_limited": "تم تجاوز حد المعدل، حاول لاحقًا",
   "ai_error_reasoning_unsupported": "هذا النموذج لا يقبل إعداد الاستدلال. اضبط الاستدلال على إيقاف لهذا المزود في إعدادات الذكاء الاصطناعي.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "لم يفهم المضيف الطلب. حدّث الجهازين إلى الإصدار نفسه",
   "ai_error_relay_disabled": "أوقف المضيف مشاركة ذكائه الاصطناعي مع الأجهزة المقترنة",
   "ai_error_relay_host_not_paired": "لم يعد هذا المضيف مقترنًا بهذا الجهاز. اقرنه مجددًا أو أزل هذا المزود",

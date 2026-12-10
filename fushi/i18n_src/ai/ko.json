@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "크레딧 또는 할당량 소진",
   "ai_error_rate_limited": "요청이 제한되었습니다. 나중에 다시 시도하세요",
   "ai_error_reasoning_unsupported": "이 모델은 추론 설정을 지원하지 않습니다. AI 설정에서 이 제공자의 추론을 끔으로 설정하세요.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "호스트가 요청을 이해하지 못했습니다. 두 기기를 같은 버전으로 업데이트하세요",
   "ai_error_relay_disabled": "호스트가 페어링된 기기와의 AI 공유를 껐습니다",
   "ai_error_relay_host_not_paired": "이 호스트는 더 이상 이 기기와 페어링되어 있지 않습니다. 다시 페어링하거나 이 제공자를 제거하세요",

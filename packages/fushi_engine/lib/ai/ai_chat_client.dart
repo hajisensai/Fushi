@@ -160,6 +160,36 @@ AiChatFailure aiChatEmptyReplyFailure(String? stopReason) =>
     ? const AiChatFailure(kAiOutputLimitCode)
     : const AiChatFailure('empty_response');
 
+/// 模型的安全机制拒答的失败短码：Anthropic `stop_reason: "refusal"`、OpenAI
+/// `finish_reason: "content_filter"`、Gemini `SAFETY` 等（各家原文见
+/// [AiWireAdapter.refusalStopReasons]）。拒答时正文可能为空也可能只写了半截，
+/// 两种都不是可用的回复；原样重发同一请求通常还是拒答，所以不重试。
+const String kAiRefusalCode = 'refused';
+
+/// 停止原因是不是某家协议的「安全机制拒答」。与 [isAiChatStopTruncated] 同理不按
+/// 协议区分：互联主机转发回来的应答只带停止原因原文。
+bool isAiChatStopRefusal(String? stopReason) =>
+    stopReason != null &&
+    AiWireProtocol.values.any(
+      (AiWireProtocol p) => p.adapter.refusalStopReasons.contains(stopReason),
+    );
+
+/// 一轮应答能不能交给调用方：拒答（不论有没有正文）→ [kAiRefusalCode]；正文为空
+/// 且没有工具调用 → [aiChatEmptyReplyFailure]；否则 null。直连三家协议与互联主机
+/// 转发的 complete / chat 四条路径共用这一个判据。
+AiChatFailure? aiChatReplyFailure({
+  required String text,
+  required bool hasToolCalls,
+  required String? stopReason,
+}) {
+  if (isAiChatStopRefusal(stopReason))
+    return const AiChatFailure(kAiRefusalCode);
+  if (text.trim().isEmpty && !hasToolCalls) {
+    return aiChatEmptyReplyFailure(stopReason);
+  }
+  return null;
+}
+
 /// [AiChatClient.chat] 的结果：一轮应答的正文 + 工具调用 + 用量。
 class AiChatTurn {
   const AiChatTurn({
@@ -167,6 +197,7 @@ class AiChatTurn {
     required this.toolCalls,
     this.usage,
     this.stopReason,
+    this.providerContent,
   });
 
   /// 可为空串（只调工具时）。
@@ -177,6 +208,10 @@ class AiChatTurn {
   /// 原样的 `finish_reason`（OpenAI）/ `stop_reason`（Anthropic）/
   /// `finishReason`（Gemini）；应答里没有时为 null。
   final String? stopReason;
+
+  /// 这轮应答要逐字回放的原始内容块（[AiWireAdapter.parseReplayContent]）；
+  /// 调用方把它挂到写进历史的 assistant 消息上。
+  final AiProviderContent? providerContent;
 
   bool get hasToolCalls => toolCalls.isNotEmpty;
 }
@@ -367,9 +402,12 @@ class AiChatClient {
         messages: messages,
         maxTokens: maxTokens,
       );
-      if (turn.text.trim().isEmpty) {
-        throw aiChatEmptyReplyFailure(turn.stopReason);
-      }
+      final AiChatFailure? failure = aiChatReplyFailure(
+        text: turn.text,
+        hasToolCalls: false,
+        stopReason: turn.stopReason,
+      );
+      if (failure != null) throw failure;
       return AiChatCompletion(
         text: turn.text,
         usage: turn.usage,
@@ -383,11 +421,14 @@ class AiChatClient {
     final AiWireAdapter wire = provider.protocol.adapter;
     final String? text = wire.parseText(body);
     final String? stop = wire.parseStopReason(body);
-    if (text == null || text.trim().isEmpty) {
-      throw aiChatEmptyReplyFailure(stop);
-    }
+    final AiChatFailure? failure = aiChatReplyFailure(
+      text: text ?? '',
+      hasToolCalls: false,
+      stopReason: stop,
+    );
+    if (failure != null) throw failure;
     return AiChatCompletion(
-      text: text,
+      text: text!,
       usage: wire.parseUsage(body),
       stopReason: stop,
     );
@@ -420,9 +461,12 @@ class AiChatClient {
         tools: tools,
         maxTokens: maxTokens,
       );
-      if (turn.text.trim().isEmpty && turn.toolCalls.isEmpty) {
-        throw aiChatEmptyReplyFailure(turn.stopReason);
-      }
+      final AiChatFailure? failure = aiChatReplyFailure(
+        text: turn.text,
+        hasToolCalls: turn.hasToolCalls,
+        stopReason: turn.stopReason,
+      );
+      if (failure != null) throw failure;
       return turn;
     }
     final Map<Object?, Object?> body = await _withRetry(
@@ -433,14 +477,18 @@ class AiChatClient {
     final List<AiChatToolCall> calls = wire.parseToolCalls(body);
     final String? stop = wire.parseStopReason(body);
     final String content = wire.parseText(body) ?? '';
-    if (content.trim().isEmpty && calls.isEmpty) {
-      throw aiChatEmptyReplyFailure(stop);
-    }
+    final AiChatFailure? failure = aiChatReplyFailure(
+      text: content,
+      hasToolCalls: calls.isNotEmpty,
+      stopReason: stop,
+    );
+    if (failure != null) throw failure;
     return AiChatTurn(
       text: content,
       toolCalls: List<AiChatToolCall>.unmodifiable(calls),
       usage: wire.parseUsage(body),
       stopReason: stop,
+      providerContent: wire.parseReplayContent(body),
     );
   }
 
@@ -1007,7 +1055,11 @@ const String kAiReasoningUnsupportedCode = 'reasoning_unsupported';
 /// 推理档位被拒的特征词（小写比较）：OpenAI 回 `param: "reasoning_effort"`，
 /// 兼容层多半回「Unrecognized request argument supplied: reasoning_effort」——
 /// 都带字段名本身。只在 400 / 422 上认：请求体只有这一个字段叫这个名字。
-const List<String> _kReasoningUnsupportedMarkers = <String>['reasoning_effort'];
+const List<String> _kReasoningUnsupportedMarkers = <String>[
+  'reasoning_effort',
+  // Anthropic 协议的推理档位字段（`output_config.effort`）。
+  'output_config',
+];
 
 /// key 本身无效的特征词：Gemini 对坏 key 回的是 **400** `API_KEY_INVALID`
 /// （「API key not valid」），只看状态码认不出是鉴权问题。
@@ -1024,7 +1076,7 @@ const List<String> _kInvalidKeyMarkers = <String>[
 /// - 402，或 400/403/429 且体里有余额特征词 → `quota_exhausted`（换 key 重试）；
 /// - 401 / 403，或 400 且体里有坏 key 特征词 → `unauthorized`（换 key 重试）；
 /// - 400/413/422/500 且体里有上下文超长特征词 → [kAiContextOverflowCode]（不重试）；
-/// - 400/422 且体里提到 `reasoning_effort` → [kAiReasoningUnsupportedCode]（不重试）；
+/// - 400/422 且体里提到 `reasoning_effort` / `output_config` → [kAiReasoningUnsupportedCode]（不重试）；
 /// - 429 → `rate_limited`，带上 `Retry-After`（换 key 重试，这把按它冷却）；
 /// - 其余 → `http_<状态码>`（与 key 无关，不换 key）。
 ///

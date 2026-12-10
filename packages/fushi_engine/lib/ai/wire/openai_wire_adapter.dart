@@ -232,6 +232,14 @@ class OpenAiWireAdapter implements AiWireAdapter {
   ///   微调模型 `ft:<基座>:…` 按基座判；
   /// - 其余兼容端点 Fushi 无从得知，信用户显式的选择 → true（不收时服务端的 400 会被
   ///   归成 `reasoning_unsupported`，界面告诉用户去关掉）。
+  /// 内容审核把输出截掉（Azure / OpenAI 都用这个原文）。
+  @override
+  Set<String> get refusalStopReasons => const <String>{'content_filter'};
+
+  /// Chat Completions 的推理在服务端，不需要回放任何块。
+  @override
+  AiProviderContent? parseReplayContent(Map<Object?, Object?> body) => null;
+
   @override
   bool acceptsReasoningEffort({required Uri baseUrl, required String model}) {
     if (!_isOfficial(baseUrl)) return true;
