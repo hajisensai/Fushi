@@ -73,8 +73,10 @@ const String _mediaReadJs =
 
 /// 沙箱 frame 里能不能拿到词典媒体（BUG-6035）。释义沙箱是不透明源、读不到 DOM，
 /// 这里照生产沙箱的样子（`sandbox="allow-scripts"` + 同一份 DICT_SANDBOX_CSP）另挂一个
-/// 探针 frame，载入结果区沙箱里出现的第一张 image:// 图与第一份 dictmedia:// 样式表，
-/// frame 内部经 postMessage 回报；URL 带一次性参数，绕开宿主已缓存的同一资源。
+/// 探针 frame，取结果区沙箱里出现的第一张 image:// 图与第一份 dictmedia:// 样式表，
+/// 分两个时刻各请求一次：`startup`（frame 文档解析期，与释义里写在标记中的媒体同时）
+/// 和 `settled`（frame 起来 1.5 s 后）。结果经 postMessage 回报；URL 带一次性参数，
+/// 绕开宿主已缓存的同一资源。
 const String _sandboxMediaKickJs = r'''JSON.stringify((function () {
   var img = null, css = null;
   Array.prototype.slice.call(document.querySelectorAll('iframe.dict-script-sandbox')).forEach(function (fr) {
@@ -94,24 +96,24 @@ const String _sandboxMediaKickJs = r'''JSON.stringify((function () {
       if (e.data && e.data.__fushiSandboxMedia) window.__fushiSandboxMedia[e.data.k] = e.data.r;
     });
   }
-  var bust = '&_probe=' + Date.now();
-  var esc = function (x) { return x.replace(/&/g, '&amp;').replace(/"/g, '&quot;'); };
-  var rep = 'function rep(k,r){parent.postMessage({__fushiSandboxMedia:1,k:k,r:r},"*");}';
-  var body = (css ? '<link id="l" rel="stylesheet" href="' + esc(css + bust) + '">' : '') +
-    (img ? '<img id="i" src="' + esc(img + bust) + '">' : '') +
-    '<script>(function(){' + rep +
-    'var l=document.getElementById("l");if(l){if(l.sheet)rep("css","ok");' +
-    'l.onload=function(){rep("css","ok");};l.onerror=function(){rep("css","error");};}' +
-    'var i=document.getElementById("i");if(i){' +
-    'i.onload=function(){rep("img","ok "+i.naturalWidth+"x"+i.naturalHeight);};' +
-    'i.onerror=function(){rep("img","error");};}' +
-    '})();<\/script>';
+  var stamp = Date.now();
+  var script = 'function rep(k,r){parent.postMessage({__fushiSandboxMedia:1,k:k,r:r},"*");}' +
+    'var IMG=' + JSON.stringify(img) + ',CSS=' + JSON.stringify(css) + ';' +
+    'function load(tag){' +
+    'if(CSS){var l=document.createElement("link");l.rel="stylesheet";' +
+    'l.onload=function(){rep(tag+"-css","ok");};l.onerror=function(){rep(tag+"-css","error");};' +
+    'l.href=CSS+"&_probe=' + stamp + '"+tag;document.head.appendChild(l);}' +
+    'if(IMG){var i=new Image();' +
+    'i.onload=function(){rep(tag+"-img","ok "+i.naturalWidth+"x"+i.naturalHeight);};' +
+    'i.onerror=function(){rep(tag+"-img","error");};' +
+    'i.src=IMG+"&_probe=' + stamp + '"+tag;}}' +
+    'load("startup");setTimeout(function(){load("settled");},1500);';
   var fr = document.createElement('iframe');
   fr.setAttribute('sandbox', 'allow-scripts');
   fr.setAttribute('csp', DICT_SANDBOX_CSP);
   fr.style.cssText = 'position:fixed;left:-9999px;top:0;width:50px;height:50px;';
   fr.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
-    DICT_SANDBOX_CSP + '"></head><body>' + body + '</body></html>';
+    DICT_SANDBOX_CSP + '"></head><body><script>' + script + '<\/script></body></html>';
   document.body.appendChild(fr);
   window.__fushiSandboxMediaFrame = fr;
   return {img: img, css: css};

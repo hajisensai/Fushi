@@ -2804,17 +2804,8 @@ void GlobalLookupWindow::EnsureWebView() {
   // overlay environment. The overlay popup plays word audio via its own HTML5
   // <audio>; without this, an auto-read on a never-clicked overlay document
   // would be rejected by Chromium's autoplay policy exactly like in-app.
-  //
-  // BUG-6035: same switch as the in-app default environment. The overlay popup
-  // mounts scripted dictionary entries in sandboxed srcdoc iframes too, and
-  // WebView2 does not raise WebResourceRequested for image:// / dictmedia://
-  // requests from an isolated sandboxed-iframe process (the scheme
-  // registrations below do not change that), so their images and stylesheets
-  // would all fail. See in_app_webview.cpp for the trade-off and removal
-  // condition.
   options->put_AdditionalBrowserArguments(
-      L"--autoplay-policy=no-user-gesture-required "
-      L"--disable-features=IsolateSandboxedIframes");
+      L"--autoplay-policy=no-user-gesture-required");
   // Register image:// AND dictmedia:// as custom schemes so WebResourceRequested
   // fires for them (non file/http(s) schemes are otherwise ignored). Must mirror
   // the in-app InAppWebView which registers BOTH schemes (see
@@ -3553,8 +3544,23 @@ void GlobalLookupWindow::ConfigureWebView() {
 
   // Intercept image:// and dictmedia:// and route the bytes from the main
   // Dart engine (the in-app InAppWebView handles both schemes).
-  webview_->AddWebResourceRequestedFilter(
-      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  //
+  // BUG-6035: same filter as the in-app fork (in_app_webview.cpp). The legacy
+  // AddWebResourceRequestedFilter never matches requests from out-of-process
+  // iframes, and the popup's sandboxed srcdoc iframes are isolated into their
+  // own renderer process, so their dictionary media never reached this handler.
+  wil::com_ptr<ICoreWebView2_22> webview22;
+  if (SUCCEEDED(webview_->QueryInterface(IID_PPV_ARGS(&webview22)))) {
+    webview22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+        L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT);
+  } else {
+    NativeGlog("[webview2][warn] ICoreWebView2_22 unavailable: sandboxed "
+               "dictionary iframes cannot load image:// / dictmedia:// "
+               "(BUG-6035)");
+    webview_->AddWebResourceRequestedFilter(
+        L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  }
   webview_->add_WebResourceRequested(
       Callback<ICoreWebView2WebResourceRequestedEventHandler>(
           [this](ICoreWebView2*,

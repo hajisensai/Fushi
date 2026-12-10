@@ -267,29 +267,10 @@ namespace flutter_inappwebview_plugin
       // that failure into success); `~NOTFOUND` makes it fail immediately
       // without touching the system resolver. Keep the host in sync with
       // kReaderResourceHost (guard: webview2_reader_host_resolver_guard_test).
-      //
-      // BUG-6035: the dictionary popup renders scripted entries in
-      // `<iframe sandbox="allow-scripts" srcdoc>` (popup.js
-      // mountDictScriptSandbox) whose images / stylesheets are image:// and
-      // dictmedia:// URLs served by WebResourceRequested. Chromium's
-      // IsolateSandboxedIframes moves such frames (sandbox without
-      // allow-same-origin) into a separate renderer process, and WebView2 never
-      // raises WebResourceRequested for custom-scheme requests from that
-      // process -- not even for schemes registered with
-      // CoreWebView2CustomSchemeRegistration (measured) -- so every image and
-      // stylesheet of a scripted entry failed. Turning the process split off
-      // keeps the web sandbox itself unchanged (opaque origin, sandbox flags,
-      // the frame's CSP, the bridge lock); it only drops the extra renderer
-      // process, which Android WebView and WKWebView never had either.
-      // Remove once WebView2 routes custom-scheme requests from isolated
-      // sandboxed frames (guard: webview2_sandboxed_iframe_media_guard_test;
-      // the overlay environment in global_lookup_window.cpp carries the same
-      // switch).
       auto options = Make<CoreWebView2EnvironmentOptions>();
       options->put_AdditionalBrowserArguments(
         L"--autoplay-policy=no-user-gesture-required "
-        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\" "
-        L"--disable-features=IsolateSandboxedIframes");
+        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\"");
       hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, userDataFolder.empty() ? nullptr : userDataFolder.c_str(),
         options.Get(),
@@ -1232,7 +1213,32 @@ namespace flutter_inappwebview_plugin
       }
     ).Get(), &permissionRequestedToken_));
 
-    failedLog(webView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL));
+    // BUG-6035: the legacy AddWebResourceRequestedFilter is never matched by
+    // requests from a frame Chromium puts in another renderer process -- the
+    // dictionary popup's `<iframe sandbox="allow-scripts" srcdoc>` is moved into
+    // one by IsolateSandboxedIframes -- so none of its image:// / dictmedia://
+    // requests ever reached the handler below (measured: 0 events, at any delay).
+    // The request-source-kind filter (ICoreWebView2_22) covers every frame of the
+    // page ("DOCUMENT: main page including dedicated workers, iframes"); DOCUMENT
+    // rather than ALL so service / shared worker requests, which WebView2 raises
+    // on every CoreWebView2 of the environment, are not routed here. Old runtimes
+    // without ICoreWebView2_22 keep the legacy filter (guard:
+    // webview2_sandboxed_iframe_media_guard_test).
+    // Known gap (Runtime 158, measured): requests a freshly created isolated frame
+    // issues while it is still starting up (e.g. a <link> in its <head>) are not
+    // raised under either filter; later ones are. See BUG-6035.
+    {
+      wil::com_ptr<ICoreWebView2_22> webView22;
+      if (SUCCEEDED(webView->QueryInterface(IID_PPV_ARGS(&webView22)))) {
+        failedLog(webView22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+          L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT));
+      }
+      else {
+        debugLog("ICoreWebView2_22 unavailable: WebResourceRequested will not see "
+          "requests from out-of-process iframes (BUG-6035)", true);
+        failedLog(webView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL));
+      }
+    }
     // TODO-931: WebResourceRequested 的 success/null/default 回调跨 Dart 桥异步回来，可能晚于
     // ~InAppWebView。捕获 alive_ 的拷贝，每个异步回调入口先判存活：对象已析构则只 Complete
     // 在途 deferral（COM 引用计数仍有效）后直接返回，绝不触碰 this/channelDelegate/args/webViewEnv。
