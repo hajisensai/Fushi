@@ -321,6 +321,69 @@ void main() {
       expect(mined.normCharOffset, _byId(after, 6).studyStart);
     });
 
+    test('同文本的两条收藏句互换坐标：先迁的那条新键不被后迁那条的旧键墓碑压掉', () async {
+      // 重复短句：B 在 (0,3)、A 在 (0,6)，前面删了一句后 A 迁到 (0,3)、B 迁到 (0,0)。
+      // 先迁 A：B 的旧键 (0,3) 此刻正是 A 的新键，不能给它写墓碑。
+      const String key = 'dup-key';
+      final FavoriteSentenceRepository favorites = FavoriteSentenceRepository(
+        db,
+      );
+      FavoriteSentence at(String id, int offset) => FavoriteSentence(
+        id: id,
+        text: 'はい。',
+        bookTitle: 't',
+        createdAt: DateTime(2026),
+        bookKey: key,
+        sectionIndex: 0,
+        normCharOffset: offset,
+        normCharLength: 3,
+      );
+      await favorites.add(at('a', 6));
+      await favorites.add(at('b', 3));
+      Future<FavoriteSentenceRow> row(String id) async =>
+          (await db.getFavoriteSentenceRowById(id))!;
+
+      expect(
+        await favorites.relocateAnchor(
+          await row('a'),
+          sectionIndex: 0,
+          normCharOffset: 3,
+          normCharLength: 3,
+        ),
+        isTrue,
+      );
+      expect(
+        await favorites.relocateAnchor(
+          await row('b'),
+          sectionIndex: 0,
+          normCharOffset: 0,
+          normCharLength: 3,
+        ),
+        isTrue,
+      );
+
+      final Set<String> tombstones = <String>{
+        for (final SyncDeletionTombstoneRow r
+            in await db.getSyncDeletionTombstonesOfType(
+              kFavoriteSentenceTombstoneType,
+            ))
+          r.itemKey,
+      };
+      final List<FavoriteSentence> all = await favorites.getAll();
+      expect(all, hasLength(2));
+      for (final FavoriteSentence f in all) {
+        expect(
+          tombstones,
+          isNot(contains(FavoriteSentenceRepository.itemKeyOf(f))),
+          reason: '仍在的收藏句 ${f.id} 被墓碑压着，下次同步会被剔掉',
+        );
+      }
+      expect(
+        tombstones,
+        contains(FavoriteSentenceRepository.itemKeyOf(at('a', 6))),
+      );
+    });
+
     test('阅读位置在迁移途中被改过就不覆盖', () async {
       final ReaderProgressStore store = ReaderProgressStore(db);
       await store.commit(

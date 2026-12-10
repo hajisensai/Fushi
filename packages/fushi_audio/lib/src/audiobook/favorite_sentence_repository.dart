@@ -476,11 +476,24 @@ class FavoriteSentenceRepository {
         normCharOffset: normCharOffset,
       );
       if (oldKey != newKey) {
-        await _db.writeSyncDeletionTombstone(
-          kFavoriteSentenceTombstoneType,
-          oldKey,
-          DateTime.now().millisecondsSinceEpoch,
-        );
+        // 旧键只在本机已没有任何一条收藏句持有时才写墓碑：同文本的另一条收藏句可能刚被
+        // 迁到这个坐标（重复短句「はい。」前面删了一句，A 迁到 B 原来的位置、B 再往前挪），
+        // 先迁 A 再迁 B 时 B 的旧键就是 A 的新键，无条件写墓碑会在下次聚合同步把 A 剔掉。
+        final bool oldKeyStillHeld =
+            await _db.findFavoriteSentenceByContent(
+              text: before.text,
+              bookKey: before.bookKey,
+              sectionIndex: before.sectionIndex,
+              normCharOffset: before.normCharOffset,
+            ) !=
+            null;
+        if (!oldKeyStillHeld) {
+          await _db.writeSyncDeletionTombstone(
+            kFavoriteSentenceTombstoneType,
+            oldKey,
+            DateTime.now().millisecondsSinceEpoch,
+          );
+        }
         await _db.clearSyncDeletionTombstone(
           kFavoriteSentenceTombstoneType,
           newKey,
