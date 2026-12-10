@@ -14,6 +14,7 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
+        kAudiobookImagePauseSecPref,
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
@@ -89,6 +90,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
     show kListeningReminderMinutesDefault, normalizeListeningReminderMinutes;
@@ -805,6 +807,32 @@ class PreferencesRepository extends ChangeNotifier
       normalizeAudiobookJumpThresholdSec(value),
     );
     notifyListeners();
+  }
+
+  /// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关）。全局设置，所有书共用
+  /// （拍板台 SKqOPc00k6 选 a，不再有逐书覆盖）；读出时规整进 0–60 秒。
+  int get audiobookImagePauseSec =>
+      normalizeAudiobookImagePauseSec(get(kAudiobookImagePauseSecPref));
+
+  Future<void> setAudiobookImagePauseSec(int sec) =>
+      set(kAudiobookImagePauseSecPref, normalizeAudiobookImagePauseSec(sec));
+
+  /// 启动时（`AppModel.initialise()`）接续逐书时代的「图片暂停」：全局键还没写过时，取
+  /// 冻结列 `audiobook_playback_settings.image_pause_sec` 里最近改过设置的那本书的值
+  /// （[AudiobookStateStore.legacyImagePauseSec]）写成全局值；没有任何书设过就不写，按
+  /// 出厂默认（关）读。
+  ///
+  /// 以「全局键在不在」为已跑判据，不另立标记：恢复改版前的老备份 / 切到没有这个键的
+  /// Profile 时，全局键随之缺失、逐书列随备份回到当时的值，重跑接续的正是那份设置里用户
+  /// 最近一次的选择。改版后逐书列不再有写入方，重跑只会得到同一个值。
+  Future<void> settleAudiobookImagePauseGlobal(
+    AudiobookStateStore store,
+  ) async {
+    _ensureWritable('settleAudiobookImagePauseGlobal');
+    if (_core.containsKey(kAudiobookImagePauseSecPref.name)) return;
+    final int? legacy = await store.legacyImagePauseSec();
+    if (legacy == null) return;
+    await setAudiobookImagePauseSec(legacy);
   }
 
   /// 有声书 / 书籍导入对话框「引用原文件（不复制）」开关的上次选择（仅桌面有这个

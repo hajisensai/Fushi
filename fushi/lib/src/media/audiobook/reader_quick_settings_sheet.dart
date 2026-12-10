@@ -49,6 +49,8 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
+import 'package:fushi/src/settings/settings_schema_listening.dart'
+    show buildAudiobookImagePauseItem;
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -1430,10 +1432,10 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         title: t.reader_panel_lyrics_section_listening,
         children: <Widget>[
           _lyricsBlurRow(),
-          // 插图提示方式 + 停留秒数（「图片暂停」与有声书页是同一个设置）。
+          // 插图提示方式 + 停留秒数（「图片暂停」是全局听书设置，与「有声书」页的
+          // 那一行是同一个 schema 定义）。
           _lyricsIllustrationCueRow(),
-          if (widget.controller != null)
-            _buildImagePauseSection(widget.controller!),
+          ..._imagePauseRows(),
         ],
       ),
       // 播放控件布局（新版 / 经典）：MD3 与 Apple 两套设计系统都读它。
@@ -2560,31 +2562,16 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  /// 插图停留秒数：步进器（0 = 关，1 秒一档，上限
-  /// [AudiobookPlayerController.maxImagePauseSec]）。原先只给 0/5/10/15 四档分段，
-  /// 所有者要求能自定义停留多少秒（BUG-3891）。默认关；从关往上调一档直接到
-  /// [AudiobookPlayerController.imagePauseOnSec]（5 秒）。
-  Widget _buildImagePauseSection(AudiobookPlayerController ctrl) {
-    return ValueListenableBuilder<int>(
-      valueListenable: ctrl.imagePauseSec,
-      builder: (ctx, sec, _) {
-        return AdaptiveSettingsStepperRow(
-          title: t.image_pause,
-          subtitle: t.image_pause_hint,
-          icon: FushiIcons.image,
-          value: sec.toDouble(),
-          step: 1,
-          min: 0,
-          max: AudiobookPlayerController.maxImagePauseSec.toDouble(),
-          format: (double v) =>
-              v.round() == 0 ? t.image_pause_off : '${v.round()}s',
-          onChanged: (double v) => ctrl.setImagePauseSec(
-            AudiobookPlayerController.imagePauseStepped(sec, v.round()),
-          ),
-        );
-      },
-    );
-  }
+  /// 歌词模式页「听力」组里的「图片暂停」行：渲染全局听书设置那一项
+  /// （[buildAudiobookImagePauseItem]，拍板台 SKqOPc00k6：所有书共用、不再逐书存），
+  /// 与「有声书」页经 schema 投影出来的那一行同一个定义、同一个偏好。
+  List<Widget> _imagePauseRows() =>
+      resolveSettingsRenderer(context).buildSectionRows(
+        settingsContext: _settingsContext(),
+        section: SettingsSection(
+          items: <SettingsItem>[buildAudiobookImagePauseItem()],
+        ),
+      );
 
   /// Bespoke audiobook overlay toggles. Not schema items: each toggle drives a
   /// reader-page side effect (media-notification publish/clear, floating-lyric
@@ -2668,7 +2655,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             _buildVolumeSection(widget.controller!),
             _buildSpeedSection(widget.controller!),
             _buildDelaySection(widget.controller!),
-            _buildImagePauseSection(widget.controller!),
             _buildSkipActionSection(),
           ],
         ),

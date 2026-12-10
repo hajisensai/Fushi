@@ -136,7 +136,6 @@ void main() {
     onDelayPersist: (_) async {},
     onSpeedPersist: (_) async {},
     onVolumePersist: (_) async {},
-    onImagePausePersist: (_) async {},
     onFollowAudioPersist: (_) async {},
   );
 
@@ -166,7 +165,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: positionMs,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: persist(),

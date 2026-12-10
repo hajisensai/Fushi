@@ -657,21 +657,6 @@ class AudiobookRepository {
     required double volume,
   }) => _state.setVolume(bookKey, volume);
 
-  // ── image pause ─────────────────────────────────────────────────
-
-  /// 插图停留秒数的默认值（见 [AudiobookStateStore.defaultImagePauseSec]）。打开时从几秒
-  /// 起见 `AudiobookPlayerController.imagePauseOnSec`。
-  static const int defaultImagePauseSec =
-      AudiobookStateStore.defaultImagePauseSec;
-
-  Future<int> readImagePauseSec(String bookKey) async =>
-      (await _state.playbackPrefs(bookKey)).imagePauseSec;
-
-  Future<void> updateImagePauseSec({
-    required String bookKey,
-    required int sec,
-  }) => _state.setImagePauseSec(bookKey, sec);
-
   // ── conversions ─────────────────────────────────────────────────
 
   static Audiobook _rowToAudiobook(AudiobookRow r) {

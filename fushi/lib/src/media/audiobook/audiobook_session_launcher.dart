@@ -268,7 +268,6 @@ class AudiobookSessionLauncher {
       repo.readDelayMs(bookKey),
       repo.readSpeed(bookKey),
       repo.readPositionMs(bookKey),
-      repo.readImagePauseSec(bookKey),
       repo.readVolume(bookKey),
     ]);
     return SessionPrefs(
@@ -276,8 +275,7 @@ class AudiobookSessionLauncher {
       delayMs: prefs[1] as int,
       speed: prefs[2] as double,
       positionMs: prefs[3] as int,
-      imagePauseSec: prefs[4] as int,
-      volume: prefs[5] as double,
+      volume: prefs[4] as double,
     );
   }
 
@@ -293,8 +291,6 @@ class AudiobookSessionLauncher {
           repo.updateSpeed(bookKey: bookKey, speed: speed),
       onVolumePersist: (double volume) =>
           repo.updateVolume(bookKey: bookKey, volume: volume),
-      onImagePausePersist: (int sec) =>
-          repo.updateImagePauseSec(bookKey: bookKey, sec: sec),
       onFollowAudioPersist: (bool value) =>
           repo.updateFollowAudio(bookKey: bookKey, value: value),
     );

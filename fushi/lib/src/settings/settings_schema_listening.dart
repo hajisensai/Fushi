@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_library_dialog.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -145,6 +146,7 @@ SettingsDestination buildListeningDestination() {
             },
           ),
           buildInvertAudiobookSkipDirectionItem(),
+          buildAudiobookImagePauseItem(),
           // 「跟随音频」遇到跨页句子 / 连续滚动时怎么跟（反馈 tUJsiLpL9d，所有者拍板
           // A+B、两项默认新行为）。只在对应阅读模式下显示；VN 有自己的「有声句保持在
           // 同一屏」，不切句，不显示。见 media/audiobook/audiobook_follow_style.dart。
@@ -769,6 +771,33 @@ SettingsDestination buildListeningDestination() {
 }
 
 /// 跳转距离档位的显示文案：整分钟显示「N 分钟」，否则「N 秒」。
+/// 有声书「图片暂停」：播放时遇到插图自动暂停 N 秒（0 = 关，1 秒一档，上限
+/// [kAudiobookImagePauseSecMax]；从关往上调一档直接到 [kAudiobookImagePauseOnSec]）。
+///
+/// 全局设置，所有书共用（拍板台 SKqOPc00k6 选 a）：原先是阅读器面板「有声书」页里按书
+/// 保存的 bespoke 步进器，现在是听书设置的一项，经 [ReaderPlacement] 投影进阅读器面板的
+/// 「有声书」页；歌词模式页的「听力」组复用同一个定义（`reader_quick_settings_sheet`）。
+/// 正在播的会话经偏好仓库的 `audiobookImagePauseSecListenable` 现读，改完立即生效。
+SettingsItem buildAudiobookImagePauseItem() => SettingsStepperItem(
+  id: 'listening.image_pause',
+  title: t.image_pause,
+  subtitle: t.image_pause_hint,
+  icon: FushiIcons.image,
+  reader: const ReaderPlacement(group: ReaderGroup.audiobook, order: 4),
+  defaultValue: kAudiobookImagePauseSecDefault.toDouble(),
+  value: (SettingsContext c) => c.prefs.audiobookImagePauseSec.toDouble(),
+  step: 1,
+  min: 0,
+  max: kAudiobookImagePauseSecMax.toDouble(),
+  format: (double v) => v.round() == 0 ? t.image_pause_off : '${v.round()}s',
+  onChanged: (SettingsContext c, double v) async {
+    await c.prefs.setAudiobookImagePauseSec(
+      audiobookImagePauseStepped(c.prefs.audiobookImagePauseSec, v.round()),
+    );
+    c.refresh();
+  },
+);
+
 String audiobookJumpThresholdLabel(int seconds) => seconds % 60 == 0
     ? t.audiobook_jump_threshold_minutes(n: seconds ~/ 60)
     : t.audiobook_jump_threshold_seconds(n: seconds);
