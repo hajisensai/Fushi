@@ -751,7 +751,7 @@ $verticalCueCss</style>
 <div class="lyrics-container" id="lc">
 $cueHtml
 </div>
-<button id="ly-follow" type="button" tabindex="-1">&#8634;&nbsp;$followLabelHtml</button>
+<button id="ly-follow" type="button" tabindex="-1" data-fushi-chrome>&#8634;&nbsp;$followLabelHtml</button>
 <script>
 ${webViewEventBridgeScript(envelope: (doc: documentId, gen: loadGeneration))}
 $selectionJs
