@@ -17,6 +17,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -257,6 +258,7 @@ void debugResetDictionaryFontStyleMemo() {
 /// 「哪些字体算数、按什么语言分流」是同一判据（BUG-1868 那类分叉的教训）。
 typedef _DictionaryFontInputs = ({
   List<Map<String, dynamic>> fonts,
+  List<Map<String, dynamic>> uiFonts,
   List<String> allowedDirectories,
   List<DictionaryLanguageEntry> dictionaryLanguages,
   String defaultContentLanguage,
@@ -271,6 +273,8 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
   ProfileSettingsView? view,
 }) {
   final List<Map<String, dynamic>> fonts = settings.dictionaryFonts;
+  // 软件界面字体（appUi 目标）：弹窗里的界面文案节点用它，不吃词典字体。
+  final List<Map<String, dynamic>> uiFonts = settings.appUiFonts;
   final List<String> allowedDirectories = <String>[
     AppStorageArea.customFonts.pathUnder(appModel.appDirectory.path),
   ];
@@ -298,11 +302,12 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
       .join('|');
   return (
     fonts: fonts,
+    uiFonts: uiFonts,
     allowedDirectories: allowedDirectories,
     dictionaryLanguages: dictionaryLanguages,
     defaultContentLanguage: defaultContentLanguage,
     fingerprint:
-        '${DictionaryFontCss.fontListFingerprint(fonts, allowedDirectories: allowedDirectories)}|$languageFingerprint|$defaultContentLanguage',
+        '${DictionaryFontCss.fontListFingerprint(fonts, allowedDirectories: allowedDirectories)}|ui:${DictionaryFontCss.fontListFingerprint(uiFonts, allowedDirectories: allowedDirectories)}|$languageFingerprint|$defaultContentLanguage',
   );
 }
 
@@ -459,7 +464,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
       ) ??
       '';
   final String cacheKey =
-      '${inputs.fingerprint}|$lookupLanguage|${defaultTargetPlatform.name}';
+      '${inputs.fingerprint}|$lookupLanguage|${defaultTargetPlatform.name}|${LocaleSettings.currentLocale.languageTag}';
   if (cacheKey == slot.key) {
     return (cacheKey: cacheKey, cacheToken: slot.token, js: slot.value);
   }
@@ -487,8 +492,29 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
     defaultLanguage: defaultContentLanguage,
     suppressWeightSynthesis: css.faceSources.isNotEmpty,
   );
+  // 界面文案节点的字体（软件界面字体链）：@font-face 并进同一个 <style>，规则排在语言
+  // 分流之后（同特异性靠后写胜出）。
+  final ({
+    String fontFamily,
+    String fontFaces,
+    List<String> families,
+    List<DictionaryFontFaceSource> faceSources,
+  })
+  uiCss = DictionaryFontCss.build(
+    inputs.uiFonts,
+    allowedDirectories: allowedDirectories,
+    fontUrlBuilder: fontUrlBuilder,
+  );
+  final String uiRuleCss = dictionaryUiFontCss(
+    appUiFontChain(
+      customFamilies: uiCss.families,
+      locale: LocaleSettings.currentLocale.flutterLocale,
+      platform: defaultTargetPlatform,
+    ),
+  );
   if (languageCss.isNotEmpty || css.fontFaces.isNotEmpty) {
-    final String styleCss = '${css.fontFaces}\n$languageCss';
+    final String styleCss =
+        '${css.fontFaces}\n${uiCss.fontFaces}\n$languageCss\n$uiRuleCss';
     final String styleJson = jsonEncode(styleCss);
     // popup.js 的 dictionaryLanguageOf 读这张表，给 structured content 的逐节点
     // lang 标注一个权威来源——没有它，纯汉字的中文释义会被字符检测判成 'ja'

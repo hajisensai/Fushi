@@ -172,4 +172,42 @@ void main() {
       }
     });
   });
+
+  group('dictionaryUiFontCss（反馈 0UA6WZpiYn：界面文案走软件界面字体）', () {
+    test('规则挂在 data-fushi-ui 节点上，用 UI 字体链，且不碰词典字体', () {
+      final String css = dictionaryUiFontCss(<String>[
+        'UI Font',
+        'Yu Gothic UI',
+      ]);
+      expect(css, contains('[data-fushi-ui]'));
+      expect(css, contains('"UI Font", "Yu Gothic UI", sans-serif'));
+      expect(css, contains('!important'));
+      expect(css, contains(':where(:not(svg, svg *))'));
+    });
+
+    test('链为空（非 CJK 界面、没配 UI 字体）退回 system-ui，不跟词典兜底链', () {
+      final String css = dictionaryUiFontCss(const <String>[]);
+      expect(css, contains('system-ui, sans-serif'));
+    });
+
+    test('用户字体名里的引号被转义，不能注入 CSS', () {
+      final String css = dictionaryUiFontCss(<String>['A"}body{x:y']);
+      expect(css, contains(r'\"'));
+      expect(css, isNot(contains('"A"}')));
+    });
+
+    test('规则排在 :lang() 之后才赢（同特异性靠后写胜出）', () {
+      final String lang = dictionaryLanguageFontCss(
+        customFamilies: const <String>['Dict Font'],
+        dictionaries: noDictionaries,
+        platform: TargetPlatform.windows,
+      );
+      final String all = '$lang\n${dictionaryUiFontCss(<String>['UI Font'])}';
+      expectRuleOrder(all, ':lang(zh) {', '[data-fushi-ui]');
+      expect(
+        dictionaryUiFontCss(<String>['UI Font']),
+        isNot(contains('Dict Font')),
+      );
+    });
+  });
 }

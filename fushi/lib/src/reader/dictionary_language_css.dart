@@ -141,3 +141,23 @@ String _escapeCssString(String value) => value
     .replaceAll('"', r'\"')
     .replaceAll('\n', r'\A ')
     .replaceAll('\r', '');
+
+/// 查词弹窗里**界面文案节点**（popup.js `uiText()` 打的 `data-fushi-ui`：空态「未找到
+/// 搜索结果」、提示条、菜单、面板等 app i18n 串）的字体规则。
+///
+/// 弹窗里的字体分两个域：词典内容走 [dictionaryLanguageFontCss]（词典字体 + 内容语言
+/// 链），界面文案走**软件界面字体**（字体库 `appUi` 目标 + 显示语言的系统链，与 Flutter
+/// 侧 `appUiFontChain` 同一份）。此前界面串漏在内容域里，用户给词典配的字体会接管
+/// 「未找到搜索结果」（反馈 0UA6WZpiYn）。
+///
+/// [chain] 是 [appUiFontChain] 的结果（空 = 非 CJK 界面且没配 UI 字体，保持平台默认，
+/// 落到 `system-ui`）。规则必须排在 [dictionaryLanguageFontCss] 之后：它与 `:lang()`
+/// 规则同特异性且都带 `!important`，靠后写胜出。`[data-fushi-ui] :where(...)` 覆盖节点内
+/// 的子元素（子树里也匹配 `:lang()`），但放过 svg 图标。
+String dictionaryUiFontCss(List<String> chain) {
+  final String families = chain.isEmpty
+      ? 'system-ui, sans-serif'
+      : '${chain.map((String f) => '"${_escapeCssString(f)}"').join(', ')}, sans-serif';
+  return '[data-fushi-ui], [data-fushi-ui] :where(:not(svg, svg *)) '
+      '{ font-family: $families !important; }\n';
+}
