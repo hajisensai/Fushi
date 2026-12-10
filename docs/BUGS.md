@@ -48,7 +48,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | 🚧 | 🚧 | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
+| [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | ✅ | ✅ | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
 | [BUG-6029](bugs/BUG-6029-dist-worker-locked-native-asset-never-started.md) | ✅ | ✅ | dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红 |
 | [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | 🚧 | 🚧 | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |
 | [BUG-6027](bugs/BUG-6027-windows-ci-appsmoke-exit-255.md) | 🚧 | 🚧 | Windows CI appSmoke 恒以 255 退出（develop 既有） |
