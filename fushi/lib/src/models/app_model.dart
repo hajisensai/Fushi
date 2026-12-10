@@ -187,6 +187,7 @@ import 'package:fushi/src/storage/export_directory.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
+import 'package:fushi/src/startup/after_initialise_wiring.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
@@ -3821,6 +3822,14 @@ class AppModel
     await registerAppStorageRoots();
   }
 
+  /// 主进程初始化第一次成功时执行一次的启动装配（BUG-6040，见 [AfterInitialiseWiring]）。
+  final AfterInitialiseWiring _afterInitialiseWiring = AfterInitialiseWiring();
+
+  /// 登记 [wiring]：主进程初始化成功（首启或出错页重试转成功）时执行一次；初始化失败时
+  /// 不执行。`main()` 在 [initialise] 之前登记，不自己判断初始化成没成功。
+  void runAfterFirstInitialise(VoidCallback wiring) =>
+      _afterInitialiseWiring.register(wiring);
+
   /// Public entry point for app initialisation.
   ///
   /// BUG-815: serialises initialisation. If a run is already in flight (e.g. the
@@ -4731,6 +4740,7 @@ class AppModel
       }),
     );
     notifyListeners();
+    _afterInitialiseWiring.fire();
   }
 
   /// 三条初始化入口共用的唯一失败边界：按 [outlet] 跑对应的装载步骤，任何失败（含原生库加载失败、

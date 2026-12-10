@@ -119,7 +119,6 @@ import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/startup/top_level_error_hooks.dart';
-import 'package:fushi/src/startup/run_once_when_initialised.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -1171,12 +1170,8 @@ void main([List<String> args = const <String>[]]) {
         // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
       }
 
+      appModel.runAfterFirstInitialise(wireAfterInitialised);
       await appModel.initialise();
-      runOnceWhenInitialised(
-        appModel,
-        isInitialised: () => appModel.isInitialised,
-        run: wireAfterInitialised,
-      );
     },
     topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
