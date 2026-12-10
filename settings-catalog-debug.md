@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 981 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 982 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -316,6 +316,7 @@ How to read this:
 | `listening.volume_key_sentence_nav` | Volume key sentence navigation | 音量键句子导航 | Playback | bool |  | `true` | Use the volume keys to jump to the previous or next sentence. · *only on android* |
 | `listening.audiobook_jump_threshold` | Return-to-position jump distance | 返回原位置的跳转距离 | Playback | choice | `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800` | `120` | Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill |
 | `reading_controls.invert_audiobook_skip_direction` | Invert bottom-bar skip buttons | 反转底栏前进后退按钮 | Playback | bool |  | `false` | Swap the previous and next sentence buttons in the bottom bar. |
+| `listening.image_pause` | Pause on image | 图片暂停 | Playback | number | 0.0 – 60.0 | `0.0` | Auto-pause when an image appears during playback. |
 | `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge` | `page_edge` | Applies when Follow audio is on. Decides when to turn the page if a sentence is split across two pages. |
 | `listening.scroll_follow` | Follow scrolling | 跟随滚动 | Playback | choice | `margin`, `line_align` | `line_align` | Applies when Follow audio is on. Line align: stays put while the whole sentence is on screen; otherwise scrolls the sentence's first line to the starting edge so no half line shows there. |
 | `listening.tts_voices` | Read-aloud voices | 朗读声音 | Read-aloud voices | action |  |  | GPT-SoVITS, Microsoft, Google or the system voice |

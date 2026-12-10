@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 981,
+ "count": 982,
  "settings": [
   {
    "key": "appearance.language",
@@ -7772,6 +7772,26 @@
     "zh-CN": "把底栏的上一句 / 下一句按钮左右对调"
    },
    "default": false
+  },
+  {
+   "key": "listening.image_pause",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Pause on image",
+    "zh-CN": "图片暂停"
+   },
+   "path": {
+    "en": "Listening › Playback",
+    "zh-CN": "听书 › 播放"
+   },
+   "description": {
+    "en": "Auto-pause when an image appears during playback.",
+    "zh-CN": "播放时遇到图片自动暂停。"
+   },
+   "min": 0.0,
+   "max": 60.0,
+   "default": 0.0
   },
   {
    "key": "listening.page_split_follow",
