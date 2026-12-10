@@ -1,8 +1,9 @@
 /// 复习历史捐赠的 HTTP 客户端：`rank.fushi.moe` 上的 `/v1/srs-donations/:donorId`
 /// （设计 `docs/specs/2026-11-26-srs-review-donation.md`「服务端」）。
 ///
-/// - `PUT`：body 是 apkg 原始字节（流式上传，带进度），头 `x-donation-reviews` /
-///   `x-donation-cards` / `x-donation-app-version`；
+/// - `PUT`：body 是捐赠文件（`.revlog`，Anki 研究数据集的 protobuf 字节）原始字节（流式上传，带进度），
+///   头 `x-donation-format: revlog`（标明新格式；没有这个头的是旧版客户端的 .apkg）/ `x-donation-reviews` /
+///   `x-donation-cards` / `x-donation-app-version`；同一 donorId 覆盖旧文件（含旧格式的）；
 /// - `GET`：查状态；
 /// - `DELETE`：撤回（幂等）。
 ///
@@ -14,11 +15,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/srs/apkg/srs_donation_export.dart'
+    show srsDonationFormat;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:fushi/src/leaderboard/leaderboard_endpoint.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+
+/// 服务端对旧格式（2026-12 前上传的 .apkg）捐赠回的 `format`。
+const String kSrsDonationLegacyFormat = 'apkg';
 
 /// 查询 / 撤回的超时。
 const Duration kSrsDonationRequestTimeout = Duration(seconds: 30);
@@ -27,8 +33,9 @@ const Duration kSrsDonationRequestTimeout = Duration(seconds: 30);
 const Duration kSrsDonationUploadTimeout = Duration(minutes: 10);
 
 /// 服务端状态（GET 与 PUT 成功响应同一形状：`{donated: false}` 或
-/// `{donated: true, reviews, cards, updatedAt}`）。捐过时三项都必须有，缺了按坏响应处理，
-/// 不拿 0 / 现在时刻顶上（那样会显示「捐出 0 次」）。
+/// `{donated: true, reviews, cards, updatedAt, format}`）。捐过时前三项都必须有，缺了按坏响应处理，
+/// 不拿 0 / 现在时刻顶上（那样会显示「捐出 0 次」）。`format` 是 `'apkg'`（旧格式，带单词）或
+/// `'revlog'`；没有这个字段（服务端还没升级）时不当旧格式，免得误报。
 class SrsDonationStatus {
   const SrsDonationStatus.none() : donation = null;
   const SrsDonationStatus.donated(SrsDonationRecord this.donation);
@@ -51,6 +58,7 @@ class SrsDonationStatus {
       reviews: reviews,
       cards: cards,
       updatedAt: updatedAt,
+      legacyFormat: json['format'] == kSrsDonationLegacyFormat,
     ));
   }
 
@@ -108,7 +116,7 @@ class SrsDonationClient {
     return _parse(res.statusCode, res.bodyBytes);
   });
 
-  /// 上传（同一 donorId 覆盖旧文件）。
+  /// 上传捐赠文件（`.revlog`；同一 donorId 覆盖旧文件，旧格式的 .apkg 也一并替换掉）。
   Future<SrsDonationStatus> upload({
     required String donorId,
     required String donorKey,
@@ -124,6 +132,7 @@ class SrsDonationClient {
       ..headers.addAll(<String, String>{
         ..._auth(donorKey),
         'Content-Type': 'application/octet-stream',
+        'x-donation-format': srsDonationFormat,
         'x-donation-reviews': '$reviews',
         'x-donation-cards': '$cards',
         'x-donation-app-version': appVersion,

@@ -40,6 +40,7 @@ void main() {
               'reviews': 1234,
               'cards': 56,
               'updatedAt': 1764000000000,
+              'format': 'revlog',
             }),
           ),
         ),
@@ -63,6 +64,7 @@ void main() {
     );
     expect(seen.headers['Authorization'], 'Bearer $donorKey');
     expect(seen.headers['Content-Type'], 'application/octet-stream');
+    expect(seen.headers['x-donation-format'], 'revlog');
     expect(seen.headers['x-donation-reviews'], '1234');
     expect(seen.headers['x-donation-cards'], '56');
     expect(seen.headers['x-donation-app-version'], '1.2.3');
@@ -73,29 +75,42 @@ void main() {
     expect(status.donated, isTrue);
     expect(status.donation?.reviews, 1234);
     expect(status.donation?.cards, 56);
+    expect(status.donation?.legacyFormat, isFalse);
     expect(
       status.donation?.updatedAt,
       DateTime.fromMillisecondsSinceEpoch(1764000000000),
     );
   });
 
-  test('GET 解析状态；无记录 donated=false', () async {
+  test('GET 解析状态与格式；无记录 donated=false', () async {
     int calls = 0;
     final MockClient mock = MockClient((http.Request request) async {
       calls++;
       expect(request.method, 'GET');
       expect(request.headers['Authorization'], 'Bearer $donorKey');
-      return calls == 1
-          ? http.Response(
-              jsonEncode(<String, Object?>{
-                'donated': true,
-                'reviews': 5000,
-                'cards': 300,
-                'updatedAt': '2026-11-20T10:00:00Z',
-              }),
-              200,
-            )
-          : http.Response('{"donated":false}', 200);
+      return switch (calls) {
+        1 => http.Response(
+          jsonEncode(<String, Object?>{
+            'donated': true,
+            'reviews': 5000,
+            'cards': 300,
+            'updatedAt': '2026-11-20T10:00:00Z',
+            'format': 'apkg',
+          }),
+          200,
+        ),
+        // 服务端还没升级（不回 format）：不当旧格式。
+        2 => http.Response(
+          jsonEncode(<String, Object?>{
+            'donated': true,
+            'reviews': 1,
+            'cards': 1,
+            'updatedAt': 1,
+          }),
+          200,
+        ),
+        _ => http.Response('{"donated":false}', 200),
+      };
     });
     final SrsDonationClient client = clientWith(mock);
     final SrsDonationStatus a = await client.status(
@@ -106,6 +121,12 @@ void main() {
     expect(a.donation?.reviews, 5000);
     expect(a.donation?.cards, 300);
     expect(a.donation?.updatedAt, DateTime.utc(2026, 11, 20, 10));
+    expect(a.donation?.legacyFormat, isTrue, reason: '旧格式 .apkg');
+    final SrsDonationStatus unknown = await client.status(
+      donorId: donorId,
+      donorKey: donorKey,
+    );
+    expect(unknown.donation?.legacyFormat, isFalse);
     final SrsDonationStatus b = await client.status(
       donorId: donorId,
       donorKey: donorKey,

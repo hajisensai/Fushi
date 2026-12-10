@@ -808,15 +808,17 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 非凭据、跨设备（随 Profile / 备份；字体文件路径在别的设备上不存在时回落默认字体）。
   'srs_card_appearance',
   // 复习历史捐赠（srs/donation/srs_donation_eligibility.dart），跟随 Profile（捐赠身份按 profile 算）：
-  // String（JSON 字符串数组，笔记 id）：预览里排除的单词；bool（默认 true）：包含词头 + 读音；
-  // bool：「不再提示」；int（毫秒，0 = 没有）：「以后再说」到期时刻。非凭据（donorKey 每次由 profileUid
-  // 现算，不落盘）。srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认
-  // 服务端 GET，本机镜像换设备必然缺失）；旧值无人读取，key 冻结保留。
+  // bool：「不再提示」；int（毫秒，0 = 没有）：「以后再说」到期时刻；bool：旧格式捐赠的「已改成新格式」
+  // 提示已处理（srs_donation_reformat_prompted）。非凭据（donorKey 每次由 profileUid 现算，不落盘）。
+  // srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认服务端 GET，本机镜像
+  // 换设备必然缺失）；srs_donation_excluded / srs_donation_include_words 已废弃（2026-12 起捐赠文件是只有
+  // 复习记录的 .revlog，不再带单词）。旧值无人读取，key 冻结保留。
   'srs_donation_excluded',
   'srs_donation_include_words',
   'srs_donation_last_at',
   'srs_donation_last_reviews',
   'srs_donation_never',
+  'srs_donation_reformat_prompted',
   'srs_donation_snooze_until',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_export_anki_options',

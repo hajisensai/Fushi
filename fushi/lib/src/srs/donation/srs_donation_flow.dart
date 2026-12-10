@@ -1,8 +1,8 @@
-/// 一次捐赠：导出脱敏包到临时文件 → PUT 上传 → 记偏好。界面只管展示阶段与进度。
+/// 一次捐赠：导出捐赠文件（`.revlog`）到临时文件 → PUT 上传 → 回服务端状态。界面只管展示阶段与进度。
 ///
-/// 导出与普通「导出 .apkg」同一条路（`openSrsExport` → `exportAnkiPackageFileInBackground`）：
-/// [exportSrsDonationFileInBackground] 在一次性后台 isolate 里按句柄号重开一份只读副本导出、流式写盘
-/// （fushi_engine srs_store_background.dart），UI isolate 只等结果。
+/// [exportSrsDonationFileInBackground] 在一次性后台 isolate 里按句柄号重开一份只读副本导出、写盘
+/// （fushi_engine srs_store_background.dart），UI isolate 只等结果。上传头里的复习数 / 卡片数取导出回的数量
+/// （与文件内容一致），不依赖页面上的预览，所以「旧格式提示」可以不等预览一键重传。
 library;
 
 import 'dart:io';
@@ -21,10 +21,7 @@ enum SrsDonationPhase { exporting, uploading }
 Future<SrsDonationStatus> runSrsDonation({
   required SrsDbStore store,
   required SrsDonationClient client,
-  required SrsDonationPreview preview,
   required String appVersion,
-  required bool includeWords,
-  required Set<String> excludedNoteIds,
   required void Function(SrsDonationPhase phase) onPhase,
   SrsDonationProgress? onProgress,
   Future<Directory> Function()? tempRoot,
@@ -37,23 +34,20 @@ Future<SrsDonationStatus> runSrsDonation({
   try {
     onPhase(SrsDonationPhase.exporting);
     final File file = File(
-      '${staging.path}${Platform.pathSeparator}${id.donorId}.apkg',
+      '${staging.path}${Platform.pathSeparator}'
+      '${id.donorId}.$srsDonationFileExtension',
     );
-    await exportSrsDonationFileInBackground(
+    final SrsDonationCounts counts = await exportSrsDonationFileInBackground(
       store: store,
       file: file,
-      donorId: id.donorId,
-      appVersion: appVersion,
-      includeWords: includeWords,
-      excludedNoteIds: excludedNoteIds,
     );
     onPhase(SrsDonationPhase.uploading);
     return await client.upload(
       donorId: id.donorId,
       donorKey: id.donorKey,
       file: file,
-      reviews: preview.reviewCount,
-      cards: preview.cardCount,
+      reviews: counts.reviewCount,
+      cards: counts.cardCount,
       appVersion: appVersion,
       onProgress: onProgress,
     );

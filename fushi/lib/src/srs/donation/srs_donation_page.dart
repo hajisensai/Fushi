@@ -1,4 +1,4 @@
-/// 复习历史捐赠页：说明、同意文案、统计、单词开关 + 词表预览、捐赠 / 更新 / 撤回。
+/// 复习历史捐赠页：说明、同意文案、统计、「只含复习记录」说明、捐赠 / 更新 / 撤回。
 ///
 /// 首页横幅「了解并捐赠」「更新捐赠」与复习页「⋯」里的「复习历史捐赠」都进这一页；
 /// 状态（GET）、更新捐赠与撤回（DELETE）也都在这里（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。
@@ -18,7 +18,6 @@ import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
-import 'package:fushi/src/srs/donation/srs_donation_words_page.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -32,16 +31,18 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// 打开捐赠页。
-Future<void> openSrsDonationPage(BuildContext context) =>
-    srsPushPage<void>(context, (_) => const SrsDonationPage());
+/// 打开捐赠页。[autoDonate]：进页就开始上传（旧格式提示的「更新捐赠」，一键替换服务端上的旧文件）。
+Future<void> openSrsDonationPage(
+  BuildContext context, {
+  bool autoDonate = false,
+}) =>
+    srsPushPage<void>(context, (_) => SrsDonationPage(autoDonate: autoDonate));
 
 /// 预览数是否够捐（与首页横幅同一门槛：1000 次 / 14 天）。
 bool srsDonationPreviewEligible(SrsDonationPreview preview, DateTime now) {
@@ -52,7 +53,10 @@ bool srsDonationPreviewEligible(SrsDonationPreview preview, DateTime now) {
 }
 
 class SrsDonationPage extends ConsumerStatefulWidget {
-  const SrsDonationPage({super.key});
+  const SrsDonationPage({super.key, this.autoDonate = false});
+
+  /// 复习库打开后立即开始上传，不等预览（服务端上已有捐赠，门槛当时已过）。
+  final bool autoDonate;
 
   @override
   ConsumerState<SrsDonationPage> createState() => _SrsDonationPageState();
@@ -64,12 +68,9 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   SrsDbStore? _store;
   bool _storeFailed = false;
 
-  /// 预览（复习数 / 卡片数 / 词表）。没到之前页面照常显示：说明卡不依赖它，统计行显示「正在统计」。
+  /// 预览（复习数 / 卡片数 / 最早复习）。没到之前页面照常显示：说明卡不依赖它，统计行显示「正在统计」。
   SrsDonationPreview? _preview;
   bool _previewFailed = false;
-
-  late bool _includeWords;
-  late Set<String> _excluded;
 
   _Busy _busy = _Busy.none;
   double? _progress;
@@ -78,9 +79,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   @override
   void initState() {
     super.initState();
-    final SrsDonationPrefsState prefs = ref.read(srsDonationPrefsProvider);
-    _includeWords = prefs.includeWords;
-    _excluded = <String>{...prefs.excludedNoteIds};
     unawaited(_load());
   }
 
@@ -104,6 +102,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
     if (!mounted) return;
     setState(() => _store = store);
+    if (widget.autoDonate) unawaited(_donate());
     await _loadPreview(store);
   }
 
@@ -146,38 +145,9 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
   }
 
-  Future<void> _setIncludeWords(bool value) async {
-    setState(() => _includeWords = value);
-    await updateSrsDonationPrefs(
-      ref,
-      (SrsDonationPrefs p) => p.setIncludeWords(value),
-    );
-  }
-
-  Future<void> _setExcluded(Set<String> excluded) async {
-    setState(() => _excluded = excluded);
-    await updateSrsDonationPrefs(
-      ref,
-      (SrsDonationPrefs p) => p.setExcluded(excluded),
-    );
-  }
-
-  Future<void> _openWords() async {
-    final SrsDonationPreview? preview = _preview;
-    if (preview == null) return;
-    await openSrsDonationWordsPage(
-      context,
-      words: preview.words,
-      excluded: _excluded,
-      onChanged: (Set<String> next) =>
-          srsRunLogged('SrsDonationPage.exclude', () => _setExcluded(next)),
-    );
-  }
-
   Future<void> _donate() async {
     final SrsDbStore? store = _store;
-    final SrsDonationPreview? preview = _preview;
-    if (store == null || preview == null || _busy != _Busy.none) return;
+    if (store == null || _busy != _Busy.none) return;
     setState(() {
       _busy = _Busy.exporting;
       _progress = null;
@@ -191,10 +161,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       status = await runSrsDonation(
         store: store,
         client: ref.read(srsDonationClientProvider),
-        preview: preview,
         appVersion: resolveCurrentAppVersion(app.packageInfo.version),
-        includeWords: _includeWords,
-        excludedNoteIds: _excluded,
         onPhase: (SrsDonationPhase phase) {
           if (!mounted) return;
           setState(
@@ -217,7 +184,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       });
       return;
     }
-    ref.read(srsDonationStatusProvider.notifier).set(status);
+    await ref.read(srsDonationStatusProvider.notifier).set(status);
     await updateSrsDonationPrefs(ref, (SrsDonationPrefs p) => p.clearSnooze());
     if (!mounted) return;
     setState(() => _busy = _Busy.none);
@@ -253,18 +220,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       );
       return;
     }
-    ref
+    await ref
         .read(srsDonationStatusProvider.notifier)
         .set(const SrsDonationStatus.none());
-    await updateSrsDonationPrefs(
-      ref,
-      (SrsDonationPrefs p) => p.clearExcluded(),
-    );
     if (!mounted) return;
-    setState(() {
-      _busy = _Busy.none;
-      _excluded = <String>{};
-    });
+    setState(() => _busy = _Busy.none);
     FushiToast.show(
       msg: t.srs_donation_withdrawn,
       severity: ToastSeverity.success,
@@ -399,7 +359,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
   }
 
-  /// 右栏唯一一张卡：统计 → 状态 → 单词开关 → 词表 → 操作区。各行同一套 [FushiListItem] 几何（左栏图标、
+  /// 右栏唯一一张卡：统计 → 状态 → 「只含复习记录」→ 操作区。各行同一套 [FushiListItem] 几何（左栏图标、
   /// 文字左缘对齐），操作区贴在卡底，不再单独占一张只放一颗按钮的卡。
   Widget _donateCard(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -412,9 +372,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         children: <Widget>[
           _statsRow(context, preview),
           _statusRow(context),
-          _includeWordsRow(context),
-          if (_includeWords && preview != null && preview.words.isNotEmpty)
-            _wordsRow(context, preview),
+          _reviewOnlyRow(context),
           Padding(
             padding: EdgeInsets.fromLTRB(
               tokens.spacing.card,
@@ -495,6 +453,13 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       key: const ValueKey<String>('srs-donation-status'),
       leading: const FushiListLeadingIcon(FushiIcons.cloudSync),
       title: Text(statusText),
+      // 旧格式（带单词）的捐赠：说明下面的「更新捐赠」会换成只有复习记录的新文件。
+      subtitle: donation != null && donation.legacyFormat && !failed
+          ? Text(
+              t.srs_donation_status_legacy,
+              key: const ValueKey<String>('srs-donation-status-legacy'),
+            )
+          : null,
       onTap: failed
           ? () => srsRunLogged(
               'SrsDonationPage.status',
@@ -505,40 +470,12 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
   }
 
-  Widget _includeWordsRow(BuildContext context) {
-    final ValueChanged<bool>? onChanged = _busy != _Busy.none
-        ? null
-        : (bool v) => srsRunLogged(
-            'SrsDonationPage.includeWords',
-            () => _setIncludeWords(v),
-          );
+  /// 捐赠文件只有复习记录（不是开关：2026-12 起不再可选带单词）。
+  Widget _reviewOnlyRow(BuildContext context) {
     return FushiListItem(
-      key: const ValueKey<String>('srs-donation-include-words'),
-      leading: const FushiListLeadingIcon(FushiIcons.dictionary),
-      title: Text(t.srs_donation_include_words),
-      subtitle: Text(t.srs_donation_include_words_hint),
-      trailing: FushiSwitch(value: _includeWords, onChanged: onChanged),
-      onTap: onChanged == null ? null : () => onChanged(!_includeWords),
-    );
-  }
-
-  Widget _wordsRow(BuildContext context, SrsDonationPreview preview) {
-    return FushiListItem(
-      key: const ValueKey<String>('srs-donation-words-open'),
-      leading: const FushiListLeadingIcon(FushiIcons.search),
-      title: Text(t.srs_donation_words_preview),
-      subtitle: Text(
-        t.srs_donation_words_summary(
-          n: preview.words.length,
-          excluded: preview.words
-              .where((SrsDonationWord w) => _excluded.contains(w.noteId))
-              .length,
-        ),
-      ),
-      trailing: const FushiIcon(FushiIcons.chevronRight),
-      onTap: _busy != _Busy.none
-          ? null
-          : () => srsRunLogged('SrsDonationPage.words', _openWords),
+      key: const ValueKey<String>('srs-donation-review-only'),
+      leading: const FushiListLeadingIcon(FushiIcons.check),
+      title: Text(t.srs_donation_review_only),
     );
   }
 

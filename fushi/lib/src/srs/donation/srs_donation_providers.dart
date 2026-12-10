@@ -71,22 +71,37 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
     final ({String donorId, String donorKey}) id = srsDonationIdentity(
       store.profileUid,
     );
-    return ref
+    final SrsDonationStatus status = await ref
         .read(srsDonationClientProvider)
         .status(donorId: id.donorId, donorKey: id.donorKey);
+    await _settleReformatPrompt(status);
+    return status;
+  }
+
+  /// 服务端上已不是旧格式（没捐过 / 已是新格式）：「旧格式提示」不会再有用处，记下已处理，以后选了
+  /// 「不再提示」的人不必再为它问服务端（[srsDonationReformatGateOpen]）。
+  Future<void> _settleReformatPrompt(SrsDonationStatus status) async {
+    if (status.donation?.legacyFormat ?? false) return;
+    final SrsDonationPrefs prefs = SrsDonationPrefs(
+      ref.read(preferencesRepositoryProvider),
+    );
+    if (prefs.read().reformatPrompted) return;
+    await prefs.markReformatPrompted();
   }
 
   /// 上传 / 撤回成功后服务端回的状态。
-  void set(SrsDonationStatus status) =>
-      state = AsyncData<SrsDonationStatus?>(status);
+  Future<void> set(SrsDonationStatus status) async {
+    state = AsyncData<SrsDonationStatus?>(status);
+    await _settleReformatPrompt(status);
+  }
 }
 
 /// 复习首页该不该出捐赠横幅、出哪一种（null = 不出）。
 ///
 /// 复习数与最早复习日取首页统计（[srsHomeStatsProvider]，全部历史逐日复习数），首页本来就在
 /// 装这份数，不为横幅另读一遍库；统计还没到时不出横幅。本机前置门（平台、「不再提示」/「以后再说」、
-/// 1000 次 / 14 天）开了才去问服务端 [srsDonationStatusProvider]；服务端状态没到或失败也不出横幅
-/// （不知道捐没捐过就不打扰）。
+/// 1000 次 / 14 天）或「旧格式提示」的门（[srsDonationReformatGateOpen]）开了才去问服务端
+/// [srsDonationStatusProvider]；服务端状态没到或失败也不出横幅（不知道捐没捐过就不打扰）。
 final Provider<SrsDonationPromptKind?> srsDonationPromptProvider =
     Provider<SrsDonationPromptKind?>((Ref ref) {
       if (!srsDonationAvailable) return null;
@@ -102,7 +117,13 @@ final Provider<SrsDonationPromptKind?> srsDonationPromptProvider =
         prefs: prefs,
         now: now,
       );
-      if (!gate) return null;
+      final bool reformatGate = srsDonationReformatGateOpen(
+        available: true,
+        totalReviews: stats.totalReviews,
+        daysSinceFirstReview: days,
+        prefs: prefs,
+      );
+      if (!gate && !reformatGate) return null;
       final SrsDonationStatus? remote = ref
           .watch(srsDonationStatusProvider)
           .valueOrNull;

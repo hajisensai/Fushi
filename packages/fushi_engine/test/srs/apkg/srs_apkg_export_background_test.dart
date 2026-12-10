@@ -105,7 +105,6 @@ void main() {
   late SrsDbStore s;
   late Directory tmp;
   late SrsMediaStore media;
-  late String noteWithPicture;
   late String picturesDeck;
 
   setUp(() async {
@@ -131,7 +130,7 @@ void main() {
       zstdDecompress: (Uint8List b) => null,
     );
     picturesDeck = await s.createDeck('Pictures');
-    noteWithPicture = await s.createNote(
+    await s.createNote(
       noteTypeId: s.lapisNoteTypeId,
       deckId: picturesDeck,
       fieldsById: <String, String>{
@@ -198,31 +197,22 @@ void main() {
     }
   });
 
-  test('捐赠包：后台 isolate 与当前 isolate 出的包逐条目相同', () async {
-    final String donorId = srsDonationIdentity(kProfile).donorId;
-    final File here = File('${tmp.path}/here.apkg');
-    final File bg = File('${tmp.path}/bg.apkg');
-    final Set<String> excluded = <String>{noteWithPicture};
-    await exportSrsDonationFile(
+  test('捐赠文件：后台 isolate 与当前 isolate 出的文件逐字节相同', () async {
+    final File here = File('${tmp.path}/here.revlog');
+    final File bg = File('${tmp.path}/bg.revlog');
+    final SrsDonationCounts a = await exportSrsDonationFile(
       store: s,
       file: here,
-      donorId: donorId,
-      appVersion: '1.2.3',
-      excludedNoteIds: excluded,
     );
-    await exportSrsDonationFileInBackground(
+    final SrsDonationCounts b = await exportSrsDonationFileInBackground(
       store: s,
       file: bg,
-      donorId: donorId,
-      appVersion: '1.2.3',
-      excludedNoteIds: excluded,
     );
-    final Map<String, List<int>> a = _entries(here);
-    final Map<String, List<int>> b = _entries(bg);
-    expect(b.keys.toSet(), a.keys.toSet());
-    for (final String name in a.keys) {
-      expect(b[name], a[name], reason: '条目 $name');
-    }
+    expect(a.reviewCount, greaterThan(0), reason: '夹具要有复习，否则比较无意义');
+    expect(bg.readAsBytesSync(), here.readAsBytesSync());
+    expect(b.reviewCount, a.reviewCount);
+    expect(b.cardCount, a.cardCount);
+    expect(b.firstReviewAt, a.firstReviewAt);
   });
 
   // 反馈 wo-JxHl6hI：捐赠页的预览要整库读笔记修改记录 + 全部卡的血统与日志，曾在 UI isolate 上跑（安卓 ANR）。
@@ -234,10 +224,6 @@ void main() {
     expect(here.reviewCount, greaterThan(0), reason: '夹具要有复习，否则比较无意义');
     expect(bg.reviewCount, here.reviewCount);
     expect(bg.cardCount, here.cardCount);
-    expect(bg.noteCount, here.noteCount);
     expect(bg.firstReviewAt, here.firstReviewAt);
-    String word(SrsDonationWord w) => '${w.noteId}|${w.headword}|${w.reading}';
-    expect(bg.words.map(word).toList(), here.words.map(word).toList());
-    expect(here.words, isNotEmpty);
   });
 }
