@@ -182,7 +182,7 @@
   "feedback_new": "Novo feedback",
   "feedback_new_reply": "Nova resposta",
   "feedback_pending_attachments": "Anexos ainda não enviados: ${n}",
-  "feedback_pending_dropped": "${n} anexo(s) foram rejeitados ou expiraram (anexos só podem ser adicionados até 24 horas após o envio).",
+  "feedback_pending_dropped": "${n} anexo(s) foram rejeitados ou expiraram (anexos só podem ser adicionados até ${days} dias após o envio).",
   "feedback_pending_quota": "${n} anexo(s) aguardando: o limite de envio de hoje acabou. Toque em Reenviar após ${time}.",
   "feedback_pending_retry": "Reenviar",
   "feedback_pending_retry_done": "${n} anexo(s) enviados.",

@@ -182,7 +182,7 @@
   "feedback_new": "フィードバックを送る",
   "feedback_new_reply": "新しい返信",
   "feedback_pending_attachments": "未アップロードの添付ファイル：${n}",
-  "feedback_pending_dropped": "${n} 件の添付ファイルが拒否されたか期限切れになりました（添付は送信後 24 時間以内に限り追加できます）。",
+  "feedback_pending_dropped": "${n} 件の添付ファイルが拒否されたか期限切れになりました（添付は送信後 ${days} 日以内に限り追加できます）。",
   "feedback_pending_quota": "${n} 件の添付ファイルが待機中です。本日のアップロード上限に達しました。${time} 以降に「アップロードを再試行」をタップしてください。",
   "feedback_pending_retry": "アップロードを再試行",
   "feedback_pending_retry_done": "${n} 件の添付ファイルをアップロードしました。",

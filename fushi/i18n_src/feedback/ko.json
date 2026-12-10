@@ -182,7 +182,7 @@
   "feedback_new": "새 피드백",
   "feedback_new_reply": "새 답변",
   "feedback_pending_attachments": "아직 업로드되지 않은 첨부 파일: ${n}개",
-  "feedback_pending_dropped": "첨부 파일 ${n}개가 거부되었거나 만료되었습니다(첨부 파일은 제출 후 24시간 이내에만 추가할 수 있습니다).",
+  "feedback_pending_dropped": "첨부 파일 ${n}개가 거부되었거나 만료되었습니다(첨부 파일은 제출 후 ${days}일 이내에만 추가할 수 있습니다).",
   "feedback_pending_quota": "첨부 파일 ${n}개가 대기 중입니다. 오늘의 업로드 한도를 모두 사용했습니다. ${time} 이후에 업로드 재시도를 탭하세요.",
   "feedback_pending_retry": "업로드 재시도",
   "feedback_pending_retry_done": "첨부 파일 ${n}개를 업로드했습니다.",

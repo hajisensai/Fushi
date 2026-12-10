@@ -409,7 +409,7 @@ describe('视频到期清理', () => {
     expect(await purgeFeedbackVideos(env, NOW + 30 * DAY + 1)).toBe(0);
   });
 
-  it('定时任务会调到视频清理；90 天附件清理清空列表时 has_video 一并归零', async () => {
+  it('定时任务会调到视频清理；附件保留期清理清空列表时 has_video 一并归零', async () => {
     const env = makeEnv();
     const f = (await submit(env)).data;
     await putVideo(env, f, MP4);
