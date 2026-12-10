@@ -1,8 +1,9 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 
 /// 反馈 fHVNnONskc：剪贴板查词只查到首词。根因是整段文字（没有被点字位置）当成
 /// 「已分好的词」查：应用内走了 `FloatingLyricLookupNotifier.requestLookup(text, 0)`
@@ -17,12 +18,9 @@ void main() {
       r'FloatingLyricLookupNotifier\.instance\s*\.requestLookup\(\s*[^,()]+,\s*0\s*[,)]',
     );
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = e.readAsStringSync();
-      for (final RegExpMatch m in indexZero.allMatches(src)) {
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      // 注释已掩成空白：注释里引用旧写法（说明「不得这样写」）不算违规。
+      for (final RegExpMatch m in indexZero.allMatches(e.masked)) {
         offenders.add('${e.path}: ${m.group(0)}');
       }
     }
