@@ -969,7 +969,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// **本轮加载时**的统计窗口（今日目标 / 近 7 日日均都用它，BUG-2219：此前目标
   /// 卡在 build 时现算 todayKey，跨午夜后分子对着新的一天、热力图等仍是旧聚合）。
   /// 跨午夜由 [_armMidnightReload] 触发一次 [_scheduleReload] 整页重拉。
-  StatWindow _statWindow = StatWindow(DateTime.now());
+  late StatWindow _statWindow = StatWindow(
+    DateTime.now(),
+    ref.read(appProvider).prefsRepo.statCalendar,
+  );
 
   /// 首次 [_loadDashboardData] 是否已结束（成功或 fail-open 都算）。
   ///
@@ -1280,10 +1283,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 到下一个本地午夜整页重拉（每次加载重新排一次；页面已卸载则不动）。
-  void _armMidnightReload(DateTime now) {
+  void _armMidnightReload(StatWindow window) {
     // 同一槽位重排即取消上一个；dispose / 挂载失败由撤销清单取消（BUG-5604）。
     ownTimer(
-      Timer(StatWindow.untilNextStatDayBoundary(now), () {
+      Timer(window.untilNextBoundary(window.now), () {
         if (mounted) _scheduleReload();
       }),
       slot: #midnightReload,
@@ -1302,8 +1305,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       setState(() => _initialLoadDone = false);
     }
     final DateTime loadedAt = DateTime.now();
-    final StatWindow statWindow = StatWindow(loadedAt);
-    _armMidnightReload(loadedAt);
+    final StatWindow statWindow = StatWindow(
+      loadedAt,
+      appModel.prefsRepo.statCalendar,
+    );
+    _armMidnightReload(statWindow);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
     // 后台执行器流水线化（首页首绘被这串 await 串行 gate）。
     final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(

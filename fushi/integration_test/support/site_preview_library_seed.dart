@@ -33,6 +33,11 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 播种结果：各域条目在库里的标识，供后续开页 / 断言。
 class SitePreviewLibrary {
   SitePreviewLibrary(
@@ -92,7 +97,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
         title: title,
         startAt: start.millisecondsSinceEpoch,
         endAt: start.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(start),
+        dateKey: _kCal.dateKeyOf(start),
         hour: start.hour,
         durationMs: Value(minutes * 60 * 1000),
         chars: Value(chars),

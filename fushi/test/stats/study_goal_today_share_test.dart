@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,11 @@ import 'package:fushi/src/stats/study_goals.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 周 / 月目标的「今日份额」（`computeStudyGoals` 里一次算好，首页 / 设置 / 小组件
 /// 共用）：份额 = ceil(max(0, 目标 − 今天之前已做) / 今天起剩下的生效日)；进度差 =
 /// 周期已做 − 按生效日线性摊到今天结束时的应做量；本周逐日柱条的数据。
@@ -16,7 +22,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
-  tearDown(() => StatWindow.weekStartDay = DateTime.monday);
+  tearDown(
+    () => _kCal = StatCalendar(
+      dayResetHour: _kCal.dayResetHour,
+      weekStartDay: DateTime.monday,
+    ),
+  );
 
   StudyGoal goal(
     int target, {
@@ -38,7 +49,7 @@ void main() {
     Map<String, Map<WidgetImmersionCategory, int>> ms =
         const <String, Map<WidgetImmersionCategory, int>>{},
   }) => computeStudyGoals(
-    goals: WidgetGoalsInput(goals: <StudyGoal>[g]),
+    goals: WidgetGoalsInput(goals: <StudyGoal>[g], calendar: _kCal),
     immersion: WidgetImmersionInput(charsByDay: chars, msByDay: ms),
     day: day,
     reviewsByDay: null,
@@ -55,22 +66,57 @@ void main() {
 
   group('window helpers', () {
     test('week end follows the week start; month end; DST day', () {
-      expect(studyGoalWindowEnd(StudyGoalPeriod.weekly, wed), '2026-11-22');
-      StatWindow.weekStartDay = DateTime.sunday;
-      expect(studyGoalWindowStart(StudyGoalPeriod.weekly, wed), '2026-11-15');
-      expect(studyGoalWindowEnd(StudyGoalPeriod.weekly, wed), '2026-11-21');
-      StatWindow.weekStartDay = DateTime.saturday;
-      expect(studyGoalWindowStart(StudyGoalPeriod.weekly, wed), '2026-11-14');
-      expect(studyGoalWindowEnd(StudyGoalPeriod.weekly, wed), '2026-11-20');
-      expect(studyGoalWindowEnd(StudyGoalPeriod.monthly, wed), '2026-11-30');
       expect(
-        studyGoalWindowEnd(StudyGoalPeriod.monthly, '2028-02-03'),
+        studyGoalWindowEnd(StudyGoalPeriod.weekly, wed, calendar: _kCal),
+        '2026-11-22',
+      );
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
+      expect(
+        studyGoalWindowStart(StudyGoalPeriod.weekly, wed, calendar: _kCal),
+        '2026-11-15',
+      );
+      expect(
+        studyGoalWindowEnd(StudyGoalPeriod.weekly, wed, calendar: _kCal),
+        '2026-11-21',
+      );
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.saturday,
+      );
+      expect(
+        studyGoalWindowStart(StudyGoalPeriod.weekly, wed, calendar: _kCal),
+        '2026-11-14',
+      );
+      expect(
+        studyGoalWindowEnd(StudyGoalPeriod.weekly, wed, calendar: _kCal),
+        '2026-11-20',
+      );
+      expect(
+        studyGoalWindowEnd(StudyGoalPeriod.monthly, wed, calendar: _kCal),
+        '2026-11-30',
+      );
+      expect(
+        studyGoalWindowEnd(
+          StudyGoalPeriod.monthly,
+          '2028-02-03',
+          calendar: _kCal,
+        ),
         '2028-02-29',
       );
       // 2026-11-01（周日）美国夏令时结束：窗口仍是 7 个不同的日历日。
-      StatWindow.weekStartDay = DateTime.sunday;
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
       expect(
-        studyGoalWindowDays(StudyGoalPeriod.weekly, '2026-11-01'),
+        studyGoalWindowDays(
+          StudyGoalPeriod.weekly,
+          '2026-11-01',
+          calendar: _kCal,
+        ),
         <String>[
           '2026-11-01',
           '2026-11-02',
@@ -144,7 +190,10 @@ void main() {
     });
 
     test('week start Sunday / Saturday moves the window', () {
-      StatWindow.weekStartDay = DateTime.sunday;
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
       // 周日 11-15 起；周三是第 4 天，剩 4 天（周三…周六）。
       final StudyGoalProgress sun = run(
         goal(100),
@@ -155,7 +204,10 @@ void main() {
       expect(sun.todayShare, 20);
       expect(sun.periodDaysLeft, 4);
       expect(sun.days.first.dayKey, '2026-11-15');
-      StatWindow.weekStartDay = DateTime.saturday;
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.saturday,
+      );
       final StudyGoalProgress sat = run(
         goal(100),
         wed,
@@ -333,6 +385,7 @@ void main() {
       goals: WidgetGoalsInput(
         goals: <StudyGoal>[goal(100)],
         compactOf: (StudyGoalProgress g) => text(g),
+        calendar: _kCal,
       ),
       formatTime: (int ms) => '${ms ~/ 60000}m',
       formatChars: (int n) => '$n',

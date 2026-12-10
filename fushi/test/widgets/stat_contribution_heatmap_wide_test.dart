@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -6,6 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 Future<({ui.Image image, ByteData bytes})> _captureGridImage(
   WidgetTester tester,
@@ -122,6 +128,7 @@ void main() {
             child: StatContributionHeatmap(
               valueByDateKey: valueByDateKey ?? <String, int>{todayKey: 123},
               now: now,
+              calendar: _kCal,
               baseColor: baseColor,
               emptyColor: emptyColor,
               emptyBorderColor: emptyBorderColor,

@@ -878,7 +878,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'stats_reading_idle_timeout_minutes',
   // int 1..7（DateTime.weekday，缺省 1 = 周一）：一周从星期几开始。每周目标、首页
-  // 「今日」格、统计「本周」与范围条的「周」共用（镜像到 StatWindow.weekStartDay）。
+  // 「今日」格、统计「本周」与范围条的「周」共用（按值经 StatCalendar 传入各窗口，无进程级镜像）。
   // 设置 › 目标 › 计数只给周一 / 周日 / 周六三项。随 Profile 走。
   'stats_week_start',
   // int（0 = 关）：每日学习目标分钟数（沉浸总时长 / 阅读 / 听力 / 视频；Profile 内）。

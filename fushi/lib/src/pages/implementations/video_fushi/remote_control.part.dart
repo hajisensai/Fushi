@@ -427,7 +427,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
           sectionIndex: _favoriteSectionIndex,
           cueStartMs: historyAnchor.ms,
           cueEndMs: historyAnchor.ms + (cue.endMs - cue.startMs),
-          dateKey: statTodayKey(),
+          dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
         );
     final FushiDatabase historyDb = appModel.database;
     // 已在 [parseVideoRemoteMineRequest] 里清洗（只留词典资源根内的路径）。

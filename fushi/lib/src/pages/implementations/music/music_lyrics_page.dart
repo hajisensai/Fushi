@@ -1538,7 +1538,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       await recordMusicMinedSentence(
         db: db,
         trackUid: item.trackUid,
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         lineStartMs: window?.startMs ?? _engine.position.inMilliseconds,
         lineEndMs: window?.endMs,
         trackTitle: item.title,

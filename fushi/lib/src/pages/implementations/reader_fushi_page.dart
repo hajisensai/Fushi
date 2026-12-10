@@ -241,6 +241,7 @@ import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
@@ -2574,6 +2575,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _studyClock = ReaderStudyClockController(
       createClock: () => StudyClock(
         database: appModel.database,
+        calendar: () => appModel.prefsRepo.statCalendar,
         mediaKind: kActivityMediaBook,
         mediaKey: widget.bookKey,
         title: _session.book?.title ?? widget.bookKey,

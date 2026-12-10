@@ -467,7 +467,7 @@ class FavoriteBatchMiningRunner {
     try {
       await _db.addMinedSentence(
         source: minedSentenceSourceOf(item),
-        dateKey: statTodayKey(),
+        dateKey: await _db.resolveActiveStatDateKey(DateTime.now()),
         expression: fields['expression'] ?? item.expression,
         reading: fields['reading'] ?? item.reading,
         glossary: fields['glossary'] ?? '',

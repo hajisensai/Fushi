@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -8,6 +9,11 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// 统计中心重设计（2026-10，2026-10-09 精简）的契约：
 ///  * 宽屏趋势 / 明细两栏并排、窄屏单栏自上而下；空数据态取代趋势与明细；
@@ -134,7 +140,7 @@ void main() {
   });
 
   group('学习日历 + 过去一周', () {
-    final StatWindow w = StatWindow(DateTime(2026, 10, 7, 12));
+    final StatWindow w = StatWindow(DateTime(2026, 10, 7, 12), _kCal);
     final List<String> week = w.lastDayKeys(7);
     Map<String, StatDayData> byDay(int activeDays) => <String, StatDayData>{
       for (int i = 0; i < activeDays; i++)
@@ -215,6 +221,7 @@ void main() {
     StatRange range = StatRange.resolve(
       const StatRangeSelection(),
       todayKey: '2026-10-05',
+      calendar: _kCal,
       earliestKey: '2025-01-01',
     );
     await _pump(
@@ -227,6 +234,7 @@ void main() {
             range = StatRange.resolve(
               s,
               todayKey: '2026-10-05',
+              calendar: _kCal,
               earliestKey: '2025-01-01',
             );
           }),

@@ -30,6 +30,11 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 const String _tag = '[fav-looks]';
 
 void _log(String message) => debugPrint('$_tag $message');
@@ -128,9 +133,7 @@ Future<void> _seed(AppModel appModel) async {
             ? '第3章'
             : null,
         source: rows[i].source,
-        dateKey: rows[i].minutes < 60 * 12
-            ? today
-            : FushiDatabase.statDateKeyOf(at),
+        dateKey: rows[i].minutes < 60 * 12 ? today : _kCal.dateKeyOf(at),
         expression: rows[i].word,
         reading: null,
       ),

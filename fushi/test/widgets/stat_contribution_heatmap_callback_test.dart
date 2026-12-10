@@ -1,7 +1,13 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// [StatContributionHeatmap.onDaySelected] 回调契约：
 /// - 点真实日格 → 触发一次 (dateKey, 当日值)；
@@ -29,6 +35,7 @@ void main() {
             child: StatContributionHeatmap(
               valueByDateKey: <String, int>{todayKey: 123},
               now: now,
+              calendar: _kCal,
               weeks: weeks,
               baseColor: Colors.green,
               emptyColor: Colors.grey,

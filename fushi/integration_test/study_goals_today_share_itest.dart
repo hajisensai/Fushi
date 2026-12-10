@@ -30,6 +30,11 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 const String _tag = '[goals-share]';
 
 void _log(String message) => debugPrint('$_tag $message');
@@ -70,7 +75,7 @@ Future<void> _seedFacts(AppModel appModel) async {
         title: title,
         startAt: begin.millisecondsSinceEpoch,
         endAt: begin.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(begin),
+        dateKey: _kCal.dateKeyOf(begin),
         hour: begin.hour,
         durationMs: Value<int>(minutes * 60 * 1000),
         chars: Value<int>(chars),
@@ -259,7 +264,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
-      _log('week start: ${StatWindow.weekStartDay}, today: ${DateTime.now()}');
+      _log('week start: ${_kCal.weekStartDay}, today: ${DateTime.now()}');
 
       await _seedFacts(appModel);
       await appModel.prefsRepo.setStudyGoals(_goals());

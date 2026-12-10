@@ -10,7 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// 否则（无书查词、时钟停着、浮窗 / 副屏等别的进程、身份对不上）照旧记按天的
 /// `lookup_mining_counters`（[FushiDatabase.addLookupCount]，dateKey 由 [at] 经
-/// [FushiDatabase.statDateKeyOf] 派生）。两处互斥写入，读取面相加
+/// [FushiDatabase.resolveActiveStatCalendar] 派生）。两处互斥写入，读取面相加
 /// （`StatCounterFacts.lookupCounters`），不双计。
 ///
 /// [sourceType] 与段的 `media_kind` 同值域（[kStatSourceBook] / [kStatSourceVideo] /
@@ -22,16 +22,16 @@ Future<void> recordStudyLookup(
   required String title,
   required String sourceType,
   required DateTime at,
-}) {
+}) async {
   final String key = bookKey ?? '';
   if (key.isNotEmpty &&
       creditLookupToRunningStudyClock(mediaKind: sourceType, mediaKey: key)) {
-    return Future<void>.value();
+    return;
   }
-  return db.addLookupCount(
+  await db.addLookupCount(
     bookKey: bookKey,
     title: title,
     sourceType: sourceType,
-    dateKey: FushiDatabase.statDateKeyOf(at),
+    dateKey: (await db.resolveActiveStatCalendar()).dateKeyOf(at),
   );
 }

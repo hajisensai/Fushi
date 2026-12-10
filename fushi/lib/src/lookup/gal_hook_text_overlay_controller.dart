@@ -362,6 +362,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     // （或测试替身无 DB）则返回 null 跳过本次落库，不在 start 急切解引用 late 字段。
     _session.attachActivityDatabase(
       () => appModel.isInitialised ? appModel.database : null,
+      calendar: () => appModel.prefsRepo.statCalendar,
     );
     // 窗口超分编排器：唯一的注入点。档位**每局重新读**（每游戏各自一档，见下）。
     // Magpie 只从 Fushi 随包归档安装，不持有下载确认 UI。未注入时会话侧全是

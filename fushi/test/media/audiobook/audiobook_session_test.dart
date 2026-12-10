@@ -23,6 +23,11 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import '../../helpers/real_until.dart';
 import '../../helpers/best_known_position.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
 ///  - start 后会话持有控制器（退书可后台听书的地基）；
@@ -117,6 +122,7 @@ void main() {
       // BUG-2558：库给 null = 不建后台听书时钟（默认装置不碰统计）；只有验统计的
       // 用例传内存库进来。
       database: () => db,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }

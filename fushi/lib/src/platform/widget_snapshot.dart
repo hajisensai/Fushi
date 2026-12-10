@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
     show SrsDbStore, kSrsLearnAhead;
@@ -13,7 +13,6 @@ import 'package:fushi/src/pages/implementations/stat_summary.dart'
     show computeWeekOverWeekPercent;
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/platform/widget_progress.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnit, StudyGoalUnitChoice, studyGoalUnitFor;
@@ -415,6 +414,7 @@ int widgetHeatLevel(int ms, {bool active = false}) {
 /// 学习目标记录 + 算分子要的预聚合数据（纯数据；装配在 `study_goals.dart`）。
 class WidgetGoalsInput {
   const WidgetGoalsInput({
+    required this.calendar,
     this.goals = const <StudyGoal>[],
     this.languageImmersion = const <String, WidgetImmersionInput>{},
     this.minedByDay = const <String, int>{},
@@ -423,6 +423,11 @@ class WidgetGoalsInput {
     this.formatWords,
     this.compactOf,
   });
+
+  /// 这些目标所属配置的统计历法：周 / 月目标的窗口、本周逐日柱与热力图的周起始日
+  /// 都按它（拍板 design-widget-profile-stat-window：钉到非激活配置的小组件按那份
+  /// 配置自己的周与日界算）。
+  final StatCalendar calendar;
 
   /// 目标记录，按用户列表顺序。
   final List<StudyGoal> goals;
@@ -533,13 +538,23 @@ class WidgetProfileInput {
   const WidgetProfileInput({
     required this.id,
     required this.name,
+    required this.day,
     required this.goals,
     required this.srs,
+    this.nextDayAt,
   });
 
   /// `profiles` 表的 id（小组件实例存的就是它；改名不影响）。
   final int id;
   final String name;
+
+  /// 这份配置的「今天」（按它自己的日界，[WidgetGoalsInput.calendar]）：与激活配置的日界
+  /// 不同时，两边的今天在重置整点之间会差一天。
+  final String day;
+
+  /// 这份配置下一个统计日边界的时刻（epoch ms，按它自己的日界）；null = 不出 `rollover`。
+  final int? nextDayAt;
+
   final WidgetGoalsInput goals;
   final WidgetSrsInput srs;
 }
@@ -833,8 +848,10 @@ Map<String, Object?> buildWidgetSnapshot({
   // 都由这一个函数按各自的目标 / 复习输入算出，原生侧整块替换即可。
   Map<String, Object?> profileBlocks(
     WidgetGoalsInput goals,
-    WidgetSrsInput srs,
-  ) {
+    WidgetSrsInput srs, {
+    required String day,
+    required int? nextDayAt,
+  }) {
     final bool fushi = srs.provider == WidgetSrsProvider.fushi;
     final List<int> reviewsMonth = _fitTo<int>(
       <int>[for (final int r in srs.reviewsByDay) _nonNegative(r)],
@@ -945,7 +962,7 @@ Map<String, Object?> buildWidgetSnapshot({
     'modules': modules.toJson(),
     'continue': shelf.isEmpty ? null : shelf.first,
     'shelf': shelf,
-    ...profileBlocks(goals, srs),
+    ...profileBlocks(goals, srs, day: day, nextDayAt: nextDayAt),
     'vocab': _vocabJson(vocab),
     'nowPlaying': buildWidgetNowPlaying(nowPlaying, modules),
     'downloads': buildWidgetDownloadsJson(downloads),
@@ -961,7 +978,12 @@ Map<String, Object?> buildWidgetSnapshot({
                 <String, Object?>{
                   'id': p.id,
                   'name': p.name,
-                  'blocks': profileBlocks(p.goals, p.srs),
+                  'blocks': profileBlocks(
+                    p.goals,
+                    p.srs,
+                    day: p.day,
+                    nextDayAt: p.nextDayAt,
+                  ),
                 },
           ],
   };
@@ -1140,7 +1162,7 @@ Map<String, Object?> _dayBlocks({
       'time': formatTime(monthMs),
       'activeDays': monthKeys.where(activeOn).length,
       'firstWeekday': _isoWeekday(monthKeys.first),
-      'weekStart': StatWindow.weekStartDay,
+      'weekStart': goals.calendar.weekStartDay,
     },
     'streak': <String, Object?>{
       'current': currentStreak,
@@ -1155,7 +1177,7 @@ Map<String, Object?> _dayBlocks({
           widgetHeatLevel(immersion.msOf(k), active: activeOn(k)),
       ],
       'firstWeekday': _isoWeekday(heatKeys.first),
-      'weekStart': StatWindow.weekStartDay,
+      'weekStart': goals.calendar.weekStartDay,
       'time': formatTime(sumMs(heatKeys)),
       'activeDays': heatKeys.where(activeOn).length,
     },
@@ -1204,7 +1226,7 @@ class StudyGoalProgress {
   /// 周 / 月目标从今天（含）到周期末还剩几个生效日（今天不生效则不算今天）。每日为 0。
   final int periodDaysLeft;
 
-  /// 周 / 月目标「本周」的逐日数据（本周起始日起 7 格，见 [StatWindow.weekStartOf]）：
+  /// 周 / 月目标「本周」的逐日数据（本周起始日起 7 格，见 [StatCalendar.weekStartOf]）：
   /// 首页「今日」格的柱条。每日目标为空。
   final List<StudyGoalDay> days;
 
@@ -1410,10 +1432,17 @@ T? _firstWhereOrNull<T>(Iterable<T> items, bool Function(T item) test) {
 }
 
 /// [byDay] 在 [period] 包含 [day] 的窗口里的合计（负数按 0）。
-int _sumWindow(Map<String, int> byDay, StudyGoalPeriod period, String day) {
+int _sumWindow(
+  Map<String, int> byDay,
+  StudyGoalPeriod period,
+  String day,
+  StatCalendar calendar,
+) {
   int total = 0;
   byDay.forEach((String k, int v) {
-    if (studyGoalWindowContains(period, day, k)) total += _nonNegative(v);
+    if (studyGoalWindowContains(period, day, k, calendar: calendar)) {
+      total += _nonNegative(v);
+    }
   });
   return total;
 }
@@ -1432,7 +1461,12 @@ int studyGoalNumerator({
   int sumMs([WidgetImmersionCategory? category]) {
     int total = 0;
     for (final String k in source.msByDay.keys) {
-      if (studyGoalWindowContains(goal.period, day, k)) {
+      if (studyGoalWindowContains(
+        goal.period,
+        day,
+        k,
+        calendar: goals.calendar,
+      )) {
         total += source.msOf(k, category);
       }
     }
@@ -1444,12 +1478,23 @@ int studyGoalNumerator({
     StudyGoalId.reading => sumMs(WidgetImmersionCategory.reading),
     StudyGoalId.listening => sumMs(WidgetImmersionCategory.listening),
     StudyGoalId.watching => sumMs(WidgetImmersionCategory.watching),
-    StudyGoalId.chars => _sumWindow(source.charsByDay, goal.period, day),
-    StudyGoalId.mined => _sumWindow(goals.minedByDay, goal.period, day),
+    StudyGoalId.chars => _sumWindow(
+      source.charsByDay,
+      goal.period,
+      day,
+      goals.calendar,
+    ),
+    StudyGoalId.mined => _sumWindow(
+      goals.minedByDay,
+      goal.period,
+      day,
+      goals.calendar,
+    ),
     StudyGoalId.reviews => _sumWindow(
       reviewsByDay ?? const <String, int>{},
       goal.period,
       day,
+      goals.calendar,
     ),
   };
 }
@@ -1494,6 +1539,7 @@ List<StudyGoalProgress> computeStudyGoals({
         value: value,
         target: target,
         day: day,
+        calendar: goals.calendar,
         dayValue: (String key) => studyGoalNumerator(
           goal: daily,
           goals: goals,
@@ -1514,10 +1560,15 @@ StudyGoalProgress _splitPeriodGoal({
   required int value,
   required int target,
   required String day,
+  required StatCalendar calendar,
   required int Function(String key) dayValue,
 }) {
   final int unit = goal.metric.isTime ? 60000 : 1;
-  final List<String> window = studyGoalWindowDays(goal.period, day);
+  final List<String> window = studyGoalWindowDays(
+    goal.period,
+    day,
+    calendar: calendar,
+  );
   final List<bool> active = <bool>[
     for (final String k in window) goal.isActiveOn(k),
   ];
@@ -1566,7 +1617,7 @@ StudyGoalProgress _splitPeriodGoal({
   final Map<String, int> amountOf = <String, int>{
     for (int i = 0; i < window.length; i++) window[i]: amounts[i],
   };
-  final String weekStart = StatWindow.weekStartOf(day);
+  final String weekStart = calendar.weekStartOf(day);
   final List<StudyGoalDay> days = <StudyGoalDay>[];
   for (int i = 0; i < 7; i++) {
     final String k = FushiDatabase.statDateKeyPlusDays(weekStart, i);

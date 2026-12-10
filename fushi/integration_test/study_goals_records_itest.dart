@@ -39,6 +39,11 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 截图名前缀（修前 / 修后两轮同一脚本）：`--dart-define=GOALS_PHASE=after`。
 const String _phase = String.fromEnvironment(
   'GOALS_PHASE',
@@ -93,7 +98,7 @@ Future<void> _seedFacts(AppModel appModel) async {
         title: title,
         startAt: begin.millisecondsSinceEpoch,
         endAt: begin.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(begin),
+        dateKey: _kCal.dateKeyOf(begin),
         hour: begin.hour,
         durationMs: Value<int>(minutes * 60 * 1000),
         chars: Value<int>(chars),

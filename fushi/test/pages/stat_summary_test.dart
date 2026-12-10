@@ -4,6 +4,11 @@ import 'package:fushi/src/pages/implementations/stat_summary.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 造一个每日数据点（升序序列的一格）。
 StatDayData _day(String dateKey, int chars, int ms) {
   final StatDayData d = StatDayData(dateKey: dateKey);
@@ -58,8 +63,13 @@ void main() {
     });
 
     test('「今日」重置时刻 = 4：凌晨 2 点按昨日起算，不把日历今日当断档', () {
-      FushiDatabase.statDayResetHour = 4;
-      addTearDown(() => FushiDatabase.statDayResetHour = 0);
+      _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: 0,
+          weekStartDay: _kCal.weekStartDay,
+        ),
+      );
       // 06-19 / 06-18 有记录、日历 06-20 没有；现在是 06-20 02:00 → 统计日仍是 06-19，
       // streak 从「今日」(06-19) 起连 2 天；旧实现合成午夜会把 06-20 当今日、06-19 当
       // 昨日，同样得 2，但 06-19 / 06-17 这种就分叉——见下一断言。

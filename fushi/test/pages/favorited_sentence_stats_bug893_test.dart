@@ -6,6 +6,11 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // BUG-893：阅读统计「收藏语句」计数恒为 0。根因——reader 书内收藏写入端不带 dateKey，
 // 读取端又用 `dateKey != null` 过滤，把所有书内收藏滤光。修复：写入补 dateKey +
 // 读取端回退 `dateKey ?? statDateKey(createdAt)`（createdAt 恒非空，已存无 dateKey 收藏也计入）。
@@ -27,7 +32,7 @@ StatActivityBuckets bucketFavoritedSentences(
   return bucketActivityByDateKey(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
-    ).favoriteSentenceEvents(source: StatSourceKind.book),
+    ).favoriteSentenceEvents(_kCal, source: StatSourceKind.book),
     now,
   );
 }
@@ -40,7 +45,7 @@ StatActivityBuckets bucketVideoFavoritedSentences(
   return bucketActivityByDateKey(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
-    ).favoriteSentenceEvents(source: StatSourceKind.video),
+    ).favoriteSentenceEvents(_kCal, source: StatSourceKind.video),
     now,
   );
 }
@@ -171,7 +176,7 @@ void main() {
       final StatActivityBuckets all = bucketActivityByDateKey(
         StatCounterFacts(
           favoriteSentences: _statRows(favs),
-        ).favoriteSentenceEvents(),
+        ).favoriteSentenceEvents(_kCal),
         now,
       );
       expect(
@@ -213,7 +218,7 @@ void main() {
             '../packages/fushi_engine/lib/stats/stat_facts.dart',
           ).readAsStringSync();
       expect(
-        src.contains('s.dateKey ?? FushiDatabase.statDateKeyOf(s.createdAt)'),
+        src.contains('s.dateKey ?? _kCal.dateKeyOf(s.createdAt)'),
         isTrue,
         reason: 'BUG-893：读取端须回退 createdAt，兼容已存无 dateKey 收藏',
       );

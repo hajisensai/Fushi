@@ -212,7 +212,10 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     );
     final Map<String, int> daily = await _loadRange(game.id, _rangeDays);
     // 会话行的 dateKey 是统计日（BUG-5700），「今日」也按统计日取。
-    final String todayKey = StatWindow(DateTime.now()).todayKey;
+    final String todayKey = StatWindow(
+      DateTime.now(),
+      _appModel.prefsRepo.statCalendar,
+    ).todayKey;
     final Map<String, int> today = await _repo.dailySeconds(
       game.id,
       fromDateKey: todayKey,
@@ -233,7 +236,10 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
 
   /// 查最近 [days] 个统计日（含今日）的每日秒数。
   Future<Map<String, int>> _loadRange(String gameId, int days) {
-    final List<String> keys = StatWindow(DateTime.now()).lastDayKeys(days);
+    final List<String> keys = StatWindow(
+      DateTime.now(),
+      _appModel.prefsRepo.statCalendar,
+    ).lastDayKeys(days);
     return _repo.dailySeconds(
       gameId,
       fromDateKey: keys.first,
@@ -1189,7 +1195,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     final Color? onTone = toned?.onContainer;
     final Color muted = onTone ?? theme.colorScheme.onSurfaceVariant;
     final List<StatDayData> points = buildGalgameRangeChartData(
-      DateTime.now(),
+      StatWindow(DateTime.now(), _appModel.prefsRepo.statCalendar),
       _rangeDays,
       _dailyRange,
     );
@@ -1730,16 +1736,16 @@ class _GalgameHookStatusCard extends StatelessWidget {
   }
 }
 
-/// 纯函数：把最近 [days] 个统计日（以 [end] 所属统计日为最后一天，含当天；
+/// 纯函数：把最近 [days] 个统计日（以窗口 [end] 的今日为最后一天，含当天；
 /// [StatWindow.lastDayKeys]，与会话行 dateKey 同一语义，BUG-5700）的每日秒数铺成
 /// 每日时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]
 /// （秒 × 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
 List<StatDayData> buildGalgameRangeChartData(
-  DateTime end,
+  StatWindow end,
   int days,
   Map<String, int> secondsByDay,
 ) => <StatDayData>[
-  for (final String key in StatWindow(end).lastDayKeys(days))
+  for (final String key in end.lastDayKeys(days))
     StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000,
 ];
 

@@ -80,6 +80,7 @@ final class MangaStudySession {
     if (_suspended()) return;
     _clock ??= StudyClock(
       database: database,
+      calendar: () => prefs.statCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: mediaKey,
       title: title,

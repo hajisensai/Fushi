@@ -131,6 +131,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   StatRange get _range => StatRange.resolve(
     _rangeSelection.value,
     todayKey: _window.todayKey,
+    calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
   );
 
@@ -153,7 +154,10 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// **本轮加载时**的统计窗口：聚合、「各来源」谓词、时段卡谓词全部用这一个
   /// （BUG-2219：此前聚合用加载时刻、卡片谓词点击时现算，跨午夜后「今日」卡的数
   /// 与明细对不上）。跨午夜由 [_midnightReload] 触发整页重聚合。
-  StatWindow _window = StatWindow(DateTime.now());
+  late StatWindow _window = StatWindow(
+    DateTime.now(),
+    appModelNoUpdate.prefsRepo.statCalendar,
+  );
   Timer? _midnightReload;
 
   // 聚合数据
@@ -233,7 +237,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// 到下一个本地午夜整页重聚合（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
+    _midnightReload = Timer(_window.untilNextBoundary(now), () {
       if (mounted) unawaited(_loadFromDatabase());
     });
   }
@@ -253,7 +257,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   Future<void> _loadFromDatabase() async {
     final DateTime now = DateTime.now();
-    _window = StatWindow(now);
+    _window = StatWindow(now, appModelNoUpdate.prefsRepo.statCalendar);
     _armMidnightReload(now);
     try {
       final db = appModelNoUpdate.database;
@@ -269,6 +273,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       final String goalFactsFrom = studyGoalStatsCharsFactsFrom(
         studyGoalStatsCharsGoal(appModelNoUpdate.prefsRepo.studyGoals),
         _window.todayKey,
+        _window.calendar,
       );
       final Future<StatFacts> factsF = loadStatFacts(
         db,
@@ -311,9 +316,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       // 收藏语句：非视频来源（书内 / 有声书 / 歌词）都归阅读统计；无 dateKey 的
       // 旧收藏按创建日归桶（BUG-893，判据在 [StatCounterFacts.favoriteSentenceEvents]）。
       _favoritedSentenceEvents = counterFacts
-          .favoriteSentenceEvents(source: StatSourceKind.book)
+          .favoriteSentenceEvents(_window.calendar, source: StatSourceKind.book)
           .toList();
-      _favorited = bucketActivityByDateKey(_favoritedEvents, now);
+      _favorited = bucketActivityByDateKey(_favoritedEvents, _window);
       // 查词/制卡 per-book 计数：汇总用 lookupCount 分桶，per-book tile 按 title
       // 聚合（无书查词 title='' 跳过，只进汇总）。
       final List<LookupMiningCounterRow> counters = counterFacts
@@ -381,7 +386,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     // 且与本周不重叠、近 30 天恰 30 天），本页不再自己算日期；且只用本轮加载时的
     // 那一个窗口（BUG-2219）。
     final StatWindow w = _window;
-    final DateTime now = w.now;
 
     _todayChars = 0;
     _todayMs = 0;
@@ -453,7 +457,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
         if (!entry.value.isEmpty) activeDayKeys.add(entry.key);
       }
     }
-    _streak = computeReadingStreak(activeDayKeys, now);
+    _streak = computeReadingStreak(activeDayKeys, _window.todayKey);
   }
 
   /// 范围派生量（纯内存，范围一变就重算，不重查 DB）：范围逐日数据 → 趋势 /
@@ -618,8 +622,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   Widget _buildCalendarSection() => buildStatRangeCalendarSection(
     context,
     byDay: _byDay,
-    now: _window.now,
-    weekKeys: _window.lastDayKeys(7),
+    window: _window,
     onDaySelected: (String dateKey) => _rangeSelection.value =
         StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
   );
@@ -953,7 +956,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     return _card(
       title: t.stat_today,
       trailing: Text(
-        statTodayKey(),
+        _window.todayKey,
         style: tokens.type.metadata.copyWith(color: scheme.onSurfaceVariant),
       ),
       child: Column(
@@ -1136,6 +1139,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     final List<StatTrendPoint> points = aggregateTrend(
       _dailyData,
       _trendGranularity,
+      _window.calendar,
     );
     final List<double> values = points
         .map((StatTrendPoint p) => trendMetricValue(p, _trendMetric))

@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/srs_stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_dashboard.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
+import 'package:fushi/src/models/app_model.dart' show appProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -951,6 +952,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
           SrsCalendarHeatmap(
             countsByDay: data.countsByDay,
             today: data.today,
+            calendar: ref.read(appProvider).prefsRepo.statCalendar,
             dayLabel: _ymd,
             monthLabel: _month,
           ),

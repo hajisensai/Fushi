@@ -4,6 +4,11 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 贡献热力图纯模型 [buildStatHeatmap] 的单测：窗口/周对齐、等级分桶、未来日占位，
 /// 以及翻页偏移 [maxHeatmapPageOffset]、格子命中 [hitStatHeatmapCell]。
 void main() {
@@ -15,6 +20,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 10,
       );
       expect(m.weeks.length, 10);
@@ -28,6 +34,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 4,
       );
       for (final List<StatHeatmapCell> col in m.weeks) {
@@ -41,6 +48,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       final List<StatHeatmapCell> lastCol = m.weeks.last;
@@ -53,11 +61,20 @@ void main() {
     });
 
     test('周起始日 = 周日：每列从周日起，末列今天之后是未来占位', () {
-      StatWindow.weekStartDay = DateTime.sunday;
-      addTearDown(() => StatWindow.weekStartDay = DateTime.monday);
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: _kCal.dayResetHour,
+          weekStartDay: DateTime.monday,
+        ),
+      );
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       final List<StatHeatmapCell> lastCol = m.weeks.last;
@@ -71,6 +88,7 @@ void main() {
         maxHeatmapPageOffset(
           valueByDateKey: const <String, int>{'2026-07-05': 1},
           now: now,
+          calendar: _kCal,
           weeks: 3,
         ),
         0,
@@ -78,12 +96,18 @@ void main() {
     });
 
     test('「今日」重置时刻 = 4：凌晨 2 点的今日格是日历昨日，格子 key 仍是日历日', () {
-      FushiDatabase.statDayResetHour = 4;
-      addTearDown(() => FushiDatabase.statDayResetHour = 0);
+      _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: 0,
+          weekStartDay: _kCal.weekStartDay,
+        ),
+      );
       // 2026-07-16（周四）02:00 → 统计今日 = 07-15（周三）。
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{'2026-07-15': 7, '2026-07-13': 3},
         now: DateTime(2026, 7, 16, 2),
+        calendar: _kCal,
         weeks: 3,
       );
       final List<StatHeatmapCell> lastCol = m.weeks.last;
@@ -100,6 +124,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{todayKey: 5000},
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       expect(m.maxValue, 5000);
@@ -122,6 +147,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: values,
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       final Map<String, int> levels = <String, int>{
@@ -151,6 +177,7 @@ void main() {
           statDateKey(d3): 60,
         },
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       expect(m.maxValue, 100);
@@ -175,6 +202,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{ancient: 9999},
         now: now,
+        calendar: _kCal,
         weeks: 4,
       );
       expect(m.maxValue, 0); // 窗口内无数据
@@ -191,6 +219,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 3,
         weekOffset: 3,
       );
@@ -205,6 +234,7 @@ void main() {
       final StatHeatmapModel prev = buildStatHeatmap(
         valueByDateKey: const <String, int>{},
         now: now,
+        calendar: _kCal,
         weeks: 3,
       );
       // offset=3 屏的末列周一 = offset=0 屏首列周一往前推 0（相邻拼接），二者不重叠。
@@ -255,6 +285,7 @@ void main() {
         maxHeatmapPageOffset(
           valueByDateKey: const <String, int>{},
           now: now,
+          calendar: _kCal,
           weeks: 17,
         ),
         0,
@@ -268,6 +299,7 @@ void main() {
         maxHeatmapPageOffset(
           valueByDateKey: <String, int>{k: 100},
           now: now,
+          calendar: _kCal,
           weeks: 17,
         ),
         0,
@@ -280,6 +312,7 @@ void main() {
       final int off = maxHeatmapPageOffset(
         valueByDateKey: <String, int>{k: 5},
         now: now,
+        calendar: _kCal,
         weeks: 4,
       );
       expect(off % 4, 0);
@@ -288,6 +321,7 @@ void main() {
       final StatHeatmapModel m = buildStatHeatmap(
         valueByDateKey: <String, int>{k: 5},
         now: now,
+        calendar: _kCal,
         weeks: 4,
         weekOffset: off,
       );

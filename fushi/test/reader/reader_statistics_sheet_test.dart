@@ -1,3 +1,4 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,11 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, LookupMiningCounterRow, kActivityMediaBook;
 import 'package:fushi_audio/fushi_audio.dart' show StudySessionTotals;
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 StatFact _fact({
   required String dateKey,
@@ -57,7 +63,7 @@ void main() {
   group('summarizeReaderBookStats', () {
     test('按本书身份切片：今日 + 累计 + 今日查词/制卡；legacy 无身份行按 title 回退', () {
       final DateTime now = DateTime(2026, 9, 6, 12);
-      final String today = FushiDatabase.statDateKeyOf(now);
+      final String today = _kCal.dateKeyOf(now);
       final ReaderBookStatTotals totals = summarizeReaderBookStats(
         <StatFact>[
           _fact(dateKey: today, chars: 1000, ms: 60000),
@@ -83,7 +89,7 @@ void main() {
         ],
         bookKey: 'book-1',
         title: 'Book',
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(totals.todayChars, 1000);
       expect(totals.todayMs, 60000);
@@ -95,7 +101,7 @@ void main() {
 
     test('近 7 天逐日序列：恰 7 项升序、末项今天、断读补 0、窗口外与其它书不计', () {
       final DateTime now = DateTime(2026, 9, 6, 12);
-      final String today = FushiDatabase.statDateKeyOf(now);
+      final String today = _kCal.dateKeyOf(now);
       final String twoDaysAgo = FushiDatabase.statDateKeyPlusDays(today, -2);
       final String eightDaysAgo = FushiDatabase.statDateKeyPlusDays(today, -8);
       final ReaderBookStatTotals totals = summarizeReaderBookStats(
@@ -111,7 +117,7 @@ void main() {
         ],
         bookKey: 'book-1',
         title: 'Book',
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       final List<ReaderBookDayStat> week = totals.last7Days;
       expect(week, hasLength(7));
@@ -278,7 +284,7 @@ void main() {
 
     test('summarizeReaderBookStats 同时累加页数', () {
       final DateTime now = DateTime(2026, 11, 7, 12);
-      final String today = FushiDatabase.statDateKeyOf(now);
+      final String today = _kCal.dateKeyOf(now);
       final ReaderBookStatTotals totals = summarizeReaderBookStats(
         <StatFact>[
           _fact(dateKey: today, chars: 0, ms: 60000, pages: 7),
@@ -287,7 +293,7 @@ void main() {
         ],
         bookKey: 'book-1',
         title: null,
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(totals.todayPages, 7);
       expect(totals.allPages, 12);

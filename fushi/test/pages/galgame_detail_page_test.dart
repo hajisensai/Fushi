@@ -27,6 +27,11 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// galgame 详情页守卫（契约 §4.2）：三个 tab 渲染 + 统计 KPI 由会话事实表现算。
 void main() {
   setUp(() {
@@ -444,9 +449,14 @@ void main() {
   });
 
   test('buildGalgameRangeChartData 按统计日切：重置整点 > 0 时凌晨仍属前一天（BUG-5700）', () {
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 4;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final List<StatDayData> data = buildGalgameRangeChartData(
       DateTime(2026, 7, 7, 2),
       7,

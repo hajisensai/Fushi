@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_period.dart';
@@ -5,6 +6,11 @@ import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, StudyGoalId;
 import 'package:fushi/src/stats/study_goals.dart'
     show studyGoalStatsCharsFactsFrom;
+
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// 目标周期的窗口：每日 = 当天；每周 = 本自然周（周一起，与 [StatWindow.inWeek] /
 /// [StatWindow.weekStartOf] 同一个「本周」）；每月 = 本日历月 1 日起。
@@ -26,7 +32,11 @@ void main() {
   group('studyGoalWindowStart / Contains', () {
     test('daily = the day itself', () {
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.daily, '2026-08-29'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.daily,
+          '2026-08-29',
+          calendar: _kCal,
+        ),
         '2026-08-29',
       );
       expect(
@@ -34,6 +44,7 @@ void main() {
           StudyGoalPeriod.daily,
           '2026-08-29',
           '2026-08-28',
+          calendar: _kCal,
         ),
         isFalse,
       );
@@ -41,21 +52,37 @@ void main() {
 
     test('weekly = Monday..day (2026-08-29 is a Saturday)', () {
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-29'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-08-29',
+          calendar: _kCal,
+        ),
         '2026-08-24',
       );
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-24'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-08-24',
+          calendar: _kCal,
+        ),
         '2026-08-24',
       );
       // 周日仍属上周一开始的那周。
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-30'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-08-30',
+          calendar: _kCal,
+        ),
         '2026-08-24',
       );
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-29'),
-        StatWindow.weekStartOf('2026-08-29'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-08-29',
+          calendar: _kCal,
+        ),
+        _kCal.weekStartOf('2026-08-29'),
       );
       for (final (String key, bool inside) in <(String, bool)>[
         ('2026-08-23', false),
@@ -64,7 +91,12 @@ void main() {
         ('2026-08-30', false), // 未来日期不算
       ]) {
         expect(
-          studyGoalWindowContains(StudyGoalPeriod.weekly, '2026-08-29', key),
+          studyGoalWindowContains(
+            StudyGoalPeriod.weekly,
+            '2026-08-29',
+            key,
+            calendar: _kCal,
+          ),
           inside,
           reason: key,
         );
@@ -74,18 +106,30 @@ void main() {
     test('weekly window crosses a month boundary', () {
       // 2026-09-02 是周三 → 本周一 = 2026-08-31。
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-09-02'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-09-02',
+          calendar: _kCal,
+        ),
         '2026-08-31',
       );
     });
 
     test('monthly = 1st of the calendar month..day', () {
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.monthly, '2026-08-29'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.monthly,
+          '2026-08-29',
+          calendar: _kCal,
+        ),
         '2026-08-01',
       );
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.monthly, '2026-09-01'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.monthly,
+          '2026-09-01',
+          calendar: _kCal,
+        ),
         '2026-09-01',
       );
       expect(
@@ -93,6 +137,7 @@ void main() {
           StudyGoalPeriod.monthly,
           '2026-09-01',
           '2026-08-31',
+          calendar: _kCal,
         ),
         isFalse,
       );
@@ -101,43 +146,63 @@ void main() {
           StudyGoalPeriod.monthly,
           '2026-12-31',
           '2026-12-01',
+          calendar: _kCal,
         ),
         isTrue,
       );
     });
   });
 
-  group('week start (StatWindow.weekStartDay)', () {
-    tearDown(() => StatWindow.weekStartDay = DateTime.monday);
+  group('week start (_kCal.weekStartDay)', () {
+    tearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.monday,
+      ),
+    );
 
     // 2026-08-29 是周六，2026-08-30 是周日。
     test('Sunday start: the week of a Saturday begins the Sunday before', () {
-      StatWindow.weekStartDay = DateTime.sunday;
-      expect(StatWindow.weekStartOf('2026-08-29'), '2026-08-23');
-      expect(StatWindow.weekStartOf('2026-08-30'), '2026-08-30');
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
+      expect(_kCal.weekStartOf('2026-08-29'), '2026-08-23');
+      expect(_kCal.weekStartOf('2026-08-30'), '2026-08-30');
       expect(
-        studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-29'),
+        studyGoalWindowStart(
+          StudyGoalPeriod.weekly,
+          '2026-08-29',
+          calendar: _kCal,
+        ),
         '2026-08-23',
       );
     });
 
     test('Saturday start: a Saturday starts its own week', () {
-      StatWindow.weekStartDay = DateTime.saturday;
-      expect(StatWindow.weekStartOf('2026-08-29'), '2026-08-29');
-      expect(StatWindow.weekStartOf('2026-08-28'), '2026-08-22');
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.saturday,
+      );
+      expect(_kCal.weekStartOf('2026-08-29'), '2026-08-29');
+      expect(_kCal.weekStartOf('2026-08-28'), '2026-08-22');
       expect(
         studyGoalWindowContains(
           StudyGoalPeriod.weekly,
           '2026-08-30',
           '2026-08-28',
+          calendar: _kCal,
         ),
         isFalse,
       );
     });
 
     test('StatWindow.weekFromKey follows the week start', () {
-      StatWindow.weekStartDay = DateTime.sunday;
-      final StatWindow w = StatWindow(DateTime(2026, 8, 29, 12));
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
+      final StatWindow w = StatWindow(DateTime(2026, 8, 29, 12), _kCal);
       expect(w.weekFromKey, '2026-08-23');
       expect(w.prevWeekFromKey, '2026-08-16');
       expect(w.inWeek('2026-08-23'), isTrue);
@@ -153,19 +218,35 @@ void main() {
       target: 1000,
     );
     // 2026-08-29 是周六：周窗口从 08-24（周一）起，月窗口从 08-01 起。
-    expect(studyGoalStatsCharsFactsFrom(null, '2026-08-29'), '2026-08-29');
     expect(
-      studyGoalStatsCharsFactsFrom(chars(StudyGoalPeriod.daily), '2026-08-29'),
+      studyGoalStatsCharsFactsFrom(null, '2026-08-29', _kCal),
       '2026-08-29',
     );
     expect(
-      studyGoalStatsCharsFactsFrom(chars(StudyGoalPeriod.weekly), '2026-08-29'),
-      studyGoalWindowStart(StudyGoalPeriod.weekly, '2026-08-29'),
+      studyGoalStatsCharsFactsFrom(
+        chars(StudyGoalPeriod.daily),
+        '2026-08-29',
+        _kCal,
+      ),
+      '2026-08-29',
+    );
+    expect(
+      studyGoalStatsCharsFactsFrom(
+        chars(StudyGoalPeriod.weekly),
+        '2026-08-29',
+        _kCal,
+      ),
+      studyGoalWindowStart(
+        StudyGoalPeriod.weekly,
+        '2026-08-29',
+        calendar: _kCal,
+      ),
     );
     expect(
       studyGoalStatsCharsFactsFrom(
         chars(StudyGoalPeriod.monthly),
         '2026-08-29',
+        _kCal,
       ),
       '2026-08-01',
     );

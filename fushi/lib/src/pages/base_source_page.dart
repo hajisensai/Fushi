@@ -2086,7 +2086,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       reading: reading,
       glossary: fields['glossary'] ?? '',
       sourceType: dictionarySourceType,
-      dateKey: statTodayKey(),
+      dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
       bookKey: favIdentity?.bookKey,
       title: favIdentity?.title ?? '',
       sentence: favContext?.sentence ?? '',

@@ -109,7 +109,10 @@ class StudyGoalSheetData {
 Future<StudyGoalSheetData> loadStudyGoalSheetData(
   StudyGoalHost appModel,
 ) async {
-  final StatWindow window = StatWindow(DateTime.now());
+  final StatWindow window = StatWindow(
+    DateTime.now(),
+    appModel.prefsRepo.statCalendar,
+  );
   final List<String> candidates = await loadStudyGoalCandidateLanguages(
     appModel.database,
     appModel.prefsRepo,
@@ -295,7 +298,7 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
   String _periodHint() => switch (_period) {
     StudyGoalPeriod.daily => t.study_goal_sheet_period_daily_hint,
     StudyGoalPeriod.weekly => t.study_goal_sheet_period_weekly_hint(
-      day: studyGoalWeekdayName(StatWindow.weekStartDay),
+      day: studyGoalWeekdayName(widget.appModel.prefsRepo.statWeekStart),
     ),
     StudyGoalPeriod.monthly => t.study_goal_sheet_period_monthly_hint,
   };

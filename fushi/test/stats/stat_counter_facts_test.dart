@@ -4,6 +4,11 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 统计中心「总览」tab 的查词 / 制卡 / 收藏数字（此前总览只有时长与字数，这四个
 /// 每天都在动的数字一个都看不到，只能逐个域 tab 翻）。
 ///
@@ -137,19 +142,19 @@ void main() {
       // 收藏句的 source 是另一个值域（book/video/audiobook/lyrics/game），阅读域
       // 必须同时排除 video 与 game——漏排哪个，那条就在两个域各计一次。
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.video)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.video)),
         1,
       );
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.game)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.game)),
         1,
       );
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.book)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.book)),
         2,
         reason: '书内那条 + 有声书那条（有声书/歌词都算阅读）',
       );
-      expect(_sum(facts.favoriteSentenceEvents()), 4);
+      expect(_sum(facts.favoriteSentenceEvents(_kCal)), 4);
     });
 
     test('per-book 计数行切片给 tile 用（阅读页按 title 聚合）', () {
@@ -166,7 +171,8 @@ void main() {
           '查词': (StatSourceKind? s) => facts.lookupEvents(source: s),
           '制卡': (StatSourceKind? s) => facts.minedEvents(source: s),
           '收藏词': (StatSourceKind? s) => facts.favoriteWordEvents(source: s),
-          '收藏句': (StatSourceKind? s) => facts.favoriteSentenceEvents(source: s),
+          '收藏句': (StatSourceKind? s) =>
+              facts.favoriteSentenceEvents(_kCal, source: s),
         };
     flows.forEach((
       String name,
@@ -213,6 +219,6 @@ void main() {
     expect(StatCounterFacts.empty.lookupEvents(), isEmpty);
     expect(StatCounterFacts.empty.minedEvents(), isEmpty);
     expect(StatCounterFacts.empty.favoriteWordEvents(), isEmpty);
-    expect(StatCounterFacts.empty.favoriteSentenceEvents(), isEmpty);
+    expect(StatCounterFacts.empty.favoriteSentenceEvents(_kCal), isEmpty);
   });
 }

@@ -20,6 +20,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -41,7 +46,10 @@ void main() {
   });
 
   tearDown(() async {
-    StatWindow.weekStartDay = DateTime.monday;
+    _kCal = StatCalendar(
+      dayResetHour: _kCal.dayResetHour,
+      weekStartDay: DateTime.monday,
+    );
     await db.close();
     if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
   });
@@ -51,7 +59,7 @@ void main() {
         candidateLanguages: const <String>['ja', 'zh'],
         daily: const <StatFact>[],
         mediaLanguages: const <String, String>{},
-        window: StatWindow(DateTime(2026, 11, 20)),
+        window: StatWindow(DateTime(2026, 11, 20), _kCal),
       );
 
   Finder byKey(String key) => find.byKey(ValueKey<String>(key));
@@ -127,7 +135,10 @@ void main() {
   testWidgets('period hint explains each period; active days for all', (
     WidgetTester tester,
   ) async {
-    StatWindow.weekStartDay = DateTime.sunday;
+    _kCal = StatCalendar(
+      dayResetHour: _kCal.dayResetHour,
+      weekStartDay: DateTime.sunday,
+    );
     await open(tester);
     expect(byKey('study-goal-days'), findsOneWidget);
     expect(find.text(t.study_goal_sheet_active_days_hint), findsOneWidget);

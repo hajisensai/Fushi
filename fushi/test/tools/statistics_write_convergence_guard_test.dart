@@ -101,7 +101,7 @@ const List<String> kStatPages = <String>[
   // 桌面 / 安卓小组件快照（#2819）：今日 / 近 7 / 35 天按 StatWindow 切 loadStatFacts，
   // 与首页「今日」卡同口径；属窗口统计消费方，受 ④ 管辖。
   'lib/src/platform/widget_snapshot_source.dart',
-  // 小组件快照纯函数：周目标分子按 StatWindow.weekStartOf 取本自然周起点
+  // 小组件快照纯函数：周目标分子按（各配置自己的）StatCalendar.weekStartOf 取本自然周起点
   // （反馈 CjIr9RGSCe），不得自算周窗口。
   'lib/src/platform/widget_snapshot.dart',
   // 副屏伴侣「今日」摘要：今日阅读 / 观看 / 收听按 StatWindow 切 loadStatFacts，与
@@ -109,18 +109,18 @@ const List<String> kStatPages = <String>[
   'lib/src/second_screen/companion/companion_main_services.dart',
   // 目标编辑面板：「近 7 天日均」提示按 StatWindow.lastDayKeys 取窗口，与目标分子同口径。
   'lib/src/pages/implementations/study_goal_edit_sheet.dart',
-  // 「周从哪天开始」偏好写进 StatWindow.weekStartDay（与 statDayResetHour 同一条
-  // PrefMirror `stats.dayBoundary`，由偏好仓库登记），不自己切窗口。
+  // 「周从哪天开始」/ 日界经偏好仓库的 statCalendar 按值交给 StatWindow（没有进程级
+  // 镜像，拍板 design-widget-profile-stat-window），不自己切窗口。
   'lib/src/models/preferences_repository.dart',
-  // 统计范围条的周桶按 StatWindow.weekStartOf 取周起点（跟「周从哪天开始」）。
+  // 统计范围条的周桶按 StatCalendar.weekStartOf 取周起点（跟「周从哪天开始」）。
   'lib/src/pages/implementations/stat_range_bar.dart',
-  // 设置「你的目标」行首进度环：缓存键带 StatWindow.weekStartDay，分子同目标口径。
+  // 设置「你的目标」行首进度环：缓存键带窗口的 StatCalendar，分子同目标口径。
   'lib/src/settings/settings_schema_study_goals.dart',
-  // 热力图（统计页贡献图 / 复习日历）的列从「周从哪天开始」起：StatWindow.dayOfWeek /
+  // 热力图（统计页贡献图 / 复习日历）的列从「周从哪天开始」起：StatCalendar.dayOfWeek /
   // weekStartOfDay，不自己假设周一。
   'lib/src/utils/components/stat_contribution_heatmap.dart',
   'lib/src/pages/implementations/srs_stat_charts.dart',
-  // 趋势图的周桶 = StatWindow.weekStartOf（与「本周」同一个周起始日，不再是 ISO 周）。
+  // 趋势图的周桶 = StatCalendar.weekStartOf（与「本周」同一个周起始日，不再是 ISO 周）。
   'lib/src/pages/implementations/stat_trends.dart',
 ];
 

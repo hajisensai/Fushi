@@ -62,7 +62,10 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
 
   /// **本轮加载时**的统计窗口：聚合（[computeVideoStats]）与时段卡谓词同一个
   /// （BUG-2219）；跨午夜由 [_midnightReload] 整页重聚合。
-  StatWindow _window = StatWindow(DateTime.now());
+  late StatWindow _window = StatWindow(
+    DateTime.now(),
+    appModelNoUpdate.prefsRepo.statCalendar,
+  );
   Timer? _midnightReload;
 
   /// 观看域日面事实行（loadStatFacts 的 dailyVideos 切片）：时段明细 sheet 的
@@ -116,6 +119,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   StatRange get _range => StatRange.resolve(
     _rangeSelection.value,
     todayKey: _window.todayKey,
+    calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
   );
 
@@ -145,7 +149,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     _rangeVideos = computeVideoStats(
       stats: _videoFacts.where((StatFact f) => range.contains(f.dateKey)),
       completed: const <DateTime>[],
-      now: _window.now,
+      window: _window,
       counters: _counterRows
           .where((LookupMiningCounterRow r) => range.contains(r.dateKey))
           .toList(),
@@ -159,7 +163,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   /// 到下一个本地午夜整页重聚合（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
+    _midnightReload = Timer(_window.untilNextBoundary(now), () {
       if (mounted) unawaited(_loadFromDatabase());
     });
   }
@@ -228,7 +232,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       };
       _primaryCollectionByEntry = await db.getPrimaryCollectionIdByEntry();
       final DateTime now = DateTime.now();
-      _window = StatWindow(now);
+      _window = StatWindow(now, appModelNoUpdate.prefsRepo.statCalendar);
       _armMidnightReload(now);
       // 计数面（查词 / 制卡 / 收藏）与事实面同一次加载：总览 tab 的跨域数字必须
       // 恰好等于阅读 tab 与本 tab 之和，各页各查一遍就会在口径漂移时静默对不上。
@@ -261,13 +265,16 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
           .toList();
       _completedEvents = <(String, int)>[
         for (final DateTime at in completed)
-          (FushiDatabase.statDateKeyOf(at), 1),
+          (_window.calendar.dateKeyOf(at), 1),
       ];
       _favoritedEvents = counterFacts
           .favoriteWordEvents(source: StatSourceKind.video)
           .toList();
       _favoritedSentenceEvents = counterFacts
-          .favoriteSentenceEvents(source: StatSourceKind.video)
+          .favoriteSentenceEvents(
+            _window.calendar,
+            source: StatSourceKind.video,
+          )
           .toList();
       // 视频来源收藏语句（video / web）。BUG-893 的读取端回退此前只修了阅读侧：
       // 本页旧判据是 `dateKey != null`，写入端补 dateKey 之前存下的视频收藏一条不
@@ -284,6 +291,10 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
           _favoritedSentenceEvents.isNotEmpty;
       _loadHourlyData(facts);
       _computeRangeVideos();
+    } on PrefsNotLoadedError {
+      // 偏好没装载是生命周期错误，不是「加载失败」：不当错误态展示、不吞（窗口的
+      // 统计历法读自偏好）。
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoStatisticsPage.load', e, stack);
       _error = e.toString();
@@ -338,8 +349,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     final Widget hero = buildStatRangeCalendarSection(
       context,
       byDay: _byDay,
-      now: _window.now,
-      weekKeys: _window.lastDayKeys(7),
+      window: _window,
       onDaySelected: (String dateKey) => _rangeSelection.value =
           StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
     );

@@ -30,7 +30,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsRow;
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
 
@@ -484,7 +484,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
 }
 
 /// 一周从星期几开始（周一 / 周日 / 周六）：每周目标、首页「今日」格与统计的「本周」
-/// 共用（[StatWindow.weekStartDay]）。
+/// 共用（[StatCalendar.weekStartDay]，`PreferencesRepository.statCalendar`）。
 SettingsSegmentedItem<int> _weekStartItem() {
   return SettingsSegmentedItem<int>(
     id: 'study_goals.week_start',
@@ -647,7 +647,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
 
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
-    final StatWindow window = StatWindow(DateTime.now());
+    final StatWindow window = StatWindow(
+      DateTime.now(),
+      _appModel.prefsRepo.statCalendar,
+    );
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
@@ -662,11 +665,16 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   /// [goal] 今天（它自己的周期窗口）的进度；还没加载完、或是复习目标但复习数不可得
   /// 时为 null。
   StudyGoalProgress? progressOf(StudyGoal goal, BuildContext context) {
-    final StatWindow? window = _window;
-    if (window == null) return null;
+    final StatWindow? loaded = _window;
+    if (loaded == null) return null;
     final List<StudyGoal> goals = _appModel.prefsRepo.studyGoals;
-    // 周起始日也进键：改了「一周从星期几开始」，每周目标的窗口跟着变。
-    final String key = '${StatWindow.weekStartDay}|${encodeStudyGoals(goals)}';
+    // 历法也进键：改了「一周从星期几开始」/ 日界，每周目标的窗口跟着变——窗口按加载时刻
+    // 与此刻的历法重建（目标与历法同一份配置）。
+    final StatCalendar calendar = _appModel.prefsRepo.statCalendar;
+    final StatWindow window = loaded.calendar == calendar
+        ? loaded
+        : StatWindow(loaded.now, calendar);
+    final String key = '$calendar|${encodeStudyGoals(goals)}';
     if (key != _goalsKey) {
       _goalsKey = key;
       final WidgetGoalsInput input = buildStudyGoalsInput(

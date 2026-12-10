@@ -115,6 +115,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
       clockFactory: ({required String mediaKey, required String title}) =>
           StudyClockWebPort(
             database: app.database,
+            calendar: () => app.prefsRepo.statCalendar,
             mediaKey: mediaKey,
             title: title,
             idleTimeout: app.prefsRepo.readingIdleTimeout,

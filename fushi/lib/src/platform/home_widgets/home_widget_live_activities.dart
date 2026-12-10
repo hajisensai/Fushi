@@ -174,7 +174,7 @@ class HomeWidgetLiveActivities {
           createdAt: DateTime.now(),
           bookKey: book.bookKey,
           source: SentenceSourceKind.audiobook.dbValue,
-          dateKey: statTodayKey(),
+          dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
         ),
       );
       _currentFavorited = true;

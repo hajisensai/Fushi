@@ -9,6 +9,7 @@ export 'src/database/collection_order.dart';
 export 'src/database/collection_organize.dart';
 export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
+export 'src/database/stat_calendar.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
 export 'src/database/galgame_cover_origin.dart';

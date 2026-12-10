@@ -1,9 +1,15 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
 import 'package:fushi/src/stats/stat_window.dart';
+
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 StatDayData _day(String dateKey, int chars, int ms) =>
     StatDayData(dateKey: dateKey)
@@ -142,20 +148,28 @@ void main() {
 
     test('weeks around DST starts stay separate buckets', () {
       // 2026-03-08 美国 / 2026-03-29 欧洲开始夏令时：前后各一周必须是两个桶。
-      final List<StatTrendPoint> us = aggregateTrend(<StatDayData>[
-        _day('2026-03-05', 1, 0), // W10（周四，夏令时前）
-        _day('2026-03-12', 2, 0), // W11（周四，夏令时后）
-      ], StatTrendGranularity.weekly);
+      final List<StatTrendPoint> us = aggregateTrend(
+        <StatDayData>[
+          _day('2026-03-05', 1, 0), // W10（周四，夏令时前）
+          _day('2026-03-12', 2, 0), // W11（周四，夏令时后）
+        ],
+        StatTrendGranularity.weekly,
+        _kCal,
+      );
       // 周桶键 = 该周第一天（默认周一，[StatWindow.weekStartOf]），横轴标签仍是 ISO 周号。
       expect(us.map((StatTrendPoint p) => p.bucketKey), <String>[
         '2026-03-02',
         '2026-03-09',
       ]);
       expect(us.map((StatTrendPoint p) => p.label), <String>['W10', 'W11']);
-      final List<StatTrendPoint> eu = aggregateTrend(<StatDayData>[
-        _day('2026-03-26', 1, 0), // W13
-        _day('2026-04-02', 2, 0), // W14
-      ], StatTrendGranularity.weekly);
+      final List<StatTrendPoint> eu = aggregateTrend(
+        <StatDayData>[
+          _day('2026-03-26', 1, 0), // W13
+          _day('2026-04-02', 2, 0), // W14
+        ],
+        StatTrendGranularity.weekly,
+        _kCal,
+      );
       expect(eu.map((StatTrendPoint p) => p.bucketKey), <String>[
         '2026-03-23',
         '2026-03-30',
@@ -203,6 +217,7 @@ void main() {
       final List<StatTrendPoint> pts = aggregateTrend(
         daily,
         StatTrendGranularity.daily,
+        _kCal,
       );
       expect(pts.length, 3);
       expect(pts[0].chars, 100);
@@ -216,6 +231,7 @@ void main() {
         final List<StatTrendPoint> pts = aggregateTrend(
           daily,
           StatTrendGranularity.weekly,
+          _kCal,
         );
         expect(pts.length, 2);
         expect(pts[0].bucketKey, '2026-06-15');
@@ -228,14 +244,26 @@ void main() {
     );
 
     test('weekly buckets follow the week start setting (Sunday)', () {
-      StatWindow.weekStartDay = DateTime.sunday;
-      addTearDown(() => StatWindow.weekStartDay = DateTime.monday);
+      _kCal = StatCalendar(
+        dayResetHour: _kCal.dayResetHour,
+        weekStartDay: DateTime.sunday,
+      );
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: _kCal.dayResetHour,
+          weekStartDay: DateTime.monday,
+        ),
+      );
       // 周日起：06-14（日）… 06-20（六）一周，06-21（日）起下一周。
-      final List<StatTrendPoint> pts = aggregateTrend(<StatDayData>[
-        _day('2026-06-15', 100, 0),
-        _day('2026-06-20', 200, 0),
-        _day('2026-06-21', 300, 0),
-      ], StatTrendGranularity.weekly);
+      final List<StatTrendPoint> pts = aggregateTrend(
+        <StatDayData>[
+          _day('2026-06-15', 100, 0),
+          _day('2026-06-20', 200, 0),
+          _day('2026-06-21', 300, 0),
+        ],
+        StatTrendGranularity.weekly,
+        _kCal,
+      );
       expect(pts.map((StatTrendPoint p) => p.bucketKey), <String>[
         '2026-06-14',
         '2026-06-21',
@@ -256,6 +284,7 @@ void main() {
       final List<StatTrendPoint> pts = aggregateTrend(
         twoMonths,
         StatTrendGranularity.monthly,
+        _kCal,
       );
       expect(pts.length, 2);
       expect(pts[0].bucketKey, '2026-05');
@@ -269,6 +298,7 @@ void main() {
       final List<StatTrendPoint> pts = aggregateTrend(
         daily,
         StatTrendGranularity.weekly,
+        _kCal,
       );
       // W25: 300 字 / 2 小时 = 150 cph。
       expect(pts[0].cph, closeTo(150, 0.001));
@@ -276,7 +306,7 @@ void main() {
 
     test('empty input yields empty', () {
       expect(
-        aggregateTrend(<StatDayData>[], StatTrendGranularity.weekly),
+        aggregateTrend(<StatDayData>[], StatTrendGranularity.weekly, _kCal),
         isEmpty,
       );
     });

@@ -51,6 +51,7 @@ import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
+import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -4379,20 +4380,6 @@ base class FushiDatabase extends _$FushiDatabase
   static const String statSourceBook = 'book';
   static const String statSourceVideo = 'video';
 
-  /// 统计日分组键（本地时区 `yyyy-MM-dd`）的**唯一权威派生**（P4 写侧收敛 A 组）。
-  /// app 层 `statDateKey` / 视频桶拆分等统计写入面的 dateKey 一律直接或间接走
-  /// 这里，别再各自格式化一份。委托 [_FushiDbStatistics.statDateKeyOf]（复合
-  /// 入口 recordReadingSession / recordMiningEvent 在 DB 层派生 dateKey 用的
-  /// 同一实现）。
-  static String statDateKeyOf(DateTime d) =>
-      _FushiDbStatistics.statDateKeyOf(d);
-
-  /// 「统计日」重置整点（0..23，默认 0）——「今日」从几点开始；见
-  /// [_FushiDbStatistics.statDayResetHour]。偏好键 [kStatDayResetHourPrefKey]。
-  static int get statDayResetHour => _FushiDbStatistics.statDayResetHour;
-  static set statDayResetHour(int hour) =>
-      _FushiDbStatistics.statDayResetHour = hour;
-
   /// 日历日 → `yyyy-MM-dd`（不看重置整点）。
   static String statCalendarDayKeyOf(DateTime day) =>
       _FushiDbStatistics.statCalendarDayKeyOf(day);
@@ -4402,13 +4389,9 @@ base class FushiDatabase extends _$FushiDatabase
       _FushiDbStatistics.statDateKeyToDay(dateKey);
 
   /// 键算术：[dateKey] 往后 [days] 天（负数往前）。窗口 / streak / 热力图一律走
-  /// 这里，不要把合成的午夜 DateTime 喂给 [statDateKeyOf]。
+  /// 这里，不要把合成的午夜 DateTime 喂给 [StatCalendar.dateKeyOf]。
   static String statDateKeyPlusDays(String dateKey, int days) =>
       _FushiDbStatistics.statDateKeyPlusDays(dateKey, days);
-
-  /// 到下一个统计日边界（下一次 `statDayResetHour:00`）的时长，恒 > 0。
-  static Duration untilNextStatDayBoundary(DateTime now) =>
-      _FushiDbStatistics.untilNextStatDayBoundary(now);
 
   /// v92 学习事实段的幂等键生成（转发 [_FushiDbStatistics.newStudySegmentUid]；
   /// mixin 的 static 不经类继承，这里给调用方一个稳定入口）。

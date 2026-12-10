@@ -448,18 +448,6 @@ class PreferencesRepository extends ChangeNotifier
       if (!registered.contains(mirror.name)) _core.registerMirror(mirror);
     }
 
-    // 统计日界与周起始日：dateKey 派生 / 「本周」窗口的唯一输入（BUG-5073）。
-    ensure(
-      PrefMirror(
-        name: 'stats.dayBoundary',
-        keys: const <String>{kStatDayResetHourPrefKey, 'stats_week_start'},
-        causes: PrefsSnapshotCause.all,
-        apply: (_) {
-          FushiDatabase.statDayResetHour = statDayResetHour;
-          StatWindow.weekStartDay = statWeekStart;
-        },
-      ),
-    );
     // 句子音频选了 MP3（拍板 KVaud-OVEf）：在偏好变得可读 / 被改 / 被别的进程改过的那一刻
     // 就探本进程 ffmpeg 有没有 LAME，制卡时 [miningAudioFormat] 同步读到的就是探明的结果。
     // `:popup` 等副进程靠这条快照替换重放拿到主进程刚做的选择，不必等到制卡才探。
@@ -8665,17 +8653,21 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
-  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。全局唯一入口是
-  /// [FushiDatabase.statDayResetHour]，它是这个键的登记镜像（[_ensureProcessMirrors]）；
-  /// 历史段不重分桶（用户改设置只影响之后写入）。
-  static const int statDayResetHourMin = 0;
-  static const int statDayResetHourMax = 23;
+  /// 本配置的统计历法（「今日」从几点开始 + 一周从星期几开始）。统计代码按值带着它走
+  /// （[StatWindow] / 目标周窗口 / 热力图 / 跨日重算），没有进程级静态镜像：非激活配置的
+  /// 设置视图上读出的就是那份配置自己的历法（拍板 design-widget-profile-stat-window）。
+  StatCalendar get statCalendar =>
+      StatCalendar(dayResetHour: statDayResetHour, weekStartDay: statWeekStart);
 
-  int get statDayResetHour => (prefOf<int>(
-    kStatDayResetHourPrefKey,
-    0,
-  )).clamp(statDayResetHourMin, statDayResetHourMax);
+  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
+  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。历史段不重分桶（用户改设置
+  /// 只影响之后写入）。统计代码经 [statCalendar] 取，不单读这一项。
+  static const int statDayResetHourMin = StatCalendar.dayResetHourMin;
+  static const int statDayResetHourMax = StatCalendar.dayResetHourMax;
+
+  int get statDayResetHour => StatCalendar.normalizeDayResetHour(
+    prefOf<int>(kStatDayResetHourPrefKey, 0),
+  );
 
   Future<void> setStatDayResetHour(int value) async {
     await setPref(
@@ -8686,19 +8678,15 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。
-  /// `StatWindow.weekStartDay` 是它的登记镜像（与日界同一条），窗口谓词不各自读偏好。
-  int get statWeekStart {
-    final Object? raw = getPref('stats_week_start', defaultValue: 1);
-    final int day = raw is int ? raw : DateTime.monday;
-    return day >= DateTime.monday && day <= DateTime.sunday
-        ? day
-        : DateTime.monday;
-  }
+  /// 统计代码经 [statCalendar] 取，不单读这一项。
+  int get statWeekStart => StatCalendar.normalizeWeekStartDay(
+    getPref(kStatWeekStartPrefKey, defaultValue: DateTime.monday),
+  );
 
   Future<void> setStatWeekStart(int day) async {
     await setPref(
-      'stats_week_start',
-      day >= DateTime.monday && day <= DateTime.sunday ? day : DateTime.monday,
+      kStatWeekStartPrefKey,
+      StatCalendar.normalizeWeekStartDay(day),
     );
     notifyListeners();
   }

@@ -3,6 +3,7 @@
 // 状态点开新曲（取流中）或起播命令还没回来时 isPlaying 为假，按它判的按住 / 被抢 /
 // toggle 会漏掉这次起播，落定后照样出声。
 // 真 MusicSession + 真引擎 + 可卡住取流 / 起播的假后端。
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
@@ -18,6 +19,11 @@ import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart'
     show MediaPlayIntent;
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 class _Backend implements MusicOutputBackend {
   /// 卡住下一次 [openPair]（取流中）。
@@ -130,6 +136,7 @@ AudiobookSession _audiobook() => AudiobookSession(
     toggleFloatingLyricStream: Stream<void>.empty(),
   ),
   database: () => null,
+  statCalendar: () => _kCal,
   studyIdleTimeout: () => const Duration(minutes: 10),
 );
 
