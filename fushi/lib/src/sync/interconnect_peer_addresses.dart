@@ -838,6 +838,12 @@ Future<FushiClientUrl?> _resolveTransport(FushiClientUrl candidate) async {
   return resolver(candidate);
 }
 
+/// [_resolveTransport] 的公开口：网络检测逐条测地址时，`p2p://` 也要经同一个隧道
+/// 解析器换成本地转发口再 ping（语义与选路完全一致，不另起一套）。
+Future<FushiClientUrl?> resolveInterconnectTransport(
+  FushiClientUrl candidate,
+) => _resolveTransport(candidate);
+
 Future<FushiClientUrl?> Function(FushiClientUrl candidate)? _p2pResolver;
 
 /// 隧道层装配点：把 `p2p://<nodeId>` 候选变成 `http(s)://127.0.0.1:<转发口>`。
