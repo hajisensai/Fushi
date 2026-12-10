@@ -182,7 +182,7 @@
   "feedback_new": "ملاحظات جديدة",
   "feedback_new_reply": "رد جديد",
   "feedback_pending_attachments": "مرفقات لم تُرفع بعد: ${n}",
-  "feedback_pending_dropped": "رُفض ${n} مرفق أو انتهت صلاحيته (لا يمكن إضافة المرفقات إلا خلال 24 ساعة من الإرسال).",
+  "feedback_pending_dropped": "رُفض ${n} مرفق أو انتهت صلاحيته (لا يمكن إضافة المرفقات إلا خلال ${days} أيام من الإرسال).",
   "feedback_pending_quota": "${n} مرفق بانتظار الرفع: نفد حد الرفع لليوم. انقر على \"إعادة محاولة الرفع\" بعد ${time}.",
   "feedback_pending_retry": "إعادة محاولة الرفع",
   "feedback_pending_retry_done": "تم رفع ${n} مرفق.",

@@ -182,7 +182,7 @@
   "feedback_new": "提交反馈",
   "feedback_new_reply": "有新回复",
   "feedback_pending_attachments": "还有 ${n} 个附件没上传成功",
-  "feedback_pending_dropped": "有 ${n} 个附件被拒收或已过期（提交后 24 小时内才能补传附件）。",
+  "feedback_pending_dropped": "有 ${n} 个附件被拒收或已过期（提交后 ${days} 天内才能补传附件）。",
   "feedback_pending_quota": "还有 ${n} 个附件没传：今天的上传额度已用完，${time} 之后点「重试上传」即可。",
   "feedback_pending_retry": "重试上传",
   "feedback_pending_retry_done": "已上传 ${n} 个附件。",
