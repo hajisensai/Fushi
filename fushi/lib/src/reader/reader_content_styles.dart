@@ -888,6 +888,11 @@ svg.block-img.blurred {
         settings.isVnMode || settings.isContinuousMode
         ? ''
         : _webKitPaginatedScrollEndCss();
+    // BUG-6035：插图页只有翻页模式有（连续没有「页」，VN 自己把独立插图排成一屏）。
+    final String illustrationPageCss =
+        settings.isVnMode || settings.isContinuousMode
+        ? ''
+        : paginatedIllustrationPageCss;
     // 竖排对开：只在翻页 + 竖排下发（滚动 / VN 不经 multicol）。
     final bool spread =
         layout.verticalSpread &&
@@ -1029,6 +1034,7 @@ img.block-img {
      右键四个命中点，不必给每个调用点补坐标参数。 */
   pointer-events: none !important;
 }
+$illustrationPageCss
 img:not(.block-img) {
   max-width: 100% !important;
   max-height: var(--fushi-image-max-height, $imageMaxHeight) !important;
@@ -1526,6 +1532,52 @@ html::before {
   border-left-width: $marginLeftCss !important;
 }''';
   }
+
+  /// 翻页模式的「插图页」：块级插图（`.block-img-wrapper`，由引擎 `R.initImages` 按同一条
+  /// 判据归类——与 VN 的「独立插图独占一屏」是同一批节点）独占一页，并在页内两轴居中。
+  ///
+  /// 根因（反馈 9XCCWWj6qw / BUG-6035）：插图原本只是 multicol 流里的普通块，块向尺寸 = 图片
+  /// 自身尺寸——竖排（vertical-rl）的块轴是水平向右往左，`margin: auto` 不在块轴上居中，于是封面
+  /// 贴在页的右缘、左边空出一大片；装得下时下一张插图就并排挤进同一页（卷首彩页 + 目录图同页），
+  /// 往左翻一页目录图就和前一张一起被翻过去。横排双页时宽插图同样贴在栏顶。
+  ///
+  /// 修法：插图块前后强制分页（`break-before/after: column`，章首的强制分页按规范不产生空页），
+  /// 块向尺寸撑满一页（`--fushi-page-block-size`，分页 shell 的 `_resetImageMaxVars` 从与图片
+  /// 上限同一个 `_imageMaxBox` 算出：竖排 = content-box 宽 / 对开 = 一页的 column-height，横排 =
+  /// content-box 高），wrapper 本身是 flex 居中盒，图片随之落在页中央。插图外层的 `<p>` /
+  /// `<div>` 在插图一侧的块向外边距 / 内边距 / 边框与空 `<br>` 由引擎
+  /// `R.markIllustrationPageHosts` 标记、这里清零 / 隐藏（强制分页后的外边距按规范保留，
+  /// 不清就把撑满一页的插图挤出本页、多出空白页）。只在翻页模式发：连续滚动
+  /// 没有「页」，VN 自己把独立插图排成一屏（`_vnLayoutCss`）。
+  static const String paginatedIllustrationPageCss = '''
+/* 插图页（BUG-6035）：块级插图独占一页、页内居中，见 ReaderContentStyles.paginatedIllustrationPageCss。 */
+.block-img-wrapper {
+  break-before: column !important;
+  break-after: column !important;
+  -webkit-column-break-before: always !important;
+  -webkit-column-break-after: always !important;
+  block-size: var(--fushi-page-block-size, auto) !important;
+  box-sizing: border-box !important;
+  margin-block: 0 !important;
+}
+/* 插图所在祖先（R.markIllustrationPageHosts 标记）在插图一侧的块向偏移清零、空 <br> 隐藏：
+   否则强制分页后保留的段距 / 注音预留内边距把撑满一页的插图挤出本页，多出空白页。 */
+.fushi-illust-page-host-start {
+  margin-block-start: 0 !important;
+  padding-block-start: 0 !important;
+  border-block-start-width: 0 !important;
+}
+.fushi-illust-page-host-end {
+  margin-block-end: 0 !important;
+  padding-block-end: 0 !important;
+  border-block-end-width: 0 !important;
+}
+.fushi-illust-page-host-end::after {
+  margin-block-end: 0 !important;
+}
+.fushi-illust-page-filler {
+  display: none !important;
+}''';
 
   /// TODO-909: VN (Visual-Novel) stage layout. The chapter is detached by the
   /// VN JS and one Block/sentence screen is rendered onto `fushi-vn-stage` >

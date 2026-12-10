@@ -43,6 +43,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -154,7 +156,10 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
   }
 
   Future<void> _save() async {
-    await saveShortcutRegistry(_registry, ReaderFushiSource.instance);
+    await saveShortcutRegistry(
+      _registry,
+      ref.read(preferencesRepositoryProvider).core,
+    );
   }
 
   Future<void> _confirmResetScope(ShortcutScope scope) async {

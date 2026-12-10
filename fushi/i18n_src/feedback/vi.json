@@ -182,7 +182,7 @@
   "feedback_new": "Phản hồi mới",
   "feedback_new_reply": "Trả lời mới",
   "feedback_pending_attachments": "Tệp đính kèm chưa tải lên: ${n}",
-  "feedback_pending_dropped": "${n} tệp đính kèm bị từ chối hoặc đã hết hạn (chỉ có thể thêm tệp đính kèm trong vòng 24 giờ sau khi gửi).",
+  "feedback_pending_dropped": "${n} tệp đính kèm bị từ chối hoặc đã hết hạn (chỉ có thể thêm tệp đính kèm trong vòng ${days} ngày sau khi gửi).",
   "feedback_pending_quota": "${n} tệp đính kèm đang chờ: hạn mức tải lên hôm nay đã hết. Nhấn Thử tải lên lại sau ${time}.",
   "feedback_pending_retry": "Thử tải lên lại",
   "feedback_pending_retry_done": "Đã tải lên ${n} tệp đính kèm.",

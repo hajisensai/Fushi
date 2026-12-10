@@ -354,11 +354,13 @@ class _ActiveSession {
 class BrowserVideoStudyBridge {
   BrowserVideoStudyBridge({
     required FushiDatabase Function() database,
+    required StatCalendar Function() statCalendar,
     DateTime Function()? now,
     this.idleTimeout = const Duration(seconds: 20),
     Duration? Function()? studyIdleTimeout,
     VideoStudyAccrualArbiter? arbiter,
   }) : _database = database,
+       _statCalendar = statCalendar,
        _studyIdleTimeout = studyIdleTimeout,
        _now = now ?? DateTime.now,
        _arbiter = arbiter ?? VideoStudyAccrualArbiter.instance;
@@ -366,6 +368,9 @@ class BrowserVideoStudyBridge {
   /// 延迟取库：注入点在 [AppModel] 建 server manager 时，那时 `database` 已开；
   /// 仍用闭包而不是直接持有实例，避免把 late getter 的求值时机提前到构造期。
   final FushiDatabase Function() _database;
+
+  /// 时钟段 dateKey 的统计历法（激活配置的偏好，每次派生现取）。
+  final StatCalendar Function() _statCalendar;
   final DateTime Function() _now;
   final VideoStudyAccrualArbiter _arbiter;
 
@@ -448,7 +453,7 @@ class BrowserVideoStudyBridge {
   ///
   /// 不要求 [identity] 是此刻正在计时的那条：批量制卡（YouTube 队列）在看完之后才落卡，
   /// 身份在入队那一刻冻结。标题优先取同 key 的在计时会话（与 `study_segments.title`
-  /// 同一份快照），否则用请求带来的标题。时刻取现在（统计日按 [FushiDatabase.statDateKeyOf]）。
+  /// 同一份快照），否则用请求带来的标题。时刻取现在（统计日按写入侧 [FushiDatabase.resolveActiveStatCalendar]）。
   ///
   /// 跨面不需要去重：扩展里的一次查词 / 制卡只发生在浏览器这一个面上，app 内视频页的
   /// 计数不会再记它。同步入口，写入在后台写链上串行；失败只记日志（旁路埋点，不影响
@@ -512,6 +517,7 @@ class BrowserVideoStudyBridge {
       bookUid: key,
       clock: StudyClock(
         database: db,
+        calendar: _statCalendar,
         mediaKind: kActivityMediaVideo,
         mediaKey: key,
         title: sample.displayTitle,

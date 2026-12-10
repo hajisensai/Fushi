@@ -843,7 +843,9 @@ final class MangaLookupMiningController {
     try {
       await _database.addMinedSentence(
         source: kFavoriteSentenceSourceManga,
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
+        dateKey: (await _database.resolveActiveStatCalendar()).dateKeyOf(
+          DateTime.now(),
+        ),
         expression: fields['expression'] ?? '',
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',

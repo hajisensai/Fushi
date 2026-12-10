@@ -182,7 +182,7 @@
   "feedback_new": "Yeni geri bildirim",
   "feedback_new_reply": "Yeni yanıt",
   "feedback_pending_attachments": "Henüz yüklenmemiş ekler: ${n}",
-  "feedback_pending_dropped": "${n} ek reddedildi veya süresi doldu (ekler yalnızca gönderimden sonraki 24 saat içinde eklenebilir).",
+  "feedback_pending_dropped": "${n} ek reddedildi veya süresi doldu (ekler yalnızca gönderimden sonraki ${days} gün içinde eklenebilir).",
   "feedback_pending_quota": "${n} ek bekliyor: bugünkü yükleme sınırı doldu. ${time} sonrasında Yüklemeyi yeniden dene'ye dokunun.",
   "feedback_pending_retry": "Yüklemeyi yeniden dene",
   "feedback_pending_retry_done": "${n} ek yüklendi.",

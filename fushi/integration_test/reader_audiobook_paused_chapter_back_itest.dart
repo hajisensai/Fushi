@@ -282,7 +282,8 @@ Future<List<String>> _runPhase(
   );
   await audio.saveCues(bookKey: bookKey, cues: cues);
   await audio.updateFollowAudio(bookKey: bookKey, value: true);
-  await audio.updateImagePauseSec(bookKey: bookKey, sec: 0);
+  // 「图片暂停」是全局设置（拍板台 SKqOPc00k6），不再按书存。
+  await appModel.prefsRepo.setAudiobookImagePauseSec(0);
   // 音频停在 ch2 第 2 段（开书起点 = ch2，BUG-2390 音频为主）。
   final AudioCue anchorCue = cues[_kCh0Paragraphs + 1];
   await audio.updatePositionMs(

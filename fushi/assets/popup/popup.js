@@ -981,10 +981,23 @@ function buildSentenceContextPicker() {
 // 日文链：中文界面串里日文字体没有的简体字（「音调」的「调」）掉到别的字体，同一枚药丸
 // 里两种字形（反馈 9GSrEkVLai）。标上界面语言后由 :lang(zh) / :lang(ja) 规则接管。
 // 浏览器扩展没有注入 __fushiUiLanguage → 不标，维持原样。
+//
+// 同时打 data-fushi-ui：Dart 侧（dictionaryUiFontCss）按它把「软件界面字体」链接到这些
+// 节点——界面串走 UI 字体，不吃词典字体（反馈 0UA6WZpiYn：「未找到搜索结果」用了词典
+// 字体）。凡是弹窗里渲染 app i18n 串的节点（空态、提示条、菜单、面板）都必须经此函数
+// （innerHTML 拼串的走 uiTextAttrs）；全树守卫 tools/browser-extension/popup-ui-text-lang.test.js。
 function uiText(element) {
+    element.setAttribute('data-fushi-ui', '');
     const lang = window.__fushiUiLanguage;
     if (typeof lang === 'string' && lang) element.setAttribute('lang', lang);
     return element;
+}
+
+// uiText 的 innerHTML 版：返回可直接拼进开标签的属性串。lang 只放行 BCP-47 字符。
+function uiTextAttrs() {
+    const lang = window.__fushiUiLanguage;
+    const safe = (typeof lang === 'string' && /^[A-Za-z0-9-]+$/.test(lang)) ? lang : '';
+    return ' data-fushi-ui' + (safe ? ' lang="' + safe + '"' : '');
 }
 
 function el(tag, props = {}, children = []) {
@@ -4143,7 +4156,7 @@ function openCrossAppAudioPanel(idx) {
 function showInlineHint(button, message) {
     const stale = __fushiRootNode().querySelector('.inline-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'inline-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'inline-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     const btnRect = button.getBoundingClientRect();
     const hintRect = hint.getBoundingClientRect();
@@ -6116,7 +6129,7 @@ function __fushiShowButtonTip(button) {
         __fushiBtnTipHideTimer = 0;
     }
     if (!__fushiBtnTipEl || !__fushiBtnTipEl.isConnected) {
-        __fushiBtnTipEl = el('div', { className: 'fushi-btn-tip' });
+        __fushiBtnTipEl = uiText(el('div', { className: 'fushi-btn-tip' }));
         __fushiOverlayParent().appendChild(__fushiBtnTipEl);
     }
     __fushiBtnTipEl.textContent = text;
@@ -6196,7 +6209,7 @@ function showNoAudioHint(button) {
     // 移除可能残留的旧提示，避免叠加。
     const stale = __fushiRootNode().querySelector('.audio-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'audio-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'audio-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     // 先量尺寸再定位：置于按钮上方居中，空间不足翻到下方，并夹在视口内。
     const btnRect = button.getBoundingClientRect();
@@ -10743,10 +10756,11 @@ window.renderPopup = function() {
         // 整块在容器里水平垂直居中（.no-results 跨满所有分栏，见 popup.css）。旧版
         // 是一枚彩色 emoji 放大镜，各平台字形不同、不随主题变色。
         const hint = window._noResultsHint;
+        const ui = uiTextAttrs();
         container.innerHTML = '<div class="no-results">'
             + '<div class="no-results-icon">' + iconSvg('searchOff') + '</div>'
-            + '<div class="no-results-title">' + (window._noResultsMessage || 'No results found.') + '</div>'
-            + (hint ? '<div class="no-results-hint">' + hint + '</div>' : '')
+            + '<div class="no-results-title"' + ui + '>' + (window._noResultsMessage || 'No results found.') + '</div>'
+            + (hint ? '<div class="no-results-hint"' + ui + '>' + hint + '</div>' : '')
             + '</div>';
         window._renderedGlossaryCounts = [];
         _firePopupRendered();

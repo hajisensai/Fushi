@@ -30,6 +30,11 @@ import 'package:path/path.dart' as p;
 import '../helpers/source_guard.dart';
 import '../helpers/real_until.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   // BUG-1027 音轨快照自动刷新会在会话激活后触发（未 mock 的）voice_hook channel 的
   // listAudioTracks——必须先初始化 binding，让调用以 MissingPluginException 收敛为
@@ -2762,9 +2767,14 @@ void main() {
       ],
     );
     // 统计日边界 4 点、当前 02:30 → 段应记到「昨日」的 dateKey。
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 4;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final DateTime now = DateTime(2026, 9, 16, 2, 30);
     final GalHookSessionController controller = _buildAttachedLibraryController(
       service: service,
@@ -2922,7 +2932,7 @@ void main() {
       endpointListenable: endpoints,
       endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
 
     await controller.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'サノバウィッチ'),
@@ -2996,7 +3006,7 @@ void main() {
       endpointListenable: endpoints,
       endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
 
     final GalHookLaunchResult result = await controller.launchGame(
       r'D:\Games\LegacyName.exe',
@@ -3285,7 +3295,7 @@ void _playTrackerLaunchWiring() {
             );
           },
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
     return (
       controller: controller,
       probe: probe,
@@ -3320,10 +3330,18 @@ void _playTrackerLaunchWiring() {
   test('P4 B1：库页启动接线游玩计时，游戏进程退出自动结算落库', () async {
     // 重置整点设成 23：除 23 点那一小时外，统计日都比日历日早一天，按日历日写的
     // 日键会和 statDateKeyOf 对不上（BUG-5700）。
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 23;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 23, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final FushiDatabase db = await openDbWithGame();
+    // 游玩会话行的日键由 DB 按激活配置的偏好派生（resolveActiveStatCalendar），时钟段按
+    // 注入的历法——两边是同一份设置。
+    await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(23));
     final harness = buildHarness(db);
 
     final GalHookLaunchResult result = await harness.controller.launchGame(
@@ -3359,9 +3377,7 @@ void _playTrackerLaunchWiring() {
     expect(
       session.dateKey,
       // 与学习段同一语义：endMs 所属的统计日（跟随重置整点，BUG-5700）。
-      FushiDatabase.statDateKeyOf(
-        DateTime.fromMillisecondsSinceEpoch(session.endMs),
-      ),
+      _kCal.dateKeyOf(DateTime.fromMillisecondsSinceEpoch(session.endMs)),
     );
 
     // v92：游玩时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
@@ -3700,7 +3716,7 @@ void _playTrackerAttachWiring() {
             );
           },
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
     return (
       controller: controller,
       probe: probe,
@@ -5874,7 +5890,7 @@ GalHookSessionController _buildAttachedLibraryController({
           isWindows: false,
         ),
   );
-  controller.attachActivityDatabase(() => db);
+  controller.attachActivityDatabase(() => db, calendar: () => _kCal);
   return controller;
 }
 

@@ -2,11 +2,17 @@
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// iOS / macOS 小组件与 Dart 之间的跨语言契约（Swift 在 Windows / Linux CI 上编不了，靠读源码
 /// 守住）：
@@ -105,6 +111,7 @@ void main() {
           target: 30,
         ),
       ],
+      calendar: _kCal,
     ),
     srs: const WidgetSrsInput(
       provider: WidgetSrsProvider.fushi,
@@ -144,7 +151,8 @@ void main() {
       WidgetProfileInput(
         id: 2,
         name: 'Chinese',
-        goals: WidgetGoalsInput(),
+        day: '2026-10-23',
+        goals: WidgetGoalsInput(calendar: _kCal),
         srs: WidgetSrsInput(provider: WidgetSrsProvider.anki),
       ),
     ],

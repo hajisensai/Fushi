@@ -4234,6 +4234,11 @@ class AppModel
     await loadedPrefs.settleMiningImageModeInstallDefault();
     // 阅读器工具栏样式一次性强制悬浮（含各 Profile 快照），之后尊重用户选择。
     await loadedPrefs.settleReaderToolbarStyleFloating();
+    // 「图片暂停」从逐书改成全局（拍板台 SKqOPc00k6）：全局键没写过时接续最近一本书的
+    // 值。先于任何有声书会话起播（会话直接读全局值）。
+    await loadedPrefs.settleAudiobookImagePauseGlobal(
+      AudiobookStateStore(_database),
+    );
     // 「挖词目标」出厂默认：新装 Fushi 复习、老用户照旧 Anki 且复习模块保持关（不提醒）。
     // 推荐包回执是设备本地文件、不随备份恢复消失：据它认出「新用户在引导里导入了推荐包」。
     await loadedPrefs.settleSrsMiningTargetInstallDefault(

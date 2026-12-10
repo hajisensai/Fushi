@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/settings/setting_applicability.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 
@@ -49,6 +50,19 @@ class VideoPlacement {
 }
 
 typedef SettingsVisibility = bool Function(SettingsContext context);
+
+/// [applicability] 在 [context] 这台设备上是否成立；null = 没有设备事实判据（恒成立）。
+bool settingApplies(
+  SettingApplicability? applicability,
+  SettingsContext context,
+) =>
+    applicability?.applies(
+      SettingApplicabilityInputs(
+        modules: context.appModel.moduleVisibility,
+        prefs: context.prefs,
+      ),
+    ) ??
+    true;
 
 /// 渲染时求值的副标题。返回 null = 用静态 [SettingsItem.subtitle]。
 ///
@@ -204,6 +218,7 @@ class SettingsSection {
     this.footer,
     this.footerBuilder,
     this.visible,
+    this.applicability,
     bool collapsedByDefault = false,
     SettingsSectionPresentation? presentation,
     this.summaryBuilder,
@@ -227,6 +242,7 @@ class SettingsSection {
     this.footer,
     this.footerBuilder,
     this.visible,
+    this.applicability,
     this.summaryBuilder,
     this.liveListenable,
   }) : _unfiltered = unfiltered;
@@ -243,6 +259,10 @@ class SettingsSection {
   /// 状态不经 `SettingsContext.refresh` 变化的，配 [liveListenable] 一起声明。
   final SettingsSubtitleBuilder? footerBuilder;
   final SettingsVisibility? visible;
+
+  /// 整组在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]。
+  /// 分组里各行的运行时生效值经同一个判据读（见 `setting_applicability.dart`）。
+  final SettingApplicability? applicability;
   final List<SettingsItem> items;
 
   /// 渲染用的组尾说明（[footerBuilder] 优先于静态 [footer]）。
@@ -268,7 +288,9 @@ class SettingsSection {
   bool get collapsedByDefault =>
       presentation == SettingsSectionPresentation.collapsed;
 
-  bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
+  bool isVisible(SettingsContext context) =>
+      settingApplies(applicability, context) &&
+      (visible?.call(context) ?? true);
 
   /// 换掉行、其余声明（标题 / 组尾说明 / 可见性 / 折叠形态 / 摘要 / 事件源）原样
   /// 保留的副本。投影页（快捷面板等）改行时一律用它，不手抄字段——手抄会在分组
@@ -279,6 +301,7 @@ class SettingsSection {
     footer: footer,
     footerBuilder: footerBuilder,
     visible: visible,
+    applicability: applicability,
     presentation: presentation,
     summaryBuilder: summaryBuilder,
     liveListenable: liveListenable,
@@ -296,6 +319,7 @@ class SettingsSection {
       footer: source.footer,
       footerBuilder: source.footerBuilder,
       visible: source.visible,
+      applicability: source.applicability,
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
       liveListenable: source.liveListenable,
@@ -315,6 +339,7 @@ sealed class SettingsItem {
     this.subtitleBuilder,
     this.icon,
     this.visible,
+    this.applicability,
     this.reader,
     this.video,
   });
@@ -353,13 +378,20 @@ sealed class SettingsItem {
   final IconData? icon;
   final SettingsVisibility? visible;
 
+  /// 这一行在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]
+  /// （纯展示条件）。声明了它的设置，运行时一律经 [SettingApplicability.effective] 读生效值，
+  /// 不读存着的原值——藏起来的开关不能照样起作用。
+  final SettingApplicability? applicability;
+
   /// 书内快捷面板放置；null = 仅全局可见。
   final ReaderPlacement? reader;
 
   /// 视频快捷面板放置；null = 不出现在视频面板。
   final VideoPlacement? video;
 
-  bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
+  bool isVisible(SettingsContext context) =>
+      settingApplies(applicability, context) &&
+      (visible?.call(context) ?? true);
 
   /// 渲染 / 搜索展示用的标题：有 [titleBuilder] 就用它，否则用静态 [title]。
   String resolveTitle(SettingsContext context) =>
@@ -397,6 +429,7 @@ class SettingsNavigationItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   }) : assert(builder != null || onTap != null || child != null);
@@ -439,6 +472,7 @@ class SettingsStatusItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
     this.actionLabel,
@@ -478,6 +512,7 @@ class SettingsActionItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   });
@@ -679,6 +714,7 @@ class SettingsSwitchItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
     this.defaultValue,
@@ -750,6 +786,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
     this.controlBelow = true,
@@ -826,6 +863,7 @@ class SettingsSliderItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
     this.min = 0,
@@ -892,6 +930,7 @@ class SettingsStepperItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
     this.defaultValue,
@@ -926,6 +965,7 @@ class SettingsTextItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   });
@@ -968,6 +1008,7 @@ class SettingsNumberItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   });
@@ -1004,6 +1045,7 @@ class SettingsCustomItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   }) : rowsBuilder = null;
@@ -1025,6 +1067,7 @@ class SettingsCustomItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.applicability,
     super.reader,
     super.video,
   }) : reset = null,

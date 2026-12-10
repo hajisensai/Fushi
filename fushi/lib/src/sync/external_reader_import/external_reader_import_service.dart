@@ -141,6 +141,8 @@ class ExternalReaderImportService {
     final ExternalReaderImportReport report = ExternalReaderImportReport();
     final int profileId = await db.resolveActiveProfileId();
     final String profileName = await _profileName(profileId);
+    // 导入落进激活配置（[profileId]），段的 dateKey 按同一份配置的日界派生。
+    final StatCalendar calendar = await db.resolveActiveStatCalendar();
     final Set<String> legacyDays = await _legacyDays(profileId);
     final Map<String, int> deletedAtByKey = await _tombstones(profileId);
     final Set<(int, String)> winningDays = _winningDailyRecords(backup.books);
@@ -162,6 +164,7 @@ class ExternalReaderImportService {
           tempDir: tempDir,
           profileId: profileId,
           profileName: profileName,
+          calendar: calendar,
           legacyDays: legacyDays,
           deletedAtByKey: deletedAtByKey,
           winningDays: winningDays,
@@ -197,6 +200,7 @@ class ExternalReaderImportService {
     required Directory tempDir,
     required int profileId,
     required String profileName,
+    required StatCalendar calendar,
     required Set<String> legacyDays,
     required Map<String, int> deletedAtByKey,
     required Set<(int, String)> winningDays,
@@ -233,6 +237,7 @@ class ExternalReaderImportService {
         format: row?.format ?? BookFormat.epub.dbValue,
         profileId: profileId,
         profileName: profileName,
+        calendar: calendar,
       ),
       extraTitles: <String>{if (row != null) row.title},
       legacyDays: legacyDays,
@@ -383,7 +388,7 @@ class ExternalReaderImportService {
     int sessions = 0;
     int days = 0;
     for (final ExternalReaderSession session in book.sessions) {
-      final String dateKey = FushiDatabase.statDateKeyOf(
+      final String dateKey = target.calendar.dateKeyOf(
         DateTime.fromMillisecondsSinceEpoch(session.startedAt),
       );
       if (legacyHas(dateKey)) {

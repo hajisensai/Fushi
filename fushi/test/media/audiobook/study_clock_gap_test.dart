@@ -1,10 +1,16 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 // BUG-892：阅读时长记账把后台挂起/熄屏/睡眠的墙钟时长一次性计入（34h 的书 /
 // 单小时 >1h / 凌晨幻影阅读）。根因是旧 ReadingTimeTracker（现 StudyClock）的 60s 定时器按墙钟差累加，
@@ -69,6 +75,7 @@ void main() {
       final r = splitReadingTime(
         DateTime(2026, 7, 18, 9, 0, 0),
         DateTime(2026, 7, 18, 9, 0, 45),
+        _kCal,
       );
       expect(r, [('2026-07-18', 9, 45000)]);
     });
@@ -77,6 +84,7 @@ void main() {
       final r = splitReadingTime(
         DateTime(2026, 7, 18, 9, 59, 50),
         DateTime(2026, 7, 18, 10, 0, 10),
+        _kCal,
       );
       expect(r.length, 2);
       expect(r[0], ('2026-07-18', 9, 10000));
@@ -87,6 +95,7 @@ void main() {
       final r = splitReadingTime(
         DateTime(2026, 7, 18, 23, 59, 50),
         DateTime(2026, 7, 19, 0, 0, 10),
+        _kCal,
       );
       expect(r.length, 2);
       expect(r[0], ('2026-07-18', 23, 10000));
@@ -98,6 +107,7 @@ void main() {
         splitReadingTime(
           DateTime(2026, 7, 18, 9, 0, 0),
           DateTime(2026, 7, 18, 9, 0, 0),
+          _kCal,
         ),
         isEmpty,
       );
@@ -109,6 +119,7 @@ void main() {
       final r = splitReadingTime(
         DateTime(2026, 7, 18, 3, 0, 0),
         DateTime(2026, 7, 18, 5, 30, 0),
+        _kCal,
       );
       // 第二个桶（5 点）拿到 2.5h，远超一小时上限——守卫存在的理由。
       final int fivePmBucketMs = r.firstWhere((e) => e.$2 == 5).$3;

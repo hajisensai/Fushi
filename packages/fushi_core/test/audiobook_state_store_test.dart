@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -179,8 +180,6 @@ void main() {
       expect(p.speed, 1.0);
       expect(p.volume, 1.0);
       expect(p.followAudio, isTrue);
-      expect(p.imagePauseSec, AudiobookStateStore.defaultImagePauseSec);
-      expect(AudiobookStateStore.defaultImagePauseSec, 0);
     });
 
     test('逐列写：写一列不动同一行的其它列，也不动调轴的戳', () async {
@@ -190,16 +189,46 @@ void main() {
       await store.setSpeed('Book', 1.5);
       await store.setVolume('Book', 0.4);
       await store.setFollowAudio('Book', false);
-      await store.setImagePauseSec('Book', 7);
 
       final AudiobookPlaybackPrefs p = await store.playbackPrefs('Book');
       expect(p.speed, 1.5);
       expect(p.volume, 0.4);
       expect(p.followAudio, isFalse);
-      expect(p.imagePauseSec, 7);
       expect(p.delayMs, 250);
       expect(await store.delay('Book'), delay);
-      expect((await store.playbackPrefs('Other')).imagePauseSec, 0);
+    });
+  });
+
+  // 拍板台 SKqOPc00k6：「图片暂停」改成全局偏好，逐书列冻结、只剩一次性接续读。
+  group('冻结列 image_pause_sec 的接续读', () {
+    Future<void> writeLegacy(String key, int? sec, int updatedAt) => db
+        .into(db.audiobookPlaybackSettings)
+        .insertOnConflictUpdate(
+          AudiobookPlaybackSettingsCompanion.insert(
+            progressKey: key,
+            imagePauseSec: Value<int?>(sec),
+            updatedAt: updatedAt,
+          ),
+        );
+
+    test('没有任何书写过 → null（调用方落出厂默认）', () async {
+      expect(await store.legacyImagePauseSec(), isNull);
+      await store.setSpeed('Book', 1.5);
+      expect(await store.legacyImagePauseSec(), isNull, reason: '列为 NULL 的行不算');
+    });
+
+    test('取最近改过设置的那本书的值；显式写下的 0 也算', () async {
+      await writeLegacy('Old', 12, 100);
+      await writeLegacy('Newest', 0, 300);
+      await writeLegacy('Mid', 7, 200);
+      await writeLegacy('Unset', null, 400);
+      expect(await store.legacyImagePauseSec(), 0);
+    });
+
+    test('同刻并列按 progress key 定序，结果确定', () async {
+      await writeLegacy('b', 9, 100);
+      await writeLegacy('a', 4, 100);
+      expect(await store.legacyImagePauseSec(), 4);
     });
   });
 }

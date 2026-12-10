@@ -68,7 +68,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       HomeWidgetKind.favorites => HomeFavoritesCard(
         key: const ValueKey<String>('home-favorites-card'),
         database: appModel.database,
-        todayKey: statTodayKey,
+        todayKey: () => statTodayKey(ref.read(activeStatCalendarProvider)),
         titleOf: _homeFavoriteTitle,
         poster: poster,
         onOpenCollections: _openFavoriteSentences,

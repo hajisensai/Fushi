@@ -70,7 +70,6 @@ void main() {
       prefs.getPref('$kSrsDayRolloverPendingPrefKeyPrefix$_uid');
 
   setUp(() async {
-    FushiDatabase.statDayResetHour = 0;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -81,7 +80,6 @@ void main() {
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: tmp);
     addTearDown(() async {
-      FushiDatabase.statDayResetHour = 0;
       await db.close();
       try {
         tmp.deleteSync(recursive: true);
@@ -131,7 +129,8 @@ void main() {
   test('用户改日界：本机统计日界 + 复习翻日时刻字段都写上，并通知复习界面重读', () async {
     await app.setStatDayResetHourByUser(6);
     expect(app.prefsRepo.statDayResetHour, 6);
-    expect(FushiDatabase.statDayResetHour, 6);
+    // 写入侧（DB 层派生 dateKey）现读的是同一份设置。
+    expect((await db.resolveActiveStatCalendar()).dayResetHour, 6);
     expect((await store.syncedDayRollover())?.hour, 6);
     expect((await store.dayContext()).rolloverHour, 6);
     await pumpEventQueue();
@@ -189,7 +188,8 @@ void main() {
     final int ops = (await store.sync2Status())['ops']! as int;
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
     expect(app.prefsRepo.statDayResetHour, 3);
-    expect(FushiDatabase.statDayResetHour, 3);
+    // 写入侧（DB 层派生 dateKey）现读的是同一份设置。
+    expect((await db.resolveActiveStatCalendar()).dayResetHour, 3);
     expect(
       (await store.sync2Status())['ops'],
       ops,
@@ -222,7 +222,8 @@ void main() {
 
     expect((await store.syncedDayRollover())?.hour, 6, reason: '复习字段是用户的新值');
     expect(app.prefsRepo.statDayResetHour, 6, reason: '采纳没有拿用户改之前的那条修改把本机改回 3');
-    expect(FushiDatabase.statDayResetHour, 6);
+    // 写入侧（DB 层派生 dateKey）现读的是同一份设置。
+    expect((await db.resolveActiveStatCalendar()).dayResetHour, 6);
     expect(
       (await store.dayContext()).rolloverHour,
       app.prefsRepo.statDayResetHour,
