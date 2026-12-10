@@ -736,7 +736,7 @@ void main() {
     await unmountPage(tester);
   });
 
-  testWidgets('分栏布局：有盘面扫描图才把唱片压在封面上，没有只摆封面', (WidgetTester tester) async {
+  testWidgets('分栏布局：有盘面扫描图才把唱片插在封面后面，没有只摆封面', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -791,6 +791,43 @@ void main() {
     expect(
       find.descendant(of: groupTilt, matching: find.byType(FushiTiltGlare)),
       findsWidgets,
+    );
+
+    // D2 方案 A：唱片在封面后面——封套 Stack 里唱片先画、封面后画（盖住唱片），
+    // 封面整张可见，唱片只从封面右边缘露出。
+    const ValueKey<String> realDisc = ValueKey<String>(
+      'music-player-real-disc',
+    );
+    final Finder sleeveStack = find
+        .ancestor(of: find.byKey(realDisc), matching: find.byType(Stack))
+        .first;
+    final Stack stack = tester.widget<Stack>(sleeveStack);
+    // 中间一层是封面落在盘面上的投影。
+    expect(stack.children, hasLength(3));
+    expect(
+      find.descendant(
+        of: find.byWidget(stack.children.first),
+        matching: find.byKey(realDisc),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byWidget(stack.children.last),
+        matching: find.byType(FushiTiltGlare),
+      ),
+      findsWidgets,
+    );
+    // 进场滑完：唱片右缘越过封面右缘（露出），整组外框在左栏里居中。
+    await tester.pump(const Duration(seconds: 2));
+    final Rect coverRect = tester.getRect(sleeveStack);
+    final Rect discRect = tester.getRect(find.byKey(realDisc));
+    expect(discRect.right, greaterThan(coverRect.right + 1));
+    expect(discRect.left, greaterThan(coverRect.left));
+    final Rect group = coverRect.expandToInclude(discRect);
+    expect(
+      group.center.dx,
+      moreOrLessEquals(tester.getCenter(find.byKey(sleeve)).dx, epsilon: 0.5),
     );
 
     // 没有盘面扫描图：只摆封面，不画任何唱片（拍板台 SsFKKF0bo0：银色 CD 与黑胶
