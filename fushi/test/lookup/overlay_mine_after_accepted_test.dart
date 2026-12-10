@@ -1,12 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Argument, MethodInvocation, NamedArgument;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 9Jp-BAvUxp：顶层查词窗口（含游戏内查词卡）制卡被收下后，要把「制卡后行为」
 /// 交给宿主；失败 / 未收下不能触发，否则会把没制成的卡关掉。
@@ -101,25 +104,33 @@ void main() {
         'lib/src/media/audiobook/floating_lyric_lookup_routing.dart':
             'hostModule: hostModule',
       };
-      callers.forEach((String path, String needle) {
-        final String src = File(path).readAsStringSync();
-        final int call = src.indexOf(
-          'GlobalLookupController.instance.lookupText(',
+      callers.forEach((String path, String expected) {
+        final List<MethodInvocation> calls = _callsOf(
+          DartSource.file(path),
+          'lookupText',
+          target: 'GlobalLookupController.instance',
         );
-        expect(call, greaterThan(0), reason: path);
-        final int end = src.indexOf(');', call);
-        expect(src.substring(call, end), contains(needle), reason: path);
+        expect(calls, isNotEmpty, reason: path);
+        for (final MethodInvocation call in calls) {
+          expect(
+            'hostModule: ${_namedArg(call, 'hostModule')}',
+            expected,
+            reason: path,
+          );
+        }
       });
-      final String model = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
-      final int lyric = model.indexOf('tryFloatingLyricGlobalLookup(');
-      expect(lyric, greaterThan(0));
-      expect(
-        model.substring(lyric, model.indexOf(')) {', lyric)),
-        contains('hostModule: hostModule'),
-        reason: '音乐桌面歌词的 hostModule 要传进顶层查词',
+      final List<MethodInvocation> lyric = _callsOf(
+        DartSource.library('lib/src/models/app_model.dart'),
+        'tryFloatingLyricGlobalLookup',
       );
+      expect(lyric, isNotEmpty);
+      for (final MethodInvocation call in lyric) {
+        expect(
+          _namedArg(call, 'hostModule'),
+          'hostModule',
+          reason: '音乐桌面歌词的 hostModule 要传进顶层查词',
+        );
+      }
     });
   });
 
@@ -129,4 +140,27 @@ void main() {
       0,
     );
   });
+}
+
+/// [source] 里全部名为 [method] 的调用；给了 [target] 时只要接收者源码等于它的。
+List<MethodInvocation> _callsOf(
+  DartSource source,
+  String method, {
+  String? target,
+}) => <MethodInvocation>[
+  for (final unit in source.units)
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+      if (call.methodName.name == method &&
+          (target == null || call.target?.toSource() == target))
+        call,
+];
+
+/// [call] 的命名实参 [label] 的源码；没有这个实参返回 null。
+String? _namedArg(MethodInvocation call, String label) {
+  for (final Argument a in call.argumentList.arguments) {
+    if (a is NamedArgument && a.name.lexeme == label) {
+      return a.argumentExpression.toSource();
+    }
+  }
+  return null;
 }
