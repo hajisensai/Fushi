@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-10T18:37:42Z",
+ "generatedAt": "2026-12-10T19:37:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
   "seq": 36948
  },
  "builds": [
+  {
+   "seq": 36948,
+   "version": "3.4.2",
+   "sha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
+   "unknown": false,
+   "publishedAt": "2026-12-10T19:36:49Z",
+   "testflight": false,
+   "baseSeq": 36942,
+   "prs": [
+    5089
+   ],
+   "direct": [
+    {
+     "sha": "2bfbd1e77171a7cf97e0c8b23759b10c5eb40c9e",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 259599d0a [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230388"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 36942,
    "version": "3.4.2",
@@ -48,37 +82,9 @@
    "unknown": false,
    "publishedAt": "2026-12-10T11:48:48Z",
    "testflight": true,
-   "baseSeq": 36892,
-   "prs": [
-    5088
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48513675027"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 36892,
-   "version": "3.4.2",
-   "sha": "a2270ed4bd90854501ea6370caf4d4c901f41674",
-   "unknown": false,
-   "publishedAt": "2026-12-10T10:03:28Z",
-   "testflight": true,
    "baseSeq": 34813,
    "prs": [
+    5088,
     5083,
     5082,
     5061,
@@ -650,11 +656,10 @@
    "platforms": {
     "android": {
      "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804494"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/48513675027"
     },
     "windows": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
+     "state": "ok"
     },
     "macos": {
      "state": "ok"
@@ -1403,38 +1408,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
-  "headSeq": 36948,
-  "prs": [
-   5089
-  ],
-  "direct": [
-   {
-    "sha": "2bfbd1e77171a7cf97e0c8b23759b10c5eb40c9e",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on 259599d0a [skip ci]"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230388"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "4398": {
    "number": 4398,
