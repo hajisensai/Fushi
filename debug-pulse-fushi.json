@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-10T17:24:51Z",
+ "generatedAt": "2026-12-10T18:25:55Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "259599d0afeadaf4bec6769bc017107db3756bb3",
-  "seq": 36942
+  "sha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
+  "seq": 36948
  },
  "builds": [
+  {
+   "seq": 36942,
+   "version": "3.4.2",
+   "sha": "259599d0afeadaf4bec6769bc017107db3756bb3",
+   "unknown": false,
+   "publishedAt": "2026-12-10T18:25:32Z",
+   "testflight": true,
+   "baseSeq": 36894,
+   "prs": [
+    5104
+   ],
+   "direct": [
+    {
+     "sha": "8ffee8e6a784a4faaa29694418f3976826af889a",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 9cdc9ac49 [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395303"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 36894,
    "version": "3.4.2",
@@ -43,7 +77,7 @@
    "unknown": false,
    "publishedAt": "2026-12-10T10:03:28Z",
    "testflight": true,
-   "baseSeq": 34857,
+   "baseSeq": 34813,
    "prs": [
     5083,
     5082,
@@ -594,36 +628,7 @@
     {
      "sha": "05cfa207a269b5a5c5f3bf08eb7f58089ed5f76e",
      "subject": "Merge remote-tracking branch 'origin/arch/b4-g6-reader-state' into merge/dev-g6"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804494"
     },
-    "windows": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 34857,
-   "version": "3.4.2",
-   "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
-   "unknown": false,
-   "publishedAt": "2026-12-04T11:50:31Z",
-   "testflight": true,
-   "baseSeq": 34813,
-   "prs": [],
-   "direct": [
     {
      "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
      "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-lock-handoff' into HEAD"
@@ -645,10 +650,11 @@
    "platforms": {
     "android": {
      "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617207"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804494"
     },
     "windows": {
-     "state": "ok"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/48508804519"
     },
     "macos": {
      "state": "ok"
@@ -1398,34 +1404,34 @@
   }
  ],
  "pending": {
-  "headSha": "259599d0afeadaf4bec6769bc017107db3756bb3",
-  "headSeq": 36942,
+  "headSha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
+  "headSeq": 36948,
   "prs": [
-   5104
+   5089
   ],
   "direct": [
    {
-    "sha": "8ffee8e6a784a4faaa29694418f3976826af889a",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on 9cdc9ac49 [skip ci]"
+    "sha": "2bfbd1e77171a7cf97e0c8b23759b10c5eb40c9e",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 259599d0a [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395303"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230388"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/48602395039"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230414"
    }
   }
  },
@@ -2321,6 +2327,15 @@
    "mergedAt": "2026-12-10T09:21:18Z",
    "additions": 276,
    "deletions": 8,
+   "labels": []
+  },
+  "5089": {
+   "number": 5089,
+   "title": "fix(startup): 修 3.4.2-debug.36884 启动白屏（BUG-6031）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-10T17:56:31Z",
+   "additions": 88,
+   "deletions": 89,
    "labels": []
   },
   "5104": {
