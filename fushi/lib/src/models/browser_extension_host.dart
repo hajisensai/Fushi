@@ -529,6 +529,7 @@ class BrowserExtensionHost {
     if (existing != null) return existing;
     final BrowserVideoStudyBridge bridge = BrowserVideoStudyBridge(
       database: () => _context.database,
+      statCalendar: () => _prefs.statCalendar,
       // 暂停且在场时的空闲门：与阅读面 / app 内视频同一设置。
       studyIdleTimeout: () => _prefs.readingIdleTimeout,
     );
@@ -685,7 +686,7 @@ class BrowserExtensionHost {
         expression: request.expression,
         reading: request.reading,
         addSourceType: overlayStatSourceType(),
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
+        dateKey: _context.prefsRepo.statCalendar.dateKeyOf(DateTime.now()),
         glossary: request.glossary,
         sentence: request.sentence,
       );

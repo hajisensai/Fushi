@@ -26,26 +26,11 @@ class ServerPrefs implements PrefStore {
   /// 本连接的偏好缓存（按键订阅、[PrefMirror] 登记在它上面）。
   PrefsCore get core => _core;
 
-  Future<void> _warmUp() async {
-    await _core.load();
-    if (!_core.mirrorNames.contains(_statDayBoundaryMirror)) {
-      // 统计日界：dateKey 派生的唯一输入是进程级静态。登记成镜像，装载、写入、别的进程
-      // 改过之后都自动跟上，不靠某一条命令记得先推一次。
-      _core.registerMirror(
-        PrefMirror(
-          name: _statDayBoundaryMirror,
-          keys: const <String>{kStatDayResetHourPrefKey},
-          causes: PrefsSnapshotCause.all,
-          apply: (_) {
-            final Object? raw = _core.getUntyped(kStatDayResetHourPrefKey);
-            FushiDatabase.statDayResetHour = raw is int ? raw : 0;
-          },
-        ),
-      );
-    }
-  }
+  Future<void> _warmUp() => _core.load();
 
-  static const String _statDayBoundaryMirror = 'stats.dayBoundary';
+  /// 服务端所服务配置（偏好表 = 激活配置）的统计历法；统计命令按值带着它算窗口与
+  /// 跨日，不经进程级静态（拍板 design-widget-profile-stat-window）。
+  StatCalendar get statCalendar => StatCalendar.fromPrefs(_core);
 
   @override
   Object? getPref(String key, {Object? defaultValue}) =>

@@ -239,7 +239,10 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
   Map<String, String> _videoCoverPathByUid = <String, String>{};
 
   /// 本轮加载时的统计窗口（「今日」只有一个，BUG-2219）。
-  StatWindow _window = StatWindow(DateTime.now());
+  late StatWindow _window = StatWindow(
+    DateTime.now(),
+    ref.read(appProvider).prefsRepo.statCalendar,
+  );
 
   /// 跨域逐日合计（范围图表 / 所选范围卡 / 学习日历共用）。
   Map<String, StatDayData> _byDay = <String, StatDayData>{};
@@ -275,6 +278,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
   StatRange get _range => StatRange.resolve(
     widget.rangeSelection.value,
     todayKey: _window.todayKey,
+    calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
   );
 
@@ -282,6 +286,10 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
     try {
       final AppModel appModel = ref.read(appProvider);
       final FushiDatabase db = appModel.database;
+      final StatWindow window = StatWindow(
+        DateTime.now(),
+        appModel.prefsRepo.statCalendar,
+      );
       // 复习（SRS）时长读时并进总览（BUG-3771），复习模块关着时不出现。
       final SrsStorage? srs = ref.read(srsModuleEnabledProvider)
           ? await statsOverviewSrsStorage(
@@ -294,7 +302,9 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
           db,
           activityLimit: 0,
           includeCounters: true,
-          reviewsFrom: srs?.core,
+          reviewsFrom: srs == null
+              ? null
+              : StatReviewSource(srs: srs.core, calendar: window.calendar),
         ),
       );
       // 按日合计 / 阅读域按日合计 / 会话流都是加载时在后台 isolate 里由 Rust 一并
@@ -307,8 +317,10 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
       _lookupEvents = counters.lookupEvents().toList();
       _minedEvents = counters.minedEvents().toList();
       _favoritedEvents = counters.favoriteWordEvents().toList();
-      _favoritedSentenceEvents = counters.favoriteSentenceEvents().toList();
-      _window = StatWindow(DateTime.now());
+      _favoritedSentenceEvents = counters
+          .favoriteSentenceEvents(window.calendar)
+          .toList();
+      _window = window;
       _bookKeyByTitle = uniqueBookKeyByTitle(facts.epubRows);
       _ambiguousBookTitles = ambiguousBookTitles(facts.epubRows);
       _epubUidByBookKey = <String, String>{
@@ -398,8 +410,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
     final Widget hero = buildStatRangeCalendarSection(
       context,
       byDay: _byDay,
-      now: w.now,
-      weekKeys: w.lastDayKeys(7),
+      window: w,
       onDaySelected: _selectDay,
     );
     if (empty) {

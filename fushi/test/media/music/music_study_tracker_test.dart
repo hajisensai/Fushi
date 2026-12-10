@@ -13,6 +13,11 @@ import 'package:fushi_music/fushi_music.dart'
     show LyricLine, LyricSyllable, LyricTimeline;
 import 'package:fushi/src/stats/interval_coverage.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 class _Backend implements MusicOutputBackend {
   final StreamController<MusicBackendEvent> controller =
       StreamController<MusicBackendEvent>.broadcast(sync: true);
@@ -143,6 +148,7 @@ void main() {
     MusicStudyTracker tracker() => MusicStudyTracker(
       engine: engine,
       database: () => db,
+      statCalendar: () => _kCal,
       listeningCountsAsStudy: () => counts,
       idleTimeout: () => const Duration(minutes: 10),
       lyricsFor: (String uid) => lyrics[uid],
@@ -151,6 +157,7 @@ void main() {
       clockFactory:
           ({
             required FushiDatabase database,
+            required StatCalendar Function() calendar,
             required MusicPlayItem item,
             required Duration? idleTimeout,
           }) {
@@ -168,6 +175,7 @@ void main() {
               deviceId: () async => 'dev',
               now: () => clockNow,
               tick: const Duration(days: 1),
+              calendar: calendar,
             );
             clocks.add(c);
             return c;

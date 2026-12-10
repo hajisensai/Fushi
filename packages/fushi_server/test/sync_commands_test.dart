@@ -21,6 +21,11 @@ import 'package:test/test.dart';
 
 import 'command_harness.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 const String _fp = 'aa:bb:cc:dd';
 
 class _MemoryRemote implements AggregateRemote {
@@ -54,7 +59,7 @@ StudySegmentsCompanion _segment(String uid, int minutes) {
     title: 'Book $uid',
     startAt: start.millisecondsSinceEpoch,
     endAt: end.millisecondsSinceEpoch,
-    dateKey: FushiDatabase.statDateKeyOf(start),
+    dateKey: _kCal.dateKeyOf(start),
     hour: start.hour,
     durationMs: Value<int>(minutes * 60000),
     chars: const Value<int>(500),

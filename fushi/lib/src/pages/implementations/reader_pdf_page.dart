@@ -375,6 +375,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // v92：唯一时钟（同 EPUB 侧）；空闲门 + 生命周期前台门只对阅读面生效。
     _studyClock ??= StudyClock(
       database: db,
+      calendar: () => appModel.prefsRepo.statCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: widget.bookKey,
       title: row.title,

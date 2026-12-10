@@ -28,8 +28,8 @@ void main() {
       // 一周」：它的 7 个统计日必须出自本轮加载时的 _window。
       expect(
         src,
-        contains('weekKeys: _window.lastDayKeys(7),'),
-        reason: 'BUG-2219：「过去一周」必须吃本轮加载时的 _window',
+        contains('window: _window,'),
+        reason: 'BUG-2219：「过去一周」必须吃本轮加载时的 _window（日历段按它取 7 天）',
       );
       expect(
         src,
@@ -38,11 +38,11 @@ void main() {
       );
       expect(
         src,
-        contains('StatWindow.untilNextStatDayBoundary('),
-        reason: 'BUG-2219：午夜时长只从 StatWindow 取',
+        contains('_window.untilNextBoundary('),
+        reason: 'BUG-2219：午夜时长只从本轮的 StatWindow（带所用配置的历法）取',
       );
-      final RegExp anyNow = RegExp(r'StatWindow\(DateTime\.now\(\)\)');
-      // 只许字段初值一处（`StatWindow _window = StatWindow(DateTime.now());`）。
+      final RegExp anyNow = RegExp(r'StatWindow\(\s*DateTime\.now\(\),');
+      // 只许字段初值一处（`StatWindow _window = StatWindow(DateTime.now(), …)`）。
       expect(
         anyNow.allMatches(src).length,
         1,
@@ -66,13 +66,13 @@ void main() {
     // 午夜 Timer 经 StateResourceScope 的槽位登记（BUG-5604）：重排即取消上一个。
     expect(
       RegExp(
-        r'ownTimer\(\s*Timer\(StatWindow\.untilNextStatDayBoundary\(now\)',
+        r'ownTimer\(\s*Timer\(window\.untilNextBoundary\(window\.now\)',
       ).hasMatch(src),
       isTrue,
     );
     expect(src, contains('slot: #midnightReload'));
     expect(
-      RegExp(r'StatWindow\(DateTime\.now\(\)\)').allMatches(src).length,
+      RegExp(r'StatWindow\(\s*DateTime\.now\(\),').allMatches(src).length,
       1,
       reason: 'BUG-2219：首页里 StatWindow(DateTime.now()) 只许出现在字段初值',
     );

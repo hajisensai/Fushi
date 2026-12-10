@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -68,7 +67,7 @@ class StatHeatmapCell {
 }
 
 /// 贡献热力图模型：按「周」分列（[weeks]，每列自上而下 周起始日..周末 共 7 天，
-/// 起始日 = [StatWindow.weekStartDay]，设置 › 目标 › 计数「一周从」），
+/// 起始日 = 所看配置的 [StatCalendar.weekStartDay]，设置 › 目标 › 计数「一周从」），
 /// 末列含今天。纯数据，供 [StatContributionHeatmap] 渲染、可单测。
 class StatHeatmapModel {
   const StatHeatmapModel({required this.weeks, required this.maxValue});
@@ -117,7 +116,7 @@ class StatHeatmapModel {
 /// - [weekOffset]（单位=周，≥0）把窗口整体向前平移看历史：0 = 末列为本周（含今天）；
 ///   正值 = 末列往前推 [weekOffset] 周，此时窗口全在过去，无未来占位格。
 /// - 以（本周第一天 − [weekOffset] 周）为末列起点，向前取 [weeks] 列（每列 7 天，
-///   从 [StatWindow.weekStartDay] 起）。
+///   从 [calendar] 的周起始日起）。
 /// - 每天的值取自 [valueByDateKey]（缺省 0）。
 /// - 今天之后的未来日（仅 [weekOffset]==0 的末列里 > 今天的格子）为占位格
 ///   （dateKey=null，level=0）。
@@ -126,12 +125,13 @@ class StatHeatmapModel {
 StatHeatmapModel buildStatHeatmap({
   required Map<String, int> valueByDateKey,
   required DateTime now,
+  required StatCalendar calendar,
   int weeks = kStatHeatmapMinWeeks,
   int weekOffset = 0,
 }) {
-  final DateTime today = statTodayDay(now);
-  // 本周第一天（周起始日 = [StatWindow.weekStartDay]）。
-  final DateTime thisWeekStart = StatWindow.weekStartOfDay(today);
+  final DateTime today = statTodayDay(now, calendar);
+  // 本周第一天（周起始日 = [calendar] 的周起始日）。
+  final DateTime thisWeekStart = calendar.weekStartOfDay(today);
   // 窗口末列的第一天：翻页时整体向前平移 weekOffset 周。
   final DateTime anchorWeekStart = thisWeekStart.subtract(
     Duration(days: weekOffset * 7),
@@ -214,6 +214,7 @@ int statHeatmapRankLevel(int value, List<int> sortedActive, {int levels = 4}) {
 int maxHeatmapPageOffset({
   required Map<String, int> valueByDateKey,
   required DateTime now,
+  required StatCalendar calendar,
   int weeks = kStatHeatmapMinWeeks,
 }) {
   if (valueByDateKey.isEmpty || weeks <= 0) return 0;
@@ -228,9 +229,9 @@ int maxHeatmapPageOffset({
     earliest.month,
     earliest.day,
   );
-  final DateTime today = statTodayDay(now);
-  final DateTime thisWeekStart = StatWindow.weekStartOfDay(today);
-  final DateTime earliestWeekStart = StatWindow.weekStartOfDay(earliestDay);
+  final DateTime today = statTodayDay(now, calendar);
+  final DateTime thisWeekStart = calendar.weekStartOfDay(today);
+  final DateTime earliestWeekStart = calendar.weekStartOfDay(earliestDay);
   if (!earliestWeekStart.isBefore(thisWeekStart)) return 0;
   // 用小时/168 四舍五入求周数，规避 DST 让 inDays 少算 1 天。
   final int weeksBack =
@@ -283,6 +284,7 @@ class StatContributionHeatmap extends StatefulWidget {
   const StatContributionHeatmap({
     required this.valueByDateKey,
     required this.now,
+    required this.calendar,
     required this.baseColor,
     required this.emptyColor,
     required this.valueLabel,
@@ -301,6 +303,9 @@ class StatContributionHeatmap extends StatefulWidget {
 
   /// 「现在」（构造窗口用；末屏末列含今天）。
   final DateTime now;
+
+  /// 所看配置的统计历法（今天按它的日界、每列从它的周起始日起）。
+  final StatCalendar calendar;
   final Color baseColor;
 
   /// level 0（无活动）格子的底色（通常取一个很浅的中性色）。
@@ -535,6 +540,7 @@ class _StatContributionHeatmapState extends State<StatContributionHeatmap> {
         final int maxOffset = maxHeatmapPageOffset(
           valueByDateKey: widget.valueByDateKey,
           now: widget.now,
+          calendar: widget.calendar,
           weeks: effWeeks,
         );
         // 数据缩水（如切换来源/删除）后把越界的偏移收回合法范围。
@@ -544,6 +550,7 @@ class _StatContributionHeatmapState extends State<StatContributionHeatmap> {
         final StatHeatmapModel model = buildStatHeatmap(
           valueByDateKey: widget.valueByDateKey,
           now: widget.now,
+          calendar: widget.calendar,
           weeks: effWeeks,
           weekOffset: offset,
         );

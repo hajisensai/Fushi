@@ -11,6 +11,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:material_ui/material_ui.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 2026-10-09 统计中心精简删掉「时段明细」卡后，按时段 / 按作品的明细在统计
 /// 中心补回一个入口：范围条行尾齿轮旁的「明细」按钮（[StatRangeActions]）。
 ///  * 两颗按钮同在范围条行尾，齿轮位置不动；
@@ -57,6 +62,7 @@ Future<void> _pumpBar(
                 final StatRange range = StatRange.resolve(
                   selection,
                   todayKey: _today,
+                  calendar: _kCal,
                   earliestKey: '2026-09-01',
                 );
                 // 与四个统计 tab 的 `_showRangeDetail(range)` 同一组入参。
@@ -115,6 +121,7 @@ void main() {
     final StatRange week = StatRange.resolve(
       const StatRangeSelection(mode: StatRangeMode.week),
       todayKey: _today,
+      calendar: _kCal,
     );
     expect(week.fromKey, '2026-10-05');
     expect(find.text(formatStatRange(week)), findsWidgets);

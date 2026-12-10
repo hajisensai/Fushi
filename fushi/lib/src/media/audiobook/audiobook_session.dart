@@ -50,6 +50,7 @@ class AudiobookSession extends ChangeNotifier {
     required FloatingLyricLookupHandler onFloatingLyricLookup,
     required AudioControlStreams controlStreams,
     required FushiDatabase? Function() database,
+    required StatCalendar Function() statCalendar,
     required Duration Function() studyIdleTimeout,
     int Function() audioJumpThresholdSec = _defaultAudioJumpThresholdSec,
     int Function() imagePauseSec = _defaultImagePauseSec,
@@ -69,6 +70,7 @@ class AudiobookSession extends ChangeNotifier {
        _defaultFloatingLyricLookup = onFloatingLyricLookup,
        _controlStreams = controlStreams,
        _databaseGetter = database,
+       _statCalendar = statCalendar,
        _studyIdleTimeout = studyIdleTimeout,
        _mediaSeat = mediaSeat {
     mediaSeat?.onPreempted = _onMediaSessionPreempted;
@@ -142,6 +144,9 @@ class AudiobookSession extends ChangeNotifier {
   /// 会话在 `AppModel` 字段初始化期构造，那时 `database` 还没 ready。返回 null =
   /// 本会话不记后台听书统计（库尚未打开 / 不关心统计的测试装置），播放本身不受影响。
   final FushiDatabase? Function() _databaseGetter;
+
+  /// 学习时钟段 dateKey 的统计历法（激活配置的偏好，每次派生现取）。
+  final StatCalendar Function() _statCalendar;
 
   /// 后台听书时钟的空闲门（设置项 `reading.stats_idle_timeout_minutes`）。闭包注入、
   /// 每次起表现读，与阅读器「不在建时钟时快照」同律（BUG-2213）。
@@ -710,6 +715,7 @@ class AudiobookSession extends ChangeNotifier {
     if (db == null) return null;
     return _studyClock ??= StudyClock(
       database: db,
+      calendar: _statCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: book.studyMediaKey,
       title: book.title,

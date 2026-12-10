@@ -36,6 +36,9 @@ const int _kBookPositionChunk = 500;
 
 mixin _FushiDbContentMisc
     on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
+  /// 游玩会话行的 `date_key` 派生，见 [_FushiDbStatistics.galgameSessionDateKeyOf]。
+  Future<String> galgameSessionDateKeyOf(int endMs);
+
   // ── dictionary metadata ─────────────────────────────────────────
   Future<List<DictionaryMetaRow>> getAllDictionaryMetadata() =>
       select(dictionaryMetadata).get();
@@ -1077,7 +1080,7 @@ mixin _FushiDbContentMisc
           startMs: Value(gameStartMs),
           endMs: Value(gameEndMs),
           // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
-          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
+          dateKey: Value(await galgameSessionDateKeyOf(gameEndMs)),
         ),
       );
     }

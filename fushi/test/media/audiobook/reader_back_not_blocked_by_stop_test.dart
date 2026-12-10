@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -9,6 +10,11 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// BUG-1273：有声书播放中按返回（手势侧滑 / 返回键 / ESC）无反应，等音频真停下来
 /// 那一刻才连着止声一起退出书。
@@ -78,6 +84,7 @@ void main() {
       // BUG-2558：本装置不验后台听书统计（见
       // `audiobook_background_study_clock_test.dart`），库给 null = 不建时钟。
       database: () => null,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }

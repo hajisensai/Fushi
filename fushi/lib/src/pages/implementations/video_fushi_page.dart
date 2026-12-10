@@ -583,6 +583,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
@@ -8181,6 +8182,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             // 每集独立页面（pushReplacement 换集）→ _activeBookUid 恒为当前集。
             clock: StudyClock(
               database: db,
+              calendar: () => appModel.prefsRepo.statCalendar,
               mediaKind: kActivityMediaVideo,
               mediaKey: uid,
               title: title,

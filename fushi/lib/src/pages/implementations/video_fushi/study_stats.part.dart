@@ -56,7 +56,7 @@ extension _VideoStudyStats on _VideoFushiPageState {
       counters: facts.counters.lookupCounters,
       bookKey: key,
       title: _title,
-      now: DateTime.now(),
+      window: StatWindow(DateTime.now(), appModel.prefsRepo.statCalendar),
     );
   }
 

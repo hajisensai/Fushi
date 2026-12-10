@@ -320,6 +320,10 @@ class FavoriteSentenceRepository {
 
   final FushiDatabase _db;
 
+  /// 写入侧统计历法（激活配置，[FushiDatabase.resolveActiveStatCalendar]）：收藏句的
+  /// `dateKey` 按它派生。
+  Future<StatCalendar> resolveStatCalendar() => _db.resolveActiveStatCalendar();
+
   /// 表行 → 模型（v166 起收藏句存 `favorite_sentences` 表）。
   static FavoriteSentence fromRow(FavoriteSentenceRow r) => FavoriteSentence(
     id: r.id,

@@ -7,6 +7,11 @@ import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   group('canonicalWebVideoUrl（收藏身份）', () {
     test('YouTube：分享短链 / 带时间 / 带列表 / m 子域归成同一条', () {
@@ -277,7 +282,7 @@ void main() {
       expect(row.secondarySubtitle, isNull);
       expect(row.normCharOffset, 83000);
       expect(row.normCharLength, 2500);
-      expect(row.dateKey, FushiDatabase.statDateKeyOf(now));
+      expect(row.dateKey, _kCal.dateKeyOf(now));
 
       // 从另一种地址形态（带 t=）再点一次 = 同一条 → 取消收藏。
       final ExtensionVideoFavoriteState removed =

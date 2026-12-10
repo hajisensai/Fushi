@@ -118,9 +118,8 @@ ReaderBookStatTotals summarizeReaderBookStats(
   Iterable<LookupMiningCounterRow> counters = const <LookupMiningCounterRow>[],
   required String bookKey,
   required String? title,
-  required DateTime now,
+  required StatWindow window,
 }) {
-  final StatWindow window = StatWindow(now);
   int todayChars = 0;
   int todayMs = 0;
   int allChars = 0;

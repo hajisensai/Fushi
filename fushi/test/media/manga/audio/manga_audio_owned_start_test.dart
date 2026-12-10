@@ -4,6 +4,7 @@
 // 页面已不要了就不起（不顶掉别的书）；起到一半页面走了就停掉这次装上的那份。
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -15,6 +16,11 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart'
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../../helpers/fake_just_audio.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 class _Companion implements AudiobookSessionCompanion {
   bool disposed = false;
@@ -57,6 +63,7 @@ void main() {
         toggleFloatingLyricStream: const Stream<void>.empty(),
       ),
       database: () => null,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
     addTearDown(session.dispose);

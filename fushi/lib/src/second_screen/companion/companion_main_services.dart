@@ -17,8 +17,6 @@ import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/settings_index.dart' show settingsIndexContext;
@@ -80,7 +78,10 @@ CompanionDailySummary buildCompanionDailySummary({
 Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final AppModel appModel = ref.read(appProvider);
   final FushiDatabase db = appModel.database;
-  final StatWindow window = StatWindow(DateTime.now());
+  final StatWindow window = StatWindow(
+    DateTime.now(),
+    appModel.prefsRepo.statCalendar,
+  );
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
   CompanionSrsDue? srsDue;
@@ -246,7 +247,8 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
     contexts: companionContexts,
     collectSummary: () => collectCompanionDailySummary(ref),
     nowPlaying: nowPlaying,
-    untilNextDay: StatWindow.untilNextStatDayBoundary,
+    untilNextDay: (DateTime now) =>
+        appModel.prefsRepo.statCalendar.untilNextBoundary(now),
     countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
     onMined: _showCompanionMinedOnTop,
   );
@@ -328,13 +330,17 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
 /// (`PopupDictionaryPage`'s default counter), now written by the main engine.
 void _countUnclaimedCompanionLookup(AppModel appModel) {
   try {
+    final FushiDatabase db = appModel.database;
     unawaited(
-      appModel.database
-          .addLookupCount(
-            bookKey: null,
-            title: '',
-            sourceType: kStatSourceBook,
-            dateKey: statTodayKey(),
+      db
+          .resolveActiveStatDateKey(DateTime.now())
+          .then(
+            (String dateKey) => db.addLookupCount(
+              bookKey: null,
+              title: '',
+              sourceType: kStatSourceBook,
+              dateKey: dateKey,
+            ),
           )
           .catchError((Object e, StackTrace st) {
             ErrorLogService.instance.log('CompanionLookupCount', e, st);

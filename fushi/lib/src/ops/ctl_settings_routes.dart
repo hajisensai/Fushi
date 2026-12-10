@@ -964,8 +964,8 @@ Future<Object?> _setProfileBinding(OpContext context, CtlCall call) async {
 
 /// `--window` → dateKey 谓词与起止。窗口只用 [StatWindow]，不自己算 `now - Nd`。
 ({String name, String? fromKey, String toKey, bool Function(String) contains})
-_statWindowOf(String? raw) {
-  final StatWindow window = StatWindow(DateTime.now());
+_statWindowOf(String? raw, StatCalendar calendar) {
+  final StatWindow window = StatWindow(DateTime.now(), calendar);
   switch (raw?.trim().toLowerCase() ?? '7d') {
     case 'today':
       return (
@@ -1010,7 +1010,10 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(call.optString('window'));
+  window = _statWindowOf(
+    call.optString('window'),
+    context.appModel.prefsRepo.statCalendar,
+  );
   // 当前 Profile 的统一事实面；只用日面（daily），与统计页同一口径。
   final StatFacts facts = await loadStatFacts(
     context.appModel.database,
@@ -1037,7 +1040,10 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(call.optString('window'));
+  window = _statWindowOf(
+    call.optString('window'),
+    context.appModel.prefsRepo.statCalendar,
+  );
   final int limit = call.optInt('limit') ?? 20;
   if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
   final StatFacts facts = await loadStatFacts(
@@ -1048,7 +1054,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     for (final StudySession session in facts.sessions)
       if ((mediaKind == null || session.mediaKind == mediaKind) &&
           window.contains(
-            FushiDatabase.statDateKeyOf(
+            context.appModel.prefsRepo.statCalendar.dateKeyOf(
               DateTime.fromMillisecondsSinceEpoch(session.startAt),
             ),
           ))

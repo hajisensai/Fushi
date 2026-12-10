@@ -1526,6 +1526,10 @@ class GalHookSessionController extends ChangeNotifier {
   /// 避免 start 时急切解引用未初始化的 late 字段。
   FushiDatabase? Function()? _activityDatabaseResolver;
 
+  /// 游玩时钟段 dateKey 的统计历法（激活配置的偏好），与 [_activityDatabaseResolver]
+  /// 一起由 [attachActivityDatabase] 注入。
+  StatCalendar Function()? _activityCalendarResolver;
+
   /// 由桌面启动流程注入的窗口超分编排器（见 [attachMagpieUpscaling]）。
   ///
   /// 可空是刻意的：超分是**纯附加能力**，未注入（测试替身、非 Windows、用户没开）时
@@ -5771,8 +5775,15 @@ class GalHookSessionController extends ChangeNotifier {
   /// 注入统计落库用的 DB 惰性解析器（桌面启动流程
   /// [GalHookTextOverlayController.start] 调用一次；首行有归属台词到达时才解析，
   /// App 尚未初始化完则返回 null、字数先攒着）。是首页「游戏」活动的唯一数据来源。
-  void attachActivityDatabase(FushiDatabase? Function() resolve) {
+  ///
+  /// [calendar] 是段 dateKey 的统计历法（激活配置的偏好，每次派生现取）：与库一起注入，
+  /// 没有「只有库句柄、自己去猜日界」的路径。
+  void attachActivityDatabase(
+    FushiDatabase? Function() resolve, {
+    required StatCalendar Function() calendar,
+  }) {
     _activityDatabaseResolver = resolve;
+    _activityCalendarResolver = calendar;
   }
 
   /// 注入窗口超分编排器（桌面启动流程 [GalHookTextOverlayController.start] 调用一次）。
@@ -6043,9 +6054,11 @@ class GalHookSessionController extends ChangeNotifier {
     final String? mediaKey = _activityGameKey;
     if (title == null || mediaKey == null) return null;
     final FushiDatabase? database = _activityDatabaseResolver?.call();
-    if (database == null) return null;
+    final StatCalendar Function()? calendar = _activityCalendarResolver;
+    if (database == null || calendar == null) return null;
     final StudyClock clock = StudyClock(
       database: database,
+      calendar: calendar,
       mediaKind: kActivityMediaGame,
       mediaKey: mediaKey,
       title: title,

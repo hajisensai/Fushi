@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart' show PointerHoverEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
-import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -1175,6 +1175,7 @@ class SrsCalendarHeatmap extends StatefulWidget {
   const SrsCalendarHeatmap({
     required this.countsByDay,
     required this.today,
+    required this.calendar,
     required this.dayLabel,
     required this.monthLabel,
     super.key,
@@ -1183,6 +1184,9 @@ class SrsCalendarHeatmap extends StatefulWidget {
   /// SRS 日序号 → 复习数。
   final Map<int, int> countsByDay;
   final int today;
+
+  /// 所看配置的统计历法：每列从它的周起始日起。
+  final StatCalendar calendar;
 
   /// 日序号 → 完整日期文字（说明行）。
   final String Function(int day) dayLabel;
@@ -1218,10 +1222,10 @@ class _SrsCalendarHeatmapState extends State<SrsCalendarHeatmap> {
         final double width = box.maxWidth;
         final int weeks = ((width + _gap) / (11 + _gap)).floor().clamp(8, 53);
         final double cell = math.min(16, (width - (weeks - 1) * _gap) / weeks);
-        // 最右一列 = 今天所在周（从 [StatWindow.weekStartDay] 起）。
+        // 最右一列 = 今天所在周（从 [SrsCalendarHeatmap.calendar] 的周起始日起）。
         final int lastWeekStart =
             widget.today -
-            StatWindow.dayOfWeek(srsDayToDateWeekday(widget.today));
+            widget.calendar.dayOfWeek(srsDayToDateWeekday(widget.today));
         final int firstWeekStart = lastWeekStart - (weeks - 1) * 7;
         int max = 0;
         for (int d = firstWeekStart; d <= widget.today; d++) {

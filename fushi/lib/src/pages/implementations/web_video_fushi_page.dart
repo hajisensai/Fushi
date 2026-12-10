@@ -1190,6 +1190,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         // + 阅读面同一空闲设置）——网页档只是换了播放宿主，统计语义不该因此分叉。
         clock: StudyClock(
           database: db,
+          calendar: () => _appModel.prefsRepo.statCalendar,
           mediaKind: kActivityMediaVideo,
           mediaKey: widget.bookUid,
           title: row.title,
@@ -2149,7 +2150,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           normCharOffset: cue.startMs,
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(),
+          dateKey: statTodayKey(_appModel.prefsRepo.statCalendar),
           primarySubtitle: tracks?.primary,
           secondarySubtitle: tracks?.secondary,
         ),

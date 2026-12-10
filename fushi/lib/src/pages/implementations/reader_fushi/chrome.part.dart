@@ -3634,7 +3634,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       counters: facts.counters.lookupCounters,
       bookKey: widget.bookKey,
       title: _session.book?.title,
-      now: DateTime.now(),
+      window: StatWindow(DateTime.now(), appModel.prefsRepo.statCalendar),
     );
   }
 
@@ -4362,7 +4362,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       normCharLength: sentenceRange?.length,
       // BUG-893：补 dateKey，否则阅读统计「收藏语句」计数恒为 0（视频收藏路径早已带
       // dateKey，唯独书内收藏漏了）。source 用默认（书籍），与统计分桶口径一致。
-      dateKey: statTodayKey(),
+      dateKey: statTodayKey(appModel.prefsRepo.statCalendar),
       expression: headword?.expression,
       reading: headword?.reading,
       // 反馈 fMicnouU6V：用户在「高亮样式 → 收藏」里选的新收藏颜色。

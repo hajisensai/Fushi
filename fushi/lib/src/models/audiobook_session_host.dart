@@ -156,6 +156,7 @@ class AudiobookSessionHost extends ChangeNotifier {
           // BUG-2558：后台听书（reader 已 dispose）期间的学习统计写入方。两个 getter 都是
           // 闭包——库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰连接。
           database: () => _context.isDatabaseReady ? _context.database : null,
+          statCalendar: () => _prefsRepo.statCalendar,
           studyIdleTimeout: () => _prefsRepo.readingIdleTimeout,
           // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
           mediaSeat: _audioCtrl.seat(MediaSessionOwner.audiobook),
