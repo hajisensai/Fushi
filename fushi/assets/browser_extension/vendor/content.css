@@ -2266,6 +2266,28 @@
     color: inherit;
 }
 
+/* 拍板 design-clipboard-overlay-whole — 应用外覆盖窗根卡顶部的源文本条（popup.js
+   __fushiRenderSourceStrip）。字号与词头同级（.expression 的 26px，应用内
+   SourceLookupTextPanel 的 kPopupHeadwordFontSize 同一约定）；长文在条自己的限高视口里
+   滚（约 4 行），不把释义挤出卡片。命中高亮复用 .fushi-dict-highlight：与卡内命中、
+   应用内源文本条同色（BUG-3267）。 */
+.fushi-source-strip {
+    font-size: 26px;
+    line-height: 1.5;
+    max-height: 6em;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 8px 0 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--outline-variant, rgba(128, 128, 128, 0.32)));
+}
+
+.fushi-source-strip-char {
+    cursor: pointer;
+    border-radius: 4px;
+}
+
 :where(#entries-container)[data-theme="light"] {
     color-scheme: light;
     --background-color: #fff;

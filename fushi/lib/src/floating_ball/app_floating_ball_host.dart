@@ -316,6 +316,18 @@ class DesktopSystemBallActionTarget extends MainWindowExcursionPort {
     excursion: excursion,
   );
 
+  /// 在覆盖窗里查一段没有被点字位置的整段文字（剪贴板）：卡片顶部源文本条显示全文、
+  /// 点字原地重查；参数与 [GlobalLookupController.lookupWholeText] 同义。
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) => GlobalLookupController.instance.lookupWholeText(
+    text,
+    physicalPlacement: physicalPlacement,
+    sentenceAudio: sentenceAudio,
+  );
+
   /// 识别一张截图：[engine] 是宿主按截屏识字引擎设置解析出的识别器（本机模型
   /// [LocalScreenOcr] / 设备自带 / [GoogleLensScreenOcr]，见 [resolveScreenOcrEngine]）；
   /// null 时走设备自带（macOS Vision / Windows.Media.Ocr，按屏幕截图识别）。
@@ -990,10 +1002,9 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
           // 主窗 DPR（spec 2026-09-30「原生 → Dart」）。
           //
           // 应用外仍走覆盖窗、不抢前台，并带跨应用句子音频（拍板
-          // design-cross-app-audio-desktop）。覆盖窗没有源文本条，整段文字只查到
-          // 开头那个词；覆盖窗是否也改走整句路径待拍板（拍板台
-          // design-clipboard-overlay-whole）。
-          await target.lookupText(
+          // design-cross-app-audio-desktop）；整段文字走覆盖窗的整句路径（拍板
+          // design-clipboard-overlay-whole）：卡片顶部源文本条显示全文，点字原地重查。
+          await target.lookupWholeText(
             text,
             physicalPlacement: anchor == null
                 ? null

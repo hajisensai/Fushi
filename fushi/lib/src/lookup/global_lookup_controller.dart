@@ -31,6 +31,9 @@ import 'package:fushi/src/lookup/global_lookup_layout.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi/src/lookup/lookup_match_measure.dart'
+    show lookupHighlightCharCount;
+import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
@@ -406,6 +409,10 @@ class GlobalLookupController {
   // BUG-730). The card itself never renders it. Empty when no sentence was
   // captured. Reset per lookup in _lookupExternal.
   String _currentSentence = '';
+  // 拍板 design-clipboard-overlay-whole：整段文字（剪贴板 / 选区，没有被点字位置）查词时
+  // 根卡顶部的源文本条状态；其他根查词为 null。每次根查词重置（_lookupExternal），
+  // 条上点字（sourceStripLookup）换起点后更新。
+  SourceLookupStrip? _rootSourceStrip;
   // 拍板台 rf--UcsGta-overlay：这次根查词「抓取上下文」切好的前后句（热键查词开了抓取
   // 上下文才有）。唯一用途是卡上「高级制卡」转交主窗时随词带过去，让主窗的高级制卡
   // 对话框能加减前后句。每次根查词重置（_lookupExternal）。
@@ -1286,9 +1293,13 @@ class GlobalLookupController {
         glog('hotkey: empty selection — abort');
         return;
       }
-      // 整句只进制卡 `{sentence}` 兜底（sentenceContext），卡上不显示。
+      // 选区与剪贴板同属「没有被点字位置的整段文字」：卡片顶部源文本条显示选区全文、
+      // 从头查（选区就是一个词时条与词头重复，不显示），与主窗出口（上面的
+      // queueExternalLookup）同一形态。抓到的前台句只进制卡 `{sentence}` 兜底。
+      final SourceLookupStrip? selectionStrip = SourceLookupStrip.at(text, 0);
       shown = await _lookupExternal(
-        text,
+        selectionStrip?.scan.query ?? text,
+        sourceStrip: selectionStrip,
         sentence: sentence,
         physicalPlacement: null,
         autoRead: true,
@@ -1476,6 +1487,60 @@ class GlobalLookupController {
     return LookupSize(size.width * scale, size.height * scale);
   }
 
+  /// 制卡 `{sentence}` 兜底：调用方给的句子（UIA 前台句 / 台词行）优先；整段文字查词
+  /// 没给句子时取源文本条上高亮所在的那一句（与应用内查词页同一判据，见
+  /// [SourceLookupStrip.miningSentence]）。
+  String get _miningSentence {
+    if (_currentSentence.isNotEmpty) return _currentSentence;
+    return _rootSourceStrip?.miningSentence ?? '';
+  }
+
+  /// 根卡要显示的源文本条：整段就是命中的那个词时不显示（与应用内同一判据）。
+  SourceLookupStrip? get _visibleRootSourceStrip {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    return strip == null || strip.redundant ? null : strip;
+  }
+
+  @visibleForTesting
+  SourceLookupStrip? get debugRootSourceStrip => _rootSourceStrip;
+
+  /// 在覆盖窗里查一段**没有被点字位置**的整段文字（剪贴板、托盘剪贴板）：与应用内
+  /// 查词页同一条整句路径——卡片顶部源文本条显示全文，从第 [charIndex] 个字（源文本
+  /// 条的字素簇下标，默认 0 = 从头）起查，点条上任意字在这张卡里原地重查。
+  ///
+  /// 不唤起主窗、不抢前台；其余参数与 [lookupText] 同义（[sentenceAudio] 照旧带跨应用
+  /// 句子音频）。文字为空、覆盖窗不可用时返回 false，调用方退回主窗的整句路径
+  /// （[AppModel.queueExternalLookup]）。
+  ///
+  /// 已分好词、带被点字位置的入口（台词浮窗、截屏识字、悬浮歌词）仍走 [lookupText]。
+  Future<bool> lookupWholeText(
+    String text, {
+    int charIndex = 0,
+    Rect? anchorScreenRect,
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) async {
+    final SourceLookupStrip? strip = SourceLookupStrip.at(text, charIndex);
+    if (strip == null) return false;
+    final GlobalLookupRoute route = GlobalLookupRoute.desktop(
+      lookupEpoch: ++_desktopLookupEpoch,
+    );
+    return GlobalLookupChannel.runWithRoute(
+      route,
+      () => _lookupTextRouted(
+        strip.scan.query,
+        sentence: '',
+        hostModule: null,
+        anchorScreenRect: anchorScreenRect,
+        physicalPlacement: physicalPlacement,
+        autoRead: true,
+        miningHandler: null,
+        sentenceAudio: sentenceAudio,
+        sourceStrip: strip,
+      ),
+    );
+  }
+
   /// [consumeOutsideClicksOwnerHwnd]：attached 校准字形表面（galgame 通用回退）
   /// 打开的桌面弹窗必须带上游戏 HWND——「点卡外关闭」那一记 down/up 要成对
   /// 吞掉，不得穿透到游戏推进台词（与 direct galCard 同一条消费策略）。null =
@@ -1534,6 +1599,7 @@ class GlobalLookupController {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
     OverlayExcursionContext? excursion,
+    SourceLookupStrip? sourceStrip,
   }) async {
     final String term = text.trim();
     if (!isSupported || !_started || _appModel == null || term.isEmpty) {
@@ -1587,6 +1653,7 @@ class GlobalLookupController {
         pendingSearch: search,
         sentenceAudio: sentenceAudio,
         excursion: excursion,
+        sourceStrip: sourceStrip,
       );
       return shown;
     } finally {
@@ -1755,6 +1822,9 @@ class GlobalLookupController {
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
     CapturedSentenceContext? capturedContext,
     OverlayExcursionContext? excursion,
+    // 整段文字查词的源文本条（[lookupWholeText] / 热键选区）；[text] 恰是它的
+    // `scan.query`。其余查词为 null。
+    SourceLookupStrip? sourceStrip,
   }) async {
     final AppModel? model = _appModel;
     if (model == null) {
@@ -1791,6 +1861,7 @@ class GlobalLookupController {
         if (!_isCurrentRoute) return false;
       }
       _currentSentence = sentence;
+      _rootSourceStrip = sourceStrip;
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
       _currentHostModule = hostModule;
@@ -1831,6 +1902,7 @@ class GlobalLookupController {
       // path is retired). A no-result lookup still seeds a root frame so
       // its iframe shows popup.js's own no-results card (see _resetStackRoot).
       _resetStackRoot(text, result);
+      _settleRootSourceStrip(model, result);
       _recordLookupCount();
 
       // TODO-1095 — a fresh lookup must reset the host route/bbox/content gate.
@@ -2580,7 +2652,7 @@ class GlobalLookupController {
       resolveBridge: GlobalLookupChannel.resolveBridge,
       // UIA 捕获的前台句即句子上下文：制卡 `{sentence}` 用它兜底（JS 不发
       // sentence）。与句子横幅同一 `_currentSentence`（嵌套子查词无句 → ''）。
-      sentenceContext: _currentSentence,
+      sentenceContext: _miningSentence,
       miningHandler: _currentMiningHandler,
       sentenceAudio: _currentSentenceAudio,
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
@@ -2666,6 +2738,13 @@ class GlobalLookupController {
     //     case.
     if (handler == 'onLinkClick' || handler == 'textSelected') {
       _dispatchNestedLookup(message);
+      return;
+    }
+    // 拍板 design-clipboard-overlay-whole：根卡源文本条上点了第 args[0] 个字（字素簇
+    // 下标）。与应用内查词页点源文本条同义——Yomitan 式扫描：条上整段不动，根卡结果
+    // 原地换成从该字起查的结果，高亮跟着挪；不压嵌套子卡。
+    if (handler == 'sourceStripLookup') {
+      _dispatchSourceStripLookup(message);
       return;
     }
     // BUG-2868 — popup.js hands every http(s) dictionary link (Pixiv
@@ -2967,6 +3046,74 @@ class GlobalLookupController {
     }
   }
 
+  /// 根查词结果回来后，把源文本条的高亮落成引擎真正吃下去的那几个字（与应用内查词
+  /// 页 `_applyScanHighlight` 同一组纯函数，见 [SourceLookupStrip.settle]）。
+  void _settleRootSourceStrip(AppModel model, DictionarySearchResult result) {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    if (strip == null) return;
+    _rootSourceStrip = strip.settle(
+      matchedUnits: lookupHighlightCharCount(
+        result: result,
+        searchTerm: strip.scan.query,
+        language: JapaneseLanguage.instance,
+      ),
+      leadingStripUnits: model.lookupLeadingStripUnits(strip.scan.query),
+    );
+  }
+
+  /// 源文本条点字：只认根卡发来的、且这次根查词确实有条的消息；下标由
+  /// [SourceLookupStrip.tapAt] 换成新的起点（越界 / 落在空白尾巴上时忽略）。
+  void _dispatchSourceStripLookup(Map<String, Object?> message) {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    if (_appModel == null || strip == null) return;
+    if (message['__frameId'] != kGlobalLookupRootFrameId) return;
+    final int? index = _firstIntArg(message);
+    if (index == null) return;
+    final SourceLookupStrip? tapped = strip.tapAt(index);
+    if (tapped == null) return;
+    // 与嵌套查词共用一个代数：点条作废还在飞的嵌套查词，反之亦然；迟到的结果只认
+    // 最后一次点击。
+    final int generation = ++_nestedLookupGeneration;
+    unawaited(_lookupFromSourceStrip(tapped, generation));
+  }
+
+  /// 在同一张根卡里按 [tapped] 的起点重查：不 hide / 不重新 showAt（窗口不动、不抢
+  /// 前台），根帧 id 不变，宿主复用同一个 iframe 原地重渲，尺寸照常经 overlaySize
+  /// 回报。嵌套子卡随根结果一起换掉。
+  Future<void> _lookupFromSourceStrip(
+    SourceLookupStrip tapped,
+    int generation,
+  ) async {
+    final AppModel? model = _appModel;
+    if (model == null) return;
+    try {
+      _recordLookupCount();
+      final DictionarySearchResult result = await _startSearch(
+        tapped.scan.query,
+        const <FushiRubySpan>[],
+      );
+      if (!_isCurrentRoute || generation != _nestedLookupGeneration) return;
+      _rootSourceStrip = tapped;
+      _resetStackRoot(tapped.scan.query, result);
+      // _resetStackRoot 自己推进了代数：记下这次重渲落定时的代数，渲染往返期间再点
+      // 条 / 点正文嵌套查词 / 关卡都会推进它——那时这次结果已被取代，不再朗读（与
+      // [_lookupNested] 渲染后的复核同口径）。
+      final int committed = _nestedLookupGeneration;
+      _settleRootSourceStrip(model, result);
+      _lastSentWidth = -1;
+      _lastSentHeight = -1;
+      await _renderStack();
+      if (!_isCurrentRoute || committed != _nestedLookupGeneration) return;
+      glog(
+        'sourceStrip: start=${tapped.scan.charIndex} '
+        'entries=${result.entries.length}',
+      );
+      _autoReadFirstEntry(model, result);
+    } on Exception catch (e, st) {
+      glog('sourceStrip: EXCEPTION $e\n$st');
+    }
+  }
+
   /// Resets the stack to a single root frame for a fresh hotkey lookup. The
   /// root is ALWAYS seeded (even on a no-result lookup): the user explicitly
   /// invoked the lookup, so its card must show — popup.js inside the root iframe
@@ -3114,6 +3261,10 @@ class GlobalLookupController {
           frame: frame,
           result: result,
           anchorRect: _frameAnchors[frame.id],
+          // 源文本条只挂在根卡上（嵌套子卡查的是释义里点的词，没有整段原文）。
+          sourceStrip: frame.id == kGlobalLookupRootFrameId
+              ? _visibleRootSourceStrip
+              : null,
         ),
       );
     }
@@ -3282,7 +3433,7 @@ class GlobalLookupController {
       stack: _stack,
       frameId: message['__frameId'] as String?,
       captured: _currentCapturedContext,
-      sentence: _currentSentence,
+      sentence: _miningSentence,
     );
     if (source == null) {
       glog('advancedMining handoff: source layer gone');
