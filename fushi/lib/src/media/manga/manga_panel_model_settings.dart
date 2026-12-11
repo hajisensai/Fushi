@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
     show ModelAssetCancelled;
+import 'package:fushi_engine/utils/net/download_failure.dart';
 
 class MangaPanelModelSettings extends StatefulWidget {
   const MangaPanelModelSettings({super.key});
@@ -78,7 +79,9 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings>
           messenger.showSnackBar(
             FushiSnackBar(
               content: Text(
-                t.manga_panel_model_download_failed(error: '$error'),
+                t.manga_panel_model_download_failed(
+                  error: describeDownloadFailure(error),
+                ),
               ),
             ),
           );

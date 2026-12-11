@@ -13,6 +13,7 @@ library;
 
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart'
     show createAsrTranscriptionService, openAsrModelStoreForPack;
@@ -84,6 +85,14 @@ class AsrPackAsset extends ModelAsset {
                )).variant;
            yield* service.downloadModel(language: language, variant: v);
          },
+         files: () async =>
+             asrModelPackFor(language, profile: service.audioProfile).filesFor(
+               variant ??
+                   (await service.plan(
+                     language: language,
+                     preference: preference,
+                   )).variant,
+             ),
          gpuRuntime: gpuRuntime,
        );
 
@@ -101,6 +110,7 @@ class AsrPackAsset extends ModelAsset {
          download: () async* {
            yield* (await openStore(pack)).download(variant);
          },
+         files: () async => pack.filesFor(variant),
          gpuRuntime: gpuRuntime,
        );
 
@@ -108,14 +118,19 @@ class AsrPackAsset extends ModelAsset {
     required this.packId,
     required Future<AsrModelStatus> Function() status,
     required Stream<ModelDownloadEvent> Function() download,
+    required Future<List<AsrModelFile>> Function() files,
     required Future<GpuRuntimeStore?> Function() gpuRuntime,
   }) : _status = status,
        _download = download,
+       _files = files,
        _gpuRuntime = gpuRuntime;
 
   final String packId;
   final Future<AsrModelStatus> Function() _status;
   final Stream<ModelDownloadEvent> Function() _download;
+
+  /// 这一轮要下的整套文件（按下载顺序）：失败时据此认出是哪个文件、哪些候选主机。
+  final Future<List<AsrModelFile>> Function() _files;
   final Future<GpuRuntimeStore?> Function() _gpuRuntime;
 
   @override
@@ -126,8 +141,43 @@ class AsrPackAsset extends ModelAsset {
 
   @override
   @visibleForOverriding
-  Stream<ModelAssetItemProgress> install() =>
-      _download().where((ModelDownloadEvent e) => !e.done).map(_item);
+  Stream<ModelAssetItemProgress> install() async* {
+    // 上游下载器对每个文件（含已在盘的）完成时报一次满额事件，所以「第一个还没报
+    // 过满额的文件」就是失败时正在取的那个。
+    final Set<String> completed = <String>{};
+    try {
+      await for (final ModelDownloadEvent e in _download()) {
+        if (e.done) continue;
+        if (e.totalBytes > 0 && e.receivedBytes >= e.totalBytes) {
+          completed.add(e.fileName);
+        }
+        yield _item(e);
+      }
+    } on Object catch (error) {
+      // BUG-5995：握手 / 连接异常的文本不含地址；一个包的文件来自不同主机
+      // （huggingface.co / github.com / 镜像），要在这里写明是哪个文件、试过哪些源。
+      await _tagFailingFile(error, completed);
+      rethrow;
+    }
+  }
+
+  Future<void> _tagFailingFile(Object error, Set<String> completed) async {
+    try {
+      for (final AsrModelFile file in await _files()) {
+        if (completed.contains(file.fileName)) continue;
+        tagDownloadFailure(
+          error,
+          DownloadFailureOrigin.fromUrls(
+            asrModelUrlCandidates(file),
+            fileName: file.fileName,
+          ),
+        );
+        return;
+      }
+    } on Object {
+      // 标注是诊断增强：取不到文件清单时保持原异常，不盖住真正的失败原因。
+    }
+  }
 
   /// 模型下完顺带装这台机器显卡对应的 GPU 运行时（Windows；已装 / 显卡不行 /
   /// 偏好关时没有）。它失败不算模型失败——模型照样能按 CPU 转录。
