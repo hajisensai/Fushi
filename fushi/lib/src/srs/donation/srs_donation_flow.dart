@@ -16,20 +16,16 @@ import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 捐赠进行到哪一步。
 enum SrsDonationPhase { exporting, uploading }
 
-/// 待补传附加文件的目录名（支持目录下）。
-const String kSrsDonationPendingDirName = 'srs_donation_pending';
-
-/// 待补传附加文件的根（测试覆盖）。
-Future<Directory> srsDonationPendingRoot() async => Directory(
-  '${(await AppPaths.supportRootDirectory()).path}'
-  '${Platform.pathSeparator}$kSrsDonationPendingDirName',
-);
+/// 待补传附加文件的根（区域 [AppStorageArea.srsDonationPending]；测试覆盖）。
+Future<Directory> srsDonationPendingRoot() =>
+    AppPaths.areaDirectory(AppStorageArea.srsDonationPending);
 
 /// 导出并上传。成功返回服务端状态；失败抛异常（[SrsDonationHttpException] 或导出错误），
 /// 临时文件一律删掉。只有 `.revlog` 的失败算捐赠失败；附加文件没传上的留给 [retrySrsDonationPendingExtras]。

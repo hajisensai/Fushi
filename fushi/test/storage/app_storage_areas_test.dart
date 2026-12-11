@@ -317,6 +317,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'srs_donation_pending': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
