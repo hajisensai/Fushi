@@ -33,8 +33,16 @@
 //          头 Content-Length（必须，≤ 16 MiB）、x-donation-revlog-updated-at（必须：它对齐的那份 .revlog 的 updatedAt）。
 //          这一 donorId 没有 .revlog 捐赠 409 no_revlog；updatedAt 对不上（.revlog 已被重传 / 撤回）409 revlog_changed。
 //          → 200 状态（同 GET）。限流：每 donorId 每小时 4 次；IP 日额度与配额池同 .revlog。
+//   PUT    /v1/srs-donations/:donorId/content   [Bearer donorKey] body = age 密文（`age-encryption.org/v1`，卡片的词 + 查词事件，
+//          客户端在本机加密、服务端解不开；设计 docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」，迁移 0035）。
+//          魔数不符 415 not_age；头 / 409 语义 / IP 日额度 / 配额池同 extras（上限 64 MiB，每 donorId 每小时 4 次）。
+//          存 R2 `srs-donations/<donorId>.content.age`；**不进 anki-rwkv feed**（清单 / 下载路径都不认它），只给 Fushi 自用
+//          （管理端拉取）；.revlog 重传 / 撤回时一并删。
+//   DELETE /v1/srs-donations/:donorId/content   [Bearer donorKey] 只删内容文件（用户在捐赠页关掉「词与查词数据」时立即调）：
+//          删 R2 对象、字节还给捐赠池、清 content_* 列，.revlog 与附加文件不动 → 200 状态（同 GET，不再带 content*）；
+//          幂等（没有内容文件 / 没有捐赠记录也 200，后者回 {donated: false}）。管理端内容清单随即不再列它。
 //   GET    /v1/srs-donations/:donorId   [Bearer donorKey] → 200 {donated, reviews, cards, updatedAt, format,
-//          extrasBytes?, extrasUpdatedAt?}（有附加文件才带后两个）；无记录 {donated: false}
+//          extrasBytes?, extrasUpdatedAt?, contentBytes?, contentUpdatedAt?}（有才带）；无记录 {donated: false}
 //          （app 见 format = 'apkg' 时提示一次「已改成不含内容的新格式」并可一键重传；format = 'revlog' 而没有
 //          extrasUpdatedAt 时补传附加文件）
 //   DELETE /v1/srs-donations/:donorId   [Bearer donorKey] → 删 R2（含附加文件）+ 行、写撤回记录 → 200 {donated: false}；
@@ -46,6 +54,12 @@
 //   POST   /v1/admin/srs-donations/feeds      body {label} → 签发长期 feed 凭据（随机 32 字节 token，库里只存 sha256）
 //          → 200 {id, label, createdAt, url, token}（token 明文只给这一次）。CLI：node scripts/srs_donation_feed.mjs create <label>
 //   DELETE /v1/admin/srs-donations/feeds/:id  吊销（幂等）→ 200 {id, revokedAt}；不存在 404
+//   GET    /v1/admin/srs-donations/content   → {format: 'fushi-srs-donation-content', version: 1, files:[{donorId, bytes, updatedAt,
+//                                               revlogUpdatedAt, etag, path, revlog: {bytes, updatedAt, etag, path},
+//                                               extras: {bytes, updatedAt, etag, path} | null}], withdrawn:[{donorId, withdrawnAt}]}
+//   GET    /v1/admin/srs-donations/content/:donorId  → 一份内容密文（attachment，ETag，If-None-Match 命中 304；没有 404）。
+//   GET    /v1/admin/srs-donations/content/:donorId/revlog | /extras → 它对齐的 .revlog / 附加文件（同上；只给有内容密文的）。
+//                                               拉取脚本 scripts/srs_content_pull.mjs。
 //   GET    /v1/admin/srs-donations            → 统计 {donors, reviews, cards, bytes, formats: {apkg, revlog},
 //                                               pool: {usedBytes, quotaBytes}, withdrawals, feeds:[{id, label, createdAt, revokedAt}]}
 //
@@ -84,6 +98,9 @@ export const SRS_DONATION_LIMITS = {
   /** 附加文件上限 16 MiB（gzip 后几十万条 revlog 约 1–3 MB）。 */
   maxExtrasBytes: 16 * 1024 * 1024,
   extrasUploadsPerDonorHour: 4,
+  /** 内容文件（age 密文：卡片的词 + 查词事件）上限 64 MiB。 */
+  maxContentBytes: 64 * 1024 * 1024,
+  contentUploadsPerDonorHour: 4,
 };
 
 /** 一次上传的估算写入行数（捐赠行 + 撤回清理 + 限流 / 预算计数）。 */
@@ -94,8 +111,12 @@ const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 /** `anki.stats.Dataset` 的字段 tag：revlogs / cards / decks（长度定界）、next_day_at（varint）。 */
 const REVLOG_FIRST_BYTES = new Set([0x0a, 0x12, 0x1a, 0x20]);
 const GZIP_MAGIC = [0x1f, 0x8b];
+/** age 密文头：`age-encryption.org/v1`（X25519 收件人，客户端在 Rust 内核里加密）。 */
+const AGE_MAGIC = Array.from(new TextEncoder().encode('age-encryption.org/v1'));
 /** 附加文件的扩展名（R2 键与 feed 下载名）。 */
 export const EXTRAS_SUFFIX = 'extras.json.gz';
+/** 内容文件的扩展名（R2 键与管理端下载名；不进 feed）。 */
+export const CONTENT_SUFFIX = 'content.age';
 
 /** 捐赠文件格式：新的研究数据集 / 旧的集合包（过渡期照收）。 */
 export const DONATION_FORMATS = Object.freeze({ revlog: 'revlog', apkg: 'apkg' });
@@ -126,6 +147,37 @@ export function donationKey(donorId, format = DONATION_FORMATS.apkg) {
  */
 export function extrasKey(donorId) {
   return `srs-donations/${donorId}.${EXTRAS_SUFFIX}`;
+}
+
+/**
+ * 内容文件的 R2 键（同一 donorId 的第三个对象；只有 age 密文，不进 feed）。
+ * @param {string} donorId
+ * @returns {string}
+ */
+export function contentKey(donorId) {
+  return `srs-donations/${donorId}.${CONTENT_SUFFIX}`;
+}
+
+/**
+ * 对齐 .revlog 的「侧文件」：和 .revlog 同一 donorId 的另一个 R2 对象，逐条按 .revlog 里的 id 对齐，所以上传必须带当时那份
+ * .revlog 的 updatedAt；.revlog 重传 / 撤回时删掉。附加文件与内容文件共用同一条上传路径（putSideFile），差别只在这张表。
+ */
+const SIDE_FILES = Object.freeze({
+  extras: {
+    key: extrasKey, bytesCol: 'extras_bytes', atCol: 'extras_updated_at', magic: GZIP_MAGIC, badMagic: 'not_gzip',
+    maxBytes: SRS_DONATION_LIMITS.maxExtrasBytes, perHour: SRS_DONATION_LIMITS.extrasUploadsPerDonorHour,
+    limitKey: 'srsdonx', contentType: 'application/gzip',
+  },
+  content: {
+    key: contentKey, bytesCol: 'content_bytes', atCol: 'content_updated_at', magic: AGE_MAGIC, badMagic: 'not_age',
+    maxBytes: SRS_DONATION_LIMITS.maxContentBytes, perHour: SRS_DONATION_LIMITS.contentUploadsPerDonorHour,
+    limitKey: 'srsdonc', contentType: 'application/octet-stream',
+  },
+});
+
+/** 行里有没有这个侧文件。 */
+function hasSide(row, side) {
+  return row[side.bytesCol] !== null && row[side.bytesCol] !== undefined;
 }
 
 /** 上传格式（`x-donation-format`）：不带 = 旧客户端的 apkg；未知值 400 bad_format。 */
@@ -206,7 +258,7 @@ function rejoin(head, reader) {
 async function donorRow(env, donorId) {
   return env.DB.prepare(
     `SELECT donor_id, key_hash, bytes, reviews, cards, app_version, format, created_at, updated_at, extras_bytes,
-       extras_updated_at FROM srs_donations WHERE donor_id = ?1`,
+       extras_updated_at, content_bytes, content_updated_at FROM srs_donations WHERE donor_id = ?1`,
   ).bind(donorId).first();
 }
 
@@ -272,7 +324,7 @@ async function putDonation(env, request, donorId, now, ip) {
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?8, ?7, ?7)
        ON CONFLICT (donor_id) DO UPDATE SET bytes = excluded.bytes, reviews = excluded.reviews, cards = excluded.cards,
          app_version = excluded.app_version, format = excluded.format, updated_at = excluded.updated_at,
-         extras_bytes = NULL, extras_updated_at = NULL
+         extras_bytes = NULL, extras_updated_at = NULL, content_bytes = NULL, content_updated_at = NULL
        WHERE srs_donations.key_hash = excluded.key_hash`,
     ).bind(donorId, keyHash, length, reviews, cards, appVersion, now, format).run();
     if (res.meta.changes !== 1) {
@@ -282,9 +334,11 @@ async function putDonation(env, request, donorId, now, ip) {
     if (oldBytes > length) await releaseMediaBytes(env, oldBytes - length, POOL);
     // 换了格式：旧格式的对象（如带单词的旧 .apkg）删掉。它的字节已按「一份」在池里结算过，这里不再归还。
     if (oldFormat && oldFormat !== format) await env.MEDIA.delete(donationKey(donorId, oldFormat));
-    // 旧附加文件对齐的是旧 .revlog：删掉、归还它的字节（客户端随后补传新的）。
-    if (existing && existing.extras_bytes !== null && existing.extras_bytes !== undefined) {
-      await deleteMedia(env, extrasKey(donorId), POOL);
+    // 旧侧文件（附加文件 / 内容文件）对齐的是旧 .revlog：删掉、归还它们的字节（客户端随后补传新的）。
+    if (existing) {
+      for (const side of Object.values(SIDE_FILES)) {
+        if (hasSide(existing, side)) await deleteMedia(env, side.key(donorId), POOL);
+      }
     }
     // 新文件在 feed 清单里取代撤回记录（消费方按 updatedAt 换新）。
     await env.DB.prepare('DELETE FROM srs_donation_withdrawals WHERE donor_id = ?1').bind(donorId).run();
@@ -297,16 +351,18 @@ async function putDonation(env, request, donorId, now, ip) {
 }
 
 /**
- * PUT extras：附加文件（gzip JSON）流式写 R2，存为同一 donorId 的第二个对象。必须对齐当前那份 .revlog
- * （`x-donation-revlog-updated-at` = 行的 updated_at）；写完再用同一条件更新行，期间 .revlog 被重传 / 撤回的，
- * 删掉刚写的对象、回 409 revlog_changed（重传那边已经删过旧附加文件并清了列）。
+ * PUT 侧文件（附加文件 `/extras` 的 gzip JSON、内容文件 `/content` 的 age 密文）：流式写 R2，存为同一 donorId 的另一个对象。
+ * 必须对齐当前那份 .revlog（`x-donation-revlog-updated-at` = 行的 updated_at）；写完再用同一条件更新行，期间 .revlog
+ * 被重传 / 撤回的，删掉刚写的对象、回 409 revlog_changed（重传那边已经删过旧侧文件并清了列）。
+ * @param {'extras' | 'content'} kind
  */
-async function putExtras(env, request, donorId, now, ip) {
+async function putSideFile(env, request, donorId, now, ip, kind) {
+  const side = SIDE_FILES[kind];
   const keyHash = await donorKeyHash(bearerKey(request));
   const declared = request.headers.get('Content-Length');
   if (declared === null || declared === '') throw new HttpError(411, 'length_required');
   const length = Number(declared);
-  if (!/^\d+$/.test(declared) || length < GZIP_MAGIC.length || length > SRS_DONATION_LIMITS.maxExtrasBytes) {
+  if (!/^\d+$/.test(declared) || length < side.magic.length || length > side.maxBytes) {
     throw new HttpError(413, 'body_too_large');
   }
   const forRaw = (request.headers.get('x-donation-revlog-updated-at') || '').trim();
@@ -317,17 +373,17 @@ async function putExtras(env, request, donorId, now, ip) {
   const existing = await authorizedRow(env, donorId, keyHash);
   if (!existing || existing.format !== DONATION_FORMATS.revlog) throw new HttpError(409, 'no_revlog');
   if (existing.updated_at !== revlogUpdatedAt) throw new HttpError(409, 'revlog_changed');
-  await hit(env, `srsdonx:${donorId}`, HOUR, SRS_DONATION_LIMITS.extrasUploadsPerDonorHour, now);
+  await hit(env, `${side.limitKey}:${donorId}`, HOUR, side.perHour, now);
 
   const reader = request.body.getReader();
-  const oldBytes = existing.extras_bytes || 0;
+  const oldBytes = existing[side.bytesCol] || 0;
   const extra = Math.max(0, length - oldBytes);
   let reserved = false;
   let written = false;
   try {
-    const head = await readHead(reader, GZIP_MAGIC.length);
-    if (head.length < GZIP_MAGIC.length || !GZIP_MAGIC.every((b, i) => head[i] === b)) {
-      throw new HttpError(415, 'not_gzip');
+    const head = await readHead(reader, side.magic.length);
+    if (head.length < side.magic.length || !side.magic.every((b, i) => head[i] === b)) {
+      throw new HttpError(415, side.badMagic);
     }
     await hit(env, `srsdon:ip:${ip}`, DAY, SRS_DONATION_LIMITS.bytesPerIpDay, now, length, 'upload_quota_daily');
     await spend(env, 'media', 1, now);
@@ -339,13 +395,13 @@ async function putExtras(env, request, donorId, now, ip) {
     // eslint-disable-next-line no-undef
     const body = rejoin(head, reader).pipeThrough(new FixedLengthStream(length));
     try {
-      await env.MEDIA.put(extrasKey(donorId), body, { httpMetadata: { contentType: 'application/gzip' } });
+      await env.MEDIA.put(side.key(donorId), body, { httpMetadata: { contentType: side.contentType } });
     } catch {
       throw new HttpError(400, 'bad_length');
     }
     written = true;
     const res = await env.DB.prepare(
-      `UPDATE srs_donations SET extras_bytes = ?3, extras_updated_at = ?4
+      `UPDATE srs_donations SET ${side.bytesCol} = ?3, ${side.atCol} = ?4
        WHERE donor_id = ?1 AND updated_at = ?2 AND format = 'revlog'`,
     ).bind(donorId, revlogUpdatedAt, length, now).run();
     if (res.meta.changes !== 1) throw new HttpError(409, 'revlog_changed');
@@ -357,7 +413,7 @@ async function putExtras(env, request, donorId, now, ip) {
   } catch (e) {
     await reader.cancel().catch(() => {});
     // 写了对象却没对上行（.revlog 期间被重传 / 撤回）：删掉，不留孤儿。
-    if (written) await env.MEDIA.delete(extrasKey(donorId));
+    if (written) await env.MEDIA.delete(side.key(donorId));
     if (reserved) await releaseMediaBytes(env, extra, POOL);
     throw e;
   }
@@ -373,7 +429,7 @@ async function publicStats(env) {
  * 捐赠状态响应体：PUT 成功与 GET 共用这一个形状（客户端拿任一个都能直接当「当前状态」显示）。
  * 有附加文件才带 extrasBytes / extrasUpdatedAt（客户端见 format = 'revlog' 而没有 extrasUpdatedAt 就补传）。
  * @param {{reviews: number, cards: number, updated_at: number, format?: string, extras_bytes?: number | null,
- *   extras_updated_at?: number | null} | null} row
+ *   extras_updated_at?: number | null, content_bytes?: number | null, content_updated_at?: number | null} | null} row
  */
 function donationStatus(row) {
   if (!row) return { donated: false };
@@ -388,6 +444,10 @@ function donationStatus(row) {
     out.extrasBytes = row.extras_bytes;
     out.extrasUpdatedAt = row.extras_updated_at;
   }
+  if (row.content_updated_at !== null && row.content_updated_at !== undefined) {
+    out.contentBytes = row.content_bytes;
+    out.contentUpdatedAt = row.content_updated_at;
+  }
   return out;
 }
 
@@ -397,13 +457,35 @@ async function getDonation(env, request, donorId) {
   return json(donationStatus(row), 200, NO_STORE);
 }
 
+/**
+ * DELETE 内容文件（`/content`）：用户关掉「词与查词数据」时立即删服务端上的那份，不等 .revlog 重传 / 撤回。
+ * 先清列再删对象：并发的内容上传（putSideFile 按 updated_at 条件写列）若在这之后写成，行与对象仍一致（那是用户后来又
+ * 打开了）。幂等：没有内容文件只回状态，没有捐赠记录回 {donated: false}。
+ */
+async function deleteContent(env, request, donorId, now) {
+  const keyHash = await donorKeyHash(bearerKey(request));
+  const row = await authorizedRow(env, donorId, keyHash);
+  if (!row) return json({ donated: false }, 200, NO_STORE);
+  const side = SIDE_FILES.content;
+  if (hasSide(row, side)) {
+    await spend(env, 'write_rows', DELETE_WRITE_ROWS, now);
+    await env.DB.prepare(
+      `UPDATE srs_donations SET ${side.bytesCol} = NULL, ${side.atCol} = NULL WHERE donor_id = ?1`,
+    ).bind(donorId).run();
+    await deleteMedia(env, side.key(donorId), POOL);
+  }
+  return json(donationStatus(await donorRow(env, donorId)), 200, NO_STORE);
+}
+
 async function deleteDonation(env, request, donorId, now) {
   const keyHash = await donorKeyHash(bearerKey(request));
   const row = await authorizedRow(env, donorId, keyHash);
   if (!row) return json({ donated: false }, 200, NO_STORE);
   await spend(env, 'write_rows', DELETE_WRITE_ROWS, now);
   await deleteMedia(env, donationKey(donorId, row.format || DONATION_FORMATS.apkg), POOL);
-  if (row.extras_bytes !== null && row.extras_bytes !== undefined) await deleteMedia(env, extrasKey(donorId), POOL);
+  for (const side of Object.values(SIDE_FILES)) {
+    if (hasSide(row, side)) await deleteMedia(env, side.key(donorId), POOL);
+  }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM srs_donations WHERE donor_id = ?1').bind(donorId),
     env.DB.prepare(
@@ -467,11 +549,14 @@ async function donationStats(env) {
   const formats = { apkg: 0, revlog: 0 };
   for (const f of byFormat) formats[f.format] = f.n;
   const w = await env.DB.prepare('SELECT COUNT(*) AS n FROM srs_donation_withdrawals').first();
+  const c = await env.DB.prepare(
+    'SELECT COUNT(*) AS n, COALESCE(SUM(content_bytes), 0) AS bytes FROM srs_donations WHERE content_updated_at IS NOT NULL',
+  ).first();
   const feeds = (await env.DB.prepare(
     'SELECT id, label, created_at, revoked_at FROM srs_donation_feeds ORDER BY id',
   ).all()).results.map((f) => ({ id: f.id, label: f.label, createdAt: f.created_at, revokedAt: f.revoked_at }));
   const pool = await poolUsage(env, POOL);
-  return { donors: s.donors, reviews: s.reviews, cards: s.cards, bytes: s.bytes, formats, pool, withdrawals: w.n, feeds };
+  return { donors: s.donors, reviews: s.reviews, cards: s.cards, bytes: s.bytes, formats, pool, withdrawals: w.n, content: { donors: c.n, bytes: c.bytes }, feeds };
 }
 
 /** token → 有效（未吊销）的 feed；格式不对 / 不存在 / 已吊销一律 404（不区分，免得探测）。 */
@@ -513,6 +598,11 @@ function extrasEtag(d) {
   return `"x${d.extras_updated_at}-${d.extras_bytes}"`;
 }
 
+/** 内容文件 ETag：由 content_updated_at 与大小决定。 */
+function contentEtag(d) {
+  return `"c${d.content_updated_at}-${d.content_bytes}"`;
+}
+
 /** 下载响应（attachment）。 */
 function attachment(obj, name, etag, lastModified, contentType) {
   return new Response(obj.body, {
@@ -525,6 +615,40 @@ function attachment(obj, name, etag, lastModified, contentType) {
       ...FEED_HEADERS,
     },
   });
+}
+
+/**
+ * 一个捐赠者的三种文件（.revlog / 旧 .apkg、附加文件、内容密文）：ETag、时刻、R2 键、下载名。feed 下载与管理端下载共用
+ * [serveDonorFile]，同一份文件在两处的 ETag / 头一致。
+ */
+const DONOR_FILES = Object.freeze({
+  main: {
+    has: (d) => true, etag: fileEtag, at: (d) => d.updated_at,
+    key: (d) => donationKey(d.donor_id, d.format || DONATION_FORMATS.apkg),
+    name: (d) => `${d.donor_id}.${d.format || DONATION_FORMATS.apkg}`, type: 'application/octet-stream',
+  },
+  extras: {
+    has: (d) => d.extras_updated_at !== null, etag: extrasEtag, at: (d) => d.extras_updated_at,
+    key: (d) => extrasKey(d.donor_id), name: (d) => `${d.donor_id}.${EXTRAS_SUFFIX}`, type: 'application/gzip',
+  },
+  content: {
+    has: (d) => d.content_updated_at !== null, etag: contentEtag, at: (d) => d.content_updated_at,
+    key: (d) => contentKey(d.donor_id), name: (d) => `${d.donor_id}.${CONTENT_SUFFIX}`, type: 'application/octet-stream',
+  },
+});
+
+/** 下载一个捐赠者的某种文件（没有 404；ETag 命中 304，不读 R2）。`format` 给了就要求主文件是这个格式。 */
+async function serveDonorFile(env, request, donorId, kind, format) {
+  const spec = DONOR_FILES[kind];
+  const d = await donorRow(env, donorId);
+  if (!d || !spec.has(d) || (format && (d.format || DONATION_FORMATS.apkg) !== format)) {
+    throw new HttpError(404, 'not_found');
+  }
+  const etag = spec.etag(d);
+  if (etagMatches(request, etag)) return new Response(null, { status: 304, headers: { ETag: etag, ...FEED_HEADERS } });
+  const obj = await env.MEDIA.get(spec.key(d));
+  if (!obj) throw new HttpError(404, 'not_found');
+  return attachment(obj, spec.name(d), etag, spec.at(d), spec.type);
 }
 
 /**
@@ -577,25 +701,54 @@ async function downloadRoute(env, request, url) {
     return conditionalText(request, ids.length ? `${ids.join('\n')}\n` : '', 'text/plain; charset=utf-8');
   }
   const x = /^([0-9a-f]{32})\.extras\.json\.gz$/.exec(file);
-  if (x) {
-    const d = await donorRow(env, x[1]);
-    if (!d || d.extras_updated_at === null) throw new HttpError(404, 'not_found');
-    const etag = extrasEtag(d);
-    if (etagMatches(request, etag)) return new Response(null, { status: 304, headers: { ETag: etag, ...FEED_HEADERS } });
-    const obj = await env.MEDIA.get(extrasKey(x[1]));
-    if (!obj) throw new HttpError(404, 'not_found');
-    return attachment(obj, `${x[1]}.${EXTRAS_SUFFIX}`, etag, d.extras_updated_at, 'application/gzip');
-  }
+  if (x) return serveDonorFile(env, request, x[1], 'extras');
   const f = /^([0-9a-f]{32})\.(apkg|revlog)$/.exec(file);
   if (!f) throw new HttpError(404, 'not_found');
-  const donorId = f[1];
+  return serveDonorFile(env, request, f[1], 'main', f[2]);
+}
+
+/**
+ * 管理端内容清单：此刻有内容密文的全部捐赠 + 全部撤回。拉取脚本按 donorId 比 updatedAt 只下变了的；
+ * `withdrawn` 里的、以及本地有而 `files` 里没有的（撤回 / 用户关掉「词与查词数据」/ .revlog 重传使旧内容作废），删掉本地副本。
+ * 每条还带它对齐的 `.revlog` 与（有的话）附加文件的版本与管理端下载路径（训练端要三样对齐的文件；内容文件只存在于
+ * `.revlog` 格式的捐赠上，所以 `revlog` 一定有）。
+ */
+async function contentManifest(env) {
+  const files = (await env.DB.prepare(
+    `SELECT donor_id, bytes, format, updated_at, extras_bytes, extras_updated_at, content_bytes, content_updated_at
+     FROM srs_donations WHERE content_updated_at IS NOT NULL ORDER BY donor_id`,
+  ).all()).results.map((d) => ({
+    donorId: d.donor_id,
+    bytes: d.content_bytes,
+    updatedAt: d.content_updated_at,
+    revlogUpdatedAt: d.updated_at,
+    etag: contentEtag(d),
+    path: `${SRS_DONATION_ADMIN_PATH}/content/${d.donor_id}`,
+    revlog: {
+      bytes: d.bytes, updatedAt: d.updated_at, etag: fileEtag(d), path: `${SRS_DONATION_ADMIN_PATH}/content/${d.donor_id}/revlog`,
+    },
+    extras: d.extras_updated_at === null ? null : {
+      bytes: d.extras_bytes, updatedAt: d.extras_updated_at, etag: extrasEtag(d),
+      path: `${SRS_DONATION_ADMIN_PATH}/content/${d.donor_id}/extras`,
+    },
+  }));
+  const withdrawn = (await env.DB.prepare(
+    'SELECT donor_id, withdrawn_at FROM srs_donation_withdrawals ORDER BY donor_id',
+  ).all()).results.map((w) => ({ donorId: w.donor_id, withdrawnAt: w.withdrawn_at }));
+  return { format: 'fushi-srs-donation-content', version: 1, files, withdrawn };
+}
+
+/**
+ * 管理端下载（attachment；ETag 命中 304；没有 404）：内容密文，或它对齐的 `.revlog` / 附加文件（`/revlog` / `/extras`）。
+ * 只给有内容密文的捐赠者：拉取脚本只需要训练用的三样，这条路不变成第二个 feed。
+ */
+async function downloadContent(env, request, donorId, part) {
+  if (!part) return serveDonorFile(env, request, donorId, 'content');
   const d = await donorRow(env, donorId);
-  if (!d || d.format !== f[2]) throw new HttpError(404, 'not_found');
-  const etag = fileEtag(d);
-  if (etagMatches(request, etag)) return new Response(null, { status: 304, headers: { ETag: etag, ...FEED_HEADERS } });
-  const obj = await env.MEDIA.get(donationKey(donorId, d.format));
-  if (!obj) throw new HttpError(404, 'not_found');
-  return attachment(obj, `${donorId}.${d.format}`, etag, d.updated_at, 'application/octet-stream');
+  if (!d || d.content_updated_at === null) throw new HttpError(404, 'not_found');
+  return part === 'revlog'
+    ? serveDonorFile(env, request, donorId, 'main', DONATION_FORMATS.revlog)
+    : serveDonorFile(env, request, donorId, 'extras');
 }
 
 const SRS_ADMIN_RE = new RegExp(`^${SRS_DONATION_ADMIN_PATH}(/.*)?$`);
@@ -608,12 +761,13 @@ const notFound = () => {
  * @returns {Promise<Response>}
  */
 async function donorRoute(c) {
-  const m = /^([^/]*)(\/extras)?$/.exec(c.params[0]);
+  const m = /^([^/]*)(?:\/(extras|content))?$/.exec(c.params[0]);
   const donorId = m ? m[1] : '';
   if (!DONOR_ID_RE.test(donorId)) throw new HttpError(400, 'bad_donor_id');
   const method = c.request.method;
   if (m[2]) {
-    if (method === 'PUT') return putExtras(c.env, c.request, donorId, c.now, c.ip);
+    if (method === 'PUT') return putSideFile(c.env, c.request, donorId, c.now, c.ip, m[2]);
+    if (method === 'DELETE' && m[2] === 'content') return deleteContent(c.env, c.request, donorId, c.now);
     throw new HttpError(405, 'method_not_allowed');
   }
   if (method === 'PUT') return putDonation(c.env, c.request, donorId, c.now, c.ip);
@@ -639,6 +793,15 @@ export const SRS_DONATION_ROUTES = Object.freeze([
     handler: async (c) => json(await revokeDonationFeed(c.env, Number(c.params[0]), c.now), 200, NO_STORE),
   },
   {
+    method: 'GET', path: `${SRS_DONATION_ADMIN_PATH}/content`, limiter: 'read', cache: 'none', auth: 'basicAdmin',
+    doc: '内容密文清单（只给 Fushi 自用，不进 feed）', handler: async (c) => json(await contentManifest(c.env), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: new RegExp(`^${SRS_DONATION_ADMIN_PATH}/content/([0-9a-f]{32})(?:/(revlog|extras))?$`), limiter: 'read',
+    cache: 'none', auth: 'basicAdmin', doc: '下载一份内容密文（/revlog、/extras：它对齐的 .revlog 与附加文件）',
+    handler: (c) => downloadContent(c.env, c.request, c.params[0], c.params[1]),
+  },
+  {
     method: 'GET', path: SRS_DONATION_ADMIN_PATH, limiter: 'read', cache: 'none', auth: 'basicAdmin', doc: '捐赠统计',
     handler: async (c) => json(await donationStats(c.env), 200, NO_STORE),
   },
@@ -662,7 +825,7 @@ export const SRS_DONATION_ROUTES = Object.freeze([
   },
   {
     method: ANY, path: { prefix: SRS_DONATION_PATH }, limiter: 'auth', cache: 'none', auth: 'donorKey',
-    doc: '上传（PUT，流式写 R2；:donorId/extras 传附加文件）/ 撤回（DELETE）；其他方法 405', handler: donorRoute,
+    doc: '上传（PUT，流式写 R2；:donorId/extras 传附加文件、:donorId/content 传内容密文）/ 撤回（DELETE；:donorId/content 只删内容密文）；其他方法 405', handler: donorRoute,
   },
   { method: 'GET', path: SRS_ADMIN_RE, limiter: 'read', cache: 'none', auth: 'none', doc: '管理组其余路径', handler: notFound },
   { method: ANY, path: SRS_ADMIN_RE, limiter: 'auth', cache: 'none', auth: 'none', doc: '管理组其余路径', handler: notFound },

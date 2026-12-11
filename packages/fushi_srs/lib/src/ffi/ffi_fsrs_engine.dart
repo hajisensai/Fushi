@@ -390,6 +390,54 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     }
   }
 
+  /// 把 [data] 加密成 age 文件（`age-encryption.org/v1`，二进制），收件人是原生后量子混合公钥 [recipient]
+  /// （`age1pq1…`，ML-KEM-768 + X25519；只认这一种，经典 X25519 `age1…` 与插件收件人一律拒收）。
+  /// 捐赠内容上传前在设备端加密（native/fushi_fsrs/src/donation_seal.rs，
+  /// docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）。收件人非法抛 [SrsAgeRecipientException]，
+  /// 其余失败抛 [StateError]。阻塞到加密完——大数据在后台 isolate 里调。
+  static Uint8List ageEncrypt(
+    String recipient,
+    Uint8List data, {
+    FushiFsrs? library,
+  }) {
+    final FushiFsrs lib = library ?? FushiFsrs.instance;
+    final FushiFsrsBindings b = lib.bindings;
+    final Pointer<Utf8> r = recipient.toNativeUtf8();
+    final Pointer<Uint8> input = calloc<Uint8>(data.isEmpty ? 1 : data.length);
+    final Pointer<Size> outLen = calloc<Size>();
+    final Pointer<Int32> status = calloc<Int32>();
+    try {
+      input.asTypedListOutOfLine(data.length).setAll(0, data);
+      final Pointer<Uint8> out = b.ffsrs_age_encrypt.fn(
+        r.cast<Char>(),
+        input,
+        data.length,
+        outLen,
+        status,
+      );
+      if (out == nullptr) {
+        if (status.value == _ageEncryptBadRecipient) {
+          throw SrsAgeRecipientException(recipient);
+        }
+        throw StateError('ffsrs_age_encrypt failed: status ${status.value}');
+      }
+      final int len = outLen.value;
+      try {
+        return Uint8List.fromList(out.asTypedListOutOfLine(len));
+      } finally {
+        b.ffsrs_free_bytes.fn(out, len);
+      }
+    } finally {
+      calloc.free(r);
+      calloc.free(input);
+      calloc.free(outLen);
+      calloc.free(status);
+    }
+  }
+
+  /// native/fushi_fsrs/src/lib.rs `AGE_ENCRYPT_BAD_RECIPIENT`。
+  static const int _ageEncryptBadRecipient = 2;
+
   /// zstd 文件到文件流式解码（.apkg 新格式的 collection.anki21b）：一次 FFI 调用解完整个
   /// 文件，内存峰值与文件大小无关。阻塞到结束——大文件要在后台 isolate 里调。
   ///
@@ -596,6 +644,18 @@ class NativeSrsOptimizerControl implements SrsOptimizerControl {
 }
 
 /// [FfiFsrsEngine.zstdDecompressFile] 的结果（与 native 的 `ZSTD_FILE_*` 同序）。
+/// [FfiFsrsEngine.ageEncrypt] 的收件人不是合法的后量子 age 公钥（`age1pq1…`）：格式错、是私钥，或是经典 X25519
+/// （`age1…`）/ 插件等其他收件人类型（内核只认后量子一种，不降级）。
+final class SrsAgeRecipientException implements Exception {
+  const SrsAgeRecipientException(this.recipient);
+
+  final String recipient;
+
+  @override
+  String toString() =>
+      'SrsAgeRecipientException: not a post-quantum age recipient (age1pq1…)';
+}
+
 enum SrsZstdFileResult {
   ok,
   badArgs,

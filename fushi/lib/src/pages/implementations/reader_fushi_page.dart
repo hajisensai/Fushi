@@ -332,6 +332,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 // Re-export so existing references to `CaretSurface` via the reader page,
 // and the source-scan guards that read this file, still resolve the enum
@@ -1531,6 +1532,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.books;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 开书会话：书与解压根、uid、在线取章 / 缺图 / 字数换表、进度仓写口、Kavita、
   /// 同合集卷、配对封面、双页拼合表、内容语言、目录缓存的唯一持有者（G6）。

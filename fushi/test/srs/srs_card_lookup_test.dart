@@ -33,6 +33,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fake_inappwebview_platform.dart';
@@ -162,6 +163,7 @@ void main() {
               // 复习页里卡面是撑满的（Expanded）：正面的 Stack 只有定位子项，松约束下会缩成 0。
               body: SizedBox.expand(
                 child: SrsCardLookupHost(
+                  lookupEventSource: SrsLookupSource.srsReview,
                   controller: lookup,
                   cardSource: cardSource,
                   onClosed: onClosed,

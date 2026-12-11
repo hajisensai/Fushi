@@ -14,7 +14,7 @@
 //! - Edit：键是紧凑形（name.rs）；旧戳是紧凑形（stamp.rs）且**只许出现在承袭日志**（[edit_has_stamp]，原生段拒绝）。
 //! - Log：可选字段收进一个位图，等于默认值的不写；作者给的旧 HLC 拆成数字。
 //! - 种类 12（协议 3 的 MediaAt）退役、永不复用；13 Dedup 只出现在承袭日志；新增 14 [Body4::Join]、15 [Body4::Salts]
-//!   （两种带盐的操作，只出现在原生日志，见下「盐集合」）。
+//!   （两种带盐的操作，只出现在原生日志，见下「盐集合」）；16 [Body4::Lookup]（一次查词，只出现在原生日志，见下「查词」）。
 //!   副本记录与空洞不是种类，是日志里的槽（heritage.rs）。
 //!
 //! # 格式号与演进规则（冻结）
@@ -57,6 +57,27 @@
 //!   （translate.rs，测试 `legacy_ops_never_carry_salts`）。
 //! - 原生日志的空洞不带操作体（segment.rs）。带盐的操作不属于任何实体，没有哪条 Purge 指向它；存储层也不得把它清成空洞
 //!   ——清掉的盐在别的设备上还在，盐集合就各设备不同了。这一条编解码管不到，是存储层的约束。
+//!
+//! # 查词（种类 16 Lookup，docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）
+//!
+//! 一次查词弹窗（打开到关闭）= 一条只增不改的操作。复习评分之外的「用户不会这个词」信号，将来进排程特征，所以和复习一样
+//! 随同步收发（不同步各设备排出的到期就不同，BUG-5488 同类）。
+//!
+//! ```text
+//! Lookup(16)  id 引用 | mask uv | at iv | headword str | reading str | keySrc 码 | source 码
+//!             | [dwell uv]（mask 1）| [card 引用]（mask 2）| [n uv | (headword str | reading str) × n]（mask 4，1 <= n <= 256）
+//! 码          表内的写下标（u8），表外的写 255 + 文本（同 Log 的种类码；表内的文本不许写成 255 + 文本）
+//! ```
+//!
+//! - 词键是「词头 + 读音」：`keySrc` 是 `jmdict`（JMdict 词条，不依赖本机装了哪些词典）或 `local`（查不到 JMdict 时本机词典
+//!   还原的结果）。`candidates` 是同形多词条里用户没选的那些词键。`source`：`reader` / `video` / `galgame` / `global` /
+//!   `srs_review` / `other`。`at` 是弹窗打开时刻（毫秒），`dwell` 是停留毫秒数（原值），`card` 是这次弹窗里制的卡。
+//! - 两张码表**冻结**（下标就是线格式）：以后新增的来源 / 词键来源一律写 255 + 文本、不进表——进表就会让旧读者遇到
+//!   不认识的下标而整条解不开，新读者又会按「表内文本不许拼写」拒绝旧写法，两边都不行。
+//! - 清除不碰它（[purge_targets_v1] 冻结为空：它不属于任何实体）；删 profile 时随集合一起丢（`store/gen4/discard.rs`）。
+//! - 只出现在原生日志：承袭日志由协议 3 的日志转译而来，转译从不产生它（heritage.rs 拒，同 14 / 15）。
+//! - 旧读者（不认识 16 的协议 4 版本）按「不认识的种类」原样保存、原样转发、不应用；升级之后派生层从真相里补上
+//!   （`store/gen4/cache.rs` 的就地升级 `LookupFill`）。所以不抬 `minReader`。
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -90,6 +111,22 @@ pub const KIND_DEDUP: u16 = 13;
 pub const KIND_JOIN: u16 = 14;
 /// 本集合的盐（设计 §5.1；规则见文件头「盐集合」）。只出现在原生日志。
 pub const KIND_SALTS: u16 = 15;
+/// 一次查词（文件头「查词」）。只出现在原生日志。
+pub const KIND_LOOKUP: u16 = 16;
+
+/// [Lookup4::key_src] 的码表（下标即线格式，冻结：文件头「查词」）。
+pub const LOOKUP_KEY_SRCS: [&str; 2] = ["jmdict", "local"];
+/// [Lookup4::source] 的码表（下标即线格式，冻结：文件头「查词」）。
+pub const LOOKUP_SOURCES: [&str; 6] = [
+    "reader",
+    "video",
+    "galgame",
+    "global",
+    "srs_review",
+    "other",
+];
+/// 一条 Lookup 最多带多少个候选词键。
+pub const LOOKUP_MAX_CANDIDATES: usize = 256;
 
 /// 本版本写出的操作体格式号。协议 3 的操作体是 1；4 之前的号永远不属于协议 4。
 pub const BODY_FMT: u16 = 4;
@@ -443,6 +480,33 @@ const DEFAULT_ROLLOVER: i64 = 4;
 const DEFAULT_FV: i64 = 1;
 const EMPTY_EXTRA: &str = "{}";
 
+/// 一次查词（文件头「查词」）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup4 {
+    /// 事件 ID（调用方生成的 UUID；同一个 ID 本机只记一次）。
+    pub id: Key,
+    /// 弹窗打开时刻（毫秒）。
+    pub at: i64,
+    pub headword: String,
+    pub reading: String,
+    /// 词键来源（[LOOKUP_KEY_SRCS]；更新版本写的可能是表外的文本）。
+    pub key_src: String,
+    /// 查词来源（[LOOKUP_SOURCES]；同上）。
+    pub source: String,
+    /// 弹窗停留毫秒数（原值）。
+    pub dwell_ms: u64,
+    /// 这次弹窗里制的卡。
+    pub card: Option<Key>,
+    /// 同形多词条里其余的词键 (词头, 读音)，按出现顺序。
+    pub candidates: Vec<(String, String)>,
+}
+
+// Lookup 的掩码。位号冻结；8 起留给以后追加的字段（排在现有字段之后）。
+const K_DWELL: u64 = 1 << 0;
+const K_CARD: u64 = 1 << 1;
+const K_CANDIDATES: u64 = 1 << 2;
+const K_KNOWN: u64 = (1 << 3) - 1;
+
 /// 另一个集合并入本集合。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Join4 {
@@ -507,6 +571,8 @@ pub enum Body4 {
     Salts {
         salts: BTreeSet<String>,
     },
+    /// 一次查词（文件头「查词」）。
+    Lookup(Lookup4),
     /// 本版本不认识的种类（含退役的 12）：原样保存、原样转发、不应用。
     Unknown,
 }
@@ -548,6 +614,7 @@ impl Body4 {
             Body4::Dedup { .. } => KIND_DEDUP,
             Body4::Join(_) => KIND_JOIN,
             Body4::Salts { .. } => KIND_SALTS,
+            Body4::Lookup(_) => KIND_LOOKUP,
             Body4::Unknown => u16::MAX,
         }
     }
@@ -617,6 +684,7 @@ impl Body4 {
                 write_salts(&mut w, j.salts.len(), j.salts.iter());
             }
             Body4::Salts { salts } => write_salts(&mut w, salts.len(), salts.iter()),
+            Body4::Lookup(l) => write_lookup(&mut w, l),
             Body4::Unknown => {}
         }
         w.into_vec()
@@ -695,6 +763,7 @@ impl Body4 {
                     salts: salts.into_iter().collect(),
                 }
             }
+            KIND_LOOKUP => Body4::Lookup(read_lookup(r, exact)?),
             _ => return Ok(Body4::Unknown),
         };
         if exact && !r.is_empty() {
@@ -702,6 +771,83 @@ impl Body4 {
         }
         Ok(body)
     }
+}
+
+fn write_lookup(w: &mut Writer, l: &Lookup4) {
+    write_key(w, &l.id);
+    let bits = [
+        (l.dwell_ms != 0, K_DWELL),
+        (l.card.is_some(), K_CARD),
+        (!l.candidates.is_empty(), K_CANDIDATES),
+    ];
+    let mask = bits
+        .iter()
+        .fold(0u64, |m, (on, bit)| if *on { m | bit } else { m });
+    w.uv(mask);
+    w.iv(l.at);
+    w.str(&l.headword);
+    w.str(&l.reading);
+    write_code(w, &LOOKUP_KEY_SRCS, &l.key_src);
+    write_code(w, &LOOKUP_SOURCES, &l.source);
+    if l.dwell_ms != 0 {
+        w.uv(l.dwell_ms);
+    }
+    if let Some(c) = &l.card {
+        write_key(w, c);
+    }
+    if !l.candidates.is_empty() {
+        w.uv(l.candidates.len() as u64);
+        for (h, r) in &l.candidates {
+            w.str(h);
+            w.str(r);
+        }
+    }
+}
+
+/// 掩码里置了位的字段不许等于省略时的值（停留 0、候选为空 ⇔ 不置位），本版本的格式号下不认识的位拒绝。
+fn read_lookup(r: &mut Reader<'_>, exact: bool) -> DResult<Lookup4> {
+    let id = read_key(r)?;
+    let mask = uv_min(r)?;
+    if exact && mask & !K_KNOWN != 0 {
+        return Err(DecodeError("lookup mask"));
+    }
+    let on = |bit: u64| mask & bit != 0;
+    let at = iv_min(r)?;
+    let headword = str_min(r)?.to_owned();
+    let reading = str_min(r)?.to_owned();
+    let key_src = read_code(r, &LOOKUP_KEY_SRCS)?;
+    let source = read_code(r, &LOOKUP_SOURCES)?;
+    let dwell_ms = if on(K_DWELL) {
+        non_default(uv_min(r)?, 0)?
+    } else {
+        0
+    };
+    let card = if on(K_CARD) { Some(read_key(r)?) } else { None };
+    let mut candidates = Vec::new();
+    if on(K_CANDIDATES) {
+        let n = uv_min(r)?;
+        if n == 0 {
+            return Err(DecodeError("lookup candidates spelled out empty"));
+        }
+        if n > LOOKUP_MAX_CANDIDATES as u64 {
+            return Err(DecodeError("too many lookup candidates"));
+        }
+        candidates.reserve(n as usize);
+        for _ in 0..n {
+            candidates.push((str_min(r)?.to_owned(), str_min(r)?.to_owned()));
+        }
+    }
+    Ok(Lookup4 {
+        id,
+        at,
+        headword,
+        reading,
+        key_src,
+        source,
+        dwell_ms,
+        card,
+        candidates,
+    })
 }
 
 /// 盐表（Join 与 Salts 共用；布局与规则见文件头「盐集合」）。调用方给的必须已经按字节升序、无重复。
@@ -1266,6 +1412,20 @@ pub(crate) mod tests {
         )
     }
 
+    pub fn sample_lookup() -> Lookup4 {
+        Lookup4 {
+            id: Key::Uuid(id(0x41)),
+            at: 1_800_000_000_123,
+            headword: "鯨".into(),
+            reading: "くじら".into(),
+            key_src: "jmdict".into(),
+            source: "reader".into(),
+            dwell_ms: 2350,
+            card: Some(Key::Uuid(id(0x42))),
+            candidates: vec![("勇魚".into(), "いさな".into())],
+        }
+    }
+
     fn all_bodies() -> Vec<Body4> {
         vec![
             Body4::Entity {
@@ -1359,6 +1519,16 @@ pub(crate) mod tests {
                 "0192f0aa-0000-7000-8000-00000000000a",
             ])
             .unwrap(),
+            Body4::Lookup(sample_lookup()),
+            Body4::Lookup(Lookup4 {
+                dwell_ms: 0,
+                card: None,
+                candidates: vec![],
+                reading: String::new(),
+                key_src: "dictpack".into(),
+                source: "browser".into(),
+                ..sample_lookup()
+            }),
         ]
     }
 
@@ -1376,6 +1546,92 @@ pub(crate) mod tests {
             Body4::decode(KIND_RETIRED_MEDIA_AT, BODY_FMT, b"anything").unwrap(),
             Body4::Unknown
         );
+    }
+
+    /// 查词：等于省略值的字段写出来（停留 0、空候选）、表内的码拼成文本、本版本不认识的掩码位、超量候选一律拒；
+    /// 更新的格式号下不认识的掩码位照读已知前缀。清除不碰它，原生日志收、承袭日志拒。
+    #[test]
+    fn lookup_bodies_have_one_byte_form() {
+        let l = sample_lookup();
+        let good = Body4::Lookup(l.clone()).encode();
+        // 手拼：id | mask | at | 词头 | 读音 | 码 | 码 | ...
+        let spell = |mask: u64, dwell: Option<u64>, key_src: Option<&str>, cands: Option<u64>| {
+            let mut w = Writer::new();
+            write_key(&mut w, &l.id);
+            w.uv(mask);
+            w.iv(l.at);
+            w.str(&l.headword);
+            w.str(&l.reading);
+            match key_src {
+                Some(t) => {
+                    w.u8(255);
+                    w.str(t);
+                }
+                None => w.u8(0),
+            }
+            w.u8(0);
+            if let Some(d) = dwell {
+                w.uv(d);
+            }
+            if let Some(n) = cands {
+                w.uv(n);
+                for i in 0..n {
+                    w.str(&format!("h{i}"));
+                    w.str("r");
+                }
+            }
+            w.into_vec()
+        };
+        assert!(Body4::decode(KIND_LOOKUP, BODY_FMT, &good).is_ok());
+        assert!(
+            Body4::decode(KIND_LOOKUP, BODY_FMT, &spell(K_DWELL, Some(0), None, None)).is_err()
+        );
+        assert!(
+            Body4::decode(KIND_LOOKUP, BODY_FMT, &spell(0, None, Some("jmdict"), None)).is_err()
+        );
+        assert!(
+            Body4::decode(
+                KIND_LOOKUP,
+                BODY_FMT,
+                &spell(0, None, Some("other-src"), None)
+            )
+            .is_ok()
+        );
+        assert!(
+            Body4::decode(
+                KIND_LOOKUP,
+                BODY_FMT,
+                &spell(K_CANDIDATES, None, None, Some(0))
+            )
+            .is_err()
+        );
+        assert!(
+            Body4::decode(
+                KIND_LOOKUP,
+                BODY_FMT,
+                &spell(
+                    K_CANDIDATES,
+                    None,
+                    None,
+                    Some(LOOKUP_MAX_CANDIDATES as u64 + 1)
+                )
+            )
+            .is_err()
+        );
+        assert!(
+            Body4::decode(
+                KIND_LOOKUP,
+                BODY_FMT,
+                &spell(K_CANDIDATES, None, None, Some(LOOKUP_MAX_CANDIDATES as u64))
+            )
+            .is_ok()
+        );
+        let unknown_bit = spell(1 << 5, None, None, None);
+        assert!(Body4::decode(KIND_LOOKUP, BODY_FMT, &unknown_bit).is_err());
+        assert!(Body4::decode(KIND_LOOKUP, BODY_FMT + 1, &unknown_bit).is_ok());
+        let op = op_of(id(1), 1, &Body4::Lookup(l));
+        assert!(purge_targets_v1(&op).is_empty());
+        assert_eq!(native_allowed(&op), Ok(()));
     }
 
     /// 协议 3 的操作体格式号（1）不属于协议 4：拒绝，而不是按新布局硬解。
@@ -1867,7 +2123,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub const GOLDEN_BODIES: [(u16, &str); 17] = [
+    pub const GOLDEN_BODIES: [(u16, &str); 19] = [
         (
             1,
             "0300010101010101010101010101010101012b7b22637265617465644174223a312c2267756964223a2267222c226e6f7465547970654964223a2274227d",
@@ -1914,6 +2170,14 @@ pub(crate) mod tests {
         (
             15,
             "042430313932663061612d303030302d373030302d383030302d3030303030303030303030610950726f66696c652d410970726f66696c652d6102c3a9",
+        ),
+        (
+            16,
+            "004141414141414141414141414141414107f6c1e285e36803e9afa809e3818fe38198e382890000ae1200424242424242424242424242424242420106e58b87e9ad9a09e38184e38195e381aa",
+        ),
+        (
+            16,
+            "004141414141414141414141414141414100f6c1e285e36803e9afa800ff08646963747061636bff0762726f77736572",
         ),
     ];
 

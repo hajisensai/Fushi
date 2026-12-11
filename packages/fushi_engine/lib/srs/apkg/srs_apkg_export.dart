@@ -322,11 +322,36 @@ final class SrsRevlogExtra {
   final int? questionMs;
 }
 
-/// [buildSrsRevlogDataset] 的结果：标准 `Dataset`，外加与 `dataset.revlogs` 逐条对齐（同序、同 id）的附加信息与日界。
+/// 研究数据集里一张卡（`dataset.cards` 的一行）来自哪张 Fushi 卡：捐赠内容（srs_donation_content.dart）按它取卡上的
+/// 词、判牌组排除、把查词事件里的卡 ID 换成同一套数字 id，不另算一遍映射。
+final class SrsRevlogCardSource {
+  const SrsRevlogCardSource({
+    required this.id,
+    required this.cardId,
+    required this.noteId,
+    required this.deckId,
+  });
+
+  /// 与 `dataset.cards` 同一行的 `CardEntry.id`（[SrsIds.ankiNumericId] of [cardId]）。
+  final int id;
+
+  /// Fushi 卡 ID。
+  final String cardId;
+
+  /// Fushi 笔记 ID。
+  final String noteId;
+
+  /// 卡片所在的 Fushi 牌组（牌组已不在的归默认牌组，同 `CardEntry.deck_id` 的来源）。
+  final String deckId;
+}
+
+/// [buildSrsRevlogDataset] 的结果：标准 `Dataset`，外加与 `dataset.revlogs` 逐条对齐（同序、同 id）的附加信息与日界，
+/// 以及与 `dataset.cards` 逐行对齐的卡片来源。
 final class SrsRevlogDatasetExport {
   const SrsRevlogDatasetExport({
     required this.dataset,
     required this.extras,
+    required this.cardSources,
     required this.utcOffsetMin,
     required this.rolloverHour,
   });
@@ -335,6 +360,9 @@ final class SrsRevlogDatasetExport {
 
   /// 与 `dataset.revlogs` 同长、同序。
   final List<SrsRevlogExtra> extras;
+
+  /// 与 `dataset.cards` 同长、同序（按 id 升序）。
+  final List<SrsRevlogCardSource> cardSources;
 
   /// 导出时的 UTC 偏移（分钟，东正）与「次日开始」小时（[SrsDayContext]）。
   final int utcOffsetMin;
@@ -529,7 +557,8 @@ class _Exporter {
   /// 祖先（加默认牌组），`parent_id` 是直接父牌组（顶层 0）；`next_day_at` 是「今天」之后那一天的开始时刻（秒）。
   Future<SrsRevlogDatasetExport> dataset() async {
     final _Scope sc = await _collect(reviewedOnly: true);
-    final List<AnkiCardEntry> cards = <AnkiCardEntry>[];
+    final List<(AnkiCardEntry, SrsRevlogCardSource)> cards =
+        <(AnkiCardEntry, SrsRevlogCardSource)>[];
     final List<(SrsReviewLog, int)> queue = <(SrsReviewLog, int)>[];
     for (final String n in sc.notes) {
       final SrsNoteTypeView? t = sc.types[sc.states[n]!.noteTypeId];
@@ -539,15 +568,22 @@ class _Exporter {
         final int? ord = _ankiOrd(t, ec.row);
         if (ord == null) continue;
         final int cid = SrsIds.ankiNumericId(ec.row.id);
-        cards.add(
+        final String deck = _deckOf(sc.tree, ec.row);
+        cards.add((
           AnkiCardEntry(
             id: cid,
             noteId: nid,
-            deckId: _ankiDeckId(_deckOf(sc.tree, ec.row)),
+            deckId: _ankiDeckId(deck),
             templateIdx: ord,
             notetypeId: t.ankiNum,
           ),
-        );
+          SrsRevlogCardSource(
+            id: cid,
+            cardId: ec.row.id,
+            noteId: n,
+            deckId: deck,
+          ),
+        ));
         for (final SrsReviewLog l in ec.history.effective) {
           if (l.kind == SrsLogKind.review) queue.add((l, cid));
         }
@@ -575,7 +611,12 @@ class _Exporter {
           reviewKind: r.type,
         ),
     ];
-    cards.sort((AnkiCardEntry a, AnkiCardEntry b) => a.id.compareTo(b.id));
+    cards.sort(
+      (
+        (AnkiCardEntry, SrsRevlogCardSource) a,
+        (AnkiCardEntry, SrsRevlogCardSource) b,
+      ) => a.$1.id.compareTo(b.$1.id),
+    );
     final List<AnkiDeckEntry> decks = <AnkiDeckEntry>[
       for (final String id in sc.usedDecks)
         AnkiDeckEntry(
@@ -590,13 +631,16 @@ class _Exporter {
     return SrsRevlogDatasetExport(
       dataset: AnkiDataset(
         revlogs: revlogs,
-        cards: cards,
+        cards: <AnkiCardEntry>[for (final (AnkiCardEntry c, _) in cards) c],
         decks: decks,
         nextDayAt: sc.day.dayStartMs(sc.today + 1) ~/ 1000,
       ),
       extras: <SrsRevlogExtra>[
         for (final _RevlogRow r in rows)
           SrsRevlogExtra(id: r.id, origin: r.origin, questionMs: r.questionMs),
+      ],
+      cardSources: <SrsRevlogCardSource>[
+        for (final (_, SrsRevlogCardSource src) in cards) src,
       ],
       utcOffsetMin: sc.day.utcOffsetMin,
       rolloverHour: sc.day.rolloverHour,

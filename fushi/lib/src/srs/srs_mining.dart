@@ -80,6 +80,53 @@ abstract interface class SrsNoteWriter {
 
   /// 删除笔记 [noteId]（[SrsDbStore.deleteNote]：失败抛）。
   Future<void> deleteNote(SrsMiner miner, String noteId);
+
+  /// 记一条查词事件（[recordLookupInStore] 的契约：句柄换卡 UUID、同一事件 ID 只记一次；失败抛）。
+  /// 查词事件与制卡写进同一份复习库（[SrsMiner.store]），这样事件里的卡 ID 指的就是那份库里的卡。
+  Future<void> recordLookup(
+    SrsMiner miner,
+    SrsLookupEvent event, {
+    int? minedNoteHandle,
+  });
+}
+
+/// 把查词事件 [event] 记进 [store]（spec 2026-12-11「实现契约 B」）。[minedNoteHandle] 是这次弹窗里收下的那张卡
+/// 的制卡回包句柄（[SrsIds.ankiNumericId] 派生；卡落进 Anki 时是 Anki 的笔记 id，这份库里查不到）：换成这条笔记
+/// 的第一张卡（按 `clozeOrd`、卡 id 排序，不依赖 [SrsDbStore.cardsOfNote] 的返回顺序）的 UUID 填进
+/// [SrsLookupEvent.cardId]；换不出来（不是复习库里的笔记 / 已删）就不关联。
+Future<void> recordLookupInStore(
+  SrsDbStore store,
+  SrsLookupEvent event, {
+  int? minedNoteHandle,
+}) async {
+  String? cardId;
+  if (minedNoteHandle != null) {
+    final String? noteId = await store.noteIdForAnkiNumericId(minedNoteHandle);
+    if (noteId != null) {
+      final List<SrsCardCacheRow> cards =
+          List<SrsCardCacheRow>.of(await store.cardsOfNote(noteId))..sort(
+            (SrsCardCacheRow a, SrsCardCacheRow b) => a.clozeOrd != b.clozeOrd
+                ? a.clozeOrd.compareTo(b.clozeOrd)
+                : a.id.compareTo(b.id),
+          );
+      if (cards.isNotEmpty) cardId = cards.first.id;
+    }
+  }
+  await store.recordLookup(
+    cardId == null
+        ? event
+        : SrsLookupEvent(
+            id: event.id,
+            atMs: event.atMs,
+            headword: event.headword,
+            reading: event.reading,
+            keySource: event.keySource,
+            source: event.source,
+            dwellMs: event.dwellMs,
+            cardId: cardId,
+            candidates: event.candidates,
+          ),
+  );
 }
 
 /// 在本进程的库上直接写（主进程）。
@@ -122,6 +169,14 @@ final class LocalSrsNoteWriter implements SrsNoteWriter {
   @override
   Future<void> deleteNote(SrsMiner miner, String noteId) =>
       miner.store.deleteNote(noteId);
+
+  @override
+  Future<void> recordLookup(
+    SrsMiner miner,
+    SrsLookupEvent event, {
+    int? minedNoteHandle,
+  }) =>
+      recordLookupInStore(miner.store, event, minedNoteHandle: minedNoteHandle);
 }
 
 /// 一张后台制卡写完（或没写成）后的结果：[expression] 是提示用的词条（取不到用句子），
@@ -311,51 +366,52 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       );
     }
     final String expression = _displayExpression(rawPayloadJson, context);
-    _runBackground(miner, payload, expression, allowDuplicate: false);
-    return MineOutcome.queued(deckName: deckName);
+    return MineOutcome.queued(
+      deckName: deckName,
+      landed: _runBackground(miner, payload, expression, allowDuplicate: false),
+    );
   }
 
   /// 把冻结好的 [payload] 排进后台写入队列，结果交 [_onBackgroundOutcome]。
   /// [allowDuplicate]：「仍要添加」那次重排——载荷拍上允许重复的标记再写。
-  void _runBackground(
+  ///
+  /// 返回这次写入的结局（[MineOutcome.queued] 的 `landed`，永不抛：写入失败也是一个 [MineOutcome]）。
+  Future<MineOutcome> _runBackground(
     SrsMiner miner,
     ForwardedMinePayload payload,
     String expression, {
     required bool allowDuplicate,
   }) {
-    unawaited(
-      _backgroundQueue
-          .enqueue<MineOutcome>(
-            () => withMaterializedMiningContext<MineOutcome>(
-              payload,
-              (String raw, AnkiMiningContext ctx) => _mineNow(
-                miner,
-                allowDuplicate ? withAllowDuplicateJson(raw) : raw,
-                ctx,
-              ),
-            ),
-            buildFailure: (Object e, StackTrace stack) => MineOutcome.failure(
-              'Fushi review: $e',
-              error: e,
-              stackTrace: stack,
-            ),
-          )
-          // 结果出口（提示）自身抛的异常不在这里吞：照常进 zone 的未处理错误（错误日志）。
-          .then((MineOutcome outcome) {
-            _onBackgroundOutcome?.call(
-              expression,
-              outcome,
-              addAnyway: outcome.result == MineResult.duplicate
-                  ? () async => _runBackground(
-                      miner,
-                      payload,
-                      expression,
-                      allowDuplicate: true,
-                    )
-                  : null,
-            );
-          }),
+    final Future<MineOutcome> landed = _backgroundQueue.enqueue<MineOutcome>(
+      () => withMaterializedMiningContext<MineOutcome>(
+        payload,
+        (String raw, AnkiMiningContext ctx) => _mineNow(
+          miner,
+          allowDuplicate ? withAllowDuplicateJson(raw) : raw,
+          ctx,
+        ),
+      ),
+      buildFailure: (Object e, StackTrace stack) =>
+          MineOutcome.failure('Fushi review: $e', error: e, stackTrace: stack),
     );
+    unawaited(
+      // 结果出口（提示）自身抛的异常不在这里吞：照常进 zone 的未处理错误（错误日志）。
+      landed.then((MineOutcome outcome) {
+        _onBackgroundOutcome?.call(
+          expression,
+          outcome,
+          addAnyway: outcome.result == MineResult.duplicate
+              ? () async => _runBackground(
+                  miner,
+                  payload,
+                  expression,
+                  allowDuplicate: true,
+                )
+              : null,
+        );
+      }),
+    );
+    return landed;
   }
 
   /// 给制卡载荷 JSON 拍上「允许重复」（[AnkiMiningPayload.allowDuplicateKey]，与应用内桥

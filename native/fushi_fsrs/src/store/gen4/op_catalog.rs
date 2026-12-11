@@ -171,6 +171,9 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("trust").projecting(),
     op("dedup").projecting().pulls(),
     op("digest_heal").projecting().pulls(),
+    // 查词事件（`cmd/lookups.rs`；新代才有的命令）：记一条是本机写命令，读是读快照。
+    op("lookup_record").projecting(),
+    op("lookup_read"),
     // 其余写
     op("device_info"),
     op("device_hint"),

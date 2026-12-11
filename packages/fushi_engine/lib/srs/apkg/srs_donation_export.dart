@@ -9,6 +9,10 @@
 /// `.revlog` 保持纯标准 `Dataset`，不加私有字段；它放不下的数字另放一个**附加文件**
 /// （`<donorId>.extras.json.gz`，[encodeSrsDonationExtras]）：逐条 revlog（按同一个 revlog id 对齐）的来源与翻面前
 /// 用时，以及整份的 UTC 偏移、「次日开始」小时、app 版本与格式版本。只有数字与枚举，不含任何卡面内容。
+///
+/// 用户同意了「词与查词数据」时还导出第三份：**内容文件**（`<donorId>.content.age`，srs_donation_content.dart）——
+/// 卡片的词与全部查词事件，明文只在内存里，由 Rust 内核加密成 age 文件（收件人是训练账户的 X25519 公钥）后才落盘；
+/// 只 Fushi 自用，不进 anki-rwkv feed（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）。
 library;
 
 import 'dart:convert';
@@ -18,9 +22,11 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
+import 'package:fushi_engine/srs/apkg/srs_donation_content.dart';
 import 'package:fushi_engine/srs/apkg/srs_revlog_dataset.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_store_background.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 /// 捐赠文件的格式名：上传时放在 `x-donation-format` 头里，服务端按它存取（没有这个头的是旧版的 .apkg）。
 const String srsDonationFormat = 'revlog';
@@ -160,6 +166,25 @@ Future<SrsDonationPreview> previewSrsDonation({
   required SrsDbStore store,
 }) async => srsDonationCountsOf((await buildSrsRevlogDataset(store)).dataset);
 
+/// 这次捐赠要不要带内容文件、带的话写到哪、加密给谁（[exportSrsDonationFile]）。只有可发送的值（路径与字符串），
+/// 整个请求原样带进后台 isolate。
+final class SrsDonationContentRequest {
+  const SrsDonationContentRequest({
+    required this.path,
+    required this.recipient,
+    this.excludedDeckIds = const <String>[],
+  });
+
+  /// 密文写到这里（`<donorId>.content.age`）。
+  final String path;
+
+  /// 后量子 age 收件人（`age1pq1…`，app 内常量）。
+  final String recipient;
+
+  /// 捐赠页排除的牌组（含子牌组）：这些牌组里的卡只留 id。
+  final List<String> excludedDeckIds;
+}
+
 /// 同 [exportSrsDonationFile]，整个导出在一次性后台 isolate 里跑（[srsRunWithStoreInBackground]），UI isolate
 /// 只等结果。产品代码一律走这里。
 Future<SrsDonationCounts> exportSrsDonationFileInBackground({
@@ -167,9 +192,10 @@ Future<SrsDonationCounts> exportSrsDonationFileInBackground({
   required File file,
   required File extrasFile,
   required String appVersion,
+  SrsDonationContentRequest? content,
 }) => srsRunWithStoreInBackground<SrsDonationCounts>(
   store,
-  _donationInBackground(file.path, extrasFile.path, appVersion),
+  _donationInBackground(file.path, extrasFile.path, appVersion, content),
   debugName: 'srs-donation-export',
 );
 
@@ -178,16 +204,19 @@ Future<SrsDonationCounts> Function(SrsDbStore) _donationInBackground(
   String path,
   String extrasPath,
   String appVersion,
+  SrsDonationContentRequest? content,
 ) =>
     (SrsDbStore store) => exportSrsDonationFile(
       store: store,
       file: File(path),
       extrasFile: File(extrasPath),
       appVersion: appVersion,
+      content: content,
     );
 
-/// 导出捐赠文件（`.revlog`）到 [file]、附加文件（[encodeSrsDonationExtras]）到 [extrasFile]，两份出自同一次读库，
-/// 逐条对齐；回文件里的数量（上传头用它，与文件内容一致）。
+/// 导出捐赠文件（`.revlog`）到 [file]、附加文件（[encodeSrsDonationExtras]）到 [extrasFile]，[content] 非 null 时再导出
+/// 内容文件（[buildSrsDonationContent] 的明文在内存里经 [FfiFsrsEngine.ageEncrypt] 加密，只写密文）。几份出自同一次
+/// 读库，id 映射与逐条对齐都一致；回文件里的数量（上传头用它，与文件内容一致）。
 ///
 /// 各自先写 `<file>.part` 成功后改名：失败不留半截文件、也不覆盖已有的同名文件。
 Future<SrsDonationCounts> exportSrsDonationFile({
@@ -195,17 +224,32 @@ Future<SrsDonationCounts> exportSrsDonationFile({
   required File file,
   required File extrasFile,
   required String appVersion,
+  SrsDonationContentRequest? content,
 }) async {
   final SrsRevlogDatasetExport export = await buildSrsRevlogDataset(store);
+  final int exportedAtMs = DateTime.now().millisecondsSinceEpoch;
   await _writeAtomically(file, export.dataset.encode());
   await _writeAtomically(
     extrasFile,
     encodeSrsDonationExtras(
       export,
       appVersion: appVersion,
-      exportedAtMs: DateTime.now().millisecondsSinceEpoch,
+      exportedAtMs: exportedAtMs,
     ),
   );
+  if (content != null) {
+    final Uint8List plain = await buildSrsDonationContent(
+      store: store,
+      export: export,
+      excludedDeckIds: content.excludedDeckIds,
+      appVersion: appVersion,
+      exportedAtMs: exportedAtMs,
+    );
+    await _writeAtomically(
+      File(content.path),
+      FfiFsrsEngine.ageEncrypt(content.recipient, plain),
+    );
+  }
   return srsDonationCountsOf(export.dataset);
 }
 

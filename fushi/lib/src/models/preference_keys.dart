@@ -802,6 +802,12 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认服务端 GET，本机镜像
   // 换设备必然缺失）；srs_donation_excluded / srs_donation_include_words 已废弃（2026-12 起捐赠文件是只有
   // 复习记录的 .revlog，不再带单词）。旧值无人读取，key 冻结保留。
+  // 词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）：int（SrsDonationContentChoice 下标，
+  // 0 = 还没选）；bool：已捐赠者的「新增词与查词数据」提示已处理；String（JSON 字符串数组，牌组 ID）：内容文件里
+  // 只留卡片 id 的排除牌组（含子牌组）。与上面同粒度（跟随 Profile、非凭据）。
+  'srs_donation_content_choice',
+  'srs_donation_content_excluded_decks',
+  'srs_donation_content_prompted',
   'srs_donation_excluded',
   'srs_donation_include_words',
   'srs_donation_last_at',

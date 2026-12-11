@@ -32,6 +32,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
@@ -1590,6 +1591,9 @@ void main() {
 
 /// 共用查词宿主里的「另一个宿主页」（查词 tab）替身：只出空层。
 class _OtherLookupOwner implements SharedLookupPopupOwner {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   @override
   List<Widget> buildSharedLookupPopupLayers(
     BuildContext context,

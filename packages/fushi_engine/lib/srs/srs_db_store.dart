@@ -31,6 +31,7 @@ import 'package:fushi_engine/srs/srs_entity_views.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
 import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart' show srsResetDeckParams;
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
@@ -45,6 +46,7 @@ export 'package:fushi_engine/srs/srs_card_tts.dart' show SrsCardTtsOptions;
 export 'package:fushi_engine/srs/srs_collection.dart';
 export 'package:fushi_engine/srs/srs_edit_undo.dart';
 export 'package:fushi_engine/srs/srs_entity_views.dart' show SrsEntityView;
+export 'package:fushi_engine/srs/srs_lookup_events.dart';
 export 'package:fushi_engine/srs/srs_store_change.dart';
 
 /// 本机时间（[SrsTrustedClock]）：校时那一刻的服务器时间 + 原生开机时钟（含睡眠、不受改系统时间影响，
@@ -2773,6 +2775,93 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         'device': device,
         'retire': retire,
       });
+
+  // ------------------------------------------------------------------ 查词事件（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）
+
+  /// 记一次查词（内核 `lookup_record`：协议 4 的种类 16 `Lookup` 操作，随同步收发、删 profile 时一并清）。返回这次
+  /// 有没有写：同一个事件 ID 在这个集合里已经记过就不再写（重发安全），返回 false。坏的事件（ID / 卡 ID 不是 UUID、
+  /// 时刻为负、词头为空、候选多于 256 个……）内核拒绝、什么都不写。
+  ///
+  /// 是本机写：进写锁、推进本机修订号（变更流照常发 [SrsStoreChange]），只读副本（查词弹窗的辅助进程）上会被内核
+  /// 拒绝——记录交给主进程。
+  Future<bool> recordLookup(SrsLookupEvent event) async {
+    final Map<String, Object?> r = await _sync2Write(
+      SrsKernelOp.lookupRecord,
+      <String, Object?>{'event': event.toJson()},
+    );
+    return parseContract(
+      'srs lookup_record',
+      r['recorded'],
+      (Object? v) => v! as bool,
+    );
+  }
+
+  /// 时刻在 [fromMs, toMs) 里的查词，按 (时刻, 事件 ID) 升序（各设备同一个顺序）；不给的一侧不设界。
+  Future<List<SrsLookupEvent>> lookupEventsBetween({int? fromMs, int? toMs}) =>
+      _lookupEvents(<String, Object?>{'from': ?fromMs, 'to': ?toMs});
+
+  /// 某个词键的查词（[reading] 为 null = 这个词头的任何读音），可再限时间窗 [fromMs, toMs)；顺序同
+  /// [lookupEventsBetween]。
+  Future<List<SrsLookupEvent>> lookupEventsForWord(
+    String headword, {
+    String? reading,
+    int? fromMs,
+    int? toMs,
+  }) => _lookupEvents(<String, Object?>{
+    'headword': headword,
+    'reading': ?reading,
+    'from': ?fromMs,
+    'to': ?toMs,
+  });
+
+  /// 这个 profile 的全部查词，一页一页流式读（捐赠导出用）：每页 [pageSize]（1..10000）条，各页是各自的读快照，按
+  /// (时刻, 事件 ID) 接着读，不重不漏（读的中途新记的、时刻在游标之后的也会读到）。
+  Stream<SrsLookupEvent> lookupEventsAll({int pageSize = 2000}) async* {
+    Object? after;
+    do {
+      final ({List<SrsLookupEvent> events, Object? next}) page =
+          await _lookupPage(<String, Object?>{
+            'after': after,
+            'limit': pageSize,
+          });
+      yield* Stream<SrsLookupEvent>.fromIterable(page.events);
+      after = page.next;
+    } while (after != null);
+  }
+
+  /// 读完一个查询的全部页。
+  Future<List<SrsLookupEvent>> _lookupEvents(Map<String, Object?> query) async {
+    final List<SrsLookupEvent> out = <SrsLookupEvent>[];
+    Object? after;
+    do {
+      final ({List<SrsLookupEvent> events, Object? next}) page =
+          await _lookupPage(<String, Object?>{...query, 'after': after});
+      out.addAll(page.events);
+      after = page.next;
+    } while (after != null);
+    return out;
+  }
+
+  /// 内核 `lookup_read` 的一页（读快照，不进写锁）：`{events, next}`，`next` 原样放进下一页的 `after`（不透明游标），
+  /// null = 读完了。
+  Future<({List<SrsLookupEvent> events, Object? next})> _lookupPage(
+    Map<String, Object?> query,
+  ) async {
+    final Object? json = (await sync2Command(
+      SrsKernelOp.lookupRead,
+      query,
+    )).json;
+    return parseContract('srs lookup_read', json, (Object? v) {
+      final Map<String, Object?> m = (v! as Map).cast<String, Object?>();
+      return (
+        events: <SrsLookupEvent>[
+          for (final Object? e in m['events']! as List<Object?>)
+            SrsLookupEvent.fromJson((e! as Map).cast<String, Object?>()),
+        ],
+        next: m['next'],
+      );
+    });
+  }
 
   /// 信任 / 拒绝一台待确认的设备（native/fushi_fsrs/src/store/sync2/trust.rs）：本机库非空之后才第一次同步过来的
   /// 设备，它的删除与彻底清除扣到这里确认。信任 = 扣着的同一次调用里放行进投影并接进缓存；拒绝 = 继续扣着（它的

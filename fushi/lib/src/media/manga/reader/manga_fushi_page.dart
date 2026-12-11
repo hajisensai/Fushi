@@ -145,6 +145,7 @@ import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
 /// 手势竞技场延后投递（反馈 P2jQzOBBag，原因见 `_buildWebViewSurface`）。页内 JS
@@ -262,6 +263,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.manga;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 查词弹窗开着时 barrier 上的点按 / 悬停转发到 WebView 覆盖层，见
   /// [MangaBarrierForwarder]。

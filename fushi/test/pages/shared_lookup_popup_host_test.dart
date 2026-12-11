@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 拍板台 design-shared-lookup-webview：游戏 tab（texthooker）与查词 tab 共用一个查词
 /// 弹窗栈与一个常驻热槽 WebView。这里用假宿主页钉住所有权模型：
@@ -13,6 +14,9 @@ import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
 ///   热槽 WebView 不随切换拆建）；
 /// - 非渲染方不能收别人的会话；渲染方销毁后交接给另一页。
 class _FakeOwner implements SharedLookupPopupOwner {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   _FakeOwner(this.name);
 
   final String name;

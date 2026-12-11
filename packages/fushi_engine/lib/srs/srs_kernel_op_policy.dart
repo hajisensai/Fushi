@@ -26,7 +26,7 @@ final class SrsKernelOpPolicy {
   /// 不排在同步的成批命令与媒体文件加解密后面；本机手动排程（`sched`：复习页撤销、浏览页重置 / 改期、立即重排）
   /// 是从 `apply` 拆出来的同一类本机写入，同走交互道；编辑类撤销的裁决（`undo_check`，只读，紧接着写回）同走
   /// 交互道；媒体文件的流式加解密 / 哈希走专用的文件道（同步时按 `kSrsSync2Concurrency` 并发，以前一来就占满整个
-  /// 池）；只读查询（`read` / `read_lib`）走查询道；其余走默认道。
+  /// 池）；只读查询（`read` / `read_lib` / `lookup_read`）走查询道；其余走默认道。
   final SrsCoreLane lane;
 
   /// 经 `SrsDbStore.sync2Command` 发时不进写锁。判据：结果不依赖写连接上还没提交的行，也不在别的写入的中途改
@@ -35,6 +35,7 @@ final class SrsKernelOpPolicy {
   ///   （媒体文件到文件的流式封 / 解，只读写调用方给的路径）。
   /// - 只走读连接（WAL 快照，只见已提交的行）：`status` / `media_known` / `conflicts` / `checkpoints` / `history`；
   ///   `media_hash`（本机媒体文件的 sha256，首次对账要把几万个文件各读一遍；结论交给进写锁的 `media_scan`）。
+  /// - `lookup_read`：查词事件按页读快照（`gen4/cmd/lookups.rs`），捐赠导出要读完整个 profile。
   /// - `digest`：新代读快照上算语义摘要（内核 `Index::digest`，派生层 `dg_ix` 增量维护），不写库。
   /// - 同步一轮里只读快照的几步（内核 `gen4/cmd/sync_oldroot.rs` / `media_sync.rs`）：`oldroot_scan`、
   ///   `heritage_plan` / `heritage_outbox`、`media_manifests`、`relay_outbox`。
@@ -117,6 +118,12 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.refreshCaches => const SrsKernelOpPolicy(),
     SrsKernelOp.rebuildCaches => const SrsKernelOpPolicy(),
     SrsKernelOp.rwkvLastFill => const SrsKernelOpPolicy(),
+    // 查词事件（`gen4/cmd/lookups.rs`）：记一条是本机写；读走读快照（只见已提交的行），不进写锁、走查询道。
+    SrsKernelOp.lookupRecord => const SrsKernelOpPolicy(),
+    SrsKernelOp.lookupRead => const SrsKernelOpPolicy(
+      lane: SrsCoreLane.query,
+      lockFree: true,
+    ),
     SrsKernelOp.seal => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.open => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.sealFile => const SrsKernelOpPolicy(

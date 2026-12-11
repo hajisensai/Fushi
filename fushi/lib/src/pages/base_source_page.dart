@@ -52,7 +52,9 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -94,6 +96,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 抽象、没有默认值：每个宿主都要显式回答「我属于哪个模块」。此前默认 `null`，
   /// 手机遥控页（控制的是电脑上的视频）漏写，制卡后行为落到了查词那一行。
   ModuleId? get lookupHostModule;
+
+  /// 本页的查词记成哪个来源（spec 2026-12-11「实现契约 B」，[DictionaryPopupController.lookupSource]）。
+  /// 与 [lookupHostModule] 同理没有默认值：每个宿主显式回答。
+  SrsLookupSource get lookupEventSource;
 
   /// 本页查词弹窗实际是否底部停靠（[lookupHostModule] 自己的开关）。
   bool get popupBottomDocked => appModel.popupBottomDockedFor(lookupHostModule);
@@ -197,9 +203,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// Allows customisation of opacity of dictionary entries.
   double get dictionaryEntryOpacity => 1;
 
-  final DictionaryPopupController _popup = DictionaryPopupController(
+  late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: lookupEventSource,
   );
 
   final ValueNotifier<bool> _isSearchingNotifier = ValueNotifier<bool>(false);
@@ -1197,6 +1204,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       child: DictionaryPopupLayer(
         // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
         shortcutRouting: DictionaryPopupShortcutRouting.stack,
+        onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+          final LookupMinedCard? card = result.lookupMinedCard(fields);
+          if (card != null) _popup.noteLookupMined(item, card);
+        },
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
         lookupSession: item.lookupSession,

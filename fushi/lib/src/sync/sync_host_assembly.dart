@@ -17,6 +17,7 @@ import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -34,6 +35,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';

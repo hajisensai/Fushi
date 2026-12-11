@@ -41,6 +41,7 @@ import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 /// Pushes a deferred-bridge reply back to the owning overlay window's JS realm
 /// (window.__fushiBridgeResolve via the channel's resolveBridge).
@@ -79,6 +80,9 @@ typedef OverlayMiningHandler =
 ///
 /// [preMineSentenceEditor]（反馈 uEnwXmBIR0）：卡上点了「编辑例句后制卡」时宿主用来弹
 /// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+/// 覆盖窗上收下的一张卡交给发起它的那次查词（spec 2026-12-11「实现契约 B」，见 [LookupEventSessionSet.noteMined]）。
+typedef OverlayLookupMined = void Function(LookupMinedCard card);
+
 bool maybeHandleOverlayDeferredBridge({
   required AppModel? model,
   required Object? handler,
@@ -90,6 +94,7 @@ bool maybeHandleOverlayDeferredBridge({
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   VoidCallback? onMineAccepted,
+  OverlayLookupMined? onLookupMined,
 }) {
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
@@ -129,6 +134,7 @@ bool maybeHandleOverlayDeferredBridge({
           sentenceAudio,
           preMineSentenceEditor,
           onMineAccepted,
+          onLookupMined,
         ),
       );
       return true;
@@ -508,8 +514,11 @@ Future<void> _handleMineBridge(
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   VoidCallback? onMineAccepted,
+  OverlayLookupMined? onLookupMined,
 ) async {
   final int? id = _bridgeIdOf(message);
+  // 真正送去制卡的字段（编辑例句后的；取消 / 没走到制卡为 null）：收下时交给查词事件。
+  Map<String, String>? minedFields;
   Map<String, Object?> reply = const <String, Object?>{
     'ankiConnect': false,
     'noteId': null,
@@ -549,6 +558,7 @@ Future<void> _handleMineBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && expression.isNotEmpty) {
+      minedFields = fields;
       glog('mine: handler-start term=$expression');
       if (miningHandler == null) {
         reply = await _mineEntry(
@@ -621,6 +631,19 @@ Future<void> _handleMineBridge(
     // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
     // 之后——按钮先翻成已制，再关窗。
     if (reply['ankiConnect'] == true || reply['queued'] == true) {
+      final Map<String, String>? accepted = minedFields;
+      if (accepted != null) {
+        // 回包是 JSON（popup.js 形状）：后台写入的落地结局不在里面，只有同步落卡带句柄。
+        onLookupMined?.call(
+          LookupMinedCard(
+            headword: accepted['expression'] ?? '',
+            reading: accepted['reading'] ?? '',
+            noteHandle: reply['ankiConnect'] == true
+                ? (reply['noteId'] as num?)?.toInt()
+                : null,
+          ),
+        );
+      }
       try {
         onMineAccepted?.call();
       } catch (error, stack) {

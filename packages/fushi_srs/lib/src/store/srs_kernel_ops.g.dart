@@ -62,6 +62,8 @@ enum SrsKernelOp {
   trust('trust', projecting: true),
   dedup('dedup', projecting: true, pulls: true),
   digestHeal('digest_heal', projecting: true, pulls: true),
+  lookupRecord('lookup_record', projecting: true),
+  lookupRead('lookup_read'),
   deviceInfo('device_info'),
   deviceHint('device_hint'),
   localStateEnsure('local_state_ensure'),

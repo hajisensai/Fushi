@@ -55,12 +55,12 @@ use serde_json::{Map, Value, json};
 
 use super::cache::Dirt;
 use super::class::RuleCanon;
-use super::schema::{DERIVED_TABLES, sql};
+use super::schema::{DERIVED_TABLES, k_range, sql};
 use super::truth::{EditRead, Entry, Head, Truth};
 use super::weigh::{E_LOG, E_MOVE, S_HELD, T_ADD, T_INERT, T_ORDER, T_REMOVE};
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
-use crate::gen4::op::{Body4, EditHead4};
+use crate::gen4::op::{Body4, EditHead4, KIND_LOOKUP, Lookup4};
 use crate::gen4::stamp::{HeritageStamp, SYNTHETIC_PREFIX};
 use crate::gen4::translate::applied_body;
 use crate::registers::{StoredEdit, judge_register};
@@ -90,6 +90,9 @@ pub const R_CONFLICT: i64 = 3;
 /// 协议 3 的指纹或检查点的最大 rowid，旧检查点的 `count - tailRows` 恒为 0、旧主快照的指纹恒不等，第一次对齐必然全量
 /// 重放。`2^40 + 行数` 仍远在 2^53 内（JSON 数字无损）。
 pub const SEQ_BASE: i64 = 1 << 40;
+
+/// 一台设备主键区间里的查词操作（[Index::fill_lookups]；`ops` 的主键区间扫描，只读 `kind` 列，不解操作体）。
+pub(crate) const LOOKUP_OPS_SQL: &str = "SELECT k FROM ops WHERE k BETWEEN ?1 AND ?2 AND kind = ?3";
 
 /// 一条日志操作第一次进 `log_ix` 时给它落库序（`log_seq` 主键上的 MAX：min/max 优化，SeekLE 一步，不随集合大小涨）。
 /// 已有序号的（整层重建时再进来的）保留原号。
@@ -740,6 +743,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     self.logs.insert(id);
                 }
             }
+            Body4::Lookup(l) => self.lookup_row(k, l, add)?,
             _ => {}
         }
         let salts = salts_of(&body);
@@ -765,6 +769,95 @@ impl<'t, 'c> Index<'t, 'c> {
             self.join_row(k, j, add)?;
         }
         Ok(())
+    }
+
+    /// 查词事件的投影行（`lookup_ix`，`cmd/lookups.rs`）。一条操作一行，不参与任何判定（不是实体、清除不碰、不进语义
+    /// 摘要），所以逐条维护与重建是同一个函数：进来就插、拿走就删。
+    fn lookup_row(&mut self, k: i64, l: &Lookup4, add: bool) -> Result<(), String> {
+        let conn = self.t.conn();
+        if !add {
+            conn.prepare_cached(
+                "DELETE FROM lookup_ix WHERE col = ?1 AND at = ?2 AND id = ?3 AND k = ?4",
+            )
+            .map_err(sql)?
+            .execute(params![self.col, l.at, Ref::of(&l.id), k])
+            .map_err(sql)?;
+            return Ok(());
+        }
+        let cands = if l.candidates.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::to_string(
+                    &l.candidates
+                        .iter()
+                        .map(|(h, r)| [h.as_str(), r.as_str()])
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(|e| e.to_string())?,
+            )
+        };
+        conn.prepare_cached(
+            "INSERT INTO lookup_ix (col, at, k, id, hw, rd, ksrc, src, dwell, card, cands) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )
+        .map_err(sql)?
+        .execute(params![
+            self.col,
+            l.at,
+            k,
+            Ref::of(&l.id),
+            l.headword,
+            l.reading,
+            l.key_src,
+            l.source,
+            i64::try_from(l.dwell_ms).unwrap_or(i64::MAX),
+            l.card.as_ref().map(Ref::of),
+            cands,
+        ])
+        .map_err(sql)?;
+        Ok(())
+    }
+
+    /// 真相里已有、`lookup_ix` 里还没有的查词操作补进来（缓存层就地升级 `LookupFill`，`cache.rs`）：不认识种类 16 的旧版本
+    /// 把别的设备写的查词原样存在真相里、没投影；升级之后从真相补齐，结果与整层重建相同。返回补了几行。
+    pub(crate) fn fill_lookups(&mut self) -> Result<u64, String> {
+        self.writing()?;
+        let t = self.t;
+        let mut n = 0u64;
+        for d in t.devices(self.col)? {
+            let (lo, hi) = k_range(d.dev);
+            let keys: Vec<i64> = t
+                .conn()
+                .prepare_cached(LOOKUP_OPS_SQL)
+                .map_err(sql)?
+                .query_map(params![lo, hi, i64::from(KIND_LOOKUP)], |r| r.get(0))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)?;
+            for k in keys {
+                t.check_cancelled()?;
+                let Some(e) = t.entry_by_key(k)? else {
+                    continue;
+                };
+                let Some(Body4::Lookup(l)) = body_of(&e) else {
+                    continue;
+                };
+                let have: bool = t
+                    .conn()
+                    .prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM lookup_ix WHERE col = ?1 AND at = ?2 AND id = ?3 AND k = ?4)",
+                    )
+                    .map_err(sql)?
+                    .query_row(params![self.col, l.at, Ref::of(&l.id), k], |r| r.get(0))
+                    .map_err(sql)?;
+                if !have {
+                    self.lookup_row(k, &l, true)?;
+                    n += 1;
+                }
+            }
+        }
+        Ok(n)
     }
 
     // ------------------------------------------------------------ 旧闭包

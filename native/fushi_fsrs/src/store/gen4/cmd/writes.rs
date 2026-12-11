@@ -85,6 +85,7 @@ use super::super::schema::sql;
 use super::super::truth::Truth;
 use super::{profile_of, ref_of, with_profile};
 use crate::anki_import_rules::{anki_source_hlc, derived_log_hlc};
+use crate::gen4::op::Body4;
 use crate::gen4::translate::native_body4;
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::NoteInfo;
@@ -305,6 +306,22 @@ impl<'t, 'c> Session<'t, 'c> {
             _ => {}
         }
         self.append(body, now)
+    }
+
+    /// 落一条只有协议 4 才有的本机操作（眼下只有查词 `Lookup`，`cmd/lookups.rs`）：它没有协议 3 的拼法，不经
+    /// [Session::land] 的归一与转换；引用由调用方按规范 ID 给。别的种类报错（它们各有 [Session::land] 一路）。
+    pub(super) fn land_native(&mut self, body: Body4, now: i64) -> Result<OpId, String> {
+        if !matches!(body, Body4::Lookup(_)) {
+            return Err(format!(
+                "gen4 write: kind {} is not a protocol 4 only body",
+                body.kind()
+            ));
+        }
+        self.tally.native(&body);
+        let (id, _) = self.native.write(&mut self.ix, body, now)?;
+        self.dirty = true;
+        self.written += 1;
+        Ok(id)
     }
 
     /// 写下一条已归一的操作体（[Session::land] 的后半段：不再归一、不记回包的 `changed` / `purged`）。[Session::purge_class]

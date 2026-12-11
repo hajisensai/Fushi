@@ -23,6 +23,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
@@ -224,6 +225,7 @@ Widget _buildApp({
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
         home: PopupDictionaryPage(
+          lookupEventSource: SrsLookupSource.global,
           searchTerm: text,
           sourceCharIndex: charIndex,
           sourceBlock: sourceBlock,
@@ -267,6 +269,7 @@ Widget _buildHostedApp({
           valueListenable: push,
           builder: (BuildContext context, _Push value, Widget? _) =>
               PopupDictionaryPage(
+                lookupEventSource: SrsLookupSource.global,
                 searchTerm: value.text,
                 searchGeneration: value.generation,
                 sourceCharIndex: value.charIndex,
@@ -475,6 +478,7 @@ void main() {
                 valueListenable: collapsed,
                 builder: (BuildContext context, bool value, Widget? _) =>
                     PopupDictionaryPage(
+                      lookupEventSource: SrsLookupSource.global,
                       searchTerm: text,
                       sourceCharIndex: 5,
                       sourceTextCollapsed: value,

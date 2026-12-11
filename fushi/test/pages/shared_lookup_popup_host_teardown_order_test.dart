@@ -5,6 +5,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
 import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 词典页 / Texthooker 的共享查词浮层宿主：attach / detach / 私有宿主 dispose 的
 /// 先后顺序（BUG-5604）。
@@ -123,6 +124,9 @@ class _Owner extends StatefulWidget {
 class _OwnerState extends State<_Owner>
     with StateResourceScope<_Owner>
     implements SharedLookupPopupOwner {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   SharedLookupPopupHost? _ownedPopupHost;
   late final SharedLookupPopupHost _popupHost;
 

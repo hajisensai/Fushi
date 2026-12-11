@@ -1,5 +1,5 @@
-// 复习历史捐赠的附加文件（srs_donation_flow.dart）：和 .revlog 同一次上传、失败不算捐赠失败而留待补传、
-// 下次查状态时补传、对不上 / 撤回时作废。
+// 复习历史捐赠的附加文件与内容文件（srs_donation_flow.dart）：和 .revlog 同一次上传（.revlog → 附加文件 → 内容文件）、
+// 失败不算捐赠失败而留待补传、下次查状态时补传、对不上 / 撤回 / 用户关掉词与查词数据时作废。
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,23 +14,33 @@ const String _donorId = '0123456789abcdef0123456789abcdef';
 final String _donorKey = 'a' * 64;
 const int _revlogAt = 1764000000000;
 
-Map<String, Object?> _status({bool extras = false, int at = _revlogAt}) =>
-    <String, Object?>{
-      'donated': true,
-      'reviews': 10,
-      'cards': 3,
-      'updatedAt': at,
-      'format': 'revlog',
-      if (extras) 'extrasBytes': 4,
-      if (extras) 'extrasUpdatedAt': at + 5,
-    };
+Map<String, Object?> _status({
+  bool extras = false,
+  bool content = false,
+  int at = _revlogAt,
+}) => <String, Object?>{
+  'donated': true,
+  'reviews': 10,
+  'cards': 3,
+  'updatedAt': at,
+  'format': 'revlog',
+  if (extras) 'extrasBytes': 4,
+  if (extras) 'extrasUpdatedAt': at + 5,
+  if (content) 'contentBytes': 30,
+  if (content) 'contentUpdatedAt': at + 6,
+};
 
 void main() {
   late Directory tmp;
   late Directory pending;
   late File revlog;
   late File extras;
+  late File content;
   final List<int> extrasBytes = <int>[0x1f, 0x8b, 1, 2];
+  final List<int> contentBytes = <int>[
+    ...'age-encryption.org/v1\n'.codeUnits,
+    9,
+  ];
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('srs_donation_extras_');
@@ -38,6 +48,7 @@ void main() {
     revlog = File('${tmp.path}/d.revlog')..writeAsBytesSync(<int>[0x0a, 0]);
     extras = File('${tmp.path}/d.extras.json.gz')
       ..writeAsBytesSync(extrasBytes);
+    content = File('${tmp.path}/d.content.age')..writeAsBytesSync(contentBytes);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
@@ -49,10 +60,12 @@ void main() {
         ]
       : <String>[];
 
-  /// PUT .revlog 回 [mainStatus]，PUT extras 回 [extrasCode]（200 时带 extras 的状态）。
+  /// PUT .revlog 回 [mainCode]，PUT extras 回 [extrasCode]（200 时带 extras 的状态），PUT content 回 [contentCode]
+  /// （200 时带 extras 与 content 的状态）。
   (SrsDonationClient, List<http.BaseRequest>) clientWith({
     int extrasCode = 200,
     int mainCode = 200,
+    int contentCode = 200,
   }) {
     final List<http.BaseRequest> seen = <http.BaseRequest>[];
     final MockClient mock = MockClient.streaming((
@@ -62,10 +75,18 @@ void main() {
       seen.add(req);
       final List<int> bytes = await body.toBytes();
       final bool isExtras = req.url.path.endsWith('/extras');
+      final bool isContent = req.url.path.endsWith('/content');
       if (isExtras) expect(bytes, extrasBytes);
-      final int code = isExtras ? extrasCode : mainCode;
+      if (isContent) expect(bytes, contentBytes);
+      final int code = isExtras
+          ? extrasCode
+          : isContent
+          ? contentCode
+          : mainCode;
       final String text = code == 200
-          ? jsonEncode(_status(extras: isExtras))
+          ? jsonEncode(
+              _status(extras: isExtras || isContent, content: isContent),
+            )
           : '{"error":"x"}';
       return http.StreamedResponse(
         Stream<List<int>>.value(utf8.encode(text)),
@@ -81,21 +102,24 @@ void main() {
     );
   }
 
-  Future<SrsDonationStatus> upload(SrsDonationClient client) =>
-      uploadSrsDonationFiles(
-        client: client,
-        donorId: _donorId,
-        donorKey: _donorKey,
-        file: revlog,
-        extras: extras,
-        counts: const SrsDonationCounts(
-          reviewCount: 10,
-          cardCount: 3,
-          firstReviewAt: null,
-        ),
-        appVersion: '1.0.0',
-        pendingRoot: pendingRoot,
-      );
+  Future<SrsDonationStatus> upload(
+    SrsDonationClient client, {
+    bool withContent = false,
+  }) => uploadSrsDonationFiles(
+    client: client,
+    donorId: _donorId,
+    donorKey: _donorKey,
+    file: revlog,
+    extras: extras,
+    content: withContent ? content : null,
+    counts: const SrsDonationCounts(
+      reviewCount: 10,
+      cardCount: 3,
+      firstReviewAt: null,
+    ),
+    appVersion: '1.0.0',
+    pendingRoot: pendingRoot,
+  );
 
   test('同一次捐赠：先 .revlog 再附加文件（同鉴权、带对齐的 updatedAt）', () async {
     final (SrsDonationClient client, List<http.BaseRequest> seen) =
@@ -113,6 +137,53 @@ void main() {
     expect(s.hasExtras, isTrue);
     expect(s.needsExtras, isFalse);
     expect(pendingNames(), isEmpty);
+  });
+
+  test('带内容文件：.revlog → 附加文件 → 内容文件（八位字节流、带对齐的 updatedAt）', () async {
+    final (SrsDonationClient client, List<http.BaseRequest> seen) =
+        clientWith();
+    final SrsDonationStatus s = await upload(client, withContent: true);
+    expect(seen.map((http.BaseRequest r) => r.url.path), <String>[
+      '/v1/srs-donations/$_donorId',
+      '/v1/srs-donations/$_donorId/extras',
+      '/v1/srs-donations/$_donorId/content',
+    ]);
+    final http.BaseRequest c = seen[2];
+    expect(c.method, 'PUT');
+    expect(c.headers['Authorization'], 'Bearer $_donorKey');
+    expect(c.headers['Content-Type'], 'application/octet-stream');
+    expect(c.headers['x-donation-revlog-updated-at'], '$_revlogAt');
+    expect(s.hasContent, isTrue);
+    expect(s.needsContent, isFalse);
+    expect(pendingNames(), isEmpty);
+  });
+
+  test('不带内容文件：不发 /content', () async {
+    final (SrsDonationClient client, List<http.BaseRequest> seen) =
+        clientWith();
+    final SrsDonationStatus s = await upload(client);
+    expect(seen, hasLength(2));
+    expect(s.needsContent, isTrue);
+  });
+
+  test('内容文件上传失败：捐赠照算成功，只留内容文件待补传；附加文件失败不挡内容文件', () async {
+    final (SrsDonationClient client, List<http.BaseRequest> seen) = clientWith(
+      contentCode: 503,
+    );
+    final SrsDonationStatus s = await upload(client, withContent: true);
+    expect(s.donated, isTrue);
+    expect(s.hasExtras, isTrue);
+    expect(pendingNames(), <String>['$_donorId-$_revlogAt.content.age']);
+
+    pending.deleteSync(recursive: true);
+    final (SrsDonationClient c2, List<http.BaseRequest> seen2) = clientWith(
+      extrasCode: 503,
+    );
+    final SrsDonationStatus s2 = await upload(c2, withContent: true);
+    expect(seen2, hasLength(3));
+    expect(s2.hasContent, isTrue);
+    expect(pendingNames(), <String>['$_donorId-$_revlogAt.extras.json.gz']);
+    expect(seen, hasLength(3));
   });
 
   test('附加文件上传失败：捐赠照算成功，附加文件留待补传', () async {
@@ -160,12 +231,14 @@ void main() {
 
     Future<SrsDonationStatus> retry(
       SrsDonationClient client,
-      SrsDonationStatus status,
-    ) => retrySrsDonationPendingExtras(
+      SrsDonationStatus status, {
+      bool contentAllowed = true,
+    }) => retrySrsDonationPendingUploads(
       client: client,
       donorId: _donorId,
       donorKey: _donorKey,
       status: status,
+      contentAllowed: contentAllowed,
       pendingRoot: pendingRoot,
     );
 
@@ -219,9 +292,60 @@ void main() {
       expect(seen, isEmpty);
     });
 
-    test('撤回：删掉待补传', () async {
+    void keepContent(int at) {
+      pending.createSync(recursive: true);
+      File(
+        '${pending.path}/$_donorId-$at.content.age',
+      ).writeAsBytesSync(contentBytes);
+    }
+
+    test('服务端缺内容文件、用户仍选包含：补传后删掉', () async {
+      keepContent(_revlogAt);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      final SrsDonationStatus s = await retry(
+        client,
+        SrsDonationStatus.fromJson(_status(extras: true)),
+      );
+      expect(seen.single.url.path, '/v1/srs-donations/$_donorId/content');
+      expect(s.hasContent, isTrue);
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('附加文件与内容文件都待补传：两个都补', () async {
       keep(_revlogAt);
-      await discardSrsDonationPendingExtras(_donorId, pendingRoot: pendingRoot);
+      keepContent(_revlogAt);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      final SrsDonationStatus s = await retry(client, missing);
+      expect(seen.map((http.BaseRequest r) => r.url.path), <String>[
+        '/v1/srs-donations/$_donorId/extras',
+        '/v1/srs-donations/$_donorId/content',
+      ]);
+      expect(s.hasExtras && s.hasContent, isTrue);
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('用户已关掉词与查词数据：待补传的内容文件不传、删掉', () async {
+      keepContent(_revlogAt);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      await retry(
+        client,
+        SrsDonationStatus.fromJson(_status(extras: true)),
+        contentAllowed: false,
+      );
+      expect(seen, isEmpty);
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('撤回：两种待补传都删掉', () async {
+      keep(_revlogAt);
+      keepContent(_revlogAt);
+      await discardSrsDonationPendingUploads(
+        _donorId,
+        pendingRoot: pendingRoot,
+      );
       expect(pendingNames(), isEmpty);
     });
   });

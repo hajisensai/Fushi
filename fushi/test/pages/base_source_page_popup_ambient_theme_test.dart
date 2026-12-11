@@ -6,6 +6,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import 'base_source_page_hot_popup_test.dart' show HotPopupTestAppModel;
@@ -26,6 +27,9 @@ class _ThemedHostPage extends BaseSourcePage {
 }
 
 class _ThemedHostPageState extends BaseSourcePageState<_ThemedHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

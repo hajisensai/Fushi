@@ -3,6 +3,8 @@
 /// 三个按钮：「了解并捐赠」/「更新捐赠」进捐赠页，「以后再说」30 天后再出现，「不再提示」永不再出现。
 /// 旧格式提示（[SrsDonationPromptKind.reformat]）只提示一次，两个按钮：「以后再说」关掉它，「更新捐赠」
 /// 进捐赠页并直接开始重传（一键替换服务端上带单词的旧文件）；点哪个都记下已提示。
+/// 「新增词与查词数据」提示（[SrsDonationPromptKind.content]，按旧文案捐过的人）也只提示一次：「不包含」直接记下选择，
+/// 「了解」进捐赠页，在页上的选择卡里决定（选定前不上传内容文件）；点哪个都记下已提示。
 /// [FushiCard] 与 Fushi 按钮在 M3E / Apple 两套设计系统下各自取外观。
 library;
 
@@ -40,8 +42,11 @@ class SrsDonationBanner extends ConsumerWidget {
         .valueOrNull
         ?.donation;
     final bool reformat = kind == SrsDonationPromptKind.reformat;
+    final bool content = kind == SrsDonationPromptKind.content;
     final String body = reformat
         ? t.srs_donation_reformat_body
+        : content
+        ? t.srs_donation_content_prompt_body
         : kind == SrsDonationPromptKind.update && last != null
         ? t.srs_donation_banner_update_body(n: total - last.reviews)
         : t.srs_donation_banner_body(n: total);
@@ -60,6 +65,8 @@ class SrsDonationBanner extends ConsumerWidget {
                 child: Text(
                   reformat
                       ? t.srs_donation_reformat_title
+                      : content
+                      ? t.srs_donation_content_prompt_title
                       : t.srs_donation_banner_title,
                   style: context.fushiType.titleMediumEmphasized,
                 ),
@@ -72,7 +79,7 @@ class SrsDonationBanner extends ConsumerWidget {
             spacing: tokens.spacing.gap,
             runSpacing: tokens.spacing.gap,
             children: <Widget>[
-              if (!reformat)
+              if (!reformat && !content)
                 FushiPressScale(
                   child: FushiTextButton(
                     key: const ValueKey<String>('srs-donation-banner-never'),
@@ -95,10 +102,16 @@ class SrsDonationBanner extends ConsumerWidget {
                       ref,
                       (SrsDonationPrefs p) => reformat
                           ? p.markReformatPrompted()
+                          : content
+                          ? p.setContentChoice(SrsDonationContentChoice.exclude)
                           : p.snooze(ref.read(srsDonationClockProvider)()),
                     ),
                   ),
-                  child: Text(t.srs_donation_later),
+                  child: Text(
+                    content
+                        ? t.srs_donation_content_prompt_skip
+                        : t.srs_donation_later,
+                  ),
                 ),
               ),
               FushiPressScale(
@@ -116,12 +129,19 @@ class SrsDonationBanner extends ConsumerWidget {
                             ref,
                             (SrsDonationPrefs p) => p.markReformatPrompted(),
                           );
+                        } else if (content) {
+                          await updateSrsDonationPrefs(
+                            ref,
+                            (SrsDonationPrefs p) => p.markContentPrompted(),
+                          );
                         }
                         await page;
                       }),
                   icon: const FushiIcon(FushiIcons.favorite),
                   label: Text(
-                    kind == SrsDonationPromptKind.donate
+                    content
+                        ? t.srs_donation_content_prompt_open
+                        : kind == SrsDonationPromptKind.donate
                         ? t.srs_donation_learn_more
                         : t.srs_donation_update,
                   ),

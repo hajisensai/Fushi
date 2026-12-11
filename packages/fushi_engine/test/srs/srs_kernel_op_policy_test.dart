@@ -82,6 +82,8 @@ void main() {
         'media_manifests',
         // 转发件按目标位置的钥匙重新封装（G8-7b，内核读快照）。
         'relay_outbox',
+        // 查词事件按页读快照（gen4/cmd/lookups.rs）。
+        'lookup_read',
       },
     );
   });
@@ -103,7 +105,11 @@ void main() {
       'open_file',
       'media_hash',
     });
-    expect(lane(SrsCoreLane.query), <String>{'read', 'read_lib'});
+    expect(lane(SrsCoreLane.query), <String>{
+      'read',
+      'read_lib',
+      'lookup_read',
+    });
   });
 
   test('线名往返：tryParse 认得每一条，认不得内核已不接的', () {

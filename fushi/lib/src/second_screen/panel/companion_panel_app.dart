@@ -21,6 +21,8 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart'
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show attachLookupEventRecorder;
 
 /// The second-screen panel in companion mode.
 ///
@@ -57,6 +59,8 @@ Future<void> runCompanionPanel(MethodChannel channel) async {
       companionPanelSessionProvider.overrideWith((Ref ref) => session),
     ],
   );
+  // 本引擎画出的查词结果（弹窗 / 面板）结束时写查词事件（spec 2026-12-11「实现契约 B」）。
+  attachLookupEventRecorder(container);
   // Start loading preferences (theme, palette, language) right away: the app
   // paints its first themed frame once they are in
   // ([AppModel.isAppearanceReady]), so nothing may queue in front of it.

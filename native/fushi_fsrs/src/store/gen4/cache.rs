@@ -394,7 +394,10 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   内置类型的笔记类型（从 Anki 导入、AnkiConnect 建的）按字段名认。按 8 物化的库里这类笔记的 `term_key` 是空的，
 ///   查词弹窗的复习标记与制卡查重都查不到它们。同一版 `term_key` / `reading_key` 先去掉 `<style>` / `<script>` 块再归一
 ///   （card_cache.rs `note_term_key`）。只有这两列变了（就地升级见 [IN_PLACE_UPGRADES]）。
-pub const CACHE_RULES: i64 = 9;
+/// - 10（查词事件，docs/specs/2026-12-11-srs-rwkv-content-lookup.md）：派生层多了 `lookup_ix`（种类 16 `Lookup` 的投影）。
+///   不认识种类 16 的旧版本把别的设备写的查词原样存在真相里、没投影；按 9 物化的库要从真相补上（就地升级见
+///   [IN_PLACE_UPGRADES]）。缓存行一行不变。
+pub const CACHE_RULES: i64 = 10;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,6 +410,8 @@ pub enum InPlaceStep {
     /// 只改了笔记行的 `term_key` / `reading_key`（BUG-5943）：逐条笔记只重算这两列、只写变了的行
     /// （[Index::refresh_term_keys]），不碰卡行、不重放（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
     WordField,
+    /// 只多了派生表 `lookup_ix`（查词事件）：真相里已有的种类 16 补进来（[Index::fill_lookups]），别的派生行与缓存行不变。
+    LookupFill,
 }
 
 /// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943）。
@@ -419,6 +424,7 @@ pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
     (7, InPlaceStep::RwkvLastFill),
     (8, InPlaceStep::DeletedPending),
     (9, InPlaceStep::WordField),
+    (10, InPlaceStep::LookupFill),
 ];
 
 /// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
@@ -3109,7 +3115,7 @@ mod tests {
                 t.conn()
                     .execute("UPDATE notes SET term_key = '' WHERE col = ?1", [col])
                     .unwrap();
-                t.set_derive_cfg(col, RULES_KEY, Some(&(CACHE_RULES - 1).to_string()))
+                t.set_derive_cfg(col, RULES_KEY, Some("8"))
             })
             .unwrap();
         };
@@ -3756,7 +3762,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 6] = [
+        const ELSEWHERE: [(&str, i64); 7] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -3780,6 +3786,10 @@ mod tests {
             (
                 "笔记行 term_key 取生效的单词字段（registers.rs 的 word_field_* 测试、本文件 detected_word_field_* 测试）",
                 9,
+            ),
+            (
+                "查词事件物化进 lookup_ix（cmd/lookups_tests.rs 的 an_old_reader_library_fills_lookups_in_place_on_open）",
+                10,
             ),
         ];
         let latest = table
@@ -3812,23 +3822,33 @@ mod tests {
         assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
         assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
         assert_eq!(
+            in_place_path(9),
+            Some(vec![InPlaceStep::LookupFill]),
+            "9 → 10 只补查词投影"
+        );
+        assert_eq!(
             in_place_path(8),
-            Some(vec![InPlaceStep::WordField]),
-            "8 → 9 只重算笔记行的词条键"
+            Some(vec![InPlaceStep::WordField, InPlaceStep::LookupFill]),
+            "8 → 10 重算笔记行的词条键、补查词投影"
         );
         assert_eq!(
             in_place_path(7),
-            Some(vec![InPlaceStep::DeletedPending, InPlaceStep::WordField]),
-            "7 → 9 两步都就地"
+            Some(vec![
+                InPlaceStep::DeletedPending,
+                InPlaceStep::WordField,
+                InPlaceStep::LookupFill
+            ]),
+            "7 → 10 三步都就地"
         );
         assert_eq!(
             in_place_path(6),
             Some(vec![
                 InPlaceStep::RwkvLastFill,
                 InPlaceStep::DeletedPending,
-                InPlaceStep::WordField
+                InPlaceStep::WordField,
+                InPlaceStep::LookupFill
             ]),
-            "6 → 9 三步都就地"
+            "6 → 10 四步都就地"
         );
         assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
         assert_eq!(in_place_path(0), None);

@@ -96,6 +96,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 export 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 
 /// 站点书签（偏好 `web_browser_sites`），入口页与新标签页起始页共用同一份解析。
@@ -3079,6 +3080,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
               onKeyEvent: _onKeyEvent,
               child: SrsCardLookupHost(
                 controller: _lookup,
+                lookupEventSource: SrsLookupSource.other,
                 // 制卡来源：调用时现读前台标签页（无痕页返回 null，卡片不带来源）。
                 cardSource: () {
                   final WebBrowserTab? active = _tabs.activeTab;

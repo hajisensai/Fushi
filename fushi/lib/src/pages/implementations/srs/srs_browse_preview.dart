@@ -251,6 +251,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
       // 卡面查词：与复习页同一套（点词 / 悬停 → 弹窗，弹窗里继续嵌套查）。
       child: SrsCardLookupHost(
         controller: _lookup,
+        lookupEventSource: SrsLookupSource.other,
         onClosed: widget.onLookupClosed,
         child: Stack(
           fit: StackFit.expand,

@@ -3000,6 +3000,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
     return SrsCardLookupHost(
       controller: _lookup,
+      lookupEventSource: SrsLookupSource.srsReview,
       // 弹窗整栈关掉：焦点回复习页（WebView / 弹窗拿走过 OS 焦点）。
       onClosed: () => _focusOwnership.reclaim(FocusReclaimCause.overlayClosed),
       // 结构恒定（卡面与底栏都是 Stack 里的 Positioned，只换 bottom 值）：换卡在原生 /
