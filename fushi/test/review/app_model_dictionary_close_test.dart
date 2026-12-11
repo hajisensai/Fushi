@@ -10,8 +10,8 @@ import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqlite3/sqlite3.dart' show Database;
 
+import '../helpers/file_test_database.dart';
 import '../helpers/test_platform_services.dart';
 
 class _MetadataInsertGate extends QueryInterceptor {
@@ -92,14 +92,6 @@ bool _hasDictRepo(AppModel model) {
   }
 }
 
-/// 文件库夹具：本文件测的是关库前把排队的写落进文件、重开能读回，不测掉电持久性。
-/// 关掉逐语句 fsync（`synchronous = OFF`，写照样进文件、同进程重开可见）：否则新建库时
-/// 整条迁移阶梯每句一次 fsync，本机就要 3～4 s，满载的慢节点上单个用例超过 30 s。
-NativeDatabase _fileDb(File file) => NativeDatabase(
-  file,
-  setup: (Database raw) => raw.execute('PRAGMA synchronous = OFF'),
-);
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -117,7 +109,7 @@ void main() {
         final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
         final _MetadataInsertGate fault = _MetadataInsertGate();
         final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-          _fileDb(databaseFile).interceptWith(fault),
+          fileTestNativeDatabase(databaseFile).interceptWith(fault),
         );
         final DictionaryRepository repo = DictionaryRepository(db);
         final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -176,7 +168,7 @@ void main() {
             );
           }
           final FushiDatabase reopened = FushiDatabase.forTesting(
-            _fileDb(databaseFile),
+            fileTestNativeDatabase(databaseFile),
           );
           try {
             final DictionaryMetaRow stored =
@@ -260,7 +252,7 @@ void main() {
     );
     final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
     final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-      _fileDb(databaseFile),
+      fileTestNativeDatabase(databaseFile),
     );
     final DictionaryRepository repo = DictionaryRepository(db);
     final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -292,7 +284,7 @@ void main() {
       expect(model.initialiseCalls, 1);
       expect(_hasDictRepo(model), isFalse);
       final FushiDatabase reopened = FushiDatabase.forTesting(
-        _fileDb(databaseFile),
+        fileTestNativeDatabase(databaseFile),
       );
       try {
         final rows = await reopened.getAllDictionaryHistory();
