@@ -82,6 +82,9 @@ class _FakeBackend implements SrsRwkvBackend {
   int directQueries = 0;
   int directRows = 0;
 
+  /// 每次直接查询的行数（按调用顺序）。
+  final List<int> directBatches = <int>[];
+
   /// 经 [append] 进撤销日志的行数 / 经 [replay] 整块回放的行数。
   int appendedRows = 0;
   int replayedRows = 0;
@@ -321,6 +324,7 @@ class _FakeBackend implements SrsRwkvBackend {
     queries++;
     directQueries++;
     directRows += rows.length;
+    directBatches.add(rows.length);
     return Float32List.fromList(<double>[
       for (int i = 0; i < rows.length; i++) _r(rows.cardIdAt(i)),
     ]);
@@ -1709,13 +1713,17 @@ void main() {
       );
       expect(since(before), (calls: 1, rows: 8));
 
-      // 有新日志（作答）：钥匙变了，下一次刷新重新打一次。
+      // 有新日志（作答）：钥匙变了，下一次刷新重新打一次（8 行那一次）。其余 1 行的直接查询是排队给「今天答过」的那张卡
+      // 打此刻的分（浏览上下文的 RWKV 此刻会出的卡，与回忆率表无关）。
       await f.store.answer((await f.store.nextCard(deck))!, 3);
-      before = mark();
+      final int batchesBefore = backend.directBatches.length;
       await refresh(
         sort: const SrsBrowseSort(column: SrsBrowseSortColumn.retention),
       );
-      expect(since(before).calls, 1);
+      expect(
+        backend.directBatches.skip(batchesBefore).where((int rows) => rows > 1),
+        <int>[8],
+      );
     });
 
     test('检查器曲线：一张卡几十个时刻是一次内核往返、一次查询（BUG-5999）', () async {
