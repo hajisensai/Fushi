@@ -268,6 +268,8 @@ List<Map<String, Object?>> encodeAiRelayMessages(
       if (m.toolCallId != null) 'toolCallId': m.toolCallId,
       if (m.toolName != null) 'toolName': m.toolName,
       if (m.isError) 'isError': true,
+      if (m.providerContent != null)
+        'providerContent': m.providerContent!.toJson(),
     },
 ];
 
@@ -302,12 +304,15 @@ AiChatMessage _decodeMessage(Object? entry) {
       );
     case 'assistant':
       final Object? calls = entry['toolCalls'];
+      final AiProviderContent? replay = AiProviderContent.fromJson(
+        entry['providerContent'],
+      );
       if (calls is List && calls.isNotEmpty) {
         return AiChatMessage.assistantToolCalls(content, <AiChatToolCall>[
           for (final Object? call in calls) _decodeToolCall(call),
-        ]);
+        ], providerContent: replay);
       }
-      return AiChatMessage.assistant(content);
+      return AiChatMessage.assistant(content, providerContent: replay);
     case 'tool':
       final Object? callId = entry['toolCallId'];
       final Object? name = entry['toolName'];
@@ -399,6 +404,8 @@ Map<String, Object?> encodeAiRelayTurn(AiChatTurn turn) => <String, Object?>{
   ],
   if (turn.usage != null) 'usage': turn.usage!.toJson(),
   if (turn.stopReason != null) 'stopReason': turn.stopReason,
+  if (turn.providerContent != null)
+    'providerContent': turn.providerContent!.toJson(),
 };
 
 /// 主机应答 → [AiChatTurn]；形状不对抛 `bad_response`。
@@ -421,6 +428,7 @@ AiChatTurn decodeAiRelayTurn(Map<String, Object?> reply) {
           ? AiChatUsage.fromJson(usage.cast<String, Object?>())
           : null,
       stopReason: stop as String?,
+      providerContent: AiProviderContent.fromJson(reply['providerContent']),
     );
   } on FormatException {
     throw const AiChatFailure('bad_response');

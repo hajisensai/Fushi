@@ -45,6 +45,13 @@ abstract interface class AiWireAdapter {
   /// 这家「输出撞上上限被截断」的停止原因原文。
   String get truncatedStopReason;
 
+  /// 这家「安全机制拒答」的停止原因原文（[isAiChatStopRefusal]）。
+  Set<String> get refusalStopReasons;
+
+  /// 这轮应答里要逐字回放给同一家的原始内容块；这家协议不需要（或这轮没有需要
+  /// 回放的块）时为 null，回放时按正文与工具调用重建。
+  AiProviderContent? parseReplayContent(Map<Object?, Object?> body);
+
   /// 用量；没有 usage 段或一个认得的字段都没有时为 null。
   AiChatUsage? parseUsage(Map<Object?, Object?> body);
 

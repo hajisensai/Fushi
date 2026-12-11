@@ -5,6 +5,36 @@ import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
 
+/// Anthropic 官方端点的 host：只有它上面的模型名 Fushi 认得（见
+/// [AnthropicWireAdapter.acceptsReasoningEffort]）。
+const String kAnthropicOfficialHost = 'api.anthropic.com';
+
+/// 官方模型名 `claude-<系列>-<主版本>[-<次版本>][-<日期>]`；次版本只有一两位，
+/// 八位的是日期快照后缀。`claude-3-5-sonnet-…` 这类旧命名不匹配（它们都不收档位）。
+final RegExp _kClaudeModelName = RegExp(
+  r'^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2})(?!\d))?',
+);
+
+/// 官方模型收不收 `output_config.effort`：Opus 4.5 起、Sonnet 4.6 起、Haiku 5 起，
+/// 以及 Fable / Mythos 全系。
+bool _claudeModelAcceptsEffort(String model) {
+  final RegExpMatch? m = _kClaudeModelName.firstMatch(
+    model.trim().toLowerCase(),
+  );
+  if (m == null) return false;
+  final String family = m.group(1)!;
+  if (family == 'fable' || family == 'mythos') return true;
+  final int major = int.parse(m.group(2)!);
+  final int minor = int.tryParse(m.group(3) ?? '') ?? 0;
+  if (major >= 5) return true;
+  if (major < 4) return false;
+  return switch (family) {
+    'opus' => minor >= 5,
+    'sonnet' => minor >= 6,
+    _ => false,
+  };
+}
+
 class AnthropicWireAdapter implements AiWireAdapter {
   const AnthropicWireAdapter();
 
@@ -30,6 +60,16 @@ class AnthropicWireAdapter implements AiWireAdapter {
       payload: <String, Object?>{
         'model': provider.model,
         'max_tokens': maxTokens,
+        // 思考常开的模型（Opus 5.5 等）思考深度只由档位控制，Opus 5.5 不发时按
+        // `medium` 跑。用户没选不发；所配模型不收也不发（同 OpenAI 的 BUG-5468）。
+        if (acceptsReasoningEffort(
+              baseUrl: provider.baseUrl,
+              model: provider.model,
+            ) &&
+            provider.reasoningEffort != AiReasoningEffort.none)
+          'output_config': <String, Object?>{
+            'effort': provider.reasoningEffort.storageKey,
+          },
         if (system.isNotEmpty) 'system': _system(messages, system),
         'messages': _messages(messages, cacheTail: tools.isNotEmpty),
         if (tools.isNotEmpty)
@@ -110,6 +150,19 @@ class AnthropicWireAdapter implements AiWireAdapter {
         continue;
       }
       pendingResults = null;
+      final AiProviderContent? replay = m.providerContent;
+      if (m.role == 'assistant' &&
+          replay != null &&
+          replay.protocol == AiWireProtocol.anthropicMessages &&
+          replay.blocks.isNotEmpty) {
+        // 带思考块的回合逐字回放（见 [AiProviderContent]）；拷一份，挂缓存断点时
+        // 不改到历史里存着的那份。
+        out.add(<String, Object?>{
+          'role': 'assistant',
+          'content': aiJsonBlocks(replay.blocks),
+        });
+        continue;
+      }
       if (m.hasToolCalls) {
         out.add(<String, Object?>{
           'role': 'assistant',
@@ -228,6 +281,28 @@ class AnthropicWireAdapter implements AiWireAdapter {
   @override
   String get truncatedStopReason => 'max_tokens';
 
+  @override
+  Set<String> get refusalStopReasons => const <String>{'refusal'};
+
+  /// 应答带 `thinking` / `redacted_thinking` 块时整份 `content` 原样留着回放；
+  /// 没有思考块时为 null——那时按正文与工具调用重建的消息与应答等价，历史与
+  /// 以往逐字相同。
+  @override
+  AiProviderContent? parseReplayContent(Map<Object?, Object?> body) {
+    final Object? content = body['content'];
+    if (content is! List) return null;
+    final bool hasThinking = content.any(
+      (Object? block) =>
+          block is Map &&
+          (block['type'] == 'thinking' || block['type'] == 'redacted_thinking'),
+    );
+    if (!hasThinking) return null;
+    return AiProviderContent(
+      protocol: AiWireProtocol.anthropicMessages,
+      blocks: aiJsonBlocks(content),
+    );
+  }
+
   /// 输入 / 输出 / 缓存读 / 缓存写本来就分开报。
   @override
   AiChatUsage? parseUsage(Map<Object?, Object?> body) {
@@ -245,10 +320,14 @@ class AnthropicWireAdapter implements AiWireAdapter {
   @override
   Uri modelsUri(Uri baseUrl, String key) => resolveAiUri(baseUrl, 'v1/models');
 
-  /// 载荷从不带推理档位字段（Claude 的 extended thinking 不在 Fushi 的推理档位里）。
+  /// 档位发成 `output_config.effort`（low / medium / high 与 Fushi 的档位同名）。
+  /// - 官方端点：按模型名判（[_claudeModelAcceptsEffort]），旧模型收到会 400；
+  /// - 其余 Anthropic 兼容端点 Fushi 无从得知，信用户显式的选择 → true（不收时
+  ///   服务端的 400 归成 `reasoning_unsupported`，界面告诉用户去关掉）。
   @override
   bool acceptsReasoningEffort({required Uri baseUrl, required String model}) =>
-      false;
+      baseUrl.host.toLowerCase() != kAnthropicOfficialHost ||
+      _claudeModelAcceptsEffort(model);
 
   /// Anthropic 没有语音转录端点。
   @override

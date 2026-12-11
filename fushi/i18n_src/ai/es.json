@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "Sin crédito o cuota",
   "ai_error_rate_limited": "Límite de solicitudes alcanzado, inténtalo más tarde",
   "ai_error_reasoning_unsupported": "Este modelo no acepta el ajuste de razonamiento. Pon Razonamiento en Desactivado para este proveedor en los ajustes de IA.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "El anfitrión no entendió la solicitud. Actualiza ambos dispositivos a la misma versión",
   "ai_error_relay_disabled": "El anfitrión ha desactivado compartir su IA con dispositivos emparejados",
   "ai_error_relay_host_not_paired": "Este anfitrión ya no está emparejado con este dispositivo. Vuelve a emparejarlo o quita este proveedor",
