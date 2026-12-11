@@ -910,7 +910,10 @@ void main() {
       );
 
       final String rainA = await _addNote(env.zh, '雨');
-      final String rainB = await _addNote(env.zh, '雨');
+      final String rainB = await srsOnPeerDevice(
+        env.zh,
+        (SrsDbStore peer) => _addNote(peer, '雨'),
+      );
       final OpInvocation dismissed = await invoker.invoke(
         'server.srs.duplicates.dismiss',
         <String, Object?>{
