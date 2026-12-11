@@ -686,6 +686,8 @@ class FushiSyncServer {
          // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
          MangaChapterProgressInterconnectModule(
            host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
+           progressOnly:
+               host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
          ),
        ],
        _now = internals.now {

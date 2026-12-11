@@ -3228,6 +3228,8 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // host 替别的 client 记的进度。
       'progress_only_books',
       'progress_only_positions',
+      'progress_only_manga_series',
+      'progress_only_manga_chapters',
       // v153：服务器托管词典的本机目录。键含本机配对的 hostId（老配对是本机记的服务器
       // 地址），目录列由本机刷新建立；顺序 / 开关随配置快照走，不靠备份合并。
       'remote_dictionary_metadata',

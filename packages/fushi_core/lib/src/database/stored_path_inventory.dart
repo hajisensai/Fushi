@@ -1239,6 +1239,15 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'kind',
     'item_key',
   ], '条目种类名，与有声书 bookKey / 视频 bookUid（文件名派生的身份，不含目录），不是路径。'),
+  NotStoredPathText('progress_only_manga_series', <String>[
+    'book_key',
+    'title',
+  ], 'client 在线漫画书架行的 wire 书键（运行时前缀 + 身份摘要）与上报的作品名，不是路径。'),
+  NotStoredPathText(
+    'progress_only_manga_chapters',
+    <String>['book_key', 'chapter_key'],
+    '同 progress_only_manga_series.book_key；章键是源内章节身份（章 url / 网页章节 URL），是远端标识不是本机路径。',
+  ),
   NotStoredPathText('reader_positions', <String>['book_uid'], _kPlain),
   NotStoredPathText('reading_hourly_logs', <String>[
     'date_key',

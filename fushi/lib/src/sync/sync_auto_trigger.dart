@@ -16,6 +16,11 @@ import 'package:fushi/src/sync/book_exit_sync_scope.dart';
 import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart'
+    show HostCapabilities, HostCapability;
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
+    show kMangaChapterProgressCapability;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -1804,6 +1809,23 @@ Future<SyncConflict?> syncExitedBookOnChannel({
       // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
       if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
         await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
+        return null;
+      }
+      // 在线源章节式漫画（Mihon / 网页）：章状态对 host 的同键作品或它替配对设备记着的
+      // progress-only 章记录按章同步（拍板台 pr4665-chain，设计稿 2026-11-28 §7）。能力表只在
+      // 「host 两样都没有、本机有章进度要推」时才读；同样不产生冲突。
+      if (progressOnlyEligibleMangaChapters(book)) {
+        await InterconnectMangaChapterSync(
+          db: db,
+          backend: host,
+        ).syncProgressOnly(
+          book,
+          hostKeepsRecords: () async {
+            final HostCapabilities caps = await host.hostCapabilities();
+            return caps.declaresModule(kMangaChapterProgressCapability) &&
+                caps.has(HostCapability.progressOnlyMangaChapters);
+          },
+        );
         return null;
       }
       if (!book.progressShape.hasBookLevel) return null;
