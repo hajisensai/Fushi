@@ -506,8 +506,20 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
     for (auto& r : results) {
       if (is_stripped(r)) order.push_back(&r);
     }
-    std::ranges::stable_sort(order, [&](const LookupResult* a, const LookupResult* b) {
-      return removed_chars(*a) < removed_chars(*b);
+    // 大小写与查询原文一致（只比去标点后的形，不折大小写）：`Mr.` 命中 `Mr` 为真、`MR` 为假。
+    auto case_mismatch = [](const LookupResult& r) {
+      return text_processor::mdx_strip_key(r.term.expression, true) != text_processor::mdx_strip_key(r.matched, true)
+                 ? 1
+                 : 0;
+    };
+    for (LookupResult* r : order) {
+      r->key_punctuation = static_cast<int>(removed_chars(*r));
+      r->key_case_mismatch = case_mismatch(*r);
+    }
+    // 去重时先留下最像查询原文的：大小写一致的优先，其次键里标点空白少的。
+    std::ranges::stable_sort(order, [](const LookupResult* a, const LookupResult* b) {
+      if (a->key_case_mismatch != b->key_case_mismatch) return a->key_case_mismatch < b->key_case_mismatch;
+      return a->key_punctuation < b->key_punctuation;
     });
     std::vector<const GlossaryEntry*> seen;
     for (const auto& r : results) {
@@ -515,7 +527,6 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
       for (const auto& g : r.term.glossaries) seen.push_back(&g);
     }
     for (LookupResult* r : order) {
-      r->key_punctuation = static_cast<int>(removed_chars(*r));
       std::erase_if(r->term.glossaries, [&](const GlossaryEntry& g) {
         return std::ranges::any_of(seen, [&](const GlossaryEntry* s) { return same_blob(g, *s); });
       });
@@ -615,7 +626,11 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
           return match_a > match_b;
         }
 
-        // MDX StripKey 命中之间：键里标点空白少的（更像查询原词）排前。非 StripKey 命中恒 0。
+        // MDX StripKey 命中之间：大小写与查询原文一致的排前（`Mr` 先于 `MR`），再看键里
+        // 标点空白少的（`PhD` 先于 `, Ph.D.`）。非 StripKey 命中两项恒 0。
+        if (a.key_case_mismatch != b.key_case_mismatch) {
+          return a.key_case_mismatch < b.key_case_mismatch;
+        }
         if (a.key_punctuation != b.key_punctuation) {
           return a.key_punctuation < b.key_punctuation;
         }

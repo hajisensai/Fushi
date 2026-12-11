@@ -16,9 +16,10 @@ namespace fushi::mdx_key_compare {
 //                            （G6.EJ 的 Ph.D. 只以 `, Ph.D.` / `PhD, Ph.D.` 出现）。
 //   KeyCaseSensitive="No" —— 比较时不分大小写。
 //
-// 文件内容 `<strip 0|1> <case_sensitive 0|1>`。没有这个文件 = 没声明 StripKey（以及本
-// 功能之前导入的词典：头部已无从得知），查询按原键精确匹配，行为与此前逐字相同。
-// 只有 StripKey 为真才写。
+// 文件内容 `<strip 0|1> <case_sensitive 0|1>`。MDX 导入时总是写（取头部声明）。没有这个
+// 文件 = 本功能之前导入的存量词典（源 .mdx 不保留，路径也没记）：查询按原键精确匹配，
+// 维护流程（ensure_headword_index → ensure_mdx_key_rules，query.hpp）从键序推断后补记，
+// 下一次装载生效。比较形见 text_processor::mdx_strip_key（只删 ASCII 非字母数字）。
 inline constexpr std::string_view kFilename = "mdx_keys.flag";
 
 struct rules {

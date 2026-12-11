@@ -1707,12 +1707,13 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           accumulator.emplace(sink->blobs);
           accumulator->reserve(meta.entry_count);
           write_description(sink->path, meta.description);
-          // 头部声明 StripKey 时记下键比较规则（查询端据此忽略标点空白比较键，见
-          // util/mdx_key_compare.hpp）。写失败只是这本按原键精确匹配，不让导入失败。
-          if (meta.strip_key &&
-              !fushi::mdx_key_compare::write(sink->path, {.strip_key = true,
+          // 记下头部的键比较规则（查询端据此决定要不要忽略标点空白比较键，见
+          // util/mdx_key_compare.hpp）。没声明 StripKey 也写（记「不 strip」），这样缺这个
+          // 文件就只意味着「本功能之前导入的存量词典」，由 ensure_mdx_key_rules 从键序补记。
+          // 写失败不让导入失败：之后同样走补记。
+          if (!fushi::mdx_key_compare::write(sink->path, {.strip_key = meta.strip_key,
                                                           .case_sensitive = meta.key_case_sensitive})) {
-            FUSHI_LOGW("mdx_keys.flag: write failed, keys compare verbatim");
+            FUSHI_LOGW("mdx_keys.flag: write failed, left for ensure_mdx_key_rules");
           }
         });
 

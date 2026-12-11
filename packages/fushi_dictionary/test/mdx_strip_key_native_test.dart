@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -28,10 +29,14 @@ void main() {
     ('dog', '<div>DOG-BODY</div>'),
   ];
 
-  Future<String> importMdx(String title, String headerAttrs) async {
+  Future<String> importMdx(
+    String title,
+    String headerAttrs, {
+    List<(String, String)> withEntries = entries,
+  }) async {
     final File mdx = File('${root.path}/$title.mdx')
       ..writeAsBytesSync(
-        buildMdx(title, entries, extraHeaderAttrs: headerAttrs),
+        buildMdx(title, withEntries, extraHeaderAttrs: headerAttrs),
       );
     final FushiImportResult r = await FushiDicts.importDictionary(
       mdx.path,
@@ -121,6 +126,138 @@ void main() {
 
     expect(await searchTermOf('dog.'), 'dog');
     expect(await searchTermOf('Ph.D.'), 'Ph.D.');
+  });
+
+  test('KeyCaseSensitive="No"：大小写与查询一致的键排前（Mr. → Mr 先于 MR），两者都找得到', () async {
+    final String dir = await importMdx(
+      'CaseRankFixture',
+      ' Stripkey="Yes" KeyCaseSensitive="No"',
+      // 条目别太少：极小的 key / record block 压缩后可能恰好与原长相等，读侧会把它当成
+      // 未压缩块。
+      withEntries: const <(String, String)>[
+        ('MR', '<div>MR-BODY MR-BODY MR-BODY MR-BODY</div>'),
+        (
+          'Mr',
+          '<div>MR-TITLE-BODY MR-TITLE-BODY MR-TITLE-BODY MR-TITLE-BODY</div>',
+        ),
+        (
+          'mr',
+          '<div>MR-LOWER-BODY MR-LOWER-BODY MR-LOWER-BODY MR-LOWER-BODY</div>',
+        ),
+        ('Mrs', '<div>MRS-BODY MRS-BODY MRS-BODY MRS-BODY</div>'),
+        ('Ms', '<div>MS-BODY MS-BODY MS-BODY MS-BODY</div>'),
+        ('dog', '<div>DOG-BODY DOG-BODY DOG-BODY DOG-BODY</div>'),
+      ],
+    );
+    final List<FushiLookupResult> mr = lookup(dir, 'Mr.');
+    final List<String> hits = heads(
+      mr,
+    ).where((String h) => h.startsWith('Mr.=>')).toList();
+    expect(hits.first, 'Mr.=>Mr', reason: hits.toString());
+    expect(hits.toSet(), <String>{'Mr.=>Mr', 'Mr.=>MR', 'Mr.=>mr'});
+    // 查全大写：MR 排第一（原样命中照旧在最前，大小写不同的 StripKey 命中在后）。
+    expect(
+      heads(lookup(dir, 'MR.')).firstWhere((String h) => h.startsWith('MR.=>')),
+      'MR.=>MR',
+    );
+  });
+
+  // 本功能之前导入的 MDX 没有 mdx_keys.flag，源 .mdx 也不保留（路径没记）。维护流程
+  // （FushiDicts.ensureHeadwordIndexes → 原生 ensure_mdx_key_rules）从记录顺序推断：MDX 键块
+  // 按头部规则排序，StripKey 词典按「删 ASCII 非字母数字 + 转小写」的形排。
+  group('存量 MDX（导入时没留 mdx_keys.flag）经维护流程补记', () {
+    // 与 MDict 同一排序形：删 ASCII 非字母数字、转小写，UTF-8 字节序；同形按原键。
+    String stripForm(String k) => k
+        .replaceAll(RegExp(r'[\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]'), '')
+        .toLowerCase();
+    int byBytes(String a, String b) {
+      final List<int> x = utf8.encode(a);
+      final List<int> y = utf8.encode(b);
+      for (int i = 0; i < x.length && i < y.length; i++) {
+        if (x[i] != y[i]) return x[i] - y[i];
+      }
+      return x.length - y.length;
+    }
+
+    // 真实词典里成批出现的 `, X.` 式键（G6.EJ 有 5246 个）：按 strip 形排，它们散落在
+    // 各字母段里；按原键排，它们全挤在最前面。
+    final List<(String, String)> legacyEntries = <(String, String)>[
+      for (final String k in <String>[
+        ', Ph.D.',
+        'PhD',
+        ', U.S.',
+        'US',
+        'dog',
+        for (final String c in 'abcefghjkl'.split('')) ...<String>[
+          '$c${c}x',
+          ', ${c.toUpperCase()}.${c.toUpperCase()}.',
+        ],
+      ])
+        (k, '<div>BODY-$k</div>'),
+    ];
+
+    List<(String, String)> sortedBy(int Function(String, String) cmp) =>
+        List<(String, String)>.of(legacyEntries)
+          ..sort(((String, String) a, (String, String) b) => cmp(a.$1, b.$1));
+
+    Future<String> importLegacy(
+      String title,
+      String headerAttrs,
+      int Function(String, String) order,
+    ) async {
+      final String dir = await importMdx(
+        title,
+        headerAttrs,
+        withEntries: sortedBy(order),
+      );
+      // 模拟本功能之前的导入：没有 sidecar。
+      File('$dir/mdx_keys.flag').deleteSync();
+      return dir;
+    }
+
+    test('StripKey 排序的存量词典：补记为 StripKey，重新装载后 Ph.D. 命中', () async {
+      final String dir = await importLegacy(
+        'LegacyStripFixture',
+        ' Stripkey="Yes" KeyCaseSensitive="No"',
+        (String a, String b) {
+          final int c = byBytes(stripForm(a), stripForm(b));
+          return c != 0 ? c : byBytes(a, b);
+        },
+      );
+      // 补记之前：与此前行为相同（按原键精确匹配）。
+      expect(
+        heads(
+          lookup(dir, 'Ph.D.'),
+        ).where((String h) => h.startsWith('Ph.D.=>')),
+        isEmpty,
+      );
+
+      await FushiDicts.ensureHeadwordIndexes(<String>[dir]);
+      expect(File('$dir/mdx_keys.flag').readAsStringSync().trim(), '1 0');
+
+      final List<FushiLookupResult> phd = lookup(dir, 'Ph.D.');
+      expect(
+        heads(phd).where((String h) => h.startsWith('Ph.D.=>')).toList(),
+        <String>['Ph.D.=>PhD', 'Ph.D.=>, Ph.D.'],
+        reason: heads(phd).toString(),
+      );
+    });
+
+    test('按原键排序的存量词典：补记为不 strip，行为不变', () async {
+      final String dir = await importLegacy(
+        'LegacyPlainFixture',
+        '',
+        (String a, String b) => byBytes(a.toLowerCase(), b.toLowerCase()),
+      );
+      await FushiDicts.ensureHeadwordIndexes(<String>[dir]);
+      expect(File('$dir/mdx_keys.flag').readAsStringSync().trim(), '0 0');
+      expect(
+        heads(
+          lookup(dir, 'Ph.D.'),
+        ).where((String h) => h.startsWith('Ph.D.=>')),
+        isEmpty,
+      );
+    });
   });
 
   test('MDX 没声明 StripKey：仍按原键精确匹配（行为不变）', () async {

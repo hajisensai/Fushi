@@ -1216,6 +1216,89 @@ int ensure_redirect_glossary_flag(const std::string& dir) {
   return *present ? 1 : 0;
 }
 
+namespace {
+
+// 按记录偏移排序的键序里，相邻两键在比较形 [form] 下的逆序对数。
+template <typename Form>
+uint64_t count_inversions(const std::vector<std::string>& keys, Form form) {
+  uint64_t inversions = 0;
+  std::string prev;
+  bool first = true;
+  for (const std::string& key : keys) {
+    std::string cur = form(key);
+    if (!first && cur < prev) ++inversions;  // std::string 比较 = UTF-8 字节序
+    prev = std::move(cur);
+    first = false;
+  }
+  return inversions;
+}
+
+}  // namespace
+
+// 从键序推断 MDX 头部的 StripKey / KeyCaseSensitive（源 .mdx 导入后不保留，存量词典
+// 只剩这条证据）。MDict 的键块按比较形排序：StripKey 词典按 mdx_strip_key 形（删 ASCII
+// 非字母数字、按 KeyCaseSensitive 决定是否转小写）的 UTF-8 字节序，否则按原键（同样按
+// 大小写规则）。实测 G6.EJ：strip 形逆序对 0，原键小写形 54680；G5.JE 0 对 33454；OALD10
+// 0 对 65691。判据取一个数量级的差距，且原键形的逆序对至少 8 个——键里没有会被删掉的
+// 字符时两种形逆序相同，分不出就当「不 strip」（行为同此前）。
+static fushi::mdx_key_compare::rules infer_mdx_key_rules(const hash::dict_index& index) {
+  const memory::blob_file& blobs = index.blobs();
+  std::vector<uint64_t> offsets;
+  index.for_each_location([&](location bucket) -> bool {
+    hash::for_each_record_offset(blobs, bucket, [&](uint64_t offset) -> bool {
+      offsets.push_back(offset);
+      return true;
+    });
+    return true;
+  });
+  std::ranges::sort(offsets);
+  const auto [first, last] = std::ranges::unique(offsets);
+  offsets.erase(first, last);
+
+  // 只取「带来新释义 blob」的记录：导入时 glossary blob 按 MDX 记录顺序流式写出，所以
+  // 它们的 glossary 偏移严格递增、键序就是 MDX 键块的原序；@@@LINK 别名由读侧在最后按
+  // 目标补发、与目标共用旧 blob（偏移不增），释义相同的重复条目也一样——这些不按键序
+  // 排列，算进来只会给两种形都加噪声（G6.EJ 有 21 万个别名）。
+  std::vector<std::string> keys;  // term_head::key 只在 head.span 存活期间有效，拷出来
+  keys.reserve(offsets.size());
+  bool any = false;
+  uint64_t last_glossary = 0;
+  for (const uint64_t offset : offsets) {
+    hash::term_head head;
+    if (!hash::read_term_head(blobs, offset, head) || head.type != 0) continue;
+    if (any && head.glossary_offset <= last_glossary) continue;
+    any = true;
+    last_glossary = head.glossary_offset;
+    keys.emplace_back(head.key);
+  }
+
+  auto form = [](bool strip, bool case_sensitive) {
+    return [=](std::string_view k) { return text_processor::mdx_key_form(k, strip, case_sensitive); };
+  };
+  const uint64_t strip_fold = count_inversions(keys, form(true, false));
+  const uint64_t strip_case = count_inversions(keys, form(true, true));
+  const uint64_t raw_fold = count_inversions(keys, form(false, false));
+  const uint64_t raw_case = count_inversions(keys, form(false, true));
+
+  const uint64_t strip_best = std::min(strip_fold, strip_case);
+  const uint64_t raw_best = std::min(raw_fold, raw_case);
+  fushi::mdx_key_compare::rules rules;
+  rules.strip_key = raw_best >= 8 && strip_best * 10 < raw_best;
+  // 大小写：按区分大小写的形排得明显更顺才算区分（MDict 默认 KeyCaseSensitive="No"）。
+  rules.case_sensitive = rules.strip_key && strip_case * 10 < strip_fold;
+  return rules;
+}
+
+int ensure_mdx_key_rules(const std::string& dir) {
+  if (const auto known = fushi::mdx_key_compare::read(dir)) return known->strip_key ? 1 : 0;
+  hash::dict_index index;
+  if (!index.open(dir)) return -1;
+  const fushi::mdx_key_compare::rules rules = infer_mdx_key_rules(index);
+  // 写回失败（只读卷）不影响本次结论，下次再推断。
+  fushi::mdx_key_compare::write(dir, rules);
+  return rules.strip_key ? 1 : 0;
+}
+
 // ── dictionary content probe (TODO-622) ─────────────────────────────
 // Walk every index location (key.index slots or hash.table buckets, see
 // hash/dict_index.hpp) -> record(s) -> record type byte. The on-disk format is
