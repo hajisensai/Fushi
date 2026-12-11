@@ -212,8 +212,10 @@ gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.ext
 上传必须带那份的 `updatedAt`，`.revlog` 重传时旧附加文件删掉；撤回一并删。可选：旧客户端没有它，照常。
 
 内容文件（迁移 0035，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（X25519 收件人）加密后上传，存为
-`srs-donations/<donorId>.content.age`，同占捐赠池；服务端只见密文。对齐规则同附加文件（带 `.revlog` 的 `updatedAt`，`.revlog` 重传 / 撤回时删）。
-**不进 anki-rwkv feed**（清单、下载路径都不认它），只给 Fushi 自用：管理端清单 + 逐个下载，脚本 `scripts/srs_content_pull.mjs` 增量拉到本机目录。
+`srs-donations/<donorId>.content.age`，同占捐赠池；服务端只见密文。对齐规则同附加文件（带 `.revlog` 的 `updatedAt`，`.revlog` 重传 / 撤回时删）；用户在捐赠页关掉「词与查词数据」时 app 立即调
+`DELETE …/content` 单独删掉它。
+**不进 anki-rwkv feed**（清单、下载路径都不认它），只给 Fushi 自用：管理端清单 + 逐个下载，脚本 `scripts/srs_content_pull.mjs` 增量拉到本机目录
+（每份密文旁写 `<donorId>.content.meta.json` = `{updatedAt, revlogUpdatedAt}`，训练端拿它核对本地 `.revlog`；清单里没了的连同它一起删）。
 
 | 方法 | 路径 | 鉴权 | 作用 |
 |---|---|---|---|
@@ -221,13 +223,14 @@ gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.ext
 | PUT | `/v1/srs-donations/:donorId/extras` | Bearer donorKey | 附加文件（gzip，≤ 16 MiB，415 `not_gzip`），头 `x-donation-revlog-updated-at` = 对齐的 `.revlog` 的 `updatedAt`；没有 `.revlog` 409 `no_revlog`，对不上 409 `revlog_changed`；每 donorId 每小时 4 次 → 状态（同 GET） |
 | PUT | `/v1/srs-donations/:donorId/content` | Bearer donorKey | age 密文（魔数 `age-encryption.org/v1`，415 `not_age`；≤ 64 MiB），头 `x-donation-revlog-updated-at` 同 extras（409 `no_revlog` / `revlog_changed`）；每 donorId 每小时 4 次；IP 日额度与配额池同 `.revlog` → 状态（同 GET） |
 | GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt, format, extrasBytes?, extrasUpdatedAt?, contentBytes?, contentUpdatedAt?}`，无记录 `{donated: false}`（app 见 `format: 'apkg'` 提示一次重传；`revlog` 而无 `extrasUpdatedAt` 时补传附加文件） |
+| DELETE | `/v1/srs-donations/:donorId/content` | Bearer donorKey | 只删内容密文（关掉「词与查词数据」时）：删对象、字节还给捐赠池、清 `content*`，`.revlog` 与附加文件不动 → 状态（同 GET，不再带 `contentBytes` / `contentUpdatedAt`）；幂等（没有内容文件照样 200，无记录 `{donated: false}`），管理端内容清单随即不再列它 |
 | DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件（含附加文件、内容密文）与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
 | POST | `/v1/admin/srs-donations/feeds` | Basic | body `{label}` 签发长期 feed（token 只给这一次，库里存哈希，不过期）→ `{id, label, createdAt, url, token}` |
 | DELETE | `/v1/admin/srs-donations/feeds/:id` | Basic | 吊销 feed（幂等，不存在 404）→ `{id, revokedAt}` |
 | GET | `/v1/srs-donations/stats` | 无（公开） | `{donors, reviews}`：捐赠者数与复习条数合计（无记录各为 0）；其他方法 405，走 READ_LIMITER |
 | GET | `/v1/admin/srs-donations` | Basic | 统计（含各格式份数 `formats: {apkg, revlog}`、捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`、有内容密文的份数与字节 `content: {donors, bytes}`）与全部 feed |
-| GET | `/v1/admin/srs-donations/content` | Basic | 内容密文清单 `{format: 'fushi-srs-donation-content', version: 1, files: [{donorId, bytes, updatedAt, revlogUpdatedAt, etag, path}], withdrawn: [{donorId, withdrawnAt}]}` |
-| GET | `/v1/admin/srs-donations/content/:donorId` | Basic | 下载一份内容密文（attachment，ETag，`If-None-Match` 命中 304；没有 404） |
+| GET | `/v1/admin/srs-donations/content` | Basic | 内容密文清单 `{format: 'fushi-srs-donation-content', version: 1, files: [{donorId, bytes, updatedAt, revlogUpdatedAt, etag, path, revlog: {bytes, updatedAt, etag, path}, extras: {bytes, updatedAt, etag, path} \| null}], withdrawn: [{donorId, withdrawnAt}]}` |
+| GET | `/v1/admin/srs-donations/content/:donorId`、`…/:donorId/revlog`、`…/:donorId/extras` | Basic | 下载一份内容密文 / 它对齐的 `.revlog` / 附加文件（attachment，ETag 与 feed 同一套，`If-None-Match` 命中 304；没有内容密文或没有该文件 404） |
 | GET | `/d/srs-donations/<token>/`、`…/<donorId>.revlog`（旧的 `.apkg`）、`…/<donorId>.extras.json.gz`、`…/withdrawn.txt` | 链接即凭据 | 实时 JSON 清单（有附加文件的条目带 `extrasUrl` / `extrasBytes` / `extrasEtag`）/ 文件下载（attachment）/ 撤回 ID，均带 ETag（`If-None-Match` 命中 304）；吊销后或已撤回 404 |
 
 拉内容密文（只落密文，私钥不在这里）：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_content_pull.mjs [--out D:\fushi-train\data\donations]`，
