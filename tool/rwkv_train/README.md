@@ -126,8 +126,8 @@ A new backup (new holders, a lost holder key) is simply another `backup_identity
 whose shares cannot be mixed with older sets. Shares of an old set stay valid for the same identity, so
 deleting an old set from the repository does not revoke shares a holder already decrypted.
 
-**Recover (new machine, after `setup_train_account.ps1` without the keygen having run, or with `secrets\`
-empty).** The restore refuses if an identity already exists and never overwrites one.
+**Recover (new machine: run `setup_train_account.ps1 -NoKeygen` elevated first, so no new identity is
+generated; or any machine whose `secrets\` is empty).** The restore refuses if an identity already exists and never overwrites one.
 
 1. Operator: drop `{"kind": "restore_prepare"}` into `jobs\pending`. fushitrain creates a one-off restore
    transport key (DPAPI, its own entropy) and publishes its recipient in `public\restore\recipient.txt`.

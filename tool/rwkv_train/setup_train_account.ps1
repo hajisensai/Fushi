@@ -22,6 +22,10 @@
   Never resets fushitrain's password once an identity exists: an administrator password reset makes the
   account's DPAPI master keys (and therefore the identity) unrecoverable.
 
+.PARAMETER NoKeygen
+  Set up account, ACLs, code and task but do not generate an identity: use on a new machine that will
+  restore the backed-up identity (README: Backing up and recovering the identity). restore_identity refuses
+  once any identity exists, so a keygen here would block the recovery.
 .PARAMETER DeployOnly
   Only redeploy reviewed code (+ refresh its ACL). Use after a reviewed change to tool/rwkv_train.
 #>
@@ -34,7 +38,8 @@ param(
     [string]$RepoRoot = '',
     [string]$TaskName = 'FushiRwkvTrain',
     [switch]$DeployOnly,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [switch]$NoKeygen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -269,6 +274,10 @@ try {
 }
 
 # ---- 6. keygen as fushitrain ---------------------------------------------------------------------------
+if ($NoKeygen) {
+    Write-Host "Set up without an identity (-NoKeygen). Restore it next: drop {`"kind`": `"restore_prepare`"} into $($paths.pending) (README.md: Recover)."
+    return
+}
 [IO.File]::WriteAllText((Join-Path $paths.pending 'keygen.json'), '{"kind": "keygen"}')
 Start-ScheduledTask -TaskName $TaskName
 $deadline = (Get-Date).AddMinutes(3)
