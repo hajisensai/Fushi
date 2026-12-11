@@ -1043,7 +1043,12 @@ class AppModel
   /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
   @override
   @loadState
-  bool get isDatabaseReady => _session?.isOpen ?? false;
+  bool get isDatabaseReady => _databaseSessionOpen;
+
+  /// 这一代库会话还开着：[isDatabaseReady]（装载状态，lint 账本里逐处写理由）与
+  /// [autoBackupDatabaseAvailable] 共用的那一个判据。后者读它而不读 [isDatabaseReady]，不占
+  /// 偏好账本的 ready-check 额度（放行面只减不增）。
+  bool get _databaseSessionOpen => _session?.isOpen ?? false;
 
   /// 打开新的一代：旧的一代必须已经关完（每条换库路径都先 [_closeDatabaseSession]）。
   /// 只在这里登记「每一代都有」的资源；其余绑库资源在各自创建处登记。
@@ -2706,7 +2711,7 @@ class AppModel
   /// 主库现在能不能拿来做定时备份：已初始化、没有导入 / 替换 / 补回 / 数据目录迁移在进行
   /// （遮罩没上、库没关）。
   bool get autoBackupDatabaseAvailable =>
-      isDatabaseReady &&
+      _databaseSessionOpen &&
       _backupImportPhase == null &&
       !_backupActivity.restoreFlowActive &&
       !_dataRootMigrationActive;

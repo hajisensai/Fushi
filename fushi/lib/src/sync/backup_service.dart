@@ -2277,6 +2277,39 @@ class BackupService {
   static bool _isDeviceLocalPrefKey(String key) =>
       kFushiPrefRegistry.has(key, PrefTrait.notBackedUp);
 
+  /// 把一份**原始主库副本**（还原点里升级前 / 回滚前 / 覆盖前的 `fushi.db` 拷贝）剥成可以离开本机的
+  /// 样子，写到 [destPath]：先复制到临时目录里的同名文件，再跑与备份导出同一个 [_stripCredentials]
+  /// （同步令牌 / 密码、设备本地偏好、配对与同步基线表、老形态 SRS 本机表），原文件一个字节不动。
+  /// 还原点页「导出」只走这一条：原始库不经它就不许拷到设备外。
+  ///
+  /// 剥不成（库损坏、版本比本程序新、打不开）就抛出，[destPath] 不会留下半成品：宁可不给导出，
+  /// 也不把没剥的库交出去。
+  static Future<void> writeSanitizedDatabaseCopy({
+    required String sourcePath,
+    required String destPath,
+  }) async {
+    final Directory scratch = await createScratchTemp('fushi_export_db_');
+    try {
+      await File(sourcePath).copy(p.join(scratch.path, _dbName));
+      await _stripCredentials(scratch.path);
+      await File(p.join(scratch.path, _dbName)).copy(destPath);
+    } catch (_) {
+      try {
+        final File partial = File(destPath);
+        if (partial.existsSync()) await partial.delete();
+      } on FileSystemException {
+        // 半成品删不掉也要把原错误抛出去。
+      }
+      rethrow;
+    } finally {
+      try {
+        await scratch.delete(recursive: true);
+      } on FileSystemException {
+        // 临时目录删不掉只占空间。
+      }
+    }
+  }
+
   /// Strips device-local config and credentials from the standalone DB copy in
   /// [dbDirectory] before it leaves the device. Opened via [FushiDatabase]
   /// (the copy is already at the current schema, so no migration runs).

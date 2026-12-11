@@ -21,6 +21,8 @@ library;
 
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
@@ -295,8 +297,52 @@ String restorePointExportFileName(RestorePointEntry entry) {
   return '$base.db';
 }
 
-/// 导出要复制的那个文件（定时备份 = zip，其余 = 主库副本；只有复习库副本时是它）。
+/// 导出的源：定时备份 = zip（生成时已按备份导出同一套规则剥过），其余 = 主库原始副本（导出前
+/// 必须剥，见 [prepareRestorePointExport]）。只有复习库副本（`srs4.db`）的点不可导出：新代复习库
+/// 带着本机签名钥匙，整库快照不能剥本机状态（`SNAPSHOT_NO_STRIP`），原样拷出去 = 两台设备共用
+/// 一个身份；复习数据的离机形态是备份 zip 里按集合导出的流。
 String? restorePointExportSource(RestorePointEntry entry) =>
-    entry.archivePath ??
-    entry.rawMainDatabasePath ??
-    entry.point?.rawDatabasePath(RestorePointDatabase.srs);
+    entry.archivePath ?? entry.rawMainDatabasePath;
+
+/// 一份可以离开设备的导出文件；用完调 [dispose] 删临时副本。
+class RestorePointExportFile {
+  const RestorePointExportFile(this.path, this._dispose);
+  final String path;
+  final Future<void> Function() _dispose;
+  Future<void> dispose() => _dispose();
+}
+
+/// 备好 [entry] 的导出文件：zip 原样（本来就剥过），原始主库副本先经
+/// [BackupService.writeSanitizedDatabaseCopy] 剥掉凭据与设备本地数据。凡离开设备的还原点导出
+/// （保存框 / 分享单）都先走这里；剥不成就抛出、什么都不导。
+Future<RestorePointExportFile> prepareRestorePointExport(
+  RestorePointEntry entry,
+) async {
+  final String? source = restorePointExportSource(entry);
+  if (source == null) {
+    throw StateError('restore point ${entry.id} has nothing to export');
+  }
+  if (entry.archivePath != null) {
+    return RestorePointExportFile(source, () async {});
+  }
+  final Directory dir = await createScratchTemp('fushi_export_point_');
+  Future<void> cleanup() async {
+    try {
+      await dir.delete(recursive: true);
+    } on FileSystemException {
+      // 临时目录删不掉只占空间。
+    }
+  }
+
+  try {
+    final String dest = p.join(dir.path, restorePointExportFileName(entry));
+    await BackupService.writeSanitizedDatabaseCopy(
+      sourcePath: source,
+      destPath: dest,
+    );
+    return RestorePointExportFile(dest, cleanup);
+  } catch (_) {
+    await cleanup();
+    rethrow;
+  }
+}

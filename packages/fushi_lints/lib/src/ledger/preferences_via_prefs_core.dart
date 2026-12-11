@@ -193,7 +193,7 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      12,
+      11,
       '初始化总出口的唯一调用方 _runInitialisation（三条初始化入口共用的失败边界：所在函数体最后一条语句的 '
           'try、catch-all 体只调失败出口 _recordInitFailure，函数返回 Future<void>）：主进程的失败落到专屏（数据根'
           '不可用 / 降级 / 库太老 / 库坏了）或「初始化失败」屏；:popup 进程与无界面复习写入宿主落 initError（查词弹窗'
@@ -202,9 +202,7 @@ abstract final class PreferencesViaPrefsCore {
           'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
           '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
           '（换库窗口不开新的库工作、词典传输在库关着时不取连接）；存储只读判据（StorageReadonlyAuthority）的「初始化完成」'
-          '一项：只读态从初始化完成起生效，初始化期间的开库 / 迁移 / 整理照常写（1 处）；自动备份的库门'
-          '（autoBackupDatabaseAvailable：换库窗口不开新的定时 / 操作前还原点，库关着时 VACUUM INTO 无连接可用；'
-          'pr4463-chain #4464，1 处）',
+          '一项：只读态从初始化完成起生效，初始化期间的开库 / 迁移 / 整理照常写（1 处）',
     ),
     Allowance(
       'fushi/lib/src/models/app_updates_host.dart',
