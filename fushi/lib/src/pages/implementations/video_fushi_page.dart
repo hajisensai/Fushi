@@ -411,6 +411,7 @@ import 'package:fushi/src/media/video/video_slim_progress_bar.dart';
 import 'package:fushi/src/platform/desktop/desktop_mini_window_mode.dart';
 import 'package:fushi/src/platform/mobile/android_picture_in_picture.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
@@ -14486,44 +14487,46 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final bool canDelete =
         row != null && !_isPlaylist && _driver.offersLibraryRepair;
     final String title = _title ?? row?.title ?? '';
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(Icons.video_file_outlined, color: cs.error, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              t.video_resource_missing_message(title: title),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: <Widget>[
-                // 重新导入 = 主修复动作（真动作：单视频重链选文件 / 播放列表打开导入对话框）。
-                FushiFilledButton.tonal(
-                  onPressed: () => unawaited(_reimportMissingResource(row)),
-                  child: Text(t.video_resource_missing_reimport),
-                ),
-                if (canDelete)
-                  FushiTextButton(
-                    onPressed: () =>
-                        unawaited(_confirmMissingResourceDelete(row)),
-                    child: Text(t.dialog_delete),
+    return FloatingBallLane(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(Icons.video_file_outlined, color: cs.error, size: 48),
+              const SizedBox(height: 16),
+              Text(
+                t.video_resource_missing_message(title: title),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  // 重新导入 = 主修复动作（真动作：单视频重链选文件 / 播放列表打开导入对话框）。
+                  FushiFilledButton.tonal(
+                    onPressed: () => unawaited(_reimportMissingResource(row)),
+                    child: Text(t.video_resource_missing_reimport),
                   ),
-                // BUG-2229：退出入口。缺失态没有视频内顶栏，这是唯一的出口。
-                FushiTextButton(
-                  onPressed: () => unawaited(_handleBackOrExit()),
-                  child: Text(t.back),
-                ),
-              ],
-            ),
-          ],
+                  if (canDelete)
+                    FushiTextButton(
+                      onPressed: () =>
+                          unawaited(_confirmMissingResourceDelete(row)),
+                      child: Text(t.dialog_delete),
+                    ),
+                  // BUG-2229：退出入口。缺失态没有视频内顶栏，这是唯一的出口。
+                  FushiTextButton(
+                    onPressed: () => unawaited(_handleBackOrExit()),
+                    child: Text(t.back),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -14720,61 +14723,64 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 下载中心在 iOS 上整体缺席（判据只问 store_compliance.dart）：那边只说原因、不给入口。
     final bool offerTorrentDownload =
         torrent != null && StoreRestrictedCapability.downloads.isAvailable;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(Icons.error_outline, color: cs.error, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              t.video_load_failed_title,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (title.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 4),
+    return FloatingBallLane(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(Icons.error_outline, color: cs.error, size: 48),
+              const SizedBox(height: 16),
               Text(
-                title,
+                t.video_load_failed_title,
                 textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              reason,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: <Widget>[
-                if (torrent != null && offerTorrentDownload)
-                  FushiFilledButton.icon(
-                    onPressed: () => unawaited(_downloadTorrentVideo(torrent)),
-                    icon: const FushiIcon(FushiIcons.download),
-                    label: Text(t.video_online_stream_torrent_download),
-                  ),
-                FushiFilledButton.tonalIcon(
-                  onPressed: _retryLoad,
-                  icon: const FushiIcon(Icons.refresh),
-                  label: Text(t.video_load_failed_retry),
-                ),
-                FushiTextButton(
-                  onPressed: () => unawaited(_handleBackOrExit()),
-                  child: Text(t.video_load_failed_back),
+              if (title.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ],
-            ),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                reason,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  if (torrent != null && offerTorrentDownload)
+                    FushiFilledButton.icon(
+                      onPressed: () =>
+                          unawaited(_downloadTorrentVideo(torrent)),
+                      icon: const FushiIcon(FushiIcons.download),
+                      label: Text(t.video_online_stream_torrent_download),
+                    ),
+                  FushiFilledButton.tonalIcon(
+                    onPressed: _retryLoad,
+                    icon: const FushiIcon(Icons.refresh),
+                    label: Text(t.video_load_failed_retry),
+                  ),
+                  FushiTextButton(
+                    onPressed: () => unawaited(_handleBackOrExit()),
+                    child: Text(t.video_load_failed_back),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
