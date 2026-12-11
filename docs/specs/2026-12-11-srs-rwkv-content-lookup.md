@@ -148,4 +148,7 @@
 - 目录：`D:\fushi-train\{venv,secrets,public,data,runs}`。`data\donations\` 放 `<donorId>.content.age`（`srs_content_pull.mjs` 默认落点）以及同名的
   `.revlog` / `.extras.json.gz`（anki-rwkv feed 里本来就公开给第三方的复习记录，不算词与查词数据）；`secrets\` 只给 `fushitrain` 读写；
   `public\recipient.txt` 是 age 公钥（`age1…`），即 C 里 app 内常量的来源。
+- 计划任务执行的是**部署副本** `D:\fushi-train\code\run_task.ps1`（提权脚本 `-DeployOnly` 从已提交的 `tool/rwkv_train` 复制，拒绝部署有未提交改动的目录），
+  `code\`、`venv\`、`python\`（基础解释器副本，fushitrain 读不到 `wrds` 用户目录里的 Python）属主 Administrators、非提权进程只读，
+  代理不提权就改不了任务实际执行的代码与依赖；部署即审查关口。作业文件（`jobs\pending\*.json`）严格校验、不带任何路径。
 - 代码在仓库 `tool/rwkv_train/`。边界说明：保护目标是代理按常规读文件 / grep 只见密文；能改训练代码的代理理论上仍可让任务泄漏，靠代码审查。
