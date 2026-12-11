@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "กู้คืนข้อมูลสำรอง?",
   "backup_import_contents_hint": "ยกเลิกเลือกรายการเพื่อข้าม",
   "backup_import_contents_title": "ไฟล์สำรองนี้ประกอบด้วย",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "นำเข้าข้อมูลสำรองไม่สำเร็จ: $message",
   "backup_import_hint": "กู้คืนจากไฟล์สำรอง แอปจะรีสตาร์ท",
   "backup_import_invalid": "ไฟล์สำรองไม่ถูกต้อง",

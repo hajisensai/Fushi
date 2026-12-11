@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Ripristinare il backup?",
   "backup_import_contents_hint": "Deseleziona un elemento per saltarlo.",
   "backup_import_contents_title": "Questo backup contiene",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Importazione del backup non riuscita: $message",
   "backup_import_hint": "Ripristina da un file di backup. L'app verrà riavviata.",
   "backup_import_invalid": "File di backup non valido",

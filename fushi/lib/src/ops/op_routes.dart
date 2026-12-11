@@ -116,6 +116,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildDataCtlRoutes(context),
     ..._routesOf(buildDownloadJobOps(context)),
     ..._routesOf(buildDownloadSubscriptionOps(context)),
+    ..._routesOf(buildRestorePointOps(context)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
     ..._routesOf(buildVideoDiscoveryOps(kit)),

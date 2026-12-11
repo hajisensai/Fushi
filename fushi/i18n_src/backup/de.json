@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Backup wiederherstellen?",
   "backup_import_contents_hint": "Element abwählen, um es zu überspringen.",
   "backup_import_contents_title": "Diese Sicherung enthält",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Backup-Import fehlgeschlagen: $message",
   "backup_import_hint": "Aus einer Backup-Datei wiederherstellen. Die App wird neu gestartet.",
   "backup_import_invalid": "Ungültige Backup-Datei",

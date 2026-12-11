@@ -101,6 +101,7 @@ export 'src/storage/stored_path_mapper.dart';
 export 'src/storage/stored_path_shape.dart';
 export 'src/storage/stored_path_values.dart';
 export 'src/storage/write_residue.dart';
+export 'src/utils/backup_retention.dart';
 export 'src/utils/cert_fingerprint.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';

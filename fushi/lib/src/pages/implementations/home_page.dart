@@ -837,6 +837,8 @@ class _HomePageState extends BasePageState<HomePage>
       // 启动期：用户最想知道「我不在的时候更新了什么」的时刻就是刚打开应用。
       // 各域自己的到期判据挡住频繁重启造成的重复请求。
       ref.read(appUpdatesProvider).startUpdateChecks();
+      // 自动备份与更新检查同一个时机起：首页已就绪，第一次到期检查挂在空闲任务上。
+      ref.read(appProvider).startAutoBackup();
       // 在线漫画章节下载 worker（设计稿 2026-09-12 §4）：复位上次进程死亡留下的
       // running 行并续跑队列。放在这里而不是 initialise()：完成钩子的自动 OCR 要
       // 从 navigator 的 context 装配引擎，HomePage 就绪之前拿不到。

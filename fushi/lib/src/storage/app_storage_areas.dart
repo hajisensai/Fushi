@@ -908,6 +908,17 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 从定时还原点（zip）补回 / 替换时解出的主库副本 `<support>/fushi.db.restore-point-src`
+  /// （`restore_point_actions.dart`：用完即删；崩在中途才留得下来，下次补回前先覆盖）。
+  restorePointSourceDatabase(
+    id: 'restore_point_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-point-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(

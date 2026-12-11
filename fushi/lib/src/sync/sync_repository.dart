@@ -7,6 +7,11 @@ import 'package:fushi/src/models/library_grid_columns.dart'
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kAnkiSettingsPrefKey,
+        kAutoBackupCategoriesPrefKey,
+        kAutoBackupFolderPrefKey,
+        kAutoBackupIntervalPrefKey,
+        kAutoBackupSrsMediaPrefKey,
+        kAutoBackupTimePrefKey,
         kComboMigrationNoticePendingPrefKey,
         kComboMigrationReportPrefKey,
         kOnlineLibraryLedgerPrefKey,
@@ -2178,6 +2183,38 @@ class SyncRepository implements InterconnectPairingSource {
     PrefKey.raw(
       _keyLegacySmbPassword,
       policy: PrefPolicy.credentialOnly,
+      kind: PrefKind.setting,
+    ),
+    // 自动备份的节奏、内容与落点（定时还原点，docs/specs/2026-11-25-auto-backup-restore-points.md
+    // 第二层）：描述这台设备（自定义文件夹是本机路径）；恢复备份不该替这台设备改掉它的备份设置。
+    PrefKey<String>(
+      kAutoBackupCategoriesPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      kAutoBackupFolderPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      kAutoBackupIntervalPrefKey,
+      defaultValue: 'daily',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      kAutoBackupSrsMediaPrefKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<int>(
+      kAutoBackupTimePrefKey,
+      defaultValue: -1,
+      policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
     // 楽天ブックス书籍检索凭据：用户自己注册的应用凭据，只留在这台设备。

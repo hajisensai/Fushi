@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Restore Backup?",
   "backup_import_contents_hint": "Untick an item to skip it.",
   "backup_import_contents_title": "This backup contains",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Backup import failed: $message",
   "backup_import_hint": "Restore from a backup file. The app will restart.",
   "backup_import_invalid": "Invalid backup file",

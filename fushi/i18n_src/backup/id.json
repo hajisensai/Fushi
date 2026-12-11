@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Pulihkan Cadangan?",
   "backup_import_contents_hint": "Hapus centang item untuk melewatinya.",
   "backup_import_contents_title": "Cadangan ini berisi",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Impor cadangan gagal: $message",
   "backup_import_hint": "Pulihkan dari berkas cadangan. Aplikasi akan dimulai ulang.",
   "backup_import_invalid": "Berkas cadangan tidak valid",

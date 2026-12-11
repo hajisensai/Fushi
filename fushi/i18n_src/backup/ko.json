@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "백업을 복원할까요?",
   "backup_import_contents_hint": "건너뛸 항목의 선택을 해제하세요.",
   "backup_import_contents_title": "이 백업에 포함된 항목",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "백업 가져오기 실패: $message",
   "backup_import_hint": "백업 파일에서 복원합니다. 앱이 다시 시작됩니다.",
   "backup_import_invalid": "잘못된 백업 파일",

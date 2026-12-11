@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "¿Restaurar copia de seguridad?",
   "backup_import_contents_hint": "Desmarque un elemento para omitirlo.",
   "backup_import_contents_title": "Esta copia de seguridad contiene",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Error al importar la copia de seguridad: $message",
   "backup_import_hint": "Restaura desde un archivo de copia de seguridad. La app se reiniciará.",
   "backup_import_invalid": "Archivo de copia de seguridad no válido",

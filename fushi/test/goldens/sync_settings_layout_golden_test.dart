@@ -180,14 +180,14 @@ void main() {
   });
 
   // syncHeight：同步与备份页比互联页长（反馈 AWp-0BtDDv 加了「同步设置」与
-  // 「合并导入时包含设置」两行），单独给它更高的视口，互联页基线不动。
+  // 「合并导入时包含设置」两行；自动备份又加了一整节），单独给它更高的视口，互联页基线不动。
   // height：互联页后来又长了（宽屏多 6 px、窄屏多 322 px，整页不再落在视口里，
   // `_expectWholePageVisible` 红；BUG-5916 跑 local_gate 时查出），视口随之加高。
   for (final ({String name, double width, double height, double syncHeight})
       size
       in <({String name, double width, double height, double syncHeight})>[
-        (name: 'wide', width: 900, height: 2500, syncHeight: 2800),
-        (name: 'narrow', width: 400, height: 4200, syncHeight: 4900),
+        (name: 'wide', width: 900, height: 2500, syncHeight: 4200),
+        (name: 'narrow', width: 400, height: 4200, syncHeight: 6800),
       ]) {
     testWidgets('sync & backup page · ${size.name}', (
       WidgetTester tester,

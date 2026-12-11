@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "還原備份？",
   "backup_import_contents_hint": "取消勾選某項即可跳過它。",
   "backup_import_contents_title": "此備份包含",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "備份匯入失敗：$message",
   "backup_import_hint": "從備份檔案還原。App 將會重新啟動。",
   "backup_import_invalid": "無效的備份檔案",

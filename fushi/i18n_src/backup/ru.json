@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Восстановить копию?",
   "backup_import_contents_hint": "Снимите отметку, чтобы пропустить.",
   "backup_import_contents_title": "Эта резервная копия содержит",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Не удалось импортировать копию: $message",
   "backup_import_hint": "Восстановить из файла резервной копии. Приложение перезапустится.",
   "backup_import_invalid": "Недопустимый файл резервной копии",
