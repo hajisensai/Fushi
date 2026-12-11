@@ -1,6 +1,10 @@
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
+
+import 'srs_test_storage.dart';
 
 /// 测试里的「设备间同步」：每台设备依次对同一个位置跑 [rounds] 轮同步 v2（设计 §6.2）。
 Future<void> srsSyncPeers(
@@ -30,3 +34,25 @@ Future<SrsSync2Report> srsSyncOnce(SrsDbStore s, SrsLocationStore location) =>
       locationId: 'test',
       nowMs: () => s.now().$1,
     );
+
+/// 在 [store] 的集合里加一台「另一台设备」：[build] 在这台新设备上离线建东西（建之前它没见过 [store] 的任何
+/// 内容），然后两边同步，[build] 建的笔记就作为与 [store] 上已有笔记**并发创建**的笔记出现在 [store] 上。返回
+/// [build] 的结果。
+///
+/// 重复笔记的合并建议（`duplicateNoteGroups`）只认并发创建的同键笔记（BUG-6051）：同一台设备上先后建的两条
+/// 同词笔记不算，要造一组建议就得这样从两台设备各建一条。
+Future<T> srsOnPeerDevice<T>(
+  SrsDbStore store,
+  Future<T> Function(SrsDbStore peer) build,
+) async {
+  final SrsStorage st = await openTestSrsStorage();
+  final SrsDbStore peer = await SrsDbStore.open(
+    core: st.core,
+    profileUid: store.profileUid,
+    deviceId: 'peer',
+    engine: FfiFsrsEngine.create(),
+  );
+  final T out = await build(peer);
+  await srsSyncPeers(<SrsDbStore>[store, peer], SrsMemoryLocationStore());
+  return out;
+}

@@ -3,7 +3,8 @@
 //!
 //! | 查询 | 协议 3 读 | 这里读 |
 //! |---|---|---|
-//! | `cards` `notes` `note_type_counts` `pending_notes` `media_refs` `term_status` `dup_groups` | 两张缓存表 | `cards` / `notes`（列相同） |
+//! | `cards` `notes` `note_type_counts` `pending_notes` `media_refs` `term_status` | 两张缓存表 | `cards` / `notes`（列相同） |
+//! | `dup_groups` | 两张缓存表 | `notes` / `cards` 出候选，`ent_ix` + 操作信封判是否并发创建 |
 //! | `today_reviews` `review_grid` | `srs_stat_reviews` | `stats`（列 = `history::StatRow`） |
 //! | `entities` `entity_count` | `srs_entities` | `ent_ix` → 每个别名类的定义（`cache.rs` `definition`） |
 //! | `edits` `note_views` `deck_tree` `note_type_views` `conflict_edits` `lapis_backfill` | `srs_field_edits` | `reg_ix` → 按类判定活着的写入（`class.rs` `class_lines`） |
@@ -30,6 +31,8 @@
 //! - **`conflict_edits`** 只交回按类判**可能有值不同的并发写入**的寄存器（协议 3 交回全部「还留着两条以上记录」的，
 //!   含同值的并发写入）：调用方（Dart `syncConflicts`）本来就只留有可见败者的，结果相同；两台设备各导入同一个包后
 //!   每条笔记的「所属牌组」都是两条同值写入，协议 3 的口径会把它们全部交回去再丢掉。键先按规则筛、再读操作体。
+//! - **`dup_groups`** 只交回与同键的另一条**并发创建**的笔记（协议 3 交回全部同类型同词形同读音的）：有因果先后的
+//!   两条是作者见过前一条还另建的（按义项拆卡的词库），不是同步冲突（[Reads::dup_groups]，BUG-6051）。
 //! - **`server_time`**：只有承袭来的那份（`cache.rs` 文件头「取舍」）；原生操作、身份记录没有。
 //! - **`style_candidates` 的游标 `rid`** 是操作主键 `k`（协议 3 是修改记录表的 rowid）：同样只增、只当游标用。
 //! - **`events` 的 `unknown`** 是 `LegacyUnknown` 操作的原文；`events_present` 认的事件 ID 是：身份记录 / 日志按别名类
@@ -67,7 +70,7 @@ use crate::store::gen4::alias::key_ids_by;
 use crate::store::gen4::class::builtin_rule_canon;
 use crate::store::gen4::derive::{Index, R_CONFLICT, R_LIVE, R_WINNER, Ref, body_of};
 use crate::store::gen4::schema::{k_range, sql};
-use crate::store::gen4::truth::Truth;
+use crate::store::gen4::truth::{Head, Truth};
 use crate::store::gen4::weigh::S_PURGED;
 use crate::store::sync2::canonical;
 use crate::sync2::codec::{Reader, Writer};
@@ -145,6 +148,16 @@ fn ent_kind(k: i64) -> Result<EntKind, String> {
         .get(k as usize)
         .copied()
         .ok_or_else(|| format!("gen4 read: bad entity kind {k}"))
+}
+
+/// 两条笔记是否并发创建（[Reads::dup_groups]）：任一方的任一条身份记录见过（[Head::saw]）另一方的任一条，就有
+/// 因果先后、不是并发。任一方判不了先后（None）按并发算。
+fn created_concurrently(a: Option<&[Head]>, b: Option<&[Head]>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    !a.iter()
+        .any(|x| b.iter().any(|y| x.saw(&y.id) || y.saw(&x.id)))
 }
 
 /// 按请求的 `fields` 从 [all] 里挑列（缺省全部）。
@@ -1804,7 +1817,19 @@ impl<'t, 'c> Reads<'t, 'c> {
         )
     }
 
-    /// `dup_groups`：同类型、同词条键、同读音键的未删除笔记有两条以上的那些笔记（列同协议 3），按笔记 ID 排。
+    /// `dup_groups`：**同步冲突**造成的重复笔记（列同协议 3），按笔记 ID 排。一条笔记入选要同时满足：
+    ///
+    /// - 与另一条未删除笔记同类型、同词条键、同读音键（候选，协议 3 的全部口径）；
+    /// - 且与那样的至少一条**并发创建**：两条的身份记录谁也不在对方的因果上下文里（[Head::saw]）——两台设备各自制了
+    ///   同一个词、事先都没见过对方那条，设计 §5.4 合并建议针对的正是这种。
+    ///
+    /// 有因果先后的两条不是同步冲突：后建的那条是作者在已经有前一条的库里另建的（同一台设备先后建，或另一台设备
+    /// 同步见过前一条之后再建）。按义项拆卡的词库（しっかり「牢牢地」/「可靠」、ただ「仅仅」/「免费」）导入后就是
+    /// 一批同词形同读音、释义不同的笔记，旧口径把它们全当成「多半是在两台设备上各加了一次」，点合并会丢掉一个义项的
+    /// 字段、把两个义项的复习历史并成一条调度（BUG-6051）。
+    ///
+    /// 身份记录在本机日志里读不到信封的笔记判不了先后，按并发算：宁可多给一条建议（用户仍可点「不是重复」），不把
+    /// 真冲突藏掉。
     fn dup_groups(&mut self) -> Result<Vec<u8>, String> {
         let mut q = Sel::of(self.col);
         q.push(
@@ -1818,18 +1843,100 @@ impl<'t, 'c> Reads<'t, 'c> {
              AND g.reading_key = n.reading_key \
              WHERE n.col = ?1 AND n.deleted_at IS NULL ORDER BY n.id",
         );
-        q.table(
-            self.t,
-            &[
-                ("id", KIND_STR),
-                ("t", KIND_STR),
-                ("k", KIND_STR),
-                ("r", KIND_STR),
-                ("c", KIND_I64),
-                ("s", KIND_STR),
-                ("reps", KIND_I64),
-            ],
-        )
+        struct Cand {
+            id: Ref,
+            t: Ref,
+            k: String,
+            r: String,
+            c: i64,
+            s: String,
+            reps: i64,
+        }
+        let mut cands: Vec<Cand> = Vec::new();
+        q.each(self.t, |r| {
+            cands.push(Cand {
+                id: r.get(0).map_err(sql)?,
+                t: r.get(1).map_err(sql)?,
+                k: r.get(2).map_err(sql)?,
+                r: r.get(3).map_err(sql)?,
+                c: r.get(4).map_err(sql)?,
+                s: r.get(5).map_err(sql)?,
+                reps: r.get(6).map_err(sql)?,
+            });
+            Ok(())
+        })?;
+        let mut groups: BTreeMap<(String, &str, &str), Vec<usize>> = BTreeMap::new();
+        for (i, c) in cands.iter().enumerate() {
+            groups
+                .entry((c.t.text(), c.k.as_str(), c.r.as_str()))
+                .or_default()
+                .push(i);
+        }
+        let mut keep = vec![false; cands.len()];
+        for members in groups.values() {
+            let born: Vec<Option<Vec<Head>>> = members
+                .iter()
+                .map(|&i| self.note_creations(&cands[i].id))
+                .collect::<Result<_, _>>()?;
+            for a in 0..members.len() {
+                for b in a + 1..members.len() {
+                    if created_concurrently(born[a].as_deref(), born[b].as_deref()) {
+                        keep[members[a]] = true;
+                        keep[members[b]] = true;
+                    }
+                }
+            }
+        }
+        let mut out = Table::new(&[
+            ("id", KIND_STR),
+            ("t", KIND_STR),
+            ("k", KIND_STR),
+            ("r", KIND_STR),
+            ("c", KIND_I64),
+            ("s", KIND_STR),
+            ("reps", KIND_I64),
+        ]);
+        for (c, _) in cands.into_iter().zip(keep).filter(|(_, k)| *k) {
+            out.push(vec![
+                Cell::S(c.id.text()),
+                Cell::S(c.t.text()),
+                Cell::S(c.k),
+                Cell::S(c.r),
+                Cell::I(c.c),
+                Cell::S(c.s),
+                Cell::I(c.reps),
+            ])?;
+        }
+        Ok(out.encode())
+    }
+
+    /// 一条笔记（按别名类：规范 ID 与归到它的各个原值 ID）全部身份记录的信封。有一条读不到（本机日志里不是完整
+    /// 操作）或一条都没有 = None：判不了先后（[Reads::dup_groups] 按并发算）。
+    fn note_creations(&self, id: &Ref) -> Result<Option<Vec<Head>>, String> {
+        let mut keys: Vec<i64> = Vec::new();
+        for m in self.ix.class_of(id)? {
+            let mut q = Sel::of(self.col);
+            let p = q.id(&m);
+            q.push(&format!(
+                "SELECT k FROM ent_ix WHERE col = ?1 AND id = {p} AND kind = {}",
+                EntKind::Note as i64
+            ));
+            q.each(self.t, |r| {
+                keys.push(r.get(0).map_err(sql)?);
+                Ok(())
+            })?;
+        }
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let mut heads = Vec::with_capacity(keys.len());
+        for k in keys {
+            match self.t.head_by_key(k)? {
+                Some(h) => heads.push(h),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(heads))
     }
 
     // -------------------------------------------------------------- 整份事件

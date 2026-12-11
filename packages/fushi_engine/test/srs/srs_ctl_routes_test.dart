@@ -21,6 +21,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
+import 'support/srs_sync2_peers.dart';
 import 'support/srs_test_storage.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-0000000000a1';
@@ -355,9 +356,13 @@ void main() {
 
     test('conflicts 列出重复建议；merge 写的是点名的那份并通知；dismiss 之后建议消失', () async {
       final String keep = await _addNote(env.ja, '雪');
-      final String other = await _addNote(env.ja, '雪');
       final String rainA = await _addNote(env.ja, '雨');
-      final String rainB = await _addNote(env.ja, '雨');
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6051）：另一条在另一台设备上离线建。
+      final (String other, String rainB) = await srsOnPeerDevice(
+        env.ja,
+        (SrsDbStore peer) async =>
+            (await _addNote(peer, '雪'), await _addNote(peer, '雨')),
+      );
       await env.wrote(); // 上面铺数据的写入不算
       const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
 
