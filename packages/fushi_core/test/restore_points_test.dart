@@ -550,20 +550,16 @@ void main() {
       ).writeAsStringSync('{}');
       File(dbPath()).renameSync('${dbPath()}.moved');
       final FushiDatabase popup = FushiDatabase(tmp.path, isMainProcess: false);
-      try {
-        await expectLater(
-          popup.customSelect('SELECT 1').get(),
-          throwsA(
-            isA<V183UpgradeBusyException>().having(
-              (V183UpgradeBusyException e) => e.segmentId,
-              'segmentId',
-              kDatabaseRollbackStepId,
-            ),
-          ),
-        );
-      } finally {
-        await popup.close();
-      }
+      final Matcher refused = throwsA(
+        isA<V183UpgradeBusyException>().having(
+          (V183UpgradeBusyException e) => e.segmentId,
+          'segmentId',
+          kDatabaseRollbackStepId,
+        ),
+      );
+      await expectLater(popup.customSelect('SELECT 1').get(), refused);
+      // 开库器本身失败时 drift 的 LazyDatabase.close 把同一个失败再抛一次（没有连接可关）。
+      await expectLater(popup.close(), refused);
       expect(File(dbPath()).existsSync(), isFalse);
       expect(target.id, isNotEmpty);
     });
