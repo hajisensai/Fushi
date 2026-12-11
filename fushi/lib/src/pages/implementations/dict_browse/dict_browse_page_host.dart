@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
     show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/utils/app_ui_scale.dart';
 
 /// 把词典页（[DictionaryPageMixin] 宿主）接成阅读区的宿主：阅读区 WebView 的划词 / 链接
 /// 退路走宿主页的查词弹窗栈（根 Overlay，BUG-3685 的路由跟随照旧），制卡 / 收藏 / 高级
@@ -73,44 +74,48 @@ class DictBrowsePageHost implements DictBrowseReaderHost {
     ValueChanged<int>? onSwipe,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) => syncPopupOverlay());
-    return DictionaryPopupWebView(
-      key: webViewKey,
-      // 阅读区是页面正文、不是弹窗：不登记弹窗快捷键（同查词结果区）。
-      shortcutRouting: DictionaryPopupShortcutRouting.none,
-      result: result,
-      article: article,
-      onEntryLink: onEntryLink,
-      onArticleSwipe: onSwipe,
-      onTextSelected:
-          (
-            String text,
-            Rect localRect,
-            List<FushiRubySpan> rubySpans,
-            String contextSentence,
-          ) => pushPopup(
-            text,
-            _screenRect(webViewKey, localRect),
-            rubySpans,
-            contextSentence,
-          ),
-      onLinkClick: (String query, Rect localRect) =>
-          lookupLinkText(webViewKey, query, localRect),
-      onMineEntry: page.onMineEntry,
-      onUpdateEntry: page.onUpdateEntry,
-      onDuplicateCheck: page.checkDuplicate,
-      onOverwriteTargetNoteId: page.findOverwriteTargetNoteId,
-      onMinedCardAction:
-          (Map<String, String> fields, {bool openChooser = false}) =>
-              page.onMinedCardAction(fields, openChooser: openChooser),
-      onQueueOverwrite: page.onQueueOverwrite,
-      onOpenInAnki: page.onOpenInAnki,
-      onFavoriteEntry: (Map<String, String> fields) =>
-          page.onFavoriteEntry(fields),
-      onFavoriteCheck: page.onFavoriteCheck,
-      onOpenAdvancedMining: advancedMiningOpenerFor(webViewKey),
-      onRendered: onRendered,
-      // 阅读区填满一块固定大区域：Windows WebView2 渲染完补一次表面 nudge（TODO-1152）。
-      nudgeSurfaceOnRender: true,
+    // 与查词结果区同一做法（BUG-054）：WebView 整块在中和器下渲染（净缩放 = 1），否则被
+    // 全局「界面大小」的 FittedBox 拉糊（DictionaryPopupWebView 对此有断言）。
+    return FushiAppUiScaleNeutralizer(
+      child: DictionaryPopupWebView(
+        key: webViewKey,
+        // 阅读区是页面正文、不是弹窗：不登记弹窗快捷键（同查词结果区）。
+        shortcutRouting: DictionaryPopupShortcutRouting.none,
+        result: result,
+        article: article,
+        onEntryLink: onEntryLink,
+        onArticleSwipe: onSwipe,
+        onTextSelected:
+            (
+              String text,
+              Rect localRect,
+              List<FushiRubySpan> rubySpans,
+              String contextSentence,
+            ) => pushPopup(
+              text,
+              _screenRect(webViewKey, localRect),
+              rubySpans,
+              contextSentence,
+            ),
+        onLinkClick: (String query, Rect localRect) =>
+            lookupLinkText(webViewKey, query, localRect),
+        onMineEntry: page.onMineEntry,
+        onUpdateEntry: page.onUpdateEntry,
+        onDuplicateCheck: page.checkDuplicate,
+        onOverwriteTargetNoteId: page.findOverwriteTargetNoteId,
+        onMinedCardAction:
+            (Map<String, String> fields, {bool openChooser = false}) =>
+                page.onMinedCardAction(fields, openChooser: openChooser),
+        onQueueOverwrite: page.onQueueOverwrite,
+        onOpenInAnki: page.onOpenInAnki,
+        onFavoriteEntry: (Map<String, String> fields) =>
+            page.onFavoriteEntry(fields),
+        onFavoriteCheck: page.onFavoriteCheck,
+        onOpenAdvancedMining: advancedMiningOpenerFor(webViewKey),
+        onRendered: onRendered,
+        // 阅读区填满一块固定大区域：Windows WebView2 渲染完补一次表面 nudge（TODO-1152）。
+        nudgeSurfaceOnRender: true,
+      ),
     );
   }
 }
