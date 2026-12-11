@@ -10,17 +10,19 @@ Rules this module keeps:
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
-import pyrage
 
 from . import secure_log
+from .agecli import AgeToolBroken
 from .content import ContentFormatError, parse_content
 from .extras import parse_extras
 from .history import CardContent, UserHistory
+from .identity import AgeIdentity
 from .revlog import RevlogData, to_reviews
 
 DONOR_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -66,12 +68,15 @@ def content_is_current(data_dir: Path, donor_id: str, content_next_day_at: int, 
     return want == have
 
 
-def decrypt_content(path: Path, identity: pyrage.x25519.Identity) -> bytes:
-    """age-decrypt a ``.content.age`` file into memory."""
-    ct = path.read_bytes()
-    if len(ct) > MAX_CONTENT_BYTES or not ct.startswith(AGE_MAGIC):
+def decrypt_content(path: Path, identity: AgeIdentity) -> bytes:
+    """age-decrypt a ``.content.age`` file into memory (pinned age CLI: identity on its stdin, plaintext on its
+    stdout; the ciphertext is read from the file itself)."""
+    with open(path, "rb") as f:
+        head = f.read(len(AGE_MAGIC))
+        size = os.fstat(f.fileno()).st_size
+    if size > MAX_CONTENT_BYTES or head != AGE_MAGIC:
         raise ContentFormatError("not an age v1 file or too large")
-    return pyrage.decrypt(ct, [identity])
+    return identity.decrypt_file(path)
 
 
 def _restrict_cards(content: CardContent, card_ids: np.ndarray) -> CardContent:
@@ -88,7 +93,7 @@ def _restrict_cards(content: CardContent, card_ids: np.ndarray) -> CardContent:
 
 
 def load_donor(
-    data_dir: Path, donor_id: str, identity: pyrage.x25519.Identity | None
+    data_dir: Path, donor_id: str, identity: AgeIdentity | None
 ) -> UserHistory | None:
     """One donor's history; ``None`` if the ``.revlog`` is unusable. Content only when ``identity`` is given."""
     if not DONOR_ID_RE.match(donor_id):
@@ -120,6 +125,8 @@ def load_donor(
             else:
                 # Content of an older/newer .revlog upload: ids/time anchors would not line up.
                 secure_log.metric("load.content_stale")
+        except AgeToolBroken:
+            raise  # the pinned CLI is missing / altered: fail the job instead of silently dropping all content
         except Exception as exc:  # any hostile-input failure (bad age/gzip/JSON/index...): skip this donor's content
             content = lookups = None
             secure_log.metric("load.content_rejected", exc_type=type(exc).__name__[:64])
@@ -133,12 +140,16 @@ def load_donor(
     )
 
 
-def load_donations(data_dir: Path, identity: pyrage.x25519.Identity | None) -> Iterator[UserHistory]:
+def load_donations(data_dir: Path, identity: AgeIdentity | None) -> Iterator[UserHistory]:
     ids = donor_ids(data_dir)
+    if identity is not None:
+        identity.tool.verify()
     loaded = with_content = 0
     for donor_id in ids:
         try:
             user = load_donor(data_dir, donor_id, identity)
+        except AgeToolBroken:
+            raise
         except Exception as exc:  # one bad donor must never fail the job
             secure_log.metric("load.donor_failed", exc_type=type(exc).__name__[:64])
             continue

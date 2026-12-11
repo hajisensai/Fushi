@@ -11,10 +11,11 @@ anki-revlogs-10k) into training rows, trains a pluggable model on the GPU, and w
 
 | Path | Contents | Who can write | Who can read |
 |---|---|---|---|
-| `D:\fushi-train\python`, `venv` | base CPython 3.12 copy, venv (torch 2.14.1+cu130, pyrage, numpy, protobuf, pyarrow) | Administrators | operator, fushitrain |
+| `D:\fushi-train\python`, `venv` | base CPython 3.12 copy, venv (torch 2.14.1+cu130, numpy, protobuf, pyarrow) | Administrators | operator, fushitrain |
+| `D:\fushi-train\tools\age` | pinned official age v1.4.0 CLI: `age.exe`, `age-keygen.exe` only (see "age CLI") | Administrators | operator, fushitrain |
 | `D:\fushi-train\code` | deployed copy of this directory + `DEPLOYED.txt` (commit) | Administrators | operator, fushitrain |
-| `D:\fushi-train\secrets` | `age-identity.dpapi` (DPAPI blob, fushitrain CurrentUser scope); `restore-transport.dpapi` during a restore | fushitrain | fushitrain, SYSTEM |
-| `D:\fushi-train\public\recipient.txt` | the age recipient `age1…` (the app's content-encryption constant) | fushitrain | operator |
+| `D:\fushi-train\secrets` | `age-identity.dpapi` (DPAPI blob, fushitrain CurrentUser scope); `retired\<timestamp>.dpapi` (retired identities, never deleted); `restore-transport.dpapi` during a restore | fushitrain | fushitrain, SYSTEM |
+| `D:\fushi-train\public\recipient.txt` | the age recipient `age1pq1…` (post-quantum; the app's content-encryption constant) | fushitrain | operator |
 | `D:\fushi-train\public\backup\<setId>` | identity backup set: `<holder>.share.age` (one Shamir share each, age-encrypted to that holder) + `manifest.json` | fushitrain | operator |
 | `D:\fushi-train\public\restore\recipient.txt` | restore transport recipient (only between `restore_prepare` and a successful restore) | fushitrain | operator |
 | `D:\fushi-train\data\donations` | `<donorId>.content.age` (ciphertext; `services/leaderboard/scripts/srs_content_pull.mjs`), `<donorId>.revlog` / `.extras.json.gz` (the anki-rwkv feed files) | operator | fushitrain |
@@ -39,16 +40,47 @@ It is idempotent. In order: base Python copy + venv + pip install (`requirements
 `https://download.pytorch.org/whl/cu130`, then `requirements.txt`) → local account `fushitrain` with a random
 password that is only handed to Task Scheduler (never printed or stored) → logon rights (batch allowed;
 interactive, RDP and network logon denied; hidden from the sign-in screen) → deploy reviewed code to `code\`
-(refuses if `tool/rwkv_train` has uncommitted changes) → ACLs above → scheduled task `FushiRwkvTrain` (runs
+(refuses if `tool/rwkv_train` has uncommitted changes) → pinned age CLI into `tools\age` → ACLs above → scheduled task `FushiRwkvTrain` (runs
 `code\run_task.ps1` as fushitrain, every 5 minutes and on demand) → a keygen job as fushitrain. It prints the
 recipient at the end; that string is the public key the app embeds (contract C).
 
-After a reviewed change to this directory, redeploy with `setup_train_account.ps1 -DeployOnly` (elevated).
+After a reviewed change to this directory, redeploy with `setup_train_account.ps1 -DeployOnly` (elevated);
+that also installs the age CLI if it is missing or differs from the pin.
+
+### age CLI
+
+Every age operation (keygen, recipient derivation, encrypting shares / synthetic content, decrypting content
+and shares) runs the official age v1.4.0 release, pinned in [`age_pin.json`](age_pin.json) — the single source
+for `setup_train_account.ps1` and `fushi_rwkv_train/agecli.py`:
+
+| File | SHA-256 |
+|---|---|
+| `age-v1.4.0-windows-amd64.zip` (`https://github.com/FiloSottile/age/releases/download/v1.4.0/…`) | `127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f` |
+| `age/age.exe` | `9524968f96e3295ff5366c722aa60270e6833f3e4f6886660558fba34fc377a7` |
+| `age/age-keygen.exe` | `79a2c0a7be8146525a883ce1e2614289f158bc33607e4d5d7f9b4cad6056ef43` |
+
+The setup script verifies the zip, extracts only these two binaries (not the zip's `age-plugin-*`), verifies
+them and installs them Administrators-owned into `tools\age` (read + execute for fushitrain and the operator).
+Jobs find them only there (never on PATH), re-hash the binary before every call (`job.rejected
+reason=age_tool_hash_mismatch` / `age_tool_missing`), run it with `PATH` = that directory, and move key
+material and plaintext only through pipes: the identity goes in on stdin (`-i -`), share / content plaintext
+on stdin / stdout. Plugin recipients are refused in-process before any process starts, and identities must be
+native `AGE-SECRET-KEY-…` lines, so no `age-plugin-*` ever runs. The one file the CLI path adds: decrypting an
+armored share held in memory passes the *ciphertext* through a short-lived file in `secrets\` (stdin is taken
+by the identity). Upgrading age = new `age_pin.json` (+ README table) in a reviewed change, then `-DeployOnly`.
 
 **Never reset fushitrain's password.** An administrator password reset makes the account's DPAPI master keys
 — and with them the identity — unrecoverable. The script refuses to re-register the task once `secrets\`
-exists for this reason. Rotating the identity = new account or `secrets\` moved aside by an admin, new
-keygen, new app constant, and every existing `.content.age` must be re-uploaded by the clients.
+exists for this reason.
+
+**Retiring / rotating the identity.** `{"kind": "retire_identity", "config": {"confirm": "<the recipient in
+public\recipient.txt>"}}` moves the DPAPI blob to `secrets\retired\<timestamp>-<random>.dpapi` (never deleted)
+and removes `public\recipient.txt`; it refuses (`job.rejected reason=confirm_mismatch` / `no_identity` /
+`config_keys`) unless `confirm` equals both `recipient.txt` and the recipient derived from the stored identity.
+A following `{"kind": "keygen"}` creates the new post-quantum identity. Then: new app constant, new backup
+(`backup_identity`), and every `.content.age` encrypted to the old recipient is unreadable by jobs (the loader
+only uses the current identity) and must be re-uploaded by the clients. The X25519 identity made before
+2026-12-11 is retired this way (nothing was ever encrypted to it by clients).
 
 ## Running a job
 
@@ -68,6 +100,9 @@ outputs go to `runs\<run>` (which must not exist yet).
 }}
 ```
 
+`keygen` creates a native post-quantum identity (`AGE-SECRET-KEY-PQ-1…` / `age1pq1…`, ML-KEM-768 + X25519) with
+the pinned `age-keygen.exe`, read from its stdout straight into the DPAPI blob; an existing identity (also an
+older X25519 one) is kept and only its `recipient.txt` re-derived.
 Identity backup / restore jobs (`backup_identity`, `restore_prepare`, `restore_identity`) are described in
 "Backing up and recovering the identity" below. Non-train jobs write to `runs\<kind>-<timestamp>-<random>`.
 
@@ -90,13 +125,14 @@ alone learns nothing. Each share is age-encrypted to its holder inside a fushitr
 is ciphertext and public keys only. The plaintext identity exists only in the memory of fushitrain job
 processes (backup / restore), never in a file or a log.
 
-**Holder keys.** Each holder needs an age recipient the job can encrypt to *without running an external
-program*: a plain X25519 key (`age-keygen -pq=false -o holder.key`; age >= 1.4 makes post-quantum `age1pq1…` keys by default, which pyrage 1.4 cannot encrypt to and the backup job refuses on the holder's machine, keep `holder.key` offline,
-send only the `age1…` line), or a native hardware recipient `age1tag1…` / `age1tagpq1…` if the holder's
-hardware tooling prints one. Plugin recipients (`age1yubikey1…`, any `age1<plugin>1…`) are refused
-(`job.rejected reason=recipient_plugin_unsupported`): encrypting to them would execute an `age-plugin-*`
-binary from PATH inside the account that holds the identity. A YubiKey holder therefore uses a plain age
-key (e.g. stored on an encrypted USB stick) or a tag recipient.
+**Holder keys.** Each holder makes a key with plain `age-keygen -o fushi-backup-key.txt` (age >= 1.4; its
+default is a native post-quantum `age1pq1…` key), keeps that file offline, and sends only the public key line
+(`age-keygen -y fushi-backup-key.txt`). The job also accepts X25519 `age1…` keys and native hardware recipients
+`age1tag1…` / `age1tagpq1…`; all of them go through the same pinned CLI call. Plugin recipients
+(`age1yubikey1…`, any `age1<plugin>1…`) are refused (`job.rejected reason=recipient_plugin_unsupported`),
+before any process starts: encrypting to them would execute an `age-plugin-*` binary inside the account that
+holds the identity. A YubiKey holder therefore uses a plain age key (e.g. on an encrypted USB stick) or a tag
+recipient.
 
 **Back up (operator, this machine).**
 
@@ -129,16 +165,16 @@ deleting an old set from the repository does not revoke shares a holder already 
 **Recover (new machine: run `setup_train_account.ps1 -NoKeygen` elevated first, so no new identity is
 generated; or any machine whose `secrets\` is empty).** The restore refuses if an identity already exists and never overwrites one.
 
-1. Operator: drop `{"kind": "restore_prepare"}` into `jobs\pending`. fushitrain creates a one-off restore
-   transport key (DPAPI, its own entropy) and publishes its recipient in `public\restore\recipient.txt`.
+1. Operator: drop `{"kind": "restore_prepare"}` into `jobs\pending`. fushitrain creates a one-off post-quantum
+   restore transport key (DPAPI, its own entropy) and publishes its recipient in `public\restore\recipient.txt`.
    Fetch the backup set (`manifest.json`) from the private repository.
-2. Each of two holders, on their own machine (Python 3.10+ with `pip install pyrage==1.4.0`, and this
-   directory or just `recover_share.py` + `fushi_rwkv_train\`):
+2. Each of two holders, on their own machine (age >= 1.4 on PATH or `--age <path>`, Python 3.10+ with no extra
+   packages, and this directory or just `recover_share.py` + `fushi_rwkv_train\`):
    ```
-   python -I recover_share.py decrypt <name>.share.age -i holder.key --manifest manifest.json --to <restore recipient>
+   python -I recover_share.py decrypt <name>.share.age -i fushi-backup-key.txt --manifest manifest.json --to <restore recipient>
    ```
-   It prints the share re-encrypted (armored age) to the restore key; send that text to the operator. With a
-   plugin identity the script prints the equivalent `age --decrypt -i … | age --encrypt --armor -r …` command.
+   It runs `age --decrypt -i fushi-backup-key.txt` and pipes the share straight into `age --encrypt --armor -r
+   <restore recipient>` (no file in between) and prints the armored age text; send that to the operator.
 3. Operator: save each holder's text as a file, then
    ```
    python -I tool\rwkv_train\recover_share.py make-job --manifest manifest.json --out D:\fushi-train\jobs\pending\restore-identity.json share-a.txt share-b.txt
@@ -158,7 +194,8 @@ Refusal reasons (`job.rejected`): `identity_exists`, `config_keys`, `manifest_in
 `shares_count`, `share_invalid`, `share_wrong_set`, `share_decrypt_failed`, `no_restore_key`,
 `shares_insufficient`, `shares_inconsistent`, `reconstruct_failed`, `recipient_mismatch`; for backups
 `holders_count`, `threshold`, `holder_keys`, `holder_name`, `holder_name_duplicate`, `recipient_invalid`,
-`recipient_plugin_unsupported`, `recipient_duplicate`, `no_identity`.
+`recipient_plugin_unsupported`, `recipient_duplicate`, `no_identity`; for any age call `age_tool_missing`,
+`age_tool_hash_mismatch`.
 
 ## Tests (run as any account)
 
@@ -166,6 +203,10 @@ Refusal reasons (`job.rejected`): `identity_exists`, `config_keys`, `manifest_in
 D:/fushi-train/venv/Scripts/python.exe -I tool/rwkv_train/run_tests.py
 D:/fushi-train/venv/Scripts/python.exe -I tool/rwkv_train/run_job.py smoke <empty scratch dir> --steps 50
 ```
+
+Tests that need age download the pinned zip once into `%TEMP%\fushi-rwkv-age-cache\v1.4.0` (checked against
+`age_pin.json`) and run the real CLI; they are skipped only when that download fails (offline, said in the
+skip message). The smoke test copies the installed `D:\fushi-train\tools\age` into its scratch root.
 
 The smoke test generates a **throwaway** identity under the current account's DPAPI in the scratch dir (never
 `D:\fushi-train\secrets`), synthesizes 40 donors (`.revlog` + extras + content with a planted difficulty

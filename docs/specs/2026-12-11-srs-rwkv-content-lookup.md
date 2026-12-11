@@ -206,8 +206,8 @@
     加密在编译期就不存在；C 入口 `ffsrs_age_encrypt`，ABI 9，收件人非法 / 非后量子回 `AGE_ENCRYPT_BAD_RECIPIENT`），Dart
     `FfiFsrsEngine.ageEncrypt`（抛 `SrsAgeRecipientException`）。与 age v1.4.0 Go CLI 的互通由 `#[ignore]` 测试
     `donation_seal::tests::decrypts_with_the_age_cli` 实测（`FUSHI_AGE_CLI_DIR=<age 解压目录> cargo test --profile quick --lib --
-    --ignored decrypts_with_the_age_cli`）。训练端解密：pyrage 1.4.0（age 0.12）没有原生后量子身份，要走 age CLI，或给 pyrage 用
-    `age-plugin-pq -identity` 转成的插件身份。明文只在导出 isolate 的内存里，落盘与上传的只有密文。
+    --ignored decrypts_with_the_age_cli`）。训练端解密：钉版的官方 age v1.4.0 CLI（`tool/rwkv_train/age_pin.json`，见 D），身份经 stdin
+    （`-i -`）喂入、明文经 stdout 读回内存，不用 pyrage、不用插件。明文只在导出 isolate 的内存里，落盘与上传的只有密文。
   - 收件人公钥：app 常量 `fushi/lib/src/srs/donation/srs_donation_content_recipient.dart` `kSrsDonationContentRecipient`（必须是
     `age1pq1…`，守卫 `srs_donation_content_recipient_test.dart` 经内核核对），**null = 训练账户后量子密钥还没生成**，这时整项「暂不可用」、只传 `.revlog` 与附加文件，没有占位密钥。
   - 上传顺序 `.revlog` → 附加文件 → 内容文件（`SrsDonationClient.uploadContent`）；后两者失败不算捐赠失败，密文留在
@@ -221,6 +221,14 @@
 
 ### D. 本机训练环境（RTX 5090）
 - 独立 Windows 账户 `fushitrain`（一次性提权脚本创建）；age 私钥在该账户下生成、DPAPI 保护，只导出公钥。
+  私钥是原生后量子身份（`AGE-SECRET-KEY-PQ-1…` / `age1pq1…`，ML-KEM-768 + X25519，2026-12-11 拍板），由钉版 `age-keygen.exe` 生成、
+  经 stdout 直接进 DPAPI。早先的 X25519 私钥用 `retire_identity` 作业（`config.confirm` 必须等于当前 `recipient.txt`）移到
+  `secrets\retired\`（不删）、删 `recipient.txt`，再 `keygen` 出后量子私钥（客户端从未用旧公钥加密过）。
+- age 实现只有一个：官方 age v1.4.0 Windows CLI，钉在 `tool/rwkv_train/age_pin.json`（zip SHA-256
+  `127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f`，另钉 `age.exe` / `age-keygen.exe` 各自的 SHA-256）。提权脚本
+  （含 `-DeployOnly`）下载、校验、只解出这两个程序装到 `D:\fushi-train\tools\age\`（属主 Administrators，fushitrain 与操作者只读执行）。
+  作业只在这个固定路径找它（不走 PATH）、每次调用前重算 SHA-256，`PATH` 只含该目录；私钥经 stdin（`-i -`），分片 / 内容明文只经管道，
+  不落盘。插件型收件人在起进程前就拒收，身份只收原生 `AGE-SECRET-KEY-…` 行，所以任何 `age-plugin-*` 都不会被执行。
 - 训练经以该账户运行的计划任务执行：内存中解密 → 张量，不落明文；日志只有指标。数据目录只放密文。
 - Python venv + 支持 Blackwell 的 PyTorch CUDA；端到端冒烟：合成数据 → 加密 → 解密进内存 → 训练几步。
 - 目录：`D:\fushi-train\{venv,secrets,public,data,runs}`。`data\donations\` 放 `<donorId>.content.age`（`srs_content_pull.mjs` 默认落点）以及同一脚本一起拉的同名
@@ -234,8 +242,10 @@
   `backup_identity` 作业（fushitrain 内）在内存里 DPAPI 解出私钥、拆分、每份用对应持有人的 age 公钥加密，写
   `public\backup\<setId>\{<name>.share.age, manifest.json}`（manifest 含 `identityRecipient` 供恢复时校验）；
   `backup_upload.ps1`（wrds、非提权）推到私有 GitHub 仓库（默认 `hajisensai/fushi-train-key-backup`，非私有即拒绝）。
-  持有人公钥只收 X25519 与原生 `age1tag1` / `age1tagpq1`；插件型（`age1yubikey1…`）拒收，因为要在持钥账户里执行 PATH 上的插件程序。
-  恢复：`restore_prepare` 作业生成一次性恢复传输密钥并公布其公钥 → 持有人用 `recover_share.py decrypt --to` 在本机解出自己那份并改加密给传输密钥
+  持有人用 `age-keygen -o fushi-backup-key.txt`（age >= 1.4 默认后量子 `age1pq1…`）生成密钥，只交公钥；作业经钉版 CLI 加密，
+  也收 X25519 `age1…` 与原生 `age1tag1` / `age1tagpq1`（同一条调用路径）；插件型（`age1yubikey1…`）拒收，因为要在持钥账户里执行插件程序。
+  恢复：`restore_prepare` 作业生成一次性后量子恢复传输密钥并公布其公钥 → 持有人（装 age >= 1.4）用 `recover_share.py decrypt --to` 在本机经管道
+  解出自己那份并改加密给传输密钥（分片明文不落盘）
   → 操作者 `recover_share.py make-job` 生成 `restore_identity` 作业 → fushitrain 合并、校验公钥等于 manifest、只在无现存私钥时写入、删传输密钥。
   含分片的作业文件在作业开始时原地覆写成 `{"kind","scrubbed":true}`，runner 移到 `done\` 的副本里没有分片。私钥明文只出现在 fushitrain 作业进程内存里。
 - 代码在仓库 `tool/rwkv_train/`。边界说明：保护目标是代理按常规读文件 / grep 只见密文；能改训练代码的代理理论上仍可让任务泄漏，靠代码审查。

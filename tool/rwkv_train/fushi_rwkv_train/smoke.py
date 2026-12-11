@@ -8,12 +8,14 @@ reached any file under the scratch root (ciphertext only on disk, metrics only i
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
 from . import identity
+from .agecli import AGE_EXE, KEYGEN_EXE, AgeTool
 from .jobs import run_job
-from .paths import TrainPaths
+from .paths import DEFAULT_ROOT, TrainPaths
 from .synth import write_donations
 
 
@@ -27,14 +29,29 @@ def _contains_any(root: Path, needles: list[bytes]) -> list[str]:
     return hits
 
 
-def run_smoke(scratch: Path, steps: int = 50, donors: int = 40, cards: int = 150, days: int = 240) -> dict:
+def install_age_tool(source: Path, root: Path) -> AgeTool:
+    """Copy the pinned age binaries from an installed ``tools\\age`` into a scratch root; verified by hash."""
+    AgeTool(source).verify()
+    tool = AgeTool.for_root(root)
+    tool.directory.mkdir(parents=True, exist_ok=True)
+    for name in (AGE_EXE, KEYGEN_EXE):
+        shutil.copyfile(source / name, tool.directory / name)
+    tool.verify()
+    return tool
+
+
+def run_smoke(
+    scratch: Path, steps: int = 50, donors: int = 40, cards: int = 150, days: int = 240,
+    age_source: Path = DEFAULT_ROOT / "tools" / "age",
+) -> dict:
     root = scratch / "fushi-train-smoke"
     if root.exists():
         raise SystemExit(f"{root} exists; pass a fresh scratch dir")
     paths = TrainPaths(root)
-    recipient = identity.keygen(paths.secrets, paths.public)  # throwaway identity, DPAPI of the current user
-    assert identity.keygen(paths.secrets, paths.public) == recipient, "keygen must be idempotent"
-    words = write_donations(paths.donations, recipient, donors, cards, days, seed=7)
+    tool = install_age_tool(age_source, root)
+    recipient = identity.keygen(tool, paths.secrets, paths.public)  # throwaway PQ identity, DPAPI of the current user
+    assert identity.keygen(tool, paths.secrets, paths.public) == recipient, "keygen must be idempotent"
+    words = write_donations(tool, paths.donations, recipient, donors, cards, days, seed=7)
     needles = sorted({w.encode("utf-8") for w in words if len(w) >= 3})
     report: dict = {"root": str(root), "plaintext_hits_after_encrypt": _contains_any(root, needles)}
 

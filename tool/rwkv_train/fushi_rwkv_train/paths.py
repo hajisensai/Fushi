@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .agecli import AgeTool
+
 DEFAULT_ROOT = Path(os.environ.get("FUSHI_TRAIN_ROOT", r"D:\fushi-train"))
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -22,6 +24,11 @@ class TrainPaths:
     @property
     def code(self) -> Path:
         return self.root / "code"
+
+    @property
+    def age_tool(self) -> AgeTool:
+        """The pinned age CLI at ``tools\\age`` (``agecli.py``; installed by ``setup_train_account.ps1``)."""
+        return AgeTool.for_root(self.root)
 
     @property
     def secrets(self) -> Path:

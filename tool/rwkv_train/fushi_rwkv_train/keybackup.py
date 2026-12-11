@@ -4,17 +4,21 @@ Runs only inside jobs of the training account (``jobs.py``), so the identity is 
 process's memory:
 
 * ``backup_identity`` — DPAPI-unprotect the identity, split it (``shamir.py``), age-encrypt each share to its
-  holder's recipient, publish ``public\\backup\\<setId>\\{<name>.share.age, manifest.json}`` (ciphertext +
+  holder's recipient with the pinned age CLI (``agecli.py``; share plaintext on its stdin), publish ``public\\backup\\<setId>\\{<name>.share.age, manifest.json}`` (ciphertext +
   public keys only; ``backup_upload.ps1`` pushes that directory to a private GitHub repo).
-* ``restore_prepare`` — on a machine without an identity, create a one-off *restore transport* key
-  (DPAPI-protected, own entropy) and publish its recipient as ``public\\restore\\recipient.txt``. Holders
+* ``restore_prepare`` — on a machine without an identity, create a one-off post-quantum *restore transport*
+  key (DPAPI-protected, own entropy) and publish its recipient as ``public\\restore\\recipient.txt``. Holders
   encrypt their decrypted share to it (``recover_share.py --to``), so share plaintext never sits in a job
   file the operator account can read.
 * ``restore_identity`` — combine the shares (plain share text or armored age to the transport key), check that
   the result's recipient equals ``manifest.identityRecipient`` (and the existing ``recipient.txt`` if any),
   store it (never over an existing identity), drop the transport key.
 
-Every refusal is a :class:`BackupRejected` with a fixed ``reason`` code; ``jobs.py`` turns it into a metric.
+Holder recipients may be native post-quantum ``age1pq1…`` (the age >= 1.4 ``age-keygen`` default), X25519
+``age1…`` or hardware ``age1tag1…`` / ``age1tagpq1…``; all go through the same CLI call.
+
+Every refusal is a :class:`BackupRejected` (= :class:`errors.JobRejected`) with a fixed ``reason`` code;
+``jobs.py`` turns it into a metric.
 """
 
 from __future__ import annotations
@@ -28,9 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pyrage
-
 from . import identity, shamir
+from .agecli import AgeToolBroken, AgeToolError, recipient_kind
+from .errors import JobRejected
 from .paths import TrainPaths
 
 BACKUP_FORMAT = "fushi-identity-backup-v1"
@@ -48,49 +52,28 @@ _WINDOWS_RESERVED = frozenset(
 _MANIFEST_KEYS = frozenset({"format", "setId", "threshold", "holders", "identityRecipient", "createdAt"})
 
 
-class BackupRejected(ValueError):
-    """A backup / restore request refused before (or instead of) touching the identity.
-
-    ``reason`` is a short code safe to log as a metric; the message never contains key or share material.
-    """
-
-    def __init__(self, reason: str, index: int | None = None) -> None:
-        super().__init__(reason if index is None else f"{reason} (item {index})")
-        self.reason = reason
-        self.index = index
+BackupRejected = JobRejected
 
 
 @dataclass(frozen=True)
 class Holder:
     name: str
     recipient: str
-    parsed: Any  # pyrage recipient object
+    kind: str  # agecli.recipient_kind
 
 
-def parse_recipient(text: Any, index: int | None = None) -> Any:
-    """An age recipient the job can encrypt to *without running any external program*.
+def parse_recipient(text: Any, index: int | None = None) -> str:
+    """Classify a holder recipient without running any program; returns its kind.
 
-    Accepted: X25519 ``age1…``, and the native hardware-key recipients ``age1tag1…`` / ``age1tagpq1…``.
-    Plugin recipients (``age1yubikey1…`` and every other ``age1<plugin>1…``) are refused: encrypting to them
-    means executing an ``age-plugin-*`` binary found on PATH inside the account that holds the identity,
-    i.e. code outside the reviewed deployment.
-    Native post-quantum ``age1pq1…`` keys (age >= 1.4 ``age-keygen`` default) are refused with their own
-    reason: pyrage 1.4 cannot encrypt to them, so holders generate with ``age-keygen -pq=false``.
+    Accepted: post-quantum ``age1pq1…``, X25519 ``age1…``, native hardware ``age1tag1…`` / ``age1tagpq1…`` —
+    everything the pinned age CLI encrypts to by itself. Plugin recipients (``age1yubikey1…`` and every other
+    ``age1<plugin>1…``) are refused: encrypting to them means executing an ``age-plugin-*`` binary inside the
+    account that holds the identity, i.e. code outside the reviewed deployment.
     """
-    if not isinstance(text, str) or not text.isascii() or len(text) > 4096:
-        raise BackupRejected("recipient_invalid", index)
-    if text.startswith("age1pq1"):
-        raise BackupRejected("recipient_pq_unsupported", index)
-    for mod in (pyrage.x25519, pyrage.tag, pyrage.tagpq):
-        try:
-            return mod.Recipient.from_str(text)
-        except pyrage.RecipientError:
-            pass
     try:
-        pyrage.plugin.Recipient.from_str(text)
-    except pyrage.RecipientError:
-        raise BackupRejected("recipient_invalid", index) from None
-    raise BackupRejected("recipient_plugin_unsupported", index)
+        return recipient_kind(text)
+    except AgeToolError as exc:
+        raise BackupRejected(exc.reason, index) from None
 
 
 def parse_backup_config(cfg: Any) -> tuple[list[Holder], int]:
@@ -125,11 +108,14 @@ def parse_backup_config(cfg: Any) -> tuple[list[Holder], int]:
 def backup_identity(paths: TrainPaths, cfg: Any) -> dict[str, Any]:
     """Split the stored identity k-of-n and publish the encrypted shares + manifest. Returns the manifest."""
     holders, k = parse_backup_config(cfg)  # before the identity is even loaded
+    tool = paths.age_tool
+    tool.verify()  # a missing / altered CLI refuses before the identity is loaded (and again before each call)
     ident_path = paths.secrets / identity.IDENTITY_FILE
     if not ident_path.exists():
         raise BackupRejected("no_identity")
-    ident = identity.load_identity(ident_path)
-    secret = str(ident).encode("ascii")
+    ident = identity.load_identity(tool, ident_path)
+    identity_recipient = ident.recipient()
+    secret = ident.secret.encode("ascii")
     shares = shamir.split(secret, len(holders), k)
     if shamir.combine(shares[-k:]) != secret:  # self-check of the arithmetic before anything is published
         raise RuntimeError("shamir self-check failed")
@@ -143,14 +129,14 @@ def backup_identity(paths: TrainPaths, cfg: Any) -> dict[str, Any]:
         entries = []
         for holder, share in zip(holders, shares):
             file_name = f"{holder.name}.share.age"
-            (staging / file_name).write_bytes(pyrage.encrypt(share.to_text().encode("ascii"), [holder.parsed]))
+            (staging / file_name).write_bytes(tool.encrypt(holder.recipient, share.to_text().encode("ascii")))
             entries.append({"name": holder.name, "recipient": holder.recipient, "x": share.x, "file": file_name})
         manifest = {
             "format": BACKUP_FORMAT,
             "setId": set_id,
             "threshold": k,
             "holders": entries,
-            "identityRecipient": str(ident.to_public()),
+            "identityRecipient": identity_recipient,
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=True) + "\n", encoding="ascii")
@@ -165,8 +151,8 @@ def restore_prepare(paths: TrainPaths) -> str:
     """Create (or reuse) the restore transport key; publish and return its recipient."""
     if (paths.secrets / identity.IDENTITY_FILE).exists():
         raise BackupRejected("identity_exists")
-    transport = identity.generate_protected(paths.secrets / TRANSPORT_FILE, TRANSPORT_ENTROPY)
-    recipient = str(transport.to_public())
+    transport = identity.generate_protected(paths.age_tool, paths.secrets / TRANSPORT_FILE, TRANSPORT_ENTROPY)
+    recipient = transport.recipient()
     out = paths.public / RESTORE_DIR
     out.mkdir(parents=True, exist_ok=True)
     identity.write_atomic(out / identity.RECIPIENT_FILE, recipient + "\n")
@@ -192,8 +178,9 @@ def _parse_manifest(doc: Any) -> _Manifest:
     if not isinstance(k, int) or isinstance(k, bool) or not (2 <= k <= len(holders)):
         raise BackupRejected("manifest_invalid")
     try:
-        pyrage.x25519.Recipient.from_str(rec if isinstance(rec, str) else "")
-    except pyrage.RecipientError:
+        if recipient_kind(rec) not in ("pq", "x25519"):
+            raise BackupRejected("manifest_invalid")
+    except AgeToolError:
         raise BackupRejected("manifest_invalid") from None
     return _Manifest(set_id, k, len(holders), rec)
 
@@ -212,6 +199,7 @@ def restore_identity(paths: TrainPaths, cfg: Any) -> str:
     if not isinstance(raw_shares, list) or not raw_shares or len(raw_shares) > man.n:
         raise BackupRejected("shares_count")
 
+    tool = paths.age_tool
     transport = None
     shares: list[shamir.Share] = []
     for i, item in enumerate(raw_shares):
@@ -223,10 +211,12 @@ def restore_identity(paths: TrainPaths, cfg: Any) -> str:
                 tpath = paths.secrets / TRANSPORT_FILE
                 if not tpath.exists():
                     raise BackupRejected("no_restore_key", i)
-                transport = identity.load_identity(tpath, TRANSPORT_ENTROPY)
+                transport = identity.load_identity(tool, tpath, TRANSPORT_ENTROPY)
             try:
-                text = pyrage.decrypt(item.encode("ascii"), [transport]).decode("ascii")
-            except (pyrage.DecryptError, UnicodeDecodeError):
+                text = tool.decrypt_bytes(transport.secret, item.encode("ascii"), paths.secrets).decode("ascii")
+            except AgeToolBroken:
+                raise
+            except (AgeToolError, UnicodeDecodeError):
                 raise BackupRejected("share_decrypt_failed", i) from None
         try:
             share = shamir.Share.parse(text)
@@ -242,13 +232,16 @@ def restore_identity(paths: TrainPaths, cfg: Any) -> str:
     except shamir.ShareError:
         raise BackupRejected("shares_inconsistent") from None
     try:
-        ident = pyrage.x25519.Identity.from_str(secret.decode("ascii"))
-    except (UnicodeDecodeError, pyrage.IdentityError):
+        secret_text = secret.decode("ascii")
+        rebuilt = tool.recipient_of(secret_text)
+    except AgeToolBroken:
+        raise
+    except (UnicodeDecodeError, AgeToolError):
         raise BackupRejected("reconstruct_failed") from None
-    if str(ident.to_public()) != man.identity_recipient:
+    if rebuilt != man.identity_recipient:
         raise BackupRejected("recipient_mismatch")
     try:
-        recipient = identity.store_identity(paths.secrets, paths.public, ident)
+        recipient = identity.store_identity(tool, paths.secrets, paths.public, secret_text)
     except identity.IdentityExistsError:
         raise BackupRejected("identity_exists") from None
     drop_restore_transport(paths)

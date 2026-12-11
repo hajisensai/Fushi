@@ -12,8 +12,8 @@ import math
 from pathlib import Path
 
 import numpy as np
-import pyrage
 
+from .agecli import AgeTool
 from .content import encode_content
 from .revlog import KIND_LEARNING, KIND_RELEARNING, KIND_REVIEW, encode_dataset
 
@@ -103,10 +103,12 @@ def make_donor(rng: np.random.Generator, n_cards: int, days: int) -> tuple[bytes
     return revlog_bytes, extras_gz, content_gz, words
 
 
-def write_donations(out_dir: Path, recipient: str, n_donors: int, n_cards: int, days: int, seed: int) -> list[str]:
-    """Write synthetic donations; content is encrypted before it touches disk. Returns all headwords used."""
+def write_donations(
+    tool: AgeTool, out_dir: Path, recipient: str, n_donors: int, n_cards: int, days: int, seed: int
+) -> list[str]:
+    """Write synthetic donations; content is encrypted (pinned age CLI, plaintext on its stdin) before it
+    touches disk. Returns all headwords used."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    rec = pyrage.x25519.Recipient.from_str(recipient)
     rng = np.random.default_rng(seed)
     words: list[str] = []
     for i in range(n_donors):
@@ -114,6 +116,6 @@ def write_donations(out_dir: Path, recipient: str, n_donors: int, n_cards: int, 
         rv, ex, content, w = make_donor(rng, n_cards, days)
         (out_dir / f"{donor}.revlog").write_bytes(rv)
         (out_dir / f"{donor}.extras.json.gz").write_bytes(ex)
-        (out_dir / f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [rec]))
+        (out_dir / f"{donor}.content.age").write_bytes(tool.encrypt(recipient, content))
         words.extend(w)
     return words

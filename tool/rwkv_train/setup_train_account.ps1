@@ -5,8 +5,11 @@
 .DESCRIPTION
   Builds the boundary described in tool/rwkv_train/README.md:
 
-  1. Base Python copy (<Root>\python) and venv (<Root>\venv) with CUDA PyTorch + pyrage, readable by the
-     training account, NOT writable by non-elevated processes (so nobody can trojan torch / pyrage).
+  1. Base Python copy (<Root>\python) and venv (<Root>\venv) with CUDA PyTorch, readable by the
+     training account, NOT writable by non-elevated processes (so nobody can trojan torch).
+     The pinned official age CLI (age_pin.json: v1.4.0, zip + per-binary SHA-256) in <Root>\tools\age
+     (age.exe + age-keygen.exe only, no age-plugin-*), same protection; every age operation of the
+     toolkit runs it (post-quantum age1pq1 keys).
   2. Local account `fushitrain` with a random password that is never shown or stored anywhere except the
      scheduled task's credential. Batch-logon right granted; interactive / RDP / network logon denied;
      hidden from the sign-in screen.
@@ -16,7 +19,7 @@
      (the pull script and job authors), runs\ readable by the operator.
   5. Scheduled task "FushiRwkvTrain" running <Root>\code\run_task.ps1 as fushitrain (polls jobs\pending
      every 5 minutes; the operator may also start it on demand).
-  6. A keygen job run as fushitrain: creates the age X25519 identity under fushitrain's DPAPI
+  6. A keygen job run as fushitrain: creates the post-quantum age identity (pinned age-keygen.exe) under fushitrain's DPAPI
      (CurrentUser) in secrets\, and writes only the public recipient to public\recipient.txt.
 
   Never resets fushitrain's password once an identity exists: an administrator password reset makes the
@@ -27,7 +30,8 @@
   restore the backed-up identity (README: Backing up and recovering the identity). restore_identity refuses
   once any identity exists, so a keygen here would block the recovery.
 .PARAMETER DeployOnly
-  Only redeploy reviewed code (+ refresh its ACL). Use after a reviewed change to tool/rwkv_train.
+  Only redeploy reviewed code (+ refresh its ACL) and (re)install the pinned age CLI if it is missing or
+  differs from age_pin.json. Use after a reviewed change to tool/rwkv_train.
 #>
 [CmdletBinding()]
 param(
@@ -136,7 +140,59 @@ function Deploy-Code {
     Write-Host "Deployed $($state.head) to $($paths.code)"
 }
 
-if ($DeployOnly) { Deploy-Code; return }
+# The pinned age CLI (age_pin.json, single source for this script and agecli.py): download the release zip,
+# check its SHA-256, extract only age.exe and age-keygen.exe (the zip's age-plugin-* binaries are left out so
+# nothing on the tool's own PATH can act as a plugin), check each binary's SHA-256, install into
+# <Root>\tools\age with the same protection as code\. A correct install is only re-ACLed.
+function Install-AgeTool {
+    $pin = [IO.File]::ReadAllText((Join-Path $src 'age_pin.json')) | ConvertFrom-Json
+    $toolsRoot = Join-Path $Root 'tools'
+    $dir = Join-Path $toolsRoot 'age'
+    $names = @($pin.files.PSObject.Properties | ForEach-Object { $_.Name })
+    $grants = @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "$($script:operatorGrant):(OI)(CI)RX", "$($script:accountGrant):(OI)(CI)RX")
+    function Test-Installed {
+        if (-not (Test-Path -LiteralPath $dir)) { return $false }
+        $present = @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name })
+        if ($present.Count -ne $names.Count -or (Compare-Object $present $names)) { return $false }
+        foreach ($n in $names) {
+            if ((Get-FileHash -LiteralPath (Join-Path $dir $n) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.files.$n) { return $false }
+        }
+        return $true
+    }
+    if (-not (Test-Installed)) {
+        $stage = Join-Path ([IO.Path]::GetTempPath()) ('fushi-age-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        try {
+            $zip = Join-Path $stage 'age.zip'
+            & (Join-Path $env:SystemRoot 'System32\curl.exe') -fsSL --proto '=https' --tlsv1.2 -o $zip $pin.url
+            if ($LASTEXITCODE -ne 0) { throw "download of $($pin.url) failed ($LASTEXITCODE)" }
+            $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($zipHash -ne $pin.zipSha256) { throw "age zip SHA-256 $zipHash does not match the pin $($pin.zipSha256)" }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+                foreach ($n in $names) {
+                    $entry = $archive.GetEntry("age/$n")
+                    if (-not $entry) { throw "age/$n missing from the pinned zip" }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $stage $n), $true)
+                    $h = (Get-FileHash -LiteralPath (Join-Path $stage $n) -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($h -ne $pin.files.$n) { throw "$n SHA-256 $h does not match the pin" }
+                }
+            } finally { $archive.Dispose() }
+            Set-TreeAcl $toolsRoot $grants  # Administrators-owned before anything is placed
+            if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Force | Remove-Item -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            foreach ($n in $names) { Copy-Item -LiteralPath (Join-Path $stage $n) -Destination (Join-Path $dir $n) }
+        } finally {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Set-TreeAcl $toolsRoot $grants
+    if (-not (Test-Installed)) { throw "age CLI in $dir does not match age_pin.json after install" }
+    Write-Host "age $($pin.version) at $dir (pinned SHA-256 verified)"
+}
+
+if ($DeployOnly) { Deploy-Code; Install-AgeTool; return }
 
 # ---- 1. base Python + venv -------------------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
@@ -231,6 +287,7 @@ Set-TreeAcl $paths.venv $ro
 $script:accountGrant = "*$accountSid"
 $script:operatorGrant = "*$operatorSid"
 Deploy-Code
+Install-AgeTool
 # secrets\: only fushitrain (+ SYSTEM). Enforced on every run, directory level only: its files inherit from
 # it, and administrators lose access (takeown still lets an admin re-take the directory to fix it).
 Set-TreeAcl $paths.secrets @("*${accountSid}:(OI)(CI)M") -TopOnly

@@ -8,12 +8,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-import pyrage
-
-from fushi_rwkv_train import identity, keybackup, secure_log, shamir
+from fushi_rwkv_train import agecli, identity, keybackup, secure_log, shamir
 from fushi_rwkv_train.jobs import read_job, run_job
 from fushi_rwkv_train.paths import TrainPaths
+
+from . import _agetool
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -99,40 +100,99 @@ def _grep_tree(root: Path, needles: list[bytes]) -> list[str]:
     return [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and any(n in p.read_bytes() for n in needles)]
 
 
+
+def _gen_p256_point() -> tuple[bytes, bytes]:
+    """The P-256 generator, compressed and uncompressed (a valid point for tag / tagpq recipient syntax)."""
+    gx = 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296
+    gy = 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
+    return bytes([2 + (gy & 1)]) + gx.to_bytes(32, "big"), b"\x04" + gx.to_bytes(32, "big") + gy.to_bytes(32, "big")
+
+
+class RecipientKindTest(unittest.TestCase):
+    """In-process recipient classification (no age process involved)."""
+
+    def test_kinds(self) -> None:
+        comp, unc = _gen_p256_point()
+        self.assertEqual(agecli.recipient_kind(_bech32("age", bytes(32))), "x25519")
+        self.assertEqual(agecli.recipient_kind(_bech32("age1pq", bytes(1216))), "pq")
+        self.assertEqual(agecli.recipient_kind(_bech32("age1tag", comp)), "tag")
+        self.assertEqual(agecli.recipient_kind(_bech32("age1tagpq", bytes(1184) + unc)), "tagpq")
+        for bad in ("", "age1nope", "age1pq1" + "q" * 1950, _bech32("age", bytes(31)), _bech32("age1pq", bytes(1184)),
+                    _bech32("age", bytes(32)).upper(), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI", _bech32("x", bytes(32))):
+            with self.assertRaises(agecli.AgeToolError) as cm:
+                agecli.recipient_kind(bad)
+            self.assertEqual(cm.exception.reason, "recipient_invalid", bad[:20])
+        for plugin in (_bech32("age1yubikey", bytes(range(33))), _bech32("age1batchpass", bytes(8)), _bech32("age1se", bytes(33))):
+            with self.assertRaises(agecli.AgeToolError) as cm:
+                agecli.recipient_kind(plugin)
+            self.assertEqual(cm.exception.reason, "recipient_plugin_unsupported")
+
+    def test_secret_shape(self) -> None:
+        for bad in ("", "AGE-PLUGIN-YUBIKEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQ", "AGE-SECRET-KEY-1ABC\nAGE-PLUGIN-X-1QQQQQQQQQQQQQQQQQQQQQQQQQ",
+                    "age-secret-key-1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"):
+            with self.assertRaises(agecli.AgeToolError):
+                agecli.check_secret(bad)
+
+
 @unittest.skipUnless(sys.platform == "win32", "DPAPI: windows only")
 class BackupRestoreTest(unittest.TestCase):
+    """Real pinned age CLI, three post-quantum holder keys made by ``age-keygen`` (its default)."""
+
     def setUp(self) -> None:
         secure_log.install(None, None)
         self._tmp = tempfile.TemporaryDirectory()
         self.scratch = Path(self._tmp.name)
-        self.src = TrainPaths(self.scratch / "machine-a")
-        self.recipient = identity.keygen(self.src.secrets, self.src.public)  # throwaway, current user's DPAPI
-        self.plain_identity = str(identity.load_identity(self.src.secrets / identity.IDENTITY_FILE))
-        self.holders = {n: pyrage.x25519.Identity.generate() for n in ("alice", "bob", "carol")}
+        self.src = self._machine("machine-a")
+        self.tool = self.src.age_tool
+        self.recipient = identity.keygen(self.tool, self.src.secrets, self.src.public)  # throwaway, current user's DPAPI
+        self.assertTrue(self.recipient.startswith("age1pq1"))
+        self.plain_identity = identity.load_identity(self.tool, self.src.secrets / identity.IDENTITY_FILE).secret
+        self.assertTrue(self.plain_identity.startswith("AGE-SECRET-KEY-PQ-1"))
+        keys = self.scratch / "holders"
+        keys.mkdir()
+        self.holder_keys = {n: keys / f"{n}.key" for n in ("alice", "bob", "carol")}
+        self.holders = {n: _agetool.keygen_file(p) for n, p in self.holder_keys.items()}
+        self.assertTrue(all(r.startswith("age1pq1") for r in self.holders.values()))
 
     def tearDown(self) -> None:
         secure_log.install(None, None)  # closes the job.log handler so the scratch dir can be removed
         self._tmp.cleanup()
 
-    def _backup(self, paths: TrainPaths | None = None) -> dict:
+    def _machine(self, name: str) -> TrainPaths:
+        paths = TrainPaths(self.scratch / name)
+        _agetool.install(paths.root)
+        return paths
+
+    def _backup_job(self, paths: TrainPaths, holders: dict[str, str]) -> tuple[int, Path]:
+        cfg = {"holders": [{"name": n, "recipient": r} for n, r in holders.items()], "threshold": 2}
+        job = _write_job(paths, "backup.json", {"kind": "backup_identity", "config": cfg})
+        return run_job(paths, job), job
+
+    def _backup(self, paths: TrainPaths | None = None, holders: dict[str, str] | None = None) -> dict:
         paths = paths or self.src
-        cfg = {"holders": [{"name": n, "recipient": str(i.to_public())} for n, i in self.holders.items()], "threshold": 2}
         backup_root = paths.public / "backup"
         before = set(backup_root.iterdir()) if backup_root.exists() else set()
-        job = _write_job(paths, "backup.json", {"kind": "backup_identity", "config": cfg})
-        self.assertEqual(run_job(paths, job), 0)
+        rc, job = self._backup_job(paths, holders or self.holders)
+        self.assertEqual(rc, 0)
         self.assertIn("recipient", job.read_text(encoding="utf-8"))  # share-free job file is kept as is
         job.unlink()
         (new_set,) = set(backup_root.iterdir()) - before
         return json.loads((new_set / "manifest.json").read_text(encoding="ascii"))
 
+    def _rejection(self, paths: TrainPaths, kind: str) -> str:
+        log = "".join(p.read_text(encoding="ascii") for p in paths.runs.glob(f"{kind}-*/metrics.jsonl"))
+        rejected = [json.loads(line) for line in log.splitlines() if '"event":"job.rejected"' in line]
+        self.assertEqual(len(rejected), 1, log)
+        return rejected[0]["reason"]
+
     def _share_texts(self, manifest: dict) -> dict[str, str]:
         set_dir = self.src.public / "backup" / manifest["setId"]
         out = {}
         for h in manifest["holders"]:
-            ct = (set_dir / h["file"]).read_bytes()
-            self.assertTrue(ct.startswith(b"age-encryption.org/v1\n"))
-            out[h["name"]] = pyrage.decrypt(ct, [self.holders[h["name"]]]).decode("ascii")
+            ct = set_dir / h["file"]
+            self.assertTrue(ct.read_bytes().startswith(b"age-encryption.org/v1\n"))
+            self.assertIn(b"mlkem768x25519", ct.read_bytes())  # the post-quantum stanza
+            out[h["name"]] = _agetool.decrypt_with_file(self.holder_keys[h["name"]], ct).decode("ascii")
         return out
 
     def _restore(self, target: TrainPaths, manifest: dict, shares: list[str], name: str = "restore.json") -> tuple[int, Path]:
@@ -146,33 +206,45 @@ class BackupRestoreTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.src.public / "backup").iterdir()), [manifest["setId"]])  # no staging left
         texts = self._share_texts(manifest)
         for i, pair in enumerate(itertools.combinations(texts, 2)):
-            target = TrainPaths(self.scratch / f"machine-b{i}")
+            target = self._machine(f"machine-b{i}")
             rc, job = self._restore(target, manifest, [texts[n] for n in pair])
             self.assertEqual(rc, 0, pair)
             self.assertEqual((target.public / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip(), self.recipient)
-            self.assertEqual(str(identity.load_identity(target.secrets / identity.IDENTITY_FILE)), self.plain_identity)
+            self.assertEqual(identity.load_identity(target.age_tool, target.secrets / identity.IDENTITY_FILE).secret,
+                             self.plain_identity)
             self.assertNotIn(b"fushi-shamir-v1", job.read_bytes())
             self.assertEqual(json.loads(job.read_bytes()), {"kind": "restore_identity", "scrubbed": True})
         self._assert_no_plaintext(list(texts.values()))
 
+    def test_x25519_and_mixed_holders(self) -> None:
+        x_key = self.scratch / "holders" / "dave.key"
+        holders = {**self.holders, "dave": _agetool.keygen_file(x_key, pq=False)}
+        manifest = self._backup(holders=holders)
+        dave = next(h for h in manifest["holders"] if h["name"] == "dave")
+        ct = self.src.public / "backup" / manifest["setId"] / dave["file"]
+        text = _agetool.decrypt_with_file(x_key, ct).decode("ascii")
+        self.assertEqual(shamir.Share.parse(text).set_id, manifest["setId"])
+
     def test_encrypted_transport_path(self) -> None:
         manifest = self._backup()
         texts = self._share_texts(manifest)
-        target = TrainPaths(self.scratch / "machine-c")
+        target = self._machine("machine-c")
         self.assertEqual(run_job(target, _write_job(target, "prep.json", {"kind": "restore_prepare"})), 0)
-        restore_rec = pyrage.x25519.Recipient.from_str(
-            (target.public / keybackup.RESTORE_DIR / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip())
-        armored = [pyrage.encrypt(texts[n].encode("ascii"), [restore_rec], armored=True).decode("ascii") for n in ("bob", "carol")]
+        restore_rec = (target.public / keybackup.RESTORE_DIR / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip()
+        self.assertTrue(restore_rec.startswith("age1pq1"))
+        armored = [self.tool.encrypt(restore_rec, texts[n].encode("ascii"), armor=True).decode("ascii") for n in ("bob", "carol")]
         rc, _ = self._restore(target, manifest, armored)
         self.assertEqual(rc, 0)
-        self.assertEqual(str(identity.load_identity(target.secrets / identity.IDENTITY_FILE)), self.plain_identity)
+        self.assertEqual(identity.load_identity(target.age_tool, target.secrets / identity.IDENTITY_FILE).secret, self.plain_identity)
         self.assertFalse((target.secrets / keybackup.TRANSPORT_FILE).exists())
         self.assertFalse((target.public / keybackup.RESTORE_DIR / identity.RECIPIENT_FILE).exists())
+        self.assertEqual([p.name for p in target.secrets.iterdir()], [identity.IDENTITY_FILE])  # no ciphertext temp left
         # armored shares without a transport key on the machine are refused
-        other = TrainPaths(self.scratch / "machine-d")
+        other = self._machine("machine-d")
         rc, _ = self._restore(other, manifest, armored)
         self.assertEqual(rc, 1)
         self.assertFalse((other.secrets / identity.IDENTITY_FILE).exists())
+        self._assert_no_plaintext(list(texts.values()))
 
     def test_refusals(self) -> None:
         manifest = self._backup()
@@ -180,22 +252,21 @@ class BackupRestoreTest(unittest.TestCase):
         manifest2 = self._backup()
         texts2 = self._share_texts(manifest2)
         self.assertNotEqual(manifest["setId"], manifest2["setId"])
+        other_rec = self.tool.recipient_of(self.tool.keygen())
         cases = {
             "one_share": (manifest, [texts["alice"]]),
             "mixed_sets": (manifest, [texts["alice"], texts2["bob"]]),
             "duplicate": (manifest, [texts["alice"], texts["alice"]]),
             "wrong_manifest": (manifest2, [texts["alice"], texts["bob"]]),
-            "forged_recipient": ({**manifest, "identityRecipient": str(pyrage.x25519.Identity.generate().to_public())},
-                                 [texts["alice"], texts["bob"]]),
+            "forged_recipient": ({**manifest, "identityRecipient": other_rec}, [texts["alice"], texts["bob"]]),
         }
         for i, (label, (man, shares)) in enumerate(cases.items()):
-            target = TrainPaths(self.scratch / f"refuse-{i}")
+            target = self._machine(f"refuse-{i}")
             rc, job = self._restore(target, man, shares)
             self.assertEqual(rc, 1, label)
             self.assertFalse((target.secrets / identity.IDENTITY_FILE).exists(), label)
             self.assertNotIn(b"fushi-shamir-v1", job.read_bytes(), label)
-            log = "".join(p.read_text(encoding="ascii") for p in target.runs.glob("restore_identity-*/metrics.jsonl"))
-            self.assertIn('"event":"job.rejected"', log, label)
+            self._rejection(target, "restore_identity")
 
         # never overwrites an existing identity
         blob = (self.src.secrets / identity.IDENTITY_FILE).read_bytes()
@@ -204,9 +275,9 @@ class BackupRestoreTest(unittest.TestCase):
         self.assertEqual((self.src.secrets / identity.IDENTITY_FILE).read_bytes(), blob)
         self.assertNotIn(b"fushi-shamir-v1", job.read_bytes())
         # a published recipient.txt that differs from the manifest blocks the restore too
-        target = TrainPaths(self.scratch / "conflict")
+        target = self._machine("conflict")
         target.public.mkdir(parents=True)
-        (target.public / identity.RECIPIENT_FILE).write_text(str(pyrage.x25519.Identity.generate().to_public()), encoding="ascii")
+        (target.public / identity.RECIPIENT_FILE).write_text(other_rec, encoding="ascii")
         self.assertEqual(self._restore(target, manifest, [texts["alice"], texts["bob"]])[0], 1)
         self.assertFalse((target.secrets / identity.IDENTITY_FILE).exists())
         self._assert_no_plaintext(list(texts.values()) + list(texts2.values()))
@@ -218,9 +289,7 @@ class BackupRestoreTest(unittest.TestCase):
         self.assertEqual(json.loads(job.read_bytes()), {"kind": "unknown", "scrubbed": True})
 
     def test_backup_config_validation(self) -> None:
-        ok = [{"name": n, "recipient": str(i.to_public())} for n, i in self.holders.items()]
-        plugin = _bech32("age1yubikey", bytes(range(33)))
-        pyrage.plugin.Recipient.from_str(plugin)  # valid plugin recipient syntax
+        ok = [{"name": n, "recipient": r} for n, r in self.holders.items()]
         bad = {
             "config_keys": {"holders": ok},
             "threshold": {"holders": ok, "threshold": 4},
@@ -233,64 +302,126 @@ class BackupRestoreTest(unittest.TestCase):
             with self.assertRaises(keybackup.BackupRejected) as cm:
                 keybackup.parse_backup_config(cfg)
             self.assertEqual(cm.exception.reason, reason)
-        with self.assertRaises(keybackup.BackupRejected) as cm:
-            keybackup.parse_recipient(plugin)
-        self.assertEqual(cm.exception.reason, "recipient_plugin_unsupported")
-        with self.assertRaises(keybackup.BackupRejected) as cm:
-            keybackup.parse_recipient("age1pq1" + "q" * 1950)
-        self.assertEqual(cm.exception.reason, "recipient_pq_unsupported")
+        holders, k = keybackup.parse_backup_config({"holders": ok, "threshold": 2})
+        self.assertEqual(([h.kind for h in holders], k), (["pq", "pq", "pq"], 2))
         with self.assertRaises(keybackup.BackupRejected):
             keybackup.parse_backup_config({"holders": [{**ok[0], "name": "con"}, *ok[1:]], "threshold": 2})
         self.assertEqual(read_job(_write_job(self.src, "b.json", {"kind": "backup_identity", "config": {}}))["kind"], "backup_identity")
 
-    def test_recover_share_cli(self) -> None:
+    def test_plugin_recipient_refused_without_spawning(self) -> None:
+        plugin = _bech32("age1yubikey", bytes(range(33)))
+        holders = {**self.holders, "carol": plugin}
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("no process may start")) as popen:
+            rc, _ = self._backup_job(self.src, holders)
+        self.assertEqual(rc, 1)
+        popen.assert_not_called()
+        self.assertEqual(self._rejection(self.src, "backup_identity"), "recipient_plugin_unsupported")
+        self.assertFalse((self.src.public / "backup").exists())
+        # the tool refuses on its own too, before starting age.exe
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("no process may start")) as popen:
+            with self.assertRaises(agecli.AgeToolError) as cm:
+                self.tool.encrypt(plugin, b"x")
+        self.assertEqual(cm.exception.reason, "recipient_plugin_unsupported")
+        popen.assert_not_called()
+
+    def test_tampered_or_missing_tool_refused(self) -> None:
+        exe = self.tool.directory / agecli.AGE_EXE
+        exe.write_bytes(exe.read_bytes() + b"\0")
+        rc, _ = self._backup_job(self.src, self.holders)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self._rejection(self.src, "backup_identity"), "age_tool_hash_mismatch")
+        self.assertFalse((self.src.public / "backup").exists())
+        # a check before *each* use: the CLI swapped after the up-front verify is still caught
+        with self.assertRaises(agecli.AgeToolBroken):
+            self.tool.encrypt(self.recipient, b"x")
+        exe.unlink()
+        with self.assertRaises(agecli.AgeToolBroken) as cm:
+            self.tool.verify()
+        self.assertEqual(cm.exception.reason, "age_tool_missing")
+
+    def test_tool_swapped_between_checks(self) -> None:
+        exe = self.tool.directory / agecli.AGE_EXE
+        good = exe.read_bytes()
+        real_verify = agecli.AgeTool.verify
+
+        def verify_then_tamper(tool: agecli.AgeTool) -> None:
+            real_verify(tool)
+            exe.write_bytes(good + b"\0")  # swapped after the job's up-front check
+
+        with mock.patch.object(agecli.AgeTool, "verify", verify_then_tamper):
+            rc, _ = self._backup_job(self.src, self.holders)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self._rejection(self.src, "backup_identity"), "age_tool_hash_mismatch")
+        self.assertEqual([p.name for p in (self.src.public / "backup").iterdir()], [])  # staging removed
+
+    def test_retire_then_keygen(self) -> None:
+        blob = (self.src.secrets / identity.IDENTITY_FILE).read_bytes()
+        for cfg in ({"confirm": "age1nope"}, {"confirm": self.tool.recipient_of(self.tool.keygen())}, {}):
+            rc = run_job(self.src, _write_job(self.src, "retire.json", {"kind": "retire_identity", "config": cfg}))
+            self.assertEqual(rc, 1)
+            self.assertEqual((self.src.secrets / identity.IDENTITY_FILE).read_bytes(), blob)
+        rc = run_job(self.src, _write_job(self.src, "retire.json", {"kind": "retire_identity", "config": {"confirm": self.recipient}}))
+        self.assertEqual(rc, 0)
+        self.assertFalse((self.src.secrets / identity.IDENTITY_FILE).exists())
+        self.assertFalse((self.src.public / identity.RECIPIENT_FILE).exists())
+        (retired,) = (self.src.secrets / identity.RETIRED_DIR).iterdir()
+        self.assertEqual(retired.read_bytes(), blob)  # moved, never deleted
+        self.assertEqual(run_job(self.src, _write_job(self.src, "keygen.json", {"kind": "keygen"})), 0)
+        new = (self.src.public / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip()
+        self.assertTrue(new.startswith("age1pq1"))
+        self.assertNotEqual(new, self.recipient)
+        # retiring with recipient.txt missing (but an identity present) is refused
+        (self.src.public / identity.RECIPIENT_FILE).unlink()
+        rc = run_job(self.src, _write_job(self.src, "retire.json", {"kind": "retire_identity", "config": {"confirm": new}}))
+        self.assertEqual(rc, 1)
+        self.assertTrue((self.src.secrets / identity.IDENTITY_FILE).exists())
+
+    def test_recover_share_cli_every_pair(self) -> None:
         import contextlib
         import io
 
         sys.path.insert(0, str(HERE))
         import recover_share
 
+        age = str(_agetool.cached_tool().directory / agecli.AGE_EXE)
         manifest = self._backup()
         set_dir = self.src.public / "backup" / manifest["setId"]
-        id_file = self.scratch / "alice.key"
-        id_file.write_text(f"# created: test\n{self.holders['alice']}\n", encoding="ascii")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = recover_share.main(["decrypt", str(set_dir / "alice.share.age"), "-i", str(id_file),
-                                     "--manifest", str(set_dir / "manifest.json")])
+            rc = recover_share.main(["decrypt", str(set_dir / "alice.share.age"), "-i", str(self.holder_keys["alice"]),
+                                     "--manifest", str(set_dir / "manifest.json"), "--age", age])
         self.assertEqual(rc, 0)
         self.assertEqual(shamir.Share.parse(out.getvalue().strip()).set_id, manifest["setId"])
-        plugin_file = self.scratch / "yk.key"
-        plugin_file.write_text("AGE-PLUGIN-YUBIKEY-1QQQQQQ\n", encoding="ascii")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(recover_share.main(["decrypt", str(set_dir / "bob.share.age"), "-i", str(plugin_file)]), 2)
-        self.assertIn("age --decrypt", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):  # bob's share is not encrypted to alice's key
+                recover_share.main(["decrypt", str(set_dir / "bob.share.age"), "-i", str(self.holder_keys["alice"]), "--age", age])
 
-        # full holder -> operator flow: restore_prepare, two holders re-encrypt to the restore key, make-job, run
-        target = TrainPaths(self.scratch / "machine-e")
-        self.assertEqual(run_job(target, _write_job(target, "prep.json", {"kind": "restore_prepare"})), 0)
-        to = (target.public / keybackup.RESTORE_DIR / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip()
-        share_files = []
-        for name in ("alice", "carol"):
-            key = self.scratch / f"{name}.key"
-            key.write_text(f"{self.holders[name]}\n", encoding="ascii")
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(recover_share.main(["decrypt", str(set_dir / f"{name}.share.age"), "-i", str(key), "--to", to]), 0)
-            self.assertTrue(out.getvalue().startswith(keybackup.ARMOR_BEGIN))
-            share_files.append(self.scratch / f"{name}.armored.txt")
-            share_files[-1].write_text(out.getvalue(), encoding="ascii")
-        job = target.jobs / "pending" / "restore-identity.json"
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(recover_share.main(["make-job", "--manifest", str(set_dir / "manifest.json"), "--out", str(job),
-                                                 *map(str, share_files)]), 0)
-        self.assertNotIn(b"fushi-shamir-v1", job.read_bytes())
-        self.assertEqual(run_job(target, job), 0)
-        self.assertEqual((target.public / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip(), self.recipient)
+        # full holder -> operator flow for every pair: restore_prepare, two holders re-encrypt to the restore key
+        # (decrypt and re-encrypt piped through this process only), make-job, run
+        for i, pair in enumerate(itertools.combinations(self.holders, 2)):
+            target = self._machine(f"machine-e{i}")
+            self.assertEqual(run_job(target, _write_job(target, "prep.json", {"kind": "restore_prepare"})), 0)
+            to = (target.public / keybackup.RESTORE_DIR / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip()
+            share_files = []
+            for name in pair:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(recover_share.main(["decrypt", str(set_dir / f"{name}.share.age"), "-i",
+                                                         str(self.holder_keys[name]), "--to", to, "--age", age]), 0)
+                self.assertTrue(out.getvalue().startswith(keybackup.ARMOR_BEGIN))
+                share_files.append(self.scratch / f"{name}-{i}.armored.txt")
+                share_files[-1].write_text(out.getvalue(), encoding="ascii")
+            job = target.jobs / "pending" / "restore-identity.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(recover_share.main(["make-job", "--manifest", str(set_dir / "manifest.json"), "--out", str(job),
+                                                     *map(str, share_files)]), 0)
+            self.assertNotIn(b"fushi-shamir-v1", job.read_bytes())
+            self.assertEqual(run_job(target, job), 0, pair)
+            self.assertEqual((target.public / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip(), self.recipient)
+        self._assert_no_plaintext(list(self._share_texts(manifest).values()))
 
     def _assert_no_plaintext(self, share_texts: list[str]) -> None:
         ident = self.plain_identity.encode("ascii")
-        needles = [ident, ident.lower(), ident[len("AGE-SECRET-KEY-1"):], b"fushi-shamir-v1"]
+        needles = [ident, ident.lower(), ident.split(b"-")[-1], b"fushi-shamir-v1"]
         needles += [s.encode("ascii").split(b":")[-1] for s in share_texts]  # share bytes, hex
         self.assertEqual(_grep_tree(self.scratch, needles), [])

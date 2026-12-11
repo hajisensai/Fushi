@@ -4,7 +4,9 @@ A job is a small JSON file dropped into ``<root>\\jobs\\pending`` by anyone; the
 ``fushitrain``) runs it. Because the author is untrusted, the format is strict and carries **no paths**:
 inputs are fixed under ``<root>\\data``, outputs under ``<root>\\runs\\<run>``. Kinds:
 
-* ``{"kind": "keygen"}`` — create the age identity if missing, (re)write ``public\\recipient.txt``;
+* ``{"kind": "keygen"}`` — create the (post-quantum) age identity if missing, (re)write ``public\\recipient.txt``;
+* ``{"kind": "retire_identity", "config": {"confirm": "<current recipient>"}}`` — move the identity to
+  ``secrets\\retired\\`` and drop ``recipient.txt`` so the next ``keygen`` makes a new one (``identity.retire``);
 * ``{"kind": "gpu_check"}`` — report torch / CUDA / device as metrics;
 * ``{"kind": "train", "config": {...TrainConfig...}}``;
 * ``{"kind": "backup_identity", "config": {"holders": [...], "threshold": k}}``,
@@ -27,13 +29,18 @@ from pathlib import Path
 from typing import Any
 
 from . import identity, keybackup, secure_log
+from .errors import JobRejected
 from .paths import TrainPaths
 
 MAX_JOB_BYTES = 64 * 1024
-KINDS: tuple[str, ...] = ("keygen", "gpu_check", "train", "backup_identity", "restore_prepare", "restore_identity")
-CONFIG_KINDS: frozenset[str] = frozenset({"train", "backup_identity", "restore_identity"})
+KINDS: tuple[str, ...] = (
+    "keygen", "retire_identity", "gpu_check", "train", "backup_identity", "restore_prepare", "restore_identity",
+)
+CONFIG_KINDS: frozenset[str] = frozenset({"retire_identity", "train", "backup_identity", "restore_identity"})
 # Kinds whose job file is guaranteed to carry no secret; every other file is scrubbed by run_job.
-SHARE_FREE_KINDS: frozenset[str] = frozenset({"keygen", "gpu_check", "train", "backup_identity", "restore_prepare"})
+SHARE_FREE_KINDS: frozenset[str] = frozenset(
+    {"keygen", "retire_identity", "gpu_check", "train", "backup_identity", "restore_prepare"}
+)
 
 
 def read_job(path: Path) -> dict[str, Any]:
@@ -102,8 +109,11 @@ def _run(paths: TrainPaths, doc: dict[str, Any]) -> int:
     try:
         if kind == "keygen":
             existed = (paths.secrets / identity.IDENTITY_FILE).exists()
-            identity.keygen(paths.secrets, paths.public)
+            identity.keygen(paths.age_tool, paths.secrets, paths.public)
             secure_log.metric("keygen", status="existing" if existed else "created")
+        elif kind == "retire_identity":
+            identity.retire(paths.age_tool, paths.secrets, paths.public, doc.get("config"))
+            secure_log.metric("retire_identity", status="ok")
         elif kind == "gpu_check":
             gpu_check()
         elif kind == "backup_identity":
@@ -121,12 +131,12 @@ def _run(paths: TrainPaths, doc: dict[str, Any]) -> int:
         else:
             from .train import load_users, train
 
-            ident = identity.load_identity(paths.secrets / identity.IDENTITY_FILE) if cfg.use_fushi else None
+            ident = identity.load_identity(paths.age_tool, paths.secrets / identity.IDENTITY_FILE) if cfg.use_fushi else None
             users = load_users(cfg, paths.donations, paths.benchmark, ident)
             del ident
             train(cfg, users, run_dir, tables_dir=paths.root / "data" / "tables")
     except BaseException as exc:  # noqa: BLE001 - reported as type + frames only
-        if isinstance(exc, keybackup.BackupRejected):
+        if isinstance(exc, JobRejected):
             secure_log.metric("job.rejected", reason=exc.reason, index=exc.index)
         secure_log.report_exception(exc)
         secure_log.metric("job.end", status="failed")

@@ -25,6 +25,18 @@ from fushi_rwkv_train.revlog import KIND_LEARNING, KIND_RELEARNING, KIND_REVIEW,
 from fushi_rwkv_train.secure_loader import load_donations, load_donor
 from fushi_rwkv_train.train import TrainConfig, split_of
 
+from . import _agetool
+
+
+def _pq_identity() -> identity.AgeIdentity:
+    """A throwaway post-quantum identity from the real pinned age CLI (skips only when offline)."""
+    tool = _agetool.cached_tool()
+    return identity.AgeIdentity(tool.keygen(), tool)
+
+
+def _encrypt(ident: identity.AgeIdentity, plaintext: bytes) -> bytes:
+    return ident.tool.encrypt(ident.recipient(), plaintext)
+
 DAY = 86_400_000
 T0 = 1_760_000_000_000
 NDA = (T0 + 30 * DAY) // 1000  # nextDayAt (s)
@@ -213,10 +225,13 @@ class DpapiTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "windows only")
     def test_keygen_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as d:
-            r1 = identity.keygen(Path(d) / "s", Path(d) / "p")
+            tool = _agetool.install(Path(d))
+            r1 = identity.keygen(tool, Path(d) / "s", Path(d) / "p")
+            self.assertTrue(r1.startswith("age1pq1"))  # native post-quantum identity
             blob = (Path(d) / "s" / identity.IDENTITY_FILE).read_bytes()
+            self.assertNotIn(b"AGE-SECRET-KEY", blob)
             (Path(d) / "p" / identity.RECIPIENT_FILE).write_text("tampered", encoding="ascii")
-            r2 = identity.keygen(Path(d) / "s", Path(d) / "p")
+            r2 = identity.keygen(tool, Path(d) / "s", Path(d) / "p")
             self.assertEqual(r1, r2)
             self.assertEqual(blob, (Path(d) / "s" / identity.IDENTITY_FILE).read_bytes())
             self.assertEqual((Path(d) / "p" / identity.RECIPIENT_FILE).read_text(encoding="ascii").strip(), r1)
@@ -225,21 +240,46 @@ class DpapiTest(unittest.TestCase):
 class LoaderTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "windows only")
     def test_stale_content_is_dropped(self) -> None:
-        import pyrage
-
-        ident = pyrage.x25519.Identity.generate()
+        ident = _pq_identity()
         with tempfile.TemporaryDirectory() as d:
             donor = "ab" * 16
             Path(d, f"{donor}.revlog").write_bytes(encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA))
             content = encode_content(next_day_at=NDA + 86400, cards=[], lookups=[])
-            Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [ident.to_public()]))
+            Path(d, f"{donor}.content.age").write_bytes(_encrypt(ident, content))
             secure_log.install(None, None)
             u = load_donor(Path(d), donor, ident)
             self.assertIsNotNone(u)
             self.assertIsNone(u.content)
             content = encode_content(next_day_at=NDA, cards=[{"id": 7, "kind": "none"}], lookups=[])
-            Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [ident.to_public()]))
+            Path(d, f"{donor}.content.age").write_bytes(_encrypt(ident, content))
             self.assertIsNotNone(load_donor(Path(d), donor, ident).content)
+
+
+    @unittest.skipUnless(sys.platform == "win32", "windows only")
+    def test_pq_content_and_broken_tool(self) -> None:
+        from fushi_rwkv_train import agecli
+
+        with tempfile.TemporaryDirectory() as d:
+            tool = _agetool.install(Path(d) / "root")
+            ident = identity.AgeIdentity(tool.keygen(), tool)
+            self.assertTrue(ident.recipient().startswith("age1pq1"))
+            self.assertNotIn(ident.secret, repr(ident) + str(ident))
+            donor = "cd" * 16
+            data = Path(d) / "data"
+            data.mkdir()
+            Path(data, f"{donor}.revlog").write_bytes(encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA))
+            content = encode_content(next_day_at=NDA, cards=[{"id": 7, "kind": "word", "headword": "猫", "reading": "ねこ"}],
+                                     lookups=[])
+            Path(data, f"{donor}.content.age").write_bytes(_encrypt(ident, content))
+            secure_log.install(None, None)
+            (u,) = list(load_donations(data, ident))
+            self.assertEqual(u.content.headword, ["猫"])
+            exe = tool.directory / agecli.AGE_EXE
+            exe.write_bytes(exe.read_bytes() + b"\0")
+            with self.assertRaises(agecli.AgeToolBroken):  # an altered CLI fails the job, not silently each donor
+                list(load_donations(data, ident))
+            with self.assertRaises(agecli.AgeToolBroken):
+                load_donor(data, donor, ident)
 
 
 class HostileContentTest(unittest.TestCase):
@@ -306,16 +346,14 @@ class HostileContentTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "windows only")
     def test_bad_donor_never_fails_job(self) -> None:
-        import pyrage
-
-        ident = pyrage.x25519.Identity.generate()
+        ident = _pq_identity()
         secure_log.install(None, None)
         with tempfile.TemporaryDirectory() as d:
             rl = encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA)
             for donor, payload in (("a" * 32, gzip.compress(b"{")[:-4]), ("b" * 32, b"\x1f\x8b garbage"),
                                    ("c" * 32, gzip.compress(json.dumps({"format": "x"}).encode()))):
                 Path(d, f"{donor}.revlog").write_bytes(rl)
-                Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(payload, [ident.to_public()]))
+                Path(d, f"{donor}.content.age").write_bytes(_encrypt(ident, payload))
             Path(d, f"{'d' * 32}.revlog").write_bytes(rl)
             Path(d, f"{'d' * 32}.content.age").write_bytes(b"age-encryption.org/v1\nxxxx")
             users = list(load_donations(Path(d), ident))
@@ -324,15 +362,13 @@ class HostileContentTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "windows only")
     def test_version_sidecars(self) -> None:
-        import pyrage
-
-        ident = pyrage.x25519.Identity.generate()
+        ident = _pq_identity()
         secure_log.install(None, None)
         donor = "ab" * 16
         with tempfile.TemporaryDirectory() as d:
             Path(d, f"{donor}.revlog").write_bytes(encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA))
             content = encode_content(next_day_at=NDA, cards=[{"id": 7, "kind": "none"}], lookups=[])
-            Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [ident.to_public()]))
+            Path(d, f"{donor}.content.age").write_bytes(_encrypt(ident, content))
 
             def put(name: str, doc: dict) -> None:
                 Path(d, f"{donor}.{name}.meta.json").write_text(json.dumps(doc))

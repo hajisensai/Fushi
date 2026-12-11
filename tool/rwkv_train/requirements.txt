@@ -1,7 +1,6 @@
 # Training venv for Fushi RWKV retraining (see README.md).
 # torch comes from the PyTorch CUDA 13.0 index (Blackwell sm_120 kernels):
 #   python -m pip install -r requirements-torch.txt --index-url https://download.pytorch.org/whl/cu130
-pyrage==1.4.0
 numpy>=2.1
 protobuf>=5.28
 pyarrow>=18
