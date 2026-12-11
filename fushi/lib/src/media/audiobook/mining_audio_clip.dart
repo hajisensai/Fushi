@@ -598,8 +598,9 @@ AudioPlaybackRange _shiftRange(AudioPlaybackRange range, int delayMs) {
 /// 但**收集所有命中的 cue**而不合并成单一区间——逐句高亮跟随需要每句边界。
 ///
 /// 语义与约束：
-/// - **单文件约束**：只保留第一个命中 cue 所在文件（`audioFileIndex`）的 cue；跨文件的
-///   命中被丢弃（跨文件选区在导出侧本就降级，见 [classifyAudiobookClipSelection]）。
+/// - **单文件约束**：命中的 cue 跨了不止一个音频文件时返回**空列表**（导出侧据此如实
+///   拒绝，见 [classifyAudiobookClipSelection]）。不能只留第一个文件的 cue：那会静默
+///   丢掉选区后半段的声音，违背「选区的字和音频至少都要包含」。
 /// - 选区只覆盖 1 句时自然退化为**单元素列表**，等价旧单句路径。
 /// - 无法定位（跨章解析落空 / 无 cue 无 span）返回**空列表**，调用方据此回退单句静态。
 ///
@@ -630,12 +631,14 @@ List<AudioCue> miningSentenceCueSpan({
     return const <AudioCue>[];
   }
 
-  // 单文件约束：以第一句所在文件为准，丢弃跨文件命中，再按 startMs 升序。
+  // 单文件约束：跨文件的选区整体拒绝（不丢半段声音），同文件按 startMs 升序。
   final int fileIndex = hits.first.audioFileIndex;
-  final List<AudioCue> sameFile =
-      hits.where((AudioCue c) => c.audioFileIndex == fileIndex).toList()
-        ..sort((AudioCue a, AudioCue b) => a.startMs.compareTo(b.startMs));
-  return List<AudioCue>.unmodifiable(sameFile);
+  if (hits.any((AudioCue c) => c.audioFileIndex != fileIndex)) {
+    return const <AudioCue>[];
+  }
+  final List<AudioCue> sorted = List<AudioCue>.of(hits)
+    ..sort((AudioCue a, AudioCue b) => a.startMs.compareTo(b.startMs));
+  return List<AudioCue>.unmodifiable(sorted);
 }
 
 /// 收集覆盖选区的 cue（未过滤文件、未排序）。位置匹配优先，文本兜底，最后单 cue 兜底。
