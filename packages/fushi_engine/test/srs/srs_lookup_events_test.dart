@@ -4,7 +4,7 @@
 // - 写进去什么读出来什么（全部字段、候选、卡 ID、各来源）；同一个事件 ID 再记返回 false、不多出一条；
 // - 时间窗 [from, to)、词键（词头 + 读音 / 只给词头）；
 // - 全量流式读跨多页不重不漏、顺序 = (时刻, 事件 ID)；
-// - 记一条是改投影的本机写：推进本机修订号、发变更；坏的事件内核拒绝、什么都不写；
+// - 记一条是本机写：发变更（同步据此推送），不推进本机修订号（缓存指纹不变）；坏的事件内核拒绝、什么都不写；
 // - 线上值：来源 / 词键来源的线上值与内核冻结的表相同，认不得的新值按 other / local 读。
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -64,7 +64,8 @@ void main() {
     final Future<SrsStoreChange> change = s.changes.first;
     expect(await s.recordLookup(full), isTrue);
     await change;
-    expect(s.revision, greaterThan(rev0), reason: '本机写推进修订号');
+    // 发了变更（同步据此知道有东西要推），但不推进本机修订号：修订号只拼缓存指纹，查词不改任何缓存的投影。
+    expect(s.revision, rev0, reason: '查词不让缓存重读');
     expect(await s.recordLookup(full), isFalse, reason: '同一个事件 ID 不再写');
 
     final List<SrsLookupSource> sources = SrsLookupSource.values;
