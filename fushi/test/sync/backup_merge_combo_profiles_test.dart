@@ -250,4 +250,171 @@ void main() {
       expect(bound, contains(id), reason: '每份作品上的匿名组合都挂在作品上');
     }
   });
+
+  Map<SettingKey, String> workLocalRows(
+    Map<String, Map<SettingKey, String>> splits,
+  ) => encodeComboRows(
+    fushiSettingsTree,
+    ComboDocument(splits),
+    role: ComboRole.workLocal,
+  );
+
+  /// 组合格式的新库：只有一份默认组合（主题 material）。
+  Future<(Directory, FushiDatabase)> comboDb(String prefix) async {
+    final Directory dir = await Directory.systemTemp.createTemp(prefix);
+    addTearDown(() => cleanupTempDir(dir));
+    final FushiDatabase db = FushiDatabase(dir.path);
+    final int id = await profile(db, 'Default');
+    await putRows(db, id, <SettingKey, String>{
+      theme: 's:material',
+      role: ComboRole.defaults.wire,
+      sharedUid: await db.profileUidOf(id),
+    });
+    return (dir, db);
+  }
+
+  /// 把 [src] 备份后合并导入 [curDir]（两个库都在这里关掉），返回合并后的本机库。
+  Future<FushiDatabase> mergeBackup(
+    FushiDatabase cur,
+    Directory curDir,
+    FushiDatabase src,
+    Directory srcDir,
+  ) async {
+    await cur.close();
+    final Directory zipDir = await Directory.systemTemp.createTemp('cmb_zip_');
+    addTearDown(() => cleanupTempDir(zipDir));
+    final String zip = p.join(zipDir.path, 'b.zip');
+    await BackupService(
+      db: src,
+      dbDirectory: srcDir.path,
+      appVersion: '2.0.0',
+    ).createBackup(zip);
+    await src.close();
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip,
+    );
+    final FushiDatabase after = FushiDatabase(curDir.path);
+    addTearDown(after.close);
+    return after;
+  }
+
+  test('不同作品的匿名组合同名：各自保留、对端那份改名去重；与本机匿名组合同名的命名组合也不并进去', () async {
+    const String bookA = 'book-a';
+    const String bookB = 'book-b';
+    final (Directory curDir, FushiDatabase cur) = await comboDb('cmb_cur_');
+    final int curA = await profile(cur, 'Shared name');
+    await putRows(
+      cur,
+      curA,
+      workLocalRows(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:glass'},
+      }),
+    );
+    await cur.setBookProfile(bookA, curA);
+    final int curC = await profile(cur, 'Clash');
+    await putRows(
+      cur,
+      curC,
+      workLocalRows(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:glass'},
+      }),
+    );
+    await cur.setBookProfile('book-c', curC);
+
+    final (Directory srcDir, FushiDatabase src) = await comboDb('cmb_src_');
+    final int srcB = await profile(src, 'Shared name');
+    await putRows(
+      src,
+      srcB,
+      workLocalRows(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:dark'},
+      }),
+    );
+    await src.setBookProfile(bookB, srcB);
+    final int srcNamed = await profile(src, 'Clash');
+    await putRows(
+      src,
+      srcNamed,
+      named(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:dark'},
+      }),
+    );
+    await src.setMediaTypeProfile('video', srcNamed);
+
+    final FushiDatabase after = await mergeBackup(cur, curDir, src, srcDir);
+    final Map<String, int> idByName = <String, int>{
+      for (final ProfileRow r in await after.getAllProfiles()) r.name: r.id,
+    };
+
+    expect((await after.getBookProfile(bookA))?.profileId, curA);
+    final int? landedB = (await after.getBookProfile(bookB))?.profileId;
+    expect(landedB, isNotNull);
+    expect(landedB, isNot(curA), reason: '两部作品不能共用一份匿名组合');
+    expect(idByName['Shared name (2)'], landedB);
+    final DecodedComboRows a = await decodedByName(after, 'Shared name');
+    final DecodedComboRows b = await decodedByName(after, 'Shared name (2)');
+    expect(a.role, ComboRole.workLocal);
+    expect(b.role, ComboRole.workLocal);
+    expect(
+      a.document.splits[FushiComboNode.appearanceTheme]?[theme],
+      's:glass',
+      reason: '本机作品 A 的匿名组合不被对端作品 B 的设置改动',
+    );
+    expect(b.document.splits[FushiComboNode.appearanceTheme]?[theme], 's:dark');
+
+    expect((await decodedByName(after, 'Clash')).role, ComboRole.workLocal);
+    expect((await after.getBookProfile('book-c'))?.profileId, curC);
+    final int? video = idByName['Clash (2)'];
+    expect(video, isNotNull, reason: '对端命名组合与本机匿名组合同名时另建一份');
+    expect((await decodedByName(after, 'Clash (2)')).role, ComboRole.named);
+    expect((await after.getMediaTypeProfile('video'))?.profileId, video);
+  });
+
+  test('同一部作品两边都有匿名组合：名字不同也合成本机那一份，叶子按组合规则合并', () async {
+    const String bookA = 'book-a';
+    final (Directory curDir, FushiDatabase cur) = await comboDb('cmb_cur_');
+    final int curA = await profile(cur, 'Mine');
+    await putRows(
+      cur,
+      curA,
+      workLocalRows(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:glass'},
+      }),
+    );
+    await cur.setBookProfile(bookA, curA);
+
+    final (Directory srcDir, FushiDatabase src) = await comboDb('cmb_src_');
+    final int srcA = await profile(src, 'Theirs');
+    await putRows(
+      src,
+      srcA,
+      workLocalRows(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: 's:dark'},
+        FushiComboNode.appearanceFonts: <SettingKey, String>{
+          font: 's:["Mincho"]',
+        },
+      }),
+    );
+    await src.setBookProfile(bookA, srcA);
+
+    final FushiDatabase after = await mergeBackup(cur, curDir, src, srcDir);
+    expect(
+      (await after.getAllProfiles()).map((ProfileRow r) => r.name),
+      isNot(contains('Theirs')),
+    );
+    expect((await after.getBookProfile(bookA))?.profileId, curA);
+    final DecodedComboRows mine = await decodedByName(after, 'Mine');
+    expect(mine.role, ComboRole.workLocal);
+    expect(
+      mine.document.splits[FushiComboNode.appearanceTheme]?[theme],
+      's:glass',
+      reason: '两边都拆了的叶子以本机为准',
+    );
+    expect(
+      mine.document.splits[FushiComboNode.appearanceFonts]?[font],
+      's:["Mincho"]',
+      reason: '只有对端拆了的叶子并进来',
+    );
+  });
 }

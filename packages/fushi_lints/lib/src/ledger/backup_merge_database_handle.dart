@@ -118,6 +118,9 @@ abstract final class BackupMergeDatabaseHandle {
       'SettingsTree',
       'kComboSyntheticCategory',
     },
+    'package:fushi_engine/profile/profile_document.dart': <String>{
+      'uniqueProfileNameAmong',
+    },
     'package:fushi_engine/sync/aggregate_merge_service.dart': <String>{
       'AggregateMergeService',
     },
