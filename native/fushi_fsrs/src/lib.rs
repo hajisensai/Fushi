@@ -24,7 +24,9 @@
 //!   ffsrs_boot_time_ms
 //!   （开机时钟：含睡眠、不受改系统时间影响，可信时间按它推算，见 boot_clock.rs）/
 //!   ffsrs_predict_tss / ffsrs_calibration_report
-//!   （复习统计页的校准图与 UM+：FSRS 时间序列切分的留出预测、分箱与自助法区间，见 calibration.rs）
+//!   （复习统计页的校准图与 UM+：FSRS 时间序列切分的留出预测、分箱与自助法区间，见 calibration.rs）/
+//!   ffsrs_age_encrypt
+//!   （捐赠内容的设备端 age 加密，见 donation_seal.rs）
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -35,6 +37,7 @@ pub mod anki_import_rules;
 pub mod boot_clock;
 pub mod calibration;
 pub mod card_cache;
+pub mod donation_seal;
 pub mod gen4;
 pub mod history;
 pub mod ordering;
@@ -74,7 +77,8 @@ use serde_json::{Value, json};
 /// `STORE_LEGACY_UNMIGRATED`）；`ffsrs_store_sync2` 的命令经新代分发器；迁移的全局命令 `gen4_migrate_*` 走 [dispatch]。
 /// 同列车（G7-6）另删协议 1 主库搬迁的 `ffsrs_store_legacy_abort` / `_begin` / `_commit` / `_mark_none` / `_page` /
 /// `_state`（换代后只报 Unwired）；ABI 8 尚未发布（develop 仍是 7），所以不另升 9，verify_abi.sh 下界同步改 35。
-pub const ABI_VERSION: i32 = 8;
+/// 9：加 `ffsrs_age_encrypt`（捐赠内容的设备端 age 加密，donation_seal.rs）。
+pub const ABI_VERSION: i32 = 9;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
 /// 记的发布提交（与 GitHub tag v7.0.0 的 `47b8a16f…` 是同父的两个 bump 提交，只差 Cargo.toml / Cargo.lock）。
@@ -918,6 +922,62 @@ pub extern "C" fn ffsrs_free_bytes(ptr: *mut u8, len: usize) {
     }
 }
 
+// ---------------------------------------------------------------- 捐赠内容加密（donation_seal.rs）
+
+/// [ffsrs_age_encrypt] 的状态码（写进 `status`）。
+pub const AGE_ENCRYPT_OK: i32 = 0;
+pub const AGE_ENCRYPT_BAD_ARGS: i32 = 1;
+pub const AGE_ENCRYPT_BAD_RECIPIENT: i32 = 2;
+pub const AGE_ENCRYPT_FAILED: i32 = 3;
+pub const AGE_ENCRYPT_PANIC: i32 = 4;
+
+/// 把 `data[..len]` 加密成 age 文件（`age-encryption.org/v1`），收件人是 `recipient`（UTF-8、NUL 结尾的
+/// X25519 公钥 `age1…`）。成功回密文缓冲（长度写进 `out_len`，用 [ffsrs_free_bytes] 释放）、`status` 写
+/// `AGE_ENCRYPT_OK`；失败回空指针、`status` 写原因（`AGE_ENCRYPT_*`）。`status` / `out_len` 不能为空。
+#[no_mangle]
+pub extern "C" fn ffsrs_age_encrypt(
+    recipient: *const c_char,
+    data: *const u8,
+    len: usize,
+    out_len: *mut usize,
+    status: *mut i32,
+) -> *mut u8 {
+    if status.is_null() {
+        return std::ptr::null_mut();
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>, i32> {
+        if recipient.is_null() || out_len.is_null() || (data.is_null() && len > 0) {
+            return Err(AGE_ENCRYPT_BAD_ARGS);
+        }
+        let r = unsafe { CStr::from_ptr(recipient) }
+            .to_str()
+            .map_err(|_| AGE_ENCRYPT_BAD_RECIPIENT)?;
+        let plain: &[u8] = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
+        donation_seal::seal(r, plain).map_err(|e| match e {
+            donation_seal::SealError::BadRecipient(_) => AGE_ENCRYPT_BAD_RECIPIENT,
+            donation_seal::SealError::Encrypt(_) => AGE_ENCRYPT_FAILED,
+        })
+    }));
+    match outcome {
+        Ok(Ok(bytes)) => {
+            let boxed = bytes.into_boxed_slice();
+            unsafe {
+                *out_len = boxed.len();
+                *status = AGE_ENCRYPT_OK;
+            }
+            Box::into_raw(boxed) as *mut u8
+        }
+        Ok(Err(code)) => {
+            unsafe { *status = code };
+            std::ptr::null_mut()
+        }
+        Err(_) => {
+            unsafe { *status = AGE_ENCRYPT_PANIC };
+            std::ptr::null_mut()
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Anki 搜索（search.rs）
 
 fn set_error(error_out: *mut *mut c_char, message: &str) {
@@ -1477,6 +1537,46 @@ mod tests {
         // 损坏的帧返回空指针，不 panic。
         let bad = [0x28u8, 0xb5, 0x2f, 0xfd, 0xff];
         assert!(ffsrs_zstd_decompress(bad.as_ptr(), bad.len(), &mut out_len).is_null());
+    }
+
+    #[test]
+    #[allow(deprecated)] // X25519 收件人：见 donation_seal.rs 文件头。
+    fn age_encrypt_c_entry_round_trips_and_reports_bad_recipients() {
+        use std::io::Read as _;
+        let id = age::x25519::Identity::generate();
+        let recipient = CString::new(id.to_public().to_string()).unwrap();
+        let plain = b"fushi donation content".repeat(5000);
+        let (mut out_len, mut status) = (0usize, -1i32);
+        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+        assert_eq!(status, AGE_ENCRYPT_OK);
+        assert!(!ptr.is_null());
+        let sealed = unsafe { std::slice::from_raw_parts(ptr, out_len) }.to_vec();
+        ffsrs_free_bytes(ptr, out_len);
+        let mut opened = Vec::new();
+        age::Decryptor::new(&sealed[..])
+            .unwrap()
+            .decrypt(std::iter::once(&id as &dyn age::Identity))
+            .unwrap()
+            .read_to_end(&mut opened)
+            .unwrap();
+        assert_eq!(opened, plain);
+
+        // 空明文（空指针 + 长度 0）合法。
+        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), std::ptr::null(), 0, &mut out_len, &mut status);
+        assert_eq!(status, AGE_ENCRYPT_OK);
+        ffsrs_free_bytes(ptr, out_len);
+
+        let bad = CString::new("age1nope").unwrap();
+        let ptr = ffsrs_age_encrypt(bad.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+        assert!(ptr.is_null());
+        assert_eq!(status, AGE_ENCRYPT_BAD_RECIPIENT);
+
+        let ptr = ffsrs_age_encrypt(std::ptr::null(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+        assert!(ptr.is_null());
+        assert_eq!(status, AGE_ENCRYPT_BAD_ARGS);
+        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), std::ptr::null(), 3, &mut out_len, &mut status);
+        assert!(ptr.is_null());
+        assert_eq!(status, AGE_ENCRYPT_BAD_ARGS);
     }
 
     #[test]

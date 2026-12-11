@@ -77,6 +77,22 @@ typedef _ZstdDart =
       int,
       ffi.Pointer<ffi.Size>,
     );
+typedef _AgeEncryptC =
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<ffi.Char>,
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+      ffi.Pointer<ffi.Size>,
+      ffi.Pointer<ffi.Int32>,
+    );
+typedef _AgeEncryptDart =
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<ffi.Char>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+      ffi.Pointer<ffi.Int32>,
+    );
 typedef _ZstdFileC =
     ffi.Int32 Function(
       ffi.Pointer<ffi.Char> inPath,
@@ -340,6 +356,10 @@ class FushiFsrsBindings {
         'ffsrs_zstd_decompress_file',
         (String s) => lib.lookupFunction<_ZstdFileC, _ZstdFileDart>(s),
       ),
+      ffsrs_age_encrypt = NativeFn(
+        'ffsrs_age_encrypt',
+        (String s) => lib.lookupFunction<_AgeEncryptC, _AgeEncryptDart>(s),
+      ),
       ffsrs_free_bytes = NativeFn(
         'ffsrs_free_bytes',
         (String s) => lib.lookupFunction<_FreeBytesC, _FreeBytesDart>(s),
@@ -486,6 +506,20 @@ class FushiFsrsBindings {
     int Function(ffi.Pointer<ffi.Char> inPath, ffi.Pointer<ffi.Char> outPath)
   >
   ffsrs_zstd_decompress_file;
+
+  /// 捐赠内容的 age 加密（native/fushi_fsrs/src/donation_seal.rs）：成功返回密文缓冲（[ffsrs_free_bytes] 释放）
+  /// 并写 `outLen`、`status` = 0；失败返回 nullptr，`status` 是 `AGE_ENCRYPT_*`（1 参数非法 / 2 收件人非法 /
+  /// 3 加密失败 / 4 panic）。
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<ffi.Char> recipient,
+      ffi.Pointer<ffi.Uint8> data,
+      int len,
+      ffi.Pointer<ffi.Size> outLen,
+      ffi.Pointer<ffi.Int32> status,
+    )
+  >
+  ffsrs_age_encrypt;
 
   final NativeFn<void Function(ffi.Pointer<ffi.Uint8> ptr, int len)>
   ffsrs_free_bytes;
