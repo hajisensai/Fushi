@@ -185,11 +185,13 @@ import 'package:fushi/src/media/video/subtitle/video_subtitle_pipeline_gate.dart
     show canRunLocalVideoSubtitlePipeline, localVideoSubtitlePipelineMediaPath;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
     show
+        StreamAlignAudioInput,
         VideoStreamSubtitleAudioInput,
         VideoStreamSubtitleAudioStaging,
         VideoStreamSubtitleAudioUnavailable,
         appVideoStreamSubtitleAudioStager,
         currentVideoStreamSubtitleAudio,
+        resolveStreamAlignAudioInput,
         videoStreamSubtitleAudioAvailable,
         videoStreamSubtitleAudioKey,
         videoStreamSubtitleExportDirUnder,
