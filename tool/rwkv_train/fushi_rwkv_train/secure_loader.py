@@ -9,6 +9,7 @@ Rules this module keeps:
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,7 +19,7 @@ import pyrage
 
 from . import secure_log
 from .content import ContentFormatError, parse_content
-from .extras import ExtrasFormatError, parse_extras
+from .extras import parse_extras
 from .history import CardContent, UserHistory
 from .revlog import RevlogData, to_reviews
 
@@ -34,6 +35,35 @@ def donor_ids(data_dir: Path) -> list[str]:
         if DONOR_ID_RE.match(stem):
             ids.append(stem)
     return sorted(ids)
+
+
+def _read_version(path: Path, key: str) -> int | None:
+    """``key`` of a small JSON sidecar as an int, ``None`` if the file/key is absent or unusable."""
+    try:
+        if path.stat().st_size > 4096:
+            return None
+        v = json.loads(path.read_bytes())[key]
+    except Exception:
+        return None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def content_is_current(data_dir: Path, donor_id: str, content_next_day_at: int, revlog_next_day_at: int) -> bool:
+    """Does the content belong to the local ``.revlog``?
+
+    ``nextDayAt`` must always match. The real version check compares the content's ``revlogUpdatedAt``
+    (pull sidecar ``<id>.content.meta.json``) with the local ``.revlog``'s ``updatedAt`` (feed manifest value,
+    kept in ``<id>.revlog.meta.json`` by whoever downloads the feed). If either side is missing only
+    ``nextDayAt`` can be compared and a metric says so.
+    """
+    if content_next_day_at != revlog_next_day_at:
+        return False
+    want = _read_version(data_dir / f"{donor_id}.content.meta.json", "revlogUpdatedAt")
+    have = _read_version(data_dir / f"{donor_id}.revlog.meta.json", "updatedAt")
+    if want is None or have is None:
+        secure_log.metric("load.content_version_unknown", content_side=int(want is not None), revlog_side=int(have is not None))
+        return True
+    return want == have
 
 
 def decrypt_content(path: Path, identity: pyrage.x25519.Identity) -> bytes:
@@ -76,7 +106,7 @@ def load_donor(
             extras = parse_extras(extras_path.read_bytes())
             if extras.next_day_at != data.next_day_at or not np.array_equal(extras.revlog_id, data.id):
                 secure_log.metric("load.extras_mismatch")
-        except (ExtrasFormatError, KeyError, ValueError):
+        except Exception:  # hostile/garbled extras: ignore the file
             secure_log.metric("load.extras_rejected")
 
     content = lookups = None
@@ -84,15 +114,15 @@ def load_donor(
     if identity is not None and content_path.exists():
         try:
             next_day_at, cards, lk = parse_content(decrypt_content(content_path, identity))
-        except (ContentFormatError, KeyError, ValueError, TypeError, pyrage.DecryptError) as exc:
-            secure_log.metric("load.content_rejected", exc_type=type(exc).__name__[:64])
-        else:
-            if next_day_at != data.next_day_at:
-                # Content of an older/newer .revlog upload: ids/time anchors would not line up.
-                secure_log.metric("load.content_stale")
-            else:
+            if content_is_current(data_dir, donor_id, next_day_at, data.next_day_at):
                 content = _restrict_cards(cards, data.card_ids)
                 lookups = lk
+            else:
+                # Content of an older/newer .revlog upload: ids/time anchors would not line up.
+                secure_log.metric("load.content_stale")
+        except Exception as exc:  # any hostile-input failure (bad age/gzip/JSON/index...): skip this donor's content
+            content = lookups = None
+            secure_log.metric("load.content_rejected", exc_type=type(exc).__name__[:64])
     return UserHistory(
         user=f"fushi:{donor_id}",
         reviews=reviews,
@@ -107,7 +137,11 @@ def load_donations(data_dir: Path, identity: pyrage.x25519.Identity | None) -> I
     ids = donor_ids(data_dir)
     loaded = with_content = 0
     for donor_id in ids:
-        user = load_donor(data_dir, donor_id, identity)
+        try:
+            user = load_donor(data_dir, donor_id, identity)
+        except Exception as exc:  # one bad donor must never fail the job
+            secure_log.metric("load.donor_failed", exc_type=type(exc).__name__[:64])
+            continue
         if user is None:
             continue
         loaded += 1

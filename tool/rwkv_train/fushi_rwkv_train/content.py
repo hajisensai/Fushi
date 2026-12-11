@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import zlib
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,8 @@ from .history import KEY_SRC_NAMES, KIND_NAMES, KIND_PRIVATE, KIND_WORD, SOURCE_
 FORMAT = "fushi-srs-donation-content"
 VERSION = 1
 DAY_MS = 86_400_000
+# The recipient key is public, so any donor can upload garbage: bound the plaintext (gzip bomb guard).
+MAX_PLAINTEXT_BYTES = 256 * 1024 * 1024
 
 # `scripts` bitmask
 SCRIPT_HIRAGANA, SCRIPT_KATAKANA, SCRIPT_KANJI, SCRIPT_LATIN, SCRIPT_DIGIT, SCRIPT_OTHER = 1, 2, 4, 8, 16, 32
@@ -29,11 +32,34 @@ class ContentFormatError(ValueError):
     """Raised on malformed payloads. Messages never include payload values."""
 
 
+def gunzip_capped(raw_gz: bytes, cap: int = MAX_PLAINTEXT_BYTES) -> bytes:
+    """Streaming gzip decompression that never materializes more than ``cap`` bytes."""
+    d = zlib.decompressobj(wbits=31)
+    try:
+        out = d.decompress(raw_gz, cap + 1)
+    except zlib.error:
+        raise ContentFormatError("corrupt gzip stream") from None
+    if len(out) > cap:
+        raise ContentFormatError("content payload too large")
+    if not d.eof:
+        raise ContentFormatError("truncated gzip stream")
+    return out
+
+
 def _remap(names: list[str], known: tuple[str, ...], what: str) -> np.ndarray:
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ContentFormatError(f"bad {what}")
     try:
         return np.array([known.index(n) for n in names], dtype=np.int64)
     except ValueError:
         raise ContentFormatError(f"unknown name in {what}") from None
+
+
+def _take(table: np.ndarray, idx: np.ndarray, what: str) -> np.ndarray:
+    """``table[idx]`` with every index bounds-checked (negative indexes would silently wrap)."""
+    if idx.size and (int(idx.min()) < 0 or int(idx.max()) >= table.shape[0]):
+        raise ContentFormatError(f"index out of range in {what}")
+    return table[idx]
 
 
 def _col(cols: dict[str, Any], key: str, n: int | None) -> list[Any]:
@@ -59,8 +85,20 @@ def _strs(values: list[Any]) -> list[str | None]:
 
 
 def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
-    """Return ``(next_day_at_s, cards, lookups)`` with lookup times converted to absolute ms."""
-    doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+    """Return ``(next_day_at_s, cards, lookups)`` with lookup times converted to absolute ms.
+
+    Hostile input only ever raises :class:`ContentFormatError` (type-only message, no payload values).
+    """
+    try:
+        return _parse_content(raw_gz)
+    except ContentFormatError:
+        raise
+    except Exception as exc:
+        raise ContentFormatError(f"malformed content payload ({type(exc).__name__})") from None
+
+
+def _parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
+    doc = json.loads(gunzip_capped(raw_gz).decode("utf-8"))
     if not isinstance(doc, dict) or doc.get("format") != FORMAT:
         raise ContentFormatError("not a fushi content payload")
     if doc.get("version") != VERSION:
@@ -78,7 +116,7 @@ def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
     rd = _strs(_col(c, "reading", n))
     cards = CardContent(
         card=ids[order],
-        kind=kind_map[_ints(_col(c, "kind", n))][order].astype(np.int8),
+        kind=_take(kind_map, _ints(_col(c, "kind", n)), "cards.kind")[order].astype(np.int8),
         headword=[hw[i] for i in order],
         reading=[rd[i] for i in order],
         chars=_ints(_col(c, "chars", n))[order].astype(np.int32),
@@ -96,7 +134,7 @@ def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
     t_ms = next_day_at * 1000 + day * DAY_MS + ms_in_day
     if np.any(t_ms[1:] < t_ms[:-1]):
         raise ContentFormatError("lookups are not in chronological order")
-    lkind = kind_map[_ints(_col(lk, "kind", m))]
+    lkind = _take(kind_map, _ints(_col(lk, "kind", m)), "lookups.kind")
     if np.any((lkind != KIND_WORD) & (lkind != KIND_PRIVATE)):
         raise ContentFormatError("lookup kind must be word or private")
     _col(lk, "candidates", m)  # present per contract; not a model input yet
@@ -105,8 +143,8 @@ def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
         kind=lkind.astype(np.int8),
         headword=_strs(_col(lk, "headword", m)),
         reading=_strs(_col(lk, "reading", m)),
-        source=src_map[_ints(_col(lk, "source", m))].astype(np.int8),
-        key_src=keysrc_map[_ints(_col(lk, "keySrc", m))].astype(np.int8),
+        source=_take(src_map, _ints(_col(lk, "source", m)), "lookups.source").astype(np.int8),
+        key_src=_take(keysrc_map, _ints(_col(lk, "keySrc", m)), "lookups.keySrc").astype(np.int8),
         dwell_ms=_ints(_col(lk, "dwellMs", m), null=0),
         card=_ints(_col(lk, "cardId", m)),
     )
@@ -114,7 +152,9 @@ def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
 
 
 def scripts_of(text: str) -> int:
-    """`scripts` bitmask of a string (the exporter's rule; used by synthetic data and attribute features)."""
+    """`scripts` bitmask of a string. Must stay identical to ``_scriptOf`` in
+    packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart (the Dart exporter); the table-driven test
+    in tests/test_pipeline.py mirrors the Dart cases."""
     mask = 0
     for ch in text:
         o = ord(ch)
@@ -122,12 +162,24 @@ def scripts_of(text: str) -> int:
             mask |= SCRIPT_HIRAGANA
         elif 0x30A0 <= o <= 0x30FF or 0x31F0 <= o <= 0x31FF or 0xFF66 <= o <= 0xFF9F:
             mask |= SCRIPT_KATAKANA
-        elif 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x20000 <= o <= 0x2FA1F or ch in "々〆ヶ":
+        elif (
+            0x4E00 <= o <= 0x9FFF
+            or 0x3400 <= o <= 0x4DBF
+            or 0xF900 <= o <= 0xFAFF
+            or 0x20000 <= o <= 0x3FFFF
+            or o in (0x3005, 0x3006, 0x3007, 0x303B)
+        ):
             mask |= SCRIPT_KANJI
-        elif ch.isascii() and ch.isalpha() or 0xFF21 <= o <= 0xFF5A:
-            mask |= SCRIPT_LATIN
-        elif ch.isdigit():
+        elif 0x30 <= o <= 0x39 or 0xFF10 <= o <= 0xFF19:
             mask |= SCRIPT_DIGIT
+        elif (
+            0x41 <= o <= 0x5A
+            or 0x61 <= o <= 0x7A
+            or 0xFF21 <= o <= 0xFF3A
+            or 0xFF41 <= o <= 0xFF5A
+            or (0xC0 <= o <= 0x24F and o not in (0xD7, 0xF7))
+        ):
+            mask |= SCRIPT_LATIN
         else:
             mask |= SCRIPT_OTHER
     return mask
@@ -143,7 +195,7 @@ def encode_content(
     utc_offset_min: int = 0,
     rollover_hour: int = 4,
 ) -> bytes:
-    """Build a v1 payload (gzip JSON). Used by the smoke test; mirrors the Rust exporter's output.
+    """Build a v1 payload (gzip JSON). Used by the smoke test; mirrors the Dart exporter's output (srs_donation_content.dart).
 
     ``cards`` rows: ``{id, kind, headword?, reading?}``; ``lookups`` rows: ``{t_ms, kind, headword, reading,
     keySrc, source, dwellMs, cardId?, candidates?}`` with names (not indices) for kind/keySrc/source.

@@ -14,12 +14,15 @@ from pathlib import Path
 import numpy as np
 
 from fushi_rwkv_train import dpapi, identity, secure_log
-from fushi_rwkv_train.content import ContentFormatError, encode_content, parse_content, scripts_of
-from fushi_rwkv_train.features import LOOKUP_DIM, N_SOURCES, Ablation, build_features
+from fushi_rwkv_train.content import (
+    SCRIPT_DIGIT, SCRIPT_HIRAGANA, SCRIPT_KANJI, SCRIPT_KATAKANA, SCRIPT_LATIN, SCRIPT_OTHER,
+    ContentFormatError, encode_content, parse_content, scripts_of,
+)
+from fushi_rwkv_train.features import LOOKUP_DIM, N_SOURCES, Ablation, build_features, norm_reading
 from fushi_rwkv_train.history import SOURCE_NAMES, UserHistory
 from fushi_rwkv_train.jobs import read_job
 from fushi_rwkv_train.revlog import KIND_LEARNING, KIND_RELEARNING, KIND_REVIEW, RevlogData, encode_dataset, to_reviews
-from fushi_rwkv_train.secure_loader import load_donor
+from fushi_rwkv_train.secure_loader import load_donations, load_donor
 from fushi_rwkv_train.train import TrainConfig, split_of
 
 DAY = 86_400_000
@@ -101,13 +104,20 @@ class LeakageTest(unittest.TestCase):
         f = self.feats([self.lk(T0 + 3 * DAY - 4000, "srs_review")])
         self.assertTrue(np.all(f[:, 0] == 0) and np.all(f[:, 4] == 0))
 
-    def test_srs_review_after_answer_counts_for_next(self) -> None:
-        f = self.feats([self.lk(T0 + DAY + 3000, "srs_review")])  # just after the 1st answer
-        self.assertEqual(float(f[0, 0]), 0.0)
-        self.assertAlmostEqual(float(f[1, 0]), np.log1p(1))
-        self.assertAlmostEqual(float(f[1, 7 + SOURCE_NAMES.index("srs_review")]), np.log1p(1))
-        self.assertEqual(float(f[2, 0]), 0.0)
-        self.assertAlmostEqual(float(f[2, 4]), np.log1p(1))  # still in the running total
+    def test_question_face_with_truncated_duration(self) -> None:
+        # taken_millis was truncated to 60 s at export; the real question face lasted 5 min.
+        revs = [_rev(7, T0 + DAY, 3, KIND_LEARNING, 60_000), _rev(7, T0 + 3 * DAY, 1, KIND_REVIEW, 60_000)]
+        lk = [self.lk(T0 + 3 * DAY - 300_000, "srs_review"), self.lk(T0 + 3 * DAY, "srs_review")]
+        f = build_features([_user(lk, revs, self.cards)], Ablation()).lookup
+        self.assertTrue(np.all(f[:, 0] == 0) and np.all(f[:, 4] == 0))
+        # the user-activity column is duration-independent too: no review-source lookup is counted
+        self.assertTrue(np.all(f[:, 7 + N_SOURCES] == 0))
+
+    def test_srs_review_between_answers_is_question_face(self) -> None:
+        # conservative rule: any srs_review lookup of the word after the previous answer and before the next
+        # one is dropped, even 3 s after the 1st answer (the show time is unknowable from truncated durations).
+        f = self.feats([self.lk(T0 + DAY + 3000, "srs_review")])
+        self.assertTrue(np.all(f[:, 0] == 0) and np.all(f[:, 4] == 0))
 
     def test_reader_between_reviews(self) -> None:
         f = self.feats([self.lk(T0 + 4 * DAY, "reader"), self.lk(T0 + 5 * DAY, "video", hw="犬")])
@@ -120,6 +130,39 @@ class LeakageTest(unittest.TestCase):
                             Ablation(content=False, bucket=False, lookups=False))
         self.assertFalse(ft.content.any() or ft.chars.any() or ft.bucket.any() or ft.lookup.any() or ft.flags.any())
         self.assertEqual(ft.lookup.shape[1], LOOKUP_DIM)
+
+
+    def test_reading_normalization_matches(self) -> None:
+        def lookups(rd: str | None) -> list[dict]:
+            return [{"t_ms": T0 + 4 * DAY, "kind": "word", "headword": "食べる", "reading": rd, "keySrc": "jmdict",
+                     "source": "reader", "dwellMs": 1, "cardId": None}]
+
+        def count(card_reading: str | None, lookup_reading: str | None) -> float:
+            cards = [{"id": 7, "kind": "word", "headword": "食べる", "reading": card_reading}]
+            return float(build_features([_user(lookups(lookup_reading), self.revs, cards)], Ablation()).lookup[2, 0])
+
+        one = float(np.log1p(1))
+        self.assertAlmostEqual(count("タベル", "たべる"), one)  # katakana card reading
+        self.assertAlmostEqual(count("たべる", "タベル"), one)
+        self.assertAlmostEqual(count(None, "たべる"), one)  # unknown reading: headword only
+        self.assertAlmostEqual(count("食べる", "たべる"), one)  # `食[た]べる` -> 食べる (kanji): headword only
+        self.assertAlmostEqual(count("たべる", "のむ"), 0.0)  # real mismatch still rejected
+        self.assertEqual(norm_reading("食べる"), None)
+        self.assertEqual(norm_reading("ABC"), "abc")
+
+
+class ScriptsTest(unittest.TestCase):
+    def test_matches_dart_cases(self) -> None:
+        H, K, J, L, D, O = SCRIPT_HIRAGANA, SCRIPT_KATAKANA, SCRIPT_KANJI, SCRIPT_LATIN, SCRIPT_DIGIT, SCRIPT_OTHER
+        cases = [
+            ("", 0), ("食べる", J | H), ("人々", J), ("コーヒー", K), ("ｺｰﾋｰ", K), ("Tシャツ", L | K),
+            ("\uF900", J), ("\uFAFF", J), ("\u3007", J), ("\u303B", J), ("\u3005", J), ("\u3006", J),
+            ("\U0002FA20", J), ("\U0003FFFF", J), ("\U00040000", O), ("\u4DC0", O),
+            ("é", L), ("ÿ", L), ("\u024F", L), ("\u0250", O), ("\u00D7", O), ("\u00F7", O), ("\u00C0", L),
+            ("ＡＢｃ", L), ("0123", D), ("０９", D), ("\u0660", O), ("\u00B2", O), ("-", O), ("a1", L | D),
+        ]
+        for text, want in cases:
+            self.assertEqual(scripts_of(text), want, repr(text))
 
 
 class CrossUserPriorTest(unittest.TestCase):
@@ -189,6 +232,89 @@ class LoaderTest(unittest.TestCase):
             content = encode_content(next_day_at=NDA, cards=[{"id": 7, "kind": "none"}], lookups=[])
             Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [ident.to_public()]))
             self.assertIsNotNone(load_donor(Path(d), donor, ident).content)
+
+
+class HostileContentTest(unittest.TestCase):
+    def _valid_doc(self) -> dict:
+        return json.loads(gzip.decompress(encode_content(
+            next_day_at=NDA, cards=[{"id": 1, "kind": "word", "headword": "猫", "reading": "ねこ"}],
+            lookups=[{"t_ms": T0, "kind": "word", "headword": "猫", "reading": "ねこ", "keySrc": "jmdict",
+                      "source": "reader", "dwellMs": 1}])))
+
+    def test_only_content_format_error(self) -> None:
+        import zlib
+
+        def gz(d: dict) -> bytes:
+            return gzip.compress(json.dumps(d).encode())
+
+        bad: list[bytes] = [b"", b"not gzip", gzip.compress(b"{")[:-6], gzip.compress(b"\xff\xfe"), gzip.compress(b"[]"),
+                            zlib.compress(b"{}")]
+        for mut in (lambda d: d["cards"].update(kind=[99]), lambda d: d["cards"].update(kind=[-1]),
+                    lambda d: d["lookups"].update(source=[99]), lambda d: d["lookups"].update(source=[-1]),
+                    lambda d: d["lookups"].update(keySrc=[7]), lambda d: d["lookups"].update(kind=[-1]),
+                    lambda d: d.update(kindNames=[1]), lambda d: d.update(kindNames="x"),
+                    lambda d: d["cards"].update(id=["x"]), lambda d: d.update(nextDayAt="x"),
+                    lambda d: d["cards"].update(kind=[1.5e300]), lambda d: d.pop("lookups")):
+            d = self._valid_doc()
+            mut(d)
+            bad.append(gz(d))
+        for raw in bad:
+            with self.assertRaises(ContentFormatError):
+                parse_content(raw)
+
+    def test_gzip_bomb_is_capped(self) -> None:
+        from fushi_rwkv_train import content
+
+        bomb = gzip.compress(b"0" * 5_000_000)
+        old = content.MAX_PLAINTEXT_BYTES
+        try:
+            content.MAX_PLAINTEXT_BYTES = 1_000_000
+            with self.assertRaises(ContentFormatError):
+                content.gunzip_capped(bomb, content.MAX_PLAINTEXT_BYTES)
+        finally:
+            content.MAX_PLAINTEXT_BYTES = old
+        self.assertEqual(len(content.gunzip_capped(bomb)), 5_000_000)
+
+    @unittest.skipUnless(sys.platform == "win32", "windows only")
+    def test_bad_donor_never_fails_job(self) -> None:
+        import pyrage
+
+        ident = pyrage.x25519.Identity.generate()
+        secure_log.install(None, None)
+        with tempfile.TemporaryDirectory() as d:
+            rl = encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA)
+            for donor, payload in (("a" * 32, gzip.compress(b"{")[:-4]), ("b" * 32, b"\x1f\x8b garbage"),
+                                   ("c" * 32, gzip.compress(json.dumps({"format": "x"}).encode()))):
+                Path(d, f"{donor}.revlog").write_bytes(rl)
+                Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(payload, [ident.to_public()]))
+            Path(d, f"{'d' * 32}.revlog").write_bytes(rl)
+            Path(d, f"{'d' * 32}.content.age").write_bytes(b"age-encryption.org/v1\nxxxx")
+            users = list(load_donations(Path(d), ident))
+            self.assertEqual(len(users), 4)
+            self.assertTrue(all(u.content is None for u in users))
+
+    @unittest.skipUnless(sys.platform == "win32", "windows only")
+    def test_version_sidecars(self) -> None:
+        import pyrage
+
+        ident = pyrage.x25519.Identity.generate()
+        secure_log.install(None, None)
+        donor = "ab" * 16
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, f"{donor}.revlog").write_bytes(encode_dataset([_rev(7, T0, 3, KIND_LEARNING)], [{"id": 7}], [], NDA))
+            content = encode_content(next_day_at=NDA, cards=[{"id": 7, "kind": "none"}], lookups=[])
+            Path(d, f"{donor}.content.age").write_bytes(pyrage.encrypt(content, [ident.to_public()]))
+
+            def put(name: str, doc: dict) -> None:
+                Path(d, f"{donor}.{name}.meta.json").write_text(json.dumps(doc))
+
+            put("content", {"updatedAt": 5, "revlogUpdatedAt": 100})
+            put("revlog", {"updatedAt": 100})
+            self.assertIsNotNone(load_donor(Path(d), donor, ident).content)  # versions agree
+            put("revlog", {"updatedAt": 101})
+            self.assertIsNone(load_donor(Path(d), donor, ident).content)  # same nextDayAt, newer revlog: stale
+            Path(d, f"{donor}.revlog.meta.json").unlink()
+            self.assertIsNotNone(load_donor(Path(d), donor, ident).content)  # unknown: nextDayAt fallback
 
 
 class JobTest(unittest.TestCase):

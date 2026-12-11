@@ -13,10 +13,11 @@ One row = one rated review. Every feature uses only information available **befo
   "how many other training users looked this word up" prior (leave-one-user-out, training users only).
 
 Leakage rules (spec 第 3 步): the lookup in whose popup the card was made is never counted; a lookup with
-source ``srs_review`` that falls inside the display window of a review of that card
-(``[answer - taken_millis, answer)``) is dropped entirely (question-face lookups mean "I don't know"); all
-other lookups count only for reviews answered after them. User-level counts only use lookups before the
-current card was shown.
+source ``srs_review`` that falls after the previous answer of that card and at/before the current answer is
+question-face and dropped entirely ("I don't know"). The show time is NOT reconstructed from
+``taken_millis`` (the export truncates it to 60 s); all other lookups count only for reviews answered after
+them. User-level counts use only non-``srs_review`` lookups strictly before the answer, which cannot depend on
+the truncated durations.
 
 Ablation = the channel is zero-filled and its flag bit is 0 for every row, which is exactly how
 srs-benchmark rows (no content, no lookups) look.
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .content import SCRIPT_BITS
+from .content import SCRIPT_BITS, SCRIPT_KANJI, scripts_of
 from .history import KIND_NAMES, KIND_WORD, SOURCE_NAMES, SOURCE_SRS_REVIEW, CardContent, Lookups, UserHistory
 
 CORE_DIM = 19
@@ -101,8 +102,26 @@ def _stable_hash(text: str) -> int:
     return int.from_bytes(hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest(), "little")
 
 
+def fold_kana(s: str) -> str:
+    """Katakana ァ..ヶ -> hiragana (same rule as ``_foldKana`` / ``katakanaToHiragana`` in fushi/lib)."""
+    return "".join(chr(o - 0x60) if 0x30A1 <= o <= 0x30F6 else ch for ch in s for o in (ord(ch),))
+
+
+def norm_reading(reading: str | None) -> str | None:
+    """Reading for matching: kana-folded and lower-cased; ``None`` when empty or still containing kanji.
+
+    Card readings are the kernel's ``reading_key`` (brackets/HTML stripped, lowercased, not kana-folded), so
+    a ``食[た]べる`` field becomes ``食べる``: a kanji-bearing "reading" is not a reading, so matching falls
+    back to the headword only. Lookup readings are JMdict hiragana.
+    """
+    if not reading:
+        return None
+    r = fold_kana(reading.lower())
+    return None if scripts_of(r) & SCRIPT_KANJI else r
+
+
 def word_key(headword: str, reading: str | None) -> str:
-    return headword + "\x1f" + (reading or "")
+    return headword + "\x1f" + (norm_reading(reading) or "")
 
 
 def _char_ids(headword: str, reading: str | None) -> np.ndarray:
@@ -262,10 +281,10 @@ def _lookup_matches(u: UserHistory) -> dict[int, np.ndarray]:
     if c is not None:
         for card, kind, hw, rd in zip(c.card.tolist(), c.kind.tolist(), c.headword, c.reading):
             if kind == KIND_WORD and hw:
-                by_hw.setdefault(hw, []).append((card, rd))
+                by_hw.setdefault(hw, []).append((card, norm_reading(rd)))
     out: dict[int, list[int]] = {}
     for i in range(len(lk)):
-        hw, rd = lk.headword[i], lk.reading[i]
+        hw, rd = lk.headword[i], norm_reading(lk.reading[i])
         if hw:
             for card, crd in by_hw.get(hw, ()):
                 if rd is None or crd is None or rd == crd:
@@ -287,7 +306,6 @@ def _lookup_features(u: UserHistory, order: np.ndarray) -> tuple[np.ndarray, np.
     r = u.reviews
     card_s = r.card[order]
     t_s = r.t_ms[order]
-    shown_s = t_s - r.duration_ms[order]  # when the card was put on screen for this answer
     matches = _lookup_matches(u)
     starts = np.nonzero(_group_starts(card_s))[0]
     ends = np.append(starts[1:], n)
@@ -296,17 +314,17 @@ def _lookup_features(u: UserHistory, order: np.ndarray) -> tuple[np.ndarray, np.
         ix = matches.get(card)
         if ix is None or ix.size == 0:
             continue
-        T, shown = t_s[s:e], shown_s[s:e]
+        T = t_s[s:e]
         lt = lk.t_ms[ix]
         made_here = lk.card[ix] == card
         creation = int(lt[made_here].min()) if made_here.any() else None
         keep = ~made_here  # the popup the card was made in never counts
         srs = lk.source[ix] == SOURCE_SRS_REVIEW
+        # Question face: an srs_review lookup after the previous answer of this card and at/before the current
+        # one (first answer with T >= lt). No show time is reconstructed (taken_millis is truncated at export).
+        q_idx = np.searchsorted(T, lt, side="left")
+        keep &= ~(srs & (q_idx < T.shape[0]))
         nxt = np.searchsorted(T, lt, side="right")  # first answer strictly after the lookup
-        in_window = nxt < T.shape[0]
-        nxt_c = np.minimum(nxt, T.shape[0] - 1)
-        question_face = srs & in_window & (lt >= shown[nxt_c])
-        keep &= ~question_face
         lt, w = lt[keep], nxt[keep]
         src = lk.source[ix][keep].astype(np.int64)
         dwell = np.minimum(lk.dwell_ms[ix][keep], 60_000).astype(np.float64)
@@ -334,8 +352,9 @@ def _lookup_features(u: UserHistory, order: np.ndarray) -> tuple[np.ndarray, np.
             m = src == sidx
             if m.any():
                 f[rows, 7 + sidx] = np.log1p(np.bincount(w[m], minlength=k + 1)[:k])
-    # user activity: all lookups strictly before the card was shown
-    f[:, 7 + N_SOURCES] = np.log1p(np.searchsorted(lk.t_ms, shown_s, side="left"))
+    # user activity: non-review lookups strictly before the answer (duration-independent, see module doc)
+    outside = lk.t_ms[lk.source != SOURCE_SRS_REVIEW]
+    f[:, 7 + N_SOURCES] = np.log1p(np.searchsorted(outside, t_s, side="left"))
     return f, has
 
 

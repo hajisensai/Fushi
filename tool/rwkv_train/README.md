@@ -95,7 +95,11 @@ generated headwords (must be zero hits). The runner script can be exercised the 
 - Fushi: `<donorId>.revlog` (anki `Dataset` protobuf, decoded with a runtime-built descriptor —
   `revlog.py`), `<donorId>.extras.json.gz` (`docs/srs-donation-data-format.md` §5, checked against the revlog),
   `<donorId>.content.age` (age → gzip JSON, spec C). Content whose `nextDayAt` differs from the `.revlog`'s
-  belongs to another upload and is ignored for that donor.
+  belongs to another upload and is ignored for that donor. Finer check: the pull writes
+  `<donorId>.content.meta.json` `{"updatedAt","revlogUpdatedAt"}`; the loader compares `revlogUpdatedAt` with
+  `<donorId>.revlog.meta.json` `{"updatedAt": <feed manifest updatedAt>}` (written by whoever downloads the
+  feed). If either sidecar is missing it falls back to `nextDayAt` and emits `load.content_version_unknown`.
+  Any failure parsing one donor's content (garbage, gzip bomb, bad indexes) only skips that donor's content.
 - srs-benchmark `open-spaced-repetition/anki-revlogs-10k` (gated on Hugging Face; accept its terms first, and
   check them before shipping weights trained on it — spec 拍板结论 1):
   `python -I run_job.py download-benchmark --dest D:\fushi-train\data\anki-revlogs-10k` with `HF_TOKEN` set,

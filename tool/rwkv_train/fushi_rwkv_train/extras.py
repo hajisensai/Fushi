@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import gzip
 import json
 from dataclasses import dataclass
 
 import numpy as np
+
+from .content import gunzip_capped
 
 FORMAT = "fushi-srs-donation-extras"
 VERSION = 1
@@ -27,7 +28,7 @@ class Extras:
 
 
 def parse_extras(raw_gz: bytes) -> Extras:
-    doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+    doc = json.loads(gunzip_capped(raw_gz, 64 * 1024 * 1024).decode("utf-8"))
     if doc.get("format") != FORMAT or doc.get("version") != VERSION:
         raise ExtrasFormatError("unsupported extras format/version")
     names = doc["originNames"]
