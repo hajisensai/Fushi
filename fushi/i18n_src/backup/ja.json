@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "読書、動画、制カードの統計",
   "backup_category_videos": "動画",
   "backup_category_videos_desc": "ローカル動画ファイル",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "バックアップを書き出す",
   "backup_export_books_all": "すべての書籍",
   "backup_export_books_selected": "$count 冊の書籍を選択",

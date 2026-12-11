@@ -54,10 +54,14 @@ abstract interface class RestorePointActionsHost {
   void completeBackupImport(String message);
   void failBackupImport(String message);
 
-  /// 关库（同步随之停下）。
-  Future<void> closeDatabase();
+  /// 换库唯一入口（`AppModel.swapDatabaseFiles`）：关本进程的库（同步随之停下），让别的进程
+  /// 交出库，再持换库排他锁跑 [body]；还有连接开着时抛 [DatabaseSwapBusyException]、文件不动。
+  Future<T> swapDatabaseFiles<T>(
+    Future<T> Function(DatabaseSwapLease lease) body, {
+    Duration? closeTimeout,
+  });
 
-  /// 离线换回原始库还原点（库已关）。
+  /// 离线换回原始库还原点（自己经 [swapDatabaseFiles] 关库、换文件）。
   Future<void> rollbackToRestorePoint(RestorePoint point);
 
   /// 自动备份控制器（拍操作前还原点）。
@@ -180,10 +184,12 @@ Future<void> fillInFromRestorePoint(
     try {
       app.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
-      await app.closeDatabase();
-      await BackupRestoreService.mergeFromOverwriteSnapshot(
-        dbDirectory: dbDir,
-        snapshotPath: copy.path,
+      final String snapshotPath = copy.path;
+      await app.swapDatabaseFiles<void>(
+        (DatabaseSwapLease _) => BackupRestoreService.mergeFromOverwriteSnapshot(
+          dbDirectory: dbDir,
+          snapshotPath: snapshotPath,
+        ),
       );
       app.completeBackupImport(t.restore_points_fill_success);
       await Future<void>.delayed(const Duration(seconds: 1));
@@ -259,7 +265,6 @@ Future<void> runRestorePointReplace(
     try {
       app.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
-      await app.closeDatabase();
       await app.rollbackToRestorePoint(entry.point!);
       app.completeBackupImport(t.restore_points_replace_success);
       await Future<void>.delayed(const Duration(seconds: 1));

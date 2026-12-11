@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "Statistik membaca, video, dan penambangan kartu",
   "backup_category_videos": "Video",
   "backup_category_videos_desc": "File video lokal",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "Ekspor Cadangan",
   "backup_export_books_all": "Semua buku",
   "backup_export_books_selected": "$count buku dipilih",

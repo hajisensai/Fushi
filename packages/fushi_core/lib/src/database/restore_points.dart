@@ -37,6 +37,7 @@ import 'db_schema_version.dart';
 import 'drift_remote_cause.dart' show driftRemoteRootCause;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/segment.dart' show PreUpgradeSnapshotNoSpaceException;
+import 'database_swap.dart' show runDatabaseSwap;
 import 'upgrade_lock.dart';
 
 /// 还原点根目录名（库目录的直接子目录）。
@@ -669,15 +670,19 @@ class RestorePointStore {
         !File('$dbFilePath$kLegacyV183SnapshotSuffix').existsSync()) {
       return;
     }
-    final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
-      dbFilePath,
-    );
-    try {
-      await _recoverPendingRollbackLocked();
-      _adoptLegacyV183SnapshotLocked(dbFilePath);
-    } finally {
-      lock.release();
-    }
+    // 补完回滚 / 收编旧快照都会换 / 挪库文件：走换库的唯一入口（别的进程这时还开着库就先请
+    // 它交出，交不出就拒绝开库，见 `database_swap.dart`）。
+    await runDatabaseSwap<void>(dbDirectory, (_) async {
+      final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
+        dbFilePath,
+      );
+      try {
+        await _recoverPendingRollbackLocked();
+        _adoptLegacyV183SnapshotLocked(dbFilePath);
+      } finally {
+        lock.release();
+      }
+    });
   }
 
   /// 把 v183 时期的 `<库>.pre-v183` 挪进还原点目录（调用方持升级锁）。它是 v183 升级前的原样
@@ -1067,21 +1072,26 @@ class RestorePointStore {
   /// `pre_rollback` 还原点，最后临时副本改名成活库（步骤见 [_runRollback]）。动手前先校验目标快照
   /// （`quick_check`），坏了就什么都不动、抛出；中途某个文件操作失败（如空间不够复制）就退回原样
   /// 再抛出。进度逐步记进 [kRestorePointRollbackJournalFileName]，崩在中途由 [settleBeforeOpen]
-  /// 补完。持升级锁做（另一进程在升级时抛 `V183UpgradeBusyException`）。
+  /// 补完。经 `runDatabaseSwap` 持换库排他锁、再持升级锁做（另一进程开着库且交不出时抛
+  /// `DatabaseSwapBusyException`，在升级时抛 `V183UpgradeBusyException`）。
   /// 返回新建的回滚前还原点。
   Future<List<RestorePoint>> rollback(
     List<RestorePointRollbackPlan> plans,
   ) async {
     if (plans.isEmpty) return const <RestorePoint>[];
-    // 与升级同一把锁：回滚不会和另一个进程（`:popup`）的升级交错。
-    final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
-      p.join(dbDirectory, fushiDatabaseFileName),
-    );
-    try {
-      return await _rollbackLocked(plans);
-    } finally {
-      lock.release();
-    }
+    // 换库的唯一入口：别的进程（`:popup` 等）还开着库就先请它交出，交不出整体拒绝
+    // （`DatabaseSwapBusyException`，什么都不动）。
+    return runDatabaseSwap<List<RestorePoint>>(dbDirectory, (_) async {
+      // 与升级同一把锁：回滚不会和另一个进程（`:popup`）的升级交错。
+      final DatabaseUpgradeLock lock = DatabaseUpgradeLock.acquireOrThrow(
+        p.join(dbDirectory, fushiDatabaseFileName),
+      );
+      try {
+        return await _rollbackLocked(plans);
+      } finally {
+        lock.release();
+      }
+    });
   }
 
   Future<List<RestorePoint>> _rollbackLocked(

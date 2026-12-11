@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "읽기, 동영상 및 채굴 통계",
   "backup_category_videos": "비디오",
   "backup_category_videos_desc": "로컬 동영상 파일",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "백업 내보내기",
   "backup_export_books_all": "모든 도서",
   "backup_export_books_selected": "도서 $count권 선택됨",

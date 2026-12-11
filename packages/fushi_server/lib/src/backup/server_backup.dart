@@ -93,6 +93,8 @@ final Set<String> _liveDbFiles = <String>{
       '$db$suffix',
   '$kSrsDatabaseFileName-shm',
   '$kSrsDatabaseFileName-journal',
+  // 开库 / 换库锁（fushi_core `database_swap.dart`）：本机进程间的协调文件，不是数据。
+  kDatabaseOpenLockFileName,
   // 换代迁移的过程文件（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_TEMP` / `GEN4_CREATING` / `PREPARE_COPY`）：
   // 只在迁移进行中或被杀之后存在，下次迁移取锁后先清掉；拷进包里还原回来也只是要清的垃圾（G10-4）。
   for (final String temp in <String>[

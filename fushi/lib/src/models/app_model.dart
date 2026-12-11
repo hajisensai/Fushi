@@ -2416,13 +2416,36 @@ class AppModel
     if (plans.isEmpty) {
       throw StateError('restore point ${point.id} holds no database copy');
     }
+    await swapDatabaseFiles<void>((DatabaseSwapLease _) async {
+      await store.rollback(plans);
+    });
+  }
+
+  /// 换掉 / 挪走库文件的流程（降级屏回滚、备份覆盖 / 合并导入、覆盖前快照合并、数据目录
+  /// 迁移）在 app 层的**唯一**入口：关掉本进程这一代库（[closeDatabase]），再经 fushi_core 的
+  /// [runDatabaseSwap] 持换库排他锁跑 [body]——别的进程（Android `:popup` /
+  /// `:second_screen`）还开着库就先结束它们（[registerDatabaseHolderEviction]，主进程初始化时
+  /// 登记），仍有连接开着时抛 [DatabaseSwapBusyException]，[body] 不跑、文件不动。之后由调用方
+  /// 重启 app（本进程的库已关）。守卫 `test/build/database_swap_single_entry_guard_test.dart`。
+  ///
+  /// 关库失败（或超过 [closeTimeout]）只记日志、照常往下走：没关掉的连接本身占着开库共享锁，
+  /// 换库会被拒（[DatabaseSwapBusyException]），文件不动——不会卡死，也不会在开着的库上换。
+  @override
+  Future<T> swapDatabaseFiles<T>(
+    Future<T> Function(DatabaseSwapLease lease) body, {
+    Duration? closeTimeout,
+  }) async {
     try {
-      await _closeDatabaseSession();
+      final Future<void> closing = _closeDatabaseSession();
+      await (closeTimeout == null ? closing : closing.timeout(closeTimeout));
     } catch (e, stack) {
-      // 关不干净时文件仍被占着：rollback 写日志前的可改名探测会报错、什么都不动。
-      ErrorLogService.instance.log('AppModel.rollback.close', e, stack);
+      ErrorLogService.instance.log(
+        'AppModel.swapDatabaseFiles.close',
+        e,
+        stack,
+      );
     }
-    await store.rollback(plans);
+    return runDatabaseSwap<T>(_databaseDirectory.path, body);
   }
 
   /// 设置页导出、控制通道导出、自动备份共用的备份服务构造：按树打包的内容由
@@ -4019,6 +4042,11 @@ class AppModel
     ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
     // 更新前还原点的元数据记下写它的 app 版本（fushi_core 自己不知道版本号）。
     RestorePointStore.appVersion = runningVersion;
+    // 换库前让别的进程交出库（拍板 design-db-swap-handover）：只有主进程登记——Android
+    // 结束开着同一个库的 `:popup` / `:second_screen`；桌面 / iOS 没有别的进程，平台实现为空。
+    registerDatabaseHolderEviction(
+      platformServices.lifecycle.stopDatabaseHolderProcesses,
+    );
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的库旁旧快照：在主库与复习库的任何
     // 连接之前（持升级锁）补完、收编。
     await RestorePointStore(_databaseDirectory.path).settleBeforeOpen();
