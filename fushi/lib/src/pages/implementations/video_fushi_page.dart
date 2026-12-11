@@ -569,6 +569,10 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/profile/combo/work_combo_panel.dart'
+    show showWorkComboDialog, workComboToolbarItem;
+import 'package:fushi/src/pages/implementations/profile_management_page.dart'
+    show askWorkComboSaveAsName;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -12153,6 +12157,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   !_kVideoBottomFoldedItems.contains(item),
             ),
             if (jumpMenu != null) jumpMenu,
+            ?_videoWorkComboMenuEntry(),
           ]
         : const <VideoBarEntry>[];
     // 原盘会话播放正片时，「主菜单 / 弹出菜单」挂在右上组头部：与其它顶栏按钮同一

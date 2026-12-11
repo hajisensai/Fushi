@@ -136,7 +136,17 @@ void main() {
       // 2026-10：布局的「更多」槽恒进 ⋮；悬浮样式顶栏同样从槽位取按钮。
       // ↶ / ↷ 排在槽位按钮前；「跳转记录」面板入口是布局按钮（拍板台 ymMpf0raAu），
       // ⋮ 只取「更多」槽。
-      expect(header, contains('overflowActions: _overflowControlActions()'));
+      expect(
+        header,
+        contains('overflowActions: _desktopHeaderOverflowActions()'),
+      );
+      final String overflow = _member(
+        src,
+        '  List<ReaderHeaderAction> _desktopHeaderOverflowActions() =>',
+        '  FushiToolbarItem _toolbarItem(',
+      );
+      expect(overflow, contains('..._overflowControlActions(),'));
+      expect(overflow, contains('_workComboMenuItem()'));
       expect(
         header,
         contains('_renderableControlsIn(ReaderControlSlot.topRight)'),

@@ -38,6 +38,7 @@ export 'src/ops/specs/download_ops.dart';
 export 'src/ops/specs/game_ocr_ops.dart';
 export 'src/ops/specs/host_job_ops.dart';
 export 'src/ops/specs/leaderboard_ops.dart';
+export 'src/ops/specs/profile_combo_ops.dart';
 export 'src/ops/specs/remote_debug_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';
 export 'src/ops/specs/server_task_ops.dart';

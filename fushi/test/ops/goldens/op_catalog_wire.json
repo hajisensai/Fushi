@@ -161,6 +161,12 @@
     "GET /api/admin/tasks",
     "GET /api/admin/tasks/:id",
     "POST /api/admin/tasks/:id/cancel",
+    "GET /api/admin/profiles/:id/combo",
+    "POST /api/admin/profiles/:id/combo/split",
+    "POST /api/admin/profiles/:id/combo/restore",
+    "GET /api/admin/works/:book/combo",
+    "POST /api/admin/works/:book/combo/split",
+    "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -13981,6 +13987,240 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "profile.combo.restore": {
+      "describe": {
+        "id": "profile.combo.restore",
+        "summary": "Make a node inherit from the default combo again on a (non-default) combo, dropping its separate values (like \"Restore inheritance\"). Undo puts the separate values back.",
+        "method": "POST",
+        "path": "/api/admin/profiles/:id/combo/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "id",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.combo.show": {
+      "describe": {
+        "id": "profile.combo.show",
+        "summary": "One combo’s settings tree: for every node whether it is inherited from the default combo or set separately here, whether it can be set separately, and its effective values.",
+        "method": "GET",
+        "path": "/api/admin/profiles/:id/combo",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.combo.split": {
+      "describe": {
+        "id": "profile.combo.split",
+        "summary": "Set a node separately on a (non-default) combo, copying the values in effect now; later changes to those settings only affect this combo (like \"Set separately\" in the combo editor).",
+        "method": "POST",
+        "path": "/api/admin/profiles/:id/combo/split",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "id",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.restore": {
+      "describe": {
+        "id": "profile.work-combo.restore",
+        "summary": "Make a node of this work inherit again (drops the work-only combo when nothing is set separately any more). Undo puts it back.",
+        "method": "POST",
+        "path": "/api/admin/works/:book/combo/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "book",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.show": {
+      "describe": {
+        "id": "profile.work-combo.show",
+        "summary": "Effective settings of one work: every settings-tree leaf with its value and the layer / combo it comes from (work → media type → language → default), splits ignored at their layer, and whether the work can be edited directly (work-only combo).",
+        "method": "GET",
+        "path": "/api/admin/works/:book/combo",
+        "risk": "read",
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          }
+        },
+        "required": [
+          "book"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.split": {
+      "describe": {
+        "id": "profile.work-combo.split",
+        "summary": "Set a node separately for this work only (creates the work-only combo on first use, copying the values in effect for the work now). Refused when the work is bound to a shared combo.",
+        "method": "POST",
+        "path": "/api/admin/works/:book/combo/split",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "book",
+          "node"
+        ]
       },
       "needsConfirmation": false
     },
