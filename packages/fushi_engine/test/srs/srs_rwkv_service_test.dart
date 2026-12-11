@@ -78,6 +78,10 @@ class _FakeBackend implements SrsRwkvBackend {
   int queries = 0;
   int appends = 0;
 
+  /// 直接查询（[query]，不进分数表）的次数与行数：浏览页的保持率、统计页的此刻 R、检查器曲线走这里。
+  int directQueries = 0;
+  int directRows = 0;
+
   /// 经 [append] 进撤销日志的行数 / 经 [replay] 整块回放的行数。
   int appendedRows = 0;
   int replayedRows = 0;
@@ -315,6 +319,8 @@ class _FakeBackend implements SrsRwkvBackend {
       ],
     );
     queries++;
+    directQueries++;
+    directRows += rows.length;
     return Float32List.fromList(<double>[
       for (int i = 0; i < rows.length; i++) _r(rows.cardIdAt(i)),
     ]);
@@ -449,23 +455,26 @@ class _RecordedService extends SrsRwkvService {
     return out;
   }
 
+  /// 「此刻」打分（[currentRetrievability] 也经这里）：每个时刻记一条，与一次一个时刻时的记录同形。
   @override
-  Future<List<double>?> currentRetrievability(
+  Future<List<List<double>>?> currentRetrievabilityAt(
     List<SrsRwkvCandidate> cards, {
-    required int nowMs,
+    required List<int> atMs,
   }) async {
-    final List<double>? out = await super.currentRetrievability(
+    final List<List<double>>? out = await super.currentRetrievabilityAt(
       cards,
-      nowMs: nowMs,
+      atMs: atMs,
     );
-    _scores.add(<Object?>[
-      'current',
-      _t.time(nowMs),
-      cards.length,
-      out != null,
-      _result(cards, out),
-    ]);
-    _t.events++;
+    for (int t = 0; t < atMs.length; t++) {
+      _scores.add(<Object?>[
+        'current',
+        _t.time(atMs[t]),
+        cards.length,
+        out != null,
+        _result(cards, out?[t]),
+      ]);
+      _t.events++;
+    }
     return out;
   }
 }
@@ -1646,6 +1655,96 @@ void main() {
         reason: 'stats at now no longer moves the table off the day-end time',
       );
       expect(backend.scoredRows, 8, reason: 'queue keeps hitting the table');
+    });
+
+    test('浏览页按需要保持率：一次刷新最多打一次分，复用 / 不用保持率不打分（BUG-5999）', () async {
+      final String deck = f.store.defaultDeckId;
+      await f.store.nextCard(deck);
+      final SrsBrowseSession browse = SrsBrowseSession(f.store);
+      addTearDown(browse.close);
+      ({int calls, int rows}) since(({int calls, int rows}) before) => (
+        calls: backend.directQueries - before.calls,
+        rows: backend.directRows - before.rows,
+      );
+      ({int calls, int rows}) mark() =>
+          (calls: backend.directQueries, rows: backend.directRows);
+
+      // 浏览页的一次刷新：查询 + 两次计数（快捷视图 / 积木面板），再取可见的那页行。
+      Future<SrsBrowseResult> refresh({
+        SrsBrowseSort sort = const SrsBrowseSort(),
+        List<String> views = const <String>['is:due', 'is:new'],
+        bool reuse = false,
+      }) async {
+        final SrsBrowseResult r = await browse.query(sort: sort, reuse: reuse);
+        await browse.counts(views);
+        await browse.counts(views, mode: SrsBrowseMode.notes);
+        await r.all();
+        return r;
+      }
+
+      // 不用保持率的查询与计数一张都不打；取行只为这一页按 RWKV 排队的卡打一次。
+      ({int calls, int rows}) before = mark();
+      final SrsBrowseResult first = await browse.query();
+      await browse.counts(const <String>['is:due', 'is:new']);
+      await browse.counts(const <String>['is:due'], mode: SrsBrowseMode.notes);
+      expect(since(before), (calls: 0, rows: 0));
+      final List<SrsBrowseRow> rows = await first.all();
+      expect(since(before), (calls: 1, rows: 8));
+      expect(rows.where((SrsBrowseRow r) => r.retention != null), hasLength(8));
+
+      // 没有写入、同一个时间桶：复用命中，重取行也是表命中，一次都不打。
+      before = mark();
+      final SrsBrowseResult again = await refresh(reuse: true);
+      expect(again, same(first));
+      again.invalidateRows();
+      await again.all();
+      expect(since(before), (calls: 0, rows: 0));
+
+      // 过了一个时间桶、整页都用保持率（按保持率排序 + `prop:r` 计数 + 取行）：整次刷新只打一次分。
+      f.advance(kSrsBrowseRecallBucketMs);
+      before = mark();
+      await refresh(
+        sort: const SrsBrowseSort(column: SrsBrowseSortColumn.retention),
+        views: const <String>['prop:r<0.9', 'is:due'],
+      );
+      expect(since(before), (calls: 1, rows: 8));
+
+      // 有新日志（作答）：钥匙变了，下一次刷新重新打一次。
+      await f.store.answer((await f.store.nextCard(deck))!, 3);
+      before = mark();
+      await refresh(
+        sort: const SrsBrowseSort(column: SrsBrowseSortColumn.retention),
+      );
+      expect(since(before).calls, 1);
+    });
+
+    test('检查器曲线：一张卡几十个时刻是一次内核往返、一次查询（BUG-5999）', () async {
+      final String deck = f.store.defaultDeckId;
+      await f.store.nextCard(deck);
+      final String id = cards.first;
+      final int nowMs = f.store.now().$1;
+      final List<int> times = <int>[
+        for (int i = 0; i < 49; i++) nowMs + i * 3600000,
+      ];
+      final int queriesBefore = backend.queries;
+      final List<double>? curve = await f.store.instantRecallAt(id, times);
+      expect(curve, hasLength(49));
+      expect(backend.queries - queriesBefore, 1, reason: '49 个时刻一次查询');
+      // 与逐个时刻单独打分同值、同序。
+      final SrsRwkvCandidate card = SrsRwkvCandidate(
+        id: id,
+        noteId: (await f.store.cardRow(id))!.noteId,
+        deckId: deck,
+        lastLogId: (await f.store.cardRow(id))!.lastLogId,
+      );
+      for (final int i in <int>[0, 24, 48]) {
+        expect(
+          (await service.currentRetrievability(<SrsRwkvCandidate>[
+            card,
+          ], nowMs: times[i]))!.single,
+          curve![i],
+        );
+      }
     });
 
     test('撤销最近一次作答：撤回日志、只重算那张卡；撤更早的作答 → 退回重放（不重建）', () async {
