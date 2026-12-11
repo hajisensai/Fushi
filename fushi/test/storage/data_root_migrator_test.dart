@@ -1363,9 +1363,11 @@ void main() {
       await seedDb();
       final String newDataRoot = p.join(tmp.path, 'progress_bound');
       // 分母应等于搬移前旧根里**会被搬**的真实文件数：prefs 留原地，不计。
+      // 开库 / 换库锁（seedDb 开过库留下的 `fushi.db.open.lock`）是旧位置上的协调文件、不搬。
       int countFiles(Directory d) => d
           .listSync(recursive: true, followLinks: false)
           .whereType<File>()
+          .where((File f) => p.basename(f.path) != kDatabaseOpenLockFileName)
           .length;
       final int sourceFiles = countFiles(oldDocs) + countFiles(oldSupport);
       File(

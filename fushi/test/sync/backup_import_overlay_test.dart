@@ -322,7 +322,10 @@ void main() {
         'lib/src/sync/sync_settings_schema/backup.part.dart',
       ).readAsStringSync();
       final int beginIdx = src.indexOf('appModel.beginBackupImport()');
-      final int closeIdx = src.indexOf('await appModel.closeDatabase()');
+      // 关库收在换库的唯一入口 swapDatabaseFiles 里（拍板 design-db-swap-handover）。
+      final int closeIdx = src.indexOf(
+        'await appModel.swapDatabaseFiles<void>(',
+      );
       expect(beginIdx, greaterThan(0), reason: '必须先把导入遮罩顶上来');
       expect(closeIdx, greaterThan(0));
       expect(
@@ -338,7 +341,10 @@ void main() {
         'lib/src/sync/sync_settings_schema/backup.part.dart',
       ).readAsStringSync();
       final int beginIdx = src.indexOf('appModel.beginBackupImport()');
-      final int closeIdx = src.indexOf('await appModel.closeDatabase()');
+      // 关库收在换库的唯一入口 swapDatabaseFiles 里（拍板 design-db-swap-handover）。
+      final int closeIdx = src.indexOf(
+        'await appModel.swapDatabaseFiles<void>(',
+      );
       final int frameIdx = src.indexOf(
         'await WidgetsBinding.instance.endOfFrame',
         beginIdx,

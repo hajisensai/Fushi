@@ -113,9 +113,10 @@ void main() {
     final String src = codeLines(
       flow,
     ).map(((int, String) l) => l.$2).join('\n');
+    // 只认「回包接进了变量」，不认换行位置（dart format 按缩进深浅换不同的断点）。
     expect(
       src,
-      contains('List<SrsBackupMergeResult> srsResults =\n'),
+      contains(RegExp(r'List<SrsBackupMergeResult>\s+srsResults\s*=')),
       reason: '回包要接住',
     );
     expect(src, contains('SrsBackupMergeAction.declined'));
