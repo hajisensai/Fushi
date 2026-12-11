@@ -8436,6 +8436,37 @@ function __fushiApplyGlossaryEmpty(content, empty) {
         list.style.listStyle = visible <= 1 ? 'none' : '';
         list.style.paddingInlineStart = visible <= 1 ? '0' : '';
     }
+    __fushiArticleSyncEmpty();
+}
+
+// 词典翻阅的整条阅读：这条词条的记录按 BUG-6036 的同一判据全被收起时，阅读区不能只剩
+// 空白——放一行「本条无可显示的内容」（文案由宿主随 __fushiSetArticle 下发）；有记录
+// 后来又显示出来（脚本晚填内容）就撤掉。查词弹窗不走这段。
+function __fushiArticleSyncEmpty() {
+    const state = window.__fushiArticle;
+    const container = document.getElementById('entries-container');
+    const existing = document.getElementById('fushi-article-empty');
+    if (!state || !container) {
+        if (existing) existing.remove();
+        return;
+    }
+    const records = [...container.querySelectorAll('.glossary-content')]
+        .filter((content) => !content.closest('#fushi-article-empty'));
+    const allEmpty = records.length > 0 && records.every((content) =>
+        content.parentElement && content.parentElement.hasAttribute('data-fushi-empty-record'));
+    if (!allEmpty || !state.emptyLabel) {
+        if (existing) existing.remove();
+        return;
+    }
+    if (existing) {
+        existing.textContent = state.emptyLabel;
+        return;
+    }
+    const notice = document.createElement('div');
+    notice.id = 'fushi-article-empty';
+    notice.className = 'fushi-article-empty';
+    notice.textContent = state.emptyLabel;
+    container.insertBefore(notice, container.firstChild);
 }
 
 function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts) {
@@ -12267,6 +12298,7 @@ function __fushiArticleState() {
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
+html.fushi-article #fushi-article-empty { padding: 24px 16px; opacity: 0.7; text-align: center; }
 html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
 html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
 html.fushi-article-vertical #entries-container {
@@ -12292,6 +12324,7 @@ window.__fushiSetArticle = function (options) {
         window.__fushiArticle = null;
         root.classList.remove('fushi-article', 'fushi-article-vertical');
         __fushiArticleSyncListeners();
+        __fushiArticleSyncEmpty();
         return;
     }
     const scale = Number(opts.scale);
@@ -12299,6 +12332,7 @@ window.__fushiSetArticle = function (options) {
         dictionary: `${opts.dictionary || ''}`,
         vertical: opts.vertical === true,
         scale: Number.isFinite(scale) && scale > 0 ? Math.min(Math.max(scale, 0.5), 3) : 1,
+        emptyLabel: `${opts.emptyLabel || ''}`.slice(0, 200),
     };
     if (!document.getElementById('fushi-article-style')) {
         const style = document.createElement('style');
@@ -12318,6 +12352,7 @@ window.__fushiSetArticle = function (options) {
     }
     window.__fushiArticlePendingAnchor = null;
     __fushiArticleSyncListeners();
+    __fushiArticleSyncEmpty();
 };
 
 function __fushiArticleScroller() {

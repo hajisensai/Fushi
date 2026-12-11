@@ -428,6 +428,7 @@ class DictionaryArticlePresentation {
     required this.dictionary,
     this.vertical = false,
     this.scale = 1.0,
+    this.emptyLabel = '',
   });
 
   /// 阅读区这一本的真名。
@@ -439,10 +440,14 @@ class DictionaryArticlePresentation {
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号）。
   final double scale;
 
+  /// 这条词条的记录全被判空收起时（BUG-6036 同一判据）阅读区显示的一行提示。
+  final String emptyLabel;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'dictionary': dictionary,
     'vertical': vertical,
     'scale': scale,
+    'emptyLabel': emptyLabel,
   };
 
   @override
@@ -450,10 +455,11 @@ class DictionaryArticlePresentation {
       other is DictionaryArticlePresentation &&
       other.dictionary == dictionary &&
       other.vertical == vertical &&
-      other.scale == scale;
+      other.scale == scale &&
+      other.emptyLabel == emptyLabel;
 
   @override
-  int get hashCode => Object.hash(dictionary, vertical, scale);
+  int get hashCode => Object.hash(dictionary, vertical, scale, emptyLabel);
 }
 
 /// 查词结果里通往翻阅的桥（spec §7.2）：哪些词典可翻阅、按钮上的字。只有查词页结果区

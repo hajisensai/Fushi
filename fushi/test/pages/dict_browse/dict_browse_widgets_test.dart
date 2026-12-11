@@ -734,4 +734,30 @@ void main() {
       <String>['DAIJIRIN', 'KOUJIEN'],
     );
   });
+
+  testWidgets('记录全被判空时：阅读区拿到「本条无可显示的内容」文案，上一条 / 下一条照常可用', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    final _FakeReaderHost host = _FakeReaderHost();
+    await tester.pumpWidget(
+      _app(DictBrowseReader(controller: c, host: host, prefs: prefs)),
+    );
+    await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    // 判空在页面里做（popup.js __fushiArticleSyncEmpty，见 sandbox harness 场景 18）；
+    // 这里守住文案随呈现下发、且邻条导航不依赖正文有没有内容。
+    expect(host.lastArticle!.emptyLabel, t.dict_browse_record_all_hidden);
+    await tester.tap(find.byKey(const ValueKey<String>('dict_browse_next')));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(c.article!.location.key, 'きく【菊】');
+  });
 }

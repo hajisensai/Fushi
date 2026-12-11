@@ -360,6 +360,7 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
           dictionary: article.dictionary,
           vertical: _verticalFor(article.dictionary),
           scale: widget.prefs.dictBrowseFontScale,
+          emptyLabel: t.dict_browse_record_all_hidden,
         );
     return Stack(
       children: <Widget>[

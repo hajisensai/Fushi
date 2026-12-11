@@ -56,6 +56,7 @@
   "dict_browse_prefix_quoted": "「${prefix}」",
   "dict_browse_prev": "上一条",
   "dict_browse_reader_empty": "选一个词条，在这里整条阅读",
+  "dict_browse_record_all_hidden": "本条无可显示的内容",
   "dict_browse_record_empty": "这个词条没有内容",
   "dict_browse_search_hint": "检索词头",
   "dict_browse_search_prompt": "输入要检索的词，在本组词典的词头里找",

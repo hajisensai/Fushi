@@ -56,6 +56,7 @@
   "dict_browse_prefix_quoted": "「${prefix}」",
   "dict_browse_prev": "Previous entry",
   "dict_browse_reader_empty": "Pick a headword to read it here",
+  "dict_browse_record_all_hidden": "この項目には表示できる内容がありません",
   "dict_browse_record_empty": "This entry has no content",
   "dict_browse_search_hint": "Search headwords",
   "dict_browse_search_prompt": "Type a word to search the headwords of this group",

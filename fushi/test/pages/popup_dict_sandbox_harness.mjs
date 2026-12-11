@@ -790,6 +790,55 @@ try {
     passed++;
   }
 
+  step('20');
+  // 20.（19 是 #5130 的内联媒体场景）词典翻阅整条阅读里同一判据（BUG-6046 / D18）：一条词条的记录全是占位（只有脚本、
+  //     跑完也没产出）时不留空白，放一行宿主下发的提示；有一条真内容时占位照常收起、
+  //     不出提示；退出整条阅读时提示撤掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const container = document.createElement('div');
+      container.id = 'entries-container';
+      document.body.appendChild(container);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: false, scale: 1, emptyLabel: 'NOTHING' });
+      const stub = '<div data-stub="1"><script>0;</script></div>';
+      const render = (items) => {
+        container.replaceChildren();
+        const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+        container.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      };
+      const waitHidden = async (n) => {
+        for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+          document.querySelectorAll('[data-fushi-empty-record]').length < n;) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      };
+      render([stub, stub]);
+      await ${SETTLE};
+      await waitHidden(2);
+      const notice = document.getElementById('fushi-article-empty');
+      const allStub = { notice: notice ? notice.textContent : null };
+      render([stub, '<p>real text</p>']);
+      await ${SETTLE};
+      await waitHidden(1);
+      const mixed = { notice: !!document.getElementById('fushi-article-empty'),
+        hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none') };
+      render([stub]);
+      await ${SETTLE};
+      await waitHidden(1);
+      const single = !!document.getElementById('fushi-article-empty');
+      window.__fushiSetArticle(null);
+      const off = !!document.getElementById('fushi-article-empty');
+      return { allStub, mixed, single, off };
+    })()`);
+    assert.equal(r.allStub.notice, 'NOTHING', `all-placeholder entry shows the notice (${JSON.stringify(r)})`);
+    assert.deepEqual(r.mixed, { notice: false, hidden: [true, false] },
+      `a real record hides the placeholder and no notice (${JSON.stringify(r)})`);
+    assert.equal(r.single, true, `a single placeholder record also gets the notice (${JSON.stringify(r)})`);
+    assert.equal(r.off, false, `leaving article mode removes the notice (${JSON.stringify(r)})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);
