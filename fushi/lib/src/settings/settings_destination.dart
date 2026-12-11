@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
+import 'package:fushi/src/models/module_registry.dart'
+    show isSettingsDestinationVisible;
 import 'package:fushi/src/settings/setting_applicability.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -63,6 +66,15 @@ bool settingApplies(
       ),
     ) ??
     true;
+
+/// [modules] 在 [context] 这台设备上是否全开着（平台上不存在的模块算关；空 = 不挂模块）。
+///
+/// 一行 / 一组设置属于某些模块的功能时（`requiresModules:`），显隐读这里；运行时由模块
+/// 自己的总闸兜住（模块关掉 = 它的功能入口与后台都不再跑，见 `module_registry.dart` 与
+/// `setting_applicability.dart` 的说明），两边读的是同一份 `ModuleVisibility`。
+bool settingModulesEnabled(List<ModuleId> modules, SettingsContext context) =>
+    modules.isEmpty ||
+    modules.every(context.appModel.moduleVisibility.isEnabled);
 
 /// 渲染时求值的副标题。返回 null = 用静态 [SettingsItem.subtitle]。
 ///
@@ -142,7 +154,12 @@ final class SettingsDestination {
   bool fillsViewport(SettingsContext context) =>
       bodyFillsViewport && body != null && visibleSections(context).isEmpty;
 
-  bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
+  /// 整页出不出现：先看 [id] 归属的模块（唯一归属表 `moduleOfSettingsDestination`，
+  /// 模块关掉 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选，三条渲染路径共用），
+  /// 再叠纯展示的 [visible]。模块门由 [id] 派生，不在各分类里另写一份。
+  bool isVisible(SettingsContext context) =>
+      isSettingsDestinationVisible(id, context.appModel.moduleVisibility) &&
+      (visible?.call(context) ?? true);
 
   /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假
   /// 服务器的同一个组件）一律走这里，不按字段手抄——手抄会漏掉
@@ -219,6 +236,7 @@ class SettingsSection {
     this.footerBuilder,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     bool collapsedByDefault = false,
     SettingsSectionPresentation? presentation,
     this.summaryBuilder,
@@ -243,6 +261,7 @@ class SettingsSection {
     this.footerBuilder,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     this.summaryBuilder,
     this.liveListenable,
   }) : _unfiltered = unfiltered;
@@ -263,6 +282,9 @@ class SettingsSection {
   /// 整组在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]。
   /// 分组里各行的运行时生效值经同一个判据读（见 `setting_applicability.dart`）。
   final SettingApplicability? applicability;
+
+  /// 整组属于哪些模块的功能（全开着才显示）。见 [settingModulesEnabled]。
+  final List<ModuleId> requiresModules;
   final List<SettingsItem> items;
 
   /// 渲染用的组尾说明（[footerBuilder] 优先于静态 [footer]）。
@@ -289,6 +311,7 @@ class SettingsSection {
       presentation == SettingsSectionPresentation.collapsed;
 
   bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(requiresModules, context) &&
       settingApplies(applicability, context) &&
       (visible?.call(context) ?? true);
 
@@ -302,6 +325,7 @@ class SettingsSection {
     footerBuilder: footerBuilder,
     visible: visible,
     applicability: applicability,
+    requiresModules: requiresModules,
     presentation: presentation,
     summaryBuilder: summaryBuilder,
     liveListenable: liveListenable,
@@ -320,6 +344,7 @@ class SettingsSection {
       footerBuilder: source.footerBuilder,
       visible: source.visible,
       applicability: source.applicability,
+      requiresModules: source.requiresModules,
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
       liveListenable: source.liveListenable,
@@ -340,6 +365,7 @@ sealed class SettingsItem {
     this.icon,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     this.reader,
     this.video,
   });
@@ -383,6 +409,11 @@ sealed class SettingsItem {
   /// 不读存着的原值——藏起来的开关不能照样起作用。
   final SettingApplicability? applicability;
 
+  /// 这一行属于哪些模块的功能（全开着才显示）：放在别的分类里的模块设置（如「通用」里的
+  /// 「听歌计入学习」属于音乐）用它声明归属，不在 [visible] 里手拼模块判据。见
+  /// [settingModulesEnabled]。
+  final List<ModuleId> requiresModules;
+
   /// 书内快捷面板放置；null = 仅全局可见。
   final ReaderPlacement? reader;
 
@@ -390,6 +421,7 @@ sealed class SettingsItem {
   final VideoPlacement? video;
 
   bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(requiresModules, context) &&
       settingApplies(applicability, context) &&
       (visible?.call(context) ?? true);
 
@@ -430,6 +462,7 @@ class SettingsNavigationItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : assert(builder != null || onTap != null || child != null);
@@ -473,6 +506,7 @@ class SettingsStatusItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.actionLabel,
@@ -513,6 +547,7 @@ class SettingsActionItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -715,6 +750,7 @@ class SettingsSwitchItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.defaultValue,
@@ -787,6 +823,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.controlBelow = true,
@@ -864,6 +901,7 @@ class SettingsSliderItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.min = 0,
@@ -931,6 +969,7 @@ class SettingsStepperItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.defaultValue,
@@ -966,6 +1005,7 @@ class SettingsTextItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -1009,6 +1049,7 @@ class SettingsNumberItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -1046,6 +1087,7 @@ class SettingsCustomItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : rowsBuilder = null;
@@ -1068,6 +1110,7 @@ class SettingsCustomItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : reset = null,

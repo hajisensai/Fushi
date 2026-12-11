@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -569,9 +570,19 @@ void main() {
           'interconnect.share_statistics',
           'interconnect.share_favorites',
           'interconnect.auto_sync',
-          // 反馈 VNz9dsLeIy（BUG-3824）：复习数据自己的自动同步开关，紧跟在互联自动同步之后。
-          'sync.srs_auto_sync',
         ]);
+        // 反馈 VNz9dsLeIy（BUG-3824）：复习数据自己的自动同步开关对云通道与互联通道都起作用，
+        // 不能摆在互联关着 / 本机当主机就藏起来的这一区（拍板台
+        // review-setting-visible-vs-effective）：放在同步分类恒显示的「何时同步」里，只挂复习模块。
+        final SettingsSection whenSection = buildSyncBackupDestination()
+            .sections
+            .firstWhere((SettingsSection s) => s.id == 'sync.when.section');
+        final SettingsItem srsAutoSync = whenSection.items.firstWhere(
+          (SettingsItem i) => i.id == 'sync.srs_auto_sync',
+        );
+        expect(whenSection.visible, isNull);
+        expect(srsAutoSync.visible, isNull);
+        expect(srsAutoSync.requiresModules, <ModuleId>[ModuleId.srs]);
         final SettingsItem interconnectAutoSync = dest.sections[3].items
             .firstWhere((SettingsItem i) => i.id == 'interconnect.auto_sync');
         expect(interconnectAutoSync, isA<SettingsSwitchItem>());

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
     show MusicAssRenderPreference;
@@ -11,7 +12,6 @@ import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_analysis_models_dialog.dart';
@@ -54,10 +54,6 @@ SettingsDestination buildMusicDestination() {
     summary: t.music_settings_summary,
     // 图标与底栏 / 侧栏同一真值。
     icon: homeNavItemFor(HomeTab.music).icon,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
     sections: <SettingsSection>[
       SettingsSection(
         title: t.music_playback_section,
@@ -650,8 +646,8 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_visualizer_ai_theme_auto_hint,
             icon: FushiIcons.aiAssistant,
             defaultValue: false,
-            visible: (SettingsContext c) =>
-                isAiModuleEnabled(c.appModel.moduleVisibility),
+            // 运行时同一判据：AI 模块关着时 AiFeature 指派投影成空，不发 AI 请求。
+            requiresModules: const <ModuleId>[ModuleId.ai],
             value: (SettingsContext c) =>
                 c.appModel.prefsRepo.musicVisualizerAiThemeAuto,
             onChanged: (SettingsContext c, bool value) =>
@@ -838,10 +834,7 @@ SettingsDestination buildMusicDestination() {
 SettingsItem buildMusicListeningCountsAsStudyItem() {
   return SettingsSwitchItem(
     id: 'music.listening_counts_as_study',
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.music],
     title: t.music_listening_study_title,
     subtitle: t.music_listening_study_hint,
     icon: FushiIcons.timer,

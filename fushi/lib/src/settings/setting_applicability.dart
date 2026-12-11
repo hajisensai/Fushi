@@ -9,9 +9,17 @@
 /// - schema 行 / 分组用 `applicability:` 声明它，显隐由它派生（再叠纯展示用的 `visible:`）；
 /// - 运行时一律经 [SettingApplicability.effective] 读生效值，判据不成立就按「不起作用」的值。
 ///
-/// 两边读的是同一个对象，「藏起来还在生效」写不出来。守卫
-/// `test/settings/setting_applicability_guard_test.dart` 盯两件事：每个判据都同时接到了显隐与
-/// 运行时；schema 里按设备角色 / 模块可见性直接写 `visible:` 的存量只减不增。
+/// 两边读的是同一个对象，「藏起来还在生效」写不出来。
+///
+/// **模块开关**不走这里，走模块归属：设置分类的模块门由它的 id 派生（`SettingsDestination
+/// .isVisible` 读 `moduleOfSettingsDestination`），放在别的分类里的模块设置在行 / 分组上写
+/// `requiresModules:`（`settingModulesEnabled`）。运行时一侧由模块自己的总闸兜住：模块关掉 =
+/// 它的入口与后台都不再跑（op_gates、`syncModuleGate`、AI 指派投影成空、制卡去向读模块开关
+/// ……），两边读的是同一份 `ModuleVisibility`。
+///
+/// 守卫 `test/settings/setting_applicability_guard_test.dart` 盯两件事：每个判据都同时接到了
+/// 显隐与运行时；`visible:` 里不手拼设备事实（模块开关 / 互联角色），只有纯展示的行与逐条
+/// 登记过的条目例外。
 ///
 /// 只收**设备事实**（模块开没开、互联角色、本机能力）。「这个偏好只在另一个设置是某值时才有
 /// 意义」（翻页动画只在翻页模式）不在这里：运行时本来就只在那种设置组合下读它，两边天然一致，

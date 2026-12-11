@@ -11,7 +11,6 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/migration_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_join_page.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_page.dart';
@@ -159,12 +158,6 @@ part 'sync_settings_schema/data_root.part.dart';
 SettingsDestination buildSyncBackupDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.syncBackup,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.syncBackup,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_sync_backup,
     summary: t.settings_sync_summary_cloud_backup,
     icon: FushiIcons.sync,
@@ -410,6 +403,26 @@ SettingsDestination buildSyncBackupDestination() {
               await SyncRepository(
                 ctx.appModel.database,
               ).setAutoSyncEnabled(value);
+            },
+          ),
+          // 反馈 VNz9dsLeIy：复习数据自己的自动同步（默认开）。常规同步轮次的开关只管轮次，复习数据
+          // 另有几处后台触发（常规同步通道之后的复习步骤、复习后的推送、互联快速通道、本机作为主机收到
+          // 写入）——关掉这一项就只剩牌组列表「立即同步」与进复习页的节流同步。
+          // 它对云通道与互联通道（含本机当主机）都起作用，所以放在恒显示的「何时同步」里、只挂复习
+          // 模块（拍板台 review-setting-visible-vs-effective）：以前摆在互联页「与已配对设备共享」区，
+          // 互联关着或本机当主机时整区藏起来，云通道的复习自动同步却照样读它。
+          SettingsSwitchItem(
+            id: 'sync.srs_auto_sync',
+            title: t.srs_sync_auto,
+            subtitle: t.srs_sync_auto_hint,
+            icon: FushiIcons.cloudSync,
+            requiresModules: const <ModuleId>[ModuleId.srs],
+            value: (SettingsContext ctx) => _syncSettings(ctx).srsAutoSync,
+            onChanged: (SettingsContext ctx, bool value) async {
+              _syncSettings(ctx).srsAutoSync = value;
+              await SyncRepository(
+                ctx.appModel.database,
+              ).setSrsAutoSyncEnabled(value);
             },
           ),
           // Sync-method-is-interconnect + hosting has no OUTBOUND sync: the host
@@ -725,12 +738,6 @@ SettingsDestination buildInterconnectDestination() {
       _syncSettings(ctx).interconnectEnabled;
   return SettingsDestination(
     id: SettingsDestinationId.interconnect,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.interconnect,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_interconnect,
     summary: t.interconnect_summary,
     icon: FushiIcons.devices,
@@ -914,24 +921,6 @@ SettingsDestination buildInterconnectDestination() {
               await SyncRepository(
                 ctx.appModel.database,
               ).setInterconnectAutoSyncEnabled(value);
-            },
-          ),
-          // 反馈 VNz9dsLeIy：复习数据自己的自动同步（默认开）。上面两个开关只管常规同步轮次，复习数据
-          // 另有几处后台触发（常规同步通道之后的复习步骤、复习后的推送、互联快速通道、本机作为主机收到
-          // 写入）——关掉这一项就只剩牌组列表「立即同步」与进复习页的节流同步。复习模块开着才显示。
-          SettingsSwitchItem(
-            id: 'sync.srs_auto_sync',
-            title: t.srs_sync_auto,
-            subtitle: t.srs_sync_auto_hint,
-            icon: FushiIcons.cloudSync,
-            visible: (SettingsContext ctx) =>
-                ctx.appModel.moduleVisibility.isEnabled(ModuleId.srs),
-            value: (SettingsContext ctx) => _syncSettings(ctx).srsAutoSync,
-            onChanged: (SettingsContext ctx, bool value) async {
-              _syncSettings(ctx).srsAutoSync = value;
-              await SyncRepository(
-                ctx.appModel.database,
-              ).setSrsAutoSyncEnabled(value);
             },
           ),
         ],
