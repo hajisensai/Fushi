@@ -168,7 +168,7 @@ const Set<OnboardingFeature> kOnboardingLanguageLearningFeatures =
 /// 用户已有的选择：
 /// - [OnboardingUsagePurpose.mediaOnly]：去掉 [kOnboardingLanguageLearningFeatures]；
 /// - [OnboardingUsagePurpose.languageLearning]：补回查词 / 制卡模块与出厂默认的
-///   配置能力（制卡与复习），手动资源保持原样（它本来就默认不勾）。
+///   配置能力（手动补充资源、制卡与复习，取 [kOnboardingDefaultCapabilities] 里学外语那几项）。
 Set<OnboardingFeature> onboardingSelectionForPurpose(
   OnboardingUsagePurpose purpose,
   Set<OnboardingFeature> current,

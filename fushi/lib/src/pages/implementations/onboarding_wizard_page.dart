@@ -202,8 +202,9 @@ class OnboardingWizardPage extends BasePage {
 class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     with SettingsContextHost<OnboardingWizardPage> {
   /// 已勾选的功能。模块项在 initState 从当前偏好播种（重开向导时反映现状）；
-  /// 能力项默认勾制卡与复习 + 字体（查词→制卡是本应用的最大公约数，
-  /// 字体是几乎所有人都会碰的一步；备份/互联按需自选）。
+  /// 能力项默认勾 [kOnboardingDefaultCapabilities]：手动补充资源 + 制卡与复习 + 字体
+  /// （词典是查词教程的前提，查词→制卡是本应用的最大公约数，字体是几乎所有人都会碰
+  /// 的一步；备份/互联按需自选）。
   final Set<OnboardingFeature> _selected = Set<OnboardingFeature>.of(
     kOnboardingDefaultCapabilities,
   );
@@ -380,7 +381,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         ModuleId.cardCreation,
       ),
     );
-    // 重开向导时上次选的是只看媒体：默认勾上的制卡与复习也一并取消。
+    // 重开向导时上次选的是只看媒体：默认勾上的手动补充资源、制卡与复习也一并取消。
     if (_usagePurpose == OnboardingUsagePurpose.mediaOnly) {
       _replaceSelection(
         onboardingSelectionForPurpose(_usagePurpose, _selected),
