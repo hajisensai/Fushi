@@ -115,32 +115,44 @@ void main() {
     );
   });
 
-  test('重置 / 设置到期 / 撤销 / 立即重排：语句数不随卡数增长', () async {
-    Future<List<String>> cards(SrsDbStore s) async => <String>[
-      for (final SrsCardCacheRow c in await s.allCardRows()) c.id,
-    ];
+  // 每个操作一个用例：每次 measure 新建两份夹具库（40 / 160 条笔记），四个操作挤在一个用例里
+  // 本机就要十几秒，慢节点上超过单用例 30 s 的预算。
+  Future<List<String>> allCards(SrsDbStore s) async => <String>[
+    for (final SrsCardCacheRow c in await s.allCardRows()) c.id,
+  ];
+
+  test('重置：语句数不随卡数增长', () async {
     expectFlat(
       'resetCards',
       await measure(
-        (SrsDbStore s) async => srsBatchResetCards(s, await cards(s)),
+        (SrsDbStore s) async => srsBatchResetCards(s, await allCards(s)),
       ),
     );
+  });
+
+  test('设置到期：语句数不随卡数增长', () async {
     expectFlat(
       'setDue',
       await measure(
         (SrsDbStore s) async =>
-            srsBatchSetDue(s, await cards(s), from: 3, to: 3),
+            srsBatchSetDue(s, await allCards(s), from: 3, to: 3),
       ),
     );
+  });
+
+  test('撤销批量重置：语句数不随卡数增长', () async {
     late SrsBatchOutcome reset;
     expectFlat(
       'undoLogs',
       await measure(
         prepare: (SrsDbStore s) async =>
-            reset = await srsBatchResetCards(s, await cards(s)),
+            reset = await srsBatchResetCards(s, await allCards(s)),
         (SrsDbStore s) async => reset.revert!(s),
       ),
     );
+  });
+
+  test('立即重排：语句数不随卡数增长', () async {
     expectFlat(
       'rescheduleDeck',
       await measure(
