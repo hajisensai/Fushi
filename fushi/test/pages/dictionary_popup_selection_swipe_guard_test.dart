@@ -214,13 +214,13 @@ function selChange(text) {
   for (const fn of docListeners['selectionchange'] || []) fn({});
 }
 function fireWin(type, e) { for (const fn of winListeners[type] || []) fn(e); }
-const t = (x, y) => ({ clientX: x, clientY: y });
+const t = (x, y) => ({ identifier: 0, clientX: x, clientY: y });
 function touchPull(midway) {
-  fireWin('touchstart', { touches: [t(100, 10)] });
-  fireWin('touchmove', { touches: [t(100, 40)] });
+  fireWin('touchstart', { touches: [t(100, 10)], changedTouches: [t(100, 10)] });
+  fireWin('touchmove', { touches: [t(100, 40)], changedTouches: [t(100, 40)] });
   if (midway) midway();
-  fireWin('touchmove', { touches: [t(100, 120)] });
-  fireWin('touchend', { touches: [] });
+  fireWin('touchmove', { touches: [t(100, 120)], changedTouches: [t(100, 120)] });
+  fireWin('touchend', { touches: [], changedTouches: [t(100, 120)] });
 }
 function mousePull(midway) {
   fireWin('pointerdown', { pointerType: 'mouse', button: 0, clientY: 10 });
