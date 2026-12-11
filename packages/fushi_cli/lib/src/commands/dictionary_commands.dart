@@ -3,10 +3,13 @@ import 'package:args/args.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
     show ankiSyncClientCommands;
+import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 
 /// dictionary 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_dictionary_routes.dart`）。
 ///
-/// - `fushi_cli dict …`：词典仓库（列出 / 开关 / 排序 / 删除 / 导入 / 在线更新）与结构化查词。
+/// - `fushi_cli dict …`：词典仓库（列出 / 开关 / 排序 / 删除 / 导入 / 在线更新）、结构化查词，
+///   以及按键表检索词头（`headwords`）/ 按词头取整条词条（`article`，声明在
+///   `ops/specs/dictionary_ops.dart`）。
 /// - `fushi_cli anki …`：Anki 状态、牌组 / 笔记类型、制卡、查重、同步。
 const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
@@ -135,6 +138,24 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         build: _buildDictSearch,
         render: _renderDictSearch,
       ),
+      CtlCommandSpec(
+        name: 'headwords',
+        summary: '按词典的词头表检索（与翻阅同一份键表；不变形还原），每本列出命中的词头',
+        usage: '<词头...>',
+        configure: _configureDictHeadwords,
+        op: DictionaryOps.headwordsSearch,
+        call: _callDictHeadwords,
+        render: _renderDictHeadwords,
+      ),
+      CtlCommandSpec(
+        name: 'article',
+        summary: '取某本词典里某个词头的整条词条（全部记录，去标签的纯文本）',
+        usage: '<词典> <词头...>',
+        configure: _configureDictArticle,
+        op: DictionaryOps.articleGet,
+        call: _callDictArticle,
+        render: _renderDictArticle,
+      ),
     ],
   ),
   CtlCommandGroup(
@@ -240,6 +261,129 @@ void _configureDictLs(ArgParser parser) => parser.addOption(
 
 void _configureDictUpdate(ArgParser parser) =>
     parser.addFlag('wait', negatable: false, help: '等更新跑完再返回逐本结果');
+
+// ── 词头检索 / 取词条（spec 2026-12-10-mdx-browse-mode §8）──────────────
+
+void _configureDictHeadwords(ArgParser parser) {
+  parser
+    ..addOption(
+      'match',
+      abbr: 'm',
+      allowed: <String>['prefix', 'exact', 'suffix', 'contains'],
+      help: '匹配方式（缺省 prefix；suffix / contains 尚未支持，返回空）',
+    )
+    ..addMultiOption(
+      'dict',
+      abbr: 'd',
+      splitCommas: false,
+      help: '只查这几本词典（可重复，按给出顺序；缺省 = 全部启用的释义词典）',
+    )
+    ..addOption(
+      'limit',
+      abbr: 'n',
+      help:
+          '每本词典最多列多少个词头（缺省 ${DictionaryOps.defaultLimit}，最多 ${DictionaryOps.maxLimit}）',
+    );
+}
+
+CtlOpCall _callDictHeadwords(CtlCommandContext c) {
+  final String query = c.joinedRest(0, '词头');
+  final List<String> dicts = <String>[
+    for (final String d in c.multiOption('dict'))
+      if (d.trim().isNotEmpty) d.trim(),
+  ];
+  return CtlOpCall(
+    args: <String, Object?>{
+      DictionaryOps.searchQuery.name: query,
+      DictionaryOps.searchMatch.name: c.option('match'),
+      // GET 只能带一个字符串：多个名字用换行连起来（见 dictionariesSeparator）。
+      if (dicts.isNotEmpty)
+        DictionaryOps.searchDictionaries.name: dicts.join(
+          DictionaryOps.dictionariesSeparator,
+        ),
+      DictionaryOps.searchLimit.name: c.intOptionFor(
+        'limit',
+        DictionaryOps.searchLimit,
+      ),
+    },
+  );
+}
+
+String _renderDictHeadwords(Object? data) {
+  if (data is! Map) return '$data';
+  final List<Object?> groups =
+      data['dictionaries'] as List<Object?>? ?? <Object?>[];
+  final List<Object?> notReady =
+      data['notReady'] as List<Object?>? ?? <Object?>[];
+  final StringBuffer out = StringBuffer();
+  if (groups.isEmpty) out.writeln('没有命中的词头');
+  for (final Object? g in groups) {
+    if (g is! Map) continue;
+    final Object? total = g['total'];
+    final String count = g['totalCapped'] == true ? '$total+' : '$total';
+    out.writeln('${g['displayName'] ?? g['name']}（$count）');
+    for (final Object? h in g['headwords'] as List<Object?>? ?? <Object?>[]) {
+      if (h is! Map) continue;
+      final Object? records = h['records'];
+      final String via = h['via'] is String ? '  ← ${h['via']}' : '';
+      final String multi = records is int && records > 1 ? '  ×$records' : '';
+      out.writeln('  ${h['headword']}$multi$via');
+    }
+  }
+  if (notReady.isNotEmpty) {
+    out.writeln('（词头表未就绪，未检索：${notReady.join('、')}）');
+  }
+  return out.toString().trimRight();
+}
+
+void _configureDictArticle(ArgParser parser) {
+  parser
+    ..addOption(
+      'max-chars',
+      help:
+          '纯文本最多多少字（全部记录合计；缺省 ${DictionaryOps.defaultMaxChars}，最多 ${DictionaryOps.maxMaxChars}）',
+    )
+    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始 HTML（不截断）');
+}
+
+CtlOpCall _callDictArticle(CtlCommandContext c) {
+  final String dictionary = c.positional(0, '词典').trim();
+  final String headword = c.joinedRest(1, '词头');
+  return CtlOpCall(
+    args: <String, Object?>{
+      DictionaryOps.articleDictionary.name: dictionary,
+      DictionaryOps.articleHeadword.name: headword,
+      DictionaryOps.articleMaxChars.name: c.intOptionFor(
+        'max-chars',
+        DictionaryOps.articleMaxChars,
+      ),
+      if (c.flag('html')) DictionaryOps.articleHtml.name: true,
+    },
+  );
+}
+
+String _renderDictArticle(Object? data) {
+  if (data is! Map) return '$data';
+  final List<Object?> records =
+      data['records'] as List<Object?>? ?? <Object?>[];
+  final StringBuffer out = StringBuffer()
+    ..writeln(
+      '${data['displayName'] ?? data['dictionary']} › ${data['headword']}',
+    );
+  for (int i = 0; i < records.length; i++) {
+    final Object? r = records[i];
+    if (r is! Map) continue;
+    if (records.length > 1) out.writeln('── ${i + 1}/${records.length} ──');
+    out.writeln(r['text']);
+    if (r['html'] is String) {
+      out
+        ..writeln('── HTML ──')
+        ..writeln(r['html']);
+    }
+  }
+  if (data['truncated'] == true) out.writeln('…（已截断；--max-chars 取更多）');
+  return out.toString().trimRight();
+}
 
 void _configureDictSearch(ArgParser parser) {
   parser

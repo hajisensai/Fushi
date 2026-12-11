@@ -186,6 +186,14 @@ bool is_placeholder_mdx_title(const std::string& title) {
   return title.compare(first, last - first + 1, "Title (No HTML code allowed)") == 0;
 }
 
+// True when a header Description carries nothing: blank, or MdxBuilder's
+// default "Paste the description of this product in HTML source code format here".
+bool is_placeholder_mdx_description(const std::string& description) {
+  if (description.find_first_not_of(" \t\r\n") == std::string::npos) return true;
+  return description.find("Paste the description of this product in HTML source code format here") !=
+         std::string::npos;
+}
+
 struct KeyEntry {
   uint64_t record_offset;
   std::string headword;
@@ -219,6 +227,7 @@ struct RecordBlockMeta {
 // gigabyte of heap and get the app jetsam-killed on iOS.
 struct ContainerIndex {
   std::string title;
+  std::string description;
   std::string encoding;
   int version_major = 0;
   int version_minor = 0;
@@ -259,6 +268,11 @@ ContainerIndex parse_container_index(const uint8_t* data, size_t size) {
   // 同一本词典，后导入的被当重复跳过（反馈 cto-U3CIS_）。占位标题与空白标题都
   // 等同于没有标题，交给调用方按文件名命名。
   if (is_placeholder_mdx_title(result.title)) result.title.clear();
+
+  // 「关于」（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.8）：属性值解开一层 XML
+  // 实体就是 HTML。MdxBuilder 不填时写进头部的占位说明与空白一样当没有（同标题的处理）。
+  result.description = mdx_reader::decode_header_entities(get_attribute(header_text, "Description"));
+  if (is_placeholder_mdx_description(result.description)) result.description.clear();
 
   // MDD (`<Library_Data …>`) keys are file paths and are ALWAYS UTF-16LE; only
   // MDX (`<Dictionary …>`) text honours the Encoding attribute. Writers such as
@@ -768,6 +782,7 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
 
   MdxMeta meta;
   meta.title = idx.title;
+  meta.description = idx.description;
   meta.encoding = idx.encoding;
   meta.version_major = idx.version_major;
   meta.version_minor = idx.version_minor;
@@ -928,5 +943,94 @@ std::vector<MddEntry> mdx_reader::parse_mdd(const uint8_t* data, size_t size) {
   parse_mdd_streaming(data, size, [&](std::string&& path, const uint8_t* blob, size_t len) {
     out.push_back(MddEntry{std::move(path), std::string(reinterpret_cast<const char*>(blob), len)});
   });
+  return out;
+}
+
+std::string mdx_reader::decode_header_entities(std::string_view value) {
+  std::string out;
+  out.reserve(value.size());
+  auto append_utf8 = [&out](uint32_t cp) {
+    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+    if (cp < 0x80) {
+      out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+      out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+  };
+  size_t i = 0;
+  while (i < value.size()) {
+    const char c = value[i];
+    if (c != '&') {
+      out.push_back(c);
+      i++;
+      continue;
+    }
+    const size_t semi = value.find(';', i + 1);
+    // 实体名最长也就十来个字符；太远的 `;` 不是这个 `&` 的。
+    if (semi == std::string_view::npos || semi - i > 12) {
+      out.push_back(c);
+      i++;
+      continue;
+    }
+    const std::string_view name = value.substr(i + 1, semi - i - 1);
+    bool done = true;
+    if (name == "lt") {
+      out.push_back('<');
+    } else if (name == "gt") {
+      out.push_back('>');
+    } else if (name == "amp") {
+      out.push_back('&');
+    } else if (name == "quot") {
+      out.push_back('"');
+    } else if (name == "apos") {
+      out.push_back('\'');
+    } else if (name.size() >= 2 && name[0] == '#') {
+      const bool hex = name[1] == 'x' || name[1] == 'X';
+      const std::string_view digits = name.substr(hex ? 2 : 1);
+      uint32_t cp = 0;
+      bool ok = !digits.empty();
+      for (char d : digits) {
+        uint32_t v;
+        if (d >= '0' && d <= '9') {
+          v = static_cast<uint32_t>(d - '0');
+        } else if (hex && d >= 'a' && d <= 'f') {
+          v = static_cast<uint32_t>(d - 'a' + 10);
+        } else if (hex && d >= 'A' && d <= 'F') {
+          v = static_cast<uint32_t>(d - 'A' + 10);
+        } else {
+          ok = false;
+          break;
+        }
+        cp = cp * (hex ? 16 : 10) + v;
+        if (cp > 0x10FFFF) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        append_utf8(cp);
+      } else {
+        done = false;
+      }
+    } else {
+      done = false;
+    }
+    if (done) {
+      i = semi + 1;
+    } else {
+      out.push_back(c);
+      i++;
+    }
+  }
   return out;
 }

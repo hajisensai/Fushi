@@ -239,6 +239,14 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
 ## Other known gaps
 
+- Dictionary browse ops `dictionary.headwords.search` / `dictionary.article.get`
+  (`packages/fushi_cli/lib/src/ops/specs/dictionary_ops.dart`) are bound only in the app
+  (`fushi/lib/src/ops/ctl_dictionary_routes.dart`). The server runs the same engine and has
+  its own `/api/admin/dictionaries*` endpoints (`admin/admin_dictionaries.dart`), but does not
+  bind these two yet, and its startup does not run `FushiDicts.ensureHeadwordIndexes`
+  (dictionaries imported before the index existed stay unbrowsable there)
+  (`docs/specs/2026-12-10-mdx-browse-mode.md` §8).
+
 - **Browser extension popup appearance** (BUG-5905): the server fills the
   `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`
   (`packages/fushi_engine/lib/sync/extension_popup_appearance.dart`): lookup responses carry

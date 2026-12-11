@@ -28,6 +28,7 @@ struct ZSTD_DDict_s;
 
 namespace hash {
 class union_filter;
+class dict_index;
 }
 
 // 联合过滤器（hash/union_filter.hpp）的状态，见 DictionaryQuery::prepare_union_filter。
@@ -166,6 +167,16 @@ class DictionaryQuery {
 
  private:
   friend class Lookup;
+  friend class HeadwordBrowser;
+
+  // 已装载的 term 词典 [name]（第一本同名的）的目录、索引与解压字典；没有返回 false。
+  // 指针在本对象存续期间有效（词典只增不删）。
+  struct TermDictRef {
+    const std::string* path = nullptr;
+    const hash::dict_index* index = nullptr;
+    const ZSTD_DDict_s* zstd_dict = nullptr;
+  };
+  bool term_dict_ref(std::string_view name, TermDictRef& out) const;
 
   // BUG-1304: query_raw() returns terms WITHOUT frequency/pitch enrichment.
   // Lookup::lookup() calls it once per (scan candidate x text variant x

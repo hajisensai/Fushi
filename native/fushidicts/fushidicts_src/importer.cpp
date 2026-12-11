@@ -37,6 +37,8 @@
 #include "mdx/mdx_reader.hpp"
 #include "memory/memory.hpp"
 #include "stardict/stardict_reader.hpp"
+#include "hash/headword_index.hpp"
+#include "fushidicts/headword_browser.hpp"
 #include "util/dict_marker.hpp"
 #include "util/fs_utf8.hpp"
 #include "util/import_breadcrumb.hpp"
@@ -1032,6 +1034,41 @@ bool write_index(const std::string& path, std::ofstream& blobs, std::vector<std:
   return false;
 }
 
+// 「关于」（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.8）：MDX 头部 Description（已解开
+// 一层 XML 实体的 HTML）写成词典目录里的 description.html；没有就删掉旧的（同目录重导）。
+// 源 .mdx 导入后不保留，这是唯一能拿到它的时机。写失败不让导入失败（只是没有「关于」）。
+void write_description(const std::string& path, const std::string& description) {
+  const std::string file = path + "/" + std::string(kDescriptionFile);
+  (void)memory::remove_file(file);
+  if (description.empty()) return;
+  std::ofstream out(fushi::fs_path(file), std::ios::binary | std::ios::trunc);
+  out.write(description.data(), static_cast<std::streamsize>(description.size()));
+  if (!out.good()) {
+    out.close();
+    (void)memory::remove_file(file);
+    FUSHI_LOGW("description.html: write failed, skipped");
+  }
+}
+
+// 简单词典导入的 headwords.index（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.7）。
+// 同目录上一次导入留下的旧文件先删掉（它可能恰好与新 blobs.bin 同大小而被误采信）。
+void write_headword_index(const std::string& path) {
+  const std::string file = hash::dict_file(path, hash::kHeadwordIndexFile);
+  (void)memory::remove_file(file);
+  try {
+    hash::dict_index index;
+    if (!index.open(path)) {
+      FUSHI_LOGW("headwords.index: cannot open the index just written, skipped");
+      return;
+    }
+    if (hash::headword_index::build(index, file) == hash::headword_index::build_result::failed) {
+      FUSHI_LOGW("headwords.index: build failed, left for ensure_headword_index");
+    }
+  } catch (const std::exception& e) {
+    FUSHI_LOGW("headwords.index: build threw (%s), left for ensure_headword_index", e.what());
+  }
+}
+
 // 导入的最后一步：写完成标记（util/dict_marker.hpp 的版本阶梯）。[key_index] = 索引写成了
 // key.index → .fushidicts_3（文件体记 [record_version]），旧引擎不认、整目录不加载；退回
 // 旧式索引的写旧名字，旧引擎照读。同目录里上一次导入留下的别的标记一并删掉，免得旧引擎
@@ -1668,6 +1705,7 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           sink.emplace(open_simple_dict(title, output_dir));
           accumulator.emplace(sink->blobs);
           accumulator->reserve(meta.entry_count);
+          write_description(sink->path, meta.description);
         });
 
     if (!accumulator) {
@@ -2310,6 +2348,13 @@ void finish_simple_dict(SimpleDictSink& sink, SimpleDictRecords&& records_in, co
   const uint64_t blobs_size = std::filesystem::file_size(fushi::fs_path(path + "/blobs.bin"));
   fushi::term_rules_flag::write(path, true, blobs_size);
   fushi::redirect_glossary::write_flag(path, records.redirects_present, blobs_size);
+
+  // headwords.index（翻阅用的有序词头表，hash/headword_index.hpp）：与补建
+  // （ensure_headword_index）同一个构建函数、同一份输入——刚写完的 key.index + blobs.bin，
+  // 所以两者逐字节一致；记录内存（records.data）此时已释放，构建期内存不与它叠加。
+  // 可选 sidecar：写不成不让导入失败，缺文件由补建兜底。
+  sink.blobs.close();
+  write_headword_index(path);
 
   write_import_marker(path, key_index, 1);
 }
