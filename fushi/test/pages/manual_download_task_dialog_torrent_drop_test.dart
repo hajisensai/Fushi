@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:path/path.dart' as p;
 import '../helpers/glass_unwrap.dart';
+import '../helpers/real_until.dart';
 
 /// 拖入 `.torrent` 种子的三条入口都汇到 [ManualDownloadTaskDialog]：
 ///
@@ -111,12 +112,14 @@ void main() {
   /// 固定长睡是撞运气——按 [until] 有界轮询，等到即返回。
   Future<void> settle(WidgetTester tester, Finder until) async {
     await tester.runAsync(() async {
-      final Stopwatch clock = Stopwatch()..start();
-      while (clock.elapsed < const Duration(seconds: 10)) {
-        await tester.pump();
-        if (until.evaluate().isNotEmpty) return;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return until.evaluate().isNotEmpty;
+        },
+        what: '对话框读完种子',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pump();
   }

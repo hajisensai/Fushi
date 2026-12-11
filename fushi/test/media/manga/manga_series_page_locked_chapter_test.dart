@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///
@@ -176,21 +177,26 @@ OnlineMangaLibraryEntry _entry() => const OnlineMangaLibraryEntry(
   chapters: _chapters,
 );
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
-Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await tester.pump();
-    if (finder.evaluate().isEmpty) return;
-  }
-}
+Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) =>
+    untilRealAsync(
+      () async {
+        if (finder.evaluate().isEmpty) return true;
+        await tester.pump();
+        return finder.evaluate().isEmpty;
+      },
+      what: 'finder 消失',
+      interval: const Duration(milliseconds: 20),
+    );
 
 Future<void> _settle(WidgetTester tester) async {
   for (int i = 0; i < 10; i++) {

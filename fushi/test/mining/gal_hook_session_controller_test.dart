@@ -4125,17 +4125,12 @@ void _bug950Guard() {
     /// 等某个会话事件出现（重试走真实计时器，固定睡眠在忙机器上会假失败）。
     Future<void> waitForEvent(
       GalHookSessionController controller,
-      String code, {
-      Duration timeout = const Duration(seconds: 5),
-    }) async {
-      final DateTime deadline = DateTime.now().add(timeout);
-      while (DateTime.now().isBefore(deadline)) {
-        if (controller.events.any((GalHookEvent e) => e.code == code)) return;
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      fail(
-        '等不到会话事件 $code；实际事件：'
-        '${controller.events.map((GalHookEvent e) => e.code).toList()}',
+      String code,
+    ) async {
+      await untilReal(
+        () => controller.events.any((GalHookEvent e) => e.code == code),
+        what: '会话事件 $code',
+        interval: const Duration(milliseconds: 10),
       );
     }
 
@@ -5185,16 +5180,17 @@ void _bug950Guard() {
       int threadId,
       int lines,
     ) async {
-      for (int i = 0; i < 200; i++) {
+      TexthookerTextThread? reached;
+      await untilReal(() {
         final Iterable<TexthookerTextThread> found = service.textThreads.where(
           (TexthookerTextThread t) => t.nativeThreadId == threadId,
         );
         if (found.isNotEmpty && found.first.observedLineCount >= lines) {
-          return found.first;
+          reached = found.first;
         }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      fail('thread $threadId never reached $lines lines');
+        return reached != null;
+      }, what: 'thread $threadId 到达 $lines 行');
+      return reached!;
     }
 
     test(

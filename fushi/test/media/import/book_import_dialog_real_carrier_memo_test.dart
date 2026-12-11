@@ -17,6 +17,7 @@ import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/pump_real_until.dart';
 
 Uint8List _realEpubBytes(String title, {bool pureImage = false}) {
   final Archive archive = Archive();
@@ -87,17 +88,13 @@ Future<void> _pumpUntil(
   WidgetTester tester, {
   required Future<bool> Function() condition,
 }) async {
-  for (int attempt = 0; attempt < 200; attempt += 1) {
-    final bool done =
-        await tester.runAsync<bool>(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          return condition();
-        }) ??
-        false;
-    await tester.pump();
-    if (done) return;
-  }
-  fail('Timed out waiting for the real import path to finish');
+  await pumpRealUntilAsync(
+    tester,
+    () async => await tester.runAsync<bool>(() async => condition()) ?? false,
+    what: '导入对话框条件',
+    realStep: const Duration(milliseconds: 10),
+  );
+  await tester.pump();
 }
 
 void main() {
