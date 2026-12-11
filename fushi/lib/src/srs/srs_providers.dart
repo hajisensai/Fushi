@@ -118,17 +118,18 @@ final Provider<MiningDestination> miningDestinationProvider =
       ),
     );
 
-/// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且互联模块可见、
-/// 互联开着、本机不是主机，#4911）。互联开关与主机开关经 `SyncRepository` 直接写库，不走
-/// AppModel 的变更通知，所以三个键各自按键监听，任一生效值变了就重算。
+/// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且本机是互联 client——
+/// 互联模块可见、互联开着、有已配对的 host，#4911）。互联开关与配对列表经 `SyncRepository`
+/// 直接写库，不走 AppModel 的变更通知，所以判据读的键各自按键监听，任一生效值变了就重算。
 final Provider<bool> mineToServerForwardsProvider = Provider<bool>((Ref ref) {
   final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
   final ModuleVisibility modules = ref.watch(
     appProvider.select((AppModel app) => app.moduleVisibility),
   );
   ref.watch(prefRawProvider(PreferencesRepository.mineToServerKey));
-  ref.watch(prefRawProvider(SyncRepository.interconnectEnabledPrefKey));
-  ref.watch(prefRawProvider(SyncRepository.serverEnabledPrefKey));
+  for (final String key in SyncRepository.interconnectRolePrefKeys) {
+    ref.watch(prefRawProvider(key));
+  }
   return mineToServerForwards(modules, prefs);
 });
 

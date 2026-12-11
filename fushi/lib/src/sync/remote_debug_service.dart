@@ -19,6 +19,8 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:fushi/src/feedback/feedback_diagnostics.dart'
     show collectFeedbackMeta;
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectRemoteDebugApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart'
     show SyncAuthError, SyncAuthFailureKind;
@@ -58,13 +60,29 @@ final class _BackendPushChannel implements RemoteDebugPushChannel {
 
   final SyncRepository repo;
 
+  /// 窗口开着（存着的意图）也只在本机担任互联角色时才往外给日志：设置页「限时远程调试」区
+  /// 随同一个判据（[kInterconnectRemoteDebugApplicability]）显隐。互联关掉之后窗口藏起来了，
+  /// 不能还在往已配对的 host 推——按「没有 host 可推」处理。
   @override
-  Future<void> push(RemoteDebugPushBatch batch, {required bool reload}) =>
-      InterconnectSyncBackend.instance.pushRemoteDebugBatch(
-        repo: repo,
-        batch: batch,
-        reload: reload,
+  Future<void> push(RemoteDebugPushBatch batch, {required bool reload}) async {
+    final bool windowApplies = kInterconnectRemoteDebugApplicability
+        .effective<bool>(
+          await loadSyncApplicabilityInputs(repo),
+          stored: true,
+          inert: false,
+        );
+    if (!windowApplies) {
+      throw SyncAuthError(
+        'interconnect role inactive',
+        kind: SyncAuthFailureKind.pairingNotConfigured,
       );
+    }
+    await InterconnectSyncBackend.instance.pushRemoteDebugBatch(
+      repo: repo,
+      batch: batch,
+      reload: reload,
+    );
+  }
 }
 
 /// 本机日志源（生产 = [ErrorLogService.instance]）。

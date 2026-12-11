@@ -32,6 +32,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi/src/sync/source_share_ledger.dart';
@@ -183,8 +185,13 @@ final class InterconnectSourceShareSync {
   Future<SourceShareResult> run(SourceShareRemote remote, String hostId) async {
     final SourceShareResult result = SourceShareResult();
     final SyncRepository repo = SyncRepository(_db);
-    // 本机「接收共享来源」开关：关着连请求都不发（不是拉回来再丢弃）。
-    if (!await repo.isInterconnectSourceShareEnabled()) {
+    // 本机「接收共享来源」开关：关着连请求都不发（不是拉回来再丢弃）。开关在互联页「使用
+    // 主机的能力」区，随本机是不是互联 client 显隐，运行时读同一个判据。
+    if (!kInterconnectClientApplicability.effective<bool>(
+      await loadSyncApplicabilityInputs(repo),
+      stored: await repo.isInterconnectSourceShareEnabled(),
+      inert: false,
+    )) {
       return result;
     }
     // 插件是第三方可执行代码：本机主人没打开「也接收插件」时整类跳过、账本原样留着，

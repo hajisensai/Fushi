@@ -32,6 +32,8 @@ import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart'
@@ -347,11 +349,9 @@ class SrsAppRuntime {
 
   Future<bool> _interconnectReady() async {
     if (!_syncAllowedNow()) return false;
-    final SyncRepository repo = SyncRepository(app.database);
-    if (!await repo.isInterconnectEnabled()) return false;
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-    await backend.restoreAuth(repo);
-    return backend.isAuthenticated;
+    final InterconnectSyncBackend? backend =
+        await authenticatedInterconnectClient(SyncRepository(app.database));
+    return backend?.isAuthenticated ?? false;
   }
 
   /// 一条推送：[interconnect] 选互联那组通道（+ 本机目录）还是云盘那组。通道的启用 / 认证由

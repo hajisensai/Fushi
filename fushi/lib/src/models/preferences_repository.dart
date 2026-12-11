@@ -4693,16 +4693,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 互联总开关的缓存值（只读；写入与异步读走 `SyncRepository.setInterconnectEnabled` /
-  /// `isInterconnectEnabled`，库写入会同批更新这份缓存）。给要同步判定的地方用，比如
-  /// 「制卡到已配对设备」的生效判据（`mine_to_server_gate.dart`）。
-  bool get interconnectEnabledCached =>
-      prefOf<bool>(SyncRepository.interconnectEnabledPrefKey, false);
-
-  /// 「本机作为互联主机」开关的缓存值（只读，写入走 `SyncRepository.setServerEnabled`）。
-  bool get interconnectServerEnabledCached =>
-      prefOf<bool>(SyncRepository.serverEnabledPrefKey, false);
-
   /// 「制卡到已配对设备」每台主机的「保存到」（按 hostId；没有条目 = 主机默认）。设备本地
   /// （`SyncRepository.deviceLocalPrefKeys`）。值：`{<hostId>: {kind?, profile?, deck?, label?}}`，
   /// `label` 是选的时候拼好的显示名（设置行副标题用，不必为它连主机）。

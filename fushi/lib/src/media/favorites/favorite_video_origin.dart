@@ -18,6 +18,8 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/media/favorites/favorite_video_origin_failure.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
@@ -103,10 +105,9 @@ final class FavoriteVideoOriginSources {
     return FavoriteVideoOriginSources(
       mediaServers: syncRepo.getMediaServers,
       interconnect: () async {
-        if (!await syncRepo.isInterconnectEnabled()) return null;
-        final InterconnectSyncBackend backend =
-            InterconnectSyncBackend.instance;
-        if (!await backend.restoreAuth(syncRepo)) return null;
+        final InterconnectSyncBackend? backend =
+            await authenticatedInterconnectClient(syncRepo);
+        if (backend == null) return null;
         return (
           client: backend,
           listing: listingOf(

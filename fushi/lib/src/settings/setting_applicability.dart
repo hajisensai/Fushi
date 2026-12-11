@@ -27,8 +27,7 @@
 library;
 
 import 'package:fushi/src/models/module_id.dart' show ModuleVisibility;
-import 'package:fushi/src/models/preferences_repository.dart'
-    show PreferencesRepository;
+import 'package:fushi_engine/foundation/pref_store.dart' show PrefStore;
 
 /// 判据读的输入：只放能**同步**读到、设置页与运行时拿到的是同一份的生效状态。
 final class SettingApplicabilityInputs {
@@ -41,8 +40,11 @@ final class SettingApplicabilityInputs {
   /// 功能模块可见性（`AppModel.moduleVisibility`）。
   final ModuleVisibility modules;
 
-  /// 偏好缓存（`SyncRepository` 经库写入时同批更新，同步读不到旧值）。
-  final PreferencesRepository prefs;
+  /// 偏好读口。设置页给偏好缓存（`PreferencesRepository`，`SyncRepository` 经库写入时同批
+  /// 更新，同步读不到旧值）；只有库的同步层给判据读的那几把键在库里的原值（如
+  /// `interconnect_role.dart` 的 `loadSyncApplicabilityInputs`）。判据只经 [PrefStore] 读，
+  /// 两边是同一个读法。
+  final PrefStore prefs;
 }
 
 /// 一项设置在这台设备上此刻起不起作用。

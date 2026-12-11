@@ -12,6 +12,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -611,8 +613,12 @@ class MusicHost extends ChangeNotifier
               enabled: () async {
                 if (!_context.isDatabaseReady) return false;
                 final SyncRepository repo = SyncRepository(_context.database);
-                return await repo.isInterconnectEnabled() &&
-                    await repo.isInterconnectSourceShareEnabled();
+                // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
+                return kInterconnectClientApplicability.effective<bool>(
+                  await loadSyncApplicabilityInputs(repo),
+                  stored: await repo.isInterconnectSourceShareEnabled(),
+                  inert: false,
+                );
               },
             )
           : null,
