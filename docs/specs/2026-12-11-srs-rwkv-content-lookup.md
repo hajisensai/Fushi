@@ -224,4 +224,12 @@
 - 计划任务执行的是**部署副本** `D:\fushi-train\code\run_task.ps1`（提权脚本 `-DeployOnly` 从已提交的 `tool/rwkv_train` 复制，拒绝部署有未提交改动的目录），
   `code\`、`venv\`、`python\`（基础解释器副本，fushitrain 读不到 `wrds` 用户目录里的 Python）属主 Administrators、非提权进程只读，
   代理不提权就改不了任务实际执行的代码与依赖；部署即审查关口。作业文件（`jobs\pending\*.json`）严格校验、不带任何路径。
+- 私钥备份（2026-12-11 拍板）：Shamir 2-of-3（GF(256) 逐字节，`fushi_rwkv_train/shamir.py`），任意两名持有人可恢复，单份不泄露任何信息。
+  `backup_identity` 作业（fushitrain 内）在内存里 DPAPI 解出私钥、拆分、每份用对应持有人的 age 公钥加密，写
+  `public\backup\<setId>\{<name>.share.age, manifest.json}`（manifest 含 `identityRecipient` 供恢复时校验）；
+  `backup_upload.ps1`（wrds、非提权）推到私有 GitHub 仓库（默认 `hajisensai/fushi-train-key-backup`，非私有即拒绝）。
+  持有人公钥只收 X25519 与原生 `age1tag1` / `age1tagpq1`；插件型（`age1yubikey1…`）拒收，因为要在持钥账户里执行 PATH 上的插件程序。
+  恢复：`restore_prepare` 作业生成一次性恢复传输密钥并公布其公钥 → 持有人用 `recover_share.py decrypt --to` 在本机解出自己那份并改加密给传输密钥
+  → 操作者 `recover_share.py make-job` 生成 `restore_identity` 作业 → fushitrain 合并、校验公钥等于 manifest、只在无现存私钥时写入、删传输密钥。
+  含分片的作业文件在作业开始时原地覆写成 `{"kind","scrubbed":true}`，runner 移到 `done\` 的副本里没有分片。私钥明文只出现在 fushitrain 作业进程内存里。
 - 代码在仓库 `tool/rwkv_train/`。边界说明：保护目标是代理按常规读文件 / grep 只见密文；能改训练代码的代理理论上仍可让任务泄漏，靠代码审查。

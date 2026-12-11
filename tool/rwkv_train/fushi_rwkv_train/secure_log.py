@@ -40,7 +40,7 @@ _STR_RE = re.compile(r"^[A-Za-z0-9_.:+\-/=]{0,64}$")
 STRING_KEYS: frozenset[str] = frozenset(
     {
         "run", "model", "phase", "split", "bucket", "status", "device", "torch", "cuda", "category",
-        "file", "func", "exc_type", "ablation", "source", "job", "kind", "version", "reason",
+        "file", "func", "exc_type", "ablation", "source", "job", "kind", "version", "reason", "set_id",
     }
 )
 

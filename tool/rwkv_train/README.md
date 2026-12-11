@@ -13,8 +13,10 @@ anki-revlogs-10k) into training rows, trains a pluggable model on the GPU, and w
 |---|---|---|---|
 | `D:\fushi-train\python`, `venv` | base CPython 3.12 copy, venv (torch 2.14.1+cu130, pyrage, numpy, protobuf, pyarrow) | Administrators | operator, fushitrain |
 | `D:\fushi-train\code` | deployed copy of this directory + `DEPLOYED.txt` (commit) | Administrators | operator, fushitrain |
-| `D:\fushi-train\secrets` | `age-identity.dpapi` (DPAPI blob, fushitrain CurrentUser scope) | fushitrain | fushitrain, SYSTEM |
+| `D:\fushi-train\secrets` | `age-identity.dpapi` (DPAPI blob, fushitrain CurrentUser scope); `restore-transport.dpapi` during a restore | fushitrain | fushitrain, SYSTEM |
 | `D:\fushi-train\public\recipient.txt` | the age recipient `age1…` (the app's content-encryption constant) | fushitrain | operator |
+| `D:\fushi-train\public\backup\<setId>` | identity backup set: `<holder>.share.age` (one Shamir share each, age-encrypted to that holder) + `manifest.json` | fushitrain | operator |
+| `D:\fushi-train\public\restore\recipient.txt` | restore transport recipient (only between `restore_prepare` and a successful restore) | fushitrain | operator |
 | `D:\fushi-train\data\donations` | `<donorId>.content.age` (ciphertext; `services/leaderboard/scripts/srs_content_pull.mjs`), `<donorId>.revlog` / `.extras.json.gz` (the anki-rwkv feed files) | operator | fushitrain |
 | `D:\fushi-train\data\tables` | optional public attribute tables (`word<TAB>rank`, `kanji<TAB>grade`) | operator | fushitrain |
 | `D:\fushi-train\data\anki-revlogs-10k` | srs-benchmark dataset (optional, gated) | operator | fushitrain |
@@ -66,6 +68,9 @@ outputs go to `runs\<run>` (which must not exist yet).
 }}
 ```
 
+Identity backup / restore jobs (`backup_identity`, `restore_prepare`, `restore_identity`) are described in
+"Backing up and recovering the identity" below. Non-train jobs write to `runs\<kind>-<timestamp>-<random>`.
+
 Unknown keys and wrong types are rejected (`TrainConfig.from_json`). Results: `runs\<run>\summary.json` has,
 for `val` and `test`, the log loss, its 95 % user-bootstrap interval, and the log loss + row count per review
 index (`r0` = first review of a card, `r1`…`r4`, `r5_9`, `r10_19`, `r20p`). The spec's comparison is:
@@ -75,6 +80,85 @@ Models (`fushi_rwkv_train/models.py`): `mlp` (numeric channels + char encoder + 
 (the logistic residual probe). New models subclass `ReviewModel`, `@register("name")`, and return logits from
 `forward(batch)`; ablations work by zero-filling channels and clearing the two flag bits, so models stay
 switch-agnostic.
+
+## Backing up and recovering the identity
+
+The identity exists only as a DPAPI blob of fushitrain on this machine; losing the machine (or fushitrain's
+DPAPI master keys) loses it, and every donor's `.content.age` with it. The backup splits it with Shamir
+2-of-3 (`fushi_rwkv_train/shamir.py`, byte-wise over GF(256)): any two of three holders can rebuild it, one
+alone learns nothing. Each share is age-encrypted to its holder inside a fushitrain job; what leaves the job
+is ciphertext and public keys only. The plaintext identity exists only in the memory of fushitrain job
+processes (backup / restore), never in a file or a log.
+
+**Holder keys.** Each holder needs an age recipient the job can encrypt to *without running an external
+program*: a plain X25519 key (`age-keygen -o holder.key` on the holder's machine, keep `holder.key` offline,
+send only the `age1…` line), or a native hardware recipient `age1tag1…` / `age1tagpq1…` if the holder's
+hardware tooling prints one. Plugin recipients (`age1yubikey1…`, any `age1<plugin>1…`) are refused
+(`job.rejected reason=recipient_plugin_unsupported`): encrypting to them would execute an `age-plugin-*`
+binary from PATH inside the account that holds the identity. A YubiKey holder therefore uses a plain age
+key (e.g. stored on an encrypted USB stick) or a tag recipient.
+
+**Back up (operator, this machine).**
+
+1. Drop into `D:\fushi-train\jobs\pending\backup-identity.json`:
+   ```json
+   {"kind": "backup_identity", "config": {"threshold": 2, "holders": [
+     {"name": "holder-a", "recipient": "age1..."},
+     {"name": "holder-b", "recipient": "age1..."},
+     {"name": "holder-c", "recipient": "age1..."}]}}
+   ```
+   Names: `[A-Za-z0-9][A-Za-z0-9_-]{0,31}`, unique ignoring case, no Windows device names. Everything is
+   validated before the identity is loaded; a refusal is one `job.rejected` metric with a `reason` code and
+   the holder `index` in `runs\backup_identity-*\metrics.jsonl`.
+2. Result: `D:\fushi-train\public\backup\<setId>\` with `<name>.share.age` per holder and `manifest.json`
+   `{format, setId, threshold, holders[{name, recipient, x, file}], identityRecipient, createdAt}`.
+   `identityRecipient` must equal `public\recipient.txt` (and the app's embedded constant).
+3. Upload (non-elevated, as the operator; needs `gh auth login`):
+   `powershell -ExecutionPolicy Bypass -File tool\rwkv_train\backup_upload.ps1 [-SetId <setId>] [-Repo hajisensai/fushi-train-key-backup]`.
+   It refuses a set whose files do not match its manifest or are not age files, creates the repository as
+   private if missing, refuses a repository that is not private (checked again right before the push),
+   commits the set under `<setId>/` in a working copy at `%LOCALAPPDATA%\fushi-train-backup\`, and pushes. The
+   local copy stays in `public\backup`.
+4. Tell each holder their file name and the setId; they should check once that they can decrypt it (step 2
+   of the recovery below, without `--to`, then discard the output).
+
+A new backup (new holders, a lost holder key) is simply another `backup_identity` job: it makes a new setId
+whose shares cannot be mixed with older sets. Shares of an old set stay valid for the same identity, so
+deleting an old set from the repository does not revoke shares a holder already decrypted.
+
+**Recover (new machine, after `setup_train_account.ps1` without the keygen having run, or with `secrets\`
+empty).** The restore refuses if an identity already exists and never overwrites one.
+
+1. Operator: drop `{"kind": "restore_prepare"}` into `jobs\pending`. fushitrain creates a one-off restore
+   transport key (DPAPI, its own entropy) and publishes its recipient in `public\restore\recipient.txt`.
+   Fetch the backup set (`manifest.json`) from the private repository.
+2. Each of two holders, on their own machine (Python 3.10+ with `pip install pyrage==1.4.0`, and this
+   directory or just `recover_share.py` + `fushi_rwkv_train\`):
+   ```
+   python -I recover_share.py decrypt <name>.share.age -i holder.key --manifest manifest.json --to <restore recipient>
+   ```
+   It prints the share re-encrypted (armored age) to the restore key; send that text to the operator. With a
+   plugin identity the script prints the equivalent `age --decrypt -i … | age --encrypt --armor -r …` command.
+3. Operator: save each holder's text as a file, then
+   ```
+   python -I tool\rwkv_train\recover_share.py make-job --manifest manifest.json --out D:\fushi-train\jobs\pending\restore-identity.json share-a.txt share-b.txt
+   ```
+4. fushitrain decrypts the shares with the transport key, combines them, checks the rebuilt identity's
+   recipient against `manifest.identityRecipient` (and against an existing `public\recipient.txt`, if any),
+   stores it DPAPI-protected, re-exports `public\recipient.txt`, and deletes the transport key. Compare
+   `public\recipient.txt` with the app constant.
+
+The job file of a `restore_identity` job (and of any job file that does not parse) is overwritten in place
+by the job before it does anything else, so the copy the runner moves to `jobs\done` / `jobs\failed` holds
+only `{"kind": ..., "scrubbed": true}`. Plain share lines (`fushi-shamir-v1:…`, from `decrypt` without
+`--to`) are accepted too, but then the operator account handles two shares in plaintext, i.e. the identity:
+use that only when the transport path is impossible.
+
+Refusal reasons (`job.rejected`): `identity_exists`, `config_keys`, `manifest_invalid`, `recipient_conflict`,
+`shares_count`, `share_invalid`, `share_wrong_set`, `share_decrypt_failed`, `no_restore_key`,
+`shares_insufficient`, `shares_inconsistent`, `reconstruct_failed`, `recipient_mismatch`; for backups
+`holders_count`, `threshold`, `holder_keys`, `holder_name`, `holder_name_duplicate`, `recipient_invalid`,
+`recipient_plugin_unsupported`, `recipient_duplicate`, `no_identity`.
 
 ## Tests (run as any account)
 
@@ -126,6 +210,9 @@ What it does **not** protect against:
   crash dump. Turn off crash dumps for the account if that matters.
 - **The guard in `secure_log.py`** stops accidents (a stray `print`, a library logging an array, an exception
   message quoting a row), not intent.
+- **Backup holders**: any two holders (or one holder plus whoever steals another's key) can rebuild the
+  identity. Scrubbing a restore job file overwrites the file's own bytes; NTFS journal / shadow copies / SSD
+  remapping are out of reach of a process.
 - `.revlog` / extras files are plaintext on purpose: they are the same files the anki-rwkv feed already shares.
 
 Not verified on this machine yet (needs the elevated run): CUDA from the task's non-interactive session,
