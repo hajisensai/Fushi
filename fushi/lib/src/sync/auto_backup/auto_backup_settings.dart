@@ -1,14 +1,17 @@
 /// 自动备份（定时还原点）的设置：间隔、偏好时刻、内容、落点
 /// （docs/specs/2026-11-25-auto-backup-restore-points.md 第二层，D1 / D2 / D7）。
 ///
-/// 全部存在设备本地偏好里（`preference_keys.dart` 的 `kAutoBackup*PrefKey`，登记在
-/// `SyncRepository.deviceLocalPrefKeys`）。读写只经 [readAutoBackupSettings] /
+/// 全部存在设备本地偏好里（`auto_backup_pref_keys.dart` 的类型化键，登记在
+/// `SyncRepository.prefKeyDefs`）。读写只经 [readAutoBackupSettings] /
 /// [writeAutoBackupSettings]，设置页与控制通道共用。
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
-import 'package:fushi/src/models/preference_keys.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:fushi_core/fushi_core.dart' show PrefKey;
+import 'package:fushi/src/sync/auto_backup/auto_backup_pref_keys.dart';
 import 'package:fushi/src/sync/backup_service.dart'
     show BackupCategory, kBackupFileCategories;
 
@@ -116,39 +119,41 @@ class AutoBackupSettings {
   );
 }
 
-/// 从偏好读设置；缺键 / 坏值一律回到缺省。[readPref] 是 `PreferencesRepository.getPref`。
-AutoBackupSettings readAutoBackupSettings(
-  Object? Function(String key) readPref,
-) {
-  final Object? time = readPref(kAutoBackupTimePrefKey);
-  final Object? folder = readPref(kAutoBackupFolderPrefKey);
+/// 这台设备能不能用自定义的自动备份文件夹（第二期只有桌面端；移动端第三期接 SAF / Files）。
+/// 唯一判据：自动备份宿主、还原点列表、设置页、控制通道都读它，不各写一份平台判断。
+bool get autoBackupSupportsCustomFolder =>
+    !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+/// 类型化读偏好的入口（`PreferencesRepository.get` 的 tear-off）。
+typedef AutoBackupPrefRead = T Function<T>(PrefKey<T> key);
+
+/// 从偏好读设置（[kAutoBackupPrefKeys] 里的类型化键）；坏值一律回到缺省。
+AutoBackupSettings readAutoBackupSettings(AutoBackupPrefRead read) {
+  final int time = read(kAutoBackupTimePref);
+  final String folder = read(kAutoBackupFolderPref);
   return AutoBackupSettings(
-    interval: AutoBackupInterval.fromName(readPref(kAutoBackupIntervalPrefKey)),
-    preferredMinuteOfDay: time is int && time >= 0 && time < 24 * 60
-        ? time
-        : null,
-    categories: decodeAutoBackupCategories(
-      readPref(kAutoBackupCategoriesPrefKey),
-    ),
-    includeSrsMedia: readPref(kAutoBackupSrsMediaPrefKey) == true,
-    customFolder: folder is String && folder.trim().isNotEmpty ? folder : null,
+    interval: AutoBackupInterval.fromName(read(kAutoBackupIntervalPref)),
+    preferredMinuteOfDay: time >= 0 && time < 24 * 60 ? time : null,
+    categories: decodeAutoBackupCategories(read(kAutoBackupCategoriesPref)),
+    includeSrsMedia: read(kAutoBackupSrsMediaPref),
+    customFolder: folder.trim().isNotEmpty ? folder : null,
   );
 }
 
 /// 写回设置（一个逻辑设置多个键，一次 [writePrefs] 落盘）。[writePrefs] 是
-/// `PreferencesRepository.setPrefs`。
+/// `PreferencesRepository.setPrefs`；键名取自 [kAutoBackupPrefKeys] 的同一批键。
 Future<void> writeAutoBackupSettings(
   Future<void> Function(Map<String, dynamic> values) writePrefs,
   AutoBackupSettings settings,
 ) => writePrefs(<String, dynamic>{
-  kAutoBackupIntervalPrefKey: settings.interval.name,
-  kAutoBackupTimePrefKey: settings.preferredMinuteOfDay ?? -1,
-  kAutoBackupCategoriesPrefKey: jsonEncode(<String>[
+  kAutoBackupIntervalPref.name: settings.interval.name,
+  kAutoBackupTimePref.name: settings.preferredMinuteOfDay ?? -1,
+  kAutoBackupCategoriesPref.name: jsonEncode(<String>[
     for (final BackupCategory c in settings.categories)
       if (kBackupFileCategories.contains(c)) c.name,
   ]),
-  kAutoBackupSrsMediaPrefKey: settings.includeSrsMedia,
-  kAutoBackupFolderPrefKey: settings.customFolder ?? '',
+  kAutoBackupSrsMediaPref.name: settings.includeSrsMedia,
+  kAutoBackupFolderPref.name: settings.customFolder ?? '',
 });
 
 /// 偏好里存的类别清单 → 文件树集合。只认 [kBackupFileCategories]：老版本存下的数据类别

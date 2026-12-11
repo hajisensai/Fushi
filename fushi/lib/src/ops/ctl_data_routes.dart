@@ -331,15 +331,13 @@ Map<String, Object?> _restorePointEntryToWire(RestorePointEntry e) =>
 /// 当前的全部还原点（含自定义文件夹里的定时还原点与存量整库副本）。
 List<RestorePointEntry> _restorePointEntries(AppModel appModel) {
   final String? folder = appModel.autoBackupSettings.effectiveFolder(
-    supportsCustomFolder:
-        Platform.isWindows || Platform.isMacOS || Platform.isLinux,
+    supportsCustomFolder: autoBackupSupportsCustomFolder,
   );
   return listRestorePointEntries(
     dbDirectory: appModel.databaseDirectory.path,
     extraRoots: <String>[?folder],
   );
 }
-
 
 /// ctl 备份导出的类别里去掉「要先升级才能导出」的（[BackupContentSummary.needsUpgrade]，目前只有复习：本机只有协议 3
 /// 的复习库、还没迁移成新代时打不开，整份导出会失败）。

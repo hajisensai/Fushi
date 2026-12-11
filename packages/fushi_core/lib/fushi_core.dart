@@ -40,7 +40,10 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
 export 'src/database/upgrade_lock.dart'
-    show DatabaseUpgradeLock, kDatabaseUpgradeLockSuffix;
+    show
+        DatabaseUpgradeLock,
+        kDatabaseRollbackStepId,
+        kDatabaseUpgradeLockSuffix;
 export 'src/database/migrations/v183/segment.dart';
 export 'src/database/migrations/v183/segments.dart'
     show

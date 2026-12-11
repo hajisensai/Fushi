@@ -6,9 +6,9 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
@@ -243,7 +243,7 @@ Future<String> computeAutoBackupFingerprint({
   required List<String> files,
   required List<String> directories,
   required String contentSignature,
-}) => Isolate.run<String>(() {
+}) => runIsolateWithRoots<String>(() {
   final StringBuffer out = StringBuffer(contentSignature);
   for (final String path in files) {
     final FileStat st = FileStat.statSync(path);

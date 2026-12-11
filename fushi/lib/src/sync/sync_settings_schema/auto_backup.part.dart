@@ -5,9 +5,6 @@ part of '../sync_settings_schema.dart';
 // AppModel.autoBackupSettings / setAutoBackupSettings（设备本地偏好）。
 
 /// 第二期只有桌面端能选自定义文件夹（与 AppModel 的自动备份宿主同一判据）。
-bool get _autoBackupSupportsCustomFolder =>
-    !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-
 bool _autoBackupOn(SettingsContext ctx) =>
     ctx.appModel.autoBackupSettings.enabled;
 
@@ -259,7 +256,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppModel app = settingsContext.appModel;
-    final bool supportsCustom = _autoBackupSupportsCustomFolder;
+    final bool supportsCustom = autoBackupSupportsCustomFolder;
     // 第三期接口位：Android SAF 树 / iOS「文件」里可见的文件夹在这里接（spec Phase 3）。
     // 第二期移动端只有默认目录，不出选择按钮。
     final String? folder = app.autoBackupSettings.effectiveFolder(

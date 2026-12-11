@@ -33,6 +33,33 @@ board entry `pr4463-chain`.
   removed); if even that fails the journal stays and the open is refused, so the app never creates an
   empty `fushi.db` while the user's DB sits in a meta-less `pre_rollback` dir that retention would delete.
 
+## Phase 2 decisions taken in `pr4463-chain` (2026-12-11, override the PR text below)
+
+- **Size cap 1 GiB, not 5 GB** (verdict ⑤: 5 GB is too much for a phone). The "also at most 10% of the
+  free space" half waits for #4475, which brings the free-space probe; it is wired into the same
+  `kRestorePointScheduledRetention` then, not as a second space query here.
+- **Export lock and restore flows live in `BackupActivityGate`** (`fushi/lib/src/sync/auto_backup/`):
+  the owner-token lock and the count of DB-closing flows are one small final object on `AppModel`,
+  not new mutable fields (the `AppModel` field ratchet asks for `OwnedSlot` / no new mutable caches).
+- **`AutoBackupController` is process-scoped**: an `OwnedSlot` on `AppModel`'s process lifetime, started
+  from the home page next to the update checks (`AppModel.startAutoBackup`), unregistered and disposed
+  with the process lifetime. Only the main process registers it, so `takePreOperationRestorePoint` is a
+  no-op in `:popup`.
+- **Import flow keeps its body in place**: `runBackupImportFlowForFile` only checks the export lock,
+  claims the restore flow and delegates to `_runBackupImportFlow`; the merge call and its "declined
+  review data is not reported as success" handling stay where `backup_srs_gen4_guard_test` reads them.
+- **Pre-operation points before sync "use remote" and the Anki migration warn and continue** when they
+  cannot be written (as in the PR); "Replace" on the Restore points page refuses instead.
+- **Restore-point residue** (a point directory without metadata) is deleted only under the lock its
+  writer holds: main-DB residue under the upgrade lock (tried without blocking when the caller does not
+  hold it), review-DB residue only by the Rust core inside the `srs4.db` write lock. The point the
+  `upgrade_pending` marker names is never pruned (an adopted old `.pre-v183` copy with an old mtime
+  stays while the upgrade it belongs to is unfinished).
+- **Other processes and an unfinished rollback**: a non-main process (`:popup`) refuses to open the main
+  DB while the rollback journal exists (`V183UpgradeBusyException('rollback')`). Making other processes
+  hand the DB over before a rollback / Replace / overwrite import (on POSIX a renamed file stays open
+  under them) is a cross-module change for every DB-swapping flow and is on the decision board.
+
 Original proposal with the comparison of other apps: https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp
 (private; summary below so this file stands alone).
 

@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
     show
+        appProvider,
         appUpdatesProvider,
         dictionaryLookupProvider,
         localAudioProvider,

@@ -22,6 +22,8 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
         kRestorePointReasonReplace,
         kRestorePointReasonSrsMigration,
         kRestorePointReasonSyncDownload;
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
+    show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -118,8 +120,7 @@ class AppRestorePointsHost implements RestorePointsHost {
   @override
   List<RestorePointEntry> listEntries() {
     final String? folder = app.autoBackupSettings.effectiveFolder(
-      supportsCustomFolder:
-          Platform.isWindows || Platform.isMacOS || Platform.isLinux,
+      supportsCustomFolder: autoBackupSupportsCustomFolder,
     );
     return listRestorePointEntries(
       dbDirectory: app.databaseDirectory.path,

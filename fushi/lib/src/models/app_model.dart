@@ -2438,7 +2438,7 @@ class AppModel
 
   /// 当前自动备份设置（设备本地偏好）。
   AutoBackupSettings get autoBackupSettings =>
-      readAutoBackupSettings((String key) => prefsRepo.getPref(key));
+      readAutoBackupSettings(prefsRepo.get);
 
   /// 写自动备份设置；改了之后立刻按新设置查一次到期（例如从「关」改成「每日」）。
   Future<void> setAutoBackupSettings(AutoBackupSettings settings) async {
@@ -2706,7 +2706,7 @@ class AppModel
   /// 主库现在能不能拿来做定时备份：已初始化、没有导入 / 替换 / 补回 / 数据目录迁移在进行
   /// （遮罩没上、库没关）。
   bool get autoBackupDatabaseAvailable =>
-      _isInitialised &&
+      isDatabaseReady &&
       _backupImportPhase == null &&
       !_backupActivity.restoreFlowActive &&
       !_dataRootMigrationActive;
@@ -7466,8 +7466,7 @@ class _AppAutoBackupHost implements AutoBackupHost {
   AutoBackupSettings readSettings() => _app.autoBackupSettings;
 
   @override
-  bool get supportsCustomFolder =>
-      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+  bool get supportsCustomFolder => autoBackupSupportsCustomFolder;
 
   @override
   BackupService createBackupService() => _app.createBackupService();

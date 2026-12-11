@@ -62,7 +62,10 @@ const int kRestorePointKeepPreOperation = 5;
 const Map<String, int> kRestorePointKeepPreOperationByReason = <String, int>{};
 
 /// 定时还原点的保留（D3）：48 小时内全留，之后 7 天每天、4 周每周、3 个月每月各留最新一份，
-/// 总大小不超过 5 GB（从最旧的定时还原点删起）。最新一份永远留。
+/// 总大小不超过 1 GiB（从最旧的定时还原点删起）。最新一份永远留。
+///
+/// 上限是拍板 `pr4463-chain` ⑤ 改的（PR 原为 5 GB，对手机偏大）：先取 1 GiB；「按可用空间的
+/// 10% 再收紧」要等 #4475 的剩余空间探测落地后接到同一处，不在这里另写一套空间查询。
 const BackupRetentionPolicy kRestorePointScheduledRetention =
     BackupRetentionPolicy(
       keepMinimum: 1,
@@ -70,7 +73,7 @@ const BackupRetentionPolicy kRestorePointScheduledRetention =
       dailyDays: 7,
       weeklyWeeks: 4,
       monthlyMonths: 3,
-      maxTotalBytes: 5 * 1024 * 1024 * 1024,
+      maxTotalBytes: 1024 * 1024 * 1024,
     );
 
 /// 定时还原点里的整包备份文件名（与手动导出同一格式的 zip）。
@@ -582,7 +585,7 @@ class RestorePointStore {
       fushiDebugPrint(
         '[restore-points] ${database.wire} v$fromSchema → v$toSchema: $id',
       );
-      prune(database);
+      prune(database, upgradeLockHeld: true);
       return point;
     } on Object {
       _deleteDirQuietly(pointDir);
@@ -630,6 +633,22 @@ class RestorePointStore {
         'fromSchema': point.fromSchema,
       }),
     );
+  }
+
+  /// 待完成升级标记指着的点 id（标记不在 / 读不了 = null）。只读，不像 [pendingUpgradePoint]
+  /// 那样核对版本、清标记：修剪据此不删重试升级要沿用的那份副本。
+  String? _pendingUpgradePointId(RestorePointDatabase database) {
+    final File marker = File(_pendingUpgradePath(database));
+    if (!marker.existsSync()) return null;
+    try {
+      final Object? raw = jsonDecode(marker.readAsStringSync());
+      if (raw is Map<String, Object?> && raw['pointId'] is String) {
+        return raw['pointId']! as String;
+      }
+    } on Object catch (e) {
+      fushiDebugPrint('[restore-points] unreadable upgrade marker: $e');
+    }
+    return null;
   }
 
   /// 库已按当前版本成功打开（没有升级要做）：上次升级的标记作废。
@@ -736,7 +755,7 @@ class RestorePointStore {
     fushiDebugPrint(
       '[restore-points] adopted legacy pre-v183 snapshot: ${point.id}',
     );
-    prune(RestorePointDatabase.fushi);
+    prune(RestorePointDatabase.fushi, upgradeLockHeld: true);
   }
 
   /// 删 `<快照>.<pid>.tmp`（旧 v183 快照写到一半的暂存件，和库一样大）。不碰锁文件。
@@ -755,32 +774,30 @@ class RestorePointStore {
   /// 保留策略：[database] 的更新前还原点留最新 [kRestorePointKeepPreUpdate] 份、回滚前还原点
   /// 留最新 [kRestorePointKeepPreRollback] 份、操作前还原点**按 reason 各留**最新
   /// [kRestorePointKeepPreOperation] 份（[kRestorePointKeepPreOperationByReason] 可单独定）；
-  /// 属于 [database]、没有元数据的残留目录删掉（有没做完的回滚时不删：它的回滚前还原点要到最后
-  /// 才写元数据）。别的库、不认识的目录不碰。[protectIds] 里的点与正被还原的点（[hold]）永不删，
-  /// 也不占份额。
+  /// 属于 [database]、没有元数据的残留目录删掉（[_cleanResidue]：只在持有该库写入方的锁时）。别的
+  /// 库、不认识的目录不碰。[protectIds] 里的点、正被还原的点（[hold]）与待完成升级标记指着的点
+  /// （重试升级要沿用它，[pendingUpgradePoint]）永不删，也不占份额。
+  ///
+  /// [upgradeLockHeld]：调用方已持主库升级锁（升级前还原点、收编旧快照、回滚）；没持时残留清理
+  /// 自己非阻塞地试拿，拿不到（另一个进程在升级 / 回滚）这次就不清。
   void prune(
     RestorePointDatabase database, {
     Set<String> protectIds = const <String>{},
+    bool upgradeLockHeld = false,
   }) {
     final Directory dir = Directory(root);
     if (!dir.existsSync()) return;
-    final bool rollbackPending = hasPendingRollback;
-    final String marker = '-${database.wire}-';
-    for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
-      if (e is! Directory) continue;
-      final String id = p.basename(e.path);
-      if (!rollbackPending &&
-          id.contains(marker) &&
-          !_activeDrafts.contains(e.path) &&
-          !File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
-        _deleteDirQuietly(e.path);
-      }
-    }
+    _cleanResidue(database, upgradeLockHeld: upgradeLockHeld);
+    final String? pendingUpgradeId = _pendingUpgradePointId(database);
     final Map<String, List<RestorePoint>> groups =
         <String, List<RestorePoint>>{};
     final Map<String, int> keepOf = <String, int>{};
     for (final RestorePoint point in list(database: database)) {
-      if (protectIds.contains(point.id) || isHeld(point.directory)) continue;
+      if (protectIds.contains(point.id) ||
+          point.id == pendingUpgradeId ||
+          isHeld(point.directory)) {
+        continue;
+      }
       final (String group, int keep)? quota = switch (point.kind) {
         RestorePointKind.preUpdate => (
           'pre_update',
@@ -807,6 +824,43 @@ class RestorePointStore {
       for (final RestorePoint stale in g.value.skip(keepOf[g.key]!)) {
         _deleteDirQuietly(stale.directory);
       }
+    }
+  }
+
+  /// 删 [database] 没有元数据的残留目录（写到一半就没了的点）。没有元数据的目录也可能是**另一个
+  /// 进程正在写**的点，所以只在持有那类写入方的锁时删：
+  /// - 主库：更新前 / 回滚前还原点都在升级锁内写（[takePreUpgradeRestorePoint]、[rollback]），
+  ///   持锁就排除了别的进程；本进程正写的草稿（[begin]）记在 [_activeDrafts] 里跳过。
+  /// - 复习库：还原点由 Rust 内核在 `srs4.db` 的写锁里写，残留也由它在同一把锁里清
+  ///   （`restore_point.rs` 的 `apply_retention`）；这边不持那把锁，一律不删。
+  /// 有没做完的回滚时不删：它的回滚前还原点要到最后才写元数据。
+  void _cleanResidue(
+    RestorePointDatabase database, {
+    required bool upgradeLockHeld,
+  }) {
+    if (database != RestorePointDatabase.fushi || hasPendingRollback) return;
+    DatabaseUpgradeLock? lock;
+    if (!upgradeLockHeld) {
+      lock = DatabaseUpgradeLock.tryAcquire(
+        p.join(dbDirectory, fushiDatabaseFileName),
+      );
+      if (lock == null) return;
+    }
+    try {
+      final String marker = '-${database.wire}-';
+      for (final FileSystemEntity e in Directory(
+        root,
+      ).listSync(followLinks: false)) {
+        if (e is! Directory) continue;
+        final String id = p.basename(e.path);
+        if (id.contains(marker) &&
+            !_activeDrafts.contains(e.path) &&
+            !File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
+          _deleteDirQuietly(e.path);
+        }
+      }
+    } finally {
+      lock?.release();
     }
   }
 
@@ -1187,7 +1241,7 @@ class RestorePointStore {
     }) {
       // 活库换掉了：上次升级的「待完成」标记说的是换走的那份库，作废。
       clearPendingUpgrade(db);
-      prune(db);
+      prune(db, upgradeLockHeld: true);
     }
   }
 
