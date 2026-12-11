@@ -6,13 +6,8 @@ String _read(String path) => File(path).readAsStringSync();
 
 /// Source without `//` comments, so prose that names an API does not count as
 /// calling it.
-String _code(String source) => source
-    .split('\n')
-    .map((String line) {
-      final int comment = line.indexOf('//');
-      return comment < 0 ? line : line.substring(0, comment);
-    })
-    .join('\n');
+String _code(String source) =>
+    source.replaceAll(RegExp(r'//[^\n]*'), '');
 
 const String _sourceKindsFilter =
     'AddWebResourceRequestedFilterWithRequestSourceKinds(';
@@ -61,8 +56,11 @@ void _expectSourceKindsFilter(String code, String where) {
           'ICoreWebView2_22 is unavailable',
     );
     expect(
-      code.substring(modern, at),
-      contains('else'),
+      RegExp(
+        '${RegExp.escape(_sourceKindsFilter)}[\\s\\S]*\\belse\\b[\\s\\S]*'
+        '${RegExp.escape(_legacyFilter)}',
+      ).hasMatch(code),
+      isTrue,
       reason: '$where: the legacy filter must sit in the fallback branch',
     );
   }

@@ -3518,7 +3518,14 @@ void GlobalLookupWindow::ConfigureWebView() {
                   // while the review module is off).
                   body.find("\"srsTermStatus\"") != std::string::npos ||
                   body.find("\"srsOpenCard\"") != std::string::npos ||
-                  body.find("\"srsTermStatusBatch\"") != std::string::npos;
+                  body.find("\"srsTermStatusBatch\"") != std::string::npos ||
+                  // BUG-6035 -- dictionary script source / dictionary media
+                  // bytes (mime + base64) for inlining into the sandboxed
+                  // dictionary iframe's srcdoc: an isolated sandbox frame's
+                  // startup-time image:// / dictmedia:// requests never reach
+                  // WebResourceRequested. The main Dart engine answers from the
+                  // same exit that serves those schemes.
+                  body.find("\"getDictAsset\"") != std::string::npos;
               const std::string key = "\"__bridgeId\":";
               size_t pos = body.find(key);
               if (!deferred && pos != std::string::npos) {

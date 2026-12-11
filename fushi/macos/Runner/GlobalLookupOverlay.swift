@@ -1032,6 +1032,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "findMinedMatches", "openMinedNote", "openInAnki",
     "srsTermStatus", "srsTermStatusBatch", "srsOpenCard",
     "queueOverwrite", "retryQueuedMine",
+    // BUG-6035: dictionary script source / media bytes for the sandbox srcdoc.
+    "getDictAsset",
   ]
 
   func userContentController(

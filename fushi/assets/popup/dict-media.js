@@ -283,3 +283,181 @@ async function fetchDictAsset(dictName, path) {
     __dictAssetCache.set(key, source);
     return source;
 }
+
+/* ---------------------------------------------------------------------------
+   沙箱 srcdoc 的媒体内联（BUG-6035）。
+
+   Windows 上 sandbox="allow-scripts"（无 allow-same-origin）的 frame 跑在独立渲染进程里，
+   这个进程**启动期**发出的 image:// / dictmedia:// 请求到不了宿主的 WebResourceRequested
+   （WebView2 Runtime 158 实测，_22 过滤器也只覆盖启动之后）——词条里的图、样式表一开始
+   就裂。所以和浏览器扩展同一条路（扩展分叉的同名函数）：父页面经桥把字节取回，<img>
+   换成 data: URL，<link> 换成 <style>，样式表里的相对 url()（字体、背景图）按**样式表
+   自身的路径**解析后同样内联；整串再交给沙箱。字节与 WebView 拦截同一个 Dart 出口
+   （getDictAsset 的 url 请求，含 SVG ink 着色）。
+
+   单文件超过 __dictInlineFileMaxBytes、或这一份 srcdoc 的内联总量超过
+   __dictInlineEntryMaxBytes 的，保留原 URL（启动后才发的请求 _22 过滤器能接住）。
+   音频 / 视频不内联：它们不在这里改写（只认 <img> 与样式表），也不该整份塞进文档。
+--------------------------------------------------------------------------- */
+
+const __dictInlineFileMaxBytes = 1024 * 1024;
+const __dictInlineEntryMaxBytes = 6 * 1024 * 1024;
+// 跨词条的取回缓存（URL → Promise<{ mime, data, size } | { tooLarge, size } | null>）：
+// 同一本词典的图标 / 样式表在一次查词的每个词条里都会再出现。按原始字节数封顶、LRU 淘汰。
+const __dictInlineCache = new Map();
+const __dictInlineCacheMaxBytes = 24 * 1024 * 1024;
+let __dictInlineCacheBytes = 0;
+
+function __dictInlineCacheTouch(url, entry) {
+    __dictInlineCache.delete(url);
+    __dictInlineCache.set(url, entry);
+}
+
+function __dictInlineCacheAdmit(url, entry, size) {
+    __dictInlineCacheBytes += size;
+    entry.size = size;
+    while (__dictInlineCacheBytes > __dictInlineCacheMaxBytes && __dictInlineCache.size > 1) {
+        const [oldestUrl, oldest] = __dictInlineCache.entries().next().value;
+        if (oldest === entry) break;
+        __dictInlineCache.delete(oldestUrl);
+        __dictInlineCacheBytes -= oldest.size || 0;
+    }
+}
+
+// 取一条词典媒体 URL 的字节（base64）。取不到回 null，超单文件上限回 { tooLarge }。
+// 失败不进缓存（下次渲染再试），超限进缓存（大小不会变）。
+function fetchDictMediaInline(url) {
+    const cached = __dictInlineCache.get(url);
+    if (cached) {
+        __dictInlineCacheTouch(url, cached);
+        return cached.promise;
+    }
+    const entry = { promise: null, size: 0 };
+    entry.promise = (async () => {
+        let reply = null;
+        try {
+            const bridge = window.flutter_inappwebview;
+            if (bridge && typeof bridge.callHandler === 'function') {
+                reply = await bridge.callHandler('getDictAsset', { url, maxBytes: __dictInlineFileMaxBytes });
+            }
+        } catch (_) {
+            reply = null;
+        }
+        let result = null;
+        if (reply && reply.tooLarge === true) {
+            result = { tooLarge: true };
+        } else if (reply && typeof reply.mime === 'string' && typeof reply.data === 'string') {
+            result = { mime: reply.mime, data: reply.data, size: Math.floor(reply.data.length * 3 / 4) };
+        }
+        if (result === null) {
+            if (__dictInlineCache.get(url) === entry) __dictInlineCache.delete(url);
+        } else {
+            __dictInlineCacheAdmit(url, entry, result.size || 0);
+        }
+        return result;
+    })();
+    __dictInlineCache.set(url, entry);
+    return entry.promise;
+}
+
+// 样式表 url() 里的相对引用 → 词典内路径（按样式表所在目录解析，`/` 开头从词典根算；
+// `..` 到根为止）。外部 scheme、协议相对、片段引用、data: 不动，回 null。
+// 与 <img src> 的改写同口径：不做百分号解码，?/# 之后丢掉。
+function resolveDictCssRef(ref, stylesheetPath) {
+    const trimmed = `${ref}`.trim();
+    if (!trimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) return null;
+    const segments = trimmed.startsWith('/') || trimmed.startsWith('\\')
+        ? [] : normalizeDictMediaPath(stylesheetPath).split('/').slice(0, -1);
+    for (const segment of trimmed.replace(/[?#].*$/, '').replace(/\\/g, '/').split('/')) {
+        if (!segment || segment === '.') continue;
+        if (segment === '..') {
+            segments.pop();
+            continue;
+        }
+        segments.push(segment);
+    }
+    return segments.length ? segments.join('/') : null;
+}
+
+function __dictInlineDataUrl(result) {
+    return `data:${result.mime};base64,${result.data}`;
+}
+
+// 样式表字节 → 文本。<link> 加载时浏览器认 BOM 与开头的 @charset（日文词典的 Shift_JIS
+// 样式表），内联成 <style> 后就只剩文档编码，所以这里照同样的顺序先解码。
+function __dictInlineDecodeText(base64) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const head = /^@charset\s+["]([^"]+)["]/i.exec(binary.slice(0, 128));
+    if (head && !(bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF)) {
+        try {
+            return new TextDecoder(head[1]).decode(bytes);
+        } catch (_) { /* 不认识的编码名：按 UTF-8 */ }
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+}
+
+const __dictCssUrlRe = /url\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
+
+async function fushiDictSandboxInlineMedia(html, dictName) {
+    const source = `${html}`;
+    if (!/(?:image|dictmedia):\/\//i.test(source)) return source;
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    const root = template.content;
+    let budget = __dictInlineEntryMaxBytes;
+    // 预算按文档序记账（同一个 URL 出现几次就进几份 srcdoc，就记几份），取回全部并发。
+    const take = (result) => {
+        if (!result || result.tooLarge || result.size > budget) return false;
+        budget -= result.size;
+        return true;
+    };
+
+    const links = [...root.querySelectorAll('link[href^="dictmedia:"]')];
+    const images = [...root.querySelectorAll('img[src^="image:"]')];
+    const linkResults = await Promise.all(links.map((link) => fetchDictMediaInline(link.getAttribute('href'))));
+    const imageResults = Promise.all(images.map((img) => fetchDictMediaInline(img.getAttribute('src'))));
+
+    // 样式表先记账（版式靠它），文本里的相对 url() 解析出来一并取回。
+    const sheets = [];
+    links.forEach((link, index) => {
+        const result = linkResults[index];
+        if (!take(result)) return;
+        let stylesheetPath = '';
+        try {
+            stylesheetPath = decodeURIComponent(/^dictmedia:\/\/([^?#/]*)/i.exec(link.getAttribute('href'))[1]);
+        } catch (_) {
+            return;
+        }
+        const css = stripDictCssRemoteRefs(__dictInlineDecodeText(result.data));
+        const refs = new Map();
+        for (const match of css.matchAll(__dictCssUrlRe)) {
+            const path = resolveDictCssRef(match[2], stylesheetPath);
+            if (path === null || refs.has(match[2])) continue;
+            refs.set(match[2], `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(path)}`);
+        }
+        sheets.push({ link, css, refs });
+    });
+    const imageFetched = await imageResults;
+    images.forEach((img, index) => {
+        const result = imageFetched[index];
+        if (take(result)) img.setAttribute('src', __dictInlineDataUrl(result));
+    });
+    for (const sheet of sheets) {
+        const urls = [...new Set(sheet.refs.values())];
+        const fetched = new Map(await Promise.all(urls.map(async (url) => [url, await fetchDictMediaInline(url)])));
+        const css = sheet.css.replace(__dictCssUrlRe, (match, quote, ref) => {
+            const url = sheet.refs.get(ref);
+            if (!url) return match;
+            const result = fetched.get(url);
+            // 超预算 / 取不到：换成能解析的 image:// 绝对 URL（相对路径在 srcdoc 里无处可解）。
+            return `url("${take(result) ? __dictInlineDataUrl(result) : url}")`;
+        });
+        const style = template.ownerDocument.createElement('style');
+        // 文本进 <style> 后再序列化是原样输出：`</style` 会在沙箱里重新解析时提前闭合。
+        style.textContent = css.replace(/<\/style/gi, '<\\/style');
+        sheet.link.replaceWith(style);
+    }
+    return template.innerHTML;
+}
