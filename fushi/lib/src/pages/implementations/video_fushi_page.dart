@@ -15059,20 +15059,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 这里再门控一次（[_isDesktopVideoControls]）双保险。右键菜单含完整播放控制，沉浸锁
   /// 仅 full 模式允许打开；shortcutAndLookup / lookupOnly / unlockOnly 均不能绕过四段 gate。
   ///
-  /// 界面缩放坐标对齐（BUG-260）：视频页整页被 [FushiAppUiScaleNeutralizer] 中和回
-  /// 净缩放=1 的**真实视口空间**（见 [VideoFushiPage.neutralized]），故
-  /// [_videoControlsContext] 的 RenderBox 在真实屏幕坐标系；而 [showMenu] 把
-  /// [RelativeRect] 解读为路由 **Overlay** 的坐标系——该 Overlay 在全局
-  /// [FushiAppUiScale] 的 `FittedBox(BoxFit.fill)` 之内＝缩放后的画布空间。两套坐标差
-  /// 一个 factor=scale，原实现直接拿 controls 盒子的 `globalToLocal` 当锚点（真实空间），
-  /// 界面大小≠100% 时菜单偏离鼠标 factor≈scale（用户报「调界面大小后右键菜单不在鼠标处」）。
-  ///
-  /// 修复与查词浮层（[_lookupAt]/[_buildPopupOverlay]）同范式：不读 scale 数值逆算
-  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.themeNotifier.appUiScale`），
-  /// 而用 `localToGlobal(..., ancestor: overlay)` 把右键点从 controls 盒子的本地（真实）
-  /// 空间沿真实渲染变换链一路映射到 **Overlay 盒子** 坐标系——其间的 FittedBox 缩放被
-  /// render transform 链自动吸收，对任意 scale（含自动模式）都自洽、无残差；缩放=1 时
-  /// `ancestor` 变换为单位阵，与原行为逐像素等价（向后兼容）。
+  /// 界面缩放坐标对齐（BUG-260 / BUG-6010）：视频页整页被 [FushiAppUiScaleNeutralizer]
+  /// 中和回净缩放=1 的**真实视口空间**，而菜单路由的 Overlay 在全局 [FushiAppUiScale]
+  /// 的缩放画布之内，两套坐标差一个 factor=scale。这里不换算：只把右键松手处的窗口
+  /// 坐标交给 [showFushiContextMenu]，由菜单路由在自己所在的 Overlay 里沿真实渲染变换链
+  /// 换算（`fushiMenuGlobalRectPosition`，见 [_showVideoContextMenu]）；调用点自取
+  /// Overlay 做 `globalToLocal` / `localToGlobal(ancestor:)` 正是 context_menu_unified_guard_test
+  /// 禁止的二次换算。
   void _handleSecondaryTap(Offset globalPosition) {
     if (!_isDesktopVideoControls) return;
     if (!_immersiveAllowsFullControls) return;

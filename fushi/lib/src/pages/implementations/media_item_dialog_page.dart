@@ -35,7 +35,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show
         FushiAppleMenuItemRow,
         FushiAppleMenuSectionHeader,
-        FushiAppleMenuSurface;
+        FushiAppleMenuSurface,
+        fushiMenuOverlayLocalPosition;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
@@ -555,15 +556,11 @@ Future<T?> showMediaItemActions<T>({
       );
   if (globalAnchor != null) {
     final NavigatorState navigator = Navigator.of(context, rootNavigator: true);
-    // 全局 UI 缩放下 Overlay 与屏幕坐标不同尺度：一律经 globalToLocal 换算
-    // （同 showFushiMenu 的锚点，BUG-781）。
-    final RenderBox? overlayBox =
-        navigator.overlay?.context.findRenderObject() as RenderBox?;
-    final Offset local =
-        overlayBox?.globalToLocal(globalAnchor) ?? globalAnchor;
+    // 锚点留作窗口坐标：由菜单路由在自己所在的 Overlay 里换算
+    // （[fushiMenuOverlayLocalPosition]，与 showFushiMenu 同一份实现，BUG-781）。
     return navigator.push<T>(
       _MediaItemContextMenuRoute<T>(
-        anchor: local,
+        globalAnchor: globalAnchor,
         themes: InheritedTheme.capture(from: context, to: navigator.context),
         barrierLabel: MaterialLocalizations.of(
           context,
@@ -1599,13 +1596,14 @@ class _HeroActionTile extends StatelessWidget {
 
 class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
   _MediaItemContextMenuRoute({
-    required this.anchor,
+    required this.globalAnchor,
     required this.builder,
     required this.themes,
     required this.barrierLabel,
   });
 
-  final Offset anchor;
+  /// 窗口坐标；换算到本路由 Overlay 的本地坐标见 [fushiMenuOverlayLocalPosition]。
+  final Offset globalAnchor;
   final WidgetBuilder builder;
   final CapturedThemes themes;
 
@@ -1636,7 +1634,7 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
       Builder(
         builder: (BuildContext context) => CustomSingleChildLayout(
           delegate: _ContextMenuLayout(
-            anchor: anchor,
+            anchor: fushiMenuOverlayLocalPosition(context, globalAnchor),
             padding: MediaQuery.paddingOf(context),
           ),
           child: builder(context),
@@ -1673,7 +1671,7 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
         builder: (BuildContext context, Widget? child) => Transform.scale(
           scale: scale.value,
           alignment: Alignment.topLeft,
-          origin: anchor,
+          origin: fushiMenuOverlayLocalPosition(context, globalAnchor),
           child: child,
         ),
       ),
