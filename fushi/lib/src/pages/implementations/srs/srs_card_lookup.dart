@@ -21,6 +21,7 @@ import 'dart:ui' show BoxHeightStyle;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -720,9 +721,11 @@ const int kSrsCardDoubleTapSlop = 100;
 ///   就回报 `{t:'cancel'}`。坐标一律是页面 CSS 像素并附视口尺寸（`vw` / `vh`），Dart 侧换算。
 const String kSrsCardLookupScript =
     '''
+$kFushiTouchTrackerJs
 (function(){
   if (window.__fushiSrsLookupInstalled) return;
   window.__fushiSrsLookupInstalled = true;
+  var T = window.__fushiTouch, tid = null;
   var SLOP = $kSrsCardTapSlop, LONG_MS = $kSrsCardLongPressMs;
   var DBL_MS = $kSrsCardDoubleTapMs, DBL_SLOP = $kSrsCardDoubleTapSlop;
   function gate(){ return window.__fushiSrsLookup || {}; }
@@ -969,20 +972,37 @@ const String kSrsCardLookupScript =
   // 只认可信输入（BUG-5952）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
   // 合成的 touch / pointer / mouse 事件不算数。
   function real(e){ return !!e && e.isTrusted === true; }
+  // 「单指」按触点 identifier 认，不看 e.touches.length：墨水屏会滞留永不 touchend 的幽灵
+  // 触点，总数判据会让之后每一下轻点都被当多指（反馈 EETUnwU_ga）。见 fushi_touch_tracker_js.dart。
   document.addEventListener('touchstart', function(e){
     if (!real(e)) return;
-    if (e.touches.length !== 1) { abort(); return; }
-    var t = e.touches[0]; start(t.clientX, t.clientY, e.target, true);
+    var t = T.begin(e);
+    if (!t) return;
+    if (T.multi(e, t.identifier)) { tid = null; abort(); return; }
+    tid = t.identifier;
+    start(t.clientX, t.clientY, e.target, true);
   }, {passive: true});
   document.addEventListener('touchmove', function(e){
     if (!real(e)) return;
-    var t = e.touches[0]; if (t) move(t.clientX, t.clientY);
+    T.track(e);
+    var t = T.find(e.touches, tid); if (!t) return;
+    if (T.multi(e, tid)) { tid = null; abort(); return; }
+    move(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchend', function(e){
     if (!real(e)) return;
-    var t = e.changedTouches[0]; if (t) end(t.clientX, t.clientY);
+    var t = T.find(e.changedTouches, tid);
+    T.end(e);
+    if (!t) return;
+    var multi = T.multi(e, tid);
+    tid = null;
+    if (multi) { abort(); return; }
+    end(t.clientX, t.clientY);
   }, {passive: true});
-  document.addEventListener('touchcancel', abort);
+  document.addEventListener('touchcancel', function(e){
+    T.end(e);
+    if (T.find(e.changedTouches, tid)) { tid = null; abort(); }
+  });
   document.addEventListener('pointerdown', function(e){
     if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     start(e.clientX, e.clientY, e.target, e.pointerType === 'pen');
